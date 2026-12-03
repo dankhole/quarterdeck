@@ -243,7 +243,14 @@ export function evaluateDiagnosticSnapshot(
 			}
 		}
 		if (provider.name === "pi_support" && isRecord(provider.data) && piSupportRelevant) {
-			const supportedVersion = stringValue(provider.data.supportedVersion) ?? "the supported release";
+			const supportedVersion = stringValue(provider.data.supportedVersion);
+			const supportedVersions = Array.isArray(provider.data.supportedVersions)
+				? provider.data.supportedVersions.filter((value): value is string => typeof value === "string").join(", ")
+				: null;
+			const supportedReleases = supportedVersions || supportedVersion;
+			const install = supportedVersion
+				? `Install @earendil-works/pi-coding-agent@${supportedVersion}`
+				: "Install a supported Pi release";
 			const detectedVersion = stringValue(provider.data.detectedVersion);
 			const reason = stringValue(provider.data.reason);
 			if (booleanValue(provider.data.extensionAvailable) === false) {
@@ -264,7 +271,7 @@ export function evaluateDiagnosticSnapshot(
 						"PI_VERSION_UNSUPPORTED",
 						"error",
 						`Pi ${detectedVersion ?? "with an unknown version"} is not supported`,
-						`Quarterdeck requires exactly Pi ${supportedVersion}. Install @earendil-works/pi-coding-agent@${supportedVersion} before starting or recovering Pi tasks.`,
+						`${supportedReleases ? `Supported Pi releases: ${supportedReleases}. ` : ""}${install} before starting or recovering Pi tasks.`,
 						{},
 						[],
 					),
@@ -275,7 +282,7 @@ export function evaluateDiagnosticSnapshot(
 						"PI_BINARY_MISSING",
 						"warn",
 						"Pi is not available on Quarterdeck’s PATH",
-						`Install @earendil-works/pi-coding-agent@${supportedVersion} or choose another task harness.`,
+						`${install} or choose another task harness.`,
 						{},
 						[],
 					),

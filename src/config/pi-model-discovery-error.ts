@@ -1,8 +1,8 @@
-import { SUPPORTED_PI_VERSION } from "../core/agent-catalog.js";
+import { SUPPORTED_PI_VERSIONS } from "../core/agent-catalog.js";
 
 const messages = {
 	missing: "Quarterdeck could not find Pi.",
-	version: `Quarterdeck requires Pi ${SUPPORTED_PI_VERSION} for model discovery.`,
+	version: `Model discovery requires a supported Pi release: ${SUPPORTED_PI_VERSIONS.join(", ")}.`,
 	installation: "Quarterdeck could not verify the selected Pi installation for model discovery.",
 	probe: "Quarterdeck could not check the installed Pi version.",
 	launch: "Quarterdeck could not run the Pi model discovery helper.",

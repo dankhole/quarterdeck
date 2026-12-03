@@ -2,7 +2,7 @@
  * Native, account-free macOS Pi compatibility gate. Never starts Quarterdeck.
  * Install privately (with external Node first on PATH):
  *   npm install --prefix /tmp/pi-smoke --ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@1.6.0
- * Run: node --import tsx scripts/pi-compatibility-smoke.ts /tmp/pi-smoke/node_modules/@earendil-works/pi-coding-agent
+ * Run: node --import tsx scripts/pi-compatibility-smoke.ts /tmp/pi-smoke/node_modules/@earendil-works/pi-coding-agent 1.6.0
  * Uses the production launch asset and native CLI events, not a mocked ExtensionAPI.
  * The local HTTP server records and acknowledges hooks; it does not test board ingestion.
  */
@@ -16,20 +16,25 @@ import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { type IPty, spawn as spawnPty } from "node-pty";
-import { preparePiModelDiscovery } from "../src/config/pi-model-discovery.js";
-import { SUPPORTED_PI_VERSION } from "../src/core/agent-catalog.js";
+import { buildPiModelDiscoverySource } from "../src/config/pi-model-discovery.js";
 import type { RuntimeHookIngestRequest } from "../src/core/api/task-session.js";
 import { buildPiLifecycleExtensionSource } from "../src/terminal/pi-lifecycle-extension.js";
 import { PI_FILE_PROMPT_INSTRUCTION } from "../src/terminal/pi-prompt-delivery.js";
 
 const scripts = dirname(fileURLToPath(import.meta.url));
-const packagePath = process.argv[2];
+const [packagePath, candidateVersion] = process.argv.slice(2);
 assert(packagePath, "Pass the absolute path to a private Pi package installation");
+assert(
+	candidateVersion && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(candidateVersion),
+	"Pass the exact Pi release (MAJOR.MINOR.PATCH)",
+);
 assert.equal(process.platform, "darwin", "This native compatibility gate currently claims macOS only");
 const manifest = JSON.parse(await readFile(join(packagePath, "package.json"), "utf8"));
 assert.equal(manifest.name, "@earendil-works/pi-coding-agent");
-assert.equal(manifest.version, SUPPORTED_PI_VERSION, "Wrong native SDK release");
-const cli = join(await realpath(packagePath), manifest.bin.pi);
+assert.equal(manifest.version, candidateVersion, "Wrong native SDK release");
+assert.equal(manifest.bin?.pi, "dist/bundle/cli.js", "Unexpected Pi CLI layout");
+const packageDir = await realpath(packagePath);
+const cli = join(packageDir, manifest.bin.pi);
 const root = await realpath(await mkdtemp("/tmp/quarterdeck-pi-native-"));
 const home = join(root, "home");
 const agentDir = join(home, ".pi/agent");
@@ -324,8 +329,8 @@ try {
 	);
 	const version = await runProcess(process.execPath, [cli, "--version"], baseEnv, cwd);
 	assert.equal(version.code, 0);
-	assert.equal(version.stdout.trim(), SUPPORTED_PI_VERSION);
-	pass(`private SDK manifest and native CLI are exactly ${SUPPORTED_PI_VERSION}`);
+	assert.equal(version.stdout.trim(), candidateVersion);
+	pass(`private SDK manifest and native CLI are exactly ${candidateVersion}`);
 
 	const fresh = rpc("fresh");
 	const initial = object((await fresh.command("get_state")).data);
@@ -505,8 +510,12 @@ try {
 		}),
 	);
 	const beforeDiscovery = await Promise.all([home, fallback, sessions].map(snapshot));
-	const discovery = await preparePiModelDiscovery(cli, fallback);
-	const discovered = await runProcess(discovery.binary, discovery.args, baseEnv, fallback);
+	const discovered = await runProcess(
+		process.execPath,
+		["--input-type=module", "--eval", buildPiModelDiscoverySource(packageDir, fallback)],
+		baseEnv,
+		fallback,
+	);
 	assert.equal(discovered.code, 0, discovered.stderr);
 	assert.deepEqual(JSON.parse(discovered.stdout), {
 		models: [
@@ -539,7 +548,7 @@ try {
 console.log(
 	JSON.stringify(
 		{
-			version: SUPPORTED_PI_VERSION,
+			version: candidateVersion,
 			node: process.execPath,
 			platform: process.platform,
 			assertions,

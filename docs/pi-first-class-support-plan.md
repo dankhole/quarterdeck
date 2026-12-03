@@ -1,12 +1,12 @@
 # Pi Desktop Support Contract
 
-Status: maintained on macOS and pinned to exactly Pi `1.6.0`.
+Status: maintained on macOS. Currently validated: Pi `1.6.0`.
 
 ## Product contract
 
 Pi is a first-class desktop task agent alongside Claude Code and Codex. Quarterdeck preserves Pi selection through task creation, create-and-start, authoritative hydration, project switching, restart, Trash/restore, and startup recovery.
 
-Quarterdeck deliberately accepts exactly Pi `1.6.0`, not an open-ended minimum version. Older or newer versions return a typed availability failure naming the detected and required versions. Advancing the supported version requires a fresh compatibility review and the validation gate below.
+Quarterdeck accepts individual tested releases listed in `src/core/agent-catalog.ts`, not a minimum-version range. Launch admission and installed-SDK model discovery both use that allowlist. Unsupported versions return a typed availability failure naming the detected version and listing supported releases. The first entry is the recommended install, not the only acceptable version.
 
 The native Pi TUI remains the execution owner. Pi does not participate in the internal structured-execution handoff currently supported for exact Claude Code and Codex sessions.
 
@@ -43,23 +43,24 @@ Quarterdeck's broader Windows support remains experimental under the separate [W
 For every proposed Pi version change:
 
 1. Review upstream release notes plus extension, event, session, and trust changes.
-2. Update the exact supported version and committed fixtures together.
+2. Run the account-free native smoke against the exact candidate without changing the allowlist.
 3. Run lifecycle-extension contract tests and the deterministic Pi Agent Lab scenarios.
 4. Verify new task, consumed input, settlement, cancellation, native trust, stop, exact resume, restart, cold recovery, stale-event rejection, and ambiguous-failure behavior.
-5. Run a native synthetic smoke on every platform claimed for Pi.
-6. Use an authenticated provider only with explicit authorization when real provider behavior remains the unresolved risk.
+5. Use an authenticated provider only with explicit authorization when real provider behavior remains the unresolved risk.
+6. After the gate passes, add the candidate to the allowlist. Retain other validated releases unless deliberately retiring support. The allowlist drives the admission and discovery fixtures.
 
 Do not replace this gate with a minimum-version range. Pi versions older than `0.79.0` are below the project-trust security floor, and unvalidated newer versions remain unsupported.
 
 ### Native account-free smoke (macOS)
 
-Use an external Node installation, not the desktop app's bundled `nodeHost`. Install the proposed Pi release privately, then run the repo-owned smoke:
+Run the **Pi candidate native smoke** workflow with an exact release input, or push a `pi-compatibility/<MAJOR.MINOR.PATCH>` branch to run that candidate on Intel and Apple Silicon. For a local run use an external Node installation (not the desktop app's bundled `nodeHost`) and run the repo-owned smoke locally. This is the native check, not a substitute for the packaged Agent Lab or the rest of the version-advance gate:
 
 ```sh
+pi_version=1.7.0 # Candidate under test, not necessarily supported yet.
 pi_prefix=$(mktemp -d)
 trap 'rm -rf "$pi_prefix"' EXIT
-npm install --prefix "$pi_prefix" --ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@1.6.0
-node --import tsx scripts/pi-compatibility-smoke.ts "$pi_prefix/node_modules/@earendil-works/pi-coding-agent"
+npm install --prefix "$pi_prefix" --ignore-scripts --no-audit --no-fund "@earendil-works/pi-coding-agent@$pi_version"
+node --import tsx scripts/pi-compatibility-smoke.ts "$pi_prefix/node_modules/@earendil-works/pi-coding-agent" "$pi_version"
 ```
 
 The smoke uses native Pi processes and a local synthetic model, with disposable configuration, session history, and Quarterdeck state. It loads the production lifecycle extension, forbids unexpected Node network connections, and never starts Quarterdeck or reads provider credentials. It checks native lifecycle events, trust, fullscreen PTY startup, eager file-backed prompt delivery, exact resume, replacement vetoes, and the missing-folder Continue/Fork/Cancel selector. The runtime's separate identity-admission tests must reject Fork's new ID. This does not validate authenticated providers, optional third-party extensions, or other platforms.

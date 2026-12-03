@@ -32,7 +32,7 @@ The searchable picker follows Pi’s `enabledModels` shortlist using the install
 
 After saving changes in Pi, close and reopen **New task** to refresh the starting-model list. Discovery reads installed Pi metadata offline without starting a session, loading extensions or MCP, changing Pi settings, or installing packages. It requires the supported npm installation’s SDK files; unsupported wrappers and standalone installations leave **Pi default** available. Extension-defined and uncached models may be absent: use Pi default or Pi’s native `/model` selector for those. If discovery fails or the configured shortlist has no available matches, task creation still works with Pi default.
 
-Pi users need exactly Pi 1.6.0. Update Quarterdeck and Pi together, restart the owning runtime, and restart managed Pi tasks. Quarterdeck deliberately rejects older and newer Pi versions until the lifecycle extension and exact-session recovery suite is validated against a new release. Pi support is currently validated on macOS.
+Pi users need a release on Quarterdeck's tested allowlist (currently Pi 1.6.0 on macOS). Quarterdeck rejects unlisted versions until their lifecycle and exact-session recovery behavior is validated. After changing versions, restart the owning runtime and managed Pi tasks.
 
 Pi runs with its native tools, extensions, and project-trust settings. Quarterdeck adds no tool approval dialogs or project-trust override. Existing Pi tasks must be restarted to pick up this change. The retired `piToolApprovalsEnabled` setting is ignored and removed on the next configuration save. After upgrading Quarterdeck, restart the desktop app and owning runtime to load the matching configuration protocol.
 

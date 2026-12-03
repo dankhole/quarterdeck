@@ -4,7 +4,7 @@ import { delimiter, dirname, extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 
-import { SUPPORTED_PI_VERSION } from "../core/agent-catalog.js";
+import { isSupportedPiVersion } from "../core/agent-catalog.js";
 import { resolveWindowsBinaryPath } from "../core/command-discovery.js";
 import { resolveQuarterdeckCommandParts } from "../core/quarterdeck-command.js";
 import { PiModelDiscoveryError, piDiscoveryExit } from "./pi-model-discovery-error.js";
@@ -78,14 +78,15 @@ async function resolveInstalledPackage(binary: string): Promise<string> {
 	}
 	const packageDir = resolve(dirname(entry), "../..");
 	const pkg = packageSchema.parse(JSON.parse(await readFile(join(packageDir, "package.json"), "utf8")));
-	if (pkg.version !== SUPPORTED_PI_VERSION) throw new PiModelDiscoveryError("version");
+	if (!isSupportedPiVersion(pkg.version)) throw new PiModelDiscoveryError("version");
 	if (entry !== (await realpath(join(packageDir, "dist/bundle/cli.js")))) {
 		throw new PiModelDiscoveryError("installation");
 	}
 	return packageDir;
 }
 
-function discoverySource(packageDir: string, cwd: string): string {
+/** Build the offline probe for a package already verified by the caller (including candidate smoke tests). */
+export function buildPiModelDiscoverySource(packageDir: string, cwd: string): string {
 	const moduleUrl = (relative: string): string =>
 		JSON.stringify(pathToFileURL(join(packageDir, "dist", relative)).href);
 	return `import { readFile } from "node:fs/promises";
@@ -168,7 +169,7 @@ export async function preparePiModelDiscovery(
 			execArgv: [],
 		});
 		if (!node) throw new PiModelDiscoveryError("launch");
-		return { binary: node, args: ["--input-type=module", "--eval", discoverySource(packageDir, cwd)] };
+		return { binary: node, args: ["--input-type=module", "--eval", buildPiModelDiscoverySource(packageDir, cwd)] };
 	} catch {
 		throw new PiModelDiscoveryError("launch");
 	}

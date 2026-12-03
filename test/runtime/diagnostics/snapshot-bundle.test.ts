@@ -133,7 +133,8 @@ describe("diagnostic snapshots, doctor, and bundles", () => {
 					status: "completed",
 					durationMs: 1,
 					data: {
-						supportedVersion: "1.5.2",
+						supportedVersion: "1.6.0",
+						supportedVersions: ["1.6.0", "1.5.2"],
 						detectedVersion: "0.85.0",
 						installed: false,
 						reason: "unsupported_version",
@@ -159,8 +160,12 @@ describe("diagnostic snapshots, doctor, and bundles", () => {
 			],
 		};
 
-		expect(new Set(evaluateDiagnosticSnapshot(snapshot, []).map((finding) => finding.code))).toEqual(
+		const findings = evaluateDiagnosticSnapshot(snapshot, []);
+		expect(new Set(findings.map((finding) => finding.code))).toEqual(
 			new Set(["PI_LIFECYCLE_EXTENSION_MISSING", "PI_VERSION_UNSUPPORTED", "PI_RECOVERY_SESSION_ID_MISSING"]),
+		);
+		expect(findings.find((finding) => finding.code === "PI_VERSION_UNSUPPORTED")?.explanation).toContain(
+			"Supported Pi releases: 1.6.0, 1.5.2. Install @earendil-works/pi-coding-agent@1.6.0",
 		);
 	});
 

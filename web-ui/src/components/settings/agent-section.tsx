@@ -1,6 +1,6 @@
 // Settings section: harness launch tuning and worktree system prompt.
 import * as RadixCollapsible from "@radix-ui/react-collapsible";
-import { SUPPORTED_PI_VERSION } from "@runtime-agent-catalog";
+import { SUPPORTED_PI_VERSIONS } from "@runtime-agent-catalog";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useCallback, useState } from "react";
 import { SettingsSwitch } from "@/components/ui/settings-controls";
@@ -74,9 +74,8 @@ export function HarnessSection({
 	const PromptChevron = systemPromptExpanded ? ChevronDown : ChevronRight;
 	const claudeSettingsSummary = `New/restarted sessions only · ${CLAUDE_PERMISSION_MODE_LABELS[fields.claudeLaunchPermissionMode]}`;
 	const codexSettingsSummary = `New/restarted sessions only · ${CODEX_APPROVALS_REVIEWER_LABELS[fields.codexApprovalsReviewer]}`;
-	const piSupportedVersion =
-		config?.agents.find((agent) => agent.id === "pi")?.requiredVersion ?? SUPPORTED_PI_VERSION;
-	const piSettingsSummary = `Exactly ${piSupportedVersion} · Native Pi execution`;
+	const piSupportedVersions = SUPPORTED_PI_VERSIONS.join(", ");
+	const piSettingsSummary = `Validated: ${piSupportedVersions} · Native Pi execution`;
 
 	return (
 		<section aria-labelledby="settings-agents-heading">
@@ -248,8 +247,8 @@ export function HarnessSection({
 				<RadixCollapsible.Content className="overflow-hidden rounded-b-md border-x border-b border-border bg-surface-1">
 					<div className="space-y-4 px-3 py-3 text-sm leading-6 text-text-secondary">
 						<p className="m-0">
-							Quarterdeck supports exactly Pi {piSupportedVersion}. Newer Pi releases remain unavailable until
-							the lifecycle and resume contract is validated and Quarterdeck moves this version deliberately.
+							Supported Pi releases: {piSupportedVersions}. Other releases are unavailable until Quarterdeck
+							validates their lifecycle and exact-session resume behavior.
 						</p>
 						<p className="m-0">
 							Pi runs with its native tool and extension behavior. Quarterdeck adds no approval prompts or

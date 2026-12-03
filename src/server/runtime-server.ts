@@ -23,7 +23,8 @@ import {
 	KeyedOperationCoordinator,
 	normalizeDiagnosticErrorClass,
 	QUARTERDECK_BUILD_ID,
-	SUPPORTED_PI_VERSION,
+	RECOMMENDED_PI_VERSION,
+	SUPPORTED_PI_VERSIONS,
 	setQuarterdeckRuntimePort,
 	shouldRejectLegacyRuntimeStreamClient,
 	TaskResourceOperationCoordinator,
@@ -743,7 +744,8 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 					// Doctor reports the missing asset without exposing filesystem details.
 				}
 				return {
-					supportedVersion: SUPPORTED_PI_VERSION,
+					supportedVersion: RECOMMENDED_PI_VERSION,
+					supportedVersions: SUPPORTED_PI_VERSIONS,
 					detectedVersion: availability.detectedVersion ?? null,
 					installed: availability.installed,
 					reason: availability.reason,

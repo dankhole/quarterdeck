@@ -5,7 +5,7 @@ import { delimiter, dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { preparePiModelDiscovery } from "../../../src/config/pi-model-discovery.js";
 import { piDiscoveryExit } from "../../../src/config/pi-model-discovery-error.js";
-import { SUPPORTED_PI_VERSION } from "../../../src/core/agent-catalog.js";
+import { RECOMMENDED_PI_VERSION, SUPPORTED_PI_VERSIONS } from "../../../src/core/agent-catalog.js";
 import * as quarterdeckCommand from "../../../src/core/quarterdeck-command.js";
 
 const roots: string[] = [];
@@ -27,7 +27,7 @@ afterEach(async () => {
 	await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
-async function fixture() {
+async function fixture(version: string = RECOMMENDED_PI_VERSION) {
 	const root = await mkdtemp(join(tmpdir(), "quarterdeck-pi-discovery-"));
 	roots.push(root);
 	const packageDir = join(root, "prefix", "node_modules", "@earendil-works", "pi-coding-agent");
@@ -43,7 +43,7 @@ async function fixture() {
 		join(packageDir, "package.json"),
 		JSON.stringify({
 			name: "@earendil-works/pi-coding-agent",
-			version: SUPPORTED_PI_VERSION,
+			version,
 			type: "module",
 			bin: { pi: "dist/bundle/cli.js" },
 		}),
@@ -167,6 +167,16 @@ async function snapshot(root: string): Promise<Record<string, string>> {
 }
 
 describe("installed Pi metadata discovery", () => {
+	it.each(SUPPORTED_PI_VERSIONS)("uses the installed SDK for allowlisted Pi %s", async (version) => {
+		const f = await fixture(version);
+		expect((await run(f)).code).toBe(0);
+	});
+
+	it("refuses an unvalidated newer SDK before building a probe", async () => {
+		const f = await fixture("999.0.0");
+		await expect(preparePiModelDiscovery(f.binary, f.cwd)).rejects.toMatchObject({ reason: "version" });
+	});
+
 	it("uses the admitted Node executable without forwarding the CLI or inherited preload flags", async () => {
 		const f = await fixture();
 		const resolveNode = vi
