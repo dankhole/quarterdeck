@@ -25,6 +25,7 @@ export function createDesktopWindow(options: DesktopWindowOptions): ApprovedRend
 		minWidth: 760,
 		minHeight: 540,
 		show: options.showWindow && !options.windowsAppDetails,
+		autoHideMenuBar: process.platform === "win32",
 		backgroundColor: "#24292e",
 		title: options.title ?? "Quarterdeck",
 		webPreferences: {
