@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { PiModelDiscoveryError } from "../../../src/config/pi-model-discovery-error.js";
 import type { RuntimeBoardCard, RuntimeTaskSessionSummary } from "../../../src/core";
 import {
 	STORED_CLAUDE_RESUME_FAILED_WARNING,
@@ -1355,11 +1356,14 @@ describe("createRuntimeApi Pi model catalog", () => {
 		modelCatalogMocks.loadPi
 			.mockReset()
 			.mockResolvedValueOnce(catalog)
-			.mockRejectedValueOnce(new Error("Pi unavailable"))
+			.mockRejectedValueOnce(new PiModelDiscoveryError("settings"))
 			.mockResolvedValueOnce({ models: [] });
 		const api = createRuntimeApi(createDeps());
 		await expect(api.piModels(defaultScope)).resolves.toEqual(catalog);
-		await expect(api.piModels(defaultScope)).rejects.toThrow("Pi unavailable");
+		await expect(api.piModels(defaultScope)).resolves.toEqual({
+			models: [],
+			unavailableReason: "Pi model discovery could not read or validate Pi settings.",
+		});
 		await expect(api.piModels(defaultScope)).resolves.toEqual({ models: [] });
 	});
 });

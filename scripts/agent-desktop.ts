@@ -24,6 +24,7 @@ program
 	.option("--notifications", "Check hidden desktop tone intent, Settings volume, and muted events with a fake task")
 	.option("--native-experience", "Check keyboard navigation, enlarged text, and visible close/reopen when requested")
 	.option("--performance", "Measure hidden packaged desktop idle CPU/RSS, task navigation and available terminal ACKs")
+	.option("--fake-pi", "Check isolated fake Pi lifecycle and exact cold runtime recovery on macOS")
 	.option("--main-loss", "Verify fake-provider recovery after exact isolated app process loss")
 	.option("--windows-terminal-focus", "Check hidden Windows terminal focus and PTY input after dismissing Settings")
 	.option("--session-recovery", "Check explicit acknowledgement after isolated unclean startup; requires --no-agent")
@@ -37,6 +38,7 @@ program
 			showWindow?: boolean;
 			nativeExperience?: boolean;
 			performance?: boolean;
+			fakePi?: boolean;
 			mainLoss?: boolean;
 			sessionRecovery?: boolean;
 			windowsTerminalFocus?: boolean;
@@ -56,6 +58,7 @@ program
 				showWindow: options.showWindow,
 				nativeExperience: options.nativeExperience,
 				performance: options.performance,
+				fakePi: options.fakePi,
 				mainLoss: options.mainLoss,
 				sessionRecovery: options.sessionRecovery,
 				windowsTerminalFocus: options.windowsTerminalFocus,

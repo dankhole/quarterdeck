@@ -42,7 +42,12 @@ import {
 	getAgentAvailability,
 	resetAgentAvailabilityCache,
 } from "../../src/config/agent-registry";
-import { isBinaryAvailableOnPath, mergeProcessEnvironment, resolveWindowsPowerShellPath } from "../../src/core";
+import {
+	isBinaryAvailableOnPath,
+	mergeProcessEnvironment,
+	RECOMMENDED_PI_VERSION,
+	resolveWindowsPowerShellPath,
+} from "../../src/core";
 import { prepareAgentLaunch } from "../../src/terminal/agent-session-adapters";
 
 const execFileAsync = promisify(execFile);
@@ -1311,7 +1316,7 @@ describe("agent-lab fake agent protocol", () => {
 	});
 
 	it("parses Pi renderer, resume, and prompt tokens without treating option values as prompts", () => {
-		expect(getFakeAgentVersionOutput("pi")).toBe("1.6.0");
+		expect(getFakeAgentVersionOutput("pi")).toBe(RECOMMENDED_PI_VERSION);
 		for (const args of [
 			["--tui-mode", "fullscreen"],
 			["--tui-mode", "regular", "--tui-mode", "fullscreen"],

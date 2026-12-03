@@ -8,6 +8,7 @@ export type DesktopFakeLaunchEvidence = NonNullable<ReturnType<typeof projectDes
 function assertReceiptMatchesLaunch(launch: DesktopFakeLaunchEvidence, receipt: FakeInvocationReceipt): void {
 	FakeInvocationReceiptSchema.parse(receipt);
 	if (
+		receipt.provider !== (launch.hook.hookEventName === "session_meta" ? "pi" : "codex") ||
 		receipt.taskId !== launch.taskId ||
 		receipt.sessionInstanceId !== launch.sessionInstanceId ||
 		receipt.providerSessionId !== launch.providerSessionId ||
@@ -44,6 +45,7 @@ export function assertDesktopFakeExactRecovery(options: {
 	if (beforeReceipt.resumeKind !== "fresh" || beforeReceipt.requestedSessionId !== null)
 		throw new Error("Initial fake invocation was not a fresh conversation.");
 	if (
+		afterReceipt.provider !== beforeReceipt.provider ||
 		after.taskId !== before.taskId ||
 		after.providerSessionId !== before.providerSessionId ||
 		after.sessionInstanceId === before.sessionInstanceId ||

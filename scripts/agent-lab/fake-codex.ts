@@ -882,6 +882,27 @@ function serveModelCatalog(): void {
 	});
 }
 
+async function recordInvocation(historyPresent: boolean): Promise<void> {
+	const sessionInstanceId = process.env.QUARTERDECK_HOOK_SESSION_INSTANCE_ID;
+	if (provider === "claude" || !process.env.QUARTERDECK_HOOK_TASK_ID || !sessionInstanceId) return;
+	const stateHome = process.env.QUARTERDECK_STATE_HOME;
+	if (!stateHome) throw new Error("Fake invocation receipt requires isolated state.");
+	await writeFakeInvocationReceipt({
+		stateHome,
+		receipt: {
+			version: 1,
+			provider,
+			taskId,
+			sessionInstanceId,
+			pid: process.pid,
+			providerSessionId: sessionId,
+			resumeKind: invocation.resumeKind,
+			requestedSessionId,
+			historyPresent,
+		},
+	});
+}
+
 async function main(): Promise<void> {
 	if (provider === "codex" && args[0] === "app-server") {
 		serveModelCatalog();
@@ -902,25 +923,7 @@ async function main(): Promise<void> {
 			);
 		}
 		const historyPresent = await hasFakeCodexHistory(historyPath, sessionId);
-		const sessionInstanceId = process.env.QUARTERDECK_HOOK_SESSION_INSTANCE_ID;
-		if (process.env.QUARTERDECK_HOOK_TASK_ID && sessionInstanceId) {
-			const stateHome = process.env.QUARTERDECK_STATE_HOME;
-			if (!stateHome) throw new Error("Fake invocation receipt requires isolated state.");
-			await writeFakeInvocationReceipt({
-				stateHome,
-				receipt: {
-					version: 1,
-					provider,
-					taskId,
-					sessionInstanceId,
-					pid: process.pid,
-					providerSessionId: sessionId,
-					resumeKind: invocation.resumeKind,
-					requestedSessionId,
-					historyPresent,
-				},
-			});
-		}
+		await recordInvocation(historyPresent);
 		if (invocation.resumeKind === "targeted" && !historyPresent) {
 			throw new Error("Fake Codex targeted resume requires matching fixture-local history.");
 		}
@@ -932,8 +935,15 @@ async function main(): Promise<void> {
 	}
 	const prompt = invocation.prompt;
 	if (provider === "pi") {
-		piHistory = await initializeFakePiHistory({ environment: process.env, sessionId, cwd: process.cwd(), prompt });
+		piHistory = await initializeFakePiHistory({
+			environment: process.env,
+			sessionId,
+			cwd: process.cwd(),
+			prompt,
+			resume: invocation.resumeKind === "targeted",
+		});
 		historyPath = piHistory.path;
+		await recordInvocation(true);
 	}
 	const fallbackScenario = AgentLabScenarioSchema.parse(process.env.QUARTERDECK_AGENT_LAB_SCENARIO ?? "idle");
 	const scenario = resolveFakeAgentScenario(prompt, fallbackScenario);

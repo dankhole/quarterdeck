@@ -24,11 +24,15 @@ export function projectDesktopFakeReadinessDiagnostic(summary: RuntimeTaskSessio
 }
 
 /** Startup readiness is not a work/lifecycle assertion. Never accept an older launch's hook. */
-export function projectDesktopFakeReadiness(summary: RuntimeTaskSessionSummary, taskId: string) {
+export function projectDesktopFakeReadiness(
+	summary: RuntimeTaskSessionSummary,
+	taskId: string,
+	provider: "codex" | "pi" = "codex",
+) {
 	const providerSessionId = `agent-lab-${taskId}`;
 	if (
 		summary.taskId !== taskId ||
-		summary.agentId !== "codex" ||
+		summary.agentId !== provider ||
 		!summary.sessionInstanceId ||
 		summary.resumeSessionId !== providerSessionId ||
 		!Number.isInteger(summary.pid) ||
@@ -38,11 +42,12 @@ export function projectDesktopFakeReadiness(summary: RuntimeTaskSessionSummary, 
 		return null;
 	const hook = summary.recentProviderHookOrderObservations.find(
 		(observation) =>
-			observation.source === "codex" &&
+			observation.source === provider &&
 			observation.event === "activity" &&
-			observation.hookEventName === "SessionStart" &&
+			observation.hookEventName === (provider === "pi" ? "session_meta" : "SessionStart") &&
 			observation.sessionInstanceId === summary.sessionInstanceId &&
-			(!observation.providerSessionId || observation.providerSessionId === providerSessionId),
+			(observation.providerSessionId === providerSessionId ||
+				(provider === "codex" && !observation.providerSessionId)),
 	);
 	if (!hook) return null;
 	return {

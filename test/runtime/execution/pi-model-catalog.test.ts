@@ -2,7 +2,9 @@ import type { ExecFileException } from "node:child_process";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { AgentCommandUnavailableError } from "../../../src/config/agent-registry.js";
 import { loadPiModelCatalog, parsePiModelCatalog } from "../../../src/config/pi-model-catalog.js";
+import { piDiscoveryExit } from "../../../src/config/pi-model-discovery-error.js";
 import { createTestRuntimeConfigState } from "../../utilities/runtime-config-factory.js";
 
 const { execFile, armTimeout, prepareDiscovery } = vi.hoisted(() => ({
@@ -33,7 +35,7 @@ afterEach(() => vi.clearAllMocks());
 
 describe("Pi model catalog", () => {
 	it("retains exact provider/model identities including local model tags without forwarding other fields", () => {
-		expect(parsePiModelCatalog(catalog)).toEqual({ models });
+		expect(parsePiModelCatalog(JSON.stringify({ models, unavailableReason: "private-secret" }))).toEqual({ models });
 		expect(parsePiModelCatalog(JSON.stringify({ models: [models[0], models[0]] })).models).toHaveLength(1);
 		expect(parsePiModelCatalog(JSON.stringify({ models: [{ ...models[0], apiKey: "private-secret" }] }))).toEqual({
 			models: [models[0]],
@@ -46,7 +48,7 @@ describe("Pi model catalog", () => {
 			JSON.stringify({ models: [{ provider: "alpha", id: 42, apiKey: "private-secret" }] }),
 			JSON.stringify({ models: [{ provider: "alpha", id: "https://secret?key=value" }] }),
 		]) {
-			expect(() => parsePiModelCatalog(output)).toThrow(/Pi model catalog/);
+			expect(() => parsePiModelCatalog(output)).toThrow("Pi model discovery returned an invalid catalog.");
 			expect(() => parsePiModelCatalog(output)).not.toThrow(/private-secret|secret-error|key=value/);
 		}
 	});
@@ -77,22 +79,43 @@ describe("Pi model catalog", () => {
 		expect(stdin.writableEnded).toBe(true);
 		expect(settle).toHaveBeenCalledOnce();
 	});
-	it.each(["failure", "timeout"])(
-		"fails closed on %s without exposing command errors or partial catalogs",
-		async (kind) => {
-			execFile.mockImplementation((_binary, _args, _options, callback) => {
-				queueMicrotask(() =>
-					callback(
-						kind === "failure" ? (new Error("private stderr and credentials") as ExecFileException) : null,
-						catalog,
-					),
-				);
-				return {};
-			});
-			armTimeout.mockReturnValue({ settle: vi.fn(), isTimedOut: () => kind === "timeout" });
-			await expect(
-				loadPiModelCatalog(createTestRuntimeConfigState(), "/project-b", { resolveCommand }),
-			).rejects.toThrow("Pi model discovery failed. You can still use Pi default.");
-		},
-	);
+	it.each([
+		["launch", "ENOENT", false],
+		["settings", piDiscoveryExit.settings, false],
+		["catalog", piDiscoveryExit.catalog, false],
+		["timeout", piDiscoveryExit.timeout, false],
+		["timeout", undefined, true],
+	] as const)("reports %s without exposing command errors or partial catalogs", async (reason, code, timedOut) => {
+		execFile.mockImplementation((_binary, _args, _options, callback) => {
+			queueMicrotask(() =>
+				callback(
+					code
+						? Object.assign(new Error("private stderr and credentials"), { code } satisfies Pick<
+								ExecFileException,
+								"code"
+							>)
+						: null,
+					catalog,
+				),
+			);
+			return {};
+		});
+		armTimeout.mockReturnValue({ settle: vi.fn(), isTimedOut: () => timedOut });
+		await expect(
+			loadPiModelCatalog(createTestRuntimeConfigState(), "/project-b", { resolveCommand }),
+		).rejects.toMatchObject({ reason });
+	});
+
+	it("reports an unsupported Pi version without reflecting the probe message", async () => {
+		resolveCommand.mockRejectedValueOnce(
+			new AgentCommandUnavailableError("pi", "unsupported_version", false, "private probe output"),
+		);
+		await expect(
+			loadPiModelCatalog(createTestRuntimeConfigState(), "/project-b", { resolveCommand }),
+		).rejects.toMatchObject({
+			reason: "version",
+			message: expect.stringMatching(/^Model discovery requires a supported Pi release: [\d., ]+\.$/),
+		});
+		expect(prepareDiscovery).not.toHaveBeenCalled();
+	});
 });

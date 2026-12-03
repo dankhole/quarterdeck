@@ -38,7 +38,7 @@ describe("fake Pi progress history", () => {
 			const input = options(environment, root);
 			const history = await initializeFakePiHistory(input);
 			await appendFakePiMessage(history, "assistant", "Synthetic live assistant");
-			const resumed = await initializeFakePiHistory(input);
+			const resumed = await initializeFakePiHistory({ ...input, resume: true });
 			expect(resumed.parentId).toBe(history.parentId);
 			await appendFakePiMessage(resumed, "assistant", "Synthetic final response");
 			const records = (await readFile(history.path, "utf8"))
@@ -54,6 +54,16 @@ describe("fake Pi progress history", () => {
 			expect(records[1].parentId).toBeNull();
 			for (let i = 2; i < records.length; i++) expect(records[i].parentId).toBe(records[i - 1].id);
 			for (const record of records) expect(Number.isFinite(Date.parse(record.timestamp))).toBe(true);
+		});
+	});
+
+	it("rejects targeted resume without the exact retained session", async () => {
+		await withFixture(async (root, environment) => {
+			const input = options(environment, root);
+			await initializeFakePiHistory(input);
+			await expect(
+				initializeFakePiHistory({ ...input, sessionId: "different-session", resume: true }),
+			).rejects.toMatchObject({ code: "ENOENT" });
 		});
 	});
 

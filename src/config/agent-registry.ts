@@ -11,10 +11,12 @@ import {
 	createTaggedLogger,
 	getRuntimeLaunchSupportedAgentCatalog,
 	isBinaryAvailableOnPath,
+	isSupportedPiVersion,
+	RECOMMENDED_PI_VERSION,
 	RUNTIME_AGENT_CATALOG,
 	resolveWindowsBinaryPath,
 	resolveWindowsCompatibleCommand,
-	SUPPORTED_PI_VERSION,
+	SUPPORTED_PI_VERSIONS,
 } from "../core";
 import { assertRuntimeProcessLaunchAdmission } from "../core/runtime-process-launch-admission.js";
 import { isGenerationHelperAvailable, isLlmConfigured } from "../title";
@@ -506,17 +508,18 @@ async function resolveClaudeAvailability(binary: string, timeoutMs?: number): Pr
 }
 
 async function resolvePiAvailability(binary: string, timeoutMs?: number): Promise<AgentAvailability> {
+	const installHint = `Supported Pi releases: ${SUPPORTED_PI_VERSIONS.join(", ")}. Install @earendil-works/pi-coding-agent@${RECOMMENDED_PI_VERSION}.`;
 	const versionResult = await detectAgentVersion("pi", "Pi", binary, timeoutMs);
 	if (!versionResult.ok) {
 		if (versionResult.reason === "unsupported_version") {
 			return {
 				installed: false,
 				status: "upgrade_required",
-				statusMessage: `Detected Pi on PATH, but Quarterdeck could not determine its version. Install exactly ${SUPPORTED_PI_VERSION} with @earendil-works/pi-coding-agent.`,
+				statusMessage: `Detected Pi on PATH, but Quarterdeck could not determine its version. ${installHint}`,
 				reason: "unsupported_version",
 				transient: false,
 				detectedVersion: null,
-				requiredVersion: SUPPORTED_PI_VERSION,
+				requiredVersion: RECOMMENDED_PI_VERSION,
 			};
 		}
 		return {
@@ -530,15 +533,15 @@ async function resolvePiAvailability(binary: string, timeoutMs?: number): Promis
 			transient: true,
 		};
 	}
-	if (versionResult.version !== SUPPORTED_PI_VERSION) {
+	if (!isSupportedPiVersion(versionResult.version)) {
 		return {
 			installed: false,
 			status: "upgrade_required",
-			statusMessage: `Detected Pi ${versionResult.version}, but Quarterdeck supports exactly ${SUPPORTED_PI_VERSION}. Install @earendil-works/pi-coding-agent@${SUPPORTED_PI_VERSION}.`,
+			statusMessage: `Detected Pi ${versionResult.version}, which this Quarterdeck release has not validated. ${installHint}`,
 			reason: "unsupported_version",
 			transient: false,
 			detectedVersion: versionResult.version,
-			requiredVersion: SUPPORTED_PI_VERSION,
+			requiredVersion: RECOMMENDED_PI_VERSION,
 		};
 	}
 	return {
@@ -548,7 +551,7 @@ async function resolvePiAvailability(binary: string, timeoutMs?: number): Promis
 		reason: "installed",
 		transient: false,
 		detectedVersion: versionResult.version,
-		requiredVersion: SUPPORTED_PI_VERSION,
+		requiredVersion: RECOMMENDED_PI_VERSION,
 	};
 }
 

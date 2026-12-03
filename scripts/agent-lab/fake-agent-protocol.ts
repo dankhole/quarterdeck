@@ -1,5 +1,5 @@
 import { PassThrough, type Readable } from "node:stream";
-import { SUPPORTED_PI_VERSION } from "../../src/core/agent-catalog";
+import { RECOMMENDED_PI_VERSION } from "../../src/core/agent-catalog";
 import { buildShellCommandLine } from "../../src/core/shell";
 import { buildWindowsProcessArgsCommandLine } from "../../src/core/windows-cmd-launch";
 import { type AgentLabScenario, AgentLabScenarioSchema } from "./types";
@@ -95,7 +95,7 @@ export interface FakeAgentInvocation {
 const FAKE_AGENT_VERSION_OUTPUT: Record<FakeAgentProvider, string> = {
 	claude: "2.1.198 (Claude Code)",
 	codex: "codex-cli 0.157.0",
-	pi: SUPPORTED_PI_VERSION,
+	pi: RECOMMENDED_PI_VERSION,
 };
 
 export function parseFakeAgentProvider(value: string | undefined): FakeAgentProvider {
