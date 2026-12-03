@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { appendFile, lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 
 export interface FakePiHistory {
 	path: string;
@@ -15,13 +15,7 @@ function assertContained(root: string, path: string): void {
 }
 
 /** Native Pi accepts custom session storage; keep the synthetic source in isolated lab state. */
-export async function initializeFakePiHistory(options: {
-	environment: NodeJS.ProcessEnv;
-	sessionId: string;
-	cwd: string;
-	prompt: string;
-}): Promise<FakePiHistory> {
-	const { environment, sessionId } = options;
+export async function resolveFakePiHistoryPath(environment: NodeJS.ProcessEnv, sessionId: string): Promise<string> {
 	const tempRoot = environment.TMPDIR || environment.TEMP;
 	const stateHome = environment.QUARTERDECK_STATE_HOME;
 	if (
@@ -46,16 +40,30 @@ export async function initializeFakePiHistory(options: {
 			if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
 		}
 	}
-	await mkdir(join(root, "agent-lab", "pi-history"), { recursive: true, mode: 0o700 });
-	const timestamp = new Date().toISOString();
-	try {
-		await writeFile(
-			path,
-			`${JSON.stringify({ type: "session", version: 3, id: sessionId, timestamp, cwd: options.cwd })}\n`,
-			{ flag: "wx", mode: 0o600 },
-		);
-	} catch (error) {
-		if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+	return path;
+}
+
+export async function initializeFakePiHistory(options: {
+	environment: NodeJS.ProcessEnv;
+	sessionId: string;
+	cwd: string;
+	prompt: string;
+	resume?: boolean;
+}): Promise<FakePiHistory> {
+	const { sessionId } = options;
+	const path = await resolveFakePiHistoryPath(options.environment, sessionId);
+	if (!options.resume) {
+		await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+		const timestamp = new Date().toISOString();
+		try {
+			await writeFile(
+				path,
+				`${JSON.stringify({ type: "session", version: 3, id: sessionId, timestamp, cwd: options.cwd })}\n`,
+				{ flag: "wx", mode: 0o600 },
+			);
+		} catch (error) {
+			if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+		}
 	}
 	const records: unknown[] = (await readFile(path, "utf8"))
 		.trim()
@@ -77,7 +85,8 @@ export async function initializeFakePiHistory(options: {
 				? leaf.id
 				: null,
 	};
-	if (records.length === 1 && options.prompt) await appendFakePiMessage(history, "user", options.prompt);
+	if (!options.resume && records.length === 1 && options.prompt)
+		await appendFakePiMessage(history, "user", options.prompt);
 	return history;
 }
 

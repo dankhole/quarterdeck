@@ -13,6 +13,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: pi-candidate-${{ github.ref }}-${{ inputs.version || github.ref_name }}
+  cancel-in-progress: true
+
 jobs:
   native-smoke:
     name: Pi candidate smoke (${{ matrix.arch }})
@@ -68,4 +72,52 @@ jobs:
           npm install --prefix "$pi_prefix" --ignore-scripts --no-audit --no-fund \
             "@earendil-works/pi-coding-agent@$PI_VERSION"
           node --import tsx scripts/pi-compatibility-smoke.ts \
-            "$pi_prefix/node_modules/@earendil-works/pi-coding-agent" "$PI_VERSION"
+            "$pi_prefix/node_modules/@earendil-works/pi-coding-agent" "$PI_VERSION" 2>&1 | tee "$RUNNER_TEMP/pi-smoke.log"
+      - name: Upload native smoke evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pi-candidate-native-${{ matrix.arch }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pi-smoke.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  packaged-pi-recovery:
+    name: Packaged fake Pi cold recovery (arm64)
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22.23.2"
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            web-ui/package-lock.json
+            desktop/package-lock.json
+      - name: Install pinned toolchain and isolated dependencies
+        run: |
+          npm install --global npm@11.19.1
+          npm ci
+          npm ci --prefix web-ui
+          npm ci --prefix desktop
+          npm --prefix desktop exec -- install-electron
+      - name: Build an inspection-enabled desktop candidate
+        run: |
+          npm run build
+          npm --prefix desktop run package -- --arch=arm64
+      - name: Check fake Pi start and exact cold recovery in the packaged desktop
+        run: |
+          npm run --silent agent:desktop -- smoke \
+            --app "$PWD/desktop/out/Quarterdeck-darwin-arm64/Quarterdeck.app" --fake-pi --json
+      - name: Upload synthetic desktop evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pi-candidate-packaged-recovery-${{ github.run_attempt }}
+          path: test-results/agent-lab/
+          if-no-files-found: ignore
+          retention-days: 7

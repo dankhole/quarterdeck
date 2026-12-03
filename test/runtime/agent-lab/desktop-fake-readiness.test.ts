@@ -96,6 +96,25 @@ describe("packaged fake-agent readiness", () => {
 		).toBeNull();
 	});
 
+	it("requires exact Pi startup metadata for the current launch", () => {
+		const summary = session();
+		const hook = summary.recentProviderHookOrderObservations[0];
+		if (!hook) throw new Error("Missing test hook.");
+		const piHook = { ...hook, source: "pi" as const, hookEventName: "session_meta" };
+		const pi = { ...summary, agentId: "pi" as const, recentProviderHookOrderObservations: [piHook] };
+		expect(projectDesktopFakeReadiness(pi, "task", "pi")).toMatchObject({ hook: { hookEventName: "session_meta" } });
+		expect(projectDesktopFakeReadiness(pi, "task")).toBeNull();
+		for (const change of [{ providerSessionId: null }, { sessionInstanceId: "old-launch" }]) {
+			expect(
+				projectDesktopFakeReadiness(
+					{ ...pi, recentProviderHookOrderObservations: [{ ...piHook, ...change }] },
+					"task",
+					"pi",
+				),
+			).toBeNull();
+		}
+	});
+
 	it("requires a live descendant of the exact captured helper", () => {
 		expect(assertDesktopFakeProcessOwnership(agent.pid, helper, [helper, child, agent])).toEqual(agent);
 		expect(() => assertDesktopFakeProcessOwnership(agent.pid, helper, [helper, agent])).toThrow("descendant");

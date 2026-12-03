@@ -44,7 +44,7 @@ For every proposed Pi version change:
 
 1. Review upstream release notes plus extension, event, session, and trust changes.
 2. Run the account-free native smoke against the exact candidate without changing the allowlist.
-3. Run lifecycle-extension contract tests and the deterministic Pi Agent Lab scenarios.
+3. Run lifecycle-extension contract tests and the packaged macOS Pi Agent Lab scenario (`agent:desktop -- smoke --app <Quarterdeck.app> --fake-pi --json`). This checks Quarterdeck's actual PTY and recovery integration with a deterministic fake, not the candidate Pi binary.
 4. Verify new task, consumed input, settlement, cancellation, native trust, stop, exact resume, restart, cold recovery, stale-event rejection, and ambiguous-failure behavior.
 5. Use an authenticated provider only with explicit authorization when real provider behavior remains the unresolved risk.
 6. After the gate passes, add the candidate to the allowlist. Retain other validated releases unless deliberately retiring support. The allowlist drives the admission and discovery fixtures.
@@ -53,7 +53,7 @@ Do not replace this gate with a minimum-version range. Pi versions older than `0
 
 ### Native account-free smoke (macOS)
 
-Run the **Pi candidate native smoke** workflow with an exact release input, or push a `pi-compatibility/<MAJOR.MINOR.PATCH>` branch to run that candidate on Intel and Apple Silicon. For a local run use an external Node installation (not the desktop app's bundled `nodeHost`) and run the repo-owned smoke locally. This is the native check, not a substitute for the packaged Agent Lab or the rest of the version-advance gate:
+Run the **Pi candidate native smoke** workflow with an exact release input, or push a `pi-compatibility/<MAJOR.MINOR.PATCH>` branch to run that candidate on Intel and Apple Silicon. The workflow also runs the packaged fake Pi cold-recovery check separately. For a local native smoke, use an external Node installation (not the desktop app's bundled `nodeHost`) and run the repo-owned smoke locally. This is the native check, not a substitute for the packaged Agent Lab or the rest of the version-advance gate:
 
 ```sh
 pi_version=1.7.0 # Candidate under test, not necessarily supported yet.
