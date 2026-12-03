@@ -7,19 +7,19 @@ import { z } from "zod";
 import { SUPPORTED_PI_VERSION } from "../core/agent-catalog.js";
 import { resolveWindowsBinaryPath } from "../core/command-discovery.js";
 import { resolveQuarterdeckCommandParts } from "../core/quarterdeck-command.js";
+import { PiModelDiscoveryError, piDiscoveryExit } from "./pi-model-discovery-error.js";
 
 const PACKAGE_NAME = "@earendil-works/pi-coding-agent";
-const DISCOVERY_ERROR = "Pi model discovery is unavailable. You can still use Pi default.";
 const packageSchema = z.object({
 	name: z.literal(PACKAGE_NAME),
-	version: z.literal(SUPPORTED_PI_VERSION),
+	version: z.string(),
 	bin: z.object({ pi: z.literal("dist/bundle/cli.js") }),
 });
 
 async function resolveBinary(binary: string): Promise<string> {
 	if (process.platform === "win32") {
 		const selected = resolveWindowsBinaryPath(binary);
-		if (!selected) throw new Error(DISCOVERY_ERROR);
+		if (!selected) throw new PiModelDiscoveryError("missing");
 		return selected.path;
 	}
 	const candidates = binary.includes("/")
@@ -36,7 +36,7 @@ async function resolveBinary(binary: string): Promise<string> {
 			// Match direct PATH lookup, never shell aliases or fallback shell discovery.
 		}
 	}
-	throw new Error(DISCOVERY_ERROR);
+	throw new PiModelDiscoveryError("missing");
 }
 
 /** Recognize npm's Node .cmd shim as data; never evaluate it or accept arbitrary target paths. */
@@ -73,12 +73,15 @@ async function resolveInstalledPackage(binary: string): Promise<string> {
 			"..\\@earendil-works\\pi-coding-agent\\dist\\bundle\\cli.js",
 		];
 		const target = targets.find((candidate) => shim === npmCommandShim(candidate));
-		if (!target) throw new Error(DISCOVERY_ERROR);
+		if (!target) throw new PiModelDiscoveryError("installation");
 		entry = await realpath(resolve(dirname(entry), ...target.split("\\")));
 	}
 	const packageDir = resolve(dirname(entry), "../..");
-	packageSchema.parse(JSON.parse(await readFile(join(packageDir, "package.json"), "utf8")));
-	if (entry !== (await realpath(join(packageDir, "dist/bundle/cli.js")))) throw new Error(DISCOVERY_ERROR);
+	const pkg = packageSchema.parse(JSON.parse(await readFile(join(packageDir, "package.json"), "utf8")));
+	if (pkg.version !== SUPPORTED_PI_VERSION) throw new PiModelDiscoveryError("version");
+	if (entry !== (await realpath(join(packageDir, "dist/bundle/cli.js")))) {
+		throw new PiModelDiscoveryError("installation");
+	}
 	return packageDir;
 }
 
@@ -94,18 +97,18 @@ import { ModelRuntime } from ${moduleUrl("core/model-runtime.js")};
 import { resolveModelScopeFromModels } from ${moduleUrl("core/model-resolver.js")};
 
 // No CLI main, session, resource loader, extensions, or credential resolution requests.
+const signal = AbortSignal.timeout(4_000);
+let failure = ${piDiscoveryExit.settings};
 try {
   process.env.PI_OFFLINE = "1";
-  const signal = AbortSignal.timeout(4_000);
   const agentDir = getAgentDir();
   const readOptional = async (path) => {
     try { return await readFile(path, { encoding: "utf8", signal }); }
     catch (error) { if (error.code === "ENOENT") return undefined; throw error; }
   };
-  const [global, project, cached] = await Promise.all([
+  const [global, project] = await Promise.all([
     readOptional(join(agentDir, "settings.json")),
     readOptional(join(${JSON.stringify(cwd)}, CONFIG_DIR_NAME, "settings.json")),
-    readOptional(join(agentDir, "models-store.json")),
   ]);
   const readonly = () => { throw new Error("Read-only discovery"); };
   const settings = SettingsManager.fromStorage({
@@ -116,6 +119,8 @@ try {
   if (settings.drainErrors().length) readonly();
   const patterns = settings.getEnabledModels();
   if (patterns !== undefined && (!Array.isArray(patterns) || patterns.some(p => typeof p !== "string"))) readonly();
+  failure = ${piDiscoveryExit.catalog};
+  const cached = await readOptional(join(agentDir, "models-store.json"));
   const cache = cached ? JSON.parse(cached.replace(/^\\uFEFF/, "")) : {};
   if (!cache || typeof cache !== "object" || Array.isArray(cache)) readonly();
   const runtime = await ModelRuntime.create({
@@ -138,7 +143,7 @@ try {
   process.stdout.write(JSON.stringify({ models: models.map(({ provider, id }) => ({ provider, id })) }));
 } catch {
   // Native errors can contain private settings, endpoints, or credentials. Emit none of them.
-  process.exitCode = 1;
+  process.exitCode = signal.aborted ? ${piDiscoveryExit.timeout} : failure;
 }
 `;
 }
@@ -148,17 +153,23 @@ export async function preparePiModelDiscovery(
 	binary: string,
 	cwd: string,
 ): Promise<{ binary: string; args: string[] }> {
+	let packageDir: string;
 	try {
-		const packageDir = await resolveInstalledPackage(binary);
+		packageDir = await resolveInstalledPackage(binary);
+	} catch (error) {
+		if (error instanceof PiModelDiscoveryError) throw error;
+		throw new PiModelDiscoveryError("installation");
+	}
+	try {
 		// Retain native desktop admission, but neither the CLI entrypoint nor inherited --import/--require flags.
 		const [node] = resolveQuarterdeckCommandParts({
 			execPath: process.execPath,
 			argv: process.argv,
 			execArgv: [],
 		});
-		if (!node) throw new Error(DISCOVERY_ERROR);
+		if (!node) throw new PiModelDiscoveryError("launch");
 		return { binary: node, args: ["--input-type=module", "--eval", discoverySource(packageDir, cwd)] };
 	} catch {
-		throw new Error(DISCOVERY_ERROR);
+		throw new PiModelDiscoveryError("launch");
 	}
 }

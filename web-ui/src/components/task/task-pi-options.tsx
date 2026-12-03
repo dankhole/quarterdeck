@@ -25,6 +25,7 @@ export function TaskPiOptions({ projectId, value, onValueChange, portalContainer
 	const { data, isError } = useTrpcQuery({ enabled: projectId !== null, queryFn });
 	const catalog = data?.projectId === projectId ? data.catalog : null;
 	const models = catalog?.models ?? [];
+	const unavailableReason = isError ? undefined : catalog?.unavailableReason;
 	const resolvedPortalContainer = portalContainer ?? localPortalContainer;
 	return (
 		<div ref={setLocalPortalContainer} className="space-y-2">
@@ -70,14 +71,11 @@ export function TaskPiOptions({ projectId, value, onValueChange, portalContainer
 			{projectId !== null && !catalog && !isError ? (
 				<p className="text-[11px] text-text-secondary">Loading Pi models…</p>
 			) : null}
-			{isError || catalog?.models.length === 0 ? (
+			{isError || unavailableReason || catalog?.models.length === 0 ? (
 				<p role="status" className="text-[11px] text-text-secondary">
-					Model choices are unavailable. You can still start with Pi default.
+					{unavailableReason || "Model choices are unavailable."} You can still start with Pi default.
 				</p>
 			) : null}
-			<p className="text-[11px] text-text-secondary">
-				Extension-defined models may be absent. Use Pi default or Pi’s /model selector for those models.
-			</p>
 		</div>
 	);
 }

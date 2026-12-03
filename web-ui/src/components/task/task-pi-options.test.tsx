@@ -113,7 +113,6 @@ describe("TaskPiOptions", () => {
 		await openMenu("Starting model");
 		await choose("Pi default");
 		expect(onChange).toHaveBeenLastCalledWith(undefined);
-		expect(document.body.textContent).toContain("Extension-defined models may be absent");
 	});
 	it("places model and thinking selectors in the same two-column row", async () => {
 		await act(async () => root.render(<Harness onChange={vi.fn()} />));
@@ -122,7 +121,6 @@ describe("TaskPiOptions", () => {
 		expect(row?.children).toHaveLength(2);
 		expect(row?.children[0]?.textContent).toContain("Starting model");
 		expect(row?.children[1]?.textContent).toContain("Thinking level");
-		expect(row?.textContent).not.toContain("Extension-defined models");
 	});
 	it("filters the catalog by provider text", async () => {
 		const onChange = vi.fn();
@@ -174,20 +172,28 @@ describe("TaskPiOptions", () => {
 		await choose("Pi default");
 		expect(onChange).toHaveBeenLastCalledWith(undefined);
 	});
-	it.each(["failure", "empty", "older runtime"])("keeps default usable on %s", async (kind) => {
-		if (kind === "empty") query.mockResolvedValue({ models: [] });
-		else
-			query.mockRejectedValue(
-				new Error(kind === "older runtime" ? 'No procedure found on path "runtime.piModels"' : "Unavailable"),
+	it.each(["failure", "empty", "older runtime", "safe discovery reason"])(
+		"keeps default usable on %s",
+		async (kind) => {
+			const unavailableReason = "Pi model discovery could not finish.";
+			if (kind === "safe discovery reason") query.mockResolvedValue({ models: [], unavailableReason });
+			else if (kind === "empty") query.mockResolvedValue({ models: [] });
+			else
+				query.mockRejectedValue(
+					new Error(kind === "older runtime" ? 'No procedure found on path "runtime.piModels"' : "Unavailable"),
+				);
+			const onChange = vi.fn();
+			await act(async () =>
+				root.render(<Harness onChange={onChange} initial={{ model: { provider: "old", id: "model" } }} />),
 			);
-		const onChange = vi.fn();
-		await act(async () =>
-			root.render(<Harness onChange={onChange} initial={{ model: { provider: "old", id: "model" } }} />),
-		);
-		expect(document.querySelector('[role="status"]')?.textContent).toContain("You can still start with Pi default");
-		await openMenu("Starting model");
-		await choose("Pi default");
-		expect(onChange).toHaveBeenLastCalledWith(undefined);
-		expect(document.querySelector("label")?.parentElement?.textContent).toContain("Pi default");
-	});
+			const expectedReason = kind === "safe discovery reason" ? unavailableReason : "Model choices are unavailable.";
+			expect(document.querySelector('[role="status"]')?.textContent).toBe(
+				`${expectedReason} You can still start with Pi default.`,
+			);
+			await openMenu("Starting model");
+			await choose("Pi default");
+			expect(onChange).toHaveBeenLastCalledWith(undefined);
+			expect(document.querySelector("label")?.parentElement?.textContent).toContain("Pi default");
+		},
+	);
 });
