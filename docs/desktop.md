@@ -127,7 +127,7 @@ Compare-only windows use separately admitted sandboxed renderer documents and th
 
 The renderer has context isolation, sandboxing, and no Node integration. Its versioned preload exposes typed commands and responses. Sender, frame, generation, schema, endpoint, and navigation checks are mandatory. Never expose arbitrary executable arguments, raw IPC, or general filesystem access. Existing domain owners remain the only board/session writers.
 
-Only admitted desktop renderers receive product access. Browser bootstrap URLs, cookie sessions and standalone HTML entrypoints have been removed. Management, provider hook and diagnostic credentials retain their separate scopes. Internal test/development execution does not relax desktop renderer authentication.
+Only admitted desktop renderers receive access to the full desktop runtime. The opt-in [mobile companion](mobile-companion.md) serves its own narrow project surface on a separate listener; a paired phone never receives a renderer credential. Browser bootstrap URLs, cookie sessions and standalone HTML entrypoints have been removed. Management, provider hook and diagnostic credentials retain their separate scopes. Internal test/development execution does not relax desktop renderer authentication.
 
 ## Shutdown and recovery
 

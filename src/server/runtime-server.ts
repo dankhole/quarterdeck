@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { TRPCError } from "@trpc/server";
 import { createHTTPHandler } from "@trpc/server/adapters/standalone";
+import { createCompanionRuntime } from "../companion/runtime";
 import { getAgentAvailability, waitForPendingAgentAvailabilityProbes } from "../config";
 import {
 	ConversationSourceHintStore,
@@ -50,6 +51,7 @@ import {
 	loadProjectState,
 	loadSavedProjectStateById,
 	ProjectExecutionOwnershipStore,
+	ProjectTaskLifecycleOperationStore,
 	projectBoardReadCache,
 } from "../state";
 import { readProjectRelocationJournal } from "../state/project-relocation-journal";
@@ -409,8 +411,13 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 		// A relocation that fails after quiesce has no refresh. Resume the project's
 		// read paths for its saved location; launches stay gated by availability
 		// (a pending journal remains "relocation pending" until Locate finishes it).
+		// Startup relocation recovery runs before sharing is available. Afterwards removal and
+		// relocation withdraw the grant before taking exclusive project admission.
+		let guardProjectChange: ReturnType<typeof createCompanionRuntime>["withProjectChange"] = (_id, work) => work();
+		const runProjectChange = <T>(projectId: string, operation: () => Promise<T>) =>
+			guardProjectChange(projectId, () => taskResourceOperations.runProjectExclusive(projectId, operation));
 		const relocationQuiesce = new ProjectRelocationQuiesceGuard(
-			(projectId, operation) => taskResourceOperations.runProjectExclusive(projectId, operation),
+			runProjectChange,
 			createRelocationFailureResume({
 				releaseFences: (projectId) => {
 					try {
@@ -611,7 +618,9 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 		);
 		startupCleanup.push(disposeAutomaticTitleListener);
 		startupPreparation.push(disposeAutomaticTitleListener);
+		const operationStore = new ProjectTaskLifecycleOperationStore();
 		const taskLifecycle = new ProjectTaskLifecycleService({
+			operationStore,
 			boardCommands: deps.boardCommands,
 			diagnostics: deps.diagnostics,
 			runStoppedTaskWorktreeOperation: async (scope, taskId, operation) =>
@@ -653,6 +662,21 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			},
 			loadState: async (scope) => await deps.projectRegistry.buildProjectStateSnapshot(scope.projectId),
 		});
+		const {
+			management: companion,
+			shutdown: closeCompanion,
+			withProjectChange,
+		} = createCompanionRuntime({
+			loadProject: loadProjectScopeById,
+			runProjectOperation,
+			loadState: deps.projectRegistry.buildProjectStateSnapshot,
+			lifecycle: taskLifecycle,
+			operationStore,
+			isClosing: () => shuttingDown,
+		});
+		guardProjectChange = withProjectChange;
+		startupCleanup.push(closeCompanion);
+		startupPreparation.push(closeCompanion);
 		const recoveryEntries = await listProjectIndexEntries();
 		const recoveryResults = await Promise.allSettled(
 			recoveryEntries.map(async (entry) => {
@@ -783,6 +807,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				Array.isArray(rawClientId) ? rawClientId[0] : rawClientId,
 			);
 			return {
+				companion,
 				runProjectOperation,
 				requestedProjectId: scope.requestedProjectId,
 				projectScope: scope.projectScope,
@@ -800,8 +825,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				}),
 				projectsApi: createProjectsApi({
 					runRegistrationMutation,
-					runProjectRemoval: (projectId, operation) =>
-						taskResourceOperations.runProjectExclusive(projectId, operation),
+					runProjectRemoval: runProjectChange,
 					projectLocations,
 					onProjectAdded: (projectId) => codeNavigation.restoreProject(projectId),
 					onProjectRemovalFailed: (projectId) => codeNavigation.restoreProject(projectId),
@@ -1117,6 +1141,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			shutdownPolicy = options;
 			preparation = (async () => {
 				const producerResults = await Promise.allSettled([
+					closeCompanion(),
 					hookTransitionOutboxReplayer.close(),
 					progressPreviews.close(),
 					claudeTitles.close(),

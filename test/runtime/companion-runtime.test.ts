@@ -1,0 +1,225 @@
+import { describe, expect, it, vi } from "vitest";
+import { createCompanionRuntime } from "../../src/companion/runtime";
+import {
+	type RuntimeTaskLifecycleCommand,
+	runtimeProjectStateResponseSchema,
+	runtimeTaskSessionSummarySchema,
+} from "../../src/core";
+
+function fixture() {
+	const project = { projectId: "saved", repoPath: "/private/project", displayName: "Shared project" };
+	const card = {
+		id: "board-id",
+		title: "Review card",
+		unstarted: true,
+		prompt: "secret prompt",
+		baseRef: "private-branch",
+		createdAt: 1,
+		updatedAt: 1,
+	};
+	const state = runtimeProjectStateResponseSchema.parse({
+		repoPath: project.repoPath,
+		statePath: "/secret",
+		git: { currentBranch: null, defaultBranch: null, branches: [] },
+		availability: { status: "available" },
+		revision: 3,
+		board: {
+			columns: [
+				{ id: "review", title: "Review", cards: [card] },
+				{ id: "trash", title: "Trash", cards: [{ ...card, id: "deleted" }] },
+			],
+		},
+		sessions: {},
+	});
+	const execute = vi.fn(async () => ({ ok: true, warning: "private warning", state }));
+	const get = vi.fn<Parameters<typeof createCompanionRuntime>[0]["operationStore"]["get"]>().mockResolvedValue(null);
+	const loadProject = vi.fn(async (id: string) => (id === project.projectId ? project : null));
+	const isClosing = vi.fn(() => false);
+	const runtime = createCompanionRuntime({
+		loadProject,
+		runProjectOperation: async (_scope, work) => work(),
+		loadState: async () => state,
+		lifecycle: { execute },
+		operationStore: { get },
+		isClosing,
+	});
+	const snapshot = () => runtime.adapter.snapshot(project.projectId);
+	async function startRequest() {
+		return {
+			taskId: (await snapshot()).tasks[0].id,
+			kind: "start" as const,
+			operationId: "phone-op",
+			sessionInstanceId: null,
+		};
+	}
+	const assertPhone = vi.fn<() => void>();
+	const adapter = {
+		snapshot: runtime.adapter.snapshot,
+		action: (id: string, req: Parameters<typeof runtime.adapter.action>[1]) =>
+			runtime.adapter.action(id, req, assertPhone),
+	};
+	return {
+		...runtime,
+		adapter,
+		assertPhone,
+		state,
+		project,
+		execute,
+		get,
+		loadProject,
+		isClosing,
+		snapshot,
+		startRequest,
+	};
+}
+
+describe("companion runtime adapter", () => {
+	it("projects only the mobile allowlist, excludes Trash, never falls back to the prompt", async () => {
+		const f = fixture();
+		const dto = await f.snapshot();
+		expect(dto).toEqual({
+			projectName: "Shared project",
+			tasks: [
+				{
+					id: expect.any(String),
+					title: "Review card",
+					state: "unstarted",
+					preview: null,
+					sessionInstanceId: null,
+					canStart: true,
+					canStop: false,
+				},
+			],
+		});
+		expect(JSON.stringify(dto)).not.toContain("board-id");
+	});
+	it("uses current progress then the latest completed response, bounded to 500 characters", async () => {
+		const f = fixture();
+		f.state.board.columns[0].cards[0].unstarted = false;
+		const summary = runtimeTaskSessionSummarySchema.parse({
+			taskId: "board-id",
+			sessionInstanceId: "instance",
+			state: "awaiting_review",
+			reviewReason: "hook",
+			agentId: "codex",
+			pid: 12,
+			startedAt: 1,
+			updatedAt: 1,
+			lastOutputAt: null,
+			exitCode: null,
+			progressMessage: "not running",
+			completedResponses: [
+				{ text: "older", sessionIndex: 0, capturedAt: 1 },
+				{ text: "x".repeat(550), sessionIndex: 1, capturedAt: 2 },
+			],
+		});
+		f.state.sessions["board-id"] = summary;
+		expect((await f.snapshot()).tasks[0]).toMatchObject({ preview: "x".repeat(500), canStop: true });
+		summary.state = "running";
+		summary.initialWorkConfirmation = { sessionInstanceId: "instance", deadlineAt: Date.now() + 30_000 };
+		summary.progressMessage = "progress";
+		const task = (await f.snapshot()).tasks[0];
+		expect(task.preview).toBe("progress");
+		expect(task.sessionInstanceId).not.toBe("instance");
+		const req = {
+			kind: "stop" as const,
+			taskId: task.id,
+			operationId: "stop-op",
+			sessionInstanceId: task.sessionInstanceId,
+		};
+		await expect(f.adapter.action("saved", { ...req, sessionInstanceId: "instance" })).rejects.toThrow();
+		await f.adapter.action("saved", req);
+		expect(f.execute).toHaveBeenCalledWith(
+			expect.anything(),
+			expect.objectContaining({ kind: "stop", sessionInstanceId: "instance" }),
+		);
+		summary.sessionInstanceId = "replacement";
+		await expect(f.adapter.action("saved", req)).rejects.toThrow();
+		expect(f.execute).toHaveBeenCalledTimes(1);
+	});
+	it("routes an exact-revision start and replays only matching durable commands without leaking service output", async () => {
+		const f = fixture();
+		const req = await f.startRequest();
+		expect(await f.adapter.action("saved", req)).toEqual({ ok: true });
+		const command: RuntimeTaskLifecycleCommand = {
+			kind: "start",
+			operationId: expect.stringMatching(/^companion:/),
+			taskId: "board-id",
+			taskCreatedAt: 1,
+			expectedRevision: 3,
+			requireExactRevision: true,
+		};
+		expect(f.execute).toHaveBeenCalledExactlyOnceWith(
+			{ projectId: "saved", projectPath: f.project.repoPath },
+			command,
+		);
+		f.get.mockResolvedValue({ command, status: "completed" });
+		f.state.revision++;
+		expect(await f.adapter.action("saved", req)).toEqual({ ok: true });
+		await expect(f.adapter.action("saved", { ...req, kind: "stop" })).rejects.toThrow();
+		expect(f.execute).toHaveBeenCalledTimes(1);
+		f.get.mockResolvedValue({ command, status: "pending" });
+		await f.adapter.action("saved", req);
+		expect(f.execute).toHaveBeenCalledTimes(2);
+		f.assertPhone.mockImplementation(() => {
+			throw new Error("phone expired");
+		});
+		await expect(f.adapter.action("saved", req)).rejects.toThrow("phone expired");
+		expect(f.execute).toHaveBeenCalledTimes(2);
+	});
+	it("fences stale revisions, replacement cards, migrated scope, missing projects and shutdown", async () => {
+		const f = fixture();
+		const req = await f.startRequest();
+		f.loadProject.mockResolvedValueOnce({ ...f.project, projectId: "other" });
+		await expect(f.adapter.action("other", req)).rejects.toThrow();
+		f.state.revision++;
+		await expect(f.adapter.action("saved", req)).rejects.toThrow();
+		f.state.revision--;
+		f.state.board.columns[0].cards[0].createdAt++;
+		await expect(f.adapter.action("saved", req)).rejects.toThrow();
+		await expect(f.adapter.snapshot("saved", { ...f.project, repoPath: "/old" })).rejects.toThrow();
+		await expect(f.adapter.snapshot("unknown")).rejects.toThrow();
+		f.state.availability = { status: "unavailable", reason: "missing" };
+		await expect(f.snapshot()).rejects.toThrow();
+		f.isClosing.mockReturnValue(true);
+		await expect(f.snapshot()).rejects.toThrow();
+		expect(f.execute).not.toHaveBeenCalled();
+	});
+	it("serializes competing enables before loading scope or binding and rejects stale generations", async () => {
+		const f = fixture();
+		const input = {
+			projectId: "saved",
+			port: 0,
+			origin: "https://first.example.com",
+			generation: f.management.status().generation,
+		};
+		try {
+			const results = await Promise.allSettled([
+				f.management.enable(input),
+				f.management.enable({ ...input, origin: "https://other.example.com", projectId: "other" }),
+			]);
+			expect(results.map((r) => r.status)).toEqual(["fulfilled", "rejected"]);
+			expect(f.loadProject).toHaveBeenCalledExactlyOnceWith("saved");
+			const status = f.management.status();
+			expect(status.origin).toBe(input.origin);
+			await expect(f.management.pair(status)).resolves.toMatchObject({ url: expect.stringContaining(input.origin) });
+			const pairedGeneration = f.management.status().generation;
+			await f.withProjectChange("saved", async () => {
+				expect(f.management.status().enabled).toBe(false);
+			});
+			await expect(f.management.pair({ generation: pairedGeneration })).rejects.toThrow();
+		} finally {
+			await f.shutdown();
+		}
+	});
+	it("rejects actions that were waiting for the board when the desktop revoked access", async () => {
+		const f = fixture();
+		const req = await f.startRequest();
+		f.get.mockImplementationOnce(async () => {
+			await f.management.revoke({ generation: f.management.status().generation });
+			return null;
+		});
+		await expect(f.adapter.action("saved", req)).rejects.toThrow();
+		expect(f.execute).not.toHaveBeenCalled();
+	});
+});

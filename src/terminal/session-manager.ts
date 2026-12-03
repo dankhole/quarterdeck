@@ -727,12 +727,13 @@ export class TerminalSessionManager implements TerminalSessionService {
 		timeoutMs = 3_000,
 		sessionInstanceId?: string,
 	): Promise<StopTaskSessionResult> {
-		this.clearStartupRecoveryRequirement(taskId);
 		const startedAt = Date.now();
 		this.record("session.stop_requested", { waitForExit: true, timeoutMs }, taskId, {
 			sessionInstanceId,
 		});
-		const result = await this.lifecycle.stopTaskSessionAndWaitForExit(taskId, timeoutMs, sessionInstanceId);
+		const result = await this.lifecycle.stopTaskSessionAndWaitForExit(taskId, timeoutMs, sessionInstanceId, {
+			onStopAdmitted: () => this.clearStartupRecoveryRequirement(taskId),
+		});
 		const timedOut = result.outcome === "timed_out";
 		this.record(
 			timedOut ? "session.stop_wait_timed_out" : "session.stop_wait_completed",

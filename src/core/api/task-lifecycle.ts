@@ -23,6 +23,7 @@ const taskIdentitySchema = {
 export const runtimeTaskLifecycleCommandSchema = z.discriminatedUnion("kind", [
 	z.object({
 		kind: z.literal("start"),
+		requireExactRevision: z.literal(true).optional(),
 		...taskIdentitySchema,
 		expectedRevision: expectedRevisionSchema,
 		...geometrySchema,

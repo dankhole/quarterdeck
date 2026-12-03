@@ -1,3 +1,4 @@
+import type { createCompanionRuntime } from "../companion/runtime";
 import type {
 	RuntimeAutoMergedFilesRequest,
 	RuntimeAutoMergedFilesResponse,
@@ -118,6 +119,7 @@ export interface RuntimeTrpcProjectScope {
 }
 
 export interface RuntimeTrpcContext {
+	companion?: ReturnType<typeof createCompanionRuntime>["management"];
 	runProjectOperation: <T>(
 		scope: RuntimeTrpcProjectScope,
 		operation: () => Promise<T>,

@@ -320,6 +320,21 @@ export class TaskExecutionOwnershipService {
 			if (stopped.didExit) await this.commitStoppedOwner(scope, ownership);
 			return stopped;
 		}
+		// A handoff can replace the phone/renderer-observed PTY before Stop obtains
+		// task-resource admission. Never interrupt its replacement's structured turn.
+		if (
+			nativeSessionInstanceId &&
+			(ownership.ownerSessionInstanceId !== nativeSessionInstanceId ||
+				(structuredOwner && structuredOwner.context.ownerSessionInstanceId !== nativeSessionInstanceId))
+		) {
+			return {
+				summary: manager.store.getSummary(taskId),
+				requestedSessionInstanceId: nativeSessionInstanceId,
+				didExit: false,
+				outcome: "failed",
+				error: "The observed session is no longer current.",
+			};
+		}
 		if (!ownership.ownerProcess && !structuredOwner) {
 			if (ownership.state === "native_tui") {
 				return {

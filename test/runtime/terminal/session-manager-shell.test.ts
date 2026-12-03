@@ -377,6 +377,11 @@ describe("TerminalSessionManager shell sessions", () => {
 		const manager = new TerminalSessionManager(new InMemorySessionSummaryStore());
 		const starting = manager.startShellSession({ taskId: "shell-1", cwd: "/tmp/project", binary: "/bin/sh" });
 		await spawned.promise;
+		// A timed-out fenced Stop cannot cancel a replacement that has not published its identity yet.
+		await expect(manager.stopTaskSessionAndWaitForExit("shell-1", 1, "obsolete")).resolves.toMatchObject({
+			didExit: false,
+			outcome: "timed_out",
+		});
 		const stopping = manager.stopTaskSessionAndWaitForExit("shell-1");
 		expect(spawnedSessions[0]?.stop).not.toHaveBeenCalled();
 		registration.resolve();

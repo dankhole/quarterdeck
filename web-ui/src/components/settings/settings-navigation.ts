@@ -10,6 +10,7 @@ export type SettingsCategoryId =
 	| "task-creation"
 	| "shortcuts"
 	| "runtime-environment"
+	| "remote-companion"
 	| "diagnostics"
 	| "troubleshooting";
 
@@ -37,6 +38,7 @@ const CATEGORIES: readonly SettingsCategory[] = [
 	{ id: "task-creation", title: "Task creation", scope: "project" },
 	{ id: "shortcuts", title: "Command shortcuts", scope: "project" },
 	{ id: "runtime-environment", title: "Runtime environment", scope: "desktop" },
+	{ id: "remote-companion", title: "Remote companion", scope: "desktop" },
 	{ id: "diagnostics", title: "Diagnostics & AI setup", scope: "tools" },
 	{ id: "troubleshooting", title: "Troubleshooting", scope: "tools" },
 ];
@@ -84,7 +86,7 @@ export function getSettingsScopeDescription(scope: SettingsCategoryScope, projec
 		case "project":
 			return `Applies only to ${projectName}. Other projects are unchanged.`;
 		case "desktop":
-			return "Launch preferences for this desktop app only. Changes save immediately, separately from Save changes.";
+			return "Changes made here save immediately, separately from Save changes.";
 		case "tools":
 			return "Setup guidance and troubleshooting tools. Each action explains its scope and takes effect immediately, not through Save changes.";
 	}

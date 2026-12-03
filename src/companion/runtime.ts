@@ -1,0 +1,249 @@
+import { createHash } from "node:crypto";
+import { basename } from "node:path";
+import { deriveTaskIndicatorState, KeyedOperationCoordinator, type RuntimeProjectStateResponse } from "../core";
+import type { ProjectTaskLifecycleService } from "../server/project-task-lifecycle-service";
+import type { ProjectTaskLifecycleOperationStore } from "../state";
+import type { RuntimeTrpcContext } from "../trpc/app-router-context";
+import { CompanionGateway } from "./gateway";
+import type { CompanionCommand } from "./gateway-http";
+
+interface Project {
+	projectId: string;
+	repoPath: string;
+	displayName?: string;
+}
+interface Dependencies {
+	loadProject(id: string): Promise<Project | null>;
+	runProjectOperation: RuntimeTrpcContext["runProjectOperation"];
+	loadState(id: string): Promise<RuntimeProjectStateResponse>;
+	lifecycle: { execute(...args: Parameters<ProjectTaskLifecycleService["execute"]>): Promise<{ ok: boolean }> };
+	operationStore: {
+		get(
+			...args: Parameters<ProjectTaskLifecycleOperationStore["get"]>
+		): Promise<Pick<
+			NonNullable<Awaited<ReturnType<ProjectTaskLifecycleOperationStore["get"]>>>,
+			"command" | "status"
+		> | null>;
+	};
+	isClosing(): boolean;
+}
+
+function digest(parts: unknown[]) {
+	return createHash("sha256").update(JSON.stringify(parts)).digest("base64url");
+}
+
+// Never resolve a phone ID as a runtime task ID. Bind it to the observed card incarnation and location.
+function phoneId(project: Project, taskId: string, createdAt: number, revision: number, session: string | null) {
+	return digest([project.projectId, project.repoPath, taskId, createdAt, revision, session]);
+}
+
+function sessionAlias(project: Project, taskId: string, session: string | null | undefined) {
+	return session ? digest(["session", project.projectId, project.repoPath, taskId, session]) : null;
+}
+
+function visibleTasks(project: Project, state: RuntimeProjectStateResponse) {
+	return state.board.columns
+		.filter((column) => column.id !== "trash")
+		.flatMap((column) =>
+			column.cards.map((card) => {
+				const summary = state.sessions[card.id];
+				const unstarted = column.id === "review" && card.unstarted === true;
+				const sessionInstanceId = summary?.sessionInstanceId ?? null;
+				const status = unstarted
+					? "unstarted"
+					: summary
+						? deriveTaskIndicatorState(summary).publicStatus
+						: column.id;
+				const progress = status === "running" ? summary?.progressMessage?.trim() : null;
+				const completed = summary?.latestHookActivity?.finalMessage || summary?.completedResponses.at(-1)?.text;
+				return {
+					card,
+					rawSession: sessionInstanceId,
+					view: {
+						id: phoneId(project, card.id, card.createdAt, state.revision, sessionInstanceId),
+						title: card.title?.trim().slice(0, 200) || "Untitled task",
+						state: status,
+						preview: unstarted ? null : (progress || completed)?.slice(0, 500) || null,
+						sessionInstanceId: sessionAlias(project, card.id, sessionInstanceId),
+						canStart: unstarted && !sessionInstanceId && summary?.pid == null,
+						canStop: !unstarted && !!sessionInstanceId && summary?.pid != null,
+					},
+				};
+			}),
+		);
+}
+
+export function createCompanionRuntime(deps: Dependencies) {
+	let epoch = 0;
+	let closing = false;
+	const coordinator = new KeyedOperationCoordinator();
+	const serialize = <T>(operation: () => Promise<T>) => coordinator.run("companion", operation);
+	function assertCurrent(expected: number) {
+		if (expected !== epoch || closing || deps.isClosing()) throw new Error("Companion request expired.");
+	}
+	async function withProject<T>(
+		id: string,
+		work: (project: Project, check: () => void) => Promise<T>,
+		bound?: Project | null,
+	) {
+		const expected = epoch;
+		const check = () => assertCurrent(expected);
+		check();
+		const project = await deps.loadProject(id);
+		if (
+			project?.projectId !== id ||
+			(bound !== undefined && (!bound || bound.projectId !== id || project.repoPath !== bound.repoPath))
+		)
+			throw new Error("Unknown companion project.");
+		return deps.runProjectOperation({ projectId: id, projectPath: project.repoPath }, async () => {
+			check();
+			return work(project, check);
+		});
+	}
+	async function read(project: Project) {
+		const state = await deps.loadState(project.projectId);
+		if (state.availability?.status !== "available" || state.repoPath !== project.repoPath)
+			throw new Error("Project unavailable.");
+		return { state, tasks: visibleTasks(project, state) };
+	}
+	const adapter = {
+		snapshot: (id: string, bound?: Project | null) =>
+			withProject(
+				id,
+				async (project, check) => {
+					const { tasks } = await read(project);
+					check();
+					return {
+						projectName: project.displayName || basename(project.repoPath) || "Project",
+						tasks: tasks.map((task) => task.view),
+					};
+				},
+				bound,
+			),
+		action: (id: string, request: CompanionCommand, assertPhone: () => void, bound?: Project | null) =>
+			withProject(
+				id,
+				async (project, check) => {
+					const scope = { projectId: id, projectPath: project.repoPath };
+					const operationId = `companion:${digest([request.operationId])}`;
+					const prior = await deps.operationStore.get(scope, operationId);
+					check();
+					if (prior) {
+						const c = prior.command;
+						if (
+							(c.kind !== "start" && c.kind !== "stop") ||
+							c.kind !== request.kind ||
+							sessionAlias(project, c.taskId, c.kind === "stop" ? c.sessionInstanceId : null) !==
+								request.sessionInstanceId ||
+							phoneId(
+								project,
+								c.taskId,
+								c.taskCreatedAt,
+								c.expectedRevision,
+								c.kind === "stop" ? (c.sessionInstanceId ?? null) : null,
+							) !== request.taskId
+						)
+							throw new Error("Operation conflict.");
+						if (prior.status === "pending") {
+							// Same command fingerprint joins an in-flight operation; a retry never synthesizes a new revision.
+							assertPhone();
+							if (!(await deps.lifecycle.execute(scope, c)).ok)
+								throw new Error("Task action was not completed.");
+						} else if (prior.status !== "completed" && prior.status !== "completed_with_warning")
+							throw new Error("Task action was not completed.");
+						return { ok: true };
+					}
+					const { state, tasks } = await read(project);
+					const task = tasks.find((t) => t.view.id === request.taskId);
+					check();
+					if (!task) throw new Error("Task no longer available.");
+					if (
+						task.view.sessionInstanceId !== request.sessionInstanceId ||
+						!(request.kind === "start" ? task.view.canStart : task.view.canStop)
+					)
+						throw new Error("Action no longer available.");
+					const identity = {
+						operationId,
+						taskId: task.card.id,
+						taskCreatedAt: task.card.createdAt,
+						expectedRevision: state.revision,
+					};
+					// After admission, Stop targets this exact session even if unrelated board edits commit.
+					assertPhone();
+					const result = await deps.lifecycle.execute(
+						scope,
+						request.kind === "start"
+							? { ...identity, kind: "start", requireExactRevision: true }
+							: { ...identity, kind: "stop", sessionInstanceId: task.rawSession },
+					);
+					if (!result.ok) throw new Error("Task action was not completed.");
+					return { ok: true };
+				},
+				bound,
+			),
+	};
+	let sharedProject: Project | null = null;
+	const gateway = new CompanionGateway({
+		snapshot: (id) => adapter.snapshot(id, sharedProject),
+		action: (id, request, assertPhone) => adapter.action(id, request, assertPhone, sharedProject),
+	});
+	const fenceManagement = (input: { generation: string }) => {
+		assertCurrent(epoch);
+		if (input.generation !== gateway.status().generation)
+			throw new Error("Companion settings changed. Refresh and try again.");
+		epoch++;
+	};
+	const management = {
+		status: () => gateway.status(),
+		enable: (input: Parameters<CompanionGateway["enable"]>[0]) =>
+			serialize(async () => {
+				fenceManagement(input);
+				return withProject(input.projectId, async (project, check) => {
+					const status = await gateway.enable(input);
+					check();
+					sharedProject = project;
+					return status;
+				});
+			}),
+		pair: (input: { generation: string }) =>
+			serialize(async () => {
+				fenceManagement(input);
+				if (!sharedProject) throw new Error("Companion disabled.");
+				return withProject(sharedProject.projectId, async () => gateway.pair(input), sharedProject);
+			}),
+		revoke: (input: { generation: string }) =>
+			serialize(async () => {
+				fenceManagement(input);
+				await gateway.revoke(input);
+				return gateway.status();
+			}),
+		disable: (input: { generation: string }) =>
+			serialize(async () => {
+				fenceManagement(input);
+				await gateway.disable(input);
+				sharedProject = null;
+				return gateway.status();
+			}),
+	};
+	const shutdown = async () => {
+		closing = true;
+		epoch++;
+		await serialize(async () => {
+			sharedProject = null;
+			await gateway.shutdown();
+		});
+	};
+	// Acquire management before exclusive project admission (the same order as Enable).
+	// Index IDs may be reused when a folder is removed and later re-added.
+	function withProjectChange<T>(projectId: string, work: () => Promise<T>) {
+		return serialize(async () => {
+			if (sharedProject?.projectId === projectId) {
+				epoch++;
+				sharedProject = null;
+				await gateway.shutdown();
+			}
+			return work();
+		});
+	}
+	return { adapter, management, shutdown, withProjectChange };
+}

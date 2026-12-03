@@ -13,6 +13,7 @@ import {
 	TroubleshootingSection,
 } from "@/components/settings/general-sections";
 import { PromptShortcutDefaultsSection } from "@/components/settings/prompt-shortcut-defaults-section";
+import { RemoteCompanionSection } from "@/components/settings/remote-companion-section";
 import {
 	getSettingsCategory,
 	getSettingsNavigationGroups,
@@ -179,6 +180,12 @@ function SettingsDialogSession({
 			<ProjectSettingsEmptyState projectId={projectId} reason={destinationError} />
 		),
 		"runtime-environment": <DesktopEnvironmentSection open />,
+		"remote-companion": selectedCategory === "remote-companion" && (
+			<RemoteCompanionSection
+				projectId={canEditProject && !scopeChanged ? projectId : null}
+				projectName={projectName}
+			/>
+		),
 		diagnostics: (
 			<>
 				<DiagnosticsSection />

@@ -486,20 +486,24 @@ export class ProjectTaskLifecycleService {
 			return await this.finish(scope, operation, precondition.failure);
 		}
 		operation = await this.setPhase(scope, operation, "board_transition");
-		const moveResult = await this.executeBoardWithSemanticRebase(scope, {
-			commandId: getStepCommandId(command.operationId, "move"),
-			expectedRevision: command.expectedRevision,
-			command: {
-				kind: "move_task",
-				taskId: command.taskId,
-				sourceColumnId: "review",
-				expectedUnstarted: true,
-				targetColumnId: "in_progress",
-				targetIndex: 0,
-				updatedAt: operation.requestedAt,
+		const moveResult = await this.executeBoardWithSemanticRebase(
+			scope,
+			{
+				commandId: getStepCommandId(command.operationId, "move"),
+				expectedRevision: command.expectedRevision,
+				command: {
+					kind: "move_task",
+					taskId: command.taskId,
+					sourceColumnId: "review",
+					expectedUnstarted: true,
+					targetColumnId: "in_progress",
+					targetIndex: 0,
+					updatedAt: operation.requestedAt,
+				},
+				taskCreatedAt: command.taskCreatedAt,
 			},
-			taskCreatedAt: command.taskCreatedAt,
-		});
+			command.requireExactRevision,
+		);
 		if (!moveResult.acceptedChange) {
 			return await this.finish(scope, operation, {
 				status: "failed",
@@ -1270,7 +1274,9 @@ export class ProjectTaskLifecycleService {
 	private async executeBoardWithSemanticRebase(
 		scope: ProjectBoardCommandScope,
 		input: Parameters<ProjectBoardCommandService["execute"]>[1] & { taskCreatedAt: number },
+		requireExactRevision = false,
 	) {
+		if (requireExactRevision) return await this.executeBoard(scope, input);
 		let candidate = input;
 		let retryCount = 0;
 		while (true) {

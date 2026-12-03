@@ -1278,6 +1278,8 @@ describe("TerminalSessionManager ordering invariants", () => {
 			prompt: "Fix the bug",
 		});
 
+		const before = manager.store.update("task-stale-stop", { startupRecoveryRequired: true });
+		const update = vi.spyOn(manager.store, "update");
 		const result = await manager.stopTaskSessionAndWaitForExit("task-stale-stop", 1_000, "replaced-session-instance");
 
 		expect(result).toMatchObject({
@@ -1288,7 +1290,25 @@ describe("TerminalSessionManager ordering invariants", () => {
 		expect(result.error).toContain("replaced");
 		expect(summary.sessionInstanceId).not.toBe("replaced-session-instance");
 		expect(spawnedSessions[0]?.stop).not.toHaveBeenCalled();
-		expect(manager.store.getSummary("task-stale-stop")?.pid).toBe(111);
+		expect(update).not.toHaveBeenCalled();
+		expect(manager.store.getSummary("task-stale-stop")).toEqual(before);
+	});
+
+	it("only clears a processless replacement's recovery flag for an admitted stop", async () => {
+		const store = new InMemorySessionSummaryStore();
+		const manager = new TerminalSessionManager(store);
+		store.ensureEntry("task-1");
+		const before = store.update("task-1", { sessionInstanceId: "replacement", startupRecoveryRequired: true });
+		await expect(manager.stopTaskSessionAndWaitForExit("task-1", 1_000, "obsolete")).resolves.toMatchObject({
+			didExit: false,
+			outcome: "failed",
+		});
+		expect(store.getSummary("task-1")).toEqual(before);
+		await expect(manager.stopTaskSessionAndWaitForExit("task-1", 1_000, "replacement")).resolves.toMatchObject({
+			didExit: true,
+			outcome: "not_running",
+			summary: { startupRecoveryRequired: false },
+		});
 	});
 
 	it("reports a clean exit only after the exact stopped PTY exits", async () => {
@@ -1307,7 +1327,9 @@ describe("TerminalSessionManager ordering invariants", () => {
 			throw new Error("Expected a session instance id.");
 		}
 
+		manager.store.update("task-clean-stop", { startupRecoveryRequired: true });
 		const stopped = manager.stopTaskSessionAndWaitForExit("task-clean-stop", 1_000, summary.sessionInstanceId);
+		expect(manager.store.getSummary("task-clean-stop")?.startupRecoveryRequired).toBe(false);
 		expect(spawnedSessions[0]?.stop).toHaveBeenCalledOnce();
 		spawnedSessions[0]?.triggerExit(0);
 

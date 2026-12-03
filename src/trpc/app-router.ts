@@ -1,7 +1,7 @@
 // Defines the typed TRPC boundary between the browser and the local runtime.
 // Keep request and response contracts plus project-scoped procedures here,
 // and delegate domain behavior to runtime-api.ts and lower-level services.
-import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
+import { type inferRouterInputs, type inferRouterOutputs, TRPCError } from "@trpc/server";
 import { z } from "zod";
 import {
 	runtimeClearTrashRequestSchema,
@@ -64,7 +64,28 @@ import { taskImagesRouter } from "./task-images-router";
 // Re-export context types for consumers.
 export type { RuntimeTrpcContext, RuntimeTrpcProjectScope } from "./app-router-context";
 
+// The HTTP admission boundary requires a desktop credential for every runtime.* route.
+const companionProcedure = t.procedure.use(({ ctx, next }) => {
+	if (!ctx.companion) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Companion unavailable." });
+	return next({ ctx: { companion: ctx.companion } });
+});
+const companionChange = z.strictObject({ generation: z.string().min(1).max(128) });
 const runtimeRouter = t.router({
+	companionStatus: companionProcedure.query(({ ctx }) => ctx.companion.status()),
+	companionEnable: companionProcedure
+		.input(
+			companionChange.extend({
+				origin: z.string().max(2048),
+				port: z.number().int().min(1024).max(65535),
+				projectId: z.string().min(1).max(256),
+			}),
+		)
+		.mutation(({ ctx, input }) => ctx.companion.enable(input)),
+	companionPair: companionProcedure.input(companionChange).mutation(({ ctx, input }) => ctx.companion.pair(input)),
+	companionRevoke: companionProcedure.input(companionChange).mutation(({ ctx, input }) => ctx.companion.revoke(input)),
+	companionDisable: companionProcedure
+		.input(companionChange)
+		.mutation(({ ctx, input }) => ctx.companion.disable(input)),
 	getUiPreferences: t.procedure
 		.output(runtimeUiPreferencesSchema)
 		.query(({ ctx }) => ctx.runtimeApi.getUiPreferences()),
