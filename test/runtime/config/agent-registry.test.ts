@@ -912,7 +912,7 @@ describe("agent-registry", () => {
 		},
 	);
 
-	it.each(["1.6.1", "1.6.0-rc.1", "1.6.0+custom"])("rejects untested Pi release %s", async (version) => {
+	it.each(["1.6.1", "1.7.1", "1.7.0-rc.1", "1.7.0+custom"])("rejects untested Pi release %s", async (version) => {
 		commandDiscoveryMocks.isBinaryAvailableOnPath.mockImplementation((binary: string) => binary === "pi");
 		childProcessMocks.execFile.mockImplementation((_binary: string, args: string[], ...rest: unknown[]) => {
 			const callback = readExecFileCallback(rest);
