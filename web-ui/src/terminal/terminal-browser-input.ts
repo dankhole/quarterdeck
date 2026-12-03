@@ -65,6 +65,7 @@ export class TerminalBrowserInput {
 			event.preventDefault();
 			event.stopPropagation();
 			if (action.kind === "copy") void copyText(terminal.getSelection());
+			if (action.kind === "select-all") terminal.selectAll();
 			if (action.kind === "send") terminal.input(action.data);
 			return false;
 		});

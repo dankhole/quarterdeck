@@ -7,6 +7,21 @@ function items(template: MenuItemConstructorOptions[]): MenuItemConstructorOptio
 }
 
 describe("native menus", () => {
+	it("keeps Select All in the Windows menu but leaves Ctrl+A to the focused renderer", () => {
+		const actions = {
+			appName: "Quarterdeck",
+			productReady: true,
+			updateGuidanceAvailable: false,
+			dispatch: vi.fn(),
+			showUpdateGuidance: vi.fn(),
+			reloadWindow: vi.fn(),
+		};
+		expect(items(desktopMenuTemplate({ ...actions, platform: "win32" }))).toContainEqual({
+			role: "selectAll",
+			registerAccelerator: false,
+		});
+		expect(items(desktopMenuTemplate({ ...actions, platform: "darwin" }))).toContainEqual({ role: "selectAll" });
+	});
 	it.each(["darwin", "win32"] as const)("never offers a standalone browser action on %s", (platform) => {
 		const flattened = items(
 			desktopMenuTemplate({

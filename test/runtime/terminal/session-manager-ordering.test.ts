@@ -327,6 +327,25 @@ describe("TerminalSessionManager ordering invariants", () => {
 		vi.useRealTimers();
 	});
 
+	it.each(["pi", "codex", "claude"] as const)(
+		"selects the bundled Windows console only for Pi (%s)",
+		async (agentId) => {
+			setupMockPtySpawn();
+			const manager = new TerminalSessionManager(new InMemorySessionSummaryStore());
+			await manager.startTaskSession({
+				taskId: "console-backend",
+				agentId,
+				binary: agentId,
+				args: [],
+				cwd: "/tmp/test",
+				prompt: "",
+			});
+			expect(ptySessionSpawnMock).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ useBundledConpty: process.platform === "win32" && agentId === "pi" }),
+			);
+		},
+	);
+
 	it.each([undefined, "inherit", "auto_review", "dangerously_bypass", "user"] as const)(
 		"requires a rendered human approval unless the Codex launch selects user (reviewer: %s)",
 		async (codexApprovalsReviewer) => {

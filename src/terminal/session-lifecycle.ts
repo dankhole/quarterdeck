@@ -205,6 +205,8 @@ export async function spawnTaskSession(
 		session = PtySession.spawn({
 			binary: commandBinary,
 			args: commandArgs,
+			// System ConPTY can drop Pi's mouse setup, which precedes raw input mode.
+			useBundledConpty: process.platform === "win32" && request.agentId === "pi",
 			cwd: request.cwd,
 			env,
 			cols,

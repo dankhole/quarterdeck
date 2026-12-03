@@ -10,7 +10,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { PromptShortcut, RuntimeProjectShortcut } from "@/runtime/types";
 import type { OpenTargetId, OpenTargetOption } from "@/utils/open-targets";
-import { isMacPlatform } from "@/utils/platform";
+import { isMacPlatform, modifierKeyLabel } from "@/utils/platform";
 
 type SettingsSection = "shortcuts";
 type CreateShortcutResult = { ok: boolean; message?: string };
@@ -202,7 +202,7 @@ export function TopBar({
 					</Tooltip>
 				) : null}
 				{onOpenDiagnostics ? (
-					<Tooltip side="bottom" content="Diagnostics (⌘⇧D)">
+					<Tooltip side="bottom" content={`Diagnostics (${modifierKeyLabel}+Shift+D)`}>
 						<Button
 							variant="ghost"
 							size="sm"

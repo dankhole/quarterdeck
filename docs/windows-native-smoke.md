@@ -44,6 +44,10 @@ That command fails immediately off Windows. It runs the packaged CLI smoke plus 
 - graceful source, development-wrapper, and packaged-CLI shutdown through the parent stdin control pipe; and
 - private Windows DACLs on the managed-process registry/record, runtime descriptor/token, journal directory/segments/manifest, and an exported bundle under a configured state home and custom output path. Inspected roots must be protected, and effective file ACLs may grant access only to the current user and LocalSystem.
 
+## Fullscreen mouse coverage limit
+
+The packaged terminal-input smoke enables raw input before requesting mouse tracking. Pi 1.6.0 writes the initial fullscreen mouse requests before enabling raw and VT input. An isolated Windows test with the packaged Node and system ConPTY reproduced the distinction: with Pi’s ordering, alternate-screen and bracketed-paste requests reached the host, but the mouse-tracking and SGR encoding requests did not. Reversing the order restored them. A directly injected mouse press/release can still reach the child in the failing case, so a round trip alone does not prove that xterm will send clicks. The separate bundled-ConPTY smoke models Pi’s ordering, answers the terminal’s device-attributes query, and requires both host-observed mouse modes and an exact press/release receipt. It does not exercise the question extension or a physical click in Electron. Do not force mouse tracking in the renderer just because the task uses Pi; the same PTY can return to a subprocess or regular terminal mode.
+
 ## Manual physical Ctrl+V acceptance
 
 Run only on an explicitly chosen disposable, interactive Windows VM or test desktop, as a non-admin, with clipboard history, sync and VM/RDP clipboard sharing disabled. Do not run on a daily-use workstation or in CI. This replaces the disposable desktop's clipboard with synthetic text; no clipboard operations are automated by Agent Lab.

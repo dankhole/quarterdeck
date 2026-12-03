@@ -104,6 +104,82 @@ terminal.onExit(({exitCode}) => {
 });
 `;
 
+// Match Pi's fullscreen entry order: request mouse modes before switching stdin
+// to raw input. Keep this separate from the default/system ConPTY smoke above.
+const windowsBundledConptyMouseSmoke = String.raw`
+const { spawn } = require('node-pty');
+const enter = '\x1b[?1049h\x1b[?7l\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1004h\x1b[?1006h\x1b[2J\x1b[H\x1b[?25l';
+const input = '\x1b[<0;7;8M\x1b[<0;7;8m';
+const expectedHex = Buffer.from(input).toString('hex');
+const ready = 'quarterdeck-mouse-ready';
+const receipt = 'quarterdeck-bundled-conpty-mouse-ok';
+const child = [
+  'setTimeout(() => process.exit(3), 6000);',
+  'setTimeout(() => {',
+  '  process.stdout.write(' + JSON.stringify(enter) + ');',
+  '  process.stdin.setRawMode(true);',
+  '  let received = "";',
+  '  process.stdin.on("data", (data) => {',
+  '    received += data.toString("hex");',
+  '    if (!' + JSON.stringify(expectedHex) + '.startsWith(received)) process.exit(2);',
+  '    if (received === ' + JSON.stringify(expectedHex) + ') {',
+  '      process.stdout.write(' + JSON.stringify(receipt) + ', () => process.exit(0));',
+  '    }',
+  '  });',
+  '  process.stdout.write(' + JSON.stringify(ready) + ');',
+  '}, 150);',
+].join('\n');
+const terminal = spawn(process.execPath, ['-e', child], {
+  name: 'xterm-256color', cols: 120, rows: 24, cwd: process.cwd(), env: process.env,
+  useConptyDll: true,
+});
+let output = '';
+let answered = false;
+let sent = false;
+let failure;
+function fail(reason) {
+  if (failure) return;
+  failure = reason;
+  console.error('Windows bundled ConPTY mouse smoke: ' + reason);
+  // Only terminate the owned synthetic PTY. Its child also has a watchdog.
+  setTimeout(() => process.exit(1), 1000);
+  terminal.destroy();
+}
+const timer = setTimeout(() => fail('timed out awaiting DA, mouse modes, or input receipt'), 7500);
+terminal.onData((data) => {
+  output += data;
+  if (!answered && output.includes('\x1b[c')) {
+    answered = true;
+    terminal.write('\x1b[?1;2c');
+  }
+  const readyAt = output.indexOf(ready);
+  if (sent || failure || readyAt < 0) return;
+  const modes = new Map();
+  for (const [, params, state] of output.slice(0, readyAt).matchAll(/\x1b\[\?([0-9;]+)([hl])/g)) {
+    for (const mode of params.split(';')) modes.set(mode, state);
+  }
+  if (['1049', '1000', '1002', '1003', '1006'].some((mode) => modes.get(mode) !== 'h')) {
+    fail('missing fullscreen or SGR mouse modes before READY');
+    return;
+  }
+  sent = true;
+  terminal.write(input);
+});
+terminal.onExit(({exitCode}) => {
+  clearTimeout(timer);
+  if (failure) process.exit(1);
+  if (exitCode !== 0 || !answered || !sent || !output.includes(receipt)) {
+    console.error('Windows bundled ConPTY mouse smoke: no DA or exact press/release receipt (child exit ' + exitCode + ')');
+    process.exit(1);
+  }
+  // Match PtySession's bundled ConPTY exit cleanup. A dependency update that
+  // changes this internal shape must be checked before shipping it.
+  terminal._agent.inSocket.destroy();
+  terminal._agent._conoutSocketWorker.dispose();
+  console.log(receipt);
+});
+`;
+
 export async function verifyRuntime(runtimePath) {
 	const manifest = JSON.parse(await readFile(join(runtimePath, "bundle-manifest.json"), "utf8"));
 	requireNativeDesktopTarget(manifest.arch);
@@ -182,6 +258,12 @@ export async function verifyRuntime(runtimePath) {
 		}).stdout.trim();
 		if (inputOutput !== "quarterdeck-windows-terminal-input-ok")
 			throw new Error("Bundled Windows PTY did not pass its terminal input smoke check.");
+		const mouseOutput = run(nodeBin, ["-e", windowsBundledConptyMouseSmoke], {
+			...options,
+			stdio: ["ignore", "pipe", "inherit"],
+		}).stdout.trim();
+		if (mouseOutput !== "quarterdeck-bundled-conpty-mouse-ok")
+			throw new Error("Bundled ConPTY did not pass its Windows fullscreen mouse smoke check.");
 	}
 	return manifest;
 }

@@ -12,6 +12,7 @@ export type TerminalKeyAction =
 	| { kind: "pass" }
 	| { kind: "consume" }
 	| { kind: "copy" }
+	| { kind: "select-all" }
 	| { kind: "send"; data: string };
 
 // Host editing conventions, deliberately separate from provider protocol support.
@@ -23,6 +24,11 @@ const MAC_EDITING_KEYS: Readonly<Record<string, string>> = {
 
 export function resolveTerminalKey(event: KeyboardEvent, context: TerminalKeyContext): TerminalKeyAction {
 	if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return { kind: "pass" };
+	// Keep Cmd+A on xterm's macOS path. On Windows, Shift reserves the terminal's Ctrl+A byte.
+	if (!context.isMac && event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === "a") {
+		if (event.type !== "keydown") return { kind: "consume" };
+		return event.shiftKey ? { kind: "send", data: "\u0001" } : { kind: "select-all" };
+	}
 	let data: string | undefined;
 	if (event.key === "Enter" && event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) {
 		data = "\n";

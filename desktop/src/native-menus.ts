@@ -82,7 +82,8 @@ export function desktopMenuTemplate(actions: DesktopMenuActions): MenuItemConstr
 				{ role: "cut" },
 				{ role: "copy" },
 				{ role: "paste" },
-				{ role: "selectAll" },
+				// Let the focused renderer handle Ctrl+A on Windows (terminal, editor, or text field).
+				mac ? { role: "selectAll" } : { role: "selectAll", registerAccelerator: false },
 			],
 		},
 		{

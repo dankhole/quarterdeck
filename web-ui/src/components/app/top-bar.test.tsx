@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TopBar } from "@/components/app/top-bar";
+import { DiagnosticsSection } from "@/components/settings/general-sections";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { OpenTargetOption } from "@/utils/open-targets";
 
@@ -316,6 +317,22 @@ describe("TopBar script shortcut onboarding", () => {
 		expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(label);
 		await act(async () => button?.click());
 		expect(onToggleTerminal).toHaveBeenCalledTimes(1);
+	});
+
+	it("shows the Windows Diagnostics shortcut in the toolbar and Settings", async () => {
+		await act(async () => {
+			root.render(
+				<TooltipProvider>
+					<TopBar onOpenDiagnostics={vi.fn()} />
+					<DiagnosticsSection />
+				</TooltipProvider>,
+			);
+		});
+		const button = container.querySelector<HTMLButtonElement>('[aria-label="Open diagnostics"]');
+		expect(button).toBeInstanceOf(HTMLButtonElement);
+		await act(async () => button?.focus());
+		expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("Diagnostics (Ctrl+Shift+D)");
+		expect(container.querySelector("kbd")?.textContent).toBe("Ctrl+Shift+D");
 	});
 
 	it("keeps terminal and conversation actions without manual agent terminal re-sync", async () => {

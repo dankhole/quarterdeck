@@ -12,7 +12,7 @@ vi.mock("@/utils/platform", () => ({
 	},
 }));
 
-describe("TerminalViewport copy keys", () => {
+describe("TerminalViewport input keys", () => {
 	let viewport: TerminalViewport;
 	let terminal: Terminal;
 	let handleKey: (event: KeyboardEvent) => boolean;
@@ -65,6 +65,40 @@ describe("TerminalViewport copy keys", () => {
 	function copyKey(init: KeyboardEventInit = {}, type = "keydown"): KeyboardEvent {
 		return new KeyboardEvent(type, { key: "c", metaKey: true, cancelable: true, ...init });
 	}
+
+	it("selects terminal output locally on Windows Ctrl+A, even with provider mouse tracking", () => {
+		platform.isMac = false;
+		const selectAll = vi.spyOn(terminal, "selectAll").mockImplementation(() => {});
+		for (const type of ["keydown", "keypress", "keyup"]) {
+			const event = new KeyboardEvent(type, { key: "a", ctrlKey: true, cancelable: true });
+			const stopPropagation = vi.spyOn(event, "stopPropagation");
+			expect(handleKey(event)).toBe(false);
+			expect(event.defaultPrevented).toBe(true);
+			expect(stopPropagation).toHaveBeenCalledOnce();
+		}
+		expect(selectAll).toHaveBeenCalledOnce();
+		expect(sendIoData).not.toHaveBeenCalled();
+		expect(copyText).not.toHaveBeenCalled();
+	});
+
+	it.each<RuntimeAgentId | null>(["pi", null])("sends the Ctrl+A byte on Windows Ctrl+Shift+A for %s", (id) => {
+		platform.isMac = false;
+		agentId = id;
+		for (const type of ["keydown", "keypress", "keyup"]) {
+			const event = new KeyboardEvent(type, { key: "A", ctrlKey: true, shiftKey: true, cancelable: true });
+			expect(handleKey(event)).toBe(false);
+			expect(event.defaultPrevented).toBe(true);
+		}
+		expect(sendIoData).toHaveBeenCalledExactlyOnceWith("\u0001");
+	});
+
+	it("leaves macOS Cmd+A and Ctrl+Shift+A on their existing xterm paths", () => {
+		for (const modifiers of [{ metaKey: true }, { ctrlKey: true, shiftKey: true }]) {
+			const event = new KeyboardEvent("keydown", { key: "a", cancelable: true, ...modifiers });
+			expect(handleKey(event)).toBe(true);
+			expect(event.defaultPrevented).toBe(false);
+		}
+	});
 
 	it("forwards Command+C as Super+C when Codex owns fullscreen selection", () => {
 		const event = copyKey();

@@ -198,6 +198,44 @@ describe("PtySession", () => {
 		else process.env.PATHEXT = originalPathExt;
 	});
 
+	it.each([
+		["win32", true, true],
+		["win32", false, undefined],
+		["darwin", true, undefined],
+	] as const)("uses bundled ConPTY only on Windows with opt-in (%s, %s)", (platform, optIn, expected) => {
+		setPlatform(platform);
+		ptyMocks.spawn.mockReturnValue(createMockPtyProcess());
+		PtySession.spawn({ binary: process.execPath, cwd: process.cwd(), cols: 80, rows: 24, useBundledConpty: optIn });
+		const options = ptyMocks.spawn.mock.calls[0]?.[2];
+		expect(options).toBeDefined();
+		expect(options?.useConptyDll).toBe(expected);
+	});
+
+	it("releases bundled ConPTY I/O on exit without signalling the process again", () => {
+		setPlatform("win32");
+		const destroy = vi.fn();
+		const dispose = vi.fn();
+		const pty = Object.assign(createMockPtyProcess(), {
+			_agent: { inSocket: { destroy }, _conoutSocketWorker: { dispose } },
+		});
+		ptyMocks.spawn.mockReturnValue(pty);
+		const onExit = vi.fn();
+		PtySession.spawn({
+			binary: process.execPath,
+			cwd: process.cwd(),
+			cols: 80,
+			rows: 24,
+			useBundledConpty: true,
+			onExit,
+		});
+		pty.emitExit({ exitCode: 0 });
+		pty.emitExit({ exitCode: 0 });
+		expect(destroy).toHaveBeenCalledOnce();
+		expect(dispose).toHaveBeenCalledOnce();
+		expect(onExit).toHaveBeenCalledOnce();
+		expect(pty.kill).not.toHaveBeenCalled();
+	});
+
 	it("preserves existing macOS launches with 300 KiB arguments", () => {
 		setPlatform("darwin");
 		ptyMocks.spawn.mockReturnValue(createMockPtyProcess());

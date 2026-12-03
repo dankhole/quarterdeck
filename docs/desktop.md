@@ -91,7 +91,7 @@ Window geometry, current navigation and selected files/tasks, unsaved drafts, br
 
 ### Notification sounds
 
-Desktop task notifications play Quarterdeck's short permission, review, and failure tones. The desktop main process owns playback, so hiding or reloading the window does not disable sounds. Playback honors the shared sound enablement, volume, event toggles, and current-project/focus suppression settings. Native notification banners are silent; their macOS permission does not control Quarterdeck's tones. System output volume and mute still apply.
+On macOS, desktop task notifications play Quarterdeck's short permission, review, and failure tones. The desktop main process owns playback, so hiding or reloading the window does not disable sounds. Playback honors the shared sound enablement, volume, event toggles, and current-project/focus suppression settings. Native notification banners are silent; their macOS permission does not control Quarterdeck's tones. System output volume and mute still apply. Windows can show native notification banners but does not currently play automatic task tones.
 
 Desktop cancels pending playback when presentation ownership is lost, the connection closes, the runtime changes, or the app quits. Settings sound previews remain explicit UI playback and do not depend on a new task event.
 

@@ -47,6 +47,8 @@ export interface SpawnPtySessionRequest {
 	env?: Record<string, string | undefined>;
 	cols: number;
 	rows: number;
+	/** Opt into node-pty's bundled Windows console host for this launch. */
+	useBundledConpty?: boolean;
 	/** Start the child at below-normal CPU priority; descendants it starts later inherit it. */
 	lowerProcessPriority?: boolean;
 	onData?: (chunk: Buffer) => void;
@@ -69,6 +71,18 @@ interface NodePtyCustomWriteStream {
 
 interface NodePtyWithWriteStream extends NodePty.IPty {
 	_writeStream?: unknown;
+}
+
+function releaseBundledConptyIo(ptyProcess: NodePty.IPty): void {
+	// node-pty's bundled backend leaves the input socket and output worker alive
+	// after the output socket closes. Release local I/O only; don't signal a PID.
+	const windowsTerminal: NodePty.IPty & { _agent?: unknown } = ptyProcess;
+	const agent = windowsTerminal._agent;
+	if (!isObjectRecord(agent)) return;
+	const input = agent.inSocket;
+	const output = agent._conoutSocketWorker;
+	if (isObjectRecord(input) && typeof input.destroy === "function") input.destroy();
+	if (isObjectRecord(output) && typeof output.dispose === "function") output.dispose();
 }
 
 function normalizeOutputChunk(data: PtyOutputChunk): Buffer {
@@ -205,6 +219,7 @@ export class PtySession {
 		ptyProcess: NodePty.IPty,
 		private readonly onDataCallback?: (chunk: Buffer) => void,
 		private readonly onExitCallback?: (event: PtyExitEvent) => void,
+		useBundledConpty = false,
 	) {
 		this.ptyProcess = ptyProcess;
 		(this.ptyProcess.onData as unknown as (listener: (data: PtyOutputChunk) => void) => void)((data) => {
@@ -212,7 +227,9 @@ export class PtySession {
 			this.onDataCallback?.(chunk);
 		});
 		this.ptyProcess.onExit((event) => {
+			if (this.exited) return;
 			this.exited = true;
+			if (useBundledConpty) releaseBundledConptyIo(this.ptyProcess);
 			const ownership = this.managedProcessOwnership;
 			this.managedProcessOwnership = null;
 			if (ownership) {
@@ -236,6 +253,7 @@ export class PtySession {
 		cols,
 		rows,
 		lowerProcessPriority = false,
+		useBundledConpty = false,
 		onData,
 		onExit,
 	}: SpawnPtySessionRequest): PtySession {
@@ -259,13 +277,14 @@ export class PtySession {
 		}
 		const budgetInput = { binary: spawnBinary, args: spawnArgs, env: budgetEnv, platform: process.platform };
 		assertPtyProcessLaunchBudget(budgetInput);
-		const ptyOptions: NodePty.IPtyForkOptions = {
+		const ptyOptions: NodePty.IPtyForkOptions & NodePty.IWindowsPtyForkOptions = {
 			name: terminalName,
 			cwd,
 			env: launchEnv,
 			cols,
 			rows,
 			encoding: null,
+			...(process.platform === "win32" && useBundledConpty ? { useConptyDll: true } : {}),
 		};
 
 		let ptyProcess: NodePty.IPty;
@@ -277,7 +296,7 @@ export class PtySession {
 		}
 		const priorityLowered = lowerProcessPriority && lowerPtyProcessPriority(ptyProcess.pid);
 		installNodePtyWriteErrorGuard(ptyProcess);
-		const session = new PtySession(ptyProcess, onData, onExit);
+		const session = new PtySession(ptyProcess, onData, onExit, ptyOptions.useConptyDll);
 		session.priorityLowered = priorityLowered;
 		return session;
 	}
