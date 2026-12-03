@@ -267,10 +267,19 @@ async function exercisePiTurn(
 	const launch = current && projectDesktopFakeReadiness(current, taskId, "pi");
 	if (!launch) throw new Error("Pi turn requires current startup hook evidence.");
 	const previousDeliveries = new Set(current.recentProviderHookOrderObservations.map((hook) => hook.deliveryId));
-	const input = page.getByRole("textbox", { name: "Terminal input" });
-	await input.focus();
-	await page.keyboard.type("/working");
-	await page.keyboard.press("Enter");
+	const projectId = decodeURIComponent(new URL(page.url()).pathname.split("/").filter(Boolean)[0] ?? "");
+	if (!projectId) throw new Error("Pi turn requires an open project.");
+	const task = page.locator(`[data-task-id="${taskId}"]`);
+	const input = page.getByRole("textbox", { name: "Terminal input", exact: true });
+	const working = driver.sockets.terminalOutputFence(projectId, taskId, /AGENT LAB WORKING:[\s\S]*?lab> /u);
+	try {
+		await input.focus();
+		await page.keyboard.insertText("/working");
+		await page.keyboard.press("Enter");
+		await waitFor(async () => working.receipt() !== null, `Pi ${phase} fake command finished processing`);
+	} finally {
+		working.dispose();
+	}
 	let turnId: string | null = null;
 	const currentHooks = (session: NonNullable<Awaited<ReturnType<typeof readSession>>>) =>
 		session.recentProviderHookOrderObservations.filter(
@@ -288,9 +297,17 @@ async function exercisePiTurn(
 				?.turnId ?? null;
 		return Boolean(turnId);
 	}, `Pi ${phase} current AgentStart`);
-	await input.focus();
-	await page.keyboard.type(`/review ${marker}`);
-	await page.keyboard.press("Enter");
+	// Durable AgentStart can precede the renderer moving a recovered card from Review to Running.
+	await task.filter({ hasText: "Running Pi" }).first().waitFor({ state: "visible" });
+	const review = driver.sockets.terminalOutputFence(projectId, taskId, /AGENT LAB REVIEW READY:/u);
+	try {
+		await input.focus();
+		await page.keyboard.insertText(`/review ${marker}`);
+		await page.keyboard.press("Enter");
+		await waitFor(async () => review.receipt() !== null, `Pi ${phase} fake review command reached its PTY`);
+	} finally {
+		review.dispose();
+	}
 	await waitFor(async () => {
 		const session = await readSession();
 		if (
@@ -310,7 +327,7 @@ async function exercisePiTurn(
 		});
 		return true;
 	}, `Pi ${phase} current AgentSettled for the started turn`);
-	await page.locator(`[data-task-id="${taskId}"]`).filter({ hasText: "Review" }).first().waitFor({ state: "visible" });
+	await task.filter({ hasText: "Review" }).first().waitFor({ state: "visible" });
 }
 
 async function captureFakeConversation(driver: DesktopLabDriver, taskId: string, provider: "codex" | "pi") {
