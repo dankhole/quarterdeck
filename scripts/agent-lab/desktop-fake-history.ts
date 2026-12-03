@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 
 import { resolveFakeCodexHistoryPath } from "./fake-invocation-receipt";
+import { resolveFakePiHistoryPath } from "./fake-pi-history";
 
 const MAX_HISTORY_BYTES = 2 * 1024 * 1024;
 
@@ -11,9 +12,11 @@ export async function readDesktopFakeHistory(options: {
 	environment: NodeJS.ProcessEnv;
 	taskId: string;
 	marker: string;
+	provider?: "codex" | "pi";
 }): Promise<{ sha256: string; bytes: number }> {
 	const sessionId = `agent-lab-${options.taskId}`;
-	const path = await resolveFakeCodexHistoryPath(options.environment, sessionId);
+	const pi = options.provider === "pi";
+	const path = await (pi ? resolveFakePiHistoryPath : resolveFakeCodexHistoryPath)(options.environment, sessionId);
 	const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
 	let contents: Buffer;
 	try {
@@ -32,12 +35,13 @@ export async function readDesktopFakeHistory(options: {
 	let seeded = false;
 	for (const line of contents.toString("utf8").split("\n").filter(Boolean)) {
 		const entry: unknown = JSON.parse(line);
-		if (typeof entry !== "object" || entry === null || !("payload" in entry)) continue;
-		const payload = entry.payload;
-		if (typeof payload !== "object" || payload === null || !("type" in entry)) continue;
-		if (entry.type === "session_meta" && "id" in payload) exactSession ||= payload.id === sessionId;
+		if (typeof entry !== "object" || entry === null || !("type" in entry)) continue;
+		if (pi && entry.type === "session" && "id" in entry) exactSession ||= entry.id === sessionId;
+		const payload = pi ? ("message" in entry ? entry.message : null) : "payload" in entry ? entry.payload : null;
+		if (typeof payload !== "object" || payload === null) continue;
+		if (!pi && entry.type === "session_meta" && "id" in payload) exactSession ||= payload.id === sessionId;
 		if (
-			entry.type === "response_item" &&
+			entry.type === (pi ? "message" : "response_item") &&
 			"role" in payload &&
 			payload.role === "assistant" &&
 			"content" in payload &&
@@ -48,7 +52,7 @@ export async function readDesktopFakeHistory(options: {
 					typeof part === "object" &&
 					part !== null &&
 					"type" in part &&
-					part.type === "output_text" &&
+					part.type === (pi ? "text" : "output_text") &&
 					"text" in part &&
 					part.text === options.marker,
 			);

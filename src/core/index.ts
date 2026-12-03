@@ -2,10 +2,12 @@ export {
 	getRuntimeAgentCatalogEntry,
 	getRuntimeLaunchSupportedAgentCatalog,
 	isRuntimeAgentLaunchSupported,
+	isSupportedPiVersion,
+	RECOMMENDED_PI_VERSION,
 	RUNTIME_AGENT_CATALOG,
 	RUNTIME_LAUNCH_SUPPORTED_AGENT_IDS,
 	type RuntimeAgentCatalogEntry,
-	SUPPORTED_PI_VERSION,
+	SUPPORTED_PI_VERSIONS,
 } from "./agent-catalog";
 export * from "./api-contract";
 export {

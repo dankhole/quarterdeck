@@ -121,7 +121,12 @@ async function findPtyProof(directory: string): Promise<string | null> {
 	return null;
 }
 
-export async function exerciseFakeAgent(page: Page, driver: DesktopLabDriver, confirmWorking = false): Promise<string> {
+export async function exerciseFakeAgent(
+	page: Page,
+	driver: DesktopLabDriver,
+	confirmWorking = false,
+	provider: "codex" | "pi" = "codex",
+): Promise<string> {
 	await page.locator("section.kb-board").waitFor({ state: "visible" });
 	const existingTasks = new Set(
 		await page
@@ -135,7 +140,7 @@ export async function exerciseFakeAgent(page: Page, driver: DesktopLabDriver, co
 	await dialog.getByPlaceholder("Describe the task").fill("[agent-lab:idle] packaged desktop smoke");
 	await dialog.getByRole("button", { name: "Task harness", exact: true }).click();
 	await driver.inspect("agent-options");
-	await page.getByRole("menuitem", { name: /Codex/ }).click();
+	await page.getByRole("menuitem", { name: provider === "pi" ? /^Pi\b/ : /Codex/ }).click();
 	await driver.inspect("task-dialog");
 	await dialog.getByRole("button", { name: "Start task", exact: true }).click();
 	await dialog.waitFor({ state: "hidden" });
@@ -158,7 +163,7 @@ export async function exerciseFakeAgent(page: Page, driver: DesktopLabDriver, co
 	try {
 		await waitFor(async () => {
 			const session = await readDesktopTaskSession(driver.fixture.config.stateHome, taskId);
-			const readiness = session && projectDesktopFakeReadiness(session, taskId);
+			const readiness = session && projectDesktopFakeReadiness(session, taskId, provider);
 			if (!readiness) return false;
 			const helper = driver.fixture.manifest.processes.find(
 				(process) => process.pid === driver.fixture.manifest.helperPid,
@@ -215,6 +220,10 @@ export async function exerciseFakeAgent(page: Page, driver: DesktopLabDriver, co
 			(await findPtyProof(driver.fixture.config.projectPath));
 		return proofPath !== null;
 	}, "fake agent PTY filesystem consequence");
+	if (provider === "pi") {
+		await exercisePiTurn(page, driver, taskId, `packaged-recovery-${driver.fixture.manifest.runId}`, "fresh");
+		return taskId;
+	}
 	const progressMarker = `packaged-recovery-${driver.fixture.manifest.runId}`;
 	await page.keyboard.type(`/progress ${progressMarker}`);
 	await page.keyboard.press("Enter");
@@ -246,13 +255,91 @@ export async function exerciseFakeAgent(page: Page, driver: DesktopLabDriver, co
 	return taskId;
 }
 
-async function captureFakeConversation(driver: DesktopLabDriver, taskId: string) {
+async function exercisePiTurn(
+	page: Page,
+	driver: DesktopLabDriver,
+	taskId: string,
+	marker: string,
+	phase: "fresh" | "resumed",
+): Promise<void> {
+	const readSession = () => readDesktopTaskSession(driver.fixture.config.stateHome, taskId);
+	const current = await readSession();
+	const launch = current && projectDesktopFakeReadiness(current, taskId, "pi");
+	if (!launch) throw new Error("Pi turn requires current startup hook evidence.");
+	const previousDeliveries = new Set(current.recentProviderHookOrderObservations.map((hook) => hook.deliveryId));
+	const projectId = decodeURIComponent(new URL(page.url()).pathname.split("/").filter(Boolean)[0] ?? "");
+	if (!projectId) throw new Error("Pi turn requires an open project.");
+	const task = page.locator(`[data-task-id="${taskId}"]`);
+	const input = page.getByRole("textbox", { name: "Terminal input", exact: true });
+	const working = driver.sockets.terminalOutputFence(projectId, taskId, /AGENT LAB WORKING:[\s\S]*?lab> /u);
+	try {
+		await input.focus();
+		await page.keyboard.insertText("/working");
+		await page.keyboard.press("Enter");
+		await waitFor(async () => working.receipt() !== null, `Pi ${phase} fake command finished processing`);
+	} finally {
+		working.dispose();
+	}
+	let turnId: string | null = null;
+	const currentHooks = (session: NonNullable<Awaited<ReturnType<typeof readSession>>>) =>
+		session.recentProviderHookOrderObservations.filter(
+			(hook) =>
+				hook.source === "pi" &&
+				hook.sessionInstanceId === launch.sessionInstanceId &&
+				hook.providerSessionId === launch.providerSessionId &&
+				!previousDeliveries.has(hook.deliveryId),
+		);
+	await waitFor(async () => {
+		const session = await readSession();
+		if (session?.state !== "running" || session.sessionInstanceId !== launch.sessionInstanceId) return false;
+		turnId =
+			currentHooks(session).find((hook) => hook.event === "to_in_progress" && hook.hookEventName === "AgentStart")
+				?.turnId ?? null;
+		return Boolean(turnId);
+	}, `Pi ${phase} current AgentStart`);
+	// Durable AgentStart can precede the renderer moving a recovered card from Review to Running.
+	await task
+		.and(page.getByRole("button", { name: /\bRunning Pi\b/u }))
+		.first()
+		.waitFor({ state: "visible" });
+	const review = driver.sockets.terminalOutputFence(projectId, taskId, /AGENT LAB REVIEW READY:/u);
+	try {
+		await input.focus();
+		await page.keyboard.insertText(`/review ${marker}`);
+		await page.keyboard.press("Enter");
+		await waitFor(async () => review.receipt() !== null, `Pi ${phase} fake review command reached its PTY`);
+	} finally {
+		review.dispose();
+	}
+	await waitFor(async () => {
+		const session = await readSession();
+		if (
+			session?.state !== "awaiting_review" ||
+			session.reviewReason !== "hook" ||
+			session.sessionInstanceId !== launch.sessionInstanceId
+		)
+			return false;
+		const hooks = currentHooks(session).filter((hook) => hook.turnId === turnId);
+		const start = hooks.find((hook) => hook.event === "to_in_progress" && hook.hookEventName === "AgentStart");
+		const settled = hooks.find((hook) => hook.event === "to_review" && hook.hookEventName === "AgentSettled");
+		if (!start || !settled || start.deliveryId === settled.deliveryId) return false;
+		await writeJsonAtomic(join(driver.fixture.manifest.artifactDir, `fake-pi-${phase}-turn.json`), {
+			launch,
+			start,
+			settled,
+		});
+		return true;
+	}, `Pi ${phase} current AgentSettled for the started turn`);
+	await task.filter({ hasText: "Review" }).first().waitFor({ state: "visible" });
+}
+
+async function captureFakeConversation(driver: DesktopLabDriver, taskId: string, provider: "codex" | "pi") {
 	const config = driver.fixture.config;
 	const before = DesktopProcessEvidenceSchema.parse(
 		JSON.parse(await readFile(config.processEvidencePath, "utf8")) as unknown,
 	);
 	const beforeSession = await readDesktopTaskSession(config.stateHome, taskId);
-	const beforeLaunch = beforeSession && projectDesktopFakeReadiness(beforeSession, taskId);
+	const beforeLaunch = beforeSession && projectDesktopFakeReadiness(beforeSession, taskId, provider);
 	if (!beforeLaunch || beforeSession?.state !== "awaiting_review" || beforeSession.reviewReason !== "hook")
 		throw new Error("Persistence recovery requires the exact live completed fake conversation.");
 	const beforeReceipt = await readFakeInvocationReceipt({
@@ -270,15 +357,21 @@ async function captureFakeConversation(driver: DesktopLabDriver, taskId: string)
 	});
 	const historyBefore = await readDesktopFakeHistory({
 		environment: driver.fixture.environment,
+		provider,
 		taskId,
 		marker: `packaged-recovery-${driver.fixture.manifest.runId}`,
 	});
 	return { before, beforeLaunch, beforeReceipt, originalHelper, oldInvocation, historyBefore };
 }
 
-async function exerciseRuntimePersistence(page: Page, driver: DesktopLabDriver, taskId: string): Promise<void> {
+async function exerciseRuntimePersistence(
+	page: Page,
+	driver: DesktopLabDriver,
+	taskId: string,
+	provider: "codex" | "pi" = "codex",
+): Promise<void> {
 	const config = driver.fixture.config;
-	const conversation = await captureFakeConversation(driver, taskId);
+	const conversation = await captureFakeConversation(driver, taskId, provider);
 	const { before, originalHelper } = conversation;
 	const documentMarker = driver.fixture.manifest.runId;
 	await page.evaluate((marker) => {
@@ -379,6 +472,10 @@ async function exerciseRuntimePersistence(page: Page, driver: DesktopLabDriver, 
 	if (persisted !== "synthetic-persisted-value")
 		throw new Error("Desktop local storage was lost across runtime port change.");
 	const recoveryProof = await verifyFakeConversationReplacement(driver, taskId, conversation, after.helperPid, true);
+	if (provider === "pi") {
+		await page.locator(`[data-task-id="${taskId}"]`).first().click();
+		await exercisePiTurn(page, driver, taskId, `packaged-resumed-${driver.fixture.manifest.runId}`, "resumed");
+	}
 	await assertRendererIsolation(page);
 	await driver.inspect("runtime-restarted");
 	await writeJsonAtomic(join(driver.fixture.manifest.artifactDir, "persistence-smoke.json"), {
@@ -405,6 +502,7 @@ async function verifyFakeConversationReplacement(
 ): Promise<unknown> {
 	const config = driver.fixture.config;
 	const { beforeLaunch, beforeReceipt, oldInvocation, historyBefore } = conversation;
+	const provider = beforeReceipt.provider;
 	if (!(await findPtyProof(join(config.stateHome, "worktrees"))) && !(await findPtyProof(config.projectPath)))
 		throw new Error("Persisted packaged task worktree was lost across session replacement.");
 	let recoveryProof: unknown = null;
@@ -418,7 +516,7 @@ async function verifyFakeConversationReplacement(
 				session.exitCode !== null
 			)
 				throw new Error(`Replacement fake task exited with code ${session.exitCode} before proving exact resume.`);
-			const launch = session && projectDesktopFakeReadiness(session, taskId);
+			const launch = session && projectDesktopFakeReadiness(session, taskId, provider);
 			if (!launch || launch.sessionInstanceId === beforeLaunch.sessionInstanceId) return false;
 			const receipt = await readFakeInvocationReceipt({
 				stateHome: config.stateHome,
@@ -442,6 +540,7 @@ async function verifyFakeConversationReplacement(
 				throw new Error("Exact recovery did not preserve completed Review semantics.");
 			const historyAfter = await readDesktopFakeHistory({
 				environment: driver.fixture.environment,
+				provider,
 				taskId,
 				marker: `packaged-recovery-${driver.fixture.manifest.runId}`,
 			});
@@ -471,7 +570,7 @@ async function verifyFakeConversationReplacement(
 }
 
 async function exerciseWindowsTaskRestart(page: Page, driver: DesktopLabDriver, taskId: string): Promise<void> {
-	const conversation = await captureFakeConversation(driver, taskId);
+	const conversation = await captureFakeConversation(driver, taskId, "codex");
 	const task = page.locator(`[data-task-id="${taskId}"]:visible`).first();
 	await task.hover({ position: { x: 4, y: 4 } });
 	const restart = task.getByRole("button", { name: /^(Force restart agent session|Restart agent session)$/ }).first();
@@ -502,6 +601,7 @@ export async function runDesktopSmoke(options: {
 	showWindow?: boolean;
 	nativeExperience?: boolean;
 	performance?: boolean;
+	fakePi?: boolean;
 	mainLoss?: boolean;
 	sessionRecovery?: boolean;
 	windowsTerminalFocus?: boolean;
@@ -539,6 +639,23 @@ export async function runDesktopSmoke(options: {
 			options.notifications)
 	)
 		throw new Error("--windows-terminal-focus requires a hidden Windows fake-provider run with no other scenario.");
+	if (
+		options.fakePi &&
+		(process.platform !== "darwin" ||
+			options.includeAgent === false ||
+			options.showWindow ||
+			(options.agentMode ?? "fake") !== "fake" ||
+			options.nativeExperience ||
+			options.performance ||
+			options.mainLoss ||
+			options.sessionRecovery ||
+			options.windowsTerminalFocus ||
+			options.npmLaunch ||
+			options.manualShells ||
+			options.compareWindow ||
+			options.notifications)
+	)
+		throw new Error("--fake-pi requires a hidden macOS fake-provider run with no other scenario.");
 	if (options.compareWindow) validateDesktopCompareWindowSelection(options);
 	if (options.sessionRecovery) validateDesktopSessionRecoverySelection(options);
 	if (options.notifications) validateDesktopNotificationSelection(options);
@@ -612,6 +729,11 @@ export async function runDesktopSmoke(options: {
 			await driver.inspect("completed");
 		} else if (npmPreparation) {
 			await exerciseDesktopNpmLaunch(page, driver, npmPreparation);
+		} else if (options.fakePi) {
+			const taskId = await exerciseFakeAgent(page, driver, false, "pi");
+			driver.sockets.assertTraffic();
+			await exerciseRuntimePersistence(page, driver, taskId, "pi");
+			await driver.inspect("completed");
 		} else if (options.compareWindow) {
 			await exerciseDesktopCompareWindow(page, driver);
 			await driver.inspect("completed");

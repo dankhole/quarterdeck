@@ -22,7 +22,7 @@ The former interactive standalone browser lab (`start`, named browser actions an
 
 ## Scenario selection
 
-Use `npm run agent:desktop -- smoke --help` for the exact current combinations. Windows supports the hidden fake-provider scenarios below except `--npm-launch`, `--performance`, and `--main-loss`, which use macOS-specific fixtures or process probes. The default Windows run includes typed same-instance launch handoff. Important boundaries:
+Use `npm run agent:desktop -- smoke --help` for the exact current combinations. Windows supports the hidden fake-provider scenarios below except `--npm-launch`, `--performance`, `--fake-pi`, and `--main-loss`, which use macOS-specific fixtures or process probes. The default Windows run includes typed same-instance launch handoff. Important boundaries:
 
 | Scenario | Claim |
 | --- | --- |
@@ -34,6 +34,7 @@ Use `npm run agent:desktop -- smoke --help` for the exact current combinations. 
 | `--notifications` | Hidden fake-task tone intent, Settings volume and muted events through the simulation ledger; not actual audible sound or OS banners |
 | `--native-experience --no-agent` | Keyboard and enlarged-text behavior. On macOS, add `--show-window` for native focus, close, and reopen checks. |
 | `--performance` | Desktop-only idle process CPU/RSS, task navigation and available terminal acknowledgements; excludes competing scenarios, reloads and crashes |
+| `--fake-pi` | macOS packaged Pi task lifecycle and cold runtime recovery: exact saved Pi session, new PTY and current Pi work evidence. This uses the deterministic fake, not a native Pi release. |
 | `--main-loss` | Fake-provider recovery after exact isolated main-process loss; no real-provider account access |
 | `--session-recovery --no-agent` | Blocked unclean startup, cancellation, explicit acknowledgement and ordinary startup retry |
 | `--windows-terminal-focus` | Windows-only, hidden, non-crash check: dismiss Settings with Escape and deliver input to the same task PTY without refocusing. Also part of the default Windows smoke. |

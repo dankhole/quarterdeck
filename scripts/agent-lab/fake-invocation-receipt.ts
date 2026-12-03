@@ -9,7 +9,7 @@ const MAX_RECEIPT_BYTES = 2_048;
 export const FakeInvocationReceiptSchema = z
 	.strictObject({
 		version: z.literal(1),
-		provider: z.literal("codex"),
+		provider: z.enum(["codex", "pi"]),
 		taskId: identitySchema,
 		sessionInstanceId: identitySchema,
 		pid: z.number().int().positive(),

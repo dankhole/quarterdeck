@@ -1,7 +1,12 @@
 import type { RuntimeAgentId } from "./api-contract";
 
-/** Exact release validated against Pi’s native extension and session contracts. */
-export const SUPPORTED_PI_VERSION = "1.6.0";
+/** Exact releases validated against Pi’s native extension and session contracts, preferred install first. */
+export const SUPPORTED_PI_VERSIONS = ["1.7.0", "1.6.0"] as const;
+export const RECOMMENDED_PI_VERSION = SUPPORTED_PI_VERSIONS[0];
+
+export function isSupportedPiVersion(version: string): boolean {
+	return SUPPORTED_PI_VERSIONS.some((supported) => supported === version);
+}
 
 export interface RuntimeAgentCatalogEntry {
 	id: RuntimeAgentId;
@@ -54,8 +59,8 @@ export const RUNTIME_AGENT_CATALOG: RuntimeAgentCatalogEntry[] = [
 		binary: "pi",
 		baseArgs: [],
 		description: "Pi with native execution and launch-scoped lifecycle tracking.",
-		installCommand: `npm install -g --ignore-scripts @earendil-works/pi-coding-agent@${SUPPORTED_PI_VERSION}`,
-		installUrl: `https://www.npmjs.com/package/@earendil-works/pi-coding-agent/v/${SUPPORTED_PI_VERSION}`,
+		installCommand: `npm install -g --ignore-scripts @earendil-works/pi-coding-agent@${RECOMMENDED_PI_VERSION}`,
+		installUrl: `https://www.npmjs.com/package/@earendil-works/pi-coding-agent/v/${RECOMMENDED_PI_VERSION}`,
 		signInCommand: "pi",
 		signInDescription: "Start Pi, enter /login, and choose a provider.",
 	},

@@ -30,7 +30,7 @@ When changing the instruction bridge, run `npm run check:agent-instructions`. Do
 
 ### Supported agents
 
-Claude Code, Codex, and Pi are supported desktop task-agent targets. Pi support is pinned to the exact validated release declared in `src/core/agent-catalog.ts`; do not accept newer Pi releases until their lifecycle, trust, interaction, and exact-resume contracts pass the compatibility suite.
+Claude Code, Codex, and Pi are supported desktop task-agent targets. Pi supports only exact releases on the allowlist in `src/core/agent-catalog.ts`; add releases only after they pass the [Pi compatibility gate](docs/pi-first-class-support-plan.md#version-advance-gate).
 
 ## Work-area routing
 

@@ -114,7 +114,7 @@ describe("Pi model catalog", () => {
 			loadPiModelCatalog(createTestRuntimeConfigState(), "/project-b", { resolveCommand }),
 		).rejects.toMatchObject({
 			reason: "version",
-			message: expect.stringMatching(/^Quarterdeck requires Pi [\d.]+ for model discovery\.$/),
+			message: expect.stringMatching(/^Model discovery requires a supported Pi release: [\d., ]+\.$/),
 		});
 		expect(prepareDiscovery).not.toHaveBeenCalled();
 	});
