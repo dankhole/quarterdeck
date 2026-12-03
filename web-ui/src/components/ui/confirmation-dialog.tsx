@@ -18,6 +18,7 @@ interface ConfirmationDialogProps {
 	title: string;
 	children: ReactNode;
 	confirmLabel: string;
+	maxWidth?: string;
 	confirmVariant?: ButtonVariant;
 	cancelLabel?: string;
 	onCancel: () => void;
@@ -38,6 +39,7 @@ export function ConfirmationDialog({
 	title,
 	children,
 	confirmLabel,
+	maxWidth,
 	confirmVariant = "danger",
 	cancelLabel = "Cancel",
 	onCancel,
@@ -67,6 +69,7 @@ export function ConfirmationDialog({
 
 	return (
 		<AlertDialog
+			maxWidth={maxWidth}
 			open={open}
 			onOpenChange={(isOpen) => {
 				if (!isOpen) handleCancel();

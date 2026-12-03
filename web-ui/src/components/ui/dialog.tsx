@@ -116,10 +116,12 @@ export function AlertDialog({
 	open,
 	onOpenChange,
 	children,
+	maxWidth,
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	children: ReactNode;
+	maxWidth?: string;
 }): React.ReactElement {
 	return (
 		<RadixAlertDialog.Root open={open} onOpenChange={onOpenChange}>
@@ -130,7 +132,7 @@ export function AlertDialog({
 				/>
 				<RadixAlertDialog.Content
 					className="fixed inset-0 z-50 m-auto flex flex-col rounded-lg border border-border-bright bg-surface-1 shadow-2xl focus:outline-none"
-					style={{ ...BASE_DIALOG_STYLE, maxWidth: "28rem" }}
+					style={{ ...BASE_DIALOG_STYLE, maxWidth: maxWidth ?? "28rem" }}
 				>
 					{children}
 				</RadixAlertDialog.Content>

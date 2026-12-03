@@ -33,6 +33,7 @@ export function TaskTrashWarningDialog({
 		<ConfirmationDialog
 			open={open}
 			title={title}
+			maxWidth="36rem"
 			confirmLabel="Move to Trash"
 			confirmVariant="danger"
 			onCancel={onCancel}
