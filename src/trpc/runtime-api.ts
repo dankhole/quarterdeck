@@ -11,6 +11,7 @@ import type { RuntimeUiPreferencesPatch } from "../core/api/ui-preferences.js";
 import { AgentModelCatalogCache } from "../config/agent-model-catalog-cache";
 import { loadCodexModelCatalog } from "../config/codex-model-catalog";
 import { loadPiModelCatalog } from "../config/pi-model-catalog.js";
+import { PiModelDiscoveryError } from "../config/pi-model-discovery-error.js";
 import type { ConversationSourceHintReader } from "../conversation/types";
 import type {
 	IRuntimeBroadcaster,
@@ -104,7 +105,12 @@ class RuntimeApiImpl implements RuntimeApi {
 		// Reopenings must see saved Pi changes. Share only work that is still in flight.
 		const request = this.deps.config
 			.loadScopedRuntimeConfig(projectScope)
-			.then((config) => loadPiModelCatalog(config, cwd))
+			.then((config) =>
+				loadPiModelCatalog(config, cwd).catch((error: unknown) => {
+					if (!(error instanceof PiModelDiscoveryError)) throw error;
+					return { models: [], unavailableReason: error.message };
+				}),
+			)
 			.finally(() => this.pendingPiModels.delete(cwd));
 		this.pendingPiModels.set(cwd, request);
 		return request;

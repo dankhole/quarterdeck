@@ -14,5 +14,8 @@ export const runtimePiModelSchema = z.object({
 		.regex(/^[a-zA-Z0-9@~][a-zA-Z0-9._:/@~+-]*$/),
 });
 export type RuntimePiModel = z.infer<typeof runtimePiModelSchema>;
-export const runtimePiModelsResponseSchema = z.object({ models: z.array(runtimePiModelSchema) });
+export const runtimePiModelsResponseSchema = z.object({
+	models: z.array(runtimePiModelSchema),
+	unavailableReason: z.string().optional(),
+});
 export type RuntimePiModelsResponse = z.infer<typeof runtimePiModelsResponseSchema>;

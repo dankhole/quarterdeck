@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { preparePiModelDiscovery } from "../../../src/config/pi-model-discovery.js";
+import { piDiscoveryExit } from "../../../src/config/pi-model-discovery-error.js";
 import { SUPPORTED_PI_VERSION } from "../../../src/core/agent-catalog.js";
 import * as quarterdeckCommand from "../../../src/core/quarterdeck-command.js";
 
@@ -183,9 +184,7 @@ describe("installed Pi metadata discovery", () => {
 		vi.spyOn(quarterdeckCommand, "resolveQuarterdeckCommandParts").mockImplementation(() => {
 			throw new Error("private installation path");
 		});
-		await expect(preparePiModelDiscovery(f.binary, f.cwd)).rejects.toThrow(
-			"Pi model discovery is unavailable. You can still use Pi default.",
-		);
+		await expect(preparePiModelDiscovery(f.binary, f.cwd)).rejects.toMatchObject({ reason: "launch" });
 	});
 	it("uses static imports from the selected installation and emits identities only without writes", async () => {
 		const f = await fixture();
@@ -272,12 +271,16 @@ describe("installed Pi metadata discovery", () => {
 	])("rejects malformed settings without exposing their contents: %s", async (contents) => {
 		const f = await fixture();
 		await f.put(join(f.agentDir, "settings.json"), contents);
-		expect(await run(f)).toEqual({ code: 1, stdout: "", stderr: "" });
+		expect(await run(f)).toEqual({ code: piDiscoveryExit.settings, stdout: "", stderr: "" });
 	});
 
 	it.each(["TEST_PI_FAIL", "TEST_PI_RUNTIME_ERROR"])("suppresses private native errors: %s", async (key) => {
 		const f = await fixture();
-		expect(await run(f, f.binary, { [key]: "private-credential" })).toEqual({ code: 1, stdout: "", stderr: "" });
+		expect(await run(f, f.binary, { [key]: "private-credential" })).toEqual({
+			code: piDiscoveryExit.catalog,
+			stdout: "",
+			stderr: "",
+		});
 	});
 
 	it.skipIf(process.platform === "win32")(
@@ -323,7 +326,7 @@ describe("installed Pi metadata discovery", () => {
 		await chmod(shimPath, 0o755);
 		expect((await run(f, shimPath)).code).toBe(0);
 		await f.put(shimPath, `${await readFile(shimPath, "utf8")}\r\necho private-wrapper`);
-		await expect(preparePiModelDiscovery(shimPath, f.cwd)).rejects.toThrow(/^Pi model discovery is unavailable/);
+		await expect(preparePiModelDiscovery(shimPath, f.cwd)).rejects.toMatchObject({ reason: "installation" });
 	});
 
 	it.each(["name", "version", "bin"])("fails closed on incompatible package %s", async (field) => {
@@ -333,18 +336,16 @@ describe("installed Pi metadata discovery", () => {
 			path,
 			JSON.stringify({ ...JSON.parse(await readFile(path, "utf8")), [field]: "private-wrong-value" }),
 		);
-		await expect(preparePiModelDiscovery(f.binary, f.cwd)).rejects.toThrow(
-			"Pi model discovery is unavailable. You can still use Pi default.",
-		);
+		await expect(preparePiModelDiscovery(f.binary, f.cwd)).rejects.toMatchObject({
+			reason: field === "version" ? "version" : "installation",
+		});
 	});
 
 	it("rejects standalone executables and arbitrary wrappers without reflecting their paths", async () => {
 		const f = await fixture();
-		const wrapper = join(f.root, "private-wrapper");
+		const wrapper = join(f.root, process.platform === "win32" ? "private-wrapper.cmd" : "private-wrapper");
 		await f.put(wrapper, "#!/bin/sh\necho private-secret\n");
 		await chmod(wrapper, 0o755);
-		await expect(preparePiModelDiscovery(wrapper, f.cwd)).rejects.toThrow(
-			"Pi model discovery is unavailable. You can still use Pi default.",
-		);
+		await expect(preparePiModelDiscovery(wrapper, f.cwd)).rejects.toMatchObject({ reason: "installation" });
 	});
 });
