@@ -89,11 +89,7 @@ export function useAppSideEffects({
 		canUseProjectActions: projectNavigation.currentProjectAvailability?.status !== "unavailable",
 		canUseCreateTaskShortcut: !projectNavigation.hasNoProjects && projectNavigation.currentProjectId !== null,
 		currentProjectId: projectNavigation.currentProjectId,
-		handleToggleDetailTerminal: terminal.handleToggleDetailTerminal,
-		handleToggleHomeTerminal: terminal.handleToggleHomeTerminal,
 		handleOpenCreateTask: taskEditor.taskEditor.handleOpenCreateTask,
-		handleOpenSettings: dialog.handleOpenSettings,
-		handleToggleDiagnosticsPanel: dialog.diagnostics.togglePanel,
 		handleToggleFileFinder,
 		handleToggleTextSearch,
 	});

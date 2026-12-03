@@ -10,11 +10,7 @@ interface UseAppHotkeysInput {
 	currentProjectId: string | null;
 	runtimeConnected?: boolean;
 	onboarding?: boolean;
-	handleToggleDetailTerminal: () => void;
-	handleToggleHomeTerminal: () => void;
 	handleOpenCreateTask: () => void;
-	handleOpenSettings: () => void;
-	handleToggleDiagnosticsPanel?: () => void;
 	handleToggleFileFinder: () => void;
 	handleToggleTextSearch: () => void;
 }
@@ -26,11 +22,7 @@ export function useAppHotkeys({
 	currentProjectId,
 	runtimeConnected = true,
 	onboarding = false,
-	handleToggleDetailTerminal,
-	handleToggleHomeTerminal,
 	handleOpenCreateTask,
-	handleOpenSettings,
-	handleToggleDiagnosticsPanel,
 	handleToggleFileFinder,
 	handleToggleTextSearch,
 }: UseAppHotkeysInput): void {
@@ -45,25 +37,6 @@ export function useAppHotkeys({
 	});
 	const projectCommandsEnabled = commands.includes("toggle-shell");
 	useHotkeys(
-		"mod+j",
-		() => {
-			if (!projectCommandsEnabled) return;
-			if (selectedCard) {
-				handleToggleDetailTerminal();
-				return;
-			}
-			handleToggleHomeTerminal();
-		},
-		{
-			enabled: !nativeCommands,
-			enableOnFormTags: true,
-			enableOnContentEditable: true,
-			preventDefault: true,
-		},
-		[projectCommandsEnabled, currentProjectId, handleToggleDetailTerminal, handleToggleHomeTerminal, selectedCard],
-	);
-
-	useHotkeys(
 		"c",
 		() => {
 			if (!commands.includes("new-task") || !canUseCreateTaskShortcut) {
@@ -73,33 +46,6 @@ export function useAppHotkeys({
 		},
 		{ preventDefault: true },
 		[canUseCreateTaskShortcut, projectCommandsEnabled, handleOpenCreateTask],
-	);
-
-	useHotkeys(
-		"mod+shift+s",
-		() => {
-			handleOpenSettings();
-		},
-		{
-			enableOnFormTags: true,
-			enableOnContentEditable: true,
-			preventDefault: true,
-		},
-		[handleOpenSettings],
-	);
-
-	useHotkeys(
-		"mod+shift+d",
-		() => {
-			handleToggleDiagnosticsPanel?.();
-		},
-		{
-			enabled: !nativeCommands,
-			enableOnFormTags: true,
-			enableOnContentEditable: true,
-			preventDefault: true,
-		},
-		[handleToggleDiagnosticsPanel],
 	);
 
 	useHotkeys(

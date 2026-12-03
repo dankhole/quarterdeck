@@ -9,10 +9,8 @@ import { useDesktopApp } from "./use-desktop-app";
 vi.mock("@/runtime/runtime-environment", () => ({ getRuntimeEnvironment: vi.fn() }));
 const cases = [
 	["settings", ",", false, "settings"],
-	["diagnostics", "d", true, "diagnostics"],
 	["new-task", "n", false, "newTask"],
 	["open-project", "o", false, "openProject"],
-	["toggle-shell", "j", false, "toggleShell"],
 	["file-finder", "p", false, "fileFinder"],
 	["text-search", "f", true, "textSearch"],
 ] as const;
@@ -35,11 +33,7 @@ describe("exclusive native shortcut delivery", () => {
 			selectedCard: null,
 			canUseCreateTaskShortcut: true,
 			currentProjectId: "project",
-			handleToggleDetailTerminal: handlers.toggleShell,
-			handleToggleHomeTerminal: handlers.toggleShell,
 			handleOpenCreateTask: handlers.newTask,
-			handleOpenSettings: handlers.settings,
-			handleToggleDiagnosticsPanel: handlers.diagnostics,
 			handleToggleFileFinder: handlers.fileFinder,
 			handleToggleTextSearch: handlers.textSearch,
 		});
@@ -129,7 +123,7 @@ describe("exclusive native shortcut delivery", () => {
 		if (!input) throw new Error("Expected editor input");
 		input.focus();
 		for (const [command, key, shiftKey, handler] of cases.filter(([command]) =>
-			["toggle-shell", "file-finder", "text-search", "diagnostics"].includes(command),
+			["file-finder", "text-search"].includes(command),
 		)) {
 			vi.clearAllMocks();
 			act(() => {

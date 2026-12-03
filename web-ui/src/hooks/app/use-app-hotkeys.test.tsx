@@ -44,18 +44,13 @@ describe("useAppHotkeys", () => {
 		}
 	});
 
-	it("registers settings shortcut and leaves removed view shortcuts unbound", async () => {
-		const handleOpenSettings = vi.fn();
-
+	it("leaves removed shortcuts unbound", async () => {
 		await act(async () => {
 			root.render(
 				<HookHarness
 					selectedCard={null}
 					canUseCreateTaskShortcut
-					handleToggleDetailTerminal={() => {}}
-					handleToggleHomeTerminal={() => {}}
 					handleOpenCreateTask={() => {}}
-					handleOpenSettings={handleOpenSettings}
 					currentProjectId="test-project"
 					handleToggleFileFinder={() => {}}
 					handleToggleTextSearch={() => {}}
@@ -65,19 +60,11 @@ describe("useAppHotkeys", () => {
 
 		const gitHistoryCall = mockUseHotkeys.mock.calls.find(([shortcut]) => shortcut === "mod+g");
 		const expandTerminalCall = mockUseHotkeys.mock.calls.find(([shortcut]) => shortcut === "mod+m");
-		const settingsCall = mockUseHotkeys.mock.calls.find(([shortcut]) => shortcut === "mod+shift+s");
-		if (!settingsCall || typeof settingsCall[1] !== "function") {
-			throw new Error("Expected settings shortcut to be registered.");
-		}
-
-		act(() => {
-			const settingsHandler = settingsCall[1] as () => void;
-			settingsHandler();
-		});
-
 		expect(gitHistoryCall).toBeUndefined();
 		expect(expandTerminalCall).toBeUndefined();
-		expect(handleOpenSettings).toHaveBeenCalledTimes(1);
+		for (const shortcut of ["mod+j", "mod+shift+d", "mod+shift+s"]) {
+			expect(mockUseHotkeys.mock.calls.some(([key]) => key === shortcut)).toBe(false);
+		}
 	});
 
 	it("does not register the retired bulk-start shortcut", async () => {
@@ -86,10 +73,7 @@ describe("useAppHotkeys", () => {
 				<HookHarness
 					selectedCard={null}
 					canUseCreateTaskShortcut
-					handleToggleDetailTerminal={() => {}}
-					handleToggleHomeTerminal={() => {}}
 					handleOpenCreateTask={() => {}}
-					handleOpenSettings={() => {}}
 					currentProjectId="test-project"
 					handleToggleFileFinder={() => {}}
 					handleToggleTextSearch={() => {}}
@@ -108,10 +92,7 @@ describe("useAppHotkeys", () => {
 				<HookHarness
 					selectedCard={null}
 					canUseCreateTaskShortcut={false}
-					handleToggleDetailTerminal={() => {}}
-					handleToggleHomeTerminal={() => {}}
 					handleOpenCreateTask={handleOpenCreateTask}
-					handleOpenSettings={() => {}}
 					currentProjectId="test-project"
 					handleToggleFileFinder={() => {}}
 					handleToggleTextSearch={() => {}}
@@ -132,38 +113,30 @@ describe("useAppHotkeys", () => {
 		expect(handleOpenCreateTask).not.toHaveBeenCalled();
 	});
 
-	it.each(["unavailable", "offline", "onboarding"])(
-		"blocks project keyboard actions while %s and keeps settings accessible",
-		async (reason) => {
-			const projectAction = vi.fn();
-			const settingsAction = vi.fn();
-			await act(async () =>
-				root.render(
-					<HookHarness
-						selectedCard={null}
-						canUseCreateTaskShortcut
-						canUseProjectActions={reason !== "unavailable"}
-						runtimeConnected={reason !== "offline"}
-						onboarding={reason === "onboarding"}
-						currentProjectId="unavailable-project"
-						handleToggleDetailTerminal={projectAction}
-						handleToggleHomeTerminal={projectAction}
-						handleOpenCreateTask={projectAction}
-						handleToggleFileFinder={projectAction}
-						handleToggleTextSearch={projectAction}
-						handleOpenSettings={settingsAction}
-					/>,
-				),
-			);
-			act(() => {
-				for (const shortcut of ["c", "mod+j", "mod+p", "mod+shift+f", "mod+shift+s"]) {
-					const handler = mockUseHotkeys.mock.calls.find(([key]) => key === shortcut)?.[1];
-					if (typeof handler !== "function") throw new Error(`Missing shortcut ${shortcut}`);
-					(handler as () => void)();
-				}
-			});
-			expect(projectAction).not.toHaveBeenCalled();
-			expect(settingsAction).toHaveBeenCalledTimes(1);
-		},
-	);
+	it.each(["unavailable", "offline", "onboarding"])("blocks project keyboard actions while %s", async (reason) => {
+		const projectAction = vi.fn();
+		await act(async () =>
+			root.render(
+				<HookHarness
+					selectedCard={null}
+					canUseCreateTaskShortcut
+					canUseProjectActions={reason !== "unavailable"}
+					runtimeConnected={reason !== "offline"}
+					onboarding={reason === "onboarding"}
+					currentProjectId="unavailable-project"
+					handleOpenCreateTask={projectAction}
+					handleToggleFileFinder={projectAction}
+					handleToggleTextSearch={projectAction}
+				/>,
+			),
+		);
+		act(() => {
+			for (const shortcut of ["c", "mod+p", "mod+shift+f"]) {
+				const handler = mockUseHotkeys.mock.calls.find(([key]) => key === shortcut)?.[1];
+				if (typeof handler !== "function") throw new Error(`Missing shortcut ${shortcut}`);
+				(handler as () => void)();
+			}
+		});
+		expect(projectAction).not.toHaveBeenCalled();
+	});
 });

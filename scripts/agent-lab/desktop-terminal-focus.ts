@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { Page } from "playwright-core";
 import type { DesktopLabDriver } from "./desktop-driver";
+import type { DesktopMenuEvaluationModule } from "./desktop-evaluation-types";
 import { readDesktopTaskSession } from "./desktop-session-evidence";
 import { writeJsonAtomic } from "./paths";
 
@@ -41,7 +42,11 @@ export async function exerciseWindowsTerminalFocus(page: Page, driver: DesktopLa
 	};
 	if (!(await hasFocus())) await input.focus();
 	const before = await probe("before-settings");
-	await page.keyboard.press("Control+Shift+S");
+	await driver.app.evaluate(({ Menu }: DesktopMenuEvaluationModule) => {
+		const item = Menu.getApplicationMenu()?.getMenuItemById("desktop.settings");
+		if (!item?.enabled) throw new Error("Native Settings menu command is unavailable.");
+		item.click(item, undefined, { triggeredByAccelerator: false });
+	});
 	await settings.waitFor({ state: "visible" });
 	await page.waitForFunction((dialog) => dialog.contains(document.activeElement), await settings.elementHandle(), {
 		timeout: 5_000,

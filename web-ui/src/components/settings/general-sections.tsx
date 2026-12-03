@@ -6,7 +6,6 @@ import {
 	type FileEditorAutosaveMode,
 	normalizeFileEditorAutosaveMode,
 } from "@/hooks/git/file-editor-workspace";
-import { modifierKeyLabel } from "@/utils/platform";
 import type { SettingsSectionProps } from "./settings-section-props";
 
 export function DiagnosticsSection(): React.ReactElement {
@@ -16,9 +15,8 @@ export function DiagnosticsSection(): React.ReactElement {
 				Diagnostics
 			</h3>
 			<p className="m-0 text-sm leading-6 text-text-secondary">
-				Press <kbd className="font-mono text-sm bg-surface-3 px-1 rounded">{modifierKeyLabel}+Shift+D</kbd> to
-				toggle the Diagnostics panel. Console verbosity can be changed from the Timeline tab without changing
-				flight-recorder capture. These tools do not change settings in this form.
+				Open the Diagnostics panel from the toolbar. Console verbosity can be changed from the Timeline tab without
+				changing flight-recorder capture. These tools do not change settings in this form.
 			</p>
 		</section>
 	);

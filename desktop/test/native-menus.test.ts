@@ -138,7 +138,9 @@ describe("native menus", () => {
 			),
 		).toBe(false);
 		expect(flattened.filter((item) => item.accelerator === "Cmd+,")).toHaveLength(1);
-		expect(flattened.filter((item) => item.accelerator === "Cmd+J")).toHaveLength(1);
+		expect(
+			flattened.filter((item) => ["Cmd+J", "Cmd+Shift+D", "Cmd+Shift+S"].includes(item.accelerator ?? "")),
+		).toHaveLength(0);
 		expect(flattened.find((item) => item.role === "minimize")).toBeDefined();
 	});
 });

@@ -331,8 +331,8 @@ describe("TopBar script shortcut onboarding", () => {
 		const button = container.querySelector<HTMLButtonElement>('[aria-label="Open diagnostics"]');
 		expect(button).toBeInstanceOf(HTMLButtonElement);
 		await act(async () => button?.focus());
-		expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("Diagnostics (Ctrl+Shift+D)");
-		expect(container.querySelector("kbd")?.textContent).toBe("Ctrl+Shift+D");
+		expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("Diagnostics");
+		expect(container.querySelector("kbd")?.textContent).not.toBe("Ctrl+Shift+D");
 	});
 
 	it("keeps terminal and conversation actions without manual agent terminal re-sync", async () => {

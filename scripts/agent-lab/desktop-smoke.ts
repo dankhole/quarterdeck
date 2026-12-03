@@ -669,7 +669,7 @@ export async function runDesktopSmoke(options: {
 					throw error;
 				}
 			}
-			await page.keyboard.press(windows ? "Control+Shift+S" : "Meta+Shift+S");
+			await desktopSettingsButton(page).click();
 			await page.getByRole("dialog", { name: "Settings" }).waitFor({ state: "visible" });
 			await page.keyboard.press("Escape");
 			await page.getByRole("dialog", { name: "Settings" }).waitFor({ state: "hidden" });

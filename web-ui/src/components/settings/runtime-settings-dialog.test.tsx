@@ -828,7 +828,7 @@ describe("RuntimeSettingsDialog", () => {
 		expect(bodyText).not.toContain("Rogue writes can corrupt project state");
 		expect(bodyText).not.toContain("These settings let agents escape their worktree sandbox");
 		await navigateTo("Diagnostics & AI setup");
-		expect(document.getElementById("settings-page-diagnostics")?.textContent).toContain("Cmd+Shift+D");
+		expect(document.getElementById("settings-page-diagnostics")?.textContent).not.toContain("Cmd+Shift+D");
 	});
 
 	it("groups Claude, Codex, and Pi launch permissions in collapsible subsections and drops legacy toggles on save", async () => {

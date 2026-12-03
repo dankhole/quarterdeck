@@ -94,7 +94,7 @@ export function desktopMenuTemplate(actions: DesktopMenuActions): MenuItemConstr
 				command("desktop.git", "Git", "git"),
 				command("desktop.terminal", "Task Terminal", "terminal"),
 				{ type: "separator" },
-				command("desktop.toggleShell", "Toggle Shell", "toggle-shell", "Cmd+J"),
+				command("desktop.toggleShell", "Toggle Shell", "toggle-shell"),
 				command("desktop.fileFinder", "Find File…", "file-finder", "Cmd+P"),
 				command("desktop.textSearch", "Search Text…", "text-search", "Cmd+Shift+F"),
 				{ type: "separator" },
@@ -120,7 +120,7 @@ export function desktopMenuTemplate(actions: DesktopMenuActions): MenuItemConstr
 		{
 			role: "help",
 			submenu: [
-				command("desktop.diagnostics", "Diagnostics…", "diagnostics", "Cmd+Shift+D"),
+				command("desktop.diagnostics", "Diagnostics…", "diagnostics"),
 				{
 					id: "desktop.exportDiagnostics",
 					label: "Export Diagnostics…",
