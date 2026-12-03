@@ -1,6 +1,5 @@
 import { resolve } from "node:path";
 import { UiPreferencesStore } from "../config/ui-preferences-store.js";
-import type { RuntimePiModelsResponse } from "../core/api/pi-models.js";
 import type { RuntimeUiPreferencesPatch } from "../core/api/ui-preferences.js";
 
 // Coordinates the runtime-side TRPC handlers used by the browser.
@@ -11,7 +10,7 @@ import type { RuntimeUiPreferencesPatch } from "../core/api/ui-preferences.js";
 import { AgentModelCatalogCache } from "../config/agent-model-catalog-cache";
 import { loadCodexModelCatalog } from "../config/codex-model-catalog";
 import { loadPiModelCatalog } from "../config/pi-model-catalog.js";
-import { PiModelDiscoveryError } from "../config/pi-model-discovery-error.js";
+import { PiModelCatalogCache } from "../config/pi-model-catalog-cache.js";
 import type { ConversationSourceHintReader } from "../conversation/types";
 import type {
 	IRuntimeBroadcaster,
@@ -19,6 +18,7 @@ import type {
 	IRuntimeHostIntegrations,
 	TaskResourceOperationRunner,
 } from "../core";
+import type { RuntimeDiagnostics } from "../diagnostics";
 import type { ProjectTaskLifecycleService } from "../server/project-task-lifecycle-service";
 import type { TaskSessionStartServiceResult } from "../server/task-session-start-service";
 import type { TerminalSessionManager } from "../terminal";
@@ -35,6 +35,7 @@ import { handleStartTaskSession } from "./handlers/start-task-session";
 import { handleStopTaskSession } from "./handlers/stop-task-session";
 
 export interface CreateRuntimeApiDependencies {
+	diagnostics?: Pick<RuntimeDiagnostics, "recordPiCatalogRefreshFailure">;
 	runProjectOperation: RuntimeTrpcContext["runProjectOperation"];
 	config: IRuntimeConfigProvider;
 	broadcaster: Pick<
@@ -71,7 +72,7 @@ type RuntimeApi = RuntimeTrpcContext["runtimeApi"];
 class RuntimeApiImpl implements RuntimeApi {
 	private readonly uiPreferences = new UiPreferencesStore();
 	private readonly codexModelCatalog = new AgentModelCatalogCache("codex", loadCodexModelCatalog);
-	private readonly pendingPiModels = new Map<string, Promise<RuntimePiModelsResponse>>();
+	private readonly piModelCatalog = new PiModelCatalogCache();
 
 	constructor(private readonly deps: CreateRuntimeApiDependencies) {}
 
@@ -97,23 +98,22 @@ class RuntimeApiImpl implements RuntimeApi {
 		}, projectScope?.projectPath ?? process.cwd());
 	}
 
-	async piModels(projectScope: RuntimeTrpcProjectScope) {
+	async piModels(projectScope: RuntimeTrpcProjectScope, cachedOnly = false) {
 		const cwd = resolve(projectScope.projectPath);
-		const pending = this.pendingPiModels.get(cwd);
-		if (pending) return pending;
-
-		// Reopenings must see saved Pi changes. Share only work that is still in flight.
-		const request = this.deps.config
-			.loadScopedRuntimeConfig(projectScope)
-			.then((config) =>
-				loadPiModelCatalog(config, cwd).catch((error: unknown) => {
-					if (!(error instanceof PiModelDiscoveryError)) throw error;
-					return { models: [], unavailableReason: error.message };
-				}),
-			)
-			.finally(() => this.pendingPiModels.delete(cwd));
-		this.pendingPiModels.set(cwd, request);
-		return request;
+		const key = JSON.stringify([projectScope.projectId, cwd]);
+		if (cachedOnly) return this.piModelCatalog.read(key);
+		return this.piModelCatalog.refresh(
+			key,
+			async () => loadPiModelCatalog(await this.deps.config.loadScopedRuntimeConfig(projectScope), cwd),
+			(category, durationMs, usedCachedModels) => {
+				this.deps.diagnostics?.recordPiCatalogRefreshFailure({
+					category,
+					durationMs,
+					cachedModelsAvailable: usedCachedModels,
+					cachedModelsUsed: usedCachedModels,
+				});
+			},
+		);
 	}
 
 	async loadConfig(projectScope: RuntimeTrpcProjectScope | null) {

@@ -17,5 +17,6 @@ export type RuntimePiModel = z.infer<typeof runtimePiModelSchema>;
 export const runtimePiModelsResponseSchema = z.object({
 	models: z.array(runtimePiModelSchema),
 	unavailableReason: z.string().optional(),
+	usingCachedModels: z.literal(true).optional(),
 });
 export type RuntimePiModelsResponse = z.infer<typeof runtimePiModelsResponseSchema>;

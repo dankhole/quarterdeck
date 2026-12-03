@@ -86,8 +86,9 @@ const runtimeRouter = t.router({
 		.output(z.object({ available: z.boolean(), message: z.string() }))
 		.query(({ input }) => checkLanguageServerCommand(input.command, input.env)),
 	piModels: projectProcedure
+		.input(z.object({ cachedOnly: z.boolean().optional() }).optional())
 		.output(runtimePiModelsResponseSchema)
-		.query(({ ctx }) => ctx.runtimeApi.piModels(ctx.projectScope)),
+		.query(({ ctx, input }) => ctx.runtimeApi.piModels(ctx.projectScope, input?.cachedOnly)),
 	codexModels: optionalProjectProcedure
 		.output(runtimeCodexModelsResponseSchema)
 		.query(({ ctx }) => ctx.runtimeApi.codexModels(ctx.projectScope)),

@@ -1,10 +1,17 @@
 import { PI_THINKING_LEVELS, runtimePiOptionsSchema } from "@runtime-contract";
-import { type ReactElement, useCallback, useState } from "react";
+import { type ReactElement, useEffect, useState } from "react";
 
 import { TaskOptionSelector } from "@/components/task/task-option-selector";
 import { getRuntimeTrpcClient } from "@/runtime/trpc-client";
 import type { RuntimePiOptions } from "@/runtime/types";
-import { useTrpcQuery } from "@/runtime/use-trpc-query";
+
+type PiModelCatalog = Awaited<ReturnType<ReturnType<typeof getRuntimeTrpcClient>["runtime"]["piModels"]["query"]>>;
+
+interface PiModelDiscovery {
+	projectId: string;
+	fresh: PiModelCatalog | "error" | null;
+	cached: PiModelCatalog | null;
+}
 
 interface TaskPiOptionsProps {
 	projectId: string | null;
@@ -15,17 +22,50 @@ interface TaskPiOptionsProps {
 
 export function TaskPiOptions({ projectId, value, onValueChange, portalContainer }: TaskPiOptionsProps): ReactElement {
 	const [localPortalContainer, setLocalPortalContainer] = useState<HTMLDivElement | null>(null);
-	const queryFn = useCallback(
-		async () => ({
-			projectId,
-			catalog: projectId === null ? null : await getRuntimeTrpcClient(projectId).runtime.piModels.query(),
-		}),
-		[projectId],
-	);
-	const { data, isError } = useTrpcQuery({ enabled: projectId !== null, queryFn });
-	const catalog = data?.projectId === projectId ? data.catalog : null;
+	const [discovery, setDiscovery] = useState<PiModelDiscovery | null>(null);
+	useEffect(() => {
+		if (projectId === null) {
+			setDiscovery(null);
+			return;
+		}
+		let active = true;
+		setDiscovery({ projectId, fresh: null, cached: null });
+		const update = (result: Partial<Pick<PiModelDiscovery, "fresh" | "cached">>) => {
+			if (active)
+				setDiscovery((current) => (current?.projectId === projectId ? { ...current, ...result } : current));
+		};
+		const refresh = async () => {
+			try {
+				update({ fresh: await getRuntimeTrpcClient(projectId).runtime.piModels.query() });
+			} catch {
+				update({ fresh: "error" });
+			}
+		};
+		const loadCached = async () => {
+			try {
+				const cached = await getRuntimeTrpcClient(projectId).runtime.piModels.query({ cachedOnly: true });
+				if (cached.usingCachedModels) update({ cached });
+			} catch {
+				// Cache lookup is optional; the refresh owns failure feedback.
+			}
+		};
+		void refresh();
+		void loadCached();
+		return () => {
+			active = false;
+		};
+	}, [projectId]);
+
+	const current = discovery?.projectId === projectId ? discovery : null;
+	const fresh = current?.fresh ?? null;
+	const pending = projectId !== null && fresh === null;
+	const catalog = fresh === "error" || fresh === null ? current?.cached : fresh;
 	const models = catalog?.models ?? [];
-	const unavailableReason = isError ? undefined : catalog?.unavailableReason;
+	const failure =
+		fresh === "error"
+			? "Model choices are unavailable."
+			: fresh?.unavailableReason ||
+				(fresh && (fresh.usingCachedModels || fresh.models.length === 0) ? "Model choices are unavailable." : null);
 	const resolvedPortalContainer = portalContainer ?? localPortalContainer;
 	return (
 		<div ref={setLocalPortalContainer} className="space-y-2">
@@ -68,12 +108,15 @@ export function TaskPiOptions({ projectId, value, onValueChange, portalContainer
 					portalContainer={resolvedPortalContainer}
 				/>
 			</div>
-			{projectId !== null && !catalog && !isError ? (
-				<p className="text-[11px] text-text-secondary">Loading Pi models…</p>
-			) : null}
-			{isError || unavailableReason || catalog?.models.length === 0 ? (
+			{pending ? (
 				<p role="status" className="text-[11px] text-text-secondary">
-					{unavailableReason || "Model choices are unavailable."} You can still start with Pi default.
+					{catalog ? "Updating Pi models…" : "Loading Pi models…"}
+				</p>
+			) : null}
+			{failure ? (
+				<p role="status" className="text-[11px] text-text-secondary">
+					{failure}
+					{catalog?.usingCachedModels ? " Showing last loaded models." : ""} You can still start with Pi default.
 				</p>
 			) : null}
 		</div>

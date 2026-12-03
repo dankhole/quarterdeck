@@ -134,7 +134,7 @@ export interface RuntimeTrpcContext {
 			scope: RuntimeTrpcProjectScope,
 			input: RuntimeTaskConversationRequest,
 		) => Promise<RuntimeTaskConversationResponse>;
-		piModels: (scope: RuntimeTrpcProjectScope) => Promise<RuntimePiModelsResponse>;
+		piModels: (scope: RuntimeTrpcProjectScope, cachedOnly?: boolean) => Promise<RuntimePiModelsResponse>;
 		codexModels: (scope: RuntimeTrpcProjectScope | null) => Promise<RuntimeCodexModelsResponse>;
 		loadConfig: (scope: RuntimeTrpcProjectScope | null) => Promise<RuntimeConfigResponse>;
 		saveConfig: (

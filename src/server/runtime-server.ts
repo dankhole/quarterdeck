@@ -755,6 +755,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 		});
 		startupCleanup.push(disposePiSupportDiagnosticProvider);
 		const runtimeApi = createRuntimeApi({
+			diagnostics: deps.diagnostics,
 			runProjectOperation,
 			onCodeNavigationConfigChanged: () => codeNavigation.reset(),
 			config: deps.projectRegistry,

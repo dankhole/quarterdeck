@@ -1351,19 +1351,55 @@ describe("createRuntimeApi Pi model catalog", () => {
 		);
 	});
 
-	it("does not reuse the old catalog on failure and retries on the next request", async () => {
+	it("keeps cached choices during a refresh and on failure, logs once, and replaces them on empty success", async () => {
 		const catalog = { models: [{ provider: "alpha", id: "chosen" }] };
+		let rejectRefresh!: (error: Error) => void;
+		const refresh = new Promise<typeof catalog>((_resolve, reject) => {
+			rejectRefresh = reject;
+		});
 		modelCatalogMocks.loadPi
 			.mockReset()
 			.mockResolvedValueOnce(catalog)
-			.mockRejectedValueOnce(new PiModelDiscoveryError("settings"))
+			.mockReturnValueOnce(refresh)
 			.mockResolvedValueOnce({ models: [] });
-		const api = createRuntimeApi(createDeps());
+		const recordPiCatalogRefreshFailure = vi.fn();
+		const api = createRuntimeApi({ ...createDeps(), diagnostics: { recordPiCatalogRefreshFailure } });
+		await expect(api.piModels(defaultScope, true)).resolves.toEqual({ models: [] });
+		expect(modelCatalogMocks.loadPi).not.toHaveBeenCalled();
 		await expect(api.piModels(defaultScope)).resolves.toEqual(catalog);
-		await expect(api.piModels(defaultScope)).resolves.toEqual({
-			models: [],
-			unavailableReason: "Pi model discovery could not read or validate Pi settings.",
+
+		const pending = Promise.all([api.piModels(defaultScope), api.piModels(defaultScope)]);
+		const cached = { ...catalog, usingCachedModels: true };
+		await expect(api.piModels(defaultScope, true)).resolves.toEqual(cached);
+		await expect(api.piModels({ ...defaultScope, projectId: "other" }, true)).resolves.toEqual({ models: [] });
+		await expect(api.piModels({ ...defaultScope, projectPath: "/tmp/moved" }, true)).resolves.toEqual({ models: [] });
+		rejectRefresh(new PiModelDiscoveryError("settings"));
+		const failed = { ...cached, unavailableReason: "Pi model discovery could not read or validate Pi settings." };
+		await expect(pending).resolves.toEqual([failed, failed]);
+		expect(recordPiCatalogRefreshFailure).toHaveBeenCalledExactlyOnceWith({
+			category: "settings",
+			durationMs: expect.any(Number),
+			cachedModelsAvailable: true,
+			cachedModelsUsed: true,
 		});
 		await expect(api.piModels(defaultScope)).resolves.toEqual({ models: [] });
+		await expect(api.piModels(defaultScope, true)).resolves.toEqual({ models: [], usingCachedModels: true });
+		expect(modelCatalogMocks.loadPi).toHaveBeenCalledTimes(3);
+	});
+
+	it("sanitizes unexpected failures when there is no cached catalog", async () => {
+		modelCatalogMocks.loadPi.mockReset().mockRejectedValueOnce(new Error("private native detail"));
+		const recordPiCatalogRefreshFailure = vi.fn();
+		const api = createRuntimeApi({ ...createDeps(), diagnostics: { recordPiCatalogRefreshFailure } });
+		await expect(api.piModels(defaultScope)).resolves.toEqual({
+			models: [],
+			unavailableReason: "Quarterdeck could not load Pi models.",
+		});
+		expect(recordPiCatalogRefreshFailure).toHaveBeenCalledExactlyOnceWith({
+			category: "unknown",
+			durationMs: expect.any(Number),
+			cachedModelsAvailable: false,
+			cachedModelsUsed: false,
+		});
 	});
 });

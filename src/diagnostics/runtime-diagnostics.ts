@@ -1,3 +1,4 @@
+import { isPiModelDiscoveryReason, type PiModelDiscoveryError } from "../config/pi-model-discovery-error.js";
 import {
 	type BrowserDiagnosticSnapshot,
 	type DiagnosticContext,
@@ -173,6 +174,25 @@ export class RuntimeDiagnostics {
 		},
 	): DiagnosticRecordEnvelope | null {
 		return this.recorder.recordEvent(name, payload, context, options);
+	}
+
+	recordPiCatalogRefreshFailure(failure: {
+		category: PiModelDiscoveryError["reason"] | "unknown";
+		durationMs: number;
+		cachedModelsAvailable: boolean;
+		cachedModelsUsed: boolean;
+	}): DiagnosticRecordEnvelope | null {
+		return this.recordEvent(
+			"pi.catalog_refresh_failed",
+			{
+				category: isPiModelDiscoveryReason(failure.category) ? failure.category : "unknown",
+				durationMs: Number.isFinite(failure.durationMs) ? Math.max(0, Math.round(failure.durationMs)) : 0,
+				cachedModelsAvailable: failure.cachedModelsAvailable === true,
+				cachedModelsUsed: failure.cachedModelsUsed === true,
+			},
+			{},
+			{ level: "warn", essential: true },
+		);
 	}
 
 	recordLog(candidate: DiagnosticLogCandidate): DiagnosticRecordEnvelope | null {

@@ -8,7 +8,9 @@ import type { RuntimePiOptions } from "@/runtime/types";
 
 const { query } = vi.hoisted(() => ({ query: vi.fn() }));
 vi.mock("@/runtime/trpc-client", () => ({
-	getRuntimeTrpcClient: () => ({ runtime: { piModels: { query } } }),
+	getRuntimeTrpcClient: (project: string) => ({
+		runtime: { piModels: { query: (input?: { cachedOnly: true }) => query(project, input) } },
+	}),
 }));
 
 const models = [
@@ -17,6 +19,16 @@ const models = [
 ];
 
 let projectId = 0;
+
+function deferred<T>() {
+	let resolve!: (value: T) => void;
+	let reject!: (reason: Error) => void;
+	const promise = new Promise<T>((res, rej) => {
+		resolve = res;
+		reject = rej;
+	});
+	return { promise, resolve, reject };
+}
 
 function Harness({
 	onChange,
@@ -100,7 +112,10 @@ describe("TaskPiOptions", () => {
 		const onChange = vi.fn();
 		await act(async () => root.render(<Harness onChange={onChange} />));
 		expect(document.querySelector("label")?.parentElement?.textContent).toContain("Pi default");
-		expect(query).toHaveBeenCalledOnce();
+		expect(query.mock.calls).toEqual([
+			[`project-${projectId}`, undefined],
+			[`project-${projectId}`, { cachedOnly: true }],
+		]);
 		expect(onChange).not.toHaveBeenCalled();
 		await openMenu("Starting model");
 		expect(
@@ -150,11 +165,81 @@ describe("TaskPiOptions", () => {
 		const updated = { provider: "litellm", id: "gpt-6.2-sol" };
 		query.mockResolvedValue({ models: [updated] });
 		await act(async () => root.render(<Harness onChange={onChange} />));
-		expect(query).toHaveBeenCalledTimes(2);
+		expect(query).toHaveBeenCalledTimes(4);
 		await openMenu("Starting model");
 		expect(document.body.textContent).not.toContain("beta/shared-model");
 		await choose("litellm/gpt-6.2-sol");
 		expect(onChange).toHaveBeenLastCalledWith({ model: updated });
+	});
+	it.each(["refresh succeeds", "transport fails"])("shows cached choices while updating, then %s", async (outcome) => {
+		const fresh = deferred<{ models: typeof models }>();
+		query.mockReturnValueOnce(fresh.promise).mockResolvedValueOnce({ models, usingCachedModels: true });
+		await act(async () => root.render(<Harness onChange={vi.fn()} />));
+		expect(document.querySelector('[role="status"]')?.textContent).toBe("Updating Pi models…");
+		await openMenu("Starting model");
+		expect(document.body.textContent).toContain("beta/shared-model");
+		await act(async () => {
+			if (outcome === "transport fails") fresh.reject(new Error("Transport failure"));
+			else fresh.resolve({ models: [] });
+		});
+		expect(document.body.textContent).not.toContain("Updating Pi models…");
+		if (outcome === "transport fails") {
+			expect(document.body.textContent).toContain("Showing last loaded models.");
+			expect(document.body.textContent).toContain("beta/shared-model");
+		} else {
+			expect(document.body.textContent).not.toContain("Showing last loaded models.");
+			expect(document.body.textContent).not.toContain("beta/shared-model");
+		}
+	});
+	it.each([true, false])("distinguishes an empty cache response with hit=%s", async (hit) => {
+		const fresh = deferred<{ models: typeof models }>();
+		query
+			.mockReturnValueOnce(fresh.promise)
+			.mockResolvedValueOnce(hit ? { models: [], usingCachedModels: true } : { models: [] });
+		await act(async () => root.render(<Harness onChange={vi.fn()} />));
+		expect(document.querySelector('[role="status"]')?.textContent).toBe(
+			hit ? "Updating Pi models…" : "Loading Pi models…",
+		);
+		await act(async () => fresh.resolve({ models: [] }));
+	});
+	it("reports refresh failures returned with server-cached models", async () => {
+		query.mockResolvedValueOnce({
+			models,
+			unavailableReason: "Pi model discovery could not finish.",
+			usingCachedModels: true,
+		});
+		await act(async () => root.render(<Harness onChange={vi.fn()} />));
+		expect(document.querySelector('[role="status"]')?.textContent).toContain(
+			"Pi model discovery could not finish. Showing last loaded models.",
+		);
+		await openMenu("Starting model");
+		expect(document.body.textContent).toContain("beta/shared-model");
+	});
+	it("ignores a late cache hit after a successful empty refresh", async () => {
+		const cached = deferred<{ models: typeof models; usingCachedModels: true }>();
+		query.mockResolvedValueOnce({ models: [] }).mockReturnValueOnce(cached.promise);
+		await act(async () => root.render(<Harness onChange={vi.fn()} />));
+		await act(async () => cached.resolve({ models, usingCachedModels: true }));
+		await openMenu("Starting model");
+		expect(document.body.textContent).not.toContain("beta/shared-model");
+	});
+	it("ignores late responses from a previous project", async () => {
+		const oldFresh = deferred<{ models: typeof models }>();
+		const oldCache = deferred<{ models: typeof models; usingCachedModels: true }>();
+		query.mockReturnValueOnce(oldFresh.promise).mockReturnValueOnce(oldCache.promise);
+		const onChange = vi.fn();
+		await act(async () => root.render(<Harness onChange={onChange} />));
+		const projectB = ++projectId;
+		query.mockRejectedValueOnce(new Error("Unavailable")).mockResolvedValueOnce({ models: [] });
+		await act(async () => root.render(<Harness onChange={onChange} />));
+		expect(query).toHaveBeenLastCalledWith(`project-${projectB}`, { cachedOnly: true });
+		await act(async () => {
+			oldFresh.resolve({ models });
+			oldCache.resolve({ models, usingCachedModels: true });
+		});
+		expect(document.body.textContent).not.toContain("Showing last loaded models.");
+		await openMenu("Starting model");
+		expect(document.body.textContent).not.toContain("beta/shared-model");
 	});
 	it("preserves independent model and thinking choices", async () => {
 		const onChange = vi.fn();

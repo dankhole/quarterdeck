@@ -54,6 +54,35 @@ describe("runtime diagnostics coordination", () => {
 		expect(names).not.toContain("runtime.shutdown_completed");
 	});
 
+	it("retains only fixed Pi catalog failure metadata in the flight recorder", () => {
+		const failure = {
+			category: "timeout" as const,
+			durationMs: 125.4,
+			cachedModelsAvailable: true,
+			cachedModelsUsed: true,
+			error: new Error("private discovery output"),
+			models: ["private model name"],
+		};
+		diagnostics.recordPiCatalogRefreshFailure(failure);
+		diagnostics.recordPiCatalogRefreshFailure({
+			...failure,
+			category: "private discovery output" as "timeout",
+			durationMs: Infinity,
+			cachedModelsAvailable: false,
+			cachedModelsUsed: false,
+		});
+
+		const records = diagnostics.getRecords({ name: "pi.catalog_refresh_failed" });
+		expect(records.map(({ source, level, context }) => ({ source, level, context }))).toEqual([
+			{ source: "runtime", level: "warn", context: {} },
+			{ source: "runtime", level: "warn", context: {} },
+		]);
+		expect(records.map((record) => record.payload)).toEqual([
+			{ category: "timeout", durationMs: 125, cachedModelsAvailable: true, cachedModelsUsed: true },
+			{ category: "unknown", durationMs: 0, cachedModelsAvailable: false, cachedModelsUsed: false },
+		]);
+	});
+
 	it("coalesces concurrent browser snapshot requests", async () => {
 		const clientId = "client-1";
 		diagnostics.issueBrowserCapability(clientId);

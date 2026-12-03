@@ -290,7 +290,7 @@ describe("TaskCreateDialog", () => {
 			harness.value = "pi";
 			harness.dispatchEvent(new Event("change", { bubbles: true }));
 		});
-		expect(piModelsQuery).toHaveBeenCalledOnce();
+		expect(piModelsQuery.mock.calls).toEqual([[], [{ cachedOnly: true }]]);
 		expect(container.querySelector('[aria-label="Starting model"]')?.textContent).toContain("Pi default");
 		expect(container.querySelector('[role="status"]')?.textContent).toContain("You can still start with Pi default");
 		await act(async () => findButtonByText(container, "Create").click());

@@ -42,6 +42,8 @@ Start bundle analysis at `manifest.json`, then correlate:
 
 Provider occupancy snapshots describe the capture instant, not historical queue pressure, subprocess rates, or badge freshness. Automatic-fetch pending counts can include retired callbacks still awaiting admission; those callbacks skip Git when admitted. Remote-fetch cycle durations include waiting for admission and the awaited post-fetch home refresh, not just network execution. Slow-success fetch events are nonessential and require matching deep recording; their absence from flight-tier records does not establish that no slow cycle occurred. Preserve these distinctions before using a capture to justify polling changes.
 
+`pi.catalog_refresh_failed` records the sanitized failure category, elapsed milliseconds, and whether Quarterdeck fell back to a cached catalog. Use `quarterdeck diagnostics watch --event pi.catalog_refresh_failed` to inspect recent failures. The event never includes model names, native errors, or settings contents.
+
 `runtime.shutdown_processes_unconfirmed` records a bounded sample of blocker PIDs, original/observed parents, identity precision, and fixed reasons such as changed ancestry, missing identity, snapshot failure, or continued liveness. Total target/blocker counts distinguish a truncated sample from complete evidence. It contains no process arguments or environment values and grants no authority to signal a PID.
 
 Diagnostics can report layout bounds and terminal metrics, but it cannot reconstruct historical pixels. Use Agent Lab screenshots or Playwright traces when visual truth matters.

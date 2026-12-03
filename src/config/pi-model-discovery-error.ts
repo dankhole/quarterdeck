@@ -12,6 +12,10 @@ const messages = {
 	format: "Pi model discovery returned an invalid catalog.",
 } as const;
 
+export function isPiModelDiscoveryReason(value: unknown): value is keyof typeof messages {
+	return typeof value === "string" && Object.hasOwn(messages, value);
+}
+
 /** Only these fixed reasons cross the discovery boundary; never attach the native error. */
 export class PiModelDiscoveryError extends Error {
 	constructor(readonly reason: keyof typeof messages) {
