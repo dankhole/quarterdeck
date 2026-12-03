@@ -298,7 +298,10 @@ async function exercisePiTurn(
 		return Boolean(turnId);
 	}, `Pi ${phase} current AgentStart`);
 	// Durable AgentStart can precede the renderer moving a recovered card from Review to Running.
-	await task.filter({ hasText: "Running Pi" }).first().waitFor({ state: "visible" });
+	await task
+		.and(page.getByRole("button", { name: /\bRunning Pi\b/u }))
+		.first()
+		.waitFor({ state: "visible" });
 	const review = driver.sockets.terminalOutputFence(projectId, taskId, /AGENT LAB REVIEW READY:/u);
 	try {
 		await input.focus();
