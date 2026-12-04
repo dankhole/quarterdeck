@@ -156,8 +156,11 @@ function getSerializationInternals(terminal: Terminal): {
 	style: (attributes: IAttributeData, target?: "cell" | "cursor") => IAttributeData;
 	charsets: CharsetState;
 	buffers: { normal: BufferContinuationState; alternate: BufferContinuationState };
+	cursorHidden: boolean;
 } {
 	const core = record(record(terminal)._core);
+	const cursorHidden = record(core.coreService).isCursorHidden;
+	if (typeof cursorHidden !== "boolean") throw new Error("Unsupported xterm 6 cursor visibility");
 	const attributes = record(record(core._inputHandler)._curAttrData);
 	const reference = terminal.buffer.active.getNullCell();
 	const methods = [
@@ -255,6 +258,7 @@ function getSerializationInternals(terminal: Terminal): {
 		attributes: attributes as unknown as IAttributeData,
 		charsets,
 		buffers: bufferStates,
+		cursorHidden,
 		style(value, target = "cell") {
 			const source = record(value);
 			const hasExtendedAttrs = source.hasExtendedAttrs;
@@ -1002,8 +1006,16 @@ export class SerializeAddon implements ITerminalAddon {
 		// remains open. Buffer serialization closes its own runs at buffer boundaries;
 		// restore the provider's current link only after all buffers and modes.
 		const currentLink = internals.hyperlink(internals.attributes);
-		if (!content && !currentLink) return "";
-		return CLOSE_HYPERLINK + content + (currentLink ? openHyperlink(currentLink) : "");
+		// xterm reset can leave the cursor hidden on a reused viewer. Restore
+		// both states before painting, but preserve the empty snapshot sentinel.
+		if (!content && !currentLink && (options?.excludeModes || !internals.cursorHidden)) return "";
+		const cursorVisibility = internals.cursorHidden ? "\x1b[?25l" : "\x1b[?25h";
+		return (
+			CLOSE_HYPERLINK +
+			(options?.excludeModes ? "" : cursorVisibility) +
+			content +
+			(currentLink ? openHyperlink(currentLink) : "")
+		);
 	}
 
 	public dispose(): void {}

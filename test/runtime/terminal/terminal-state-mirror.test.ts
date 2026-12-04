@@ -8,13 +8,26 @@ const { Terminal } = headlessModule as { Terminal: typeof HeadlessTerminal };
 const mirrors: TerminalStateMirror[] = [];
 const viewers: HeadlessTerminal[] = [];
 
-async function restoreViewer(mirror: TerminalStateMirror): Promise<HeadlessTerminal> {
+async function restoreViewer(mirror: TerminalStateMirror, existing?: HeadlessTerminal): Promise<HeadlessTerminal> {
 	const snapshot = await mirror.getSnapshot();
 	if (!snapshot) throw new Error("Expected a live snapshot");
-	const viewer = new Terminal({ allowProposedApi: true, cols: snapshot.cols, rows: snapshot.rows, scrollback: 100 });
-	viewers.push(viewer);
+	const viewer =
+		existing ?? new Terminal({ allowProposedApi: true, cols: snapshot.cols, rows: snapshot.rows, scrollback: 100 });
+	if (existing) viewer.reset();
+	else viewers.push(viewer);
 	await new Promise<void>((resolve) => viewer.write(snapshot.snapshot, resolve));
 	return viewer;
+}
+
+async function reportCursorVisibility(viewer: HeadlessTerminal): Promise<string[]> {
+	const replies: string[] = [];
+	const listener = viewer.onData((reply) => replies.push(reply));
+	try {
+		await new Promise<void>((resolve) => viewer.write("\x1b[?25$p", resolve));
+		return replies;
+	} finally {
+		listener.dispose();
+	}
 }
 
 function uriAt(viewer: HeadlessTerminal, row: number, col: number): string | undefined {
@@ -50,6 +63,23 @@ describe("TerminalStateMirror", () => {
 			rows: 24,
 			outputCursor: { streamId: expect.any(String), sequence: 0 },
 		});
+	});
+
+	it.each(["normal", "alternate"] as const)("restores cursor visibility in the %s buffer", async (buffer) => {
+		const mirror = createMirror(40, 5);
+		const enterAlternate = buffer === "alternate" ? "\x1b[?1049h" : "";
+		// A TUI can draw its own caret and leave the hidden terminal cursor on the status line.
+		mirror.applyOutput(Buffer.from(`${enterAlternate}\x1b[?25lstatus 19%\r\n\x1b[7m \x1b[27m\x1b[1;10H`));
+		const viewer = await restoreViewer(mirror);
+		expect(viewer.buffer.active.type).toBe(buffer);
+		expect(viewer.buffer.active.cursorY).toBe(0);
+		expect(viewer.buffer.active.cursorX).toBe(9);
+		expect(Boolean(viewer.buffer.active.getLine(1)?.getCell(0)?.isInverse())).toBe(true);
+		expect(await reportCursorVisibility(viewer)).toEqual(["\x1b[?25;2$y"]);
+
+		mirror.applyOutput(Buffer.from("\x1b[?25h"));
+		await restoreViewer(mirror, viewer);
+		expect(await reportCursorVisibility(viewer)).toEqual(["\x1b[?25;1$y"]);
 	});
 
 	it.each([false, true])("restores actual OSC 8 URI metadata from split writes (batching=%s)", async (batching) => {

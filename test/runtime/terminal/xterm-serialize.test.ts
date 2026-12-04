@@ -461,6 +461,7 @@ describe("xterm 6 OSC 8 string serialization", () => {
 		source.loadAddon(patched);
 		// The browser addon consumes the same structural headless public API.
 		upstream.activate(source as unknown as Parameters<typeof upstream.activate>[0]);
-		expect(patched.serialize().split(close).join("")).toBe(upstream.serialize());
+		// The fork also restores cursor visibility, which upstream omits.
+		expect(patched.serialize().split(close).join("")).toBe(`\x1b[?25h${upstream.serialize()}`);
 	});
 });
