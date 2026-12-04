@@ -1,4 +1,4 @@
-import { Play, RotateCcw, RotateCw, Trash2 } from "lucide-react";
+import { Pencil, Play, RotateCcw, RotateCw, Trash2 } from "lucide-react";
 import type { MouseEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
@@ -13,12 +13,13 @@ function stopEvent(event: MouseEvent<HTMLElement>) {
 export function BoardCardActions({
 	cardId,
 	columnId,
-	isUnstarted,
+	canStart,
 	isHovered,
 	isSessionDead,
 	isSessionRestartable,
 	isMoveToTrashLoading,
 	onStart,
+	onEdit,
 	onRestartSession,
 	onMoveToTrash,
 	onRestoreFromTrash,
@@ -26,12 +27,13 @@ export function BoardCardActions({
 }: {
 	cardId: string;
 	columnId: BoardColumnId;
-	isUnstarted: boolean;
+	canStart: boolean;
 	isHovered: boolean;
 	isSessionDead: boolean;
 	isSessionRestartable: boolean;
 	isMoveToTrashLoading: boolean;
 	onStart?: (taskId: string) => void;
+	onEdit?: (taskId: string) => void;
 	onRestartSession?: (taskId: string) => void;
 	onMoveToTrash?: (taskId: string) => void;
 	onRestoreFromTrash?: (taskId: string) => void;
@@ -79,20 +81,39 @@ export function BoardCardActions({
 		);
 	}
 
-	if (columnId === "review" && isUnstarted) {
+	if (canStart) {
 		return (
 			<>
-				<Button
-					icon={<Play size={14} />}
-					variant="ghost"
-					size="sm"
-					aria-label="Start task"
-					onMouseDown={stopEvent}
-					onClick={(event) => {
-						stopEvent(event);
-						onStart?.(cardId);
-					}}
-				/>
+				{onEdit ? (
+					<Tooltip content="Edit prompt">
+						<Button
+							icon={<Pencil size={12} />}
+							variant="ghost"
+							size="sm"
+							aria-label="Edit prompt"
+							onMouseDown={stopEvent}
+							onClick={(event) => {
+								stopEvent(event);
+								onEdit(cardId);
+							}}
+						/>
+					</Tooltip>
+				) : null}
+				{onStart ? (
+					<Tooltip content="Start task">
+						<Button
+							icon={<Play size={14} />}
+							variant="ghost"
+							size="sm"
+							aria-label="Start task"
+							onMouseDown={stopEvent}
+							onClick={(event) => {
+								stopEvent(event);
+								onStart(cardId);
+							}}
+						/>
+					</Tooltip>
+				) : null}
 				<Tooltip content="Move to Trash">
 					<Button
 						icon={isMoveToTrashLoading ? <Spinner size={13} /> : <Trash2 size={13} />}
@@ -149,20 +170,7 @@ export function BoardCardActions({
 	if (columnId === "trash") {
 		return (
 			<>
-				<Tooltip
-					side="bottom"
-					content={
-						isUnstarted ? (
-							"Restore unstarted task"
-						) : (
-							<>
-								Restore session
-								<br />
-								in new worktree
-							</>
-						)
-					}
-				>
+				<Tooltip side="bottom" content="Restore task from Trash">
 					<Button
 						icon={<RotateCcw size={12} />}
 						variant="ghost"

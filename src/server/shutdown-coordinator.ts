@@ -7,6 +7,7 @@ import {
 	type RuntimeTaskSessionReviewReason,
 	type RuntimeTaskSessionSummary,
 } from "../core";
+import { sessionSummaryMatchesTask } from "../core/api/task-indicators";
 import { listProjectIndexEntries, loadSavedProjectStateById, saveProjectSessions } from "../state";
 import type { TerminalSessionManager } from "../terminal";
 import type { ProjectRegistry } from "./project-registry";
@@ -72,9 +73,14 @@ async function persistInterruptedSessions(
 	const nextSessions = {
 		...projectState.sessions,
 	};
+	const cardsById = new Map(
+		projectState.board.columns.flatMap((column) => column.cards.map((card) => [card.id, card] as const)),
+	);
 	for (const taskId of interruptedTaskIds) {
-		const runtimeSummary = options?.resolveSummary?.(taskId) ?? null;
-		if (runtimeSummary) {
+		const card = cardsById.get(taskId);
+		if (!card) continue;
+		const runtimeSummary = options.resolveSummary?.(taskId) ?? null;
+		if (runtimeSummary && sessionSummaryMatchesTask(card, runtimeSummary)) {
 			// The runtime store already projected process shutdown while preserving
 			// Review/Needs Input/Error meaning. Persist that authoritative summary
 			// verbatim instead of reclassifying it from the older disk snapshot.
@@ -82,7 +88,7 @@ async function persistInterruptedSessions(
 			continue;
 		}
 		const summary = projectState.sessions[taskId] ?? null;
-		if (summary && shouldInterruptSessionOnShutdown(summary)) {
+		if (summary && sessionSummaryMatchesTask(card, summary) && shouldInterruptSessionOnShutdown(summary)) {
 			nextSessions[taskId] = {
 				...summary,
 				state: "awaiting_review",
@@ -139,7 +145,7 @@ function collectShutdownInterruptedTaskIds(
 	return Array.from(taskIds);
 }
 
-/** Collect task IDs from all work columns (started cards outside Trash). */
+/** Consider work-column cards; only actual session records can be interrupted. */
 function collectWorkColumnTaskIds(projectState: RuntimeProjectStateResponse): string[] {
 	const taskIds: string[] = [];
 	for (const column of projectState.board.columns) {
@@ -147,7 +153,6 @@ function collectWorkColumnTaskIds(projectState: RuntimeProjectStateResponse): st
 			continue;
 		}
 		for (const card of column.cards) {
-			if (card.unstarted) continue;
 			taskIds.push(card.id);
 		}
 	}

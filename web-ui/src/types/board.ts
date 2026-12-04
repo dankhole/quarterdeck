@@ -30,7 +30,6 @@ export interface BoardCard {
 	branch?: string | null;
 	pinned?: boolean;
 	colorIndex?: number;
-	unstarted?: boolean;
 	createdAt: number;
 	updatedAt: number;
 }

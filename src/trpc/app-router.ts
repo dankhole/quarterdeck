@@ -37,8 +37,6 @@ import {
 	runtimeTaskLifecycleResultSchema,
 	runtimeTaskSessionInputRequestSchema,
 	runtimeTaskSessionInputResponseSchema,
-	runtimeTaskSessionStartRequestSchema,
-	runtimeTaskSessionStartResponseSchema,
 	runtimeTaskSessionStopRequestSchema,
 	runtimeTaskSessionStopResponseSchema,
 } from "../core";
@@ -100,12 +98,6 @@ const runtimeRouter = t.router({
 		.output(runtimeConfigResponseSchema)
 		.mutation(async ({ ctx, input }) => {
 			return await ctx.runtimeApi.saveConfig(ctx.projectScope, input);
-		}),
-	startTaskSession: projectProcedure
-		.input(runtimeTaskSessionStartRequestSchema)
-		.output(runtimeTaskSessionStartResponseSchema)
-		.mutation(async ({ ctx, input }) => {
-			return toBrowserSessionResponse(await ctx.runtimeApi.startTaskSession(ctx.projectScope, input));
 		}),
 	stopTaskSession: savedProjectProcedure
 		.input(runtimeTaskSessionStopRequestSchema)

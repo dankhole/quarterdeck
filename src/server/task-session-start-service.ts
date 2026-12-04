@@ -3,12 +3,16 @@ import {
 	areFileSystemPathsEqual,
 	createTaggedLogger,
 	findCardInBoard,
+	getTaskColumnId,
 	type IRuntimeConfigProvider,
 	isRuntimeTaskBaseRefResolved,
+	type RuntimeBoardCard,
 	type RuntimeTaskSessionStartRequest,
 	type RuntimeTaskSessionSummary,
 	type TaskResourceOperationRunner,
 } from "../core";
+import { sessionSummaryMatchesTask } from "../core/api/task-indicators";
+import { hasTaskSessionEvidence } from "../core/task-session-capabilities";
 import { loadProjectScopeById, loadProjectState } from "../state";
 import {
 	assertPtyRuntimeAvailable,
@@ -44,6 +48,10 @@ export interface SerializedTaskSessionStartServiceDependencies extends TaskSessi
 export interface TaskSessionStartServiceOptions {
 	/** Server-owned execution fencing checked while holding the task resource lock. */
 	assertStartAllowed?: () => Promise<void>;
+	/** Exact generation accepted by the explicit managed lifecycle operation, not wire input. */
+	lifecycleTaskCreatedAt?: number;
+	/** Trusted post-transition card whose launch settings were accepted by the board command. */
+	acceptedLaunchCard?: RuntimeBoardCard;
 	/**
 	 * Ties an automatic startup recovery launch to the coordinator that owns it.
 	 * Explicit user starts omit this token and cancel any queued recovery.
@@ -132,6 +140,43 @@ function getResumeSessionWarning(options: {
 	return null;
 }
 
+type TaskStartBoardState = Awaited<ReturnType<typeof loadProjectState>>;
+type LifecycleTaskStart = Pick<RuntimeTaskSessionStartRequest, "taskId" | "resumeConversation">;
+
+function assertLifecycleStartBoard(
+	state: TaskStartBoardState,
+	body: LifecycleTaskStart,
+	taskCreatedAt: number,
+	live?: RuntimeTaskSessionSummary | null,
+): void {
+	const card = findCardInBoard(state.board, body.taskId);
+	if (!card || card.createdAt !== taskCreatedAt) throw new Error("Task identity changed before session start.");
+	const column = getTaskColumnId(state.board, body.taskId);
+	if (column !== "in_progress" && !(body.resumeConversation && column === "review")) {
+		throw new Error(
+			body.resumeConversation
+				? "Resume requires a task in Review or In Progress."
+				: "Start requires a task in In Progress.",
+		);
+	}
+	const hasChat = [live, state.sessions[body.taskId]].some(
+		(summary) => summary && sessionSummaryMatchesTask(card, summary) && hasTaskSessionEvidence(summary),
+	);
+	if (!body.resumeConversation && hasChat) {
+		throw new Error("This task already has a chat. Resume it instead of starting fresh.");
+	}
+}
+
+/** Call while holding the task resource reservation, before workspace effects and process handoff. */
+export async function assertLifecycleTaskSessionStart(
+	scope: TaskSessionProjectScope,
+	body: LifecycleTaskStart,
+	taskCreatedAt: number,
+	live?: RuntimeTaskSessionSummary | null,
+): Promise<void> {
+	assertLifecycleStartBoard(await loadProjectState(scope.projectPath), body, taskCreatedAt, live);
+}
+
 /**
  * The single preparation path for both explicit task starts and automatic
  * startup recovery. Keeping worktree recreation, per-task agent selection,
@@ -166,16 +211,12 @@ export async function prepareTaskSessionStart(
 
 	const state = await loadProjectState(projectScope.projectPath);
 	const existingCard = findCardInBoard(state.board, body.taskId);
-	const taskColumnId = state.board.columns.find((column) => column.cards.some((card) => card.id === body.taskId))?.id;
-	// Lifecycle-owned launches carry an operation id. Re-check the durable board
-	// after acquiring the task resource lock so a rejected or superseded board
-	// transition can never leak into a process launch.
-	if (body.launchOperationId && (!existingCard || existingCard.unstarted === true || taskColumnId === "trash")) {
-		const error = !existingCard
-			? "Task no longer exists."
-			: taskColumnId === "trash"
-				? "Restore the task before starting its session."
-				: "Move the task to in progress before starting its session.";
+	const taskColumnId = getTaskColumnId(state.board, body.taskId);
+	if (options.lifecycleTaskCreatedAt !== undefined) {
+		assertLifecycleStartBoard(state, body, options.lifecycleTaskCreatedAt);
+	} else if (body.launchOperationId && (!existingCard || taskColumnId === "trash")) {
+		// Other callers (such as native handoff) keep their existing board admission.
+		const error = !existingCard ? "Task no longer exists." : "Restore the task before starting its session.";
 		log.warn("task session start rejected by durable board state", {
 			projectId: projectScope.projectId,
 			taskId: body.taskId,
@@ -185,9 +226,10 @@ export async function prepareTaskSessionStart(
 		});
 		throw new Error(error);
 	}
-	const persisted = existingCard?.workingDirectory ?? null;
-	const taskAgentId = existingCard?.agentId ?? body.agentId ?? null;
-	const savedBranch = existingCard?.branch ?? null;
+	const launchCard = options.acceptedLaunchCard ?? existingCard;
+	const persisted = launchCard?.workingDirectory ?? null;
+	const taskAgentId = launchCard?.agentId ?? body.agentId ?? null;
+	const savedBranch = launchCard?.branch ?? null;
 	const persistedExists = persisted !== null && (await pathExists(persisted));
 
 	// An existing persisted path must still own its Git registration. Missing isolated paths
@@ -235,7 +277,14 @@ export async function prepareTaskSessionStart(
 	// the sole durable board writer.
 
 	const terminalManager = await deps.getScopedTerminalManager(projectScope);
-	const previousSummary = body.resumeConversation ? terminalManager.store.getSummary(body.taskId) : null;
+	const liveSummary = terminalManager.store.getSummary(body.taskId);
+	const previousSummary = !body.resumeConversation
+		? null
+		: options.lifecycleTaskCreatedAt === undefined
+			? liveSummary
+			: ([liveSummary, state.sessions[body.taskId]].find(
+					(summary) => summary && existingCard && sessionSummaryMatchesTask(existingCard, summary),
+				) ?? null);
 	const previousTerminalAgentId = previousSummary?.agentId ?? null;
 	const previousResumeSessionId = previousSummary?.resumeSessionId ?? null;
 	const effectiveAgentId = previousTerminalAgentId ?? taskAgentId ?? scopedRuntimeConfig.selectedAgentId;
@@ -341,6 +390,7 @@ export async function prepareTaskSessionStart(
 
 	const request: StartTaskSessionRequest = {
 		taskId: body.taskId,
+		taskCreatedAt: existingCard?.createdAt,
 		launchOperationId: body.launchOperationId,
 		agentId: resolved.agentId,
 		binary: resolved.binary,
@@ -358,9 +408,9 @@ export async function prepareTaskSessionStart(
 		claudeLaunchPermissionMode: scopedRuntimeConfig.claudeLaunchPermissionMode,
 		codexApprovalsReviewer: scopedRuntimeConfig.codexApprovalsReviewer,
 		lowerProcessPriority: scopedRuntimeConfig.lowerAgentProcessPriority,
-		codexOptions: resolved.agentId === "codex" ? existingCard?.codexOptions : undefined,
-		piOptions: resolved.agentId === "pi" ? existingCard?.piOptions : undefined,
-		claudeOptions: resolved.agentId === "claude" ? existingCard?.claudeOptions : undefined,
+		codexOptions: resolved.agentId === "codex" ? launchCard?.codexOptions : undefined,
+		piOptions: resolved.agentId === "pi" ? launchCard?.piOptions : undefined,
+		claudeOptions: resolved.agentId === "claude" ? launchCard?.claudeOptions : undefined,
 		worktreeSystemPromptTemplate: scopedRuntimeConfig.worktreeSystemPromptTemplate,
 		env: body.baseRef ? { QUARTERDECK_BASE_REF: body.baseRef } : undefined,
 		startupRecoveryToken: options.startupRecoveryToken,

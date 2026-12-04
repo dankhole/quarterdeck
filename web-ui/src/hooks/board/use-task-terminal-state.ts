@@ -1,3 +1,4 @@
+import { hasTaskSessionEvidence, sessionSummaryMatchesTask } from "@runtime-contract";
 import { useCallback } from "react";
 import { useBoardContext } from "@/providers/board-provider";
 import { useInteractionsContext } from "@/providers/interactions-provider";
@@ -18,7 +19,10 @@ export function useTaskTerminalState(selection: CardSelection): TaskTerminalStat
 	const taskId = selection.card.id;
 	const summary = sessions[taskId];
 	const isTaskTerminalEnabled =
-		!selection.card.unstarted && (selection.column.id === "in_progress" || selection.column.id === "review");
+		selection.column.id !== "trash" &&
+		!!summary &&
+		sessionSummaryMatchesTask(selection.card, summary) &&
+		hasTaskSessionEvidence(summary);
 	const isSessionProcessless = isTaskTerminalEnabled && summary?.pid === null;
 	const pendingSessionLabel = taskLifecycle.pendingTaskLifecycleById[taskId]?.label ?? null;
 	const onResumeSession = useCallback(() => {

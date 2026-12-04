@@ -140,6 +140,9 @@ export class SessionLifecycleController {
 	private async startTaskSessionOnce(request: StartTaskSessionRequest): Promise<TaskSessionStartWithReadinessResult> {
 		const lifecycleGeneration = this.lifecycleGeneration;
 		const entry = this.ensureProcessEntry(request.taskId);
+		if (entry.pendingSessionStart) {
+			throw new Error("The previous task launch has not exited yet. Wait a moment and try again.");
+		}
 		const startupRecoveryToken = request.startupRecoveryToken?.trim() || null;
 		if (startupRecoveryToken && entry.pendingStartupRecoveryToken !== startupRecoveryToken) {
 			throw new Error("Startup recovery was cancelled before the task session could start.");
@@ -405,17 +408,23 @@ export class SessionLifecycleController {
 		}
 		const entry = this.entries.get(taskId);
 		if (!entry?.active) {
-			if (
-				entry?.restartRequest?.kind === "shell" &&
-				requestedSessionInstanceId &&
-				this.store.getSummary(taskId)?.sessionInstanceId !== requestedSessionInstanceId
-			) {
+			if (entry?.pendingSessionStart) {
 				return {
 					summary: this.store.getSummary(taskId),
+					requestedSessionInstanceId: requestedSessionInstanceId ?? null,
+					didExit: false,
+					outcome: "timed_out",
+					error: "The task launch has not settled, so its process exit cannot be confirmed.",
+				};
+			}
+			const summary = this.store.getSummary(taskId);
+			if (requestedSessionInstanceId && summary?.sessionInstanceId !== requestedSessionInstanceId) {
+				return {
+					summary,
 					requestedSessionInstanceId,
 					didExit: false,
 					outcome: "failed",
-					error: "The requested shell session was replaced before it could be stopped.",
+					error: "The requested session was replaced before it could be stopped.",
 				};
 			}
 			sessionLog.debug("stopTaskSessionAndWaitForExit no-op — no active entry", {

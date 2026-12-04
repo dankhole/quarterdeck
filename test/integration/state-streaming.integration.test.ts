@@ -16,8 +16,8 @@ import type {
 	RuntimeStateStreamProjectsMessage,
 	RuntimeStateStreamSnapshotMessage,
 	RuntimeStateStreamTaskNotificationMessage,
+	RuntimeTaskLifecycleResult,
 	RuntimeTaskSessionInputResponse,
-	RuntimeTaskSessionStartResponse,
 	RuntimeWorktreeEnsureResponse,
 } from "../../src/core";
 import { deriveTaskIndicatorState, QUARTERDECK_BUILD_ID, QUARTERDECK_RUNTIME_PROTOCOL_VERSION } from "../../src/core";
@@ -35,14 +35,13 @@ import { createTestTaskSessionSummary } from "../utilities/task-session-factory"
 import { createTempDir } from "../utilities/temp-dir";
 import { requestJson } from "../utilities/trpc-request";
 
-async function seedStartedBoard(
+async function seedPersistedBoard(
 	stateHome: string,
 	projectPath: string,
 	board: RuntimeBoardData,
 	expectedRevision: number,
 ): Promise<number> {
-	// A new Review task is unstarted. These fixtures represent existing completed
-	// sessions, so seed the isolated persisted board through its low-level writer.
+	// Seed exact board/workspace data in the isolated state home.
 	const previousStateHome = process.env.QUARTERDECK_STATE_HOME;
 	process.env.QUARTERDECK_STATE_HOME = join(stateHome, ".quarterdeck");
 	try {
@@ -311,26 +310,37 @@ describe("state streaming integration", { concurrent: false }, () => {
 				projectId: projectBId,
 			});
 			expect(projectBState.status).toBe(200);
-			await seedStartedBoard(
-				tempHome,
-				projectBPath,
-				createReviewBoard(startedTaskId, "Project B notification task"),
-				projectBState.payload.revision,
-			);
-
-			// Notifications describe board-linked agent tasks, not manual shells.
-			const startTaskResponse = await requestJson<RuntimeTaskSessionStartResponse>({
+			const rawStart = await requestJson<unknown>({
 				baseUrl: `http://127.0.0.1:${port}`,
 				headers: server.browserHeaders,
 				procedure: "runtime.startTaskSession",
 				type: "mutation",
 				projectId: projectBId,
+				payload: { taskId: startedTaskId, prompt: "Do not launch", useWorktree: false },
+			});
+			expect(rawStart.status).toBe(404);
+
+			// Notifications describe board-linked agent tasks, not manual shells.
+			const taskCreatedAt = Date.now();
+			const startTaskResponse = await requestJson<RuntimeTaskLifecycleResult>({
+				baseUrl: `http://127.0.0.1:${port}`,
+				headers: server.browserHeaders,
+				procedure: "runtime.executeTaskLifecycle",
+				type: "mutation",
+				projectId: projectBId,
 				payload: {
-					taskId: startedTaskId,
-					prompt: "Exercise cross-project notification snapshots [agent-lab:idle]",
-					agentId: "codex",
-					baseRef: "HEAD",
-					useWorktree: false,
+					kind: "create_and_start",
+					operationId: "cross-project-notification-start",
+					expectedRevision: projectBState.payload.revision,
+					startedAt: taskCreatedAt,
+					task: {
+						taskId: startedTaskId,
+						prompt: "Exercise cross-project notification snapshots [agent-lab:idle]",
+						agentId: "codex",
+						baseRef: "HEAD",
+						useWorktree: false,
+						createdAt: taskCreatedAt,
+					},
 				},
 			});
 			expect(startTaskResponse.status).toBe(200);
@@ -437,11 +447,10 @@ describe("state streaming integration", { concurrent: false }, () => {
 			projectId = context.projectId;
 			sessionsPath = join(context.statePath, "sessions.json");
 			mkdirSync(context.statePath, { recursive: true });
-			writeFileSync(
-				join(context.statePath, "board.json"),
-				JSON.stringify(createBoard("Valid board"), null, 2),
-				"utf8",
-			);
+			const board = createBoard("Valid board");
+			const card = board.columns.find((column) => column.id === "review")?.cards[0];
+			if (!card) throw new Error("Missing Review card.");
+			writeFileSync(join(context.statePath, "board.json"), JSON.stringify(board, null, 2), "utf8");
 			writeFileSync(
 				sessionsPath,
 				JSON.stringify(
@@ -450,7 +459,8 @@ describe("state streaming integration", { concurrent: false }, () => {
 						// the board-linked prune applied to the broadcast snapshot.
 						"task-1": createTestTaskSessionSummary({
 							taskId: "task-1",
-							updatedAt: 100,
+							taskCreatedAt: card.createdAt,
+							updatedAt: card.createdAt,
 						}),
 						"task-bad": {
 							...createTestTaskSessionSummary({
@@ -567,13 +577,18 @@ describe("state streaming integration", { concurrent: false }, () => {
 				type: "query",
 				projectId,
 			});
-			const seededRevision = await seedStartedBoard(
+			const savedBoard = createReviewBoard(taskId, "Exercise canonical state-stream transitions [agent-lab:idle]");
+			const savedTask = savedBoard.columns.find((column) => column.id === "review")?.cards[0];
+			if (!savedTask) throw new Error("Missing test task.");
+			savedTask.agentId = "codex";
+			savedTask.useWorktree = false;
+			const seededRevision = await seedPersistedBoard(
 				tempHome,
 				projectPath,
-				createReviewBoard(taskId, "Review and response convergence"),
+				savedBoard,
 				initialState.payload.revision,
 			);
-			await requestJson<RuntimeProjectBoardCommandExecutionResult>({
+			const published = await requestJson<RuntimeProjectBoardCommandExecutionResult>({
 				baseUrl: `http://127.0.0.1:${port}`,
 				headers: server.browserHeaders,
 				procedure: "project.applyBoardCommands",
@@ -586,18 +601,18 @@ describe("state streaming integration", { concurrent: false }, () => {
 				},
 			});
 
-			const startTaskResponse = await requestJson<RuntimeTaskSessionStartResponse>({
+			const startTaskResponse = await requestJson<RuntimeTaskLifecycleResult>({
 				baseUrl: `http://127.0.0.1:${port}`,
 				headers: server.browserHeaders,
-				procedure: "runtime.startTaskSession",
+				procedure: "runtime.executeTaskLifecycle",
 				type: "mutation",
 				projectId,
 				payload: {
+					kind: "start",
+					operationId: "start-saved-review-task",
+					expectedRevision: published.payload.state.revision,
 					taskId,
-					prompt: "Exercise canonical state-stream transitions [agent-lab:idle]",
-					agentId: "codex",
-					baseRef: "HEAD",
-					useWorktree: false,
+					taskCreatedAt: savedTask.createdAt,
 				},
 			});
 			expect(startTaskResponse.status).toBe(200);
@@ -613,7 +628,7 @@ describe("state streaming integration", { concurrent: false }, () => {
 				})
 				.toMatchObject({ taskId, sessionInstanceId, historyPresent: true });
 
-			const initialUnconfirmedStateMessage = (await stream.waitForMessage(
+			const savedReviewStateMessage = (await stream.waitForMessage(
 				(message): message is RuntimeStateStreamProjectStateMessage =>
 					message.type === "project_state_updated" &&
 					message.projectId === projectId &&
@@ -628,7 +643,7 @@ describe("state streaming integration", { concurrent: false }, () => {
 					message.projects.some(
 						(project) =>
 							project.id === projectId &&
-							project.boardRevision >= initialUnconfirmedStateMessage.projectState.revision &&
+							project.boardRevision >= savedReviewStateMessage.projectState.revision &&
 							project.taskCounts.in_progress === 0 &&
 							project.taskCounts.review === 1,
 					),
@@ -663,6 +678,7 @@ describe("state streaming integration", { concurrent: false }, () => {
 				(message): message is RuntimeStateStreamProjectStateMessage =>
 					message.type === "project_state_updated" &&
 					message.projectId === projectId &&
+					message.projectState.sessions[taskId]?.nativeWorkEvidence?.sessionInstanceId === sessionInstanceId &&
 					message.projectState.board.columns.some(
 						(column) => column.id === "in_progress" && column.cards.some((card) => card.id === taskId),
 					),
@@ -1035,7 +1051,7 @@ describe("state streaming integration", { concurrent: false }, () => {
 			}
 			trashColumn.cards[0].baseRef = baseRef;
 
-			await seedStartedBoard(tempHome, projectPath, board, stateResponse.payload.revision);
+			await seedPersistedBoard(tempHome, projectPath, board, stateResponse.payload.revision);
 
 			const ensureResponse = await requestJson<RuntimeWorktreeEnsureResponse>({
 				baseUrl: `http://127.0.0.1:${port}`,

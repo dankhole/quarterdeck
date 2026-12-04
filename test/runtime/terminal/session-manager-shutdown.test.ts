@@ -439,34 +439,130 @@ describe("task session spawn failure", () => {
 		expect(summary?.state).toBe("awaiting_review");
 		expect(summary?.reviewReason).toBe("error");
 		expect(summary?.pid).toBeNull();
+		expect(summary?.sessionInstanceId).toBeNull();
+		expect(manager.hasPendingTaskSessionLaunch("task-1")).toBe(false);
 	});
 
-	it("stops the Windows PTY and fails the launch when ownership registration fails", async () => {
-		const spawned = createMockPtySession(111, {});
+	it("blocks another launch and workspace cleanup until a failed handoff PTY exits", async () => {
+		const failedPty = {} as MockSpawnRequest;
+		const spawned = createMockPtySession(111, failedPty);
 		const registerManagedProcessOwnership = vi.fn(async () => {
 			throw new Error("Could not query Windows process creation identities.");
 		});
-		ptySessionSpawnMock.mockReturnValue({ ...spawned, registerManagedProcessOwnership });
+		ptySessionSpawnMock.mockImplementationOnce((request: MockSpawnRequest) => {
+			Object.assign(failedPty, request);
+			return { ...spawned, registerManagedProcessOwnership };
+		});
 		const manager = new TerminalSessionManager(new InMemorySessionSummaryStore());
+		const request = {
+			taskId: "task-1",
+			agentId: "claude" as const,
+			binary: "claude",
+			args: [],
+			cwd: "/tmp/task-1",
+			prompt: "Fix the bug",
+		};
 
-		await expect(
-			manager.startTaskSession({
-				taskId: "task-1",
-				agentId: "claude",
-				binary: "claude",
-				args: [],
-				cwd: "/tmp/task-1",
-				prompt: "Fix the bug",
-			}),
-		).rejects.toThrow("Could not query Windows process creation identities");
-
+		await expect(manager.startTaskSession(request)).rejects.toThrow(
+			"Could not query Windows process creation identities",
+		);
 		expect(registerManagedProcessOwnership).toHaveBeenCalledOnce();
 		expect(spawned.stop).toHaveBeenCalledWith({ interrupted: true });
 		expect(manager.store.getSummary("task-1")).toMatchObject({
 			state: "awaiting_review",
 			reviewReason: "error",
 			pid: null,
+			sessionInstanceId: null,
 		});
+		expect(manager.hasPendingTaskSessionLaunch("task-1")).toBe(true);
+		await expect(manager.startTaskSession(request)).rejects.toThrow("has not exited");
+		await expect(manager.stopTaskSessionAndWaitForExit("task-1")).resolves.toMatchObject({ didExit: false });
+		expect(ptySessionSpawnMock).toHaveBeenCalledOnce();
+
+		spawned.triggerExit(null);
+		expect(manager.hasPendingTaskSessionLaunch("task-1")).toBe(false);
+		ptySessionSpawnMock.mockImplementationOnce((request: MockSpawnRequest) => createMockPtySession(222, request));
+		await expect(manager.startTaskSession(request)).resolves.toMatchObject({ pid: 222 });
+	});
+
+	it("rejects stale stop evidence even after the replacement PTY has already exited", async () => {
+		const manager = new TerminalSessionManager(new InMemorySessionSummaryStore());
+		manager.store.ensureEntry("task-1");
+		manager.store.update("task-1", {
+			state: "awaiting_review",
+			reviewReason: "exit",
+			sessionInstanceId: "replacement",
+			pid: null,
+		});
+		await expect(manager.stopTaskSessionAndWaitForExit("task-1", 100, "earlier")).resolves.toMatchObject({
+			outcome: "failed",
+			didExit: false,
+			requestedSessionInstanceId: "earlier",
+		});
+		await expect(manager.stopTaskSessionAndWaitForExit("task-1", 100, "replacement")).resolves.toMatchObject({
+			outcome: "not_running",
+			didExit: true,
+		});
+	});
+
+	it("keeps a stopped chat resumable after a failed replacement without a provider ID", async () => {
+		const manager = new TerminalSessionManager(new InMemorySessionSummaryStore());
+		manager.store.ensureEntry("task-1");
+		manager.store.update("task-1", {
+			taskCreatedAt: 1,
+			state: "awaiting_review",
+			reviewReason: "exit",
+			startedAt: 2,
+			launchOperationId: "original",
+			resumeSessionId: null,
+		});
+		ptySessionSpawnMock.mockImplementationOnce(() => {
+			throw new Error("spawn ENOENT");
+		});
+		await expect(
+			manager.startTaskSession({
+				taskId: "task-1",
+				taskCreatedAt: 1,
+				agentId: "claude",
+				binary: "claude",
+				args: [],
+				cwd: "/tmp/task-1",
+				prompt: "",
+				resumeConversation: true,
+				launchOperationId: "failed-resume",
+			}),
+		).rejects.toThrow("Failed to launch");
+		expect(manager.store.getSummary("task-1")).toMatchObject({
+			startedAt: 2,
+			launchOperationId: "original",
+			reviewReason: "error",
+			pid: null,
+		});
+	});
+
+	it("does not relabel old chat history on a fresh launch for a replacement card", async () => {
+		const manager = new TerminalSessionManager(new InMemorySessionSummaryStore());
+		manager.store.ensureEntry("task-1");
+		manager.store.update("task-1", {
+			taskCreatedAt: 1,
+			state: "awaiting_review",
+			reviewReason: "exit",
+			startedAt: 10,
+			completedResponses: [{ text: "Removed task reply", capturedAt: 12, sessionIndex: 1 }],
+		});
+		ptySessionSpawnMock.mockImplementationOnce((request: MockSpawnRequest) => createMockPtySession(111, request));
+		await expect(
+			manager.startTaskSession({
+				taskId: "task-1",
+				taskCreatedAt: 2,
+				agentId: "claude",
+				binary: "claude",
+				args: [],
+				cwd: "/tmp/task-1",
+				prompt: "Replacement task",
+				launchOperationId: "new-start",
+			}),
+		).resolves.toMatchObject({ completedResponses: [], taskCreatedAt: 2, launchOperationId: "new-start" });
 	});
 
 	it("defers the initial state hook until process ownership handoff completes", async () => {

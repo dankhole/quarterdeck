@@ -55,9 +55,6 @@ export function TaskDetailSidePanelSurface({
 						taskSessions={sidePanelState.taskSessions}
 						onCreateTask={sidePanelProps.onCreateTask}
 						onClearTrash={sidePanelProps.onClearTrash}
-						editingTaskId={sidePanelProps.editingTaskId}
-						inlineTaskEditor={sidePanelProps.inlineTaskEditor}
-						onEditTask={sidePanelProps.onEditTask}
 						panelWidth="100%"
 					/>
 				)}

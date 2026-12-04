@@ -1,5 +1,6 @@
 import type { DropResult } from "@hello-pangea/dnd";
 import { findCardColumnId, isAllowedCrossColumnCardMove, type ProgrammaticCardMoveInFlight } from "@/state/drag-rules";
+import { sortColumnCards } from "@/state/sort-column-cards";
 import type { BoardData } from "@/types";
 
 /** Translate a spatial grid target to the existing board/lifecycle intent. Resolve by ID, never DOM order. */
@@ -14,18 +15,9 @@ export function resolveBoardGridDrop(
 	if (!from || !to) return null;
 	const source = board.columns.find((column) => column.id === from)!;
 	const target = board.columns.find((column) => column.id === to)!;
-	const sourceIndex = source.cards.findIndex((card) => card.id === taskId);
-	const card = source.cards[sourceIndex]!;
-	if (
-		from !== to &&
-		!isAllowedCrossColumnCardMove(from, to, {
-			taskId,
-			unstarted: card.unstarted,
-			programmaticCardMoveInFlight: programmaticMove,
-		})
-	)
-		return null;
-	const targetIndex = target.cards.findIndex((candidate) => candidate.id === targetId);
+	if (from === to ? from === "trash" : !isAllowedCrossColumnCardMove(from, to)) return null;
+	const sourceIndex = sortColumnCards(source.cards, from).findIndex((card) => card.id === taskId);
+	const targetIndex = sortColumnCards(target.cards, to).findIndex((candidate) => candidate.id === targetId);
 	return {
 		draggableId: taskId,
 		type: "CARD",

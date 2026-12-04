@@ -16,7 +16,6 @@ type RequestMoveTaskToTrash = (
 ) => Promise<void>;
 
 export interface ProgrammaticCardMoveBehavior {
-	skipKickoff?: boolean;
 	skipTrashWorkflow?: boolean;
 	skipWorkingChangeWarning?: boolean;
 	insertAtTop?: boolean;
@@ -50,7 +49,6 @@ export function useProgrammaticCardMoves(): {
 	) => ProgrammaticCardMoveAttemptResult;
 	consumeProgrammaticCardMove: (taskId: string) => ConsumedProgrammaticCardMove;
 	resolvePendingProgrammaticTrashMove: (taskId: string) => void;
-	waitForProgrammaticCardMoveAvailability: () => Promise<void>;
 	resetProgrammaticCardMoves: () => void;
 	requestMoveTaskToTrashWithAnimation: RequestMoveTaskToTrash;
 	programmaticCardMoveCycle: number;
@@ -243,7 +241,6 @@ export function useProgrammaticCardMoves(): {
 		tryProgrammaticCardMove,
 		consumeProgrammaticCardMove,
 		resolvePendingProgrammaticTrashMove,
-		waitForProgrammaticCardMoveAvailability,
 		resetProgrammaticCardMoves,
 		requestMoveTaskToTrashWithAnimation,
 		programmaticCardMoveCycle,

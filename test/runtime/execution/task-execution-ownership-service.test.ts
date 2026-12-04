@@ -1080,7 +1080,15 @@ describe("TaskExecutionOwnershipService", { concurrent: false }, () => {
 		expect(harness.start).toHaveBeenCalledWith(
 			expect.objectContaining({ resumeConversation: true, resumeSessionId: "session-1" }),
 		);
-		await expect(service.stopCurrentOwner(scope, "task-1")).resolves.toMatchObject({
+		for (const expected of [null, "native-1"]) {
+			await expect(service.stopCurrentOwner(scope, "task-1", expected)).resolves.toMatchObject({
+				didExit: false,
+				outcome: "failed",
+				requestedSessionInstanceId: expected,
+			});
+		}
+		expect(harness.stop).toHaveBeenCalledOnce();
+		await expect(service.stopCurrentOwner(scope, "task-1", "native-2")).resolves.toMatchObject({
 			didExit: true,
 			outcome: "exited",
 			requestedSessionInstanceId: "native-2",

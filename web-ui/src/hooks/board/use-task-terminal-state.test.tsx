@@ -16,15 +16,14 @@ vi.mock("@/providers/interactions-provider", () => ({
 	useInteractionsContext: () => ({ handleRestartTaskSession: restartSession }),
 }));
 
-function createSelection(columnId: "review" | "in_progress" | "trash" = "review", unstarted = false): CardSelection {
+function createSelection(columnId: "review" | "in_progress" | "trash" = "review", createdAt = 1): CardSelection {
 	const card = {
 		id: "task-1",
 		title: "Saved chat",
 		prompt: "Task",
 		baseRef: "main",
-		createdAt: 1,
-		updatedAt: 1,
-		unstarted,
+		createdAt,
+		updatedAt: createdAt,
 	};
 	const column = { id: columnId, title: columnId, cards: [card] };
 	return { card, column, allColumns: [column] };
@@ -122,14 +121,14 @@ describe("useTaskTerminalState", () => {
 		expect(restartSession).toHaveBeenCalledExactlyOnceWith("task-1");
 	});
 
-	it("does not infer a processless session from a missing summary", async () => {
+	it("does not attach a terminal or offer Resume with a missing summary", async () => {
 		useBoardContextMock.mockReturnValueOnce({
 			sessions: {},
 			upsertSession: vi.fn(),
 			taskLifecycle: { pendingTaskLifecycleById: {} },
 		});
 		await render();
-		expect(state.isTaskTerminalEnabled).toBe(true);
+		expect(state.isTaskTerminalEnabled).toBe(false);
 		expect(state.isSessionProcessless).toBe(false);
 		act(() => state.onResumeSession());
 		expect(restartSession).not.toHaveBeenCalled();
@@ -144,7 +143,7 @@ describe("useTaskTerminalState", () => {
 		expect(restartSession).not.toHaveBeenCalled();
 	});
 
-	it.each([createSelection("review", true), createSelection("trash")])(
+	it.each([createSelection("review", Number.MAX_SAFE_INTEGER), createSelection("trash")])(
 		"does not resume a terminal-disabled task",
 		async (selection) => {
 			await render(selection);

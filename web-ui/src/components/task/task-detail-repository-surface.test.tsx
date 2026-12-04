@@ -38,6 +38,12 @@ vi.mock("@/providers/project-runtime-provider", () => ({
 	useProjectRuntimeContext: () => ({ runtimeProjectConfig: mockProjectRuntime.config }),
 }));
 
+vi.mock("@/providers/task-agent-context-provider", () => ({
+	TaskAgentContextProvider: ({ children }: { children: ReactNode }) => (
+		<div data-testid="task-agent-context">{children}</div>
+	),
+}));
+
 vi.mock("@/components/git", () => ({
 	GitView: ({ branchStatusSlot, ...props }: { branchStatusSlot?: ReactNode }) => {
 		mockGitView(props);
@@ -446,6 +452,35 @@ describe("TaskDetailRepositorySurface", () => {
 		expect(container.querySelector('[data-testid="git-branch-status"]')?.textContent).toContain("deadbeef");
 		expect(container.textContent).toContain("detached from main");
 	});
+
+	it.each(["git", "files"] as const)(
+		"scopes %s to the retained workspace without needing a chat",
+		async (mainView) => {
+			const selection = createSelection();
+			const render = (card: BoardCard) =>
+				act(async () => {
+					root.render(
+						<TooltipProvider>
+							<TaskDetailRepositorySurface
+								detailLayout={createLayoutState()}
+								repositoryState={createRepositoryState()}
+								repositoryProps={createRepositoryProps()}
+								selection={{ ...selection, card, column: { id: "review", title: "Review", cards: [card] } }}
+								currentProjectId="project-1"
+								sessionSummary={null}
+								mainView={mainView}
+							/>
+						</TooltipProvider>,
+					);
+				});
+			await render(selection.card);
+			expect(
+				container.querySelector(`[data-testid="task-agent-context"] [data-testid="${mainView}-view"]`),
+			).not.toBeNull();
+			await render({ ...selection.card, workingDirectory: null });
+			expect(container.querySelector('[data-testid="task-agent-context"]')).toBeNull();
+		},
+	);
 
 	it("does not call shared checkout detached HEAD an independent task worktree", async () => {
 		const selection = createSelection();

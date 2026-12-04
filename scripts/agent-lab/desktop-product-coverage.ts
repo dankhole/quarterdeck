@@ -6,14 +6,19 @@ import {
 	runtimeHostIntegrationEventLedgerFileSchema,
 } from "../../src/core/api/host-integrations";
 import { type DesktopLabDriver, withDesktopDeadline } from "./desktop-driver";
+import { projectDesktopFakeReadiness } from "./desktop-fake-readiness";
+import { assertDesktopFakeExactRecovery, assertDesktopFakeInvocationOwnership } from "./desktop-fake-recovery";
+import { listDesktopProcesses, sameDesktopProcess } from "./desktop-processes";
 import { readDesktopTaskSession } from "./desktop-session-evidence";
 import { openDesktopSettings } from "./desktop-settings";
+import { readFakeInvocationReceipt } from "./fake-invocation-receipt";
 import { writeJsonAtomic } from "./paths";
 
-async function waitFor(check: () => Promise<boolean>, label: string, timeoutMs = 20_000): Promise<void> {
+async function waitFor<T>(check: () => Promise<T>, label: string, timeoutMs = 20_000): Promise<NonNullable<T>> {
 	const deadline = Date.now() + timeoutMs;
 	while (Date.now() < deadline) {
-		if (await check()) return;
+		const value = await check();
+		if (value) return value;
 		await new Promise((resolve) => setTimeout(resolve, 100));
 	}
 	throw new Error(`Packaged product coverage timed out: ${label}.`);
@@ -189,6 +194,36 @@ async function exerciseDesktopHostCoverage(page: Page, driver: DesktopLabDriver)
 	await page.getByRole("button", { name: "Home", exact: true }).click();
 }
 
+async function createSavedReviewTask(page: Page, promptText: string, selectCodex = false) {
+	const board = page.locator("section.kb-board");
+	await board.waitFor({ state: "visible" });
+	await page.getByRole("button", { name: "Create task", exact: true }).first().click();
+	const dialog = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "New task" }) });
+	await dialog.getByPlaceholder("Describe the task").fill(promptText);
+	if (selectCodex) {
+		await dialog.getByRole("button", { name: "Task harness", exact: true }).click();
+		await page.getByRole("menuitem", { name: /Codex/ }).click();
+	}
+	await dialog.getByRole("button", { name: /^Create\b/ }).click();
+	await dialog.waitFor({ state: "hidden" });
+	const card = board.locator('section[data-column-id="review"] [data-task-id]').filter({ hasText: promptText });
+	await card.waitFor({ state: "visible" });
+	const taskId = await card.getAttribute("data-task-id");
+	if (!taskId) throw new Error("Saved task has no stable identity.");
+	return { card, taskId };
+}
+
+async function openSavedReviewDetail(
+	page: Page,
+	driver: DesktopLabDriver,
+	task: Awaited<ReturnType<typeof createSavedReviewTask>>,
+) {
+	await task.card.press("Enter");
+	await waitFor(async () => new URL(page.url()).searchParams.get("task") === task.taskId, "saved Review task detail");
+	if ((await readDesktopTaskSession(driver.fixture.config.stateHome, task.taskId))?.pid != null)
+		throw new Error("Opening a saved Review card unexpectedly launched an agent.");
+}
+
 /** Retains unique former web smoke checks on the actual packaged renderer, without browser admission. */
 export async function exerciseDesktopProductCoverage(page: Page, driver: DesktopLabDriver): Promise<void> {
 	await page.getByRole("button", { name: "Home", exact: true }).click();
@@ -215,38 +250,18 @@ export async function exerciseDesktopProductCoverage(page: Page, driver: Desktop
 	await panel.waitFor({ state: "hidden" });
 	await exerciseDesktopHostCoverage(page, driver);
 
-	const promptText = `unstarted-${driver.fixture.manifest.runId}`;
-	await page.getByRole("button", { name: "Create task", exact: true }).first().click();
-	const dialog = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "New task" }) });
-	await dialog.getByPlaceholder("Describe the task").fill(promptText);
-	await dialog.getByRole("button", { name: /^Create\b/ }).click();
-	await dialog.waitFor({ state: "hidden" });
-	const card = page.locator('section[data-column-id="review"] [data-task-id]').filter({ hasText: promptText }).first();
-	await card.waitFor({ state: "visible" });
-	const taskId = await card.getAttribute("data-task-id");
-	if (!taskId) throw new Error("Unstarted task has no stable identity.");
-	await card.press("Enter");
+	const promptText = `saved-review-${driver.fixture.manifest.runId}`;
+	const task = await createSavedReviewTask(page, promptText);
+	const { card, taskId } = task;
+	await card.getByRole("button", { name: "Edit prompt", exact: true }).click();
 	const prompt = page.getByPlaceholder("Describe the task");
 	await prompt.waitFor({ state: "visible" });
-	if ((await prompt.inputValue()) !== promptText) throw new Error("Unstarted task editor lost its prompt.");
+	if ((await prompt.inputValue()) !== promptText) throw new Error("Review task editor lost its prompt.");
 	await page.getByRole("button", { name: "Save", exact: true }).waitFor({ state: "visible" });
-	await page.getByRole("button", { name: "Start", exact: true }).waitFor({ state: "visible" });
+	await page.getByRole("button", { name: "Save & Start", exact: true }).waitFor({ state: "visible" });
 	await prompt.press("Escape");
 	await prompt.waitFor({ state: "hidden" });
-	// Enter on an unstarted Home card opens its editor, not task detail. Use
-	// the supported task deep link to measure the selected compact sidebar card.
-	const detailUrl = new URL(page.url());
-	detailUrl.searchParams.set("task", taskId);
-	await page.evaluate((href) => {
-		const renderer = globalThis as unknown as {
-			history: { state: unknown; pushState(state: unknown, unused: string, url: string): void };
-			PopStateEvent: new (type: string) => unknown;
-			dispatchEvent(event: unknown): boolean;
-		};
-		// Stay in this renderer: reloading would reset its simulated clipboard.
-		renderer.history.pushState(renderer.history.state, "", href);
-		renderer.dispatchEvent(new renderer.PopStateEvent("popstate"));
-	}, detailUrl.href);
+	await openSavedReviewDetail(page, driver, task);
 	const sideCard = page.locator(`.kb-board-card-shell[data-task-id="${taskId}"][data-selected="true"]:visible`);
 	await sideCard.waitFor({ state: "visible" });
 	await driver.inspect("task-action-layout-ready");
@@ -288,9 +303,104 @@ export async function exerciseDesktopProductCoverage(page: Page, driver: Desktop
 		boardColumns: true,
 		diagnostics: true,
 		fakeApprovalPolicy: "ask-me",
-		unstartedEditor: true,
+		reviewPromptEditor: true,
+		savedReviewOpensDetail: true,
 		escape: true,
 		taskActionWrapping: true,
+	});
+}
+
+/** A narrow hidden run: saved prompt, completed fake turn, soft Trash, Restore, explicit Resume. */
+export async function exerciseDesktopReviewTask(page: Page, driver: DesktopLabDriver): Promise<void> {
+	const promptText = `saved-review-${driver.fixture.manifest.runId}`;
+	const task = await createSavedReviewTask(page, promptText, true);
+	const { taskId } = task;
+	const stateHome = driver.fixture.config.stateHome;
+	const readSession = () => readDesktopTaskSession(stateHome, taskId);
+	await openSavedReviewDetail(page, driver, task);
+	const savedPromptHeader = page.getByRole("heading", { name: "Saved prompt", exact: true }).locator("..");
+	await savedPromptHeader.locator("..").getByText(promptText, { exact: true }).waitFor({ state: "visible" });
+	const input = page.getByRole("textbox", { name: "Terminal input", exact: true });
+	if (await input.isVisible()) throw new Error("Saved Review detail exposed a live task terminal.");
+	await driver.inspect("saved-review-detail");
+
+	await savedPromptHeader.getByRole("button", { name: "Edit prompt", exact: true }).click();
+	const prompt = page.getByPlaceholder("Describe the task");
+	if ((await prompt.inputValue()) !== promptText) throw new Error("Review task editor lost its prompt.");
+	// Only the edited prompt requests a completed turn; a stale start would leave the fake idle.
+	await prompt.fill(`[agent-lab:review] ${promptText}`);
+	await page.getByRole("button", { name: "Save & Start", exact: true }).click();
+
+	const helper = driver.fixture.manifest.processes.find(
+		(process) => process.pid === driver.fixture.manifest.helperPid,
+	);
+	if (!helper) throw new Error("Review task has no captured owned helper identity.");
+	const readLaunch = async (replacing?: string) => {
+		const session = await readSession();
+		const launch = session && projectDesktopFakeReadiness(session, taskId);
+		if (!session || !launch || launch.sessionInstanceId === replacing) return null;
+		if (!replacing && (session.state !== "awaiting_review" || session.reviewReason !== "hook")) return null;
+		const receipt = await readFakeInvocationReceipt({ stateHome, sessionInstanceId: launch.sessionInstanceId });
+		if (!receipt) return null;
+		const owned = assertDesktopFakeInvocationOwnership({
+			launch,
+			receipt,
+			helper,
+			processes: await listDesktopProcesses(),
+		});
+		return { launch, receipt, owned };
+	};
+	const original = await waitFor(() => readLaunch(), "edited fake prompt completed via provider hook", 60_000);
+	await input.waitFor({ state: "visible" });
+	await page.getByRole("button", { name: "Home", exact: true }).click();
+	const boardCard = (column: "review" | "trash") =>
+		page.locator(`section.kb-board section[data-column-id="${column}"] [data-task-id="${taskId}"]`);
+	const review = boardCard("review");
+	await review.hover({ position: { x: 4, y: 4 } });
+	await review.getByRole("button", { name: "Move task to trash", exact: true }).click();
+	await page.getByRole("alertdialog").getByRole("button", { name: "Move to Trash", exact: true }).click();
+	const trashToggle = page.locator('section.kb-board [aria-controls="board-trash-cards"]');
+	if ((await trashToggle.getAttribute("aria-expanded")) === "false") await trashToggle.click();
+	const trash = boardCard("trash");
+	await trash.waitFor({ state: "visible" });
+	await waitFor(async () => {
+		const session = await readSession();
+		return session?.pid === null && session.resumeSessionId === original.launch.providerSessionId;
+	}, "Trash stopped the chat and kept the provider identity");
+	await trash.getByRole("button", { name: "Restore task from trash", exact: true }).click();
+	await review.waitFor({ state: "visible" });
+	await openSavedReviewDetail(page, driver, { card: review, taskId });
+	const resume = page.getByRole("button", { name: "Resume chat", exact: true });
+	await resume.waitFor({ state: "visible" });
+	const restored = await readSession();
+	if (restored?.pid !== null || restored.resumeSessionId !== original.launch.providerSessionId)
+		throw new Error("Restore must retain the exact chat without launching it.");
+	await driver.inspect("review-restored-without-launch");
+
+	await resume.click();
+	const after = await waitFor(
+		() => readLaunch(original.launch.sessionInstanceId),
+		"explicit exact Review resume",
+		60_000,
+	);
+	assertDesktopFakeExactRecovery({
+		before: original.launch,
+		beforeReceipt: original.receipt,
+		after: after.launch,
+		afterReceipt: after.receipt,
+	});
+	if (
+		(await listDesktopProcesses()).some(
+			(process) =>
+				sameDesktopProcess(process, original.owned.pty) || sameDesktopProcess(process, original.owned.worker),
+		)
+	)
+		throw new Error("Review resume retained an original fake process.");
+	await writeJsonAtomic(join(driver.fixture.manifest.artifactDir, "review-task-proof.json"), {
+		taskId,
+		restored: { pid: restored.pid, providerSessionId: restored.resumeSessionId },
+		before: { launch: original.launch, receipt: original.receipt, processBirth: original.owned.pty.startedAt },
+		after: { launch: after.launch, receipt: after.receipt, processBirth: after.owned.pty.startedAt },
 	});
 }
 

@@ -18,7 +18,6 @@ function createState(): RuntimeProjectStateResponse {
 				title: "Review",
 				cards: [
 					{
-						unstarted: true,
 						id: "task-1",
 						title: null,
 						prompt: "private task prompt",

@@ -616,7 +616,7 @@ describe("RuntimeStateHub", () => {
 			sessionInstanceId: "process-1",
 			sessionLaunchPath: "/repo-1",
 			pid: 1234,
-			startedAt: 1,
+			startedAt: Date.now(),
 			nativeWorkEvidence: createTestTaskNativeWorkEvidence(),
 		});
 		const store = new InMemorySessionSummaryStore();
@@ -851,15 +851,20 @@ describe("RuntimeStateHub", () => {
 		});
 	});
 
-	it("keeps notification connect snapshots, replacements, and catch-up on the locked reader", async () => {
-		const board = createBoard("Unstarted task");
+	it("keeps notification snapshots, replacements, and catch-up on the locked reader and excludes superseded card summaries", async () => {
+		const board = createBoard("Saved Review task");
 		const lockedBoardRead = vi.spyOn(state, "loadProjectBoardById").mockResolvedValue(board);
 		const cachedBoardRead = vi.spyOn(state.projectBoardReadCache, "loadBoard").mockResolvedValue(board);
 		const store = new InMemorySessionSummaryStore();
 		store.ensureEntry("task-1");
 		store.update(
 			"task-1",
-			createTestTaskSessionSummary({ taskId: "task-1", state: "awaiting_review", reviewReason: "hook" }),
+			createTestTaskSessionSummary({
+				taskId: "task-1",
+				taskCreatedAt: 1,
+				state: "awaiting_review",
+				reviewReason: "hook",
+			}),
 		);
 		const terminalManager = new TerminalSessionManager(store);
 		const hub = new RuntimeStateHubImpl(

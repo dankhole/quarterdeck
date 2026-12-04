@@ -113,15 +113,15 @@ Do not route task-scoped panels through the home side-panel path; task panels us
 - Selecting Home also deselects the current task and opens Projects.
 - If a task is selected, task selection auto-switches away from Home to Terminal.
 
-The home board stacks In Progress and Review sections with responsive card grids. Trash is a visible, collapsed row that mounts its compact cards only when expanded. Create task stays above the project list in the Projects side panel and above the scrollable sections in the task sidebar. The home board has no separate header row. Unstarted tasks remain grouped within Review.
+The home board stacks In Progress and Review sections with responsive card grids. Trash is a visible, collapsed row that mounts its compact cards only when expanded. Create task stays above the project list in the Projects side panel and above the scrollable sections in the task sidebar. The home board has no separate header row. All Review cards share one list and open task detail; editing a saved prompt and starting an agent are explicit actions.
 
-Rich cards show safe, compact Markdown previews from the existing session projection, bounded to 500 source characters and six visual lines (108px). Cards show a single preview without an expandable previous response; links are non-navigable text, images reduce to alt text without loading, embedded HTML is omitted, and previews add no interactive controls. Running progress takes precedence over the current final response, then the latest retained response, then the original prompt; unstarted cards always show the prompt. They never mount or prewarm terminals or fetch transcripts. Inline replies use the existing task-input API with an exact session-instance fence; only a live, review-ready native agent can receive them. Approvals and busy agents keep drafts without sending. `BoardReplyDrafts` owns window-local drafts keyed by project, task, and creation time, surviving navigation and column changes without writing board state.
+Rich cards show safe, compact Markdown previews from the existing session projection, bounded to 500 source characters and six visual lines (108px). Cards show a single preview without an expandable previous response; links are non-navigable text, images reduce to alt text without loading, embedded HTML is omitted, and previews add no interactive controls. Running progress takes precedence over the current final response, then the latest retained response, then the saved prompt. Preview rendering does not mount terminals or fetch transcripts. Inline replies use the existing task-input API with an exact session-instance fence; only a live, review-ready native agent can receive them. Approvals and busy agents keep drafts without sending. `BoardReplyDrafts` owns window-local drafts keyed by project, task, and creation time, surviving navigation and column changes without writing board state.
 
-The home grid uses dnd-kit with dedicated pointer/keyboard handles; the compact task sidebar retains its list drag implementation. Grid drops resolve task IDs back to the existing board/lifecycle intent path.
+The home grid uses dnd-kit with dedicated pointer/keyboard handles; the compact task sidebar retains its list drag implementation. Grid drops resolve task IDs back to the existing board/lifecycle intent path. Dragging a Review card does not launch an agent.
 
 ### Terminal
 
-- Task-detail layout: renders the task's agent terminal plus optional Detail Terminal.
+- Task-detail layout: shows the saved prompt and Start if there is no agent chat to attach to; otherwise shows the agent terminal with Resume chat for an established stopped session. Detail Terminal remains a separate, optional manual shell.
 - Disabled in the toolbar when no task is selected.
 - Deselecting a task while on Terminal returns to Home.
 

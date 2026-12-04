@@ -7,7 +7,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { findCardInBoard, getTaskColumnId, type RuntimeProjectBoardCommandEnvelope } from "../../src/core";
 import { lockedFileSystem } from "../../src/fs/locked-file-system";
-import { ProjectBoardCommandService } from "../../src/state/project-board-command-service";
+import {
+	ProjectBoardBaseRefEditConflictError,
+	ProjectBoardCommandService,
+} from "../../src/state/project-board-command-service";
 import {
 	loadProjectBoardSnapshotById,
 	loadProjectContext,
@@ -16,6 +19,7 @@ import {
 } from "../../src/state/project-state";
 import { loadProjectBoardById } from "../../src/state/project-state-index";
 import { getProjectStateTransactionPath } from "../../src/state/project-state-transaction";
+import { getTaskWorktreePath } from "../../src/workdir/task-worktree-lifecycle";
 import { initGitRepository } from "../utilities/git-env";
 import { createTestTaskSessionSummary } from "../utilities/task-session-factory";
 import { createTempDir } from "../utilities/temp-dir";
@@ -97,6 +101,68 @@ describe("project state transactions", () => {
 		vi.unstubAllEnvs();
 	});
 
+	it.each(["unassigned", "unprojected checkout", "established chat", "stale base"] as const)(
+		"guards the saved Review base-ref edit under the project lock (%s)",
+		async (state) => {
+			await withProject(async ({ projectPath, projectId, service }) => {
+				const scope = { projectPath, projectId };
+				if (state === "unprojected checkout") {
+					mkdirSync(getTaskWorktreePath(projectPath, "task-a"), { recursive: true });
+				}
+				if (state === "established chat") {
+					await saveProjectSessions(projectPath, {
+						"task-a": createTestTaskSessionSummary({
+							taskId: "task-a",
+							taskCreatedAt: 100,
+							resumeSessionId: "saved-conversation",
+						}),
+					});
+				}
+				const promptEdit = {
+					kind: "update_task",
+					taskId: "task-a",
+					expectedTaskCreatedAt: 100,
+					sourceColumnId: "review",
+					prompt: "Revised prompt",
+					updatedAt: 200,
+				} as const;
+				const save = service.execute(scope, {
+					commandId: "guarded-base-ref-edit",
+					expectedRevision: 1,
+					command: {
+						...promptEdit,
+						unassignedBaseRefChange: { expected: state === "stale base" ? "old-base" : "main", value: "release" },
+					},
+				});
+				if (state === "unassigned") {
+					const result = await save;
+					expect(result.state.revision).toBe(2);
+					expect(findCardInBoard(result.state.board, "task-a")).toMatchObject({
+						baseRef: "release",
+						prompt: "Revised prompt",
+					});
+				} else {
+					await expect(save).rejects.toBeInstanceOf(ProjectBoardBaseRefEditConflictError);
+					const snapshot = await loadProjectState(projectPath);
+					expect(snapshot.revision).toBe(1);
+					expect(findCardInBoard(snapshot.board, "task-a")).toMatchObject({
+						baseRef: "main",
+						prompt: "Atomic start",
+					});
+					const result = await service.execute(scope, {
+						commandId: "prompt-only-edit",
+						expectedRevision: 1,
+						command: promptEdit,
+					});
+					expect(findCardInBoard(result.state.board, "task-a")).toMatchObject({
+						baseRef: "main",
+						prompt: "Revised prompt",
+					});
+				}
+			});
+		},
+	);
+
 	it.each(["state-transaction.json", "board.json", "sessions.json", "meta.json"])(
 		"recovers a process crash after %s with the board, sessions, revision and replay receipt together",
 		async (boundary) =>
@@ -128,35 +194,43 @@ describe("project state transactions", () => {
 			expect(existsSync(getProjectStateTransactionPath(fixture.projectId))).toBe(false);
 		}));
 
-	it("migrates Backlog inside a pending legacy transaction before recovering its files", async () =>
-		await withProject(async (fixture) => {
-			const before = await loadProjectState(fixture.projectPath);
-			const meta = JSON.parse(readFileSync(join(fixture.statePath, "meta.json"), "utf8"));
-			const legacyBoard = {
-				...before.board,
-				columns: before.board.columns.map((column) =>
-					column.id === "review"
-						? {
-								...column,
-								id: "backlog",
-								title: "Backlog",
-								cards: column.cards.map(({ unstarted: _unstarted, ...card }) => card),
-							}
-						: column,
-				),
-			};
-			writeFileSync(
-				getProjectStateTransactionPath(fixture.projectId),
-				JSON.stringify({ version: 1, board: legacyBoard, sessions: before.sessions, meta }),
-			);
-			const recovered = await loadProjectState(fixture.projectPath);
-			expect(recovered.revision).toBe(before.revision);
-			expect(getTaskColumnId(recovered.board, "task-a")).toBe("review");
-			expect(findCardInBoard(recovered.board, "task-a")?.unstarted).toBe(true);
-			expect(JSON.parse(readFileSync(join(fixture.statePath, "meta.json"), "utf8"))).toEqual(meta);
-			expect(existsSync(getProjectStateTransactionPath(fixture.projectId))).toBe(false);
-			expect(await loadProjectBoardById(fixture.projectId)).toEqual(recovered.board);
-		}));
+	it.each(["backlog", "review"] as const)(
+		"recovers a legacy %s transaction without retired card fields",
+		async (columnId) =>
+			await withProject(async (fixture) => {
+				const before = await loadProjectState(fixture.projectPath);
+				const meta = JSON.parse(readFileSync(join(fixture.statePath, "meta.json"), "utf8"));
+				const sessions = { "task-a": createTestTaskSessionSummary({ taskId: "task-a", updatedAt: 300 }) };
+				const legacyBoard = {
+					...before.board,
+					columns: before.board.columns.map((column) =>
+						column.id === "review"
+							? {
+									...column,
+									id: columnId,
+									title: columnId === "backlog" ? "Backlog" : "Review",
+									cards: column.cards.map((card) =>
+										columnId === "review" ? { ...card, unstarted: true } : card,
+									),
+								}
+							: column,
+					),
+				};
+				writeFileSync(
+					getProjectStateTransactionPath(fixture.projectId),
+					JSON.stringify({ version: 1, board: legacyBoard, sessions, meta }),
+				);
+				const recovered = await loadProjectState(fixture.projectPath);
+				expect(recovered.revision).toBe(before.revision);
+				expect(getTaskColumnId(recovered.board, "task-a")).toBe("review");
+				expect(findCardInBoard(recovered.board, "task-a")).toEqual(findCardInBoard(before.board, "task-a"));
+				expect(recovered.sessions).toEqual(sessions);
+				expect(readFileSync(join(fixture.statePath, "board.json"), "utf8")).not.toContain('"unstarted"');
+				expect(JSON.parse(readFileSync(join(fixture.statePath, "meta.json"), "utf8"))).toEqual(meta);
+				expect(existsSync(getProjectStateTransactionPath(fixture.projectId))).toBe(false);
+				expect(await loadProjectBoardById(fixture.projectId)).toEqual(recovered.board);
+			}),
+	);
 
 	it("finishes an interrupted transaction before a sessions-only save", async () =>
 		await withProject(async (fixture) => {

@@ -2,6 +2,7 @@ import { act, createElement, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { useTaskEditor } from "@/hooks/board/use-task-editor";
 import { BoardContext, type BoardContextValue } from "@/providers/board-provider";
 import {
 	ProjectNavigationContext,
@@ -15,6 +16,8 @@ import {
 	TaskEditorProvider,
 	useTaskEditorContext,
 } from "@/providers/task-editor-provider";
+import { createTestTaskSessionSummary } from "@/test-utils/task-session-factory";
+import type { BoardCard } from "@/types";
 
 const mockUseTaskEditor = vi.fn();
 const mockUseTaskBranchOptions = vi.fn();
@@ -38,8 +41,10 @@ function HookHarness({ onValue }: { onValue: (value: TaskEditorContextValue) => 
 function createBoardContextValue(overrides: Partial<BoardContextValue> = {}): BoardContextValue {
 	return {
 		board: { columns: [] },
+		sessions: {},
 		setBoard: () => {},
 		setSelectedTaskId: () => {},
+		taskLifecycle: { executeTaskLifecycle: async () => null, pendingTaskLifecycleById: {} },
 		...overrides,
 	} as unknown as BoardContextValue;
 }
@@ -184,17 +189,20 @@ describe("TaskEditorProvider", () => {
 		expect(latestValue.taskEditor).toBe(mockTaskEditor);
 	});
 
-	it("clears the edit-start bridge when resetting the task editor workflow", () => {
+	it("routes an accepted edit through Start with its original project and exact revision", async () => {
 		const mockResetTaskEditorState = vi.fn();
-		let queueTaskStartAfterEdit: ((taskId: string) => void) | undefined;
+		const executeTaskLifecycle = vi.fn(async () => null);
+		const submitTaskPromptEdit = vi.fn(async () => 42);
+		type EditorInput = Parameters<typeof useTaskEditor>[0];
+		let editorInput: EditorInput | undefined;
 
 		mockUseTaskBranchOptions.mockReturnValue({
 			createTaskBranchOptions: [{ value: "main", label: "main" }],
 			defaultTaskBranchRef: "main",
 			isConfigDefaultBaseRef: true,
 		});
-		mockUseTaskEditor.mockImplementation((input: { queueTaskStartAfterEdit?: (taskId: string) => void }) => {
-			queueTaskStartAfterEdit = input.queueTaskStartAfterEdit;
+		mockUseTaskEditor.mockImplementation((input: EditorInput) => {
+			editorInput = input;
 			return {
 				handleCancelCreateTask: () => {},
 				resetTaskEditorState: mockResetTaskEditorState,
@@ -202,20 +210,69 @@ describe("TaskEditorProvider", () => {
 			};
 		});
 
-		renderProvider();
-
-		act(() => {
-			queueTaskStartAfterEdit?.("task-123");
+		renderProvider({
+			board: { taskLifecycle: { executeTaskLifecycle, clearTrash: async () => null, pendingTaskLifecycleById: {} } },
+			projectSync: { submitTaskPromptEdit },
 		});
-
-		expect(latestValue.pendingTaskStartAfterEditId).toBe("task-123");
-
-		act(() => {
-			latestValue.resetTaskEditorWorkflow();
+		expect(editorInput?.submitTaskPromptEdit).toBe(submitTaskPromptEdit);
+		await act(async () => {
+			await editorInput?.startAcceptedTaskEdit?.(
+				{ projectId: "project-1", taskId: "task-123", taskCreatedAt: 12 },
+				42,
+			);
 		});
-
+		expect(executeTaskLifecycle).toHaveBeenCalledExactlyOnceWith(
+			{ kind: "start", taskId: "task-123", taskCreatedAt: 12, requireExactRevision: true },
+			{ startAtRevision: { projectId: "project-1", revision: 42 } },
+		);
+		act(() => latestValue.resetTaskEditorWorkflow());
 		expect(mockResetTaskEditorState).toHaveBeenCalledTimes(1);
-		expect(latestValue.pendingTaskStartAfterEditId).toBeNull();
+	});
+
+	it("offers base-ref changes only before a checkout, chat, or lifecycle action exists", () => {
+		const task: BoardCard = {
+			id: "task-1",
+			title: null,
+			prompt: "Saved prompt",
+			baseRef: "main",
+			createdAt: 12,
+			updatedAt: 12,
+		};
+		const board = { columns: [{ id: "review" as const, title: "Review", cards: [task] }] };
+		mockUseTaskBranchOptions.mockReturnValue({ createTaskBranchOptions: [], defaultTaskBranchRef: "main" });
+		mockUseTaskEditor.mockReturnValue({ editingTaskId: task.id });
+		renderProvider({ board: { board } });
+		expect(latestValue.canStartEditedTask).toBe(true);
+		expect(latestValue.canChangeEditedTaskBaseRef).toBe(true);
+		renderProvider({
+			board: {
+				board: { columns: [{ ...board.columns[0]!, cards: [{ ...task, workingDirectory: "/workspace" }] }] },
+			},
+		});
+		expect(latestValue.canStartEditedTask).toBe(true);
+		expect(latestValue.canChangeEditedTaskBaseRef).toBe(false);
+		const chatSummary = createTestTaskSessionSummary({
+			taskId: task.id,
+			taskCreatedAt: task.createdAt,
+			resumeSessionId: "saved",
+		});
+		renderProvider({ board: { board, sessions: { [task.id]: chatSummary } } });
+		expect(latestValue.canStartEditedTask).toBe(false);
+		expect(latestValue.canChangeEditedTaskBaseRef).toBe(false);
+		renderProvider({ board: { board, sessions: { [task.id]: { ...chatSummary, taskCreatedAt: 1 } } } });
+		expect(latestValue.canStartEditedTask).toBe(true);
+		renderProvider({
+			board: {
+				board,
+				taskLifecycle: {
+					executeTaskLifecycle: async () => null,
+					clearTrash: async () => null,
+					pendingTaskLifecycleById: { [task.id]: { operationId: "start-1", kind: "start", label: "Starting" } },
+				},
+			},
+		});
+		expect(latestValue.canStartEditedTask).toBe(false);
+		expect(latestValue.canChangeEditedTaskBaseRef).toBe(false);
 	});
 
 	it("keeps resetTaskEditorWorkflow stable when the task editor object rerenders", () => {

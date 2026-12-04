@@ -31,6 +31,7 @@ export const BoardCard = memo(function BoardCard({
 	onClick,
 	onDoubleClick,
 	onStart,
+	onEdit,
 	onRestartSession,
 	onMoveToTrash,
 	onRestoreFromTrash,
@@ -55,6 +56,7 @@ export const BoardCard = memo(function BoardCard({
 	onClick?: (taskId: string) => void;
 	onDoubleClick?: () => void;
 	onStart?: (taskId: string) => void;
+	onEdit?: (taskId: string) => void;
 	onRestartSession?: (taskId: string) => void;
 	onMoveToTrash?: (taskId: string) => void;
 	onRestoreFromTrash?: (taskId: string) => void;
@@ -88,6 +90,8 @@ export const BoardCard = memo(function BoardCard({
 		statusTagStyle,
 		statusTooltip,
 		showStatusBadge,
+		canStart,
+		canAttachTerminal,
 		isSessionDead,
 		isSessionRestartable,
 		statusMarker,
@@ -217,9 +221,11 @@ export const BoardCard = memo(function BoardCard({
 				data-task-id={card.id}
 				data-column-id={columnId}
 				data-selected={selected}
-				{...(rich && isCardInteractive ? { role: "link", tabIndex: 0, "aria-label": `Open ${displayTitle}` } : {})}
+				{...(isCardInteractive && onClick
+					? { role: "link", tabIndex: 0, "aria-label": `Open ${displayTitle}` }
+					: {})}
 				onKeyDown={(event) => {
-					if (rich && isCardInteractive && event.target === event.currentTarget && event.key === "Enter") {
+					if (isCardInteractive && event.target === event.currentTarget && event.key === "Enter") {
 						event.preventDefault();
 						onClick?.(card.id);
 					}
@@ -251,7 +257,7 @@ export const BoardCard = memo(function BoardCard({
 				}}
 				onMouseEnter={() => {
 					hoverTimerRef.current = setTimeout(() => setIsHovered(true), 200);
-					if (!readOnly && !card.unstarted) onTerminalWarmup?.(card.id);
+					if (!readOnly && canAttachTerminal) onTerminalWarmup?.(card.id);
 				}}
 				onMouseLeave={() => {
 					if (hoverTimerRef.current) {
@@ -259,7 +265,7 @@ export const BoardCard = memo(function BoardCard({
 						hoverTimerRef.current = null;
 					}
 					setIsHovered(false);
-					if (!card.unstarted) onTerminalCancelWarmup?.(card.id);
+					onTerminalCancelWarmup?.(card.id);
 				}}
 			>
 				<div
@@ -391,12 +397,13 @@ export const BoardCard = memo(function BoardCard({
 								<BoardCardActions
 									cardId={card.id}
 									columnId={columnId}
-									isUnstarted={card.unstarted === true}
+									canStart={canStart}
 									isHovered={rich || isHovered}
 									isSessionDead={isSessionDead}
 									isSessionRestartable={isSessionRestartable}
 									isMoveToTrashLoading={isMoveToTrashLoading}
 									onStart={onStart}
+									onEdit={onEdit}
 									onRestartSession={onRestartSession}
 									onMoveToTrash={onMoveToTrash}
 									onRestoreFromTrash={onRestoreFromTrash}

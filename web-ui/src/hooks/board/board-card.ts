@@ -1,4 +1,4 @@
-import { deriveTaskIndicatorState } from "@runtime-contract";
+import { deriveTaskIndicatorState, hasTaskSessionEvidence, sessionSummaryMatchesTask } from "@runtime-contract";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
 import type { BoardCard, BoardColumnId, ReviewTaskWorktreeSnapshot } from "@/types";
 import { shortenBranchName } from "@/utils/board-card-display";
@@ -33,35 +33,36 @@ export function resolveBoardCardViewModel({
 	hasRestartSessionHandler: boolean;
 }) {
 	const isTrashCard = columnId === "trash";
-	const isUnstarted = card.unstarted === true;
+	const currentSummary =
+		sessionSummary && sessionSummaryMatchesTask(card, sessionSummary) ? sessionSummary : undefined;
+	const hasSessionEvidence = hasTaskSessionEvidence(currentSummary);
+	const canStart = columnId === "review" && !hasSessionEvidence;
+	const canAttachTerminal = !isTrashCard && currentSummary?.pid != null;
 	const isCardInteractive = !isTrashCard;
 	const taskIdentity = resolveTaskIdentity({
 		projectRootPath: workspacePath,
 		card,
 		worktreeSnapshot: reviewWorktreeSnapshot ?? null,
-		sessionSummary: sessionSummary ?? null,
+		sessionSummary: currentSummary ?? null,
 	});
 	const isSharedCheckout = taskIdentity.isAssignedShared;
 	const isSessionPathDiverged =
-		(sessionSummary?.state === "running" || sessionSummary?.state === "awaiting_review") &&
+		(currentSummary?.state === "running" || currentSummary?.state === "awaiting_review") &&
 		taskIdentity.isSessionLaunchDiverged;
 	const displayTitle = card.title || truncateTaskPromptLabel(card.prompt);
-	const statusLabel = isUnstarted ? "Unstarted" : sessionSummary ? describeSessionState(sessionSummary) : null;
-	const statusTagStyle = isUnstarted ? "neutral" : sessionSummary ? getSessionStatusBadgeStyle(sessionSummary) : null;
-	const statusTooltip = isUnstarted
-		? "This task has not been started"
-		: sessionSummary
-			? getSessionStatusTooltip(sessionSummary)
-			: null;
+	const statusLabel = currentSummary ? describeSessionState(currentSummary) : null;
+	const statusTagStyle = currentSummary ? getSessionStatusBadgeStyle(currentSummary) : null;
+	const statusTooltip = currentSummary ? getSessionStatusTooltip(currentSummary) : null;
 	const showStatusBadge = Boolean(statusLabel && statusTagStyle && !isTrashCard);
-	const isSessionDead = !isUnstarted && isBoardCardSessionDead(sessionSummary);
+	const isSessionDead = isBoardCardSessionDead(currentSummary);
 	const isSessionRestartable =
-		(columnId === "in_progress" || columnId === "review") &&
+		!isTrashCard &&
+		(columnId === "in_progress" || hasSessionEvidence) &&
 		isSessionDead &&
 		isRestartDelayElapsed &&
 		hasRestartSessionHandler;
 	const statusMarker = columnId === "in_progress" ? (isSessionRestartable ? "restart" : "spinner") : null;
-	const showProjectStatus = !isUnstarted && (columnId === "in_progress" || columnId === "review" || isTrashCard);
+	const showProjectStatus = taskIdentity.assignedPath !== null || taskIdentity.displayBranchLabel !== null;
 	const detachedWorktreeDisplay = resolveDetachedTaskWorktreeDisplay({
 		isDetached: taskIdentity.assignedIsDetached,
 		isAssignedShared: isSharedCheckout,
@@ -84,7 +85,7 @@ export function resolveBoardCardViewModel({
 				};
 	const showUncommittedChangesIndicator =
 		showProjectStatus && !isTrashCard && (reviewWorktreeSnapshot?.changedFiles ?? 0) > 0;
-	const effectiveAgentId = sessionSummary?.agentId ?? card.agentId ?? null;
+	const effectiveAgentId = currentSummary?.agentId ?? card.agentId ?? null;
 	const agentBadge = effectiveAgentId
 		? {
 				label: getTaskAgentShortLabel(effectiveAgentId),
@@ -94,7 +95,8 @@ export function resolveBoardCardViewModel({
 
 	return {
 		isTrashCard,
-		isUnstarted,
+		canStart,
+		canAttachTerminal,
 		isCardInteractive,
 		isSharedCheckout,
 		isSessionPathDiverged,

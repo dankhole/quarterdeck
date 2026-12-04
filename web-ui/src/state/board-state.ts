@@ -6,6 +6,7 @@ import { createInitialBoardData } from "@/data/board-data";
 import type { RuntimeAgentId } from "@/runtime/types";
 import { parsePersistedBoardCard, parsePersistedBoardPayload } from "@/state/board-state-parser";
 import { isAllowedCrossColumnCardMove, type ProgrammaticCardMoveInFlight } from "@/state/drag-rules";
+import { sortColumnCards } from "@/state/sort-column-cards";
 import type { BoardCard, BoardColumn, BoardColumnId, BoardData, CardSelection, TaskImage } from "@/types";
 import { arePathIdentitiesEqual } from "@/utils/path-identity";
 
@@ -122,7 +123,7 @@ export function normalizeBoardData(rawBoard: unknown): BoardData | null {
 				createTaskId: () => createShortTaskId(createBrowserUuid),
 			});
 			if (card) {
-				normalizedColumn.cards.push(parsedColumn.id === "backlog" ? { ...card, unstarted: true } : card);
+				normalizedColumn.cards.push(card);
 			}
 		}
 	}
@@ -198,7 +199,11 @@ export function applyDragResult(
 	}
 
 	if (sourceColumn.id === destinationColumn.id) {
-		const movedCards = reorder(sourceColumn.cards, source.index, destination.index);
+		if (sourceColumn.id === "trash") return { board };
+		const displayedCards = sortColumnCards(sourceColumn.cards, sourceColumn.id);
+		const from = displayedCards.findIndex((card) => card.id === result.draggableId);
+		if (from < 0 || from === destination.index) return { board };
+		const movedCards = reorder(displayedCards, from, destination.index);
 		const columns = Array.from(board.columns);
 		columns[sourceColumnIndex] = {
 			...sourceColumn,
@@ -207,12 +212,7 @@ export function applyDragResult(
 		return { board: withUpdatedColumns(board, columns) };
 	}
 
-	const isAllowedCrossColumnMove = isAllowedCrossColumnCardMove(sourceColumn.id, destinationColumn.id, {
-		taskId: result.draggableId,
-		unstarted: sourceColumn.cards.find((card) => card.id === result.draggableId)?.unstarted,
-		programmaticCardMoveInFlight: options?.programmaticCardMoveInFlight,
-	});
-	if (!isAllowedCrossColumnMove) {
+	if (!isAllowedCrossColumnCardMove(sourceColumn.id, destinationColumn.id)) {
 		return { board };
 	}
 
@@ -226,13 +226,11 @@ export function applyDragResult(
 		return { board };
 	}
 
-	const destinationCards = Array.from(destinationColumn.cards);
-	const destinationInsertIndex = options?.programmaticCardMoveInFlight?.insertAtTop ? 0 : destination.index;
-	destinationCards.splice(
-		destinationInsertIndex,
-		0,
-		updateTaskTimestamp(destinationColumn.id === "in_progress" ? { ...movedCard, unstarted: undefined } : movedCard),
-	);
+	const destinationCards = sortColumnCards(destinationColumn.cards, destinationColumn.id);
+	// Restore is a lifecycle transition, not ordering within Review. Match the
+	// runtime's top insertion regardless of where the card crossed the boundary.
+	const insertAtTop = sourceColumn.id === "trash" || options?.programmaticCardMoveInFlight?.insertAtTop;
+	destinationCards.splice(insertAtTop ? 0 : destination.index, 0, updateTaskTimestamp(movedCard));
 
 	const columns = Array.from(board.columns);
 	columns[sourceColumnIndex] = {

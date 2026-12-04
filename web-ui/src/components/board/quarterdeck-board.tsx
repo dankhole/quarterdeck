@@ -123,9 +123,7 @@ export function QuarterdeckBoard({
 								editingTaskId={editingTaskId}
 								inlineTaskEditor={inlineTaskEditor}
 								onEditTask={onEditTask}
-								activeDragTaskId={activeDragTaskId}
 								activeDragSourceColumnId={sourceColumnId}
-								activeDragTaskUnstarted={activeCard?.unstarted}
 								onCardClick={handleCardClick}
 							/>
 						))}

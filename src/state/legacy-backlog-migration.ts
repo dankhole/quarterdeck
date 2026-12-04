@@ -10,7 +10,7 @@ export function migrateLegacyBacklog(raw: unknown): unknown {
 	const queued: unknown[] = [];
 	for (const column of legacy) {
 		if (!isPlainRecord(column) || !Array.isArray(column.cards)) return raw;
-		queued.push(...column.cards.map((card: unknown) => (isPlainRecord(card) ? { ...card, unstarted: true } : card)));
+		queued.push(...column.cards);
 	}
 	let foundReview = false;
 	const columns = raw.columns

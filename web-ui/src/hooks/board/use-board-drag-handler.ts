@@ -8,7 +8,6 @@ import type { ProgrammaticCardMoveInFlight } from "@/state/drag-rules";
 import type { BoardColumnId, BoardData } from "@/types";
 
 interface ProgrammaticCardMoveBehavior {
-	skipKickoff?: boolean;
 	skipTrashWorkflow?: boolean;
 	skipWorkingChangeWarning?: boolean;
 }
@@ -18,9 +17,7 @@ interface UseBoardDragHandlerInput {
 	setBoard: Dispatch<SetStateAction<BoardData>>;
 	presentLifecycleBoard: Dispatch<SetStateAction<BoardData>>;
 	setSelectedTaskId: Dispatch<SetStateAction<string | null>>;
-	kickoffTaskInProgress: UseTaskLifecycleResult["kickoffTaskInProgress"];
 	resumeTaskFromTrash: UseTaskLifecycleResult["resumeTaskFromTrash"];
-	resolvePendingProgrammaticStartMove: (taskId: string, started: boolean) => void;
 	consumeProgrammaticCardMove: (taskId: string) => {
 		behavior?: ProgrammaticCardMoveBehavior;
 		programmaticCardMoveInFlight?: ProgrammaticCardMoveInFlight;
@@ -42,93 +39,51 @@ export function useBoardDragHandler({
 	setBoard,
 	presentLifecycleBoard,
 	setSelectedTaskId,
-	kickoffTaskInProgress,
 	resumeTaskFromTrash,
-	resolvePendingProgrammaticStartMove,
 	consumeProgrammaticCardMove,
 	requestMoveTaskToTrash,
 	resolvePendingProgrammaticTrashMove,
 }: UseBoardDragHandlerInput): UseBoardDragHandlerResult {
 	const handleDragEnd = useCallback(
 		(result: DropResult, options?: { selectDroppedTask?: boolean }) => {
-			if (options?.selectDroppedTask && result.type.startsWith("CARD") && result.destination) {
+			const { behavior, programmaticCardMoveInFlight } = consumeProgrammaticCardMove(result.draggableId);
+			const applied = applyDragResult(board, result, { programmaticCardMoveInFlight });
+			if (applied.board === board) {
+				resolvePendingProgrammaticTrashMove(result.draggableId);
+				return;
+			}
+			if (options?.selectDroppedTask && result.type.startsWith("CARD")) {
 				setSelectedTaskId(result.draggableId);
 			}
-			const { behavior: programmaticMoveBehavior, programmaticCardMoveInFlight } = consumeProgrammaticCardMove(
-				result.draggableId,
-			);
-
-			const applied = applyDragResult(board, result, { programmaticCardMoveInFlight });
-
 			const moveEvent = applied.moveEvent;
-			if (!moveEvent) {
-				resolvePendingProgrammaticStartMove(result.draggableId, false);
-				setBoard(applied.board);
-				return;
-			}
-
-			if (moveEvent.toColumnId === "trash") {
+			if (moveEvent?.toColumnId === "trash") {
 				presentLifecycleBoard(applied.board);
-				if (programmaticMoveBehavior?.skipTrashWorkflow) {
+				if (behavior?.skipTrashWorkflow) {
 					resolvePendingProgrammaticTrashMove(moveEvent.taskId);
 					return;
 				}
-				const requestPromise = requestMoveTaskToTrash(moveEvent.taskId, moveEvent.fromColumnId, {
+				void requestMoveTaskToTrash(moveEvent.taskId, moveEvent.fromColumnId, {
 					optimisticMoveApplied: true,
-					skipWorkingChangeWarning: programmaticMoveBehavior?.skipWorkingChangeWarning,
-				});
-				void requestPromise.finally(() => {
-					resolvePendingProgrammaticTrashMove(moveEvent.taskId);
-				});
+					skipWorkingChangeWarning: behavior?.skipWorkingChangeWarning,
+				}).finally(() => resolvePendingProgrammaticTrashMove(moveEvent.taskId));
 				return;
 			}
-
-			if (moveEvent.fromColumnId === "trash" && moveEvent.toColumnId === "review") {
+			if (moveEvent?.fromColumnId === "trash" && moveEvent.toColumnId === "review") {
 				presentLifecycleBoard(applied.board);
 				const movedSelection = findCardSelection(applied.board, moveEvent.taskId);
-				if (!movedSelection) {
-					return;
-				}
-				void resumeTaskFromTrash(movedSelection.card, moveEvent.taskId, { optimisticMoveApplied: true });
-				return;
-			}
-
-			if (
-				moveEvent.toColumnId === "in_progress" &&
-				moveEvent.fromColumnId === "review" &&
-				findCardSelection(board, moveEvent.taskId)?.card.unstarted
-			) {
-				presentLifecycleBoard(applied.board);
-				if (programmaticMoveBehavior?.skipKickoff) {
-					resolvePendingProgrammaticStartMove(moveEvent.taskId, false);
-					return;
-				}
-				const movedSelection = findCardSelection(board, moveEvent.taskId);
 				if (movedSelection) {
-					void kickoffTaskInProgress(movedSelection.card, moveEvent.taskId, moveEvent.fromColumnId)
-						.then((started) => {
-							resolvePendingProgrammaticStartMove(moveEvent.taskId, started);
-						})
-						.catch(() => {
-							resolvePendingProgrammaticStartMove(moveEvent.taskId, false);
-						});
-					return;
+					void resumeTaskFromTrash(movedSelection.card, moveEvent.taskId, { optimisticMoveApplied: true });
 				}
-				resolvePendingProgrammaticStartMove(moveEvent.taskId, false);
 				return;
 			}
-
 			setBoard(applied.board);
-			resolvePendingProgrammaticStartMove(moveEvent.taskId, false);
 		},
 		[
 			board,
 			consumeProgrammaticCardMove,
-			kickoffTaskInProgress,
 			requestMoveTaskToTrash,
 			resumeTaskFromTrash,
 			presentLifecycleBoard,
-			resolvePendingProgrammaticStartMove,
 			resolvePendingProgrammaticTrashMove,
 			setBoard,
 			setSelectedTaskId,

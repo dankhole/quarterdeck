@@ -20,6 +20,7 @@ import {
 	normalizeRuntimeTaskSessionSummary,
 	pruneOrphanSessionsForBroadcast,
 } from "../core";
+import { sessionSummaryMatchesTask } from "../core/api/task-indicators";
 import { CoalescedRefresh } from "../core/coalesced-refresh";
 import type { RuntimeDiagnostics } from "../diagnostics";
 import type { GitRepositoryProbeResult } from "../projects/git-repository-probe";
@@ -309,8 +310,8 @@ export function collectProjectWorktreeTaskIdsForRemoval(board: RuntimeBoardData)
 			continue;
 		}
 		for (const card of column.cards) {
-			if (card.unstarted) continue;
-			// De-isolated tasks may still have an orphaned worktree on disk.
+			// De-isolated tasks and failed starts may still have a registered worktree.
+			// The cleanup owner verifies the workspace before removing it.
 			taskIds.add(card.id);
 		}
 	}
@@ -990,7 +991,6 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 				continue;
 			}
 			for (const card of column.cards) {
-				if (card.unstarted) continue;
 				scanStats.consideredTaskCount += 1;
 				const executionOwnership = ownershipByTask.get(card.id);
 				if (
@@ -1006,7 +1006,7 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 					continue;
 				}
 				const summary = manager.store.getSummary(card.id);
-				if (!summary) {
+				if (!summary || !sessionSummaryMatchesTask(card, summary)) {
 					scanStats.skippedMissingSummaryCount += 1;
 					recordStartupResumeSkip(scanStats, {
 						taskId: card.id,

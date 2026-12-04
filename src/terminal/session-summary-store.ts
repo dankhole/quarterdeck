@@ -16,6 +16,7 @@ import {
 	type RuntimeTaskProviderHookOrderObservation,
 	type RuntimeTaskSessionSummary,
 } from "../core";
+import { sessionSummaryMatchesTask } from "../core/api/task-indicators";
 import { advanceLocalForegroundInterrupt, compactProviderHookOrderObservations } from "./hook-event-order";
 import { deriveStartupRecoveryPolicy } from "./session-startup-recovery-policy";
 import {
@@ -363,8 +364,15 @@ export class InMemorySessionSummaryStore implements SessionSummaryStore {
 		if (!entry) {
 			return null;
 		}
+		// A new launch must not relabel retained replies, hook evidence or resume
+		// state from an earlier card that used the same ID.
+		const previous =
+			patch.taskCreatedAt !== undefined &&
+			!sessionSummaryMatchesTask({ id: taskId, createdAt: patch.taskCreatedAt }, entry)
+				? createDefaultSummary(taskId)
+				: entry;
 		const updated = normalizeRuntimeTaskSessionSummary({
-			...entry,
+			...previous,
 			...patch,
 			updatedAt: now(),
 		});

@@ -34,7 +34,11 @@ import {
 import { exercisePackagedDesktopPerformance } from "./desktop-performance-run";
 import { validateDesktopPerformanceSelection } from "./desktop-performance-scenario";
 import { collectOwnedDesktopProcesses, listDesktopProcesses, sameDesktopProcess } from "./desktop-processes";
-import { exerciseDesktopLifecycleCoverage, exerciseDesktopProductCoverage } from "./desktop-product-coverage";
+import {
+	exerciseDesktopLifecycleCoverage,
+	exerciseDesktopProductCoverage,
+	exerciseDesktopReviewTask,
+} from "./desktop-product-coverage";
 import { validateDesktopProviderSelection } from "./desktop-provider";
 import { exerciseDesktopRealProvider } from "./desktop-real-scenario";
 import { exerciseDesktopRendererRecovery, openDesktopPrimaryProject } from "./desktop-renderer-recovery";
@@ -609,6 +613,7 @@ export async function runDesktopSmoke(options: {
 	manualShells?: boolean;
 	compareWindow?: boolean;
 	notifications?: boolean;
+	reviewTask?: boolean;
 	agentMode?: DesktopAgentMode;
 }): Promise<{ runId: string; manifestPath: string; artifactDir: string }> {
 	if (!["darwin", "win32"].includes(process.platform))
@@ -656,6 +661,23 @@ export async function runDesktopSmoke(options: {
 			options.notifications)
 	)
 		throw new Error("--fake-pi requires a hidden macOS fake-provider run with no other scenario.");
+	if (
+		options.reviewTask &&
+		(options.includeAgent === false ||
+			options.showWindow ||
+			(options.agentMode ?? "fake") !== "fake" ||
+			options.nativeExperience ||
+			options.performance ||
+			options.fakePi ||
+			options.mainLoss ||
+			options.sessionRecovery ||
+			options.windowsTerminalFocus ||
+			options.npmLaunch ||
+			options.manualShells ||
+			options.compareWindow ||
+			options.notifications)
+	)
+		throw new Error("--review-task requires a hidden fake-provider run with no other scenario.");
 	if (options.compareWindow) validateDesktopCompareWindowSelection(options);
 	if (options.sessionRecovery) validateDesktopSessionRecoverySelection(options);
 	if (options.notifications) validateDesktopNotificationSelection(options);
@@ -747,6 +769,9 @@ export async function runDesktopSmoke(options: {
 				const settings = page.getByRole("dialog", { name: "Settings", exact: true });
 				if (await settings.isVisible()) await settings.getByRole("button", { name: "Cancel", exact: true }).click();
 			}
+			await driver.inspect("completed");
+		} else if (options.reviewTask) {
+			await exerciseDesktopReviewTask(page, driver);
 			await driver.inspect("completed");
 		} else if (options.windowsTerminalFocus) {
 			const taskId = await exerciseFakeAgent(page, driver);

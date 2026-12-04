@@ -36,7 +36,6 @@ const rawPersistedBoardCardSchema = z.object({
 	branch: z.unknown().optional(),
 	pinned: z.unknown().optional(),
 	colorIndex: z.unknown().optional(),
-	unstarted: z.unknown().optional(),
 	createdAt: z.unknown().optional(),
 	updatedAt: z.unknown().optional(),
 });
@@ -114,7 +113,6 @@ export function parsePersistedBoardCard(
 		branch: parseOptionalNullableString(result.data.branch),
 		...(color.success && color.data !== undefined ? { colorIndex: color.data } : {}),
 		pinned: typeof result.data.pinned === "boolean" ? result.data.pinned : undefined,
-		...(result.data.unstarted === true ? { unstarted: true } : {}),
 		createdAt: typeof result.data.createdAt === "number" ? result.data.createdAt : now,
 		updatedAt: typeof result.data.updatedAt === "number" ? result.data.updatedAt : now,
 	};

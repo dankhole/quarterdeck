@@ -25,6 +25,8 @@ export const runtimeTaskLifecycleCommandSchema = z.discriminatedUnion("kind", [
 		kind: z.literal("start"),
 		...taskIdentitySchema,
 		expectedRevision: expectedRevisionSchema,
+		/** Save & Start must launch exactly the accepted edit, not a subsequent edit. */
+		requireExactRevision: z.literal(true).optional(),
 		...geometrySchema,
 	}),
 	z.object({

@@ -9,21 +9,21 @@ function task(id: string, overrides: Partial<BoardCard> = {}): BoardCard {
 }
 
 describe("sortColumnCards", () => {
-	it("keeps started Review tasks ahead of unstarted tasks, with pinning inside each group", () => {
+	it("keeps pinned Review cards ahead, preserving manual order within each group", () => {
 		const cards = [
-			task("queued", { unstarted: true, updatedAt: 100 }),
+			task("draft", { updatedAt: 100 }),
 			task("completed"),
-			task("queued-pinned", { unstarted: true, pinned: true }),
-			task("completed-pinned", { pinned: true }),
-			task("queued-later", { unstarted: true, updatedAt: 200 }),
+			task("draft-pinned", { pinned: true }),
+			task("completed-pinned", { pinned: true, updatedAt: 400 }),
+			task("later", { updatedAt: 200 }),
 		];
 		expect(sortColumnCards(cards, "review").map((card) => card.id)).toEqual([
+			"draft-pinned",
 			"completed-pinned",
+			"draft",
 			"completed",
-			"queued-pinned",
-			"queued",
-			"queued-later",
+			"later",
 		]);
-		expect(cards[0]?.id).toBe("queued");
+		expect(cards[0]?.id).toBe("draft");
 	});
 });

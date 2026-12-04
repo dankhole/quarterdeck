@@ -521,7 +521,7 @@ describe("createProjectApi checkoutGitBranch", () => {
 		expect(gitSyncMocks.runGitCheckoutAction).toHaveBeenCalled();
 	});
 
-	it("allows branch switch when shared-checkout task is in unstarted or trash", async () => {
+	it("allows a branch switch when Review only has a saved shared-checkout preference", async () => {
 		projectStateMocks.loadProjectState.mockResolvedValue({
 			board: {
 				columns: [
@@ -530,12 +530,11 @@ describe("createProjectApi checkoutGitBranch", () => {
 						title: "Review",
 						cards: [
 							{
-								unstarted: true,
 								id: "task-1",
 								title: "Test",
 								prompt: "x",
 								baseRef: "main",
-								workingDirectory: "/tmp/repo",
+								useWorktree: false,
 								createdAt: 1,
 								updatedAt: 1,
 							},
@@ -997,7 +996,7 @@ describe("createProjectApi revertCommit", () => {
 	it("rejects a task scope resolving to an active shared checkout", async () => {
 		worktreeMocks.resolveTaskWorkingDirectory.mockResolvedValue("/tmp/repo");
 		projectStateMocks.loadProjectState.mockResolvedValue({
-			board: { columns: [{ id: "review", cards: [{ id: "task-1", useWorktree: false }] }] },
+			board: { columns: [{ id: "review", cards: [{ id: "task-1", workingDirectory: "/tmp/repo" }] }] },
 		});
 		const deps = createProjectDeps();
 		const result = await createProjectApi(deps).revertCommit(defaultScope, {

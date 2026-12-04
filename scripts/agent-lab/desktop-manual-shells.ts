@@ -65,9 +65,11 @@ async function readRendererShell(page: Page, projectId: string, taskId: string) 
 	let selectedTaskTitle: string | null = null;
 	if (taskId.startsWith(RUNTIME_DETAIL_TERMINAL_TASK_PREFIX)) {
 		const projectTaskId = taskId.slice(RUNTIME_DETAIL_TERMINAL_TASK_PREFIX.length);
-		const card = state.board.columns.flatMap((column) => column.cards).find((entry) => entry.id === projectTaskId);
-		if (!card?.unstarted || new URL(page.url()).searchParams.get("task") !== projectTaskId)
-			throw new Error("Detail manual shell requires its selected unstarted synthetic task.");
+		const card = state.board.columns
+			.find((column) => column.id === "review")
+			?.cards.find((entry) => entry.id === projectTaskId);
+		if (!card || new URL(page.url()).searchParams.get("task") !== projectTaskId)
+			throw new Error("Detail manual shell requires its selected saved Review task.");
 		selectedTaskTitle = card.title;
 	}
 	const terminals = terminalObservationSchema.parse(raw.terminals);
@@ -290,18 +292,17 @@ export async function exerciseDesktopManualShells(page: Page, driver: DesktopLab
 			if (!previousSurface) throw new Error("Detail navigation requires the fully retired Home surface.");
 			await page.getByRole("button", { name: "Create task", exact: true }).first().click();
 			const dialog = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "New task" }) });
-			await dialog.getByPlaceholder("Describe the task").fill("Synthetic unstarted manual shell acceptance");
+			await dialog.getByPlaceholder("Describe the task").fill("Synthetic saved Review manual shell acceptance");
 			await dialog.getByRole("button", { name: "Create", exact: true }).click();
 			await dialog.waitFor({ state: "hidden" });
 			const task = page.locator("[data-task-id]").first();
 			await task.waitFor({ state: "visible" });
 			const id = await task.getAttribute("data-task-id");
-			if (!id) throw new Error("Synthetic unstarted task lacks an identity.");
+			if (!id) throw new Error("Synthetic saved task lacks an identity.");
 			taskId = getRuntimeDetailTerminalTaskId(id);
 			ownerBeforeNavigation = await readOwner(page, driver, previousSurface.nonce);
 			assertOwner(previousSurface.owner, ownerBeforeNavigation);
-			// Unstarted card clicks edit the card. Its supported task deep link opens
-			// Detail without starting a provider; establish the document baseline after it.
+			// Deliberately replace the renderer document to test shell ownership across navigation.
 			const detailUrl = new URL(page.url());
 			detailUrl.searchParams.set("task", id);
 			await page.goto(detailUrl.toString());

@@ -5,12 +5,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
 	RuntimeTaskLifecycleCommand,
+	RuntimeTaskSessionStartRequest,
 	RuntimeTaskSessionSummary,
 	RuntimeWorktreeEnsureResponse,
 } from "../../src/core";
 import { findCardInBoard, getRuntimeDetailTerminalTaskId, getTaskColumnId } from "../../src/core";
 import { lockedFileSystem } from "../../src/fs/locked-file-system";
 import { ProjectTaskLifecycleService } from "../../src/server";
+import { assertLifecycleTaskSessionStart } from "../../src/server/task-session-start-service";
 import {
 	fingerprintTaskLifecycleCommand,
 	loadProjectContext,
@@ -21,10 +23,7 @@ import {
 import { getProjectLifecycleOperationsPath } from "../../src/state/project-state-utils";
 import type * as TaskWorktreeLifecycle from "../../src/workdir/task-worktree-lifecycle";
 import { archiveTaskWorktreeForTrash } from "../../src/workdir/task-worktree-lifecycle";
-import {
-	completeTaskWorktreeTrashRestore,
-	restoreTaskWorktreeBranchFromTrash,
-} from "../../src/workdir/task-worktree-trash-branch";
+import { completeTaskWorktreeTrashRestore } from "../../src/workdir/task-worktree-trash-branch";
 import { initGitRepository } from "../utilities/git-env";
 import { createTestTaskSessionSummary } from "../utilities/task-session-factory";
 import { createTempDir, withTemporaryHome } from "../utilities/temp-dir";
@@ -95,7 +94,6 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 	beforeEach(() => {
 		vi.mocked(archiveTaskWorktreeForTrash).mockClear();
 		vi.mocked(completeTaskWorktreeTrashRestore).mockClear();
-		vi.mocked(restoreTaskWorktreeBranchFromTrash).mockClear();
 	});
 
 	it("keeps converted tasks through trash and restore without creating or deleting Git worktrees", async () => {
@@ -112,10 +110,18 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 				});
 				const ensureTaskWorktree = vi.fn();
 				const purgeTaskWorkspace = vi.fn();
-				const startTaskSession = vi.fn(async () => ({
-					ok: true,
-					summary: createTestTaskSessionSummary({ taskId: TASK_SPEC.taskId, state: "running" }),
-				}));
+				const startTaskSession = vi.fn(
+					async (_scope, request: RuntimeTaskSessionStartRequest, taskCreatedAt: number) => ({
+						ok: true,
+						summary: createTestTaskSessionSummary({
+							taskId: request.taskId,
+							taskCreatedAt,
+							launchOperationId: request.launchOperationId,
+							startedAt: 200,
+							state: "running",
+						}),
+					}),
+				);
 				const lifecycle = new ProjectTaskLifecycleService({
 					boardCommands,
 					startTaskSession,
@@ -145,7 +151,12 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 					expectedRevision: restored.state.revision,
 				});
 				expect(started.ok).toBe(true);
-				expect(startTaskSession).toHaveBeenCalledWith(scope, expect.objectContaining({ useWorktree: false }));
+				expect(startTaskSession).toHaveBeenCalledWith(
+					scope,
+					expect.objectContaining({ useWorktree: false }),
+					TASK_SPEC.createdAt,
+					expect.objectContaining({ id: TASK_SPEC.taskId }),
+				);
 				expect(ensureTaskWorktree).not.toHaveBeenCalled();
 				expect(archiveTaskWorktreeForTrash).not.toHaveBeenCalled();
 				expect(purgeTaskWorkspace).not.toHaveBeenCalled();
@@ -278,14 +289,7 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 						reattachFromTrash: true,
 					}),
 				);
-				expect(startTaskSession).toHaveBeenCalledWith(
-					scope,
-					expect.objectContaining({
-						resumeConversation: true,
-						awaitReview: true,
-						prompt: "",
-					}),
-				);
+				expect(startTaskSession).not.toHaveBeenCalled();
 				expect(restored.summary).toMatchObject({
 					resumeSessionId: "exact-provider-conversation",
 					sessionLaunchPath: worktreePath,
@@ -447,7 +451,7 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 					warning: expect.stringContaining("Continue detached"),
 				});
 				expect(completeTaskWorktreeTrashRestore).toHaveBeenCalledWith(
-					expect.objectContaining({ taskId: TASK_SPEC.taskId, existingPath: undefined }),
+					expect.objectContaining({ taskId: TASK_SPEC.taskId, existingPath: "retained-workspace" }),
 				);
 			} finally {
 				fixture.cleanup();
@@ -455,98 +459,67 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 		});
 	});
 
-	it.each([
-		"launch failed",
-		"compensation stop failed",
-		"restore guard failed",
-		"restore detail shell failed",
-	] as const)("preserves branch ownership when restore cannot complete: %s", async (failure) => {
-		await withTemporaryHome(async () => {
-			const fixture = createTempDir("quarterdeck-restore-branch-compensation-");
-			try {
-				initGitRepository(fixture.path);
-				const { projectId } = await loadProjectContext(fixture.path);
-				const scope = { projectId, projectPath: fixture.path };
-				const boardCommands = new ProjectBoardCommandService({ getAuthoritativeSessions: () => ({}) });
-				const seeded = await boardCommands.execute(scope, {
-					commandId: "seed-compensation",
-					expectedRevision: 0,
-					command: { ...TASK_SPEC, kind: "create_task", columnId: "trash" },
-				});
-				let attached = false;
-				let stopCalls = 0;
-				const stopTaskSession = vi.fn(async (_scope, taskId: string) => {
-					stopCalls++;
-					const failed =
-						(failure === "restore detail shell failed" &&
-							taskId === getRuntimeDetailTerminalTaskId(TASK_SPEC.taskId)) ||
-						(failure === "compensation stop failed" && stopCalls === 3);
-					return {
-						summary: null,
-						requestedSessionInstanceId: null,
-						didExit: !failed,
-						outcome: failed ? ("failed" as const) : ("not_running" as const),
-						...(failed ? { error: "Stop failed." } : {}),
-					};
-				});
-				const ensureTaskWorktree = vi.fn(async () => {
-					expect(stopCalls).toBe(2);
-					attached = true;
-					return {
-						ok: true as const,
-						path: "retained-workspace",
-						baseRef: "main",
-						baseCommit: "abc123",
-						branch: TASK_SPEC.branch,
-					};
-				});
-				const archiveTaskWorktree = vi.fn(async () => {
-					expect(stopCalls).toBe(4);
-					attached = false;
-					return { ok: true, removed: false };
-				});
-				const lifecycle = new ProjectTaskLifecycleService({
-					boardCommands,
-					stopTaskSession,
-					ensureTaskWorktree,
-					archiveTaskWorktree,
-					runStoppedTaskWorktreeOperation: async (_scope, _taskId, action) => {
-						if (failure === "restore guard failed") throw new Error("Concurrent session became active.");
-						return await action();
-					},
-					startTaskSession: async () => ({ ok: false, summary: null, error: "Provider launch failed." }),
-				});
-				const result = await lifecycle.execute(scope, {
-					kind: "restore",
-					operationId: "restore-compensation",
-					taskId: TASK_SPEC.taskId,
-					taskCreatedAt: TASK_SPEC.createdAt,
-					expectedRevision: seeded.state.revision,
-				});
-				expect(result.ok).toBe(false);
-				expect(getTaskColumnId(result.state.board, TASK_SPEC.taskId)).toBe("trash");
-				expect(completeTaskWorktreeTrashRestore).not.toHaveBeenCalled();
-				if (failure === "launch failed") {
-					expect(archiveTaskWorktree).toHaveBeenCalledTimes(1);
-					expect(attached).toBe(false);
-				} else {
+	it.each(["restore guard failed", "restore detail shell failed"] as const)(
+		"preserves branch ownership when restore cannot complete: %s",
+		async (failure) => {
+			await withTemporaryHome(async () => {
+				const fixture = createTempDir("quarterdeck-restore-branch-compensation-");
+				try {
+					initGitRepository(fixture.path);
+					const { projectId } = await loadProjectContext(fixture.path);
+					const scope = { projectId, projectPath: fixture.path };
+					const boardCommands = new ProjectBoardCommandService({ getAuthoritativeSessions: () => ({}) });
+					const seeded = await boardCommands.execute(scope, {
+						commandId: "seed-compensation",
+						expectedRevision: 0,
+						command: { ...TASK_SPEC, kind: "create_task", columnId: "trash" },
+					});
+					const stopTaskSession = vi.fn(async (_scope, taskId: string) => {
+						const failed =
+							failure === "restore detail shell failed" &&
+							taskId === getRuntimeDetailTerminalTaskId(TASK_SPEC.taskId);
+						return {
+							summary: null,
+							requestedSessionInstanceId: null,
+							didExit: !failed,
+							outcome: failed ? ("failed" as const) : ("not_running" as const),
+							...(failed ? { error: "Stop failed." } : {}),
+						};
+					});
+					const ensureTaskWorktree = vi.fn();
+					const archiveTaskWorktree = vi.fn();
+					const lifecycle = new ProjectTaskLifecycleService({
+						boardCommands,
+						stopTaskSession,
+						ensureTaskWorktree,
+						archiveTaskWorktree,
+						runStoppedTaskWorktreeOperation: async (_scope, _taskId, action) => {
+							if (failure === "restore guard failed") throw new Error("Concurrent session became active.");
+							return await action();
+						},
+						startTaskSession: async () => ({ ok: false, summary: null, error: "Provider launch failed." }),
+					});
+					const result = await lifecycle.execute(scope, {
+						kind: "restore",
+						operationId: "restore-compensation",
+						taskId: TASK_SPEC.taskId,
+						taskCreatedAt: TASK_SPEC.createdAt,
+						expectedRevision: seeded.state.revision,
+					});
+					expect(result.ok).toBe(false);
+					expect(getTaskColumnId(result.state.board, TASK_SPEC.taskId)).toBe("trash");
+					expect(completeTaskWorktreeTrashRestore).not.toHaveBeenCalled();
 					expect(archiveTaskWorktree).not.toHaveBeenCalled();
-					if (failure === "compensation stop failed") {
-						expect(attached).toBe(true);
-						expect(result.warning).toContain("session could not be stopped");
-					} else {
-						expect(ensureTaskWorktree).not.toHaveBeenCalled();
-						expect(attached).toBe(false);
-					}
+					expect(ensureTaskWorktree).not.toHaveBeenCalled();
+				} finally {
+					fixture.cleanup();
 				}
-			} finally {
-				fixture.cleanup();
-			}
-		});
-	});
+			});
+		},
+	);
 
 	it.each([false, true])(
-		"keeps unstarted Review tasks distinct through stop, restart, Trash, restore, and Start (worktree %s)",
+		"restores saved tasks without preparing a new checkout or launching (worktree %s)",
 		async (useWorktree) => {
 			await withTemporaryHome(async () => {
 				const { path: projectPath, cleanup } = createTempDir("quarterdeck-unstarted-");
@@ -558,19 +531,32 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 					const created = await boardCommands.execute(scope, {
 						commandId: "create-unstarted",
 						expectedRevision: 0,
-						command: { ...TASK_SPEC, useWorktree, kind: "create_task", columnId: "review" },
+						command: { ...TASK_SPEC, branch: undefined, useWorktree, kind: "create_task", columnId: "review" },
 					});
-					const startTaskSession = vi.fn(async () => ({
-						ok: true,
-						summary: createTestTaskSessionSummary({ taskId: TASK_SPEC.taskId, state: "running" }),
-					}));
+					const startTaskSession = vi.fn(
+						async (_scope, request: RuntimeTaskSessionStartRequest, taskCreatedAt: number) => ({
+							ok: true,
+							summary: createTestTaskSessionSummary({
+								taskId: request.taskId,
+								taskCreatedAt,
+								launchOperationId: request.launchOperationId,
+								startedAt: 200,
+								state: "running",
+							}),
+						}),
+					);
 					const restartStructuredTaskSession = vi.fn();
-					const ensureTaskWorktree = vi.fn(async () => ({
-						ok: true as const,
-						path: join(projectPath, "task-a"),
-						baseRef: "main",
-						baseCommit: "abc123",
-					}));
+					const ensureTaskWorktree = vi.fn(
+						async (options: { restoreOnly?: { previouslyHadWorkspace: boolean } }) =>
+							options.restoreOnly
+								? { ok: true as const, path: null, baseRef: "main", baseCommit: null }
+								: {
+										ok: true as const,
+										path: join(projectPath, "task-a"),
+										baseRef: "main",
+										baseCommit: "abc123",
+									},
+					);
 					const lifecycle = new ProjectTaskLifecycleService({
 						boardCommands,
 						startTaskSession,
@@ -585,7 +571,7 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 							operationId: kind,
 							expectedRevision: created.state.revision,
 						});
-						expect(result.operation.outcomeCode).toBe("invalid_transition");
+						expect(result.operation.outcomeCode).toBe(kind === "restart" ? "invalid_transition" : "completed");
 					}
 					expect(restartStructuredTaskSession).not.toHaveBeenCalled();
 					const trashed = await lifecycle.execute(scope, {
@@ -603,20 +589,16 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 						expectedRevision: trashed.state.revision,
 					});
 					expect(restored.ok).toBe(true);
-					expect(findCardInBoard(restored.state.board, TASK_SPEC.taskId)?.unstarted).toBe(true);
 					expect(getTaskColumnId(restored.state.board, TASK_SPEC.taskId)).toBe("review");
 					expect(startTaskSession).not.toHaveBeenCalled();
-					expect(ensureTaskWorktree).not.toHaveBeenCalled();
 					if (useWorktree) {
-						expect(restoreTaskWorktreeBranchFromTrash).toHaveBeenCalledWith({
-							repoPath: projectPath,
-							taskId: TASK_SPEC.taskId,
-							existingPath: undefined,
-						});
-						expect(completeTaskWorktreeTrashRestore).toHaveBeenCalledOnce();
+						expect(ensureTaskWorktree).toHaveBeenCalledWith(
+							expect.objectContaining({ restoreOnly: { previouslyHadWorkspace: false } }),
+						);
 					} else {
-						expect(restoreTaskWorktreeBranchFromTrash).not.toHaveBeenCalled();
+						expect(ensureTaskWorktree).not.toHaveBeenCalled();
 					}
+					expect(completeTaskWorktreeTrashRestore).not.toHaveBeenCalled();
 					const started = await lifecycle.execute(scope, {
 						...identity,
 						kind: "start",
@@ -624,7 +606,6 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 						expectedRevision: restored.state.revision,
 					});
 					expect(started.ok).toBe(true);
-					expect(findCardInBoard(started.state.board, TASK_SPEC.taskId)?.unstarted).not.toBe(true);
 					expect(startTaskSession).toHaveBeenCalledOnce();
 				} finally {
 					cleanup();
@@ -632,6 +613,131 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 			});
 		},
 	);
+
+	it.each([
+		"pre-PTY failure",
+		"prior provider chat",
+		"uncertain teardown",
+		"structured owner",
+		"other task generation",
+	] as const)("admits fresh Start from Review only without prior chat or ownership: %s", async (scenario) => {
+		await withTemporaryHome(async () => {
+			const fixture = createTempDir("quarterdeck-fresh-start-evidence-");
+			try {
+				const context = await loadProjectContext(fixture.path, { folderOnly: true });
+				const scope = { projectId: context.projectId, projectPath: context.repoPath };
+				const { taskId, createdAt: taskCreatedAt } = TASK_SPEC;
+				const prior = createTestTaskSessionSummary({
+					taskId,
+					taskCreatedAt: scenario === "other task generation" ? taskCreatedAt - 1 : taskCreatedAt,
+					state: "awaiting_review",
+					reviewReason: "error",
+					pid: null,
+					startedAt: null,
+					sessionLaunchPath: scope.projectPath,
+					launchOperationId: "failed-attempt",
+					sessionInstanceId: scenario === "uncertain teardown" ? "possibly-live" : null,
+					resumeSessionId:
+						scenario === "prior provider chat" || scenario === "other task generation" ? "provider-id" : null,
+				});
+				const boardCommands = new ProjectBoardCommandService({
+					getAuthoritativeSessions: () => ({ [taskId]: prior }),
+				});
+				const created = await boardCommands.execute(scope, {
+					commandId: "seed",
+					expectedRevision: 0,
+					command: { ...TASK_SPEC, kind: "create_task", columnId: "review" },
+				});
+				await expect(
+					assertLifecycleTaskSessionStart(scope, { taskId, resumeConversation: false }, taskCreatedAt),
+				).rejects.toThrow("In Progress");
+				await expect(
+					assertLifecycleTaskSessionStart(scope, { taskId, resumeConversation: true }, taskCreatedAt + 1),
+				).rejects.toThrow("identity changed");
+				await expect(
+					assertLifecycleTaskSessionStart(scope, { taskId, resumeConversation: true }, taskCreatedAt),
+				).resolves.toBeUndefined();
+				const startTaskSession = vi.fn(async (_scope, request: RuntimeTaskSessionStartRequest) => {
+					await assertLifecycleTaskSessionStart(scope, request, taskCreatedAt, prior);
+					return {
+						ok: true,
+						summary: createTestTaskSessionSummary({
+							taskId,
+							taskCreatedAt,
+							launchOperationId: request.launchOperationId,
+							startedAt: 200,
+						}),
+					};
+				});
+				const lifecycle = new ProjectTaskLifecycleService({
+					boardCommands,
+					startTaskSession,
+					getTaskSessionSummary: () => prior,
+					hasTaskExecutionOwnership: async () => scenario === "structured owner",
+				});
+				const result = await lifecycle.execute(scope, {
+					kind: "start",
+					operationId: "start",
+					expectedRevision: created.state.revision,
+					taskId,
+					taskCreatedAt,
+				});
+				if (scenario === "pre-PTY failure" || scenario === "other task generation") {
+					expect(result.ok).toBe(true);
+					expect(getTaskColumnId(result.state.board, taskId)).toBe("in_progress");
+					expect(startTaskSession).toHaveBeenCalledOnce();
+				} else {
+					expect(result.operation.outcomeCode).toBe("invalid_transition");
+					expect(getTaskColumnId(result.state.board, taskId)).toBe("review");
+					expect(startTaskSession).not.toHaveBeenCalled();
+				}
+			} finally {
+				fixture.cleanup();
+			}
+		});
+	});
+
+	it("does not rebase an exact-revision Start over a newer saved prompt", async () => {
+		await withTemporaryHome(async () => {
+			const fixture = createTempDir("quarterdeck-exact-start-revision-");
+			try {
+				const { projectId, repoPath: projectPath } = await loadProjectContext(fixture.path, { folderOnly: true });
+				const scope = { projectId, projectPath };
+				const boardCommands = new ProjectBoardCommandService({ getAuthoritativeSessions: () => ({}) });
+				const seeded = await boardCommands.execute(scope, {
+					commandId: "seed",
+					expectedRevision: 0,
+					command: { ...TASK_SPEC, kind: "create_task", columnId: "review" },
+				});
+				await boardCommands.execute(scope, {
+					commandId: "other-edit",
+					expectedRevision: seeded.state.revision,
+					command: {
+						kind: "update_task",
+						taskId: TASK_SPEC.taskId,
+						baseRef: TASK_SPEC.baseRef,
+						prompt: "Other editor's prompt",
+						updatedAt: 200,
+					},
+				});
+				const startTaskSession = vi.fn();
+				const lifecycle = new ProjectTaskLifecycleService({ boardCommands, startTaskSession });
+				const result = await lifecycle.execute(scope, {
+					kind: "start",
+					operationId: "try-edited-start",
+					requireExactRevision: true,
+					expectedRevision: seeded.state.revision,
+					taskId: TASK_SPEC.taskId,
+					taskCreatedAt: TASK_SPEC.createdAt,
+				});
+				expect(result.operation.outcomeCode).toBe("revision_conflict");
+				expect(getTaskColumnId(result.state.board, TASK_SPEC.taskId)).toBe("review");
+				expect(startTaskSession).not.toHaveBeenCalled();
+			} finally {
+				fixture.cleanup();
+			}
+		});
+	});
 
 	it("publishes setup progress, prevents launch on failure, and permits a new explicit Start to retry", async () => {
 		await withTemporaryHome(async () => {
@@ -641,10 +747,18 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 				const context = await loadProjectContext(projectPath);
 				const scope = { projectId: context.projectId, projectPath };
 				const boardCommands = new ProjectBoardCommandService({ getAuthoritativeSessions: () => ({}) });
-				const startTaskSession = vi.fn(async () => ({
-					ok: true,
-					summary: createTestTaskSessionSummary({ taskId: TASK_SPEC.taskId, state: "running" }),
-				}));
+				const startTaskSession = vi.fn(
+					async (_scope, request: RuntimeTaskSessionStartRequest, taskCreatedAt: number) => ({
+						ok: true,
+						summary: createTestTaskSessionSummary({
+							taskId: request.taskId,
+							taskCreatedAt,
+							launchOperationId: request.launchOperationId,
+							startedAt: 200,
+							state: "running",
+						}),
+					}),
+				);
 				let setupFails = true;
 				const retryFlags: Array<boolean | undefined> = [];
 				const phases: string[] = [];
@@ -680,7 +794,6 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 				expect(first.error).toContain("Worktree setup failed");
 				expect(startTaskSession).not.toHaveBeenCalled();
 				expect(getTaskColumnId(first.state.board, TASK_SPEC.taskId)).toBe("review");
-				expect(findCardInBoard(first.state.board, TASK_SPEC.taskId)?.unstarted).toBe(true);
 				setupFails = false;
 				const retried = await lifecycle.execute(scope, {
 					kind: "start",
@@ -756,21 +869,25 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 					getAuthoritativeSessions: () => sessions,
 					publishAuthoritativeState,
 				});
-				const startTaskSession = vi.fn(async () => {
-					const stateBeforeStart = await loadProjectState(projectPath);
-					expect(getTaskColumnId(stateBeforeStart.board, TASK_SPEC.taskId)).toBe("in_progress");
-					const summary = createTestTaskSessionSummary({
-						taskId: TASK_SPEC.taskId,
-						state: "running",
-						agentId: "codex",
-						sessionLaunchPath: join(projectPath, ".quarterdeck", "task-a"),
-						pid: 123,
-						startedAt: 200,
-						updatedAt: 200,
-					});
-					sessions[TASK_SPEC.taskId] = summary;
-					return { ok: true, summary };
-				});
+				const startTaskSession = vi.fn(
+					async (_scope, request: RuntimeTaskSessionStartRequest, taskCreatedAt: number) => {
+						const stateBeforeStart = await loadProjectState(projectPath);
+						expect(getTaskColumnId(stateBeforeStart.board, TASK_SPEC.taskId)).toBe("in_progress");
+						const summary = createTestTaskSessionSummary({
+							taskId: TASK_SPEC.taskId,
+							launchOperationId: request.launchOperationId,
+							taskCreatedAt,
+							state: "running",
+							agentId: "codex",
+							sessionLaunchPath: join(projectPath, ".quarterdeck", "task-a"),
+							pid: 123,
+							startedAt: 200,
+							updatedAt: 200,
+						});
+						sessions[TASK_SPEC.taskId] = summary;
+						return { ok: true, summary };
+					},
+				);
 				const postCommitEffect = vi.fn();
 				boardCommands.subscribeToPostCommitEffects(postCommitEffect);
 				const lifecycle = new ProjectTaskLifecycleService({
@@ -804,6 +921,8 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 						cols: 120,
 						rows: 36,
 					}),
+					TASK_SPEC.createdAt,
+					expect.objectContaining({ id: TASK_SPEC.taskId, prompt: TASK_SPEC.prompt }),
 				);
 				expect(postCommitEffect).toHaveBeenCalledOnce();
 				expect(postCommitEffect).toHaveBeenCalledWith(
@@ -905,7 +1024,7 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 		});
 	});
 
-	it("returns a failed start to unstarted without deleting recoverable worktree or branch state", async () => {
+	it("returns a failed start to Review without deleting recoverable worktree or branch state", async () => {
 		await withTemporaryHome(async () => {
 			const { path: sandboxRoot, cleanup } = createTempDir("quarterdeck-task-lifecycle-failure-");
 			try {
@@ -997,19 +1116,22 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 					"Generated title",
 					125,
 				);
-				const startTaskSession = vi.fn(async (_scope, request) => {
-					const summary = createTestTaskSessionSummary({
-						taskId: request.taskId,
-						launchOperationId: request.launchOperationId,
-						state: "running",
-						agentId: "codex",
-						pid: 456,
-						startedAt: 200,
-						updatedAt: 200,
-					});
-					sessions[request.taskId] = summary;
-					return { ok: true as const, summary };
-				});
+				const startTaskSession = vi.fn(
+					async (_scope, request: RuntimeTaskSessionStartRequest, taskCreatedAt: number) => {
+						const summary = createTestTaskSessionSummary({
+							taskId: request.taskId,
+							taskCreatedAt,
+							launchOperationId: request.launchOperationId,
+							state: "running",
+							agentId: "codex",
+							pid: 456,
+							startedAt: 200,
+							updatedAt: 200,
+						});
+						sessions[request.taskId] = summary;
+						return { ok: true as const, summary };
+					},
+				);
 				const lifecycle = new ProjectTaskLifecycleService({ boardCommands, startTaskSession });
 
 				const result = await lifecycle.execute(scope, {
@@ -1047,42 +1169,52 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 				const sessions: Record<string, RuntimeTaskSessionSummary> = {};
 				const boardCommands = new ProjectBoardCommandService({ getAuthoritativeSessions: () => sessions });
 				let moveAttemptCount = 0;
-				const executeBoardCommand = vi.fn(async (...args: Parameters<ProjectBoardCommandService["execute"]>) => {
-					const [commandScope, input] = args;
-					if (input.command.kind === "move_task" && input.command.taskId === TASK_SPEC.taskId) {
-						moveAttemptCount += 1;
-						if (moveAttemptCount === 2) {
-							await boardCommands.reconcileRuntimeTaskBaseRef(commandScope, TASK_SPEC.taskId, "projected-base");
+				const executeBoardCommand = vi.fn(
+					async (...args: Parameters<ProjectBoardCommandService["executeLifecycleStep"]>) => {
+						const [commandScope, input] = args;
+						if (input.command.kind === "move_task" && input.command.taskId === TASK_SPEC.taskId) {
+							moveAttemptCount += 1;
+							if (moveAttemptCount === 2) {
+								await boardCommands.reconcileRuntimeTaskBaseRef(
+									commandScope,
+									TASK_SPEC.taskId,
+									"projected-base",
+								);
+							}
 						}
-					}
-					const result = await boardCommands.execute(commandScope, input);
-					if (input.command.kind === "create_task" && input.command.taskId === TASK_SPEC.taskId) {
-						await boardCommands.setGeneratedTaskTitle(
-							commandScope,
-							TASK_SPEC.taskId,
-							TASK_SPEC.createdAt,
-							"Generated during start",
-							125,
-						);
-					}
-					return result;
-				});
-				const startTaskSession = vi.fn(async (_scope, request) => {
-					const summary = createTestTaskSessionSummary({
-						taskId: request.taskId,
-						launchOperationId: request.launchOperationId,
-						state: "running",
-						agentId: "codex",
-						pid: 456,
-						startedAt: 200,
-						updatedAt: 200,
-					});
-					sessions[request.taskId] = summary;
-					return { ok: true as const, summary };
-				});
+						const result = await boardCommands.executeLifecycleStep(...args);
+						if (input.command.kind === "create_task" && input.command.taskId === TASK_SPEC.taskId) {
+							await boardCommands.setGeneratedTaskTitle(
+								commandScope,
+								TASK_SPEC.taskId,
+								TASK_SPEC.createdAt,
+								"Generated during start",
+								125,
+							);
+						}
+						return result;
+					},
+				);
+				const startTaskSession = vi.fn(
+					async (_scope, request: RuntimeTaskSessionStartRequest, taskCreatedAt: number) => {
+						const summary = createTestTaskSessionSummary({
+							taskId: request.taskId,
+							taskCreatedAt,
+							launchOperationId: request.launchOperationId,
+							state: "running",
+							agentId: "codex",
+							pid: 456,
+							startedAt: 200,
+							updatedAt: 200,
+						});
+						sessions[request.taskId] = summary;
+						return { ok: true as const, summary };
+					},
+				);
 				const lifecycle = new ProjectTaskLifecycleService({
 					boardCommands: {
-						execute: executeBoardCommand,
+						executeLifecycleStep: executeBoardCommand,
+						replayLifecycleStep: boardCommands.replayLifecycleStep.bind(boardCommands),
 					},
 					startTaskSession,
 				});
@@ -1123,31 +1255,34 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 				const scope = { projectId: context.projectId, projectPath };
 				const boardCommands = new ProjectBoardCommandService({ getAuthoritativeSessions: () => ({}) });
 				let competingTaskIndex = 0;
-				const executeBoardCommand = vi.fn(async (...args: Parameters<ProjectBoardCommandService["execute"]>) => {
-					const [commandScope, input] = args;
-					if (input.command.kind === "create_task" && input.command.taskId === TASK_SPEC.taskId) {
-						const current = await loadProjectState(projectPath);
-						const index = competingTaskIndex;
-						competingTaskIndex += 1;
-						await boardCommands.execute(commandScope, {
-							commandId: `competing-create-${index}`,
-							expectedRevision: current.revision,
-							command: {
-								kind: "create_task",
-								columnId: "review",
-								taskId: `competing-task-${index}`,
-								prompt: "Concurrent edit",
-								baseRef: "main",
-								createdAt: 200 + index,
-							},
-						});
-					}
-					return await boardCommands.execute(commandScope, input);
-				});
+				const executeBoardCommand = vi.fn(
+					async (...args: Parameters<ProjectBoardCommandService["executeLifecycleStep"]>) => {
+						const [commandScope, input] = args;
+						if (input.command.kind === "create_task" && input.command.taskId === TASK_SPEC.taskId) {
+							const current = await loadProjectState(projectPath);
+							const index = competingTaskIndex;
+							competingTaskIndex += 1;
+							await boardCommands.execute(commandScope, {
+								commandId: `competing-create-${index}`,
+								expectedRevision: current.revision,
+								command: {
+									kind: "create_task",
+									columnId: "review",
+									taskId: `competing-task-${index}`,
+									prompt: "Concurrent edit",
+									baseRef: "main",
+									createdAt: 200 + index,
+								},
+							});
+						}
+						return await boardCommands.executeLifecycleStep(...args);
+					},
+				);
 				const startTaskSession = vi.fn();
 				const lifecycle = new ProjectTaskLifecycleService({
 					boardCommands: {
-						execute: executeBoardCommand,
+						executeLifecycleStep: executeBoardCommand,
+						replayLifecycleStep: boardCommands.replayLifecycleStep.bind(boardCommands),
 					},
 					startTaskSession,
 				});
@@ -1198,19 +1333,22 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 						createdAt: 99,
 					},
 				});
-				const startTaskSession = vi.fn(async (_scope, request) => {
-					const summary = createTestTaskSessionSummary({
-						taskId: request.taskId,
-						launchOperationId: request.launchOperationId,
-						state: "running",
-						agentId: "codex",
-						pid: 456,
-						startedAt: 200,
-						updatedAt: 200,
-					});
-					sessions[request.taskId] = summary;
-					return { ok: true as const, summary };
-				});
+				const startTaskSession = vi.fn(
+					async (_scope, request: RuntimeTaskSessionStartRequest, taskCreatedAt: number) => {
+						const summary = createTestTaskSessionSummary({
+							taskId: request.taskId,
+							taskCreatedAt,
+							launchOperationId: request.launchOperationId,
+							state: "running",
+							agentId: "codex",
+							pid: 456,
+							startedAt: 200,
+							updatedAt: 200,
+						});
+						sessions[request.taskId] = summary;
+						return { ok: true as const, summary };
+					},
+				);
 				const lifecycle = new ProjectTaskLifecycleService({ boardCommands, startTaskSession });
 
 				const result = await lifecycle.execute(scope, {
@@ -1250,20 +1388,24 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 				const boardCommands = new ProjectBoardCommandService({ getAuthoritativeSessions: () => sessions });
 				const startEntered = createDeferred();
 				const startGate = createDeferred();
-				const startTaskSession = vi.fn(async () => {
-					startEntered.resolve();
-					await startGate.promise;
-					const summary = createTestTaskSessionSummary({
-						taskId: TASK_SPEC.taskId,
-						state: "running",
-						agentId: "codex",
-						pid: 456,
-						startedAt: 250,
-						updatedAt: 250,
-					});
-					sessions[TASK_SPEC.taskId] = summary;
-					return { ok: true, summary };
-				});
+				const startTaskSession = vi.fn(
+					async (_scope, request: RuntimeTaskSessionStartRequest, taskCreatedAt: number) => {
+						startEntered.resolve();
+						await startGate.promise;
+						const summary = createTestTaskSessionSummary({
+							taskId: TASK_SPEC.taskId,
+							launchOperationId: request.launchOperationId,
+							taskCreatedAt,
+							state: "running",
+							agentId: "codex",
+							pid: 456,
+							startedAt: 250,
+							updatedAt: 250,
+						});
+						sessions[TASK_SPEC.taskId] = summary;
+						return { ok: true, summary };
+					},
+				);
 				const lifecycle = new ProjectTaskLifecycleService({ boardCommands, startTaskSession });
 				const input = {
 					commandId: "concurrent-create-and-start",
@@ -1307,25 +1449,28 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 				const scope = { projectId: context.projectId, projectPath };
 				const firstStartEntered = createDeferred();
 				const firstStartGate = createDeferred();
-				const startTaskSession = vi.fn(async (_scope, request) => {
-					if (request.taskId === TASK_SPEC.taskId) {
-						firstStartEntered.resolve();
-						await firstStartGate.promise;
-					}
-					return {
-						ok: true as const,
-						summary: createTestTaskSessionSummary({
-							taskId: request.taskId,
-							sessionInstanceId: `session-${request.taskId}`,
-							launchOperationId: request.launchOperationId,
-							state: "running",
-							agentId: "codex",
-							pid: request.taskId === TASK_SPEC.taskId ? 501 : 502,
-							startedAt: 500,
-							updatedAt: 500,
-						}),
-					};
-				});
+				const startTaskSession = vi.fn(
+					async (_scope, request: RuntimeTaskSessionStartRequest, taskCreatedAt: number) => {
+						if (request.taskId === TASK_SPEC.taskId) {
+							firstStartEntered.resolve();
+							await firstStartGate.promise;
+						}
+						return {
+							ok: true as const,
+							summary: createTestTaskSessionSummary({
+								taskId: request.taskId,
+								taskCreatedAt,
+								launchOperationId: request.launchOperationId,
+								sessionInstanceId: `session-${request.taskId}`,
+								state: "running",
+								agentId: "codex",
+								pid: request.taskId === TASK_SPEC.taskId ? 501 : 502,
+								startedAt: 500,
+								updatedAt: 500,
+							}),
+						};
+					},
+				);
 				const lifecycle = new ProjectTaskLifecycleService({
 					boardCommands: new ProjectBoardCommandService({ getAuthoritativeSessions: () => ({}) }),
 					startTaskSession,
@@ -1400,7 +1545,6 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 						kind: "move_task",
 						taskId: TASK_SPEC.taskId,
 						sourceColumnId: "review",
-						expectedUnstarted: true,
 						targetColumnId: "in_progress",
 						targetIndex: 0,
 						updatedAt: 150,
@@ -1447,18 +1591,22 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 					expectedRevision: initial.revision,
 					command: { ...TASK_SPEC, kind: "create_task", columnId: "review" },
 				});
-				const startTaskSession = vi.fn(async (_scope, request) => {
-					const summary = createTestTaskSessionSummary({
-						taskId: request.taskId,
-						state: "running",
-						agentId: request.agentId ?? null,
-						pid: 321,
-						startedAt: 300,
-						updatedAt: 300,
-					});
-					sessions[request.taskId] = summary;
-					return { ok: true, summary };
-				});
+				const startTaskSession = vi.fn(
+					async (_scope, request: RuntimeTaskSessionStartRequest, taskCreatedAt: number) => {
+						const summary = createTestTaskSessionSummary({
+							taskId: request.taskId,
+							taskCreatedAt,
+							launchOperationId: request.launchOperationId,
+							state: "running",
+							agentId: request.agentId ?? null,
+							pid: 321,
+							startedAt: 300,
+							updatedAt: 300,
+						});
+						sessions[request.taskId] = summary;
+						return { ok: true, summary };
+					},
+				);
 				const lifecycle = new ProjectTaskLifecycleService({ boardCommands, startTaskSession });
 
 				const collision = await executeCreateAndStart(lifecycle, scope, {
@@ -1491,6 +1639,8 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 				expect(startTaskSession).toHaveBeenCalledWith(
 					scope,
 					expect.objectContaining({ taskId: "task-shared", useWorktree: false }),
+					nonIsolatedTask.createdAt,
+					expect.objectContaining({ id: "task-shared" }),
 				);
 			} finally {
 				cleanup();
@@ -1544,7 +1694,6 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 							kind: "move_task",
 							taskId: TASK_SPEC.taskId,
 							sourceColumnId: "review",
-							expectedUnstarted: true,
 							targetColumnId: "in_progress",
 							targetIndex: 0,
 							updatedAt: begun.operation.requestedAt,
@@ -1572,7 +1721,6 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 						operation: { status: "failed", outcomeCode: "superseded", phase: "finished" },
 					});
 					expect(getTaskColumnId(recovered?.state.board ?? initial.board, TASK_SPEC.taskId)).toBe("review");
-					expect(findCardInBoard(recovered?.state.board ?? initial.board, TASK_SPEC.taskId)?.unstarted).toBe(true);
 					expect(startTaskSession).not.toHaveBeenCalled();
 					expect(await operationStore.listActive(scope)).toEqual([]);
 				} finally {
@@ -1676,6 +1824,77 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 		},
 	);
 
+	it("does not repeat Trash effects after its move was durably compensated", async () => {
+		await withTemporaryHome(async () => {
+			const fixture = createTempDir("quarterdeck-compensated-trash-");
+			try {
+				const { projectId, repoPath: projectPath } = await loadProjectContext(fixture.path, { folderOnly: true });
+				const scope = { projectId, projectPath };
+				const boardCommands = new ProjectBoardCommandService({ getAuthoritativeSessions: () => ({}) });
+				const seeded = await boardCommands.execute(scope, {
+					commandId: "seed",
+					expectedRevision: 0,
+					command: { ...TASK_SPEC, kind: "create_task", columnId: "review" },
+				});
+				const operationStore = new ProjectTaskLifecycleOperationStore();
+				const command = {
+					kind: "trash",
+					operationId: "interrupted-trash",
+					taskId: TASK_SPEC.taskId,
+					taskCreatedAt: TASK_SPEC.createdAt,
+					sourceColumnId: "review",
+					expectedRevision: seeded.state.revision,
+				} as const;
+				const { operation } = await operationStore.begin(scope, command);
+				const move = await boardCommands.execute(scope, {
+					commandId: `${command.operationId}:move`,
+					expectedRevision: command.expectedRevision,
+					command: {
+						kind: "move_task",
+						taskId: command.taskId,
+						sourceColumnId: "review",
+						targetColumnId: "trash",
+						targetIndex: 0,
+						updatedAt: operation.requestedAt,
+					},
+				});
+				await operationStore.update(scope, command.operationId, (current) => ({
+					...current,
+					phase: "compensating",
+				}));
+				await boardCommands.execute(scope, {
+					commandId: `${command.operationId}:compensate`,
+					expectedRevision: move.state.revision,
+					command: {
+						kind: "move_task",
+						taskId: command.taskId,
+						sourceColumnId: "trash",
+						targetColumnId: "review",
+						targetIndex: 0,
+						updatedAt: operation.requestedAt,
+					},
+				});
+				const stopTaskSession = vi.fn();
+				const archiveTaskWorktree = vi.fn();
+				const lifecycle = new ProjectTaskLifecycleService({
+					boardCommands,
+					operationStore,
+					stopTaskSession,
+					archiveTaskWorktree,
+					startTaskSession: vi.fn(),
+				});
+				await lifecycle.recover(scope);
+				const result = await lifecycle.getOperation(scope, command.operationId);
+				expect(result).toMatchObject({ ok: false, operation: { outcomeCode: "superseded" } });
+				expect(getTaskColumnId((await loadProjectState(projectPath)).board, command.taskId)).toBe("review");
+				expect(stopTaskSession).not.toHaveBeenCalled();
+				expect(archiveTaskWorktree).not.toHaveBeenCalled();
+			} finally {
+				fixture.cleanup();
+			}
+		});
+	});
+
 	it("ignores legacy links and pending linked-start plans during trash and replay", async () => {
 		await withTemporaryHome(async () => {
 			const { path: sandboxRoot, cleanup } = createTempDir("quarterdeck-task-trash-linked-");
@@ -1717,20 +1936,23 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 					expectedRevision: parentCreated.state.revision,
 					command: { ...childTask, kind: "create_task", columnId: "review" },
 				});
-				const startTaskSession = vi.fn(async (_scope, request) => {
-					const summary = createTestTaskSessionSummary({
-						taskId: request.taskId,
-						sessionInstanceId: `session-${request.taskId}`,
-						launchOperationId: request.launchOperationId,
-						state: "running",
-						agentId: "codex",
-						pid: 808,
-						startedAt: 300,
-						updatedAt: 300,
-					});
-					sessions[request.taskId] = summary;
-					return { ok: true as const, summary };
-				});
+				const startTaskSession = vi.fn(
+					async (_scope, request: RuntimeTaskSessionStartRequest, taskCreatedAt: number) => {
+						const summary = createTestTaskSessionSummary({
+							taskId: request.taskId,
+							taskCreatedAt,
+							launchOperationId: request.launchOperationId,
+							sessionInstanceId: `session-${request.taskId}`,
+							state: "running",
+							agentId: "codex",
+							pid: 808,
+							startedAt: 300,
+							updatedAt: 300,
+						});
+						sessions[request.taskId] = summary;
+						return { ok: true as const, summary };
+					},
+				);
 				const lifecycle = new ProjectTaskLifecycleService({ boardCommands, startTaskSession });
 				const command: RuntimeTaskLifecycleCommand = {
 					kind: "trash",
@@ -1830,19 +2052,18 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 					},
 				});
 
-				const startTaskSession = vi.fn(async (_scope, request) => {
-					sessions[TASK_SPEC.taskId] = createTestTaskSessionSummary({
-						taskId: TASK_SPEC.taskId,
-						sessionInstanceId: "restore-session",
-						launchOperationId: request.launchOperationId,
-						state: "awaiting_review",
-						agentId: "codex",
-						pid: 987,
-						startedAt: 500,
-						updatedAt: 500,
-					});
-					throw new Error("Response connection closed after spawn.");
+				sessions[TASK_SPEC.taskId] = createTestTaskSessionSummary({
+					taskId: TASK_SPEC.taskId,
+					sessionInstanceId: "restore-session",
+					launchOperationId: command.operationId,
+					state: "awaiting_review",
+					agentId: "codex",
+					pid: 987,
+					startedAt: 500,
+					updatedAt: 500,
 				});
+				const startTaskSession = vi.fn();
+				const stopTaskSession = vi.fn();
 				const ensureTaskWorktree = vi.fn(async () => ({
 					ok: true as const,
 					path: join(projectPath, ".quarterdeck", "task-a"),
@@ -1853,6 +2074,7 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 				const lifecycle = new ProjectTaskLifecycleService({
 					boardCommands,
 					startTaskSession,
+					stopTaskSession,
 					getTaskSessionSummary: (_scope, taskId) => sessions[taskId] ?? null,
 					ensureTaskWorktree,
 					operationStore,
@@ -1868,8 +2090,10 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 				});
 				expect(geometryRetry.ok).toBe(true);
 				expect(getTaskColumnId(geometryRetry.state.board, TASK_SPEC.taskId)).toBe("review");
-				expect(startTaskSession).toHaveBeenCalledOnce();
-				expect(ensureTaskWorktree).toHaveBeenCalledWith(expect.objectContaining({ restoreFromTrash: true }));
+				expect(startTaskSession).not.toHaveBeenCalled();
+				expect(stopTaskSession).not.toHaveBeenCalled();
+				expect(ensureTaskWorktree).not.toHaveBeenCalled();
+				expect(completeTaskWorktreeTrashRestore).not.toHaveBeenCalled();
 				expect(fingerprintTaskLifecycleCommand(command)).toBe(
 					fingerprintTaskLifecycleCommand({ ...command, cols: 48, rows: 12 }),
 				);
@@ -1897,12 +2121,15 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 						...TASK_SPEC,
 						kind: "create_task",
 						columnId: "trash",
-						useWorktree: false,
+						useWorktree: true,
 					},
 				});
 				const lifecycle = new ProjectTaskLifecycleService({
 					boardCommands,
-					startTaskSession: async () => {
+					startTaskSession: vi.fn(),
+					stopTaskSession: async (_scope, taskId) => {
+						if (taskId !== TASK_SPEC.taskId)
+							return { didExit: true, outcome: "not_running", summary: null, requestedSessionInstanceId: null };
 						const state = await loadProjectState(projectPath);
 						await boardCommands.execute(scope, {
 							commandId: "newer-running-projection",
@@ -1916,7 +2143,7 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 								updatedAt: 900,
 							},
 						});
-						return { ok: false, summary: null, error: "Lost stale restore response." };
+						return { didExit: true, outcome: "not_running", summary: null, requestedSessionInstanceId: null };
 					},
 				});
 
@@ -1935,6 +2162,62 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 				expect(getTaskColumnId(result.state.board, TASK_SPEC.taskId)).toBe("in_progress");
 			} finally {
 				cleanup();
+			}
+		});
+	});
+
+	it("reconciles an interrupted Restart with its exact launched session without stopping it", async () => {
+		await withTemporaryHome(async () => {
+			const fixture = createTempDir("quarterdeck-restart-receipt-");
+			try {
+				const { projectId, repoPath: projectPath } = await loadProjectContext(fixture.path, { folderOnly: true });
+				const scope = { projectId, projectPath };
+				const boardCommands = new ProjectBoardCommandService({ getAuthoritativeSessions: () => ({}) });
+				const seeded = await boardCommands.execute(scope, {
+					commandId: "seed",
+					expectedRevision: 0,
+					command: { ...TASK_SPEC, kind: "create_task", columnId: "review" },
+				});
+				const command = {
+					kind: "restart",
+					operationId: "restart-with-lost-response",
+					taskId: TASK_SPEC.taskId,
+					taskCreatedAt: TASK_SPEC.createdAt,
+					expectedRevision: seeded.state.revision,
+					sessionInstanceId: "old-session",
+				} as const;
+				const operationStore = new ProjectTaskLifecycleOperationStore();
+				await operationStore.begin(scope, command);
+				await operationStore.update(scope, command.operationId, (current) => ({
+					...current,
+					phase: "starting_session",
+				}));
+				const summary = createTestTaskSessionSummary({
+					taskId: command.taskId,
+					taskCreatedAt: command.taskCreatedAt,
+					sessionInstanceId: "new-session",
+					launchOperationId: command.operationId,
+					startedAt: 300,
+				});
+				const stopTaskSession = vi.fn();
+				const startTaskSession = vi.fn();
+				const lifecycle = new ProjectTaskLifecycleService({
+					boardCommands,
+					operationStore,
+					stopTaskSession,
+					startTaskSession,
+					getTaskSessionSummary: () => summary,
+				});
+				await lifecycle.recover(scope);
+				expect(await lifecycle.getOperation(scope, command.operationId)).toMatchObject({
+					ok: true,
+					operation: { outcomeCode: "already_applied" },
+					summary,
+				});
+				expect(stopTaskSession).not.toHaveBeenCalled();
+				expect(startTaskSession).not.toHaveBeenCalled();
+			} finally {
+				fixture.cleanup();
 			}
 		});
 	});
@@ -1972,12 +2255,20 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 					reviewReason: "attention",
 					pid: 456,
 					sessionInstanceId: "new-session",
+					startedAt: 300,
+					launchOperationId: "restart-without-false-running",
 				});
 				const startTaskSession = vi.fn(async () => ({ ok: true, summary: restartedSummary }));
 				const lifecycle = new ProjectTaskLifecycleService({
 					boardCommands,
 					startTaskSession,
 					stopTaskSession,
+					getTaskSessionSummary: () => ({
+						...restartedSummary,
+						pid: null,
+						sessionInstanceId: "old-session",
+						launchOperationId: null,
+					}),
 				});
 
 				const result = await lifecycle.execute(scope, {
@@ -1998,6 +2289,8 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 						resumeConversation: true,
 						awaitReview: true,
 					}),
+					TASK_SPEC.createdAt,
+					expect.objectContaining({ id: TASK_SPEC.taskId }),
 				);
 			} finally {
 				cleanup();

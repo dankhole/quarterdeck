@@ -2,7 +2,7 @@ import { useCallback } from "react";
 
 import { showAppToast } from "@/components/app-toaster";
 import type { UseTaskLifecycleOperationsResult } from "@/hooks/board/use-task-lifecycle-operations";
-import type { BoardCard, BoardColumnId } from "@/types";
+import type { BoardCard } from "@/types";
 
 export function showNonIsolatedResumeWarning(): void {
 	showAppToast({
@@ -26,12 +26,6 @@ interface UseTaskLifecycleInput {
 }
 
 export interface UseTaskLifecycleResult {
-	kickoffTaskInProgress: (
-		task: BoardCard,
-		taskId: string,
-		fromColumnId: BoardColumnId,
-		options?: { optimisticMove?: boolean },
-	) => Promise<boolean>;
 	resumeTaskFromTrash: (
 		task: BoardCard,
 		taskId: string,
@@ -45,42 +39,15 @@ export interface UseTaskLifecycleResult {
  * runtime lifecycle service.
  */
 export function useTaskLifecycle({ executeTaskLifecycle }: UseTaskLifecycleInput): UseTaskLifecycleResult {
-	const kickoffTaskInProgress = useCallback(
-		async (task: BoardCard, taskId: string, fromColumnId: BoardColumnId): Promise<boolean> => {
-			if (fromColumnId !== "review" || !task.unstarted || task.id !== taskId) {
-				return false;
-			}
-			const result = await executeTaskLifecycle({
-				kind: "start",
-				taskId,
-				taskCreatedAt: task.createdAt,
-			});
-			return result?.ok === true;
-		},
-		[executeTaskLifecycle],
-	);
-
 	const resumeTaskFromTrash = useCallback(
 		async (task: BoardCard, taskId: string): Promise<void> => {
 			if (task.id !== taskId) {
 				return;
 			}
-			const result = await executeTaskLifecycle({
-				kind: "restore",
-				taskId,
-				taskCreatedAt: task.createdAt,
-			});
-			if (
-				result?.ok &&
-				!task.unstarted &&
-				task.useWorktree === false &&
-				shouldWarnForNonIsolatedResume(result.summary?.agentId, result.summary?.resumeSessionId)
-			) {
-				showNonIsolatedResumeWarning();
-			}
+			await executeTaskLifecycle({ kind: "restore", taskId, taskCreatedAt: task.createdAt });
 		},
 		[executeTaskLifecycle],
 	);
 
-	return { kickoffTaskInProgress, resumeTaskFromTrash };
+	return { resumeTaskFromTrash };
 }

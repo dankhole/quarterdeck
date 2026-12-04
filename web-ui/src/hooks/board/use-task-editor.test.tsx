@@ -3,7 +3,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { type PreparedTaskCreation, useTaskEditor } from "@/hooks/board/use-task-editor";
+import type { SubmitTaskPromptEdit } from "@/hooks/project/use-project-sync";
 import type { RuntimeCodexOptions, RuntimePiOptions } from "@/runtime/types";
+import { findCardSelection, updateTask } from "@/state/board-state";
 import { LocalStorageKey } from "@/storage/local-storage-store";
 import type { BoardCard, BoardData, TaskImage } from "@/types";
 
@@ -13,7 +15,6 @@ function createTask(taskId: string, prompt: string, createdAt: number, overrides
 		title: null,
 		prompt,
 		baseRef: "main",
-		unstarted: true,
 		createdAt,
 		updatedAt: createdAt,
 		...overrides,
@@ -57,9 +58,11 @@ interface HookSnapshot {
 	setNewTaskAgentId: (value: "claude" | "codex" | "pi") => void;
 	setNewTaskBranchRef: (value: string) => void;
 	handleOpenEditTask: (task: BoardCard) => void;
-	handleSaveEditedTask: () => string | null;
-	handleSaveAndStartEditedTask: () => void;
+	handleCancelEditTask: () => void;
+	handleSaveEditedTask: () => Promise<string | null>;
+	handleSaveAndStartEditedTask: () => Promise<void>;
 	setEditTaskPrompt: (value: string) => void;
+	setEditTaskBaseRef: (value: string) => void;
 }
 
 function requireSnapshot(snapshot: HookSnapshot | null): HookSnapshot {
@@ -72,7 +75,8 @@ function requireSnapshot(snapshot: HookSnapshot | null): HookSnapshot {
 function HookHarness({
 	initialBoard,
 	onSnapshot,
-	queueTaskStartAfterEdit,
+	startAcceptedTaskEdit,
+	submitTaskPromptEdit,
 	branchOptions = [{ value: "main", label: "main" }],
 	defaultTaskBranchRef = "main",
 	defaultUseWorktree,
@@ -84,7 +88,8 @@ function HookHarness({
 }: {
 	initialBoard: BoardData;
 	onSnapshot: (snapshot: HookSnapshot) => void;
-	queueTaskStartAfterEdit?: (taskId: string) => void;
+	startAcceptedTaskEdit?: NonNullable<Parameters<typeof useTaskEditor>[0]["startAcceptedTaskEdit"]>;
+	submitTaskPromptEdit?: SubmitTaskPromptEdit;
 	branchOptions?: Array<{ value: string; label: string }>;
 	defaultTaskBranchRef?: string;
 	defaultUseWorktree?: boolean;
@@ -108,7 +113,17 @@ function HookHarness({
 		fallbackTaskAgentId,
 		availableTaskAgentIds,
 		setSelectedTaskId,
-		queueTaskStartAfterEdit,
+		startAcceptedTaskEdit,
+		submitTaskPromptEdit:
+			submitTaskPromptEdit ??
+			(async ({ taskId, prompt, images }) => {
+				setBoard((current) => {
+					const selection = findCardSelection(current, taskId);
+					if (!selection) return current;
+					return updateTask(current, taskId, { prompt, images, baseRef: selection.card.baseRef }).board;
+				});
+				return 7;
+			}),
 	});
 
 	useEffect(() => {
@@ -138,9 +153,11 @@ function HookHarness({
 			setNewTaskAgentId: editor.setNewTaskAgentId,
 			setNewTaskBranchRef: editor.setNewTaskBranchRef,
 			handleOpenEditTask: editor.handleOpenEditTask,
+			handleCancelEditTask: editor.handleCancelEditTask,
 			handleSaveEditedTask: editor.handleSaveEditedTask,
 			handleSaveAndStartEditedTask: editor.handleSaveAndStartEditedTask,
 			setEditTaskPrompt: editor.setEditTaskPrompt,
+			setEditTaskBaseRef: editor.setEditTaskBaseRef,
 		});
 	}, [
 		board,
@@ -150,6 +167,7 @@ function HookHarness({
 		editor.editTaskPrompt,
 		editor.editingTaskId,
 		editor.handleOpenEditTask,
+		editor.handleCancelEditTask,
 		editor.handleSaveEditedTask,
 		editor.handleSaveAndStartEditedTask,
 		editor.isInlineTaskCreateOpen,
@@ -381,10 +399,10 @@ describe("useTaskEditor", () => {
 		},
 	);
 
-	it("saves and queues an older isolated task in folder mode after branch options disappear", async () => {
+	it("saves and starts an older isolated task in folder mode after branch options disappear", async () => {
 		let snapshot: HookSnapshot | null = null;
 		const task = createTask("converted", "Before", 1, { useWorktree: true });
-		const queueTaskStartAfterEdit = vi.fn();
+		const startAcceptedTaskEdit = vi.fn();
 		await act(async () =>
 			root.render(
 				<HookHarness
@@ -392,7 +410,7 @@ describe("useTaskEditor", () => {
 					folderOnly
 					branchOptions={[]}
 					defaultTaskBranchRef=""
-					queueTaskStartAfterEdit={queueTaskStartAfterEdit}
+					startAcceptedTaskEdit={startAcceptedTaskEdit}
 					onSnapshot={(next) => {
 						snapshot = next;
 					}}
@@ -407,7 +425,10 @@ describe("useTaskEditor", () => {
 			baseRef: "main",
 			useWorktree: true,
 		});
-		expect(queueTaskStartAfterEdit).toHaveBeenCalledWith(task.id);
+		expect(startAcceptedTaskEdit).toHaveBeenCalledWith(
+			{ projectId: "project-1", taskId: task.id, taskCreatedAt: 1 },
+			7,
+		);
 	});
 
 	it("inherits Codex settings by default and after overrides are disabled or the dialog is reopened", async () => {
@@ -498,9 +519,9 @@ describe("useTaskEditor", () => {
 		expect(requireSnapshot(latestSnapshot).newTaskPiOptions).toEqual({ model: { provider: "beta", id: "other" } });
 	});
 
-	it("does not open the draft editor for started Review tasks", async () => {
+	it("opens the saved prompt editor even when a Review task already has a workspace", async () => {
 		let latestSnapshot: HookSnapshot | null = null;
-		const task = { ...createTask("started", "Already executed", 1), unstarted: undefined };
+		const task = createTask("review", "Saved prompt", 1, { workingDirectory: "/workspace" });
 		await act(async () =>
 			root.render(
 				<HookHarness
@@ -512,7 +533,33 @@ describe("useTaskEditor", () => {
 			),
 		);
 		await act(async () => requireSnapshot(latestSnapshot).handleOpenEditTask(task));
-		expect(requireSnapshot(latestSnapshot).editingTaskId).toBeNull();
+		expect(requireSnapshot(latestSnapshot).editingTaskId).toBe(task.id);
+	});
+
+	it("does not switch to Create until the open edit is saved or cancelled", async () => {
+		const task = createTask("task-1", "Initial prompt", 1);
+		let snapshot: HookSnapshot | null = null;
+		await act(async () =>
+			root.render(
+				<HookHarness
+					initialBoard={createBoard([task])}
+					onSnapshot={(value) => {
+						snapshot = value;
+					}}
+				/>,
+			),
+		);
+		await act(async () => requireSnapshot(snapshot).handleOpenEditTask(task));
+		await act(async () => requireSnapshot(snapshot).setEditTaskPrompt("Unsaved prompt"));
+		await act(async () => requireSnapshot(snapshot).handleOpenCreateTask());
+		expect(requireSnapshot(snapshot)).toMatchObject({
+			isInlineTaskCreateOpen: false,
+			editingTaskId: task.id,
+			editTaskPrompt: "Unsaved prompt",
+		});
+		await act(async () => requireSnapshot(snapshot).handleCancelEditTask());
+		await act(async () => requireSnapshot(snapshot).handleOpenCreateTask());
+		expect(requireSnapshot(snapshot).isInlineTaskCreateOpen).toBe(true);
 	});
 
 	it("returns the edited task id when saving a task", async () => {
@@ -548,7 +595,7 @@ describe("useTaskEditor", () => {
 
 		let savedTaskId: string | null = null;
 		await act(async () => {
-			savedTaskId = latestSnapshot?.handleSaveEditedTask() ?? null;
+			savedTaskId = await requireSnapshot(latestSnapshot).handleSaveEditedTask();
 		});
 
 		expect(savedTaskId).toBe("task-1");
@@ -556,44 +603,79 @@ describe("useTaskEditor", () => {
 		expect(requireSnapshot(latestSnapshot).board.columns[0]?.cards[0]?.prompt).toBe("Updated prompt");
 	});
 
-	it("queues the saved task id when saving and starting an edited task", async () => {
-		let latestSnapshot: HookSnapshot | null = null;
-		const queueTaskStartAfterEdit = vi.fn();
-		const initialBoard = createBoard([createTask("task-1", "Initial prompt", 1)]);
-
-		await act(async () => {
-			root.render(
-				<HookHarness
-					initialBoard={initialBoard}
-					queueTaskStartAfterEdit={queueTaskStartAfterEdit}
-					onSnapshot={(snapshot) => {
-						latestSnapshot = snapshot;
-					}}
-				/>,
-			);
-		});
-
-		const initialSnapshot = requireSnapshot(latestSnapshot);
-		const task = initialSnapshot.board.columns[0]?.cards[0];
-		if (!task) {
-			throw new Error("Expected a backlog task.");
-		}
-
-		await act(async () => {
-			initialSnapshot.handleOpenEditTask(task);
-		});
-
-		await act(async () => {
-			latestSnapshot?.setEditTaskPrompt("Updated prompt");
-		});
-
-		await act(async () => {
-			latestSnapshot?.handleSaveAndStartEditedTask();
-		});
-
-		expect(queueTaskStartAfterEdit).toHaveBeenCalledWith("task-1");
-		expect(requireSnapshot(latestSnapshot).board.columns[0]?.cards[0]?.prompt).toBe("Updated prompt");
-	});
+	it.each(["accepted", "rejected", "project switched", "draft changed"] as const)(
+		"waits for an exact receipt and only starts a still-current accepted draft (%s)",
+		async (outcome) => {
+			let latestSnapshot: HookSnapshot | null = null;
+			const startAcceptedTaskEdit = vi.fn();
+			let resolve: (revision: number | null) => void = () => {
+				throw new Error("Missing edit receipt resolver");
+			};
+			const receipt = new Promise<number | null>((settle) => {
+				resolve = settle;
+			});
+			const submitTaskPromptEdit = vi.fn<SubmitTaskPromptEdit>(() => receipt);
+			const task = createTask("task-1", "Initial prompt", 1);
+			const initialBoard = createBoard([task]);
+			const onSnapshot = (snapshot: HookSnapshot) => {
+				latestSnapshot = snapshot;
+			};
+			const render = (currentProjectId: string) =>
+				root.render(
+					<HookHarness
+						initialBoard={initialBoard}
+						currentProjectId={currentProjectId}
+						startAcceptedTaskEdit={startAcceptedTaskEdit}
+						submitTaskPromptEdit={submitTaskPromptEdit}
+						onSnapshot={onSnapshot}
+					/>,
+				);
+			await act(async () => render("project-1"));
+			await act(async () => requireSnapshot(latestSnapshot).handleOpenEditTask(task));
+			await act(async () => {
+				const editor = requireSnapshot(latestSnapshot);
+				editor.setEditTaskPrompt("Updated prompt");
+				if (outcome === "draft changed") editor.setEditTaskBaseRef("feature-a");
+			});
+			let save: Promise<void> | undefined;
+			await act(async () => {
+				save = requireSnapshot(latestSnapshot).handleSaveAndStartEditedTask();
+			});
+			const edit = { projectId: "project-1", taskId: task.id, taskCreatedAt: task.createdAt };
+			expect(submitTaskPromptEdit).toHaveBeenCalledWith({
+				...edit,
+				prompt: "Updated prompt",
+				images: [],
+				...(outcome === "draft changed" ? { baseRefChange: { expected: "main", value: "feature-a" } } : {}),
+			});
+			expect(startAcceptedTaskEdit).not.toHaveBeenCalled();
+			if (outcome === "project switched") await act(async () => render("project-2"));
+			if (outcome === "draft changed")
+				await act(async () => {
+					const editor = requireSnapshot(latestSnapshot);
+					editor.setEditTaskPrompt("Newer draft");
+					editor.setEditTaskBaseRef("feature-b");
+				});
+			await act(async () => {
+				resolve(outcome === "rejected" ? null : 11);
+				await save;
+			});
+			if (outcome === "accepted") expect(startAcceptedTaskEdit).toHaveBeenCalledExactlyOnceWith(edit, 11);
+			else expect(startAcceptedTaskEdit).not.toHaveBeenCalled();
+			if (outcome === "rejected") expect(requireSnapshot(latestSnapshot).editTaskPrompt).toBe("Updated prompt");
+			if (outcome === "draft changed") {
+				await act(async () => {
+					await requireSnapshot(latestSnapshot).handleSaveEditedTask();
+				});
+				expect(submitTaskPromptEdit).toHaveBeenLastCalledWith({
+					...edit,
+					prompt: "Newer draft",
+					images: [],
+					baseRefChange: { expected: "feature-a", value: "feature-b" },
+				});
+			}
+		},
+	);
 
 	it("keeps the create dialog open when requested after creating a task", async () => {
 		let latestSnapshot: HookSnapshot | null = null;
@@ -870,7 +952,7 @@ describe("useTaskEditor", () => {
 				<HookHarness
 					initialBoard={initialBoard}
 					onSnapshot={onSnapshot}
-					queueTaskStartAfterEdit={queueStart}
+					startAcceptedTaskEdit={queueStart}
 					readOnly={readOnly}
 				/>,
 			);
@@ -881,8 +963,8 @@ describe("useTaskEditor", () => {
 		expect(requireSnapshot(latestSnapshot).editingTaskId).toBeNull();
 		await act(async () => {
 			const snapshot = requireSnapshot(latestSnapshot);
-			expect(snapshot.handleSaveEditedTask()).toBeNull();
-			snapshot.handleSaveAndStartEditedTask();
+			expect(await snapshot.handleSaveEditedTask()).toBeNull();
+			await snapshot.handleSaveAndStartEditedTask();
 			snapshot.handleOpenCreateTask();
 			expect(snapshot.handleCreateTask()).toBeNull();
 			expect(snapshot.handleCreateTasks(["Another task"])).toEqual([]);
@@ -929,9 +1011,9 @@ describe("useTaskEditor", () => {
 		});
 
 		expect(createdTaskIds).toHaveLength(2);
-		const unstartedCards = requireSnapshot(latestSnapshot).board.columns[0]?.cards ?? [];
-		expect(unstartedCards).toHaveLength(2);
-		expect(unstartedCards.map((card) => card.images)).toEqual([
+		const savedCards = requireSnapshot(latestSnapshot).board.columns[0]?.cards ?? [];
+		expect(savedCards).toHaveLength(2);
+		expect(savedCards.map((card) => card.images)).toEqual([
 			[
 				{
 					id: "img-1",

@@ -1,6 +1,5 @@
 import { type BeforeCapture, DragDropContext, Droppable, type DropResult } from "@hello-pangea/dnd";
 import { ChevronDown, ChevronRight, Trash2 } from "lucide-react";
-import type { ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BoardCard } from "@/components/board/board-card";
 import { CreateTaskButton } from "@/components/task/create-task-button";
@@ -20,12 +19,7 @@ function ColumnSection({
 	onCardDoubleClick,
 	taskSessions,
 	onClearTrash,
-	editingTaskId,
-	inlineTaskEditor,
-	onEditTask,
-	activeDragTaskId,
 	activeDragSourceColumnId,
-	activeDragTaskUnstarted,
 }: {
 	column: BoardColumn;
 	selectedCardId: string;
@@ -34,12 +28,7 @@ function ColumnSection({
 	onCardDoubleClick?: (card: BoardCardModel) => void;
 	taskSessions: Record<string, RuntimeTaskSessionSummary>;
 	onClearTrash?: () => void;
-	editingTaskId?: string | null;
-	inlineTaskEditor?: ReactNode;
-	onEditTask?: (card: BoardCardModel) => void;
-	activeDragTaskId?: string | null;
 	activeDragSourceColumnId?: BoardColumnId | null;
-	activeDragTaskUnstarted?: boolean;
 }): React.ReactElement {
 	const {
 		onStartTask,
@@ -55,12 +44,8 @@ function ColumnSection({
 	} = useStableCardActions();
 	const { moveToTrashLoadingById } = useReactiveCardState();
 	const [open, setOpen] = useState(defaultOpen);
-	const unstartedCount = column.cards.filter((card) => card.unstarted).length;
 	const canClearTrash = column.id === "trash" && onClearTrash;
-	const isDropDisabled = isCardDropDisabled(column.id, activeDragSourceColumnId ?? null, {
-		activeDragTaskId,
-		activeDragTaskUnstarted,
-	});
+	const isDropDisabled = isCardDropDisabled(column.id, activeDragSourceColumnId ?? null);
 
 	useEffect(() => {
 		if (!column.cards.some((card) => card.id === selectedCardId)) {
@@ -129,72 +114,29 @@ function ColumnSection({
 				<Droppable droppableId={column.id} type="CARD" isDropDisabled={isDropDisabled}>
 					{(provided) => (
 						<div ref={provided.innerRef} {...provided.droppableProps} className="flex flex-col p-2">
-							{(() => {
-								const items: ReactNode[] = [];
-								let cardIndex = 0;
-								const cards = sortColumnCards(column.cards, column.id);
-								let unstartedSectionShown = false;
-								for (const card of cards) {
-									if (column.id === "review" && card.unstarted && !unstartedSectionShown) {
-										unstartedSectionShown = true;
-										items.push(
-											<div
-												key="unstarted-heading"
-												className="flex items-center gap-2 px-1 pb-2 pt-3 text-xs text-text-secondary"
-												data-unstarted-heading
-											>
-												<span>Unstarted</span>
-												<span className="text-text-tertiary">{unstartedCount}</span>
-												<span className="h-px flex-1 bg-border" />
-											</div>,
-										);
-									}
-									if (column.id === "review" && card.unstarted && editingTaskId === card.id) {
-										items.push(
-											<div key={card.id} style={{ marginBottom: 8 }}>
-												{inlineTaskEditor}
-											</div>,
-										);
-										continue;
-									}
-									items.push(
-										<BoardCard
-											key={card.id}
-											card={card}
-											index={cardIndex}
-											columnId={column.id}
-											sessionSummary={taskSessions[card.id]}
-											selected={card.id === selectedCardId}
-											onStart={onStartTask}
-											onRestartSession={onRestartSessionTask}
-											onMoveToTrash={onMoveToTrashTask}
-											onRestoreFromTrash={onRestoreFromTrashTask}
-											onHardDelete={onHardDeleteTrashTask}
-											isMoveToTrashLoading={moveToTrashLoadingById[card.id] ?? false}
-											onRegenerateTitle={onRegenerateTitleTask}
-											onUpdateTitle={onUpdateTaskTitle}
-											onTogglePin={onTogglePinTask}
-											onTerminalWarmup={onTerminalWarmup}
-											onTerminalCancelWarmup={onTerminalCancelWarmup}
-											onClick={() => {
-												if (column.id === "review" && card.unstarted) {
-													onEditTask?.(card);
-													return;
-												}
-												onCardClick(card);
-											}}
-											onDoubleClick={() => {
-												if (column.id === "review" && card.unstarted) {
-													return;
-												}
-												onCardDoubleClick?.(card);
-											}}
-										/>,
-									);
-									cardIndex += 1;
-								}
-								return items;
-							})()}
+							{sortColumnCards(column.cards, column.id).map((card, index) => (
+								<BoardCard
+									key={card.id}
+									card={card}
+									index={index}
+									columnId={column.id}
+									sessionSummary={taskSessions[card.id]}
+									selected={card.id === selectedCardId}
+									onStart={onStartTask}
+									onRestartSession={onRestartSessionTask}
+									onMoveToTrash={onMoveToTrashTask}
+									onRestoreFromTrash={onRestoreFromTrashTask}
+									onHardDelete={onHardDeleteTrashTask}
+									isMoveToTrashLoading={moveToTrashLoadingById[card.id] ?? false}
+									onRegenerateTitle={onRegenerateTitleTask}
+									onUpdateTitle={onUpdateTaskTitle}
+									onTogglePin={onTogglePinTask}
+									onTerminalWarmup={onTerminalWarmup}
+									onTerminalCancelWarmup={onTerminalCancelWarmup}
+									onClick={() => onCardClick(card)}
+									onDoubleClick={onCardDoubleClick ? () => onCardDoubleClick(card) : undefined}
+								/>
+							))}
 							{provided.placeholder}
 							{column.cards.length === 0 ? (
 								<div className="flex items-center justify-center py-4 text-text-tertiary text-xs">Empty</div>
@@ -215,9 +157,6 @@ export function ColumnContextPanel({
 	taskSessions,
 	onCreateTask,
 	onClearTrash,
-	editingTaskId,
-	inlineTaskEditor,
-	onEditTask,
 	panelWidth,
 }: {
 	selection: CardSelection;
@@ -227,18 +166,13 @@ export function ColumnContextPanel({
 	taskSessions: Record<string, RuntimeTaskSessionSummary>;
 	onCreateTask?: () => void;
 	onClearTrash?: () => void;
-	editingTaskId?: string | null;
-	inlineTaskEditor?: ReactNode;
-	onEditTask?: (card: BoardCardModel) => void;
 	panelWidth?: string;
 }): React.ReactElement {
-	const [activeDragTaskId, setActiveDragTaskId] = useState<string | null>(null);
 	const [activeDragSourceColumnId, setActiveDragSourceColumnId] = useState<BoardColumnId | null>(null);
 	const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
 	const handleBeforeCapture = useCallback(
 		(start: BeforeCapture) => {
-			setActiveDragTaskId(start.draggableId);
 			setActiveDragSourceColumnId(findCardColumnId(selection.allColumns, start.draggableId));
 		},
 		[selection.allColumns],
@@ -246,7 +180,6 @@ export function ColumnContextPanel({
 
 	const handleDragEnd = useCallback(
 		(result: DropResult) => {
-			setActiveDragTaskId(null);
 			setActiveDragSourceColumnId(null);
 			onTaskDragEnd(result);
 		},
@@ -310,14 +243,7 @@ export function ColumnContextPanel({
 							onCardDoubleClick={onCardDoubleClick ? (card) => onCardDoubleClick(card.id) : undefined}
 							taskSessions={taskSessions}
 							onClearTrash={column.id === "trash" ? onClearTrash : undefined}
-							editingTaskId={column.id === "review" ? editingTaskId : null}
-							inlineTaskEditor={column.id === "review" ? inlineTaskEditor : undefined}
-							onEditTask={column.id === "review" ? onEditTask : undefined}
-							activeDragTaskId={activeDragTaskId}
 							activeDragSourceColumnId={activeDragSourceColumnId}
-							activeDragTaskUnstarted={selection.allColumns.some((item) =>
-								item.cards.some((card) => card.id === activeDragTaskId && card.unstarted),
-							)}
 						/>
 					))}
 				</div>

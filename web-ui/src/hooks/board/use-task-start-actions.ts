@@ -26,9 +26,7 @@ function presentCreatedTaskInProgress(board: BoardData, task: BoardCard): BoardD
 	return {
 		...board,
 		columns: board.columns.map((column) =>
-			column.id === "in_progress"
-				? { ...column, cards: [{ ...task, unstarted: undefined }, ...column.cards] }
-				: column,
+			column.id === "in_progress" ? { ...column, cards: [task, ...column.cards] } : column,
 		),
 	};
 }

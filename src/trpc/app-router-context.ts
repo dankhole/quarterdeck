@@ -85,8 +85,6 @@ import type {
 	RuntimeTaskRepositoryInfoResponse,
 	RuntimeTaskSessionInputRequest,
 	RuntimeTaskSessionInputResponse,
-	RuntimeTaskSessionStartRequest,
-	RuntimeTaskSessionStartResponse,
 	RuntimeTaskSessionStopRequest,
 	RuntimeTaskSessionStopResponse,
 	RuntimeTaskWorktreeInfoRequest,
@@ -141,10 +139,6 @@ export interface RuntimeTrpcContext {
 			scope: RuntimeTrpcProjectScope | null,
 			input: RuntimeConfigSaveRequest,
 		) => Promise<RuntimeConfigResponse>;
-		startTaskSession: (
-			scope: RuntimeTrpcProjectScope,
-			input: RuntimeTaskSessionStartRequest,
-		) => Promise<RuntimeTaskSessionStartResponse>;
 		stopTaskSession: (
 			scope: RuntimeTrpcProjectScope,
 			input: RuntimeTaskSessionStopRequest,

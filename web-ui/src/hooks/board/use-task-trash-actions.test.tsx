@@ -32,7 +32,7 @@ describe("useTaskTrashActions", () => {
 		const initial = requireSnapshot(latestSnapshot);
 		const reviewTask = initial.board.columns
 			.find((column) => column.id === "review")
-			?.cards.find((card) => !card.unstarted);
+			?.cards.find((card) => card.id === "task-2");
 		if (!reviewTask) {
 			throw new Error("Expected a review task.");
 		}
@@ -49,8 +49,8 @@ describe("useTaskTrashActions", () => {
 			sourceColumnId: "review",
 		});
 		const next = requireSnapshot(latestSnapshot).board;
-		expect(next.columns.find((column) => column.id === "review")?.cards.filter((card) => !card.unstarted)).toEqual(
-			[],
+		expect(next.columns.find((column) => column.id === "review")?.cards.map((card) => card.id)).not.toContain(
+			reviewTask.id,
 		);
 		expect(next.columns.find((column) => column.id === "trash")?.cards[0]?.id).toBe(reviewTask.id);
 	});

@@ -5,6 +5,7 @@ import { useDocumentVisibility } from "@/hooks/notifications";
 import { buildProjectNotificationProjection } from "@/hooks/notifications/project-notifications";
 import { type UseProjectNavigationResult, useProjectNavigation, useProjectSync } from "@/hooks/project";
 import { useProjectManagement } from "@/hooks/project/use-project-management";
+import type { SubmitTaskPromptEdit } from "@/hooks/project/use-project-sync";
 import { ProjectManagementContext } from "@/providers/project-management-context";
 import { ProjectRuntimeProvider } from "@/providers/project-runtime-provider";
 import type { RuntimeProjectNotificationStateMap } from "@/runtime/runtime-notification-projects";
@@ -80,6 +81,7 @@ export interface ProjectSyncContextValue {
 	isDocumentVisible: boolean;
 	isServedFromBoardCache: boolean;
 	setBoard: Dispatch<SetStateAction<BoardData>>;
+	submitTaskPromptEdit: SubmitTaskPromptEdit;
 	presentLifecycleBoard: Dispatch<SetStateAction<BoardData>>;
 	flushBoardCommands: () => Promise<{ ok: boolean; message?: string }>;
 	getAuthoritativeRevision: () => number | null;
@@ -208,6 +210,7 @@ export function ProjectProvider({
 		refreshProjectState,
 		resetProjectSyncState,
 		setBoard,
+		submitTaskPromptEdit,
 		presentLifecycleBoard,
 		flushBoardCommands,
 		getAuthoritativeRevision,
@@ -345,6 +348,7 @@ export function ProjectProvider({
 			isDocumentVisible,
 			isServedFromBoardCache,
 			setBoard,
+			submitTaskPromptEdit,
 			presentLifecycleBoard,
 			flushBoardCommands,
 			getAuthoritativeRevision,
@@ -360,6 +364,7 @@ export function ProjectProvider({
 			isDocumentVisible,
 			isServedFromBoardCache,
 			setBoard,
+			submitTaskPromptEdit,
 			presentLifecycleBoard,
 			flushBoardCommands,
 			getAuthoritativeRevision,

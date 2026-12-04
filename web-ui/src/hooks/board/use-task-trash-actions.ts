@@ -149,11 +149,11 @@ export function useTaskTrashActions({
 			if (
 				movedToTrash &&
 				!isNonIsolated &&
-				!selection.card.unstarted &&
+				selection.card.workingDirectory &&
 				(fromColumnId === "in_progress" || fromColumnId === "review")
 			) {
 				toast("Task moved to Trash", {
-					description: "The worktree and uncommitted work were kept. Restore the task to resume it.",
+					description: "The worktree and uncommitted work were kept. Restore the task to return it to Review.",
 					duration: 7000,
 				});
 			}

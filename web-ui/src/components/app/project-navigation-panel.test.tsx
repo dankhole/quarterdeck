@@ -143,7 +143,7 @@ describe("ProjectNavigationPanel", () => {
 		expect(onSelectProject).toHaveBeenCalledWith("project-1");
 	});
 
-	it("shows unstarted tasks in the Review count without a Backlog category", () => {
+	it("shows all ordinary Review tasks together without a Backlog category", () => {
 		renderPanel({
 			projects: PROJECTS.map((project) => ({
 				...project,

@@ -58,11 +58,11 @@ describe("board card conversation", () => {
 					{ text: "**Latest retained**", capturedAt: 200, sessionIndex: 1 },
 				],
 			};
-			const render = async (value: RuntimeTaskSessionSummary | undefined, unstarted = false) =>
+			const render = async (value: RuntimeTaskSessionSummary | undefined) =>
 				act(async () =>
 					root.render(
 						<BoardCardConversation
-							card={{ ...card, prompt: "**Original prompt**", unstarted }}
+							card={{ ...card, prompt: "**Original prompt**" }}
 							columnId="in_progress"
 							summary={value}
 						/>,
@@ -84,10 +84,9 @@ describe("board card conversation", () => {
 			expect(preview().querySelector("strong")?.textContent).toBe("Original prompt");
 			await render(undefined);
 			expect(preview().querySelector("strong")?.textContent).toBe("Original prompt");
-			await render(summary, true);
+			await render({ ...summary, taskId: "stale-card" });
 			expect(preview().querySelector("strong")?.textContent).toBe("Original prompt");
 			expect(container.querySelector("[aria-expanded]")).toBeNull();
-			expect(container.textContent).toContain("Ready when you are");
 			expect(container.textContent).not.toContain("Current progress");
 			expect(container.textContent).not.toContain("Current final");
 			expect(container.textContent).not.toContain("Latest retained");
@@ -302,25 +301,28 @@ describe("board card conversation", () => {
 		expect(drafts.get(key).text).toBe("");
 	});
 
-	it.each(["unstarted", "trash", "read-only"] as const)("does not offer replies for %s cards", async (mode) => {
-		const drafts = new BoardReplyDrafts();
-		const sendInput = vi.fn(async () => ({ ok: true }));
-		drafts.edit(JSON.stringify(["project", card.id, card.createdAt]), "Keep this draft");
-		await act(async () =>
-			root.render(
-				<BoardCardConversation
-					card={{ ...card, unstarted: mode === "unstarted" }}
-					columnId={mode === "trash" ? "trash" : "review"}
-					summary={ready}
-					readOnly={mode === "read-only"}
-					replyScope={{ projectId: "project", drafts, sendInput }}
-				/>,
-			),
-		);
-		expect(container.querySelector("textarea, button")).toBeNull();
-		expect(sendInput).not.toHaveBeenCalled();
-		expect(drafts.get(JSON.stringify(["project", card.id, card.createdAt])).text).toBe("Keep this draft");
-	});
+	it.each(["no chat", "stale chat", "trash", "read-only"] as const)(
+		"does not offer replies for %s cards",
+		async (mode) => {
+			const drafts = new BoardReplyDrafts();
+			const sendInput = vi.fn(async () => ({ ok: true }));
+			drafts.edit(JSON.stringify(["project", card.id, card.createdAt]), "Keep this draft");
+			await act(async () =>
+				root.render(
+					<BoardCardConversation
+						card={card}
+						columnId={mode === "trash" ? "trash" : "review"}
+						summary={mode === "no chat" ? undefined : mode === "stale chat" ? { ...ready, startedAt: 0 } : ready}
+						readOnly={mode === "read-only"}
+						replyScope={{ projectId: "project", drafts, sendInput }}
+					/>,
+				),
+			);
+			expect(container.querySelector("textarea, button")).toBeNull();
+			expect(sendInput).not.toHaveBeenCalled();
+			expect(drafts.get(JSON.stringify(["project", card.id, card.createdAt])).text).toBe("Keep this draft");
+		},
+	);
 
 	it("keeps reply controls isolated from card navigation and retains drafts on rejection", async () => {
 		const openTask = vi.fn();

@@ -22,7 +22,6 @@ function boardWithCard(images: unknown[]): unknown {
 				cards: [
 					{
 						id: "task-a",
-						unstarted: true,
 						title: null,
 						prompt: "Prompt",
 						images,

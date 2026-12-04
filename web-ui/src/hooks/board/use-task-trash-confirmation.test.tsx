@@ -86,9 +86,9 @@ describe("useTaskTrashActions — trash confirmation dialog", () => {
 		);
 
 		const nextSnapshot = requireSnapshot(latestSnapshot);
-		expect(
-			nextSnapshot.board.columns.find((c) => c.id === "review")?.cards.filter((card) => !card.unstarted),
-		).toHaveLength(1);
+		expect(nextSnapshot.board.columns.find((c) => c.id === "review")?.cards.map((card) => card.id)).toContain(
+			"task-2",
+		);
 	});
 
 	it("passes optimisticMoveApplied through to the confirmation callback", async () => {
@@ -156,9 +156,9 @@ describe("useTaskTrashActions — trash confirmation dialog", () => {
 
 		expect(onRequestTrashConfirmation).not.toHaveBeenCalled();
 		const nextSnapshot = requireSnapshot(latestSnapshot);
-		expect(
-			nextSnapshot.board.columns.find((c) => c.id === "review")?.cards.filter((card) => !card.unstarted),
-		).toHaveLength(0);
+		expect(nextSnapshot.board.columns.find((c) => c.id === "review")?.cards.map((card) => card.id)).not.toContain(
+			"task-2",
+		);
 		expect(nextSnapshot.board.columns.find((c) => c.id === "trash")?.cards[0]?.id).toBe("task-2");
 	});
 
@@ -200,9 +200,9 @@ describe("useTaskTrashActions — trash confirmation dialog", () => {
 		);
 
 		const nextSnapshot = requireSnapshot(latestSnapshot);
-		expect(
-			nextSnapshot.board.columns.find((c) => c.id === "review")?.cards.filter((card) => !card.unstarted),
-		).toHaveLength(1);
+		expect(nextSnapshot.board.columns.find((c) => c.id === "review")?.cards.map((card) => card.id)).toContain(
+			"task-2",
+		);
 	});
 
 	it("shows confirmation when snapshot is null", async () => {
@@ -236,9 +236,9 @@ describe("useTaskTrashActions — trash confirmation dialog", () => {
 		);
 
 		const nextSnapshot = requireSnapshot(latestSnapshot);
-		expect(
-			nextSnapshot.board.columns.find((c) => c.id === "review")?.cards.filter((card) => !card.unstarted),
-		).toHaveLength(1);
+		expect(nextSnapshot.board.columns.find((c) => c.id === "review")?.cards.map((card) => card.id)).toContain(
+			"task-2",
+		);
 	});
 
 	it("shows confirmation when changedFiles is null", async () => {
@@ -279,9 +279,9 @@ describe("useTaskTrashActions — trash confirmation dialog", () => {
 		);
 
 		const nextSnapshot = requireSnapshot(latestSnapshot);
-		expect(
-			nextSnapshot.board.columns.find((c) => c.id === "review")?.cards.filter((card) => !card.unstarted),
-		).toHaveLength(1);
+		expect(nextSnapshot.board.columns.find((c) => c.id === "review")?.cards.map((card) => card.id)).toContain(
+			"task-2",
+		);
 	});
 
 	it("updates selection and sends one lifecycle command for an already-optimistic trash move", async () => {

@@ -1,3 +1,4 @@
+import { sortColumnCards } from "@/state/sort-column-cards";
 import type { BoardColumnId, BoardData } from "@/types";
 
 export function isDetailViewColumnId(columnId: BoardColumnId): boolean {
@@ -10,10 +11,8 @@ export function getNextDetailTaskIdAfterTrashMove(board: BoardData, taskId: stri
 		if (!isDetailViewColumnId(column.id)) {
 			continue;
 		}
-		for (const card of column.cards) {
-			if (!card.unstarted) {
-				detailTaskIds.push(card.id);
-			}
+		for (const card of sortColumnCards(column.cards, column.id)) {
+			detailTaskIds.push(card.id);
 		}
 	}
 

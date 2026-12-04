@@ -41,7 +41,7 @@ interface UseTrashWorkflowInput {
 		taskId: string,
 		fromColumnId: BoardColumnId,
 		toColumnId: BoardColumnId,
-		options?: { skipKickoff?: boolean; skipTrashWorkflow?: boolean; skipWorkingChangeWarning?: boolean },
+		options?: { skipTrashWorkflow?: boolean; skipWorkingChangeWarning?: boolean },
 	) => "started" | "blocked" | "unavailable";
 	requestMoveTaskToTrash: (
 		taskId: string,

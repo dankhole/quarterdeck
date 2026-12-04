@@ -961,9 +961,7 @@ describe.runIf(process.platform === "win32")("native Windows smoke", { concurren
 						session?.state === "running" &&
 						session.nativeWorkEvidence != null &&
 						state.payload.board.columns.some(
-							(column) =>
-								column.id === "in_progress" &&
-								column.cards.some((card) => card.id === taskId && !card.unstarted),
+							(column) => column.id === "in_progress" && column.cards.some((card) => card.id === taskId),
 						)
 					);
 					// Process startup, the bounded first ingest attempt, launch-handoff

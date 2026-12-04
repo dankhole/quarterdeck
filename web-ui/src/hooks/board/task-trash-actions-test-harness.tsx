@@ -48,9 +48,9 @@ export function createBoard(): BoardData {
 				id: "review",
 				title: "Review",
 				cards: [
-					{ ...createTask("task-1", "Unstarted task", 1), unstarted: true },
-					{ ...createTask("task-3", "Second unstarted task", 3), unstarted: true },
-					createTask("task-2", "Review task", 2),
+					createTask("task-1", "Saved task", 1),
+					createTask("task-3", "Second saved task", 3),
+					{ ...createTask("task-2", "Review task", 2), workingDirectory: "/tmp/task-2" },
 				],
 			},
 			{ id: "in_progress", title: "In Progress", cards: [] },
