@@ -6,8 +6,6 @@ class NodeStub {
 	textContent = "";
 	className = "";
 	hidden = false;
-	tabIndex = 0;
-	onkeydown = (_event: { key: string; preventDefault: () => void }) => {};
 	children: NodeStub[] = [];
 	dataset: Record<string, string> = {};
 	constructor(readonly tag = "") {}
@@ -62,9 +60,29 @@ function page(hash: string, fetch: ReturnType<typeof vi.fn>) {
 }
 
 const board = (tasks: unknown[]) => ({ ok: true, json: async () => ({ projectName: "Demo", tasks }) });
+const running = {
+	id: "a",
+	title: "<Build>",
+	columnId: "in_progress",
+	indicator: "running",
+	state: "running",
+	canStop: true,
+	sessionInstanceId: "s",
+	preview: "Compiling",
+};
+const check = { id: "b", title: "Check", columnId: "review", indicator: "approval_required" };
+const unstarted = {
+	id: "t",
+	title: "Draft",
+	state: "unstarted",
+	columnId: "review",
+	indicator: null,
+	canStart: true,
+	sessionInstanceId: null,
+};
 
 describe("mobile companion page", () => {
-	it("strips the fragment before exchanging it once, then loads the empty board", async () => {
+	it("strips the fragment before exchanging it once, then loads both empty sections", async () => {
 		const fetch = vi.fn().mockResolvedValueOnce({ ok: true }).mockResolvedValue(board([]));
 		const { nodes, replaceState } = page("#pair=synthetic", fetch);
 		await vi.waitFor(() => expect(nodes.status.textContent).toContain("No tasks"));
@@ -72,20 +90,17 @@ describe("mobile companion page", () => {
 		expect(replaceState.mock.invocationCallOrder[0]).toBeLessThan(fetch.mock.invocationCallOrder[0]);
 		expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/pair", "/tasks"]);
 		expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ token: "synthetic" });
+		expect(nodes["in_progress-empty"].textContent).toBe("No tasks in progress.");
+		expect(nodes["review-empty"].textContent).toBe("No tasks in Review.");
 	});
 
-	it("shows one column, preserves status on tab changes, and supports keyboard navigation", async () => {
+	it("renders both sections with stable Review subgroups and clears all groups on revocation", async () => {
 		const tasks = [
-			{
-				id: "a",
-				title: "Build",
-				columnId: "in_progress",
-				indicator: "running",
-				canStop: true,
-				preview: "Compiling",
-			},
-			{ id: "b", title: "Check", columnId: "review", indicator: "approval_required" },
-			{ id: "c", title: "Draft", columnId: "review", indicator: null, state: "review" },
+			unstarted,
+			running,
+			check,
+			{ ...unstarted, id: "d", title: "Design" },
+			{ ...check, id: "c", title: "Verify", indicator: null },
 		];
 		const fetch = vi
 			.fn()
@@ -94,75 +109,77 @@ describe("mobile companion page", () => {
 			.mockResolvedValueOnce({ status: 403 });
 		const { nodes } = page("", fetch);
 		await vi.waitFor(() => expect(nodes.project.textContent).toBe("Demo"));
+		expect(mobileHtml).toMatch(
+			/<section id="in_progress" aria-labelledby="in_progress-title">[\s\S]+<section id="review" aria-labelledby="review-title">/,
+		);
 		expect(nodes["in_progress-count"].textContent).toBe("1");
-		expect(nodes["review-count"].textContent).toBe("2");
-		const card = nodes.tasks.querySelectorAll("li")[0];
-		expect(card.children.map((node) => node.tag)).toEqual(["h2", "p", "div"]);
+		expect(nodes["review-count"].textContent).toBe("4");
+		expect(nodes["review-unstarted-count"].textContent).toBe("2");
+		expect(nodes["review-unstarted"].hidden).toBe(false);
+		const card = nodes["in_progress-tasks"].querySelectorAll("li")[0];
+		expect(card.children[0].textContent).toBe("<Build>");
 		expect(card.children[1].textContent).toBe("Compiling");
 		expect(card.children[2].children[1].children[1].textContent).toBe("Running");
-		expect(card.querySelectorAll("button")[0].setAttribute).toHaveBeenCalledWith("aria-label", "Stop Build");
+		expect(card.querySelectorAll("button")[0].setAttribute).toHaveBeenCalledWith("aria-label", "Stop <Build>");
+		expect(nodes["review-tasks"].querySelectorAll("h3").map((node) => node.textContent)).toEqual(["Check", "Verify"]);
+		const [review, bare] = nodes["review-tasks"].querySelectorAll("li");
+		expect(review.children[1].children[0].children[1].textContent).toBe("Waiting for approval");
+		expect(bare.children).toHaveLength(1);
+		expect(nodes["review-unstarted-tasks"].querySelectorAll("h4").map((node) => node.textContent)).toEqual([
+			"Draft",
+			"Design",
+		]);
 		await nodes.refresh.onclick();
-		const preventDefault = vi.fn();
-		nodes.in_progress.onkeydown({ key: "ArrowRight", preventDefault });
-		expect(preventDefault).toHaveBeenCalledOnce();
-		expect(nodes.review.focus).toHaveBeenCalledOnce();
-		expect(nodes.review.tabIndex).toBe(0);
-		expect(nodes.in_progress.tabIndex).toBe(-1);
-		expect(nodes.review.setAttribute).toHaveBeenCalledWith("aria-selected", "true");
-		expect(nodes.panel.setAttribute).toHaveBeenCalledWith("aria-labelledby", "review");
-		expect(nodes.tasks.querySelectorAll("h2").map((node) => node.textContent)).toEqual(["Check", "Draft"]);
-		const [check, draft] = nodes.tasks.querySelectorAll("li");
-		expect(check.children[1].children[0].children[1].textContent).toBe("Waiting for approval");
-		expect(draft.children).toHaveLength(1);
 		expect(nodes.status.textContent).toContain("out of date");
+		expect(nodes["in_progress-tasks"].querySelectorAll("li")[0]).toBe(card);
 		await nodes.refresh.onclick();
-		await nodes.review.onclick();
-		expect(nodes.tasks.children).toHaveLength(0);
-		expect(nodes["review-count"].textContent).toBe("");
-		expect(nodes.project.textContent).toBe("Project tasks");
+		for (const id of ["in_progress", "review", "review-unstarted"]) {
+			expect(nodes[`${id}-count`].textContent).toBe("");
+			expect(nodes[`${id}-tasks`].children).toHaveLength(0);
+		}
 		expect(nodes.board.hidden).toBe(true);
+		expect(nodes.project.textContent).toBe("Project tasks");
 	});
 
-	it("opens Review when only unstarted tasks exist, then follows an accepted Start", async () => {
-		const task = {
-			id: "t",
-			title: "Draft",
-			state: "unstarted",
-			columnId: "review",
-			indicator: null,
-			canStart: true,
-			sessionInstanceId: null,
-		};
+	it("moves an accepted Start from Unstarted to In Progress on the authoritative refresh", async () => {
 		const fetch = vi
 			.fn()
-			.mockResolvedValueOnce(board([task]))
+			.mockResolvedValueOnce(board([unstarted]))
 			.mockResolvedValueOnce({ ok: true })
-			.mockResolvedValueOnce(
-				board([
-					{
-						...task,
-						state: "running",
-						columnId: "in_progress",
-						indicator: "running",
-						canStart: false,
-						canStop: true,
-					},
-				]),
-			);
+			.mockResolvedValueOnce(board([{ ...running, id: unstarted.id, title: unstarted.title }]));
 		const { nodes } = page("", fetch);
-		await vi.waitFor(() => expect(nodes.review.tabIndex).toBe(0));
-		await vi.waitFor(() => expect(nodes.tasks.querySelectorAll("button")).toHaveLength(1));
-		await nodes.tasks.querySelectorAll("button")[0].onclick();
+		await vi.waitFor(() => expect(nodes.project.textContent).toBe("Demo"));
+		expect(nodes["review-empty"].textContent).toBe("");
+		expect(nodes["in_progress-empty"].textContent).toBe("No tasks in progress.");
+		await nodes["review-unstarted-tasks"].querySelectorAll("button")[0].onclick();
 		expect(JSON.parse(fetch.mock.calls[1][1].body)).toMatchObject({
 			kind: "start",
 			taskId: "t",
 			sessionInstanceId: null,
 		});
-		expect(nodes.in_progress.tabIndex).toBe(0);
+		expect(nodes["in_progress-tasks"].querySelectorAll("h3")[0].textContent).toBe("Draft");
+		expect(nodes["in_progress-tasks"].querySelectorAll("button")[0].textContent).toBe("Stop");
+		expect(nodes["review-unstarted-tasks"].querySelectorAll("li")).toHaveLength(0);
+		expect(nodes["review-unstarted"].hidden).toBe(true);
+		expect(nodes["review-empty"].textContent).toBe("No tasks in Review.");
 		expect(nodes.status.textContent).toContain("Start request accepted");
-		await nodes.review.onclick();
-		expect(nodes.empty.textContent).toContain("No tasks in Review");
-		expect(nodes.tasks.querySelectorAll("button")).toHaveLength(0);
+	});
+
+	it("restores focus when a task remains actionable after moving between lists", async () => {
+		const fetch = vi
+			.fn()
+			.mockResolvedValueOnce(board([running]))
+			.mockResolvedValueOnce(board([{ ...running, columnId: "review" }]))
+			.mockResolvedValueOnce(board([]));
+		const { nodes, document } = page("", fetch);
+		await vi.waitFor(() => expect(nodes.project.textContent).toBe("Demo"));
+		document.activeElement = nodes["in_progress-tasks"].querySelectorAll("button")[0];
+		await nodes.refresh.onclick();
+		const moved = nodes["review-tasks"].querySelectorAll("button")[0];
+		expect(moved.focus).toHaveBeenCalledWith({ preventScroll: true });
+		document.activeElement = moved;
+		await nodes.refresh.onclick();
+		expect(nodes.refresh.focus).toHaveBeenCalledWith({ preventScroll: true });
 	});
 
 	it("consumes a hash-only pairing navigation during an in-flight read", async () => {
@@ -185,9 +202,7 @@ describe("mobile companion page", () => {
 	});
 
 	it("marks controls busy while polling and retries an HTML tunnel outage", async () => {
-		const tasks = [
-			{ id: "t", title: "Task", columnId: "review", indicator: null, state: "unstarted", canStart: true },
-		];
+		const tasks = [unstarted];
 		const fetch = vi
 			.fn()
 			.mockResolvedValueOnce(board(tasks))
@@ -195,7 +210,7 @@ describe("mobile companion page", () => {
 			.mockResolvedValueOnce(board(tasks));
 		const { nodes, setTimeout } = page("", fetch);
 		await vi.waitFor(() => expect(setTimeout).toHaveBeenCalledTimes(1));
-		const button = nodes.tasks.querySelectorAll("button")[0];
+		const button = nodes["review-unstarted-tasks"].querySelectorAll("button")[0];
 		const poll = setTimeout.mock.calls[0][0]();
 		expect(button.setAttribute).toHaveBeenLastCalledWith("aria-disabled", "true");
 		await button.onclick();
@@ -205,7 +220,7 @@ describe("mobile companion page", () => {
 		expect(button.setAttribute).toHaveBeenLastCalledWith("aria-disabled", "false");
 		await setTimeout.mock.calls[1][0]();
 		expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/tasks", "/tasks", "/tasks"]);
-		expect(nodes.tasks.querySelectorAll("button")[0]).toBe(button);
+		expect(nodes["review-unstarted-tasks"].querySelectorAll("button")[0]).toBe(button);
 	});
 
 	it("polls only when visible, leaves unchanged rows intact and pauses for Access sign-in", async () => {
@@ -216,7 +231,7 @@ describe("mobile companion page", () => {
 			.mockResolvedValueOnce({ type: "opaqueredirect" });
 		const { nodes, document, listeners, setTimeout, clearTimeout } = page("", fetch);
 		await vi.waitFor(() => expect(setTimeout).toHaveBeenCalledTimes(1));
-		const rows = nodes.tasks.children;
+		const rows = nodes["review-tasks"].children;
 		const tick = setTimeout.mock.calls[0][0];
 		document.hidden = true;
 		listeners.get("visibilitychange")?.();
@@ -225,8 +240,8 @@ describe("mobile companion page", () => {
 		expect(fetch).toHaveBeenCalledTimes(1);
 		document.hidden = false;
 		listeners.get("visibilitychange")?.();
-		await tick(); // A read is already in flight.
-		expect(nodes.tasks.children).toBe(rows);
+		await tick();
+		expect(nodes["review-tasks"].children).toBe(rows);
 		expect(fetch).toHaveBeenCalledTimes(2);
 		await vi.waitFor(() => expect(setTimeout).toHaveBeenCalledTimes(2));
 		await tick();
@@ -236,34 +251,21 @@ describe("mobile companion page", () => {
 		expect(setTimeout).toHaveBeenCalledTimes(2);
 	});
 
-	it("confirms stop, never repeats an uncertain action, and clears revoked data", async () => {
-		const task = {
-			id: "t",
-			title: "<script>",
-			columnId: "in_progress",
-			indicator: "running",
-			state: "running",
-			preview: null,
-			sessionInstanceId: "s",
-			canStop: true,
-			canStart: false,
-		};
+	it("confirms stop and never repeats an uncertain action", async () => {
 		const fetch = vi
 			.fn()
-			.mockResolvedValueOnce(board([task]))
+			.mockResolvedValueOnce(board([running]))
 			.mockRejectedValueOnce(new Error())
 			.mockResolvedValueOnce({ status: 403 });
 		const { nodes, confirm } = page("", fetch);
 		await vi.waitFor(() => expect(nodes.project.textContent).toBe("Demo"));
-		const row = nodes.tasks.children[0].children[0];
-		expect(row.children[0].textContent).toBe(task.title);
-		const stop = row.querySelectorAll("button")[0];
+		const stop = nodes["in_progress-tasks"].querySelectorAll("button")[0];
 		await stop.onclick();
 		expect(fetch).toHaveBeenCalledTimes(1);
 		confirm.mockReturnValue(true);
 		await stop.onclick();
 		expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({
-			taskId: "t",
+			taskId: "a",
 			kind: "stop",
 			operationId: expect.any(String),
 			sessionInstanceId: "s",
@@ -271,7 +273,6 @@ describe("mobile companion page", () => {
 		expect(nodes.status.textContent).toContain("verify the result");
 		await nodes.refresh.onclick();
 		expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/tasks", "/action", "/tasks"]);
-		expect(nodes.tasks.children).toHaveLength(0);
 		expect(nodes.status.textContent).toContain("Scan a new pairing code");
 	});
 });

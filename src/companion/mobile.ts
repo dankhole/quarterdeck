@@ -29,7 +29,6 @@ export const mobileJs = `(() => {
   const initialToken = consumeFragment();
   const pendingPairs = [];
   const project = document.getElementById('project');
-  const list = document.getElementById('tasks');
   const status = document.getElementById('status');
   const refresh = document.getElementById('refresh');
   let busy = false;
@@ -37,8 +36,6 @@ export const mobileJs = `(() => {
   const columns = ['in_progress', 'review'];
   const byId = id => document.getElementById(id);
   const badges = ${JSON.stringify(badges)};
-  let selected = null;
-  let currentBoard = null;
   let snapshot = null;
   let paused = false;
   let timer;
@@ -55,11 +52,16 @@ export const mobileJs = `(() => {
   }
   function clear() {
     snapshot = null;
-    currentBoard = null;
+    if (document.activeElement?.dataset?.action) refresh.focus({ preventScroll:true });
     byId('board').hidden = true;
-    byId('empty').textContent = '';
-    for (const id of columns) byId(id + '-count').textContent = '';
-    list.replaceChildren();
+    for (const id of columns) {
+      byId(id + '-count').textContent = '';
+      byId(id + '-empty').textContent = '';
+      byId(id + '-tasks').replaceChildren();
+    }
+    byId('review-unstarted').hidden = true;
+    byId('review-unstarted-count').textContent = '';
+    byId('review-unstarted-tasks').replaceChildren();
     project.textContent = 'Project tasks';
   }
   function element(tag, label) {
@@ -94,85 +96,76 @@ export const mobileJs = `(() => {
     const next = JSON.stringify(board);
     const message = board.tasks.length ? 'Tasks updated.' : 'No tasks in this project yet.';
     if (snapshot === next) { announce(message); return; }
-    currentBoard = board;
-    selected ??= board.tasks.some(t => t.columnId === 'review') && !board.tasks.some(t => t.columnId === 'in_progress') ? 'review' : 'in_progress';
     project.textContent = board.projectName;
-    render();
+    render(board);
     snapshot = next;
     announce(message);
   }
-  function render() {
-    const board = currentBoard;
-    if (!board) return;
-    const visible = board.tasks.filter(task => task.columnId === selected);
-    for (const id of columns) {
-      byId(id).setAttribute('aria-selected', String(selected === id));
-      byId(id).tabIndex = selected === id ? 0 : -1;
-      byId(id + '-count').textContent = String(board.tasks.filter(task => task.columnId === id).length);
-    }
-    byId('board').hidden = false;
-    byId('panel').setAttribute('aria-labelledby', selected);
-    byId('empty').textContent = visible.length ? '' : selected === 'review' ? 'No tasks in Review.' : 'No tasks in progress.';
+  function render(board) {
     const focusKey = document.activeElement?.dataset?.action;
     let restore;
-    const rows = document.createDocumentFragment();
-    for (const task of visible) {
-      const row = document.createElement('li');
-      row.append(element('h2', task.title));
-      const footer = document.createElement('div');
-      footer.className = 'card-footer';
-      if (task.preview) {
-        const preview = element('p', task.preview);
-        preview.className = 'preview';
-        row.append(preview);
+    function renderList(id, tasks, titleTag) {
+      const rows = document.createDocumentFragment();
+      for (const task of tasks) {
+        const row = taskRow(task, titleTag);
+        if (focusKey) restore ??= Array.from(row.querySelectorAll('button')).find(button => button.dataset.action === focusKey);
+        rows.append(row);
       }
-      for (const kind of ['start', 'stop']) {
-        if (!(kind === 'start' ? task.canStart : task.canStop)) continue;
-        const label = kind === 'start' ? 'Start' : 'Stop';
-        const button = element('button', label);
-        button.setAttribute('aria-label', label + ' ' + task.title);
-        button.type = 'button';
-        button.className = kind;
-        button.setAttribute('aria-disabled', String(busy));
-        button.dataset.action = kind + ':' + task.id;
-        if (button.dataset.action === focusKey) restore = button;
-        button.onclick = () => act(task, kind);
-        footer.append(button);
-      }
-      const presentation = badges[task.indicator ?? (task.state === 'unstarted' ? 'unstarted' : '')];
-      if (presentation) {
-        const [label, tone, symbol] = presentation;
-        const badge = document.createElement('p');
-        const icon = element('span', symbol + ' ');
-        icon.setAttribute('aria-hidden', 'true');
-        badge.append(icon, element('span', label));
-        badge.className = 'badge ' + tone;
-        footer.append(badge);
-      }
-      if (footer.children.length) row.append(footer);
-      rows.append(row);
+      byId(id + '-tasks').replaceChildren(rows);
     }
-    list.replaceChildren(rows);
+    for (const id of columns) {
+      const tasks = board.tasks.filter(task => task.columnId === id);
+      byId(id + '-count').textContent = String(tasks.length);
+      byId(id + '-empty').textContent = tasks.length ? '' : id === 'review' ? 'No tasks in Review.' : 'No tasks in progress.';
+      if (id === 'review') {
+        const unstarted = tasks.filter(task => task.state === 'unstarted');
+        renderList(id, tasks.filter(task => task.state !== 'unstarted'), 'h3');
+        renderList('review-unstarted', unstarted, 'h4');
+        byId('review-unstarted').hidden = !unstarted.length;
+        byId('review-unstarted-count').textContent = String(unstarted.length);
+      } else renderList(id, tasks, 'h3');
+    }
+    byId('board').hidden = false;
     if (focusKey) (restore || refresh).focus({ preventScroll:true });
   }
-  function select(id) {
-    if (!currentBoard || selected === id) return;
-    selected = id;
-    render();
-  }
-  for (const id of columns) {
-    const tab = byId(id);
-    tab.onclick = () => select(id);
-    tab.onkeydown = event => {
-      if (!['Home', 'End', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
-      event.preventDefault();
-      const next = event.key === 'Home' ? columns[0] : event.key === 'End' ? columns[1] : columns.find(other => other !== id);
-      select(next);
-      byId(next).focus();
-    };
+  function taskRow(task, titleTag) {
+    const row = document.createElement('li');
+    row.append(element(titleTag, task.title));
+    const footer = document.createElement('div');
+    footer.className = 'card-footer';
+    if (task.preview) {
+      const preview = element('p', task.preview);
+      preview.className = 'preview';
+      row.append(preview);
+    }
+    for (const kind of ['start', 'stop']) {
+      if (!(kind === 'start' ? task.canStart : task.canStop)) continue;
+      const label = kind === 'start' ? 'Start' : 'Stop';
+      const button = element('button', label);
+      button.setAttribute('aria-label', label + ' ' + task.title);
+      button.type = 'button';
+      button.className = kind;
+      button.setAttribute('aria-disabled', String(busy));
+      button.dataset.action = kind + ':' + task.id;
+      button.onclick = () => act(task, kind);
+      footer.append(button);
+    }
+    const presentation = badges[task.indicator ?? (task.state === 'unstarted' ? 'unstarted' : '')];
+    if (presentation) {
+      const [label, tone, symbol] = presentation;
+      const badge = document.createElement('p');
+      const icon = element('span', symbol + ' ');
+      icon.setAttribute('aria-hidden', 'true');
+      badge.append(icon, element('span', label));
+      badge.className = 'badge ' + tone;
+      footer.append(badge);
+    }
+    if (footer.children.length) row.append(footer);
+    return row;
   }
   function markBusy(value) {
-    for (const button of [refresh, ...list.querySelectorAll('button')]) button.setAttribute('aria-disabled', String(value));
+    const actions = [...columns, 'review-unstarted'].flatMap(id => Array.from(byId(id + '-tasks').querySelectorAll('button')));
+    for (const button of [refresh, ...actions]) button.setAttribute('aria-disabled', String(value));
   }
   async function run(work, failure) {
     if (busy) return;
@@ -204,9 +197,8 @@ export const mobileJs = `(() => {
       const response = await request('/action', { taskId:task.id, kind, operationId:crypto.randomUUID(), sessionInstanceId:task.sessionInstanceId });
       if (revoked(response)) return;
       if (!response.ok) throw new Error();
-      if (kind === 'start') selected = 'in_progress';
       await load();
-      if (currentBoard) announce(kind === 'start' ? 'Start request accepted. Showing In Progress.' : 'Stop request accepted. Tasks updated.');
+      if (!paused) announce(kind === 'start' ? 'Start request accepted. Tasks updated.' : 'Stop request accepted. Tasks updated.');
     }, 'Could not verify the result. Refresh tasks before deciding whether to try again.');
   }
   refresh.onclick = () => busy ? announce('A request is already in progress.') : reload();
@@ -217,7 +209,6 @@ export const mobileJs = `(() => {
     if (busy) { pendingPairs.push(token); pollingRead?.abort(); return; }
     return run(async () => {
       clear();
-      selected = null;
       status.textContent = 'Pairing with Quarterdeck…';
       const response = await request('/pair', { token });
       if (revoked(response)) return;
