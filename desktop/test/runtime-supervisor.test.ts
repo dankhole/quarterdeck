@@ -43,6 +43,7 @@ function supervisor(
 	throwObserver = false,
 	installationAdmission?: RuntimeSupervisorOptions["installationAdmission"],
 	labConfigPath?: string,
+	companionAssetsDir?: string,
 ): {
 	owner: RuntimeSupervisor;
 	evidence: RuntimeSupervisorEvidence[];
@@ -78,7 +79,9 @@ function supervisor(
 			QUARTERDECK_INSTALLATION_LOCK_FD: "99",
 			QUARTERDECK_INSTALLATION_LOCK_PATH: "/untrusted/inherited.lock",
 			QUARTERDECK_DESKTOP_LAB_CONFIG: "/untrusted/lab.json",
+			QUARTERDECK_COMPANION_ASSETS_DIR: "/untrusted/assets",
 		},
+		companionAssetsDir,
 		installationAdmission,
 		startupDeadlineMs,
 		shutdownDeadlineMs: mode === "shutdown-timeout" ? shortDeadlineMs : 1000,
@@ -97,6 +100,7 @@ function supervisor(
 				children.push(child);
 				return child;
 			}
+			expect(options.env?.QUARTERDECK_COMPANION_ASSETS_DIR).toBe(companionAssetsDir);
 			expect(args).toContain("--internal-runtime");
 			expect(args).not.toContain("--no-open");
 			expect(args).toContain("--no-native-ui");
@@ -129,6 +133,11 @@ function supervisor(
 }
 
 describe("private bundled runtime supervision", () => {
+	it("forwards the checkout asset directory instead of the inherited path", async () => {
+		const { owner } = supervisor("normal", false, undefined, undefined, "/synthetic/linked/dist/companion-assets");
+		await owner.start();
+		expect(await owner.stop()).toMatchObject({ status: "clean" });
+	});
 	it("passes only the validated lab configuration to a noncanonical bundled Node wrapper", async () => {
 		const { owner } = supervisor("normal", false, undefined, "/synthetic/validated-lab.json");
 		await owner.start();

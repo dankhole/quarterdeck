@@ -1,5 +1,8 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { type IncomingHttpHeaders, request } from "node:http";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { CompanionGateway } from "../../../src/companion/gateway.js";
 
 const origin = "https://phone.example.test";
@@ -40,7 +43,15 @@ const action = vi.fn<ConstructorParameters<typeof CompanionGateway>[0]["action"]
 	ok: true,
 	receipt: "private",
 }));
-const gateway = new CompanionGateway({ snapshot, action });
+let assetDirectory: string;
+let gateway: CompanionGateway;
+beforeAll(async () => {
+	assetDirectory = await mkdtemp(join(tmpdir(), "companion-assets-"));
+	gateway = new CompanionGateway({ snapshot, action }, assetDirectory);
+	for (const name of ["index.html", "mobile.js", "mobile.css"])
+		await writeFile(join(assetDirectory, name), `Synthetic companion asset: ${name}`);
+});
+afterAll(() => rm(assetDirectory, { recursive: true, force: true }));
 afterEach(async () => {
 	await gateway.shutdown();
 	vi.restoreAllMocks();
@@ -89,6 +100,28 @@ async function pair() {
 }
 
 describe("isolated companion HTTP gateway", () => {
+	it("reads the current asset on each GET and rejects missing files and traversal", async () => {
+		await gateway.enable(config);
+		const { cookie } = await pair();
+		const pairedStatus = gateway.status();
+		const path = join(assetDirectory, "mobile.css");
+		try {
+			await writeFile(path, "first");
+			expect((await send("/mobile.css")).body).toBe("first");
+			await writeFile(path, "second");
+			expect((await send("/mobile.css")).body).toBe("second");
+			expect(gateway.status()).toEqual(pairedStatus);
+			expect((await send("/tasks", undefined, { cookie })).status).toBe(200);
+			expect((await send("/../companion-assets/mobile.css")).status).toBe(404);
+			await rm(path);
+			expect(await send("/mobile.css")).toMatchObject({
+				status: 500,
+				body: JSON.stringify({ error: "Request rejected" }),
+			});
+		} finally {
+			await writeFile(path, "Synthetic companion asset: mobile.css");
+		}
+	});
 	it("starts disabled, serves only the narrow assets and requires the exact configured authority", async () => {
 		expect(gateway.status()).toEqual({
 			generation: expect.any(String),

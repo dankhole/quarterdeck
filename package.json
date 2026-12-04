@@ -52,6 +52,7 @@
     "bootstrap": "node scripts/dependency-workflow.mjs bootstrap",
     "install:all": "node scripts/dependency-workflow.mjs bootstrap",
     "build": "node scripts/build-all.mjs",
+    "build:companion": "node scripts/build-companion.mjs",
     "link": "node scripts/dependency-workflow.mjs link",
     "unlink": "npm unlink -g quarterdeck",
     "dev": "node scripts/dev-runtime.mjs",

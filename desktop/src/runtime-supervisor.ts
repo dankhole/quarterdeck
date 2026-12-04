@@ -36,6 +36,7 @@ export interface RuntimeSupervisorOptions {
 	launch: DesktopRuntimeLaunchConfig;
 	environment: NodeJS.ProcessEnv;
 	installationAdmission?: DesktopInstallationAdmission;
+	companionAssetsDir?: string;
 	startupDeadlineMs?: number;
 	shutdownDeadlineMs?: number;
 	spawnChild?: (executable: string, args: string[], options: SpawnOptions) => ChildProcess;
@@ -119,6 +120,8 @@ export class RuntimeSupervisor {
 		if (launch.synthetic && launch.hostSimulationConfigPath)
 			argumentsForRuntime.push("--no-native-ui", "--simulate-host-integrations", launch.hostSimulationConfigPath);
 		const environment = sanitizeDesktopHelperEnvironment(this.options.environment, bundle.nodePath);
+		if (this.options.companionAssetsDir)
+			environment.QUARTERDECK_COMPANION_ASSETS_DIR = this.options.companionAssetsDir;
 		delete environment.QUARTERDECK_DESKTOP_LAB_CONFIG;
 		if (launch.synthetic && launch.labConfigPath) environment.QUARTERDECK_DESKTOP_LAB_CONFIG = launch.labConfigPath;
 		delete environment.QUARTERDECK_AGENT_LAB;

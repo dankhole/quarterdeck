@@ -83,11 +83,12 @@ describe("desktop launch environment", () => {
 			INVALID_VALUE: "invalid\0value",
 		};
 		const environment = sanitizeDesktopHelperEnvironment(
-			inherited,
+			{ ...inherited, quarterdeck_companion_assets_dir: "/untrusted" },
 			"/Bundle With Spaces/runtime/bin/node",
 			[],
 			"darwin",
 		);
+		expect(environment.quarterdeck_companion_assets_dir).toBeUndefined();
 		expect(environment.HOME).toBe(inherited.HOME);
 		expect(environment.CODEX_HOME).toBe(inherited.CODEX_HOME);
 		expect(environment.ANTHROPIC_API_KEY).toBe(inherited.ANTHROPIC_API_KEY);

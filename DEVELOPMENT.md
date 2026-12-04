@@ -197,7 +197,7 @@ cd /path/to/your/project
 quarterdeck
 ```
 
-After local code changes, run `npm run link -- --desktop` again to update both the linked command and installed app. Standalone build and clean commands refuse to replace output in the checkout that owns the installed desktop app. This includes `npm run build`, `npm run desktop:build`, and paired desktop builds. Use another worktree for build-only validation.
+For mobile companion UI-only changes in the owning checkout, run `npm run build:companion`, then reload the page in the phone browser. This replaces only the three static phone assets, without changing the linked CLI, installed app, or build identity. See [reload the mobile UI](docs/mobile-companion.md#reload-the-mobile-ui-while-developing). For other local code changes, run `npm run link -- --desktop` again to update both the linked command and installed app. Standalone build and clean commands refuse to replace output in the checkout that owns the installed desktop app. This includes `npm run build`, `npm run desktop:build`, and paired desktop builds. Use another worktree for build-only validation.
 
 The paired workflow reports success only after verifying that the installed app and linked CLI match the new build and have no pending installation work. A failed paired build or install may still require rerunning `npm run link -- --desktop`; rebuilding and replacing the app are not one atomic operation. Dock startup continues to reject mismatched installations.
 

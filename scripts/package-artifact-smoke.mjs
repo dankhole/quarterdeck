@@ -139,6 +139,11 @@ try {
 	if (!existsSync(installedCli)) throw new Error("The installed package did not contain dist/cli.js.");
 	if (!existsSync(join(resolve(installedCli, "..", ".."), "dist", "hooks.js")))
 		throw new Error("The installed package did not contain dist/hooks.js.");
+	for (const asset of ["index.html", "mobile.css", "mobile.js"]) {
+		const installed = readFileSync(resolve(installedCli, "..", "companion-assets", asset));
+		if (!installed.length || !installed.equals(readFileSync(join(repoRoot, "dist", "companion-assets", asset))))
+			throw new Error(`Installed companion asset differs from the source build: ${asset}`);
+	}
 	if (!existsSync(installedBin)) throw new Error("The installed package did not create the quarterdeck command.");
 	retainSmokeRoot = true;
 	const ptyResult = spawnSync(

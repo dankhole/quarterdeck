@@ -19,6 +19,16 @@ The phone uses the desktop’s dark board palette. **In Progress** and **Review*
 
 To remove phone access, revoke it in desktop Settings. Disable sharing to close the companion listener entirely. Neither action stops tasks already running or reverses an action already accepted. Sharing and pairing are held in memory: after a runtime restart enable sharing and pair again. Removing a paired device does not reconfigure Cloudflare. Stop or remove the route before reusing this local port for any other service; the tunnel will forward to whatever subsequently listens there. To permanently retire the hostname, remove its tunnel route, Access application and unused connector in Cloudflare.
 
+## Reload the mobile UI while developing
+
+If you use a locally linked desktop build, install this capability once with the normal [paired link workflow](../DEVELOPMENT.md#development-and-internal-runtimes). After that:
+
+1. Edit the companion UI in `src/companion/` in the checkout that owns the installed app.
+2. Run `npm run build:companion` there. This rebuilds only the phone’s HTML, CSS, and JavaScript.
+3. **Reload the page in the phone browser.** The **Refresh** button inside the page fetches task data, not new UI code.
+
+A UI rebuild does not stop tasks, restart the gateway, or require a new pairing. Rebuilding in another worktree does not update the running app. Backend changes still require the normal paired rebuild and restart. Published installs use their packaged UI; don’t edit an installed app’s resources.
+
 ## Verify your installation
 
 Use a disposable project and harmless existing task for the first check. Turn Wi-Fi off on the phone so the browser goes through the public route. In a signed-out browser confirm that Access asks for your identity. After signing in but **before pairing**, confirm the phone cannot list tasks. Pair from the desktop, start the disposable task, and verify its status changes on the desktop. Revoke access, then refresh the phone: it should no longer display the task or accept commands. Only switch to a real project after these checks pass.

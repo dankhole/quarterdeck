@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { isIP } from "node:net";
+import { isAbsolute, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import {
 	actionResponse,
@@ -17,7 +20,6 @@ import {
 	secureHeaders,
 	snapshotResponse,
 } from "./gateway-http.js";
-import { mobileCss, mobileHtml, mobileJs } from "./mobile.js";
 
 interface Adapter {
 	snapshot(projectId: string): Promise<unknown>;
@@ -43,9 +45,9 @@ interface Listener extends Config {
 }
 const phoneLifetimeSeconds = 24 * 60 * 60;
 const assets = new Map([
-	["/", ["text/html", mobileHtml]],
-	["/mobile.js", ["text/javascript", mobileJs]],
-	["/mobile.css", ["text/css", mobileCss]],
+	["/", ["text/html", "index.html"]],
+	["/mobile.js", ["text/javascript", "mobile.js"]],
+	["/mobile.css", ["text/css", "mobile.css"]],
 ] as const);
 const pairSchema = z.strictObject({ token: z.string() });
 
@@ -53,7 +55,19 @@ export class CompanionGateway {
 	private active: Listener | null = null;
 	private management = Promise.resolve();
 	private generation = randomUUID();
-	constructor(private readonly adapter: Adapter) {}
+	constructor(
+		private readonly adapter: Adapter,
+		private readonly assetDirectory = process.env.QUARTERDECK_COMPANION_ASSETS_DIR ??
+			fileURLToPath(
+				new URL(
+					import.meta.url.endsWith("/gateway.ts") ? "../../dist/companion-assets/" : "./companion-assets/",
+					import.meta.url,
+				),
+			),
+	) {
+		if (!isAbsolute(assetDirectory) || (process.platform === "win32" && /^[\\/](?![\\/])/.test(assetDirectory)))
+			throw new Error("Companion assets directory must be absolute.");
+	}
 
 	private rotate() {
 		this.generation = randomUUID();
@@ -213,8 +227,9 @@ export class CompanionGateway {
 		if (req.method === "POST" && (req.headersDistinct.origin?.length !== 1 || req.headers.origin !== state.origin))
 			throw new HttpFailure(403);
 		if (req.method === "GET") {
-			for (const [path, [mime, content]] of assets)
+			for (const [path, [mime, filename]] of assets)
 				if (path === req.url) {
+					const content = await readFile(join(this.assetDirectory, filename));
 					res.writeHead(200, { "Content-Type": `${mime}; charset=utf-8` });
 					res.end(content);
 					return;
