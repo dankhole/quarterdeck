@@ -5,6 +5,7 @@ import {
 	runtimeProjectStateResponseSchema,
 	runtimeTaskSessionSummarySchema,
 } from "../../src/core";
+import { createTestTaskOutstandingInteraction, createTestTaskSessionSummary } from "../utilities/task-session-factory";
 
 function fixture() {
 	const project = { projectId: "saved", repoPath: "/private/project", displayName: "Shared project" };
@@ -83,6 +84,8 @@ describe("companion runtime adapter", () => {
 				{
 					id: expect.any(String),
 					title: "Review card",
+					columnId: "review",
+					indicator: null,
 					state: "unstarted",
 					preview: null,
 					sessionInstanceId: null,
@@ -92,6 +95,25 @@ describe("companion runtime adapter", () => {
 			],
 		});
 		expect(JSON.stringify(dto)).not.toContain("board-id");
+	});
+	it("keeps the board column independent of the desktop session indicator", async () => {
+		const f = fixture();
+		const column = f.state.board.columns[0];
+		const card = column.cards[0];
+		const summary = createTestTaskSessionSummary({
+			taskId: card.id,
+			state: "awaiting_review",
+			outstandingInteraction: createTestTaskOutstandingInteraction({ kind: "permission" }),
+		});
+		f.state.sessions[card.id] = summary;
+		const task = async () => (await f.snapshot()).tasks[0];
+		expect(await task()).toMatchObject({ columnId: "review", state: "unstarted", indicator: null });
+		card.unstarted = false;
+		expect(await task()).toMatchObject({ columnId: "review", state: "needs_input", indicator: "approval_required" });
+		column.id = "in_progress";
+		expect(await task()).toMatchObject({ columnId: "in_progress", indicator: "approval_required" });
+		delete f.state.sessions[card.id];
+		expect(await task()).toMatchObject({ columnId: "in_progress", state: "in_progress", indicator: null });
 	});
 	it("uses current progress then the latest completed response, bounded to 500 characters", async () => {
 		const f = fixture();

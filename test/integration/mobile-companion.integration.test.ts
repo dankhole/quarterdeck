@@ -125,7 +125,7 @@ it("commits phone start and exact-session stop once each through the lifecycle s
 					return task;
 				};
 				const task = await currentTask();
-				expect(task?.canStart).toBe(true);
+				expect(task).toMatchObject({ columnId: "review", indicator: null, canStart: true });
 				const command = { kind: "start", taskId: task?.id, sessionInstanceId: null, operationId: randomUUID() };
 				for (let attempt = 0; attempt < 2; attempt++) {
 					const result = await phone(port, "/action", cookie, command);
@@ -137,7 +137,12 @@ it("commits phone start and exact-session stop once each through the lifecycle s
 				const saved = await loadProjectStateById(projectId);
 				expect(saved && getTaskColumnId(saved.board, taskId)).toBe("in_progress");
 				const first = await currentTask();
-				expect(first).toMatchObject({ canStop: true, sessionInstanceId: expect.any(String) });
+				expect(first).toMatchObject({
+					columnId: "in_progress",
+					indicator: "running",
+					canStop: true,
+					sessionInstanceId: expect.any(String),
+				});
 				expect(first.sessionInstanceId).not.toBe("runtime-first-instance");
 				// Replace the synthetic owner between listing and tapping Stop: an old phone alias cannot target its successor.
 				const replacement = "runtime-replacement-instance";

@@ -1,6 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
+import type { RuntimeTaskIndicatorKind } from "../core";
 
 export const commandSchema = z.strictObject({
 	taskId: z.string().min(1).max(256),
@@ -17,6 +18,23 @@ export const snapshotResponse = z.object({
 		z.object({
 			id: z.string().min(1).max(256),
 			title: z.string().max(200),
+			columnId: z.enum(["in_progress", "review"]),
+			indicator: z
+				.enum([
+					"idle",
+					"running",
+					"unconfirmed",
+					"approval_required",
+					"response_pending",
+					"interaction_unknown",
+					"review_ready",
+					"needs_input",
+					"completed",
+					"error",
+					"stalled",
+					"interrupted",
+				] as const satisfies readonly RuntimeTaskIndicatorKind[])
+				.nullable(),
 			state: z.string().max(64),
 			preview: z.string().max(500).nullable(),
 			sessionInstanceId: z.string().min(1).max(256).nullable(),

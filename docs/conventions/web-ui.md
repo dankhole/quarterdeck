@@ -53,7 +53,7 @@ Task and home checkout confirmations, cherry-pick landing confirmations, and eli
 
 ## Dark theme
 
-- The app is always in dark theme. Colors are set via CSS custom properties in `src/styles/theme.css`.
+- The app is always in dark theme. Colors are set via CSS custom properties in `src/styles/theme.css`. After editing these tokens, run `node scripts/sync-companion-theme.mjs` from the repository root. The phone companion bundles the generated token block without loading the desktop renderer.
 - Surface hierarchy: `bg-surface-0` (app background) -> `bg-surface-1` (raised panels) -> `bg-surface-2` (cards/inputs) -> `bg-surface-3` (hover) -> `bg-surface-4` (pressed).
 - Do NOT use Blueprint, Tailwind's light-mode defaults, or any `dark:` prefix. The theme is always dark.
 

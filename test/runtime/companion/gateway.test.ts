@@ -21,6 +21,8 @@ const command = {
 const task = {
 	id: "task",
 	title: "Task",
+	columnId: "in_progress",
+	indicator: "running",
 	state: "running",
 	preview: null,
 	sessionInstanceId: "session",
@@ -148,6 +150,16 @@ describe("isolated companion HTTP gateway", () => {
 		expect(stale.body).not.toContain("private");
 		gateway.revoke(gateway.status());
 		expect((await send("/action", command, { cookie })).status).toBe(401);
+	});
+	it("rejects unlisted column or indicator values rather than exposing adapter data", async () => {
+		await gateway.enable(config);
+		const { cookie } = await pair();
+		for (const field of [{ columnId: "trash" }, { indicator: "private detail" }]) {
+			snapshot.mockResolvedValueOnce({ projectName: "saved", tasks: [{ ...task, ...field }] });
+			const res = await send("/tasks", undefined, { cookie });
+			expect(res.status).toBe(500);
+			expect(res.body).not.toContain("private detail");
+		}
 	});
 	it("blocks action admission when the phone expires while the adapter is preparing the operation", async () => {
 		await gateway.enable(config);

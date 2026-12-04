@@ -49,11 +49,8 @@ function visibleTasks(project: Project, state: RuntimeProjectStateResponse) {
 				const summary = state.sessions[card.id];
 				const unstarted = column.id === "review" && card.unstarted === true;
 				const sessionInstanceId = summary?.sessionInstanceId ?? null;
-				const status = unstarted
-					? "unstarted"
-					: summary
-						? deriveTaskIndicatorState(summary).publicStatus
-						: column.id;
+				const indicator = !unstarted && summary ? deriveTaskIndicatorState(summary) : null;
+				const status = unstarted ? "unstarted" : (indicator?.publicStatus ?? column.id);
 				const progress = status === "running" ? summary?.progressMessage?.trim() : null;
 				const completed = summary?.latestHookActivity?.finalMessage || summary?.completedResponses.at(-1)?.text;
 				return {
@@ -62,6 +59,8 @@ function visibleTasks(project: Project, state: RuntimeProjectStateResponse) {
 					view: {
 						id: phoneId(project, card.id, card.createdAt, state.revision, sessionInstanceId),
 						title: card.title?.trim().slice(0, 200) || "Untitled task",
+						columnId: column.id,
+						indicator: indicator?.kind ?? null,
 						state: status,
 						preview: unstarted ? null : (progress || completed)?.slice(0, 500) || null,
 						sessionInstanceId: sessionAlias(project, card.id, sessionInstanceId),
