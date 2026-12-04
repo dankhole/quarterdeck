@@ -11,7 +11,7 @@ import {
 	Sparkles,
 } from "lucide-react";
 import type { Dispatch, ReactElement, SetStateAction } from "react";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import type { BranchSelectOption } from "@/components/git/branch-select-dropdown";
 import { BranchSelectDropdown } from "@/components/git/branch-select-dropdown";
@@ -117,6 +117,7 @@ export function TaskCreateDialog({
 	const useWorktreeId = useId();
 	const createFeatureBranchId = useId();
 	const createMoreId = useId();
+	const openerRef = useRef<HTMLElement | null>(null);
 	const [dropdownPortalContainer, setDropdownPortalContainer] = useState<HTMLDivElement | null>(null);
 	const {
 		mode,
@@ -155,6 +156,20 @@ export function TaskCreateDialog({
 		<Dialog
 			open={open}
 			onOpenChange={onOpenChange}
+			onOpenAutoFocus={() => {
+				const active = document.activeElement;
+				openerRef.current = active instanceof HTMLElement && active !== document.body ? active : null;
+			}}
+			onCloseAutoFocus={(event) => {
+				// Keyboard shortcuts have no Radix trigger. Restore the previous input
+				// only if nothing else (such as a newly opened chat) has claimed focus.
+				const opener = openerRef.current;
+				openerRef.current = null;
+				if (opener?.isConnected && document.activeElement === document.body) {
+					event.preventDefault();
+					opener.focus({ preventScroll: true });
+				}
+			}}
 			contentClassName="resize overflow-hidden"
 			contentStyle={DIALOG_STYLE}
 		>

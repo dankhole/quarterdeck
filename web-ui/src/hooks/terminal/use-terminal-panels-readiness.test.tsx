@@ -95,6 +95,7 @@ class FakeTerminal implements TaskTerminalHandle {
 		for (const subscriber of this.subscribers) subscriber.onExit?.(HOME, 1);
 	}
 	attachToStageContainer = vi.fn();
+	setAppearance = vi.fn();
 	show = vi.fn();
 	hide = vi.fn();
 	park = vi.fn();

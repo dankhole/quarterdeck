@@ -37,7 +37,7 @@ Use `npm run agent:desktop -- smoke --help` for the exact current combinations. 
 | `--fake-pi` | macOS packaged Pi task lifecycle and cold runtime recovery: exact saved Pi session, new PTY and current Pi work evidence. This uses the deterministic fake, not a native Pi release. |
 | `--main-loss` | Fake-provider recovery after exact isolated main-process loss; no real-provider account access |
 | `--session-recovery --no-agent` | Blocked unclean startup, cancellation, explicit acknowledgement and ordinary startup retry |
-| `--windows-terminal-focus` | Windows-only, hidden, non-crash check: dismiss Settings with Escape and deliver input to the same task PTY without refocusing. Also part of the default Windows smoke. |
+| `--windows-terminal-focus` | Windows-only, hidden, non-crash check: return to agent chat and dismiss New Task and Settings with Escape, then deliver input (including plain `c`) to the same task PTY each time without refocusing. Invokes the native menu commands, not physical accelerators. Also part of the default Windows smoke. |
 
 The separate [`windows-native-paste` command](windows-native-smoke.md#manual-physical-ctrlv-acceptance) requires an explicitly chosen disposable Windows desktop and physical keyboard input. The hidden CI smoke does not touch the OS clipboard.
 

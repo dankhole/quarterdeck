@@ -16,6 +16,7 @@ describe("TerminalViewport pending autofocus", () => {
 	let disposed: boolean;
 	let nextFrame: number;
 	let frames: Map<number, FrameRequestCallback>;
+	let openRenderer: () => void;
 	const focus = vi.fn();
 
 	beforeEach(() => {
@@ -30,7 +31,9 @@ describe("TerminalViewport pending autofocus", () => {
 		});
 		vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id));
 		// Keep the real viewport, input owner and xterm; skip browser rendering/measurement.
-		vi.spyOn(SlotRenderer.prototype, "openWhenFontsReady").mockImplementation(() => {});
+		vi.spyOn(SlotRenderer.prototype, "openWhenFontsReady").mockImplementation((onOpen) => {
+			openRenderer = onOpen;
+		});
 		vi.spyOn(SlotRenderer.prototype, "listenForDprChange").mockImplementation(() => {});
 		vi.spyOn(SlotResizeManager.prototype, "observe").mockImplementation(() => {});
 		vi.spyOn(FitAddon.prototype, "fit").mockImplementation(() => {});
@@ -75,7 +78,8 @@ describe("TerminalViewport pending autofocus", () => {
 		await Promise.resolve();
 	}
 
-	async function reveal(): Promise<void> {
+	async function reveal({ open = true } = {}): Promise<void> {
+		if (open) openRenderer();
 		const completed = viewport.finalizeRestorePresentation({ hasActiveIoSocket: true });
 		await advanceFrame();
 		await advanceFrame();
@@ -89,6 +93,7 @@ describe("TerminalViewport pending autofocus", () => {
 				releaseWrites = resolve;
 			}),
 		);
+		openRenderer();
 		show();
 		const completed = viewport.finalizeRestorePresentation({ hasActiveIoSocket: true });
 		expect(focus).not.toHaveBeenCalled();
@@ -204,11 +209,30 @@ describe("TerminalViewport pending autofocus", () => {
 		expect(removeWindowListener).toHaveBeenCalledWith("blur", expect.any(Function));
 	});
 
-	it("preserves explicit focus and consumes pending autofocus", async () => {
+	it("waits for the input to exist when restore finishes before fonts load", async () => {
 		show();
-		viewport.focus();
+		await reveal({ open: false });
+		viewport.focus(); // A click while there is still no xterm input must not consume the request.
+		expect(focus).not.toHaveBeenCalled();
+		openRenderer();
 		expect(focus).toHaveBeenCalledOnce();
+	});
+
+	it("does not steal focus after the user moves to another control during font loading", async () => {
+		show();
+		await reveal({ open: false });
+		outside.focus();
+		openRenderer();
+		expect(document.activeElement).toBe(outside);
+		expect(focus).not.toHaveBeenCalled();
+	});
+
+	it("can return focus explicitly after activation autofocus is canceled", async () => {
+		show();
+		outside.focus();
 		await reveal();
+		expect(focus).not.toHaveBeenCalled();
+		viewport.focus();
 		expect(focus).toHaveBeenCalledOnce();
 	});
 });

@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
 
 import type { CardSelection } from "@/types";
@@ -36,17 +37,29 @@ export function useAppHotkeys({
 		selectedTask: selectedCard !== null,
 	});
 	const projectCommandsEnabled = commands.includes("toggle-shell");
-	useHotkeys(
-		"c",
-		() => {
-			if (!commands.includes("new-task") || !canUseCreateTaskShortcut) {
+	const createTaskEnabled = commands.includes("new-task") && canUseCreateTaskShortcut;
+	useEffect(() => {
+		if (nativeCommands || !createTaskEnabled) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (
+				event.defaultPrevented ||
+				event.isComposing ||
+				!event.altKey ||
+				event.ctrlKey ||
+				event.metaKey ||
+				event.shiftKey ||
+				event.getModifierState("AltGraph") ||
+				event.code !== "KeyC"
+			)
 				return;
-			}
-			handleOpenCreateTask();
-		},
-		{ preventDefault: true },
-		[canUseCreateTaskShortcut, projectCommandsEnabled, handleOpenCreateTask],
-	);
+			event.preventDefault();
+			event.stopPropagation();
+			if (!event.repeat) handleOpenCreateTask();
+		};
+		// Capture before xterm encodes Alt+C as terminal input. Use code because Option+C produces ç on macOS.
+		document.addEventListener("keydown", onKeyDown, true);
+		return () => document.removeEventListener("keydown", onKeyDown, true);
+	}, [nativeCommands, createTaskEnabled, handleOpenCreateTask]);
 
 	useHotkeys(
 		"mod+p",

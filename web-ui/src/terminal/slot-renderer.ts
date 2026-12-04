@@ -42,7 +42,7 @@ export class SlotRenderer {
 		return this.disposed || this.callbacks.isDisposed();
 	}
 
-	openWhenFontsReady(): void {
+	openWhenFontsReady(onOpen: () => void): void {
 		const fontCheckString = `${TERMINAL_FONT_SIZE}px '${TERMINAL_PRIMARY_FONT}'`;
 		const t0 = performance.now();
 
@@ -57,6 +57,7 @@ export class SlotRenderer {
 			if (this.callbacks.getStageContainer() ?? this.callbacks.getVisibleContainer()) {
 				this.fitAddon.fit();
 			}
+			onOpen();
 		};
 
 		const refitAfterFontsReady = () => {

@@ -56,6 +56,7 @@ export class TerminalViewport {
 		id: number;
 		resolve: (completed: boolean) => void;
 	} | null = null;
+	private rendererOpened = false;
 	private revealSequence = 0;
 	private bufferGeneration = 0;
 	private appearance: PersistentTerminalAppearance;
@@ -77,7 +78,10 @@ export class TerminalViewport {
 		});
 		this.renderer = this.createRenderer();
 		this.resizer = this.createResizeManager();
-		this.renderer.openWhenFontsReady();
+		this.renderer.openWhenFontsReady(() => {
+			this.rendererOpened = true;
+			this.focusAfterReveal();
+		});
 	}
 
 	get visibleContainer(): HTMLDivElement | null {
@@ -197,8 +201,24 @@ export class TerminalViewport {
 
 		this.resizer.pendingScrollToBottom = false;
 		this.domHost.reveal();
-		this.autoFocus.focusAfterReveal();
+		this.focusAfterReveal();
 		return true;
+	}
+
+	private canFocus(): boolean {
+		return (
+			this.rendererOpened &&
+			this.stageContainer !== null &&
+			this.visibleContainer === this.stageContainer &&
+			this.domHost.hostElement.style.visibility === "visible" &&
+			this.domHost.hostElement.isConnected
+		);
+	}
+
+	private focusAfterReveal(): void {
+		// Snapshot presentation and xterm's font-dependent DOM open can finish in
+		// either order. Don't consume the focus request until both have finished.
+		if (this.canFocus()) this.autoFocus.focusAfterReveal();
 	}
 
 	ensureVisible(): void {
@@ -289,8 +309,12 @@ export class TerminalViewport {
 			return;
 		}
 		this.updateAppearance(appearance);
+		if (options.isVisible === false) {
+			this.hide();
+			return;
+		}
 		this.terminal.refresh(0, this.terminal.rows - 1);
-		this.autoFocus.setVisible(options.isVisible !== false, options.autoFocus === true);
+		this.autoFocus.setVisible(true, options.autoFocus === true);
 		this.domHost.markVisible();
 		if (this.stageContainer) {
 			this.resizer.observe(this.stageContainer);
@@ -298,14 +322,10 @@ export class TerminalViewport {
 			log.warn(`slot ${this.slotId} show — no stageContainer, ResizeObserver not attached`);
 		}
 		this.renderer.listenForDprChange();
-		if (options.isVisible !== false) {
-			this.resizer.request();
-			if (options.restoreCompleted) {
-				this.terminal.scrollToBottom();
-				this.resizer.pendingScrollToBottom = true;
-			}
-		}
-		if (options.restoreCompleted && options.isVisible !== false) {
+		this.resizer.request();
+		if (options.restoreCompleted) {
+			this.terminal.scrollToBottom();
+			this.resizer.pendingScrollToBottom = true;
 			void this.revealAfterLayout();
 		}
 	}
@@ -393,6 +413,7 @@ export class TerminalViewport {
 	}
 
 	focus(): void {
+		if (!this.canFocus()) return;
 		this.autoFocus.cancel();
 		this.terminal.focus();
 	}

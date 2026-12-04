@@ -35,6 +35,7 @@ function createTerminalSlotMock() {
 		subscribe: vi.fn((_subscriber: TaskTerminalSubscriber) => vi.fn()),
 		attachToStageContainer: vi.fn(),
 		show: vi.fn(),
+		setAppearance: vi.fn(),
 		hide: vi.fn(),
 		park: vi.fn(),
 		reset: vi.fn(),
@@ -48,6 +49,7 @@ function createTerminalSlotMock() {
 }
 
 function HookHarness({
+	autoFocus,
 	taskId,
 	projectId,
 	sessionStartedAt,
@@ -57,6 +59,7 @@ function HookHarness({
 	onSummary,
 	onConnectionReady,
 }: {
+	autoFocus?: boolean;
 	taskId: string;
 	projectId: string | null;
 	sessionStartedAt: number | null;
@@ -67,6 +70,7 @@ function HookHarness({
 	onConnectionReady?: (taskId: string) => void;
 }) {
 	const { containerRef, isLoading, isContentPending } = usePersistentTerminalSession({
+		autoFocus,
 		taskId,
 		projectId,
 		enabled,
@@ -264,23 +268,34 @@ describe("usePersistentTerminalSession", () => {
 		expect(terminal.hide).not.toHaveBeenCalled();
 	});
 
-	it("restores authoritative content after resetting a restarted task session", async () => {
+	it("restores a restarted task without hiding the input or rearming autofocus", async () => {
 		const terminal = createTerminalSlotMock();
 		acquireTaskTerminalMock.mockReturnValue(terminal);
 
 		await act(async () => {
-			root.render(<HookHarness taskId="task-a" projectId="project-1" sessionStartedAt={100} />);
+			root.render(<HookHarness taskId="task-a" projectId="project-1" sessionStartedAt={100} autoFocus />);
 		});
-
-		terminal.reset.mockClear();
-		terminal.requestRestore.mockClear();
-
 		await act(async () => {
-			root.render(<HookHarness taskId="task-a" projectId="project-1" sessionStartedAt={200} />);
+			root.render(
+				<HookHarness
+					taskId="task-a"
+					projectId="project-1"
+					sessionStartedAt={200}
+					cursorColor="new-color"
+					autoFocus
+				/>,
+			);
 		});
 
 		expect(terminal.reset).toHaveBeenCalledTimes(1);
 		expect(terminal.requestRestore).toHaveBeenCalledTimes(1);
+		expect(acquireTaskTerminalMock).toHaveBeenCalledOnce();
+		expect(terminal.show).toHaveBeenCalledExactlyOnceWith(expect.anything(), { autoFocus: true, isVisible: true });
+		expect(terminal.hide).not.toHaveBeenCalled();
+		expect(terminal.setAppearance).toHaveBeenLastCalledWith({
+			cursorColor: "new-color",
+			terminalBackgroundColor: "terminal-background",
+		});
 	});
 
 	it.each([false, true])(

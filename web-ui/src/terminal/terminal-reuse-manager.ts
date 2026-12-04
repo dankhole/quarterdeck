@@ -1,4 +1,5 @@
 import type { TerminalPasteOptions } from "@/terminal/terminal-input";
+import type { PersistentTerminalAppearance } from "@/terminal/terminal-options";
 import { acquireForTask, attachPoolContainer, cancelWarmup, releaseTask, warmup } from "@/terminal/terminal-pool";
 import type { PersistentTerminalSubscriber } from "@/terminal/terminal-session-handle";
 
@@ -7,11 +8,9 @@ export type TaskTerminalSubscriber = PersistentTerminalSubscriber;
 export interface TaskTerminalHandle {
 	subscribe: (subscriber: TaskTerminalSubscriber) => () => void;
 	attachToStageContainer: (container: HTMLDivElement) => void;
+	setAppearance: (appearance: PersistentTerminalAppearance) => void;
 	show: (
-		appearance: {
-			cursorColor: string;
-			terminalBackgroundColor: string;
-		},
+		appearance: PersistentTerminalAppearance,
 		options: {
 			autoFocus?: boolean;
 			isVisible?: boolean;

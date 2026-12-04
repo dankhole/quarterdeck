@@ -8,26 +8,34 @@ import { writeJsonAtomic } from "./paths";
 // Referenced only inside Playwright's renderer callbacks; the harness runs in Node.
 declare const document: { readonly activeElement: unknown };
 
-/** Test renderer focus and PTY delivery, not foreground Windows activation. */
+/** Test renderer focus, typed menu commands and PTY delivery, not physical accelerators. */
 export async function exerciseWindowsTerminalFocus(page: Page, driver: DesktopLabDriver, taskId: string) {
 	const input = page.getByRole("textbox", { name: "Terminal input", exact: true });
 	const settings = page.getByRole("dialog", { name: "Settings", exact: true });
+	const newTask = page.getByRole("dialog", { name: "New task", exact: true });
 	const stateHome = driver.fixture.config.stateHome;
 	const projectId = decodeURIComponent(new URL(page.url()).pathname.split("/").filter(Boolean)[0] ?? "");
 	const initial = await readDesktopTaskSession(stateHome, taskId);
 	if (!projectId || !initial?.sessionInstanceId || !initial.pid)
 		throw new Error("Terminal focus test lacks an owned task PTY.");
+	// Return from another main view; do not focus the terminal through its locator.
+	await page.getByRole("button", { name: "Files", exact: true }).click();
+	await input.waitFor({ state: "hidden" });
+	await page.getByRole("button", { name: "Terminal", exact: true }).click();
 	const inputElement = await input.elementHandle();
-	const hasFocus = () => inputElement.evaluate((element) => element === document.activeElement);
-	const probe = async (stage: "before-settings" | "after-settings") => {
-		const marker = `terminal-focus-${stage}`;
+	const waitForChatFocus = () =>
+		page.waitForFunction((element) => element === document.activeElement, inputElement, { timeout: 5_000 });
+	const probe = async (stage: "after-open" | "after-new-task" | "after-settings") => {
+		const marker = `chat-focus-${stage}`;
 		const fence = driver.sockets.terminalOutputFence(
 			projectId,
 			taskId,
 			new RegExp(`AGENT LAB LOCAL ACTION: ${marker}\\b`, "u"),
 		);
 		try {
-			await page.keyboard.type(`/local-action ${marker}`);
+			await page.keyboard.type("/local-action ");
+			await page.keyboard.press("c"); // Exercise the unmodified former New Task shortcut as real keyboard input.
+			await page.keyboard.type(marker.slice(1));
 			await page.keyboard.press("Enter");
 			const deadline = Date.now() + 10_000;
 			while (Date.now() < deadline) {
@@ -40,31 +48,42 @@ export async function exerciseWindowsTerminalFocus(page: Page, driver: DesktopLa
 			fence.dispose();
 		}
 	};
-	if (!(await hasFocus())) await input.focus();
-	const before = await probe("before-settings");
-	await driver.app.evaluate(({ Menu }: DesktopMenuEvaluationModule) => {
-		const item = Menu.getApplicationMenu()?.getMenuItemById("desktop.settings");
-		if (!item?.enabled) throw new Error("Native Settings menu command is unavailable.");
-		item.click(item, undefined, { triggeredByAccelerator: false });
-	});
-	await settings.waitFor({ state: "visible" });
-	await page.waitForFunction((dialog) => dialog.contains(document.activeElement), await settings.elementHandle(), {
-		timeout: 5_000,
-	});
-	await page.keyboard.press("Escape");
-	await settings.waitFor({ state: "hidden" });
-	await page.waitForFunction((element) => element === document.activeElement, inputElement, { timeout: 5_000 });
-	// Do not click, focus, or target a locator when sending the post-dismissal keys.
-	const after = await probe("after-settings");
+	const openAndDismiss = async (menuId: string, dialog: typeof settings) => {
+		await driver.app.evaluate(({ Menu }: DesktopMenuEvaluationModule, id) => {
+			const item = Menu.getApplicationMenu()?.getMenuItemById(id);
+			if (!item?.enabled) throw new Error(`Native menu command ${id} is unavailable.`);
+			item.click(item, undefined, { triggeredByAccelerator: false });
+		}, menuId);
+		await dialog.waitFor({ state: "visible" });
+		await page.waitForFunction((element) => element.contains(document.activeElement), await dialog.elementHandle(), {
+			timeout: 5_000,
+		});
+		await page.keyboard.press("Escape");
+		await dialog.waitFor({ state: "hidden" });
+		await waitForChatFocus();
+	};
+	await waitForChatFocus();
+	const opened = await probe("after-open");
+	await openAndDismiss("desktop.newTask", newTask);
+	const afterNewTask = await probe("after-new-task");
+	await openAndDismiss("desktop.settings", settings);
+	const afterSettings = await probe("after-settings");
 	const current = await readDesktopTaskSession(stateHome, taskId);
-	if (current?.sessionInstanceId !== initial.sessionInstanceId || current.pid !== initial.pid || after <= before)
-		throw new Error("Settings changed the terminal PTY or reset its output receipts.");
+	if (
+		current?.sessionInstanceId !== initial.sessionInstanceId ||
+		current.pid !== initial.pid ||
+		afterNewTask <= opened ||
+		afterSettings <= afterNewTask
+	) {
+		throw new Error("Navigation or a dialog changed the terminal PTY or reset its output receipts.");
+	}
 	await writeJsonAtomic(join(driver.fixture.manifest.artifactDir, "windows-terminal-focus.json"), {
 		taskId,
 		sessionInstanceId: initial.sessionInstanceId,
 		pid: initial.pid,
-		beforeSettingsReceipt: before,
-		afterSettingsReceipt: after,
+		afterOpenReceipt: opened,
+		afterNewTaskReceipt: afterNewTask,
+		afterSettingsReceipt: afterSettings,
 		sameRendererInput: true,
 	});
 }

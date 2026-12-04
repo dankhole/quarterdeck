@@ -6,13 +6,15 @@ Installation, launch identity, and update ownership are shared between the npm C
 
 ## Using the app
 
+Choose **File → New Task…** or press **Alt+C** (**Option+C** on macOS) to open the task composer in the main window when the current project is available and the runtime is connected. This replaces the previous bare **C** and **Cmd/Ctrl+N** shortcuts.
+
 ### Windows installation and operation
 
 Windows desktop-capable npm releases support native x64 and ARM64 Windows 10/11. Install globally (`npm install --global quarterdeck`); a local `npm install quarterdeck` only adds a project dependency. The fixed per-user app lives at `%USERPROFILE%\AppData\Local\Programs\Quarterdeck`, with a Quarterdeck Start menu shortcut. No administrator installation is required. `quarterdeck` or `quarterdeck --desktop` validates the owning global npm package and requests the installed app. A missing or mismatched app requires repair; there is no browser fallback.
 
 If npm blocks installation scripts, review the named packages with `npm install-scripts ls` and approve trusted Quarterdeck/node-pty scripts with `npm install-scripts approve quarterdeck node-pty`. A skipped Quarterdeck hook does not install an app. Run `quarterdeck desktop install` to complete or repair an available CLI's matching app, and `quarterdeck desktop status` to inspect the recorded pair. A source checkout uses `npm run link -- --desktop` to build and install an exact local pair. Standalone unpacked ZIPs deliberately refuse launch outside the managed path.
 
-Windows uses the launch environment and semicolon-separated PATH, with bundled Node first. Add agent/Git executable folders in **Settings → Runtime Environment** when needed; login-shell import is a macOS option. The menu bar is hidden by default; press Alt to show it. Menus use Ctrl shortcuts. Closing the main Windows window enters guarded Quit, including draft and live-session checks; macOS retains its hide-on-close behavior.
+Windows uses the launch environment and semicolon-separated PATH, with bundled Node first. Add agent/Git executable folders in **Settings → Runtime Environment** when needed; login-shell import is a macOS option. The menu bar is hidden by default; press Alt by itself to show it. Shortcuts that use Command on macOS generally use Ctrl on Windows. Closing the main Windows window enters guarded Quit, including draft and live-session checks; macOS retains its hide-on-close behavior.
 
 The Start menu shortcut and taskbar relaunch command use the root `Quarterdeck.exe`. Electron runs from `host/Quarterdeck.exe` under native admission. Electron's WinRT notification setup looks for a launcher with the same filename one directory above the host. The installer writes that launcher target, the host working directory, Quarterdeck's AppUserModelID, and a stable toast activator ID before the app starts so Electron preserves the shortcut. Link tracking stays disabled. Repair recognizes shortcuts retargeted to either the legacy or current host when their Quarterdeck app ID and empty arguments still match.
 

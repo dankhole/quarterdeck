@@ -1,5 +1,6 @@
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Kbd } from "@/components/ui/kbd";
 
 export function CreateTaskButton({
 	onClick,
@@ -15,16 +16,11 @@ export function CreateTaskButton({
 				className="h-11 rounded-lg shadow-sm"
 				icon={<Plus size={16} className="text-accent" />}
 				aria-label="Create task"
+				aria-keyshortcuts="Alt+C"
 				onClick={onClick}
 				disabled={disabled}
 			>
-				Create task{" "}
-				<span
-					aria-hidden
-					className="ml-auto rounded border border-border-bright bg-surface-1 px-1.5 py-0.5 text-[11px] text-text-secondary"
-				>
-					C
-				</span>
+				Create task <Kbd className="ml-auto">Alt+C</Kbd>
 			</Button>
 		</div>
 	);

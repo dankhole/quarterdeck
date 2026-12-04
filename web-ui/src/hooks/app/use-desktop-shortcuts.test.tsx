@@ -9,7 +9,7 @@ import { useDesktopApp } from "./use-desktop-app";
 vi.mock("@/runtime/runtime-environment", () => ({ getRuntimeEnvironment: vi.fn() }));
 const cases = [
 	["settings", ",", false, "settings"],
-	["new-task", "n", false, "newTask"],
+	["new-task", "c", false, "newTask"],
 	["open-project", "o", false, "openProject"],
 	["file-finder", "p", false, "fileFinder"],
 	["text-search", "f", true, "textSearch"],
@@ -95,24 +95,55 @@ describe("exclusive native shortcut delivery", () => {
 			if (!focus) throw new Error("Expected focus target");
 			focus.focus();
 			vi.clearAllMocks();
+			const modifiers = { metaKey: command !== "new-task", altKey: command === "new-task", shiftKey };
+			const event = new KeyboardEvent("keydown", {
+				key: command === "new-task" ? "ç" : key,
+				code: `Key${key.toUpperCase()}`,
+				...modifiers,
+				bubbles: true,
+				cancelable: true,
+			});
+			act(() => focus.dispatchEvent(event));
+			expect(handlers[handler]).not.toHaveBeenCalled();
+			expect(event.defaultPrevented).toBe(false);
 			act(() => {
-				focus.dispatchEvent(
-					new KeyboardEvent("keydown", {
-						key,
-						code: `Key${key.toUpperCase()}`,
-						metaKey: true,
-						shiftKey,
-						bubbles: true,
-						cancelable: true,
-					}),
-				);
 				deliver?.({ runtimeGeneration: "current", command });
-				focus.dispatchEvent(new KeyboardEvent("keyup", { key, metaKey: true, shiftKey, bubbles: true }));
+				focus.dispatchEvent(new KeyboardEvent("keyup", { key, ...modifiers, bubbles: true }));
 			});
 			expect(handlers[handler]).toHaveBeenCalledTimes(1);
 			for (const [name, action] of Object.entries(handlers))
 				if (name !== handler) expect(action).not.toHaveBeenCalled();
 		}
+	});
+	it("captures Alt+C before terminal input when the optional native command bridge is unavailable", () => {
+		act(() => root.unmount());
+		root = createRoot(container);
+		Reflect.deleteProperty(window, "quarterdeckDesktop");
+		act(() => root.render(<Harness />));
+		const terminal = container.querySelector("textarea");
+		if (!terminal) throw new Error("Expected terminal input");
+		terminal.focus();
+		const encodeTerminalInput = vi.fn((event: KeyboardEvent) => event.stopPropagation());
+		terminal.addEventListener("keydown", encodeTerminalInput);
+		for (const modifiers of [{}, { ctrlKey: true }, { metaKey: true }, { altKey: true, shiftKey: true }]) {
+			act(() => terminal.dispatchEvent(new KeyboardEvent("keydown", { key: "c", code: "KeyC", ...modifiers })));
+		}
+		expect(encodeTerminalInput).toHaveBeenCalledTimes(4);
+		expect(handlers.newTask).not.toHaveBeenCalled();
+		for (const repeat of [false, true]) {
+			const event = new KeyboardEvent("keydown", {
+				key: "ç",
+				code: "KeyC",
+				altKey: true,
+				repeat,
+				bubbles: true,
+				cancelable: true,
+			});
+			act(() => terminal.dispatchEvent(event));
+			expect(event.defaultPrevented).toBe(true);
+		}
+		expect(encodeTerminalInput).toHaveBeenCalledTimes(4);
+		expect(handlers.newTask).toHaveBeenCalledOnce();
 	});
 	it("keeps renderer shortcuts active when the optional native command bridge is unavailable", () => {
 		act(() => root.unmount());

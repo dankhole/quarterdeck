@@ -402,7 +402,7 @@ export function TaskStartAgentOnboardingCarousel({
 						</div>
 					))}
 					<p className="m-0 text-[12px] text-text-secondary">
-						Press <kbd className="rounded bg-surface-3 px-1.5 py-0.5 text-text-primary">C</kbd> to create your
+						Press <kbd className="rounded bg-surface-3 px-1.5 py-0.5 text-text-primary">Alt+C</kbd> to create your
 						first task. Worktree settings can be changed later in Settings.
 					</p>
 				</div>
