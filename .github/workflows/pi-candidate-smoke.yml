@@ -2,7 +2,7 @@ name: Pi candidate native smoke
 
 on:
   push:
-    branches: ['pi-compatibility/*']
+    branches: ['ci/pi-packaged-intel/1.8.0']
   workflow_dispatch:
     inputs:
       version:
@@ -19,6 +19,7 @@ concurrency:
 
 jobs:
   native-smoke:
+    if: github.event_name == 'workflow_dispatch'
     name: Pi candidate smoke (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
@@ -83,8 +84,8 @@ jobs:
           retention-days: 7
 
   packaged-pi-recovery:
-    name: Packaged fake Pi cold recovery (arm64)
-    runs-on: macos-15
+    name: Packaged fake Pi cold recovery (x64)
+    runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -108,11 +109,11 @@ jobs:
       - name: Build an inspection-enabled desktop candidate
         run: |
           npm run build
-          npm --prefix desktop run package -- --arch=arm64
+          npm --prefix desktop run package -- --arch=x64
       - name: Check fake Pi start and exact cold recovery in the packaged desktop
         run: |
           npm run --silent agent:desktop -- smoke \
-            --app "$PWD/desktop/out/Quarterdeck-darwin-arm64/Quarterdeck.app" --fake-pi --json
+            --app "$PWD/desktop/out/Quarterdeck-darwin-x64/Quarterdeck.app" --fake-pi --json
       - name: Upload synthetic desktop evidence
         if: always()
         uses: actions/upload-artifact@v7
