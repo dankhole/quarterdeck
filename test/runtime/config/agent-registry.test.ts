@@ -912,28 +912,31 @@ describe("agent-registry", () => {
 		},
 	);
 
-	it.each(["1.6.1", "1.7.1", "1.7.0-rc.1", "1.7.0+custom"])("rejects untested Pi release %s", async (version) => {
-		commandDiscoveryMocks.isBinaryAvailableOnPath.mockImplementation((binary: string) => binary === "pi");
-		childProcessMocks.execFile.mockImplementation((_binary: string, args: string[], ...rest: unknown[]) => {
-			const callback = readExecFileCallback(rest);
-			if (args[0] === "--version") {
-				callback(null, `${version}\n`, "");
+	it.each(["1.6.1", "1.7.1", "1.8.1", "1.8.0-rc.1", "1.8.0+custom"])(
+		"rejects untested Pi release %s",
+		async (version) => {
+			commandDiscoveryMocks.isBinaryAvailableOnPath.mockImplementation((binary: string) => binary === "pi");
+			childProcessMocks.execFile.mockImplementation((_binary: string, args: string[], ...rest: unknown[]) => {
+				const callback = readExecFileCallback(rest);
+				if (args[0] === "--version") {
+					callback(null, `${version}\n`, "");
+					return {} as ChildProcess;
+				}
+				callback(null, "", "");
 				return {} as ChildProcess;
-			}
-			callback(null, "", "");
-			return {} as ChildProcess;
-		});
+			});
 
-		const resolved = await resolveAgentCommand(createTestRuntimeConfigState({ selectedAgentId: "pi" }));
-		const response = await buildRuntimeConfigResponse(createTestRuntimeConfigState({ selectedAgentId: "pi" }));
-		const pi = response.agents.find((agent) => agent.id === "pi");
+			const resolved = await resolveAgentCommand(createTestRuntimeConfigState({ selectedAgentId: "pi" }));
+			const response = await buildRuntimeConfigResponse(createTestRuntimeConfigState({ selectedAgentId: "pi" }));
+			const pi = response.agents.find((agent) => agent.id === "pi");
 
-		expect(resolved).toBeNull();
-		expect(pi?.status).toBe("upgrade_required");
-		expect(pi?.detectedVersion).toBe(version);
-		expect(pi?.statusMessage).toContain(`Detected Pi ${version}`);
-		expect(pi?.statusMessage).toContain(`Supported Pi releases: ${SUPPORTED_PI_VERSIONS.join(", ")}.`);
-	});
+			expect(resolved).toBeNull();
+			expect(pi?.status).toBe("upgrade_required");
+			expect(pi?.detectedVersion).toBe(version);
+			expect(pi?.statusMessage).toContain(`Detected Pi ${version}`);
+			expect(pi?.statusMessage).toContain(`Supported Pi releases: ${SUPPORTED_PI_VERSIONS.join(", ")}.`);
+		},
+	);
 
 	it("disables Pi when its version cannot be determined", async () => {
 		commandDiscoveryMocks.isBinaryAvailableOnPath.mockImplementation((binary: string) => binary === "pi");
