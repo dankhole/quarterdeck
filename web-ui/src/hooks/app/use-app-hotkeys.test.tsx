@@ -84,7 +84,19 @@ describe("useAppHotkeys", () => {
 		expect(mockUseHotkeys.mock.calls.some(([shortcut]) => shortcut === "mod+b")).toBe(false);
 	});
 
-	it("does not open create task on C when create-task shortcut is disabled", async () => {
+	function dispatchCreateTaskShortcut(): KeyboardEvent {
+		const event = new KeyboardEvent("keydown", {
+			key: "c",
+			code: "KeyC",
+			altKey: true,
+			bubbles: true,
+			cancelable: true,
+		});
+		act(() => container.dispatchEvent(event));
+		return event;
+	}
+
+	it("does not consume Alt+C when create-task shortcut is disabled", async () => {
 		const handleOpenCreateTask = vi.fn();
 
 		await act(async () => {
@@ -100,16 +112,7 @@ describe("useAppHotkeys", () => {
 			);
 		});
 
-		const createTaskCall = mockUseHotkeys.mock.calls.find(([shortcut]) => shortcut === "c");
-		if (!createTaskCall || typeof createTaskCall[1] !== "function") {
-			throw new Error("Expected create task shortcut to be registered.");
-		}
-
-		act(() => {
-			const createTaskHandler = createTaskCall[1] as () => void;
-			createTaskHandler();
-		});
-
+		expect(dispatchCreateTaskShortcut().defaultPrevented).toBe(false);
 		expect(handleOpenCreateTask).not.toHaveBeenCalled();
 	});
 
@@ -130,8 +133,9 @@ describe("useAppHotkeys", () => {
 				/>,
 			),
 		);
+		expect(dispatchCreateTaskShortcut().defaultPrevented).toBe(false);
 		act(() => {
-			for (const shortcut of ["c", "mod+p", "mod+shift+f"]) {
+			for (const shortcut of ["mod+p", "mod+shift+f"]) {
 				const handler = mockUseHotkeys.mock.calls.find(([key]) => key === shortcut)?.[1];
 				if (typeof handler !== "function") throw new Error(`Missing shortcut ${shortcut}`);
 				(handler as () => void)();

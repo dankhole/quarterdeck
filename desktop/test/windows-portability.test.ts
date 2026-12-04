@@ -101,7 +101,7 @@ describe("Windows desktop portability", () => {
 			reloadWindow: vi.fn(),
 		});
 		const flattened = template.flatMap((item) => [item, ...(Array.isArray(item.submenu) ? item.submenu : [])]);
-		expect(flattened.find((item) => item.id === "desktop.newTask")?.accelerator).toBe("Ctrl+N");
+		expect(flattened.find((item) => item.id === "desktop.newTask")?.accelerator).toBe("Alt+C");
 		expect(
 			flattened.some((item) =>
 				["services", "hide", "hideOthers", "unhide", "front", "zoom"].includes(String(item.role)),

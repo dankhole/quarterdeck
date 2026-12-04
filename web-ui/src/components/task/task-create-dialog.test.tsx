@@ -1,11 +1,12 @@
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TaskCreateDialog } from "@/components/task/task-create-dialog";
+import type * as DialogComponents from "@/components/ui/dialog";
 import type { TaskImage } from "@/types";
 
-const { piModelsQuery } = vi.hoisted(() => ({ piModelsQuery: vi.fn() }));
+const { piModelsQuery, dialogFixture } = vi.hoisted(() => ({ piModelsQuery: vi.fn(), dialogFixture: { real: false } }));
 vi.mock("@/runtime/trpc-client", () => ({
 	getRuntimeTrpcClient: () => ({ runtime: { piModels: { query: piModelsQuery } } }),
 }));
@@ -14,12 +15,18 @@ vi.mock("react-hotkeys-hook", () => ({
 	useHotkeys: () => {},
 }));
 
-vi.mock("@/components/ui/dialog", () => ({
-	Dialog: ({ open, children }: { open: boolean; children: ReactNode }) => (open ? <div>{children}</div> : null),
-	DialogHeader: ({ title }: { title: string }) => <h1>{title}</h1>,
-	DialogBody: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-	DialogFooter: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-}));
+vi.mock("@/components/ui/dialog", async (importOriginal) => {
+	const real = await importOriginal<typeof DialogComponents>();
+	return {
+		...real,
+		Dialog: (props: ComponentProps<typeof real.Dialog>) =>
+			dialogFixture.real ? <real.Dialog {...props} /> : props.open ? <div>{props.children}</div> : null,
+		DialogHeader: (props: ComponentProps<typeof real.DialogHeader>) =>
+			dialogFixture.real ? <real.DialogHeader {...props} /> : <h1>{props.title}</h1>,
+		DialogBody: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+		DialogFooter: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+	};
+});
 
 vi.mock("@/components/git/branch-select-dropdown", () => ({
 	BranchSelectDropdown: ({
@@ -103,6 +110,7 @@ vi.mock("@/components/task/task-prompt-composer", () => ({
 }));
 
 interface HarnessProps {
+	open?: boolean;
 	initialPrompt: string;
 	groupBranchesByFolder?: boolean;
 	initialImages?: TaskImage[];
@@ -120,6 +128,7 @@ function createImage(id: string): TaskImage {
 }
 
 function Harness({
+	open = true,
 	initialPrompt,
 	initialImages = [],
 	groupBranchesByFolder,
@@ -133,7 +142,7 @@ function Harness({
 	const [createFeatureBranch, setCreateFeatureBranch] = useState(false);
 	return (
 		<TaskCreateDialog
-			open
+			open={open}
 			onOpenChange={() => {}}
 			prompt={prompt}
 			onPromptChange={setPrompt}
@@ -236,6 +245,7 @@ describe("TaskCreateDialog", () => {
 	let previousActEnvironment: boolean | undefined;
 
 	beforeEach(() => {
+		dialogFixture.real = false;
 		localStorage.clear();
 		piModelsQuery.mockReset().mockRejectedValue(new Error("No procedure found on older runtime"));
 		previousActEnvironment = (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean })
@@ -258,6 +268,25 @@ describe("TaskCreateDialog", () => {
 				previousActEnvironment;
 		}
 		localStorage.clear();
+	});
+
+	it("returns focus to the terminal after closing a triggerless dialog", async () => {
+		dialogFixture.real = true;
+		const render = (open: boolean) => (
+			<>
+				<textarea aria-label="Terminal input" />
+				<Harness open={open} initialPrompt="" />
+			</>
+		);
+		await act(async () => root.render(render(false)));
+		const terminal = container.querySelector("textarea");
+		terminal?.focus();
+		expect(document.activeElement).toBe(terminal);
+		await act(async () => root.render(render(true)));
+		const dialog = document.querySelector('[role="dialog"]');
+		expect(dialog?.contains(document.activeElement)).toBe(true);
+		await act(async () => root.render(render(false)));
+		await vi.waitFor(() => expect(document.activeElement).toBe(terminal));
 	});
 
 	it.each(["ctrlKey", "metaKey"] as const)("creates multiple tasks once with %s+Enter", async (modifier) => {

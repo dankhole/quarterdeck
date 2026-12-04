@@ -82,6 +82,28 @@ describe("native menus", () => {
 			false,
 		);
 	});
+	it.each(["darwin", "win32"] as const)("assigns Alt+C only to New Task on %s", (platform) => {
+		const dispatch = vi.fn();
+		const flattened = items(
+			desktopMenuTemplate({
+				platform,
+				appName: "Quarterdeck",
+				productReady: true,
+				runtimeConnected: true,
+				availableCommands: ["new-task"],
+				updateGuidanceAvailable: false,
+				dispatch,
+				showUpdateGuidance: vi.fn(),
+				reloadWindow: vi.fn(),
+			}),
+		);
+		const matches = flattened.filter((item) => item.accelerator === "Alt+C");
+		expect(matches).toHaveLength(1);
+		expect(matches[0]).toMatchObject({ id: "desktop.newTask", enabled: true });
+		if (platform === "win32") expect(flattened.some((item) => /&c/iu.test(item.label ?? ""))).toBe(false);
+		matches[0]?.click?.({} as Electron.MenuItem, {} as Electron.BrowserWindow, {} as Electron.KeyboardEvent);
+		expect(dispatch).toHaveBeenCalledExactlyOnceWith("new-task");
+	});
 	it("routes Settings once without synthesizing a renderer keyboard event", () => {
 		const dispatch = vi.fn();
 		const template = desktopMenuTemplate({

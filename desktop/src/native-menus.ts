@@ -61,7 +61,7 @@ export function desktopMenuTemplate(actions: DesktopMenuActions): MenuItemConstr
 			label: "File",
 			submenu: [
 				command("desktop.addProject", "Add Project…", "open-project", "Cmd+O"),
-				command("desktop.newTask", "New Task…", "new-task", "Cmd+N"),
+				command("desktop.newTask", "New Task…", "new-task", "Alt+C"),
 				{ type: "separator" },
 				{
 					id: "desktop.restartRuntime",
@@ -131,7 +131,7 @@ export function desktopMenuTemplate(actions: DesktopMenuActions): MenuItemConstr
 		},
 	];
 	if (mac) return template;
-	// Windows keeps application actions under File and uses Ctrl accelerators.
+	// Windows keeps application actions under File and translates Cmd accelerators to Ctrl.
 	const applicationMenu = template.shift();
 	const file = template.find((item) => item.label === "File");
 	const applicationItems = applicationMenu && Array.isArray(applicationMenu.submenu) ? applicationMenu.submenu : [];

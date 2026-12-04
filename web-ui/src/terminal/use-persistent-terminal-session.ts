@@ -39,19 +39,6 @@ export interface UsePersistentTerminalSessionResult {
 	stopTerminal: () => Promise<void>;
 }
 
-function clearMountedTerminal(
-	terminalRef: MutableRefObject<TaskTerminalHandle | null>,
-	previousSessionRef: MutableRefObject<{
-		projectId: string;
-		taskId: string;
-		sessionStartedAt: number | null;
-	} | null>,
-): void {
-	terminalRef.current?.hide();
-	terminalRef.current = null;
-	previousSessionRef.current = null;
-}
-
 export function usePersistentTerminalSession({
 	taskId,
 	projectId,
@@ -77,11 +64,7 @@ export function usePersistentTerminalSession({
 		onConnectionReady,
 		onExit,
 	});
-	const previousSessionRef = useRef<{
-		projectId: string;
-		taskId: string;
-		sessionStartedAt: number | null;
-	} | null>(null);
+	const previousAgentStartRef = useRef<number | null | undefined>(undefined);
 	const [lastError, setLastError] = useState<string | null>(null);
 	const [isLoading, setIsLoading] = useState(true);
 	const [isContentPending, setIsContentPending] = useState(false);
@@ -93,8 +76,8 @@ export function usePersistentTerminalSession({
 	};
 
 	// Appearance changes update the mounted viewer without replacing its sockets.
-	const shellAppearanceRef = useRef({ cursorColor, terminalBackgroundColor });
-	shellAppearanceRef.current = { cursorColor, terminalBackgroundColor };
+	const appearanceRef = useRef({ cursorColor, terminalBackgroundColor });
+	appearanceRef.current = { cursorColor, terminalBackgroundColor };
 
 	// The attachment controller reconnects on native PTY identity changes.
 	// Replacing the viewer here races initial shell startup and replays autofocus.
@@ -113,7 +96,7 @@ export function usePersistentTerminalSession({
 		if (!container) {
 			return;
 		}
-		const { cursorColor, terminalBackgroundColor } = shellAppearanceRef.current;
+		const { cursorColor, terminalBackgroundColor } = appearanceRef.current;
 		const terminal = ensureDedicatedTerminal({
 			taskId,
 			projectId,
@@ -163,20 +146,11 @@ export function usePersistentTerminalSession({
 		setIsContentPending(false);
 
 		// Shared task terminals are the pooled agent-terminal path.
-		if (!enabled) {
+		if (!enabled || !projectId) {
 			releaseTaskTerminal(taskId);
-			clearMountedTerminal(terminalRef, previousSessionRef);
-			setLastError(null);
+			setLastError(enabled ? "No project selected." : null);
 			setIsLoading(false);
 			setIsStopping(false);
-			return;
-		}
-
-		if (!projectId) {
-			releaseTaskTerminal(taskId);
-			clearMountedTerminal(terminalRef, previousSessionRef);
-			setLastError("No project selected.");
-			setIsLoading(false);
 			return;
 		}
 		const container = containerRef.current;
@@ -187,26 +161,7 @@ export function usePersistentTerminalSession({
 		// Ensure pooled task terminals are staged in this container.
 		stageTaskTerminalContainer(container);
 
-		const previousSession = previousSessionRef.current;
-		const didSessionRestart =
-			previousSession !== null &&
-			previousSession.projectId === projectId &&
-			previousSession.taskId === taskId &&
-			previousSession.sessionStartedAt !== sessionStartedAt;
-
 		const terminal = acquireTaskTerminal(taskId, projectId);
-		if (didSessionRestart) {
-			terminal.reset();
-			// The control socket can observe the new pid/startedAt and finish its
-			// reconnect restore before this React effect runs. Resetting afterward
-			// would then erase the authoritative snapshot and leave the task pane
-			// blank. Requesting a restore here is safe
-			// in either order: the socket manager queues it behind an in-flight
-			// restore, sends it after one already completed, or the reconnect's
-			// upcoming initial restore supplies the same snapshot.
-			terminal.requestRestore();
-		}
-		previousSessionRef.current = { projectId, taskId, sessionStartedAt };
 		terminalRef.current = terminal;
 		setLastError(null);
 		setIsLoading(true);
@@ -225,15 +180,43 @@ export function usePersistentTerminalSession({
 				callbackRef.current.onExit?.(exitTaskId, exitCode);
 			},
 		});
-		terminal.show({ cursorColor, terminalBackgroundColor }, { autoFocus, isVisible });
 		return () => {
 			unsubscribe();
 			terminal.hide();
+			previousAgentStartRef.current = undefined;
 			if (terminalRef.current === terminal) {
 				terminalRef.current = null;
 			}
 		};
-	}, [autoFocus, cursorColor, enabled, isVisible, sessionStartedAt, taskId, terminalBackgroundColor, projectId]);
+	}, [enabled, projectId, taskId]);
+
+	useEffect(() => {
+		if (!isDedicatedTerminalTaskId(taskId)) {
+			terminalRef.current?.show(appearanceRef.current, { autoFocus, isVisible });
+		}
+	}, [autoFocus, enabled, isVisible, projectId, taskId]);
+
+	useEffect(() => {
+		if (!isDedicatedTerminalTaskId(taskId)) {
+			terminalRef.current?.setAppearance({ cursorColor, terminalBackgroundColor });
+		}
+	}, [cursorColor, taskId, terminalBackgroundColor]);
+
+	useEffect(() => {
+		const terminal = terminalRef.current;
+		if (!terminal || isDedicatedTerminalTaskId(taskId)) {
+			return;
+		}
+		const previousStart = previousAgentStartRef.current;
+		previousAgentStartRef.current = sessionStartedAt;
+		if (previousStart !== undefined && previousStart !== sessionStartedAt) {
+			// The socket may already have restored the replacement PTY. Follow a
+			// late React reset with an authoritative restore, without hiding the
+			// viewer or replaying its activation autofocus.
+			terminal.reset();
+			terminal.requestRestore();
+		}
+	}, [enabled, projectId, sessionStartedAt, taskId]);
 
 	useEffect(() => {
 		if (!projectId || !sessionInstanceId || !enabled || (isDedicatedTerminalTaskId(taskId) && !isVisible)) {
