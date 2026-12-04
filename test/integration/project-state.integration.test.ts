@@ -31,7 +31,6 @@ function createBoard(title: string): RuntimeBoardData {
 				title: "Review",
 				cards: [
 					{
-						unstarted: true,
 						id: "task-1",
 						colorIndex: 0,
 						title: null,
@@ -95,7 +94,7 @@ describe("project-state integration", { concurrent: false }, () => {
 		});
 	});
 
-	it("migrates legacy Backlog cards into Review without relabeling already started cards", async () => {
+	it("folds disk-only Backlog into Review and drops retired card fields", async () => {
 		await withTemporaryHome(async () => {
 			const { path: projectPath, cleanup } = createTempDir("quarterdeck-backlog-migration-");
 			try {
@@ -103,6 +102,7 @@ describe("project-state integration", { concurrent: false }, () => {
 				const context = await loadProjectContext(projectPath);
 				const card = {
 					id: "queued",
+					colorIndex: 0,
 					title: "Queued",
 					prompt: "Later",
 					baseRef: "main",
@@ -116,8 +116,8 @@ describe("project-state integration", { concurrent: false }, () => {
 						columns: [
 							{ id: "backlog", title: "Backlog", cards: [card] },
 							{ id: "in_progress", title: "In Progress", cards: [] },
-							{ id: "review", title: "Review", cards: [{ ...card, id: "finished" }] },
-							{ id: "trash", title: "Trash", cards: [] },
+							{ id: "review", title: "Review", cards: [{ ...card, id: "finished", unstarted: false }] },
+							{ id: "trash", title: "Trash", cards: [{ ...card, id: "trashed", unstarted: true }] },
 						],
 						dependencies: [{ id: "dependency", fromTaskId: "queued", toTaskId: "finished", createdAt: 1 }],
 					}),
@@ -126,10 +126,11 @@ describe("project-state integration", { concurrent: false }, () => {
 				expect(loaded.board).not.toHaveProperty("dependencies");
 				expect(loaded.board.columns.map((column) => column.id)).toEqual(["in_progress", "review", "trash"]);
 				const cards = loaded.board.columns.find((column) => column.id === "review")?.cards;
-				expect(cards?.map((card) => [card.id, card.unstarted])).toEqual([
-					["finished", undefined],
-					["queued", true],
+				expect(cards).toEqual([{ ...card, id: "finished" }, card]);
+				expect(loaded.board.columns.find((column) => column.id === "trash")?.cards).toEqual([
+					{ ...card, id: "trashed" },
 				]);
+				expect(loaded.revision).toBe(0);
 				await saveProjectState(projectPath, {
 					board: loaded.board,
 					sessions: loaded.sessions,
@@ -137,6 +138,7 @@ describe("project-state integration", { concurrent: false }, () => {
 				});
 				expect(readFileSync(join(context.statePath, "board.json"), "utf8")).not.toContain('"backlog"');
 				expect(readFileSync(join(context.statePath, "board.json"), "utf8")).not.toContain('"dependencies"');
+				expect(readFileSync(join(context.statePath, "board.json"), "utf8")).not.toContain('"unstarted"');
 			} finally {
 				cleanup();
 			}
@@ -498,7 +500,6 @@ describe("project-state integration", { concurrent: false }, () => {
 									title: "Review",
 									cards: [
 										{
-											unstarted: true,
 											prompt: "Missing ID and baseRef",
 											createdAt: Date.now(),
 											updatedAt: Date.now(),

@@ -12,7 +12,6 @@ function fixture() {
 	const card = {
 		id: "board-id",
 		title: "Review card",
-		unstarted: true,
 		prompt: "secret prompt",
 		baseRef: "private-branch",
 		createdAt: 1,
@@ -86,7 +85,7 @@ describe("companion runtime adapter", () => {
 					title: "Review card",
 					columnId: "review",
 					indicator: null,
-					state: "unstarted",
+					state: "review",
 					preview: null,
 					sessionInstanceId: null,
 					canStart: true,
@@ -107,9 +106,12 @@ describe("companion runtime adapter", () => {
 		});
 		f.state.sessions[card.id] = summary;
 		const task = async () => (await f.snapshot()).tasks[0];
-		expect(await task()).toMatchObject({ columnId: "review", state: "unstarted", indicator: null });
-		card.unstarted = false;
-		expect(await task()).toMatchObject({ columnId: "review", state: "needs_input", indicator: "approval_required" });
+		expect(await task()).toMatchObject({
+			columnId: "review",
+			state: "needs_input",
+			indicator: "approval_required",
+			canStart: false,
+		});
 		column.id = "in_progress";
 		expect(await task()).toMatchObject({ columnId: "in_progress", indicator: "approval_required" });
 		delete f.state.sessions[card.id];
@@ -117,7 +119,6 @@ describe("companion runtime adapter", () => {
 	});
 	it("uses current progress then the latest completed response, bounded to 500 characters", async () => {
 		const f = fixture();
-		f.state.board.columns[0].cards[0].unstarted = false;
 		const summary = runtimeTaskSessionSummarySchema.parse({
 			taskId: "board-id",
 			sessionInstanceId: "instance",
@@ -158,6 +159,22 @@ describe("companion runtime adapter", () => {
 		summary.sessionInstanceId = "replacement";
 		await expect(f.adapter.action("saved", req)).rejects.toThrow();
 		expect(f.execute).toHaveBeenCalledTimes(1);
+	});
+	it("never restarts an existing chat or exposes the previous incarnation of a card", async () => {
+		const f = fixture();
+		const req = await f.startRequest();
+		const card = f.state.board.columns[0].cards[0];
+		f.state.sessions[card.id] = createTestTaskSessionSummary({
+			taskId: card.id,
+			taskCreatedAt: card.createdAt,
+			resumeSessionId: "saved-chat",
+			completedResponses: [{ text: "Earlier response", sessionIndex: 0, capturedAt: 1 }],
+		});
+		expect((await f.snapshot()).tasks[0]).toMatchObject({ canStart: false, preview: "Earlier response" });
+		await expect(f.adapter.action("saved", req)).rejects.toThrow();
+		expect(f.execute).not.toHaveBeenCalled();
+		card.createdAt++;
+		expect((await f.snapshot()).tasks[0]).toMatchObject({ canStart: true, preview: null, sessionInstanceId: null });
 	});
 	it("routes an exact-revision start and replays only matching durable commands without leaking service output", async () => {
 		const f = fixture();

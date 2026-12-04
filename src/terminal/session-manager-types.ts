@@ -102,6 +102,7 @@ export interface ProviderHookReplayBoundary {
 
 export interface StartTaskSessionRequest {
 	taskId: string;
+	taskCreatedAt?: number;
 	launchOperationId?: string;
 	agentId: AgentAdapterLaunchInput["agentId"];
 	binary: string;

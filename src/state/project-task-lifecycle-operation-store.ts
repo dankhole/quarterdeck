@@ -90,9 +90,21 @@ function getColumns(command: RuntimeTaskLifecycleCommand): {
 	}
 }
 
-export function fingerprintTaskLifecycleCommand(command: RuntimeTaskLifecycleCommand): string {
+function fingerprintLifecyclePayload(command: object): string {
 	const semanticCommand = { ...command, cols: undefined, rows: undefined };
 	return createHash("sha256").update(JSON.stringify(semanticCommand)).digest("hex");
+}
+
+export function fingerprintTaskLifecycleCommand(command: RuntimeTaskLifecycleCommand): string {
+	return fingerprintLifecyclePayload(command);
+}
+
+function matchesLegacyBacklogTrashFingerprint(command: RuntimeTaskLifecycleCommand, fingerprint: string): boolean {
+	return (
+		command.kind === "trash" &&
+		command.sourceColumnId === "review" &&
+		fingerprintLifecyclePayload({ ...command, sourceColumnId: "backlog" }) === fingerprint
+	);
 }
 
 async function readJournal(scope: ProjectBoardCommandScope): Promise<OperationJournal> {
@@ -107,8 +119,8 @@ async function readJournal(scope: ProjectBoardCommandScope): Promise<OperationJo
 		throw error;
 	}
 	try {
-		const migratedCommandIds = new Set<string>();
-		// Revive each operation after its command so only affected legacy fingerprints change.
+		// Normalize old columns for runtime execution without touching fingerprints.
+		// In particular, terminal commands may have been compacted since hashing.
 		const migrated: unknown = JSON.parse(raw, (_key, value: unknown) => {
 			if (typeof value !== "object" || value === null || !("operationId" in value) || !("command" in value))
 				return value;
@@ -117,23 +129,18 @@ async function readJournal(scope: ProjectBoardCommandScope): Promise<OperationJo
 			if (
 				typeof command === "object" &&
 				command !== null &&
+				"kind" in command &&
+				command.kind === "trash" &&
 				"sourceColumnId" in command &&
 				command.sourceColumnId === "backlog"
 			) {
 				operation.command = { ...command, sourceColumnId: "review" };
-				if (typeof operation.operationId === "string") migratedCommandIds.add(operation.operationId);
 			}
 			if (operation.sourceColumnId === "backlog") operation.sourceColumnId = "review";
 			if (operation.targetColumnId === "backlog") operation.targetColumnId = "review";
 			return operation;
 		});
-		const journal = operationJournalSchema.parse(migrated);
-		for (const operation of journal.operations) {
-			if (migratedCommandIds.has(operation.operationId)) {
-				operation.fingerprint = fingerprintTaskLifecycleCommand(operation.command);
-			}
-		}
-		return journal;
+		return operationJournalSchema.parse(migrated);
 	} catch (error) {
 		const backupPath = `${path}.corrupt-${Date.now()}`;
 		let persistedBackupPath: string | null = null;
@@ -211,6 +218,18 @@ export async function assertTaskPinsAllowedUnderLock(
 	}
 }
 
+/** Caller must hold the project directory lock shared with lifecycle begin/finish. */
+export async function hasPendingTaskLifecycleUnderLock(
+	scope: ProjectBoardCommandScope,
+	task: { id: string; createdAt: number },
+): Promise<boolean> {
+	const journal = await readJournal(scope);
+	return journal.operations.some(
+		(operation) =>
+			operation.status === "pending" && operation.taskId === task.id && operation.taskCreatedAt === task.createdAt,
+	);
+}
+
 export class ProjectTaskLifecycleOperationStore {
 	async begin(
 		scope: ProjectBoardCommandScope,
@@ -222,7 +241,10 @@ export class ProjectTaskLifecycleOperationStore {
 			const journal = await readJournal(scope);
 			const existing = journal.operations.find((candidate) => candidate.operationId === command.operationId);
 			if (existing) {
-				if (existing.fingerprint !== fingerprint) {
+				if (
+					existing.fingerprint !== fingerprint &&
+					!matchesLegacyBacklogTrashFingerprint(command, existing.fingerprint)
+				) {
 					throw new ProjectTaskLifecycleIdentityConflictError(command.operationId);
 				}
 				return { operation: existing, replayed: true };

@@ -3,13 +3,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { showAppToast } from "@/components/app-toaster";
 import { isBranchRefValid } from "@/hooks/board/task-editor";
 import {
-	createEmptyTaskEditDraft,
 	createResetTaskCreateDraft,
 	createTaskEditDraft,
 	createTaskOnBoard,
 	createTasksOnBoard,
-	saveEditedTaskToBoard,
 } from "@/hooks/board/task-editor-drafts";
+import type { SubmitTaskPromptEdit } from "@/hooks/project/use-project-sync";
 import { usePreferenceStorageEffect } from "@/hooks/settings/use-preference-storage-effect";
 import { getRuntimeTrpcClient } from "@/runtime/trpc-client";
 import type { RuntimeAgentId, RuntimeClaudeOptions, RuntimeCodexOptions, RuntimePiOptions } from "@/runtime/types";
@@ -31,7 +30,14 @@ interface UseTaskEditorInput {
 	fallbackTaskAgentId: RuntimeAgentId;
 	availableTaskAgentIds?: readonly RuntimeAgentId[] | null;
 	setSelectedTaskId: Dispatch<SetStateAction<string | null>>;
-	queueTaskStartAfterEdit?: (taskId: string) => void;
+	submitTaskPromptEdit?: SubmitTaskPromptEdit;
+	startAcceptedTaskEdit?: (edit: TaskEditScope, acceptedRevision: number) => Promise<unknown>;
+}
+
+interface TaskEditScope {
+	projectId: string;
+	taskId: string;
+	taskCreatedAt: number;
 }
 
 interface OpenEditTaskOptions {
@@ -106,14 +112,14 @@ export interface UseTaskEditorResult {
 	setEditTaskPrompt: Dispatch<SetStateAction<string>>;
 	editTaskImages: TaskImage[];
 	setEditTaskImages: Dispatch<SetStateAction<TaskImage[]>>;
-	editTaskBranchRef: string;
-	setEditTaskBranchRef: Dispatch<SetStateAction<string>>;
+	editTaskBaseRef: string;
+	setEditTaskBaseRef: (baseRef: string) => void;
 	handleOpenCreateTask: () => void;
 	handleCancelCreateTask: () => void;
 	handleOpenEditTask: (task: BoardCard, options?: OpenEditTaskOptions) => void;
 	handleCancelEditTask: () => void;
-	handleSaveEditedTask: () => string | null;
-	handleSaveAndStartEditedTask: () => void;
+	handleSaveEditedTask: () => Promise<string | null>;
+	handleSaveAndStartEditedTask: () => Promise<void>;
 	handleCreateTask: (options?: CreateTaskOptions) => string | null;
 	handleCreateTasks: (prompts: string[], options?: CreateTaskOptions) => string[];
 	prepareCreateTaskForLifecycle: (options?: CreateTaskOptions) => PreparedTaskCreation | null;
@@ -132,7 +138,8 @@ export function useTaskEditor({
 	fallbackTaskAgentId,
 	availableTaskAgentIds,
 	setSelectedTaskId,
-	queueTaskStartAfterEdit,
+	submitTaskPromptEdit,
+	startAcceptedTaskEdit,
 }: UseTaskEditorInput): UseTaskEditorResult {
 	const inSessionRememberedTaskAgentIdRef = useRef<RuntimeAgentId | null>(null);
 	const getDefaultTaskAgentId = useCallback(
@@ -161,10 +168,25 @@ export function useTaskEditor({
 	const [createFeatureBranch, setCreateFeatureBranch] = useState(false);
 	const [branchName, setBranchName] = useState("");
 	const [newTaskBranchRef, setNewTaskBranchRef] = useState("");
-	const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+	const [editingTask, setEditingTask] = useState<TaskEditScope | null>(null);
 	const [editTaskPrompt, setEditTaskPrompt] = useState("");
 	const [editTaskImages, setEditTaskImages] = useState<TaskImage[]>([]);
-	const [editTaskBranchRef, setEditTaskBranchRef] = useState("");
+	const [editBaseRef, setEditBaseRef] = useState<{ original: string; selected?: string } | null>(null);
+	const editingTaskRef = useRef<TaskEditScope | null>(null);
+	const latestEditViewRef = useRef({ currentProjectId, board, readOnly, editTaskPrompt, editTaskImages, editBaseRef });
+	latestEditViewRef.current = { currentProjectId, board, readOnly, editTaskPrompt, editTaskImages, editBaseRef };
+	const setEditTaskBaseRef = useCallback((selected: string) => {
+		setEditBaseRef((current) => (current ? { ...current, selected } : current));
+	}, []);
+	const savingTaskRef = useRef<TaskEditScope | null>(null);
+
+	const handleCancelEditTask = useCallback(() => {
+		editingTaskRef.current = null;
+		setEditingTask(null);
+		setEditTaskPrompt("");
+		setEditTaskImages([]);
+		setEditBaseRef(null);
+	}, []);
 
 	const resolvedDefaultTaskBranchRef = folderOnly ? "" : defaultTaskBranchRef;
 	const resolvedDefaultUseWorktree = !folderOnly && defaultUseWorktree;
@@ -225,27 +247,15 @@ export function useTaskEditor({
 	}, [newTaskUseWorktree, createFeatureBranch]);
 
 	useEffect(() => {
-		if (!editingTaskId) {
-			return;
-		}
-		if (isBranchRefValid(editTaskBranchRef, createTaskBranchOptions)) {
-			return;
-		}
-		setEditTaskBranchRef(resolvedDefaultTaskBranchRef);
-	}, [createTaskBranchOptions, editTaskBranchRef, editingTaskId, resolvedDefaultTaskBranchRef]);
-
-	useEffect(() => {
-		if (!editingTaskId) {
-			return;
-		}
-		const selection = findCardSelection(board, editingTaskId);
-		if (selection?.column.id !== "review" || !selection.card.unstarted) {
-			setEditingTaskId(null);
-			setEditTaskPrompt("");
-			setEditTaskImages([]);
-			setEditTaskBranchRef("");
-		}
-	}, [board, editingTaskId]);
+		if (!editingTask) return;
+		const selection = findCardSelection(board, editingTask.taskId);
+		if (
+			editingTask.projectId !== currentProjectId ||
+			selection?.column.id !== "review" ||
+			selection.card.createdAt !== editingTask.taskCreatedAt
+		)
+			handleCancelEditTask();
+	}, [board, currentProjectId, editingTask, handleCancelEditTask]);
 
 	const handleBranchNameEdit = useCallback((value: string) => {
 		setBranchName(value);
@@ -275,10 +285,7 @@ export function useTaskEditor({
 	}, [currentProjectId, newTaskPrompt, readOnly]);
 
 	const handleOpenCreateTask = useCallback(() => {
-		if (readOnly) return;
-		setEditingTaskId(null);
-		setEditTaskPrompt("");
-		setEditTaskImages([]);
+		if (readOnly || editingTaskRef.current) return;
 		const resetCreateDraft = createResetTaskCreateDraft(
 			resolvedDefaultTaskBranchRef,
 			getDefaultTaskAgentId(),
@@ -316,9 +323,9 @@ export function useTaskEditor({
 
 	const handleOpenEditTask = useCallback(
 		(task: BoardCard, options?: OpenEditTaskOptions) => {
-			if (readOnly) return;
+			if (readOnly || !currentProjectId) return;
 			const selection = findCardSelection(board, task.id);
-			if (selection?.column.id !== "review" || !selection.card.unstarted) return;
+			if (selection?.column.id !== "review" || selection.card.createdAt !== task.createdAt) return;
 			if (!options?.preserveDetailSelection) {
 				setSelectedTaskId(null);
 			}
@@ -328,63 +335,87 @@ export function useTaskEditor({
 			setIsInlineTaskCreateOpen(false);
 			setNewTaskPrompt("");
 			setNewTaskImages([]);
-			const editDraft = createTaskEditDraft(task, resolvedDefaultTaskBranchRef);
-			setEditingTaskId(editDraft.editingTaskId);
+			const scope = { projectId: currentProjectId, taskId: task.id, taskCreatedAt: task.createdAt };
+			const editDraft = createTaskEditDraft(selection.card);
+			editingTaskRef.current = scope;
+			setEditingTask(scope);
 			setEditTaskPrompt(editDraft.prompt);
 			setEditTaskImages(editDraft.images);
-			setEditTaskBranchRef(editDraft.branchRef);
+			setEditBaseRef({ original: selection.card.baseRef });
 		},
-		[board, readOnly, resolvedDefaultTaskBranchRef, setSelectedTaskId],
+		[board, currentProjectId, readOnly, setSelectedTaskId],
 	);
 
-	const handleCancelEditTask = useCallback(() => {
-		const emptyEditDraft = createEmptyTaskEditDraft();
-		setEditingTaskId(emptyEditDraft.editingTaskId);
-		setEditTaskPrompt(emptyEditDraft.prompt);
-		setEditTaskImages(emptyEditDraft.images);
-		setEditTaskBranchRef(emptyEditDraft.branchRef);
-	}, []);
+	const saveTaskEdit = useCallback(
+		async (start: boolean): Promise<string | null> => {
+			const scope = editingTaskRef.current;
+			const prompt = editTaskPrompt.trim();
+			if (
+				!scope ||
+				scope.projectId !== currentProjectId ||
+				!prompt ||
+				readOnly ||
+				!submitTaskPromptEdit ||
+				savingTaskRef.current === scope
+			)
+				return null;
+			savingTaskRef.current = scope;
+			try {
+				const baseRef = editBaseRef?.selected;
+				const acceptedRevision = await submitTaskPromptEdit({
+					...scope,
+					prompt,
+					images: editTaskImages,
+					...(editBaseRef && baseRef && baseRef !== editBaseRef.original
+						? { baseRefChange: { expected: editBaseRef.original, value: baseRef } }
+						: {}),
+				});
+				if (acceptedRevision === null) return null;
+				const latest = latestEditViewRef.current;
+				const selection = findCardSelection(latest.board, scope.taskId);
+				if (
+					editingTaskRef.current !== scope ||
+					latest.currentProjectId !== scope.projectId ||
+					latest.readOnly ||
+					selection?.column.id !== "review" ||
+					selection.card.createdAt !== scope.taskCreatedAt
+				)
+					return scope.taskId;
+				if (
+					latest.editTaskPrompt !== editTaskPrompt ||
+					latest.editTaskImages !== editTaskImages ||
+					latest.editBaseRef !== editBaseRef
+				) {
+					// Preserve additional typing/selection, but compare the next save
+					// against the base ref that this acknowledgement just committed.
+					if (editBaseRef && baseRef && baseRef !== editBaseRef.original) {
+						setEditBaseRef((current) => (current ? { ...current, original: baseRef } : current));
+					}
+					return scope.taskId;
+				}
+				handleCancelEditTask();
+				if (start) await startAcceptedTaskEdit?.(scope, acceptedRevision);
+				return scope.taskId;
+			} finally {
+				if (savingTaskRef.current === scope) savingTaskRef.current = null;
+			}
+		},
+		[
+			currentProjectId,
+			editBaseRef,
+			editTaskImages,
+			editTaskPrompt,
+			handleCancelEditTask,
+			readOnly,
+			startAcceptedTaskEdit,
+			submitTaskPromptEdit,
+		],
+	);
 
-	const handleSaveEditedTask = useCallback((): string | null => {
-		if (readOnly) return null;
-		const { board: nextBoard, savedTaskId } = saveEditedTaskToBoard({
-			board,
-			editingTaskId,
-			prompt: editTaskPrompt,
-			images: editTaskImages,
-			branchRef: editTaskBranchRef,
-			defaultBranchRef: resolvedDefaultTaskBranchRef,
-			folderOnly,
-		});
-		if (!savedTaskId) {
-			return null;
-		}
-		setBoard(nextBoard);
-		const emptyEditDraft = createEmptyTaskEditDraft();
-		setEditingTaskId(emptyEditDraft.editingTaskId);
-		setEditTaskPrompt(emptyEditDraft.prompt);
-		setEditTaskImages(emptyEditDraft.images);
-		setEditTaskBranchRef(emptyEditDraft.branchRef);
-		return savedTaskId;
-	}, [
-		board,
-		folderOnly,
-		editTaskBranchRef,
-		editTaskPrompt,
-		editTaskImages,
-		editingTaskId,
-		readOnly,
-		resolvedDefaultTaskBranchRef,
-		setBoard,
-	]);
-
-	const handleSaveAndStartEditedTask = useCallback(() => {
-		const taskId = handleSaveEditedTask();
-		if (!taskId) {
-			return;
-		}
-		queueTaskStartAfterEdit?.(taskId);
-	}, [handleSaveEditedTask, queueTaskStartAfterEdit]);
+	const handleSaveEditedTask = useCallback(() => saveTaskEdit(false), [saveTaskEdit]);
+	const handleSaveAndStartEditedTask = useCallback(async () => {
+		await saveTaskEdit(true);
+	}, [saveTaskEdit]);
 
 	const resetCreateEditorAfterSubmit = useCallback(
 		(options?: CreateTaskOptions) => {
@@ -537,22 +568,24 @@ export function useTaskEditor({
 		setNewTaskPiOptions(undefined);
 		setNewTaskClaudeOptions(undefined);
 		setIsInlineTaskCreateOpen(false);
-		const emptyEditDraft = createEmptyTaskEditDraft();
+		handleCancelEditTask();
 		const resetCreateDraft = createResetTaskCreateDraft(
 			resolvedDefaultTaskBranchRef,
 			getDefaultTaskAgentId(),
 			resolvedDefaultUseWorktree,
 		);
-		setEditingTaskId(emptyEditDraft.editingTaskId);
-		setEditTaskPrompt(emptyEditDraft.prompt);
-		setEditTaskImages(emptyEditDraft.images);
-		setEditTaskBranchRef(emptyEditDraft.branchRef);
 		setNewTaskImages(resetCreateDraft.images);
 		resetNewTaskAgentId(resetCreateDraft.agentId);
 		setNewTaskUseWorktree(resetCreateDraft.useWorktree);
 		setCreateFeatureBranch(resetCreateDraft.createFeatureBranch);
 		setBranchName(resetCreateDraft.branchName);
-	}, [getDefaultTaskAgentId, resetNewTaskAgentId, resolvedDefaultTaskBranchRef, resolvedDefaultUseWorktree]);
+	}, [
+		getDefaultTaskAgentId,
+		handleCancelEditTask,
+		resetNewTaskAgentId,
+		resolvedDefaultTaskBranchRef,
+		resolvedDefaultUseWorktree,
+	]);
 
 	return {
 		isInlineTaskCreateOpen: !readOnly && isInlineTaskCreateOpen,
@@ -578,13 +611,13 @@ export function useTaskEditor({
 		isGeneratingBranchName,
 		newTaskBranchRef,
 		setNewTaskBranchRef,
-		editingTaskId: readOnly ? null : editingTaskId,
+		editingTaskId: !readOnly && editingTask && editingTask.projectId === currentProjectId ? editingTask.taskId : null,
 		editTaskPrompt,
 		setEditTaskPrompt,
 		editTaskImages,
 		setEditTaskImages,
-		editTaskBranchRef,
-		setEditTaskBranchRef,
+		editTaskBaseRef: editBaseRef?.selected ?? (editBaseRef?.original || resolvedDefaultTaskBranchRef),
+		setEditTaskBaseRef,
 		handleOpenCreateTask,
 		handleCancelCreateTask,
 		handleOpenEditTask,

@@ -15,6 +15,7 @@ import {
 	deriveTaskIndicatorState,
 	normalizeDiagnosticErrorClass,
 } from "../core";
+import { sessionSummaryMatchesTask } from "../core/api/task-indicators";
 import type { RuntimeDiagnostics } from "../diagnostics";
 import type { ProjectBoardCommandService } from "../state";
 import { loadProjectState } from "../state";
@@ -168,10 +169,12 @@ export async function hasActiveSharedCheckoutTask(projectPath: string): Promise<
 		.filter((col) => activeColumnIds.has(col.id))
 		.some((col) =>
 			col.cards.some((card) => {
-				const isSharedCheckout = card.workingDirectory
-					? isProjectCheckoutCwd(projectPath, card.workingDirectory)
-					: card.useWorktree === false;
-				return !card.unstarted && isSharedCheckout;
+				if (card.workingDirectory) return isProjectCheckoutCwd(projectPath, card.workingDirectory);
+				const session = state.sessions?.[card.id];
+				if (session && sessionSummaryMatchesTask(card, session) && session.sessionLaunchPath) {
+					return isProjectCheckoutCwd(projectPath, session.sessionLaunchPath);
+				}
+				return col.id === "in_progress" && card.useWorktree === false;
 			}),
 		);
 }
@@ -187,7 +190,8 @@ export async function hasSharedCheckoutBranchSwitchBlocker(
 			const assignedSharedCheckout = card.workingDirectory
 				? isProjectCheckoutCwd(projectScope.projectPath, card.workingDirectory)
 				: card.useWorktree === false;
-			const summary = manager?.store.getSummary(card.id);
+			const candidate = manager?.store.getSummary(card.id);
+			const summary = candidate && sessionSummaryMatchesTask(card, candidate) ? candidate : null;
 			if (summary) {
 				const indicator = deriveTaskIndicatorState(summary);
 				const protectsExecution =
@@ -204,7 +208,7 @@ export async function hasSharedCheckoutBranchSwitchBlocker(
 			}
 			return (
 				assignedSharedCheckout &&
-				((!card.unstarted && column.id === "in_progress") ||
+				(column.id === "in_progress" ||
 					summary?.startupRecoveryRequired === true ||
 					manager?.hasPendingTaskSessionLaunch(card.id) === true)
 			);

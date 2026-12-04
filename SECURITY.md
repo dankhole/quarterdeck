@@ -25,7 +25,7 @@ In scope:
 
 - The `quarterdeck` CLI and runtime server.
 - The bundled React renderer and authenticated local runtime transport.
-- The opt-in [mobile companion](docs/mobile-companion.md): pairing, revocation, network admission, project-scoped data and task commands. Remote compromise can affect local code-running agents. The operator controls the dedicated Cloudflare Tunnel and Access policy; never publish the desktop runtime itself.
+- The opt-in [mobile companion](docs/mobile-companion.md): pairing, revocation, network admission, project-scoped data and task commands. Remote compromise can affect local code-running agents. The operator controls private network admission through Tailscale Serve and tailnet access rules. Quarterdeck's pairing is separate from that network boundary. Never expose the companion with Funnel or publish the desktop runtime.
 - The macOS and Windows desktop shells and their runtime/host integration boundaries.
 - Build, packaging, and release tooling in this repository.
 

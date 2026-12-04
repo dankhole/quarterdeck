@@ -47,7 +47,10 @@ interface UseTaskLifecycleOperationsInput {
 
 export interface UseTaskLifecycleOperationsResult {
 	clearTrash: ClearTrash;
-	executeTaskLifecycle: (draft: TaskLifecycleCommandDraft) => Promise<RuntimeTaskLifecycleResult | null>;
+	executeTaskLifecycle: (
+		draft: TaskLifecycleCommandDraft,
+		options?: { startAtRevision: { projectId: string; revision: number } },
+	) => Promise<RuntimeTaskLifecycleResult | null>;
 	pendingTaskLifecycleById: Record<string, PendingTaskLifecycleOperation>;
 }
 
@@ -98,7 +101,15 @@ export function useTaskLifecycleOperations({
 	const [pendingTaskLifecycleByScope, setPendingTaskLifecycleByScope] = useState<
 		Record<string, ScopedPendingTaskLifecycleOperation>
 	>({});
-	const inFlightByScopeRef = useRef(new Map<string, Promise<RuntimeTaskLifecycleResult | null>>());
+	const inFlightByScopeRef = useRef(
+		new Map<
+			string,
+			{
+				intentKey: string;
+				promise: Promise<RuntimeTaskLifecycleResult | null>;
+			}
+		>(),
+	);
 	const pendingScopesRef = useRef(pendingTaskLifecycleByScope);
 	pendingScopesRef.current = pendingTaskLifecycleByScope;
 	const progressQueriesRef = useRef(new Set<string>());
@@ -155,32 +166,40 @@ export function useTaskLifecycleOperations({
 		return activeProjectOperations;
 	}, [currentProjectId, pendingTaskLifecycleByScope]);
 
-	const executeTaskLifecycle = useCallback(
-		async (draft: TaskLifecycleCommandDraft): Promise<RuntimeTaskLifecycleResult | null> => {
+	const executeTaskLifecycle = useCallback<UseTaskLifecycleOperationsResult["executeTaskLifecycle"]>(
+		async (draft, options): Promise<RuntimeTaskLifecycleResult | null> => {
 			const projectId = currentProjectId;
 			if (!projectId) {
 				notifyError("No project selected.");
 				return null;
 			}
+			const startAtRevision = options?.startAtRevision;
+			if (
+				startAtRevision &&
+				(draft.kind !== "start" || !draft.requireExactRevision || startAtRevision.projectId !== projectId)
+			)
+				return null;
 			const taskId = draft.kind === "create_and_start" ? draft.task.taskId : draft.taskId;
-			const editorTarget = {
-				projectId,
-				tasks: [
-					{
-						taskId,
-						taskCreatedAt: draft.kind === "create_and_start" ? draft.task.createdAt : draft.taskCreatedAt,
-					},
-				],
-			};
+			const taskCreatedAt = draft.kind === "create_and_start" ? draft.task.createdAt : draft.taskCreatedAt;
+			const editorTarget = { projectId, tasks: [{ taskId, taskCreatedAt }] };
 			const removesScope = draft.kind === "trash" || draft.kind === "delete";
 			if (removesScope && !guardFileEditorScopes(editorTarget)) {
 				await refreshProjectState({ restoreLifecyclePresentation: true });
 				return null;
 			}
 			const scopeKey = createTaskLifecycleScopeKey(projectId, taskId);
+			const intentKey = JSON.stringify([
+				draft.kind,
+				taskCreatedAt,
+				startAtRevision?.revision,
+				"sessionInstanceId" in draft ? { sessionInstanceId: draft.sessionInstanceId } : {},
+				draft.kind === "trash" ? draft.sourceColumnId : null,
+			]);
 			const existing = inFlightByScopeRef.current.get(scopeKey);
 			if (existing) {
-				return await existing;
+				if (existing.intentKey === intentKey) return await existing.promise;
+				notifyError("Another action is already running for this task.");
+				return null;
 			}
 
 			const operationId = createTaskLifecycleOperationId(draft.kind);
@@ -209,16 +228,18 @@ export function useTaskLifecycleOperations({
 					}
 					// Wait (bounded) for the project's first authoritative revision instead
 					// of failing instantly if this action races hydration.
-					const expectedRevision = await waitForAuthoritativeRevision(getAuthoritativeRevision);
+					const expectedRevision =
+						startAtRevision?.revision ?? (await waitForAuthoritativeRevision(getAuthoritativeRevision));
+					if (startAtRevision && getAuthoritativeRevision() !== expectedRevision) {
+						notifyError("The board changed after saving. Review the saved task and use Start to try again.");
+						return null;
+					}
 					if (expectedRevision === null) {
 						notifyError("The project is still loading. Try the action again.", errorToastOptions());
 						return null;
 					}
 					const geometry =
-						draft.kind === "start" ||
-						draft.kind === "restore" ||
-						draft.kind === "restart" ||
-						draft.kind === "create_and_start"
+						draft.kind === "start" || draft.kind === "restart" || draft.kind === "create_and_start"
 							? await resolveTaskStartGeometry({
 									taskId,
 									viewportWidth: window.innerWidth,
@@ -232,6 +253,10 @@ export function useTaskLifecycleOperations({
 								{ intent: "warning", message: "Resolve unsaved files before deleting the task." },
 								deleteToastKey,
 							);
+						return null;
+					}
+					if (startAtRevision && getAuthoritativeRevision() !== expectedRevision) {
+						notifyError("The board changed after saving. Review the saved task and use Start to try again.");
 						return null;
 					}
 					const command = {
@@ -261,7 +286,13 @@ export function useTaskLifecycleOperations({
 					} else if (deleteToastKey) {
 						showAppToast({ intent: "success", message: "Task permanently deleted." }, deleteToastKey);
 					} else if (setupToastsRef.current.has(operationId)) {
-						showAppToast({ intent: "success", message: "Worktree ready. Agent started." }, operationId);
+						const message =
+							draft.kind === "start" || draft.kind === "create_and_start"
+								? "Worktree ready. Agent started."
+								: draft.kind === "restore"
+									? "Worktree ready. Task restored to Review."
+									: "Worktree ready.";
+						showAppToast({ intent: "success", message }, operationId);
 					}
 					return result;
 				} catch (error) {
@@ -292,11 +323,11 @@ export function useTaskLifecycleOperations({
 					});
 				}
 			})();
-			inFlightByScopeRef.current.set(scopeKey, promise);
+			inFlightByScopeRef.current.set(scopeKey, { intentKey, promise });
 			try {
 				return await promise;
 			} finally {
-				if (inFlightByScopeRef.current.get(scopeKey) === promise) {
+				if (inFlightByScopeRef.current.get(scopeKey)?.promise === promise) {
 					inFlightByScopeRef.current.delete(scopeKey);
 				}
 			}

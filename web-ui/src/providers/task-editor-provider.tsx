@@ -1,23 +1,25 @@
+import { hasTaskSessionEvidence, sessionSummaryMatchesTask } from "@runtime-contract";
 import type { ReactNode } from "react";
-import { createContext, useCallback, useContext, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useMemo } from "react";
 
 import { type UseTaskEditorResult, useTaskEditor } from "@/hooks/board/use-task-editor";
 import { useTaskBranchOptions } from "@/hooks/git/use-task-branch-options";
 import { useBoardContext } from "@/providers/board-provider";
 import { useProjectNavigationContext, useProjectSyncContext } from "@/providers/project-provider";
 import { useProjectRuntimeContext } from "@/providers/project-runtime-provider";
+import { findCardSelection } from "@/state/board-state";
 import { resolveTaskAgentFallbackId } from "@/utils/task-agent-display";
 
 // ---------------------------------------------------------------------------
 // Context value - task editor workflow ownership: branch-option derivation,
-// create/edit dialog state, and the edit-save -> start bridge.
+// create/edit dialog state, and Start after the exact edit is accepted.
 // ---------------------------------------------------------------------------
 
 export interface TaskEditorContextValue {
 	taskEditor: UseTaskEditorResult;
 	createTaskBranchOptions: Array<{ value: string; label: string }>;
-	pendingTaskStartAfterEditId: string | null;
-	clearPendingTaskStartAfterEditId: () => void;
+	canStartEditedTask: boolean;
+	canChangeEditedTaskBaseRef: boolean;
 	resetTaskEditorWorkflow: () => void;
 }
 
@@ -38,10 +40,10 @@ interface TaskEditorProviderProps {
 export function TaskEditorProvider({ children }: TaskEditorProviderProps): ReactNode {
 	const { currentProjectId, currentProjectAvailability } = useProjectNavigationContext();
 	const isProjectUnavailable = currentProjectAvailability?.status === "unavailable";
-	const { projectGit } = useProjectSyncContext();
+	const { projectGit, submitTaskPromptEdit } = useProjectSyncContext();
 	const { configDefaultBaseRef, runtimeProjectConfig } = useProjectRuntimeContext();
-	const { board, setBoard, setSelectedTaskId } = useBoardContext();
-	const [pendingTaskStartAfterEditId, setPendingTaskStartAfterEditId] = useState<string | null>(null);
+	const { board, sessions, setBoard, setSelectedTaskId, taskLifecycle } = useBoardContext();
+	const { executeTaskLifecycle } = taskLifecycle;
 
 	const { createTaskBranchOptions, defaultTaskBranchRef } = useTaskBranchOptions({
 		projectGit,
@@ -53,13 +55,14 @@ export function TaskEditorProvider({ children }: TaskEditorProviderProps): React
 		[runtimeProjectConfig],
 	);
 
-	const queueTaskStartAfterEdit = useCallback((taskId: string) => {
-		setPendingTaskStartAfterEditId(taskId);
-	}, []);
-
-	const clearPendingTaskStartAfterEditId = useCallback(() => {
-		setPendingTaskStartAfterEditId(null);
-	}, []);
+	const startAcceptedTaskEdit = useCallback(
+		(edit: { projectId: string; taskId: string; taskCreatedAt: number }, revision: number) =>
+			executeTaskLifecycle(
+				{ kind: "start", taskId: edit.taskId, taskCreatedAt: edit.taskCreatedAt, requireExactRevision: true },
+				{ startAtRevision: { projectId: edit.projectId, revision } },
+			),
+		[executeTaskLifecycle],
+	);
 
 	const taskEditor = useTaskEditor({
 		board,
@@ -73,32 +76,35 @@ export function TaskEditorProvider({ children }: TaskEditorProviderProps): React
 		fallbackTaskAgentId,
 		availableTaskAgentIds,
 		setSelectedTaskId,
-		queueTaskStartAfterEdit,
+		submitTaskPromptEdit,
+		startAcceptedTaskEdit,
 	});
 
-	const { resetTaskEditorState } = taskEditor;
-
-	const resetTaskEditorWorkflow = useCallback(() => {
-		resetTaskEditorState();
-		setPendingTaskStartAfterEditId(null);
-	}, [resetTaskEditorState]);
-
+	const editTaskId = taskEditor.editingTaskId;
+	const selection = editTaskId ? findCardSelection(board, editTaskId) : null;
+	const summary = editTaskId ? sessions[editTaskId] : undefined;
+	const hasEstablishedChat = !!(
+		selection &&
+		summary &&
+		sessionSummaryMatchesTask(selection.card, summary) &&
+		hasTaskSessionEvidence(summary)
+	);
+	const canStartEditedTask =
+		!!editTaskId &&
+		selection?.column.id === "review" &&
+		!taskLifecycle.pendingTaskLifecycleById[editTaskId] &&
+		!hasEstablishedChat;
+	const canChangeEditedTaskBaseRef =
+		canStartEditedTask && !projectGit?.folderOnly && !selection?.card.workingDirectory;
 	const value = useMemo<TaskEditorContextValue>(
 		() => ({
 			taskEditor,
 			createTaskBranchOptions,
-			pendingTaskStartAfterEditId: isProjectUnavailable ? null : pendingTaskStartAfterEditId,
-			clearPendingTaskStartAfterEditId,
-			resetTaskEditorWorkflow,
+			canStartEditedTask,
+			canChangeEditedTaskBaseRef,
+			resetTaskEditorWorkflow: taskEditor.resetTaskEditorState,
 		}),
-		[
-			isProjectUnavailable,
-			taskEditor,
-			createTaskBranchOptions,
-			pendingTaskStartAfterEditId,
-			clearPendingTaskStartAfterEditId,
-			resetTaskEditorWorkflow,
-		],
+		[taskEditor, createTaskBranchOptions, canStartEditedTask, canChangeEditedTaskBaseRef],
 	);
 
 	return <TaskEditorContext.Provider value={value}>{children}</TaskEditorContext.Provider>;

@@ -4,9 +4,8 @@ import { describe, expect, it } from "vitest";
 import { resolveBoardGridDrop } from "@/state/board-grid-drag";
 import type { BoardData } from "@/types";
 
-const card = (id: string, unstarted = false) => ({
+const card = (id: string) => ({
 	id,
-	unstarted,
 	title: id,
 	prompt: id,
 	baseRef: "main",
@@ -16,7 +15,7 @@ const card = (id: string, unstarted = false) => ({
 const board: BoardData = {
 	columns: [
 		{ id: "in_progress", title: "In Progress", cards: [card("working")] },
-		{ id: "review", title: "Review", cards: [card("ready"), card("draft", true)] },
+		{ id: "review", title: "Review", cards: [card("ready"), card("draft")] },
 		{ id: "trash", title: "Trash", cards: [card("archived")] },
 	],
 };
@@ -31,15 +30,15 @@ describe("grid drag lifecycle intent", () => {
 	it("preserves lifecycle restrictions, including when dropping onto a card", () => {
 		expect(resolveBoardGridDrop(board, "working", "ready")).toBeNull();
 		expect(resolveBoardGridDrop(board, "ready", "working")).toBeNull();
-		expect(resolveBoardGridDrop(board, "draft", "working")?.destination?.droppableId).toBe("in_progress");
+		expect(resolveBoardGridDrop(board, "draft", "working")).toBeNull();
 		expect(resolveBoardGridDrop(board, "archived", "ready")?.destination?.droppableId).toBe("review");
 		expect(resolveBoardGridDrop(board, "missing", "review")).toBeNull();
 	});
 	it("carries programmatic top insertion through the same lifecycle path", () => {
 		expect(
-			resolveBoardGridDrop(board, "working", "review", {
-				taskId: "working",
-				fromColumnId: "in_progress",
+			resolveBoardGridDrop(board, "archived", "review", {
+				taskId: "archived",
+				fromColumnId: "trash",
 				toColumnId: "review",
 				insertAtTop: true,
 			})?.destination,

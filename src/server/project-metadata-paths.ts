@@ -2,7 +2,7 @@ import { realpath } from "node:fs/promises";
 import { resolve as resolvePath } from "node:path";
 
 import { normalizeFileSystemPathForComparison, type RuntimeBoardData } from "../core";
-import { getTaskWorktreePath, getTaskWorktreePathInfo, pathExists } from "../workdir";
+import { assertTaskWorktreeRegistration, getTaskWorktreePath, pathExists } from "../workdir";
 import type { CachedTaskWorktreeMetadata } from "./project-metadata-task-cache";
 
 export interface TrackedTaskWorktree {
@@ -29,14 +29,11 @@ export interface ResolvedTaskWorktreeMetadataInput {
 export function collectTrackedTasks(board: RuntimeBoardData): TrackedTaskWorktree[] {
 	const tracked: TrackedTaskWorktree[] = [];
 	for (const column of board.columns) {
-		// Unstarted and trash cards do not need git metadata polling. Tracking only
-		// active columns avoids unnecessary work, and trash paths are reconstructed
-		// from task id on the web-ui side.
-		if (column.id === "trash") {
-			continue;
-		}
+		if (column.id === "trash") continue;
 		for (const card of column.cards) {
-			if (card.unstarted) continue;
+			// A saved shared-checkout preference does not assign the project root.
+			// An isolated task can already have a checkout (e.g. from a detail shell).
+			if (column.id === "review" && !card.workingDirectory && card.useWorktree === false) continue;
 			tracked.push({
 				taskId: card.id,
 				baseRef: card.baseRef,
@@ -85,29 +82,22 @@ export async function resolveTaskWorktreePath(
 			baseRef: task.baseRef,
 		};
 	}
-	if (!task.baseRef.trim()) {
-		const worktreePath = getTaskWorktreePath(projectPath, task.taskId);
-		const exists = await pathExists(worktreePath);
-		return {
-			taskId: task.taskId,
-			path: worktreePath,
-			normalizedPath: await normalizePhysicalPath(worktreePath, exists),
-			exists,
-			baseRef: "",
-		};
+	// Discover an isolated checkout only if the task actually owns its Git registration.
+	const worktreePath = getTaskWorktreePath(projectPath, task.taskId);
+	let exists = await pathExists(worktreePath);
+	if (exists) {
+		try {
+			await assertTaskWorktreeRegistration(worktreePath);
+		} catch {
+			exists = false;
+		}
 	}
-	// Fallback for tasks started before workingDirectory was persisted.
-	const pathInfo = await getTaskWorktreePathInfo({
-		cwd: projectPath,
-		taskId: task.taskId,
-		baseRef: task.baseRef,
-	});
 	return {
-		taskId: pathInfo.taskId,
-		path: pathInfo.path,
-		normalizedPath: await normalizePhysicalPath(pathInfo.path, pathInfo.exists),
-		exists: pathInfo.exists,
-		baseRef: pathInfo.baseRef,
+		taskId: task.taskId,
+		path: worktreePath,
+		normalizedPath: await normalizePhysicalPath(worktreePath, exists),
+		exists,
+		baseRef: task.baseRef.trim(),
 	};
 }
 

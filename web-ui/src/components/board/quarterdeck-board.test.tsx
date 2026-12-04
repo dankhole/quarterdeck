@@ -24,9 +24,8 @@ const reactive: ReactiveCardState = {
 	isLlmGenerationDisabled: false,
 };
 const noop = () => {};
-const card = (id: string, unstarted = false) => ({
+const card = (id: string) => ({
 	id,
-	unstarted,
 	title: id,
 	prompt: `Prompt for ${id}`,
 	baseRef: "main",
@@ -36,7 +35,7 @@ const card = (id: string, unstarted = false) => ({
 const data: BoardData = {
 	columns: [
 		{ id: "in_progress", title: "In Progress", cards: [card("working")] },
-		{ id: "review", title: "Review", cards: [card("draft", true)] },
+		{ id: "review", title: "Review", cards: [card("draft")] },
 		{ id: "trash", title: "Trash", cards: [card("archived")] },
 	],
 };
@@ -73,6 +72,34 @@ describe("QuarterdeckBoard grid", () => {
 		expect(container.querySelector('[data-task-id="archived"]')).not.toBeNull();
 		expect(container.querySelectorAll(".kb-board-grid")).toHaveLength(3);
 	});
+	it("opens a Review card on click or Enter and only edits via its explicit action", async () => {
+		const onCardSelect = vi.fn();
+		const onEditTask = vi.fn();
+		await act(async () =>
+			root.render(
+				<TooltipProvider>
+					<CardActionsProvider stable={{}} reactive={reactive}>
+						<QuarterdeckBoard
+							data={data}
+							taskSessions={{}}
+							onCardSelect={onCardSelect}
+							onEditTask={onEditTask}
+							onDragEnd={noop}
+						/>
+					</CardActionsProvider>
+				</TooltipProvider>,
+			),
+		);
+		const task = container.querySelector<HTMLElement>('[role="link"][aria-label="Open draft"]')!;
+		await act(async () => task.click());
+		await act(async () => task.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+		expect(onCardSelect.mock.calls).toEqual([["draft"], ["draft"]]);
+		expect(onEditTask).not.toHaveBeenCalled();
+		await act(async () => task.querySelector<HTMLButtonElement>('[aria-label="Edit prompt"]')!.click());
+		expect(onEditTask).toHaveBeenCalledExactlyOnceWith(card("draft"));
+		expect(onCardSelect).toHaveBeenCalledTimes(2);
+	});
+
 	it("forwards programmatic moves through the existing lifecycle callback and unregisters on unmount", async () => {
 		let request: RequestProgrammaticCardMove | null = null;
 		const ready = (value: RequestProgrammaticCardMove | null) => {
@@ -95,12 +122,12 @@ describe("QuarterdeckBoard grid", () => {
 			),
 		);
 		await act(async () =>
-			expect(
-				request?.({ taskId: "working", fromColumnId: "in_progress", toColumnId: "review", insertAtTop: true }),
-			).toBe(true),
+			expect(request?.({ taskId: "archived", fromColumnId: "trash", toColumnId: "review", insertAtTop: true })).toBe(
+				true,
+			),
 		);
 		expect(onDrop).toHaveBeenCalledWith(
-			expect.objectContaining({ draggableId: "working", destination: { droppableId: "review", index: 0 } }),
+			expect.objectContaining({ draggableId: "archived", destination: { droppableId: "review", index: 0 } }),
 		);
 		await act(async () => root.render(null));
 		expect(request).toBeNull();

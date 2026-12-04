@@ -100,12 +100,10 @@ describe("server restart integration", { concurrent: false }, () => {
 
 			const taskId = "preserve-worktree-task";
 			const board = createBoard("Preserve existing worktree");
-			const unstartedColumn = board.columns.find((column) => column.id === "review");
-			if (!unstartedColumn?.cards[0]) {
-				throw new Error("Expected an unstarted card for seed board.");
-			}
-			unstartedColumn.cards[0].id = taskId;
-			unstartedColumn.cards[0].baseRef = baseRef;
+			const savedTask = board.columns.find((column) => column.id === "review")?.cards[0];
+			if (!savedTask) throw new Error("Expected a saved Review card for the seed board.");
+			savedTask.id = taskId;
+			savedTask.baseRef = baseRef;
 
 			const saveResponse = await requestJson<RuntimeProjectBoardCommandExecutionResult>({
 				baseUrl: `http://127.0.0.1:${port}`,
@@ -217,9 +215,13 @@ describe("server restart integration", { concurrent: false }, () => {
 			});
 			expect(currentState.status).toBe(200);
 
+			const board = createReviewBoard(taskId, taskTitle);
+			const card = board.columns.find((column) => column.id === "review")?.cards[0];
+			if (!card) throw new Error("Missing Review card.");
+			card.createdAt = now - 3_000;
 			await withStateHomeOverride(tempHome, async () => {
 				await saveProjectState(projectPath, {
-					board: createReviewBoard(taskId, taskTitle),
+					board,
 					sessions: {},
 					expectedRevision: currentState.payload.revision,
 				});

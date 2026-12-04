@@ -22,6 +22,10 @@ program
 	.option("--manual-shells", "Check Home/Detail shell panel lifetime without a task agent")
 	.option("--compare-window", "Check an independent hidden read-only Compare window; requires --no-agent")
 	.option("--notifications", "Check hidden desktop tone intent, Settings volume, and muted events with a fake task")
+	.option(
+		"--review-task",
+		"Check saved Review detail, edited Start, Trash/Restore and explicit Resume with a fake task",
+	)
 	.option("--native-experience", "Check keyboard navigation, enlarged text, and visible close/reopen when requested")
 	.option("--performance", "Measure hidden packaged desktop idle CPU/RSS, task navigation and available terminal ACKs")
 	.option("--fake-pi", "Check isolated fake Pi lifecycle and exact cold runtime recovery on macOS")
@@ -46,6 +50,7 @@ program
 			manualShells?: boolean;
 			compareWindow?: boolean;
 			notifications?: boolean;
+			reviewTask?: boolean;
 			agent: boolean;
 			json?: boolean;
 			provider: string;
@@ -66,6 +71,7 @@ program
 				manualShells: options.manualShells,
 				compareWindow: options.compareWindow,
 				notifications: options.notifications,
+				reviewTask: options.reviewTask,
 				agentMode: DesktopAgentModeSchema.parse(options.provider),
 			});
 			process.stdout.write(

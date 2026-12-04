@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 
 import type { RuntimeTaskSessionReviewReason, RuntimeTaskSessionSummary } from "../core";
 import { createTaggedLogger, normalizeDiagnosticErrorClass } from "../core";
+import { sessionSummaryMatchesTask } from "../core/api/task-indicators";
 import { cleanStaleIndexLockForWorktree } from "../fs";
 import type { PreparedAgentLaunch } from "./agent-session-adapters";
 import { prepareAgentLaunch } from "./agent-session-adapters";
@@ -199,6 +200,7 @@ export async function spawnTaskSession(
 
 	let session: PtySession;
 	let callbacksReady = false;
+	let handoffFailed = false;
 	const preHandoffOutput: Buffer[] = [];
 	let preHandoffExit: PtyExitEvent | null = null;
 	try {
@@ -214,7 +216,7 @@ export async function spawnTaskSession(
 			lowerProcessPriority: request.lowerProcessPriority === true,
 			onData: (chunk) => {
 				if (!callbacksReady) {
-					preHandoffOutput.push(Buffer.from(chunk));
+					if (!handoffFailed) preHandoffOutput.push(Buffer.from(chunk));
 					return;
 				}
 				if (entry.active?.session !== sessionForCallbacks) {
@@ -225,6 +227,10 @@ export async function spawnTaskSession(
 			onExit: (event) => {
 				if (!callbacksReady) {
 					preHandoffExit = event;
+					if (handoffFailed) {
+						entry.pendingSessionStart = false;
+						entry.pendingSessionStartSince = null;
+					}
 					sessionLog.warn("task session exited before spawn handoff completed", {
 						taskId: request.taskId,
 						exitCode: event.exitCode,
@@ -250,28 +256,44 @@ export async function spawnTaskSession(
 			hasBinary: commandBinary.length > 0,
 			errorClass: error instanceof Error ? normalizeDiagnosticErrorClass(error.name) : "UnknownError",
 		});
-		entry.pendingSessionStart = false;
-		entry.pendingSessionStartSince = null;
+		handoffFailed = true;
+		preHandoffOutput.length = 0;
+		// Once the native PTY exists a stop request does not prove it exited.
+		// Keep launch/cleanup admission closed until this exact PTY's exit callback.
+		if (!sessionForCallbacks || preHandoffExit) {
+			entry.pendingSessionStart = false;
+			entry.pendingSessionStartSince = null;
+		}
 		entry.hookEventOrder = null;
 		markTaskSessionLaunchCancelled(entry.launchMonitor);
+		entry.launchMonitor = null;
 		sessionForCallbacks?.stop({ interrupted: true });
 		if (launch.cleanup) {
 			await launch.cleanup().catch(() => {});
 		}
 		terminalStateMirror.dispose();
+		const current = request.resumeConversation ? deps.getSummary(request.taskId) : null;
+		const priorChat =
+			current &&
+			(request.taskCreatedAt === undefined ||
+				sessionSummaryMatchesTask({ id: request.taskId, createdAt: request.taskCreatedAt }, current))
+				? current
+				: null;
 		deps.updateStore(request.taskId, {
-			sessionInstanceId: hookSessionInstanceId,
-			launchOperationId: request.launchOperationId ?? null,
+			taskCreatedAt: request.taskCreatedAt,
+			// A failed Resume is not a new launch or proof that the task has no chat.
+			sessionInstanceId: null,
+			launchOperationId: priorChat ? (priorChat.launchOperationId ?? null) : (request.launchOperationId ?? null),
 			state: "awaiting_review",
 			agentId: request.agentId,
 			sessionLaunchPath: request.cwd,
 			resumeSessionId: request.resumeConversation ? (request.resumeSessionId ?? null) : null,
 			pid: null,
-			startedAt: null,
+			startedAt: priorChat?.startedAt ?? null,
 			lastOutputAt: null,
 			reviewReason: "error",
 			exitCode: null,
-			lastHookAt: null,
+			lastHookAt: priorChat?.lastHookAt ?? null,
 			lastProviderHookOccurredAt: null,
 			recentProviderHookDeliveryIds: [],
 			recentProviderHookOrderObservations: [],
@@ -333,6 +355,7 @@ export async function spawnTaskSession(
 		pid: session.pid,
 	});
 	const summary = deps.updateStore(request.taskId, {
+		taskCreatedAt: request.taskCreatedAt,
 		sessionInstanceId: hookSessionInstanceId,
 		launchOperationId: request.launchOperationId ?? null,
 		state: restoredState,

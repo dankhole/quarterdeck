@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TaskDetailTerminalProps } from "@/components/task/task-detail-screen";
 import { TaskDetailTerminalSurface } from "@/components/task/task-detail-terminal-surface";
 import type { CardDetailViewLayoutState, CardDetailViewTerminalState } from "@/hooks/board/use-card-detail-view";
+import { registerTerminalController } from "@/terminal/terminal-controller-registry";
 import { TERMINAL_THEME_COLORS } from "@/terminal/theme-colors";
 import { createTestTaskSessionSummary } from "@/test-utils/task-session-factory";
 import type { BoardCard, BoardColumn, CardSelection } from "@/types";
@@ -128,6 +129,7 @@ describe("TaskDetailTerminalSurface", () => {
 	});
 
 	it("renders the task agent terminal with the detail terminal styling", async () => {
+		const summary = createTestTaskSessionSummary({ taskId: "task-1", pid: 1234 });
 		await act(async () => {
 			root.render(
 				<TaskDetailTerminalSurface
@@ -135,7 +137,7 @@ describe("TaskDetailTerminalSurface", () => {
 					currentProjectId="project-1"
 					layoutState={createLayoutState()}
 					terminalState={createTerminalState()}
-					sessionSummary={null}
+					sessionSummary={summary}
 					terminalProps={createTerminalProps(false)}
 				/>,
 			);
@@ -152,13 +154,54 @@ describe("TaskDetailTerminalSurface", () => {
 		);
 	});
 
+	it.each([false, true])(
+		"shows the saved prompt with explicit actions and no terminal (stale chat: %s)",
+		async (staleChat) => {
+			const sessionSummary = staleChat
+				? createTestTaskSessionSummary({ taskId: "task-1", startedAt: 0, pid: 1234 })
+				: null;
+			const onStartTask = vi.fn();
+			const onEditTask = vi.fn();
+			const selection = createSelection();
+			const render = async (inlineTaskEditor?: ReactNode) =>
+				act(async () =>
+					root.render(
+						<TaskDetailTerminalSurface
+							selection={selection}
+							currentProjectId="project-1"
+							layoutState={createLayoutState()}
+							terminalState={createTerminalState()}
+							sessionSummary={sessionSummary}
+							terminalProps={createTerminalProps()}
+							onEditTask={onEditTask}
+							onStartTask={onStartTask}
+							inlineTaskEditor={inlineTaskEditor}
+						/>,
+					),
+				);
+			await render();
+			expect(container.textContent).toContain(selection.card.prompt);
+			expect(mockAgentTerminalPanel).not.toHaveBeenCalled();
+			const buttons = [...container.querySelectorAll("button")];
+			await act(async () => buttons.find((button) => button.textContent === "Start task")!.click());
+			await act(async () => buttons.find((button) => button.textContent === "Edit prompt")!.click());
+			expect(onStartTask).toHaveBeenCalledExactlyOnceWith(selection.card.id);
+			expect(onEditTask).toHaveBeenCalledExactlyOnceWith(selection.card);
+			await render(<textarea aria-label="Edit task prompt" />);
+			expect(container.querySelector("textarea")).not.toBeNull();
+			expect(container.textContent).not.toContain("Saved prompt");
+		},
+	);
+
 	it("offers explicit resume above the retained terminal for a saved processless chat", async () => {
 		const terminalState = { ...createTerminalState(), isSessionProcessless: true };
 		const summary = createTestTaskSessionSummary({
+			taskId: "task-1",
 			pid: null,
 			state: "awaiting_review",
 			reviewReason: "hook",
 			resumeSessionId: "saved-session",
+			sessionInstanceId: "stopped-pty",
 		});
 		await act(async () =>
 			root.render(
@@ -177,8 +220,20 @@ describe("TaskDetailTerminalSurface", () => {
 		expect(terminalState.onResumeSession).not.toHaveBeenCalled();
 		const resumeButton = container.querySelector("button");
 		expect(resumeButton?.textContent).toBe("Resume chat");
-		await act(async () => resumeButton?.click());
-		expect(terminalState.onResumeSession).toHaveBeenCalledTimes(1);
+		const focus = vi.fn();
+		const unregister = registerTerminalController(
+			"task-1",
+			{ input: () => false, paste: () => false, focus },
+			{ projectId: "project-1", sessionInstanceId: "stopped-pty" },
+		);
+		try {
+			expect(focus).not.toHaveBeenCalled();
+			await act(async () => resumeButton?.click());
+			expect(focus).toHaveBeenCalledOnce();
+			expect(terminalState.onResumeSession).toHaveBeenCalledTimes(1);
+		} finally {
+			unregister();
+		}
 	});
 
 	it.each([false, true])(
@@ -202,12 +257,18 @@ describe("TaskDetailTerminalSurface", () => {
 			);
 			expect(container.querySelector('[role="status"]')?.textContent).toContain("Preparing worktree");
 			expect(container.querySelector("button")).toBeNull();
-			expect(mockAgentTerminalPanel).toHaveBeenCalled();
+			expect(mockAgentTerminalPanel).not.toHaveBeenCalled();
+			expect(container.textContent).toContain("Saved prompt");
 		},
 	);
 
 	it("keeps live agent terminals and the optional shell available", async () => {
-		const summary = createTestTaskSessionSummary({ pid: 1234, state: "awaiting_review", reviewReason: "hook" });
+		const summary = createTestTaskSessionSummary({
+			taskId: "task-1",
+			pid: 1234,
+			state: "awaiting_review",
+			reviewReason: "hook",
+		});
 		await act(async () =>
 			root.render(
 				<TaskDetailTerminalSurface
@@ -228,6 +289,7 @@ describe("TaskDetailTerminalSurface", () => {
 	it("preserves the same terminal and its output across process exit and resume", async () => {
 		const terminalState = createTerminalState();
 		const summary = createTestTaskSessionSummary({
+			taskId: "task-1",
 			pid: 1234,
 			state: "awaiting_review",
 			reviewReason: "hook",

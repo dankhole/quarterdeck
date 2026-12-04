@@ -232,38 +232,78 @@ describe("BoardCard", () => {
 		expect(trashButton?.querySelector("svg.animate-spin")).toBeTruthy();
 	});
 
-	it("shows Unstarted with Start instead of session restart in Review", async () => {
+	it("offers Edit prompt and Start instead of a session restart for a Review task without a chat", async () => {
 		const onStart = vi.fn();
+		const onEdit = vi.fn();
+		const onClick = vi.fn();
 		await act(async () => {
 			root.render(
 				<Providers>
 					<BoardCard
-						card={createCard({ unstarted: true })}
+						card={createCard()}
 						index={0}
 						columnId="review"
 						onStart={onStart}
+						onEdit={onEdit}
+						onClick={onClick}
 						onRestartSession={() => {}}
 					/>
 				</Providers>,
 			);
 		});
-		expect(container.querySelector("[data-board-card-status-badge]")?.textContent).toBe("Unstarted");
+		expect(container.querySelector("[data-board-card-status-badge]")).toBeNull();
 		expect(container.querySelector('[aria-label="Restart agent session"]')).toBeNull();
 		await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Start task"]')?.click());
+		await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Edit prompt"]')?.click());
 		expect(onStart).toHaveBeenCalledWith("task-1");
+		expect(onEdit).toHaveBeenCalledWith("task-1");
+		expect(onClick).not.toHaveBeenCalled();
 	});
 
-	it("lets an unstarted task move directly to trash", async () => {
+	it("opens compact Review cards with Enter and only prewarms a live matched session", async () => {
+		const onClick = vi.fn();
+		const onTerminalWarmup = vi.fn();
+		const render = (sessionSummary?: RuntimeTaskSessionSummary) =>
+			act(async () => {
+				root.render(
+					<Providers>
+						<BoardCard
+							card={createCard()}
+							index={0}
+							columnId="review"
+							sessionSummary={sessionSummary}
+							onTerminalWarmup={onTerminalWarmup}
+							onClick={onClick}
+						/>
+					</Providers>,
+				);
+			});
+		const hover = (task: HTMLElement) =>
+			act(async () => {
+				task.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+				task.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+			});
+		await render();
+		const task = container.querySelector<HTMLElement>('[role="link"][aria-label="Open Review API changes"]')!;
+		await act(async () => task.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+		expect(onClick).toHaveBeenCalledExactlyOnceWith("task-1");
+		await hover(task);
+		await render(createSummary("awaiting_review", { pid: null }));
+		await hover(task);
+		await render(createSummary("awaiting_review", { pid: 1234, startedAt: 0 }));
+		await hover(task);
+		expect(onTerminalWarmup).not.toHaveBeenCalled();
+		await render(createSummary("awaiting_review", { pid: 1234 }));
+		await hover(task);
+		expect(onTerminalWarmup).toHaveBeenCalledExactlyOnceWith("task-1");
+	});
+
+	it("lets a task without a chat move directly to trash", async () => {
 		const onMoveToTrash = vi.fn();
 		await act(async () => {
 			root.render(
 				<Providers>
-					<BoardCard
-						card={createCard({ unstarted: true })}
-						index={0}
-						columnId="review"
-						onMoveToTrash={onMoveToTrash}
-					/>
+					<BoardCard card={createCard()} index={0} columnId="review" onMoveToTrash={onMoveToTrash} />
 				</Providers>,
 			);
 		});
@@ -363,11 +403,11 @@ describe("BoardCard", () => {
 		}
 	});
 
-	it("shows the task harness badge on unstarted review cards", async () => {
+	it("shows the task harness badge on Review cards without a chat", async () => {
 		await act(async () => {
 			root.render(
 				<Providers>
-					<BoardCard card={createCard({ agentId: "claude", unstarted: true })} index={0} columnId="review" />
+					<BoardCard card={createCard({ agentId: "claude" })} index={0} columnId="review" />
 				</Providers>,
 			);
 		});

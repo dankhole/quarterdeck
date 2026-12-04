@@ -4,6 +4,7 @@ import {
 	getRuntimeSessionWorkColumn,
 	type RuntimeProjectStateResponse,
 } from "../core";
+import { sessionSummaryMatchesTask } from "../core/api/task-indicators";
 
 export interface ProjectStateSessionColumnDivergence {
 	taskId: string;
@@ -46,9 +47,11 @@ export class ProjectStateDiagnosticTracker {
 		for (const summary of Object.values(state.sessions)) {
 			const expectedColumnId = getRuntimeSessionWorkColumn(summary);
 			const actualColumnId = columnByTaskId.get(summary.taskId);
+			const card = findCardInBoard(state.board, summary.taskId);
 			if (
 				expectedColumnId &&
-				!findCardInBoard(state.board, summary.taskId)?.unstarted &&
+				card &&
+				sessionSummaryMatchesTask(card, summary) &&
 				(actualColumnId === "in_progress" || actualColumnId === "review") &&
 				actualColumnId !== expectedColumnId
 			) {

@@ -16,8 +16,7 @@ const badges = {
 	error: ["Error", "error", "!"],
 	stalled: ["Stalled", "review", "Ⅱ"],
 	interrupted: ["Interrupted", "neutral", "■"],
-	unstarted: ["Unstarted", "neutral", "○"],
-} satisfies Record<RuntimeTaskIndicatorKind | "unstarted", [string, string, string]>;
+} satisfies Record<RuntimeTaskIndicatorKind, [string, string, string]>;
 
 export const mobileJs = `(() => {
   'use strict';
@@ -59,9 +58,6 @@ export const mobileJs = `(() => {
       byId(id + '-empty').textContent = '';
       byId(id + '-tasks').replaceChildren();
     }
-    byId('review-unstarted').hidden = true;
-    byId('review-unstarted-count').textContent = '';
-    byId('review-unstarted-tasks').replaceChildren();
     project.textContent = 'Project tasks';
   }
   function element(tag, label) {
@@ -78,7 +74,7 @@ export const mobileJs = `(() => {
     if (response.type === 'opaqueredirect' || ((response.ok || response.status === 401 || response.status === 403) && response.headers?.get('content-type')?.includes('text/html'))) {
       paused = true;
       clear();
-      announce('Your Access login may have expired. Reload this page to sign in again.');
+      announce('Unexpected response. Check your Tailscale connection and reload this page.');
       return true;
     }
     if (response.status !== 401 && response.status !== 403) return false;
@@ -104,33 +100,24 @@ export const mobileJs = `(() => {
   function render(board) {
     const focusKey = document.activeElement?.dataset?.action;
     let restore;
-    function renderList(id, tasks, titleTag) {
+    for (const id of columns) {
+      const tasks = board.tasks.filter(task => task.columnId === id);
       const rows = document.createDocumentFragment();
       for (const task of tasks) {
-        const row = taskRow(task, titleTag);
+        const row = taskRow(task);
         if (focusKey) restore ??= Array.from(row.querySelectorAll('button')).find(button => button.dataset.action === focusKey);
         rows.append(row);
       }
       byId(id + '-tasks').replaceChildren(rows);
-    }
-    for (const id of columns) {
-      const tasks = board.tasks.filter(task => task.columnId === id);
       byId(id + '-count').textContent = String(tasks.length);
       byId(id + '-empty').textContent = tasks.length ? '' : id === 'review' ? 'No tasks in Review.' : 'No tasks in progress.';
-      if (id === 'review') {
-        const unstarted = tasks.filter(task => task.state === 'unstarted');
-        renderList(id, tasks.filter(task => task.state !== 'unstarted'), 'h3');
-        renderList('review-unstarted', unstarted, 'h4');
-        byId('review-unstarted').hidden = !unstarted.length;
-        byId('review-unstarted-count').textContent = String(unstarted.length);
-      } else renderList(id, tasks, 'h3');
     }
     byId('board').hidden = false;
     if (focusKey) (restore || refresh).focus({ preventScroll:true });
   }
-  function taskRow(task, titleTag) {
+  function taskRow(task) {
     const row = document.createElement('li');
-    row.append(element(titleTag, task.title));
+    row.append(element('h3', task.title));
     const footer = document.createElement('div');
     footer.className = 'card-footer';
     if (task.preview) {
@@ -150,7 +137,7 @@ export const mobileJs = `(() => {
       button.onclick = () => act(task, kind);
       footer.append(button);
     }
-    const presentation = badges[task.indicator ?? (task.state === 'unstarted' ? 'unstarted' : '')];
+    const presentation = badges[task.indicator];
     if (presentation) {
       const [label, tone, symbol] = presentation;
       const badge = document.createElement('p');
@@ -164,7 +151,7 @@ export const mobileJs = `(() => {
     return row;
   }
   function markBusy(value) {
-    const actions = [...columns, 'review-unstarted'].flatMap(id => Array.from(byId(id + '-tasks').querySelectorAll('button')));
+    const actions = columns.flatMap(id => Array.from(byId(id + '-tasks').querySelectorAll('button')));
     for (const button of [refresh, ...actions]) button.setAttribute('aria-disabled', String(value));
   }
   async function run(work, failure) {

@@ -29,7 +29,7 @@ const disabled = { generation: "off", enabled: false, origin: null, port: null, 
 const enabled = {
 	generation: "listener",
 	enabled: true,
-	origin: "https://tasks.example.com",
+	origin: "https://test-pc.example-tailnet.ts.net",
 	port: 43921,
 	projectId: "atlas",
 	paired: false,
@@ -79,12 +79,18 @@ describe("remote companion settings", () => {
 			field.dispatchEvent(new Event("input", { bubbles: true }));
 		});
 	}
+	it("shows private Serve setup guidance instead of a public sharing workflow", async () => {
+		await render();
+		expect(container.querySelector("a")?.textContent).toBe("Tailscale Serve");
+		expect(container.textContent).toContain("Use Serve, not Funnel");
+		expect(container.querySelector("input")?.placeholder).toBe("https://your-pc.your-tailnet.ts.net");
+	});
 	it("enables only the saved project with a valid HTTPS origin and unprivileged port", async () => {
 		await render(null);
 		expect(button("Enable companion").disabled).toBe(true);
 		await render();
 		expect(container.querySelectorAll("input")[1]?.value).toBe("43921");
-		await input(0, "https://tasks.example.com/not-origin");
+		await input(0, `${enabled.origin}/not-origin`);
 		await click("Enable companion");
 		expect(methods.enable).not.toHaveBeenCalled();
 		await input(0, enabled.origin);

@@ -118,17 +118,21 @@ describe("project-notifications", () => {
 		expect(projection.otherProjectsHaveNeedsInput).toBe(needsInput > 0);
 	});
 
-	it("uses actionable notification state without counting Trash, unstarted, or orphan errors", () => {
+	it("uses actionable notifications without counting Trash, superseded, or orphan errors", () => {
 		const projectState = createTestProjectStateResponse();
 		const review = projectState.board.columns.find((column) => column.id === "review")!;
 		const trash = projectState.board.columns.find((column) => column.id === "trash")!;
 		const card = (id: string) => ({ id, title: id, prompt: id, baseRef: "main", createdAt: 1, updatedAt: 1 });
-		review.cards = [card("active"), { ...card("unstarted"), unstarted: true }];
+		review.cards = [card("active"), card("replaced"), card("saved")];
 		trash.cards = [card("trashed")];
 		projectState.sessions = Object.fromEntries(
-			["active", "unstarted", "trashed", "orphan"].map((taskId) => [
+			["active", "replaced", "trashed", "orphan"].map((taskId) => [
 				taskId,
-				createSummary(taskId, { state: "awaiting_review", reviewReason: "error" }),
+				createSummary(taskId, {
+					taskCreatedAt: taskId === "replaced" ? 0 : 1,
+					state: "awaiting_review",
+					reviewReason: "error",
+				}),
 			]),
 		);
 		const projects = seedRuntimeProjectNotificationStateMapFromProjectState({}, "project-a", projectState);

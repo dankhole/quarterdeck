@@ -68,7 +68,6 @@ import {
 	runtimeAppRouter,
 } from "../trpc";
 import { createCodeNavigationApi } from "../trpc/code-navigation-api";
-import { handleStartTaskSession } from "../trpc/handlers/start-task-session";
 import { applyRuntimeMutationEffects, createTaskTitleUpdatedEffects } from "../trpc/runtime-mutation-effects";
 import { getWebUiDir, normalizeRequestPath, readAsset } from "./assets";
 import { createAutomaticTaskTitlePostCommitListener } from "./automatic-task-title-scheduler";
@@ -91,7 +90,12 @@ import type { RuntimeSessionPersistence } from "./runtime-session-persistence";
 import { RuntimeStartupCleanupError } from "./runtime-startup-cleanup";
 import type { RuntimeStateHub } from "./runtime-state-hub";
 import { createTaskProgressPreview } from "./task-progress-preview";
-import { prepareTaskSessionStart, type TaskSessionStartServiceResult } from "./task-session-start-service";
+import {
+	assertLifecycleTaskSessionStart,
+	launchPreparedTaskSession,
+	prepareTaskSessionStart,
+	type TaskSessionStartServiceResult,
+} from "./task-session-start-service";
 import { createTaskTitleService } from "./task-title-service";
 
 const serverLog = createTaggedLogger("runtime-server");
@@ -396,13 +400,27 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			ownership: executionOwnership,
 			taskResourceOperations,
 		});
-		const stopCurrentOwner = async (scope: RuntimeTrpcProjectScope, taskId: string, sessionInstanceId?: string) => {
+		const stopCurrentOwner = async (
+			scope: RuntimeTrpcProjectScope,
+			taskId: string,
+			sessionInstanceId?: string | null,
+		) => {
 			if (deps.projectRegistry.getTerminalManagerForProject(scope.projectId)) {
 				return await executionOwnership.stopCurrentOwner(scope, taskId, sessionInstanceId);
 			}
 			const saved = await loadSavedProjectStateById(scope.projectId);
+			const summary = saved?.sessions[taskId] ?? null;
+			if (sessionInstanceId !== undefined && (summary?.sessionInstanceId ?? null) !== sessionInstanceId) {
+				return {
+					summary,
+					requestedSessionInstanceId: sessionInstanceId,
+					didExit: false,
+					outcome: "failed" as const,
+					error: "The requested session changed before it could be stopped.",
+				};
+			}
 			return {
-				summary: saved?.sessions[taskId] ?? null,
+				summary,
 				requestedSessionInstanceId: sessionInstanceId ?? null,
 				didExit: true,
 				outcome: "not_running" as const,
@@ -619,6 +637,32 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 		startupCleanup.push(disposeAutomaticTitleListener);
 		startupPreparation.push(disposeAutomaticTitleListener);
 		const operationStore = new ProjectTaskLifecycleOperationStore();
+		const hasTaskExecutionOwnership = async (scope: RuntimeTrpcProjectScope, taskId: string): Promise<boolean> => {
+			const manager = await getScopedTerminalManager(scope);
+			return (
+				manager.hasTaskSessionLifecycleActivity(taskId) ||
+				Boolean(structuredOwners.get(scope.projectId, taskId)) ||
+				Boolean(await executionOwnership.getOwnership(scope, taskId))
+			);
+		};
+		const assertManagedTaskStartAllowed = async (
+			scope: RuntimeTrpcProjectScope,
+			taskId: string,
+			taskCreatedAt: number,
+			resumeConversation: boolean,
+		): Promise<void> => {
+			await executionOwnership.assertNativeStartAllowed(scope, taskId);
+			if (!resumeConversation && (await hasTaskExecutionOwnership(scope, taskId))) {
+				throw new Error("This task already has an execution owner or an active launch.");
+			}
+			const manager = await getScopedTerminalManager(scope);
+			await assertLifecycleTaskSessionStart(
+				scope,
+				{ taskId, resumeConversation },
+				taskCreatedAt,
+				manager.store.getSummary(taskId),
+			);
+		};
 		const taskLifecycle = new ProjectTaskLifecycleService({
 			operationStore,
 			boardCommands: deps.boardCommands,
@@ -628,7 +672,8 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 					const manager = await getScopedTerminalManager(scope);
 					if (
 						manager.hasTaskSessionLifecycleActivity(taskId) ||
-						manager.hasTaskSessionLifecycleActivity(getRuntimeDetailTerminalTaskId(taskId))
+						manager.hasTaskSessionLifecycleActivity(getRuntimeDetailTerminalTaskId(taskId)) ||
+						structuredOwners.get(scope.projectId, taskId)
 					) {
 						throw new Error(
 							"Task branch maintenance was skipped because a task or detail-shell session is active.",
@@ -636,25 +681,58 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 					}
 					return await operation();
 				}),
-			startTaskSession: async (scope, input) =>
-				await handleStartTaskSession(scope, input, {
-					runProjectOperation,
-					config: deps.projectRegistry,
-					getScopedTerminalManager,
-					taskResourceOperations,
-					...nativeOwnershipHooks,
+			hasTaskExecutionOwnership,
+			runTaskStartOperation: async (scope, task, resumeConversation, operation) =>
+				await taskResourceOperations.run(scope.projectId, task.id, async () => {
+					await assertManagedTaskStartAllowed(scope, task.id, task.createdAt, resumeConversation);
+					return await operation();
 				}),
+			// The caller already holds the task resource reservation across workspace
+			// preparation. Do not reacquire it through the generic start wrapper.
+			startTaskSession: async (scope, input, taskCreatedAt, acceptedLaunchCard) => {
+				const prepared = await prepareTaskSessionStart(
+					scope,
+					input,
+					{ config: deps.projectRegistry, getScopedTerminalManager },
+					{ lifecycleTaskCreatedAt: taskCreatedAt, acceptedLaunchCard },
+				);
+				await assertManagedTaskStartAllowed(scope, input.taskId, taskCreatedAt, input.resumeConversation === true);
+				const result = await launchPreparedTaskSession(prepared);
+				await nativeOwnershipHooks.onTaskSessionStarted(scope, result);
+				return { ok: true, summary: result.summary };
+			},
 			stopTaskSession: async (scope, taskId, sessionInstanceId) => {
 				return await taskResourceOperations.run(scope.projectId, taskId, async () => {
 					return await stopCurrentOwner(scope, taskId, sessionInstanceId);
 				});
 			},
-			restartStructuredTaskSession: async (scope, taskId, operationId) =>
-				await taskResourceOperations.run(
-					scope.projectId,
-					taskId,
-					async () => await executionOwnership.restartStructuredOwner(scope, taskId, operationId),
-				),
+			restartStructuredTaskSession: async (scope, task, operationId, expectedSessionInstanceId) =>
+				await taskResourceOperations.run(scope.projectId, task.id, async () => {
+					await assertLifecycleTaskSessionStart(
+						scope,
+						{ taskId: task.id, resumeConversation: true },
+						task.createdAt,
+					);
+					const ownership = await executionOwnership.getOwnership(scope, task.id);
+					if (!ownership || ownership.state === "native_tui") return null;
+					const owner = structuredOwners.get(scope.projectId, task.id);
+					const ownerMatches =
+						owner?.context.ownerSessionInstanceId === ownership.ownerSessionInstanceId &&
+						owner.context.ownerGeneration === ownership.ownerGeneration;
+					const replayed =
+						ownerMatches &&
+						owner?.hasWriteAuthority() &&
+						ownership.ownerProcess?.launchOperationId === operationId;
+					if (
+						(owner && !ownerMatches) ||
+						(!replayed &&
+							expectedSessionInstanceId !== undefined &&
+							expectedSessionInstanceId !== ownership.ownerSessionInstanceId)
+					) {
+						return { ok: false, summary: null, error: "The structured session changed before Restart." };
+					}
+					return await executionOwnership.restartStructuredOwner(scope, task.id, operationId);
+				}),
 			onTaskDeleted: async (scope, taskId) => await executionOwnership.removeTask(scope, taskId),
 			getTaskSessionSummary: async (scope, taskId) => {
 				const manager = await getScopedTerminalManager(scope);

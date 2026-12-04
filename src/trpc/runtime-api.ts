@@ -197,6 +197,6 @@ class RuntimeApiImpl implements RuntimeApi {
 	}
 }
 
-export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeTrpcContext["runtimeApi"] {
+export function createRuntimeApi(deps: CreateRuntimeApiDependencies): RuntimeApiImpl {
 	return new RuntimeApiImpl(deps);
 }

@@ -119,7 +119,7 @@ async function pruneEmptyParents(rootPath: string, fromPath: string): Promise<vo
 // Lifecycle orchestration and low-level compatibility callers must both pass
 // `branch` for branch-aware checkout. The server reads it from durable board
 // state; browser task actions do not supply workspace identity.
-export async function ensureTaskWorktreeIfDoesntExist(options: {
+interface TaskWorktreeEnsureOptions {
 	cwd: string;
 	taskId: string;
 	baseRef: string;
@@ -132,14 +132,43 @@ export async function ensureTaskWorktreeIfDoesntExist(options: {
 	restoreFromTrash?: boolean;
 	/** Explicit lifecycle Restore; ordinary starts and recovery must never reattach HEAD. */
 	reattachFromTrash?: boolean;
-}): Promise<RuntimeWorktreeEnsureResponse> {
+	/** Never create an empty workspace during explicit Restore. */
+	restoreOnly?: { previouslyHadWorkspace: boolean };
+}
+
+type RestoreOnlyOptions = NonNullable<TaskWorktreeEnsureOptions["restoreOnly"]>;
+export type TaskWorktreeRestoreResponse =
+	| RuntimeWorktreeEnsureResponse
+	| {
+			ok: true;
+			path: null;
+			baseRef: string;
+			baseCommit: null;
+			warning?: undefined;
+	  };
+
+export function ensureTaskWorktreeIfDoesntExist(
+	options: TaskWorktreeEnsureOptions & { restoreOnly: RestoreOnlyOptions },
+): Promise<TaskWorktreeRestoreResponse>;
+export function ensureTaskWorktreeIfDoesntExist(
+	options: TaskWorktreeEnsureOptions,
+): Promise<RuntimeWorktreeEnsureResponse>;
+export async function ensureTaskWorktreeIfDoesntExist(
+	options: TaskWorktreeEnsureOptions,
+): Promise<TaskWorktreeRestoreResponse> {
 	let recoveryWarning: string | undefined;
 	try {
 		const context = await loadProjectContext(options.cwd);
 		if (context.folderOnly && !options.existingPath)
 			throw new Error("Folder projects run tasks in place without Git worktrees.");
 		const taskId = normalizeTaskIdForWorktreePath(options.taskId);
-		const worktreePath = options.existingPath ?? getTaskWorktreePath(context.repoPath, taskId);
+		const worktreePath = options.restoreOnly
+			? await resolveTaskWorktreeCleanupPath({
+					repoPath: context.repoPath,
+					taskId,
+					existingPath: options.existingPath,
+				})
+			: (options.existingPath ?? getTaskWorktreePath(context.repoPath, taskId));
 		if (options.existingPath && !(await pathExists(worktreePath))) {
 			throw new Error("The existing task worktree is unavailable. Task files were preserved.");
 		}
@@ -148,7 +177,7 @@ export async function ensureTaskWorktreeIfDoesntExist(options: {
 		// when the base branch advanced, which could destroy valid task progress. Existing
 		// worktrees are now treated as authoritative and only missing worktrees are created.
 		let newWorktree = false;
-		const result = await withTaskWorktreeSetupLock<RuntimeWorktreeEnsureResponse>(context.repoPath, async () => {
+		const result = await withTaskWorktreeSetupLock<TaskWorktreeRestoreResponse>(context.repoPath, async () => {
 			const requestedBaseRef = options.baseRef.trim();
 			const restoreIdentity = { repoPath: context.repoPath, taskId, worktreePath };
 			let warning: string | undefined;
@@ -192,7 +221,17 @@ export async function ensureTaskWorktreeIfDoesntExist(options: {
 				}
 			}
 
-			if (!requestedBaseRef) {
+			if (options.restoreOnly && (await isGitWorktreePathRegistered(context.repoPath, worktreePath))) {
+				throw new Error("The registered task worktree is unavailable. Its registration was preserved.");
+			}
+			const storedPatch = (await getPendingTaskPatchRestore(restoreIdentity)) ?? (await findTaskPatch(taskId));
+			const branchCommit = options.branch
+				? await tryRunGit(context.repoPath, ["rev-parse", "--verify", `refs/heads/${options.branch}^{commit}`])
+				: null;
+			if (options.restoreOnly && !options.restoreOnly.previouslyHadWorkspace && !storedPatch && !branchCommit) {
+				return { ok: true, path: null, baseRef: requestedBaseRef, baseCommit: null };
+			}
+			if (!requestedBaseRef && !(options.restoreOnly && (storedPatch || branchCommit))) {
 				return {
 					ok: false,
 					path: null,
@@ -204,11 +243,7 @@ export async function ensureTaskWorktreeIfDoesntExist(options: {
 				};
 			}
 
-			const storedPatch = (await getPendingTaskPatchRestore(restoreIdentity)) ?? (await findTaskPatch(taskId));
-			const branchCommit = options.branch
-				? await tryRunGit(context.repoPath, ["rev-parse", "--verify", `refs/heads/${options.branch}^{commit}`])
-				: null;
-			if (options.restoreFromTrash && !storedPatch && !branchCommit) {
+			if ((options.restoreFromTrash || options.restoreOnly) && !storedPatch && !branchCommit) {
 				throw new Error(
 					"The archived task has no surviving task branch or saved patch. Restore was stopped to preserve its remaining files.",
 				);
@@ -240,7 +275,11 @@ export async function ensureTaskWorktreeIfDoesntExist(options: {
 			await mkdir(dirname(worktreePath), { recursive: true });
 
 			let branch: string | null = null;
-			if (options.branch && (!storedPatch || !branchCommit || branchCommit === baseCommit)) {
+			if (
+				options.branch &&
+				(!options.restoreOnly || branchCommit) &&
+				(!storedPatch || !branchCommit || branchCommit === baseCommit)
+			) {
 				const branchArgs = branchCommit
 					? ["worktree", "add", worktreePath, options.branch]
 					: ["worktree", "add", "-b", options.branch, worktreePath, baseCommit];
@@ -254,7 +293,7 @@ export async function ensureTaskWorktreeIfDoesntExist(options: {
 						`Worktree creation failed after its folder appeared. Task files were preserved. ${added.stderr || added.output}`,
 					);
 				}
-			} else if (options.branch && storedPatch) {
+			} else if (options.branch && storedPatch && branchCommit) {
 				warning = [
 					warning,
 					"The task branch changed after archival. Saved task changes were restored at their original commit in a detached worktree.",
@@ -291,16 +330,20 @@ export async function ensureTaskWorktreeIfDoesntExist(options: {
 				warning,
 			};
 		});
-		if (result.ok) {
-			const config = await loadRuntimeConfig(context.projectId);
-			await finishTaskWorktreeSetup({
-				repoPath: context.repoPath,
-				worktreePath,
-				script: config.worktreeSetupScript,
-				newWorktree,
-				retrySetup: options.retrySetup,
-				onSetupProgress: options.onSetupProgress,
-			});
+		if (result.ok && result.path) {
+			// Reattaching a retained checkout doesn't require setup or a usable agent.
+			// Start/Resume still owns setup admission before reusing that checkout.
+			if (!options.restoreOnly || newWorktree) {
+				const config = await loadRuntimeConfig(context.projectId);
+				await finishTaskWorktreeSetup({
+					repoPath: context.repoPath,
+					worktreePath,
+					script: config.worktreeSetupScript,
+					newWorktree,
+					retrySetup: options.retrySetup,
+					onSetupProgress: options.onSetupProgress,
+				});
+			}
 			if (options.reattachFromTrash) {
 				const warning = await restoreTaskWorktreeBranchFromTrash({
 					repoPath: context.repoPath,

@@ -29,7 +29,7 @@ describe("normalizeBoardData", () => {
 		const board = normalizeBoardData({ columns: [{ id: "review", cards: [task] }] });
 		expect(board?.columns.find((column) => column.id === "review")?.cards[0]?.colorIndex).toBe(39);
 	});
-	it("merges legacy Backlog into Review while preserving started Review tasks", () => {
+	it("merges legacy Backlog into Review and drops legacy status flags", () => {
 		const task = { title: null, prompt: "Task", baseRef: "main", createdAt: 1, updatedAt: 1 };
 		const board = normalizeBoardData({
 			columns: [
@@ -45,11 +45,8 @@ describe("normalizeBoardData", () => {
 		});
 		expect(board?.columns.map((column) => column.id)).toEqual(["in_progress", "review", "trash"]);
 		const cards = board?.columns.find((column) => column.id === "review")?.cards;
-		expect(cards?.map((card) => [card.id, card.unstarted === true])).toEqual([
-			["queued", true],
-			["finished", false],
-			["new", true],
-		]);
+		expect(cards?.map((card) => card.id)).toEqual(["queued", "finished", "new"]);
+		for (const card of cards ?? []) expect(card).not.toHaveProperty("unstarted");
 	});
 
 	it("retains Codex starting options through authoritative hydration", () => {

@@ -1,3 +1,4 @@
+import { sessionSummaryMatchesTask } from "./api/task-indicators";
 import type {
 	RuntimeAgentId,
 	RuntimeBoardCard,
@@ -153,7 +154,6 @@ export function addTaskToColumn(
 			taskId,
 			board.columns.flatMap((column) => column.cards),
 		),
-		...(columnId === "review" ? { unstarted: true } : {}),
 		title: input.title?.trim() || null,
 		prompt,
 		images: cloneTaskImages(input.images),
@@ -257,7 +257,7 @@ export function moveTaskToColumn(
 	taskId: string,
 	targetColumnId: RuntimeBoardColumnId,
 	now: number = Date.now(),
-	options: { targetIndex?: number; unstarted?: boolean } = {},
+	options: { targetIndex?: number } = {},
 ): RuntimeMoveTaskResult {
 	const normalizedTaskId = taskId.trim();
 	if (!normalizedTaskId) {
@@ -319,11 +319,6 @@ export function moveTaskToColumn(
 	}
 	const movedTask: RuntimeBoardCard = {
 		...task,
-		...(targetColumnId === "in_progress"
-			? { unstarted: undefined }
-			: options.unstarted !== undefined
-				? { unstarted: options.unstarted || undefined }
-				: {}),
 		updatedAt: now,
 	};
 	const targetCards = [...targetColumn.cards];
@@ -562,26 +557,25 @@ function collectBoardTaskIds(board: RuntimeBoardData): Set<string> {
 	return taskIds;
 }
 
-function collectActionableNotificationTaskIds(board: RuntimeBoardData): Set<string> {
-	const taskIds = new Set<string>();
-	for (const column of board.columns) {
-		if (column.id !== "in_progress" && column.id !== "review") {
-			continue;
-		}
-		for (const card of column.cards) {
-			if (card.unstarted) continue;
-			taskIds.add(card.id);
-		}
-	}
-	return taskIds;
-}
-
 function isLiveSessionSummary(summary: RuntimeTaskSessionSummary): boolean {
 	return summary.pid !== null || summary.state === "running";
 }
 
+function pruneUnlinkedBroadcastSessions(
+	sessions: Record<string, RuntimeTaskSessionSummary>,
+	board: RuntimeBoardData,
+): Record<string, RuntimeTaskSessionSummary> {
+	const boardTasks = new Map(board.columns.flatMap((column) => column.cards.map((card) => [card.id, card] as const)));
+	const pruned: Record<string, RuntimeTaskSessionSummary> = {};
+	for (const [taskId, summary] of Object.entries(sessions)) {
+		const card = boardTasks.get(taskId);
+		if (card ? sessionSummaryMatchesTask(card, summary) : isLiveSessionSummary(summary)) pruned[taskId] = summary;
+	}
+	return pruned;
+}
+
 /**
- * Drop session summaries whose cards are no longer on the board. Live
+ * Drop summaries for an earlier generation of a current card. Live orphaned
  * summaries (pid !== null or state === "running") are kept so an in-flight
  * agent process — or a still-open shell terminal — stays visible even if the
  * owning card has briefly left the board. Use for the project-state snapshot
@@ -591,31 +585,25 @@ export function pruneOrphanSessionsForBroadcast(
 	sessions: Record<string, RuntimeTaskSessionSummary>,
 	board: RuntimeBoardData,
 ): Record<string, RuntimeTaskSessionSummary> {
-	const boardTaskIds = collectBoardTaskIds(board);
-	const pruned: Record<string, RuntimeTaskSessionSummary> = {};
-	for (const [taskId, summary] of Object.entries(sessions)) {
-		if (boardTaskIds.has(taskId) || isLiveSessionSummary(summary)) {
-			pruned[taskId] = summary;
-		}
-	}
-	return pruned;
+	return pruneUnlinkedBroadcastSessions(sessions, board);
 }
 
 /**
  * Actionable board filter for notification projections. Cross-project badges
  * and sounds must only represent tasks the user can act on from active work
- * columns; live orphan process summaries and trashed/unstarted cards remain
- * useful elsewhere, but they should not keep project-level NI/R/F badges alive.
+ * columns. Live orphan process summaries and summaries for trashed or replaced
+ * cards may be useful elsewhere, but must not keep notification badges alive.
  */
 export function pruneOrphanSessionsForNotification(
 	sessions: Record<string, RuntimeTaskSessionSummary>,
 	board: RuntimeBoardData,
 ): Record<string, RuntimeTaskSessionSummary> {
-	const boardTaskIds = collectActionableNotificationTaskIds(board);
 	const pruned: Record<string, RuntimeTaskSessionSummary> = {};
-	for (const [taskId, summary] of Object.entries(sessions)) {
-		if (boardTaskIds.has(taskId)) {
-			pruned[taskId] = summary;
+	for (const column of board.columns) {
+		if (column.id === "trash") continue;
+		for (const card of column.cards) {
+			const summary = sessions[card.id];
+			if (summary && sessionSummaryMatchesTask(card, summary)) pruned[card.id] = summary;
 		}
 	}
 	return pruned;
@@ -632,14 +620,7 @@ export function pruneOrphanSessionsForNotificationDelta(
 	sessions: Record<string, RuntimeTaskSessionSummary>,
 	board: RuntimeBoardData,
 ): Record<string, RuntimeTaskSessionSummary> {
-	const boardTaskIds = collectBoardTaskIds(board);
-	const pruned: Record<string, RuntimeTaskSessionSummary> = {};
-	for (const [taskId, summary] of Object.entries(sessions)) {
-		if (boardTaskIds.has(taskId) || isLiveSessionSummary(summary)) {
-			pruned[taskId] = summary;
-		}
-	}
-	return pruned;
+	return pruneUnlinkedBroadcastSessions(sessions, board);
 }
 
 /**

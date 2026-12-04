@@ -10,7 +10,6 @@ export function createBoard(title: string): RuntimeBoardData {
 				title: "Review",
 				cards: [
 					{
-						unstarted: true,
 						id: "task-1",
 						title: null,
 						prompt: title,

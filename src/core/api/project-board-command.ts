@@ -32,10 +32,14 @@ export const runtimeProjectBoardCommandSchema = z.discriminatedUnion("kind", [
 	z.object({
 		kind: z.literal("update_task"),
 		taskId: commandTaskIdSchema,
+		expectedTaskCreatedAt: commandTimestampSchema.optional(),
+		/** Keep the value and guard together so older runtimes cannot apply the value unguarded. */
+		unassignedBaseRefChange: z.object({ expected: z.string(), value: z.string().trim().min(1) }).optional(),
+		sourceColumnId: runtimeBoardColumnIdSchema.optional(),
 		title: z.string().nullable().optional(),
 		prompt: z.string(),
 		images: z.array(runtimeTaskImageInputSchema).optional(),
-		baseRef: z.string(),
+		baseRef: z.string().optional(),
 		useWorktree: z.boolean().optional(),
 		pinned: z.boolean().optional(),
 		updatedAt: commandTimestampSchema,
@@ -44,8 +48,6 @@ export const runtimeProjectBoardCommandSchema = z.discriminatedUnion("kind", [
 		kind: z.literal("move_task"),
 		taskId: commandTaskIdSchema,
 		sourceColumnId: runtimeBoardColumnIdSchema.optional(),
-		expectedUnstarted: z.boolean().optional(),
-		unstarted: z.boolean().optional(),
 		targetColumnId: runtimeBoardColumnIdSchema,
 		targetIndex: z.number().int().nonnegative().optional(),
 		updatedAt: commandTimestampSchema,
@@ -99,7 +101,6 @@ export function isLifecycleManagedBoardCommand(command: RuntimeProjectBoardComma
 		return false;
 	}
 	return (
-		command.unstarted !== undefined ||
 		command.targetColumnId === "trash" ||
 		command.targetColumnId === "in_progress" ||
 		(command.sourceColumnId === "trash" && command.targetColumnId === "review")

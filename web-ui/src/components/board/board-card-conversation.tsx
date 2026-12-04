@@ -1,4 +1,10 @@
-import { canSendTaskQuickReply, deriveTaskIndicatorState, TASK_QUICK_REPLY_MAX_LENGTH } from "@runtime-contract";
+import {
+	canSendTaskQuickReply,
+	deriveTaskIndicatorState,
+	hasTaskSessionEvidence,
+	sessionSummaryMatchesTask,
+	TASK_QUICK_REPLY_MAX_LENGTH,
+} from "@runtime-contract";
 import { MessageSquare, Send, X } from "lucide-react";
 import { type ReactNode, useCallback, useRef, useState, useSyncExternalStore } from "react";
 import { BoardResponsePreview } from "@/components/board/board-response-preview";
@@ -151,11 +157,13 @@ export function BoardCardConversation({
 	statusBadges?: ReactNode;
 	readOnly?: boolean;
 }): React.ReactElement {
-	const latest = card.unstarted ? undefined : summary?.completedResponses?.at(-1);
-	const finalMessage = card.unstarted ? undefined : summary?.latestHookActivity?.finalMessage;
-	const running = !card.unstarted && summary && deriveTaskIndicatorState(summary).publicStatus === "running";
+	const currentSummary =
+		summary && sessionSummaryMatchesTask(card, summary) && hasTaskSessionEvidence(summary) ? summary : undefined;
+	const latest = currentSummary?.completedResponses.at(-1);
+	const finalMessage = currentSummary?.latestHookActivity?.finalMessage;
+	const running = currentSummary && deriveTaskIndicatorState(currentSummary).publicStatus === "running";
 	const completedResponse = finalMessage || latest?.text;
-	const progressMessage = running && summary.progressMessage?.trim() ? summary.progressMessage : undefined;
+	const progressMessage = running && currentSummary ? currentSummary.progressMessage?.trim() : undefined;
 	const text = progressMessage || completedResponse || card.prompt;
 	return (
 		<>
@@ -166,21 +174,13 @@ export function BoardCardConversation({
 				/>
 			</div>
 			<div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-1.5">
-				{!readOnly && replyScope && !card.unstarted && columnId !== "trash" ? (
+				{!readOnly && replyScope && currentSummary && columnId !== "trash" ? (
 					<div className="min-w-0 flex-1 has-[form]:basis-full has-[form]:order-last">
-						<QuickReply card={card} summary={summary} scope={replyScope} />
+						<QuickReply card={card} summary={currentSummary} scope={replyScope} />
 					</div>
-				) : (
-					<span className="py-1 text-xs text-text-secondary">
-						{readOnly
-							? "Saved task"
-							: card.unstarted
-								? "Ready when you are"
-								: columnId === "trash"
-									? "In Trash"
-									: ""}
-					</span>
-				)}
+				) : readOnly || columnId === "trash" ? (
+					<span className="py-1 text-xs text-text-secondary">{readOnly ? "Saved task" : "In Trash"}</span>
+				) : null}
 				{statusBadges}
 			</div>
 		</>

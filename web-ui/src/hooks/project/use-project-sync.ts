@@ -23,7 +23,13 @@ import { resetProjectMetadataStore, setProjectPath as setStoreProjectPath } from
 import type { BoardData } from "@/types";
 import { createRandomId } from "@/utils/random-id";
 import { toErrorMessage } from "@/utils/to-error-message";
-import { applyPendingProjectBoardCommands, deriveProjectBoardCommands } from "./project-board-command-sync";
+import {
+	applyPendingProjectBoardCommands,
+	deriveProjectBoardCommands,
+	matchesTaskPromptEdit,
+	prepareTaskPromptEdit,
+	type TaskPromptEdit,
+} from "./project-board-command-sync";
 import {
 	applyAuthoritativeProjectState,
 	type CachedProjectBoardRestore,
@@ -55,15 +61,21 @@ const PROJECT_HYDRATION_RETRY_MAX_DELAY_MS = 10_000;
  */
 const PROJECT_HYDRATION_PRELOAD_GATE_MAX_ATTEMPTS = 4;
 
+type SettleBoardCommand = (acceptedState: RuntimeProjectStateResponse | null) => void;
+
 interface PendingProjectBoardCommandBatch {
 	commandId: string;
 	commands: RuntimeProjectBoardCommand[];
+	settle?: SettleBoardCommand;
 }
+
+export type SubmitTaskPromptEdit = (edit: TaskPromptEdit & { projectId: string }) => Promise<number | null>;
 
 interface ProjectBoardCommandQueue {
 	revision: number;
 	pending: PendingProjectBoardCommandBatch[];
 	running: boolean;
+	recovering: boolean;
 	waiters: Array<(result: FlushProjectBoardCommandsResult) => void>;
 }
 
@@ -128,6 +140,7 @@ interface UseProjectSyncResult {
 	}) => Promise<void>;
 	resetProjectSyncState: (targetProjectId?: string | null) => void;
 	setBoard: Dispatch<SetStateAction<BoardData>>;
+	submitTaskPromptEdit: SubmitTaskPromptEdit;
 	presentLifecycleBoard: Dispatch<SetStateAction<BoardData>>;
 	flushBoardCommands: () => Promise<FlushProjectBoardCommandsResult>;
 	getAuthoritativeRevision: () => number | null;
@@ -195,7 +208,8 @@ export function useProjectSync({
 					break;
 				}
 				try {
-					const result = await sendProjectBoardCommandBatch(projectId, queue.revision, batch);
+					const expectedRevision = queue.revision;
+					const result = await sendProjectBoardCommandBatch(projectId, expectedRevision, batch);
 					queue.pending.shift();
 					queue.revision = result.state.revision;
 					// A command can finish after the user switches projects. Keep the
@@ -209,9 +223,17 @@ export function useProjectSync({
 						}
 						applyProjectStateRef.current(result.state);
 					}
+					// Every first acceptance (even a no-op) consumes exactly one revision.
+					// A replay may return a newer board; it does not certify that the
+					// exact accepted edit is still current at that newer revision.
+					batch.settle?.(result.state.revision === expectedRevision + 1 ? result.state : null);
 				} catch (error) {
 					const message = toErrorMessage(error);
-					queue.pending.splice(0);
+					queue.recovering = true;
+					batch.settle?.(null);
+					for (const rejected of queue.pending.splice(0)) {
+						if (rejected !== batch) rejected.settle?.(null);
+					}
 					failure = { ok: false, message };
 					if (syncTargetProjectIdRef.current === projectId) {
 						authoritativeProjectVersionRef.current = { projectId, revision: null };
@@ -246,6 +268,7 @@ export function useProjectSync({
 				}
 			}
 			queue.running = false;
+			queue.recovering = false;
 			const waiters = queue.waiters.splice(0);
 			for (const resolveWaiter of waiters) {
 				resolveWaiter(failure ?? { ok: true });
@@ -473,6 +496,19 @@ export function useProjectSync({
 	);
 	refreshProjectStateRef.current = refreshProjectState;
 
+	const enqueueBoardCommands = useCallback(
+		(projectId: string, revision: number, commands: RuntimeProjectBoardCommand[], settle?: SettleBoardCommand) => {
+			let queue = commandQueuesRef.current.get(projectId);
+			if (!queue) {
+				queue = { revision, pending: [], running: false, recovering: false, waiters: [] };
+				commandQueuesRef.current.set(projectId, queue);
+			}
+			queue.pending.push({ commandId: createRandomId("browser"), commands, settle });
+			pumpProjectBoardCommandQueue(projectId);
+		},
+		[pumpProjectBoardCommandQueue],
+	);
+
 	const setBoard = useCallback<Dispatch<SetStateAction<BoardData>>>(
 		(nextBoardAction) => {
 			const projectId = currentProjectId;
@@ -481,7 +517,7 @@ export function useProjectSync({
 			if (!projectId || version.projectId !== projectId) {
 				return;
 			}
-			if (version.revision === null) {
+			if (version.revision === null || commandQueuesRef.current.get(projectId)?.recovering) {
 				// The board shown right now is a read-only cached/preloaded view while
 				// this project (re)hydrates. Tell the user instead of silently
 				// discarding their edit (e.g. a drag-and-drop move).
@@ -523,20 +559,43 @@ export function useProjectSync({
 				return;
 			}
 			setProjectBoardSessions({ ...currentState, board: nextBoard });
-			let queue = commandQueuesRef.current.get(projectId);
-			if (!queue) {
-				queue = {
-					revision: version.revision,
-					pending: [],
-					running: false,
-					waiters: [],
-				};
-				commandQueuesRef.current.set(projectId, queue);
-			}
-			queue.pending.push({ commandId: createRandomId("browser"), commands: ordinaryCommands });
-			pumpProjectBoardCommandQueue(projectId);
+			enqueueBoardCommands(projectId, version.revision, ordinaryCommands);
 		},
-		[currentProjectId, projectBoardSessionsRef, pumpProjectBoardCommandQueue, setProjectBoardSessions],
+		[currentProjectId, enqueueBoardCommands, projectBoardSessionsRef, setProjectBoardSessions],
+	);
+
+	const submitTaskPromptEdit = useCallback<SubmitTaskPromptEdit>(
+		async ({ projectId, ...edit }) => {
+			const version = authoritativeProjectVersionRef.current;
+			const authoritative = lastAuthoritativeProjectStateRef.current;
+			if (
+				projectId !== currentProjectId ||
+				projectId !== syncTargetProjectIdRef.current ||
+				version.projectId !== projectId
+			) {
+				return null;
+			}
+			if (authoritative?.state.availability?.status === "unavailable") return null;
+			if (version.revision === null || commandQueuesRef.current.get(projectId)?.recovering) {
+				showAppToast(
+					{ message: "Still syncing with the project. Try that again in a moment.", timeout: 3000 },
+					"project-board-not-ready",
+				);
+				return null;
+			}
+			const currentState = projectBoardSessionsRef.current;
+			const command = prepareTaskPromptEdit(currentState.board, edit);
+			if (!command) return null;
+			const commands = [command];
+			const revision = version.revision;
+			const board = applyPendingProjectBoardCommands(currentState.board, [commands]);
+			setProjectBoardSessions({ ...currentState, board });
+			const accepted = await new Promise<RuntimeProjectStateResponse | null>((settle) => {
+				enqueueBoardCommands(projectId, revision, commands, settle);
+			});
+			return accepted && matchesTaskPromptEdit(accepted.board, edit) ? accepted.revision : null;
+		},
+		[currentProjectId, enqueueBoardCommands, projectBoardSessionsRef, setProjectBoardSessions],
 	);
 
 	const presentLifecycleBoard = useCallback<Dispatch<SetStateAction<BoardData>>>(
@@ -795,6 +854,7 @@ export function useProjectSync({
 		refreshProjectState,
 		resetProjectSyncState,
 		setBoard,
+		submitTaskPromptEdit,
 		presentLifecycleBoard,
 		flushBoardCommands,
 		getAuthoritativeRevision,

@@ -43,6 +43,18 @@ export interface RuntimeTaskIndicatorState {
 
 export type RuntimeSessionWorkColumn = "in_progress" | "review";
 
+/** Reject summaries from an earlier card that used the same task ID. Prefer the launch time
+ * over the update time: a delayed update from an older launch can arrive after creation. */
+export function sessionSummaryMatchesTask(
+	task: { id: string; createdAt: number },
+	summary: Pick<RuntimeTaskSessionSummary, "taskId" | "taskCreatedAt" | "startedAt" | "updatedAt">,
+): boolean {
+	if (summary.taskId !== task.id) return false;
+	return summary.taskCreatedAt !== undefined
+		? summary.taskCreatedAt === task.createdAt
+		: (summary.startedAt ?? summary.updatedAt) >= task.createdAt;
+}
+
 /**
  * Returns the browser-owned work column implied by authoritative runtime
  * session state. Keeping this mapping in the shared semantic layer prevents

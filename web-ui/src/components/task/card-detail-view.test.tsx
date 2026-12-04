@@ -9,6 +9,7 @@ import { SurfaceNavigationContext, type SurfaceNavigationContextValue } from "@/
 import { BoardReplyDrafts } from "@/state/board-reply-drafts";
 import { CardActionsProvider, type ReactiveCardState, type StableCardActions } from "@/state/card-actions-context";
 import { TERMINAL_THEME_COLORS } from "@/terminal/theme-colors";
+import { createTestTaskSessionSummary } from "@/test-utils/task-session-factory";
 import type { BoardCard, BoardColumn, CardSelection } from "@/types";
 
 const mockUseRuntimeWorkdirChanges = vi.fn();
@@ -440,7 +441,12 @@ describe("CardDetailView", () => {
 		await act(async () => {
 			renderWithProviders(
 				root,
-				<CardDetailView selection={createSelection()} currentProjectId="project-1" {...newRequiredProps} />,
+				<CardDetailView
+					selection={createSelection()}
+					currentProjectId="project-1"
+					{...newRequiredProps}
+					sessionSummary={createTestTaskSessionSummary({ taskId: "task-1", pid: 1234 })}
+				/>,
 			);
 		});
 

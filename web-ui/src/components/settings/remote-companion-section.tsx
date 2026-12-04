@@ -106,24 +106,24 @@ export function RemoteCompanionSection({ projectId, projectName }: { projectId: 
 	return (
 		<div className="space-y-4 text-sm text-text-primary">
 			<p>
-				Protect a dedicated hostname with a Cloudflare Access Allow policy restricted to your identity. Sign in on
-				your phone before pairing. Route the tunnel to the companion listener at{" "}
-				<code>http://127.0.0.1:{status?.port ?? (port || "43921")}</code>, never to the desktop runtime. See the{" "}
+				Connect your computer and phone to the same private Tailscale network. Use{" "}
 				<a
-					href="https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/get-started/create-remote-tunnel/"
+					href="https://tailscale.com/kb/1312/serve"
 					target="_blank"
 					rel="noreferrer noopener"
 					className="text-accent underline"
 				>
-					Cloudflare Tunnel setup guide
+					Tailscale Serve
 				</a>{" "}
-				and Quarterdeck’s <code>docs/mobile-companion.md</code> for the Access policy and verification steps.
+				to forward HTTPS to the companion at <code>http://127.0.0.1:{status?.port ?? (port || "43921")}</code>,
+				never to the desktop runtime. Use Serve, not Funnel, which exposes the address publicly. Keep Tailscale
+				connected on your phone; there’s no separate browser sign-in.
 			</p>
 			<p>
 				{projectId ? `Selected project: ${projectName}. ` : ""}A paired phone can view tasks and start or stop
 				agents in the shared project. Starting an existing task runs its configured provider and may run its setup
 				script with your local user permissions. Task titles and up to 500 characters of progress or assistant reply
-				text pass through Cloudflare to your phone. These excerpts can contain sensitive project information.
+				text are shared with your phone. These excerpts can contain sensitive project information.
 			</p>
 			{!projectId && <p>Select an available saved project, then reopen Settings to enable or pair.</p>}
 			{isError && <p role="alert">Could not read companion status.</p>}
@@ -141,11 +141,11 @@ export function RemoteCompanionSection({ projectId, projectName }: { projectId: 
 					) : (
 						<>
 							<label className="block">
-								External HTTPS origin
+								Tailscale Serve HTTPS URL
 								<input
 									className={fieldClass}
 									type="url"
-									placeholder="https://phone.example.com"
+									placeholder="https://your-pc.your-tailnet.ts.net"
 									value={origin}
 									disabled={locked || !projectId}
 									onChange={(e) => setOrigin(e.target.value)}

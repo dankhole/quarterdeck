@@ -8,7 +8,7 @@ Start with the guide for the work in front of you. Current guides describe the p
 - [User guide](usage.md): agent setup, configuration, everyday workflow, and troubleshooting.
 - [Desktop guide](desktop.md#using-the-app): installation, window behavior, updates, and recovery.
 - [Desktop environment](desktop-environment.md): executable discovery and optional shell import.
-- [Mobile companion](mobile-companion.md): configure a private Cloudflare route, pair a phone, and control tasks.
+- [Mobile companion](mobile-companion.md): set up private HTTPS with Tailscale Serve, pair a phone, and control tasks.
 - [Worktree setup](worktree-setup.md): ignored-file copying and project setup scripts.
 - [Project management](project-management.md): naming, unavailable folders, and relocation.
 - [GitHub Releases](https://github.com/dankhole/quarterdeck/releases): generated release notes.

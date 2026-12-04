@@ -1,6 +1,12 @@
 import { createHash } from "node:crypto";
 import { basename } from "node:path";
-import { deriveTaskIndicatorState, KeyedOperationCoordinator, type RuntimeProjectStateResponse } from "../core";
+import {
+	deriveTaskIndicatorState,
+	KeyedOperationCoordinator,
+	type RuntimeProjectStateResponse,
+	sessionSummaryMatchesTask,
+} from "../core";
+import { hasTaskSessionEvidence } from "../core/task-session-capabilities";
 import type { ProjectTaskLifecycleService } from "../server/project-task-lifecycle-service";
 import type { ProjectTaskLifecycleOperationStore } from "../state";
 import type { RuntimeTrpcContext } from "../trpc/app-router-context";
@@ -46,11 +52,11 @@ function visibleTasks(project: Project, state: RuntimeProjectStateResponse) {
 		.filter((column) => column.id !== "trash")
 		.flatMap((column) =>
 			column.cards.map((card) => {
-				const summary = state.sessions[card.id];
-				const unstarted = column.id === "review" && card.unstarted === true;
+				const stored = state.sessions[card.id];
+				const summary = stored && sessionSummaryMatchesTask(card, stored) ? stored : undefined;
 				const sessionInstanceId = summary?.sessionInstanceId ?? null;
-				const indicator = !unstarted && summary ? deriveTaskIndicatorState(summary) : null;
-				const status = unstarted ? "unstarted" : (indicator?.publicStatus ?? column.id);
+				const indicator = summary ? deriveTaskIndicatorState(summary) : null;
+				const status = indicator?.publicStatus ?? column.id;
 				const progress = status === "running" ? summary?.progressMessage?.trim() : null;
 				const completed = summary?.latestHookActivity?.finalMessage || summary?.completedResponses.at(-1)?.text;
 				return {
@@ -62,10 +68,10 @@ function visibleTasks(project: Project, state: RuntimeProjectStateResponse) {
 						columnId: column.id,
 						indicator: indicator?.kind ?? null,
 						state: status,
-						preview: unstarted ? null : (progress || completed)?.slice(0, 500) || null,
+						preview: (progress || completed)?.slice(0, 500) || null,
 						sessionInstanceId: sessionAlias(project, card.id, sessionInstanceId),
-						canStart: unstarted && !sessionInstanceId && summary?.pid == null,
-						canStop: !unstarted && !!sessionInstanceId && summary?.pid != null,
+						canStart: column.id === "review" && !hasTaskSessionEvidence(summary) && stored?.pid == null,
+						canStop: !!sessionInstanceId && summary?.pid != null,
 					},
 				};
 			}),

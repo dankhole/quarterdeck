@@ -1,3 +1,4 @@
+import { sessionSummaryMatchesTask } from "@runtime-contract";
 import { Info } from "lucide-react";
 import { GitBranchStatusControl } from "@/components/app/top-bar";
 import { FilesView, GitView } from "@/components/git";
@@ -81,13 +82,15 @@ export function TaskDetailRepositorySurface({
 		? () => repositoryState.taskBranchActions.handleCheckoutBranch(browsingBranchRef)
 		: undefined;
 	const projectPath = getProjectPath();
+	const currentSummary =
+		sessionSummary && sessionSummaryMatchesTask(selection.card, sessionSummary) ? sessionSummary : null;
 	const taskGitState = resolveTaskGitState({
 		projectRootPath: projectPath,
 		card: selection.card,
 		repositoryInfo: repositoryState.taskRepositoryInfo,
 		worktreeSnapshot: repositoryState.taskWorktreeSnapshot,
 		homeGitSummary: repositoryState.homeGitSummary,
-		sessionSummary,
+		sessionSummary: currentSummary,
 	});
 	const taskIdentity = taskGitState.identity;
 	const detachedWorktree = resolveDetachedTaskWorktreeDisplay({
@@ -223,14 +226,15 @@ export function TaskDetailRepositorySurface({
 			)}
 		</div>
 	);
-	if (!currentProjectId || selection.column.id === "trash" || selection.card.unstarted) return content;
+	const hasCheckout = taskIdentity.assignedPath !== null && repositoryState.taskRepositoryInfo?.exists !== false;
+	if (!currentProjectId || selection.column.id === "trash" || !hasCheckout) return content;
 	return (
 		<TaskAgentContextProvider
 			projectId={currentProjectId}
 			taskId={selection.card.id}
 			taskCreatedAt={selection.card.createdAt}
 			taskTitle={selection.card.title}
-			summary={sessionSummary}
+			summary={currentSummary}
 			source={
 				browsingBranchRef
 					? `Branch/ref ${browsingBranchRef}`

@@ -1,7 +1,7 @@
 import { createInitialBoardData } from "@/data/board-data";
 import { addTaskToColumn } from "@/state/board-state";
 
-export function createUnstartedBoard(taskPrompts: string[]): {
+export function createReviewBoard(taskPrompts: string[]): {
 	board: ReturnType<typeof createInitialBoardData>;
 	taskIdByPrompt: Record<string, string>;
 } {
@@ -12,9 +12,9 @@ export function createUnstartedBoard(taskPrompts: string[]): {
 			baseRef: "main",
 		});
 	}
-	const unstartedCards = board.columns.find((column) => column.id === "review")?.cards ?? [];
+	const reviewCards = board.columns.find((column) => column.id === "review")?.cards ?? [];
 	const taskIdByPrompt: Record<string, string> = {};
-	for (const card of unstartedCards) {
+	for (const card of reviewCards) {
 		taskIdByPrompt[card.prompt] = card.id;
 	}
 	return {

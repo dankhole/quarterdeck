@@ -1,4 +1,4 @@
-import { getRuntimeSessionWorkColumn } from "./api/task-indicators.js";
+import { getRuntimeSessionWorkColumn, sessionSummaryMatchesTask } from "./api/task-indicators.js";
 import type { RuntimeBoardData, RuntimeTaskSessionSummary, RuntimeTaskWorktreeMetadata } from "./api-contract";
 import { areFileSystemPathsEqual } from "./path-comparison.js";
 import { findCardInBoard, getTaskColumnId, moveTaskToColumn, patchTask } from "./task-board-mutations";
@@ -10,8 +10,8 @@ export interface RuntimeBoardProjectionResult {
 
 /**
  * Projects server-owned session truth onto durable work-column placement and
- * launch-path metadata. Unstarted and trash remain user-controlled lifecycle
- * states and are never pulled into a work column by a late session update.
+ * launch-path metadata. A late update cannot move a card in Trash or a new
+ * card that reused the old task ID.
  */
 export function projectRuntimeSessionsOntoBoard(
 	board: RuntimeBoardData,
@@ -23,7 +23,8 @@ export function projectRuntimeSessionsOntoBoard(
 	let changed = false;
 
 	for (const summary of summaries) {
-		if (findCardInBoard(nextBoard, summary.taskId)?.unstarted) continue;
+		const card = findCardInBoard(nextBoard, summary.taskId);
+		if (!card || !sessionSummaryMatchesTask(card, summary)) continue;
 		let columnId = getTaskColumnId(nextBoard, summary.taskId);
 		const targetWorkColumn = getRuntimeSessionWorkColumn(summary);
 		if (targetWorkColumn && columnId !== targetWorkColumn && (columnId === "in_progress" || columnId === "review")) {
@@ -39,13 +40,11 @@ export function projectRuntimeSessionsOntoBoard(
 		if (!launchPath || (columnId !== "in_progress" && columnId !== "review")) {
 			continue;
 		}
-		const card = findCardInBoard(nextBoard, summary.taskId);
 		const usesWorktree = !areFileSystemPathsEqual(launchPath, projectPath, platform);
 		if (
-			!card ||
-			(typeof card.workingDirectory === "string" &&
-				areFileSystemPathsEqual(card.workingDirectory, launchPath, platform) &&
-				card.useWorktree === usesWorktree)
+			typeof card.workingDirectory === "string" &&
+			areFileSystemPathsEqual(card.workingDirectory, launchPath, platform) &&
+			card.useWorktree === usesWorktree
 		) {
 			continue;
 		}
@@ -80,12 +79,13 @@ export function projectRuntimeTaskMetadataOntoBoard(
 			continue;
 		}
 		const card = findCardInBoard(nextBoard, taskMetadata.taskId);
-		if (!card || card.unstarted) {
-			continue;
-		}
+		if (!card) continue;
+		const usesWorktree = !areFileSystemPathsEqual(taskMetadata.path, projectPath, platform);
+		// Only a session can initially assign the shared checkout; a saved worktree
+		// preference and a Git metadata sample do not establish task ownership.
+		if (!taskMetadata.exists || (!card.workingDirectory && !usesWorktree)) continue;
 		const branch = taskMetadata.branch || undefined;
 		const shouldUpdateBranch = branch !== undefined && branch !== card.branch;
-		const usesWorktree = !areFileSystemPathsEqual(taskMetadata.path, projectPath, platform);
 		const shouldUpdatePath =
 			typeof card.workingDirectory !== "string" ||
 			!areFileSystemPathsEqual(taskMetadata.path, card.workingDirectory ?? "", platform) ||

@@ -197,6 +197,8 @@ export type CompletedAgentResponse = z.infer<typeof completedAgentResponseSchema
 
 const runtimeTaskSessionSummaryBaseSchema = z.object({
 	taskId: z.string(),
+	/** Exact board-card generation at admission. Missing on legacy summaries and manual shells. */
+	taskCreatedAt: z.number().finite().nonnegative().optional(),
 	/** Stable identity for the exact PTY process represented by this summary. */
 	sessionInstanceId: z.string().nullable().optional(),
 	/** Stable lifecycle operation that launched this session, when applicable. */

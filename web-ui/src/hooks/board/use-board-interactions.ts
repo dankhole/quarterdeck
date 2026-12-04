@@ -1,4 +1,5 @@
 import type { DropResult } from "@hello-pangea/dnd";
+import { hasTaskSessionEvidence, sessionSummaryMatchesTask } from "@runtime-contract";
 import type { Dispatch, SetStateAction } from "react";
 import { useCallback, useEffect } from "react";
 
@@ -11,7 +12,6 @@ import {
 	useTaskLifecycle,
 } from "@/hooks/board/use-task-lifecycle";
 import type { UseTaskLifecycleOperationsResult } from "@/hooks/board/use-task-lifecycle-operations";
-import { useTaskStart } from "@/hooks/board/use-task-start";
 import { useTaskTrashActions } from "@/hooks/board/use-task-trash-actions";
 import { type HardDeleteDialogState, type TrashWarningState, useTrashWorkflow } from "@/hooks/board/use-trash-workflow";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
@@ -90,23 +90,12 @@ export function useBoardInteractions({
 		tryProgrammaticCardMove,
 		consumeProgrammaticCardMove,
 		resolvePendingProgrammaticTrashMove,
-		waitForProgrammaticCardMoveAvailability,
 		resetProgrammaticCardMoves,
 		requestMoveTaskToTrashWithAnimation,
 	} = useProgrammaticCardMoves();
 
 	// ── Core lifecycle operations ────────────────────────────────────────
-	const { kickoffTaskInProgress, resumeTaskFromTrash } = useTaskLifecycle({ executeTaskLifecycle });
-
-	// ── Unstarted task start + animation ───────────────────────────────────
-	const { handleStartTask, resolvePendingProgrammaticStartMove, resetPendingStartMoves } = useTaskStart({
-		board,
-		presentLifecycleBoard,
-		selectedCard,
-		kickoffTaskInProgress,
-		tryProgrammaticCardMove,
-		waitForProgrammaticCardMoveAvailability,
-	});
+	const { resumeTaskFromTrash } = useTaskLifecycle({ executeTaskLifecycle });
 
 	// ── Trash actions ───
 	const { confirmMoveTaskToTrash, requestMoveTaskToTrash } = useTaskTrashActions({
@@ -174,9 +163,7 @@ export function useBoardInteractions({
 		setBoard,
 		presentLifecycleBoard,
 		setSelectedTaskId,
-		kickoffTaskInProgress,
 		resumeTaskFromTrash,
-		resolvePendingProgrammaticStartMove,
 		consumeProgrammaticCardMove,
 		requestMoveTaskToTrash,
 		resolvePendingProgrammaticTrashMove,
@@ -196,13 +183,25 @@ export function useBoardInteractions({
 		[board, closeGitHistory, setSelectedTaskId],
 	);
 
+	const handleStartTask = useCallback(
+		(taskId: string) => {
+			const selection = findCardSelection(board, taskId);
+			if (selection?.column.id !== "review") return;
+			void executeTaskLifecycle({ kind: "start", taskId, taskCreatedAt: selection.card.createdAt });
+		},
+		[board, executeTaskLifecycle],
+	);
+
 	const handleRestartTaskSession = useCallback(
 		(taskId: string) => {
 			const selection = findCardSelection(board, taskId);
+			const summary = sessions[taskId];
 			if (
 				!selection ||
-				selection.card.unstarted ||
-				(selection.column.id !== "in_progress" && selection.column.id !== "review")
+				selection.column.id === "trash" ||
+				!summary ||
+				!sessionSummaryMatchesTask(selection.card, summary) ||
+				!hasTaskSessionEvidence(summary)
 			) {
 				return;
 			}
@@ -211,7 +210,7 @@ export function useBoardInteractions({
 					kind: "restart",
 					taskId,
 					taskCreatedAt: selection.card.createdAt,
-					sessionInstanceId: sessions[taskId]?.sessionInstanceId ?? null,
+					sessionInstanceId: summary.sessionInstanceId ?? null,
 				});
 				if (
 					result?.ok &&
@@ -228,9 +227,8 @@ export function useBoardInteractions({
 	// ── Reset on project change ──────────────────────────────────────────
 	useEffect(() => {
 		resetTrashWorkflowState();
-		resetPendingStartMoves();
 		resetProgrammaticCardMoves();
-	}, [currentProjectId, resetPendingStartMoves, resetProgrammaticCardMoves, resetTrashWorkflowState]);
+	}, [currentProjectId, resetProgrammaticCardMoves, resetTrashWorkflowState]);
 
 	return {
 		handleProgrammaticCardMoveReady,

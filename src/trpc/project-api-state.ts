@@ -14,6 +14,7 @@ import {
 	ProjectBoardLifecycleCommandRequiredError,
 	ProjectStateConflictError,
 } from "../state";
+import { ProjectBoardBaseRefEditConflictError } from "../state/project-board-command-service";
 import { TaskImageUnavailableError } from "../state/task-image-store";
 import { archiveTaskWorktreeForTrash, ensureTaskWorktreeIfDoesntExist, getTaskRepositoryInfo } from "../workdir";
 import type { RuntimeTrpcContext, RuntimeTrpcProjectScope } from "./app-router-context";
@@ -206,6 +207,9 @@ export function createStateOps(ctx: ProjectApiContext): StateOps {
 						message: error.message,
 						cause: { currentRevision: error.currentRevision },
 					});
+				}
+				if (error instanceof ProjectBoardBaseRefEditConflictError) {
+					throw new TRPCError({ code: "PRECONDITION_FAILED", message: error.message });
 				}
 				if (error instanceof TaskImageUnavailableError) {
 					// The client referenced bytes this project no longer stores; nothing was committed.

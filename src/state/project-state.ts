@@ -35,7 +35,7 @@ import {
 	readProjectSessionsUnderLock,
 	writeProjectIndexSafe,
 } from "./project-state-index";
-import { withProjectStateLock, writeProjectStateTransaction } from "./project-state-transaction";
+import { type ProjectStateMeta, withProjectStateLock, writeProjectStateTransaction } from "./project-state-transaction";
 import {
 	detectGitRepositoryInfo,
 	getProjectDirectoryLockRequest,
@@ -108,11 +108,13 @@ export interface ApplyProjectBoardMutationInput {
 	/** Runs under the project lock, after receipt/revision checks and before persistence. */
 	validateMutationUnderLock?: (before: RuntimeBoardData, after: RuntimeBoardData) => Promise<void>;
 	persistSessionsOnNoop?: boolean;
-	commandIdentity?: {
-		commandId: string;
-		fingerprint: string;
-		legacyFingerprints?: readonly string[];
-	};
+	commandIdentity?: ProjectBoardCommandIdentity;
+}
+
+interface ProjectBoardCommandIdentity {
+	commandId: string;
+	fingerprint: string;
+	legacyFingerprints?: readonly string[];
 }
 
 export interface ApplyProjectBoardMutationResult {
@@ -461,6 +463,50 @@ export async function applyProjectBoardMutationById(
 	return await applyProjectBoardMutationFromContext(toSavedProjectContext(scope), input);
 }
 
+/** Reconcile a committed lifecycle step without creating a receipt if none exists. */
+export async function replayProjectBoardCommand(
+	cwd: string,
+	sessions: Record<string, RuntimeTaskSessionSummary>,
+	identity: ProjectBoardCommandIdentity,
+): Promise<ApplyProjectBoardMutationResult | null> {
+	const context = await loadProjectContext(cwd);
+	const parsed = parseProjectStateSavePayload({ sessions }, persistedProjectSessionsSaveRequestSchema);
+	return await withProjectStateLock(context.projectId, async () => {
+		const meta = await readProjectMetaUnderLock(context.projectId);
+		return await replayBoardCommandUnderLock(context, parsed.sessions, meta, identity, () =>
+			readProjectBoardUnderLock(context.projectId),
+		);
+	});
+}
+
+async function replayBoardCommandUnderLock(
+	context: RuntimeProjectContext,
+	sessions: Record<string, RuntimeTaskSessionSummary>,
+	meta: ProjectStateMeta,
+	identity: ProjectBoardCommandIdentity,
+	readBoard: () => Promise<RuntimeBoardData>,
+): Promise<ApplyProjectBoardMutationResult | null> {
+	const receipt = meta.recentBoardCommands.find((candidate) => candidate.commandId === identity.commandId);
+	if (!receipt) return null;
+	if (receipt.fingerprint !== identity.fingerprint && !identity.legacyFingerprints?.includes(receipt.fingerprint)) {
+		throw new ProjectBoardCommandIdentityConflictError(identity.commandId);
+	}
+	const board = await readBoard();
+	const pendingWarning = pendingSessionsWarningByProjectId.get(context.projectId);
+	return {
+		state: toProjectStateResponse(
+			context,
+			board,
+			pruneOrphanSessionsForPersist(sessions, board),
+			meta.revision,
+			pendingWarning ? [pendingWarning] : undefined,
+		),
+		changed: false,
+		acceptedChange: receipt.acceptedChange,
+		replayed: true,
+	};
+}
+
 async function applyProjectBoardMutationFromContext(
 	context: RuntimeProjectContext,
 	input: ApplyProjectBoardMutationInput,
@@ -473,33 +519,12 @@ async function applyProjectBoardMutationFromContext(
 		const currentMeta = await readProjectMetaUnderLock(context.projectId);
 		const commandIdentity = input.commandIdentity;
 		if (commandIdentity) {
-			const receipt = currentMeta.recentBoardCommands.find(
-				(candidate) => candidate.commandId === commandIdentity.commandId,
-			);
-			if (receipt) {
-				if (
-					receipt.fingerprint !== commandIdentity.fingerprint &&
-					!commandIdentity.legacyFingerprints?.includes(receipt.fingerprint)
-				) {
-					throw new ProjectBoardCommandIdentityConflictError(commandIdentity.commandId);
-				}
-				const currentBoard = await readProjectBoardForWriteUnderLock(context.projectId, (result) =>
+			const replay = await replayBoardCommandUnderLock(context, parsedSessions, currentMeta, commandIdentity, () =>
+				readProjectBoardForWriteUnderLock(context.projectId, (result) =>
 					recordSessionsRepairWarning(context.projectId, result),
-				);
-				const pendingWarning = pendingSessionsWarningByProjectId.get(context.projectId);
-				return {
-					state: toProjectStateResponse(
-						context,
-						currentBoard,
-						pruneOrphanSessionsForPersist(parsedSessions, currentBoard),
-						currentMeta.revision,
-						pendingWarning ? [pendingWarning] : undefined,
-					),
-					changed: false,
-					acceptedChange: receipt.acceptedChange,
-					replayed: true,
-				};
-			}
+				),
+			);
+			if (replay) return replay;
 		}
 		assertExpectedRevision(input.expectedRevision, currentMeta.revision);
 

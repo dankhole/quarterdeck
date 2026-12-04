@@ -58,8 +58,9 @@ const projectStateTransactionSchema = z.object({
 	meta: projectStateMetaSchema,
 });
 
-// A journal left by an older runtime may hold legacy Backlog cards or inline
-// image data. Install it unchanged; the next runtime write externalizes images.
+// Recover committed receipts and sessions unchanged. Fold old Backlog cards
+// into Review and strip retired card fields before installing the board; keep
+// inline images intact until the next runtime write externalizes them.
 const recoveredProjectStateTransactionSchema = projectStateTransactionSchema.extend({
 	board: z.preprocess(migrateLegacyBacklog, runtimeBoardDataSchema),
 });

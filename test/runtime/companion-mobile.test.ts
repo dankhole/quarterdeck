@@ -71,10 +71,10 @@ const running = {
 	preview: "Compiling",
 };
 const check = { id: "b", title: "Check", columnId: "review", indicator: "approval_required" };
-const unstarted = {
+const saved = {
 	id: "t",
-	title: "Draft",
-	state: "unstarted",
+	title: "Saved task",
+	state: "review",
 	columnId: "review",
 	indicator: null,
 	canStart: true,
@@ -94,12 +94,12 @@ describe("mobile companion page", () => {
 		expect(nodes["review-empty"].textContent).toBe("No tasks in Review.");
 	});
 
-	it("renders both sections with stable Review subgroups and clears all groups on revocation", async () => {
+	it("renders a single Review list in board order and clears both sections on revocation", async () => {
 		const tasks = [
-			unstarted,
+			saved,
 			running,
 			check,
-			{ ...unstarted, id: "d", title: "Design" },
+			{ ...saved, id: "d", title: "Design" },
 			{ ...check, id: "c", title: "Verify", indicator: null },
 		];
 		const fetch = vi
@@ -114,26 +114,27 @@ describe("mobile companion page", () => {
 		);
 		expect(nodes["in_progress-count"].textContent).toBe("1");
 		expect(nodes["review-count"].textContent).toBe("4");
-		expect(nodes["review-unstarted-count"].textContent).toBe("2");
-		expect(nodes["review-unstarted"].hidden).toBe(false);
+		expect(mobileHtml).not.toContain("Unstarted");
 		const card = nodes["in_progress-tasks"].querySelectorAll("li")[0];
 		expect(card.children[0].textContent).toBe("<Build>");
 		expect(card.children[1].textContent).toBe("Compiling");
 		expect(card.children[2].children[1].children[1].textContent).toBe("Running");
 		expect(card.querySelectorAll("button")[0].setAttribute).toHaveBeenCalledWith("aria-label", "Stop <Build>");
-		expect(nodes["review-tasks"].querySelectorAll("h3").map((node) => node.textContent)).toEqual(["Check", "Verify"]);
-		const [review, bare] = nodes["review-tasks"].querySelectorAll("li");
+		expect(nodes["review-tasks"].querySelectorAll("h3").map((node) => node.textContent)).toEqual([
+			"Saved task",
+			"Check",
+			"Design",
+			"Verify",
+		]);
+		const [startable, review, , bare] = nodes["review-tasks"].querySelectorAll("li");
+		expect(startable.querySelectorAll("button")[0].textContent).toBe("Start");
 		expect(review.children[1].children[0].children[1].textContent).toBe("Waiting for approval");
 		expect(bare.children).toHaveLength(1);
-		expect(nodes["review-unstarted-tasks"].querySelectorAll("h4").map((node) => node.textContent)).toEqual([
-			"Draft",
-			"Design",
-		]);
 		await nodes.refresh.onclick();
 		expect(nodes.status.textContent).toContain("out of date");
 		expect(nodes["in_progress-tasks"].querySelectorAll("li")[0]).toBe(card);
 		await nodes.refresh.onclick();
-		for (const id of ["in_progress", "review", "review-unstarted"]) {
+		for (const id of ["in_progress", "review"]) {
 			expect(nodes[`${id}-count`].textContent).toBe("");
 			expect(nodes[`${id}-tasks`].children).toHaveLength(0);
 		}
@@ -141,26 +142,25 @@ describe("mobile companion page", () => {
 		expect(nodes.project.textContent).toBe("Project tasks");
 	});
 
-	it("moves an accepted Start from Unstarted to In Progress on the authoritative refresh", async () => {
+	it("moves an accepted Start from Review to In Progress on the authoritative refresh", async () => {
 		const fetch = vi
 			.fn()
-			.mockResolvedValueOnce(board([unstarted]))
+			.mockResolvedValueOnce(board([saved]))
 			.mockResolvedValueOnce({ ok: true })
-			.mockResolvedValueOnce(board([{ ...running, id: unstarted.id, title: unstarted.title }]));
+			.mockResolvedValueOnce(board([{ ...running, id: saved.id, title: saved.title }]));
 		const { nodes } = page("", fetch);
 		await vi.waitFor(() => expect(nodes.project.textContent).toBe("Demo"));
 		expect(nodes["review-empty"].textContent).toBe("");
 		expect(nodes["in_progress-empty"].textContent).toBe("No tasks in progress.");
-		await nodes["review-unstarted-tasks"].querySelectorAll("button")[0].onclick();
+		await nodes["review-tasks"].querySelectorAll("button")[0].onclick();
 		expect(JSON.parse(fetch.mock.calls[1][1].body)).toMatchObject({
 			kind: "start",
 			taskId: "t",
 			sessionInstanceId: null,
 		});
-		expect(nodes["in_progress-tasks"].querySelectorAll("h3")[0].textContent).toBe("Draft");
+		expect(nodes["in_progress-tasks"].querySelectorAll("h3")[0].textContent).toBe("Saved task");
 		expect(nodes["in_progress-tasks"].querySelectorAll("button")[0].textContent).toBe("Stop");
-		expect(nodes["review-unstarted-tasks"].querySelectorAll("li")).toHaveLength(0);
-		expect(nodes["review-unstarted"].hidden).toBe(true);
+		expect(nodes["review-tasks"].querySelectorAll("li")).toHaveLength(0);
 		expect(nodes["review-empty"].textContent).toBe("No tasks in Review.");
 		expect(nodes.status.textContent).toContain("Start request accepted");
 	});
@@ -201,8 +201,8 @@ describe("mobile companion page", () => {
 		expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ token: "later" });
 	});
 
-	it("marks controls busy while polling and retries an HTML tunnel outage", async () => {
-		const tasks = [unstarted];
+	it("marks controls busy while polling and retries an HTML proxy outage", async () => {
+		const tasks = [saved];
 		const fetch = vi
 			.fn()
 			.mockResolvedValueOnce(board(tasks))
@@ -210,7 +210,7 @@ describe("mobile companion page", () => {
 			.mockResolvedValueOnce(board(tasks));
 		const { nodes, setTimeout } = page("", fetch);
 		await vi.waitFor(() => expect(setTimeout).toHaveBeenCalledTimes(1));
-		const button = nodes["review-unstarted-tasks"].querySelectorAll("button")[0];
+		const button = nodes["review-tasks"].querySelectorAll("button")[0];
 		const poll = setTimeout.mock.calls[0][0]();
 		expect(button.setAttribute).toHaveBeenLastCalledWith("aria-disabled", "true");
 		await button.onclick();
@@ -220,10 +220,10 @@ describe("mobile companion page", () => {
 		expect(button.setAttribute).toHaveBeenLastCalledWith("aria-disabled", "false");
 		await setTimeout.mock.calls[1][0]();
 		expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/tasks", "/tasks", "/tasks"]);
-		expect(nodes["review-unstarted-tasks"].querySelectorAll("button")[0]).toBe(button);
+		expect(nodes["review-tasks"].querySelectorAll("button")[0]).toBe(button);
 	});
 
-	it("polls only when visible, leaves unchanged rows intact and pauses for Access sign-in", async () => {
+	it("polls only when visible, leaves unchanged rows intact and pauses on an unexpected redirect", async () => {
 		const fetch = vi
 			.fn()
 			.mockResolvedValueOnce(board([]))
@@ -245,7 +245,7 @@ describe("mobile companion page", () => {
 		expect(fetch).toHaveBeenCalledTimes(2);
 		await vi.waitFor(() => expect(setTimeout).toHaveBeenCalledTimes(2));
 		await tick();
-		expect(nodes.status.textContent).toContain("Access login");
+		expect(nodes.status.textContent).toContain("Check your Tailscale connection");
 		await tick();
 		expect(fetch).toHaveBeenCalledTimes(3);
 		expect(setTimeout).toHaveBeenCalledTimes(2);

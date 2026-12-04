@@ -18,16 +18,17 @@ function createWindowsSharedBoard() {
 }
 
 describe("runtime board projection path identity", () => {
-	it("does not project a late session onto an unstarted task in Review", () => {
+	it("does not project a late session from an earlier card generation onto Review", () => {
 		const board = createWindowsSharedBoard();
 		const card = board.columns.find((column) => column.id === "review")?.cards[0];
 		if (!card) throw new Error("Expected review card");
-		card.unstarted = true;
 		const result = projectRuntimeSessionsOntoBoard(
 			board,
 			[
 				createTestTaskSessionSummary({
 					taskId: card.id,
+					taskCreatedAt: card.createdAt - 100,
+					startedAt: card.createdAt + 100,
 					state: "running",
 					sessionLaunchPath: "C:\\Other",
 				}),
@@ -47,6 +48,7 @@ describe("runtime board projection path identity", () => {
 					taskId: "task-1",
 					state: "awaiting_review",
 					reviewReason: "hook",
+					startedAt: Date.now(),
 					sessionLaunchPath: "c:/repo/",
 				}),
 			],

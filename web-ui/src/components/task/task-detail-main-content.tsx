@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { ConflictBanner } from "@/components/git";
 import { TaskDetailRepositorySurface } from "@/components/task/task-detail-repository-surface";
 import type {
@@ -12,7 +13,7 @@ import type {
 	CardDetailViewTerminalState,
 } from "@/hooks/board/use-card-detail-view";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
-import type { CardSelection } from "@/types";
+import type { BoardCard, CardSelection } from "@/types";
 
 interface TaskDetailMainContentProps {
 	selection: CardSelection;
@@ -24,6 +25,9 @@ interface TaskDetailMainContentProps {
 	layoutProps: TaskDetailLayoutProps;
 	repositoryProps: TaskDetailRepositoryProps;
 	terminalProps: TaskDetailTerminalProps;
+	onStartTask?: (taskId: string) => void;
+	onEditTask?: (card: BoardCard) => void;
+	inlineTaskEditor?: ReactNode;
 }
 
 export function TaskDetailMainContent({
@@ -36,6 +40,9 @@ export function TaskDetailMainContent({
 	layoutProps,
 	repositoryProps,
 	terminalProps,
+	onStartTask,
+	onEditTask,
+	inlineTaskEditor,
 }: TaskDetailMainContentProps): React.ReactElement {
 	return (
 		<div
@@ -70,6 +77,9 @@ export function TaskDetailMainContent({
 					terminalState={terminalState}
 					sessionSummary={sessionSummary}
 					terminalProps={terminalProps}
+					onStartTask={onStartTask}
+					onEditTask={onEditTask}
+					inlineTaskEditor={inlineTaskEditor}
 				/>
 			)}
 		</div>

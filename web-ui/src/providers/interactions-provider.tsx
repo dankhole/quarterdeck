@@ -1,5 +1,5 @@
 import type { Dispatch, ReactNode, SetStateAction } from "react";
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useMemo, useState } from "react";
 
 import {
 	type UseBoardInteractionsResult,
@@ -11,7 +11,6 @@ import { useBoardContext } from "@/providers/board-provider";
 import { useProjectNavigationContext } from "@/providers/project-provider";
 import { useSurfaceNavigationContext } from "@/providers/surface-navigation-provider";
 import { useTaskEditorContext } from "@/providers/task-editor-provider";
-import { findCardSelection } from "@/state/board-state";
 
 // ---------------------------------------------------------------------------
 // Context value — board interactions: drag/drop, trash workflow, task
@@ -87,7 +86,7 @@ export function InteractionsProvider({ children }: InteractionsProviderProps): R
 		setSelectedTaskId,
 		taskLifecycle,
 	} = useBoardContext();
-	const { taskEditor, pendingTaskStartAfterEditId, clearPendingTaskStartAfterEditId } = useTaskEditorContext();
+	const { taskEditor } = useTaskEditorContext();
 	const { prepareCreateTaskForLifecycle } = taskEditor;
 
 	const { currentProjectId } = useProjectNavigationContext();
@@ -135,22 +134,6 @@ export function InteractionsProvider({ children }: InteractionsProviderProps): R
 		executeTaskLifecycle: taskLifecycle.executeTaskLifecycle,
 		setSelectedTaskId,
 	});
-
-	const pendingEditedTaskIsUnstarted = useMemo(() => {
-		if (!pendingTaskStartAfterEditId) {
-			return null;
-		}
-		const selection = findCardSelection(board, pendingTaskStartAfterEditId);
-		return selection?.column.id === "review" && selection.card.unstarted === true;
-	}, [board, pendingTaskStartAfterEditId]);
-
-	useEffect(() => {
-		if (!pendingTaskStartAfterEditId || !pendingEditedTaskIsUnstarted) {
-			return;
-		}
-		handleStartTask(pendingTaskStartAfterEditId);
-		clearPendingTaskStartAfterEditId();
-	}, [clearPendingTaskStartAfterEditId, handleStartTask, pendingEditedTaskIsUnstarted, pendingTaskStartAfterEditId]);
 
 	const value = useMemo<InteractionsContextValue>(
 		() => ({

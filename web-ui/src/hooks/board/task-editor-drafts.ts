@@ -1,6 +1,6 @@
 import { isTaskSaveValid, resolveEffectiveBaseRef } from "@/hooks/board/task-editor";
 import type { RuntimeAgentId } from "@/runtime/types";
-import { addTaskToColumnWithResult, updateTask } from "@/state/board-state";
+import { addTaskToColumnWithResult } from "@/state/board-state";
 import type { BoardCard, BoardData, TaskImage } from "@/types";
 
 export interface TaskCreateDraftReset {
@@ -11,13 +11,6 @@ export interface TaskCreateDraftReset {
 	branchName: string;
 	branchRef: string;
 	agentId: RuntimeAgentId;
-}
-
-export interface TaskEditDraftState {
-	editingTaskId: string | null;
-	prompt: string;
-	images: TaskImage[];
-	branchRef: string;
 }
 
 export function createResetTaskCreateDraft(
@@ -36,57 +29,10 @@ export function createResetTaskCreateDraft(
 	};
 }
 
-export function createEmptyTaskEditDraft(): TaskEditDraftState {
+export function createTaskEditDraft(task: BoardCard): { prompt: string; images: TaskImage[] } {
 	return {
-		editingTaskId: null,
-		prompt: "",
-		images: [],
-		branchRef: "",
-	};
-}
-
-export function createTaskEditDraft(task: BoardCard, defaultBranchRef: string): TaskEditDraftState {
-	return {
-		editingTaskId: task.id,
 		prompt: task.prompt.trim(),
-		images: task.images ? task.images.map((image) => ({ ...image })) : [],
-		branchRef: task.baseRef || defaultBranchRef,
-	};
-}
-
-export function saveEditedTaskToBoard({
-	board,
-	editingTaskId,
-	prompt,
-	images,
-	branchRef,
-	defaultBranchRef,
-	folderOnly = false,
-}: {
-	board: BoardData;
-	editingTaskId: string | null;
-	prompt: string;
-	images: TaskImage[];
-	branchRef: string;
-	defaultBranchRef: string;
-	folderOnly?: boolean;
-}): { board: BoardData; savedTaskId: string | null } {
-	const task = board.columns.flatMap((column) => column.cards).find((card) => card.id === editingTaskId);
-	if (!task || !isTaskSaveValid(prompt, branchRef, defaultBranchRef, !folderOnly && task.useWorktree !== false)) {
-		return { board, savedTaskId: null };
-	}
-
-	const trimmedPrompt = prompt.trim();
-	const baseRef = folderOnly ? task.baseRef : resolveEffectiveBaseRef(branchRef, defaultBranchRef);
-	const updated = updateTask(board, task.id, {
-		prompt: trimmedPrompt,
-		images,
-		baseRef,
-	});
-
-	return {
-		board: updated.updated ? updated.board : board,
-		savedTaskId: editingTaskId,
+		images: task.images?.map((image) => ({ ...image })) ?? [],
 	};
 }
 

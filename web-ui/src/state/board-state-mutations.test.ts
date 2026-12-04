@@ -13,11 +13,11 @@ import {
 	toggleTaskPinned,
 	updateTask,
 } from "@/state/board-state";
-import { createUnstartedBoard, requireTaskId } from "@/state/board-state-test-helpers";
+import { createReviewBoard, requireTaskId } from "@/state/board-state-test-helpers";
 
 describe("moveTaskToColumn", () => {
 	it("can insert moved cards at the top when requested", () => {
-		const fixture = createUnstartedBoard(["Task A", "Task B", "Task C"]);
+		const fixture = createReviewBoard(["Task A", "Task B", "Task C"]);
 		const taskA = requireTaskId(fixture.taskIdByPrompt["Task A"], "Task A");
 		const taskB = requireTaskId(fixture.taskIdByPrompt["Task B"], "Task B");
 		const taskC = requireTaskId(fixture.taskIdByPrompt["Task C"], "Task C");
@@ -186,7 +186,7 @@ describe("updateTask", () => {
 
 describe("removeTask", () => {
 	it("uses the runtime board deletion rules", () => {
-		const fixture = createUnstartedBoard(["Task A", "Task B"]);
+		const fixture = createReviewBoard(["Task A", "Task B"]);
 		const taskA = requireTaskId(fixture.taskIdByPrompt["Task A"], "Task A");
 		const moved = moveTaskToColumn(moveTaskToColumn(fixture.board, taskA, "in_progress").board, taskA, "review");
 		expect(moved.moved).toBe(true);
@@ -200,7 +200,7 @@ describe("removeTask", () => {
 
 describe("clearColumnTasks", () => {
 	it("deletes all tasks in the target column via the runtime mutation rules", () => {
-		const fixture = createUnstartedBoard(["Task A", "Task B"]);
+		const fixture = createReviewBoard(["Task A", "Task B"]);
 		const taskA = requireTaskId(fixture.taskIdByPrompt["Task A"], "Task A");
 		const taskB = requireTaskId(fixture.taskIdByPrompt["Task B"], "Task B");
 		const moved = moveTaskToColumn(fixture.board, taskA, "trash");

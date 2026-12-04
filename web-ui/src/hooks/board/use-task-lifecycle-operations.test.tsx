@@ -178,6 +178,38 @@ describe("useTaskLifecycleOperations", () => {
 		}
 	});
 
+	it.each(["current", "new revision", "revision during geometry", "other project"] as const)(
+		"uses a strict, exact edit revision for Save & Start (%s)",
+		async (scenario) => {
+			executeTaskLifecycleMutateMock.mockResolvedValueOnce(createResult());
+			if (scenario === "new revision") getAuthoritativeRevision.mockReturnValue(8);
+			if (scenario === "revision during geometry")
+				resolveTaskStartGeometryMock.mockImplementationOnce(async () => {
+					getAuthoritativeRevision.mockReturnValue(8);
+					return { cols: 132, rows: 38 };
+				});
+			await act(async () => {
+				await requireSnapshot(latestSnapshot).executeTaskLifecycle(
+					{ kind: "start", taskId: "task-1", taskCreatedAt: 1, requireExactRevision: true },
+					{
+						startAtRevision: { projectId: scenario === "other project" ? "project-2" : "project-1", revision: 7 },
+					},
+				);
+			});
+			if (scenario === "current") {
+				expect(executeTaskLifecycleMutateMock).toHaveBeenCalledExactlyOnceWith(
+					expect.objectContaining({
+						kind: "start",
+						taskId: "task-1",
+						taskCreatedAt: 1,
+						expectedRevision: 7,
+						requireExactRevision: true,
+					}),
+				);
+			} else expect(executeTaskLifecycleMutateMock).not.toHaveBeenCalled();
+		},
+	);
+
 	function cacheEditorDraft(dirty = true): void {
 		registerFileEditorScope("hidden", { projectId: "project-1", taskId: "task-1", taskCreatedAt: 1 });
 		const tab = createFileEditorTab("app.ts", {
@@ -285,7 +317,10 @@ describe("useTaskLifecycleOperations", () => {
 		expect(notifyErrorMock).not.toHaveBeenCalled();
 	});
 
-	it("shows durable setup progress while launch waits and replaces it on completion", async () => {
+	it.each([
+		["start", "Worktree ready. Agent started."],
+		["restore", "Worktree ready. Task restored to Review."],
+	] as const)("shows durable setup progress and describes completion for %s", async (kind, message) => {
 		vi.useFakeTimers();
 		try {
 			const deferred = createDeferred<RuntimeTaskLifecycleResult>();
@@ -293,7 +328,7 @@ describe("useTaskLifecycleOperations", () => {
 			let resultPromise: Promise<RuntimeTaskLifecycleResult | null> | undefined;
 			await act(async () => {
 				resultPromise = requireSnapshot(latestSnapshot).executeTaskLifecycle({
-					kind: "start",
+					kind,
 					taskId: "task-1",
 					taskCreatedAt: 1,
 				});
@@ -302,7 +337,7 @@ describe("useTaskLifecycleOperations", () => {
 			if (!operationId) throw new Error("Expected a pending task operation.");
 			getTaskLifecycleOperationQueryMock.mockResolvedValue(
 				createResult({
-					operation: { ...createResult().operation, operationId, status: "pending", phase: "running_setup" },
+					operation: { ...createResult().operation, kind, operationId, status: "pending", phase: "running_setup" },
 				}),
 			);
 			await act(async () => {
@@ -317,13 +352,10 @@ describe("useTaskLifecycleOperations", () => {
 			);
 			expect(applyLifecycleProjectState).not.toHaveBeenCalled();
 			await act(async () => {
-				deferred.resolve(createResult());
+				deferred.resolve(createResult({ operation: { ...createResult().operation, kind } }));
 				await resultPromise;
 			});
-			expect(showAppToastMock).toHaveBeenLastCalledWith(
-				{ intent: "success", message: "Worktree ready. Agent started." },
-				operationId,
-			);
+			expect(showAppToastMock).toHaveBeenLastCalledWith({ intent: "success", message }, operationId);
 			expect(requireSnapshot(latestSnapshot).pendingTaskLifecycleById).toEqual({});
 		} finally {
 			vi.useRealTimers();
@@ -545,6 +577,26 @@ describe("useTaskLifecycleOperations", () => {
 		expect(results[0]).toEqual(results[1]);
 		expect(flushBoardCommands).toHaveBeenCalledOnce();
 		expect(executeTaskLifecycleMutateMock).toHaveBeenCalledOnce();
+	});
+
+	it("does not join pending Restore when Start is requested for the same task", async () => {
+		const deferred = createDeferred<RuntimeTaskLifecycleResult>();
+		executeTaskLifecycleMutateMock.mockReturnValue(deferred.promise);
+		const identity = { taskId: "task-1", taskCreatedAt: 1 };
+		let restore: Promise<RuntimeTaskLifecycleResult | null> | undefined;
+		await act(async () => {
+			const snapshot = requireSnapshot(latestSnapshot);
+			restore = snapshot.executeTaskLifecycle({ kind: "restore", ...identity });
+			expect(await snapshot.executeTaskLifecycle({ kind: "start", ...identity })).toBeNull();
+		});
+		expect(executeTaskLifecycleMutateMock).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ kind: "restore" }),
+		);
+		expect(resolveTaskStartGeometryMock).not.toHaveBeenCalled();
+		await act(async () => {
+			deferred.resolve(createResult({ operation: { ...createResult().operation, kind: "restore" } }));
+			await restore;
+		});
 	});
 
 	it("keeps same-id lifecycle operations isolated across project switches", async () => {

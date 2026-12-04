@@ -32,6 +32,7 @@ Use `npm run agent:desktop -- smoke --help` for the exact current combinations. 
 | `--manual-shells --no-agent` | Home/Detail shell process survives Hide and viewer detach, explicit Terminate retires it, reopening creates a fresh shell. On macOS it also checks native Close, which enters Quit on Windows. |
 | `--compare-window --no-agent` | Independent read-only comparison surface without taking editable/native-command authority |
 | `--notifications` | Hidden fake-task tone intent, Settings volume and muted events through the simulation ledger; not actual audible sound or OS banners |
+| `--review-task` | Hidden, non-crash fake-provider scenario: a saved Review card opens without a PTY, Save & Start uses the edited prompt, and Trash/Restore preserves the stopped chat until explicit exact resume |
 | `--native-experience --no-agent` | Keyboard and enlarged-text behavior. On macOS, add `--show-window` for native focus, close, and reopen checks. |
 | `--performance` | Desktop-only idle process CPU/RSS, task navigation and available terminal acknowledgements; excludes competing scenarios, reloads and crashes |
 | `--fake-pi` | macOS packaged Pi task lifecycle and cold runtime recovery: exact saved Pi session, new PTY and current Pi work evidence. This uses the deterministic fake, not a native Pi release. |

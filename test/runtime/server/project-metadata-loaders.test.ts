@@ -51,6 +51,17 @@ describe("project metadata loaders", () => {
 		]);
 	});
 
+	it("does not attribute the shared checkout to Review based on a saved preference", () => {
+		const board = createBoard(false);
+		const [active, review] = board.columns;
+		const card = active?.cards.pop();
+		if (!card || !review) throw new Error("Missing metadata fixture");
+		review.cards.push(card);
+		expect(collectTrackedTasks(board)).toEqual([]);
+		review.cards.push({ ...card, id: "task-2", workingDirectory: "/repo" });
+		expect(collectTrackedTasks(board).map((task) => task.taskId)).toEqual(["task-2"]);
+	});
+
 	it("loads metadata for non-isolated tasks from the project checkout", async () => {
 		const { path: projectPath, cleanup } = createTempDir("quarterdeck-shared-task-metadata-");
 		try {

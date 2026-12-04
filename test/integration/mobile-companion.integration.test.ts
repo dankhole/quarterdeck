@@ -23,8 +23,8 @@ import { requestJson } from "../utilities/trpc-request";
 
 useProcessTestBudget();
 
-// Simulate the tunnel's forwarded authority without ever resolving the synthetic host.
-const origin = "https://phone.example.test";
+// Model Serve preserving the HTTPS host and browser Origin without using a live tailnet.
+const origin = "https://test-pc.example-tailnet.ts.net";
 function phone(port: number, path: string, cookie?: string, body?: unknown) {
 	return new Promise<{ status?: number; headers: IncomingHttpHeaders; text: string }>((resolve, reject) => {
 		const req = request(
@@ -79,13 +79,22 @@ it("commits phone start and exact-session stop once each through the lifecycle s
 				},
 			});
 			const operationStore = new ProjectTaskLifecycleOperationStore();
-			const syntheticSession = (instance: string) =>
-				createTestTaskSessionSummary({ taskId, state: "running", sessionInstanceId: instance, pid: 12345 });
-			const startTaskSession = vi.fn(async () => {
-				sessions[taskId] = syntheticSession("runtime-first-instance");
+			const syntheticSession = (instance: string, launchOperationId?: string) =>
+				createTestTaskSessionSummary({
+					taskId,
+					taskCreatedAt: 1,
+					state: "running",
+					sessionInstanceId: instance,
+					pid: 12345,
+					startedAt: 2,
+					launchOperationId,
+					initialWorkConfirmation: { sessionInstanceId: instance, deadlineAt: Date.now() + 45_000 },
+				});
+			const startTaskSession = vi.fn(async (_scope: typeof scope, input: { launchOperationId?: string }) => {
+				sessions[taskId] = syntheticSession("runtime-first-instance", input.launchOperationId);
 				return { ok: true, summary: sessions[taskId] };
 			});
-			const stopTaskSession = vi.fn(async (_scope: typeof scope, id: string, instance?: string) => {
+			const stopTaskSession = vi.fn(async (_scope: typeof scope, id: string, instance?: string | null) => {
 				if (!instance || instance !== sessions[id]?.sessionInstanceId) throw new Error("Wrong stop target");
 				delete sessions[id];
 				return { summary: null, requestedSessionInstanceId: instance, didExit: true, outcome: "exited" as const };
@@ -114,6 +123,7 @@ it("commits phone start and exact-session stop once each through the lifecycle s
 				const port = await getAvailablePort();
 				await management.enable({ origin, projectId, port, generation: management.status().generation });
 				const invite = await management.pair({ generation: management.status().generation });
+				expect(new URL(invite.url).origin).toBe(origin);
 				const token = new URLSearchParams(new URL(invite.url).hash.slice(1)).get("pair");
 				const redeemed = await phone(port, "/pair", undefined, { token });
 				const cookie = redeemed.headers["set-cookie"]?.[0]?.split(";")[0];
@@ -133,7 +143,12 @@ it("commits phone start and exact-session stop once each through the lifecycle s
 					expect(JSON.parse(result.text)).toEqual({ ok: true });
 				}
 				expect(startTaskSession).toHaveBeenCalledTimes(1);
-				expect(startTaskSession).toHaveBeenCalledWith(scope, expect.objectContaining({ taskId }));
+				expect(startTaskSession).toHaveBeenCalledWith(
+					scope,
+					expect.objectContaining({ taskId, resumeConversation: false, prompt: "Example" }),
+					1,
+					expect.objectContaining({ id: taskId, createdAt: 1 }),
+				);
 				const saved = await loadProjectStateById(projectId);
 				expect(saved && getTaskColumnId(saved.board, taskId)).toBe("in_progress");
 				const first = await currentTask();

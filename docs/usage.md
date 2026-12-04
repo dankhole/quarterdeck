@@ -132,7 +132,7 @@ Enable **Settings → All projects → Git branches → Group branches by folder
 
 2. Create task cards.
 
-   Add cards manually or paste prompts into the sidebar. You can split a list into multiple unstarted cards, then start each task individually.
+   Add cards manually or paste prompts into the sidebar. You can split a list into multiple cards. Saving puts them in Review without starting an agent. Open any Review card to view its task. Use **Edit prompt** to update the saved prompt and attachments, or choose **Start** when you’re ready. **Save & Start** launches the accepted edit. Closing the editor with **Cancel** or Escape discards the draft.
 
    In **Settings → Project: _name_ → Task creation**, choose **Default task workspace**: **Shared project checkout** or **Isolated worktree**, then **Save changes**. Git projects start with isolated worktrees selected. This seeds new tasks only; override **Use isolated worktree** on an individual task without changing the project default. Existing tasks are unchanged, and folder projects always run directly in their folder. Without isolation, concurrent tasks share the main checkout and may cause file conflicts.
 
@@ -142,7 +142,7 @@ Enable **Settings → All projects → Git branches → Group branches by folder
 
 4. Monitor progress.
 
-   Cards show task state, latest agent activity, review readiness, permission/input needs, and git change indicators. Opening a card shows the live agent terminal.
+   Cards show task state, latest agent activity, review readiness, permission/input needs, and Git change indicators. Opening a card shows the saved prompt or its agent terminal. **Resume chat** continues an existing session without sending the original prompt again.
 
    With the terminal focused, **Ctrl+A** on Windows or **Command+A** on macOS selects the terminal buffer, not just the agent’s draft. **Ctrl+Shift+A** on Windows sends the terminal’s original Ctrl+A input, which moves the cursor to the start of the line in Pi.
 
@@ -168,9 +168,11 @@ Enable **Settings → All projects → Git branches → Group branches by folder
 
    Moving a card to Trash stops its agent and detail shell while preserving the task worktree, files, and provider resume identity. For an isolated worktree on a branch, Trash detaches it at the current commit so another checkout can use that branch. Staged and unstaged changes stay in place.
 
-   Restore the card to resume work when the agent supports it. Quarterdeck tries to reattach the original branch if it still points to the saved commit and is available. If the branch moved, was deleted, or is checked out elsewhere, the task resumes with detached HEAD and a warning; its saved files and commit remain intact. Tasks that were already detached stay detached. Permanent deletion removes the task workspace; Trash itself does not reclaim that disk space.
+   Restore returns the card to Review without starting an agent. Quarterdeck tries to reattach the original branch if it still points to the saved commit and is available. If the branch moved, was deleted, or is checked out elsewhere, the restored checkout stays detached and Quarterdeck shows a warning. Its files and commit remain intact. Choose **Resume chat** to continue an existing chat, or **Start** to launch a saved prompt. Tasks that were already detached stay detached. Permanent deletion removes the task workspace; Trash itself does not reclaim that disk space.
 
    If an unfinished Git operation or a worktree verification failure prevents safe detachment, Trash preserves the checkout and reports a warning. Its branch can remain occupied until the issue is resolved or the task is permanently deleted. Existing Trash worktrees are not automatically detached during an upgrade.
+
+Existing saved tasks appear in the same Review list after upgrading; there’s nothing to move or recreate. To roll back to an older version, restore a backup from before the upgrade rather than reuse upgraded task state.
 
 ## Manual shells
 

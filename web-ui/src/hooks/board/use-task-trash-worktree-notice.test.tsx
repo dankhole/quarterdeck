@@ -47,7 +47,7 @@ describe("useTaskTrashActions — worktree notice toast", () => {
 				{
 					id: "in_progress",
 					title: "In Progress",
-					cards: [createTask("task-ip", "In progress task", 1)],
+					cards: [{ ...createTask("task-ip", "In progress task", 1), workingDirectory: "/tmp/task-ip" }],
 				},
 
 				{ id: "trash", title: "Trash", cards: [] },
@@ -74,7 +74,7 @@ describe("useTaskTrashActions — worktree notice toast", () => {
 		expect(toastMock).toHaveBeenCalledWith(
 			"Task moved to Trash",
 			expect.objectContaining({
-				description: "The worktree and uncommitted work were kept. Restore the task to resume it.",
+				description: "The worktree and uncommitted work were kept. Restore the task to return it to Review.",
 			}),
 		);
 	});
@@ -122,7 +122,7 @@ describe("useTaskTrashActions — worktree notice toast", () => {
 		expect(toastMock).not.toHaveBeenCalled();
 	});
 
-	it("does not show toast when trashing an unstarted task", async () => {
+	it("does not show a worktree notice when no dedicated workspace is recorded", async () => {
 		let latestSnapshot: HookSnapshot | null = null;
 
 		await act(async () => {

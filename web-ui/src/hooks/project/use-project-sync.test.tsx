@@ -1,3 +1,8 @@
+import { applyProjectBoardCommands as reduceBoardCommands } from "@runtime-board-commands";
+import type {
+	RuntimeProjectBoardCommandBatchEnvelope,
+	RuntimeProjectBoardCommandExecutionResult,
+} from "@runtime-contract";
 import { act, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -191,6 +196,7 @@ interface HookSnapshot {
 	refreshProjectState: ReturnType<typeof useProjectSync>["refreshProjectState"];
 	resetProjectSyncState: (targetProjectId?: string | null) => void;
 	setBoard: ReturnType<typeof useProjectSync>["setBoard"];
+	submitTaskPromptEdit: ReturnType<typeof useProjectSync>["submitTaskPromptEdit"];
 	presentLifecycleBoard: ReturnType<typeof useProjectSync>["presentLifecycleBoard"];
 	flushBoardCommands: ReturnType<typeof useProjectSync>["flushBoardCommands"];
 	getAuthoritativeRevision: ReturnType<typeof useProjectSync>["getAuthoritativeRevision"];
@@ -240,6 +246,7 @@ function HookHarness({
 		resetProjectSyncState,
 		isServedFromBoardCache,
 		setBoard,
+		submitTaskPromptEdit,
 		presentLifecycleBoard,
 		flushBoardCommands,
 		getAuthoritativeRevision,
@@ -264,6 +271,7 @@ function HookHarness({
 			refreshProjectState,
 			resetProjectSyncState,
 			setBoard,
+			submitTaskPromptEdit,
 			presentLifecycleBoard,
 			flushBoardCommands,
 			getAuthoritativeRevision,
@@ -283,6 +291,7 @@ function HookHarness({
 		flushBoardCommands,
 		getAuthoritativeRevision,
 		sessions,
+		submitTaskPromptEdit,
 	]);
 
 	return null;
@@ -1355,6 +1364,127 @@ describe("useProjectSync", () => {
 			await pendingFlush;
 		});
 		expect(await pendingFlush).toEqual({ ok: true });
+	});
+
+	it.each([
+		"accepted",
+		"rejected",
+		"superseded replay",
+		"different prompt",
+		"wrong project",
+		"wrong task identity",
+	] as const)("certifies only an exact prompt-edit revision (%s)", async (scenario) => {
+		const initial = createProjectState("persisted-task", 1);
+		const task = initial.board.columns.find((column) => column.id === "review")?.cards[0];
+		if (!task) throw new Error("Expected a task");
+		const committed = createProjectState(task.id, scenario === "superseded replay" ? 3 : 2);
+		committed.board = createBoardWithPrompt(
+			task.id,
+			scenario === "superseded replay" || scenario === "different prompt" ? "Another edit" : "New edit",
+		);
+		if (scenario === "rejected") {
+			applyProjectBoardCommandsMock.mockRejectedValue(new ProjectStateConflictError(2));
+			fetchProjectStateMock.mockResolvedValue(committed);
+		} else {
+			applyProjectBoardCommandsMock.mockResolvedValue({
+				state: committed,
+				changed: true,
+				acceptedChange: true,
+				replayed: scenario === "superseded replay",
+			});
+		}
+		let latestSnapshot: HookSnapshot | null = null;
+		await act(async () => {
+			root.render(
+				<HookHarness
+					streamedProjectState={initial}
+					onSnapshot={(snapshot) => {
+						latestSnapshot = snapshot;
+					}}
+				/>,
+			);
+		});
+		assertSnapshot(latestSnapshot, "Expected an initial hook snapshot.");
+		const snapshot: HookSnapshot = latestSnapshot;
+		await act(async () => {
+			const revision = await snapshot.submitTaskPromptEdit({
+				projectId: scenario === "wrong project" ? "project-b" : "project-a",
+				taskId: task.id,
+				taskCreatedAt: scenario === "wrong task identity" ? task.createdAt + 1 : task.createdAt,
+				prompt: "New edit",
+				images: [],
+			});
+			expect(revision).toBe(scenario === "accepted" ? 2 : null);
+		});
+		if (scenario === "wrong project" || scenario === "wrong task identity")
+			expect(applyProjectBoardCommandsMock).not.toHaveBeenCalled();
+		else expect(applyProjectBoardCommandsMock).toHaveBeenCalledOnce();
+	});
+
+	it("does not edit or certify a replacement task after an earlier replay advances the queue", async () => {
+		const taskId = "persisted-task";
+		const initial = createProjectState(taskId, 1);
+		const original = initial.board.columns.find((column) => column.id === "review")?.cards[0];
+		const replacement = createProjectState(taskId, 5);
+		const replacementCard = replacement.board.columns.find((column) => column.id === "review")?.cards[0];
+		if (!original || !replacementCard) throw new Error("Expected task fixtures");
+		replacementCard.createdAt = original.createdAt + 1;
+		replacementCard.prompt = "New edit";
+		const earlier = createDeferred<RuntimeProjectBoardCommandExecutionResult>();
+		applyProjectBoardCommandsMock
+			.mockReturnValueOnce(earlier.promise)
+			.mockImplementationOnce(async (_projectId: string, envelope: RuntimeProjectBoardCommandBatchEnvelope) => {
+				const reduced = reduceBoardCommands(replacement.board, envelope.commands);
+				expect(reduced).toEqual({ board: replacement.board, changed: false });
+				return {
+					state: { ...replacement, revision: 6, board: reduced.board },
+					changed: false,
+					acceptedChange: false,
+					replayed: false,
+				};
+			});
+		let latestSnapshot: HookSnapshot | null = null;
+		await act(async () =>
+			root.render(
+				<HookHarness
+					streamedProjectState={initial}
+					onSnapshot={(snapshot) => {
+						latestSnapshot = snapshot;
+					}}
+				/>,
+			),
+		);
+		assertSnapshot(latestSnapshot, "Expected an initial hook snapshot.");
+		const snapshot: HookSnapshot = latestSnapshot;
+		let accepted: Promise<number | null> | undefined;
+		await act(async () => {
+			snapshot.setBoard(createBoardWithPrompt(taskId, "Earlier edit"));
+			accepted = snapshot.submitTaskPromptEdit({
+				projectId: "project-a",
+				taskId,
+				taskCreatedAt: original.createdAt,
+				prompt: "New edit",
+				images: [],
+			});
+		});
+		await act(async () => {
+			earlier.resolve({ state: replacement, changed: false, acceptedChange: true, replayed: true });
+			expect(await accepted).toBeNull();
+		});
+		expect(applyProjectBoardCommandsMock).toHaveBeenNthCalledWith(
+			2,
+			"project-a",
+			expect.objectContaining({
+				expectedRevision: 5,
+				commands: [
+					expect.objectContaining({
+						kind: "update_task",
+						expectedTaskCreatedAt: original.createdAt,
+						sourceColumnId: "review",
+					}),
+				],
+			}),
+		);
 	});
 
 	it("never caches an optimistic overlay as authoritative during a project switch", async () => {

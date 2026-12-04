@@ -121,7 +121,7 @@ export class CompanionGateway {
 			try {
 				url = new URL(origin);
 			} catch {
-				throw new Error("Expected a public HTTPS origin.");
+				throw new Error("Expected an HTTPS origin with a DNS hostname.");
 			}
 			if (
 				url.protocol !== "https:" ||
@@ -130,7 +130,7 @@ export class CompanionGateway {
 				isIP(url.hostname) ||
 				!/^[a-z0-9.-]+$/.test(url.hostname)
 			)
-				throw new Error("Expected a public HTTPS origin.");
+				throw new Error("Expected an HTTPS origin with a DNS hostname.");
 			if (!Number.isInteger(port) || (port !== 0 && port < 1024) || port > 65535 || !projectId.trim())
 				throw new Error("Invalid companion configuration.");
 			await this.close();

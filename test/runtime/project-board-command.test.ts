@@ -34,6 +34,20 @@ function createTaskCommand(taskId: string, prompt: string, createdAt: number): R
 }
 
 describe("applyProjectBoardCommand", () => {
+	it("does not expose retired move flags or accept Backlog as a runtime column", () => {
+		const move = {
+			kind: "move_task",
+			taskId: "a",
+			sourceColumnId: "review",
+			targetColumnId: "in_progress",
+			updatedAt: 1,
+		};
+		expect(runtimeProjectBoardCommandSchema.parse({ ...move, expectedUnstarted: true, unstarted: false })).toEqual(
+			move,
+		);
+		expect(runtimeProjectBoardCommandSchema.safeParse({ ...move, sourceColumnId: "backlog" }).success).toBe(false);
+	});
+
 	it("keeps pinned trash tasks in deletion batches until explicitly unpinned", () => {
 		let board = createBoard();
 		for (const taskId of ["kept", "deleted"]) {
@@ -71,7 +85,6 @@ describe("applyProjectBoardCommand", () => {
 			{
 				id: "task-a",
 				colorIndex: expect.any(Number),
-				unstarted: true,
 				title: null,
 				prompt: "Ship it",
 				baseRef: "main",
@@ -126,6 +139,49 @@ describe("applyProjectBoardCommand", () => {
 		expect(replayedUpdate.board).toBe(updated.board);
 		expect(deleted.changed).toBe(true);
 		expect(deleted.board.columns.flatMap((column) => column.cards).map((card) => card.id)).toEqual(["task-a"]);
+	});
+
+	it("applies a queued prompt edit only to its original Review card and retains current workspace settings", () => {
+		const task = createTaskCommand("same-id", "Before", 100);
+		const original = applyProjectBoardCommand(createBoard(), task).board;
+		const moved = applyProjectBoardCommand(original, {
+			kind: "move_task",
+			taskId: "same-id",
+			sourceColumnId: "review",
+			targetColumnId: "trash",
+			updatedAt: 110,
+		}).board;
+		const replacement = applyProjectBoardCommand(
+			createBoard(),
+			createTaskCommand("same-id", "Replacement", 200),
+		).board;
+		const command = runtimeProjectBoardCommandSchema.parse({
+			kind: "update_task",
+			taskId: "same-id",
+			expectedTaskCreatedAt: 100,
+			sourceColumnId: "review",
+			prompt: "After",
+			updatedAt: 250,
+		});
+		expect(applyProjectBoardCommand(moved, command)).toEqual({ board: moved, changed: false });
+		expect(applyProjectBoardCommand(replacement, command)).toEqual({ board: replacement, changed: false });
+		const changedWorkspace = applyProjectBoardCommand(original, {
+			kind: "patch_task",
+			taskId: "same-id",
+			baseRef: "release",
+			useWorktree: false,
+			workingDirectory: "/existing",
+			updatedAt: 240,
+		}).board;
+		const result = applyProjectBoardCommand(changedWorkspace, command);
+		expect(result.changed).toBe(true);
+		expect(result.board.columns.find((column) => column.id === "review")?.cards[0]).toMatchObject({
+			createdAt: 100,
+			prompt: "After",
+			baseRef: "release",
+			useWorktree: false,
+			workingDirectory: "/existing",
+		});
 	});
 
 	it("does not report missing-task commands as changes", () => {

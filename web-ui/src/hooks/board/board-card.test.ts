@@ -15,14 +15,16 @@ const card: BoardCard = {
 };
 
 describe("resolveBoardCardViewModel", () => {
-	it("shows unstarted status without stale session or restart affordances", () => {
+	it("ignores a previous card's session summary and offers a fresh start", () => {
 		const result = resolveBoardCardViewModel({
-			card: { ...card, unstarted: true },
+			card: { ...card, createdAt: 5 },
 			columnId: "review",
 			sessionSummary: createTestTaskSessionSummary({
 				taskId: card.id,
 				state: "awaiting_review",
-				pid: null,
+				pid: 42,
+				startedAt: 1,
+				updatedAt: 10,
 				completedResponses: [{ text: "Stale response", capturedAt: 1, sessionIndex: 0 }],
 			}),
 			reviewWorktreeSnapshot: null,
@@ -31,9 +33,10 @@ describe("resolveBoardCardViewModel", () => {
 			hasRestartSessionHandler: true,
 		});
 		expect(result).toMatchObject({
-			statusLabel: "Unstarted",
-			showStatusBadge: true,
-			isSessionDead: false,
+			statusLabel: null,
+			showStatusBadge: false,
+			canStart: true,
+			canAttachTerminal: false,
 			isSessionRestartable: false,
 			showProjectStatus: false,
 		});
@@ -59,10 +62,9 @@ describe("resolveBoardCardViewModel uncommitted changes indicator", () => {
 	function resolveIndicator(
 		columnId: BoardColumnId,
 		reviewWorktreeSnapshot: ReviewTaskWorktreeSnapshot | null = dirtyWorktree,
-		unstarted = false,
 	) {
 		return resolveBoardCardViewModel({
-			card: { ...card, unstarted },
+			card,
 			columnId,
 			reviewWorktreeSnapshot,
 			workspacePath: "/tmp/project",
@@ -71,14 +73,10 @@ describe("resolveBoardCardViewModel uncommitted changes indicator", () => {
 		}).showUncommittedChangesIndicator;
 	}
 
-	it.each<BoardColumnId>(["in_progress", "review"])("shows uncommitted changes on a started %s card", (columnId) => {
-		expect(resolveIndicator(columnId)).toBe(true);
-	});
-
 	it.each<BoardColumnId>(["in_progress", "review"])(
-		"hides uncommitted changes on an unstarted %s card",
+		"shows checkout changes without a chat on a %s card",
 		(columnId) => {
-			expect(resolveIndicator(columnId, dirtyWorktree, true)).toBe(false);
+			expect(resolveIndicator(columnId)).toBe(true);
 		},
 	);
 

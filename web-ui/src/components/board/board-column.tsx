@@ -10,7 +10,7 @@ import { ColumnIndicator } from "@/components/ui/column-indicator";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
 import type { BoardReplyScope } from "@/state/board-reply-drafts";
 import { useReactiveCardState, useStableCardActions } from "@/state/card-actions-context";
-import { isCardDropDisabled, type ProgrammaticCardMoveInFlight } from "@/state/drag-rules";
+import { isCardDropDisabled } from "@/state/drag-rules";
 import { sortColumnCards } from "@/state/sort-column-cards";
 import type { BoardCard as BoardCardModel, BoardColumnId, BoardColumn as BoardColumnModel } from "@/types";
 
@@ -24,10 +24,7 @@ export function BoardColumn({
 	inlineTaskEditor,
 	onEditTask,
 	onCardClick,
-	activeDragTaskId,
 	activeDragSourceColumnId,
-	activeDragTaskUnstarted,
-	programmaticCardMoveInFlight,
 }: {
 	column: BoardColumnModel;
 	readOnly?: boolean;
@@ -38,10 +35,7 @@ export function BoardColumn({
 	inlineTaskEditor?: ReactNode;
 	onEditTask?: (card: BoardCardModel) => void;
 	onCardClick?: (card: BoardCardModel) => void;
-	activeDragTaskId?: string | null;
 	activeDragSourceColumnId?: BoardColumnId | null;
-	activeDragTaskUnstarted?: boolean;
-	programmaticCardMoveInFlight?: ProgrammaticCardMoveInFlight | null;
 }): React.ReactElement {
 	const {
 		onStartTask,
@@ -54,15 +48,8 @@ export function BoardColumn({
 		onTogglePinTask,
 	} = useStableCardActions();
 	const { moveToTrashLoadingById } = useReactiveCardState();
-	const unstartedCount = column.cards.filter((card) => card.unstarted).length;
 	const canClearTrash = !readOnly && column.id === "trash" && onClearTrash;
-	const isDropDisabled =
-		readOnly ||
-		isCardDropDisabled(column.id, activeDragSourceColumnId ?? null, {
-			activeDragTaskId,
-			activeDragTaskUnstarted,
-			programmaticCardMoveInFlight,
-		});
+	const isDropDisabled = readOnly || isCardDropDisabled(column.id, activeDragSourceColumnId ?? null);
 	const [trashOpen, setTrashOpen] = useState(false);
 	const isTrash = column.id === "trash";
 	const open = !isTrash || trashOpen;
@@ -77,13 +64,16 @@ export function BoardColumn({
 		(taskId: string) => {
 			const card = column.cards.find((candidate) => candidate.id === taskId);
 			if (!card) return;
-			if (column.id === "review" && card.unstarted) {
-				onEditTask?.(card);
-				return;
-			}
 			onCardClick?.(card);
 		},
-		[column.cards, column.id, onEditTask, onCardClick],
+		[column.cards, onCardClick],
+	);
+	const handleEditTask = useCallback(
+		(taskId: string) => {
+			const card = column.cards.find((candidate) => candidate.id === taskId);
+			if (card) onEditTask?.(card);
+		},
+		[column.cards, onEditTask],
 	);
 
 	return (
@@ -142,17 +132,7 @@ export function BoardColumn({
 					>
 						{cards.map((card, index) => (
 							<Fragment key={card.id}>
-								{column.id === "review" && card.unstarted && !cards[index - 1]?.unstarted ? (
-									<div
-										className="col-span-full flex items-center gap-2 pt-2 text-xs text-text-secondary"
-										data-unstarted-heading
-									>
-										<span>Unstarted</span>
-										<span>{unstartedCount}</span>
-										<span className="h-px flex-1 bg-border" />
-									</div>
-								) : null}
-								{!readOnly && card.unstarted && editingTaskId === card.id ? (
+								{!readOnly && column.id === "review" && editingTaskId === card.id ? (
 									<div key={card.id} data-task-id={card.id} data-column-id={column.id}>
 										{inlineTaskEditor}
 									</div>
@@ -177,6 +157,7 @@ export function BoardColumn({
 												columnId={column.id}
 												sessionSummary={taskSessions[card.id]}
 												onStart={onStartTask}
+												onEdit={onEditTask ? handleEditTask : undefined}
 												onRestartSession={onRestartSessionTask}
 												onMoveToTrash={onMoveToTrashTask}
 												onRestoreFromTrash={onRestoreFromTrashTask}

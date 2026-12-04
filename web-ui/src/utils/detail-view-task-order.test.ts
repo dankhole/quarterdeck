@@ -4,8 +4,8 @@ import { describe, expect, it } from "vitest";
 import type { BoardCard, BoardData } from "@/types";
 import { getNextDetailTaskIdAfterTrashMove, isDetailViewColumnId } from "@/utils/detail-view-task-order";
 
-function card(id: string, unstarted = false): BoardCard {
-	return { id, title: null, prompt: "", baseRef: "main", createdAt: 1, updatedAt: 1, unstarted };
+function card(id: string, pinned = false): BoardCard {
+	return { id, title: null, prompt: "", baseRef: "main", createdAt: 1, updatedAt: 1, pinned };
 }
 
 function board(inProgress: BoardCard[], review: BoardCard[]): BoardData {
@@ -35,17 +35,17 @@ describe("getNextDetailTaskIdAfterTrashMove", () => {
 		expect(getNextDetailTaskIdAfterTrashMove(board([card("i1")], [card("r1")]), "r1")).toBe("i1");
 	});
 
-	it("skips unstarted Review cards when choosing the next task", () => {
-		expect(getNextDetailTaskIdAfterTrashMove(board([card("i1")], [card("u1", true), card("r1")]), "i1")).toBe("r1");
+	it("includes all Review cards and follows their displayed order", () => {
+		const data = board([card("i1")], [card("r1"), card("r2", true)]);
+		expect(getNextDetailTaskIdAfterTrashMove(data, "i1")).toBe("r2");
+		expect(getNextDetailTaskIdAfterTrashMove(data, "r2")).toBe("r1");
 	});
 
-	it("returns the first started task when the target is unstarted or trashed", () => {
-		const data = board([card("i1")], [card("u1", true), card("r1")]);
-		expect(getNextDetailTaskIdAfterTrashMove(data, "u1")).toBe("i1");
-		expect(getNextDetailTaskIdAfterTrashMove(data, "trashed")).toBe("i1");
+	it("returns the first detail task when the target is trashed", () => {
+		expect(getNextDetailTaskIdAfterTrashMove(board([], [card("r1")]), "trashed")).toBe("r1");
 	});
 
-	it("returns null when only unstarted or trashed tasks remain", () => {
-		expect(getNextDetailTaskIdAfterTrashMove(board([], [card("u1", true)]), "u1")).toBeNull();
+	it("returns null when no other non-Trash task remains", () => {
+		expect(getNextDetailTaskIdAfterTrashMove(board([], [card("r1")]), "r1")).toBeNull();
 	});
 });

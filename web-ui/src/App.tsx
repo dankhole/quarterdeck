@@ -164,7 +164,7 @@ function AppContent({ searchOverlayResetRef }: AppContentProps): ReactElement {
 	const taskEditorContext = useTaskEditorContext();
 	const { selectedTaskId, selectedCard, setSelectedTaskId, sendTaskSessionInput, isAwaitingProjectSnapshot } =
 		boardContext;
-	const { taskEditor, createTaskBranchOptions } = taskEditorContext;
+	const { taskEditor, createTaskBranchOptions, canStartEditedTask, canChangeEditedTaskBaseRef } = taskEditorContext;
 	const git = useGitContext();
 	const navigation = useSurfaceNavigationContext();
 	const terminal = useTerminalContext();
@@ -383,8 +383,8 @@ function AppContent({ searchOverlayResetRef }: AppContentProps): ReactElement {
 		setEditTaskPrompt,
 		editTaskImages,
 		setEditTaskImages,
-		editTaskBranchRef,
-		setEditTaskBranchRef,
+		editTaskBaseRef,
+		setEditTaskBaseRef,
 		handleOpenCreateTask,
 		handleCancelEditTask,
 		handleSaveEditedTask,
@@ -395,21 +395,19 @@ function AppContent({ searchOverlayResetRef }: AppContentProps): ReactElement {
 	const inlineTaskEditor =
 		editingTaskId && !isProjectUnavailable ? (
 			<TaskInlineCreateCard
-				groupBranchesByFolder={projectRuntime.runtimeProjectConfig?.groupBranchesByFolder ?? false}
-				folderOnly={projectSync.projectGit?.folderOnly}
 				prompt={editTaskPrompt}
 				onPromptChange={setEditTaskPrompt}
 				images={editTaskImages}
 				onImagesChange={setEditTaskImages}
 				onCreate={handleSaveEditedTask}
-				onCreateAndStart={handleSaveAndStartEditedTask}
+				onCreateAndStart={canStartEditedTask ? handleSaveAndStartEditedTask : undefined}
 				onCancel={handleCancelEditTask}
 				projectId={projectNavigation.currentProjectId}
-				branchRef={editTaskBranchRef}
+				branchRef={editTaskBaseRef}
 				branchOptions={createTaskBranchOptions}
-				onBranchRefChange={setEditTaskBranchRef}
+				onBranchRefChange={canChangeEditedTaskBaseRef ? setEditTaskBaseRef : undefined}
+				groupBranchesByFolder={projectRuntime.runtimeProjectConfig?.groupBranchesByFolder ?? false}
 				defaultBaseRef={projectRuntime.configDefaultBaseRef}
-				onSetDefaultBaseRef={projectRuntime.handleSetDefaultBaseRef}
 				mode="edit"
 				idPrefix={`inline-edit-task-${editingTaskId}`}
 			/>

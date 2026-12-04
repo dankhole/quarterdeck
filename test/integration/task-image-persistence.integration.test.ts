@@ -248,16 +248,21 @@ describe("task image persistence", () => {
 
 	it("resolves stored references into launch input", async () => {
 		const created = await run(createTask("task-a", [inlineImage("img-a", "launch-bytes")]));
-		const startTaskSession = async () => ({
-			ok: true,
-			summary: createTestTaskSessionSummary({ taskId: "task-a", state: "running" }),
-		});
 		const calls: unknown[] = [];
 		const lifecycle = new ProjectTaskLifecycleService({
 			boardCommands: service,
-			startTaskSession: async (_scope, request) => {
+			startTaskSession: async (_scope, request, taskCreatedAt) => {
 				calls.push(request);
-				return await startTaskSession();
+				return {
+					ok: true,
+					summary: createTestTaskSessionSummary({
+						taskId: request.taskId,
+						taskCreatedAt,
+						launchOperationId: request.launchOperationId,
+						startedAt: 200,
+						state: "running",
+					}),
+				};
 			},
 		});
 		const started = await lifecycle.execute(scope, {

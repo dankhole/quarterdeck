@@ -35,7 +35,6 @@ import {
 import { commitAll, initGitRepository, runGit } from "../utilities/git-env";
 import { captureTaskPatch } from "../utilities/legacy-task-worktree-patch";
 import { useProcessTestBudget } from "../utilities/process-test-budget";
-import { createTestTaskSessionSummary } from "../utilities/task-session-factory";
 import { createTempDir, withTemporaryHome } from "../utilities/temp-dir";
 
 useProcessTestBudget();
@@ -400,6 +399,20 @@ describe("Trash workspace recovery", { concurrent: false }, () => {
 		});
 	});
 
+	it("does not create or register an empty worktree when restoring a saved task", async () => {
+		await withFixture(async (repoPath) => {
+			const input = { cwd: repoPath, taskId: "task", baseRef: "main" };
+			const registrations = runGit(repoPath, ["worktree", "list", "--porcelain"]);
+			const restored = await ensureTaskWorktreeIfDoesntExist({
+				...input,
+				restoreFromTrash: true,
+				restoreOnly: { previouslyHadWorkspace: false },
+			});
+			expect(restored).toMatchObject({ ok: true, path: null });
+			expect(runGit(repoPath, ["worktree", "list", "--porcelain"])).toBe(registrations);
+		});
+	});
+
 	it("consumes branch origin after lifecycle Restore when the card has no persisted workspace path", async () => {
 		await withFixture(async (repoPath) => {
 			const branch = "actual-branch";
@@ -423,18 +436,8 @@ describe("Trash workspace recovery", { concurrent: false }, () => {
 					columnId: "in_progress",
 				},
 			});
-			const lifecycle = new ProjectTaskLifecycleService({
-				boardCommands,
-				startTaskSession: async (_scope, request) => ({
-					ok: true,
-					summary: createTestTaskSessionSummary({
-						taskId: "task",
-						state: "awaiting_review",
-						startedAt: 300,
-						launchOperationId: request.launchOperationId,
-					}),
-				}),
-			});
+			const startTaskSession = vi.fn();
+			const lifecycle = new ProjectTaskLifecycleService({ boardCommands, startTaskSession });
 			const trashed = await lifecycle.execute(scope, {
 				kind: "trash",
 				operationId: "trash-pathless",
@@ -454,6 +457,10 @@ describe("Trash workspace recovery", { concurrent: false }, () => {
 			});
 			expect(restored.ok).toBe(true);
 			expect(restored.warning).toBeUndefined();
+			expect(startTaskSession).not.toHaveBeenCalled();
+			expect(restored.state.board.columns.find((column) => column.id === "review")?.cards[0]?.workingDirectory).toBe(
+				path,
+			);
 			expect(runGit(path, ["branch", "--show-current"])).toBe(branch);
 			expect(existsSync(branchMarkerPath(path))).toBe(false);
 			writeFileSync(join(path, "new-work.txt"), "new work after restore\n");
@@ -489,7 +496,11 @@ describe("Trash workspace recovery", { concurrent: false }, () => {
 			const input = { cwd: repoPath, taskId: "task", baseRef: "main", branch };
 			expect(await ensureTaskWorktreeIfDoesntExist(input)).toMatchObject({ ok: false });
 			expect(recoveredFiles()).toEqual([]);
-			const restored = await ensureTaskWorktreeIfDoesntExist({ ...input, restoreFromTrash: true });
+			const restored = await ensureTaskWorktreeIfDoesntExist({
+				...input,
+				restoreFromTrash: true,
+				restoreOnly: { previouslyHadWorkspace: true },
+			});
 			expect(restored).toMatchObject({ ok: true, path, branch, baseCommit: commit });
 			if (!restored.ok) throw new Error(restored.error);
 			expect(restored.warning).toContain("recovered-task-files");
@@ -575,6 +586,7 @@ describe("Trash workspace recovery", { concurrent: false }, () => {
 				baseRef: "main",
 				branch,
 				restoreFromTrash: true,
+				restoreOnly: { previouslyHadWorkspace: true },
 			});
 			expect(restored).toMatchObject({ ok: true, baseCommit: originalCommit, branch: null });
 			expect(runGit(repoPath, ["rev-parse", branch])).toBe(advancedCommit);

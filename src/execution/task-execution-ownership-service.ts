@@ -272,15 +272,35 @@ export class TaskExecutionOwnershipService {
 	async stopCurrentOwner(
 		scope: ProjectBoardCommandScope,
 		taskId: string,
-		nativeSessionInstanceId?: string,
+		nativeSessionInstanceId?: string | null,
 	): Promise<StopTaskSessionResult> {
 		const ownership = await this.store.getOwnership(scope, taskId);
 		const manager = await this.dependencies.getTerminalManager(scope);
-		if (!ownership) {
-			return await manager.stopTaskSessionAndWaitForExit(taskId, OWNER_STOP_TIMEOUT_MS, nativeSessionInstanceId);
-		}
+		const summary = manager.store.getSummary(taskId);
 		const structuredOwner = this.dependencies.structuredOwners.get(scope.projectId, taskId);
 		const nativeIdentity = manager.getTaskSessionProcessIdentity(taskId);
+		const currentSessionInstanceId =
+			nativeIdentity?.sessionInstanceId ??
+			structuredOwner?.context.ownerSessionInstanceId ??
+			(ownership?.ownerProcess ? ownership.ownerSessionInstanceId : null) ??
+			summary?.sessionInstanceId ??
+			null;
+		if (nativeSessionInstanceId !== undefined && currentSessionInstanceId !== nativeSessionInstanceId) {
+			return {
+				summary,
+				requestedSessionInstanceId: nativeSessionInstanceId,
+				didExit: false,
+				outcome: "failed",
+				error: "The requested session changed before it could be stopped.",
+			};
+		}
+		if (!ownership) {
+			return await manager.stopTaskSessionAndWaitForExit(
+				taskId,
+				OWNER_STOP_TIMEOUT_MS,
+				nativeSessionInstanceId ?? undefined,
+			);
+		}
 		if (structuredOwner && (ownership.ownerProcess?.processKind === "pty" || nativeIdentity !== null)) {
 			return {
 				summary: manager.store.getSummary(taskId),

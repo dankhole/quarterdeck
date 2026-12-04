@@ -36,16 +36,18 @@ Board commands and optimistic browser boards may carry inline uploads. Under the
 - **Backups.** Backups hard-link regular-file blobs and copy across devices or when links are refused. Restore requires regular files with matching hashes, replaces mismatched live blobs, and links them before replacing `board.json`.
 - **Downgrade.** Runtimes before protocol 7 reject `board.json` for any project whose cards hold image references. To downgrade, first remove those attachments, or restore a backup taken before the upgrade.
 
-## Unstarted tasks
+## Saved tasks and Review
 
-The canonical board columns are In Progress, Review, and Trash. Unstarted tasks live in Review with an explicit `unstarted: true` card property; absence of a session never establishes this status. Persisted legacy Backlog cards migrate into Review with that property, including boards inside pending state-transaction journals before recovery validates and installs them. Starting consumes the unstarted precondition and clears it atomically with the move to In Progress; interrupted pre-launch recovery restores Review/Unstarted without discarding workspace identity. Trashing preserves the property, and restoring an unstarted task returns it to Review without launching an agent. Editing and individual starts use the explicit property.
+The canonical columns are In Progress, Review, and Trash. Saving a task puts it in Review without starting a process or assigning a workspace. Review has no draft or prior-launch subtype. Start opens a fresh conversation with the saved prompt; Resume uses existing session or execution ownership and does not resend that prompt. Session and workspace eligibility are separate. A planned shared-checkout preference is not an assigned checkout, and a current card must not inherit a summary from a previous card with the same ID.
+
+On read, older Backlog cards merge into Review and older `unstarted` properties are ignored in every column, including in pending state-transaction journals. This format normalization preserves revisions, workspaces, and conversation identity. Lifecycle recovery continues to match the exact historical receipts for those steps; a receipt mismatch never authorizes another launch.
 
 ## Command receipts and lifecycle effects
 
 - Board-command receipt metadata is server-owned and bounded. Check a repeated command ID and payload fingerprint before expected-revision rejection so a retry after a lost response works across runtime restarts. Reject reuse of the same ID with different content.
 - A first-seen accepted command, including a semantic no-op, consumes one revision so its receipt and ordering are durable.
 - Receipts retain whether the originally accepted command changed the board. Lifecycle orchestration must use that recorded result, source-column preconditions, and authoritative session state before running a post-commit process effect; `replayed` alone is insufficient.
-- Coalesce same-process duplicate create/start calls, never blindly relaunch after a persisted move, and recover an interrupted pre-launch move to Review/Unstarted without deleting worktree or branch state.
+- Coalesce same-process duplicate create/start calls, never blindly relaunch after a persisted move, and recover an interrupted pre-launch move to Review without deleting worktree or branch state.
 - Board-changing lifecycle effects wait for the optimistic command queue to flush before starting or stopping a task session, creating or restoring a worktree, or deleting a worktree. Otherwise the effect can observe the old durable card or outlive a rejected optimistic move.
 
 ### Create and start
@@ -55,7 +57,7 @@ Fresh explicit Start has a bounded initial Running phase after process ownership
 Lifecycle `create_and_start` tolerates bounded bursts of unrelated revision advances from runtime-owned title, session, branch, or worktree projections:
 
 1. Rebase the additive `create_task` step only after proving the stable task ID is still absent.
-2. Rebase the following move only while that exact task identity remains unstarted in Review.
+2. Rebase the following move only while that exact task identity remains in Review and its approved launch inputs are still current.
 3. Re-evaluate both guards before every bounded retry.
 4. If the identity appeared concurrently, its source-column precondition changed, or the retry budget was exhausted, retain the latest revision conflict and run no process or worktree effect.
 
@@ -63,7 +65,7 @@ This makes task creation resilient without weakening identity protection or addi
 
 ### Trash
 
-Trash affects only the selected task. Legacy board dependencies and pending linked-task plans are ignored on load; Trash never starts another task.
+Trash affects only the selected task. Legacy board dependencies and pending linked-task plans are ignored on load; Trash never starts another task. Restore returns the card and any retained workspace to Review without starting a chat.
 
 Soft Trash retains `workingDirectory`, the complete task worktree, and stopped provider-session identity. It must not archive-and-delete the workspace: restore reuses that retained identity, including after project relocation. Permanent deletion is the separate cleanup boundary. See [Trash recovery](session-lifecycle.md#stop-restore-and-targeted-resume) for legacy patch archives and leftover-directory handling.
 
@@ -139,7 +141,7 @@ Notification ownership is intentionally split:
 - UI consumers read the provider-owned projection (`needsInputByProject`, `errorByProject`, and current/other-project Needs Input flags) rather than re-deriving ownership from raw buckets.
 - `use-audible-notifications` may flatten project buckets into task entries because sound transitions are cross-project and event-oriented.
 - Audible detection follows semantic notification edges, not only active/stopped column changes. A stopped Review card can become approval-required without crossing columns; that higher-priority transition emits one sound, while retained initial state and unchanged metadata remain silent.
-- Board columns and project navigation pills answer different questions. A blocked or errored task remains physically in Review, but navigation attention categories are exclusive: classifier-derived Needs Input and Error counts are excluded from ordinary Review in both project rows and collapsed group totals. Three Review-column cards with one blocked task and one error display `R 1 · NI 1 · Error 1`; a lone errored Review card displays only `Error 1`. These counts use the existing project-scoped actionable notification projection, excluding Trash and unstarted tasks.
+- Board columns and project navigation pills answer different questions. A blocked or errored task remains physically in Review, but navigation attention categories are exclusive: classifier-derived Needs Input and Error counts are excluded from ordinary Review in both project rows and collapsed group totals. Three Review-column cards with one blocked task and one error display `R 1 · NI 1 · Error 1`; a lone errored Review card displays only `Error 1`. These counts use the project-scoped actionable notification projection. A Review card without a current actionable session counts only toward Review; Trash and summaries for replaced cards do not contribute attention counts.
 
 ## Task indicator semantics
 

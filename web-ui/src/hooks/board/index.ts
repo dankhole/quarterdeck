@@ -19,8 +19,6 @@ export type {
 export { useTaskLifecycleOperations } from "./use-task-lifecycle-operations";
 export type { UseTaskSessionsResult } from "./use-task-sessions";
 export { useTaskSessions } from "./use-task-sessions";
-export type { UseTaskStartResult } from "./use-task-start";
-export { useTaskStart } from "./use-task-start";
 export type { UseTaskStartActionsResult } from "./use-task-start-actions";
 export { useTaskStartActions } from "./use-task-start-actions";
 export { useTaskTrashActions } from "./use-task-trash-actions";

@@ -9,6 +9,7 @@ import type {
 import { TaskDetailSidePanelSurface } from "@/components/task/task-detail-side-panel";
 import { useCardDetailView } from "@/hooks/board/use-card-detail-view";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
+import { useStableCardActions } from "@/state/card-actions-context";
 import type { CardSelection } from "@/types";
 
 /**
@@ -36,6 +37,7 @@ export function CardDetailView({
 	terminalProps: TaskDetailTerminalProps;
 }): React.ReactElement {
 	const { sidebar, sidePanelRatio, setSidePanelRatio } = layoutProps;
+	const { onStartTask } = useStableCardActions();
 	// Task repository identity needs the project root to distinguish shared-checkout tasks
 	// from isolated worktrees. If more task-detail props need project-scoped identity
 	// context, move this into a task repository identity provider instead of threading
@@ -82,6 +84,11 @@ export function CardDetailView({
 				layoutProps={layoutProps}
 				repositoryProps={repositoryProps}
 				terminalProps={terminalProps}
+				onStartTask={onStartTask}
+				onEditTask={sidePanelProps.onEditTask}
+				inlineTaskEditor={
+					sidePanelProps.editingTaskId === selection.card.id ? sidePanelProps.inlineTaskEditor : undefined
+				}
 			/>
 			<TaskBranchDialogs
 				taskBranchActions={detail.repository.taskBranchActions}

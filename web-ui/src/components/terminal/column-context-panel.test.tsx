@@ -53,16 +53,19 @@ vi.mock("@/components/board/board-card", () => ({
 		card,
 		selected,
 		draggable,
+		onClick,
 	}: {
 		card: { id: string; prompt: string };
 		selected?: boolean;
 		draggable?: boolean;
+		onClick?: (taskId: string) => void;
 	}): React.ReactElement => {
 		return (
 			<div
 				data-task-id={card.id}
 				data-selected={selected ? "true" : "false"}
 				data-draggable={draggable === false ? "false" : "true"}
+				onClick={() => onClick?.(card.id)}
 			>
 				{card.prompt}
 			</div>
@@ -143,7 +146,7 @@ describe("ColumnContextPanel", () => {
 	it("keeps sidebar cards draggable and forwards allowed board moves", async () => {
 		const columns: BoardColumn[] = [
 			{ id: "in_progress", title: "In Progress", cards: [] },
-			{ id: "review", title: "Review", cards: [{ ...createCard("task-1", "Unstarted task"), unstarted: true }] },
+			{ id: "review", title: "Review", cards: [createCard("task-1", "Saved task")] },
 			{ id: "trash", title: "Trash", cards: [] },
 		];
 		const onTaskDragEnd = vi.fn();
@@ -168,7 +171,7 @@ describe("ColumnContextPanel", () => {
 		});
 
 		expect(container.querySelector('[data-droppable-id="in_progress"]')?.getAttribute("data-drop-disabled")).toBe(
-			"false",
+			"true",
 		);
 		expect(container.querySelector('[data-droppable-id="review"]')?.getAttribute("data-drop-disabled")).toBe("false");
 		expect(container.querySelector('[data-droppable-id="trash"]')?.getAttribute("data-drop-disabled")).toBe("false");
@@ -177,7 +180,7 @@ describe("ColumnContextPanel", () => {
 			draggableId: "task-1",
 			type: "CARD",
 			source: { droppableId: "review", index: 0 },
-			destination: { droppableId: "in_progress", index: 0 },
+			destination: { droppableId: "trash", index: 0 },
 			reason: "DROP",
 			mode: "FLUID",
 			combine: null,
@@ -189,8 +192,9 @@ describe("ColumnContextPanel", () => {
 		expect(onTaskDragEnd).toHaveBeenCalledWith(result);
 	});
 
-	it("keeps creation and unstarted cards without a bulk-start control", async () => {
+	it("opens Review cards without a chat, without a separate group", async () => {
 		const onCreateTask = vi.fn();
+		const onCardSelect = vi.fn();
 		const columns: BoardColumn[] = [
 			{ id: "in_progress", title: "In Progress", cards: [] },
 			{ id: "review", title: "Review", cards: [createCard("task-1", "Completed work")] },
@@ -201,7 +205,7 @@ describe("ColumnContextPanel", () => {
 				<CardActionsProvider stable={noopStableActions} reactive={noopReactiveState}>
 					<ColumnContextPanel
 						selection={createSelection(columns, "task-1")}
-						onCardSelect={() => {}}
+						onCardSelect={onCardSelect}
 						onTaskDragEnd={() => {}}
 						taskSessions={{}}
 						onCreateTask={onCreateTask}
@@ -214,10 +218,13 @@ describe("ColumnContextPanel", () => {
 		expect(container.querySelector('[aria-label="Start all unstarted tasks"]')).toBeNull();
 		await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Create task"]')?.click());
 		expect(onCreateTask).toHaveBeenCalledOnce();
-		columns[1]!.cards.push({ ...createCard("task-2", "Future work"), unstarted: true });
+		columns[1]!.cards.push(createCard("task-2", "Future work"));
 		await act(async () => renderPanel());
-		expect(container.querySelector('[aria-label="Start all unstarted tasks"]')).toBeNull();
-		expect(container.querySelector("[data-unstarted-heading]")?.textContent).toBe("Unstarted1");
+		expect(container.querySelector("[data-unstarted-heading]")).toBeNull();
+		const task = container.querySelector<HTMLElement>('[data-task-id="task-2"]');
+		expect(task).toBeInstanceOf(HTMLElement);
+		await act(async () => task?.click());
+		expect(onCardSelect).toHaveBeenCalledExactlyOnceWith("task-2");
 	});
 
 	it("centers the selected detail card when the selection changes", async () => {
@@ -226,10 +233,7 @@ describe("ColumnContextPanel", () => {
 			{
 				id: "review",
 				title: "Review",
-				cards: [
-					createCard("task-3", "Review task"),
-					{ ...createCard("task-1", "Unstarted task"), unstarted: true },
-				],
+				cards: [createCard("task-3", "Review task"), createCard("task-1", "Saved task")],
 			},
 			{ id: "trash", title: "Trash", cards: [] },
 		];

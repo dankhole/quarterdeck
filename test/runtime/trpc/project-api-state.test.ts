@@ -30,7 +30,6 @@ function createBoard(title: string | null = "Task One"): RuntimeBoardData {
 				title: "Review",
 				cards: [
 					{
-						unstarted: true,
 						id: "task-1",
 						title,
 						prompt: "Do the thing",

@@ -1,5 +1,4 @@
-import { createHash } from "node:crypto";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import type {
 	RuntimeBoardData,
@@ -13,6 +12,8 @@ import {
 	applyProjectBoardCommands,
 	createTaggedLogger,
 	findCardInBoard,
+	getTaskColumnId,
+	hasTaskSessionEvidence,
 	isLifecycleManagedBoardCommand,
 	normalizeRuntimeTaskSessionSummary,
 	projectRuntimeSessionsOntoBoard,
@@ -20,15 +21,33 @@ import {
 	projectRuntimeTaskMetadataOntoBoard,
 	runtimeProjectBoardCommandBatchEnvelopeSchema,
 	runtimeProjectBoardCommandEnvelopeSchema,
+	sessionSummaryMatchesTask,
 } from "../core";
-import { getLegacyBacklogCommandFingerprints } from "./legacy-backlog-command-receipts";
+import { findTaskPatch } from "../workdir/task-worktree-patch";
+import { normalizeTaskIdForWorktreePath } from "../workdir/task-worktree-path";
+import { taskWorktreeEntryExists } from "../workdir/task-worktree-restore";
+import {
+	fingerprintBoardCommandPayload,
+	getLegacyLifecycleBoardFingerprints,
+	getLifecycleBoardStepCommandId,
+	type LifecycleBoardStep,
+} from "./legacy-backlog-command-receipts";
 import {
 	type ApplyProjectBoardMutationResult,
 	applyProjectBoardMutation,
 	applyProjectBoardMutationById,
 	loadSavedProjectStateById,
+	replayProjectBoardCommand,
 } from "./project-state";
-import { assertTaskPinsAllowedUnderLock } from "./project-task-lifecycle-operation-store";
+import { readProjectSessionsUnderLock } from "./project-state-index";
+import { getTaskWorktreesHomePath } from "./project-state-utils";
+import {
+	assertTaskPinsAllowedUnderLock,
+	hasPendingTaskLifecycleUnderLock,
+	type PersistedTaskLifecycleOperation,
+} from "./project-task-lifecycle-operation-store";
+
+export { getLifecycleBoardStepCommandId, type LifecycleBoardStep } from "./legacy-backlog-command-receipts";
 
 const log = createTaggedLogger("project-board-command");
 
@@ -72,6 +91,13 @@ export interface ProjectBoardCommandServiceDependencies {
 	) => Promise<void> | void;
 }
 
+export class ProjectBoardBaseRefEditConflictError extends Error {
+	constructor() {
+		super("Cannot change the base ref: the task changed or already has a checkout or chat.");
+		this.name = "ProjectBoardBaseRefEditConflictError";
+	}
+}
+
 export class ProjectBoardLifecycleCommandRequiredError extends Error {
 	constructor(readonly commandKind: RuntimeProjectBoardCommand["kind"]) {
 		super("This task transition must be performed through the task lifecycle service.");
@@ -82,9 +108,8 @@ export class ProjectBoardLifecycleCommandRequiredError extends Error {
 /**
  * Runtime-owned persistence boundary for prepared board commands.
  *
- * This service intentionally owns no transport, lifecycle, or worktree policy.
- * The local tRPC boundary and runtime-owned projections both enter through this
- * singleton, while durable receipts make ambiguous transport retries safe.
+ * This service handles board persistence and receipt identity, not transport,
+ * process, or worktree policy. Durable receipts make ambiguous retries safe.
  */
 export class ProjectBoardCommandService {
 	private readonly postCommitListeners = new Set<ProjectBoardPostCommitListener>();
@@ -122,9 +147,67 @@ export class ProjectBoardCommandService {
 		scope: ProjectBoardCommandScope,
 		input: ExecuteProjectBoardCommandBatchInput,
 	): Promise<ApplyProjectBoardMutationResult> {
+		return await this.commitBatch(scope, runtimeProjectBoardCommandBatchEnvelopeSchema.parse(input));
+	}
+
+	/** Server-only step execution. Legacy compatibility is limited to the durable lifecycle operation. */
+	async executeLifecycleStep(
+		scope: ProjectBoardCommandScope,
+		input: ExecuteProjectBoardCommandInput,
+		operation: PersistedTaskLifecycleOperation,
+		step: LifecycleBoardStep,
+	): Promise<ApplyProjectBoardMutationResult> {
+		const { commandId, expectedRevision, command } = runtimeProjectBoardCommandEnvelopeSchema.parse(input);
+		const legacyFingerprints = this.getLifecycleStepLegacyFingerprints(scope, commandId, command, operation, step);
+		return await this.commitBatch(
+			scope,
+			{ commandId, expectedRevision, commands: [command] },
+			{ operation, legacyFingerprints },
+		);
+	}
+
+	/** Look for an already committed step even if its original source-column guard no longer holds. */
+	async replayLifecycleStep(
+		scope: ProjectBoardCommandScope,
+		input: ExecuteProjectBoardCommandInput,
+		operation: PersistedTaskLifecycleOperation,
+		step: LifecycleBoardStep,
+	): Promise<ApplyProjectBoardMutationResult | null> {
+		const { commandId, command } = runtimeProjectBoardCommandEnvelopeSchema.parse(input);
+		const legacyFingerprints = this.getLifecycleStepLegacyFingerprints(scope, commandId, command, operation, step);
 		return await this.runProjectOperation(scope, async () => {
-			const envelope = runtimeProjectBoardCommandBatchEnvelopeSchema.parse(input);
-			const fingerprint = createHash("sha256").update(JSON.stringify(envelope.commands)).digest("hex");
+			const sessions = await this.dependencies.getAuthoritativeSessions(scope);
+			return await replayProjectBoardCommand(scope.projectPath, sessions, {
+				commandId,
+				fingerprint: fingerprintBoardCommandPayload([command]),
+				legacyFingerprints,
+			});
+		});
+	}
+
+	private getLifecycleStepLegacyFingerprints(
+		scope: ProjectBoardCommandScope,
+		commandId: string,
+		command: RuntimeProjectBoardCommand,
+		operation: PersistedTaskLifecycleOperation,
+		step: LifecycleBoardStep,
+	): string[] {
+		if (
+			operation.projectId !== scope.projectId ||
+			commandId !== getLifecycleBoardStepCommandId(operation.operationId, step)
+		) {
+			throw new Error("Board step is not associated with the supplied lifecycle operation.");
+		}
+		return getLegacyLifecycleBoardFingerprints(command, operation, step);
+	}
+
+	private async commitBatch(
+		scope: ProjectBoardCommandScope,
+		envelope: ExecuteProjectBoardCommandBatchInput,
+		lifecycle?: { operation: PersistedTaskLifecycleOperation; legacyFingerprints: readonly string[] },
+	): Promise<ApplyProjectBoardMutationResult> {
+		return await this.runProjectOperation(scope, async () => {
+			const fingerprint = fingerprintBoardCommandPayload(envelope.commands);
 			const sessions = await this.dependencies.getAuthoritativeSessions(scope);
 			const result = await applyProjectBoardMutation(scope.projectPath, {
 				expectedRevision: envelope.expectedRevision,
@@ -132,10 +215,56 @@ export class ProjectBoardCommandService {
 				commandIdentity: {
 					commandId: envelope.commandId,
 					fingerprint,
-					legacyFingerprints: getLegacyBacklogCommandFingerprints(envelope.commands),
+					legacyFingerprints: lifecycle?.legacyFingerprints,
 				},
-				mutate: (board) => applyProjectBoardCommands(board, envelope.commands),
+				mutate: (board) => {
+					const operation = lifecycle?.operation;
+					const stepCommand = envelope.commands[0];
+					if (operation && stepCommand && stepCommand.kind !== "create_task") {
+						// An exact receipt attests to the historical write, not the identity
+						// of today's card. Guard first-seen mutations under the project lock.
+						const matchesTask =
+							stepCommand.kind === "delete_tasks"
+								? stepCommand.taskIds.length === 1 && stepCommand.taskIds[0] === operation.taskId
+								: "taskId" in stepCommand && stepCommand.taskId === operation.taskId;
+						if (
+							!matchesTask ||
+							findCardInBoard(board, operation.taskId)?.createdAt !== operation.taskCreatedAt ||
+							(stepCommand.kind === "patch_task" &&
+								(operation.kind !== "restore" || getTaskColumnId(board, operation.taskId) !== "review"))
+						)
+							return { board, changed: false };
+					}
+					return applyProjectBoardCommands(board, envelope.commands);
+				},
 				validateMutationUnderLock: async (before, after) => {
+					for (const command of envelope.commands) {
+						if (command.kind !== "update_task" || !command.unassignedBaseRefChange) continue;
+						const task = findCardInBoard(before, command.taskId);
+						if (
+							!task ||
+							task.createdAt !== command.expectedTaskCreatedAt ||
+							getTaskColumnId(before, command.taskId) !== "review" ||
+							task.baseRef !== command.unassignedBaseRefChange.expected ||
+							task.workingDirectory ||
+							(await hasPendingTaskLifecycleUnderLock(scope, task))
+						) {
+							throw new ProjectBoardBaseRefEditConflictError();
+						}
+						const persistedSessions = (await readProjectSessionsUnderLock(scope.projectId)).sessions;
+						const taskRoot = join(getTaskWorktreesHomePath(), normalizeTaskIdForWorktreePath(task.id));
+						if (
+							[sessions[task.id], persistedSessions[task.id]].some(
+								(summary) =>
+									summary && sessionSummaryMatchesTask(task, summary) && hasTaskSessionEvidence(summary),
+							) ||
+							// A failed launch or project rename can leave a workspace without projected metadata.
+							(await taskWorktreeEntryExists(taskRoot)) ||
+							(await findTaskPatch(task.id))
+						) {
+							throw new ProjectBoardBaseRefEditConflictError();
+						}
+					}
 					if (!envelope.commands.some((command) => "pinned" in command && command.pinned === true)) return;
 					const previouslyPinned = new Set(
 						before.columns.flatMap((column) => column.cards.filter((card) => card.pinned).map((card) => card.id)),

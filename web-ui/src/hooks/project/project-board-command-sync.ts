@@ -1,8 +1,48 @@
 import { applyProjectBoardCommands } from "@runtime-board-commands";
 import { areRuntimeTaskImagesEqual, type RuntimeProjectBoardCommand, toRuntimeClaudeOptions } from "@runtime-contract";
 
-import type { BoardCard, BoardColumnId, BoardData } from "@/types";
+import { findCardSelection } from "@/state/board-state";
+import type { BoardCard, BoardColumnId, BoardData, TaskImage } from "@/types";
 import { areOptionalPathIdentitiesEqual } from "@/utils/path-identity";
+
+export interface TaskPromptEdit {
+	taskId: string;
+	taskCreatedAt: number;
+	prompt: string;
+	images: TaskImage[];
+	baseRefChange?: { expected: string; value: string };
+}
+
+/** Ordinary prompt edits omit workspace and provider settings; a base-ref edit opts into its own guard. */
+export function prepareTaskPromptEdit(
+	board: BoardData,
+	edit: TaskPromptEdit,
+): Extract<RuntimeProjectBoardCommand, { kind: "update_task" }> | null {
+	const { taskId, taskCreatedAt, prompt, images, baseRefChange } = edit;
+	const selection = findCardSelection(board, taskId);
+	if (selection?.column.id !== "review" || selection.card.createdAt !== taskCreatedAt || !prompt.trim()) return null;
+	return {
+		kind: "update_task",
+		taskId,
+		expectedTaskCreatedAt: taskCreatedAt,
+		sourceColumnId: "review",
+		prompt,
+		images,
+		...(baseRefChange ? { unassignedBaseRefChange: baseRefChange } : {}),
+		updatedAt: Date.now(),
+	};
+}
+
+export function matchesTaskPromptEdit(board: BoardData, edit: TaskPromptEdit): boolean {
+	const selection = findCardSelection(board, edit.taskId);
+	return (
+		selection?.column.id === "review" &&
+		selection.card.createdAt === edit.taskCreatedAt &&
+		selection.card.prompt === edit.prompt.trim() &&
+		(!edit.baseRefChange || selection.card.baseRef === edit.baseRefChange.value) &&
+		areRuntimeTaskImagesEqual(selection.card.images, edit.images)
+	);
+}
 
 interface CardLocation {
 	card: BoardCard;

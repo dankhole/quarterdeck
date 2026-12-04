@@ -47,7 +47,7 @@ vi.mock("../../../src/workdir", async (importOriginal) => {
 
 type TestTaskInput = {
 	taskId: string;
-	columnId: "review" | "in_progress" | "review" | "trash";
+	columnId: "review" | "in_progress" | "trash";
 	baseRef?: string;
 	workingDirectory?: string | null;
 	useWorktree?: boolean;
@@ -65,13 +65,7 @@ function createBoard(tasks: TestTaskInput[]): RuntimeBoardData {
 			{
 				id: "review",
 				title: "Review",
-				cards: [
-					...tasks.filter((task) => task.columnId === "review").map((task) => createCard(task, now)),
-					...tasks
-						.filter((task) => task.columnId === "review")
-						.map((task) => createCard(task, now))
-						.map((card) => ({ ...card, unstarted: true })),
-				],
+				cards: tasks.filter((task) => task.columnId === "review").map((task) => createCard(task, now)),
 			},
 			{
 				id: "trash",
@@ -672,7 +666,7 @@ describe("ProjectMetadataMonitor", () => {
 				{
 					taskId: "task-2",
 					columnId: "review",
-					workingDirectory: null,
+					workingDirectory: "/repo-1",
 					useWorktree: false,
 				},
 			]),

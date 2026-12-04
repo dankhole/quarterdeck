@@ -22,7 +22,6 @@ function createBoard(): RuntimeBoardData {
 				title: "Review",
 				cards: [
 					{
-						unstarted: true,
 						id: "task-1",
 						title: null,
 						prompt: "Durable task",
