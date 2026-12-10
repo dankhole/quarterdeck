@@ -13,7 +13,6 @@ import {
 	powerMonitor,
 	protocol,
 	session,
-	shell,
 } from "electron";
 import originalFs from "original-fs";
 import type { DesktopDiagnosticEvent, DesktopDiagnosticState } from "../../src/core/api/desktop-diagnostics.js";
@@ -34,6 +33,7 @@ import { DesktopHostEffectDispatcher } from "./desktop-host-effects.js";
 import { readDesktopLaunchAppIdentity } from "./desktop-launch-identity.js";
 import { DesktopLaunchRequests, desktopLaunchRefusal } from "./desktop-launch-requests.js";
 import { navigateDesktopDocument } from "./desktop-navigation.js";
+import { openDesktopExternalUrl } from "./desktop-shell-open.js";
 import { createDesktopWindow, restoreDesktopWindow } from "./desktop-window.js";
 import { createDesktopDiagnosticExporter } from "./diagnostic-export.js";
 import { installEditorDraftSave } from "./editor-draft-save.js";
@@ -1008,9 +1008,7 @@ async function launchDesktop(
 		synthetic: launch.synthetic,
 		dialogs,
 		clipboard,
-		openReleaseNotes: async () => {
-			await shell.openExternal(DESKTOP_RELEASE_NOTES_URL);
-		},
+		openReleaseNotes: () => openDesktopExternalUrl(DESKTOP_RELEASE_NOTES_URL),
 		getEnvironment: () => executableEnvironment,
 		canTransition: canUpdate,
 		requestQuit: async (authorize) => {

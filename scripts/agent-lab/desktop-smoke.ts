@@ -53,6 +53,7 @@ import { desktopSettingsButton, dismissDesktopOnboarding } from "./desktop-setti
 import { exerciseWindowsTerminalFocus } from "./desktop-terminal-focus";
 import { type DesktopAgentMode, DesktopProcessEvidenceSchema } from "./desktop-types";
 import { proveWindowsChromiumCustody } from "./desktop-windows-custody";
+import { prepareWindowsExternalTarget } from "./desktop-windows-external-target";
 import { assertWindowsDesktopInUse, finishWindowsDesktopLifecycle } from "./desktop-windows-fixture";
 import { readFakeInvocationReceipt } from "./fake-invocation-receipt";
 import { writeJsonAtomic } from "./paths";
@@ -703,6 +704,7 @@ export async function runDesktopSmoke(options: {
 	let driver = new DesktopLabDriver(fixture);
 	let failure: unknown;
 	let cleanupFailure: unknown;
+	let externalTarget: Awaited<ReturnType<typeof prepareWindowsExternalTarget>> | undefined;
 	// The installed experimental Electron SDK creates parallel handshake promises.
 	// An early executable exit may reject a sibling before the SDK awaits it.
 	// Keep the run's cleanup path active instead of letting Node abandon owned state.
@@ -743,10 +745,8 @@ export async function runDesktopSmoke(options: {
 		await driver.markReady();
 		await driver.inspect("ready");
 		const windows = process.platform === "win32";
-		if (windows) {
-			await proveWindowsChromiumCustody(driver);
-			await assertWindowsDesktopInUse(fixture);
-		}
+		const custody = windows ? await proveWindowsChromiumCustody(driver) : undefined;
+		if (windows) await assertWindowsDesktopInUse(fixture);
 		if (recoverySeed) {
 			await driver.inspect("completed");
 		} else if (npmPreparation) {
@@ -875,6 +875,18 @@ export async function runDesktopSmoke(options: {
 				}
 			}
 			await driver.inspect("completed");
+			if (custody && !fixture.config.showWindow && (!options.agentMode || options.agentMode === "fake")) {
+				if (process.env.RUNNER_ENVIRONMENT === "github-hosted" && process.arch === "arm64") {
+					// This hosted image does not reliably register an automatable Explorer desktop.
+					// The native admission integration test covers that environment's refusal path.
+					await writeJsonAtomic(join(fixture.manifest.artifactDir, "windows-external-target.json"), {
+						skipped: "hosted-arm64-explorer-automation",
+					});
+				} else {
+					externalTarget = await prepareWindowsExternalTarget(driver);
+					await externalTarget.launch(custody.job, custody.jobMemberPid);
+				}
+			}
 		}
 	} catch (error) {
 		failure = error;
@@ -891,8 +903,21 @@ export async function runDesktopSmoke(options: {
 	} finally {
 		try {
 			await driver.stop(failure);
+			if (!failure && !cleanupFailure && process.platform === "win32") {
+				await externalTarget?.assertAlive("after-quit");
+				await finishWindowsDesktopLifecycle(fixture, async () => {
+					await externalTarget?.assertAlive("after-replacement");
+				});
+			}
 		} catch (error) {
-			cleanupFailure = error;
+			cleanupFailure ??= error;
+		}
+		try {
+			await externalTarget?.cleanup();
+		} catch (error) {
+			cleanupFailure = cleanupFailure
+				? new AggregateError([cleanupFailure, error], `${String(cleanupFailure)}\n${String(error)}`)
+				: error;
 		}
 		for (const { signal, handler } of signalHandlers) process.removeListener(signal, handler);
 		process.removeListener("unhandledRejection", handleUnhandledRejection);
@@ -909,7 +934,6 @@ export async function runDesktopSmoke(options: {
 		);
 	if (process.platform === "win32") {
 		try {
-			await finishWindowsDesktopLifecycle(fixture);
 			if (!options.keepTemp) await rm(fixture.config.tempRoot, { recursive: true, force: true });
 		} catch (error) {
 			const detail = error instanceof Error ? error.message : String(error);

@@ -9,7 +9,7 @@ import {
 	desktopHostEffectResultSchema,
 } from "../../src/core/api/desktop-runtime-protocol.js";
 import { resolveMacOpenProjectArguments } from "../../src/core/api/mac-open-project.js";
-import { openProjectOnHost } from "../../src/server/open-project.js";
+import { openWindowsDesktopEffect } from "./desktop-shell-open.js";
 
 export interface DesktopHostEffectIdentity {
 	sender: object;
@@ -48,7 +48,7 @@ export interface DesktopHostEffectDispatcherOptions {
 	deadlineMs?: number;
 	maxPending?: number;
 	platform?: NodeJS.Platform;
-	openWindowsProject?: typeof openProjectOnHost;
+	openWindowsEffect?: typeof openWindowsDesktopEffect;
 }
 
 /** Private helper requests only. No renderer may supply this sender identity. */
@@ -156,26 +156,17 @@ export class DesktopHostEffectDispatcher {
 				if (admitted() && !parent.isDestroyed()) parent.focus();
 			}
 		}
+		if ((this.options.platform ?? process.platform) === "win32") {
+			return (this.options.openWindowsEffect ?? openWindowsDesktopEffect)(action);
+		}
 		if (action.method === "open-external-url") {
 			await this.services.openExternalUrl(action.url);
 			return { status: "opened" };
 		}
-		const windows = (this.options.platform ?? process.platform) === "win32";
-		if (action.method === "open-path" || (windows && action.targetId === "finder")) {
+		if (action.method === "open-path") {
 			return (await this.services.openPath(action.path))
 				? { status: "failed", reason: "launch_failed" }
 				: { status: "opened" };
-		}
-		if (windows) {
-			const result = await (this.options.openWindowsProject ?? openProjectOnHost)(action.targetId, action.path, {
-				platform: "win32",
-			});
-			return result.kind === "opened"
-				? { status: "opened" }
-				: {
-						status: "failed",
-						reason: result.kind === "unavailable" ? "unavailable" : "launch_failed",
-					};
 		}
 		for (const args of resolveMacOpenProjectArguments(action.targetId, action.path)) {
 			if (!admitted()) return { status: "failed", reason: "denied" };

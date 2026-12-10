@@ -1,4 +1,5 @@
-import { type AppDetailsOptions, BrowserWindow, shell } from "electron";
+import { type AppDetailsOptions, BrowserWindow } from "electron";
+import { openDesktopExternalUrl } from "./desktop-shell-open.js";
 import type { ApprovedRenderer } from "./renderer-admission.js";
 import { desktopUrl, externalWebUrl } from "./security-policy.js";
 import { type DesktopSurfaceAction, desktopSurfaceAction } from "./startup-surface.js";
@@ -54,7 +55,7 @@ export function createDesktopWindow(options: DesktopWindowOptions): ApprovedRend
 	});
 	const openExternal = (value: string): void => {
 		const safe = externalWebUrl(value);
-		if (safe && !options.isSynthetic) void shell.openExternal(safe).catch(() => undefined);
+		if (safe && !options.isSynthetic) void openDesktopExternalUrl(safe).catch(() => undefined);
 	};
 	window.webContents.setWindowOpenHandler(({ url }) => {
 		openExternal(url);

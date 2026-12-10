@@ -17,7 +17,7 @@ const execute = promisify(execFile);
 
 /** Exercise the real handler without generating a crash, uploading a report, or
  * changing Chromium's sandbox. The native lab-only probe checks actual OS jobs. */
-export async function proveWindowsChromiumCustody(driver: DesktopLabDriver): Promise<void> {
+export async function proveWindowsChromiumCustody(driver: DesktopLabDriver) {
 	const fixture = driver.fixture,
 		installation = fixture.windowsInstallation;
 	if (!installation) throw new Error("Windows custody requires its native isolated installation.");
@@ -84,4 +84,5 @@ export async function proveWindowsChromiumCustody(driver: DesktopLabDriver): Pro
 		sandboxUnchanged: true,
 		processes: chromium.map((row) => ({ pid: row.pid, startedAt: row.startedAt, member: true })),
 	});
+	return { job, jobMemberPid: helper.pid };
 }

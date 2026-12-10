@@ -1,6 +1,10 @@
 import { resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PiModelDiscoveryError } from "../../../src/config/pi-model-discovery-error.js";
+import {
+	getRuntimeGlobalConfigPath,
+	getRuntimeProjectConfigPath,
+} from "../../../src/config/runtime-config-persistence";
 import type { RuntimeBoardCard, RuntimeTaskSessionSummary } from "../../../src/core";
 import {
 	STORED_CLAUDE_RESUME_FAILED_WARNING,
@@ -1255,10 +1259,26 @@ describe("createRuntimeApi native UI operations", () => {
 		});
 		const api = createRuntimeApi(deps);
 
-		await expect(api.openFile(null, { filePath: "/tmp/config.json" })).resolves.toMatchObject({
+		await expect(api.openFile(null, { filePath: getRuntimeGlobalConfigPath() })).resolves.toMatchObject({
 			ok: false,
 			reason: "native_ui_unavailable",
 		});
+	});
+
+	it("allows the current project's settings path but does not pass arbitrary files to the host", async () => {
+		const deps = createDeps();
+		const api = createRuntimeApi(deps);
+		const filePath = getRuntimeProjectConfigPath(defaultScope.projectId);
+		await api.openFile(defaultScope, { filePath });
+		expect(deps.hostIntegrations.openPath).toHaveBeenCalledExactlyOnceWith(filePath, {
+			projectId: defaultScope.projectId,
+		});
+		for (const untrustedPath of ["C:\\Synthetic\\arbitrary.exe", getRuntimeProjectConfigPath("another-project")]) {
+			await expect(api.openFile(defaultScope, { filePath: untrustedPath })).rejects.toMatchObject({
+				code: "BAD_REQUEST",
+			});
+		}
+		expect(deps.hostIntegrations.openPath).toHaveBeenCalledTimes(1);
 	});
 });
 

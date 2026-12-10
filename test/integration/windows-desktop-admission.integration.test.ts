@@ -177,6 +177,23 @@ describe.skipIf(process.platform !== "win32")("native Windows installation admis
 			execute(production, ["--quarterdeck-test-explorer"], { timeout: 10000, windowsHide: true }),
 		).rejects.toMatchObject({ code: 73 });
 	});
+	it.each([
+		["relative-target", "", ""],
+		["\\\\?\\C:\\Synthetic\\not-an-app.exe", "", ""],
+		["quarterdeck-test-unregistered-scheme:synthetic-target", "", ""],
+		["C:\\Synthetic\\not-an-app.exe", "invalid\nargument", ""],
+		["C:\\Synthetic\\not-an-app.exe", "", "relative-directory"],
+	])("refuses invalid Explorer launch inputs before contacting the desktop: %s", async (target, args, cwd) => {
+		await expect(
+			execute(production, ["--quarterdeck-open-desktop-target", target, args, cwd], {
+				timeout: 10000,
+				windowsHide: true,
+			}),
+		).rejects.toMatchObject({
+			code: 73,
+			stderr: expect.stringContaining("invalid open arguments"),
+		});
+	});
 	it("preserves the private Node IPC channel through native admission", async () => {
 		const lock = join(root, "ipc.lock");
 		const script = "process.send({admitted:require('node:fs').fstatSync(198).isFile()});process.disconnect();";

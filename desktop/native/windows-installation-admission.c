@@ -20,6 +20,7 @@
 extern int quarterdeck_shortcut(int operation);
 extern int quarterdeck_shortcut_paths(const wchar_t *target, const wchar_t *path, int operation);
 extern int quarterdeck_update_window(const wchar_t *script);
+extern int quarterdeck_open_desktop_target(const wchar_t *target, const wchar_t *parameters, const wchar_t *directory);
 #ifdef QUARTERDECK_ADMISSION_TEST
 extern int quarterdeck_test_explorer(void);
 #endif
@@ -327,15 +328,18 @@ int wmain(int argc, wchar_t **argv) {
     if(argc==4 && !wcscmp(argv[1],L"--quarterdeck-test-job-member")) {
         GUID identifier; wchar_t canonical[40], name[96], *end=NULL;
         unsigned long pid=wcstoul(argv[3],&end,10);
-        if(!pid || !end || *end || FAILED(CLSIDFromString(argv[2],&identifier)) || !StringFromGUID2(&identifier,canonical,40) || swprintf_s(name,96,L"Local\\Quarterdeck-Launch-%ls",canonical)<0) return 73;
+        if(!pid || !end || *end || FAILED(CLSIDFromString(argv[2],&identifier)) || !StringFromGUID2(&identifier,canonical,40) || swprintf_s(name,96,L"Local\\Quarterdeck-Launch-%ls",canonical)<0) return 74;
         HANDLE job=OpenJobObjectW(JOB_OBJECT_QUERY,FALSE,name), process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);
         BOOL member=FALSE;
-        int valid=job && process && IsProcessInJob(process,job,&member) && member;
+        int queried=job && process && IsProcessInJob(process,job,&member);
         if(job) CloseHandle(job); if(process) CloseHandle(process);
-        return valid?0:73;
+        // A failed query is not proof that the process is outside the job.
+        return !queried ? 74 : member ? 0 : 73;
     }
 #endif
     if (argc == 3 && !wcscmp(argv[1], L"--quarterdeck-update-window")) return quarterdeck_update_window(argv[2]);
+    if (argc >= 2 && !wcscmp(argv[1], L"--quarterdeck-open-desktop-target"))
+        return argc == 5 ? quarterdeck_open_desktop_target(argv[2], argv[3], argv[4]) : 73;
     if (argc >= 2 && ((!wcscmp(argv[1], L"--quarterdeck-acquire-mutation") && argc != 3) ||
         (!wcscmp(argv[1], L"--quarterdeck-release-mutation") && argc != 5)))
         return refuse("invalid installation operation arguments.");
