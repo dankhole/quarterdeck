@@ -912,7 +912,7 @@ describe("agent-registry", () => {
 		},
 	);
 
-	it.each(["1.6.1", "1.7.1", "1.8.1", "1.8.0-rc.1", "1.8.0+custom"])(
+	it.each(["1.6.1", "1.7.1", "1.8.1", "1.9.1", "1.9.0-rc.1", "1.9.0+custom"])(
 		"rejects untested Pi release %s",
 		async (version) => {
 			commandDiscoveryMocks.isBinaryAvailableOnPath.mockImplementation((binary: string) => binary === "pi");
