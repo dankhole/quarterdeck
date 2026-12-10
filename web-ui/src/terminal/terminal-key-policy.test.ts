@@ -37,6 +37,16 @@ describe("terminal key policy", () => {
 		}
 	});
 
+	it("sends Pi the Shift+Enter sequence once without changing plain Enter", () => {
+		const piContext = { ...context, agentId: "pi" as const, alternateScreen: false, mouseTracking: false };
+		for (const type of ["keydown", "keypress", "keyup"]) {
+			expect(resolveTerminalKey(new KeyboardEvent(type, { key: "Enter", shiftKey: true }), piContext)).toEqual(
+				type === "keydown" ? { kind: "send", data: "\u001b[13;2u" } : { kind: "consume" },
+			);
+		}
+		expect(resolveTerminalKey(new KeyboardEvent("keydown", { key: "Enter" }), piContext)).toEqual({ kind: "pass" });
+	});
+
 	it.each<KeyboardEventInit>([
 		{ key: "Enter", shiftKey: true, ctrlKey: true },
 		{ key: "Enter", shiftKey: true, altKey: true },
