@@ -99,6 +99,19 @@ export function getUniquePaths(relativePaths: string[], platform: NodeJS.Platfor
 	return roots;
 }
 
+/** Use only simple root-anchored literals as traversal hints, not as copy rules. */
+function getAnchoredIncludePaths(includeText: string): string[] | null {
+	const paths: string[] = [];
+	for (const line of includeText.split(/\r?\n/u)) {
+		if (line === "" || line.startsWith("#")) continue;
+		if (!/^\/(?:[\w.-]+\/)*[\w.-]+\/?$/u.test(line)) return null;
+		const path = toPlatformRelativePath(line);
+		if (path.split("/").some((segment) => segment === "." || segment === "..")) return null;
+		paths.push(path);
+	}
+	return paths;
+}
+
 async function listIgnoredPaths(repoPath: string): Promise<string[]> {
 	const output = await getGitStdout(
 		["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"],
@@ -231,11 +244,26 @@ export async function cleanupLegacyDependencySymlinks(worktreePath: string): Pro
 export async function copyIncludedIgnoredPathsIntoWorktree(repoPath: string, worktreePath: string): Promise<void> {
 	const includePath = join(repoPath, ".worktreeinclude");
 	if (!(await lstatIfPresent(includePath))?.isFile()) return;
-	const include = ignore({ ignorecase: process.platform === "win32" }).add(await readFile(includePath, "utf8"));
+	const includeText = await readFile(includePath, "utf8");
+	const platform = process.platform;
+	const include = ignore({ ignorecase: platform === "win32" }).add(includeText);
+	const anchoredPaths = getAnchoredIncludePaths(includeText);
+	if (anchoredPaths?.length === 0) return;
 	const includedPaths: string[] = [];
 
 	async function visit(relativePath: string): Promise<void> {
 		if (shouldSkipWorktreeCopy(relativePath)) return;
+		// An anchored literal can match its own subtree, but not a sibling.
+		// Leave non-ASCII Windows names to the ignore engine's case folding.
+		if (
+			anchoredPaths &&
+			(platform !== "win32" || /^[ -~]+$/u.test(relativePath)) &&
+			!anchoredPaths.some(
+				(path) => isPathWithinRoot(relativePath, path, platform) || isPathWithinRoot(path, relativePath, platform),
+			)
+		) {
+			return;
+		}
 		if (!(await hasRealDirectoryAncestors(repoPath, relativePath, false))) return;
 		const sourcePath = join(repoPath, relativePath);
 		const sourceStat = await lstatIfPresent(sourcePath);
