@@ -31,7 +31,8 @@ export function resolveTerminalKey(event: KeyboardEvent, context: TerminalKeyCon
 	}
 	let data: string | undefined;
 	if (event.key === "Enter" && event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) {
-		data = "\n";
+		// Pi recognizes CSI-u Shift+Enter even when Kitty mode was not negotiated.
+		data = context.agentId === "pi" ? "\u001b[13;2u" : "\n";
 	} else if (context.isMac && event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
 		data = MAC_EDITING_KEYS[event.key];
 	}
