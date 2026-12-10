@@ -9,10 +9,18 @@ import { cn } from "@/components/ui/cn";
 /* Dialog                                                              */
 /* ------------------------------------------------------------------ */
 
+const VIEWPORT_DIALOG_WIDTH = "calc(100vw - 2rem)";
+
+function clampDialogWidth(maxWidth?: CSSProperties["maxWidth"]): string {
+	if (maxWidth == null) return VIEWPORT_DIALOG_WIDTH;
+	const limit = typeof maxWidth === "number" ? `${maxWidth}px` : maxWidth;
+	return `min(${limit}, ${VIEWPORT_DIALOG_WIDTH})`;
+}
+
 const BASE_DIALOG_STYLE: CSSProperties = {
 	animation: "kb-dialog-show 150ms ease",
-	width: "90vw",
-	maxWidth: "32rem",
+	width: "max-content",
+	maxWidth: VIEWPORT_DIALOG_WIDTH,
 	maxHeight: "85vh",
 	height: "fit-content",
 };
@@ -54,7 +62,12 @@ export function Dialog({
 						"fixed inset-0 z-50 m-auto flex flex-col rounded-lg border border-border-bright bg-surface-1 shadow-2xl focus:outline-none",
 						contentClassName,
 					)}
-					style={contentStyle ? { ...BASE_DIALOG_STYLE, ...contentStyle } : BASE_DIALOG_STYLE}
+					style={{
+						...BASE_DIALOG_STYLE,
+						width: VIEWPORT_DIALOG_WIDTH,
+						...contentStyle,
+						maxWidth: clampDialogWidth(contentStyle?.maxWidth ?? "32rem"),
+					}}
 				>
 					{children}
 				</RadixDialog.Content>
@@ -74,14 +87,14 @@ export function DialogHeader({
 }): React.ReactElement {
 	return (
 		<div className="flex items-center justify-between px-2 py-2 bg-surface-2 border-b border-border-bright shrink-0 rounded-t-lg">
-			<RadixDialog.Title className="flex items-center gap-2 text-sm font-semibold text-text-primary">
+			<RadixDialog.Title className="flex min-w-0 items-center gap-2 text-sm font-semibold text-text-primary wrap-anywhere">
 				{icon ? <span className="text-text-secondary">{icon}</span> : null}
 				{title}
 			</RadixDialog.Title>
 			{children}
 			<RadixDialog.Close
 				aria-label="Close dialog"
-				className="p-1 rounded-md text-text-tertiary hover:text-text-primary hover:bg-surface-3 cursor-pointer"
+				className="shrink-0 p-1 rounded-md text-text-tertiary hover:text-text-primary hover:bg-surface-3 cursor-pointer"
 			>
 				<X size={16} />
 			</RadixDialog.Close>
@@ -97,12 +110,12 @@ export const DialogDescription = forwardRef<
 });
 
 export function DialogBody({ children, className }: { children: ReactNode; className?: string }): React.ReactElement {
-	return <div className={cn("p-4 overflow-y-auto flex-1 min-h-0 bg-surface-1", className)}>{children}</div>;
+	return <div className={cn("p-4 overflow-y-auto flex-1 min-h-0 bg-surface-1 wrap-anywhere", className)}>{children}</div>;
 }
 
 export function DialogFooter({ children }: { children: ReactNode }): React.ReactElement {
 	return (
-		<div className="flex justify-end gap-2 px-2 py-2 bg-surface-2 border-t border-border-bright shrink-0 rounded-b-lg">
+		<div className="flex flex-wrap justify-end gap-2 px-2 py-2 bg-surface-2 border-t border-border-bright shrink-0 rounded-b-lg">
 			{children}
 		</div>
 	);
@@ -132,7 +145,7 @@ export function AlertDialog({
 				/>
 				<RadixAlertDialog.Content
 					className="fixed inset-0 z-50 m-auto flex flex-col rounded-lg border border-border-bright bg-surface-1 shadow-2xl focus:outline-none"
-					style={{ ...BASE_DIALOG_STYLE, maxWidth: maxWidth ?? "28rem" }}
+					style={{ ...BASE_DIALOG_STYLE, maxWidth: clampDialogWidth(maxWidth) }}
 				>
 					{children}
 				</RadixAlertDialog.Content>
@@ -165,7 +178,7 @@ export function AlertDialogBody({
 	return (
 		<div
 			className={cn(
-				"flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto bg-surface-1 p-4 text-[13px] text-text-secondary",
+				"flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto wrap-anywhere bg-surface-1 p-4 text-[13px] text-text-secondary",
 				className,
 			)}
 		>
@@ -184,7 +197,7 @@ export function AlertDialogFooter({
 	return (
 		<div
 			className={cn(
-				"flex justify-end gap-2 px-2 py-2 bg-surface-2 border-t border-border-bright shrink-0 rounded-b-lg",
+				"flex flex-wrap justify-end gap-2 px-2 py-2 bg-surface-2 border-t border-border-bright shrink-0 rounded-b-lg",
 				className,
 			)}
 		>
@@ -200,7 +213,7 @@ export const AlertDialogTitle = forwardRef<
 	return (
 		<RadixAlertDialog.Title
 			ref={ref}
-			className={cn("text-sm font-semibold text-text-primary", className)}
+			className={cn("text-sm font-semibold text-text-primary wrap-anywhere", className)}
 			{...props}
 		/>
 	);
