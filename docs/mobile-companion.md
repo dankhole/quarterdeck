@@ -1,8 +1,29 @@
-# Pair a phone using Tailscale Serve
+# Pair a phone with Quarterdeck
 
 The mobile companion is a small web page for one saved Quarterdeck project. The computer runs the agents and owns all task state. The phone can disconnect without stopping them. It is not a remote desktop, terminal, or replacement for installing Quarterdeck.
 
-## Set up private HTTPS
+## Pair through a hosted relay (no VPN)
+
+On a desktop with relay support configured, select a saved project, open **Settings → Remote companion**, and choose **Pair phone**. Scan the QR code with the phone camera and open it in the browser. No app, VPN, separate account, or router configuration is needed on the phone. The desktop must stay awake and online. Check that the project is the one you intended before starting any task.
+
+The QR code is a secret, not just a link to the web app. It expires after two minutes and authorizes one pairing. The phone and desktop connect outbound to a relay; only the endpoints have the keys to read the task data. The relay can observe addresses, timing, traffic sizes and room identifiers, or interrupt a connection. The **hosted phone page is trusted**: whoever controls its scripts controls what happens to the pairing secret. Keep it on a separate, dedicated HTTPS origin with no analytics or third-party scripts. Don't share the QR or include it in diagnostics. Pairing uses a random secret in the QR fragment; `jose` encrypts each message with a standard AES-GCM JWE and distinct request/response keys derived for the room. This version does not provide forward secrecy: disclosure of the original QR secret can expose a recorded session, even after the invite expires.
+
+Relay pairing lasts only for the live connection, for up to 24 hours. Reloading the page, locking the phone long enough for its browser to suspend, or losing connectivity may require scanning a fresh QR. Revoking access on desktop ends the connection. Commands aren't queued for an offline computer; if a connection drops just after Start or Stop, check the desktop before acting again. An accepted command isn't rolled back.
+
+**Operator prerequisite:** This repository does not point installations at a public Quarterdeck relay. See [relay operation](../relay/README.md) for the service. A distributor or test operator must publish the trusted phone assets and provision the relay once, then supply the desktop runtime with `QUARTERDECK_PHONE_ORIGIN` and `QUARTERDECK_RELAY_ORIGIN` (distinct HTTPS origins). Do not accept either value from a QR code. Without this configuration use the private HTTPS option below.
+
+For example, from the repository root in PowerShell, build the phone site for your relay (replace the example hostname):
+
+```powershell
+$env:QUARTERDECK_RELAY_ORIGIN = 'https://relay.example.org'
+npm run build:companion:hosted
+```
+
+Publish only `hosted-companion/dist/` to the dedicated phone origin. Apply the generated `_headers` as actual response headers if the host does not support that file natively. The relay service's `PHONE_ORIGIN` and desktop's `QUARTERDECK_PHONE_ORIGIN` must both identify that same site. Desktop environment changes take effect on the next runtime launch. A hosted UI change requires a new static build and upload, not a rebuild of the private Serve assets.
+
+Verify the headers on **all** phone-site responses before pairing: `Content-Security-Policy` exactly as generated (only self-hosted scripts and styles, only the pinned WSS relay for connections, no embedding), `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, and `Strict-Transport-Security: max-age=31536000`. Serve the correct HTML, CSS, and JavaScript MIME types. Disable hosting-script injection and do not share this origin with other apps or service workers.
+
+## Alternative: set up private HTTPS with Tailscale Serve
 
 1. [Install Tailscale](https://tailscale.com/download) on the computer running Quarterdeck and on your phone. Sign both into the same private Tailscale network (your *tailnet*) and keep both connected. Use a personal tailnet with only your trusted devices, or ask your tailnet admin to restrict access to the Serve HTTPS port to your identity or devices. The computer must remain awake and online.
 2. Open **PowerShell as Administrator** on Windows, or Terminal on macOS. Run `tailscale serve status` first: don't overwrite an existing site. Then run this command (use an unused local port if `43921` is taken):
@@ -16,9 +37,11 @@ The mobile companion is a small web page for one saved Quarterdeck project. The 
 
 No custom domain, router port forwarding, or separate browser sign-in is needed. Tailscale controls which devices can reach the page; Quarterdeck still requires pairing before the phone can read tasks or send commands.
 
-## Pair and control tasks
+### Pair through Serve
 
 Select the project you want to share, then open **Settings → Remote companion**. Enter the exact Tailscale Serve HTTPS URL (no path) and the local port you forwarded (`43921` by default, not the HTTPS port). Enable the companion, generate a pairing link, and scan the QR code directly from the desktop. Don't send a screenshot, paste the link into a support request, or share it through a link-preview service. Whoever can reach the companion and redeems the link first can act on that project. A pairing code expires after two minutes and works once. One phone can be paired at a time. Phone access expires 24 hours after pairing, even if the page stays open; generate and scan a fresh code to reconnect.
+
+## Control tasks (both transports)
 
 The phone uses the desktop’s dark board palette. **In Progress** and **Review** are stacked on one page, like the desktop task sidebar. Each heading includes its task count, so you can scan both groups without switching views. Cards show a status label and a short response preview where available. Trash is not shared. Saved tasks appear directly in Review. **Start** opens a fresh chat for an eligible saved task; use the desktop to resume an existing chat. **Stop** applies to the current running session. Starting an agent can run tools or configured worktree setup scripts under your local account. Review task prompts and agent permissions on the desktop before sharing. There is no remote shell, filesystem browser, permission approval, settings editor, or access to other projects.
 
@@ -28,7 +51,7 @@ If you previously configured a Cloudflare route for the companion, remove that r
 
 ## Reload the mobile UI while developing
 
-If you use a locally linked desktop build, install this capability once with the normal [paired link workflow](../DEVELOPMENT.md#development-and-internal-runtimes). After that:
+For **Serve mode**, if you use a locally linked desktop build, install this capability once with the normal [paired link workflow](../DEVELOPMENT.md#development-and-internal-runtimes). After that:
 
 1. Edit the companion UI in `src/companion/` in the checkout that owns the installed app.
 2. Run `npm run build:companion` there. This rebuilds only the phone’s HTML, CSS, and JavaScript.
@@ -38,11 +61,17 @@ A UI rebuild does not stop tasks, restart the gateway, or require a new pairing.
 
 ## Verify your installation
 
+For the relay, use a disposable project and a phone on cellular data with no VPN. Open the bare phone origin: it must not reveal tasks. Pair, check the project, try Start and Stop on a harmless task, and observe the result on desktop. Revoke and verify the phone clears its view; reloading the old URL must not restore control. Also check that switching projects or restarting the runtime requires new authorization.
+
+**For Serve:**
+
 Use a disposable project and harmless existing task for the first check. On the phone, turn off Wi-Fi and disconnect Tailscale. Open the HTTPS URL in a new browser tab: the page should be unreachable. Reconnect Tailscale and open the same URL **before pairing**: the page should load, but no tasks should be visible. Pair from the desktop, start and stop the disposable task, and verify its status changes on the desktop. Revoke access, then refresh the phone: it should no longer display the task or accept commands. Only switch to a real project after these checks pass.
 
 ## Troubleshooting
 
-- **Page unreachable:** Check that Tailscale is connected on both devices, your access rules allow the phone, and `tailscale serve status` shows the expected private HTTPS URL. Do not turn on Funnel to fix connectivity.
+- **Relay pairing stalls:** Check that the PC and phone clocks are set automatically, the desktop is awake, and the phone's static host permits WebSocket connections to the configured relay. A request stamped more than a minute away from desktop time is rejected. Scan a fresh QR after fixing connectivity.
+- **Project too large:** Relay mode rejects oversized snapshots rather than sending a partial board. Select a smaller project.
+- **Serve page unreachable:** Check that Tailscale is connected on both devices, your access rules allow the phone, and `tailscale serve status` shows the expected private HTTPS URL. Do not turn on Funnel to fix connectivity.
 - **Serve reaches an unavailable backend:** Check that the computer is awake, the companion is enabled, and Serve targets the companion's exact loopback port. Do not change the listener's bind address.
 - **Unexpected host or denied request:** Use the exact HTTPS URL printed by Serve, not a short device name, IP address, custom alias, or HTTP URL. If the QR expired, generate a fresh link and open it in the phone browser, not an embedded QR preview.
 - **Connection lost after a tap:** Check the task state before acting again. A missing acknowledgement does not mean the task command failed.

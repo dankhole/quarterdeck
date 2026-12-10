@@ -519,7 +519,39 @@ describe("ConversationReadService", () => {
 		expect(JSON.stringify(result)).not.toContain("must-not-return");
 	});
 
-	it.each(["0.149.1", "0.153.4", "0.157.0", "0.159.0", "99.0.0", "99.0.0-preview"])(
+	it("excludes standalone annotated Codex 0.175.0 AGENTS.md refreshes from readable history", async () => {
+		const history = [
+			JSON.stringify({
+				type: "session_meta",
+				payload: { id: CODEX_SESSION_ID, cli_version: "0.175.0", history_mode: "paginated" },
+			}),
+			codexMessage(1, "user", "Check search sorting"),
+			JSON.stringify({
+				type: "response_item",
+				payload: {
+					type: "message",
+					role: "user",
+					content: [
+						{
+							type: "input_text",
+							text: "# AGENTS.md instructions\n\n<INSTRUCTIONS>\nPrivate refresh\n</INSTRUCTIONS>",
+						},
+					],
+					internal_chat_message_metadata_passthrough: { content_item_kinds: ["agents_md.instructions"] },
+				},
+			}),
+			codexMessage(2, "assistant", "Checked sorting"),
+		].join("\n");
+		const harness = await createHarness({ providerId: "codex", history: `${history}\n` });
+		const result = await harness.read();
+		expect(result.status).toBe("available");
+		expect(meaningfulEntries(result).map((entry) => entry.type === "message" && entry.text)).toEqual([
+			"Check search sorting",
+			"Checked sorting",
+		]);
+	});
+
+	it.each(["0.149.1", "0.153.4", "0.157.0", "0.159.0", "0.175.0", "99.0.0", "99.0.0-preview"])(
 		"reads supported paginated record shapes from Codex %s without injected context",
 		async (cliVersion) => {
 			// Synthetic equivalents of native rollout records; never retain real conversation text in fixtures.

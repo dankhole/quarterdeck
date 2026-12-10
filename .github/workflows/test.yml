@@ -121,6 +121,9 @@ jobs:
           npx @biomejs/biome check .
           npm run typecheck
           npm run test:release-policy
+          npm ci --prefix relay --ignore-scripts
+          npm run test:companion:relay
+          QUARTERDECK_RELAY_ORIGIN=https://relay.invalid npm run build:companion:hosted
 
       - name: Root tests in integration mode
         if: ${{ !inputs.focused_windows }}

@@ -1,7 +1,8 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
 	cleanupLegacyDependencySymlinks,
@@ -9,6 +10,8 @@ import {
 } from "../../src/workdir/task-worktree-symlinks";
 import { runGit } from "../utilities/git-env";
 import { createTempDir } from "../utilities/temp-dir";
+
+vi.mock(import("node:fs/promises"), { spy: true });
 
 function write(root: string, path: string, text = `${path}\n`): void {
 	mkdirSync(dirname(join(root, path)), { recursive: true });
@@ -38,6 +41,31 @@ describe(".worktreeinclude copies", () => {
 			write(repo, "local.env");
 			await copyIncludedIgnoredPathsIntoWorktree(repo, worktree);
 			expect(existsSync(join(worktree, "local.env"))).toBe(false);
+		} finally {
+			cleanup();
+		}
+	});
+
+	it("copies anchored paths without scanning unrelated ignored subtrees", async () => {
+		const { repo, worktree, cleanup } = fixture();
+		try {
+			write(repo, ".gitignore", "local/\nother/\n");
+			write(repo, ".worktreeinclude", "# Copy only task configuration\r\n/local/app.env\r\n/local/settings/\r\n");
+			write(repo, "local/app.env");
+			write(repo, "local/settings/nested/config.json");
+			write(repo, "local/settings-backup/config.json");
+			write(repo, "other/config.json");
+			vi.mocked(readdir).mockClear();
+
+			await copyIncludedIgnoredPathsIntoWorktree(repo, worktree);
+
+			expect(readFileSync(join(worktree, "local/app.env"), "utf8")).toBe("local/app.env\n");
+			expect(existsSync(join(worktree, "local/settings/nested/config.json"))).toBe(true);
+			expect(vi.mocked(readdir).mock.calls.map(([path]) => path)).toEqual([
+				join(repo, "local"),
+				join(repo, "local/settings"),
+				join(repo, "local/settings/nested"),
+			]);
 		} finally {
 			cleanup();
 		}

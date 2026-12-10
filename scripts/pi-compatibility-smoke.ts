@@ -256,7 +256,7 @@ function terminal(name: string, args: string[], directory = cwd, overrides: Node
 		},
 	};
 }
-async function runProcess(binary: string, args: string[], env: NodeJS.ProcessEnv, directory: string) {
+async function runProcess(binary: string, args: string[], env: NodeJS.ProcessEnv, directory: string, input?: string) {
 	const child = spawn(binary, args, { cwd: directory, env, stdio: "pipe" });
 	children.add(child);
 	let stdout = "";
@@ -276,7 +276,10 @@ async function runProcess(binary: string, args: string[], env: NodeJS.ProcessEnv
 		exited = true;
 		children.delete(child);
 	});
-	child.stdin.end();
+	child.stdin.once("error", (value) => {
+		error = value;
+	});
+	child.stdin.end(input);
 	await until("bounded native subprocess", () => {
 		if (error) throw error;
 		assert(stdout.length + stderr.length < 4 * 1024 * 1024, "Native subprocess output exceeded cap");
@@ -515,14 +518,21 @@ try {
 		["--input-type=module", "--eval", buildPiModelDiscoverySource(packageDir, fallback)],
 		baseEnv,
 		fallback,
+		"refresh\nrefresh\n",
 	);
 	assert.equal(discovered.code, 0, discovered.stderr);
-	assert.deepEqual(JSON.parse(discovered.stdout), {
+	const reply = {
 		models: [
 			{ provider: "quarterdeck-discovery", id: "second" },
 			{ provider: "quarterdeck-discovery", id: "first" },
 		],
-	});
+	};
+	assert.deepEqual(discovered.stdout.split("\n"), [
+		JSON.stringify({ ready: true }),
+		JSON.stringify(reply),
+		JSON.stringify(reply),
+		"",
+	]);
 	assert.deepEqual(await Promise.all([home, fallback, sessions].map(snapshot)), beforeDiscovery);
 	pass(
 		"production offline model discovery uses the installed Pi SDK, preserves scope order, executes no extensions, and writes nothing",

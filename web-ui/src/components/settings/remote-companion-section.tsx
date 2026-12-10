@@ -1,5 +1,5 @@
 import { QRCodeSVG } from "qrcode.react";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { browserHostIntegrations } from "@/runtime/browser-host-integrations";
 import { getRuntimeTrpcClient } from "@/runtime/trpc-client";
@@ -18,7 +18,14 @@ function httpsOrigin(value: string): string | null {
 	}
 }
 
-export function RemoteCompanionSection({ projectId, projectName }: { projectId: string | null; projectName: string }) {
+type ProjectScope = { projectId: string | null; projectName: string };
+
+export function RemoteCompanionSection(props: ProjectScope) {
+	// Tickets, in-flight actions and status observations belong to this selection only.
+	return <ProjectCompanionSettings key={props.projectId} {...props} />;
+}
+
+function ProjectCompanionSettings({ projectId, projectName }: ProjectScope) {
 	const { data: status, refetch, isError, isLoading } = useTrpcQuery({ enabled: true, queryFn: queryStatus });
 	const [originDraft, setOrigin] = useState<string | null>(null);
 	const [portDraft, setPort] = useState<string | null>(null);
@@ -26,12 +33,40 @@ export function RemoteCompanionSection({ projectId, projectName }: { projectId: 
 		null,
 	);
 	const [busy, setBusy] = useState(false);
+	const [advanced, setAdvanced] = useState(false);
+	const [online, setOnline] = useState(() => navigator.onLine);
+	const relayEnabled = status?.enabled === true && status.transport === "relay";
+	const useRelay = status?.enabled ? relayEnabled : status?.relayAvailable === true && !advanced;
+	const relayOffline = useRelay && !online;
+	const epoch = useRef(0);
+	useLayoutEffect(() => {
+		const offline = () => {
+			epoch.current++;
+			setOnline(false);
+			setTicket(null);
+		};
+		const reconnect = () => {
+			setOnline(true);
+			void refetch();
+		};
+		if (useRelay) {
+			setOnline(navigator.onLine);
+			window.addEventListener("offline", offline);
+			window.addEventListener("online", reconnect);
+		}
+		return () => {
+			epoch.current++;
+			window.removeEventListener("offline", offline);
+			window.removeEventListener("online", reconnect);
+		};
+	}, [refetch, useRelay]);
 	const [needsRefresh, setNeedsRefresh] = useState(false);
 	const [feedback, setFeedback] = useState("");
 	const origin = originDraft ?? status?.origin ?? "";
 	const port = portDraft ?? String(status?.port ?? 43921);
 	const current = Boolean(projectId && status?.enabled && status.projectId === projectId);
 	const showTicket =
+		!relayOffline &&
 		current &&
 		!status?.paired &&
 		ticket &&
@@ -43,19 +78,30 @@ export function RemoteCompanionSection({ projectId, projectName }: { projectId: 
 		return () => window.clearTimeout(timeout);
 	}, [ticket]);
 
-	// Poll only while waiting for this invitation to be redeemed. The query carries no ticket.
+	// An enabled relay can lose its phone connection after redemption. Observe status,
+	// never the invitation, so the desktop can offer pairing again without a manual refresh.
 	useEffect(() => {
-		if (!ticket || busy || isLoading) return;
-		if (!showTicket) {
+		if (busy || isLoading) return;
+		if (ticket && !showTicket) {
 			setTicket(null);
 			return;
 		}
-		const next = window.setTimeout(() => void refetch(), 3000);
-		return () => window.clearTimeout(next);
-	}, [ticket, busy, isLoading, showTicket, status, refetch]);
+		if (!ticket && !relayEnabled) return;
+		let cancelled = false;
+		async function poll() {
+			await refetch();
+			if (!cancelled) next = window.setTimeout(poll, 3000);
+		}
+		let next = window.setTimeout(poll, 3000);
+		return () => {
+			cancelled = true;
+			window.clearTimeout(next);
+		};
+	}, [ticket, busy, isLoading, showTicket, refetch, relayEnabled]);
 
-	async function actOnCompanion(action: "enable" | "pair" | "disable" | "revoke") {
+	async function actOnCompanion(action: "enable" | "pair" | "enableAndPair" | "disable" | "revoke") {
 		if (!status || busy || isLoading || needsRefresh) return;
+		const requestEpoch = epoch.current;
 		const observed = { generation: status.generation };
 		setFeedback("");
 		setTicket(null);
@@ -71,16 +117,39 @@ export function RemoteCompanionSection({ projectId, projectName }: { projectId: 
 					return;
 				}
 				await runtime().companionEnable.mutate({ ...observed, origin: normalized, port: Number(port), projectId });
-			} else if (action === "pair") {
-				if (!current || !projectId) return;
+			} else if (action === "pair" || action === "enableAndPair") {
+				if (!projectId || relayOffline) return;
+				let listener = status;
+				if (action === "enableAndPair") {
+					if (status.enabled || !status.relayAvailable) return;
+					listener = await runtime().companionEnable.mutate({
+						...observed,
+						projectId,
+						transport: "relay",
+						origin: "https://relay.invalid",
+						port: 0,
+					});
+					if (epoch.current !== requestEpoch) return;
+					if (
+						!listener.enabled ||
+						listener.transport !== "relay" ||
+						listener.projectId !== projectId ||
+						listener.paired
+					)
+						throw new Error();
+				} else if (!current || listener.paired) return;
 				const expires = Date.now() + 120_000;
-				const { url, generation } = await runtime().companionPair.mutate(observed);
+				const { url, generation } = await runtime().companionPair.mutate({ generation: listener.generation });
+				if (epoch.current !== requestEpoch) return;
 				const parsed = new URL(url);
-				if (parsed.protocol !== "https:" || parsed.origin !== status.origin || parsed.username || parsed.password)
+				if (parsed.protocol !== "https:" || parsed.origin !== listener.origin || parsed.username || parsed.password)
 					throw new Error();
 				const after = await refetch();
 				if (
+					epoch.current === requestEpoch &&
 					after?.enabled &&
+					after.origin === listener.origin &&
+					after.transport === listener.transport &&
 					after.generation === generation &&
 					after.projectId === projectId &&
 					!after.paired &&
@@ -105,20 +174,27 @@ export function RemoteCompanionSection({ projectId, projectName }: { projectId: 
 	const locked = busy || isLoading || needsRefresh;
 	return (
 		<div className="space-y-4 text-sm text-text-primary">
-			<p>
-				Connect your computer and phone to the same private Tailscale network. Use{" "}
-				<a
-					href="https://tailscale.com/kb/1312/serve"
-					target="_blank"
-					rel="noreferrer noopener"
-					className="text-accent underline"
-				>
-					Tailscale Serve
-				</a>{" "}
-				to forward HTTPS to the companion at <code>http://127.0.0.1:{status?.port ?? (port || "43921")}</code>,
-				never to the desktop runtime. Use Serve, not Funnel, which exposes the address publicly. Keep Tailscale
-				connected on your phone; there’s no separate browser sign-in.
-			</p>
+			{useRelay ? (
+				<p>Pair your phone through the configured relay. Keep this computer online while using your phone.</p>
+			) : (
+				status && (
+					<p>
+						Connect your computer and phone to the same private Tailscale network. Use{" "}
+						<a
+							href="https://tailscale.com/kb/1312/serve"
+							target="_blank"
+							rel="noreferrer noopener"
+							className="text-accent underline"
+						>
+							Tailscale Serve
+						</a>{" "}
+						to forward HTTPS to the companion at <code>http://127.0.0.1:{status?.port ?? (port || "43921")}</code>
+						, never to the desktop runtime. Use Serve, not Funnel, which exposes the address publicly. Keep
+						Tailscale connected on your phone; there’s no separate browser sign-in.
+					</p>
+				)
+			)}
+			{relayOffline && <p role="status">Computer is offline. Reconnect to pair a phone.</p>}
 			<p>
 				{projectId ? `Selected project: ${projectName}. ` : ""}A paired phone can view tasks and start or stop
 				agents in the shared project. Starting an existing task runs its configured provider and may run its setup
@@ -134,7 +210,7 @@ export function RemoteCompanionSection({ projectId, projectName }: { projectId: 
 							? `Enabled for ${current ? projectName : `project ${status.projectId}`}. ${status.paired ? "Phone paired." : "No phone paired."}`
 							: "Companion disabled."}
 					</p>
-					{status.enabled ? (
+					{useRelay ? null : status.enabled ? (
 						<p>
 							{status.origin} → 127.0.0.1:{status.port}
 						</p>
@@ -169,8 +245,12 @@ export function RemoteCompanionSection({ projectId, projectName }: { projectId: 
 				{status &&
 					(status.enabled ? (
 						<>
-							<Button disabled={locked || !current || status.paired} onClick={() => actOnCompanion("pair")}>
-								Generate pairing link
+							<Button
+								variant={relayEnabled ? "primary" : "default"}
+								disabled={locked || relayOffline || !current || status.paired}
+								onClick={() => actOnCompanion("pair")}
+							>
+								{relayEnabled ? "Pair Phone" : "Generate pairing link"}
 							</Button>
 							<Button disabled={locked} onClick={() => actOnCompanion("revoke")}>
 								Revoke access
@@ -180,10 +260,19 @@ export function RemoteCompanionSection({ projectId, projectName }: { projectId: 
 							</Button>
 						</>
 					) : (
-						<Button disabled={locked || !projectId} onClick={() => actOnCompanion("enable")}>
-							Enable companion
+						<Button
+							variant={useRelay ? "primary" : "default"}
+							disabled={locked || !projectId || relayOffline}
+							onClick={() => actOnCompanion(useRelay ? "enableAndPair" : "enable")}
+						>
+							{useRelay ? "Pair Phone" : "Enable companion"}
 						</Button>
 					))}
+				{status && !status.enabled && status.relayAvailable && (
+					<Button disabled={locked} onClick={() => setAdvanced(!advanced)}>
+						{advanced ? "Use relay pairing" : "Advanced: use Tailscale Serve"}
+					</Button>
+				)}
 				<Button
 					disabled={busy || isLoading}
 					onClick={async () => {

@@ -1,6 +1,6 @@
 # Pi Desktop Support Contract
 
-Status: maintained on macOS. Currently validated: Pi `1.8.0` (recommended), `1.7.0`, and `1.6.0`.
+Status: maintained on macOS. Currently validated: Pi `1.9.0` (recommended), `1.8.0`, `1.7.0`, and `1.6.0`.
 
 ## Product contract
 

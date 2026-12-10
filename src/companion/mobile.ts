@@ -18,14 +18,17 @@ const badges = {
 	interrupted: ["Interrupted", "neutral", "■"],
 } satisfies Record<RuntimeTaskIndicatorKind, [string, string, string]>;
 
-export const mobileJs = `(() => {
+// Both builds share the same board UI. Only the Serve build includes HTTP transport.
+export function buildMobileJs(mode: "serve" | "relay"): string {
+	const hosted = mode === "relay";
+	return `(() => {
   'use strict';
   function consumeFragment() {
     const fragment = location.hash.slice(1);
     if (fragment) history.replaceState(null, '', location.pathname + location.search);
-    return new URLSearchParams(fragment).get('pair');
+    return ${hosted ? "fragment || null" : "new URLSearchParams(fragment).get('pair')"};
   }
-  const initialToken = consumeFragment();
+  let initialToken = consumeFragment();
   const pendingPairs = [];
   const project = document.getElementById('project');
   const status = document.getElementById('status');
@@ -65,11 +68,23 @@ export const mobileJs = `(() => {
     node.textContent = label;
     return node;
   }
-  function request(path, payload, signal = AbortSignal.timeout(15000)) {
+  ${
+		hosted
+			? `const relay = createPhoneTransport(RELAY_ORIGIN, () => {
+    paused = true;
+    pendingPairs.length = 0;
+    clearTimeout(timer);
+    clear();
+    announce('Connection ended. Check any pending action on the desktop and scan a new pairing code from Quarterdeck.');
+  });
+  window.addEventListener('pagehide', relay.close);
+  const request = relay.request;`
+			: `function request(path, payload, signal = AbortSignal.timeout(15000)) {
     return fetch(path, { method: payload ? 'POST' : 'GET', credentials:'same-origin',
       redirect:'manual', cache:'no-store', signal,
       ...(payload ? { headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) } : {}) });
-  }
+  }`
+}
   function revoked(response) {
     if (response.type === 'opaqueredirect' || ((response.ok || response.status === 401 || response.status === 403) && response.headers?.get('content-type')?.includes('text/html'))) {
       paused = true;
@@ -86,7 +101,19 @@ export const mobileJs = `(() => {
   async function load(signal) {
     const response = await request('/tasks', undefined, signal);
     if (revoked(response)) return;
-    if (!response.ok) throw new Error();
+    if (response.status === 413) {
+      paused = true;
+      clear();
+      announce('This project is too large to display on the phone. Check tasks on the desktop.');
+      return;
+    }
+    if (!response.ok) {
+      ${hosted ? "" : "// A Serve proxy outage is not a snapshot rejection from Quarterdeck.\n      if ([502, 503, 504].includes(response.status) && !response.headers?.get('content-type')?.includes('application/json')) throw new Error();"}
+      clear();
+      paused = true;
+      announce('Quarterdeck could not provide current tasks. Refresh to check again.');
+      return;
+    }
     const board = await response.json();
     paused = false;
     const next = JSON.stringify(board);
@@ -160,7 +187,7 @@ export const mobileJs = `(() => {
     markBusy(true);
     clearTimeout(timer);
     try { await work(); }
-    catch { if (!pollingRead?.signal.aborted) announce(failure); }
+    catch { if (${hosted ? "!paused && " : ""}!pollingRead?.signal.aborted) announce(failure); }
     finally {
       pollingRead = undefined;
       busy = false;
@@ -190,10 +217,10 @@ export const mobileJs = `(() => {
   }
   refresh.onclick = () => busy ? announce('A request is already in progress.') : reload();
   window.addEventListener('focus', automatic);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) { clearTimeout(timer); pollingRead?.abort(); } else automatic(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { clearTimeout(timer); ${hosted ? "" : "pollingRead?.abort();"} } else automatic(); });
   window.addEventListener('pageshow', event => { if (event.persisted) automatic(); });
   function pair(token) {
-    if (busy) { pendingPairs.push(token); pollingRead?.abort(); return; }
+    if (busy) { pendingPairs.push(token); ${hosted ? "" : "pollingRead?.abort();"} return; }
     return run(async () => {
       clear();
       status.textContent = 'Pairing with Quarterdeck…';
@@ -205,7 +232,11 @@ export const mobileJs = `(() => {
   }
   window.addEventListener('hashchange', () => {
     const token = consumeFragment();
-    if (token !== null) pair(token);
+    if (token !== null) { ${hosted ? "relay.close();" : ""} pair(token); }
   });
-  if (initialToken !== null) pair(initialToken); else automatic();
+  if (initialToken !== null) pair(initialToken); else ${hosted ? "relay.close();" : "automatic();"}
+  initialToken = null;
 })();`;
+}
+
+export const mobileJs = buildMobileJs("serve");

@@ -57,6 +57,7 @@ describe("runtime diagnostics coordination", () => {
 	it("retains only fixed Pi catalog failure metadata in the flight recorder", () => {
 		const failure = {
 			category: "timeout" as const,
+			stage: "startup" as const,
 			durationMs: 125.4,
 			cachedModelsAvailable: true,
 			cachedModelsUsed: true,
@@ -67,6 +68,7 @@ describe("runtime diagnostics coordination", () => {
 		diagnostics.recordPiCatalogRefreshFailure({
 			...failure,
 			category: "private discovery output" as "timeout",
+			stage: "private installation path" as "startup",
 			durationMs: Infinity,
 			cachedModelsAvailable: false,
 			cachedModelsUsed: false,
@@ -78,7 +80,13 @@ describe("runtime diagnostics coordination", () => {
 			{ source: "runtime", level: "warn", context: {} },
 		]);
 		expect(records.map((record) => record.payload)).toEqual([
-			{ category: "timeout", durationMs: 125, cachedModelsAvailable: true, cachedModelsUsed: true },
+			{
+				category: "timeout",
+				stage: "startup",
+				durationMs: 125,
+				cachedModelsAvailable: true,
+				cachedModelsUsed: true,
+			},
 			{ category: "unknown", durationMs: 0, cachedModelsAvailable: false, cachedModelsUsed: false },
 		]);
 	});

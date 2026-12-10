@@ -108,9 +108,17 @@ export async function assertWindowsDesktopInUse(fixture: DesktopLabFixture): Pro
 	throw new Error("Packaged Windows application did not block installation mutation.");
 }
 
-export async function finishWindowsDesktopLifecycle(fixture: DesktopLabFixture): Promise<void> {
+export async function finishWindowsDesktopLifecycle(
+	fixture: DesktopLabFixture,
+	afterReplacement?: () => Promise<void>,
+): Promise<void> {
 	const installation = fixture.windowsInstallation;
-	if (!installation || fixture.manifest.remainingPids.length || fixture.manifest.shutdown?.fallbackUsed)
+	if (
+		!installation ||
+		fixture.manifest.remainingPids.length ||
+		fixture.manifest.shutdown?.fallbackUsed ||
+		fixture.manifest.shutdown?.gracefulQuit.outcome !== "sdk_close_completed"
+	)
 		throw new Error("Windows lifecycle requires confirmed graceful process cleanup.");
 	const recordPhase = (phase: string) => recordWindowsInstallationPhase(fixture.manifest.artifactDir, phase);
 	await recordPhase("validating-after-quit");
@@ -122,6 +130,7 @@ export async function finishWindowsDesktopLifecycle(fixture: DesktopLabFixture):
 	});
 	if (replaced.installId === before.installId || replaced.cleanupPending)
 		throw new Error("Windows packaged replacement did not complete.");
+	await afterReplacement?.();
 	await recordPhase("uninstalling");
 	await installation.service.uninstallDesktopInstallation();
 	if ((await installation.service.getDesktopInstallationStatus()).state !== "missing")

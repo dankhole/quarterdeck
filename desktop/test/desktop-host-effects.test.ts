@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { BrowserWindow } from "electron";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { QUARTERDECK_DESKTOP_RUNTIME_PROTOCOL_VERSION } from "../../src/core/api/desktop-runtime-protocol.js";
+import {
+	type DesktopHostEffectResult,
+	QUARTERDECK_DESKTOP_RUNTIME_PROTOCOL_VERSION,
+} from "../../src/core/api/desktop-runtime-protocol.js";
 import { DesktopHostEffectDispatcher, type DesktopHostEffectIdentity } from "../src/desktop-host-effects.js";
 
 vi.mock("electron", () => ({
@@ -33,10 +36,10 @@ function fixture(platform: NodeJS.Platform = "darwin") {
 		openPath: vi.fn(async () => ""),
 		openProject: vi.fn(async () => true),
 	};
-	const openWindowsProject = vi.fn(async () => ({ kind: "opened" as const }));
+	const openWindowsEffect = vi.fn(async (): Promise<DesktopHostEffectResult> => ({ status: "opened" }));
 	const dispatcher = new DesktopHostEffectDispatcher({
 		platform,
-		openWindowsProject,
+		openWindowsEffect,
 		getIdentity: () => identity,
 		getParentWindow: () => parent as unknown as BrowserWindow,
 		services,
@@ -52,24 +55,27 @@ function fixture(platform: NodeJS.Platform = "darwin") {
 		sequence,
 		action,
 	});
-	return { identity, parent, services, sender, dispatcher, message, openWindowsProject };
+	return { identity, parent, services, sender, dispatcher, message, openWindowsEffect };
 }
 
+const windowsProject = "C:\\Users\\Synthetic\\Project Ω";
+
 describe("native host effects on the private parent channel", () => {
-	it("routes a Windows editor request to the Windows host launcher", async () => {
+	it.each([
+		{ method: "open-project", targetId: "vscode", path: windowsProject },
+		{ method: "open-project", targetId: "finder", path: windowsProject },
+		{ method: "open-path", path: windowsProject },
+		{ method: "open-external-url", url: "https://example.com/" },
+	])("routes Windows $method through Explorer without falling back to an in-job launch", async (action) => {
 		const f = fixture("win32");
-		const path = "C:\\Users\\Synthetic\\Project Ω";
-		const request = f.message(1, { method: "open-project", targetId: "vscode", path });
-		expect((await f.dispatcher.handleMessage(request, f.sender))?.result).toEqual({ status: "opened" });
-		expect(f.openWindowsProject).toHaveBeenCalledWith("vscode", path, { platform: "win32" });
-	});
-	it("opens Windows project folders through the native file manager", async () => {
-		const f = fixture("win32");
-		const path = "C:\\Users\\Synthetic\\Project Ω";
-		const request = f.message(1, { method: "open-project", targetId: "finder", path });
-		expect((await f.dispatcher.handleMessage(request, f.sender))?.result).toEqual({ status: "opened" });
-		expect(f.services.openPath).toHaveBeenCalledWith(path);
+		const failure = { status: "failed", reason: "launch_failed" } as const;
+		f.openWindowsEffect.mockResolvedValue(failure);
+		const request = f.message(1, action);
+		expect((await f.dispatcher.handleMessage(request, f.sender))?.result).toEqual(failure);
+		expect(f.openWindowsEffect).toHaveBeenCalledExactlyOnceWith(action);
+		expect(f.services.openPath).not.toHaveBeenCalled();
 		expect(f.services.openProject).not.toHaveBeenCalled();
+		expect(f.services.openExternalUrl).not.toHaveBeenCalled();
 	});
 	it("parents and focuses the folder picker and returns cancellation without a path", async () => {
 		const f = fixture();
@@ -107,8 +113,8 @@ describe("native host effects on the private parent channel", () => {
 			expect(f.parent.show).not.toHaveBeenCalled();
 		},
 	);
-	it("rejects renderer-style arbitrary commands, unsafe URL schemes and relative paths", async () => {
-		const f = fixture();
+	it("rejects renderer-style arbitrary commands, unsafe URL schemes and relative paths before Explorer", async () => {
+		const f = fixture("win32");
 		for (const action of [
 			{ method: "open-project", targetId: "arbitrary-app", path: "/synthetic" },
 			{ method: "open-project", targetId: "vscode", path: "/synthetic", executable: "sh", args: ["-c", "bad"] },
@@ -117,9 +123,7 @@ describe("native host effects on the private parent channel", () => {
 		]) {
 			expect(await f.dispatcher.handleMessage(f.message(1, action), f.sender)).toBeNull();
 		}
-		expect(f.services.openProject).not.toHaveBeenCalled();
-		expect(f.services.openExternalUrl).not.toHaveBeenCalled();
-		expect(f.services.openPath).not.toHaveBeenCalled();
+		expect(f.openWindowsEffect).not.toHaveBeenCalled();
 	});
 	it("uses canonical allowlisted IDE arguments with spaces and Unicode intact", async () => {
 		const f = fixture();

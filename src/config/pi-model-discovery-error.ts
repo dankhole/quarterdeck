@@ -4,6 +4,7 @@ const messages = {
 	missing: "Quarterdeck could not find Pi.",
 	version: `Model discovery requires a supported Pi release: ${SUPPORTED_PI_VERSIONS.join(", ")}.`,
 	installation: "Quarterdeck could not verify the selected Pi installation for model discovery.",
+	// Retained for historical diagnostics from the former CLI version probe.
 	probe: "Quarterdeck could not check the installed Pi version.",
 	launch: "Quarterdeck could not run the Pi model discovery helper.",
 	settings: "Pi model discovery could not read or validate Pi settings.",
@@ -16,12 +17,19 @@ export function isPiModelDiscoveryReason(value: unknown): value is keyof typeof 
 	return typeof value === "string" && Object.hasOwn(messages, value);
 }
 
-/** Only these fixed reasons cross the discovery boundary; never attach the native error. */
+export type PiModelDiscoveryStage = "installation" | "startup" | "lookup";
+
+export function isPiModelDiscoveryStage(value: unknown): value is PiModelDiscoveryStage {
+	return value === "installation" || value === "startup" || value === "lookup";
+}
+
+/** Only these fixed reasons and stages cross the discovery boundary; never attach the native error. */
 export class PiModelDiscoveryError extends Error {
-	constructor(readonly reason: keyof typeof messages) {
+	constructor(
+		readonly reason: keyof typeof messages,
+		readonly stage?: PiModelDiscoveryStage,
+	) {
 		super(messages[reason]);
 		this.name = "PiModelDiscoveryError";
 	}
 }
-
-export const piDiscoveryExit = { settings: 40, catalog: 41, timeout: 42 } as const;

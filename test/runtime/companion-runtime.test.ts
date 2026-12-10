@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { RelayProjectionTooLarge } from "../../src/companion/relay-projection-budget";
 import { createCompanionRuntime } from "../../src/companion/runtime";
 import {
 	type RuntimeTaskLifecycleCommand,
@@ -95,6 +96,25 @@ describe("companion runtime adapter", () => {
 		});
 		expect(JSON.stringify(dto)).not.toContain("board-id");
 	});
+	it.each(["count", "bytes"])(
+		"stops relay projection at its %s budget before accessing more cards; Serve has no relay limit",
+		async (limit) => {
+			const f = fixture();
+			const column = f.state.board.columns[0];
+			const count = limit === "count" ? 513 : 512;
+			// JSON escaping makes this byte-heavy without exceeding the existing 200-character title schema.
+			const card = { ...column.cards[0], title: limit === "bytes" ? "\u0001".repeat(200) : "t" };
+			column.cards = Array.from({ length: count }, () => card);
+			const tracked = { ...card };
+			const accessed = vi.fn(() => card.title);
+			Object.defineProperty(tracked, "title", { get: accessed });
+			column.cards[limit === "count" ? 0 : count - 1] = tracked;
+			await expect(f.adapter.snapshot("saved", undefined, "relay")).rejects.toBeInstanceOf(RelayProjectionTooLarge);
+			expect(accessed).not.toHaveBeenCalled();
+			expect((await f.snapshot()).tasks).toHaveLength(count);
+			expect(accessed).toHaveBeenCalled();
+		},
+	);
 	it("keeps the board column independent of the desktop session indicator", async () => {
 		const f = fixture();
 		const column = f.state.board.columns[0];
@@ -249,6 +269,60 @@ describe("companion runtime adapter", () => {
 			await expect(f.management.pair({ generation: pairedGeneration })).rejects.toThrow();
 		} finally {
 			await f.shutdown();
+		}
+	});
+	it("switches transports without leaving a Serve listener, and fences project removal and old management intents", async () => {
+		vi.stubEnv("QUARTERDECK_PHONE_ORIGIN", "https://phone.example");
+		vi.stubEnv("QUARTERDECK_RELAY_ORIGIN", "https://relay.example");
+		const f = fixture();
+		const config = { port: 0, origin: "https://operator-input.example", projectId: "saved" };
+		try {
+			const serve = await f.management.enable({ ...config, generation: f.management.status().generation });
+			const relay = await f.management.enable({ ...config, transport: "relay", generation: serve.generation });
+			expect(relay).toMatchObject({
+				enabled: true,
+				transport: "relay",
+				port: null,
+				origin: "https://phone.example",
+				relayAvailable: true,
+			});
+			await expect(fetch(`http://127.0.0.1:${serve.port}/`)).rejects.toThrow();
+			await expect(f.management.revoke(serve)).rejects.toThrow();
+			const next = await f.management.enable({ ...config, generation: relay.generation });
+			await expect(f.management.disable(relay)).rejects.toThrow();
+			const final = await f.management.enable({ ...config, generation: next.generation, transport: "relay" });
+			await f.withProjectChange("saved", async () => {
+				expect(f.management.status().enabled).toBe(false);
+			});
+			await expect(f.management.pair(final)).rejects.toThrow();
+		} finally {
+			await f.shutdown();
+			vi.unstubAllEnvs();
+		}
+	});
+	it.each([
+		"https://phone.example/",
+		"http://relay.example",
+		"https://relay.example/not-an-origin",
+		"https://user@relay.example",
+	])("rejects an invalid or shared operator relay origin %s", async (origin) => {
+		vi.stubEnv("QUARTERDECK_PHONE_ORIGIN", "https://phone.example");
+		vi.stubEnv("QUARTERDECK_RELAY_ORIGIN", origin);
+		const f = fixture();
+		try {
+			expect(f.management.status().relayAvailable).toBe(false);
+			await expect(
+				f.management.enable({
+					generation: f.management.status().generation,
+					projectId: "saved",
+					origin: "https://valid-but-untrusted.example",
+					port: 0,
+					transport: "relay",
+				}),
+			).rejects.toThrow();
+		} finally {
+			await f.shutdown();
+			vi.unstubAllEnvs();
 		}
 	});
 	it("rejects actions that were waiting for the board when the desktop revoked access", async () => {

@@ -1,4 +1,9 @@
-import { isPiModelDiscoveryReason, type PiModelDiscoveryError } from "../config/pi-model-discovery-error.js";
+import {
+	isPiModelDiscoveryReason,
+	isPiModelDiscoveryStage,
+	type PiModelDiscoveryError,
+	type PiModelDiscoveryStage,
+} from "../config/pi-model-discovery-error.js";
 import {
 	type BrowserDiagnosticSnapshot,
 	type DiagnosticContext,
@@ -178,6 +183,7 @@ export class RuntimeDiagnostics {
 
 	recordPiCatalogRefreshFailure(failure: {
 		category: PiModelDiscoveryError["reason"] | "unknown";
+		stage?: PiModelDiscoveryStage;
 		durationMs: number;
 		cachedModelsAvailable: boolean;
 		cachedModelsUsed: boolean;
@@ -186,6 +192,7 @@ export class RuntimeDiagnostics {
 			"pi.catalog_refresh_failed",
 			{
 				category: isPiModelDiscoveryReason(failure.category) ? failure.category : "unknown",
+				...(isPiModelDiscoveryStage(failure.stage) ? { stage: failure.stage } : {}),
 				durationMs: Number.isFinite(failure.durationMs) ? Math.max(0, Math.round(failure.durationMs)) : 0,
 				cachedModelsAvailable: failure.cachedModelsAvailable === true,
 				cachedModelsUsed: failure.cachedModelsUsed === true,

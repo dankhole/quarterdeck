@@ -576,6 +576,22 @@ describe("Codex hook event ordering", () => {
 		},
 	);
 
+	it("does not let a pathless fork seed the foreground session", () => {
+		const state = createHookEventOrderState(SESSION_INSTANCE_ID);
+		expect(
+			evaluateHookEventOrder(
+				state,
+				hook({
+					event: "activity",
+					hookEventName: "SessionStart",
+					sessionId: "side",
+					sessionStartSource: "fork",
+					deliveryIndex: 1,
+				}),
+			),
+		).toEqual({ accepted: false, reason: "non_foreground_session" });
+	});
+
 	it("retains transcript-backed persistent forks as navigation", () => {
 		const state = createHookEventOrderState(SESSION_INSTANCE_ID);
 		acceptAndCommit(

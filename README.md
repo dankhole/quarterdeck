@@ -4,7 +4,7 @@
 
 Quarterdeck is a local board for running coding agents in parallel. Each task gets a card, a terminal, Git context, and a review surface, with optional isolated worktrees. It supports **Claude Code, OpenAI Codex, and Pi** through their installed CLIs.
 
-Use the macOS or Windows desktop app. To check and control tasks from your phone while agents run on your computer, [pair the mobile companion using Tailscale Serve](docs/mobile-companion.md). There is no standalone browser or Linux desktop product.
+Use the macOS or Windows desktop app. To check and control tasks from your phone while agents run on your computer, [pair the mobile companion](docs/mobile-companion.md). There is no standalone browser or Linux desktop product.
 
 ## Install via npm
 
@@ -14,7 +14,7 @@ You need **Node.js 22.22.2+**, **Git**, and at least one supported agent CLI ins
 | --- | --- |
 | Claude Code | 2.1.198+ |
 | OpenAI Codex | 0.157.0+ with native hooks and auto-review support |
-| Pi | 1.8.0 (recommended), 1.7.0, or 1.6.0; validated on macOS |
+| Pi | 1.9.0 (recommended), 1.8.0, 1.7.0, or 1.6.0; validated on macOS |
 
 See [agent setup](docs/usage.md#set-up-an-agent) for install and sign-in instructions. Quarterdeck does not require its own account.
 

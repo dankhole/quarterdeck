@@ -98,8 +98,30 @@ describe("createCodexApprovalPromptDetector", () => {
 		"Would you like to make the following edits?",
 		'Do you want to approve network access to "api.github.com"?',
 		"example-mcp needs your approval.",
+		"Would you like to send input to the existing terminal?",
+		"Would you like to send input to terminal 12345?",
 	])("detects the Codex approval title %s", (title) => {
 		expect(isCodexApprovalScreen(approvalScreen(title))).toBe(true);
+	});
+
+	it("recognizes the Codex 0.175 MCP form fallback with remapped list keys", () => {
+		const detector = createCodexApprovalPromptDetector();
+		const lines = [
+			"  Codex cannot display this form from example-mcp",
+			"  (environment remote).",
+			"",
+			"› 1. Decline this request",
+			"  2. Cancel this request",
+			"",
+			"  Press ctrl+é to confirm or ctrl+j to cancel",
+		];
+		expect(detector.detect(screen(lines), runningCodexSummary)).toEqual({
+			type: "agent.permission-prompt",
+			threadLabeled: false,
+		});
+		// A shortened or unrelated instruction must not match the remapped form.
+		expect(isCodexApprovalScreen(screen([...lines.slice(0, -1), "Press ctrl+é to confirm"]))).toBe(false);
+		expect(isCodexApprovalScreen(screen(["Choose a model", ...lines.slice(2)]))).toBe(false);
 	});
 
 	it("accepts wrapped titles and a footer clipped at the supported 40-column width", () => {

@@ -1,10 +1,11 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import { createInterface } from "node:readline";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { preparePiModelDiscovery } from "../../../src/config/pi-model-discovery.js";
-import { piDiscoveryExit } from "../../../src/config/pi-model-discovery-error.js";
 import { RECOMMENDED_PI_VERSION, SUPPORTED_PI_VERSIONS } from "../../../src/core/agent-catalog.js";
 import * as quarterdeckCommand from "../../../src/core/quarterdeck-command.js";
 
@@ -86,6 +87,7 @@ export class ReadOnlyAuthStorage {
 	await put(
 		join(packageDir, "dist/core/model-runtime.js"),
 		`
+import { readFile } from "node:fs/promises";
 export class ModelRuntime {
   static async create(options) {
     if (options.allowModelNetwork !== false || process.env.PI_OFFLINE !== "1") throw new Error("Unsafe network");
@@ -97,8 +99,13 @@ export class ModelRuntime {
     }
     const cached = await options.modelsStore.read("alpha");
     if (process.env.TEST_PI_FAIL) throw new Error("private-endpoint private-credential");
+    const custom = await readFile(options.modelsPath, "utf8").then(JSON.parse, error => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    const models = custom?.models ?? cached?.models ?? ${JSON.stringify(available)};
+    options.signal.throwIfAborted();
     return {
-      getAvailable: async (_provider, { signal }) => { signal.throwIfAborted(); return cached?.models ?? ${JSON.stringify(available)}; },
+      getAvailableSnapshot: () => models.filter(model => !model.requires || model.requires === options.credentials.data.token),
       getError: () => process.env.TEST_PI_RUNTIME_ERROR,
     };
   }
@@ -126,31 +133,37 @@ export function resolveModelScopeFromModels(patterns, available) {
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
+function fixtureEnv(f: Fixture, extraEnv: NodeJS.ProcessEnv = {}) {
+	return {
+		...process.env,
+		HOME: f.root,
+		USERPROFILE: f.root,
+		QUARTERDECK_STATE_HOME: join(f.root, "state"),
+		PI_CODING_AGENT_DIR: f.agentDir,
+		...extraEnv,
+	};
+}
+
 async function run(f: Fixture, binary = f.binary, extraEnv: NodeJS.ProcessEnv = {}) {
 	const command = await preparePiModelDiscovery(binary, f.cwd);
 	expect(command.binary).toBe(process.execPath);
 	expect(command.args.slice(0, 2)).toEqual(["--input-type=module", "--eval"]);
 	expect(command.args[2]).not.toMatch(/\bimport\s*\(/);
-	return new Promise<{ code: string | number; stdout: string; stderr: string }>((resolve) => {
-		execFile(
-			command.binary,
-			command.args,
-			{
-				cwd: f.cwd,
-				encoding: "utf8",
-				timeout: 5_000,
-				env: {
-					...process.env,
-					HOME: f.root,
-					USERPROFILE: f.root,
-					QUARTERDECK_STATE_HOME: join(f.root, "state"),
-					PI_CODING_AGENT_DIR: f.agentDir,
-					...extraEnv,
-				},
-			},
-			(error, stdout, stderr) => resolve({ code: error?.code ?? 0, stdout, stderr }),
-		);
-	});
+	const { code, stdout, stderr } = await new Promise<{ code: string | number; stdout: string; stderr: string }>(
+		(resolve) => {
+			const child = execFile(
+				command.binary,
+				command.args,
+				{ cwd: f.cwd, encoding: "utf8", timeout: 5_000, env: fixtureEnv(f, extraEnv) },
+				(error, stdout, stderr) => resolve({ code: error?.code ?? 0, stdout, stderr }),
+			);
+			child.stdin?.end("refresh\n");
+		},
+	);
+	const lines = stdout.trimEnd().split("\n");
+	expect(lines).toHaveLength(2);
+	expect(lines[0]).toBe('{"ready":true}');
+	return { code, stdout: lines[1], stderr };
 }
 
 async function snapshot(root: string): Promise<Record<string, string>> {
@@ -170,6 +183,60 @@ describe("installed Pi metadata discovery", () => {
 	it.each(SUPPORTED_PI_VERSIONS)("uses the installed SDK for allowlisted Pi %s", async (version) => {
 		const f = await fixture(version);
 		expect((await run(f)).code).toBe(0);
+	});
+
+	it("reuses one child while rereading project settings, catalog and auth, and flushes on EOF", async () => {
+		const f = await fixture();
+		await f.scope(["project"], [0]);
+		const command = await preparePiModelDiscovery(f.binary, f.cwd);
+		const child = spawn(command.binary, command.args, { cwd: f.cwd, env: fixtureEnv(f), stdio: "pipe" });
+		const finished = once(child, "close", { signal: AbortSignal.timeout(4_500) });
+		// Observe an early subprocess error even if it occurs before the test reaches EOF.
+		void finished.catch(() => {});
+		const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+		const expectLine = async (expected: object) =>
+			expect(await lines.next()).toEqual({
+				done: false,
+				value: JSON.stringify(expected),
+			});
+		let stderr = "";
+		child.stderr.setEncoding("utf8").on("data", (text: string) => {
+			stderr += text;
+		});
+		const projectSettings = join(f.cwd, ".pi/settings.json");
+		const catalog = join(f.agentDir, "models.json");
+		try {
+			await expectLine({ ready: true });
+			child.stdin.write("refresh\n");
+			await expectLine({ models: available.map(({ provider, id }) => ({ provider, id })) });
+			await f.put(projectSettings, "private-invalid-json");
+			child.stdin.write("refresh\n");
+			await expectLine({ error: "settings" });
+			await f.put(projectSettings, '{"enabledModels":["project"]}');
+			await f.put(
+				catalog,
+				JSON.stringify({ models: [{ provider: "alpha", id: "new", requires: "new-auth" }, ...available] }),
+			);
+			child.stdin.write("refresh\n");
+			await expectLine({ models: [{ provider: "alpha", id: "first" }] });
+			await f.put(join(f.agentDir, "auth.json"), '{"secret":"private-credential","token":"new-auth"}');
+			child.stdin.end("refresh\nrefresh\n");
+			await expectLine({ models: [{ provider: "alpha", id: "new" }] });
+			await expectLine({ models: [{ provider: "alpha", id: "new" }] });
+			expect(await finished).toEqual([0, null]);
+			expect(stderr).toBe("");
+		} finally {
+			child.kill();
+		}
+	});
+
+	it("changes installation identity when the same-version package is replaced", async () => {
+		const f = await fixture();
+		const first = await preparePiModelDiscovery(f.binary, f.cwd);
+		expect((await preparePiModelDiscovery(f.binary, f.cwd)).installationKey).toBe(first.installationKey);
+		const manifest = join(f.packageDir, "package.json");
+		await f.put(manifest, `${await readFile(manifest, "utf8")}\n`);
+		expect((await preparePiModelDiscovery(f.binary, f.cwd)).installationKey).not.toBe(first.installationKey);
 	});
 
 	it("refuses an unvalidated newer SDK before building a probe", async () => {
@@ -281,14 +348,14 @@ describe("installed Pi metadata discovery", () => {
 	])("rejects malformed settings without exposing their contents: %s", async (contents) => {
 		const f = await fixture();
 		await f.put(join(f.agentDir, "settings.json"), contents);
-		expect(await run(f)).toEqual({ code: piDiscoveryExit.settings, stdout: "", stderr: "" });
+		expect(await run(f)).toEqual({ code: 0, stdout: '{"error":"settings"}', stderr: "" });
 	});
 
 	it.each(["TEST_PI_FAIL", "TEST_PI_RUNTIME_ERROR"])("suppresses private native errors: %s", async (key) => {
 		const f = await fixture();
 		expect(await run(f, f.binary, { [key]: "private-credential" })).toEqual({
-			code: piDiscoveryExit.catalog,
-			stdout: "",
+			code: 0,
+			stdout: '{"error":"catalog"}',
 			stderr: "",
 		});
 	});

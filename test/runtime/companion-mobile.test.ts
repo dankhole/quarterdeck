@@ -1,6 +1,6 @@
 import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
-import { mobileHtml, mobileJs } from "../../src/companion/mobile.js";
+import { buildMobileJs, mobileHtml, mobileJs } from "../../src/companion/mobile.js";
 
 class NodeStub {
 	textContent = "";
@@ -23,7 +23,7 @@ class NodeStub {
 	setAttribute = vi.fn();
 }
 
-function page(hash: string, fetch: ReturnType<typeof vi.fn>) {
+function page(hash: string, fetch: ReturnType<typeof vi.fn>, hosted?: Record<string, unknown>) {
 	const nodes = Object.fromEntries(
 		Array.from(mobileHtml.matchAll(/\bid="([^"]+)"/g), ([, id]) => [id, new NodeStub()]),
 	);
@@ -43,7 +43,8 @@ function page(hash: string, fetch: ReturnType<typeof vi.fn>) {
 	};
 	const setTimeout = vi.fn((_cb: () => Promise<void>, _ms: number) => 1);
 	const clearTimeout = vi.fn();
-	runInNewContext(mobileJs, {
+	runInNewContext(hosted ? buildMobileJs("relay") : mobileJs, {
+		...hosted,
 		location,
 		history: { replaceState },
 		document,
@@ -93,6 +94,68 @@ describe("mobile companion page", () => {
 		expect(nodes["in_progress-empty"].textContent).toBe("No tasks in progress.");
 		expect(nodes["review-empty"].textContent).toBe("No tasks in Review.");
 	});
+
+	it("strips hosted credentials before opening the relay, clears oversized and disconnected views", async () => {
+		const fetch = vi.fn();
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce({ ok: true })
+			.mockResolvedValueOnce(board([running]))
+			.mockResolvedValueOnce({ status: 413 })
+			.mockResolvedValueOnce(board([running]));
+		let disconnect = () => {};
+		const fragment = `room=${"a".repeat(32)}&key=${"A".repeat(43)}`;
+		const { nodes, replaceState } = page(`#${fragment}`, fetch, {
+			RELAY_ORIGIN: "https://relay.example",
+			createPhoneTransport: (_origin: string, close: () => void) => {
+				disconnect = close;
+				return { request, close };
+			},
+		});
+		await vi.waitFor(() => expect(nodes.board.hidden).toBe(false));
+		expect(request.mock.calls[0]).toEqual(["/pair", { token: fragment }]);
+		expect(replaceState.mock.invocationCallOrder[0]).toBeLessThan(request.mock.invocationCallOrder[0]);
+		await nodes.refresh.onclick();
+		expect(nodes.board.hidden).toBe(true);
+		expect(nodes.status.textContent).toContain("too large");
+		await nodes.refresh.onclick();
+		expect(nodes.board.hidden).toBe(false);
+		disconnect();
+		expect(nodes.board.hidden).toBe(true);
+		expect(nodes.status.textContent).toContain("new pairing code");
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
+	it.each(["serve", "relay"])(
+		"removes stale actions on %s snapshot rejection until a successful refresh",
+		async (mode) => {
+			const request = vi.fn();
+			if (mode === "relay") request.mockResolvedValueOnce({ ok: true });
+			request
+				.mockResolvedValueOnce(board([saved]))
+				.mockResolvedValueOnce({ status: 409 })
+				.mockResolvedValueOnce({ status: 409 })
+				.mockResolvedValueOnce(board([running]));
+			const { nodes } =
+				mode === "serve"
+					? page("", request)
+					: page(`#room=${"a".repeat(32)}&key=${"A".repeat(43)}`, vi.fn(), {
+							RELAY_ORIGIN: "https://relay.example",
+							createPhoneTransport: () => ({ request, close: vi.fn() }),
+						});
+			await vi.waitFor(() => expect(nodes["review-tasks"].querySelectorAll("button")[0]?.textContent).toBe("Start"));
+			for (let attempt = 0; attempt < 2; attempt++) {
+				await nodes.refresh.onclick();
+				expect(nodes.board.hidden).toBe(true);
+				expect(nodes["review-tasks"].querySelectorAll("button")).toHaveLength(0);
+				expect(nodes.status.textContent).toContain("Refresh to check again");
+			}
+			await nodes.refresh.onclick();
+			expect(nodes.board.hidden).toBe(false);
+			expect(nodes["review-tasks"].querySelectorAll("button")).toHaveLength(0);
+			expect(nodes["in_progress-tasks"].querySelectorAll("button")[0]?.textContent).toBe("Stop");
+		},
+	);
 
 	it("renders a single Review list in board order and clears both sections on revocation", async () => {
 		const tasks = [

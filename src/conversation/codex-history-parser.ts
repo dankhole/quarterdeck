@@ -54,6 +54,21 @@ function readCodexUserTurnId(payload: Record<string, unknown>): string | null {
 	return isJsonObject(metadata) ? readString(metadata, "turn_id") : null;
 }
 
+// Codex persists these harness-owned kinds positionally, including standalone
+// AGENTS.md updates and multi-environment context in rust-v0.175.0.
+function isAnnotatedCodexContext(payload: Record<string, unknown>): boolean {
+	const metadata = payload.internal_chat_message_metadata_passthrough;
+	if (!isJsonObject(metadata) || !Array.isArray(payload.content)) return false;
+	const kinds = metadata.content_item_kinds;
+	return (
+		Array.isArray(kinds) &&
+		kinds.length > 0 &&
+		kinds.length === payload.content.length &&
+		kinds.every((kind) => kind === "agents_md.instructions" || kind === "environments.environment_context") &&
+		payload.content.every((block) => isJsonObject(block) && readString(block, "type") === "input_text")
+	);
+}
+
 function hasOnlyTextBlockKeys(block: Record<string, unknown>): boolean {
 	return Object.keys(block).every((key) => key === "type" || key === "text");
 }
@@ -146,6 +161,7 @@ function parseCodexHistoryRecord(value: unknown, state: CodexHistoryParserState)
 		return ignored(true);
 	}
 	if (role === "user") {
+		if (isAnnotatedCodexContext(payload)) return ignored(true);
 		const turnId = readCodexUserTurnId(payload);
 		const injectedContext = isInjectedCodexContext(payload.content);
 		if (injectedContext) {

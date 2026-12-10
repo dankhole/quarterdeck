@@ -1,7 +1,7 @@
 import type { RuntimeAgentId } from "./api-contract";
 
 /** Exact releases validated against Pi’s native extension and session contracts, preferred install first. */
-export const SUPPORTED_PI_VERSIONS = ["1.8.0", "1.7.0", "1.6.0"] as const;
+export const SUPPORTED_PI_VERSIONS = ["1.9.0", "1.8.0", "1.7.0", "1.6.0"] as const;
 export const RECOMMENDED_PI_VERSION = SUPPORTED_PI_VERSIONS[0];
 
 export function isSupportedPiVersion(version: string): boolean {

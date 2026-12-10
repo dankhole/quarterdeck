@@ -1048,6 +1048,14 @@ export function evaluateHookEventOrder(
 		}
 		return evaluateSubagentHookOrder(state.subagents, input, subagentAgentId);
 	}
+	// A pathless fork cannot establish identity even before the first main hook.
+	if (
+		hookEventName === "sessionstart" &&
+		input.metadata?.sessionStartSource === "fork" &&
+		!isCodexForegroundSessionStart(input.metadata)
+	) {
+		return { accepted: false, reason: "non_foreground_session" };
+	}
 	if (providerSessionId && state.codexSessionId && providerSessionId !== state.codexSessionId) {
 		// Native main-chat navigation can precede transcript materialization.
 		// Ephemeral /btw forks lack both navigation source and transcript evidence.

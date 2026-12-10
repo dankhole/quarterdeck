@@ -72,11 +72,20 @@ const runtimeRouter = t.router({
 	companionStatus: companionProcedure.query(({ ctx }) => ctx.companion.status()),
 	companionEnable: companionProcedure
 		.input(
-			companionChange.extend({
-				origin: z.string().max(2048),
-				port: z.number().int().min(1024).max(65535),
-				projectId: z.string().min(1).max(256),
-			}),
+			z.discriminatedUnion("transport", [
+				companionChange.extend({
+					transport: z.literal("serve").optional(),
+					origin: z.string().max(2048),
+					port: z.number().int().min(1024).max(65535),
+					projectId: z.string().min(1).max(256),
+				}),
+				companionChange.extend({
+					transport: z.literal("relay"),
+					origin: z.literal("https://relay.invalid"),
+					port: z.literal(0),
+					projectId: z.string().min(1).max(256),
+				}),
+			]),
 		)
 		.mutation(({ ctx, input }) => ctx.companion.enable(input)),
 	companionPair: companionProcedure.input(companionChange).mutation(({ ctx, input }) => ctx.companion.pair(input)),

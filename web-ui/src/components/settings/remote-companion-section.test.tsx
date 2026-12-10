@@ -85,6 +85,61 @@ describe("remote companion settings", () => {
 		expect(container.textContent).toContain("Use Serve, not Funnel");
 		expect(container.querySelector("input")?.placeholder).toBe("https://your-pc.your-tailnet.ts.net");
 	});
+	it("pairs through the configured relay in one click without asking for an address", async () => {
+		const relay = { ...enabled, transport: "relay", relayAvailable: true, port: null };
+		methods.status.mockResolvedValue({ ...disabled, relayAvailable: true });
+		methods.enable.mockResolvedValue(relay);
+		methods.pair.mockImplementation(async () => {
+			methods.status.mockResolvedValue({ ...relay, generation: invited.generation });
+			return { url, generation: invited.generation };
+		});
+		await render();
+		expect(container.querySelector("input")).toBeNull();
+		await click("Advanced: use Tailscale Serve");
+		await input(0, "https://ignored.example");
+		await input(1, "4444");
+		await click("Use relay pairing");
+		await click("Pair Phone");
+		expect(methods.enable).toHaveBeenCalledExactlyOnceWith({
+			transport: "relay",
+			generation: disabled.generation,
+			projectId: "atlas",
+			origin: "https://relay.invalid",
+			port: 0,
+		});
+		expect(methods.pair).toHaveBeenCalledExactlyOnceWith({ generation: relay.generation });
+		expect(container.querySelector("svg title")).not.toBeNull();
+		expect(container.innerHTML).not.toContain(url);
+		expect(container.textContent).not.toContain(relay.origin);
+		await click("Revoke access");
+		expect(container.querySelector("svg title")).toBeNull();
+	});
+	it.each(["project switch", "offline"])(
+		"does not mint an invitation after a pending enable loses scope: %s",
+		async (reason) => {
+			const relay = { ...enabled, relayAvailable: true, transport: "relay" };
+			methods.status.mockResolvedValue({ ...disabled, relayAvailable: true });
+			let finish!: (value: typeof relay) => void;
+			methods.enable.mockReturnValue(
+				new Promise<typeof relay>((resolve) => {
+					finish = resolve;
+				}),
+			);
+			await render();
+			await click("Pair Phone");
+			if (reason === "project switch") {
+				await render("other");
+				await render("atlas");
+			} else {
+				await act(async () => {
+					window.dispatchEvent(new Event("offline"));
+				});
+			}
+			await act(async () => finish(relay));
+			expect(methods.pair).not.toHaveBeenCalled();
+			expect(container.querySelector("svg title")).toBeNull();
+		},
+	);
 	it("enables only the saved project with a valid HTTPS origin and unprivileged port", async () => {
 		await render(null);
 		expect(button("Enable companion").disabled).toBe(true);
@@ -120,6 +175,37 @@ describe("remote companion settings", () => {
 		expect(methods.copy).toHaveBeenCalledWith(url);
 		await act(async () => vi.advanceTimersByTime(120000));
 		expect(container.querySelector("svg title")).toBeNull();
+	});
+	it("keeps observing a paired relay and offers pairing again after the phone disconnects", async () => {
+		vi.useFakeTimers();
+		const relay = { ...enabled, transport: "relay", relayAvailable: true, port: null };
+		methods.status.mockResolvedValue({ ...relay, paired: true });
+		await render();
+		expect(button("Pair Phone").disabled).toBe(true);
+		await act(async () => vi.advanceTimersByTime(3000));
+		methods.status.mockResolvedValue({ ...relay, generation: "disconnected" });
+		await act(async () => vi.advanceTimersByTime(3000));
+		expect(button("Pair Phone").disabled).toBe(false);
+		expect(container.textContent).toContain("No phone paired.");
+		expect(methods.pair).not.toHaveBeenCalled();
+		await click("Pair Phone");
+		expect(methods.pair).toHaveBeenCalledExactlyOnceWith({ generation: "disconnected" });
+	});
+	it("allows Serve pairing and preserves its QR even when the browser reports offline", async () => {
+		const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+		try {
+			methods.status.mockResolvedValue(enabled);
+			await render();
+			expect(container.textContent).not.toContain("Computer is offline");
+			await click("Generate pairing link");
+			expect(container.querySelector("svg title")).not.toBeNull();
+			await act(async () => {
+				window.dispatchEvent(new Event("offline"));
+			});
+			expect(container.querySelector("svg title")).not.toBeNull();
+		} finally {
+			online.mockRestore();
+		}
 	});
 	it("refreshes while waiting, hides a redeemed code and lets the user revoke or disable", async () => {
 		vi.useFakeTimers();

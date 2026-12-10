@@ -169,7 +169,7 @@ describe("buildCodexHookConfigOverrides", () => {
 		expect(buildCodexHookConfigOverrides()).toContain(`hooks.Interrupt=${serializeCodexTomlValue(Interrupt)}`);
 	});
 
-	it.each(["startup", "resume", "clear"])("captures SessionStart identity for %s", (source) => {
+	it.each(["startup", "resume", "clear", "fork"])("captures SessionStart identity for %s", (source) => {
 		const { SessionStart } = buildCodexHooksConfig();
 		expect(SessionStart.some((group) => new RegExp(group.matcher ?? ".*").test(source))).toBe(true);
 	});

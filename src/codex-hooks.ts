@@ -73,10 +73,10 @@ export function buildCodexHooksConfig(): CodexHooksConfig {
 	return {
 		SessionStart: [
 			{
-				// New-conversation navigation emits clear: capture its identity before
-				// the foreground-session fence evaluates work from the new thread.
-				// SessionStart remains metadata-only and never proves resumed work.
-				matcher: "startup|resume|clear",
+				// Capture navigation before the foreground-session fence evaluates
+				// work from the new thread. A fork still needs transcript evidence
+				// to replace the foreground identity; SessionStart never proves work.
+				matcher: "startup|resume|clear|fork",
 				hooks: [buildCodexCommandHook("activity", { source: "codex", reliable: true })],
 			},
 		],
