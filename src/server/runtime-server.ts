@@ -853,6 +853,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			stopTaskSession: async (scope, taskId, sessionInstanceId) =>
 				await stopCurrentOwner(scope, taskId, sessionInstanceId),
 		});
+		startupPreparation.push(() => runtimeApi.closePiModelDiscovery());
 		const createTrpcContext = async (req: IncomingMessage): Promise<RuntimeTrpcContext> => {
 			const requestUrl = new URL(req.url ?? "/", "http://localhost");
 			const scope = await resolveProjectScopeFromRequest(req, requestUrl);
@@ -1198,6 +1199,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 					hookTransitionOutboxReplayer.close(),
 					progressPreviews.close(),
 					claudeTitles.close(),
+					runtimeApi.closePiModelDiscovery(),
 					automaticTitleGeneration.close(),
 					deps.projectRegistry.waitForMaintenance?.(),
 					executionOwnershipReconciliation,

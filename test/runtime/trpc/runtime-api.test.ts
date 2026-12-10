@@ -1359,16 +1359,11 @@ describe("createRuntimeApi Pi model catalog", () => {
 		).resolves.toEqual([before, before, other]);
 		await expect(api.piModels(defaultScope)).resolves.toEqual(after);
 		expect(modelCatalogMocks.loadPi).toHaveBeenCalledTimes(3);
-		expect(modelCatalogMocks.loadPi).toHaveBeenNthCalledWith(
-			1,
-			deps.config.getActiveRuntimeConfig(),
-			expect.stringMatching(/repo$/),
-		);
-		expect(modelCatalogMocks.loadPi).toHaveBeenNthCalledWith(
-			2,
-			deps.config.getActiveRuntimeConfig(),
-			resolve("/tmp/other"),
-		);
+		const discoveryPool = modelCatalogMocks.loadPi.mock.calls[0]?.[1];
+		expect(discoveryPool).toBeDefined();
+		expect(modelCatalogMocks.loadPi).toHaveBeenNthCalledWith(1, resolve(defaultScope.projectPath), discoveryPool);
+		expect(modelCatalogMocks.loadPi).toHaveBeenNthCalledWith(2, resolve("/tmp/other"), discoveryPool);
+		expect(deps.config.loadScopedRuntimeConfig).not.toHaveBeenCalled();
 	});
 
 	it("keeps cached choices during a refresh and on failure, logs once, and replaces them on empty success", async () => {
@@ -1393,11 +1388,12 @@ describe("createRuntimeApi Pi model catalog", () => {
 		await expect(api.piModels(defaultScope, true)).resolves.toEqual(cached);
 		await expect(api.piModels({ ...defaultScope, projectId: "other" }, true)).resolves.toEqual({ models: [] });
 		await expect(api.piModels({ ...defaultScope, projectPath: "/tmp/moved" }, true)).resolves.toEqual({ models: [] });
-		rejectRefresh(new PiModelDiscoveryError("settings"));
+		rejectRefresh(new PiModelDiscoveryError("settings", "lookup"));
 		const failed = { ...cached, unavailableReason: "Pi model discovery could not read or validate Pi settings." };
 		await expect(pending).resolves.toEqual([failed, failed]);
 		expect(recordPiCatalogRefreshFailure).toHaveBeenCalledExactlyOnceWith({
 			category: "settings",
+			stage: "lookup",
 			durationMs: expect.any(Number),
 			cachedModelsAvailable: true,
 			cachedModelsUsed: true,

@@ -11,6 +11,7 @@ import { AgentModelCatalogCache } from "../config/agent-model-catalog-cache";
 import { loadCodexModelCatalog } from "../config/codex-model-catalog";
 import { loadPiModelCatalog } from "../config/pi-model-catalog.js";
 import { PiModelCatalogCache } from "../config/pi-model-catalog-cache.js";
+import { PiModelDiscoveryPool } from "../config/pi-model-discovery-pool.js";
 import type { ConversationSourceHintReader } from "../conversation/types";
 import type {
 	IRuntimeBroadcaster,
@@ -73,6 +74,7 @@ class RuntimeApiImpl implements RuntimeApi {
 	private readonly uiPreferences = new UiPreferencesStore();
 	private readonly codexModelCatalog = new AgentModelCatalogCache("codex", loadCodexModelCatalog);
 	private readonly piModelCatalog = new PiModelCatalogCache();
+	private readonly piModelDiscovery = new PiModelDiscoveryPool();
 
 	constructor(private readonly deps: CreateRuntimeApiDependencies) {}
 
@@ -104,16 +106,21 @@ class RuntimeApiImpl implements RuntimeApi {
 		if (cachedOnly) return this.piModelCatalog.read(key);
 		return this.piModelCatalog.refresh(
 			key,
-			async () => loadPiModelCatalog(await this.deps.config.loadScopedRuntimeConfig(projectScope), cwd),
-			(category, durationMs, usedCachedModels) => {
+			() => loadPiModelCatalog(cwd, this.piModelDiscovery),
+			(category, durationMs, usedCachedModels, stage) => {
 				this.deps.diagnostics?.recordPiCatalogRefreshFailure({
 					category,
+					...(stage === undefined ? {} : { stage }),
 					durationMs,
 					cachedModelsAvailable: usedCachedModels,
 					cachedModelsUsed: usedCachedModels,
 				});
 			},
 		);
+	}
+
+	closePiModelDiscovery(): Promise<void> {
+		return this.piModelDiscovery.close();
 	}
 
 	async loadConfig(projectScope: RuntimeTrpcProjectScope | null) {

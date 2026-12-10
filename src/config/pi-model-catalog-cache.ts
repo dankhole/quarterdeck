@@ -20,6 +20,7 @@ export class PiModelCatalogCache {
 			category: PiModelDiscoveryError["reason"] | "unknown",
 			durationMs: number,
 			usedCachedModels: boolean,
+			stage?: PiModelDiscoveryError["stage"],
 		) => void,
 	): Promise<RuntimePiModelsResponse> {
 		const pending = this.pending.get(key);
@@ -44,6 +45,7 @@ export class PiModelCatalogCache {
 					known ? error.reason : "unknown",
 					performance.now() - started,
 					fallback.usingCachedModels === true,
+					known ? error.stage : undefined,
 				);
 				return { ...fallback, unavailableReason: known ? error.message : "Quarterdeck could not load Pi models." };
 			})

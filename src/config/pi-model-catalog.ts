@@ -1,14 +1,9 @@
-import { type ExecFileException, execFile } from "node:child_process";
-
+import { getRuntimeAgentCatalogEntry } from "../core/agent-catalog.js";
 import type { RuntimePiModelsResponse } from "../core/api/pi-models.js";
 import { runtimePiModelsResponseSchema } from "../core/api/pi-models.js";
-import { armChildProcessTimeout, type ChildProcessTimeoutGuard } from "../core/process-termination.js";
-import { assertRuntimeProcessLaunchAdmission } from "../core/runtime-process-launch-admission.js";
-import { resolveWindowsCompatibleCommand } from "../core/windows-cmd-launch.js";
-import { AgentCommandUnavailableError, resolveAgentCommandForLaunch } from "./agent-registry.js";
 import { preparePiModelDiscovery } from "./pi-model-discovery.js";
-import { PiModelDiscoveryError, piDiscoveryExit } from "./pi-model-discovery-error.js";
-import type { RuntimeConfigState } from "./runtime-config-normalizers.js";
+import { PiModelDiscoveryError } from "./pi-model-discovery-error.js";
+import type { PiModelDiscoveryPool } from "./pi-model-discovery-pool.js";
 
 /** Validate the isolated discovery response; never forward native model objects or raw errors. */
 export function parsePiModelCatalog(stdout: string): RuntimePiModelsResponse {
@@ -16,10 +11,10 @@ export function parsePiModelCatalog(stdout: string): RuntimePiModelsResponse {
 	try {
 		value = JSON.parse(stdout);
 	} catch {
-		throw new PiModelDiscoveryError("format");
+		throw new PiModelDiscoveryError("format", "lookup");
 	}
 	const parsed = runtimePiModelsResponseSchema.pick({ models: true }).safeParse(value);
-	if (!parsed.success) throw new PiModelDiscoveryError("format");
+	if (!parsed.success) throw new PiModelDiscoveryError("format", "lookup");
 	const seen = new Set<string>();
 	return {
 		models: parsed.data.models.filter((model) => {
@@ -31,79 +26,18 @@ export function parsePiModelCatalog(stdout: string): RuntimePiModelsResponse {
 	};
 }
 
-function readPiModelCatalog(binary: string, args: string[], cwd: string): Promise<string> {
-	return new Promise((resolve, reject) => {
-		const command = resolveWindowsCompatibleCommand(binary, args);
-		assertRuntimeProcessLaunchAdmission();
-		let settled = false;
-		let guard: ChildProcessTimeoutGuard | null = null;
-		const finish = (error: ExecFileException | null, stdout: string): void => {
-			if (settled) return;
-			settled = true;
-			guard?.settle();
-			// Process errors can contain arguments and stderr. Use only allowlisted exit codes.
-			if (guard?.isTimedOut() || error?.code === piDiscoveryExit.timeout) {
-				reject(new PiModelDiscoveryError("timeout"));
-			} else if (error) {
-				const reason =
-					error.code === piDiscoveryExit.settings
-						? "settings"
-						: error.code === piDiscoveryExit.catalog
-							? "catalog"
-							: "launch";
-				reject(new PiModelDiscoveryError(reason));
-			} else resolve(stdout);
-		};
-		const child = execFile(
-			command.binary,
-			command.args,
-			{
-				cwd,
-				encoding: "utf8",
-				windowsHide: true,
-				maxBuffer: 1024 * 1024,
-				env: { ...process.env, PI_OFFLINE: "1", NO_COLOR: "1", FORCE_COLOR: "0" },
-			},
-			(error, stdout) => finish(error, stdout),
-		);
-		child.stdin?.end();
-		if (!settled) guard = armChildProcessTimeout(child, 5_000, { onAbandoned: () => finish(null, "") });
-	});
-}
-
-/** Metadata only: no prompt/session, custom task arguments, executable resources, installs, or model requests. */
-export async function loadPiModelCatalog(
-	config: RuntimeConfigState,
-	cwd: string,
-	dependencies: {
-		resolveCommand?: typeof resolveAgentCommandForLaunch;
-	} = {},
-): Promise<RuntimePiModelsResponse> {
-	let command: Awaited<ReturnType<typeof resolveAgentCommandForLaunch>>;
+/** Verify native package identity directly. A metadata read never starts the Pi CLI or admits a task launch. */
+export async function loadPiModelCatalog(cwd: string, pool: PiModelDiscoveryPool): Promise<RuntimePiModelsResponse> {
+	const pi = getRuntimeAgentCatalogEntry("pi");
+	if (!pi) throw new PiModelDiscoveryError("missing", "installation");
+	let discovery: Awaited<ReturnType<typeof preparePiModelDiscovery>>;
 	try {
-		command = await (dependencies.resolveCommand ?? resolveAgentCommandForLaunch)({
-			...config,
-			selectedAgentId: "pi",
-		});
+		discovery = await preparePiModelDiscovery(pi.binary, cwd);
 	} catch (error) {
-		const reason = error instanceof AgentCommandUnavailableError ? error.reason : undefined;
-		switch (reason) {
-			case "unsupported_version":
-				throw new PiModelDiscoveryError("version");
-			case "missing":
-				throw new PiModelDiscoveryError("missing");
-			case "probe_timeout":
-				throw new PiModelDiscoveryError("timeout");
-			default:
-				throw new PiModelDiscoveryError("probe");
+		if (error instanceof PiModelDiscoveryError) {
+			throw new PiModelDiscoveryError(error.reason, error.reason === "launch" ? "startup" : "installation");
 		}
+		throw new PiModelDiscoveryError("installation", "installation");
 	}
-	// Do not forward configured launch arguments: they may load code or contain prompts/credentials.
-	// --list-models ignores enabledModels. Use this installation's native settings and scope resolver instead.
-	const discovery = await preparePiModelDiscovery(command.binary, cwd);
-	const stdout = await readPiModelCatalog(discovery.binary, discovery.args, cwd).catch((error: unknown) => {
-		if (error instanceof PiModelDiscoveryError) throw error;
-		throw new PiModelDiscoveryError("launch");
-	});
-	return parsePiModelCatalog(stdout);
+	return pool.read(discovery, cwd, parsePiModelCatalog);
 }

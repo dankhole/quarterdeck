@@ -1,36 +1,33 @@
-import type { ExecFileException } from "node:child_process";
-import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { AgentCommandUnavailableError } from "../../../src/config/agent-registry.js";
 import { loadPiModelCatalog, parsePiModelCatalog } from "../../../src/config/pi-model-catalog.js";
-import { piDiscoveryExit } from "../../../src/config/pi-model-discovery-error.js";
-import { createTestRuntimeConfigState } from "../../utilities/runtime-config-factory.js";
+import { PiModelDiscoveryError } from "../../../src/config/pi-model-discovery-error.js";
+import { PiModelDiscoveryPool } from "../../../src/config/pi-model-discovery-pool.js";
 
-const { execFile, armTimeout, prepareDiscovery } = vi.hoisted(() => ({
-	execFile: vi.fn(),
-	armTimeout: vi.fn(),
-	prepareDiscovery: vi.fn(async () => ({ binary: "node", args: ["--input-type=module", "--eval", "discovery"] })),
+const { prepareDiscovery } = vi.hoisted(() => ({
+	prepareDiscovery: vi.fn(async () => ({
+		binary: process.execPath,
+		args: [
+			"--input-type=module",
+			"--eval",
+			`import { createInterface } from 'node:readline';
+console.log('{"ready":true}');
+for await (const line of createInterface({input: process.stdin})) {
+  if (line !== 'refresh' || process.env.PI_OFFLINE !== '1') throw new Error('private details');
+  console.log('{"models":[{"provider":"alpha","id":"ready"}]}');
+}`,
+		],
+		installationKey: "synthetic",
+	})),
 }));
 vi.mock("../../../src/config/pi-model-discovery.js", () => ({ preparePiModelDiscovery: prepareDiscovery }));
-vi.mock("node:child_process", () => ({ execFile }));
-vi.mock("../../../src/core/windows-cmd-launch.js", () => ({
-	resolveWindowsCompatibleCommand: (binary: string, args: string[]) => ({ binary, args }),
-}));
-vi.mock("../../../src/core/process-termination.js", () => ({ armChildProcessTimeout: armTimeout }));
+
 const models = [
 	{ provider: "alpha", id: "shared-model" },
 	{ provider: "beta", id: "shared-model" },
 	{ provider: "local", id: "qwen:7b" },
 ];
-const catalog = JSON.stringify({ models });
-const resolveCommand = vi.fn(async () => ({
-	agentId: "pi" as const,
-	label: "Pi",
-	binary: "pi",
-	command: "pi",
-	args: ["--extension", "unsafe.ts", "private-prompt"],
-}));
+const pool = new PiModelDiscoveryPool();
 afterEach(() => vi.clearAllMocks());
 
 describe("Pi model catalog", () => {
@@ -52,70 +49,23 @@ describe("Pi model catalog", () => {
 			expect(() => parsePiModelCatalog(output)).not.toThrow(/private-secret|secret-error|key=value/);
 		}
 	});
-	it("uses only bounded, offline native metadata discovery in the requested project", async () => {
-		const stdin = new PassThrough();
-		execFile.mockImplementation((_binary, _args, _options, callback) => {
-			queueMicrotask(() => callback(null, catalog, "private stderr"));
-			return { stdin };
-		});
-		const settle = vi.fn();
-		armTimeout.mockReturnValue({ settle, isTimedOut: () => false });
-		expect(
-			(await loadPiModelCatalog(createTestRuntimeConfigState(), "/project-a", { resolveCommand })).models,
-		).toHaveLength(3);
-		expect(resolveCommand).toHaveBeenCalledWith(expect.objectContaining({ selectedAgentId: "pi" }));
-		expect(prepareDiscovery).toHaveBeenCalledWith("pi", "/project-a");
-		expect(execFile).toHaveBeenCalledWith(
-			"node",
-			["--input-type=module", "--eval", "discovery"],
-			expect.objectContaining({
-				cwd: "/project-a",
-				maxBuffer: 1024 * 1024,
-				env: expect.objectContaining({ PI_OFFLINE: "1", NO_COLOR: "1", FORCE_COLOR: "0" }),
-			}),
-			expect.any(Function),
-		);
-		expect(armTimeout).toHaveBeenCalledWith(expect.anything(), 5_000, expect.anything());
-		expect(stdin.writableEnded).toBe(true);
-		expect(settle).toHaveBeenCalledOnce();
-	});
-	it.each([
-		["launch", "ENOENT", false],
-		["settings", piDiscoveryExit.settings, false],
-		["catalog", piDiscoveryExit.catalog, false],
-		["timeout", piDiscoveryExit.timeout, false],
-		["timeout", undefined, true],
-	] as const)("reports %s without exposing command errors or partial catalogs", async (reason, code, timedOut) => {
-		execFile.mockImplementation((_binary, _args, _options, callback) => {
-			queueMicrotask(() =>
-				callback(
-					code
-						? Object.assign(new Error("private stderr and credentials"), { code } satisfies Pick<
-								ExecFileException,
-								"code"
-							>)
-						: null,
-					catalog,
-				),
-			);
-			return {};
-		});
-		armTimeout.mockReturnValue({ settle: vi.fn(), isTimedOut: () => timedOut });
-		await expect(
-			loadPiModelCatalog(createTestRuntimeConfigState(), "/project-b", { resolveCommand }),
-		).rejects.toMatchObject({ reason });
+
+	it("verifies the Pi installation and requests metadata directly without a CLI probe", async () => {
+		const cwd = process.cwd();
+		try {
+			await expect(loadPiModelCatalog(cwd, pool)).resolves.toEqual({ models: [{ provider: "alpha", id: "ready" }] });
+			expect(prepareDiscovery).toHaveBeenCalledExactlyOnceWith("pi", cwd);
+		} finally {
+			await pool.close();
+		}
 	});
 
-	it("reports an unsupported Pi version without reflecting the probe message", async () => {
-		resolveCommand.mockRejectedValueOnce(
-			new AgentCommandUnavailableError("pi", "unsupported_version", false, "private probe output"),
-		);
-		await expect(
-			loadPiModelCatalog(createTestRuntimeConfigState(), "/project-b", { resolveCommand }),
-		).rejects.toMatchObject({
+	it("reports an unsupported Pi installation without launching a lookup", async () => {
+		prepareDiscovery.mockRejectedValueOnce(new PiModelDiscoveryError("version"));
+		await expect(loadPiModelCatalog(process.cwd(), pool)).rejects.toMatchObject({
 			reason: "version",
+			stage: "installation",
 			message: expect.stringMatching(/^Model discovery requires a supported Pi release: [\d., ]+\.$/),
 		});
-		expect(prepareDiscovery).not.toHaveBeenCalled();
 	});
 });

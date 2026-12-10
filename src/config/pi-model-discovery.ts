@@ -7,7 +7,8 @@ import { z } from "zod";
 import { isSupportedPiVersion } from "../core/agent-catalog.js";
 import { resolveWindowsBinaryPath } from "../core/command-discovery.js";
 import { resolveQuarterdeckCommandParts } from "../core/quarterdeck-command.js";
-import { PiModelDiscoveryError, piDiscoveryExit } from "./pi-model-discovery-error.js";
+import { PiModelDiscoveryError } from "./pi-model-discovery-error.js";
+import type { PiModelDiscoveryCommand } from "./pi-model-discovery-worker.js";
 
 const PACKAGE_NAME = "@earendil-works/pi-coding-agent";
 const packageSchema = z.object({
@@ -63,7 +64,7 @@ function npmCommandShim(target: string): string {
 	].join("\n");
 }
 
-async function resolveInstalledPackage(binary: string): Promise<string> {
+async function resolveInstalledPackage(binary: string): Promise<{ packageDir: string; installationKey: string }> {
 	const selected = await resolveBinary(binary);
 	let entry = await realpath(selected);
 	if (extname(entry).toLowerCase() === ".cmd") {
@@ -77,12 +78,19 @@ async function resolveInstalledPackage(binary: string): Promise<string> {
 		entry = await realpath(resolve(dirname(entry), ...target.split("\\")));
 	}
 	const packageDir = resolve(dirname(entry), "../..");
-	const pkg = packageSchema.parse(JSON.parse(await readFile(join(packageDir, "package.json"), "utf8")));
+	const manifest = join(packageDir, "package.json");
+	const pkg = packageSchema.parse(JSON.parse(await readFile(manifest, "utf8")));
 	if (!isSupportedPiVersion(pkg.version)) throw new PiModelDiscoveryError("version");
 	if (entry !== (await realpath(join(packageDir, "dist/bundle/cli.js")))) {
 		throw new PiModelDiscoveryError("installation");
 	}
-	return packageDir;
+	const fingerprints = await Promise.all(
+		[manifest, entry].map(async (path) => {
+			const { dev, ino, size, mtimeNs, ctimeNs } = await stat(path, { bigint: true });
+			return [dev, ino, size, mtimeNs, ctimeNs].map(String);
+		}),
+	);
+	return { packageDir, installationKey: JSON.stringify([packageDir, pkg.version, fingerprints]) };
 }
 
 /** Build the offline probe for a package already verified by the caller (including candidate smoke tests). */
@@ -91,6 +99,7 @@ export function buildPiModelDiscoverySource(packageDir: string, cwd: string): st
 		JSON.stringify(pathToFileURL(join(packageDir, "dist", relative)).href);
 	return `import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { CONFIG_DIR_NAME, getAgentDir } from ${moduleUrl("config.js")};
 import { SettingsManager } from ${moduleUrl("core/settings-manager.js")};
 import { ReadOnlyAuthStorage } from ${moduleUrl("core/auth-storage.js")};
@@ -98,10 +107,11 @@ import { ModelRuntime } from ${moduleUrl("core/model-runtime.js")};
 import { resolveModelScopeFromModels } from ${moduleUrl("core/model-resolver.js")};
 
 // No CLI main, session, resource loader, extensions, or credential resolution requests.
-const signal = AbortSignal.timeout(4_000);
-let failure = ${piDiscoveryExit.settings};
-try {
-  process.env.PI_OFFLINE = "1";
+process.env.PI_OFFLINE = "1";
+async function discover() {
+ const signal = AbortSignal.timeout(4_000);
+ let failure = "settings";
+ try {
   const agentDir = getAgentDir();
   const readOptional = async (path) => {
     try { return await readFile(path, { encoding: "utf8", signal }); }
@@ -120,7 +130,7 @@ try {
   if (settings.drainErrors().length) readonly();
   const patterns = settings.getEnabledModels();
   if (patterns !== undefined && (!Array.isArray(patterns) || patterns.some(p => typeof p !== "string"))) readonly();
-  failure = ${piDiscoveryExit.catalog};
+  failure = "catalog";
   const cached = await readOptional(join(agentDir, "models-store.json"));
   const cache = cached ? JSON.parse(cached.replace(/^\\uFEFF/, "")) : {};
   if (!cache || typeof cache !== "object" || Array.isArray(cache)) readonly();
@@ -135,28 +145,37 @@ try {
     allowModelNetwork: false,
     signal,
   });
-  const available = await runtime.getAvailable(undefined, { signal });
+  const available = runtime.getAvailableSnapshot();
   if (runtime.getError()) readonly();
   const models = patterns?.length
     ? resolveModelScopeFromModels(patterns, available).scopedModels.map(entry => entry.model)
     : available;
   signal.throwIfAborted();
-  process.stdout.write(JSON.stringify({ models: models.map(({ provider, id }) => ({ provider, id })) }));
-} catch {
+  return { models: models.map(({ provider, id }) => ({ provider, id })) };
+ } catch {
   // Native errors can contain private settings, endpoints, or credentials. Emit none of them.
-  process.exitCode = signal.aborted ? ${piDiscoveryExit.timeout} : failure;
+  return { error: signal.aborted ? "timeout" : failure };
+ }
+}
+
+const lines = createInterface({ input: process.stdin, crlfDelay: Infinity, terminal: false });
+const write = (value) => new Promise((resolve, reject) => {
+  process.stdout.write(JSON.stringify(value) + "\\n", error => error ? reject(error) : resolve());
+});
+// Subscribe before yielding to stdout, so early stdin and EOF cannot be lost.
+const requests = lines[Symbol.asyncIterator]();
+await write({ ready: true });
+for await (const request of requests) {
+  if (request === "refresh") await write(await discover());
 }
 `;
 }
 
 /** Prepare metadata-only discovery from the exact selected npm Pi installation, never another SDK copy. */
-export async function preparePiModelDiscovery(
-	binary: string,
-	cwd: string,
-): Promise<{ binary: string; args: string[] }> {
-	let packageDir: string;
+export async function preparePiModelDiscovery(binary: string, cwd: string): Promise<PiModelDiscoveryCommand> {
+	let installation: Awaited<ReturnType<typeof resolveInstalledPackage>>;
 	try {
-		packageDir = await resolveInstalledPackage(binary);
+		installation = await resolveInstalledPackage(binary);
 	} catch (error) {
 		if (error instanceof PiModelDiscoveryError) throw error;
 		throw new PiModelDiscoveryError("installation");
@@ -169,7 +188,11 @@ export async function preparePiModelDiscovery(
 			execArgv: [],
 		});
 		if (!node) throw new PiModelDiscoveryError("launch");
-		return { binary: node, args: ["--input-type=module", "--eval", buildPiModelDiscoverySource(packageDir, cwd)] };
+		return {
+			binary: node,
+			args: ["--input-type=module", "--eval", buildPiModelDiscoverySource(installation.packageDir, cwd)],
+			installationKey: installation.installationKey,
+		};
 	} catch {
 		throw new PiModelDiscoveryError("launch");
 	}
