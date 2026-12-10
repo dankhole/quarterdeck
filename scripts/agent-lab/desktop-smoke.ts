@@ -619,17 +619,17 @@ export async function runDesktopSmoke(options: {
 }): Promise<{ runId: string; manifestPath: string; artifactDir: string }> {
 	if (!["darwin", "win32"].includes(process.platform))
 		throw new Error("Packaged desktop smoke requires macOS or Windows.");
+	if (process.platform === "win32" && options.agentMode === "real-codex")
+		throw new Error(
+			"Windows Agent Lab does not support real Codex: Windows credential isolation and the approval/resume scenario are not validated. No authentication was accessed.",
+		);
+	if (process.platform === "win32" && options.agentMode === "real-claude")
+		throw new Error("Windows Agent Lab does not support real Claude. No authentication was accessed.");
 	if (
 		process.platform === "win32" &&
-		(options.mainLoss ||
-			options.npmLaunch ||
-			options.performance ||
-			(options.nativeExperience && options.showWindow) ||
-			(options.agentMode ?? "fake") !== "fake")
+		(options.mainLoss || options.npmLaunch || options.performance || (options.nativeExperience && options.showWindow))
 	)
-		throw new Error(
-			"Windows Agent Lab requires the fake provider. Npm-launch, main-loss, performance and visible native experience require macOS.",
-		);
+		throw new Error("Npm-launch, main-loss, performance and visible native experience require macOS.");
 	if (
 		options.windowsTerminalFocus &&
 		(process.platform !== "win32" ||

@@ -164,6 +164,19 @@ async function createFixture(): Promise<DesktopLabFixture> {
 	};
 }
 
+describe.skipIf(process.platform !== "win32")("Windows real-provider admission", () => {
+	it.each([
+		["real-codex", "Codex"],
+		["real-claude", "Claude"],
+	] as const)("rejects %s before creating a fixture", async (agentMode, provider) => {
+		vi.mocked(prepareDesktopLabFixture).mockClear();
+		await expect(runDesktopSmoke({ appPath: "unused", agentMode })).rejects.toThrow(
+			`Windows Agent Lab does not support real ${provider}`,
+		);
+		expect(prepareDesktopLabFixture).not.toHaveBeenCalled();
+	});
+});
+
 describe.skipIf(process.platform !== "darwin")("packaged scenario routing", () => {
 	beforeEach(async () => {
 		vi.clearAllMocks();

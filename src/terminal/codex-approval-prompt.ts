@@ -1,9 +1,12 @@
 import type { AgentOutputTransitionDetector } from "./agent-session-adapters";
 import type { TerminalScreenSnapshot } from "./terminal-state-mirror";
 
-const APPROVAL_FOOTER_PREFIX = "press enter to confirm or esc to";
+const DEFAULT_APPROVAL_FOOTER_PREFIX = "press enter to confirm or esc to";
+// Codex formats these hints from its list keymap, not Quarterdeck's terminal shortcuts.
+const REMAPPED_APPROVAL_FOOTER = /^press \S+(?: \S+)*? to confirm or \S+(?: \S+)*? to cancel(?:$| or )/;
 const STATIC_APPROVAL_TITLES = [
 	"would you like to run the following command?",
+	"would you like to send input to the existing terminal?",
 	"would you like to grant these permissions?",
 	"would you like to make the following edits?",
 ] as const;
@@ -16,8 +19,10 @@ function normalizeLine(input: string): string {
 function isApprovalTitle(candidate: string): boolean {
 	return (
 		STATIC_APPROVAL_TITLES.some((title) => candidate === title) ||
+		/^would you like to send input to terminal \d+\?$/.test(candidate) ||
 		/^do you want to approve network access to "[^"]+"\?$/.test(candidate) ||
-		/^\S+ needs your approval\.$/.test(candidate)
+		/^\S+ needs your approval\.$/.test(candidate) ||
+		/^codex cannot display this form from \S+(?: \(environment \S+\))?\.$/.test(candidate)
 	);
 }
 
@@ -86,7 +91,7 @@ export function readCodexApprovalScreen(screen: TerminalScreenSnapshot): CodexAp
 		return null;
 	}
 	const footer = normalizeLine(screen.lines[footerIndex] ?? "");
-	if (!footer.startsWith(APPROVAL_FOOTER_PREFIX)) {
+	if (!footer.startsWith(DEFAULT_APPROVAL_FOOTER_PREFIX) && !REMAPPED_APPROVAL_FOOTER.test(footer)) {
 		return null;
 	}
 	const selectedChoiceIndex = findSelectedChoice(screen.lines, footerIndex);
