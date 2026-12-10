@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -28,10 +28,11 @@ afterEach(async () => {
 	await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
-async function fixture(version: string = RECOMMENDED_PI_VERSION) {
+async function fixture(version: string = RECOMMENDED_PI_VERSION, managed = false) {
 	const root = await mkdtemp(join(tmpdir(), "quarterdeck-pi-discovery-"));
 	roots.push(root);
-	const packageDir = join(root, "prefix", "node_modules", "@earendil-works", "pi-coding-agent");
+	const prefix = managed ? join(root, "install", "releases", version) : join(root, "prefix");
+	const packageDir = join(prefix, "node_modules", "@earendil-works", "pi-coding-agent");
 	const cwd = join(root, "project");
 	const agentDir = join(root, "profile");
 	const binary = join(packageDir, "dist", "bundle", "cli.js");
@@ -128,7 +129,20 @@ export function resolveModelScopeFromModels(patterns, available) {
 		);
 	};
 	await scope([]);
-	return { root, packageDir, cwd, agentDir, binary, put, scope };
+	return { root, prefix, packageDir, cwd, agentDir, binary, put, scope };
+}
+
+async function managedFixture(version: string = RECOMMENDED_PI_VERSION) {
+	const f = await fixture(version, true);
+	const launcher = join(f.root, "bin", "pi");
+	const pointer = join(f.root, "install", "current-version");
+	const releaseBin = join(f.prefix, "node_modules", ".bin", "pi");
+	await f.put(launcher, await readFile(new URL("../../fixtures/pi/managed-launcher.sh", import.meta.url), "utf8"));
+	await chmod(launcher, 0o755);
+	await f.put(pointer, `${version}\n`);
+	await mkdir(dirname(releaseBin));
+	await symlink("../@earendil-works/pi-coding-agent/dist/bundle/cli.js", releaseBin);
+	return { ...f, launcher, pointer, releaseBin };
 }
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
@@ -373,6 +387,69 @@ describe("installed Pi metadata discovery", () => {
 			expect((await run(f, "pi")).code).toBe(0);
 		},
 	);
+
+	describe.skipIf(process.platform === "win32")("POSIX managed Pi launcher", () => {
+		it("loads models from the active release through the PATH launcher symlink", async () => {
+			const f = await managedFixture();
+			const pathDir = join(f.root, "path bin");
+			await mkdir(pathDir);
+			await symlink("../bin/pi", join(pathDir, "pi"));
+			vi.stubEnv("PATH", `${pathDir}${delimiter}${process.env.PATH ?? ""}`);
+			expect(await run(f, "pi")).toEqual({
+				code: 0,
+				stdout: JSON.stringify({ models: available.map(({ provider, id }) => ({ provider, id })) }),
+				stderr: "",
+			});
+		});
+
+		it("changes the helper identity when Pi switches releases", async () => {
+			const [firstVersion, nextVersion] = SUPPORTED_PI_VERSIONS;
+			const f = await managedFixture(firstVersion);
+			const first = await preparePiModelDiscovery(f.launcher, f.cwd);
+			const next = await managedFixture(nextVersion);
+			await rename(next.prefix, join(f.root, "install", "releases", nextVersion));
+			await f.put(f.pointer, `${nextVersion}\n`);
+			const second = await preparePiModelDiscovery(f.launcher, f.cwd);
+			expect(second.installationKey).not.toBe(first.installationKey);
+			expect(second.args[2]).toContain(`/releases/${nextVersion}/node_modules/`);
+		});
+
+		it.each(["../1.9.0\n", "..\n", "1.9.0", "\n"])("rejects an invalid release pointer: %j", async (value) => {
+			const f = await managedFixture();
+			await f.put(f.pointer, value);
+			await expect(preparePiModelDiscovery(f.launcher, f.cwd)).rejects.toMatchObject({ reason: "installation" });
+		});
+
+		it("rejects a release executable that points at a different package", async () => {
+			const f = await managedFixture();
+			const other = await fixture();
+			await rm(f.releaseBin);
+			await symlink(other.binary, f.releaseBin);
+			await expect(preparePiModelDiscovery(f.launcher, f.cwd)).rejects.toMatchObject({ reason: "installation" });
+		});
+
+		it("rejects a changed launcher even when its size and release layout match", async () => {
+			const f = await managedFixture();
+			await f.put(f.launcher, (await readFile(f.launcher, "utf8")).replace("readlink", "anything"));
+			await expect(preparePiModelDiscovery(f.launcher, f.cwd)).rejects.toMatchObject({ reason: "installation" });
+		});
+
+		it("rejects a managed release whose manifest disagrees with the pointer", async () => {
+			const [firstVersion, nextVersion] = SUPPORTED_PI_VERSIONS;
+			const f = await managedFixture(firstVersion);
+			const manifest = join(f.packageDir, "package.json");
+			await f.put(
+				manifest,
+				JSON.stringify({ ...JSON.parse(await readFile(manifest, "utf8")), version: nextVersion }),
+			);
+			await expect(preparePiModelDiscovery(f.launcher, f.cwd)).rejects.toMatchObject({ reason: "installation" });
+		});
+
+		it("rejects a managed release outside the supported version allowlist", async () => {
+			const f = await managedFixture("999.0.0");
+			await expect(preparePiModelDiscovery(f.launcher, f.cwd)).rejects.toMatchObject({ reason: "version" });
+		});
+	});
 
 	it("recognizes a standard Windows npm shim without executing it", async () => {
 		const f = await fixture();

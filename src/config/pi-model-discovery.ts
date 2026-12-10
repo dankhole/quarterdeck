@@ -1,6 +1,7 @@
+import { hash } from "node:crypto";
 import { constants } from "node:fs";
 import { access, readFile, realpath, stat } from "node:fs/promises";
-import { delimiter, dirname, extname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 
@@ -11,10 +12,11 @@ import { PiModelDiscoveryError } from "./pi-model-discovery-error.js";
 import type { PiModelDiscoveryCommand } from "./pi-model-discovery-worker.js";
 
 const PACKAGE_NAME = "@earendil-works/pi-coding-agent";
+const CLI_ENTRY = "dist/bundle/cli.js";
 const packageSchema = z.object({
 	name: z.literal(PACKAGE_NAME),
 	version: z.string(),
-	bin: z.object({ pi: z.literal("dist/bundle/cli.js") }),
+	bin: z.object({ pi: z.literal(CLI_ENTRY) }),
 });
 
 async function resolveBinary(binary: string): Promise<string> {
@@ -64,10 +66,36 @@ function npmCommandShim(target: string): string {
 	].join("\n");
 }
 
+// Recognize the POSIX launcher emitted by https://pi.dev/install.sh without running a shell.
+// The upstream template is pinned in test/fixtures/pi/managed-launcher.sh.
+async function resolveManagedLauncher(launcher: string): Promise<{ entry: string; version: string }> {
+	const signature = "da0c6a49fe94aadc9765cc7afc6ba6b17e553eed0247d0385c160bc188f5cfbb";
+	if ((await stat(launcher)).size !== 1467 || hash("sha256", await readFile(launcher)) !== signature) {
+		throw new PiModelDiscoveryError("installation");
+	}
+	const installDir = resolve(dirname(launcher), "../install");
+	const pointer = join(installDir, "current-version");
+	const pointerStat = await stat(pointer);
+	if (!pointerStat.isFile() || pointerStat.size > 1024) throw new PiModelDiscoveryError("installation");
+	const version = /^([\w.+-]+)\n/.exec(await readFile(pointer, "utf8"))?.[1];
+	if (!version || version === "." || version === "..") throw new PiModelDiscoveryError("installation");
+	const modules = join(installDir, "releases", version, "node_modules");
+	const bin = join(modules, ".bin", "pi");
+	await access(bin, constants.X_OK);
+	const entry = await realpath(bin);
+	if (entry !== join(modules, PACKAGE_NAME, CLI_ENTRY) || !(await stat(entry)).isFile()) {
+		throw new PiModelDiscoveryError("installation");
+	}
+	return { entry, version };
+}
+
 async function resolveInstalledPackage(binary: string): Promise<{ packageDir: string; installationKey: string }> {
 	const selected = await resolveBinary(binary);
 	let entry = await realpath(selected);
-	if (extname(entry).toLowerCase() === ".cmd") {
+	let managedVersion: string | undefined;
+	if (process.platform !== "win32" && basename(entry) === "pi") {
+		({ entry, version: managedVersion } = await resolveManagedLauncher(entry));
+	} else if (extname(entry).toLowerCase() === ".cmd") {
 		const shim = (await readFile(entry, "utf8")).replaceAll("\r\n", "\n");
 		const targets = [
 			"node_modules\\@earendil-works\\pi-coding-agent\\dist\\bundle\\cli.js",
@@ -81,7 +109,7 @@ async function resolveInstalledPackage(binary: string): Promise<{ packageDir: st
 	const manifest = join(packageDir, "package.json");
 	const pkg = packageSchema.parse(JSON.parse(await readFile(manifest, "utf8")));
 	if (!isSupportedPiVersion(pkg.version)) throw new PiModelDiscoveryError("version");
-	if (entry !== (await realpath(join(packageDir, "dist/bundle/cli.js")))) {
+	if ((managedVersion && managedVersion !== pkg.version) || entry !== (await realpath(join(packageDir, CLI_ENTRY)))) {
 		throw new PiModelDiscoveryError("installation");
 	}
 	const fingerprints = await Promise.all(
