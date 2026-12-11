@@ -19,6 +19,7 @@ const SIDEBAR_SHORTCUTS = [
 	{ keys: [MOD, "J"], label: "Toggle terminal" },
 	{ keys: [MOD, "P"], label: "Find file" },
 	{ keys: [MOD, "Shift", "F"], label: "Search in files" },
+	{ keys: [MOD, "Shift", "J"], label: "Next waiting agent" },
 ] as const;
 
 const GITHUB_ISSUES_URL = "https://github.com/dankhole/quarterdeck/issues";

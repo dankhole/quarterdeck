@@ -60,6 +60,9 @@ export interface CardDetailViewRepositoryState {
 	onToggleGitHistory: () => void;
 	pendingCompareNavigation: ReturnType<typeof useSurfaceNavigationContext>["pendingCompareNavigation"];
 	onCompareNavigationConsumed: () => void;
+	/** Present only while an explicit Uncommitted-tab navigation is waiting to be consumed. */
+	pendingUncommittedNavigation: boolean;
+	onUncommittedNavigationConsumed: () => void;
 	onOpenGitCompare: ReturnType<typeof useSurfaceNavigationContext>["openGitCompare"];
 	pendingFileNavigation: ReturnType<typeof useSurfaceNavigationContext>["pendingFileNavigation"];
 	onFileNavigationConsumed: () => void;
@@ -230,6 +233,8 @@ export function useCardDetailView({
 			onToggleGitHistory: navigation.handleToggleGitHistory,
 			pendingCompareNavigation: navigation.pendingCompareNavigation,
 			onCompareNavigationConsumed: navigation.clearPendingCompareNavigation,
+			pendingUncommittedNavigation: navigation.pendingUncommittedNavigation,
+			onUncommittedNavigationConsumed: navigation.clearPendingUncommittedNavigation,
 			onOpenGitCompare: navigation.openGitCompare,
 			pendingFileNavigation: navigation.pendingFileNavigation,
 			onFileNavigationConsumed: navigation.clearPendingFileNavigation,

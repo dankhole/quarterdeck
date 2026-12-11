@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { DiagnosticRecordEnvelope, RuntimeTaskSessionSummary } from "../../../src/core";
+import {
+	type DiagnosticRecordEnvelope,
+	deriveTaskIndicatorState,
+	type RuntimeTaskSessionSummary,
+} from "../../../src/core";
 import { RuntimeStateMessageBatcher } from "../../../src/server/runtime-state-message-batcher";
 import type { TerminalSessionManager } from "../../../src/terminal";
 import {
@@ -128,6 +132,7 @@ describe("RuntimeStateMessageBatcher", () => {
 			...initial,
 			updatedAt: 2,
 			lastHookAt: 2,
+			progressMessage: "Checking stream delivery",
 			latestHookActivity: {
 				activityText: "Reading src/server/runtime-state-hub.ts",
 				hookEventName: "PreToolUse",
@@ -187,6 +192,84 @@ describe("RuntimeStateMessageBatcher", () => {
 		expect(onTaskNotificationBatch).toHaveBeenCalledWith("project-1", [permissionUpdate]);
 		expect(onTasksReadyForReview).not.toHaveBeenCalled();
 		expect(onProjectsRefreshRequested).toHaveBeenCalledWith("project-1");
+	});
+
+	it("updates background notification detail when the selected foreground or subagent wait changes", async () => {
+		const oldest = createTestTaskOutstandingInteraction({
+			provider: "codex",
+			providerAgentId: "subagent-a",
+			kind: "permission",
+			openedAt: 2,
+			toolName: "Bash",
+		});
+		const newer = { ...oldest, providerAgentId: "subagent-b", openedAt: 3, toolName: "Write" };
+		const initial = { ...createSummary("task-1", 1), subagentInteractions: [oldest, newer] };
+		const onTaskNotificationBatch = vi.fn();
+		const onProjectsRefreshRequested = vi.fn();
+		const batcher = new RuntimeStateMessageBatcher({
+			hasDiagnosticSubscribers: () => false,
+			onTaskSessionBatch: vi.fn(),
+			onTaskNotificationBatch,
+			onTasksReadyForReview: vi.fn(),
+			onProjectsRefreshRequested,
+			onDiagnosticRecordBatch: vi.fn(),
+		});
+		const terminal = createTerminalManagerStub([initial]);
+		batcher.trackTerminalManager("project-1", terminal.manager);
+		const remaining = { ...initial, subagentInteractions: [newer] };
+		const foreground = {
+			...remaining,
+			outstandingInteraction: { ...newer, providerAgentId: null, toolUseId: "foreground" },
+		};
+		const updated = {
+			...foreground,
+			outstandingInteraction: { ...foreground.outstandingInteraction, toolName: "Edit" },
+		};
+		for (const next of [remaining, foreground, updated]) {
+			expect(deriveTaskIndicatorState(next)).toEqual(deriveTaskIndicatorState(initial));
+			terminal.emitSummary(next);
+			await vi.advanceTimersByTimeAsync(150);
+		}
+		expect(onTaskNotificationBatch.mock.calls).toEqual(
+			[remaining, foreground, updated].map((summary) => ["project-1", [summary]]),
+		);
+		expect(onProjectsRefreshRequested).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{ warningMessage: "Another warning" },
+		{ exitCode: 2 },
+		{ reviewReason: "stalled" as const },
+		{ completedResponses: [{ sessionIndex: 2, capturedAt: 10, text: "Another response" }] },
+		{
+			completedResponses: [
+				{ sessionIndex: 1, capturedAt: 11, text: "Another response" },
+				{ sessionIndex: 0, capturedAt: 5, text: "An older response" },
+			],
+		},
+	])("forwards updated failure and review detail: %j", async (change) => {
+		const initial = createTestTaskSessionSummary({
+			...createSummary("task-1", 1),
+			state: "awaiting_review",
+			reviewReason: "exit",
+			exitCode: 1,
+			completedResponses: [{ sessionIndex: 1, capturedAt: 10, text: "Previous response" }],
+		});
+		const onTaskNotificationBatch = vi.fn();
+		const batcher = new RuntimeStateMessageBatcher({
+			hasDiagnosticSubscribers: () => false,
+			onTaskSessionBatch: vi.fn(),
+			onTaskNotificationBatch,
+			onTasksReadyForReview: vi.fn(),
+			onProjectsRefreshRequested: vi.fn(),
+			onDiagnosticRecordBatch: vi.fn(),
+		});
+		const terminal = createTerminalManagerStub([initial]);
+		batcher.trackTerminalManager("project-1", terminal.manager);
+		const next = { ...initial, ...change };
+		terminal.emitSummary(next);
+		await vi.advanceTimersByTimeAsync(150);
+		expect(onTaskNotificationBatch).toHaveBeenCalledExactlyOnceWith("project-1", [next]);
 	});
 
 	it("refreshes project counts when a session crosses the awaiting-review boundary", async () => {

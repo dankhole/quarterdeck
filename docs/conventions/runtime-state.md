@@ -135,6 +135,12 @@ Preserve `projectId` through wire decoding instead of duplicating scope checks i
 
 Any browser notification map spanning projects keys task identity by `projectId` plus `taskId`; task IDs are board-local and can collide across projects. Preserve the original task ID separately for sounds and user-facing actions.
 
+Notification messages carry optional `cards` (`notificationCardsByProject` in snapshots) from the same board read used to prune their summaries. A card carries its task ID, creation time, title, column (including Trash), and a bounded prompt preview from `toNotificationTaskPromptPreview`. When authoritative state shows a change in cards with session summaries, including Trash, the hub queues a notification replacement for all clients. The per-project notification lane reads and prunes against the current board under lock before sending, so a delayed board publication cannot roll back card metadata, restoring from Trash republishes retained summaries, and deleting a card removes its summary. Only a successful board read updates the last replacement fingerprint; a failed read still delivers summaries without asserting card identity.
+
+The browser replaces a project's cards on `replace` when `cards` is present; if absent, it keeps cards for the remaining summaries. `removedTaskIds` drops cards, and deltas merge supplied cards. The current project's authoritative board refreshes its cards. The Inbox excludes Trash, missing cards, and cards whose identity does not match the summary. Live notification deltas carry changes to the selected waiting interaction, failure and review detail, and latest completed response identity even if the shared classifier result is unchanged. Activity-only and progress-only updates stay in the active-project stream.
+
+Inbox Seen marks are presentation-only UI preferences keyed by `JSON.stringify([projectId, taskId])`, with the card's creation time and reviewed turn's marker. The preference store merges them by key, accepts `null` deletions, preserves existing keys in seed mode, ignores older incoming `seenAt` values for the same key, and evicts the oldest `seenAt` values to fit both the 200-mark cap and the whole file's 64 KiB limit.
+
 Notification ownership is intentionally split:
 
 - `web-ui/src/runtime/runtime-state-stream-store.ts` keeps cross-project notification state bucketed by project rather than as one flat task map plus a task-to-project lookup.

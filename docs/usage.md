@@ -133,6 +133,16 @@ Enable **Settings → All projects → Git branches → Group branches by folder
 
 ## Everyday Workflow
 
+Quarterdeck opens to **Inbox**, a live queue of tasks that need your attention across all projects. The project name on each row tells you where the task lives. Choose **Board** for the current project's In Progress, Review, and Trash lists. **Tasks** is the compact task list beside an open task. Opening Inbox leaves your current project, task, and side panel alone.
+
+- **Needs input** opens the task's agent terminal so you can answer a question or grant permission. Opening the terminal alone doesn't clear the row; answering moves it out of this group.
+- **Failed** opens the agent terminal, where you can see what happened and use the available recovery actions.
+- **Ready for review** opens Git **Uncommitted** when the task has working-copy changes, **Compare** when it has committed work to review against its base, or the agent terminal otherwise. Folder-only projects always open the terminal.
+
+Opening a Ready for review item successfully or choosing **Mark seen** clears its unread badge and moves it under **Seen** in the Inbox. It does not approve, complete, merge, or move the task on the Board. Seen marks are remembered; a later agent turn can make the task unread again.
+
+Press **Cmd+Shift+J** on macOS or **Ctrl+Shift+J** on Windows to jump to the longest-waiting agent that needs input, even while a terminal has focus. You can also choose **View → Next Waiting Agent**. The shortcut skips the selected task and any unavailable projects. If no other task is available, Quarterdeck tells you without moving to another view.
+
 1. Add projects.
 
    Quarterdeck can track Git repositories and ordinary folders. Each project has its own board, task cards, settings, shortcuts, and runtime state.
@@ -163,7 +173,7 @@ Enable **Settings → All projects → Git branches → Group branches by folder
 
 5. Review changes.
 
-   The task detail view includes terminal output, git diffs, a file browser, branch comparison, and line comments that can be sent back to the agent. The git view can also compare branches and inspect uncommitted work in either the home repo or the selected task worktree.
+   The task detail view includes terminal output, git diffs, a file browser, branch comparison, and line comments that can be sent back to the agent. The git view can also compare branches and inspect uncommitted work in either the project checkout or the selected task worktree.
 
    Use **Uncommitted** to compare your working copy with the local branch's latest commit (`HEAD`), including staged, unstaged, and untracked changes. Use **Compare** to review against another branch. Both offer **View → Split**, **Unified**, and **Resulting file**, including in the separate review window. Resulting file shows the new code with green addition markers, blue modification markers, and red deletion markers. Click a marker to reveal its old/new block; click again to hide it. Deleted blocks remain discoverable even when no new lines replace them. Changing the layout preserves your comparison and comment drafts.
 

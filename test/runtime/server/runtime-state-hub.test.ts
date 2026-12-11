@@ -11,6 +11,7 @@ import type {
 	RuntimeStateStreamMessage,
 	RuntimeTaskSessionSummary,
 } from "../../../src/core";
+import type { RuntimeNotificationTaskCard } from "../../../src/core/api/streams";
 import type { RuntimeDiagnostics } from "../../../src/diagnostics";
 import { lockedFileSystem } from "../../../src/fs/locked-file-system";
 import type { CreateRuntimeStateHubDependencies } from "../../../src/server";
@@ -18,7 +19,7 @@ import { RuntimeStateHubImpl } from "../../../src/server";
 import * as state from "../../../src/state";
 import { getProjectBoardPath, getProjectDirectoryPath } from "../../../src/state/project-state-utils";
 import { InMemorySessionSummaryStore, TerminalSessionManager } from "../../../src/terminal";
-import { createBoard } from "../../utilities/board-factory";
+import { createBoard, createReviewBoard } from "../../utilities/board-factory";
 import {
 	createTestTaskHookActivity,
 	createTestTaskNativeWorkEvidence,
@@ -41,10 +42,12 @@ interface InitialSnapshot {
 	projectState: RuntimeProjectStateResponse | null;
 	projectStateError: string | null;
 	notificationSummariesByProject: Record<string, RuntimeTaskSessionSummary[]>;
+	notificationCardsByProject: Record<string, RuntimeNotificationTaskCard[]>;
 	notificationRevisionsByProject: Record<string, number>;
 }
 
 interface RuntimeStateHubInternals {
+	notificationPublicationStates: ReadonlyMap<string, { tail: Promise<void> }>;
 	clients: {
 		registerGlobalClient: (client: TestRuntimeClient) => void;
 		registerProjectClient: (projectId: string, client: TestRuntimeClient, clientId: string) => void;
@@ -65,7 +68,6 @@ interface RuntimeStateHubInternals {
 		client: TestRuntimeClient,
 		input: { projectId: string | null; projectIds: readonly string[] },
 	) => void;
-	enqueueNotificationCatchupForClient: (client: TestRuntimeClient, projectIds: readonly string[]) => void;
 }
 
 interface TestRuntimeClient {
@@ -223,6 +225,7 @@ describe("RuntimeStateHub", () => {
 			expect(first.messages[0]).toMatchObject({
 				type: "snapshot",
 				projectState: null,
+				notificationCardsByProject: {},
 				notificationPresentation: { owner: "browser", runtimeGeneration: generation },
 				notificationPreferences: { enabled: DEFAULT_RUNTIME_CONFIG_STATE.audibleNotificationsEnabled },
 			});
@@ -372,6 +375,7 @@ describe("RuntimeStateHub", () => {
 				projectState: createProjectStateResponse(),
 				projectStateError: null,
 				notificationSummariesByProject: {},
+				notificationCardsByProject: {},
 				notificationRevisionsByProject: {},
 			});
 			await connection;
@@ -505,6 +509,99 @@ describe("RuntimeStateHub", () => {
 					}),
 				);
 			});
+		} finally {
+			await hub.close();
+		}
+	});
+
+	it("replaces background notifications on restore, rename, and deletion using the board at send time", async () => {
+		const projectId = "project-1";
+		const initial = createProjectStateResponse();
+		const card = initial.board.columns.find((column) => column.id === "review")?.cards[0];
+		if (!card) throw new Error("Expected a Review card in the fixture");
+		const boardWith = (columnId: "review" | "trash" | null, title: string | null = null) => ({
+			columns: initial.board.columns.map((column) => ({
+				...column,
+				cards: column.id === columnId ? [{ ...card, title }] : [],
+			})),
+		});
+		const store = new InMemorySessionSummaryStore();
+		store.ensureEntry(card.id);
+		store.update(card.id, { taskCreatedAt: card.createdAt, state: "awaiting_review", reviewReason: "hook" });
+		const terminalManager = new TerminalSessionManager(store);
+		const buildProjectStateSnapshot = vi.fn(async () => initial);
+		const lockedBoardRead = vi.spyOn(state, "loadProjectBoardById").mockResolvedValue(boardWith("trash"));
+		const cachedBoardRead = vi.spyOn(state.projectBoardReadCache, "loadBoard");
+		const hub = new RuntimeStateHubImpl(
+			createDependencies({
+				buildProjectsPayload: vi.fn(async () => createProjectsResponse()),
+				buildProjectStateSnapshot,
+				listManagedProjects: () => [{ projectId, projectPath: "/repo", terminalManager }],
+			}),
+		);
+		const global = createRuntimeClient();
+		const otherProject = createRuntimeClient();
+		const { clients, notificationPublicationStates } = hub as unknown as RuntimeStateHubInternals;
+		clients.registerGlobalClient(global.client);
+		clients.registerGlobalClient(otherProject.client);
+		clients.registerProjectClient("project-2", otherProject.client, "client-2");
+		const flush = async () => await notificationPublicationStates.get(projectId)?.tail;
+		const notifications = () => global.messages.filter((message) => message.type === "task_notification");
+		try {
+			await hub.broadcastRuntimeProjectNotificationsUpdated(projectId);
+			expect(notifications()[0]).toMatchObject({ notificationRevision: 1, replace: true, summaries: [], cards: [] });
+
+			lockedBoardRead.mockResolvedValue(initial.board);
+			hub.broadcastRuntimeProjectStateSnapshot(projectId, { ...initial, revision: 2 });
+			await flush();
+			expect(notifications()[1]).toMatchObject({
+				notificationRevision: 2,
+				replace: true,
+				summaries: [{ taskId: card.id, reviewReason: "hook" }],
+				cards: [{ taskId: card.id, columnId: "review", title: null }],
+			});
+
+			hub.broadcastRuntimeProjectStateSnapshot(projectId, { ...initial, revision: 3 });
+			await flush();
+			expect(notifications()).toHaveLength(2);
+			expect(lockedBoardRead).toHaveBeenCalledTimes(2);
+
+			const renamed = boardWith("review", "Generated title");
+			lockedBoardRead.mockResolvedValue(renamed);
+			hub.broadcastRuntimeProjectStateSnapshot(projectId, { ...initial, board: renamed, revision: 4 });
+			hub.broadcastRuntimeProjectStateSnapshot(projectId, { ...initial, board: renamed, revision: 5 });
+			await flush();
+			// An older publication that finishes enrichment late must not publish its prior title.
+			hub.broadcastRuntimeProjectStateSnapshot(projectId, { ...initial, revision: 3 });
+			await flush();
+			expect(notifications()).toHaveLength(3);
+			expect(notifications()[2]).toMatchObject({ replace: true, cards: [{ title: "Generated title" }] });
+			expect(cachedBoardRead).not.toHaveBeenCalled();
+
+			// A live delta can carry an intervening title before the board reverts to the last replacement's title.
+			hub.trackTerminalManager(projectId, terminalManager);
+			cachedBoardRead.mockResolvedValueOnce(boardWith("review", "Intervening title"));
+			store.update(card.id, { warningMessage: "An unrelated warning" });
+			await vi.waitFor(() => expect(notifications()).toHaveLength(4));
+			expect(notifications()[3]).toMatchObject({ cards: [{ title: "Intervening title" }] });
+			expect(notifications()[3]).not.toHaveProperty("replace");
+			hub.broadcastRuntimeProjectStateSnapshot(projectId, { ...initial, board: renamed, revision: 6 });
+			await flush();
+			expect(notifications()[4]).toMatchObject({ replace: true, cards: [{ title: "Generated title" }] });
+
+			const deleted = boardWith(null);
+			lockedBoardRead.mockResolvedValue(deleted);
+			hub.broadcastRuntimeProjectStateSnapshot(projectId, { ...initial, board: deleted, revision: 7 });
+			await flush();
+			expect(notifications()).toHaveLength(6);
+			expect(notifications()[5]).toMatchObject({ replace: true, summaries: [], cards: [] });
+			const revisions = notifications().map((message) => message.notificationRevision);
+			expect(revisions).toEqual([...new Set(revisions)].sort((left, right) => left - right));
+			expect(otherProject.messages.filter((message) => message.type === "task_notification")).toEqual(
+				notifications(),
+			);
+			expect(buildProjectStateSnapshot).not.toHaveBeenCalled();
+			expect(cachedBoardRead).toHaveBeenCalledExactlyOnceWith(projectId);
 		} finally {
 			await hub.close();
 		}
@@ -785,11 +882,14 @@ describe("RuntimeStateHub", () => {
 		}
 	});
 
-	it("reuses a warm committed board for deltas and keeps notifications flowing after a read failure", async () => {
+	it("reuses a warm board to attach Trash cards to deltas and omits cards on a read failure", async () => {
 		await withTemporaryHome(async () => {
 			const projectId = "project-1";
+			const board = createReviewBoard("unrelated-task", "Unrelated task", "task-1");
+			const card = board.columns.find((column) => column.id === "trash")?.cards[0];
+			if (!card) throw new Error("Expected a Trash card in the fixture");
 			await mkdir(getProjectDirectoryPath(projectId), { recursive: true });
-			await writeFile(getProjectBoardPath(projectId), JSON.stringify(createBoard("Tracked task")));
+			await writeFile(getProjectBoardPath(projectId), JSON.stringify(board));
 			state.projectBoardReadCache.forget(projectId);
 			const warmBoard = await state.projectBoardReadCache.loadBoard(projectId);
 			const cachedBoardRead = vi.spyOn(state.projectBoardReadCache, "loadBoard");
@@ -827,6 +927,16 @@ describe("RuntimeStateHub", () => {
 						),
 					);
 					expect(await cachedBoardRead.mock.results[index]?.value).toBe(warmBoard);
+					const notification = client.messages.filter((message) => message.type === "task_notification")[index];
+					expect(notification?.cards).toEqual([
+						{
+							taskId: "task-1",
+							createdAt: card.createdAt,
+							title: null,
+							promptPreview: "Already trashed task",
+							columnId: "trash",
+						},
+					]);
 				}
 				expect(cachedBoardRead).toHaveBeenCalledTimes(2);
 				expect(lockedBoardRead).not.toHaveBeenCalled();
@@ -843,6 +953,7 @@ describe("RuntimeStateHub", () => {
 					projectId,
 					summaries: [expect.objectContaining({ taskId: "task-1", state: "awaiting_review" })],
 				});
+				expect(notifications[2]).not.toHaveProperty("cards");
 				expect(lockedBoardRead).not.toHaveBeenCalled();
 			} finally {
 				await hub.close();
@@ -851,47 +962,71 @@ describe("RuntimeStateHub", () => {
 		});
 	});
 
-	it("keeps notification snapshots, replacements, and catch-up on the locked reader and excludes superseded card summaries", async () => {
-		const board = createBoard("Saved Review task");
+	it("attaches card data to snapshots, catch-up, and replacements without changing locked reads or pruning", async () => {
+		const projectId = "project-1";
+		const board = createReviewBoard("task-1", "Saved Review task", "trashed");
+		const review = board.columns.find((column) => column.id === "review");
+		const card = review?.cards[0];
+		if (!review || !card) throw new Error("Expected a Review card in the fixture");
+		review.cards.push({ ...card, id: "replaced" });
 		const lockedBoardRead = vi.spyOn(state, "loadProjectBoardById").mockResolvedValue(board);
-		const cachedBoardRead = vi.spyOn(state.projectBoardReadCache, "loadBoard").mockResolvedValue(board);
+		const cachedBoardRead = vi.spyOn(state.projectBoardReadCache, "loadBoard");
 		const store = new InMemorySessionSummaryStore();
-		store.ensureEntry("task-1");
-		store.update(
-			"task-1",
-			createTestTaskSessionSummary({
-				taskId: "task-1",
-				taskCreatedAt: 1,
-				state: "awaiting_review",
-				reviewReason: "hook",
-			}),
-		);
+		for (const [taskId, taskCreatedAt] of [
+			["task-1", card.createdAt],
+			["replaced", card.createdAt - 1],
+			["trashed", card.createdAt],
+		] as const) {
+			store.ensureEntry(taskId);
+			store.update(taskId, createTestTaskSessionSummary({ taskId, taskCreatedAt, state: "awaiting_review" }));
+		}
 		const terminalManager = new TerminalSessionManager(store);
 		const hub = new RuntimeStateHubImpl(
 			createDependencies({
 				buildProjectsPayload: vi.fn(async () => createProjectsResponse()),
 				buildProjectStateSnapshot: vi.fn(async () => createProjectStateResponse()),
-				listManagedProjects: () => [{ projectId: "project-1", projectPath: "/repo", terminalManager }],
+				listManagedProjects: () => [{ projectId, projectPath: "/repo", terminalManager }],
 			}),
 		);
 		const internals = hub as unknown as RuntimeStateHubInternals;
-		const client = createRuntimeClient();
+		const { client, messages } = createRuntimeClient();
+		const socket = Object.assign(client, { on: vi.fn(), close: vi.fn() });
+		const expectedCards = [
+			{ taskId: card.id, createdAt: card.createdAt, title: null, promptPreview: card.prompt, columnId: "review" },
+		];
 		try {
-			const snapshot = await internals.loadInitialSnapshot({ projectId: null, projectPath: null });
-			expect(snapshot.notificationSummariesByProject).toEqual({});
-			expect(lockedBoardRead).toHaveBeenCalledExactlyOnceWith("project-1");
-			internals.clients.registerGlobalClient(client.client);
-			await hub.broadcastRuntimeProjectNotificationsUpdated("project-1");
-			expect(lockedBoardRead).toHaveBeenCalledTimes(2);
-			internals.enqueueNotificationCatchupForClient(client.client, ["project-1"]);
+			await internals.handleConnection(socket, {});
+			expect(messages[0]).toMatchObject({
+				type: "snapshot",
+				notificationSummariesByProject: { [projectId]: [{ taskId: card.id }] },
+				notificationCardsByProject: { [projectId]: expectedCards },
+				notificationRevisionsByProject: {},
+			});
 			await vi.waitFor(() =>
-				expect(client.messages.filter((message) => message.type === "task_notification")).toHaveLength(2),
+				expect(messages.filter((message) => message.type === "task_notification")).toHaveLength(1),
 			);
+			expect(lockedBoardRead).toHaveBeenCalledTimes(2);
+			await hub.broadcastRuntimeProjectNotificationsUpdated(projectId);
 			expect(lockedBoardRead).toHaveBeenCalledTimes(3);
+			expect(lockedBoardRead.mock.calls).toEqual([[projectId], [projectId], [projectId]]);
 			expect(cachedBoardRead).not.toHaveBeenCalled();
-			for (const notification of client.messages.filter((message) => message.type === "task_notification")) {
-				expect(notification).toMatchObject({ replace: true, summaries: [] });
+			const notifications = messages.filter((message) => message.type === "task_notification");
+			expect(notifications.map((message) => message.notificationRevision)).toEqual([1, 2]);
+			for (const notification of notifications) {
+				expect(notification).toMatchObject({
+					replace: true,
+					summaries: [{ taskId: card.id }],
+					cards: expectedCards,
+				});
 			}
+
+			lockedBoardRead.mockRejectedValue(new Error("synthetic board read failure"));
+			const fallback = await internals.loadInitialSnapshot({ projectId: null, projectPath: null });
+			expect(fallback.notificationSummariesByProject[projectId]).toHaveLength(3);
+			expect(fallback.notificationCardsByProject).toEqual({});
+			await hub.broadcastRuntimeProjectNotificationsUpdated(projectId);
+			expect(messages.at(-1)).toMatchObject({ type: "task_notification", replace: true, notificationRevision: 3 });
+			expect(messages.at(-1)).not.toHaveProperty("cards");
 		} finally {
 			await hub.close();
 		}

@@ -141,6 +141,40 @@ describe("native menus", () => {
 		matches[0]?.click?.({} as Electron.MenuItem, {} as Electron.BrowserWindow, {} as Electron.KeyboardEvent);
 		expect(dispatch).toHaveBeenCalledExactlyOnceWith("new-task");
 	});
+	it.each([
+		["darwin", "Cmd+Shift+J"],
+		["win32", "Ctrl+Shift+J"],
+	] as const)("routes Inbox, Board, and Next Waiting Agent from View on %s", (platform, accelerator) => {
+		const dispatch = vi.fn();
+		const template = desktopMenuTemplate({
+			platform,
+			appName: "Quarterdeck",
+			productReady: true,
+			availableCommands: ["inbox", "home", "next-waiting-agent"],
+			updateGuidanceAvailable: false,
+			dispatch,
+			showUpdateGuidance: vi.fn(),
+			reloadWindow: vi.fn(),
+		});
+		const view = template.find(({ label }) => label === "View");
+		const buttons = Array.isArray(view?.submenu) ? view.submenu : [];
+		expect(buttons.slice(0, 5).map(({ label }) => label)).toEqual([
+			"Inbox",
+			"Board",
+			"Files",
+			"Git",
+			"Task Terminal",
+		]);
+		expect(items(template).filter((item) => item.accelerator === accelerator)).toEqual([
+			expect.objectContaining({ label: "Next Waiting Agent", enabled: true }),
+		]);
+		for (const label of ["Inbox", "Board", "Next Waiting Agent"]) {
+			const item = buttons.find((button) => button.label === label);
+			expect(item?.enabled).toBe(true);
+			item?.click?.({} as Electron.MenuItem, {} as Electron.BrowserWindow, {} as Electron.KeyboardEvent);
+		}
+		expect(dispatch.mock.calls).toEqual([["inbox"], ["home"], ["next-waiting-agent"]]);
+	});
 	it("routes Settings once without synthesizing a renderer keyboard event", () => {
 		const dispatch = vi.fn();
 		const template = desktopMenuTemplate({

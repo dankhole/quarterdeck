@@ -2,6 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import type { RuntimeProjectStateResponse, RuntimeTaskSessionSummary } from "../../../src/core";
 import {
+	RUNTIME_NOTIFICATION_TASK_PROMPT_PREVIEW_MAX,
+	runtimeStateStreamSnapshotMessageSchema,
+	runtimeStateStreamTaskNotificationMessageSchema,
+} from "../../../src/core/api/streams";
+import { collectNotificationTaskCards } from "../../../src/server/runtime-notification-task-cards";
+import {
 	buildProjectStateUpdatedMessage,
 	buildSnapshotMessage,
 	buildTaskNotificationMessage,
@@ -9,7 +15,7 @@ import {
 	toBrowserProjectStateResponse,
 	toBrowserSessionResponse,
 } from "../../../src/server/runtime-state-messages";
-import { createBoard } from "../../utilities/board-factory";
+import { createBoard, createReviewBoard } from "../../utilities/board-factory";
 import { createTestTaskSessionSummary } from "../../utilities/task-session-factory";
 
 function createSummaryWithReceipts(): RuntimeTaskSessionSummary {
@@ -64,6 +70,73 @@ function expectStripped(summary: RuntimeTaskSessionSummary | undefined): void {
 		recentProviderHookOrderObservations: [],
 	});
 }
+
+describe("notification task cards", () => {
+	it("carries bounded board identity for linked summaries, including Trash, but not orphans", () => {
+		const projectId = "project-1";
+		const summary = createSummaryWithReceipts();
+		const trashedSummary = createTestTaskSessionSummary({ taskId: "trashed" });
+		const orphanSummary = createTestTaskSessionSummary({ taskId: "orphan" });
+		const prefix = "Start here ";
+		const excerptTail = "x".repeat(RUNTIME_NOTIFICATION_TASK_PROMPT_PREVIEW_MAX - prefix.length);
+		const board = createReviewBoard("task-1", `  Start\n\there   ${excerptTail}more`, "trashed");
+		const reviewCard = board.columns.find((column) => column.id === "review")?.cards[0];
+		const trashCard = board.columns.find((column) => column.id === "trash")?.cards[0];
+		if (!reviewCard || !trashCard) throw new Error("Expected the fixture's Review and Trash cards");
+		reviewCard.title = "Named task";
+		const summaries = [summary, trashedSummary, orphanSummary];
+		const cards = collectNotificationTaskCards(board, summaries);
+		const notification = buildTaskNotificationMessage(projectId, 7, summaries, {
+			cards,
+			removedTaskIds: ["deleted"],
+		});
+		expect(runtimeStateStreamTaskNotificationMessageSchema.parse(notification)).toMatchObject({
+			notificationRevision: 7,
+			removedTaskIds: ["deleted"],
+			cards: [
+				{
+					taskId: "task-1",
+					createdAt: reviewCard.createdAt,
+					title: "Named task",
+					promptPreview: `${prefix}${excerptTail}`,
+					columnId: "review",
+				},
+				{
+					taskId: "trashed",
+					createdAt: trashCard.createdAt,
+					title: null,
+					promptPreview: "Already trashed task",
+					columnId: "trash",
+				},
+			],
+		});
+		expect(notification.summaries.map((entry) => entry.taskId)).toEqual(["task-1", "trashed", "orphan"]);
+		expectStripped(notification.summaries[0]);
+
+		const snapshot = buildSnapshotMessage(
+			"build",
+			null,
+			[],
+			null,
+			{ [projectId]: [summary] },
+			{ [projectId]: 7 },
+			undefined,
+			{ [projectId]: collectNotificationTaskCards(board, [summary]) },
+		);
+		expect(runtimeStateStreamSnapshotMessageSchema.parse(snapshot)).toMatchObject({
+			notificationRevisionsByProject: { [projectId]: 7 },
+			notificationCardsByProject: { [projectId]: [cards[0]] },
+		});
+	});
+
+	it("distinguishes a board read with no matching cards from a fallback without board identity", () => {
+		expect(buildTaskNotificationMessage("project-1", 1, [], { replace: true, cards: [] })).toMatchObject({
+			replace: true,
+			cards: [],
+		});
+		expect(buildTaskNotificationMessage("project-1", 2, [], { replace: true })).not.toHaveProperty("cards");
+	});
+});
 
 describe("browser-facing session summaries", () => {
 	it("omits durable-only provider ordering receipts from every stream message carrying summaries", () => {

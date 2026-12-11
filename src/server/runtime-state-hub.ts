@@ -13,6 +13,7 @@ import type {
 	DiagnosticCaptureScope,
 	IRuntimeBroadcaster,
 	LogLevel,
+	RuntimeBoardData,
 	RuntimeProjectStateResponse,
 	RuntimeProjectSummary,
 	RuntimeStateStreamMessage,
@@ -32,6 +33,7 @@ import {
 	type RuntimeNotificationPreferences,
 	runtimeNotificationPresentationRenewSchema,
 } from "../core/api/notification-presentation";
+import type { RuntimeNotificationTaskCard } from "../core/api/streams.js";
 import type { RuntimeDiagnostics } from "../diagnostics";
 import type { ProjectBoardCommandService } from "../state";
 import { loadProjectBoardById, projectBoardReadCache } from "../state";
@@ -41,6 +43,7 @@ import { createProjectMetadataMonitor } from "./project-metadata-monitor";
 import { normalizeProjectMetadataClientId } from "./project-metadata-visibility";
 import type { ProjectRegistry } from "./project-registry";
 import { RuntimeNotificationPresentationLease } from "./runtime-notification-presentation";
+import { collectNotificationTaskCards, fingerprintNotificationTaskCards } from "./runtime-notification-task-cards.js";
 import { RuntimeStateClientRegistry } from "./runtime-state-client-registry";
 import { RuntimeStateMessageBatcher } from "./runtime-state-message-batcher";
 import {
@@ -75,6 +78,19 @@ interface ConnectionPublicationMark {
 interface RuntimeNotificationPublicationState {
 	tail: Promise<void>;
 	disposed: boolean;
+	lastReplacement?: { fingerprint: string; cardsByTaskId: ReadonlyMap<string, RuntimeNotificationTaskCard> };
+	pendingPublications: number;
+}
+
+interface RuntimeNotificationData {
+	summaries: RuntimeTaskSessionSummary[];
+	cards?: RuntimeNotificationTaskCard[];
+	board?: RuntimeBoardData;
+}
+
+interface RuntimeNotificationSnapshotData {
+	notificationSummariesByProject: Record<string, RuntimeTaskSessionSummary[]>;
+	notificationCardsByProject: Record<string, RuntimeNotificationTaskCard[]>;
 }
 
 export interface DisposeRuntimeStateProjectOptions {
@@ -409,20 +425,19 @@ export class RuntimeStateHubImpl extends Disposable implements RuntimeStateHub {
 					});
 				});
 		}
+		if (this.clients.hasClients) {
+			const cards = collectNotificationTaskCards(
+				projectState.board,
+				this.listProjectNotificationSummaries(projectId),
+			);
+			const fingerprint = fingerprintNotificationTaskCards(cards);
+			void this.enqueueNotificationReplacement(projectId, fingerprint);
+		}
 		void this.broadcastRuntimeProjectsForState(projectId, projectState);
 	};
 
 	broadcastRuntimeProjectNotificationsUpdated = async (projectId: string): Promise<void> => {
-		if (!this.clients.hasClients) {
-			return;
-		}
-		await this.enqueueNotificationPublication(projectId, async (state, notificationRevision) => {
-			const summaries = await this.collectNotificationSummariesForProject(projectId);
-			if (!this.isCurrentNotificationPublication(projectId, state)) return;
-			this.clients.broadcastToAll(
-				buildTaskNotificationMessage(projectId, notificationRevision, summaries, { replace: true }),
-			);
-		});
+		await this.enqueueNotificationReplacement(projectId);
 	};
 
 	broadcastRuntimeProjectsUpdated = async (preferredCurrentProjectId: string | null): Promise<void> => {
@@ -621,6 +636,7 @@ export class RuntimeStateHubImpl extends Disposable implements RuntimeStateHub {
 						snapshot.notificationSummariesByProject,
 						snapshot.notificationRevisionsByProject,
 						snapshot.organization,
+						snapshot.notificationCardsByProject,
 					),
 					...this.getNotificationSnapshotFields(),
 					uiPreferences: await this.uiPreferences.read(),
@@ -739,6 +755,7 @@ export class RuntimeStateHubImpl extends Disposable implements RuntimeStateHub {
 				snapshot.notificationSummariesByProject,
 				snapshot.notificationRevisionsByProject,
 				snapshot.organization,
+				snapshot.notificationCardsByProject,
 			),
 			...this.getNotificationSnapshotFields(),
 			uiPreferences: await this.uiPreferences.read(),
@@ -769,23 +786,24 @@ export class RuntimeStateHubImpl extends Disposable implements RuntimeStateHub {
 		});
 	}
 
-	private async loadInitialSnapshot(resolved: { projectId: string | null; projectPath: string | null }): Promise<{
-		currentProjectId: string | null;
-		projects: RuntimeProjectSummary[];
-		organization?: ProjectOrganization | null;
-		projectId: string | null;
-		projectPath: string | null;
-		projectState: RuntimeProjectStateResponse | null;
-		projectStateError: string | null;
-		notificationSummariesByProject: Record<string, RuntimeTaskSessionSummary[]>;
-		notificationRevisionsByProject: Record<string, number>;
-	}> {
+	private async loadInitialSnapshot(resolved: { projectId: string | null; projectPath: string | null }): Promise<
+		RuntimeNotificationSnapshotData & {
+			currentProjectId: string | null;
+			projects: RuntimeProjectSummary[];
+			organization?: ProjectOrganization | null;
+			projectId: string | null;
+			projectPath: string | null;
+			projectState: RuntimeProjectStateResponse | null;
+			projectStateError: string | null;
+			notificationRevisionsByProject: Record<string, number>;
+		}
+	> {
 		const notificationRevisionsByProject = Object.fromEntries(this.notificationRevisionsByProject);
 		if (resolved.projectId && resolved.projectPath) {
-			const [projectsPayload, projectStateResult, notificationSummariesByProject] = await Promise.all([
+			const [projectsPayload, projectStateResult, notifications] = await Promise.all([
 				this.deps.projectRegistry.buildProjectsPayload(resolved.projectId),
 				this.loadInitialProjectState(resolved.projectId),
-				this.collectNotificationSummariesByProject(),
+				this.collectNotificationSnapshotData(),
 			]);
 			const projects = projectStateResult.projectState
 				? this.mergeProjectSummaryForState(
@@ -802,14 +820,14 @@ export class RuntimeStateHubImpl extends Disposable implements RuntimeStateHub {
 				projectPath: projectStateResult.projectState?.repoPath ?? resolved.projectPath,
 				projectState: projectStateResult.projectState,
 				projectStateError: projectStateResult.projectStateError,
-				notificationSummariesByProject,
+				...notifications,
 				notificationRevisionsByProject,
 			};
 		}
 
-		const [projectsPayload, notificationSummariesByProject] = await Promise.all([
+		const [projectsPayload, notifications] = await Promise.all([
 			this.deps.projectRegistry.buildProjectsPayload(null),
-			this.collectNotificationSummariesByProject(),
+			this.collectNotificationSnapshotData(),
 		]);
 		return {
 			currentProjectId: projectsPayload.currentProjectId,
@@ -819,7 +837,7 @@ export class RuntimeStateHubImpl extends Disposable implements RuntimeStateHub {
 			projectPath: null,
 			projectState: null,
 			projectStateError: null,
-			notificationSummariesByProject,
+			...notifications,
 			notificationRevisionsByProject,
 		};
 	}
@@ -915,16 +933,21 @@ export class RuntimeStateHubImpl extends Disposable implements RuntimeStateHub {
 		return !state.disposed && this.notificationPublicationStates.get(projectId) === state;
 	}
 
+	private getNotificationPublicationState(projectId: string): RuntimeNotificationPublicationState {
+		let state = this.notificationPublicationStates.get(projectId);
+		if (!state) {
+			state = { tail: Promise.resolve(), disposed: false, pendingPublications: 0 };
+			this.notificationPublicationStates.set(projectId, state);
+		}
+		return state;
+	}
+
 	private enqueueNotificationPublication(
 		projectId: string,
 		publish: (state: RuntimeNotificationPublicationState, notificationRevision: number) => Promise<void>,
 	): Promise<void> {
-		let state = this.notificationPublicationStates.get(projectId);
-		if (!state) {
-			state = { tail: Promise.resolve(), disposed: false };
-			this.notificationPublicationStates.set(projectId, state);
-		}
-		const publicationState = state;
+		const publicationState = this.getNotificationPublicationState(projectId);
+		publicationState.pendingPublications += 1;
 		const next = publicationState.tail
 			.then(async () => {
 				if (!this.isCurrentNotificationPublication(projectId, publicationState)) return;
@@ -936,9 +959,41 @@ export class RuntimeStateHubImpl extends Disposable implements RuntimeStateHub {
 					projectId,
 					error: error instanceof Error ? error.message : String(error),
 				});
+			})
+			.finally(() => {
+				publicationState.pendingPublications -= 1;
 			});
 		publicationState.tail = next;
 		return next;
+	}
+
+	private async enqueueNotificationReplacement(projectId: string, publishedCardFingerprint?: string): Promise<void> {
+		if (!this.clients.hasClients || this.suspendedProjects.has(projectId)) return;
+		const lane = this.getNotificationPublicationState(projectId);
+		const onlyOnCardChange = publishedCardFingerprint !== undefined;
+		const matchesLastReplacement = () =>
+			onlyOnCardChange && publishedCardFingerprint === lane.lastReplacement?.fingerprint;
+		// A queued delta or replacement can change what clients have before this publication runs.
+		if (lane.pendingPublications === 0 && matchesLastReplacement()) return;
+		await this.enqueueNotificationPublication(projectId, async (state, notificationRevision) => {
+			if (!this.clients.hasClients || matchesLastReplacement()) return;
+			// The publication's board is only a change hint. Read the current board while in the
+			// ordered lane, so delayed publication enrichment cannot send old card metadata.
+			const projectSummaries = this.listProjectNotificationSummaries(projectId);
+			const { summaries, cards, board } = await this.collectNotificationDataForProject(projectId, projectSummaries);
+			if (!this.isCurrentNotificationPublication(projectId, state) || !this.clients.hasClients) return;
+			const boardCards = board && collectNotificationTaskCards(board, projectSummaries);
+			const fingerprint = boardCards && fingerprintNotificationTaskCards(boardCards);
+			if (onlyOnCardChange && fingerprint !== undefined && fingerprint === state.lastReplacement?.fingerprint)
+				return;
+			this.clients.broadcastToAll(
+				buildTaskNotificationMessage(projectId, notificationRevision, summaries, { replace: true, cards }),
+			);
+			state.lastReplacement =
+				boardCards && fingerprint !== undefined
+					? { fingerprint, cardsByTaskId: new Map(boardCards.map((card) => [card.taskId, card])) }
+					: undefined;
+		});
 	}
 
 	private async disposeNotificationPublications(projectId: string): Promise<void> {
@@ -952,12 +1007,26 @@ export class RuntimeStateHubImpl extends Disposable implements RuntimeStateHub {
 	private enqueueNotificationCatchupForClient(client: WebSocket, projectIds: readonly string[]): void {
 		for (const projectId of projectIds) {
 			void this.enqueueNotificationPublication(projectId, async (state, notificationRevision) => {
-				const summaries = await this.collectNotificationSummariesForProject(projectId);
-				if (!this.isCurrentNotificationPublication(projectId, state)) return;
+				const projectSummaries = this.listProjectNotificationSummaries(projectId);
+				const { summaries, cards, board } = await this.collectNotificationDataForProject(
+					projectId,
+					projectSummaries,
+				);
+				if (!this.isCurrentNotificationPublication(projectId, state) || client.readyState !== WebSocket.OPEN)
+					return;
 				this.sendMessage(
 					client,
-					buildTaskNotificationMessage(projectId, notificationRevision, summaries, { replace: true }),
+					buildTaskNotificationMessage(projectId, notificationRevision, summaries, { replace: true, cards }),
 				);
+				// A one-client catch-up can't establish a shared baseline, but it can make clients diverge.
+				if (
+					state.lastReplacement &&
+					(!board ||
+						fingerprintNotificationTaskCards(collectNotificationTaskCards(board, projectSummaries)) !==
+							state.lastReplacement.fingerprint)
+				) {
+					state.lastReplacement = undefined;
+				}
 			});
 		}
 	}
@@ -1052,9 +1121,19 @@ export class RuntimeStateHubImpl extends Disposable implements RuntimeStateHub {
 				return;
 			}
 			if (!this.isCurrentNotificationPublication(projectId, state)) return;
+			const cards = collectNotificationTaskCards(board, prunedSummaries);
 			this.clients.broadcastToAll(
-				buildTaskNotificationMessage(projectId, notificationRevision, prunedSummaries, { removedTaskIds }),
+				buildTaskNotificationMessage(projectId, notificationRevision, prunedSummaries, { removedTaskIds, cards }),
 			);
+			const previousCards = state.lastReplacement?.cardsByTaskId;
+			if (
+				previousCards &&
+				(cards.some((card) => JSON.stringify(card) !== JSON.stringify(previousCards.get(card.taskId))) ||
+					removedTaskIds.some((taskId) => previousCards.has(taskId)))
+			) {
+				// A delta changed what clients have. A later revert to the replacement's board must still publish.
+				state.lastReplacement = undefined;
+			}
 		} catch (error) {
 			// Board read failed — keep live notifications flowing. The next
 			// authoritative snapshot/project-state update will repair stale entries.
@@ -1069,73 +1148,51 @@ export class RuntimeStateHubImpl extends Disposable implements RuntimeStateHub {
 		}
 	}
 
-	private async collectNotificationSummariesForProject(projectId: string): Promise<RuntimeTaskSessionSummary[]> {
+	private listProjectNotificationSummaries(projectId: string): RuntimeTaskSessionSummary[] {
 		const project = this.deps.projectRegistry
 			.listManagedProjects()
 			.find((candidate) => candidate.projectId === projectId);
-		const summaries = project?.terminalManager.store.listSummaries() ?? [];
+		return project?.terminalManager.store.listSummaries() ?? [];
+	}
+
+	private async collectNotificationDataForProject(
+		projectId: string,
+		summaries = this.listProjectNotificationSummaries(projectId),
+	): Promise<RuntimeNotificationData> {
 		try {
+			// Snapshots and replacements keep the actionable filter and locked read.
 			const board = await loadProjectBoardById(projectId);
 			const summaryMap = Object.fromEntries(summaries.map((summary) => [summary.taskId, summary]));
-			return Object.values(pruneOrphanSessionsForNotification(summaryMap, board));
+			const prunedSummaries = Object.values(pruneOrphanSessionsForNotification(summaryMap, board));
+			return { summaries: prunedSummaries, cards: collectNotificationTaskCards(board, prunedSummaries), board };
 		} catch (error) {
-			// Board reads should normally succeed immediately after an authoritative mutation. If
-			// they do not, replace with the live store view rather than leaving stale
-			// browser notification entries that no longer exist server-side.
+			// On read failure keep the live store summaries, but don't assert any card identity.
 			hubLog.warn("runtime notification snapshot board reconciliation failed", {
 				projectId,
 				summaryCount: summaries.length,
 				error: error instanceof Error ? error.message : String(error),
 			});
-			return summaries;
+			return { summaries };
 		}
 	}
 
-	private async collectNotificationSummariesByProject(): Promise<Record<string, RuntimeTaskSessionSummary[]>> {
+	private async collectNotificationSnapshotData(): Promise<RuntimeNotificationSnapshotData> {
 		const managedProjects = this.deps.projectRegistry.listManagedProjects();
 		const projectEntries = await Promise.all(
-			managedProjects.map(async (project) => {
-				const summaries = project.terminalManager.store.listSummaries();
-				if (summaries.length === 0) {
-					return null;
-				}
-				// Keep connect-time notification snapshots actionable. Live deltas
-				// use a laxer filter because session delivery can race board projection
-				// publication even though both are owned by the runtime.
-				try {
-					const board = await loadProjectBoardById(project.projectId);
-					const summaryMap = Object.fromEntries(summaries.map((summary) => [summary.taskId, summary]));
-					const pruned = pruneOrphanSessionsForNotification(summaryMap, board);
-					const prunedList = Object.values(pruned);
-					return {
-						projectId: project.projectId,
-						summaries: prunedList,
-					};
-				} catch (error) {
-					// Board read failed — fall back to full list rather than
-					// silently dropping notifications.
-					hubLog.warn("initial runtime notification board reconciliation failed", {
-						projectId: project.projectId,
-						summaryCount: summaries.length,
-						error: error instanceof Error ? error.message : String(error),
-					});
-					return {
-						projectId: project.projectId,
-						summaries,
-					};
-				}
+			managedProjects.map(async ({ projectId, terminalManager }) => {
+				const summaries = terminalManager.store.listSummaries();
+				if (summaries.length === 0) return null;
+				return { projectId, ...(await this.collectNotificationDataForProject(projectId, summaries)) };
 			}),
 		);
-		const summariesByProject: Record<string, RuntimeTaskSessionSummary[]> = {};
+		const notificationSummariesByProject: Record<string, RuntimeTaskSessionSummary[]> = {};
+		const notificationCardsByProject: Record<string, RuntimeNotificationTaskCard[]> = {};
 		for (const entry of projectEntries) {
-			if (!entry) {
-				continue;
-			}
-			if (entry.summaries.length > 0) {
-				summariesByProject[entry.projectId] = entry.summaries;
-			}
+			if (!entry || entry.summaries.length === 0) continue;
+			notificationSummariesByProject[entry.projectId] = entry.summaries;
+			if (entry.cards !== undefined) notificationCardsByProject[entry.projectId] = entry.cards;
 		}
-		return summariesByProject;
+		return { notificationSummariesByProject, notificationCardsByProject };
 	}
 
 	private parseProjectId(context: unknown): string | null {

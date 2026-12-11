@@ -121,6 +121,7 @@ function cacheAuthoritativeProjectState(projectId: string, state: RuntimeProject
 interface UseProjectSyncInput {
 	currentProjectId: string | null;
 	streamedProjectState: RuntimeProjectStateResponse | null;
+	hasLiveProjectState?: boolean;
 	hasNoProjects: boolean;
 	hasReceivedSnapshot: boolean;
 	isDocumentVisible: boolean;
@@ -130,6 +131,7 @@ interface UseProjectSyncInput {
 
 interface UseProjectSyncResult {
 	boardProjectId: string | null;
+	authoritativeBoardProjectId: string | null;
 	projectPath: string | null;
 	projectGit: RuntimeGitRepositoryInfo | null;
 	isProjectMetadataPending: boolean;
@@ -147,9 +149,12 @@ interface UseProjectSyncResult {
 	applyLifecycleProjectState: (state: RuntimeProjectStateResponse) => void;
 }
 
+type ProjectStateApplySource = "live" | "preload" | "preserve";
+
 export function useProjectSync({
 	currentProjectId,
 	streamedProjectState,
+	hasLiveProjectState = true,
 	hasNoProjects,
 	hasReceivedSnapshot,
 	isDocumentVisible,
@@ -157,6 +162,7 @@ export function useProjectSync({
 	setProjectBoardSessions,
 }: UseProjectSyncInput): UseProjectSyncResult {
 	const [boardProjectId, setBoardProjectId] = useState<string | null>(null);
+	const [authoritativeBoardProjectId, setAuthoritativeBoardProjectId] = useState<string | null>(null);
 	const [projectPath, setProjectPath] = useState<string | null>(null);
 	const [projectGit, setProjectGit] = useState<RuntimeGitRepositoryInfo | null>(null);
 	const [appliedProjectId, setAppliedProjectId] = useState<string | null>(null);
@@ -277,7 +283,7 @@ export function useProjectSync({
 	}, []);
 
 	const applyProjectState = useCallback(
-		(nextProjectState: RuntimeProjectStateResponse | null) => {
+		(nextProjectState: RuntimeProjectStateResponse | null, source: ProjectStateApplySource = "preserve") => {
 			if (!nextProjectState) {
 				recordBrowserEvent(
 					"browser.project_hydration_cleared",
@@ -292,6 +298,7 @@ export function useProjectSync({
 				setStoreProjectPath(currentProjectId, null);
 				setProjectGit(null);
 				setAppliedProjectId(null);
+				setAuthoritativeBoardProjectId(null);
 				setProjectBoardSessions({
 					board: createInitialBoardData(),
 					sessions: {},
@@ -303,16 +310,17 @@ export function useProjectSync({
 				};
 				lastAuthoritativeProjectStateRef.current = null;
 				previousLocationRef.current = null;
-				return;
+				return false;
 			}
 			if (currentProjectId !== syncTargetProjectIdRef.current) {
-				return;
+				return false;
 			}
 			const lastAuthoritative = lastAuthoritativeProjectStateRef.current;
-			nextProjectState = mergeProjectStateByRevision(
-				lastAuthoritative?.projectId === currentProjectId ? lastAuthoritative.state : null,
-				nextProjectState,
-			);
+			const previousProjectState =
+				lastAuthoritative?.projectId === currentProjectId ? lastAuthoritative.state : null;
+			// A lagging live response may only contribute metadata. It does not confirm a newer displayed preload.
+			const incomingBoardIsCurrent = nextProjectState.revision >= (previousProjectState?.revision ?? 0);
+			nextProjectState = mergeProjectStateByRevision(previousProjectState, nextProjectState);
 			const previousLocation = previousLocationRef.current;
 			const unavailable = nextProjectState.availability?.status === "unavailable";
 			if (currentProjectId) {
@@ -366,7 +374,7 @@ export function useProjectSync({
 					{ incomingRevision: nextProjectState.revision },
 					{ projectId: currentProjectId ?? undefined },
 				);
-				return;
+				return false;
 			}
 			if (currentProjectId) reconcileFileEditorProjectState(currentProjectId, nextProjectState);
 			const queue = currentProjectId ? commandQueuesRef.current.get(currentProjectId) : undefined;
@@ -392,6 +400,9 @@ export function useProjectSync({
 				board: optimisticBoard,
 			});
 			setBoardProjectId(currentProjectId);
+			const appliedLiveBoard = source === "live" && incomingBoardIsCurrent;
+			if (appliedLiveBoard) setAuthoritativeBoardProjectId(currentProjectId);
+			else if (source === "preload" && applyResult.boardAction !== "skip") setAuthoritativeBoardProjectId(null);
 			if (queue && !queue.running && queue.pending.length === 0) {
 				queue.revision = nextProjectState.revision;
 			}
@@ -424,15 +435,16 @@ export function useProjectSync({
 					availability: nextProjectState.availability,
 				});
 			}
+			return appliedLiveBoard;
 		},
 		[currentProjectId, setProjectBoardSessions],
 	);
 	applyProjectStateRef.current = (state) => applyProjectState(state);
 
 	const applyLifecycleProjectState = useCallback(
-		(state: RuntimeProjectStateResponse): void => {
+		(state: RuntimeProjectStateResponse, source: ProjectStateApplySource = "preserve"): boolean => {
 			if (!currentProjectId || syncTargetProjectIdRef.current !== currentProjectId) {
-				return;
+				return false;
 			}
 			const currentVersion = authoritativeProjectVersionRef.current;
 			// A lifecycle response must remove its optimistic presentation even when
@@ -441,7 +453,7 @@ export function useProjectSync({
 			if (currentVersion.revision === null || state.revision >= currentVersion.revision) {
 				authoritativeProjectVersionRef.current = { projectId: currentProjectId, revision: null };
 			}
-			applyProjectState(state);
+			return applyProjectState(state, source);
 		},
 		[applyProjectState, currentProjectId],
 	);
@@ -463,12 +475,10 @@ export function useProjectSync({
 				) {
 					return;
 				}
-				if (options?.restoreLifecyclePresentation) {
-					applyLifecycleProjectState(refreshed);
-				} else {
-					applyProjectState(refreshed);
-				}
-				projectRefreshSuccessCountRef.current += 1;
+				const appliedLiveBoard = options?.restoreLifecyclePresentation
+					? applyLifecycleProjectState(refreshed, "live")
+					: applyProjectState(refreshed, "live");
+				if (appliedLiveBoard) projectRefreshSuccessCountRef.current += 1;
 			} catch (error) {
 				if (
 					projectRefreshRequestIdRef.current !== requestId ||
@@ -685,6 +695,7 @@ export function useProjectSync({
 			projectRefreshRequestIdRef.current += 1;
 			setIsProjectStateRefreshing(false);
 			setAppliedProjectId(null);
+			setAuthoritativeBoardProjectId(null);
 
 			const cached = restoreId ? restoreProjectBoard(restoreId) : null;
 			if (cached && restoreId) {
@@ -727,12 +738,8 @@ export function useProjectSync({
 			applyProjectState(null);
 			return;
 		}
-		if (!streamedProjectState) {
-			return;
-		}
-		// Root navigation can receive the runtime's selected project without an
-		// explicit switch. Adopt only that first authoritative selection; a reset
-		// or any established target permanently consumes this initial allowance.
+		// The first snapshot can select a project even when its board read failed.
+		// Adopt the target before getState retries so their results pass the project fence.
 		if (
 			initialProjectSelectionPendingRef.current &&
 			hasReceivedSnapshot &&
@@ -744,8 +751,15 @@ export function useProjectSync({
 			initialProjectSelectionPendingRef.current = false;
 			syncTargetProjectIdRef.current = currentProjectId;
 		}
-		applyProjectState(streamedProjectState);
-	}, [applyProjectState, currentProjectId, hasNoProjects, hasReceivedSnapshot, streamedProjectState]);
+		if (streamedProjectState) applyProjectState(streamedProjectState, hasLiveProjectState ? "live" : "preload");
+	}, [
+		applyProjectState,
+		currentProjectId,
+		hasLiveProjectState,
+		hasNoProjects,
+		hasReceivedSnapshot,
+		streamedProjectState,
+	]);
 
 	// Refetch getState only on a real trigger — a new stream snapshot
 	// generation, visibility regain, or an explicit project switch — never on
@@ -782,7 +796,10 @@ export function useProjectSync({
 	// so a flaky connection does not spam repeated error toasts.
 	useEffect(() => {
 		const needsHydration =
-			hasReceivedSnapshot && isDocumentVisible && currentProjectId !== null && isProjectMetadataPending;
+			hasReceivedSnapshot &&
+			isDocumentVisible &&
+			currentProjectId !== null &&
+			authoritativeBoardProjectId !== currentProjectId;
 		if (!needsHydration) {
 			hydrationRetryAttemptRef.current = 0;
 			hydrationRetrySeriesProjectIdRef.current = null;
@@ -843,10 +860,12 @@ export function useProjectSync({
 			// pointing at a project nothing will ever clear it for again.
 			setSelectedProjectHydrating(null);
 		};
-	}, [currentProjectId, hasReceivedSnapshot, isDocumentVisible, isProjectMetadataPending, refreshProjectState]);
+	}, [authoritativeBoardProjectId, currentProjectId, hasReceivedSnapshot, isDocumentVisible, refreshProjectState]);
 
 	return {
 		boardProjectId,
+		authoritativeBoardProjectId:
+			currentProjectId === authoritativeBoardProjectId ? authoritativeBoardProjectId : null,
 		projectPath,
 		projectGit,
 		isProjectMetadataPending,

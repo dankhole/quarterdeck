@@ -9,22 +9,20 @@ import {
 import { getRuntimeEnvironment } from "@/runtime/runtime-environment";
 import type { RuntimeProjectNotificationStateMap } from "@/runtime/runtime-notification-projects";
 import {
-	type DesktopNotificationTarget,
-	desktopNotificationTargetSchema,
 	desktopProjectOpenRequestSchema,
 	desktopQuitPreflightRequestSchema,
 } from "../../../../src/shared/desktop-bridge-contract";
 import {
 	type DesktopAppHandlers,
-	type DesktopNotificationNavigationContext,
 	deriveAppCommandAvailability,
 	deriveDesktopFrontendStatus,
 	dispatchDesktopAppCommand,
-	resolveDesktopNotificationNavigation,
+	parseDesktopNotificationTarget,
 	resolveDesktopQuitPreflight,
 } from "./desktop-app";
 import { getDesktopProtectedDraftLabels } from "./desktop-draft-protection";
 import { DesktopTransitionFreeze } from "./desktop-transition-freeze";
+import type { TaskNavigationTarget } from "./task-navigation";
 
 export interface UseDesktopAppInput {
 	handlers: DesktopAppHandlers;
@@ -32,10 +30,9 @@ export interface UseDesktopAppInput {
 	runtimeConnected: boolean;
 	selectedTask?: boolean;
 	onboarding?: boolean;
-	notificationNavigation?: DesktopNotificationNavigationContext & {
-		selectProject: (projectId: string) => void;
-		selectTask: (taskId: string) => void;
-	};
+	currentProjectId?: string | null;
+	onNotificationTarget?: (target: TaskNavigationTarget) => void;
+	onTransitionSealed?: () => void;
 	notificationProjects: RuntimeProjectNotificationStateMap;
 	/** Open task draft editors require their ordinary save or cancel flow. */
 	taskDraftCount: number;
@@ -55,8 +52,6 @@ export function useDesktopApp(input: UseDesktopAppInput): boolean {
 	);
 	const [frozen, setFrozen] = useState(false);
 	const latest = useRef(input);
-	// An intent awaiting the existing project/board hydration owners; never a second navigation state.
-	const pendingNotification = useRef<DesktopNotificationTarget | null>(null);
 	latest.current = input;
 	useEffect(() => {
 		const environment = getRuntimeEnvironment();
@@ -104,28 +99,10 @@ export function useDesktopApp(input: UseDesktopAppInput): boolean {
 			if (canNavigate()) void latest.current.openProjectByPath?.(parsed.data.projectPath, canNavigate);
 		});
 		const offNotification = bridge?.onNotificationTarget?.((target) => {
-			pendingNotification.current = null;
 			const current = latest.current;
-			const context = current.notificationNavigation;
-			if (freeze.active || current.onboarding || !context) return;
-			const decision = resolveDesktopNotificationNavigation(
-				target,
-				environment.runtimeGeneration,
-				context,
-				current.runtimeConnected,
-				current.taskDraftCount,
-			);
-			if (decision.kind === "blocked") {
-				showAppToast({
-					intent: "warning",
-					message: "Save or cancel your task draft before opening this notification.",
-					timeout: 6_000,
-				});
-			} else if (decision.kind === "project" || decision.kind === "wait") {
-				pendingNotification.current = desktopNotificationTargetSchema.parse(target);
-				if (decision.kind === "project") context.selectProject(decision.projectId);
-			} else if (decision.kind === "task") context.selectTask(decision.taskId);
-			else if (decision.kind === "home") current.handlers.navigate("home");
+			if (freeze.active || current.onboarding || !current.runtimeConnected) return;
+			const request = parseDesktopNotificationTarget(target, environment.runtimeGeneration);
+			if (request) current.onNotificationTarget?.(request);
 		});
 		const offPreflight = bridge?.onQuitPreflight?.((request) => {
 			const current = latest.current;
@@ -142,7 +119,7 @@ export function useDesktopApp(input: UseDesktopAppInput): boolean {
 			const parsed = desktopQuitPreflightRequestSchema.safeParse(request);
 			if (response.decision === "ready" && parsed.success && !freeze.seal(parsed.data))
 				response.decision = "blocked";
-			if (freeze.active) pendingNotification.current = null;
+			if (freeze.active) current.onTransitionSealed?.();
 			if (!recovery.ready)
 				showAppToast({
 					intent: "warning",
@@ -169,7 +146,6 @@ export function useDesktopApp(input: UseDesktopAppInput): boolean {
 		const offRelease = bridge?.onPreflightReleased?.((release) => freeze.acceptRelease(release));
 		return () => {
 			subscribed = false;
-			pendingNotification.current = null;
 			bridge?.publishCommandAvailability?.({
 				runtimeGeneration: environment.runtimeGeneration,
 				runtimeConnected: false,
@@ -183,65 +159,11 @@ export function useDesktopApp(input: UseDesktopAppInput): boolean {
 			freeze.release();
 		};
 	}, []);
-	const notification = input.notificationNavigation;
-	const projectKey = notification?.projectIds.join(",");
-	const taskKey = notification?.taskIds.join(",");
-	useEffect(() => {
-		const target = pendingNotification.current;
-		const context = latest.current.notificationNavigation;
-		if (!target || !context) return;
-		if (
-			frozen ||
-			!latest.current.runtimeConnected ||
-			latest.current.onboarding ||
-			(context.navigationProjectId !== target.projectId && context.currentProjectId !== target.projectId)
-		) {
-			pendingNotification.current = null;
-			return;
-		}
-		const decision = resolveDesktopNotificationNavigation(
-			target,
-			target.runtimeGeneration,
-			context,
-			latest.current.runtimeConnected,
-			latest.current.taskDraftCount,
-		);
-		if (decision.kind === "project" || decision.kind === "wait") return;
-		// The existing task navigation owner clears selection in its project-switch effect.
-		// Consume this intent after that commit, then recheck the latest hydrated board.
-		queueMicrotask(() => {
-			if (pendingNotification.current !== target) return;
-			pendingNotification.current = null;
-			const current = latest.current;
-			const navigation = current.notificationNavigation;
-			if (!navigation || current.onboarding) return;
-			const next = resolveDesktopNotificationNavigation(
-				target,
-				target.runtimeGeneration,
-				navigation,
-				current.runtimeConnected,
-				current.taskDraftCount,
-			);
-			if (next.kind === "task") navigation.selectTask(next.taskId);
-			else if (next.kind === "home") current.handlers.navigate("home");
-		});
-	}, [
-		notification?.currentProjectId,
-		notification?.boardProjectId,
-		notification?.navigationProjectId,
-		notification?.isProjectSwitching,
-		projectKey,
-		taskKey,
-		input.runtimeConnected,
-		input.onboarding,
-		input.taskDraftCount,
-		frozen,
-	]);
 	useEffect(() => {
 		window.quarterdeckDesktop?.reportNotificationContext?.({
-			currentProjectId: input.runtimeConnected ? (notification?.currentProjectId ?? null) : null,
+			currentProjectId: input.runtimeConnected ? (input.currentProjectId ?? null) : null,
 		});
-	}, [notification?.currentProjectId, input.runtimeConnected]);
+	}, [input.currentProjectId, input.runtimeConnected]);
 	const commands = deriveAppCommandAvailability({
 		...input,
 		selectedTask: input.selectedTask ?? false,

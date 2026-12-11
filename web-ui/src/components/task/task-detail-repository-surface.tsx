@@ -137,6 +137,8 @@ export function TaskDetailRepositorySurface({
 					board={repositoryState.board}
 					pendingCompareNavigation={repositoryState.pendingCompareNavigation}
 					onCompareNavigationConsumed={repositoryState.onCompareNavigationConsumed}
+					pendingUncommittedNavigation={repositoryState.pendingUncommittedNavigation}
+					onUncommittedNavigationConsumed={repositoryState.onUncommittedNavigationConsumed}
 					pendingFileNavigation={repositoryState.pendingFileNavigation}
 					onFileNavigationConsumed={repositoryState.onFileNavigationConsumed}
 					navigateToFile={repositoryState.navigateToFile}

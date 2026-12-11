@@ -17,13 +17,9 @@ import { CardDetailView, TaskInlineCreateCard } from "@/components/task";
 import { DetailToolbar } from "@/components/terminal";
 import { createInitialBoardData } from "@/data/board-data";
 import { updateBrowserSnapshotContext } from "@/diagnostics";
-import {
-	useAppActionModels,
-	useAppSideEffects,
-	useDesktopApp,
-	useHomeSidePanelResize,
-	useNavbarState,
-} from "@/hooks/app";
+import { useAppActionModels, useAppSideEffects, useHomeSidePanelResize, useNavbarState } from "@/hooks/app";
+import { createTaskNavigationStore, type TaskNavigationStore } from "@/hooks/app/task-navigation-store";
+import { useAppTaskNavigation } from "@/hooks/app/use-app-task-navigation";
 import { usePromptShortcuts } from "@/hooks/board";
 import { useFileEditorDirtyUnloadGuard } from "@/hooks/git";
 import { useProjectUiState } from "@/hooks/project";
@@ -33,6 +29,7 @@ import { useTerminalConfigSync } from "@/hooks/terminal";
 import { BoardProvider, useBoardContext } from "@/providers/board-provider";
 import { DialogProvider, useDialogContext } from "@/providers/dialog-provider";
 import { GitProvider, useGitContext } from "@/providers/git-provider";
+import { InboxProvider, useInboxContext } from "@/providers/inbox-provider";
 import { InteractionsProvider, useInteractionsContext } from "@/providers/interactions-provider";
 import {
 	ProjectProvider,
@@ -71,6 +68,7 @@ function LayoutResetBridge({ resetToDefaults }: { resetToDefaults: () => void })
 
 interface AppContentProps {
 	searchOverlayResetRef: React.MutableRefObject<() => void>;
+	taskNavigation: TaskNavigationStore;
 }
 
 // ---------------------------------------------------------------------------
@@ -115,14 +113,13 @@ function AppInner(): ReactElement {
 	);
 
 	const searchOverlayResetRef = useRef<() => void>(() => {});
-
-	const handleProjectSwitchStart = useCallback(() => {
-		searchOverlayResetRef.current();
-	}, []);
+	const [taskNavigation] = useState(createTaskNavigationStore);
+	const handleProjectSwitchStart = useCallback(() => searchOverlayResetRef.current(), []);
 
 	return (
 		<ProjectProvider
 			onProjectSwitchStart={handleProjectSwitchStart}
+			cancelTaskNavigation={taskNavigation.cancel}
 			projectBoardSessionsRef={projectBoardSessionsRef}
 			setProjectBoardSessions={setProjectBoardSessions}
 		>
@@ -130,12 +127,17 @@ function AppInner(): ReactElement {
 			<AppRuntimeBoundary>
 				<BoardProvider board={board} sessions={sessions} setSessions={setSessions}>
 					<TaskEditorProvider>
-						<SurfaceNavigationProvider>
+						<SurfaceNavigationProvider taskNavigation={taskNavigation}>
 							<GitProvider>
 								<TerminalProvider>
 									<InteractionsProvider>
 										<DialogProvider>
-											<AppContent searchOverlayResetRef={searchOverlayResetRef} />
+											<InboxProvider>
+												<AppContent
+													searchOverlayResetRef={searchOverlayResetRef}
+													taskNavigation={taskNavigation}
+												/>
+											</InboxProvider>
 										</DialogProvider>
 									</InteractionsProvider>
 								</TerminalProvider>
@@ -153,7 +155,7 @@ function AppInner(): ReactElement {
 // Reads from the provider contexts, runs side-effect hooks, renders all JSX.
 // ---------------------------------------------------------------------------
 
-function AppContent({ searchOverlayResetRef }: AppContentProps): ReactElement {
+function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps): ReactElement {
 	const projectNavigation = useProjectNavigationContext();
 	const isProjectUnavailable = projectNavigation.currentProjectAvailability?.status === "unavailable";
 	const projectStream = useProjectRuntimeStreamContext();
@@ -162,14 +164,14 @@ function AppContent({ searchOverlayResetRef }: AppContentProps): ReactElement {
 	const projectRuntime = useProjectRuntimeContext();
 	const boardContext = useBoardContext();
 	const taskEditorContext = useTaskEditorContext();
-	const { selectedTaskId, selectedCard, setSelectedTaskId, sendTaskSessionInput, isAwaitingProjectSnapshot } =
-		boardContext;
+	const { selectedTaskId, selectedCard, sendTaskSessionInput, isAwaitingProjectSnapshot } = boardContext;
 	const { taskEditor, createTaskBranchOptions, canStartEditedTask, canChangeEditedTaskBaseRef } = taskEditorContext;
 	const git = useGitContext();
 	const navigation = useSurfaceNavigationContext();
 	const terminal = useTerminalContext();
 	const interactions = useInteractionsContext();
 	const dialog = useDialogContext();
+	const { attentionCount, hasUrgent } = useInboxContext();
 
 	useEffect(() => {
 		updateBrowserSnapshotContext({ activeTaskId: selectedTaskId });
@@ -225,9 +227,7 @@ function AppContent({ searchOverlayResetRef }: AppContentProps): ReactElement {
 		if (!isProjectUnavailable) return;
 		setIsFileFinderOpen(false);
 		setIsTextSearchOpen(false);
-		navigation.setMainView("home", { setSelectedTaskId });
-		navigation.closeGitHistory();
-	}, [isProjectUnavailable, navigation.setMainView, navigation.closeGitHistory, setSelectedTaskId]);
+	}, [isProjectUnavailable]);
 
 	const handleSearchFileSelect = useCallback(
 		(filePath: string, lineNumber?: number) => {
@@ -254,15 +254,11 @@ function AppContent({ searchOverlayResetRef }: AppContentProps): ReactElement {
 		projectNavigation,
 		projectStream,
 		projectSync,
-		projectRuntime,
 		board: boardContext,
 		taskEditor: taskEditorContext,
 		git,
-		navigation,
 		terminal,
 		dialog,
-		handleToggleFileFinder,
-		handleToggleTextSearch,
 	});
 
 	const { runningShortcutLabel, handleSelectShortcutLabel, handleRunShortcut, handleCreateShortcut } =
@@ -297,11 +293,13 @@ function AppContent({ searchOverlayResetRef }: AppContentProps): ReactElement {
 		handleMainViewChange,
 		handleCardSelectWithFocus,
 		handleCardDoubleClick,
+		handleOpenTaskTerminal,
 		handleBack,
 		projectsBadgeColor,
-		boardBadgeColor,
+		tasksBadgeColor,
 		detailSession,
 	} = useAppActionModels({
+		taskNavigation,
 		projectNavigation,
 		projectNotifications,
 		projectRuntime,
@@ -310,47 +308,14 @@ function AppContent({ searchOverlayResetRef }: AppContentProps): ReactElement {
 		interactions,
 	});
 
-	const isDesktopTransitionFrozen = useDesktopApp({
-		openProjectByPath: projectNavigation.handleOpenProjectByPath,
-		handlers: {
-			settings: dialog.handleOpenSettings,
-			diagnostics: dialog.diagnostics.openPanel,
-			newTask: taskEditorContext.taskEditor.handleOpenCreateTask,
-			openProject: () => {
-				void projectNavigation.handleAddProject();
-			},
-			navigate: handleMainViewChange,
-			fileFinder: handleToggleFileFinder,
-			textSearch: handleToggleTextSearch,
-			toggleShell: selectedCard ? terminal.handleToggleDetailTerminal : terminal.handleToggleHomeTerminal,
-		},
-		projectActionsEnabled: !isProjectUnavailable && Boolean(projectNavigation.currentProjectId),
-		selectedTask: selectedCard !== null,
-		onboarding: projectRuntime.isStartupOnboardingDialogOpen,
-		notificationNavigation: {
-			currentProjectId: projectNavigation.currentProjectId,
-			navigationProjectId: projectNavigation.navigationCurrentProjectId,
-			boardProjectId: projectSync.boardProjectId,
-			projectIds: projectNavigation.projects
-				.filter((project) => project.availability?.status !== "unavailable")
-				.map((project) => project.id),
-			taskIds: boardContext.board.columns.flatMap((column) => column.cards.map((card) => card.id)),
-			isProjectSwitching: projectNavigation.isProjectSwitching,
-			selectProject: projectNavigation.handleSelectProject,
-			selectTask: handleCardSelectWithFocus,
-		},
-		runtimeConnected:
-			projectStream.hasReceivedSnapshot &&
-			!projectStream.isRuntimeDisconnected &&
-			!projectRuntime.isQuarterdeckAccessBlocked,
-		notificationProjects: projectNotifications.notificationProjects,
-		taskDraftCount:
-			Number(taskEditorContext.taskEditor.editingTaskId !== null) +
-			Number(
-				taskEditorContext.taskEditor.isInlineTaskCreateOpen &&
-					(taskEditorContext.taskEditor.newTaskPrompt.length > 0 ||
-						taskEditorContext.taskEditor.newTaskImages.length > 0),
-			),
+	const { isDesktopTransitionFrozen, handleOpenInboxEntry } = useAppTaskNavigation({
+		taskNavigation,
+		worktreeSnapshot: selectedTaskWorktreeSnapshot,
+		handleMainViewChange,
+		handleCardSelectWithFocus,
+		handleOpenTaskTerminal,
+		handleToggleFileFinder,
+		handleToggleTextSearch,
 	});
 
 	const { sidebarAreaRef, homeSidePanelPercent, handleHomeSidePanelSeparatorMouseDown } = useHomeSidePanelResize({
@@ -485,7 +450,9 @@ function AppContent({ searchOverlayResetRef }: AppContentProps): ReactElement {
 									: false
 							}
 							projectsBadgeColor={projectsBadgeColor}
-							boardBadgeColor={selectedCard ? boardBadgeColor : undefined}
+							tasksBadgeColor={selectedCard ? tasksBadgeColor : undefined}
+							inboxAttentionCount={attentionCount}
+							inboxHasUrgent={hasUrgent}
 						/>
 
 						{!isProjectUnavailable && navigation.sidebar === "commit" && !selectedCard ? (
@@ -532,9 +499,7 @@ function AppContent({ searchOverlayResetRef }: AppContentProps): ReactElement {
 										isLoadingProjects={isProjectListLoading}
 										currentProjectId={projectNavigation.navigationCurrentProjectId}
 										removingProjectId={projectNavigation.removingProjectId}
-										onSelectProject={(projectId) => {
-											void projectNavigation.handleSelectProject(projectId);
-										}}
+										onSelectProject={projectNavigation.handleSelectProject}
 										onPreloadProject={projectNavigation.handlePreloadProject}
 										onRemoveProject={projectNavigation.handleRemoveProject}
 										organization={projectNavigation.organization}
@@ -568,6 +533,7 @@ function AppContent({ searchOverlayResetRef }: AppContentProps): ReactElement {
 								mainView: navigation.mainView,
 								sidebar: navigation.sidebar,
 								topBar,
+								onOpenInboxEntry: handleOpenInboxEntry,
 								sidePanelRatio: navigation.sidePanelRatio,
 								setSidePanelRatio: navigation.setSidePanelRatio,
 							}}
@@ -607,7 +573,7 @@ function AppContent({ searchOverlayResetRef }: AppContentProps): ReactElement {
 								fileEditorAutosaveMode:
 									projectRuntime.runtimeProjectConfig?.fileEditorAutosaveMode ??
 									CONFIG_DEFAULTS.fileEditorAutosaveMode,
-								onDeselectTask: () => setSelectedTaskId(null),
+								onDeselectTask: handleBack,
 							}}
 							terminalProps={{
 								workspace: terminal.taskWorkspace,
@@ -625,6 +591,8 @@ function AppContent({ searchOverlayResetRef }: AppContentProps): ReactElement {
 					) : (
 						<HomeView
 							topBar={topBar}
+							onOpenInboxEntry={handleOpenInboxEntry}
+							onSelectTask={handleCardSelectWithFocus}
 							shouldShowProjectLoadingState={shouldShowProjectLoadingState}
 							editingTaskId={editingTaskId}
 							inlineTaskEditor={inlineTaskEditor}

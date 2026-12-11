@@ -54,6 +54,8 @@ vi.mock("@/components/git/panels/file-tree-panel", () => ({
 	FileTreePanel: () => <div data-testid="file-tree-panel" />,
 }));
 
+vi.mock("@/components/inbox/inbox-view", () => ({ InboxView: () => <div>Inbox main view</div> }));
+
 vi.mock("@/resize/resizable-bottom-pane", () => ({
 	ResizableBottomPane: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
@@ -120,6 +122,7 @@ const newRequiredProps = {
 		mainView: "terminal" as const,
 		sidebar: "task_column" as const,
 		topBar: <div data-testid="top-bar" />,
+		onOpenInboxEntry: () => true,
 		sidePanelRatio: 0.25,
 		setSidePanelRatio: () => {},
 	},
@@ -357,17 +360,20 @@ const noopSurfaceNavigationContext: SurfaceNavigationContextValue = {
 	pendingCompareNavigation: null,
 	pendingFileNavigation: null,
 	openGitCompare: () => {},
+	openTaskGitReview: () => {},
+	pendingUncommittedNavigation: false,
+	clearPendingUncommittedNavigation: () => {},
 	clearPendingCompareNavigation: () => {},
 	navigateToFile: () => {},
 	clearPendingFileNavigation: () => {},
 	navigateToGitView: () => {},
 	activeFileSearchScope: { taskId: null },
 	setActiveFileSearchScope: () => {},
-	mainView: "home",
+	mainView: "board",
 	sidebar: null,
 	setMainView: () => {},
 	toggleSidebar: () => {},
-	visualMainView: "home",
+	visualMainView: "board",
 	visualSidebar: null,
 	sidePanelRatio: 0.15,
 	setSidePanelRatio: () => {},
@@ -474,6 +480,22 @@ describe("CardDetailView", () => {
 
 		// Browser normalizes "30.0%" to "30%"
 		expect(requireSidePanel(container).style.flex).toBe("0 0 30%");
+	});
+
+	it("renders Inbox within task detail without dropping the Tasks panel", async () => {
+		await act(async () =>
+			renderWithProviders(
+				root,
+				<CardDetailView
+					selection={createSelection()}
+					currentProjectId="project-1"
+					{...newRequiredProps}
+					layoutProps={{ ...newRequiredProps.layoutProps, mainView: "inbox" }}
+				/>,
+			),
+		);
+		expect(container.textContent).toContain("Inbox main view");
+		expect(container.contains(requireSidePanel(container))).toBe(true);
 	});
 
 	it("fires setSidePanelRatio on resize drag", async () => {

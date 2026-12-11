@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
 
 import type { CardSelection } from "@/types";
+import { isMacPlatform } from "@/utils/platform";
 import { deriveAppCommandAvailability } from "./desktop-app";
 
 interface UseAppHotkeysInput {
@@ -11,9 +12,11 @@ interface UseAppHotkeysInput {
 	currentProjectId: string | null;
 	runtimeConnected?: boolean;
 	onboarding?: boolean;
+	frozen?: boolean;
 	handleOpenCreateTask: () => void;
 	handleToggleFileFinder: () => void;
 	handleToggleTextSearch: () => void;
+	handleNextWaitingAgent: () => void;
 }
 
 export function useAppHotkeys({
@@ -23,9 +26,11 @@ export function useAppHotkeys({
 	currentProjectId,
 	runtimeConnected = true,
 	onboarding = false,
+	frozen = false,
 	handleOpenCreateTask,
 	handleToggleFileFinder,
 	handleToggleTextSearch,
+	handleNextWaitingAgent,
 }: UseAppHotkeysInput): void {
 	// Electron menu accelerators deliver typed commands, independently of the focused input.
 	// Keep a single owner even if a renderer key event also reaches React's hotkey listener.
@@ -33,33 +38,42 @@ export function useAppHotkeys({
 	const commands = deriveAppCommandAvailability({
 		runtimeConnected,
 		onboarding,
+		frozen,
 		projectActionsEnabled: canUseProjectActions && currentProjectId !== null,
 		selectedTask: selectedCard !== null,
 	});
 	const projectCommandsEnabled = commands.includes("toggle-shell");
 	const createTaskEnabled = commands.includes("new-task") && canUseCreateTaskShortcut;
+	const nextWaitingEnabled = commands.includes("next-waiting-agent");
 	useEffect(() => {
-		if (nativeCommands || !createTaskEnabled) return;
+		if (nativeCommands || (!createTaskEnabled && !nextWaitingEnabled)) return;
 		const onKeyDown = (event: KeyboardEvent) => {
-			if (
-				event.defaultPrevented ||
-				event.isComposing ||
-				!event.altKey ||
-				event.ctrlKey ||
-				event.metaKey ||
-				event.shiftKey ||
-				event.getModifierState("AltGraph") ||
-				event.code !== "KeyC"
-			)
-				return;
+			if (event.defaultPrevented || event.isComposing || event.getModifierState("AltGraph")) return;
+			const nextWaiting =
+				nextWaitingEnabled &&
+				event.code === "KeyJ" &&
+				event.shiftKey &&
+				!event.altKey &&
+				(isMacPlatform ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey);
+			const createTask =
+				createTaskEnabled &&
+				event.code === "KeyC" &&
+				event.altKey &&
+				!event.ctrlKey &&
+				!event.metaKey &&
+				!event.shiftKey;
+			if (!nextWaiting && !createTask) return;
 			event.preventDefault();
 			event.stopPropagation();
-			if (!event.repeat) handleOpenCreateTask();
+			if (!event.repeat) {
+				if (nextWaiting) handleNextWaitingAgent();
+				else handleOpenCreateTask();
+			}
 		};
-		// Capture before xterm encodes Alt+C as terminal input. Use code because Option+C produces ç on macOS.
+		// Capture before xterm encodes these keys. Use code because Option+C produces ç on macOS.
 		document.addEventListener("keydown", onKeyDown, true);
 		return () => document.removeEventListener("keydown", onKeyDown, true);
-	}, [nativeCommands, createTaskEnabled, handleOpenCreateTask]);
+	}, [nativeCommands, createTaskEnabled, nextWaitingEnabled, handleOpenCreateTask, handleNextWaitingAgent]);
 
 	useHotkeys(
 		"mod+p",

@@ -12,8 +12,13 @@ import { LocalStorageKey, readLocalStorageItem, writeLocalStorageItem } from "@/
 
 // --- New dual-selection types ---
 
-export type MainViewId = "home" | "terminal" | "files" | "git";
+export type MainViewId = "inbox" | "board" | "terminal" | "files" | "git";
 export type SidebarId = "projects" | "task_column" | "commit";
+
+export type SetMainView = (
+	view: MainViewId,
+	options?: { setSelectedTaskId?: (id: string | null) => void; showTasks?: boolean },
+) => void;
 
 const SIDE_PANEL_RATIO_PREFERENCE: ResizeNumberPreference = {
 	key: LocalStorageKey.DetailSidePanelRatio,
@@ -22,23 +27,6 @@ const SIDE_PANEL_RATIO_PREFERENCE: ResizeNumberPreference = {
 };
 
 // --- localStorage loaders / persisters (migration-aware) ---
-
-/**
- * Load mainView from localStorage with migration from old single-tab model.
- * Old `DetailActivePanel` values map to: home→home, projects→home, task_column→terminal,
- * changes→terminal, files→files, ""→home.
- */
-export function loadMainView(): MainViewId {
-	const stored = readLocalStorageItem(LocalStorageKey.DetailMainView);
-	if (stored === "home" || stored === "terminal" || stored === "files" || stored === "git") return stored;
-	if (stored === "changes") return "git"; // Old sidebar value → new main view
-
-	// Migration: read old key
-	const legacy = readLocalStorageItem(LocalStorageKey.DetailActivePanel);
-	if (legacy === "task_column" || legacy === "changes") return "terminal";
-	if (legacy === "files") return "files";
-	return "home"; // default for new installs and all other legacy values
-}
 
 function persistMainView(view: MainViewId): MainViewId {
 	writeLocalStorageItem(LocalStorageKey.DetailMainView, view);
@@ -88,14 +76,14 @@ function persistLastSidebarTab(tab: SidebarId): SidebarId {
 
 export function useCardDetailLayout({
 	selectedTaskId,
-	isProjectSwitching,
+	projectSwitchCount,
 }: {
 	selectedTaskId: string | null;
-	isProjectSwitching: boolean;
+	projectSwitchCount: number;
 }): {
 	mainView: MainViewId;
 	sidebar: SidebarId | null;
-	setMainView: (view: MainViewId, callbacks?: { setSelectedTaskId?: (id: string | null) => void }) => void;
+	setMainView: SetMainView;
 	toggleSidebar: (id: SidebarId) => void;
 	visualMainView: MainViewId;
 	visualSidebar: SidebarId | null;
@@ -104,9 +92,8 @@ export function useCardDetailLayout({
 	setSidePanelRatio: (ratio: number) => void;
 	resetToDefaults: () => void;
 } {
-	// Always start on home+projects — view state is transient, not worth restoring across tab reopens.
-	// localStorage is still written (for within-session auto-coupling) but not read on mount.
-	const [mainView, setMainViewState] = useState<MainViewId>("home");
+	// Navigation is transient: always start on Inbox + Projects, regardless of old saved values.
+	const [mainView, setMainViewState] = useState<MainViewId>("inbox");
 	const [sidebar, setSidebarState] = useState<SidebarId | null>("projects");
 	const [lastSidebarTab, setLastSidebarTabState] = useState<SidebarId>(loadLastSidebarTab);
 	usePreferenceStorageEffect(LocalStorageKey.DetailLastSidebarTab, () => setLastSidebarTabState(loadLastSidebarTab()));
@@ -130,27 +117,37 @@ export function useCardDetailLayout({
 	// Tracks sidebar that was auto-collapsed when switching to files/git,
 	// so it can be restored when switching back to terminal.
 	const sidebarBeforeAutoCollapseRef = useRef<SidebarId | null>(null);
+	const showTasks = useCallback(() => {
+		sidebarBeforeAutoCollapseRef.current = null;
+		setSidebarPersist("task_column");
+		setLastSidebarTab("task_column");
+	}, [setSidebarPersist, setLastSidebarTab]);
 
 	/**
 	 * Set the main view. Auto-coupling rules:
-	 * - "home" → also sets sidebar to "projects" and deselects the task.
+	 * - "inbox" → leaves task selection and sidebar unchanged.
+	 * - "board" → also sets sidebar to "projects" and deselects the task.
 	 * - "files" / "git" → collapse non-Commit sidebars (integrated tree replaces them).
 	 *   Remembers the collapsed sidebar for restoration.
 	 * - "terminal" → restores sidebar if it was auto-collapsed by a previous view switch.
 	 */
-	const setMainView = useCallback(
-		(view: MainViewId, callbacks?: { setSelectedTaskId?: (id: string | null) => void }) => {
+	const setMainView = useCallback<SetMainView>(
+		(view, options) => {
 			setMainViewPersist(view);
-			if (view === "home") {
+			if (view === "board") {
 				setSidebarPersist("projects");
 				sidebarBeforeAutoCollapseRef.current = null;
-				callbacks?.setSelectedTaskId?.(null);
+				options?.setSelectedTaskId?.(null);
 			} else if ((view === "files" || view === "git") && sidebarRef.current !== "commit") {
 				if (sidebarRef.current !== null) {
 					sidebarBeforeAutoCollapseRef.current = sidebarRef.current;
 				}
 				setSidebarPersist(null);
 			} else if (view === "terminal") {
+				if (options?.showTasks) {
+					showTasks();
+					return;
+				}
 				const savedSidebar = sidebarBeforeAutoCollapseRef.current;
 				if (savedSidebar && sidebarRef.current === null) {
 					setSidebarPersist(savedSidebar);
@@ -158,7 +155,7 @@ export function useCardDetailLayout({
 				sidebarBeforeAutoCollapseRef.current = null;
 			}
 		},
-		[setMainViewPersist, setSidebarPersist],
+		[setMainViewPersist, setSidebarPersist, showTasks],
 	);
 
 	/**
@@ -200,35 +197,32 @@ export function useCardDetailLayout({
 		const currentMainView = mainViewRef.current;
 
 		if (selectedTaskId) {
-			// Task selected: switch to terminal + task_column from home.
-			// From terminal, files, or git view: keep current state (all work with task context).
-			if (currentMainView === "home") {
+			// From Terminal, Files, or Git, keep the current layout.
+			if (currentMainView === "inbox" || currentMainView === "board") {
 				setMainViewPersist("terminal");
-				setSidebarPersist("task_column");
-				setLastSidebarTab("task_column");
+				showTasks();
 			}
-			// else: already on terminal/files/git — leave mainView and sidebar as-is
 		} else {
-			// Terminal needs a task — fall back to home.
+			// Terminal needs a task — fall back to Board.
 			if (currentMainView === "terminal") {
-				setMainViewPersist("home");
+				setMainViewPersist("board");
 				setSidebarPersist("projects");
 			} else if (sidebarRef.current === "task_column") {
 				// Task deselected: task_column can't function without a task.
 				setSidebarPersist("projects");
 			}
 		}
-	}, [selectedTaskId, setMainViewPersist, setSidebarPersist, setLastSidebarTab]);
+	}, [selectedTaskId, setMainViewPersist, setSidebarPersist, showTasks]);
 
-	// Reset to home + projects when switching projects. The task-deselection auto-coupling
-	// above only returns to home from "terminal" — files/git views are preserved on purpose
-	// for same-project browsing. But a full project switch should always land on the board.
+	// Resolve startup URLs without changing the initial Inbox surface. Only project navigation resets it.
+	const previousSwitch = useRef(projectSwitchCount);
 	useEffect(() => {
-		if (!isProjectSwitching) return;
+		if (previousSwitch.current === projectSwitchCount) return;
+		previousSwitch.current = projectSwitchCount;
 		sidebarBeforeAutoCollapseRef.current = null;
-		setMainViewPersist("home");
+		setMainViewPersist("board");
 		setSidebarPersist("projects");
-	}, [isProjectSwitching, setMainViewPersist, setSidebarPersist]);
+	}, [projectSwitchCount, setMainViewPersist, setSidebarPersist]);
 
 	const setSidePanelRatio = useCallback((ratio: number) => {
 		setSidePanelRatioState(persistResizePreference(SIDE_PANEL_RATIO_PREFERENCE, ratio));

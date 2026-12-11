@@ -244,6 +244,8 @@ function createRepositoryState(): CardDetailViewRepositoryState {
 		onToggleGitHistory: () => {},
 		pendingCompareNavigation: null,
 		onCompareNavigationConsumed: () => {},
+		pendingUncommittedNavigation: false,
+		onUncommittedNavigationConsumed: () => {},
 		onOpenGitCompare: () => {},
 		pendingFileNavigation: null,
 		onFileNavigationConsumed: () => {},
@@ -382,6 +384,7 @@ describe("TaskDetailRepositorySurface", () => {
 								mainView,
 								sidebar: null,
 								topBar: null,
+								onOpenInboxEntry: vi.fn(() => true),
 								sidePanelRatio: 0.25,
 								setSidePanelRatio: vi.fn(),
 							}}

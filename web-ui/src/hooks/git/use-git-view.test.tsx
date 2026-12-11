@@ -157,6 +157,16 @@ describe("useGitView review owner", () => {
 		expect(latest.activeTab).toBe("uncommitted");
 	});
 
+	it("honors an explicit Inbox Uncommitted visit even when Compare is remembered", () => {
+		act(() => latest.setActiveTab("compare"));
+		act(() => root.render(null));
+		const onUncommittedNavigationConsumed = vi.fn();
+		navigation = { pendingUncommittedNavigation: true, onUncommittedNavigationConsumed };
+		render();
+		expect(latest.activeTab).toBe("uncommitted");
+		expect(onUncommittedNavigationConsumed).toHaveBeenCalledOnce();
+	});
+
 	it("retains the selected file and open inline edit after hiding and reopening the same Git surface", () => {
 		mocks.filePaths = ["first.ts", "a.ts"];
 		const task = selection("task");

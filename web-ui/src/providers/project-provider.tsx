@@ -33,6 +33,7 @@ export interface ProjectNavigationContextValue {
 	removingProjectId: UseProjectNavigationResult["removingProjectId"];
 	hasNoProjects: UseProjectNavigationResult["hasNoProjects"];
 	isProjectSwitching: UseProjectNavigationResult["isProjectSwitching"];
+	projectSwitchCount: UseProjectNavigationResult["projectSwitchCount"];
 	handleSelectProject: UseProjectNavigationResult["handleSelectProject"];
 	handlePreloadProject: UseProjectNavigationResult["handlePreloadProject"];
 	handleAddProject: UseProjectNavigationResult["handleAddProject"];
@@ -58,9 +59,11 @@ export interface ProjectRuntimeStreamContextValue {
 	streamError: UseProjectNavigationResult["streamError"];
 	isRuntimeDisconnected: UseProjectNavigationResult["isRuntimeDisconnected"];
 	hasReceivedSnapshot: UseProjectNavigationResult["hasReceivedSnapshot"];
+	isRuntimeReady: UseProjectNavigationResult["isRuntimeReady"];
 }
 
 export interface ProjectNotificationContextValue {
+	/** Project-scoped notification sessions and their board card metadata. */
 	notificationProjects: RuntimeProjectNotificationStateMap;
 	needsInputByProject: Record<string, number>;
 	errorByProject: Record<string, number>;
@@ -70,6 +73,8 @@ export interface ProjectNotificationContextValue {
 
 export interface ProjectSyncContextValue {
 	boardProjectId: string | null;
+	/** A live state for this project has been applied, not only displayed from a preload or cache. */
+	authoritativeBoardProjectId: string | null;
 	projectPath: string | null;
 	projectGit: RuntimeGitRepositoryInfo | null;
 	refreshProjectState: (options?: {
@@ -138,6 +143,7 @@ export function useProjectSyncContext(): ProjectSyncContextValue {
 
 export interface ProjectProviderProps {
 	onProjectSwitchStart: () => void;
+	cancelTaskNavigation?: () => void;
 	projectBoardSessionsRef: MutableRefObject<{
 		board: BoardData;
 		sessions: Record<string, RuntimeTaskSessionSummary>;
@@ -153,6 +159,7 @@ export interface ProjectProviderProps {
 
 export function ProjectProvider({
 	onProjectSwitchStart,
+	cancelTaskNavigation,
 	projectBoardSessionsRef,
 	setProjectBoardSessions,
 	children,
@@ -169,10 +176,13 @@ export function ProjectProvider({
 		streamError,
 		isRuntimeDisconnected,
 		hasReceivedSnapshot,
+		isRuntimeReady,
+		hasLiveProjectState,
 		navigationCurrentProjectId,
 		removingProjectId,
 		hasNoProjects,
 		isProjectSwitching,
+		projectSwitchCount,
 		handleSelectProject,
 		handlePreloadProject,
 		handleAddProject,
@@ -192,6 +202,7 @@ export function ProjectProvider({
 		resetProjectNavigationState,
 	} = useProjectNavigation({
 		onProjectSwitchStart,
+		cancelTaskNavigation,
 	});
 
 	const notificationProjection = useMemo(
@@ -203,6 +214,7 @@ export function ProjectProvider({
 
 	const {
 		boardProjectId,
+		authoritativeBoardProjectId,
 		projectPath,
 		projectGit,
 		isProjectMetadataPending,
@@ -218,6 +230,7 @@ export function ProjectProvider({
 	} = useProjectSync({
 		currentProjectId,
 		streamedProjectState,
+		hasLiveProjectState,
 		hasNoProjects,
 		hasReceivedSnapshot,
 		isDocumentVisible,
@@ -273,8 +286,10 @@ export function ProjectProvider({
 			isManualProjectPathDialogOpen,
 			isAddingManualProject,
 			resetProjectNavigationState,
+			projectSwitchCount,
 		}),
 		[
+			projectSwitchCount,
 			currentProjectId,
 			navigationProjectName,
 			currentProjectAvailability,
@@ -313,8 +328,10 @@ export function ProjectProvider({
 			streamError,
 			isRuntimeDisconnected,
 			hasReceivedSnapshot,
+			isRuntimeReady,
 		}),
 		[
+			isRuntimeReady,
 			streamedProjectState,
 			projectMetadata,
 			latestTaskReadyForReview,
@@ -353,8 +370,10 @@ export function ProjectProvider({
 			flushBoardCommands,
 			getAuthoritativeRevision,
 			applyLifecycleProjectState,
+			authoritativeBoardProjectId,
 		}),
 		[
+			authoritativeBoardProjectId,
 			boardProjectId,
 			projectPath,
 			projectGit,

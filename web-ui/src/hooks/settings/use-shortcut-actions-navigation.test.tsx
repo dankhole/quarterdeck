@@ -1,11 +1,13 @@
 import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createTaskNavigationStore } from "@/hooks/app/task-navigation-store";
 import { useShortcutActions } from "@/hooks/settings/use-shortcut-actions";
 import { SurfaceNavigationProvider, useSurfaceNavigationContext } from "@/providers/surface-navigation-provider";
 import { getDetailTerminalTaskId } from "@/terminal/terminal-constants";
 import { registerTerminalController } from "@/terminal/terminal-controller-registry";
 
+const taskNavigation = createTaskNavigationStore();
 const scope = vi.hoisted(() => ({ projectId: "project-1", taskId: "task-1", createdAt: 1 }));
 const setSelectedTaskId = vi.hoisted(() => vi.fn());
 const showAppToast = vi.hoisted(() => vi.fn());
@@ -68,7 +70,7 @@ describe("task shortcut navigation", () => {
 	const render = async () =>
 		act(async () => {
 			root.render(
-				<SurfaceNavigationProvider>
+				<SurfaceNavigationProvider taskNavigation={taskNavigation}>
 					<Caller
 						events={events}
 						onSnapshot={(nextActions, nextNavigation) => {

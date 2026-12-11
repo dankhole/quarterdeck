@@ -2,6 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getRuntimeEnvironment } from "@/runtime/runtime-environment";
+import { isMacPlatform } from "@/utils/platform";
 import type { DesktopAppCommand, DesktopBridge } from "../../../../src/shared/desktop-bridge-contract";
 import { useAppHotkeys } from "./use-app-hotkeys";
 import { useDesktopApp } from "./use-desktop-app";
@@ -13,6 +14,7 @@ const cases = [
 	["open-project", "o", false, "openProject"],
 	["file-finder", "p", false, "fileFinder"],
 	["text-search", "f", true, "textSearch"],
+	["next-waiting-agent", "j", true, "nextWaitingAgent"],
 ] as const;
 
 describe("exclusive native shortcut delivery", () => {
@@ -24,6 +26,7 @@ describe("exclusive native shortcut delivery", () => {
 		newTask: vi.fn(),
 		openProject: vi.fn(),
 		navigate: vi.fn(),
+		nextWaitingAgent: vi.fn(),
 		fileFinder: vi.fn(),
 		textSearch: vi.fn(),
 		toggleShell: vi.fn(),
@@ -36,6 +39,7 @@ describe("exclusive native shortcut delivery", () => {
 			handleOpenCreateTask: handlers.newTask,
 			handleToggleFileFinder: handlers.fileFinder,
 			handleToggleTextSearch: handlers.textSearch,
+			handleNextWaitingAgent: handlers.nextWaitingAgent,
 		});
 		useDesktopApp({
 			handlers,
@@ -95,7 +99,12 @@ describe("exclusive native shortcut delivery", () => {
 			if (!focus) throw new Error("Expected focus target");
 			focus.focus();
 			vi.clearAllMocks();
-			const modifiers = { metaKey: command !== "new-task", altKey: command === "new-task", shiftKey };
+			const modifiers = {
+				metaKey: command === "next-waiting-agent" ? isMacPlatform : command !== "new-task",
+				ctrlKey: command === "next-waiting-agent" && !isMacPlatform,
+				altKey: command === "new-task",
+				shiftKey,
+			};
 			const event = new KeyboardEvent("keydown", {
 				key: command === "new-task" ? "ç" : key,
 				code: `Key${key.toUpperCase()}`,
@@ -144,6 +153,33 @@ describe("exclusive native shortcut delivery", () => {
 		}
 		expect(encodeTerminalInput).toHaveBeenCalledTimes(4);
 		expect(handlers.newTask).toHaveBeenCalledOnce();
+	});
+	it("captures Next Waiting Agent before the focused terminal with no native bridge", () => {
+		act(() => root.unmount());
+		root = createRoot(container);
+		Reflect.deleteProperty(window, "quarterdeckDesktop");
+		act(() => root.render(<Harness />));
+		const terminal = container.querySelector("textarea");
+		if (!terminal) throw new Error("Expected terminal input");
+		terminal.focus();
+		const encodeTerminalInput = vi.fn();
+		terminal.addEventListener("keydown", encodeTerminalInput);
+		for (const repeat of [false, true]) {
+			const event = new KeyboardEvent("keydown", {
+				code: "KeyJ",
+				key: "J",
+				metaKey: isMacPlatform,
+				ctrlKey: !isMacPlatform,
+				shiftKey: true,
+				repeat,
+				bubbles: true,
+				cancelable: true,
+			});
+			act(() => terminal.dispatchEvent(event));
+			expect(event.defaultPrevented).toBe(true);
+		}
+		expect(encodeTerminalInput).not.toHaveBeenCalled();
+		expect(handlers.nextWaitingAgent).toHaveBeenCalledOnce();
 	});
 	it("keeps renderer shortcuts active when the optional native command bridge is unavailable", () => {
 		act(() => root.unmount());

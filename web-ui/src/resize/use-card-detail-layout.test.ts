@@ -1,77 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { loadLastSidebarTab, loadMainView, loadSidebar } from "@/resize/use-card-detail-layout";
+import { loadLastSidebarTab, loadSidebar } from "@/resize/use-card-detail-layout";
 import { LocalStorageKey } from "@/storage/local-storage-store";
 
 afterEach(() => {
 	window.localStorage.clear();
-});
-
-describe("loadMainView", () => {
-	it('returns stored value when new key exists ("home")', () => {
-		window.localStorage.setItem(LocalStorageKey.DetailMainView, "home");
-		expect(loadMainView()).toBe("home");
-	});
-
-	it('returns stored value when new key exists ("terminal")', () => {
-		window.localStorage.setItem(LocalStorageKey.DetailMainView, "terminal");
-		expect(loadMainView()).toBe("terminal");
-	});
-
-	it('returns stored value when new key exists ("files")', () => {
-		window.localStorage.setItem(LocalStorageKey.DetailMainView, "files");
-		expect(loadMainView()).toBe("files");
-	});
-
-	it('migrates legacy "task_column" to "terminal"', () => {
-		window.localStorage.setItem(LocalStorageKey.DetailActivePanel, "task_column");
-		expect(loadMainView()).toBe("terminal");
-	});
-
-	it('returns stored value when new key exists ("git")', () => {
-		window.localStorage.setItem(LocalStorageKey.DetailMainView, "git");
-		expect(loadMainView()).toBe("git");
-	});
-
-	it('migrates stored "changes" to "git"', () => {
-		window.localStorage.setItem(LocalStorageKey.DetailMainView, "changes");
-		expect(loadMainView()).toBe("git");
-	});
-
-	it('migrates legacy "changes" to "terminal"', () => {
-		window.localStorage.setItem(LocalStorageKey.DetailActivePanel, "changes");
-		expect(loadMainView()).toBe("terminal");
-	});
-
-	it('migrates legacy "files" to "files"', () => {
-		window.localStorage.setItem(LocalStorageKey.DetailActivePanel, "files");
-		expect(loadMainView()).toBe("files");
-	});
-
-	it('migrates legacy "home" to "home"', () => {
-		window.localStorage.setItem(LocalStorageKey.DetailActivePanel, "home");
-		expect(loadMainView()).toBe("home");
-	});
-
-	it('migrates legacy "projects" to "home"', () => {
-		window.localStorage.setItem(LocalStorageKey.DetailActivePanel, "projects");
-		expect(loadMainView()).toBe("home");
-	});
-
-	it('migrates legacy "" (collapsed) to "home"', () => {
-		window.localStorage.setItem(LocalStorageKey.DetailActivePanel, "");
-		expect(loadMainView()).toBe("home");
-	});
-
-	it('returns "home" when no value is stored (new install)', () => {
-		expect(loadMainView()).toBe("home");
-	});
-
-	it("prefers new key over legacy key", () => {
-		window.localStorage.setItem(LocalStorageKey.DetailMainView, "files");
-		window.localStorage.setItem(LocalStorageKey.DetailActivePanel, "home");
-		expect(loadMainView()).toBe("files");
-	});
 });
 
 describe("loadSidebar", () => {

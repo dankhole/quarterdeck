@@ -1,5 +1,6 @@
 import { Activity, type ReactNode, useId, useState } from "react";
 import { ConflictBanner } from "@/components/git";
+import { InboxView } from "@/components/inbox/inbox-view";
 import { TaskDetailRepositorySurface } from "@/components/task/task-detail-repository-surface";
 import type {
 	TaskDetailLayoutProps,
@@ -46,6 +47,7 @@ export function TaskDetailMainContent({
 }: TaskDetailMainContentProps): React.ReactElement {
 	const isGit = layoutProps.mainView === "git";
 	const isFiles = layoutProps.mainView === "files";
+	const isInbox = layoutProps.mainView === "inbox";
 	const taskScope = JSON.stringify([currentProjectId, selection.card.id, selection.card.createdAt]);
 	const terminalPaneId = useId();
 	const [review, setReview] = useState<{ taskScope: string; terminalPinned: boolean } | null>(null);
@@ -55,7 +57,7 @@ export function TaskDetailMainContent({
 	const canPinTerminal = currentProjectId !== null && selection.column.id !== "trash";
 	const terminalPinned = canPinTerminal && review?.taskScope === taskScope && review.terminalPinned;
 	const terminalBesideGit = isGit && terminalPinned;
-	const showTerminal = terminalBesideGit || (!isGit && !isFiles);
+	const showTerminal = terminalBesideGit || (!isGit && !isFiles && !isInbox);
 	const repositorySurfaceProps = {
 		detailLayout: layoutState,
 		repositoryState,
@@ -68,7 +70,7 @@ export function TaskDetailMainContent({
 	return (
 		<div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
 			{layoutProps.topBar}
-			{!isGit && (
+			{!isGit && !isInbox && (
 				<ConflictBanner taskId={selection.card.id} onNavigateToResolver={repositoryState.navigateToGitView} />
 			)}
 			<div className="@container/task-workspace flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -92,6 +94,7 @@ export function TaskDetailMainContent({
 							/>
 						</Activity>
 					)}
+					{isInbox && <InboxView onOpenEntry={layoutProps.onOpenInboxEntry} />}
 					{isFiles && <TaskDetailRepositorySurface {...repositorySurfaceProps} mainView="files" />}
 					{showTerminal && (
 						<section

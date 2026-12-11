@@ -1,6 +1,7 @@
 import {
 	RUNTIME_UI_PREFERENCE_KEYS,
 	type RuntimeGitViewPreference,
+	type RuntimeInboxSeenReview,
 	type RuntimeUiPreferenceKey,
 	type RuntimeUiPreferences,
 	type RuntimeUiPreferencesPatch,
@@ -8,6 +9,8 @@ import {
 	runtimeUiPreferencesSchema,
 	runtimeUiPreferenceValuesSchema,
 } from "@runtime-contract";
+
+const INBOX_SEEN_PREFIX = "inboxSeen:";
 
 export interface UiPreferencesTransport {
 	read: () => Promise<RuntimeUiPreferences>;
@@ -86,6 +89,7 @@ export class SharedUiPreferencesStore {
 	private sequence = 0;
 	private readonly pending = new Map<string, { sequence: number; value: unknown }>();
 	private readonly listeners = new Set<() => void>();
+	private inboxSeenSnapshot: Readonly<Record<string, RuntimeInboxSeenReview>> | null = null;
 	private onSaveError: (error: unknown) => void = () => {};
 
 	get active(): boolean {
@@ -96,6 +100,7 @@ export class SharedUiPreferencesStore {
 		return () => this.listeners.delete(listener);
 	};
 	private emit(): void {
+		this.inboxSeenSnapshot = null;
 		for (const listener of this.listeners) listener();
 	}
 
@@ -110,7 +115,8 @@ export class SharedUiPreferencesStore {
 		if (
 			Object.keys(legacy.values).length ||
 			Object.keys(legacy.collapsedProjectGroups ?? {}).length ||
-			Object.keys(legacy.gitViews ?? {}).length
+			Object.keys(legacy.gitViews ?? {}).length ||
+			Object.keys(legacy.inboxSeenReviews ?? {}).length
 		) {
 			// Seed intent is merged under the runtime lock, so another client's saved
 			// values win even if they arrived after the preceding read.
@@ -153,6 +159,34 @@ export class SharedUiPreferencesStore {
 		if (activeTab) preference.activeTab = activeTab.value as RuntimeGitViewPreference["activeTab"];
 		if (collapsedDirectories) preference.collapsedDirectories = collapsedDirectories.value as string[];
 		return preference;
+	}
+
+	// Stable between store updates for useSyncExternalStore. Pending writes are
+	// per task, so a newer runtime snapshot can still update every other mark.
+	readonly readInboxSeenReviews = (): Readonly<Record<string, RuntimeInboxSeenReview>> => {
+		if (this.inboxSeenSnapshot) return this.inboxSeenSnapshot;
+		const marks = { ...this.snapshot?.inboxSeenReviews };
+		for (const [pendingKey, { value }] of this.pending) {
+			if (!pendingKey.startsWith(INBOX_SEEN_PREFIX)) continue;
+			const key = pendingKey.slice(INBOX_SEEN_PREFIX.length);
+			if (value === null) delete marks[key];
+			else marks[key] = value as RuntimeInboxSeenReview;
+		}
+		this.inboxSeenSnapshot = marks;
+		return marks;
+	};
+
+	writeInboxSeenReview(key: string, mark: RuntimeInboxSeenReview | null): void {
+		const result = runtimeUiPreferencesPatchSchema.safeParse({
+			mode: "patch",
+			values: {},
+			inboxSeenReviews: { [key]: mark },
+		});
+		if (!result.success) {
+			this.onSaveError(new Error("The Inbox review mark is invalid."));
+			return;
+		}
+		this.enqueue(result.data, [[`${INBOX_SEEN_PREFIX}${key}`, mark]]);
 	}
 
 	writeGitView(scope: string, preference: RuntimeGitViewPreference): void {

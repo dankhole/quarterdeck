@@ -3,8 +3,9 @@ import {
 	FolderOpen,
 	GitCommitHorizontal,
 	GitCompareArrows,
-	House,
+	Inbox,
 	LayoutGrid,
+	ListTodo,
 	SquareTerminal,
 } from "lucide-react";
 import { cn } from "@/components/ui/cn";
@@ -24,7 +25,9 @@ interface DetailToolbarProps {
 	gitBadgeColor?: "red" | "blue";
 	isBehindBase?: boolean;
 	projectsBadgeColor?: "orange";
-	boardBadgeColor?: "orange";
+	tasksBadgeColor?: "orange";
+	inboxAttentionCount: number;
+	inboxHasUrgent: boolean;
 }
 
 function Badge({ color }: { color: "red" | "blue" | "orange" }): React.ReactElement {
@@ -46,9 +49,11 @@ function MainViewButton({
 	icon,
 	label,
 	badgeColor,
+	accessibleLabel,
 	disabled,
 }: {
 	viewId: MainViewId;
+	accessibleLabel?: string;
 	activeMainView: MainViewId;
 	onMainViewChange: (view: MainViewId) => void;
 	icon: React.ReactElement;
@@ -71,7 +76,7 @@ function MainViewButton({
 							? "bg-transparent text-accent border-l-2 border-accent"
 							: "bg-transparent text-text-tertiary hover:text-text-secondary hover:bg-surface-2",
 				)}
-				aria-label={label}
+				aria-label={accessibleLabel ?? label}
 				aria-pressed={isActive}
 			>
 				{icon}
@@ -137,7 +142,9 @@ export function DetailToolbar({
 	gitBadgeColor,
 	isBehindBase,
 	projectsBadgeColor,
-	boardBadgeColor,
+	tasksBadgeColor,
+	inboxAttentionCount,
+	inboxHasUrgent,
 }: DetailToolbarProps): React.ReactElement {
 	const filesBadgeColor: "blue" | undefined = hasSelectedTask && isBehindBase ? "blue" : undefined;
 
@@ -153,11 +160,20 @@ export function DetailToolbar({
 		>
 			{/* Main view buttons — above divider */}
 			<MainViewButton
-				viewId="home"
+				viewId="inbox"
 				activeMainView={activeMainView}
 				onMainViewChange={onMainViewChange}
-				icon={<House size={18} />}
-				label="Home"
+				icon={<Inbox size={18} />}
+				label="Inbox"
+				accessibleLabel={inboxAttentionCount > 0 ? `Inbox (${inboxAttentionCount} needing attention)` : undefined}
+				badgeColor={inboxAttentionCount > 0 ? (inboxHasUrgent ? "orange" : "blue") : undefined}
+			/>
+			<MainViewButton
+				viewId="board"
+				activeMainView={activeMainView}
+				onMainViewChange={onMainViewChange}
+				icon={<LayoutGrid size={18} />}
+				label="Board"
 			/>
 			<MainViewButton
 				viewId="terminal"
@@ -202,9 +218,9 @@ export function DetailToolbar({
 				sidebarId="task_column"
 				activeSidebar={activeSidebar}
 				onSidebarChange={onSidebarChange}
-				icon={<LayoutGrid size={18} />}
-				label="Board"
-				badgeColor={boardBadgeColor}
+				icon={<ListTodo size={18} />}
+				label="Tasks"
+				badgeColor={tasksBadgeColor}
 				disabled={!hasSelectedTask || projectUnavailable}
 			/>
 			<SidebarButton

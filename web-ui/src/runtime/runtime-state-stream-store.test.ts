@@ -7,7 +7,12 @@ import {
 	mergeProjectSummariesByRevision,
 	runtimeStateStreamReducer,
 } from "@/runtime/runtime-state-stream-store";
-import type { RuntimeProjectStateResponse, RuntimeProjectSummary, RuntimeTaskSessionSummary } from "@/runtime/types";
+import type {
+	RuntimeNotificationTaskCard,
+	RuntimeProjectStateResponse,
+	RuntimeProjectSummary,
+	RuntimeTaskSessionSummary,
+} from "@/runtime/types";
 import { createTestProjectStateResponse, createTestTaskSessionSummary } from "@/test-utils/task-session-factory";
 import type { BoardData } from "@/types";
 
@@ -59,6 +64,196 @@ function createBoardWithTasks(taskIds: readonly string[]): BoardData {
 	};
 }
 
+describe("Inbox notification cards", () => {
+	const summary = createSessionSummary("shared", 100);
+	function project(id: string): RuntimeProjectSummary {
+		return {
+			id,
+			path: `/tmp/${id}`,
+			name: id,
+			boardRevision: 1,
+			taskCounts: { in_progress: 1, review: 0, trash: 0 },
+		};
+	}
+	function card(taskId: string, title: string): RuntimeNotificationTaskCard {
+		return { taskId, title, createdAt: 1, promptPreview: "Prompt", columnId: "in_progress" };
+	}
+
+	it("seeds card baselines by project and applies cards under the same revision fence as summaries", () => {
+		const snapshot = {
+			type: "snapshot" as const,
+			payload: {
+				type: "snapshot" as const,
+				currentProjectId: "a",
+				projects: [project("a"), project("b")],
+				projectState: null,
+				projectMetadata: null,
+				notificationSummariesByProject: { a: [summary], b: [summary] },
+				notificationCardsByProject: { a: [card("shared", "A")], b: [card("shared", "B")] },
+				notificationRevisionsByProject: { a: 3, b: 1 },
+			},
+		};
+		const initial = runtimeStateStreamReducer(createInitialRuntimeStateStreamStore("a"), snapshot);
+		const stale = runtimeStateStreamReducer(initial, {
+			type: "task_notification",
+			projectId: "a",
+			notificationRevision: 2,
+			summaries: [],
+			cards: [card("shared", "stale")],
+		});
+		expect(stale).toBe(initial);
+		const delta = runtimeStateStreamReducer(stale, {
+			type: "task_notification",
+			projectId: "a",
+			notificationRevision: 4,
+			summaries: [createSessionSummary("extra", 101)],
+			cards: [card("shared", "Edited"), card("extra", "Extra")],
+		});
+		expect(delta.notificationMemory.projects.a?.cards).toEqual({
+			shared: card("shared", "Edited"),
+			extra: card("extra", "Extra"),
+		});
+		expect(delta.notificationMemory.projects.b?.cards?.shared?.title).toBe("B");
+		const lateSnapshot = runtimeStateStreamReducer(delta, snapshot);
+		expect(lateSnapshot.notificationMemory.projects.a).toBe(delta.notificationMemory.projects.a);
+		const replaced = runtimeStateStreamReducer(delta, {
+			type: "task_notification",
+			projectId: "a",
+			notificationRevision: 5,
+			summaries: [summary],
+			replace: true,
+		});
+		expect(replaced.notificationMemory.projects.a?.cards).toEqual({ shared: card("shared", "Edited") });
+		const removed = runtimeStateStreamReducer(replaced, {
+			type: "task_notification",
+			projectId: "a",
+			notificationRevision: 6,
+			summaries: [],
+			removedTaskIds: ["shared"],
+		});
+		expect(removed.notificationMemory.projects.a).toBeUndefined();
+		expect(removed.notificationMemory.projects.b).toBe(initial.notificationMemory.projects.b);
+		const emptyCards = runtimeStateStreamReducer(replaced, {
+			type: "task_notification",
+			projectId: "a",
+			notificationRevision: 6,
+			summaries: [summary],
+			cards: [],
+			replace: true,
+		});
+		expect(emptyCards.notificationMemory.projects.a?.cards).toEqual({});
+	});
+
+	it("keeps versioned cards and removals when a stale hover-preloaded board becomes visible", () => {
+		const live = runtimeStateStreamReducer(createInitialRuntimeStateStreamStore("b"), {
+			type: "task_notification",
+			projectId: "a",
+			notificationRevision: 5,
+			summaries: [summary],
+			cards: [card("shared", "New title")],
+		});
+		const openHoverPreload = {
+			type: "requested_project_changed" as const,
+			requestedProjectId: "a",
+			preloadedProjectState: createProjectState(3, { shared: summary }),
+		};
+		const preloaded = runtimeStateStreamReducer(live, openHoverPreload);
+		expect(preloaded.projectState?.board.columns.find(({ id }) => id === "in_progress")?.cards[0]?.title).toBeNull();
+		expect(preloaded.notificationMemory).toBe(live.notificationMemory);
+		const olderSnapshot = runtimeStateStreamReducer(preloaded, {
+			type: "snapshot",
+			payload: {
+				type: "snapshot",
+				currentProjectId: "a",
+				projects: [project("a")],
+				projectState: createProjectState(2, { shared: summary }),
+				projectMetadata: null,
+				notificationSummariesByProject: { a: [summary] },
+				notificationRevisionsByProject: { a: 5 },
+			},
+		});
+		expect(olderSnapshot.hasLiveProjectState).toBe(false);
+		expect(olderSnapshot.notificationMemory.projects.a?.cards?.shared?.title).toBe("New title");
+		const removed = runtimeStateStreamReducer(live, {
+			type: "task_notification",
+			projectId: "a",
+			notificationRevision: 6,
+			summaries: [],
+			removedTaskIds: ["shared"],
+		});
+		expect(runtimeStateStreamReducer(removed, openHoverPreload).notificationMemory.projects.a).toBeUndefined();
+	});
+
+	it("applies cards-only changes in revision order and drops tombstoned cards even when included in the payload", () => {
+		const state = runtimeStateStreamReducer(createInitialRuntimeStateStreamStore("other-project"), {
+			type: "task_notification",
+			projectId: "a",
+			notificationRevision: 1,
+			summaries: [summary],
+			cards: [card("shared", "Before rename"), card("old", "Old")],
+		});
+		const update = {
+			type: "task_notification" as const,
+			projectId: "a",
+			notificationRevision: 3,
+			summaries: [],
+			cards: [card("shared", "Renamed"), card("new", "New")],
+		};
+		const renamed = runtimeStateStreamReducer(state, update);
+		expect(renamed.notificationMemory.projects.a?.cards).toEqual({
+			shared: card("shared", "Renamed"),
+			old: card("old", "Old"),
+			new: card("new", "New"),
+		});
+		expect(renamed.notificationMemory.projects.a?.sessions).toBe(state.notificationMemory.projects.a?.sessions);
+		expect(renamed.notificationMemory.revisionsByProject.a).toBe(3);
+		expect(
+			runtimeStateStreamReducer(renamed, { ...update, notificationRevision: 2, cards: [card("shared", "Stale")] }),
+		).toBe(renamed);
+		const replaced = runtimeStateStreamReducer(renamed, {
+			...update,
+			notificationRevision: 4,
+			summaries: [summary],
+			replace: true,
+			removedTaskIds: ["new"],
+		});
+		expect(replaced.notificationMemory.projects.a?.cards).toEqual({ shared: card("shared", "Renamed") });
+	});
+
+	it("refreshes titles and removes absent cards when the active project's authoritative board applies, without replacing notification sessions", () => {
+		const initial = runtimeStateStreamReducer(createInitialRuntimeStateStreamStore("a"), {
+			type: "task_notification",
+			projectId: "a",
+			notificationRevision: 6,
+			summaries: [summary],
+			cards: [card("shared", "Old"), card("removed", "Removed")],
+		});
+		const draft = createProjectState(3, { shared: createSessionSummary("shared", 200) });
+		const board = {
+			columns: draft.board.columns.map((column) => ({
+				...column,
+				cards: column.cards.map((item) => ({
+					...item,
+					title: "Renamed",
+					prompt: `  Multiline\n  prompt ${"x".repeat(210)}`,
+				})),
+			})),
+		};
+		const action = { type: "project_state_updated" as const, projectId: "a", projectState: { ...draft, board } };
+		expect(runtimeStateStreamReducer(initial, { ...action, projectId: "b" })).toBe(initial);
+		const result = runtimeStateStreamReducer(initial, action);
+		const cards = result.notificationMemory.projects.a?.cards;
+		expect(cards?.shared).toMatchObject({
+			title: "Renamed",
+			promptPreview: expect.stringMatching(/^Multiline prompt /),
+		});
+		expect(cards?.shared?.promptPreview).toHaveLength(200);
+		expect(cards?.removed).toBeUndefined();
+		expect(result.notificationMemory.projects.a?.sessions.shared).toBe(summary);
+		expect(result.notificationMemory.revisionsByProject.a).toBe(6);
+	});
+});
+
 describe("runtimeStateStreamReducer", () => {
 	it("seeds preloaded project state and notification memory on requested project change", () => {
 		const preloadedSession = createSessionSummary("task-1", 200);
@@ -77,6 +272,49 @@ describe("runtimeStateStreamReducer", () => {
 		expect(nextState.projectState?.sessions["task-1"]?.updatedAt).toBe(200);
 		expect(nextState.notificationMemory.projects["project-a"]?.sessions["task-1"]?.updatedAt).toBe(200);
 		expect(nextState.hasReceivedSnapshot).toBe(true);
+		expect(nextState.hasLiveProjectState).toBe(false);
+		expect(nextState.isRuntimeReady).toBe(false);
+	});
+
+	it("keeps the runtime ready across cold or preloaded switches, but only trusts a fresh destination board", () => {
+		const snapshot = (projectId: string, revision: number, cards: string[]) => ({
+			type: "snapshot" as const,
+			payload: {
+				type: "snapshot" as const,
+				currentProjectId: projectId,
+				projects: [],
+				projectMetadata: null,
+				projectState: createProjectState(revision, {}, cards),
+			},
+		});
+		const ready = runtimeStateStreamReducer(createInitialRuntimeStateStreamStore(null), snapshot("first", 5, []));
+		expect(ready).toMatchObject({ isRuntimeReady: true, hasLiveProjectState: true });
+		const cold = runtimeStateStreamReducer(ready, {
+			type: "requested_project_changed",
+			requestedProjectId: "second",
+			preloadedProjectState: null,
+		});
+		expect(cold).toMatchObject({ isRuntimeReady: true, hasLiveProjectState: false, hasReceivedSnapshot: false });
+		const preloaded = runtimeStateStreamReducer(ready, {
+			type: "requested_project_changed",
+			requestedProjectId: "second",
+			preloadedProjectState: createProjectState(2, {}, ["deleted-task"]),
+		});
+		expect(preloaded).toMatchObject({ isRuntimeReady: true, hasLiveProjectState: false, hasReceivedSnapshot: true });
+		expect(preloaded.projectState?.board.columns.flatMap(({ cards }) => cards.map(({ id }) => id))).toEqual([
+			"deleted-task",
+		]);
+		const olderSnapshot = runtimeStateStreamReducer(preloaded, snapshot("second", 1, []));
+		expect(olderSnapshot.hasLiveProjectState).toBe(false);
+		const fresh = runtimeStateStreamReducer(olderSnapshot, snapshot("second", 3, []));
+		expect(fresh).toMatchObject({ isRuntimeReady: true, hasLiveProjectState: true });
+		expect(fresh.projectState?.board.columns.flatMap(({ cards }) => cards)).toEqual([]);
+		const disconnected = runtimeStateStreamReducer(fresh, { type: "stream_disconnected", message: "Disconnected" });
+		expect(disconnected).toMatchObject({
+			isRuntimeReady: false,
+			hasLiveProjectState: false,
+			isRuntimeDisconnected: true,
+		});
 	});
 
 	it("keeps newer preloaded sessions when the initial snapshot replays older data", () => {

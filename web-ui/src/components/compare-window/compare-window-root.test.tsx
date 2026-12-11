@@ -201,6 +201,8 @@ function fixture(): UseRuntimeStateStreamResult {
 		streamError: null,
 		isRuntimeDisconnected: false,
 		hasReceivedSnapshot: true,
+		isRuntimeReady: true,
+		hasLiveProjectState: true,
 	};
 }
 

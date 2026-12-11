@@ -99,6 +99,9 @@ describe("GitCommitListPanel", () => {
 			expect(row.style.height).toBe("50px");
 		}
 		expect(container.textContent).toContain("End of history");
+		expect(rows[0]?.textContent).toContain("just now");
+		expect(rows[1]?.textContent).toContain("1m ago");
+		expect(rows[2]?.textContent).toContain("2m ago");
 	});
 
 	it("moves selection with arrow keys when the commit list has focus", async () => {

@@ -1,5 +1,6 @@
 import type { DropResult } from "@hello-pangea/dnd";
 import type { ReactNode } from "react";
+import type { InboxEntry } from "@/hooks/inbox/inbox-types";
 import type { UseTaskWorkspaceTabsResult } from "@/hooks/terminal/use-task-workspace-tabs";
 import type { MainViewId, SidebarId } from "@/resize/use-card-detail-layout";
 import type { RuntimeConfigResponse, RuntimeTaskSessionSummary } from "@/runtime/types";
@@ -9,6 +10,7 @@ export interface TaskDetailLayoutProps {
 	mainView: MainViewId;
 	sidebar: SidebarId | null;
 	topBar: ReactNode;
+	onOpenInboxEntry: (entry: InboxEntry) => boolean;
 	sidePanelRatio: number;
 	setSidePanelRatio: (ratio: number) => void;
 }

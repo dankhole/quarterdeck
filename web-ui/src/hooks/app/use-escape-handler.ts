@@ -7,6 +7,7 @@ interface UseEscapeHandlerInput {
 	closeGitHistory: () => void;
 	selectedCard: CardSelection | null;
 	setSelectedTaskId: (id: string | null) => void;
+	onNavigate?: () => void;
 }
 
 /**
@@ -19,6 +20,7 @@ export function useEscapeHandler({
 	closeGitHistory,
 	selectedCard,
 	setSelectedTaskId,
+	onNavigate,
 }: UseEscapeHandlerInput): void {
 	const handleEscapeKeydown = useCallback(
 		(event: KeyboardEvent) => {
@@ -29,6 +31,7 @@ export function useEscapeHandler({
 			// 1. Git history open → close it (home or task context)
 			if (isGitHistoryOpen) {
 				event.preventDefault();
+				onNavigate?.();
 				closeGitHistory();
 				return;
 			}
@@ -41,11 +44,12 @@ export function useEscapeHandler({
 			// 2. Task selected → deselect
 			if (selectedCard) {
 				event.preventDefault();
+				onNavigate?.();
 				setSelectedTaskId(null);
 				return;
 			}
 		},
-		[closeGitHistory, isGitHistoryOpen, selectedCard, setSelectedTaskId],
+		[closeGitHistory, isGitHistoryOpen, onNavigate, selectedCard, setSelectedTaskId],
 	);
 	useWindowEvent("keydown", handleEscapeKeydown);
 }

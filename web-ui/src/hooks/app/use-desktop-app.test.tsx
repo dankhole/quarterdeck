@@ -113,6 +113,7 @@ describe("desktop frontend lifecycle bridge", () => {
 				newTask: vi.fn(),
 				openProject: vi.fn(),
 				navigate: vi.fn(),
+				nextWaitingAgent: vi.fn(),
 				fileFinder: vi.fn(),
 				textSearch: vi.fn(),
 				toggleShell: vi.fn(),
@@ -226,94 +227,50 @@ describe("desktop frontend lifecycle bridge", () => {
 		expect(props.openProjectByPath).not.toHaveBeenCalled();
 	});
 
-	it("reports current project context and protects task drafts before notification navigation", async () => {
-		const selectProject = vi.fn(),
-			selectTask = vi.fn();
-		props = {
-			...props,
-			notificationNavigation: {
-				currentProjectId: "first",
-				navigationProjectId: "first",
-				boardProjectId: "first",
-				projectIds: ["first", "second"],
-				taskIds: ["one"],
-				isProjectSwitching: false,
-				selectProject,
-				selectTask,
-			},
-			taskDraftCount: 1,
-		};
+	it("reports the current project and hands current-generation notifications to task navigation", () => {
+		const onNotificationTarget = vi.fn();
+		props = { ...props, currentProjectId: "first", onNotificationTarget };
 		mount();
 		expect(reportContext).toHaveBeenLastCalledWith({ currentProjectId: "first" });
-		act(() => notificationTarget?.({ runtimeGeneration: "current", projectId: "second", taskId: "two" }));
-		expect(selectProject).not.toHaveBeenCalled();
-		props = { ...props, taskDraftCount: 0 };
-		mount();
 		act(() => notificationTarget?.({ runtimeGeneration: "old", projectId: "second", taskId: "two" }));
-		expect(selectProject).not.toHaveBeenCalled();
+		expect(onNotificationTarget).not.toHaveBeenCalled();
 		act(() => notificationTarget?.({ runtimeGeneration: "current", projectId: "second", taskId: "two" }));
-		expect(selectProject).toHaveBeenCalledWith("second");
-		expect(selectTask).not.toHaveBeenCalled();
-		props = {
-			...props,
-			notificationNavigation: {
-				...props.notificationNavigation!,
-				currentProjectId: "second",
-				navigationProjectId: "second",
-				boardProjectId: "first",
-				isProjectSwitching: false,
-			},
-		};
+		expect(onNotificationTarget).toHaveBeenCalledExactlyOnceWith({
+			projectId: "second",
+			taskId: "two",
+			destination: "terminal",
+		});
+		props = { ...props, currentProjectId: "second", runtimeConnected: false };
 		mount();
-		expect(selectTask).not.toHaveBeenCalled();
-		props = {
-			...props,
-			notificationNavigation: { ...props.notificationNavigation!, boardProjectId: "second", taskIds: ["two"] },
-		};
-		mount();
-		await act(async () => {});
-		expect(selectTask).toHaveBeenCalledOnce();
-		expect(selectTask).toHaveBeenCalledWith("two");
-		expect(reportContext).toHaveBeenLastCalledWith({ currentProjectId: "second" });
-		props = { ...props, runtimeConnected: false };
-		mount();
+		act(() => notificationTarget?.({ runtimeGeneration: "current", projectId: "second", taskId: "two" }));
+		expect(onNotificationTarget).toHaveBeenCalledOnce();
 		expect(reportContext).toHaveBeenLastCalledWith({ currentProjectId: null });
 	});
 
-	it("revalidates a deleted task after project hydration and falls back to the existing board", async () => {
-		const selectProject = vi.fn(),
-			selectTask = vi.fn();
-		props = {
-			...props,
-			notificationNavigation: {
-				currentProjectId: "first",
-				navigationProjectId: "first",
-				boardProjectId: "first",
-				projectIds: ["first", "second"],
-				taskIds: [],
-				isProjectSwitching: false,
-				selectProject,
-				selectTask,
-			},
-		};
+	it("keeps global native navigation available while project actions are still hydrating", () => {
+		const onNotificationTarget = vi.fn();
+		props = { ...props, projectActionsEnabled: false, onNotificationTarget };
 		mount();
-		act(() => notificationTarget?.({ runtimeGeneration: "current", projectId: "second", taskId: "deleted" }));
-		props = {
-			...props,
-			notificationNavigation: {
-				...props.notificationNavigation!,
-				currentProjectId: "second",
-				navigationProjectId: "second",
-				boardProjectId: "second",
-			},
-		};
-		mount();
-		expect(selectTask).not.toHaveBeenCalled();
-		await act(async () => {});
-		expect(props.handlers.navigate).toHaveBeenLastCalledWith("home");
-		act(() => notificationTarget?.({ runtimeGeneration: "current", projectId: "removed", taskId: null }));
-		expect(selectProject).toHaveBeenCalledTimes(1);
-		expect(props.handlers.navigate).toHaveBeenCalledTimes(2);
+		expect(publish.mock.lastCall?.[0].commands).toEqual([
+			"settings",
+			"diagnostics",
+			"open-project",
+			"inbox",
+			"next-waiting-agent",
+		]);
+		act(() => {
+			command?.({ runtimeGeneration: "current", command: "inbox" });
+			command?.({ runtimeGeneration: "current", command: "next-waiting-agent" });
+			command?.({ runtimeGeneration: "current", command: "files" });
+			notificationTarget?.({ runtimeGeneration: "current", projectId: "other", taskId: "task" });
+		});
+		expect(props.handlers.navigate).toHaveBeenCalledExactlyOnceWith("inbox");
+		expect(props.handlers.nextWaitingAgent).toHaveBeenCalledOnce();
+		expect(onNotificationTarget).toHaveBeenCalledExactlyOnceWith({
+			projectId: "other",
+			taskId: "task",
+			destination: "terminal",
+		});
 	});
 
 	it("publishes current availability and rechecks it before dispatching stale menu intent", () => {

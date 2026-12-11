@@ -8,6 +8,8 @@ Installation, launch identity, and update ownership are shared between the npm C
 
 Choose **File → New Task…** or press **Alt+C** (**Option+C** on macOS) to open the task composer in the main window when the current project is available and the runtime is connected. This replaces the previous bare **C** and **Cmd/Ctrl+N** shortcuts.
 
+The **View** menu opens **Inbox** or the current project's **Board**. **View → Next Waiting Agent** jumps to the longest-waiting input request across projects: **Cmd+Shift+J** on macOS or **Ctrl+Shift+J** on Windows.
+
 ### Task usage
 
 Open a task and select **Usage** beside the terminal controls. Usage is informational: opening the panel or refreshing it does not change the task or its agent status.
@@ -71,6 +73,8 @@ Installation and launch policy:
 | Explicit internal runtime invocation | Development/test or desktop-helper infrastructure only; authentication and state ownership still apply. |
 
 Before upgrading a browser installation, save unsaved files and drafts in the old browser profile and stop the old runtime. Remove `QUARTERDECK_INSTALL_MODE=browser` from shell configuration and install commands, then run `npm install -g quarterdeck@latest`. Old `.quarterdeck-install-mode.json` files are left untouched but ignored; they no longer opt out of desktop. A legacy `QUARTERDECK_INSTALL_MODE=browser` value warns and is ignored rather than selecting an alternative mode. Projects, tasks, settings and provider resume identities remain in the canonical state home; do not remove that directory. Browser-profile-only unsaved data is not automatically transferred into Electron. Close old Quarterdeck tabs after saving; if a cached offline page keeps refreshing, clear that site's data to unregister the retired service worker. Linux and standalone headless users must move to a supported graphical host to use the product.
+
+Before downgrading to a runtime that predates Inbox, quit Quarterdeck and stop the runtime. Remove only the `inboxSeenReviews` field from `ui-preferences.json` in the state home, or restore a pre-upgrade backup of that file. Older runtimes reject the field; removing it clears Seen marks without changing tasks or sessions.
 
 If lifecycle scripts are disabled, the hook cannot install the app. `quarterdeck desktop status` is read-only; `quarterdeck desktop install` explicitly installs or repairs the pair. A missing/mismatched app blocks launch until repaired.
 
@@ -185,7 +189,7 @@ On macOS, a captured process whose parent changes is observed without further PI
 
 ## Native boundaries
 
-`IRuntimeHostIntegrations` remains the runtime boundary for project, path, URL, IDE, and folder-picker effects. App-owned helpers forward allowed effects over private IPC; attached CLI runtimes keep their host implementation. Native commands use shared UI handlers. Quit/reload protection includes unsaved settings, task drafts, and cached file drafts. Recovery exports use explicit save dialogs rather than unrestricted downloads.
+`IRuntimeHostIntegrations` remains the runtime boundary for project, path, URL, IDE, and folder-picker effects. App-owned helpers forward allowed effects over private IPC; attached CLI runtimes keep their host implementation. Native commands use shared UI handlers. Inbox and Next Waiting Agent require the matching desktop shell: an older preload rejects the entire command availability list when it includes the new `inbox` and `next-waiting-agent` commands. Quit/reload protection includes unsaved settings, task drafts, and cached file drafts. Recovery exports use explicit save dialogs rather than unrestricted downloads.
 
 The app resolves its launch environment once, importing exported variables and executable paths from an interactive login shell by default, including Finder/Dock launches and setup in files such as `.zshrc`. Shell aliases and functions are not imported. **Settings → Runtime Environment** lets users add executable folders or disable login-shell import; explicitly saved opt-outs remain disabled. With import disabled, it supplements the inherited PATH with common executable folders and one selected nvm installation. Changing either setting requires the normal guarded environment refresh or the next app launch. Only bounded folder preferences and the import choice are persisted; environment values are never saved. Attached CLI runtimes retain their owner's environment and require restarting that CLI. See [desktop environment resolution](./desktop-environment.md) for precedence, supported layouts, and validation boundaries. Git and agent CLIs remain user-installed; the app does not change provider sign-ins or shell files. Quarterdeck itself uses bundled Node.
 

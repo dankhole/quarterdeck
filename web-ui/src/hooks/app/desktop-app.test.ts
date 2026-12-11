@@ -41,6 +41,8 @@ describe("native application intent", () => {
 			"settings",
 			"diagnostics",
 			"open-project",
+			"inbox",
+			"next-waiting-agent",
 		]);
 		expect(deriveAppCommandAvailability({ ...base, frozen: true })).toEqual([]);
 	});
@@ -52,6 +54,7 @@ describe("native application intent", () => {
 			newTask: vi.fn(),
 			openProject: vi.fn(),
 			navigate: vi.fn(),
+			nextWaitingAgent: vi.fn(),
 			fileFinder: vi.fn(),
 			textSearch: vi.fn(),
 			toggleShell: vi.fn(),
@@ -64,6 +67,9 @@ describe("native application intent", () => {
 			"diagnostics",
 			"new-task",
 			"open-project",
+			"inbox",
+			"home",
+			"next-waiting-agent",
 			"files",
 			"file-finder",
 			"text-search",
@@ -76,7 +82,8 @@ describe("native application intent", () => {
 		expect(actions.diagnostics).toHaveBeenCalledTimes(1);
 		expect(actions.newTask).toHaveBeenCalledTimes(1);
 		expect(actions.openProject).toHaveBeenCalledTimes(1);
-		expect(actions.navigate).toHaveBeenCalledWith("files");
+		expect(actions.navigate.mock.calls).toEqual([["inbox"], ["board"], ["files"]]);
+		expect(actions.nextWaitingAgent).toHaveBeenCalledOnce();
 		expect(actions.fileFinder).toHaveBeenCalledTimes(1);
 		expect(actions.textSearch).toHaveBeenCalledTimes(1);
 		expect(actions.toggleShell).toHaveBeenCalledTimes(1);

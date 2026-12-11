@@ -45,6 +45,8 @@ export interface UseRuntimeStateStreamResult {
 	streamError: string | null;
 	isRuntimeDisconnected: boolean;
 	hasReceivedSnapshot: boolean;
+	isRuntimeReady: boolean;
+	hasLiveProjectState: boolean;
 }
 
 export function useRuntimeStateStream(requestedProjectId: string | null): UseRuntimeStateStreamResult {
@@ -214,5 +216,7 @@ export function useRuntimeStateStream(requestedProjectId: string | null): UseRun
 		streamError: state.streamError,
 		isRuntimeDisconnected: state.isRuntimeDisconnected,
 		hasReceivedSnapshot: state.hasReceivedSnapshot,
+		isRuntimeReady: state.isRuntimeReady,
+		hasLiveProjectState: state.hasLiveProjectState,
 	};
 }

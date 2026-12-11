@@ -5,9 +5,11 @@ import { GitBranchStatusControl } from "@/components/app/top-bar";
 import { QuarterdeckBoard } from "@/components/board";
 import { ConflictBanner, FilesView, GitHistoryView, GitView } from "@/components/git";
 import { BranchPillTrigger, BranchSelectorPopover, ScopeBar } from "@/components/git/panels";
+import { InboxView } from "@/components/inbox/inbox-view";
 import { ShellTerminalPanel } from "@/components/terminal";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
+import type { InboxEntry } from "@/hooks/inbox/inbox-types";
 import { useBoardContext } from "@/providers/board-provider";
 import { useGitContext } from "@/providers/git-provider";
 import { useInteractionsContext } from "@/providers/interactions-provider";
@@ -23,6 +25,8 @@ import type { BoardCard } from "@/types";
 
 interface HomeViewProps {
 	topBar: ReactNode;
+	onOpenInboxEntry: (entry: InboxEntry) => boolean;
+	onSelectTask: (taskId: string) => void;
 	shouldShowProjectLoadingState: boolean;
 	editingTaskId: string | null;
 	inlineTaskEditor: ReactNode | undefined;
@@ -32,6 +36,8 @@ interface HomeViewProps {
 
 export function HomeView({
 	topBar,
+	onOpenInboxEntry,
+	onSelectTask,
 	shouldShowProjectLoadingState,
 	editingTaskId,
 	inlineTaskEditor,
@@ -74,11 +80,13 @@ export function HomeView({
 	return (
 		<div className="flex flex-col flex-1 min-w-0 overflow-hidden">
 			{topBar}
-			{!isProjectUnavailable && navigation.mainView !== "git" && (
+			{!isProjectUnavailable && navigation.mainView !== "git" && navigation.mainView !== "inbox" && (
 				<ConflictBanner taskId={selectedTaskId} onNavigateToResolver={navigation.navigateToGitView} />
 			)}
-			<div className="flex flex-1 min-h-0 min-w-0 overflow-hidden">
-				{shouldShowProjectLoadingState && !isProjectUnavailable ? (
+			<div className="flex flex-1 flex-col min-h-0 min-w-0 overflow-hidden">
+				{navigation.mainView === "inbox" ? (
+					<InboxView onOpenEntry={onOpenInboxEntry} />
+				) : shouldShowProjectLoadingState && !isProjectUnavailable ? (
 					<div className="flex flex-1 min-h-0 items-center justify-center bg-surface-0">
 						<Spinner size={30} />
 					</div>
@@ -151,6 +159,8 @@ export function HomeView({
 									board={board}
 									pendingCompareNavigation={navigation.pendingCompareNavigation}
 									onCompareNavigationConsumed={navigation.clearPendingCompareNavigation}
+									pendingUncommittedNavigation={navigation.pendingUncommittedNavigation}
+									onUncommittedNavigationConsumed={navigation.clearPendingUncommittedNavigation}
 									pendingFileNavigation={navigation.pendingFileNavigation}
 									onFileNavigationConsumed={navigation.clearPendingFileNavigation}
 									navigateToFile={navigation.navigateToFile}
@@ -303,7 +313,7 @@ export function HomeView({
 									replyScope={replyScope}
 									data={board}
 									taskSessions={sessions}
-									onCardSelect={interactions.handleCardSelect}
+									onCardSelect={onSelectTask}
 									onClearTrash={interactions.handleOpenClearTrash}
 									editingTaskId={editingTaskId}
 									inlineTaskEditor={inlineTaskEditor}
@@ -313,48 +323,51 @@ export function HomeView({
 								/>
 							)}
 						</div>
-						{!isProjectUnavailable && terminal.showHomeBottomTerminal ? (
-							<ResizableBottomPane
-								minHeight={200}
-								initialHeight={terminal.homeTerminalPaneHeight}
-								onHeightChange={terminal.setHomeTerminalPaneHeight}
-								onCollapse={terminal.collapseHomeTerminal}
-							>
-								<div
-									style={{
-										display: "flex",
-										flex: "1 1 0",
-										minWidth: 0,
-										paddingLeft: 12,
-										paddingRight: 12,
-									}}
-								>
-									<ShellTerminalPanel
-										key={`home-shell-${terminal.homeTerminalTaskId}`}
-										taskId={terminal.homeTerminalTaskId}
-										projectId={projectNavigation.currentProjectId}
-										summary={terminal.homeTerminalSummary}
-										onSummary={upsertSession}
-										autoFocus
-										onClose={terminal.closeHomeTerminal}
-										onTerminate={terminal.terminateHomeTerminal}
-										headerTitle="Shell"
-										headerSubtitle={terminal.homeTerminalSubtitle}
-										panelBackgroundColor="var(--color-surface-1)"
-										terminalBackgroundColor={TERMINAL_THEME_COLORS.surfaceRaised}
-										cursorColor={TERMINAL_THEME_COLORS.textPrimary}
-										launchCommand={projectRuntime.agentCommand}
-										onLaunchCommand={terminal.handleSendAgentCommandToHomeTerminal}
-										isExpanded={terminal.isHomeTerminalExpanded}
-										onToggleExpand={terminal.handleToggleExpandHomeTerminal}
-										onRestart={terminal.handleRestartHomeTerminal}
-										onExit={terminal.handleShellExit}
-									/>
-								</div>
-							</ResizableBottomPane>
-						) : null}
 					</div>
 				)}
+				{!isProjectUnavailable &&
+				!projectNavigation.hasNoProjects &&
+				!shouldShowProjectLoadingState &&
+				terminal.showHomeBottomTerminal ? (
+					<ResizableBottomPane
+						minHeight={200}
+						initialHeight={terminal.homeTerminalPaneHeight}
+						onHeightChange={terminal.setHomeTerminalPaneHeight}
+						onCollapse={terminal.collapseHomeTerminal}
+					>
+						<div
+							style={{
+								display: "flex",
+								flex: "1 1 0",
+								minWidth: 0,
+								paddingLeft: 12,
+								paddingRight: 12,
+							}}
+						>
+							<ShellTerminalPanel
+								key={`home-shell-${terminal.homeTerminalTaskId}`}
+								taskId={terminal.homeTerminalTaskId}
+								projectId={projectNavigation.currentProjectId}
+								summary={terminal.homeTerminalSummary}
+								onSummary={upsertSession}
+								autoFocus
+								onClose={terminal.closeHomeTerminal}
+								onTerminate={terminal.terminateHomeTerminal}
+								headerTitle="Shell"
+								headerSubtitle={terminal.homeTerminalSubtitle}
+								panelBackgroundColor="var(--color-surface-1)"
+								terminalBackgroundColor={TERMINAL_THEME_COLORS.surfaceRaised}
+								cursorColor={TERMINAL_THEME_COLORS.textPrimary}
+								launchCommand={projectRuntime.agentCommand}
+								onLaunchCommand={terminal.handleSendAgentCommandToHomeTerminal}
+								isExpanded={terminal.isHomeTerminalExpanded}
+								onToggleExpand={terminal.handleToggleExpandHomeTerminal}
+								onRestart={terminal.handleRestartHomeTerminal}
+								onExit={terminal.handleShellExit}
+							/>
+						</div>
+					</ResizableBottomPane>
+				) : null}
 			</div>
 		</div>
 	);

@@ -1,6 +1,7 @@
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import {
+	MAX_INBOX_SEEN_REVIEWS,
 	MAX_UI_PREFERENCES_BYTES,
 	type RuntimeUiPreferences,
 	type RuntimeUiPreferencesPatch,
@@ -12,6 +13,42 @@ import { isNodeError, lockedFileSystem } from "../fs/index.js";
 
 export function getRuntimeUiPreferencesPath(): string {
 	return join(getRuntimeHomePath(), "ui-preferences.json");
+}
+
+function mergeInboxSeenReviews(
+	previous: RuntimeUiPreferences["inboxSeenReviews"],
+	patch: RuntimeUiPreferencesPatch,
+): RuntimeUiPreferences["inboxSeenReviews"] {
+	if (patch.inboxSeenReviews === undefined) return previous;
+	const marks = new Map(Object.entries(previous ?? {}));
+	for (const [key, mark] of Object.entries(patch.inboxSeenReviews)) {
+		const existing = marks.get(key);
+		if (patch.mode === "seed" && existing) continue;
+		if (mark === null) marks.delete(key);
+		else if (!existing || mark.seenAt >= existing.seenAt) marks.set(key, mark);
+	}
+	return marks.size === 0 && previous === undefined ? undefined : Object.fromEntries(marks);
+}
+
+/** Make room for the full document by dropping only Inbox marks. */
+function evictOverflowingInboxSeenReviews(preferences: RuntimeUiPreferences): void {
+	if (!preferences.inboxSeenReviews) return;
+	const marks = { ...preferences.inboxSeenReviews };
+	const entries = Object.entries(marks);
+	let count = entries.length;
+	let bytes = Buffer.byteLength(JSON.stringify(preferences));
+	if (count <= MAX_INBOX_SEEN_REVIEWS && bytes <= MAX_UI_PREFERENCES_BYTES) return;
+
+	entries.sort(([, left], [, right]) => left.seenAt - right.seenAt);
+	for (const [key, mark] of entries) {
+		// Same encoded bytes as the persisted entry, excluding braces and including its separator.
+		bytes -= Buffer.byteLength(JSON.stringify({ [key]: mark })) - 2 + (count > 1 ? 1 : 0);
+		delete marks[key];
+		count -= 1;
+		if (count <= MAX_INBOX_SEEN_REVIEWS && bytes <= MAX_UI_PREFERENCES_BYTES) break;
+	}
+	if (count === 0) delete preferences.inboxSeenReviews;
+	else preferences.inboxSeenReviews = marks;
 }
 
 /** Disk is authoritative; every patch reads and merges under the same file lock. */
@@ -55,20 +92,28 @@ export class UiPreferencesStore {
 				}
 				if (Object.keys(preference).length) gitViews = { ...gitViews, [scope]: preference };
 			}
-			if (
-				JSON.stringify(values) === JSON.stringify(previous.values) &&
-				JSON.stringify(collapsedProjectGroups) === JSON.stringify(previous.collapsedProjectGroups) &&
-				JSON.stringify(gitViews) === JSON.stringify(previous.gitViews)
-			)
-				return previous;
-			const next = runtimeUiPreferencesSchema.parse({
-				revision: previous.revision + 1,
+			const inboxSeenReviews = mergeInboxSeenReviews(previous.inboxSeenReviews, patch);
+			const next: RuntimeUiPreferences = {
+				revision: previous.revision,
 				values,
 				collapsedProjectGroups,
 				...(gitViews === undefined ? {} : { gitViews }),
-			});
-			await lockedFileSystem.writeTextFileAtomic(this.path, JSON.stringify(next), { lock: null });
-			return next;
+				...(inboxSeenReviews === undefined ? {} : { inboxSeenReviews }),
+			};
+			const previousJson = JSON.stringify(previous);
+			if (JSON.stringify(next) === previousJson) return previous;
+			evictOverflowingInboxSeenReviews(next);
+			if (JSON.stringify(next) === previousJson) return previous;
+
+			next.revision += 1;
+			// A wider revision number can itself push an otherwise exact fit over the byte limit.
+			if (String(next.revision).length > String(previous.revision).length) {
+				evictOverflowingInboxSeenReviews(next);
+				if (JSON.stringify({ ...next, revision: previous.revision }) === previousJson) return previous;
+			}
+			const validated = runtimeUiPreferencesSchema.parse(next);
+			await lockedFileSystem.writeTextFileAtomic(this.path, JSON.stringify(validated), { lock: null });
+			return validated;
 		});
 	}
 }

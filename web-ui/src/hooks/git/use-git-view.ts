@@ -51,6 +51,9 @@ export interface UseGitViewOptions {
 	board?: BoardData;
 	pendingCompareNavigation?: GitViewCompareNavigation | null;
 	onCompareNavigationConsumed?: () => void;
+	/** Explicitly open the Uncommitted tab instead of restoring the previous tab. */
+	pendingUncommittedNavigation?: boolean;
+	onUncommittedNavigationConsumed?: () => void;
 	pendingFileNavigation?: { targetView: "git" | "files"; filePath: string } | null;
 	onFileNavigationConsumed?: () => void;
 }
@@ -64,6 +67,8 @@ export function useGitView({
 	board = { columns: [] },
 	pendingCompareNavigation,
 	onCompareNavigationConsumed,
+	pendingUncommittedNavigation,
+	onUncommittedNavigationConsumed,
 	pendingFileNavigation,
 	onFileNavigationConsumed,
 }: UseGitViewOptions): UseGitViewResult {
@@ -174,6 +179,12 @@ export function useGitView({
 			setActiveTab("compare");
 		}
 	}, [pendingCompareNavigation, setActiveTab]);
+
+	useEffect(() => {
+		if (!pendingUncommittedNavigation) return;
+		setActiveTab("uncommitted");
+		onUncommittedNavigationConsumed?.();
+	}, [pendingUncommittedNavigation, onUncommittedNavigationConsumed, setActiveTab]);
 
 	// Navigate to a specific file when external file navigation arrives (from commit panel)
 	useEffect(() => {

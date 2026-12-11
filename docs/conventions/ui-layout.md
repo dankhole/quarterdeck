@@ -10,16 +10,16 @@ Use these names consistently in specs, code comments, and conversation:
 
 - **Top Bar**: horizontal bar across the top with project path, git state, shortcuts, terminal toggle, settings, and debug entry points.
 - **Sidebar Toolbar**: 40px vertical icon strip rendered by `DetailToolbar`; main views are above the divider, side panels below it.
-- **Side Panel**: resizable panel next to the toolbar. It can show Projects, Board/task column, or Commit.
+- **Side Panel**: resizable panel next to the toolbar. It can show Projects, Tasks, or Commit.
 - **Main View**: large content area to the right of the side panel.
 - **Home Terminal**: optional shell terminal at the bottom of the home layout.
 - **Agent Terminal**: task-scoped agent terminal in the task detail layout.
 - **Detail Terminal**: optional shell terminal at the bottom of the task detail layout.
-- **Task Column**: compact board-column side panel rendered by `ColumnContextPanel`.
+- **Tasks**: compact board-column side panel rendered by `ColumnContextPanel`.
 
 ### Shell terminal lifetime
 
-Home and Detail Terminals are runtime-owned manual shells, started lazily. Hiding or collapsing their panel, changing tasks/projects, and switching between Home and task detail release the browser viewer without stopping the backing PTY. Reopening attaches to the existing shell and restores bounded output. Browser reload/disconnect also preserves the process while the runtime remains alive.
+Home and Detail Terminals are runtime-owned manual shells, started lazily. Hiding or collapsing their panel, changing tasks/projects, and switching between the no-task layout and task detail release the browser viewer without stopping the backing PTY. Reopening attaches to the existing shell and restores bounded output. Browser reload/disconnect also preserves the process while the runtime remains alive.
 
 The Top Bar toggle and panel’s X are **Hide shell** while the panel is open; **Terminate shell** stops the process, and **Restart terminal** waits for successful exit before starting a fresh shell. `useTerminalPanels` owns panel presentation and scoped user actions, not process lifetime. Expanding or resizing an open panel does not close it. Task cleanup and runtime shutdown still stop shells. Task-agent terminals retain their separate session and viewer lifecycle described in [Session and Terminal Lifecycle](./session-lifecycle.md).
 
@@ -28,13 +28,14 @@ The Top Bar toggle and panel’s X are **Hide shell** while the panel is open; *
 The toolbar exposes two independent selections:
 
 ```text
-Home      \
+Inbox    \
+Board     \
 Terminal   > MainViewId: controls the large content area
 Files     /
 Git      /
 ---------
 Projects \
-Board     > SidebarId: controls the side panel
+Tasks     > SidebarId: controls the side panel
 Commit   /
 ```
 
@@ -43,7 +44,7 @@ Main-view selection and side-panel selection are independent state values. They 
 Current IDs:
 
 ```ts
-type MainViewId = "home" | "terminal" | "files" | "git";
+type MainViewId = "inbox" | "board" | "terminal" | "files" | "git";
 type SidebarId = "projects" | "task_column" | "commit";
 ```
 
@@ -63,6 +64,8 @@ type GitViewTab = "uncommitted" | "compare";
 
 `App.tsx` consumes `useSurfaceNavigationContext()` and renders the toolbar, home side panel, home view, or task detail view. It should stay a composition surface, not the owner of new layout policy.
 
+`InboxProvider` projects attention across projects for the rail and both Inbox surfaces. A window-local store holds one outstanding request, which `useTaskNavigation` advances from an Inbox row, Next Waiting Agent, or a desktop notification. It waits for fresh runtime state to be applied to the owning project's board; preloads and restored caches may display but cannot resolve a target. It checks that the task still exists and that its creation time matches when provided. A review request then waits up to three seconds for the selected task's worktree status. Explicit surface, project, or task navigation, a newer request, and runtime disconnect or freeze cancel the pending request.
+
 Important files:
 
 | File | Role |
@@ -71,10 +74,10 @@ Important files:
 | `web-ui/src/resize/use-card-detail-layout.ts` | Main-view/sidebar state, auto-coupling, persistence |
 | `web-ui/src/components/terminal/detail-toolbar.tsx` | Sidebar toolbar buttons and badges |
 | `web-ui/src/App.tsx` | Top-level shell wiring and home side-panel rendering |
-| `web-ui/src/components/app/home-view.tsx` | No-task main area: board, files, git, and home shell terminal |
+| `web-ui/src/components/app/home-view.tsx` | No-task main area: Inbox, Board, Files, Git, and home shell |
 | `web-ui/src/components/task/card-detail-view.tsx` | Task-detail layout root |
-| `web-ui/src/components/task/task-detail-side-panel.tsx` | Task side panel: Board or Commit |
-| `web-ui/src/components/task/task-detail-main-content.tsx` | Task main-content router: repository surface vs terminal surface |
+| `web-ui/src/components/task/task-detail-side-panel.tsx` | Task side panel: Tasks or Commit |
+| `web-ui/src/components/task/task-detail-main-content.tsx` | Task main-content router: Inbox, repository surface, or terminal surface |
 | `web-ui/src/components/task/task-detail-repository-surface.tsx` | Task Files/Git surface |
 
 ## Render Ownership
@@ -90,9 +93,11 @@ App.tsx
 │  │  ├─ CommitPanel when sidebar === "commit"
 │  │  └─ ColumnContextPanel when sidebar === "task_column"
 │  └─ TaskDetailMainContent
+│     ├─ InboxView when mainView === "inbox"
 │     ├─ TaskDetailRepositorySurface when mainView is "files" or "git"
 │     └─ TaskDetailTerminalSurface otherwise
 └─ HomeView when no task is selected
+   ├─ InboxView when mainView === "inbox", even without an available project
    ├─ GitView when mainView === "git"
    ├─ FilesView when mainView === "files"
    └─ QuarterdeckBoard otherwise
@@ -107,23 +112,29 @@ Do not route task-scoped panels through the home side-panel path; task panels us
 
 ## Main Views
 
-### Home
+### Inbox
 
-- No-task layout: renders `QuarterdeckBoard`.
-- Selecting Home also deselects the current task and opens Projects.
-- If a task is selected, task selection auto-switches away from Home to Terminal.
+- Opens by default with the Projects side panel. The shared task classifier drives the live groups across projects: **Needs input** for waiting interactions, **Failed** for classifier failures (`publicStatus: "error"`, matching the Projects pills), and **Ready for review** for review-ready work. A non-zero exit that is review-ready stays in Ready for review with the exit code as a warning reason.
+- **Seen** only clears the unread marker for the current review turn. Opening an admitted review request or choosing Mark seen moves it under the collapsed Seen section, without approving or moving the task. A new review turn is unread again.
+- Opening the Inbox itself does not change project, task, or sidebar selection. It stays available without an available project.
+- The rail badge is orange for input requests or failures, blue when only unread reviews need attention, and hidden when nothing needs attention.
 
-The home board stacks In Progress and Review sections with responsive card grids. Trash is a visible, collapsed row that mounts its compact cards only when expanded. Create task stays above the project list in the Projects side panel and above the scrollable sections in the task sidebar. The home board has no separate header row. All Review cards share one list and open task detail; editing a saved prompt and starting an agent are explicit actions.
+### Board
+
+- No-task layout: renders `QuarterdeckBoard` for the current project.
+- Selecting Board deselects the current task and opens Projects.
+
+The Board stacks In Progress and Review sections with responsive card grids. Trash is a visible, collapsed row that mounts its compact cards only when expanded. Create task stays above the project list in the Projects side panel and above the scrollable sections in the task sidebar. The Board has no separate header row. All Review cards share one list and open task detail; editing a saved prompt and starting an agent are explicit actions.
 
 Rich cards show safe, compact Markdown previews from the existing session projection, bounded to 500 source characters and six visual lines (108px). Cards show a single preview without an expandable previous response; links are non-navigable text, images reduce to alt text without loading, embedded HTML is omitted, and previews add no interactive controls. Running progress takes precedence over the current final response, then the latest retained response, then the saved prompt. Preview rendering does not mount terminals or fetch transcripts. Inline replies use the existing task-input API with an exact session-instance fence; only a live, review-ready native agent can receive them. Approvals and busy agents keep drafts without sending. `BoardReplyDrafts` owns window-local drafts keyed by project, task, and creation time, surviving navigation and column changes without writing board state.
 
-The home grid uses dnd-kit with dedicated pointer/keyboard handles; the compact task sidebar retains its list drag implementation. Grid drops resolve task IDs back to the existing board/lifecycle intent path. Dragging a Review card does not launch an agent.
+The Board grid uses dnd-kit with dedicated pointer/keyboard handles; the compact task sidebar retains its list drag implementation. Grid drops resolve task IDs back to the existing board/lifecycle intent path. Dragging a Review card does not launch an agent.
 
 ### Terminal
 
 - Task-detail layout: shows the saved prompt and Start if there is no agent chat to attach to; otherwise shows the agent terminal with Resume chat for an established stopped session. Detail Terminal remains a separate, optional manual shell.
 - Disabled in the toolbar when no task is selected.
-- Deselecting a task while on Terminal returns to Home.
+- Deselecting a task while on Terminal returns to Board.
 
 ### Files
 
@@ -150,7 +161,7 @@ Inline diff comments are window-local review drafts, not terminal input or durab
 
 ### Projects
 
-- Home/no-task layout: renders `ProjectNavigationPanel`.
+- No-task layout: renders `ProjectNavigationPanel`.
 - Task-detail layout: does not render a task side panel.
 
 Named project groups are one level deep. Each project belongs to at most one group; Ungrouped appears last only when needed (and as a drop target during dragging). With no groups, the original flat list remains. The Projects plus menu offers Add project and New group; group menus offer add, rename, reorder, and removal. Removing a group moves its projects to Ungrouped without touching tasks or repositories.
@@ -159,7 +170,7 @@ Named project groups are one level deep. Each project belongs to at most one gro
 
 Collapse state is a shared preference scoped to the stable organization ID. Each open tab keeps its own view; the runtime-owned preference seeds later visits in desktop windows. Collapsing never changes selection or stops tasks. Collapsed headers show aggregate activity and indicate when they contain the current project. An explicit project switch reveals its row; background activity does not expand groups. Project and group menus provide keyboard alternatives to drag handles. Dropping on a collapsed header appends without expanding it.
 
-### Board (`task_column`)
+### Tasks (`task_column`)
 
 - Task-detail layout: renders `ColumnContextPanel`.
 - Disabled in the toolbar when no task is selected.
@@ -167,7 +178,7 @@ Collapse state is a shared preference scoped to the stable organization ID. Each
 
 ### Commit
 
-- Home/no-task layout: renders `CommitPanel` for the repository.
+- No-task layout: renders `CommitPanel` for the repository.
 - Task-detail layout: renders `CommitPanel` for the task worktree.
 - Exempt from Files/Git auto-collapse so users can stage or commit while inspecting repository views.
 
@@ -177,14 +188,16 @@ These are defaults, not locks. The user can override them unless the target surf
 
 | Trigger | Main view result | Sidebar result |
 | --- | --- | --- |
-| `setMainView("home")` | Home | Projects; also deselects task through callback |
-| `setMainView("files")` or `"git"` | Files/Git | Collapses sidebar unless it is Commit |
+| `setMainView("inbox")` | Inbox; selection is preserved | Unchanged |
+| `setMainView("board")` | Board; deselects task | Projects |
+| `setMainView("files")` or `"git"` | Files/Git; folder-only projects show Board instead of Git | Collapses sidebar unless it is Commit |
 | `setMainView("terminal")` | Terminal | Restores sidebar that Files/Git auto-collapsed, when still applicable |
-| Task selected while on Home | Terminal | Board |
+| Task selected while on Inbox or Board | Terminal | Tasks |
 | Task selected while on Terminal/Files/Git | Unchanged | Unchanged |
-| Task deselected while on Terminal | Home | Projects |
-| Task deselected while sidebar is Board | Unchanged, except Terminal still returns Home | Projects |
-| Project switch starts | Home | Projects; Git history closes |
+| Task deselected while on Terminal | Board | Projects |
+| Task deselected with Tasks open | Unchanged, except Terminal returns to Board | Projects |
+| An explicit project switch starts | Board | Projects; Git history closes |
+| Selected task’s project becomes unavailable while on Inbox | Inbox; deselects task | Projects |
 
 Toolbar highlights are literal:
 
@@ -195,7 +208,7 @@ There is no hidden override layer. If the sidebar auto-collapses, the sidebar hi
 
 ## Persistence
 
-Layout state starts fresh at Home + Projects on mount. Persistent panel sizes and other remembered preferences use the runtime-owned UI preference store shared by desktop windows. Current navigation remains local. Legacy localStorage values seed missing shared preferences once a client connects; they never replace existing shared values or explicit resets.
+Layout state starts fresh at Inbox + Projects on mount. Persistent panel sizes and other remembered preferences use the runtime-owned UI preference store shared by desktop windows. Current navigation remains local. Legacy localStorage values seed missing shared preferences once a client connects; they never replace existing shared values or explicit resets.
 
 The storage adapter maps remembered preference keys to the shared store; the enum name does not imply browser-local ownership. Relevant `LocalStorageKey` values:
 
@@ -210,12 +223,12 @@ The storage adapter maps remembered preference keys to the shared store; the enu
 
 The shared UI-preference `gitViews` map owns task-scoped Git tab and collapsed-directory choices. The old global `GitViewActiveTab` value is not restored because it cannot identify the task it belonged to. An open view keeps its own choices; saved state seeds later visits rather than retargeting an active review from another window.
 
-Legacy `DetailActivePanel` and `DetailLastTaskTab` remain supported by migration helpers in `use-card-detail-layout.ts`. Main-view and sidebar keys are still written, but `loadMainView()` and `loadSidebar()` do not restore navigation on mount. `loadLastSidebarTab()` still seeds the remembered task sidebar, including the old `changes` → `task_column` mapping.
+Main-view and sidebar keys are still written, but navigation is not restored on mount. Legacy `DetailActivePanel` and `DetailLastTaskTab` remain supported by sidebar migration helpers in `use-card-detail-layout.ts`. `loadLastSidebarTab()` seeds the remembered task sidebar, including the old `changes` → `task_column` mapping. Checkout and shell scopes still use `"home"`.
 
 ## Adding A Main View
 
 1. Add the ID to `MainViewId` in `use-card-detail-layout.ts`.
-2. Add migration handling in `loadMainView()` if old persisted values need mapping.
+2. Keep the main view transient; a new view normally should not change the initial Inbox selection.
 3. Add a `MainViewButton` in `DetailToolbar`.
 4. Extend `useCardDetailLayout()` auto-coupling only if the new view has special task-selection behavior.
 5. Render the view in `HomeView` for no-task context, in `TaskDetailMainContent` or a task-detail sub-surface for task context, or intentionally support only one context.
@@ -240,9 +253,10 @@ Legacy `DetailActivePanel` and `DetailLastTaskTab` remain supported by migration
 | Top Bar | `TopBar` / `ConnectedTopBar` |
 | Sidebar Toolbar | `DetailToolbar` |
 | Projects side panel | `ProjectNavigationPanel` |
-| Board side panel / Task Column | `ColumnContextPanel` |
+| Tasks side panel | `ColumnContextPanel` |
 | Commit side panel | `CommitPanel` |
-| Home board | `QuarterdeckBoard` |
+| Inbox main view | `InboxView` |
+| Board main view | `QuarterdeckBoard` |
 | Task card | `BoardCard` |
 | Files main view | `FilesView` |
 | Git main view | `GitView` |

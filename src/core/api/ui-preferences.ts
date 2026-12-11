@@ -59,12 +59,40 @@ export const runtimeGitViewsSchema = z
 	.record(z.string().min(1).max(1_024), runtimeGitViewPreferenceSchema)
 	.refine((views) => Object.keys(views).length <= 256, "Too many Git view preferences.");
 
+/** Bound on remembered Inbox "Seen" review marks; the store evicts the oldest `seenAt`. */
+export const MAX_INBOX_SEEN_REVIEWS = 200;
+
+/**
+ * One Inbox review the user marked Seen. Keyed by the collision-safe
+ * `JSON.stringify([projectId, taskId])`. `taskCreatedAt` fences a later card that reuses the
+ * task ID; `marker` identifies the reviewed agent turn, so a later turn is unread again.
+ * Seen is presentation only: it never approves, completes, or moves a task.
+ */
+export const runtimeInboxSeenReviewSchema = z.strictObject({
+	taskCreatedAt: z.number().finite().nonnegative(),
+	marker: z.string().min(1).max(256),
+	seenAt: z.number().int().nonnegative(),
+});
+export type RuntimeInboxSeenReview = z.infer<typeof runtimeInboxSeenReviewSchema>;
+
+const inboxSeenReviewKeySchema = z.string().min(1).max(1_024);
+
+export const runtimeInboxSeenReviewsSchema = z
+	.record(inboxSeenReviewKeySchema, runtimeInboxSeenReviewSchema)
+	.refine((reviews) => Object.keys(reviews).length <= MAX_INBOX_SEEN_REVIEWS, "Too many Inbox review marks.");
+
+/** Patch form: `null` removes a mark (for example when its task left the Inbox). */
+export const runtimeInboxSeenReviewsPatchSchema = z
+	.record(inboxSeenReviewKeySchema, runtimeInboxSeenReviewSchema.nullable())
+	.refine((reviews) => Object.keys(reviews).length <= MAX_INBOX_SEEN_REVIEWS, "Too many Inbox review marks.");
+
 export const runtimeUiPreferencesSchema = z
 	.strictObject({
 		revision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
 		values: runtimeUiPreferenceValuesSchema,
 		collapsedProjectGroups: runtimeCollapsedProjectGroupsSchema,
 		gitViews: runtimeGitViewsSchema.optional(),
+		inboxSeenReviews: runtimeInboxSeenReviewsSchema.optional(),
 	})
 	.refine(
 		(preferences) => new TextEncoder().encode(JSON.stringify(preferences)).byteLength <= MAX_UI_PREFERENCES_BYTES,
@@ -78,6 +106,7 @@ export const runtimeUiPreferencesPatchSchema = z
 		values: runtimeUiPreferenceValuesSchema,
 		collapsedProjectGroups: runtimeCollapsedProjectGroupsSchema.optional(),
 		gitViews: runtimeGitViewsSchema.optional(),
+		inboxSeenReviews: runtimeInboxSeenReviewsPatchSchema.optional(),
 	})
 	.refine(
 		(patch) => new TextEncoder().encode(JSON.stringify(patch)).byteLength <= MAX_UI_PREFERENCES_BYTES,

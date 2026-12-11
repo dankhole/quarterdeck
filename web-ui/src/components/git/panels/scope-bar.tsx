@@ -277,7 +277,7 @@ export function ScopeBar({
 
 				{/* Home escape hatch — task context only */}
 				{scopeType === "task" ? (
-					<ScopeBarButton onClick={onSwitchToHome} label="Go to home view">
+					<ScopeBarButton onClick={onSwitchToHome} label="Show project files">
 						<House size={14} />
 					</ScopeBarButton>
 				) : null}

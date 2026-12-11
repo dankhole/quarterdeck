@@ -7,6 +7,8 @@ import { act, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createInitialBoardData } from "@/data/board-data";
+import { createTaskNavigationStore } from "@/hooks/app/task-navigation-store";
+import { useTaskNavigation } from "@/hooks/app/use-task-navigation";
 import type { ProjectBoardSessionsState } from "@/hooks/project/project-sync";
 import { useProjectSync } from "@/hooks/project/use-project-sync";
 import { clearProjectBoardCache, restoreProjectBoard, stashProjectBoard } from "@/runtime/project-board-cache";
@@ -191,6 +193,7 @@ interface HookSnapshot {
 	board: BoardData;
 	projectPath: string | null;
 	boardProjectId: string | null;
+	authoritativeBoardProjectId: string | null;
 	sessions: Record<string, RuntimeTaskSessionSummary>;
 	isServedFromBoardCache: boolean;
 	refreshProjectState: ReturnType<typeof useProjectSync>["refreshProjectState"];
@@ -212,6 +215,7 @@ function assertSnapshot(snapshot: HookSnapshot | null, message: string): asserts
 function HookHarness({
 	currentProjectId = "project-a",
 	streamedProjectState,
+	hasLiveProjectState = true,
 	hasNoProjects = false,
 	hasReceivedSnapshot = true,
 	isDocumentVisible = false,
@@ -219,6 +223,7 @@ function HookHarness({
 }: {
 	currentProjectId?: string | null;
 	streamedProjectState: RuntimeProjectStateResponse | null;
+	hasLiveProjectState?: boolean;
 	hasNoProjects?: boolean;
 	hasReceivedSnapshot?: boolean;
 	isDocumentVisible?: boolean;
@@ -241,6 +246,7 @@ function HookHarness({
 	);
 	const {
 		boardProjectId,
+		authoritativeBoardProjectId,
 		projectPath,
 		refreshProjectState,
 		resetProjectSyncState,
@@ -254,6 +260,7 @@ function HookHarness({
 	} = useProjectSync({
 		currentProjectId,
 		streamedProjectState,
+		hasLiveProjectState,
 		hasNoProjects,
 		hasReceivedSnapshot,
 		isDocumentVisible,
@@ -266,6 +273,7 @@ function HookHarness({
 			board,
 			projectPath,
 			boardProjectId,
+			authoritativeBoardProjectId,
 			sessions,
 			isServedFromBoardCache,
 			refreshProjectState,
@@ -279,6 +287,7 @@ function HookHarness({
 		});
 	}, [
 		applyLifecycleProjectState,
+		authoritativeBoardProjectId,
 		board,
 		boardProjectId,
 		projectPath,
@@ -1111,6 +1120,80 @@ describe("useProjectSync", () => {
 			vi.useRealTimers();
 		}
 	});
+
+	it.each(["missing board", "hover preload"])(
+		"opens a pending task once request-fenced getState recovers a %s",
+		async (mode) => {
+			vi.useFakeTimers();
+			try {
+				const projectId = "project-a";
+				const taskId = "recovered-task";
+				const projects = [{ id: projectId }];
+				const preload = mode === "hover preload" ? createProjectState(taskId, 2) : null;
+				const accepted = createProjectState(taskId, 4);
+				const store = createTaskNavigationStore();
+				const selectTask = vi.fn();
+				const openTerminal = vi.fn();
+				if (preload) fetchProjectStateMock.mockResolvedValueOnce(createProjectState("older-task", 1));
+				else fetchProjectStateMock.mockRejectedValueOnce(new Error("Temporary failure"));
+				fetchProjectStateMock.mockResolvedValueOnce(accepted);
+				function PendingNavigation({ snapshot }: { snapshot: HookSnapshot }) {
+					useTaskNavigation(store, {
+						enabled: true,
+						taskDraftCount: 0,
+						projects,
+						currentProjectId: projectId,
+						navigationProjectId: projectId,
+						isProjectSwitching: false,
+						boardProjectId: snapshot.authoritativeBoardProjectId,
+						board: snapshot.board,
+						selectedCard: null,
+						worktreeProjectId: null,
+						worktreeSnapshot: null,
+						selectProject: vi.fn(),
+						selectTask,
+						openBoard: vi.fn(),
+						openTerminal,
+						openGitReview: vi.fn(),
+					});
+					return null;
+				}
+				function Harness({ connected }: { connected: boolean }) {
+					const [snapshot, setSnapshot] = useState<HookSnapshot | null>(null);
+					return (
+						<>
+							<HookHarness
+								currentProjectId={connected ? projectId : null}
+								streamedProjectState={connected ? preload : null}
+								hasLiveProjectState={false}
+								hasReceivedSnapshot={connected}
+								isDocumentVisible
+								onSnapshot={setSnapshot}
+							/>
+							{connected && snapshot && <PendingNavigation snapshot={snapshot} />}
+						</>
+					);
+				}
+				await act(async () => root.render(<Harness connected={false} />));
+				await act(async () => root.render(<Harness connected />));
+				await act(async () => {
+					store.setPending({
+						target: { projectId, taskId, taskCreatedAt: 1, destination: "terminal" },
+						source: "inbox",
+					});
+				});
+				expect(selectTask).not.toHaveBeenCalled();
+				expect(store.getPending()).not.toBeNull();
+				await act(async () => vi.advanceTimersByTimeAsync(3_000));
+				expect(fetchProjectStateMock.mock.calls).toEqual([[projectId], [projectId]]);
+				expect(selectTask).toHaveBeenCalledExactlyOnceWith(taskId);
+				expect(openTerminal).toHaveBeenCalledExactlyOnceWith(taskId);
+				expect(store.getPending()).toBeNull();
+			} finally {
+				vi.useRealTimers();
+			}
+		},
+	);
 
 	it("stops gating this project's hover preload after a bounded number of retry attempts, while retries keep running", async () => {
 		vi.useFakeTimers();

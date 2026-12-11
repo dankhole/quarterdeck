@@ -1,11 +1,13 @@
-import { act, type ReactNode } from "react";
+import { act, type ComponentProps, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { HomeView } from "@/components/app/home-view";
+import { HomeView as HomeViewSurface } from "@/components/app/home-view";
 import { BoardReplyDrafts } from "@/state/board-reply-drafts";
 
 const mocks = vi.hoisted(() => ({
-	mainView: "home",
+	mainView: "board",
+	hasNoProjects: false,
+	openEntry: vi.fn(),
 	requestLocate: vi.fn(),
 	checkAvailability: vi.fn(),
 	pendingProjectId: null as string | null,
@@ -26,7 +28,7 @@ vi.mock("@/providers/project-provider", () => ({
 			reason: "missing",
 		},
 		isRuntimeDisconnected: mocks.isRuntimeDisconnected,
-		hasNoProjects: false,
+		hasNoProjects: mocks.hasNoProjects,
 	}),
 	useProjectSyncContext: () => ({
 		boardProjectId: mocks.boardProjectId,
@@ -60,6 +62,12 @@ vi.mock("@/providers/terminal-provider", () => ({
 vi.mock("@/providers/surface-navigation-provider", () => ({
 	useSurfaceNavigationContext: () => ({ mainView: mocks.mainView, setActiveFileSearchScope: () => {} }),
 }));
+vi.mock("@/components/inbox/inbox-view", () => ({
+	InboxView: ({ onOpenEntry }: { onOpenEntry: unknown }) => {
+		mocks.openEntry(onOpenEntry);
+		return <div>Inbox main view</div>;
+	},
+}));
 vi.mock("@/components/app/top-bar", () => ({ GitBranchStatusControl: () => null }));
 vi.mock("@/components/board", () => ({
 	QuarterdeckBoard: ({ readOnly }: { readOnly: boolean }) => (
@@ -87,11 +95,18 @@ vi.mock("@/resize/resizable-bottom-pane", () => ({
 	ResizableBottomPane: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 
-describe("HomeView unavailable project", () => {
+function HomeView(props: Omit<ComponentProps<typeof HomeViewSurface>, "onOpenInboxEntry" | "onSelectTask">) {
+	return <HomeViewSurface {...props} onOpenInboxEntry={() => true} onSelectTask={() => {}} />;
+}
+
+describe("HomeView", () => {
 	let container: HTMLDivElement;
 	let root: Root;
 	beforeEach(() => {
 		(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+		mocks.mainView = "board";
+		mocks.hasNoProjects = false;
+		mocks.openEntry.mockClear();
 		mocks.pendingProjectId = null;
 		mocks.boardProjectId = "saved-project";
 		mocks.isRuntimeDisconnected = false;
@@ -108,7 +123,7 @@ describe("HomeView unavailable project", () => {
 		container.remove();
 	});
 
-	it.each(["files", "git", "home"])(
+	it.each(["files", "git", "board"])(
 		"shows the preserved board from %s and offers recovery actions",
 		async (mainView) => {
 			mocks.mainView = mainView;
@@ -139,9 +154,35 @@ describe("HomeView unavailable project", () => {
 		},
 	);
 
+	it.each(["no projects", "unavailable project"])(
+		"renders Inbox before project-specific content with %s",
+		async (state) => {
+			mocks.mainView = "inbox";
+			mocks.hasNoProjects = state === "no projects";
+			mocks.isProjectUnavailable = !mocks.hasNoProjects;
+			const onOpenInboxEntry = vi.fn();
+			await act(async () =>
+				root.render(
+					<HomeViewSurface
+						topBar={null}
+						onOpenInboxEntry={onOpenInboxEntry}
+						onSelectTask={() => {}}
+						shouldShowProjectLoadingState
+						editingTaskId={null}
+						inlineTaskEditor={undefined}
+						handleOpenEditTask={() => {}}
+						homeGitSummary={null}
+					/>,
+				),
+			);
+			expect(container.textContent).toBe("Inbox main view");
+			expect(mocks.openEntry).toHaveBeenCalledWith(onOpenInboxEntry);
+		},
+	);
+
 	it("forwards separate hide, terminate and restart actions to the home shell", async () => {
 		mocks.isProjectUnavailable = false;
-		mocks.mainView = "home";
+		mocks.mainView = "board";
 		await act(async () => {
 			root.render(
 				<HomeView

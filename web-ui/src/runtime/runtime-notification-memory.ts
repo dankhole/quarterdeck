@@ -2,10 +2,10 @@ import {
 	applyRuntimeProjectNotificationDelta,
 	pruneRuntimeProjectNotificationStateMap,
 	type RuntimeProjectNotificationStateMap,
-	replaceRuntimeProjectNotificationStateMap,
 	seedRuntimeProjectNotificationStateMapFromProjectState,
 } from "@/runtime/runtime-notification-projects";
 import type {
+	RuntimeNotificationTaskCard,
 	RuntimeProjectStateResponse,
 	RuntimeProjectSummary,
 	RuntimeStateStreamSnapshotMessage,
@@ -21,6 +21,7 @@ export interface RuntimeNotificationDelta {
 	projectId: string;
 	notificationRevision: number;
 	summaries: readonly RuntimeTaskSessionSummary[];
+	cards?: readonly RuntimeNotificationTaskCard[];
 	removedTaskIds?: readonly string[];
 	replace?: boolean;
 }
@@ -53,19 +54,14 @@ export function applyRuntimeNotificationDelta(
 		return memory;
 	}
 
-	const removedTaskIds = delta.removedTaskIds ?? [];
-	const hasSessionChanges = delta.summaries.length > 0 || removedTaskIds.length > 0;
-	let projects = memory.projects;
-	if (delta.replace) {
-		projects = replaceRuntimeProjectNotificationStateMap(memory.projects, delta.projectId, delta.summaries);
-	} else if (hasSessionChanges) {
-		projects = applyRuntimeProjectNotificationDelta(
-			memory.projects,
-			delta.projectId,
-			delta.summaries,
-			removedTaskIds,
-		);
-	}
+	const projects = applyRuntimeProjectNotificationDelta(
+		memory.projects,
+		delta.projectId,
+		delta.summaries,
+		delta.removedTaskIds ?? [],
+		delta.cards,
+		delta.replace,
+	);
 
 	if (projects === memory.projects && delta.notificationRevision === currentRevision) {
 		return memory;
@@ -79,13 +75,19 @@ export function applyRuntimeNotificationDelta(
 	};
 }
 
-/** Adds a preload hint without replacing an already versioned notification bucket. */
+/** Refreshes card metadata from an accepted board; live state applies do not seed sessions. */
 export function seedRuntimeNotificationMemoryFromProjectState(
 	memory: RuntimeNotificationMemory,
 	projectId: string | null,
 	projectState: RuntimeProjectStateResponse | null,
+	{ seedSessions = true }: { seedSessions?: boolean } = {},
 ): RuntimeNotificationMemory {
-	const projects = seedRuntimeProjectNotificationStateMapFromProjectState(memory.projects, projectId, projectState);
+	const projects = seedRuntimeProjectNotificationStateMapFromProjectState(
+		memory.projects,
+		projectId,
+		projectState,
+		seedSessions,
+	);
 	return projects === memory.projects ? memory : { ...memory, projects };
 }
 
@@ -95,6 +97,7 @@ export function replaceRuntimeNotificationMemoryFromSnapshot(
 	projects: readonly RuntimeProjectSummary[],
 	summariesByProject: RuntimeStateStreamSnapshotMessage["notificationSummariesByProject"],
 	revisionsByProject: RuntimeStateStreamSnapshotMessage["notificationRevisionsByProject"],
+	cardsByProject: RuntimeStateStreamSnapshotMessage["notificationCardsByProject"],
 ): RuntimeNotificationMemory {
 	return projects.reduce(
 		(current, project) =>
@@ -102,6 +105,7 @@ export function replaceRuntimeNotificationMemoryFromSnapshot(
 				projectId: project.id,
 				notificationRevision: revisionsByProject?.[project.id] ?? 0,
 				summaries: summariesByProject?.[project.id] ?? [],
+				cards: cardsByProject?.[project.id],
 				replace: true,
 			}),
 		memory,

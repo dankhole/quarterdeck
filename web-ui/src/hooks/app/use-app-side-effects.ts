@@ -7,13 +7,9 @@ import type {
 	ProjectRuntimeStreamContextValue,
 	ProjectSyncContextValue,
 } from "@/providers/project-provider";
-import type { ProjectRuntimeContextValue } from "@/providers/project-runtime-provider";
-import type { SurfaceNavigationContextValue } from "@/providers/surface-navigation-provider";
 import type { TaskEditorContextValue } from "@/providers/task-editor-provider";
 import type { TerminalContextValue } from "@/providers/terminal-provider";
-import { useAppHotkeys } from "./use-app-hotkeys";
 import { useAppProjectSyncEffects } from "./use-app-project-sync-effects";
-import { useEscapeHandler } from "./use-escape-handler";
 
 // App shell orchestration only. If another effect family needs to land here,
 // prefer extracting a focused hook over widening this input surface further.
@@ -21,30 +17,22 @@ interface UseAppSideEffectsInput {
 	projectNavigation: ProjectNavigationContextValue;
 	projectStream: ProjectRuntimeStreamContextValue;
 	projectSync: ProjectSyncContextValue;
-	projectRuntime: ProjectRuntimeContextValue;
 	board: BoardContextValue;
 	taskEditor: TaskEditorContextValue;
 	git: GitContextValue;
-	navigation: SurfaceNavigationContextValue;
 	terminal: TerminalContextValue;
 	dialog: DialogContextValue;
-	handleToggleFileFinder: () => void;
-	handleToggleTextSearch: () => void;
 }
 
 export function useAppSideEffects({
 	projectNavigation,
 	projectStream,
 	projectSync,
-	projectRuntime,
 	board,
 	taskEditor,
 	git,
-	navigation,
 	terminal,
 	dialog,
-	handleToggleFileFinder,
-	handleToggleTextSearch,
 }: UseAppSideEffectsInput): void {
 	useProjectMetadataReporting({
 		currentProjectId: projectNavigation.currentProjectId,
@@ -77,27 +65,5 @@ export function useAppSideEffects({
 		resetProjectNavigationState: projectNavigation.resetProjectNavigationState,
 		resetTerminalPanelsState: terminal.resetTerminalPanelsState,
 		resetProjectSyncState: projectSync.resetProjectSyncState,
-	});
-
-	useAppHotkeys({
-		selectedCard: board.selectedCard,
-		runtimeConnected:
-			projectStream.hasReceivedSnapshot &&
-			!projectStream.isRuntimeDisconnected &&
-			!projectRuntime.isQuarterdeckAccessBlocked,
-		onboarding: projectRuntime.isStartupOnboardingDialogOpen,
-		canUseProjectActions: projectNavigation.currentProjectAvailability?.status !== "unavailable",
-		canUseCreateTaskShortcut: !projectNavigation.hasNoProjects && projectNavigation.currentProjectId !== null,
-		currentProjectId: projectNavigation.currentProjectId,
-		handleOpenCreateTask: taskEditor.taskEditor.handleOpenCreateTask,
-		handleToggleFileFinder,
-		handleToggleTextSearch,
-	});
-
-	useEscapeHandler({
-		isGitHistoryOpen: navigation.isGitHistoryOpen,
-		closeGitHistory: navigation.closeGitHistory,
-		selectedCard: board.selectedCard,
-		setSelectedTaskId: board.setSelectedTaskId,
 	});
 }

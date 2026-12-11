@@ -25,7 +25,10 @@ export const desktopAppCommandNameSchema = z.enum([
 	"diagnostics",
 	"new-task",
 	"open-project",
+	"inbox",
+	// Stable command ID for the current project's Board view (formerly labeled Home).
 	"home",
+	"next-waiting-agent",
 	"files",
 	"git",
 	"terminal",
@@ -41,7 +44,7 @@ export const desktopCommandAvailabilitySchema = z.strictObject({
 	runtimeGeneration: desktopIdentitySchema,
 	commands: z
 		.array(desktopAppCommandNameSchema)
-		.max(11)
+		.max(13)
 		.refine((commands) => new Set(commands).size === commands.length),
 	runtimeConnected: z.boolean(),
 	/** Absent in older frontends; false retains npm intent during transient initialization. */

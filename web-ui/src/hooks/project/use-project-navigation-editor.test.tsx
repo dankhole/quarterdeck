@@ -9,6 +9,7 @@ import {
 	setCachedFileEditorTabs,
 } from "@/hooks/git/file-editor-cache";
 import { createFileEditorTab } from "@/hooks/git/file-editor-workspace";
+import { buildProjectPathname } from "@/utils/app-utils";
 import { type UseProjectNavigationResult, useProjectNavigation } from "./use-project-navigation";
 
 const remove = vi.hoisted(() => vi.fn());
@@ -44,6 +45,91 @@ vi.mock("@/runtime/use-runtime-state-stream", () => ({
 afterEach(() => {
 	clearCachedFileEditorTabs();
 	vi.clearAllMocks();
+});
+
+describe("project navigation intent", () => {
+	it("resolves an obsolete startup URL to the runtime-selected project without starting an explicit switch", async () => {
+		const previousUrl = window.location.href;
+		window.history.replaceState({}, "", buildProjectPathname("removed"));
+		const onProjectSwitchStart = vi.fn();
+		const cancelTaskNavigation = vi.fn();
+		const snapshots: UseProjectNavigationResult[] = [];
+		function Harness() {
+			snapshots.push(useProjectNavigation({ onProjectSwitchStart, cancelTaskNavigation }));
+			return null;
+		}
+		const root = createRoot(document.createElement("div"));
+		try {
+			await act(async () => root.render(<Harness />));
+			expect(snapshots[0]).toMatchObject({
+				requestedProjectId: "removed",
+				navigationCurrentProjectId: "p1",
+				projectSwitchCount: 0,
+			});
+			expect(snapshots.at(-1)).toMatchObject({
+				requestedProjectId: "p1",
+				navigationCurrentProjectId: "p1",
+				projectSwitchCount: 0,
+			});
+			expect(onProjectSwitchStart).not.toHaveBeenCalled();
+			expect(cancelTaskNavigation).not.toHaveBeenCalled();
+		} finally {
+			await act(async () => root.unmount());
+			window.history.replaceState({}, "", previousUrl);
+		}
+	});
+
+	it("cancels pending navigation without resetting the surface on Back within the startup project", async () => {
+		const previousUrl = window.location.href;
+		window.history.replaceState({}, "", "/");
+		const onProjectSwitchStart = vi.fn();
+		const cancelTaskNavigation = vi.fn();
+		const snapshots: UseProjectNavigationResult[] = [];
+		function Harness() {
+			snapshots.push(useProjectNavigation({ onProjectSwitchStart, cancelTaskNavigation }));
+			return null;
+		}
+		const root = createRoot(document.createElement("div"));
+		try {
+			await act(async () => root.render(<Harness />));
+			expect(snapshots.at(-1)).toMatchObject({ requestedProjectId: null, navigationCurrentProjectId: "p1" });
+			const path = buildProjectPathname("p1");
+			window.history.replaceState({}, "", `${path}?task=task-1`);
+			window.history.replaceState({}, "", path);
+			act(() => window.dispatchEvent(new PopStateEvent("popstate")));
+			expect(cancelTaskNavigation).toHaveBeenCalledOnce();
+			expect(onProjectSwitchStart).not.toHaveBeenCalled();
+			expect(snapshots.at(-1)?.projectSwitchCount).toBe(0);
+		} finally {
+			await act(async () => root.unmount());
+			window.history.replaceState({}, "", previousUrl);
+		}
+	});
+
+	it("cancels a queued task on manual project navigation but not its own project switch", async () => {
+		const previousUrl = window.location.href;
+		const onProjectSwitchStart = vi.fn();
+		const cancelTaskNavigation = vi.fn();
+		let handleSelectProject: UseProjectNavigationResult["handleSelectProject"] | undefined;
+		function Harness() {
+			handleSelectProject = useProjectNavigation({ onProjectSwitchStart, cancelTaskNavigation }).handleSelectProject;
+			return null;
+		}
+		const root = createRoot(document.createElement("div"));
+		try {
+			await act(async () => root.render(<Harness />));
+			act(() => handleSelectProject?.("p2", "task-navigation"));
+			expect(onProjectSwitchStart).toHaveBeenCalledOnce();
+			expect(cancelTaskNavigation).not.toHaveBeenCalled();
+			act(() => window.dispatchEvent(new PopStateEvent("popstate")));
+			expect(cancelTaskNavigation).toHaveBeenCalledOnce();
+			act(() => handleSelectProject?.("p1"));
+			expect(cancelTaskNavigation).toHaveBeenCalledTimes(2);
+		} finally {
+			await act(async () => root.unmount());
+			window.history.replaceState({}, "", previousUrl);
+		}
+	});
 });
 
 describe("project removal editor protection", () => {
