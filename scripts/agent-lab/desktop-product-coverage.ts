@@ -1,10 +1,12 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "playwright-core";
+import { z } from "zod";
 import {
 	type RuntimeHostIntegrationEvent,
 	runtimeHostIntegrationEventLedgerFileSchema,
 } from "../../src/core/api/host-integrations";
+import { runtimeTaskLifecycleResultSchema } from "../../src/core/api/task-lifecycle";
 import { type DesktopLabDriver, withDesktopDeadline } from "./desktop-driver";
 import { projectDesktopFakeReadiness } from "./desktop-fake-readiness";
 import { assertDesktopFakeExactRecovery, assertDesktopFakeInvocationOwnership } from "./desktop-fake-recovery";
@@ -310,14 +312,69 @@ export async function exerciseDesktopProductCoverage(page: Page, driver: Desktop
 	});
 }
 
-/** A narrow hidden run: saved prompt, completed fake turn, soft Trash, Restore, explicit Resume. */
+/** A narrow hidden run: Restore stays stopped without a chat and reopens an exact saved chat. */
 export async function exerciseDesktopReviewTask(page: Page, driver: DesktopLabDriver): Promise<void> {
 	const promptText = `saved-review-${driver.fixture.manifest.runId}`;
 	const task = await createSavedReviewTask(page, promptText, true);
 	const { taskId } = task;
+	const projectId = decodeURIComponent(new URL(page.url()).pathname.split("/").filter(Boolean)[0] ?? "");
+	if (!projectId) throw new Error("Review task coverage requires an open project.");
 	const stateHome = driver.fixture.config.stateHome;
 	const readSession = () => readDesktopTaskSession(stateHome, taskId);
-	await openSavedReviewDetail(page, driver, task);
+	const boardCard = (column: "review" | "trash") =>
+		page.locator(`section.kb-board section[data-column-id="${column}"] [data-task-id="${taskId}"]`);
+	const review = boardCard("review");
+	const trash = boardCard("trash");
+
+	const lifecycleResponse = z.object({ result: z.object({ data: runtimeTaskLifecycleResultSchema }) });
+	const runLifecycle = async (kind: "trash" | "restore", action: () => Promise<void>) => {
+		// Board moves are optimistic. Wait for the existing renderer request's result, not just the moved card.
+		const [response] = await Promise.all([
+			page.waitForResponse(
+				(response) =>
+					response.request().method() === "POST" &&
+					new URL(response.url()).pathname === "/api/trpc/runtime.executeTaskLifecycle",
+				{ timeout: 60_000 },
+			),
+			action(),
+		]);
+		const payload: unknown = await response.json();
+		const outcomes: unknown[] = Array.isArray(payload) ? payload : [payload];
+		for (const outcome of outcomes) {
+			const parsed = lifecycleResponse.safeParse(outcome);
+			if (!parsed.success) continue;
+			const result = parsed.data.result.data;
+			if (result.operation.taskId !== taskId || result.operation.kind !== kind) continue;
+			if (result.ok && result.operation.phase === "finished") return result;
+			throw new Error(`Review task ${kind} did not complete (${result.operation.outcomeCode}).`);
+		}
+		throw new Error(`Missing Review task ${kind} result.`);
+	};
+	const moveToTrash = async () => {
+		await review.hover({ position: { x: 4, y: 4 } });
+		await review.getByRole("button", { name: "Move task to trash", exact: true }).click();
+		await runLifecycle("trash", () =>
+			page.getByRole("alertdialog").getByRole("button", { name: "Move to Trash", exact: true }).click(),
+		);
+		const trashToggle = page.locator('section.kb-board [aria-controls="board-trash-cards"]');
+		if ((await trashToggle.getAttribute("aria-expanded")) === "false") await trashToggle.click();
+		await trash.waitFor({ state: "visible" });
+	};
+	const restore = () =>
+		runLifecycle("restore", () =>
+			trash.getByRole("button", { name: "Restore task from trash", exact: true }).click(),
+		);
+
+	await moveToTrash();
+	const withoutSavedChat = await restore();
+	const stoppedWithoutChat = withoutSavedChat.state.sessions[taskId];
+	if (
+		stoppedWithoutChat?.startedAt != null ||
+		stoppedWithoutChat?.pid != null ||
+		stoppedWithoutChat?.resumeSessionId != null
+	)
+		throw new Error("Restore launched a task that had no saved chat.");
+	await openSavedReviewDetail(page, driver, { card: review, taskId });
 	const savedPromptHeader = page.getByRole("heading", { name: "Saved prompt", exact: true }).locator("..");
 	await savedPromptHeader.locator("..").getByText(promptText, { exact: true }).waitFor({ state: "visible" });
 	const input = page.getByRole("textbox", { name: "Terminal input", exact: true });
@@ -352,37 +409,23 @@ export async function exerciseDesktopReviewTask(page: Page, driver: DesktopLabDr
 	};
 	const original = await waitFor(() => readLaunch(), "edited fake prompt completed via provider hook", 60_000);
 	await input.waitFor({ state: "visible" });
-	await page.getByRole("button", { name: "Home", exact: true }).click();
-	const boardCard = (column: "review" | "trash") =>
-		page.locator(`section.kb-board section[data-column-id="${column}"] [data-task-id="${taskId}"]`);
-	const review = boardCard("review");
-	await review.hover({ position: { x: 4, y: 4 } });
-	await review.getByRole("button", { name: "Move task to trash", exact: true }).click();
-	await page.getByRole("alertdialog").getByRole("button", { name: "Move to Trash", exact: true }).click();
-	const trashToggle = page.locator('section.kb-board [aria-controls="board-trash-cards"]');
-	if ((await trashToggle.getAttribute("aria-expanded")) === "false") await trashToggle.click();
-	const trash = boardCard("trash");
-	await trash.waitFor({ state: "visible" });
-	await waitFor(async () => {
+	await page.getByRole("button", { name: "Board", exact: true }).click();
+	const backToBoard = page.getByRole("button", { name: "Back to board", exact: true });
+	if (await backToBoard.isVisible()) await backToBoard.click();
+	await moveToTrash();
+	const trashed = await waitFor(async () => {
 		const session = await readSession();
-		return session?.pid === null && session.resumeSessionId === original.launch.providerSessionId;
+		return session?.pid === null && session.resumeSessionId === original.launch.providerSessionId ? session : null;
 	}, "Trash stopped the chat and kept the provider identity");
-	await trash.getByRole("button", { name: "Restore task from trash", exact: true }).click();
-	await review.waitFor({ state: "visible" });
-	await openSavedReviewDetail(page, driver, { card: review, taskId });
-	const resume = page.getByRole("button", { name: "Resume chat", exact: true });
-	await resume.waitFor({ state: "visible" });
-	const restored = await readSession();
-	if (restored?.pid !== null || restored.resumeSessionId !== original.launch.providerSessionId)
-		throw new Error("Restore must retain the exact chat without launching it.");
-	await driver.inspect("review-restored-without-launch");
 
-	await resume.click();
+	await restore();
+	// Establish the exact replacement before opening the restored task's viewer. No Resume or Start action.
 	const after = await waitFor(
 		() => readLaunch(original.launch.sessionInstanceId),
-		"explicit exact Review resume",
+		"Restore reopened the exact saved Review chat",
 		60_000,
 	);
+	if (after.launch.pid === original.launch.pid) throw new Error("Restore did not create a new PTY PID.");
 	assertDesktopFakeExactRecovery({
 		before: original.launch,
 		beforeReceipt: original.receipt,
@@ -395,12 +438,49 @@ export async function exerciseDesktopReviewTask(page: Page, driver: DesktopLabDr
 				sameDesktopProcess(process, original.owned.pty) || sameDesktopProcess(process, original.owned.worker),
 		)
 	)
-		throw new Error("Review resume retained an original fake process.");
+		throw new Error("Restore retained an original fake process.");
+	await driver.inspect("review-restored-with-exact-chat");
+
+	await review.press("Enter");
+	await waitFor(async () => new URL(page.url()).searchParams.get("task") === taskId, "restored Review task detail");
+	await input.waitFor({ state: "visible" });
+	await page.getByRole("button", { name: "Resume chat", exact: true }).waitFor({ state: "hidden" });
+	await page.getByText(/^(Starting agent|Connecting terminal)…$/u).waitFor({ state: "hidden" });
+	const output = driver.sockets.terminalOutputFence(projectId, taskId, /AGENT LAB NEW TURN: restore-follow-up/u);
+	let acknowledgedBytes: number;
+	try {
+		await input.focus();
+		await page.keyboard.insertText("/new-turn restore-follow-up");
+		await page.keyboard.press("Enter");
+		acknowledgedBytes = await waitFor(async () => output.receipt(), "restored chat follow-up output acknowledgement");
+	} finally {
+		output.dispose();
+	}
+	const workEvidence = await waitFor(async () => {
+		const session = await readSession();
+		const work = session?.nativeWorkEvidence;
+		return session?.state === "running" &&
+			session.pid === after.launch.pid &&
+			session.sessionInstanceId === after.launch.sessionInstanceId &&
+			session.resumeSessionId === after.launch.providerSessionId &&
+			work?.provider === "codex" &&
+			work.sessionInstanceId === after.launch.sessionInstanceId &&
+			work.providerSessionId === after.launch.providerSessionId &&
+			work.hookEventName === "UserPromptSubmit"
+			? work
+			: null;
+	}, "restored chat accepted a follow-up with a current native work hook");
 	await writeJsonAtomic(join(driver.fixture.manifest.artifactDir, "review-task-proof.json"), {
 		taskId,
-		restored: { pid: restored.pid, providerSessionId: restored.resumeSessionId },
+		withoutSavedChat: {
+			restoreOperationId: withoutSavedChat.operation.operationId,
+			pid: null,
+			providerSessionId: null,
+		},
+		trashed: { pid: trashed.pid, providerSessionId: trashed.resumeSessionId },
 		before: { launch: original.launch, receipt: original.receipt, processBirth: original.owned.pty.startedAt },
 		after: { launch: after.launch, receipt: after.receipt, processBirth: after.owned.pty.startedAt },
+		followUp: { acknowledgedBytes, workEvidence },
 	});
 }
 

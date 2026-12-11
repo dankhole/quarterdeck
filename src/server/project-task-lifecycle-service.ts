@@ -42,6 +42,7 @@ import {
 	type LifecycleBoardStep,
 } from "../state/project-board-command-service";
 import { loadTaskImagesForLaunch, TaskImageUnavailableError } from "../state/task-image-store";
+import { hasFailedStoredResume, isResumeFailureSummary } from "../terminal/resume-failure";
 import type { StopTaskSessionResult } from "../terminal/session-manager-types";
 import {
 	archiveTaskWorktreeForTrash,
@@ -53,6 +54,7 @@ import type { TaskWorktreeRestoreResponse } from "../workdir/task-worktree-lifec
 import { completeTaskWorktreeTrashRestore } from "../workdir/task-worktree-trash-branch";
 
 import { clearTrashTasks } from "./clear-trash";
+import type { ExactTaskResumeTarget } from "./task-session-start-service";
 
 type BoardCommandService = Pick<ProjectBoardCommandService, "executeLifecycleStep" | "replayLifecycleStep">;
 
@@ -63,6 +65,7 @@ export interface ProjectTaskLifecycleServiceDependencies {
 		input: RuntimeTaskSessionStartRequest,
 		taskCreatedAt: number,
 		acceptedCard: RuntimeBoardCard,
+		exactResumeTarget?: ExactTaskResumeTarget,
 	) => Promise<RuntimeTaskSessionStartResponse>;
 	hasTaskExecutionOwnership?: (scope: ProjectBoardCommandScope, taskId: string) => Promise<boolean>;
 	/** Serialize workspace preparation and process handoff in one task resource reservation. */
@@ -665,16 +668,16 @@ export class ProjectTaskLifecycleService {
 			});
 		}
 		operation = await this.recordBoardAccepted(scope, operation, moveResult.state.revision);
-		// Older runtimes launched on Restore. Honor their exact launch receipt,
-		// without stopping that session or repeating workspace maintenance.
+		// Reconcile a lost response without stopping the restored agent or
+		// repeating workspace maintenance. This also covers legacy receipts.
 		const existing = await this.getMatchingLaunchSummary(
 			scope,
 			command.taskId,
 			command.operationId,
 			command.taskCreatedAt,
 		);
-		if (moveResult.replayed && isSuccessfulLaunch(existing, command.operationId)) {
-			return await this.completeWithSummary(scope, operation, moveResult.state, existing, "already_applied");
+		if (moveResult.replayed && existing) {
+			return await this.completeRestoredChat(scope, operation, moveResult.state, existing, "already_applied");
 		}
 		const currentState = await this.loadState(scope);
 		const card = findCardInBoard(currentState.board, command.taskId);
@@ -715,6 +718,7 @@ export class ProjectTaskLifecycleService {
 			});
 		}
 
+		let warning: string | undefined;
 		if (
 			!moveResult.state.git.folderOnly &&
 			card.useWorktree !== false &&
@@ -722,7 +726,7 @@ export class ProjectTaskLifecycleService {
 		) {
 			operation = await this.setPhase(scope, operation, "ensuring_worktree");
 			try {
-				return await this.runStoppedWorktreeOperation(scope, card.id, async () => {
+				warning = await this.runStoppedWorktreeOperation(scope, card.id, async () => {
 					const precondition = await this.validateTask(scope, card.id, card.createdAt, "review");
 					if (!precondition.ok) throw new Error(precondition.failure.error);
 					const current = precondition.card;
@@ -778,12 +782,7 @@ export class ProjectTaskLifecycleService {
 					const originWarning = ensured.path
 						? await this.consumeRestoreOrigin(scope, current.id, ensured.path)
 						: undefined;
-					const warning = [ensured.warning, originWarning].filter(Boolean).join(" ") || undefined;
-					return await this.finish(scope, operation, {
-						status: warning ? "completed_with_warning" : "completed",
-						outcomeCode: warning ? "completed_with_warning" : "completed",
-						warning,
-					});
+					return [ensured.warning, originWarning].filter(Boolean).join(" ") || undefined;
 				});
 			} catch (error) {
 				const committed = await this.operationStore.get(scope, operation.operationId);
@@ -805,7 +804,101 @@ export class ProjectTaskLifecycleService {
 				});
 			}
 		}
-		return await this.finish(scope, operation, { status: "completed", outcomeCode: "completed" });
+		return await this.resumeRestoredChat(scope, operation, card, currentSummary, warning);
+	}
+
+	private async resumeRestoredChat(
+		scope: ProjectBoardCommandScope,
+		operation: PersistedTaskLifecycleOperation,
+		card: RuntimeBoardCard,
+		previous: RuntimeTaskSessionSummary | null,
+		workspaceWarning?: string,
+	): Promise<RuntimeTaskLifecycleResult> {
+		const finishRestore = async (chatWarning?: string) => {
+			const warning = [workspaceWarning, chatWarning].filter(Boolean).join(" ") || undefined;
+			return await this.finish(scope, operation, {
+				status: warning ? "completed_with_warning" : "completed",
+				outcomeCode: warning ? "completed_with_warning" : "completed",
+				warning,
+			});
+		};
+		if (!previous || !sessionSummaryMatchesTask(card, previous) || !hasTaskSessionEvidence(previous)) {
+			return await finishRestore();
+		}
+		const { agentId, resumeSessionId } = previous;
+		if (!agentId || !resumeSessionId?.trim() || hasFailedStoredResume(previous)) {
+			return await finishRestore(
+				"Task restored to Review, but there is no exact saved chat to reopen automatically.",
+			);
+		}
+		const launch = async () => {
+			const precondition = await this.validateTask(scope, card.id, card.createdAt, "review");
+			if (!precondition.ok) throw new Error(precondition.failure.error);
+			const current = await this.getCurrentSessionSummary(scope, card.id, precondition.state);
+			if (
+				!current ||
+				!sessionSummaryMatchesTask(precondition.card, current) ||
+				current.pid !== null ||
+				current.sessionInstanceId !== previous.sessionInstanceId ||
+				current.agentId !== agentId ||
+				current.resumeSessionId !== resumeSessionId ||
+				hasFailedStoredResume(current)
+			) {
+				throw new Error("The saved chat changed during restore.");
+			}
+			operation = await this.setPhase(scope, operation, "starting_session");
+			return await this.startLifecycleSession(scope, operation, precondition.card, {
+				resumeConversation: true,
+				awaitReview: true,
+				useWorktree: precondition.state.git.folderOnly ? false : precondition.card.useWorktree,
+				exactResumeTarget: { agentId, resumeSessionId },
+			});
+		};
+		try {
+			const summary = this.dependencies.runTaskStartOperation
+				? await this.dependencies.runTaskStartOperation(scope, card, true, launch)
+				: await launch();
+			return await this.completeRestoredChat(
+				scope,
+				operation,
+				await this.loadState(scope),
+				summary,
+				"completed",
+				workspaceWarning,
+			);
+		} catch (error) {
+			const matching = await this.getMatchingLaunchSummary(scope, card.id, operation.operationId, card.createdAt);
+			if (matching) {
+				return await this.completeRestoredChat(
+					scope,
+					operation,
+					await this.loadState(scope),
+					matching,
+					"already_applied",
+					workspaceWarning,
+				);
+			}
+			// The task and workspace were already restored. A provider failure must
+			// leave them in Review, not put them back in Trash.
+			return await finishRestore(
+				`Task restored to Review, but the chat could not be reopened: ${toErrorMessage(error)}`,
+			);
+		}
+	}
+
+	private async completeRestoredChat(
+		scope: ProjectBoardCommandScope,
+		operation: PersistedTaskLifecycleOperation,
+		state: RuntimeProjectStateResponse,
+		summary: RuntimeTaskSessionSummary,
+		outcome: "completed" | "already_applied",
+		workspaceWarning?: string,
+	): Promise<RuntimeTaskLifecycleResult> {
+		const chatWarning = isResumeFailureSummary(summary)
+			? `Task restored to Review, but the chat could not be reopened. ${summary.warningMessage}`
+			: undefined;
+		const warning = [workspaceWarning, chatWarning].filter(Boolean).join(" ") || undefined;
+		return await this.completeWithSummary(scope, operation, state, summary, outcome, warning);
 	}
 
 	private async executeStop(
@@ -1092,34 +1185,10 @@ export class ProjectTaskLifecycleService {
 				warning = ensured.warning;
 			}
 			operation = await this.setPhase(scope, operation, "starting_session");
-			const response = await this.dependencies.startTaskSession(
-				scope,
-				{
-					taskId: card.id,
-					launchOperationId: operation.operationId,
-					prompt: options.resumeConversation ? "" : card.prompt,
-					images: options.resumeConversation
-						? undefined
-						: await loadTaskImagesForLaunch(scope.projectId, card.images),
-					agentId: card.agentId,
-					resumeConversation: options.resumeConversation,
-					awaitReview: options.awaitReview,
-					baseRef: card.baseRef,
-					useWorktree: state.git.folderOnly ? false : card.useWorktree,
-					cols: options.cols,
-					rows: options.rows,
-				},
-				card.createdAt,
-				card,
-			);
-			if (
-				!response.ok ||
-				!isSuccessfulLaunch(response.summary, operation.operationId) ||
-				!sessionSummaryMatchesTask(card, response.summary)
-			) {
-				throw new Error(response.error ?? "Task session start did not confirm the requested launch.");
-			}
-			return response.summary;
+			return await this.startLifecycleSession(scope, operation, card, {
+				...options,
+				useWorktree: state.git.folderOnly ? false : card.useWorktree,
+			});
 		};
 		try {
 			const summary = this.dependencies.runTaskStartOperation
@@ -1147,6 +1216,52 @@ export class ProjectTaskLifecycleService {
 			}
 			return await this.handleLaunchFailure(scope, operation, card, options.compensateTo, toErrorMessage(error));
 		}
+	}
+
+	private async startLifecycleSession(
+		scope: ProjectBoardCommandScope,
+		operation: PersistedTaskLifecycleOperation,
+		card: RuntimeBoardCard,
+		options: {
+			resumeConversation: boolean;
+			awaitReview: boolean;
+			useWorktree?: boolean;
+			cols?: number;
+			rows?: number;
+			exactResumeTarget?: ExactTaskResumeTarget;
+		},
+	): Promise<RuntimeTaskSessionSummary> {
+		const args = [
+			scope,
+			{
+				taskId: card.id,
+				launchOperationId: operation.operationId,
+				prompt: options.resumeConversation ? "" : card.prompt,
+				images: options.resumeConversation
+					? undefined
+					: await loadTaskImagesForLaunch(scope.projectId, card.images),
+				agentId: card.agentId,
+				resumeConversation: options.resumeConversation,
+				awaitReview: options.awaitReview,
+				baseRef: card.baseRef,
+				useWorktree: options.useWorktree,
+				cols: options.cols,
+				rows: options.rows,
+			},
+			card.createdAt,
+			card,
+		] as const;
+		const response = options.exactResumeTarget
+			? await this.dependencies.startTaskSession(...args, options.exactResumeTarget)
+			: await this.dependencies.startTaskSession(...args);
+		if (
+			!response.ok ||
+			!isSuccessfulLaunch(response.summary, operation.operationId) ||
+			!sessionSummaryMatchesTask(card, response.summary)
+		) {
+			throw new Error(response.error ?? "Task session start did not confirm the requested launch.");
+		}
+		return response.summary;
 	}
 
 	private async handleLaunchFailure(

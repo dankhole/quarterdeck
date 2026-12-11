@@ -189,7 +189,9 @@ Press **Cmd+Shift+J** on macOS or **Ctrl+Shift+J** on Windows to jump to the lon
 
    Moving a card to Trash stops its agent, shells, and saved-command runs while preserving the task worktree, files, and provider resume identity. For an isolated worktree on a branch, Trash detaches it at the current commit so another checkout can use that branch. Staged and unstaged changes stay in place.
 
-   Restore returns the card to Review without starting an agent. Quarterdeck tries to reattach the original branch if it still points to the saved commit and is available. If the branch moved, was deleted, or is checked out elsewhere, the restored checkout stays detached and Quarterdeck shows a warning. Its files and commit remain intact. Choose **Resume chat** to continue an existing chat, or **Start** to launch a saved prompt. Tasks that were already detached stay detached. Permanent deletion removes the task workspace; Trash itself does not reclaim that disk space.
+   Restore returns the card to Review and reopens its saved chat without resending the original prompt. If Quarterdeck cannot reopen the exact chat, it leaves the task in Review and shows a warning. A task that never had a chat stays stopped until you choose **Start**.
+
+   Quarterdeck tries to reattach the original branch if it still points to the saved commit and is available. If the branch moved, was deleted, or is checked out elsewhere, the restored checkout stays detached and Quarterdeck shows a warning. Its files and commit remain intact. Tasks that were already detached stay detached. Permanent deletion removes the task workspace; Trash itself does not reclaim that disk space.
 
    If an unfinished Git operation or a worktree verification failure prevents safe detachment, Trash preserves the checkout and reports a warning. Its branch can remain occupied until the issue is resolved or the task is permanently deleted. Existing Trash worktrees are not automatically detached during an upgrade.
 

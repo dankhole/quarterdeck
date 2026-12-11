@@ -565,8 +565,9 @@ async function waitFor(condition: () => Promise<boolean>, label: string, timeout
 /** Select the fixture through the same SPA project command as a person. */
 export async function openDesktopPrimaryProject(page: Page): Promise<void> {
 	await withDesktopOnboardingDismissal(page, async () => {
-		await page.getByRole("button", { name: "Home", exact: true }).click();
+		await page.getByRole("button", { name: "Inbox", exact: true }).click();
 		await page.getByRole("button", { name: "Open project", exact: true }).click();
+		await page.getByRole("button", { name: "Board", exact: true }).click();
 		await page.locator("section.kb-board").waitFor({ state: "visible" });
 	});
 }

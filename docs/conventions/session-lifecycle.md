@@ -54,7 +54,7 @@ Claude emits no hook for a user interrupt (its `Stop` does not run), so `claude-
 
 CLI shutdown suppresses copies of its initial signal for a fixed 750 ms in every launch environment. Executable paths and npm metadata cannot prove that a direct launch receives only one signal. Duplicates never extend this window or the cleanup deadline; a later interrupt or a different signal forces exit. Programmatic shutdown remains idempotent and tolerates any signal racing its initial request.
 
-- Restore from Trash waits for the task’s agent and all of its workspace terminals to finish exiting before making the workspace available. Restore does not start a process; the next explicit Start or Resume chat goes through normal admission.
+- Restore from Trash waits for the task’s agent and all of its workspace terminals to finish exiting, then restores the workspace. It reopens only the exact saved agent conversation, through normal launch admission. Tasks without chat history stay stopped; missing resume identity or launch failure leaves the restored task in Review with a warning. Restore never resubmits the saved prompt or chooses the most recent chat.
 - Request normalization preserves `waitForExit`. Stop results distinguish `exited` and `not_running` from `timed_out` and `failed`.
 - Worktree cleanup, replacement start, and permanent card removal proceed only after a successful stop outcome.
 - If an old PTY is still exiting when a start or resume arrives for the same task, fail explicitly and log it. Never silently reuse an old `running` or `awaiting_review` summary while `suppressAutoRestartOnExit` is set.

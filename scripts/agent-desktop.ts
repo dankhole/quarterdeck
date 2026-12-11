@@ -28,7 +28,7 @@ program
 	.option("--notifications", "Check hidden desktop tone intent, Settings volume, and muted events with a fake task")
 	.option(
 		"--review-task",
-		"Check saved Review detail, edited Start, Trash/Restore and explicit Resume with a fake task",
+		"Check saved Review detail, edited Start, and automatic chat resume from Trash with a fake task",
 	)
 	.option("--native-experience", "Check keyboard navigation, enlarged text, and visible close/reopen when requested")
 	.option("--performance", "Measure hidden packaged desktop idle CPU/RSS, task navigation and available terminal ACKs")

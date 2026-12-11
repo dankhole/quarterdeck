@@ -705,12 +705,12 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				}),
 			// The caller already holds the task resource reservation across workspace
 			// preparation. Do not reacquire it through the generic start wrapper.
-			startTaskSession: async (scope, input, taskCreatedAt, acceptedLaunchCard) => {
+			startTaskSession: async (scope, input, taskCreatedAt, acceptedLaunchCard, exactResumeTarget) => {
 				const prepared = await prepareTaskSessionStart(
 					scope,
 					input,
 					{ config: deps.projectRegistry, getScopedTerminalManager },
-					{ lifecycleTaskCreatedAt: taskCreatedAt, acceptedLaunchCard },
+					{ lifecycleTaskCreatedAt: taskCreatedAt, acceptedLaunchCard, exactResumeTarget },
 				);
 				await assertManagedTaskStartAllowed(scope, input.taskId, taskCreatedAt, input.resumeConversation === true);
 				const result = await launchPreparedTaskSession(prepared);

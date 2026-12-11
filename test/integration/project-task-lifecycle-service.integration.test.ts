@@ -166,7 +166,7 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 		});
 	});
 
-	it("retains the workspace and exact conversation identity through Trash, replay, and restore", async () => {
+	it("restores the retained workspace and automatically reopens the exact chat once", async () => {
 		await withTemporaryHome(async () => {
 			const fixture = createTempDir("quarterdeck-retained-trash-workspace-");
 			try {
@@ -222,16 +222,18 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 					branch: TASK_SPEC.branch,
 				}));
 				const purgeTaskWorkspace = vi.fn();
-				const startTaskSession = vi.fn(async () => ({
-					ok: true,
-					summary: createTestTaskSessionSummary({
+				const startTaskSession = vi.fn(async () => {
+					expect(completeTaskWorktreeTrashRestore).toHaveBeenCalledOnce();
+					const summary = createTestTaskSessionSummary({
 						...sessions[TASK_SPEC.taskId],
 						sessionInstanceId: "resumed-session",
 						launchOperationId: "restore-retained-workspace",
 						pid: 789,
 						startedAt: 300,
-					}),
-				}));
+					});
+					sessions[TASK_SPEC.taskId] = summary;
+					return { ok: true, summary };
+				});
 				const lifecycle = new ProjectTaskLifecycleService({
 					boardCommands,
 					startTaskSession,
@@ -273,15 +275,18 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 				expect(ensureTaskWorktree).not.toHaveBeenCalled();
 				expect(startTaskSession).not.toHaveBeenCalled();
 
-				const restored = await lifecycle.execute(scope, {
+				const restoreCommand: Extract<RuntimeTaskLifecycleCommand, { kind: "restore" }> = {
 					kind: "restore",
 					operationId: "restore-retained-workspace",
 					taskId: TASK_SPEC.taskId,
 					taskCreatedAt: TASK_SPEC.createdAt,
 					expectedRevision: trashed.state.revision,
-				});
+				};
+				const restored = await lifecycle.execute(scope, restoreCommand);
+				const replayedRestore = await lifecycle.execute(scope, restoreCommand);
 
 				expect(restored.ok).toBe(true);
+				expect(replayedRestore.operation).toEqual(restored.operation);
 				expect(ensureTaskWorktree).toHaveBeenCalledWith(
 					expect.objectContaining({
 						existingPath: worktreePath,
@@ -289,10 +294,24 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 						reattachFromTrash: true,
 					}),
 				);
-				expect(startTaskSession).not.toHaveBeenCalled();
+				expect(startTaskSession).toHaveBeenCalledExactlyOnceWith(
+					scope,
+					expect.objectContaining({
+						launchOperationId: restoreCommand.operationId,
+						resumeConversation: true,
+						awaitReview: true,
+						prompt: "",
+						images: undefined,
+					}),
+					TASK_SPEC.createdAt,
+					expect.objectContaining({ id: TASK_SPEC.taskId, workingDirectory: worktreePath }),
+					{ agentId: "codex", resumeSessionId: "exact-provider-conversation" },
+				);
 				expect(restored.summary).toMatchObject({
 					resumeSessionId: "exact-provider-conversation",
 					sessionLaunchPath: worktreePath,
+					sessionInstanceId: "resumed-session",
+					pid: 789,
 				});
 				expect(findCardInBoard(restored.state.board, TASK_SPEC.taskId)?.workingDirectory).toBe(worktreePath);
 				expect(readFileSync(join(worktreePath, "retained.txt"), "utf8")).toBe("Complete task workspace\n");
@@ -308,6 +327,70 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 			}
 		});
 	});
+
+	it.each([
+		{ resumeSessionId: null, warning: "no exact saved chat", launchCount: 0 },
+		{ resumeSessionId: "saved-pi-chat", warning: "the chat could not be reopened", launchCount: 1 },
+	])(
+		"keeps a restored task in Review when the chat cannot reopen ($resumeSessionId)",
+		async ({ resumeSessionId, warning, launchCount }) => {
+			await withTemporaryHome(async () => {
+				const fixture = createTempDir("quarterdeck-restore-chat-failure-");
+				try {
+					const context = await loadProjectContext(fixture.path, { folderOnly: true });
+					const scope = { projectId: context.projectId, projectPath: context.repoPath };
+					const summary = createTestTaskSessionSummary({
+						taskId: TASK_SPEC.taskId,
+						taskCreatedAt: TASK_SPEC.createdAt,
+						agentId: "pi",
+						state: "awaiting_review",
+						reviewReason: "hook",
+						startedAt: 200,
+						sessionInstanceId: "stopped-pi",
+						resumeSessionId,
+					});
+					const boardCommands = new ProjectBoardCommandService({
+						getAuthoritativeSessions: () => ({ [TASK_SPEC.taskId]: summary }),
+					});
+					const created = await boardCommands.execute(scope, {
+						commandId: "seed",
+						expectedRevision: 0,
+						command: { ...TASK_SPEC, kind: "create_task", columnId: "review" },
+					});
+					const startTaskSession = vi.fn(async () => ({
+						ok: false,
+						summary: null,
+						error: "Pi is not available.",
+					}));
+					const lifecycle = new ProjectTaskLifecycleService({
+						boardCommands,
+						startTaskSession,
+						getTaskSessionSummary: () => summary,
+					});
+					const trashed = await lifecycle.execute(scope, {
+						kind: "trash",
+						operationId: "trash",
+						taskId: TASK_SPEC.taskId,
+						taskCreatedAt: TASK_SPEC.createdAt,
+						sourceColumnId: "review",
+						expectedRevision: created.state.revision,
+					});
+					const restored = await lifecycle.execute(scope, {
+						kind: "restore",
+						operationId: "restore",
+						taskId: TASK_SPEC.taskId,
+						taskCreatedAt: TASK_SPEC.createdAt,
+						expectedRevision: trashed.state.revision,
+					});
+					expect(restored).toMatchObject({ ok: true, warning: expect.stringContaining(warning) });
+					expect(getTaskColumnId(restored.state.board, TASK_SPEC.taskId)).toBe("review");
+					expect(startTaskSession).toHaveBeenCalledTimes(launchCount);
+				} finally {
+					fixture.cleanup();
+				}
+			});
+		},
+	);
 
 	it("fails restore when the retained workspace is missing instead of creating a replacement", async () => {
 		await withTemporaryHome(async () => {

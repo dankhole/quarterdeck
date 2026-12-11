@@ -548,7 +548,7 @@ export function handleTaskSessionExit(
 		!request.startupRecoveryToken &&
 		request.resumeConversation &&
 		preExitState === "awaiting_review" &&
-		(currentSummaryAtExit?.reviewReason === "attention" || currentSummaryAtExit?.reviewReason === "interrupted") &&
+		!wasInterrupted &&
 		event.exitCode != null &&
 		currentEntry.launchMonitor?.outcome?.status === "exited" &&
 		currentEntry.restartRequest?.kind === "task";
@@ -569,7 +569,7 @@ export function handleTaskSessionExit(
 			agentId: request.agentId,
 			exitCode: event.exitCode,
 			preExitState,
-			preExitReviewReason: currentSummaryAtExit.reviewReason,
+			preExitReviewReason: currentSummaryAtExit?.reviewReason ?? null,
 			hasResumeSessionId: Boolean(request.resumeSessionId?.trim()),
 		};
 		if (event.exitCode === 0 && !request.startupRecoveryToken) {

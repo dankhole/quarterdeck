@@ -67,7 +67,7 @@ This makes task creation resilient without weakening identity protection or addi
 
 ### Trash
 
-Trash affects only the selected task. Legacy board dependencies and pending linked-task plans are ignored on load; Trash never starts another task. Restore returns the card and any retained workspace to Review without starting a chat.
+Trash affects only the selected task. Legacy board dependencies and pending linked-task plans are ignored on load; Trash never starts another task. Restore returns the card and retained workspace to Review before reopening an exact saved chat. The restore operation’s launch receipt prevents duplicate launches after a lost response. An agent launch failure does not undo a successful workspace restore.
 
 Soft Trash retains `workingDirectory`, the complete task worktree, and stopped provider-session identity. It must not archive-and-delete the workspace: restore reuses that retained identity, including after project relocation. Permanent deletion is the separate cleanup boundary. See [Trash recovery](session-lifecycle.md#stop-restore-and-targeted-resume) for legacy patch archives and leftover-directory handling.
 
