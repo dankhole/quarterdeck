@@ -8,6 +8,14 @@ Installation, launch identity, and update ownership are shared between the npm C
 
 Choose **File → New Task…** or press **Alt+C** (**Option+C** on macOS) to open the task composer in the main window when the current project is available and the runtime is connected. This replaces the previous bare **C** and **Cmd/Ctrl+N** shortcuts.
 
+### Task usage
+
+Open a task and select **Usage** beside the terminal controls. Usage is informational: opening the panel or refreshing it does not change the task or its agent status.
+
+- **Pi context** shows tokens in the current model's context window, not lifetime token consumption. After compaction or a model change, the number can be unknown until Pi has a current reading. **Pi session tokens** are partial input and output totals from saved foreground assistant messages. Worker, cache, compaction, and summary tokens are excluded. If a Pi task was already running before the update, restart its chat to load the new usage integration.
+- **Codex CLI account quota** is account-wide, not a task allowance. Select **Show and refresh account quota** to check the signed-in Codex CLI profile used by this launch. Closing the panel turns refresh off. Quarterdeck only shows windows returned by Codex; unsupported sign-in, missing readings, or an unverifiable launch profile do not count as zero usage.
+- **Claude Code** usage is unavailable. Quarterdeck does not estimate API cost or report subscription charges.
+
 ### Standalone Markdown documents on macOS
 
 Use **File → Open Markdown…** to edit an existing `.md` or `.markdown` file, or **File → New Markdown Document** to start without a file. The document opens in a separate window with a Markdown preview. It does not need a Git repository or Quarterdeck project, and opening it does not switch the current task. To return to the workspace, choose **View → Show Quarterdeck Board**.

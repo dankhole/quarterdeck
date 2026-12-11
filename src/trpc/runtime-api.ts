@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { UiPreferencesStore } from "../config/ui-preferences-store.js";
 import { parseRuntimeTaskWorkspaceTerminalId } from "../core/api/task-session";
+import type { RuntimeTaskUsageRequest, RuntimeTaskUsageResponse } from "../core/api/task-usage";
 import type { TaskWorkspacePreviewRequest } from "../core/api/task-workspace-preview";
 import type { RuntimeUiPreferencesPatch } from "../core/api/ui-preferences.js";
 
@@ -30,6 +31,7 @@ import { handleLoadConfig } from "./handlers/load-config";
 import { handleOpenFile } from "./handlers/open-file";
 import { handleOpenProject } from "./handlers/open-project";
 import { handleReadTaskConversation } from "./handlers/read-task-conversation";
+import { handleReadTaskUsage } from "./handlers/read-task-usage";
 import { handleSaveConfig } from "./handlers/save-config";
 import { handleSendTaskSessionInput } from "./handlers/send-task-session-input";
 import { handleSetLogLevel } from "./handlers/set-log-level";
@@ -58,6 +60,7 @@ export interface CreateRuntimeApiDependencies {
 	hostIntegrations: IRuntimeHostIntegrations;
 	onCodeNavigationConfigChanged: () => Promise<void>;
 	conversationSourceHints?: ConversationSourceHintReader;
+	taskUsage?: Parameters<typeof handleReadTaskUsage>[2];
 	taskLifecycle?: Pick<ProjectTaskLifecycleService, "execute" | "getOperation" | "clearTrash">;
 	assertNativeStartAllowed?: (scope: RuntimeTrpcProjectScope, taskId: string) => Promise<void>;
 	onTaskSessionStarted?: (scope: RuntimeTrpcProjectScope, result: TaskSessionStartServiceResult) => Promise<void>;
@@ -152,6 +155,13 @@ class RuntimeApiImpl implements RuntimeApi {
 
 	async readTaskConversation(projectScope: RuntimeTrpcProjectScope, input: unknown) {
 		return handleReadTaskConversation(projectScope, input, this.deps);
+	}
+
+	async readTaskUsage(
+		projectScope: RuntimeTrpcProjectScope,
+		input: RuntimeTaskUsageRequest,
+	): Promise<RuntimeTaskUsageResponse> {
+		return this.deps.taskUsage ? handleReadTaskUsage(projectScope, input, this.deps.taskUsage) : { agent: null };
 	}
 
 	async startTaskSession(projectScope: RuntimeTrpcProjectScope, input: unknown) {

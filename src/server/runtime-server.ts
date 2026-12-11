@@ -68,6 +68,8 @@ import {
 } from "../trpc";
 import { createCodeNavigationApi } from "../trpc/code-navigation-api";
 import { applyRuntimeMutationEffects, createTaskTitleUpdatedEffects } from "../trpc/runtime-mutation-effects";
+import { CodexAccountQuotaService } from "../usage/codex-account-quota";
+import { PiUsageStore } from "../usage/pi-usage-store";
 import { getWebUiDir, normalizeRequestPath, readAsset } from "./assets";
 import { createAutomaticTaskTitlePostCommitListener } from "./automatic-task-title-scheduler";
 import { createClaudeTaskTitleMonitor } from "./claude-task-title-monitor";
@@ -822,8 +824,23 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				}
 			},
 		};
-		// Best-effort native hooks over loopback HTTP reach the same guarded ingest as `hooks notify`.
-		const hookHttpEndpoint = createHookHttpEndpoint({ ingest: hooksApi.ingest });
+		const piUsage = new PiUsageStore();
+		const codexQuota = new CodexAccountQuotaService();
+		startupPreparation.push(() => codexQuota.close());
+		const getUsageTerminalManager = (projectId: string) =>
+			shuttingDown ? null : deps.projectRegistry.getTerminalManagerForProject(projectId);
+		const hookHttpEndpoint = createHookHttpEndpoint({
+			ingest: hooksApi.ingest,
+			observePiUsage: (identity, observation) => {
+				// Best-effort metrics are neither hook activity nor durable state. Only the
+				// exact current Pi launch can publish a snapshot, even with a valid token.
+				const manager = getUsageTerminalManager(identity.projectId);
+				const active = manager?.getTaskSessionProcessIdentity(identity.taskId);
+				if (active?.agentId === "pi" && active.sessionInstanceId === identity.sessionInstanceId) {
+					piUsage.observe(identity, observation);
+				}
+			},
+		});
 		startupCleanup.push(() => hookHttpEndpoint.withdraw());
 		const hookTransitionOutboxReplayer = createHookTransitionOutboxReplayer({
 			ingest: hooksApi.ingest,
@@ -882,6 +899,21 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			assignPreparedTaskWorktree: (scope, input) => deps.boardCommands.assignPreparedTaskWorktree(scope, input),
 			hostIntegrations: deps.hostIntegrations,
 			conversationSourceHints,
+			taskUsage: {
+				getTerminalManager: getUsageTerminalManager,
+				readPi: (identity) => piUsage.read(identity),
+				readCodex: (identity, cwd) => {
+					if (!identity.binary || !identity.codexQuotaLaunchContext) {
+						return Promise.resolve({ state: "unavailable", observedAt: null, windows: [] });
+					}
+					return codexQuota.read({
+						binary: identity.binary,
+						cwd,
+						profileEnvironment: identity.profileEnvironment,
+						launchContext: identity.codexQuotaLaunchContext,
+					});
+				},
+			},
 			taskLifecycle,
 			...nativeOwnershipHooks,
 			assertNativeInputAllowed: async (scope, taskId) =>
@@ -1245,6 +1277,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 					progressPreviews.close(),
 					claudeTitles.close(),
 					runtimeApi.closePiModelDiscovery(),
+					codexQuota.close(),
 					automaticTitleGeneration.close(),
 					deps.projectRegistry.waitForMaintenance?.(),
 					executionOwnershipReconciliation,

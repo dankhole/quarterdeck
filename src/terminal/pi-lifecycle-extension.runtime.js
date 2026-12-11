@@ -26,9 +26,12 @@ const HOOK_HTTP_TOKEN_HEADER = "x-quarterdeck-hook-token";
 const HOOK_HTTP_TASK_ID_HEADER = "x-quarterdeck-hook-task-id";
 const HOOK_HTTP_PROJECT_ID_HEADER = "x-quarterdeck-hook-project-id";
 const HOOK_HTTP_SESSION_INSTANCE_ID_HEADER = "x-quarterdeck-hook-session-instance-id";
-// Best-effort delivery only; matches the endpoint's activity-only query contract.
+// Best-effort events do not participate in reliable lifecycle delivery.
 const HOOK_HTTP_EVENT = "activity";
 const HOOK_HTTP_SOURCE = "pi";
+const PI_USAGE_EVENT = "pi-usage";
+const PI_USAGE_HEARTBEAT_MS = 15_000;
+const PI_USAGE_REFRESH_DELAY_MS = 1_000;
 // Short fire-and-forget budget, like Claude's `type: "http"` hooks; never
 // retried and never falls back to spawning on failure (best-effort).
 const HOOK_HTTP_TIMEOUT_MS = 1_000;
@@ -80,6 +83,7 @@ function resolveLaunchDeliveryState() {
 		publicationQueue: Promise.resolve(),
 		unpublishedRequests: [],
 		nextDeliveryId: createHookDeliveryIdGenerator(),
+		usageSequence: 0,
 		deliveryHandedOff: false,
 		publicationOverflow: false,
 		publicationFailureReason: null,
@@ -125,6 +129,11 @@ let unsubscribeBackgroundEvents = null;
 let deferredSettlement = null; // { runId, finalMessage, sessionId, transcriptPath } | null
 let backgroundWakeGraceTimer = null;
 let backgroundHoldTimer = null;
+let usagePublisher = null;
+let usageCtx = null;
+let usageTimer = null;
+let usageTimerIsHeartbeat = false;
+let usageCompacting = false;
 
 function normalizeText(value) {
 	if (typeof value !== "string") {
@@ -267,6 +276,29 @@ function sendHookHttpNotify(metadata, ctx) {
 	if (!url) {
 		return null;
 	}
+	const turnId = Object.prototype.hasOwnProperty.call(metadata, "turnId") ? metadata.turnId : activeRunId;
+	const sessionId = Object.prototype.hasOwnProperty.call(metadata, "sessionId")
+		? metadata.sessionId
+		: getSessionId(ctx);
+	return sendHookHttp(url, { event: HOOK_HTTP_EVENT, source: HOOK_HTTP_SOURCE }, {
+		hook_event_name: truncate(metadata.hookEventName),
+		activity_text: truncate(metadata.activityText),
+		tool_name: truncate(metadata.toolName),
+		tool_input_summary: truncate(metadata.toolInputSummary),
+		turn_id: truncate(turnId),
+		tool_use_id: truncate(metadata.toolUseId),
+		session_id: truncate(sessionId),
+		transcript_path: Object.prototype.hasOwnProperty.call(metadata, "transcriptPath")
+			? metadata.transcriptPath
+			: getSessionFilePath(ctx),
+	}, {
+		taskId: process.env[HOOK_HTTP_TASK_ID_ENV],
+		projectId: process.env[HOOK_HTTP_PROJECT_ID_ENV],
+		sessionInstanceId: process.env[HOOK_HTTP_SESSION_INSTANCE_ID_ENV],
+	}, process.env[HOOK_HTTP_TOKEN_ENV], getHookHttpAgent());
+}
+
+function sendHookHttp(url, query, payload, identity, token, agent) {
 	return new Promise((resolve) => {
 		let settled = false;
 		let timer = null;
@@ -282,27 +314,12 @@ function sendHookHttpNotify(metadata, ctx) {
 		}
 
 		try {
-			const turnId = Object.prototype.hasOwnProperty.call(metadata, "turnId") ? metadata.turnId : activeRunId;
-			const sessionId = Object.prototype.hasOwnProperty.call(metadata, "sessionId")
-				? metadata.sessionId
-				: getSessionId(ctx);
-			const body = JSON.stringify({
-				hook_event_name: truncate(metadata.hookEventName),
-				activity_text: truncate(metadata.activityText),
-				tool_name: truncate(metadata.toolName),
-				tool_input_summary: truncate(metadata.toolInputSummary),
-				turn_id: truncate(turnId),
-				tool_use_id: truncate(metadata.toolUseId),
-				session_id: truncate(sessionId),
-				transcript_path: Object.prototype.hasOwnProperty.call(metadata, "transcriptPath")
-					? metadata.transcriptPath
-					: getSessionFilePath(ctx),
-			});
-			const search = new URLSearchParams({ event: HOOK_HTTP_EVENT, source: HOOK_HTTP_SOURCE }).toString();
-			const sessionInstanceId = process.env[HOOK_HTTP_SESSION_INSTANCE_ID_ENV];
+			const body = JSON.stringify(payload);
+			const search = new URLSearchParams(query).toString();
+			const { projectId, taskId, sessionInstanceId } = identity;
 			const request = http.request(
 				{
-					agent: getHookHttpAgent(),
+					agent,
 					method: "POST",
 					// URL keeps IPv6 literals bracketed; http.request needs the bare address.
 					hostname: url.hostname.replace(/^\[(.*)\]$/, "$1"),
@@ -311,9 +328,9 @@ function sendHookHttpNotify(metadata, ctx) {
 					headers: {
 						"content-type": "application/json",
 						"content-length": Buffer.byteLength(body),
-						[HOOK_HTTP_TOKEN_HEADER]: process.env[HOOK_HTTP_TOKEN_ENV] ?? "",
-						[HOOK_HTTP_TASK_ID_HEADER]: process.env[HOOK_HTTP_TASK_ID_ENV] ?? "",
-						[HOOK_HTTP_PROJECT_ID_HEADER]: process.env[HOOK_HTTP_PROJECT_ID_ENV] ?? "",
+						[HOOK_HTTP_TOKEN_HEADER]: token ?? "",
+						[HOOK_HTTP_TASK_ID_HEADER]: taskId ?? "",
+						[HOOK_HTTP_PROJECT_ID_HEADER]: projectId ?? "",
 						...(sessionInstanceId ? { [HOOK_HTTP_SESSION_INSTANCE_ID_HEADER]: sessionInstanceId } : {}),
 					},
 				},
@@ -341,9 +358,111 @@ function sendHookHttpNotify(metadata, ctx) {
 	});
 }
 
+function isTokenCount(value) {
+	return Number.isSafeInteger(value) && value >= 0;
+}
+
+function readPiSessionTokens(ctx) {
+	try {
+		// Pi exposes its persisted entries without rereading the JSONL file.
+		// Sum foreground assistants across the session, including compacted or
+		// branched history and valid partial replies, but not adjunct usage.
+		const manager = ctx.sessionManager;
+		if (!manager.getSessionFile?.()) return null;
+		let tokens = null;
+		for (const entry of manager.getEntries()) {
+			if (entry.type !== "message" || entry.message?.role !== "assistant") continue;
+			const usage = entry.message.usage;
+			if (!isTokenCount(usage?.input) || !isTokenCount(usage?.output)) continue;
+			const input = (tokens?.input ?? 0) + usage.input;
+			const output = (tokens?.output ?? 0) + usage.output;
+			if (!isTokenCount(input) || !isTokenCount(output)) return null;
+			tokens = { input, output };
+		}
+		return tokens;
+	} catch {
+		return null;
+	}
+}
+
+function readPiUsageContext(ctx) {
+	try {
+		const model = ctx.model;
+		// A virtual selection can use a different physical model's limits;
+		// the public extension context does not identify that routed model.
+		if (!model || model.api === "pi-virtual") return null;
+		// Pi's estimate can still use the last assistant's token basis with
+		// the *new* window after model selection. Fence older usage on the
+		// active branch, including across reload or switching A → B → A.
+		const branch = ctx.sessionManager.getBranch();
+		for (let i = branch.length - 1; i >= 0; i -= 1) {
+			const entry = branch[i];
+			if (entry.type === "compaction" || entry.type === "context_edit" || entry.type === "model_change") return null;
+			if (entry.type !== "message" || entry.message?.role !== "assistant") continue;
+			const message = entry.message;
+			if (message.stopReason === "aborted" || message.stopReason === "error" || !message.usage) continue;
+			const { totalTokens, input, output, cacheRead, cacheWrite } = message.usage;
+			if (!((totalTokens || input + output + cacheRead + cacheWrite) > 0)) continue;
+			if (message.provider !== model.provider || message.model !== model.id) return null;
+			const usage = ctx.getContextUsage();
+			if (!isTokenCount(usage?.tokens) || !isTokenCount(usage?.contextWindow) ||
+				usage.contextWindow === 0 || usage.contextWindow !== model.contextWindow) return null;
+			return { tokens: usage.tokens, window: usage.contextWindow };
+		}
+	} catch {
+		// Provider extensions are not required to supply usable usage evidence.
+	}
+	return null;
+}
+
+function armPiUsageTimer(delay, heartbeat) {
+	if (usageTimer) clearTimeout(usageTimer);
+	usageTimerIsHeartbeat = heartbeat;
+	usageTimer = setTimeout(() => publishPiUsage(), delay);
+	usageTimer.unref?.();
+}
+
+function publishPiUsage(invalidateContext = false, invalidateSession = false) {
+	if (!usagePublisher) return;
+	const context = invalidateContext || usageCompacting ? null : readPiUsageContext(usageCtx);
+	const tokens = invalidateSession ? null : readPiSessionTokens(usageCtx);
+	usagePublisher({ sequence: ++deliveryState.usageSequence, context, tokens });
+	if (!invalidateSession) armPiUsageTimer(PI_USAGE_HEARTBEAT_MS, true);
+}
+
+function queuePiUsage(ctx) {
+	if (!usagePublisher || shuttingDown) return;
+	usageCtx = ctx;
+	// Native turns can finish in bursts. Coalesce refreshes without ever
+	// extending the first refresh deadline; invalidations are immediate.
+	if (usageTimerIsHeartbeat) armPiUsageTimer(PI_USAGE_REFRESH_DELAY_MS, false);
+}
+
+function startPiUsage(ctx) {
+	const url = readHookHttpUrl();
+	const token = process.env[HOOK_HTTP_TOKEN_ENV];
+	const { identity } = deliveryState;
+	if (!url || url.protocol !== "http:" || !["127.0.0.1", "[::1]"].includes(url.hostname) ||
+		!token || !identity.projectId || !identity.taskId || !identity.sessionInstanceId) return;
+	// Keep replaceable usage off the activity socket pool and never wait for
+	// network on Pi's event path, including the last invalidation on shutdown.
+	usagePublisher = (payload) => { void sendHookHttp(url, { event: PI_USAGE_EVENT }, payload, identity, token, false); };
+	usageCtx = ctx;
+	usageCompacting = false;
+	publishPiUsage();
+}
+
+function stopPiUsage() {
+	if (usageTimer) clearTimeout(usageTimer);
+	usageTimer = null;
+	publishPiUsage(true, true);
+	usagePublisher = null;
+	usageCtx = null;
+}
+
 function emitQuarterdeckHook(event, metadata, ctx) {
 	if (shuttingDown) return Promise.resolve();
-	// The notify endpoint admits only best-effort activity.
+	// Lifecycle state transitions never use the best-effort notify endpoint.
 	if (event === HOOK_HTTP_EVENT) {
 		const httpDelivery = sendHookHttpNotify(metadata, ctx);
 		if (httpDelivery) {
@@ -496,6 +615,7 @@ function shutdownLifecycle() {
 	if (shutdownPromise) return shutdownPromise;
 	// Fence bus/timer/native producers before flushing the one settlement owed.
 	shuttingDown = true;
+	stopPiUsage();
 	unsubscribeBackgroundEvents?.();
 	unsubscribeBackgroundEvents = null;
 	const settlementPublication = flushDeferredSettlement(true);
@@ -1074,6 +1194,7 @@ export default function quarterdeckLifecycle(pi) {
 		lastAssistantFailed = false;
 		currentSessionId = getSessionId(ctx);
 		currentSessionFileId = getSessionFileId(ctx);
+		startPiUsage(ctx);
 		// New/replaced session: pi-subagents does not re-emit starts for
 		// restored runs, so any previously tracked background work can never
 		// be resolved here. Flush whatever Review this session already owes
@@ -1095,6 +1216,45 @@ export default function quarterdeckLifecycle(pi) {
 	});
 
 	pi.on("session_shutdown", shutdownLifecycle);
+
+	pi.on("model_select", (_event, ctx) => {
+		if (!usagePublisher || shuttingDown) return;
+		usageCtx = ctx;
+		publishPiUsage(true);
+	});
+
+	pi.on("session_before_compact", (_event, ctx) => {
+		if (!usagePublisher || shuttingDown) return;
+		usageCtx = ctx;
+		usageCompacting = true;
+		publishPiUsage(true);
+	});
+
+	pi.on("session_compact", (_event, ctx) => {
+		if (!usagePublisher || shuttingDown) return;
+		usageCtx = ctx;
+		usageCompacting = false;
+		publishPiUsage(true);
+	});
+
+	pi.on("session_compact_failed", (_event, ctx) => {
+		if (!usagePublisher || shuttingDown) return;
+		usageCtx = ctx;
+		usageCompacting = false;
+		publishPiUsage();
+	});
+
+	pi.on("session_tree", (_event, ctx) => {
+		if (!usagePublisher || shuttingDown) return;
+		usageCtx = ctx;
+		publishPiUsage(true);
+		queuePiUsage(ctx);
+	});
+
+	// message_end precedes the local append. turn_end and agent_settled see
+	// finalized assistant history, including any persisted partial reply.
+	pi.on("turn_end", (_event, ctx) => queuePiUsage(ctx));
+	pi.on("context", (_event, ctx) => queuePiUsage(ctx));
 
 	pi.on("agent_start", (_event, ctx) => {
 		if (shuttingDown) return;
@@ -1140,6 +1300,7 @@ export default function quarterdeckLifecycle(pi) {
 	pi.on("agent_settled", (event, ctx) => {
 		if (shuttingDown) return;
 		lastCtx = ctx;
+		queuePiUsage(ctx);
 		const settledRunId = activeRunId;
 		const aborted = event.aborted === true;
 		const failed = lastAssistantFailed;
@@ -1198,6 +1359,13 @@ export default function quarterdeckLifecycle(pi) {
 	});
 
 	pi.on("session_before_switch", (_event, ctx) => {
+		if (usagePublisher && !shuttingDown) {
+			usageCtx = ctx;
+			publishPiUsage(true, true);
+			// This handler vetoes the switch. Refresh from the same live context
+			// after invalidating; a real replacement calls shutdown/start instead.
+			armPiUsageTimer(PI_USAGE_REFRESH_DELAY_MS, false);
+		}
 		ctx.ui.notify("Quarterdeck-managed Pi sessions cannot switch provider session identity. Restart the task instead.", "warning");
 		return { cancel: true };
 	});

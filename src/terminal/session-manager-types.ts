@@ -9,6 +9,7 @@ import {
 	type RuntimeTaskSessionSummary,
 } from "../core";
 import type { TaskWorkspacePreviewLaunch } from "../server/task-workspace-preview";
+import type { CodexAccountQuotaLaunchContext } from "../usage/codex-quota-launch";
 import type {
 	AgentAdapterLaunchInput,
 	AgentOutputTransitionDetector,
@@ -42,6 +43,7 @@ export interface ActiveProcessState {
 	agentId: StartTaskSessionRequest["agentId"] | null;
 	launchBinary: string | null;
 	launchProfileEnvironment: NativeTaskSessionProfileEnvironment;
+	codexQuotaLaunchContext?: CodexAccountQuotaLaunchContext;
 	workspacePreview?: TaskWorkspacePreviewLaunch;
 	/** Raw-output trust detection (Codex). */
 	workspaceTrustBuffer: string | null;
@@ -176,6 +178,7 @@ export interface NativeTaskSessionProcessIdentity {
 	agentId: StartTaskSessionRequest["agentId"] | null;
 	binary: string | null;
 	profileEnvironment: NativeTaskSessionProfileEnvironment;
+	codexQuotaLaunchContext?: CodexAccountQuotaLaunchContext;
 }
 
 export class TaskSessionStartCancelledError extends Error {
@@ -306,6 +309,7 @@ export interface CreateActiveProcessStateOptions {
 	agentId: StartTaskSessionRequest["agentId"] | null;
 	launchBinary?: string | null;
 	launchProfileEnvironment?: NativeTaskSessionProfileEnvironment;
+	codexQuotaLaunchContext?: CodexAccountQuotaLaunchContext;
 	workspacePreview?: TaskWorkspacePreviewLaunch;
 	cols: number;
 	rows: number;
@@ -321,6 +325,7 @@ export function createActiveProcessState(opts: CreateActiveProcessStateOptions):
 		agentId: opts.agentId,
 		launchBinary: opts.launchBinary ?? null,
 		launchProfileEnvironment: { ...opts.launchProfileEnvironment },
+		codexQuotaLaunchContext: opts.codexQuotaLaunchContext,
 		workspacePreview: opts.workspacePreview,
 		workspaceTrustBuffer: opts.willAutoTrust && opts.agentId !== "claude" ? "" : null,
 		claudeWorkspaceTrust:

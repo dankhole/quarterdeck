@@ -7,7 +7,9 @@ import { randomUUID } from "node:crypto";
 import type { RuntimeTaskSessionReviewReason, RuntimeTaskSessionSummary } from "../core";
 import { createTaggedLogger, normalizeDiagnosticErrorClass } from "../core";
 import { sessionSummaryMatchesTask } from "../core/api/task-indicators";
+import { getWindowsEnvironmentValue } from "../core/windows-system-paths";
 import { cleanStaleIndexLockForWorktree } from "../fs";
+import { captureCodexAccountQuotaLaunchContext } from "../usage/codex-quota-launch";
 import type { PreparedAgentLaunch } from "./agent-session-adapters";
 import { prepareAgentLaunch } from "./agent-session-adapters";
 import { shouldAutoConfirmClaudeWorkspaceTrust, stopWorkspaceTrustTimers } from "./claude-workspace-trust";
@@ -171,11 +173,18 @@ export async function spawnTaskSession(
 	const env = buildTerminalEnvironment(request.env, launch.env);
 	const commandBinary = launch.binary ?? request.binary;
 	const commandArgs = [...launch.args];
+	const profileEnvValue = (name: string) =>
+		process.platform === "win32" ? getWindowsEnvironmentValue(env, name) : env[name];
+	const codexHome = profileEnvValue("CODEX_HOME");
+	const claudeConfig = profileEnvValue("CLAUDE_CONFIG_DIR");
+	const home = profileEnvValue("HOME");
 	const launchProfileEnvironment = {
-		...(env.CODEX_HOME !== undefined ? { CODEX_HOME: env.CODEX_HOME } : {}),
-		...(env.CLAUDE_CONFIG_DIR !== undefined ? { CLAUDE_CONFIG_DIR: env.CLAUDE_CONFIG_DIR } : {}),
-		...(env.HOME !== undefined ? { HOME: env.HOME } : {}),
+		...(codexHome !== undefined ? { CODEX_HOME: codexHome } : {}),
+		...(claudeConfig !== undefined ? { CLAUDE_CONFIG_DIR: claudeConfig } : {}),
+		...(home !== undefined ? { HOME: home } : {}),
 	};
+	const codexQuotaLaunchContext =
+		request.agentId === "codex" ? captureCodexAccountQuotaLaunchContext(request.args, env) : undefined;
 
 	const willAutoTrust =
 		shouldAutoConfirmClaudeWorkspaceTrust(request.agentId, request.cwd, request.projectPath) ||
@@ -319,6 +328,7 @@ export async function spawnTaskSession(
 		agentId: request.agentId,
 		launchBinary: commandBinary,
 		launchProfileEnvironment,
+		codexQuotaLaunchContext,
 		cols,
 		rows,
 		willAutoTrust,

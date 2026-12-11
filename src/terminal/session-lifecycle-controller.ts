@@ -134,6 +134,7 @@ export class SessionLifecycleController {
 			agentId: active.agentId,
 			binary: active.launchBinary,
 			profileEnvironment: { ...active.launchProfileEnvironment },
+			...(active.codexQuotaLaunchContext ? { codexQuotaLaunchContext: active.codexQuotaLaunchContext } : {}),
 		};
 	}
 

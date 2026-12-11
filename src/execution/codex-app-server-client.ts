@@ -87,6 +87,8 @@ export interface OwnedCodexAppServerTransport extends CodexAppServerTransport {
 
 export interface SpawnCodexAppServerTransportOptions {
 	maxMessageBytes?: number;
+	maxStdoutBytes?: number;
+	windowsVerbatimArguments?: boolean;
 	binary: string;
 	args: string[];
 	cwd: string;
@@ -116,6 +118,8 @@ export function spawnCodexAppServerTransport(
 		env: options.env,
 		stdio: ["pipe", "pipe", "pipe"],
 		detached: process.platform !== "win32",
+		windowsHide: true,
+		windowsVerbatimArguments: options.windowsVerbatimArguments,
 	});
 	const messageListeners = new Set<(message: unknown) => void>();
 	const exitListeners = new Set<(event: { exitCode: number | null; signal: NodeJS.Signals | null }) => void>();
@@ -129,9 +133,10 @@ export function spawnCodexAppServerTransport(
 	});
 	let exitEvent: { exitCode: number | null; signal: NodeJS.Signals | null } | null = null;
 	const framer = new CodexAppServerJsonlFramer(options.maxMessageBytes);
+	let stopRequested = false;
 	const requestStop = (): void => {
-		if (exitEvent) return;
-		if (!childPid) return;
+		if (exitEvent || stopRequested || !childPid) return;
+		stopRequested = true;
 		if (process.platform === "win32") {
 			treeKill(childPid, "SIGTERM", () => {
 				// waitForExit owns the authoritative confirmation.
@@ -150,7 +155,15 @@ export function spawnCodexAppServerTransport(
 		exitEvent = event;
 		for (const listener of exitListeners) listener(event);
 	};
+	let stdoutBytes = 0;
 	child.stdout.on("data", (chunk: Buffer) => {
+		if (options.maxStdoutBytes !== undefined) {
+			stdoutBytes += chunk.byteLength;
+			if (stdoutBytes > options.maxStdoutBytes) {
+				requestStop();
+				return;
+			}
+		}
 		const framed = framer.push(chunk);
 		if (framed.overflow) {
 			log.warn("codex app-server exceeded the bounded protocol message size", {
@@ -342,8 +355,16 @@ export class CodexAppServerClient {
 		);
 	}
 
-	async readConfig(cwd: string): Promise<CodexConfigReadResponse> {
-		return configReadResponseSchema.parse(await this.request("config/read", { cwd, includeLayers: true }));
+	async readConfig(cwd: string, includeLayers = true): Promise<CodexConfigReadResponse> {
+		return configReadResponseSchema.parse(await this.request("config/read", { cwd, includeLayers }));
+	}
+
+	async readAccount(): Promise<unknown> {
+		return this.request("account/read", { refreshToken: false });
+	}
+
+	async readAccountRateLimits(): Promise<unknown> {
+		return this.request("account/rateLimits/read", null);
 	}
 
 	async resumeThread(threadId: string, cwd: string): Promise<CodexThreadResumeResponse> {

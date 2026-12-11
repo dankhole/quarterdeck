@@ -157,6 +157,45 @@ describe("TopBar script shortcut onboarding", () => {
 		expect(container.querySelector('[aria-label="Open in VS Code"]')).toBeNull();
 	});
 
+	it("puts Usage with the task terminal controls and omits it from Home", async () => {
+		const taskUsageSlot = <button type="button" aria-label="Usage" />;
+		const props = {
+			taskUsageSlot,
+			onToggleTerminal: () => {},
+			onCopyConversation: () => {},
+			onOpenDiagnostics: () => {},
+		};
+		async function render(selectedTaskId?: string, hideProjectDependentActions?: boolean) {
+			await act(async () =>
+				root.render(
+					<TooltipProvider>
+						<TopBar
+							{...props}
+							selectedTaskId={selectedTaskId}
+							hideProjectDependentActions={hideProjectDependentActions}
+						/>
+					</TooltipProvider>,
+				),
+			);
+		}
+		await render("task-1");
+		const actions = Array.from(container.querySelectorAll("button[aria-label]"), (button) =>
+			button.getAttribute("aria-label"),
+		);
+		const terminalIndex = actions.indexOf("Open terminal");
+		expect(terminalIndex).toBeGreaterThanOrEqual(0);
+		expect(actions.slice(terminalIndex, terminalIndex + 4)).toEqual([
+			"Open terminal",
+			"Copy full conversation",
+			"Usage",
+			"Open diagnostics",
+		]);
+		await render();
+		expect(container.querySelector('[aria-label="Usage"]')).toBeNull();
+		await render("task-1", true);
+		expect(container.querySelector('[aria-label="Usage"]')).toBeNull();
+	});
+
 	it("labels the prompt paste action and keeps pointer clicks from stealing terminal focus", async () => {
 		const onRunPromptShortcut = vi.fn();
 

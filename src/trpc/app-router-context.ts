@@ -105,6 +105,7 @@ import type {
 } from "../core";
 import type { RuntimePiModelsResponse } from "../core/api/pi-models.js";
 import type { ProjectOrganizationRequest, ProjectOrganizationResponse } from "../core/api/project-organization.js";
+import type { RuntimeTaskUsageRequest, RuntimeTaskUsageResponse } from "../core/api/task-usage";
 import type {
 	TaskWorkspacePreviewOpenResponse,
 	TaskWorkspacePreviewRequest,
@@ -138,6 +139,10 @@ export interface RuntimeTrpcContext {
 			scope: RuntimeTrpcProjectScope,
 			input: RuntimeTaskConversationRequest,
 		) => Promise<RuntimeTaskConversationResponse>;
+		readTaskUsage: (
+			scope: RuntimeTrpcProjectScope,
+			input: RuntimeTaskUsageRequest,
+		) => Promise<RuntimeTaskUsageResponse>;
 		piModels: (scope: RuntimeTrpcProjectScope, cachedOnly?: boolean) => Promise<RuntimePiModelsResponse>;
 		codexModels: (scope: RuntimeTrpcProjectScope | null) => Promise<RuntimeCodexModelsResponse>;
 		loadConfig: (scope: RuntimeTrpcProjectScope | null) => Promise<RuntimeConfigResponse>;

@@ -1,7 +1,8 @@
-import { isRuntimeTaskBaseRefResolved } from "@runtime-contract";
+import { isRuntimeTaskBaseRefResolved, sessionSummaryMatchesTask } from "@runtime-contract";
 import { ArrowDown, ArrowUp, CircleArrowDown } from "lucide-react";
 import { type ReactElement, useCallback } from "react";
 import { BaseRefLabel } from "@/components/app/base-ref-label";
+import { TaskUsageControl } from "@/components/app/task-usage-control";
 import { TopBar } from "@/components/app/top-bar";
 import { BranchPillTrigger, BranchSelectorPopover } from "@/components/git/panels/branch-selector-popover";
 import { Button } from "@/components/ui/button";
@@ -73,7 +74,10 @@ export function ConnectedTopBar({
 	const isProjectUnavailable = projectNavigation.currentProjectAvailability?.status === "unavailable";
 	const projectRuntime = useProjectRuntimeContext();
 	const { selectedCard, setBoard, sessions } = useBoardContext();
-	const selectedSession = selectedCard ? sessions[selectedCard.card.id] : null;
+	const task = selectedCard?.card;
+	const selectedSession = task ? sessions[task.id] : null;
+	const usageSession =
+		task && selectedSession && sessionSummaryMatchesTask(task, selectedSession) ? selectedSession : null;
 	const copyConversation = useCopyConversation(
 		projectNavigation.currentProjectId,
 		selectedCard?.card.id ?? null,
@@ -158,6 +162,20 @@ export function ConnectedTopBar({
 					: undefined
 			}
 			isCopyingConversation={copyConversation.isCopying}
+			taskUsageSlot={
+				task && projectNavigation.currentProjectId && !isProjectUnavailable ? (
+					<TaskUsageControl
+						projectId={projectNavigation.currentProjectId}
+						taskId={task.id}
+						taskCreatedAt={task.createdAt}
+						sessionInstanceId={
+							usageSession && usageSession.pid !== null ? (usageSession.sessionInstanceId ?? null) : null
+						}
+						agent={usageSession ? usageSession.agentId : (task.agentId ?? null)}
+						mainView={navigation.mainView}
+					/>
+				) : undefined
+			}
 			onOpenDiagnostics={dialog.diagnostics.openPanel}
 			showDebugButton={dialog.debugModeEnabled}
 			onOpenDebugDialog={dialog.debugModeEnabled ? dialog.handleOpenDebugDialog : undefined}

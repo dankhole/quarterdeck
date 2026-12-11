@@ -919,8 +919,10 @@ describe("Pi lifecycle extension best-effort HTTP delivery", () => {
 		const sessionFilePath = "/sessions/My  Repo\t/pi-session-1.json";
 
 		try {
-			// Reliable agent_start publishes locally. Tool events alone use the
-			// best-effort notify endpoint; none of these events spawns a process.
+			// Reliable agent_start publishes locally. Tool activity and usage use
+			// separate events on the notify endpoint, without spawning a process.
+			const activityRequests = () =>
+				httpServer.requests.filter((request) => request.url?.includes("?event=activity&"));
 			await captureLifecycleHooks(
 				(handlers, context) => {
 					context.sessionManager.getSessionFile = () => sessionFilePath;
@@ -937,15 +939,15 @@ describe("Pi lifecycle extension best-effort HTTP delivery", () => {
 				1,
 				{
 					afterCapture: async () => {
-						await vi.waitFor(() => expect(httpServer.requests).toHaveLength(2));
+						await vi.waitFor(() => expect(activityRequests()).toHaveLength(2));
 					},
 				},
 			);
 
-			const startRequest = httpServer.requests.find(
+			const startRequest = activityRequests().find(
 				(request) => request.body.hook_event_name === "ToolExecutionStart",
 			);
-			const endRequest = httpServer.requests.find((request) => request.body.hook_event_name === "ToolExecutionEnd");
+			const endRequest = activityRequests().find((request) => request.body.hook_event_name === "ToolExecutionEnd");
 			if (!startRequest || !endRequest) throw new Error("Missing expected HTTP hook requests");
 
 			for (const request of [startRequest, endRequest]) {
@@ -1003,5 +1005,246 @@ describe("Pi lifecycle extension best-effort HTTP delivery", () => {
 
 		expect(flagValue(calls[0] ?? [], "--hook-event-name")).toBe("ToolExecutionStart");
 		expect(flagValue(calls[0] ?? [], "--tool-name")).toBe("Bash");
+	});
+});
+
+function assistantUsageEntry(model: string, input: number, output: number, stopReason = "stop") {
+	return {
+		type: "message",
+		message: {
+			role: "assistant",
+			provider: "synthetic",
+			model,
+			stopReason,
+			usage: { input, output, cacheRead: 1_000, cacheWrite: 1_000 },
+		},
+	};
+}
+
+const usageIdentity = { projectId: "usage-project", taskId: "usage-task", sessionInstanceId: "usage-launch" };
+
+function setUsageEnvironment(url: string) {
+	vi.stubEnv(QUARTERDECK_PI_HOOK_HTTP_URL_ENV, url);
+	vi.stubEnv(QUARTERDECK_HOOK_HTTP_TOKEN_ENV, "synthetic-usage-token");
+}
+
+function createUsageContext(
+	context: LifecycleContext,
+	entries: Array<Record<string, unknown>>,
+	branch: Array<Record<string, unknown>>,
+) {
+	return {
+		...context,
+		model: { provider: "synthetic", id: "a", api: "synthetic", contextWindow: 400 },
+		getContextUsage: vi.fn<() => { tokens: number | null; contextWindow: number }>(() => ({
+			tokens: 90,
+			contextWindow: 400,
+		})),
+		sessionManager: { ...context.sessionManager, getEntries: () => entries, getBranch: () => branch },
+	};
+}
+
+function expectUsageRequests(requests: CapturedHookHttpRequest[], count: number) {
+	return vi.waitFor(() => expect(requests).toHaveLength(count));
+}
+
+describe("Pi lifecycle usage snapshots", () => {
+	afterEach(() => vi.unstubAllEnvs());
+
+	it("reads persisted foreground entries and recovers missed updates on a bounded heartbeat", async () => {
+		const httpServer = await startHookHttpServer();
+		setUsageEnvironment(httpServer.url);
+		const harness = createPiLifecycleClockHarness({ launchIdentity: usageIdentity });
+		const a = assistantUsageEntry("a", 10, 2);
+		const adjunct = { input: 500, output: 100 };
+		const entries = [
+			a,
+			assistantUsageEntry("a", 4, 1, "aborted"),
+			{ type: "message", message: { role: "toolResult", usage: adjunct } },
+			{ type: "branch_summary", usage: adjunct },
+			{ type: "compaction", usage: adjunct },
+			{ type: "usage", usage: adjunct },
+		];
+		const context = createUsageContext(harness.context, entries, [a]);
+		try {
+			await harness.fire("session_start", {}, context);
+			await expectUsageRequests(httpServer.requests, 1);
+			const sample = httpServer.requests[0];
+			expect(sample).toMatchObject({
+				method: "POST",
+				url: "/api/hooks/notify?event=pi-usage",
+				headers: {
+					[HOOK_HTTP_TOKEN_HEADER]: "synthetic-usage-token",
+					[HOOK_HTTP_PROJECT_ID_HEADER]: usageIdentity.projectId,
+					[HOOK_HTTP_TASK_ID_HEADER]: usageIdentity.taskId,
+					[HOOK_HTTP_SESSION_INSTANCE_ID_HEADER]: usageIdentity.sessionInstanceId,
+				},
+			});
+			expect(sample?.body).toEqual({
+				sequence: 1,
+				context: { tokens: 90, window: 400 },
+				tokens: { input: 14, output: 3 },
+			});
+
+			entries.push(assistantUsageEntry("a", 8, 4, "error"));
+			await harness.advance(14_999);
+			expect(httpServer.requests).toHaveLength(1);
+			await harness.advance(1);
+			await expectUsageRequests(httpServer.requests, 2);
+			expect(httpServer.requests[1]?.body).toEqual({
+				sequence: 2,
+				context: { tokens: 90, window: 400 },
+				tokens: { input: 22, output: 7 },
+			});
+			expect(harness.spawn).not.toHaveBeenCalled();
+			await harness.fire("session_shutdown");
+			await expectUsageRequests(httpServer.requests, 3);
+			expect(httpServer.requests[2]?.body).toEqual({ sequence: 3, context: null, tokens: null });
+			await harness.advance(30_000);
+			expect(httpServer.requests).toHaveLength(3);
+		} finally {
+			await harness.dispose();
+			await httpServer.close();
+		}
+	});
+
+	it("requires a current assistant basis and rejects a different effective context window", async () => {
+		const httpServer = await startHookHttpServer();
+		setUsageEnvironment(httpServer.url);
+		const harness = createPiLifecycleClockHarness({ launchIdentity: usageIdentity });
+		const branch: Array<Record<string, unknown>> = [];
+		const context = createUsageContext(harness.context, branch, branch);
+		try {
+			await harness.fire("session_start", {}, context);
+			await expectUsageRequests(httpServer.requests, 1);
+			expect(httpServer.requests[0]?.body).toEqual({ sequence: 1, context: null, tokens: null });
+			branch.push({ type: "model_change", provider: "synthetic", modelId: "a" });
+			await harness.fire("model_select", {}, context);
+			await expectUsageRequests(httpServer.requests, 2);
+			await harness.advance(15_000);
+			await expectUsageRequests(httpServer.requests, 3);
+			expect(httpServer.requests[2]?.body).toEqual({ sequence: 3, context: null, tokens: null });
+
+			branch.push(assistantUsageEntry("a", 10, 2));
+			context.getContextUsage.mockReturnValue({ tokens: 90, contextWindow: 1_000 });
+			await harness.fire("turn_end", {}, context);
+			await harness.advance(1_000);
+			await expectUsageRequests(httpServer.requests, 4);
+			expect(httpServer.requests[3]?.body).toEqual({ sequence: 4, context: null, tokens: { input: 10, output: 2 } });
+
+			// A virtual selection cannot prove its physical model from equality
+			// of the reported context window alone.
+			context.model.api = "pi-virtual";
+			context.getContextUsage.mockReturnValue({ tokens: 90, contextWindow: 400 });
+			await harness.advance(15_000);
+			await expectUsageRequests(httpServer.requests, 5);
+			expect(httpServer.requests[4]?.body).toEqual({ sequence: 5, context: null, tokens: { input: 10, output: 2 } });
+		} finally {
+			await harness.dispose();
+			await httpServer.close();
+		}
+	});
+
+	it("clears stale model and compaction context and preserves ordering across module reload", async () => {
+		const httpServer = await startHookHttpServer();
+		setUsageEnvironment(httpServer.url);
+		const deliveryRegistry = new Map<string, unknown>();
+		const options = { deliveryRegistry, launchIdentity: usageIdentity };
+		const first = createPiLifecycleClockHarness(options);
+		const a = assistantUsageEntry("a", 10, 2);
+		const entries: Array<Record<string, unknown>> = [a];
+		const context = createUsageContext(first.context, entries, entries);
+		let second: ReturnType<typeof createPiLifecycleClockHarness> | undefined;
+		try {
+			await first.fire("session_start", {}, context);
+			await expectUsageRequests(httpServer.requests, 1);
+			context.model.id = "b";
+			context.model.contextWindow = 1_000;
+			entries.push({ type: "model_change", provider: "synthetic", modelId: "b" });
+			context.getContextUsage.mockReturnValue({ tokens: 90, contextWindow: 1_000 });
+			await first.fire("model_select", {}, context);
+			await expectUsageRequests(httpServer.requests, 2);
+			expect(httpServer.requests[1]?.body).toEqual({ sequence: 2, context: null, tokens: { input: 10, output: 2 } });
+			await first.advance(15_000);
+			await expectUsageRequests(httpServer.requests, 3);
+			expect(httpServer.requests[2]?.body.context).toBeNull();
+
+			context.model.id = "a";
+			context.model.contextWindow = 400;
+			context.getContextUsage.mockReturnValue({ tokens: 90, contextWindow: 400 });
+			entries.push({ type: "model_change", provider: "synthetic", modelId: "a" });
+			await first.fire("model_select", {}, context);
+			await expectUsageRequests(httpServer.requests, 4);
+			await first.fire("session_shutdown");
+			await expectUsageRequests(httpServer.requests, 5);
+			second = createPiLifecycleClockHarness(options);
+			await second.fire("session_start", { reason: "reload" }, context);
+			await expectUsageRequests(httpServer.requests, 6);
+			expect(httpServer.requests[5]?.body).toEqual({ sequence: 6, context: null, tokens: { input: 10, output: 2 } });
+
+			entries.push(assistantUsageEntry("a", 20, 4));
+			context.getContextUsage.mockReturnValue({ tokens: 120, contextWindow: 400 });
+			await second.fire("turn_end", {}, context);
+			await second.fire("agent_settled", {}, context);
+			await second.advance(1_000);
+			await expectUsageRequests(httpServer.requests, 7);
+			expect(httpServer.requests[6]?.body).toEqual({
+				sequence: 7,
+				context: { tokens: 120, window: 400 },
+				tokens: { input: 30, output: 6 },
+			});
+
+			await second.fire("session_before_compact", {}, context);
+			await expectUsageRequests(httpServer.requests, 8);
+			expect(httpServer.requests[7]?.body.context).toBeNull();
+			await second.advance(15_000);
+			await expectUsageRequests(httpServer.requests, 9);
+			expect(httpServer.requests[8]?.body.context).toBeNull();
+			entries.push({ type: "compaction", usage: { input: 500, output: 200 } });
+			await second.fire("session_compact", {}, context);
+			await expectUsageRequests(httpServer.requests, 10);
+			await second.advance(15_000);
+			await expectUsageRequests(httpServer.requests, 11);
+			expect(httpServer.requests[10]?.body).toEqual({
+				sequence: 11,
+				context: null,
+				tokens: { input: 30, output: 6 },
+			});
+			entries.push(assistantUsageEntry("a", 8, 2));
+			context.getContextUsage.mockReturnValue({ tokens: 45, contextWindow: 400 });
+			await second.fire("turn_end", {}, context);
+			await second.advance(1_000);
+			await expectUsageRequests(httpServer.requests, 12);
+			expect(httpServer.requests[11]?.body).toEqual({
+				sequence: 12,
+				context: { tokens: 45, window: 400 },
+				tokens: { input: 38, output: 8 },
+			});
+
+			await second.fire("session_before_compact", {}, context);
+			await expectUsageRequests(httpServer.requests, 13);
+			expect(httpServer.requests[12]?.body.context).toBeNull();
+			await second.fire("session_compact_failed", { aborted: true }, context);
+			await expectUsageRequests(httpServer.requests, 14);
+			expect(httpServer.requests[13]?.body).toEqual({
+				sequence: 14,
+				context: { tokens: 45, window: 400 },
+				tokens: { input: 38, output: 8 },
+			});
+			expect(await second.fire("session_before_switch", {}, context)).toEqual({ cancel: true });
+			await expectUsageRequests(httpServer.requests, 15);
+			expect(httpServer.requests[14]?.body).toEqual({ sequence: 15, context: null, tokens: null });
+			await second.advance(1_000);
+			await expectUsageRequests(httpServer.requests, 16);
+			expect(httpServer.requests[15]?.body).toEqual({
+				sequence: 16,
+				context: { tokens: 45, window: 400 },
+				tokens: { input: 38, output: 8 },
+			});
+		} finally {
+			await first.dispose();
+			await second?.dispose();
+			await httpServer.close();
+		}
 	});
 });

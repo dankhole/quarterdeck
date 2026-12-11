@@ -29,6 +29,7 @@ export function TopBar({
 	isTerminalLoading,
 	onCopyConversation,
 	isCopyingConversation,
+	taskUsageSlot,
 	onOpenSettings,
 	onOpenDiagnostics,
 	showDebugButton,
@@ -68,6 +69,7 @@ export function TopBar({
 	isTerminalLoading?: boolean;
 	onCopyConversation?: () => void;
 	isCopyingConversation?: boolean;
+	taskUsageSlot?: React.ReactNode;
 	onOpenSettings?: (section?: SettingsSection) => void;
 	onOpenDiagnostics?: () => void;
 	showDebugButton?: boolean;
@@ -201,6 +203,7 @@ export function TopBar({
 						/>
 					</Tooltip>
 				) : null}
+				{!hideProjectDependentActions && selectedTaskId ? taskUsageSlot : null}
 				{onOpenDiagnostics ? (
 					<Tooltip side="bottom" content="Diagnostics">
 						<Button

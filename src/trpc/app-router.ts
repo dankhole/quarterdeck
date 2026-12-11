@@ -45,6 +45,7 @@ import {
 	projectOrganizationRequestSchema,
 	projectOrganizationResponseSchema,
 } from "../core/api/project-organization.js";
+import { runtimeTaskUsageRequestSchema, runtimeTaskUsageResponseSchema } from "../core/api/task-usage";
 import {
 	taskWorkspacePreviewOpenResponseSchema,
 	taskWorkspacePreviewRequestSchema,
@@ -79,6 +80,12 @@ const runtimeRouter = t.router({
 		.input(runtimeTaskConversationRequestSchema)
 		.output(runtimeTaskConversationResponseSchema)
 		.query(({ ctx, input }) => ctx.runtimeApi.readTaskConversation(ctx.projectScope, input)),
+	// Read only existing process state. Do not take a project resource lock or initialize a project
+	// for an optional account lookup; the response is fenced against the current launch instead.
+	readTaskUsage: scopedProjectProcedure
+		.input(runtimeTaskUsageRequestSchema)
+		.output(runtimeTaskUsageResponseSchema)
+		.query(({ ctx, input }) => ctx.runtimeApi.readTaskUsage(ctx.projectScope, input)),
 	checkLspCommand: t.procedure
 		.input(
 			z.object({
