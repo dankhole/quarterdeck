@@ -41,6 +41,8 @@ import {
 } from "../execution";
 import { createNativeTerminalInputWriter } from "../execution/native-terminal-input";
 import { createHookTransitionOutboxReplayer } from "../hook-transition-outbox";
+import { createIntegrationsApi } from "../integrations/integrations-api-impl.js";
+import { createProjectIntegrationSettingsService } from "../integrations/settings-service.js";
 import { LanguageNavigationManager } from "../language-navigation/manager";
 import type { GitRepositoryProbeResult } from "../projects/git-repository-probe";
 import type { ProjectBoardCommandService } from "../state";
@@ -54,6 +56,8 @@ import {
 	projectBoardReadCache,
 } from "../state";
 import { readProjectRelocationJournal } from "../state/project-relocation-journal";
+import { readProjectBoardUnderLock } from "../state/project-state-index.js";
+import { withProjectStateLock } from "../state/project-state-transaction.js";
 import type { TerminalSessionManager } from "../terminal";
 import { createTerminalWebSocketBridge, getPiLifecycleExtensionFingerprint } from "../terminal";
 import { AutomaticTitleGenerationCoordinator } from "../title";
@@ -303,6 +307,19 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			if (startupProcessesConfirmed) await codeNavigation.close();
 		});
 		const codeNavigationApi = createCodeNavigationApi(codeNavigation, deps.projectRegistry);
+		const integrationSettings = createProjectIntegrationSettingsService();
+		const { api: integrationsApi, status: integrationStatuses } = createIntegrationsApi({
+			settings: integrationSettings,
+			runProjectOperation,
+			withBoard: (projectId, read) =>
+				taskResourceOperations.runProject(projectId, async () => {
+					if (shuttingDown || !(await loadProjectScopeById(projectId))) return null;
+					return await withProjectStateLock(projectId, async () =>
+						read(await readProjectBoardUnderLock(projectId)),
+					);
+				}),
+		});
+		startupPreparation.push(() => integrationStatuses.dispose(false));
 		const disposeCodeNavigationDiagnostics = deps.diagnostics.registerSnapshotProvider({
 			name: "code_navigation",
 			capture: (scope) => codeNavigation.getSnapshot(scope.projectId ?? undefined),
@@ -936,6 +953,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				projectStateForClient: deps.projectRegistry.projectStateForClient,
 				runtimeClientId,
 				codeNavigationApi,
+				integrationsApi,
 				runtimeApi,
 				projectApi: createProjectApi({
 					taskTitles,
@@ -953,6 +971,18 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 					projectLocations,
 					onProjectAdded: (projectId) => codeNavigation.restoreProject(projectId),
 					onProjectRemovalFailed: (projectId) => codeNavigation.restoreProject(projectId),
+					captureIntegrationCleanup: async (projectId) => {
+						// The state directory (including integrations.json) is removed before cleanup.
+						const snapshot = await integrationSettings
+							.captureCredentialCleanupSnapshot(projectId)
+							.catch(() => null);
+						return async () => {
+							await Promise.allSettled([
+								integrationStatuses.forgetProject(projectId),
+								...(snapshot ? [integrationSettings.forgetProject(projectId, snapshot)] : []),
+							]);
+						};
+					},
 					boardCommands: deps.boardCommands,
 					projects: deps.projectRegistry,
 					terminals: deps.projectRegistry,
@@ -1275,6 +1305,9 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				const producerResults = await Promise.allSettled([
 					hookTransitionOutboxReplayer.close(),
 					progressPreviews.close(),
+					integrationStatuses.dispose(
+						options?.persistenceAllowed !== false && deps.persistenceAllowed?.() !== false,
+					),
 					claudeTitles.close(),
 					runtimeApi.closePiModelDiscovery(),
 					codexQuota.close(),

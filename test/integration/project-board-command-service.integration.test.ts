@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
-import { findCardInBoard, runtimeBoardDataSchema } from "../../src/core";
+import { findCardInBoard, type RuntimeProjectBoardCommandBatchEnvelope, runtimeBoardDataSchema } from "../../src/core";
 import { taskColorSeed } from "../../src/core/task-card-colors";
 import {
 	loadProjectContext,
@@ -240,6 +240,101 @@ describe("ProjectBoardCommandService integration", { concurrent: false }, () => 
 						}),
 					).rejects.toBeInstanceOf(ProjectBoardCommandIdentityConflictError);
 				}
+			} finally {
+				cleanup();
+			}
+		});
+	});
+
+	it("persists task links and replays their receipts without restoring a replaced link", async () => {
+		await withTemporaryHome(async () => {
+			const { path: projectPath, cleanup } = createTempDir("quarterdeck-task-links-");
+			try {
+				initGitRepository(projectPath);
+				const context = await loadProjectContext(projectPath);
+				const initial = await loadProjectState(projectPath);
+				const scope = { projectId: context.projectId, projectPath };
+				const service = new ProjectBoardCommandService({ getAuthoritativeSessions: () => ({}) });
+				const jiraLink = {
+					linkId: "jira-first",
+					url: "https://jira.example.test/browse/TEST-1",
+					host: "jira.example.test",
+					key: "TEST-1",
+					linkedAt: 101,
+				};
+				const pullRequestLink = {
+					linkId: "pr-first",
+					url: "https://github.com/example/repo/pull/1",
+					provider: "github" as const,
+					host: "github.com",
+					namespace: "example",
+					repo: "repo",
+					number: 1,
+					linkedAt: 101,
+				};
+				const linkCommand = {
+					kind: "set_task_links" as const,
+					taskId: "linked-task",
+					expectedTaskCreatedAt: 100,
+					pullRequestLink: { expectedLinkId: null, value: pullRequestLink },
+					jiraLink: { expectedLinkId: null, value: jiraLink },
+					updatedAt: 101,
+				};
+				const create = {
+					kind: "create_task" as const,
+					columnId: "review" as const,
+					taskId: linkCommand.taskId,
+					prompt: "Task",
+					baseRef: "main",
+					createdAt: 100,
+				};
+				const add: RuntimeProjectBoardCommandBatchEnvelope = {
+					commandId: "add-links",
+					expectedRevision: initial.revision,
+					commands: [create, linkCommand],
+				};
+				const linked = await service.executeClientBatch(scope, add);
+				expect(findCardInBoard(linked.state.board, linkCommand.taskId)).toMatchObject({
+					pullRequestLink,
+					jiraLink,
+				});
+
+				const replacement = { ...pullRequestLink, linkId: "pr-second", linkedAt: 102 };
+				const replaced = await service.executeClientBatch(scope, {
+					commandId: "replace-link",
+					expectedRevision: linked.state.revision,
+					commands: [
+						{
+							kind: "set_task_links",
+							taskId: linkCommand.taskId,
+							pullRequestLink: { expectedLinkId: pullRequestLink.linkId, value: replacement },
+							updatedAt: 102,
+						},
+					],
+				});
+				const reloaded = await loadProjectState(projectPath);
+				expect(findCardInBoard(reloaded.board, linkCommand.taskId)).toMatchObject({
+					pullRequestLink: replacement,
+					jiraLink,
+				});
+				const restarted = new ProjectBoardCommandService({ getAuthoritativeSessions: () => ({}) });
+				const replay = await restarted.executeClientBatch(scope, add);
+				expect(replay).toMatchObject({
+					replayed: true,
+					changed: false,
+					acceptedChange: true,
+					state: { revision: replaced.state.revision },
+				});
+				expect(findCardInBoard(replay.state.board, linkCommand.taskId)).toMatchObject({
+					pullRequestLink: replacement,
+					jiraLink,
+				});
+				await expect(
+					restarted.executeClientBatch(scope, {
+						...add,
+						commands: [create, { ...linkCommand, jiraLink: { expectedLinkId: null, value: null } }],
+					}),
+				).rejects.toBeInstanceOf(ProjectBoardCommandIdentityConflictError);
 			} finally {
 				cleanup();
 			}

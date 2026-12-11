@@ -2,6 +2,7 @@
 import { ExternalLink, Settings } from "lucide-react";
 import { type ReactElement, type ReactNode, useCallback, useRef, useState } from "react";
 import { showAppToast } from "@/components/app-toaster";
+import { IntegrationSettingsSection } from "@/components/integrations/integration-settings-section";
 import { HarnessSection } from "@/components/settings/agent-section";
 import { AppearanceSection } from "@/components/settings/appearance-section";
 import { CodeNavigationSection } from "@/components/settings/code-navigation-section";
@@ -38,7 +39,9 @@ import { useRuntimeConfig } from "@/runtime/use-runtime-config";
 import { formatPathForDisplay } from "@/utils/path-display";
 import { toErrorMessage } from "@/utils/to-error-message";
 
-export type RuntimeSettingsSection = "shortcuts";
+export type RuntimeSettingsSection = "shortcuts" | "integrations";
+
+const SAVE_INTEGRATIONS_FIRST = "Use Save integrations before saving changes in other settings categories.";
 
 interface RuntimeSettingsDialogProps {
 	open: boolean;
@@ -82,6 +85,8 @@ function SettingsDialogSession({
 	const { resetLayoutCustomizations } = useLayoutCustomizations();
 	const [saveError, setSaveError] = useState<string | null>(null);
 	const [selectedCategory, setSelectedCategory] = useState<SettingsCategoryId>(initialSection ?? "agents");
+	const [visitedIntegrations, setVisitedIntegrations] = useState(initialSection === "integrations");
+	const [integrationDraftDirty, setIntegrationDraftDirty] = useState(false);
 	const pageRef = useRef<HTMLDivElement | null>(null);
 	const openerRef = useRef<HTMLElement | null>(null);
 	const groups = getSettingsNavigationGroups(projectName);
@@ -109,15 +114,25 @@ function SettingsDialogSession({
 	const canEditProject = Boolean(project && config?.projectConfigPath && destinationError === null);
 	const { fields, setField, hasUnsavedChanges, changedScopes } = useSettingsForm(config, true);
 	const showRuntimeStatus = !isAppearance || hasUnsavedChanges;
-	useDesktopDraftProtection("Settings", hasUnsavedChanges || isSaving);
+	useDesktopDraftProtection("Settings", hasUnsavedChanges || integrationDraftDirty || isSaving);
+	const trackIntegrationDraft = useCallback((dirty: boolean) => {
+		setIntegrationDraftDirty(dirty);
+		if (!dirty) setSaveError((error) => (error === SAVE_INTEGRATIONS_FIRST ? null : error));
+	}, []);
 
 	const selectCategory = (next: SettingsCategoryId) => {
 		setSelectedCategory(next);
+		if (next === "integrations") setVisitedIntegrations(true);
 		if (pageRef.current) pageRef.current.scrollTop = 0;
 	};
 
 	const handleSave = async () => {
 		setSaveError(null);
+		if (integrationDraftDirty) {
+			selectCategory("integrations");
+			setSaveError(SAVE_INTEGRATIONS_FIRST);
+			return;
+		}
 		if (!config || isSaving || destinationError) {
 			setSaveError(blockingError ?? "Runtime settings are still loading. Try again in a moment.");
 			return;
@@ -195,6 +210,19 @@ function SettingsDialogSession({
 			<ProjectSettingsEmptyState projectId={projectId} reason={destinationError} />
 		),
 		appearance: <AppearanceSection />,
+		integrations:
+			projectId && project ? (
+				visitedIntegrations && (
+					<IntegrationSettingsSection
+						key={projectId}
+						projectId={projectId}
+						disabled={isSaving || !!destinationError}
+						onDirtyChange={trackIntegrationDraft}
+					/>
+				)
+			) : (
+				<ProjectSettingsEmptyState projectId={projectId} reason={destinationError} />
+			),
 		"runtime-environment": <DesktopEnvironmentSection open />,
 		diagnostics: (
 			<>
@@ -207,12 +235,13 @@ function SettingsDialogSession({
 	const configPath =
 		category.scope === "global"
 			? config?.globalConfigPath
-			: category.scope === "project"
+			: category.scope === "project" && selectedCategory !== "integrations"
 				? config?.projectConfigPath
 				: null;
 	const changedScopeLabels = changedScopes.map((scope) =>
 		scope === "global" ? "All projects" : `Project: ${projectName}`,
 	);
+	if (integrationDraftDirty) changedScopeLabels.push("Integrations");
 
 	return (
 		<Dialog
@@ -382,8 +411,8 @@ function SettingsDialogSession({
 				</p>
 			</div>
 			<p id="settings-form-save-description" className="sr-only">
-				Save changes includes every category. Cancel discards form changes, not actions labelled “now” or described
-				as immediate.
+				Save changes includes all categories except Integrations, which has its own save button. Cancel discards
+				unsaved form changes, not immediate actions.
 			</p>
 			<DialogFooter>
 				<div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">

@@ -25,6 +25,9 @@ import {
 	runtimeProjectBoardCommandEnvelopeSchema,
 	sessionSummaryMatchesTask,
 } from "../core";
+import type { RuntimeProjectIntegrationSettings } from "../core/api/integrations.js";
+import { parseJiraLink, parsePullRequestLink } from "../integrations/link-parsing.js";
+import { createProjectIntegrationSettingsStore } from "../integrations/settings-store.js";
 import { getTaskWorktreePathKey } from "../workdir/task-worktree-identity";
 import { findTaskPatch } from "../workdir/task-worktree-patch";
 import { normalizeTaskIdForWorktreePath } from "../workdir/task-worktree-path";
@@ -53,6 +56,7 @@ import {
 export { getLifecycleBoardStepCommandId, type LifecycleBoardStep } from "./legacy-backlog-command-receipts";
 
 const log = createTaggedLogger("project-board-command");
+const taskLinkSettings = createProjectIntegrationSettingsStore();
 
 function toErrorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
@@ -98,6 +102,48 @@ export class ProjectBoardBaseRefEditConflictError extends Error {
 	constructor() {
 		super("Cannot change the base ref: the task changed or already has a checkout or chat.");
 		this.name = "ProjectBoardBaseRefEditConflictError";
+	}
+}
+
+export class ProjectBoardTaskLinkPreconditionError extends Error {
+	constructor(kind: "pull request" | "Jira") {
+		super(`The ${kind} link URL is unsupported or does not match its details. Preview the link again.`);
+		this.name = "ProjectBoardTaskLinkPreconditionError";
+	}
+}
+
+async function validateNewTaskLinks(
+	before: RuntimeBoardData,
+	after: RuntimeBoardData,
+	taskId: string,
+	loadSettings: () => Promise<RuntimeProjectIntegrationSettings>,
+): Promise<void> {
+	const previous = findCardInBoard(before, taskId);
+	const next = findCardInBoard(after, taskId);
+	// The reducer copies only accepted link values. Ignore stale guards, clears,
+	// and existing links so no ordinary board edit depends on integration settings.
+	const pullRequest = next?.pullRequestLink;
+	if (pullRequest && pullRequest !== previous?.pullRequestLink) {
+		const settings = /^http:/i.test(pullRequest.url) ? await loadSettings() : null;
+		const parsed = parsePullRequestLink(pullRequest.url, settings?.repoHost);
+		// Provider classification can depend on configured hosts; validate only what the URL proves.
+		if (
+			!parsed ||
+			parsed.host !== pullRequest.host ||
+			parsed.namespace !== pullRequest.namespace ||
+			parsed.repo !== pullRequest.repo ||
+			parsed.number !== pullRequest.number
+		) {
+			throw new ProjectBoardTaskLinkPreconditionError("pull request");
+		}
+	}
+	const jira = next?.jiraLink;
+	if (jira && jira !== previous?.jiraLink) {
+		const settings = /^http:/i.test(jira.url) ? await loadSettings() : null;
+		const parsed = parseJiraLink(jira.url, settings?.jira);
+		if (!parsed || parsed.host !== jira.host || parsed.key !== jira.key) {
+			throw new ProjectBoardTaskLinkPreconditionError("Jira");
+		}
 	}
 }
 
@@ -241,7 +287,19 @@ export class ProjectBoardCommandService {
 					return applyProjectBoardCommands(board, envelope.commands);
 				},
 				validateMutationUnderLock: async (before, after) => {
+					let validatedLinkTasks: Set<string> | undefined;
+					let linkSettings: Promise<RuntimeProjectIntegrationSettings> | undefined;
 					for (const command of envelope.commands) {
+						if (command.kind === "set_task_links") {
+							if (validatedLinkTasks?.has(command.taskId)) continue;
+							validatedLinkTasks ??= new Set();
+							validatedLinkTasks.add(command.taskId);
+							await validateNewTaskLinks(before, after, command.taskId, () => {
+								linkSettings ??= taskLinkSettings.load(scope.projectId);
+								return linkSettings;
+							});
+							continue;
+						}
 						if (command.kind !== "update_task" || !command.unassignedBaseRefChange) continue;
 						const task = findCardInBoard(before, command.taskId);
 						if (

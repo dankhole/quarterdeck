@@ -115,6 +115,7 @@ import type { RuntimeUiPreferences, RuntimeUiPreferencesPatch } from "../core/ap
 import type { RuntimeCodexModelsResponse } from "../core/codex-model-contracts";
 import type { RuntimeCommitMessageGenerationContext } from "../title";
 import type { CodeNavigationApi } from "./code-navigation-api";
+import type { IntegrationsApi } from "./integrations-api.js";
 
 export interface RuntimeTrpcProjectScope {
 	projectId: string;
@@ -129,6 +130,7 @@ export interface RuntimeTrpcContext {
 		options?: { allowUnavailable?: boolean },
 	) => Promise<T>;
 	codeNavigationApi: CodeNavigationApi;
+	integrationsApi: IntegrationsApi;
 	requestedProjectId: string | null;
 	projectScope: RuntimeTrpcProjectScope | null;
 	runtimeClientId: string;

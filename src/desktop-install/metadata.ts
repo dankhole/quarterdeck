@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
 	DESKTOP_RESOURCE_PATHS,
 	desktopResourcePathsForPlatform,
+	WINDOWS_CREDENTIAL_HELPER_PATH,
 } from "../../desktop/scripts/desktop-resource-paths.mjs";
 import { DesktopInstallationError } from "./errors.js";
 import {
@@ -147,7 +148,9 @@ export function validateDesktopReleaseManifest(
 			? manifest.distributionMode !== expectedDistribution
 			: desktopBundleDistributionMode(manifest) !== "signed") ||
 		manifest.channel !== (stable ? "stable" : "preview") ||
-		desktopResourcePathsForPlatform(platform).some((path) => !manifest.checksums[path])
+		desktopResourcePathsForPlatform(platform, {
+			legacyWindows: !manifest.checksums[WINDOWS_CREDENTIAL_HELPER_PATH],
+		}).some((path) => !manifest.checksums[path])
 	) {
 		throw new DesktopInstallationError(
 			"invalid_artifact",

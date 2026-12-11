@@ -6,6 +6,7 @@ Start with the guide for the work in front of you. Current guides describe the p
 
 - [Quick start](../README.md): requirements, npm desktop installation, migration, and updates.
 - [User guide](usage.md): agent setup, configuration, everyday workflow, and troubleshooting.
+- [PR, CI, and Jira status](integrations.md): linking tasks, per-project integration setup, tokens, and troubleshooting.
 - [Desktop guide](desktop.md#using-the-app): installation, window behavior, updates, and recovery.
 - [Desktop environment](desktop-environment.md): executable discovery and optional shell import.
 - [Worktree setup](worktree-setup.md): ignored-file copying and project setup scripts.
@@ -33,6 +34,7 @@ Start with the guide for the work in front of you. Current guides describe the p
 | Structured provider execution | [Structured execution](conventions/structured-execution.md) |
 | Files, diffs, and conflict editing | [Files/review contract](files-review-surface-plan.md) |
 | Language servers | [LSP contract and deferred scope](lsp-code-navigation-plan.md) |
+| PR, CI, and Jira integrations | [Integration contract and deferred scope](task-integrations-plan.md) |
 | Provider-specific constraints | [Pi support](pi-first-class-support-plan.md), [Claude rendering](claude-terminal-rendering-plan.md) |
 | Native shell and process ownership | [Desktop architecture](desktop.md), [environment resolution](desktop-environment.md) |
 

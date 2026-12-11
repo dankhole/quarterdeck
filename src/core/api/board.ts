@@ -1,5 +1,10 @@
 import { z } from "zod";
 import { TASK_CARD_COLORS } from "../task-card-colors.js";
+import {
+	runtimePullRequestProviderSchema,
+	runtimeTaskJiraLinkSchema,
+	runtimeTaskPullRequestLinkSchema,
+} from "./integrations.js";
 import { runtimePiModelSchema } from "./pi-models.js";
 
 import {
@@ -97,6 +102,16 @@ export const CLAUDE_MODEL_CHOICES: ReadonlyArray<{ value: string; label: string 
 	{ value: "haiku", label: "Haiku" },
 ];
 
+// A bad optional link must not make the task (or a recovered journal) unreadable.
+// A newer provider identifier remains usable as a link, without status tracking.
+const runtimePullRequestLinkReadSchema = runtimeTaskPullRequestLinkSchema
+	.extend({
+		provider: z.string().transform((value) => runtimePullRequestProviderSchema.safeParse(value).data ?? "unknown"),
+	})
+	.nullable()
+	.optional()
+	.catch(undefined);
+
 export const runtimeBoardCardSchema = z.object({
 	id: z.string(),
 	title: z.string().nullable().default(null),
@@ -105,6 +120,8 @@ export const runtimeBoardCardSchema = z.object({
 	prompt: z.string(),
 	// References once persisted; inline uploads only in commands and optimistic browser boards.
 	images: z.array(runtimeTaskImageReadSchema).optional(),
+	pullRequestLink: runtimePullRequestLinkReadSchema,
+	jiraLink: runtimeTaskJiraLinkSchema.nullable().optional().catch(undefined),
 	baseRef: z.string(),
 	baseRefPinned: z.boolean().optional(),
 	agentId: runtimeAgentIdSchema.optional(),

@@ -170,7 +170,8 @@ export interface ReadProjectSessionsResult {
 	backupPath: string | null;
 }
 
-const sessionsStateLog = createTaggedLogger("project-state");
+const projectStateLog = createTaggedLogger("project-state");
+const warnedInvalidLinks = new Set<string>();
 
 function parseSessionsLeniently(raw: Record<string, unknown>): {
 	sessions: Record<string, RuntimeTaskSessionSummary>;
@@ -214,7 +215,7 @@ async function backUpCorruptSessionsFile(sessionsPath: string): Promise<string |
 		await copyFile(sessionsPath, backupPath);
 		return backupPath;
 	} catch (error) {
-		sessionsStateLog.warn("failed to back up corrupt sessions.json", {
+		projectStateLog.warn("failed to back up corrupt sessions.json", {
 			sessionsPath,
 			backupPath,
 			error: error instanceof Error ? error.message : String(error),
@@ -234,7 +235,7 @@ async function writeRepairedSessionsFile(
 		});
 		return true;
 	} catch (error) {
-		sessionsStateLog.warn("failed to write repaired sessions.json", {
+		projectStateLog.warn("failed to write repaired sessions.json", {
 			sessionsPath,
 			error: error instanceof Error ? error.message : String(error),
 		});
@@ -392,15 +393,28 @@ export function parseProjectStateSavePayload<T>(payload: T, schema: z.ZodType<T>
 export async function readProjectBoardUnderLock(projectId: string): Promise<RuntimeBoardData> {
 	const boardPath = getProjectBoardPath(projectId);
 	const rawBoard = await readJsonFile(boardPath);
-	return assignMissingTaskColors(
-		parsePersistedStateFile(
-			boardPath,
-			"board.json",
-			migrateLegacyBacklog(rawBoard),
-			runtimeBoardDataSchema,
-			createEmptyBoard(),
+	const board = parsePersistedStateFile(
+		boardPath,
+		"board.json",
+		migrateLegacyBacklog(rawBoard),
+		runtimeBoardDataSchema,
+		createEmptyBoard(),
+	);
+	// JSON cannot contain explicit undefined; a present key with that value was dropped by the read schema.
+	const hasInvalidLinks = board.columns.some(({ cards }) =>
+		cards.some(
+			(card) =>
+				(card.pullRequestLink === undefined && Object.hasOwn(card, "pullRequestLink")) ||
+				(card.jiraLink === undefined && Object.hasOwn(card, "jiraLink")),
 		),
 	);
+	if (!hasInvalidLinks) {
+		warnedInvalidLinks.delete(projectId);
+	} else if (!warnedInvalidLinks.has(projectId)) {
+		warnedInvalidLinks.add(projectId);
+		projectStateLog.warn("Ignored invalid task links in board.json.", { projectId });
+	}
+	return assignMissingTaskColors(board);
 }
 
 export async function loadProjectBoardById(projectId: string): Promise<RuntimeBoardData> {
@@ -427,7 +441,7 @@ export async function readProjectSessionsUnderLock(projectId: string): Promise<R
 	if (warnings.length > 0) {
 		backupPath = await backUpCorruptSessionsFile(sessionsPath);
 		repaired = backupPath !== null && (await writeRepairedSessionsFile(sessionsPath, sessions));
-		sessionsStateLog.warn("dropped invalid sessions.json entries", {
+		projectStateLog.warn("dropped invalid sessions.json entries", {
 			projectId,
 			sessionsPath,
 			backupPath,
@@ -438,7 +452,7 @@ export async function readProjectSessionsUnderLock(projectId: string): Promise<R
 		});
 	} else if (migratedCount > 0) {
 		repaired = await writeRepairedSessionsFile(sessionsPath, sessions);
-		sessionsStateLog.info("migrated legacy session launch paths in sessions.json", {
+		projectStateLog.info("migrated legacy session launch paths in sessions.json", {
 			projectId,
 			sessionsPath,
 			repaired,

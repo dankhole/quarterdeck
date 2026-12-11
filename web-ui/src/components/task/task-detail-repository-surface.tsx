@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { GitBranchStatusControl } from "@/components/app/top-bar";
 import { FilesView, GitView } from "@/components/git";
 import { BranchPillTrigger, BranchSelectorPopover, ScopeBar } from "@/components/git/panels";
+import { TaskIntegrationPanel } from "@/components/integrations/task-integration-panel";
 import type { TaskDetailRepositoryProps } from "@/components/task/task-detail-screen";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
@@ -79,7 +80,7 @@ export function TaskDetailRepositorySurface({
 	mainView,
 	terminalPin,
 }: TaskDetailRepositorySurfaceProps): React.ReactElement {
-	const { sendTaskSessionInput } = useBoardContext();
+	const { sendTaskSessionInput, setBoard } = useBoardContext();
 	const { runtimeProjectConfig } = useProjectRuntimeContext();
 	const browsingBranchRef =
 		repositoryState.taskResolvedScope?.type === "branch_view" ? repositoryState.taskResolvedScope.ref : null;
@@ -127,40 +128,51 @@ export function TaskDetailRepositorySurface({
 	const content = (
 		<div ref={detailLayout.mainRowRef} className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
 			{mainView === "git" ? (
-				<GitView
-					groupBranchesByFolder={runtimeProjectConfig?.groupBranchesByFolder ?? false}
-					codeNavigationConfig={runtimeProjectConfig}
-					currentProjectId={currentProjectId}
-					selectedCard={selection}
-					projectPath={projectPath}
-					homeGitSummary={repositoryState.homeGitSummary}
-					board={repositoryState.board}
-					pendingCompareNavigation={repositoryState.pendingCompareNavigation}
-					onCompareNavigationConsumed={repositoryState.onCompareNavigationConsumed}
-					pendingUncommittedNavigation={repositoryState.pendingUncommittedNavigation}
-					onUncommittedNavigationConsumed={repositoryState.onUncommittedNavigationConsumed}
-					pendingFileNavigation={repositoryState.pendingFileNavigation}
-					onFileNavigationConsumed={repositoryState.onFileNavigationConsumed}
-					navigateToFile={repositoryState.navigateToFile}
-					branchStatusSlot={
-						taskGitState.hasRepositoryMetadata ? (
-							<TaskBranchStatus
-								branchLabel={taskGitState.branchLabel ?? "initializing"}
-								changedFiles={taskGitState.changedFiles}
-								additions={taskGitState.additions}
-								deletions={taskGitState.deletions}
-								isGitHistoryOpen={repositoryState.isGitHistoryOpen}
-								onToggleGitHistory={repositoryState.onToggleGitHistory}
-								detachedWorktree={detachedWorktree}
-							/>
-						) : undefined
-					}
-					gitHistoryPanel={repositoryProps.gitHistoryPanel}
-					workspaceAction={terminalPinControl}
-					pinnedBranches={repositoryProps.pinnedBranches}
-					onTogglePinBranch={repositoryProps.onTogglePinBranch}
-					onSendToTerminal={repositoryState.handleSendToTerminal}
-				/>
+				<div className="flex min-h-0 min-w-0 flex-1 flex-col">
+					{currentProjectId && selection.column.id !== "trash" && (
+						<TaskIntegrationPanel
+							key={JSON.stringify([currentProjectId, selection.card.id, selection.card.createdAt])}
+							projectId={currentProjectId}
+							card={selection.card}
+							localWorktree={repositoryState.taskWorktreeSnapshot}
+							setBoard={setBoard}
+						/>
+					)}
+					<GitView
+						groupBranchesByFolder={runtimeProjectConfig?.groupBranchesByFolder ?? false}
+						codeNavigationConfig={runtimeProjectConfig}
+						currentProjectId={currentProjectId}
+						selectedCard={selection}
+						projectPath={projectPath}
+						homeGitSummary={repositoryState.homeGitSummary}
+						board={repositoryState.board}
+						pendingCompareNavigation={repositoryState.pendingCompareNavigation}
+						onCompareNavigationConsumed={repositoryState.onCompareNavigationConsumed}
+						pendingUncommittedNavigation={repositoryState.pendingUncommittedNavigation}
+						onUncommittedNavigationConsumed={repositoryState.onUncommittedNavigationConsumed}
+						pendingFileNavigation={repositoryState.pendingFileNavigation}
+						onFileNavigationConsumed={repositoryState.onFileNavigationConsumed}
+						navigateToFile={repositoryState.navigateToFile}
+						branchStatusSlot={
+							taskGitState.hasRepositoryMetadata ? (
+								<TaskBranchStatus
+									branchLabel={taskGitState.branchLabel ?? "initializing"}
+									changedFiles={taskGitState.changedFiles}
+									additions={taskGitState.additions}
+									deletions={taskGitState.deletions}
+									isGitHistoryOpen={repositoryState.isGitHistoryOpen}
+									onToggleGitHistory={repositoryState.onToggleGitHistory}
+									detachedWorktree={detachedWorktree}
+								/>
+							) : undefined
+						}
+						gitHistoryPanel={repositoryProps.gitHistoryPanel}
+						workspaceAction={terminalPinControl}
+						pinnedBranches={repositoryProps.pinnedBranches}
+						onTogglePinBranch={repositoryProps.onTogglePinBranch}
+						onSendToTerminal={repositoryState.handleSendToTerminal}
+					/>
+				</div>
 			) : (
 				<FilesView
 					projectId={currentProjectId}

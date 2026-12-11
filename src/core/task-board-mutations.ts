@@ -9,6 +9,7 @@ import type {
 	RuntimeBoardCard,
 	RuntimeBoardColumnId,
 	RuntimeBoardData,
+	RuntimeProjectBoardCommand,
 	RuntimeTaskImageInput,
 	RuntimeTaskSessionSummary,
 } from "./api-contract";
@@ -106,6 +107,7 @@ function findTaskLocation(
 	columnIndex: number;
 	taskIndex: number;
 	columnId: RuntimeBoardColumnId;
+	column: RuntimeBoardData["columns"][number];
 	task: RuntimeBoardCard;
 } | null {
 	for (const [columnIndex, column] of board.columns.entries()) {
@@ -121,6 +123,7 @@ function findTaskLocation(
 			columnIndex,
 			taskIndex,
 			columnId: column.id,
+			column,
 			task,
 		};
 	}
@@ -550,6 +553,53 @@ export function patchTask(
 		task: updatedTask,
 		updated: true,
 	};
+}
+
+type TaskLinkChange<T> = { expectedLinkId: string | null; value: T | null };
+
+function shouldChangeTaskLink<T extends { linkId: string }>(
+	current: T | null | undefined,
+	change: TaskLinkChange<T> | undefined,
+): change is TaskLinkChange<T> {
+	const currentLinkId = current?.linkId ?? null;
+	// Metadata is immutable for a link ID; replacements must use a new ID.
+	return (
+		change !== undefined &&
+		change.expectedLinkId === currentLinkId &&
+		(change.value?.linkId ?? null) !== currentLinkId
+	);
+}
+
+export function setTaskLinks(
+	board: RuntimeBoardData,
+	{
+		taskId,
+		expectedTaskCreatedAt,
+		pullRequestLink,
+		jiraLink,
+		updatedAt,
+	}: Extract<RuntimeProjectBoardCommand, { kind: "set_task_links" }>,
+): RuntimeUpdateTaskResult {
+	const found = findTaskLocation(board, taskId.trim());
+	if (!found || (expectedTaskCreatedAt !== undefined && found.task.createdAt !== expectedTaskCreatedAt)) {
+		return { board, task: null, updated: false };
+	}
+	const { task, column, columnIndex, taskIndex } = found;
+	const links: Pick<RuntimeBoardCard, "pullRequestLink" | "jiraLink"> = {};
+	if (shouldChangeTaskLink(task.pullRequestLink, pullRequestLink)) {
+		links.pullRequestLink = pullRequestLink.value && { ...pullRequestLink.value };
+	}
+	if (shouldChangeTaskLink(task.jiraLink, jiraLink)) {
+		links.jiraLink = jiraLink.value && { ...jiraLink.value };
+	}
+	if (links.pullRequestLink === undefined && links.jiraLink === undefined) return { board, task, updated: false };
+
+	const updatedTask = { ...task, ...links, updatedAt };
+	const columns = [...board.columns];
+	const cards = [...column.cards];
+	cards[taskIndex] = updatedTask;
+	columns[columnIndex] = { ...column, cards };
+	return { board: { ...board, columns }, task: updatedTask, updated: true };
 }
 
 function collectBoardTaskIds(board: RuntimeBoardData): Set<string> {

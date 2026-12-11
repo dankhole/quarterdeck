@@ -5,6 +5,8 @@ import { type MouseEvent, memo, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { BoardCardActions } from "@/components/board/board-card-actions";
 import { BoardCardConversation } from "@/components/board/board-card-conversation";
+import { TaskIntegrationSummary } from "@/components/integrations/task-integration-summary";
+import { BoardTaskLinksMenu } from "@/components/integrations/task-links-menu";
 import { InlineTitleEditor } from "@/components/task/inline-title-editor";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
@@ -231,7 +233,11 @@ export const BoardCard = memo(function BoardCard({
 					}
 				}}
 				onClick={(event) => {
-					if (!isCardInteractive) {
+					if (
+						!isCardInteractive ||
+						!(event.target instanceof Node) ||
+						!event.currentTarget.contains(event.target)
+					) {
 						return;
 					}
 					if (event.metaKey || event.ctrlKey) {
@@ -242,7 +248,12 @@ export const BoardCard = memo(function BoardCard({
 					}
 				}}
 				onDoubleClick={(event) => {
-					if (!isCardInteractive || isDragging) {
+					if (
+						!isCardInteractive ||
+						isDragging ||
+						!(event.target instanceof Node) ||
+						!event.currentTarget.contains(event.target)
+					) {
 						return;
 					}
 					if (event.metaKey || event.ctrlKey) {
@@ -392,6 +403,7 @@ export const BoardCard = memo(function BoardCard({
 									) : null}
 								</>
 							) : null}
+							{!readOnly && !isTrashCard && !isEditingTitle && <BoardTaskLinksMenu card={card} />}
 							{!readOnly && dragHandle}
 							{!readOnly && (
 								<BoardCardActions
@@ -424,6 +436,9 @@ export const BoardCard = memo(function BoardCard({
 							readOnly={readOnly}
 						/>
 					) : null}
+					{(card.pullRequestLink || card.jiraLink) && (
+						<TaskIntegrationSummary card={card} linkOnly={isTrashCard} />
+					)}
 				</div>
 			</div>
 		);

@@ -43,6 +43,7 @@ function supervisor(
 	throwObserver = false,
 	installationAdmission?: RuntimeSupervisorOptions["installationAdmission"],
 	labConfigPath?: string,
+	threadpoolSize?: string,
 ): {
 	owner: RuntimeSupervisor;
 	evidence: RuntimeSupervisorEvidence[];
@@ -71,7 +72,10 @@ function supervisor(
 			labConfigPath,
 		},
 		environment: {
-			...process.env,
+			...Object.fromEntries(
+				Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "UV_THREADPOOL_SIZE"),
+			),
+			UV_THREADPOOL_SIZE: threadpoolSize,
 			DESKTOP_FIXTURE_MODE: mode,
 			DESKTOP_FIXTURE_BROWSER_PROTOCOL: String(QUARTERDECK_RUNTIME_PROTOCOL_VERSION),
 			DESKTOP_FIXTURE_RUNTIME_PROTOCOL: String(QUARTERDECK_DESKTOP_RUNTIME_PROTOCOL_VERSION),
@@ -97,7 +101,8 @@ function supervisor(
 				children.push(child);
 				return child;
 			}
-			expect(args).toContain("--internal-runtime");
+			expect(args.slice(0, 3)).toEqual(["--use-system-ca", cliPath, "--internal-runtime"]);
+			expect(options.env?.UV_THREADPOOL_SIZE).toBe(threadpoolSize ?? "16");
 			expect(args).not.toContain("--no-open");
 			expect(args).toContain("--no-native-ui");
 			expect(args).not.toContainEqual(expect.stringContaining("clientToken"));
@@ -129,6 +134,11 @@ function supervisor(
 }
 
 describe("private bundled runtime supervision", () => {
+	it("preserves an explicit Node thread-pool size", async () => {
+		const { owner } = supervisor("normal", false, undefined, undefined, "8");
+		await owner.start();
+		expect(await owner.stop()).toMatchObject({ status: "clean" });
+	});
 	it("passes only the validated lab configuration to a noncanonical bundled Node wrapper", async () => {
 		const { owner } = supervisor("normal", false, undefined, "/synthetic/validated-lab.json");
 		await owner.start();

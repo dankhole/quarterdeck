@@ -1,5 +1,5 @@
 import type { RuntimeAppRouter } from "@runtime-trpc";
-import { createTRPCProxyClient, httpBatchLink, TRPCClientError } from "@trpc/client";
+import { createTRPCProxyClient, httpBatchLink, httpLink, splitLink, TRPCClientError } from "@trpc/client";
 import { observeRuntimeAdmissionResponse } from "@/runtime/runtime-client-admission";
 import { getRuntimeBrowserClientId } from "@/runtime/runtime-client-id";
 
@@ -18,19 +18,26 @@ export function getRuntimeTrpcClient(projectId: string | null): RuntimeTrpcClien
 	if (existing) {
 		return existing;
 	}
+	const linkOptions = {
+		url: "/api/trpc",
+		fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+			const response = await fetch(input, init);
+			await observeRuntimeAdmissionResponse(response, init?.signal ?? undefined);
+			return response;
+		},
+		headers: () => ({
+			...(projectId ? { "x-quarterdeck-project-id": projectId } : {}),
+			"x-quarterdeck-client-id": getRuntimeBrowserClientId(),
+		}),
+	};
 	const created = createTRPCProxyClient<RuntimeAppRouter>({
 		links: [
-			httpBatchLink({
-				url: "/api/trpc",
-				fetch: async (input, init) => {
-					const response = await fetch(input, init);
-					await observeRuntimeAdmissionResponse(response, init?.signal);
-					return response;
-				},
-				headers: () => ({
-					...(projectId ? { "x-quarterdeck-project-id": projectId } : {}),
-					"x-quarterdeck-client-id": getRuntimeBrowserClientId(),
-				}),
+			// Integration calls can wait on remote hosts; keep them out of shared batches
+			// so board, Git, and session requests never wait behind a slow host.
+			splitLink({
+				condition: (operation) => operation.path.startsWith("integrations."),
+				true: httpLink(linkOptions),
+				false: httpBatchLink(linkOptions),
 			}),
 		],
 	});

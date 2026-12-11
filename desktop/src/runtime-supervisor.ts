@@ -115,10 +115,26 @@ export class RuntimeSupervisor {
 		const { bundle, launch } = this.options;
 		if (launch.synthetic && !launch.hostSimulationConfigPath)
 			throw new Error("Synthetic launch requires host simulation.");
-		const argumentsForRuntime = [bundle.cliPath, "--internal-runtime", "--host", "127.0.0.1", "--port", "auto"];
+		// The bundled Node (22.22.2 or newer) supports OS trust via this flag.
+		const argumentsForRuntime = [
+			"--use-system-ca",
+			bundle.cliPath,
+			"--internal-runtime",
+			"--host",
+			"127.0.0.1",
+			"--port",
+			"auto",
+		];
 		if (launch.synthetic && launch.hostSimulationConfigPath)
 			argumentsForRuntime.push("--no-native-ui", "--simulate-host-integrations", launch.hostSimulationConfigPath);
 		const environment = sanitizeDesktopHelperEnvironment(this.options.environment, bundle.nodePath);
+		if (
+			!Object.keys(environment).some(
+				(key) => (process.platform === "win32" ? key.toUpperCase() : key) === "UV_THREADPOOL_SIZE",
+			)
+		) {
+			environment.UV_THREADPOOL_SIZE = "16";
+		}
 		delete environment.QUARTERDECK_DESKTOP_LAB_CONFIG;
 		if (launch.synthetic && launch.labConfigPath) environment.QUARTERDECK_DESKTOP_LAB_CONFIG = launch.labConfigPath;
 		delete environment.QUARTERDECK_AGENT_LAB;

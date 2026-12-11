@@ -73,11 +73,15 @@ function exitWrapper(exitCode) {
 function launchRuntime() {
 	const managed = launchManagedProcess(
 		process.execPath,
-		["--import", tsxLoaderImportSpecifier, "src/cli.ts", "--internal-runtime", ...process.argv.slice(2)],
+		[
+			...(process.allowedNodeEnvironmentFlags.has("--use-system-ca") ? ["--use-system-ca"] : []),
+			"--import", tsxLoaderImportSpecifier, "src/cli.ts", "--internal-runtime", ...process.argv.slice(2),
+		],
 		{
 			cwd: repoRoot,
 			env: mergeProcessEnvironment(process.env, {
 				NODE_ENV: getProcessEnvironmentValue(process.env, "NODE_ENV") ?? "development",
+				UV_THREADPOOL_SIZE: getProcessEnvironmentValue(process.env, "UV_THREADPOOL_SIZE") ?? "16",
 			}),
 			gracefulShutdownViaStdin: true,
 			onForceKill: () => {

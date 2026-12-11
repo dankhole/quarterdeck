@@ -39,7 +39,11 @@ describe("settings navigation", () => {
 			"Code navigation",
 			"Prompt shortcuts",
 		]);
-		expect(groups[1]?.categories.map((category) => category.id)).toEqual(["task-creation", "shortcuts"]);
+		expect(groups[1]?.categories.map((category) => category.id)).toEqual([
+			"task-creation",
+			"shortcuts",
+			"integrations",
+		]);
 		expect(groups[2]?.categories.map((category) => category.title)).toEqual(["Appearance", "Runtime environment"]);
 	});
 

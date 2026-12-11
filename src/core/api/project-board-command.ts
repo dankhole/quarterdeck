@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { runtimeClaudeOptionsSchema, runtimeCodexOptionsSchema, runtimePiOptionsSchema } from "./board.js";
+import { runtimeTaskJiraLinkSchema, runtimeTaskPullRequestLinkSchema } from "./integrations.js";
 import { runtimeProjectStateResponseSchema } from "./project-state.js";
 import {
 	runtimeAgentIdSchema,
@@ -46,6 +47,24 @@ export const runtimeProjectBoardCommandSchema = z.discriminatedUnion("kind", [
 		baseRef: z.string().optional(),
 		useWorktree: z.boolean().optional(),
 		pinned: z.boolean().optional(),
+		updatedAt: commandTimestampSchema,
+	}),
+	z.object({
+		kind: z.literal("set_task_links"),
+		taskId: commandTaskIdSchema,
+		expectedTaskCreatedAt: commandTimestampSchema.optional(),
+		pullRequestLink: z
+			.object({
+				expectedLinkId: runtimeTaskPullRequestLinkSchema.shape.linkId.nullable(),
+				value: runtimeTaskPullRequestLinkSchema.nullable(),
+			})
+			.optional(),
+		jiraLink: z
+			.object({
+				expectedLinkId: runtimeTaskJiraLinkSchema.shape.linkId.nullable(),
+				value: runtimeTaskJiraLinkSchema.nullable(),
+			})
+			.optional(),
 		updatedAt: commandTimestampSchema,
 	}),
 	z.object({

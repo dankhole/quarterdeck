@@ -418,7 +418,8 @@ describe("TerminalSessionHandle", () => {
 
 		expect(sockets.closeAll).toHaveBeenCalledOnce();
 		expect(sockets.resetConnectionState).toHaveBeenCalledOnce();
-		expect(sockets.connectIo).toHaveBeenCalledWith("task-1", "project-1");
-		expect(sockets.connectControl).toHaveBeenCalledWith("task-1", "project-1");
+		// No task creation time was supplied, so reconnects pass it through as undefined.
+		expect(sockets.connectIo).toHaveBeenCalledWith("task-1", "project-1", undefined);
+		expect(sockets.connectControl).toHaveBeenCalledWith("task-1", "project-1", undefined);
 	});
 });

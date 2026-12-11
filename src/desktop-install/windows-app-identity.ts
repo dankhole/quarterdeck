@@ -1,6 +1,9 @@
 import { join } from "node:path";
 import { z } from "zod";
-import { desktopResourcePathsForPlatform } from "../../desktop/scripts/desktop-resource-paths.mjs";
+import {
+	desktopResourcePathsForPlatform,
+	WINDOWS_CREDENTIAL_HELPER_PATH,
+} from "../../desktop/scripts/desktop-resource-paths.mjs";
 import { windowsPeArchitecture } from "../../desktop/scripts/windows-pe.mjs";
 import type { DesktopAppIdentity } from "./app-identity.js";
 import { readDesktopBundleIdentity } from "./bundle-identity.js";
@@ -63,7 +66,14 @@ export async function inspectWindowsDesktopApp(
 	// Older receipts still need to verify for upgrade, rollback, and uninstall.
 	const legacyNodeHost = "runtime/bin/nodeHost.exe";
 	const wrappedNode = (await desktopFileSha256(node)) === bootstrap;
-	const resourcePaths = [...desktopResourcePathsForPlatform("win32"), ...(wrappedNode ? [legacyNodeHost] : [])];
+	const resourcePaths = [
+		// Installed app identities also cover the full tree. Legacy installs
+		// may not ship this helper; verify its hash when the release declares it.
+		...desktopResourcePathsForPlatform("win32", {
+			legacyWindows: !release?.checksums[WINDOWS_CREDENTIAL_HELPER_PATH],
+		}),
+		...(wrappedNode ? [legacyNodeHost] : []),
+	];
 	for (const resource of resourcePaths) {
 		const info = await desktopPhysicalFileSystem.lstat(join(resources, resource));
 		if (!info.isFile() || info.isSymbolicLink())

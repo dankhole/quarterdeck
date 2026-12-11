@@ -10,6 +10,7 @@ export type SettingsCategoryId =
 	| "task-creation"
 	| "shortcuts"
 	| "appearance"
+	| "integrations"
 	| "runtime-environment"
 	| "diagnostics"
 	| "troubleshooting";
@@ -44,6 +45,7 @@ const CATEGORIES: readonly SettingsCategory[] = [
 		scope: "desktop",
 		description: "Theme changes apply immediately and save to this desktop profile, separately from Save changes.",
 	},
+	{ id: "integrations", title: "Integrations", scope: "project" },
 	{ id: "runtime-environment", title: "Runtime environment", scope: "desktop" },
 	{ id: "diagnostics", title: "Diagnostics & AI setup", scope: "tools" },
 	{ id: "troubleshooting", title: "Troubleshooting", scope: "tools" },

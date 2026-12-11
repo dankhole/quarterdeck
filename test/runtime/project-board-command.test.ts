@@ -1,10 +1,18 @@
 import { describe, expect, it } from "vitest";
 
-import type { RuntimeBoardData, RuntimeProjectBoardCommand } from "../../src/core";
+import type {
+	RuntimeBoardData,
+	RuntimeProjectBoardCommand,
+	RuntimeTaskJiraLink,
+	RuntimeTaskPullRequestLink,
+} from "../../src/core";
 import {
 	applyProjectBoardCommand,
+	findCardInBoard,
 	getRuntimeDetailTerminalTaskId,
 	getRuntimeTaskWorkspaceTerminalId,
+	getTaskColumnId,
+	isLifecycleManagedBoardCommand,
 	RUNTIME_HOME_TERMINAL_TASK_ID,
 	runtimeClaudeOptionsSchema,
 	runtimeCodexOptionsSchema,
@@ -36,6 +44,34 @@ function createTaskCommand(taskId: string, prompt: string, createdAt: number): R
 	};
 }
 
+const pullRequestLink: RuntimeTaskPullRequestLink = {
+	linkId: "pr-a",
+	url: "https://github.com/example/repo/pull/1",
+	provider: "github",
+	host: "github.com",
+	namespace: "example",
+	repo: "repo",
+	number: 1,
+	linkedAt: 12,
+};
+const jiraLink: RuntimeTaskJiraLink = {
+	linkId: "jira-a",
+	url: "https://jira.example.test/browse/TEST-123",
+	host: "jira.example.test",
+	key: "TEST-123",
+	linkedAt: 12,
+};
+
+function linkTask(board: RuntimeBoardData): RuntimeBoardData {
+	return applyProjectBoardCommand(board, {
+		kind: "set_task_links",
+		taskId: "a",
+		pullRequestLink: { expectedLinkId: null, value: pullRequestLink },
+		jiraLink: { expectedLinkId: null, value: jiraLink },
+		updatedAt: 12,
+	}).board;
+}
+
 describe("applyProjectBoardCommand", () => {
 	it.each([
 		RUNTIME_HOME_TERMINAL_TASK_ID,
@@ -48,6 +84,118 @@ describe("applyProjectBoardCommand", () => {
 			runtimeProjectBoardCommandSchema.safeParse({ kind: "update_task", taskId, prompt: "Edit", updatedAt: 2 })
 				.success,
 		).toBe(true);
+	});
+
+	it("adds links, then independently compares and sets each part when replacing and clearing", () => {
+		const created = applyProjectBoardCommand(createBoard(), createTaskCommand("a", "Original", 11));
+		const linked = linkTask(created.board);
+		const linkedTask = findCardInBoard(linked, "a");
+		expect(linkedTask).toMatchObject({ pullRequestLink, jiraLink, updatedAt: 12 });
+		expect(linkedTask?.pullRequestLink).not.toBe(pullRequestLink);
+
+		const replacement = { ...pullRequestLink, linkId: "pr-b", linkedAt: 13 };
+		const replacePr = runtimeProjectBoardCommandSchema.parse({
+			kind: "set_task_links",
+			taskId: "a",
+			expectedTaskCreatedAt: 11,
+			pullRequestLink: { expectedLinkId: pullRequestLink.linkId, value: replacement },
+			jiraLink: { expectedLinkId: "stale-jira", value: null },
+			updatedAt: 13,
+		});
+		expect(isLifecycleManagedBoardCommand(replacePr)).toBe(false);
+		const replaced = applyProjectBoardCommand(linked, replacePr);
+		expect(replaced.changed).toBe(true);
+		expect(findCardInBoard(replaced.board, "a")).toMatchObject({
+			pullRequestLink: replacement,
+			jiraLink,
+			updatedAt: 13,
+		});
+		const replay = applyProjectBoardCommand(replaced.board, replacePr);
+		expect(replay.changed).toBe(false);
+		expect(replay.board).toBe(replaced.board);
+
+		const cleared = applyProjectBoardCommand(replaced.board, {
+			kind: "set_task_links",
+			taskId: "a",
+			pullRequestLink: { expectedLinkId: replacement.linkId, value: null },
+			updatedAt: 14,
+		});
+		expect(cleared.changed).toBe(true);
+		expect(findCardInBoard(cleared.board, "a")).toMatchObject({ pullRequestLink: null, jiraLink, updatedAt: 14 });
+	});
+
+	it("does not edit a replaced task or rewrite metadata under an existing link ID", () => {
+		const created = applyProjectBoardCommand(createBoard(), createTaskCommand("a", "Original", 11));
+		const linked = linkTask(created.board);
+		const clear: RuntimeProjectBoardCommand = {
+			kind: "set_task_links",
+			taskId: "a",
+			expectedTaskCreatedAt: 10,
+			jiraLink: { expectedLinkId: jiraLink.linkId, value: null },
+			updatedAt: 13,
+		};
+		for (const command of [
+			clear,
+			{ ...clear, taskId: "missing", expectedTaskCreatedAt: 11 },
+			{
+				...clear,
+				expectedTaskCreatedAt: 11,
+				jiraLink: { expectedLinkId: jiraLink.linkId, value: { ...jiraLink, key: "OTHER-1" } },
+			},
+		]) {
+			const result = applyProjectBoardCommand(linked, command);
+			expect(result.changed).toBe(false);
+			expect(result.board).toBe(linked);
+		}
+		expect(runtimeProjectBoardCommandSchema.safeParse({ ...clear, jiraLink: { value: null } }).success).toBe(false);
+	});
+
+	it("rejects malformed links and future providers in command input", () => {
+		for (const value of [
+			{ ...pullRequestLink, provider: "future" },
+			{ ...pullRequestLink, url: "file:///not-a-web-link" },
+			{ ...pullRequestLink, url: `${pullRequestLink.url}?q=${"x".repeat(2048)}` },
+		]) {
+			expect(
+				runtimeProjectBoardCommandSchema.safeParse({
+					kind: "set_task_links",
+					taskId: "a",
+					updatedAt: 13,
+					pullRequestLink: { expectedLinkId: null, value },
+				}).success,
+			).toBe(false);
+		}
+	});
+
+	it("preserves both links across create, edit, patch, move, Trash, and restore", () => {
+		const created = applyProjectBoardCommand(createBoard(), createTaskCommand("a", "Original", 11));
+		let board = linkTask(created.board);
+		const injectedLinks = { pullRequestLink: null, jiraLink: null };
+		const otherTask = runtimeProjectBoardCommandSchema.parse({
+			...createTaskCommand("b", "Other", 13),
+			pullRequestLink,
+			jiraLink,
+		});
+		board = applyProjectBoardCommand(board, otherTask).board;
+		expect(findCardInBoard(board, "b")).not.toHaveProperty("pullRequestLink");
+		expect(findCardInBoard(board, "b")).not.toHaveProperty("jiraLink");
+		expect(findCardInBoard(board, "a")).toMatchObject({ pullRequestLink, jiraLink });
+		for (const command of [
+			{ kind: "update_task", taskId: "a", prompt: "Edited", updatedAt: 14 },
+			{ kind: "patch_task", taskId: "a", branch: "feature", updatedAt: 15 },
+			{ kind: "move_task", taskId: "a", sourceColumnId: "review", targetColumnId: "in_progress", updatedAt: 16 },
+			{ kind: "move_task", taskId: "a", sourceColumnId: "in_progress", targetColumnId: "trash", updatedAt: 17 },
+			{ kind: "move_task", taskId: "a", sourceColumnId: "trash", targetColumnId: "review", updatedAt: 18 },
+		]) {
+			const result = applyProjectBoardCommand(
+				board,
+				runtimeProjectBoardCommandSchema.parse({ ...command, ...injectedLinks }),
+			);
+			expect(result.changed).toBe(true);
+			board = result.board;
+			expect(findCardInBoard(board, "a")).toMatchObject({ pullRequestLink, jiraLink });
+		}
+		expect(getTaskColumnId(board, "a")).toBe("review");
 	});
 
 	it("does not expose retired move flags or accept Backlog as a runtime column", () => {

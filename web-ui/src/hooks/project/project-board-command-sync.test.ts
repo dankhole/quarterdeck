@@ -29,7 +29,103 @@ function applyDerived(
 	return { commands, board: applyProjectBoardCommands(before, commands).board };
 }
 
+const pullRequestLink: NonNullable<BoardCard["pullRequestLink"]> = {
+	linkId: "pr-first",
+	url: "https://github.com/example/repo/pull/10",
+	provider: "github",
+	host: "github.com",
+	namespace: "example",
+	repo: "repo",
+	number: 10,
+	linkedAt: 1,
+};
+const jiraLink: NonNullable<BoardCard["jiraLink"]> = {
+	linkId: "jira-first",
+	url: "https://jira.example.test/browse/TEST-12",
+	host: "jira.example.test",
+	key: "TEST-12",
+	linkedAt: 1,
+};
+
+function boardWithCard(card: BoardCard) {
+	const board = createInitialBoardData();
+	return {
+		...board,
+		columns: board.columns.map((column) => (column.id === "review" ? { ...column, cards: [card] } : column)),
+	};
+}
+
+const task: BoardCard = {
+	id: "a",
+	title: null,
+	prompt: "Task",
+	baseRef: "main",
+	createdAt: 1,
+	updatedAt: 1,
+};
+
 describe("project board command sync", () => {
+	it("sends a guarded link command after creation when the new card already has links", () => {
+		const after = boardWithCard({ ...task, pullRequestLink, jiraLink });
+		const result = applyDerived(createInitialBoardData(), after);
+		expect(result.commands).toEqual([
+			expect.objectContaining({ kind: "create_task", taskId: task.id }),
+			{
+				kind: "set_task_links",
+				taskId: task.id,
+				expectedTaskCreatedAt: task.createdAt,
+				pullRequestLink: { expectedLinkId: null, value: pullRequestLink },
+				jiraLink: { expectedLinkId: null, value: jiraLink },
+				updatedAt: task.updatedAt,
+			},
+		]);
+		expect(result.board.columns.find((column) => column.id === "review")?.cards[0]).toMatchObject({
+			pullRequestLink,
+			jiraLink,
+		});
+	});
+
+	it("emits guarded replacement and unlink parts without an ordinary card edit", () => {
+		const before = boardWithCard({ ...task, pullRequestLink, jiraLink });
+		const replacement = { ...pullRequestLink, linkId: "pr-second", linkedAt: 2 };
+		const after = boardWithCard({ ...task, pullRequestLink: replacement, jiraLink: null, updatedAt: 2 });
+		const result = applyDerived(before, after);
+		expect(result.commands).toEqual([
+			{
+				kind: "set_task_links",
+				taskId: task.id,
+				expectedTaskCreatedAt: task.createdAt,
+				pullRequestLink: { expectedLinkId: pullRequestLink.linkId, value: replacement },
+				jiraLink: { expectedLinkId: jiraLink.linkId, value: null },
+				updatedAt: 2,
+			},
+		]);
+		expect(result.board).toEqual(after);
+
+		const newer = boardWithCard({
+			...task,
+			pullRequestLink: { ...replacement, linkId: "pr-newer" },
+			jiraLink: null,
+			updatedAt: 3,
+		});
+		expect(applyPendingProjectBoardCommands(newer, [result.commands])).toBe(newer);
+	});
+
+	it("compares only link identity and omits unchanged parts", () => {
+		const before = boardWithCard({ ...task, pullRequestLink });
+		const sameIdentity = { ...task, pullRequestLink: { ...pullRequestLink }, jiraLink: null };
+		expect(deriveProjectBoardCommands(before, boardWithCard(sameIdentity))).toEqual([]);
+		expect(deriveProjectBoardCommands(before, boardWithCard({ ...sameIdentity, jiraLink, updatedAt: 2 }))).toEqual([
+			{
+				kind: "set_task_links",
+				taskId: task.id,
+				expectedTaskCreatedAt: task.createdAt,
+				jiraLink: { expectedLinkId: null, value: jiraLink },
+				updatedAt: 2,
+			},
+		]);
+	});
+
 	it("reproduces multi-task creation and final ordering", () => {
 		const before = createInitialBoardData();
 		const first = addTaskToColumnWithResult(before, "review", {

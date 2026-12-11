@@ -54,7 +54,7 @@ function assertCliArtifact(packRecord, manifest) {
 	if (!Array.isArray(packRecord?.files) || packRecord.files.length === 0) {
 		throw new Error("npm pack did not report the artifact file inventory.");
 	}
-	for (const required of ["npm-postinstall.cjs", "dist/npm-install.js", "dist/hooks.js", "dist/build-manifest.json"]) {
+	for (const required of ["npm-postinstall.cjs", "dist/npm-install.js", "dist/hooks.js", "dist/build-manifest.json", "dist/credential-store-windows.ps1"]) {
 		if (!packRecord.files.some((file) => file.path === required)) throw new Error(`The CLI tarball is missing ${required}.`);
 	}
 	for (const file of packRecord.files) {
@@ -139,6 +139,8 @@ try {
 	if (!existsSync(installedCli)) throw new Error("The installed package did not contain dist/cli.js.");
 	if (!existsSync(join(resolve(installedCli, "..", ".."), "dist", "hooks.js")))
 		throw new Error("The installed package did not contain dist/hooks.js.");
+	if (!existsSync(join(resolve(installedCli, "..", ".."), "dist", "credential-store-windows.ps1")))
+		throw new Error("The installed package did not contain dist/credential-store-windows.ps1.");
 	if (!existsSync(installedBin)) throw new Error("The installed package did not create the quarterdeck command.");
 	retainSmokeRoot = true;
 	const ptyResult = spawnSync(

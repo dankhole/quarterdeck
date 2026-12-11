@@ -64,7 +64,7 @@ See the [desktop guide](docs/desktop.md#using-the-app) for installation repair, 
 1. **Add a project:** a Git repository or an ordinary folder. Folder projects support agents and files without Git controls or isolated worktrees.
 2. **Create and start tasks:** enter prompts, choose an agent, and work in an isolated worktree or the project folder. Configure a [worktree setup script](docs/worktree-setup.md) when tasks need their own dependencies.
 3. **Monitor and review:** open a card's terminal, inspect changes, and send feedback through line comments or prompts.
-4. **Land the work:** commit, open a PR, merge, or cherry-pick reviewed changes.
+4. **Land the work:** commit, open a PR, merge, or cherry-pick reviewed changes. Optionally [link the task to its PR and Jira issue](docs/integrations.md) to see CI, review, and Jira status on the card.
 5. **Clean up or resume:** Trash stops a task while preserving its worktree and resume identity. Permanent deletion removes the task workspace.
 
 See the [user guide](docs/usage.md#everyday-workflow) for folder-project options, conversation copying, and workflow details.

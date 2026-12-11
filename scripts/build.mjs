@@ -64,6 +64,8 @@ await Promise.all([
 
 await rm(webUiDistOutput, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 await copyDirectoryContents(webUiDistSource, webUiDistOutput);
+// Read at runtime via import.meta.url from the bundled CLI (Windows credential store).
+await cp("src/integrations/credential-store-windows.ps1", "dist/credential-store-windows.ps1");
 if (process.platform !== "win32") await chmod("dist/cli.js", 0o755);
 
-console.log("esbuild: bundled CLI, npm installation, lightweight hooks and Pi lifecycle; copied web UI assets");
+console.log("esbuild: bundled CLI, npm installation, lightweight hooks and Pi lifecycle; copied web UI and PowerShell assets");

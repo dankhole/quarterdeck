@@ -44,6 +44,7 @@ export interface CreateProjectsApiDependencies {
 	projectLocations: Pick<ProjectLocationService, "rename" | "locate" | "renameFolder" | "checkAvailability">;
 	onProjectAdded?: (projectId: string) => void;
 	onProjectRemovalFailed?: (projectId: string) => void;
+	captureIntegrationCleanup?: (projectId: string) => Promise<() => Promise<void>>;
 	projects: IProjectResolver;
 	boardCommands: Pick<ProjectBoardCommandService, "resolveMissingTaskBaseRefs">;
 	terminals: ITerminalManagerProvider;
@@ -225,6 +226,7 @@ export function createProjectsApi(deps: CreateProjectsApiDependencies): RuntimeT
 				const failed = await manager?.stopAllForProjectMutation();
 				if (failed) throw new Error(failed.error ?? "Could not stop a terminal.");
 
+				const cleanupIntegrations = await deps.captureIntegrationCleanup?.(body.projectId).catch(() => undefined);
 				const removed = await removeProjectIndexEntry(body.projectId);
 				if (!removed) {
 					throw new Error(`Could not remove project index entry for "${body.projectId}".`);
@@ -237,6 +239,9 @@ export function createProjectsApi(deps: CreateProjectsApiDependencies): RuntimeT
 				await deps.disposeProject(body.projectId, { stopTerminalSessions: false });
 				await manager?.waitForShutdownQuiescence();
 				await removeProjectStateFiles(body.projectId);
+				// Enqueue namespaced credential and cache cleanup immediately, before
+				// releasing project removal. Don't wait for the OS credential store.
+				void cleanupIntegrations?.().catch(() => {});
 
 				if (deps.projects.getActiveProjectId() === body.projectId) {
 					const remaining = await listProjectIndexEntries();

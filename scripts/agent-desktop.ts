@@ -2,6 +2,7 @@
 
 import { Command } from "commander";
 
+import { runDesktopIntegrations } from "./agent-lab/desktop-integrations";
 import { runDesktopSmoke } from "./agent-lab/desktop-smoke";
 import { DesktopAgentModeSchema } from "./agent-lab/desktop-types";
 import { runWindowsNativePaste } from "./agent-lab/desktop-windows-native-paste";
@@ -90,6 +91,16 @@ program
 			);
 		},
 	);
+
+program
+	.command("desktop-integrations")
+	.description("Capture project integration screens in hidden macOS Agent Lab with synthetic data")
+	.requiredOption("--app <path>", "Fresh local packaged Quarterdeck application")
+	.option("--json", "Print artifact references as JSON")
+	.action(async (options: { app: string; json?: boolean }) => {
+		const result = await runDesktopIntegrations(options.app);
+		process.stdout.write(options.json ? `${JSON.stringify(result, null, 2)}\n` : `${result.manifestPath}\n`);
+	});
 
 program
 	.command("windows-native-paste")

@@ -62,6 +62,7 @@ import {
 	scopedProjectProcedure,
 	t,
 } from "./app-router-init";
+import { integrationsRouter } from "./integrations-router.js";
 import { projectRouter } from "./project-procedures";
 import { taskImagesRouter } from "./task-images-router";
 
@@ -255,6 +256,7 @@ export const runtimeAppRouter = t.router({
 	project: projectRouter,
 	projects: projectsRouter,
 	taskImages: taskImagesRouter,
+	integrations: integrationsRouter,
 	hooks: hooksRouter,
 });
 

@@ -13,7 +13,10 @@ import {
 	ProjectBoardLifecycleCommandRequiredError,
 	ProjectStateConflictError,
 } from "../state";
-import { ProjectBoardBaseRefEditConflictError } from "../state/project-board-command-service";
+import {
+	ProjectBoardBaseRefEditConflictError,
+	ProjectBoardTaskLinkPreconditionError,
+} from "../state/project-board-command-service";
 import { TaskImageUnavailableError } from "../state/task-image-store";
 import { archiveTaskWorktreeForTrash, ensureTaskWorktreeIfDoesntExist, getTaskRepositoryInfo } from "../workdir";
 import type { RuntimeTrpcContext, RuntimeTrpcProjectScope } from "./app-router-context";
@@ -207,7 +210,10 @@ export function createStateOps(ctx: ProjectApiContext): StateOps {
 						cause: { currentRevision: error.currentRevision },
 					});
 				}
-				if (error instanceof ProjectBoardBaseRefEditConflictError) {
+				if (
+					error instanceof ProjectBoardBaseRefEditConflictError ||
+					error instanceof ProjectBoardTaskLinkPreconditionError
+				) {
 					throw new TRPCError({ code: "PRECONDITION_FAILED", message: error.message });
 				}
 				if (error instanceof TaskImageUnavailableError) {

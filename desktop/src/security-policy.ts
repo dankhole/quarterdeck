@@ -44,7 +44,9 @@ export function isPermittedHttpPath(pathname: string, method: string, policy: De
 	if (decoded === "/api/trpc" || decoded.startsWith("/api/trpc/")) {
 		const procedures = decoded.slice("/api/trpc/".length).split(",");
 		return (
-			procedures.every((procedure) => /^(runtime|project|projects)\.[a-zA-Z][a-zA-Z0-9.]*$/.test(procedure)) &&
+			procedures.every((procedure) =>
+				/^(runtime|project|projects|integrations|taskImages)\.[a-zA-Z][a-zA-Z0-9.]*$/.test(procedure),
+			) &&
 			(method === "GET" || method === "POST" || method === "HEAD")
 		);
 	}

@@ -1,6 +1,7 @@
 import type { Dispatch, ReactNode, SetStateAction } from "react";
 import { createContext, useContext, useMemo, useState } from "react";
 import { useTaskLifecycleOperations, useTaskSessions } from "@/hooks/board";
+import { TaskIntegrationStatusProvider } from "@/hooks/integrations/task-integration-status-provider";
 import { useDetailTaskNavigation } from "@/hooks/project";
 import {
 	useProjectNavigationContext,
@@ -154,5 +155,14 @@ export function BoardProvider({ board, sessions, setSessions, children }: BoardP
 		],
 	);
 
-	return <BoardContext.Provider value={value}>{children}</BoardContext.Provider>;
+	return (
+		<BoardContext.Provider value={value}>
+			<TaskIntegrationStatusProvider
+				board={board}
+				projectId={boardProjectId === availableProjectId ? availableProjectId : null}
+			>
+				{children}
+			</TaskIntegrationStatusProvider>
+		</BoardContext.Provider>
+	);
 }

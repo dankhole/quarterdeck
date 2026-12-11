@@ -48,6 +48,9 @@ describe("desktop transport boundaries", () => {
 	it("blocks other API scopes including percent-encoded route bypasses", () => {
 		expect(isPermittedHttpPath("/api/trpc/runtime.executeTaskLifecycle", "POST")).toBe(true);
 		expect(isPermittedHttpPath("/api/trpc/runtime.getConfig,projects.list", "GET")).toBe(true);
+		expect(isPermittedHttpPath("/api/trpc/integrations.getTaskStatuses", "GET")).toBe(true);
+		expect(isPermittedHttpPath("/api/trpc/integrations.setCredential", "POST")).toBe(true);
+		expect(isPermittedHttpPath("/api/trpc/taskImages.get", "GET")).toBe(true);
 		expect(isPermittedHttpPath("/api/diagnostics/browser-status", "GET")).toBe(true);
 		expect(isPermittedHttpPath("/api/diagnostics/browser-export", "POST")).toBe(true);
 		expect(isPermittedHttpPath("/assets/index.js", "GET")).toBe(true);
