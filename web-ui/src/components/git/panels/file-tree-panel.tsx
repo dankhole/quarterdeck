@@ -47,8 +47,8 @@ function FileTreeRow({
 	const isSelected = !isDirectory && node.path === selectedPath;
 	const fileStats = !isDirectory ? diffStatsByPath[node.path] : undefined;
 	const rowClassName = `kb-file-tree-row${isDirectory ? " kb-file-tree-row-directory" : ""}${isSelected ? " kb-file-tree-row-selected" : ""}`;
-	const addedStatClassName = isSelected ? "text-white" : "text-status-green";
-	const removedStatClassName = isSelected ? "text-white" : "text-status-red";
+	const addedStatClassName = isSelected ? "text-selection-foreground" : "text-status-green";
+	const removedStatClassName = isSelected ? "text-selection-foreground" : "text-status-red";
 
 	const rowButton = (
 		<button
@@ -78,7 +78,7 @@ function FileTreeRow({
 					className="font-mono"
 					style={{ marginLeft: "auto", fontSize: 10, display: "flex", gap: 4, alignItems: "center" }}
 				>
-					<span className={isSelected ? "text-white" : STATUS_BADGE[fileStats.status].className}>
+					<span className={isSelected ? "text-selection-foreground" : STATUS_BADGE[fileStats.status].className}>
 						{STATUS_BADGE[fileStats.status].letter}
 					</span>
 					{fileStats.added > 0 ? <span className={addedStatClassName}>+{fileStats.added}</span> : null}

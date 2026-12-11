@@ -6,6 +6,8 @@ import { RuntimeSettingsDialog as RuntimeSettingsDialogComponent } from "@/compo
 import type { SettingsProject } from "@/components/settings/settings-navigation";
 import type { RuntimeConfigResponse, RuntimeConfigSaveRequest } from "@/runtime/types";
 import { createTestAgentDef, createTestRuntimeConfigResponse } from "@/test-utils/runtime-config-factory";
+import { getAppTheme, setAppTheme } from "@/theme/app-theme";
+import { APP_THEMES, type AppThemeId } from "@/theme/theme-catalog";
 
 const resetLayoutCustomizationsMock = vi.hoisted(() => vi.fn());
 const saveMock = vi.hoisted(() => vi.fn(async (_request: RuntimeConfigSaveRequest): Promise<boolean> => true));
@@ -102,6 +104,12 @@ async function navigateTo(title: string): Promise<void> {
 	expect(document.getElementById("settings-category-heading")?.textContent).toBe(title);
 }
 
+function themeRadio(theme: AppThemeId): HTMLInputElement {
+	const input = document.querySelector<HTMLInputElement>(`#settings-page-appearance input[value="${theme}"]`);
+	if (!input) throw new Error(`No theme radio for ${theme}`);
+	return input;
+}
+
 function createSavedConfig(overrides?: Partial<RuntimeConfigResponse>): RuntimeConfigResponse {
 	return createTestRuntimeConfigResponse({
 		detectedCommands: [],
@@ -158,6 +166,7 @@ describe("RuntimeSettingsDialog", () => {
 			root.unmount();
 		});
 		container.remove();
+		if (getAppTheme() !== "quarterdeck") setAppTheme("quarterdeck");
 		Reflect.deleteProperty(window, "quarterdeckDesktopEnvironment");
 		document.body.innerHTML = "";
 		if (previousActEnvironment === undefined) {
@@ -188,12 +197,106 @@ describe("RuntimeSettingsDialog", () => {
 			"This desktop",
 			"Tools",
 		]);
+		const appearanceOption = select.querySelector('optgroup[label="This desktop"] option[value="appearance"]');
+		expect(appearanceOption?.textContent).toBe("Appearance");
 		await act(async () => {
-			select.value = "notifications";
+			select.value = "appearance";
 			select.dispatchEvent(new Event("change", { bubbles: true }));
 		});
-		expect(document.getElementById("settings-page-notifications")?.hidden).toBe(false);
+		expect(document.getElementById("settings-page-appearance")?.hidden).toBe(false);
 		expect(document.getElementById("settings-page-agents")?.hidden).toBe(true);
+		expect(document.getElementById("settings-category-heading")?.parentElement?.textContent).toContain(
+			"Theme changes apply immediately and save to this desktop profile",
+		);
+		expect(themeRadio("quarterdeck").checked).toBe(true);
+		expect(themeRadio("catppuccin-mocha").checked).toBe(false);
+		await act(async () => themeRadio("catppuccin-mocha").click());
+		expect(themeRadio("catppuccin-mocha").checked).toBe(true);
+		expect(findButtonByText(document.body, "Save changes")?.disabled).toBe(true);
+		expect(document.getElementById("settings-unsaved-changes")?.textContent).toBe("");
+		expect(saveMock).not.toHaveBeenCalled();
+		await navigateTo("Runtime environment");
+		expect(document.getElementById("settings-category-heading")?.parentElement?.textContent).toContain(
+			"Launch preferences for this desktop app only",
+		);
+		await navigateTo("Appearance");
+		expect(themeRadio("catppuccin-mocha").checked).toBe(true);
+	});
+
+	it("offers every built-in theme with a distinct accessible label and description", async () => {
+		await act(async () =>
+			root.render(
+				<RuntimeSettingsDialog open projectId={null} initialConfig={savedConfig} onOpenChange={() => {}} />,
+			),
+		);
+		await navigateTo("Appearance");
+		const radios = document.querySelectorAll<HTMLInputElement>('#settings-page-appearance input[type="radio"]');
+		expect(Array.from(radios, (radio) => radio.value)).toEqual(APP_THEMES.map(({ id }) => id));
+
+		for (const { id, label, description } of APP_THEMES) {
+			const radio = themeRadio(id);
+			expect(document.getElementById(radio.getAttribute("aria-labelledby") ?? "")?.textContent).toBe(label);
+			expect(document.getElementById(radio.getAttribute("aria-describedby") ?? "")?.textContent).toBe(description);
+			await act(async () => {
+				radio.focus();
+				radio.click();
+			});
+			expect(radio.checked).toBe(true);
+			expect(document.activeElement).toBe(radio);
+			expect(getAppTheme()).toBe(id);
+		}
+	});
+
+	it.each([
+		{ state: "loading", isLoading: true, projectId: null },
+		{ state: "unavailable", isLoading: false, projectId: null },
+		{ state: "bound to a missing project", isLoading: false, projectId: "missing" },
+	])("allows theme changes with runtime settings $state", async ({ isLoading, projectId }) => {
+		configHookState.isLoading = isLoading;
+		await act(async () =>
+			root.render(
+				<RuntimeSettingsDialog
+					open
+					projectId={projectId}
+					projects={[]}
+					initialConfig={projectId ? savedConfig : undefined}
+					onOpenChange={() => {}}
+				/>,
+			),
+		);
+		await navigateTo("Appearance");
+		await act(async () => themeRadio("blue-gray").click());
+		expect(themeRadio("blue-gray").checked).toBe(true);
+		expect(getAppTheme()).toBe("blue-gray");
+		expect(findButtonByText(document.body, "Save changes")?.disabled).toBe(true);
+		expect(saveMock).not.toHaveBeenCalled();
+	});
+
+	it("reports a theme write failure inline without changing the applied selection", async () => {
+		setAppTheme("blue-gray");
+		await act(async () =>
+			root.render(
+				<RuntimeSettingsDialog open projectId={null} initialConfig={savedConfig} onOpenChange={() => {}} />,
+			),
+		);
+		await navigateTo("Appearance");
+		expect(themeRadio("blue-gray").checked).toBe(true);
+		const write = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+			throw new DOMException("Storage is unavailable", "QuotaExceededError");
+		});
+		try {
+			await act(async () => themeRadio("quarterdeck").click());
+		} finally {
+			write.mockRestore();
+		}
+		expect(themeRadio("blue-gray").checked).toBe(true);
+		expect(themeRadio("quarterdeck").checked).toBe(false);
+		expect(getAppTheme()).toBe("blue-gray");
+		const page = document.getElementById("settings-page-appearance");
+		expect(page?.querySelector('[role="alert"]')?.textContent).toContain("Could not save the theme");
+		await act(async () => themeRadio("quarterdeck").click());
+		expect(themeRadio("quarterdeck").checked).toBe(true);
+		expect(page?.querySelector('[role="alert"]')).toBeNull();
 	});
 
 	it("explains config load failures outside the selected page and offers a retry", async () => {
@@ -322,7 +425,7 @@ describe("RuntimeSettingsDialog", () => {
 		expect(document.getElementById("settings-page-task-creation")?.textContent).toContain(
 			"Shared project folder (fixed)",
 		);
-		expect(document.body.querySelector('input[type="radio"]')).toBeNull();
+		expect(document.querySelector('#settings-page-task-creation input[type="radio"]')).toBeNull();
 		expect(document.body.querySelector<HTMLTextAreaElement>("#runtime-settings-worktree-setup")?.value).toBe(
 			"preserve setup",
 		);
@@ -359,7 +462,7 @@ describe("RuntimeSettingsDialog", () => {
 		expect(document.getElementById("settings-page-task-creation")?.textContent).toContain(
 			"project folder is unavailable",
 		);
-		expect(document.body.querySelector('input[type="radio"]')).toBeNull();
+		expect(document.querySelector('#settings-page-task-creation input[type="radio"]')).toBeNull();
 		await navigateTo("Command shortcuts");
 		expect(document.getElementById("settings-page-shortcuts")?.textContent).toContain(
 			"project folder is unavailable",
@@ -387,20 +490,24 @@ describe("RuntimeSettingsDialog", () => {
 		expect(document.body.textContent).toContain("Unsaved changes: All projects; Project: Atlas");
 		await navigateTo("Task creation");
 		expect(document.body.querySelector<HTMLInputElement>('input[type="radio"][value="shared"]')?.checked).toBe(true);
-		await navigateTo("Agents");
+		await navigateTo("Appearance");
+		await act(async () => themeRadio("blue-gray").click());
 		await act(async () => findButtonByText(document.body, "Save changes")?.click());
 		expect(saveMock).toHaveBeenCalledTimes(1);
 		expect(saveMock).toHaveBeenCalledWith(
 			expect.objectContaining({ defaultUseWorktree: false, showGeneratedWorktrees: true }),
 		);
+		expect(getAppTheme()).toBe("blue-gray");
 	});
 
-	it("discards drafts on cancel and resets category selection on reopen", async () => {
+	it("discards runtime drafts on cancel but keeps the theme and resets category selection on reopen", async () => {
 		const onOpenChange = vi.fn();
 		const props = { projectId: "atlas", initialConfig: savedConfig, onOpenChange };
 		await act(async () => root.render(<RuntimeSettingsDialog {...props} open />));
 		await navigateTo("Terminal & editor");
 		await act(async () => findSwitchByLabel(document.body, "Show generated worktrees")?.click());
+		await navigateTo("Appearance");
+		await act(async () => themeRadio("gruvbox-dark").click());
 		await act(async () => findButtonByText(document.body, "Cancel")?.click());
 		expect(onOpenChange).toHaveBeenCalledWith(false);
 		expect(saveMock).not.toHaveBeenCalled();
@@ -408,6 +515,8 @@ describe("RuntimeSettingsDialog", () => {
 		await act(async () => root.render(<RuntimeSettingsDialog {...props} open />));
 		expect(document.getElementById("settings-category-heading")?.textContent).toBe("Agents");
 		expect(findButtonByText(document.body, "Save changes")?.disabled).toBe(true);
+		await navigateTo("Appearance");
+		expect(themeRadio("gruvbox-dark").checked).toBe(true);
 		await navigateTo("Terminal & editor");
 		expect(findSwitchByLabel(document.body, "Show generated worktrees")?.getAttribute("aria-checked")).toBe("false");
 	});
@@ -759,7 +868,7 @@ describe("RuntimeSettingsDialog", () => {
 		await navigateTo("Task creation");
 		expect(document.body.querySelector("#settings-page-task-creation")?.textContent).toContain("No project selected");
 		expect(document.body.querySelector("#runtime-settings-worktree-setup")).toBeNull();
-		expect(document.body.querySelector('input[type="radio"]')).toBeNull();
+		expect(document.querySelector('#settings-page-task-creation input[type="radio"]')).toBeNull();
 	});
 
 	it("does not render support actions inside settings", async () => {

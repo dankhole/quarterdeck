@@ -174,7 +174,7 @@ export function TaskInlineCreateCard({
 									className="flex h-3.5 w-3.5 shrink-0 translate-y-px cursor-pointer items-center justify-center rounded-sm border border-border-bright bg-surface-3 data-[state=checked]:bg-accent data-[state=checked]:border-accent disabled:cursor-default disabled:opacity-40"
 								>
 									<RadixCheckbox.Indicator className="flex items-center justify-center">
-										<Check size={10} className="block text-white" />
+										<Check size={10} className="block text-accent-foreground" />
 									</RadixCheckbox.Indicator>
 								</RadixCheckbox.Root>
 								<span>Use isolated worktree</span>

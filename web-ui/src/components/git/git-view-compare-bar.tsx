@@ -109,7 +109,7 @@ export function CompareBar({
 					className="flex h-3.5 w-3.5 shrink-0 translate-y-px cursor-pointer items-center justify-center rounded-sm border border-border bg-surface-2 data-[state=checked]:bg-accent data-[state=checked]:border-accent"
 				>
 					<RadixCheckbox.Indicator className="flex items-center justify-center">
-						<Check size={10} className="block text-white" />
+						<Check size={10} className="block text-accent-foreground" />
 					</RadixCheckbox.Indicator>
 				</RadixCheckbox.Root>
 				Only branch changes
@@ -126,7 +126,7 @@ export function CompareBar({
 					className="flex h-3.5 w-3.5 shrink-0 translate-y-px cursor-pointer items-center justify-center rounded-sm border border-border bg-surface-2 data-[state=checked]:bg-accent data-[state=checked]:border-accent"
 				>
 					<RadixCheckbox.Indicator className="flex items-center justify-center">
-						<Check size={10} className="block text-white" />
+						<Check size={10} className="block text-accent-foreground" />
 					</RadixCheckbox.Indicator>
 				</RadixCheckbox.Root>
 				Include uncommitted work

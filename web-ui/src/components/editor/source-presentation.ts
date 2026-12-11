@@ -117,9 +117,12 @@ export const quarterdeckEditorTheme = EditorView.theme(
 );
 
 export const quarterdeckHighlightStyle = HighlightStyle.define([
-	{ tag: tags.comment, color: "#7A8694", fontStyle: "italic" },
-	{ tag: [tags.keyword, tags.controlKeyword, tags.moduleKeyword, tags.operatorKeyword], color: "#C586C0" },
-	{ tag: [tags.string, tags.character, tags.attributeValue], color: "#CE9178" },
+	{ tag: tags.comment, color: "var(--editor-syntax-comment, #7A8694)", fontStyle: "italic" },
+	{
+		tag: [tags.keyword, tags.controlKeyword, tags.moduleKeyword, tags.operatorKeyword],
+		color: "var(--editor-syntax-keyword, #C586C0)",
+	},
+	{ tag: [tags.string, tags.character, tags.attributeValue], color: "var(--editor-syntax-string, #CE9178)" },
 	{ tag: [tags.number, tags.integer, tags.float, tags.bool, tags.null, tags.atom], color: "#B5CEA8" },
 	{ tag: [tags.regexp, tags.escape, tags.special(tags.string)], color: "#D7BA7D" },
 	{ tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: "#DCDCAA" },
@@ -131,5 +134,5 @@ export const quarterdeckHighlightStyle = HighlightStyle.define([
 	{ tag: [tags.heading, tags.strong], color: "#DCDCAA", fontWeight: "600" },
 	{ tag: tags.emphasis, fontStyle: "italic" },
 	{ tag: tags.link, color: "#4FC1FF", textDecoration: "underline" },
-	{ tag: tags.invalid, color: "#F85149", textDecoration: "underline" },
+	{ tag: tags.invalid, color: "var(--editor-syntax-invalid, #F85149)", textDecoration: "underline" },
 ]);

@@ -29,7 +29,7 @@ export function SearchOverlayShell({ children, onDismiss }: SearchOverlayShellPr
 			onKeyDown={undefined}
 		>
 			<div
-				className="w-full max-w-6xl max-h-[80vh] flex flex-col rounded-lg border border-zinc-700 bg-zinc-900 shadow-2xl overflow-hidden"
+				className="w-full max-w-6xl max-h-[80vh] flex flex-col rounded-lg border border-search-border bg-search-panel shadow-2xl overflow-hidden"
 				onClick={(e) => e.stopPropagation()}
 				onKeyDown={undefined}
 			>

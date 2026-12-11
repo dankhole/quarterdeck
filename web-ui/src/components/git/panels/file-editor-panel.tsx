@@ -441,7 +441,7 @@ export function FileEditorPanel({
 						) : null}
 					</div>
 					{activeTab.error ? (
-						<div className="flex items-center gap-2 px-3 py-1 text-xs bg-status-red text-white">
+						<div className="flex items-center gap-2 px-3 py-1 text-xs bg-status-red text-status-red-foreground">
 							{activeTab.error}
 						</div>
 					) : null}

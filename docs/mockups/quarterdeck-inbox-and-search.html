@@ -1,0 +1,390 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Quarterdeck — Inbox & Conversation Search</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --page: #101216; --shell: #181b21; --side: #191d24; --canvas: #14171d; --raised: #1c212a;
+    --hover: #252c37; --line: #2c333f; --faint: #242a35; --text: #e9eef6; --muted: #a2adbe;
+    --quiet: #8996a9; --blue: #84b7ff; --blue-bg: #1d324e; --amber: #f2bd72; --green: #79d9af;
+    --violet: #c1a6f4; --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  body { margin: 0; background: radial-gradient(ellipse at 19% 0, #1a2639 0, transparent 33rem), var(--page); color: var(--text); }
+  h1, h2, h3, p { margin: 0; }
+  button, input, select { font: inherit; color: inherit; }
+  button { border: 0; background: none; cursor: pointer; }
+  button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
+  [hidden] { display: none !important; }
+  svg { width: 16px; height: 16px; flex: none; vertical-align: middle; }
+  .wrap { width: min(1280px, calc(100% - 72px)); margin: 0 auto; }
+  .hero { padding: 38px 0 24px; display: flex; justify-content: space-between; gap: 24px; align-items: end; }
+  .eyebrow { color: var(--blue); font: 600 11px/1.5 var(--mono); letter-spacing: .15em; text-transform: uppercase; }
+  h1 { margin: 8px 0 6px; font-size: clamp(30px, 4vw, 50px); line-height: 1.08; letter-spacing: -.055em; font-weight: 730; }
+  .hero p { max-width: 62ch; color: var(--muted); font-size: 15px; }
+  .demo-label { display: flex; align-items: center; gap: 8px; white-space: nowrap; padding: 6px 10px; border: 1px solid #3b4657; border-radius: 999px; color: var(--muted); font-size: 11px; }
+  .demo-label i { width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
+  .window { background: var(--shell); overflow: hidden; border: 1px solid #37404f; border-radius: 13px; box-shadow: 0 18px 64px #0006; }
+  .titlebar { min-height: 51px; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 8px 14px; }
+  .brand { display: flex; gap: 10px; align-items: center; font-weight: 700; }
+  .brand-mark { width: 25px; height: 25px; background: #223a59; color: #a8caff; border: 1px solid #3a5881; display: grid; place-items: center; border-radius: 7px; }
+  .brand-mark svg { width: 17px; height: 17px; }
+  .hotkey { display: flex; align-items: center; gap: 8px; color: var(--muted); text-align: left; border: 1px solid var(--line); border-radius: 7px; background: var(--canvas); padding: 4px 7px 4px 9px; font-size: 12px; }
+  .hotkey:hover { background: var(--hover); color: var(--text); }
+  kbd { font: 11px/1.25 var(--mono); padding: 2px 5px; color: var(--muted); border: 1px solid #414b5a; border-radius: 4px; background: var(--raised); white-space: nowrap; }
+  .app { display: grid; grid-template-columns: 194px minmax(0, 1fr); min-height: 542px; }
+  .sidebar { padding: 14px 10px; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; }
+  .nav-heading { margin: 6px 8px 8px; font-size: 10px; color: var(--quiet); font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
+  .nav-heading.projects { margin-top: 25px; }
+  .nav-btn { display: flex; align-items: center; width: 100%; min-height: 35px; gap: 8px; text-align: left; border-radius: 6px; padding: 6px 8px; color: var(--muted); font-size: 12px; }
+  .nav-btn:hover { color: var(--text); background: var(--hover); }
+  .nav-btn[aria-pressed="true"] { background: var(--blue-bg); color: #bcdaff; font-weight: 650; }
+  .nav-btn .number { margin-left: auto; font: 11px var(--mono); opacity: .9; }
+  .project-dot { width: 8px; height: 8px; border-radius: 3px; flex: none; margin: 0 4px; background: var(--project); }
+  .side-note { color: var(--quiet); margin: auto 8px 0; padding-top: 21px; font-size: 11px; display: flex; align-items: center; gap: 7px; }
+  .side-note svg { width: 13px; height: 13px; }
+  .workspace { background: var(--canvas); min-width: 0; }
+  .view-head { padding: 19px 23px 14px; border-bottom: 1px solid var(--line); }
+  .view-head h2 { font-size: 24px; letter-spacing: -.035em; line-height: 1.2; }
+  .view-head p { color: var(--muted); margin-top: 4px; font-size: 12px; }
+  .controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 13px; }
+  .chip { color: var(--muted); padding: 5px 8px; border-radius: 6px; border: 1px solid transparent; line-height: 1.35; font-size: 12px; white-space: nowrap; }
+  .chip:hover { background: var(--hover); color: var(--text); }
+  .chip[aria-pressed="true"] { color: var(--text); background: var(--hover); border-color: #3a4658; }
+  .chip .num { color: var(--quiet); margin-left: 5px; font: 10px var(--mono); }
+  .controls label { margin-left: auto; }
+  select { max-width: 100%; border-radius: 6px; background: var(--raised); border: 1px solid var(--line); padding: 5px 8px; font-size: 12px; }
+  .panes { display: grid; grid-template-columns: minmax(0, 1.22fr) minmax(290px, 1fr); min-height: 395px; }
+  .list { padding: 11px 12px 13px; min-width: 0; }
+  .list-label { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 9px 8px; color: var(--quiet); font: 600 10px/1.5 var(--mono); letter-spacing: .09em; text-transform: uppercase; }
+  .row { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: start; text-align: left; gap: 9px; width: 100%; min-height: 61px; padding: 9px 8px; border: 1px solid transparent; border-bottom-color: var(--faint); border-radius: 6px; }
+  .row:hover { background: var(--raised); }
+  .row[aria-pressed="true"] { background: #1c2a3e; border-color: #37557d; }
+  .row strong { overflow-wrap: anywhere; font-size: 13px; display: block; line-height: 1.35; }
+  .row-meta { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; color: var(--muted); font-size: 11px; margin-top: 3px; }
+  .row-meta .separator { color: #768399; }
+  .glyph { width: 24px; height: 24px; display: inline-grid; place-items: center; border-radius: 6px; background: var(--raised); }
+  .glyph svg { width: 14px; height: 14px; }
+  [data-state="attention"] { color: var(--amber); }
+  [data-state="review"] { color: var(--green); }
+  [data-state="working"] { color: var(--blue); }
+  [data-state="done"] { color: var(--muted); }
+  .glyph[data-state="attention"] { background: #372c22; }
+  .glyph[data-state="review"] { background: #1d332d; }
+  .glyph[data-state="working"] { background: #233855; }
+  .row time { color: var(--quiet); font: 11px/1.55 var(--mono); white-space: nowrap; }
+  .detail { min-width: 0; background: var(--side); border-left: 1px solid var(--line); padding: 18px 18px 15px; display: flex; flex-direction: column; gap: 11px; }
+  .detail-tag { width: fit-content; padding: 3px 8px; border: 1px solid var(--line); border-radius: 999px; display: inline-flex; align-items: center; gap: 6px; background: var(--canvas); font-size: 11px; font-weight: 650; }
+  .detail-tag svg { width: 13px; height: 13px; }
+  .detail h3 { font-size: 18px; letter-spacing: -.025em; line-height: 1.25; overflow-wrap: anywhere; }
+  .detail code { font: 11px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+  .context { margin: 0; background: var(--canvas); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .context-label { color: var(--quiet); font: 600 10px/1.5 var(--mono); text-transform: uppercase; letter-spacing: .10em; margin-bottom: 5px; }
+  .context p { color: var(--text); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+  .context .context-label:not(:first-child) { margin-top: 11px; padding-top: 9px; border-top: 1px solid var(--line); }
+  .detail-note { color: var(--muted); font-size: 11px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: auto; }
+  .action { display: inline-flex; align-items: center; justify-content: center; gap: 6px; color: var(--text); padding: 6px 9px; border-radius: 6px; border: 1px solid #3d495a; font-size: 12px; background: var(--raised); }
+  .action:hover { background: var(--hover); }
+  .action.primary { background: #a2cbff; border-color: #a2cbff; color: #101c2b; font-weight: 700; }
+  .action.primary:hover { background: #c5deff; }
+  .action svg { width: 14px; height: 14px; }
+  .query-line { margin-top: 12px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .query { flex: 1 0 220px; min-width: 0; display: flex; align-items: center; gap: 8px; border: 1px solid #435778; border-radius: 7px; padding: 0 8px; background: #11151c; color: var(--quiet); }
+  .query:focus-within { border-color: var(--blue); }
+  .query input { flex: 1; border: 0; outline: 0; background: transparent; padding: 7px 0; min-width: 0; color: var(--text); }
+  .clear { padding: 1px 3px; border-radius: 3px; color: var(--muted); }
+  .clear:hover { color: var(--text); background: var(--hover); }
+  .search-hint { font-size: 11px !important; min-height: 17px; margin-top: 6px !important; }
+  #search-view .row { min-height: 69px; }
+  .snippet { color: var(--muted); display: block; margin-top: 4px; font-size: 11px; overflow-wrap: anywhere; }
+  mark { color: #ffe1a5; background: #493924; padding: 0 2px; border-radius: 2px; }
+  .empty { margin: 5px 5px 0; padding: 21px 12px; border: 1px dashed #3b4657; border-radius: 8px; color: var(--muted); font-size: 12px; }
+  .empty strong { color: var(--text); display: block; margin-bottom: 4px; }
+  .statusbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; color: var(--quiet); border-top: 1px solid var(--line); padding: 5px 13px; font: 10px/1.45 var(--mono); }
+  .statusbar span:first-child { display: flex; gap: 6px; align-items: center; }
+  .statusbar svg { width: 12px; height: 12px; color: var(--green); }
+  .notes { padding: 17px 0 32px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .notes article { padding: 13px; background: #181c23; border: 1px solid var(--line); border-radius: 8px; display: grid; grid-template-columns: 30px 1fr; gap: 8px; }
+  .step { color: var(--blue); font: 12px/1.7 var(--mono); }
+  .notes h2 { font-size: 13px; margin-bottom: 3px; }
+  .notes p { font-size: 12px; color: var(--muted); }
+  .notes button { color: var(--blue); padding: 0; margin-top: 6px; text-decoration: underline; text-underline-offset: 3px; font-size: 12px; }
+  dialog { width: min(500px, calc(100% - 36px)); margin: auto; color: var(--text); border: 1px solid #435472; border-radius: 12px; background: var(--side); padding: 17px; box-shadow: 0 12px 70px #000c; }
+  dialog::backdrop { background: #05080dcc; }
+  .dialog-head { display: flex; justify-content: space-between; gap: 10px; align-items: center; margin-bottom: 11px; }
+  .dialog-head h2 { font-size: 16px; }
+  dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; color: #c2d0e2; background: #11151c; border: 1px solid var(--line); border-radius: 7px; padding: 12px; font: 12px/1.6 var(--mono); }
+  dialog p { color: var(--muted); font-size: 12px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  @media (max-width: 1040px) { .wrap { width: calc(100% - 36px); } .app { grid-template-columns: 162px minmax(0, 1fr); } .panes { grid-template-columns: minmax(0, 1.1fr) minmax(240px, 1fr); } .view-head { padding-inline: 16px; } }
+  @media (max-width: 800px) {
+    .hero { padding-top: 24px; align-items: start; flex-direction: column; gap: 9px; }
+    .app { display: block; min-height: 0; }
+    .sidebar { display: flex; flex-direction: row; flex-wrap: wrap; gap: 4px; padding: 5px 8px; border: 0; border-bottom: 1px solid var(--line); }
+    .nav-btn { width: auto; min-height: 32px; }
+    .nav-heading, .project-nav, .side-note { display: none; }
+  }
+  @media (max-width: 560px) {
+    .wrap { width: calc(100% - 20px); }
+    .panes { display: block; min-height: 0; }
+    .detail { border-left: 0; border-top: 1px solid var(--line); }
+    .view-head { padding: 14px 12px; }
+    .list { padding: 9px 7px; }
+    .notes { grid-template-columns: 1fr; }
+    .controls label { margin-left: 0; }
+    .statusbar { align-items: start; }
+    .statusbar span:last-child { text-align: right; }
+    .hotkey kbd { display: none; }
+  }
+</style>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" style="position:absolute">
+  <defs>
+    <symbol id="i-brand" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5"/></symbol>
+    <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M4 5h16l2 9v5H2v-5l2-9Zm-2 9h6l2 2h4l2-2h6"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 8v4m0 4h.01M10.3 4.6 3 17a1.7 1.7 0 0 0 1.5 2.5h15a1.7 1.7 0 0 0 1.5-2.5L13.7 4.6a2 2 0 0 0-3.4 0Z"/></symbol>
+    <symbol id="i-review" viewBox="0 0 24 24"><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/></symbol>
+    <symbol id="i-working" viewBox="0 0 24 24"><path d="M2 12h5l3-7 4 14 3-7h5"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/></symbol>
+    <symbol id="i-diff" viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H6V3h1Zm7 0v5h4m-9 4h6m-3-2v4m-3 3h6"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v2"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4V5Zm4 4h8m-8 3h5"/></symbol>
+  </defs>
+</svg>
+<main class="wrap">
+  <header class="hero">
+    <div>
+      <div class="eyebrow">Quarterdeck / Design concept</div>
+      <h1>Inbox &amp; Conversation Search</h1>
+      <p>See which agents need you across projects, then find the decisions buried in past conversations.</p>
+    </div>
+    <span class="demo-label"><i aria-hidden="true"></i> Interactive mockup · sample data</span>
+  </header>
+
+  <section class="window" aria-label="Quarterdeck interactive interface mockup">
+    <div class="titlebar">
+      <div class="brand"><span class="brand-mark" id="brand-icon"></span>Quarterdeck</div>
+      <button class="hotkey" data-go="search" type="button"><span data-icon="search"></span> Search conversations <kbd id="shortcut">⌘ K</kbd></button>
+    </div>
+    <div class="app">
+      <aside class="sidebar" aria-label="Workspace navigation">
+        <div class="nav-heading">Workspace</div>
+        <button class="nav-btn" id="inbox-nav" type="button" data-go="inbox" aria-pressed="true"><span data-icon="inbox"></span> Inbox <span class="number" id="inbox-count" title="Tasks that need you or are ready for review"></span></button>
+        <button class="nav-btn" id="search-nav" type="button" data-go="search" aria-pressed="false"><span data-icon="search"></span> Conversation search</button>
+        <div class="nav-heading projects">Filter by project</div>
+        <div id="project-nav" class="project-nav"></div>
+        <div class="side-note"><span data-icon="lock"></span> Local workspace concept</div>
+      </aside>
+      <div class="workspace">
+        <section id="inbox-view" aria-labelledby="inbox-title">
+          <header class="view-head">
+            <h2 id="inbox-title">Inbox</h2>
+            <p>Approvals, questions, and work ready for review, across your projects.</p>
+            <div class="controls">
+              <div id="filters" role="group" aria-label="Task status filters"></div>
+              <label><span class="sr-only">Inbox project</span><select id="inbox-project" data-project></select></label>
+            </div>
+          </header>
+          <div class="panes">
+            <section class="list" aria-label="Inbox tasks">
+              <div class="list-label"><span id="inbox-list-label" aria-live="polite"></span><span>Last activity</span></div>
+              <div id="inbox-rows"></div>
+            </section>
+            <aside class="detail" id="inbox-detail" aria-label="Selected task"></aside>
+          </div>
+        </section>
+        <section id="search-view" aria-labelledby="search-title" hidden>
+          <header class="view-head">
+            <h2 id="search-title">Conversation search</h2>
+            <p>Find what you or an agent said in a saved Quarterdeck task.</p>
+            <div class="query-line" role="search">
+              <div class="query"><span data-icon="search"></span><label class="sr-only" for="query">Search prompts and replies</label><input id="query" type="search" value="retry budget" autocomplete="off" spellcheck="false" placeholder="Search prompts and replies…"></div>
+              <label><span class="sr-only">Search project</span><select id="search-project" data-project></select></label>
+              <label><span class="sr-only">Search agent</span><select id="search-agent"><option value="all">All agents</option><option>Pi</option><option>Codex</option><option>Claude Code</option></select></label>
+            </div>
+            <p class="search-hint">Try <code>retry budget</code>, <code>migration</code>, or an exact phrase in quotes.</p>
+          </header>
+          <div class="panes">
+            <section class="list" aria-label="Matching conversations">
+              <div class="list-label"><span id="search-list-label" aria-live="polite"></span><span>Last activity</span></div>
+              <div id="search-rows"></div>
+            </section>
+            <aside class="detail" id="search-detail" aria-label="Selected conversation excerpt"></aside>
+          </div>
+        </section>
+      </div>
+    </div>
+    <div class="statusbar"><span><span data-icon="lock"></span> Fictional tasks · no connection to Quarterdeck</span><span>Pi · Codex · Claude Code</span></div>
+  </section>
+
+  <section class="notes" aria-label="Proposed implementation scope">
+    <article><span class="step">01</span><div><h2>Build first: the all-project inbox</h2><p>Reuse task status Quarterdeck already knows. Take users to the native terminal for approvals and to Git for code review.</p><button type="button" data-go="inbox" data-reset>Try the inbox</button></div></article>
+    <article><span class="step">02</span><div><h2>Build next: search your linked conversations</h2><p>Start with saved prompts and replies for linked tasks. Keep search local and leave outside sessions, tool output, and transcript retention out of scope.</p><button type="button" data-go="search" data-reset>Try conversation search</button></div></article>
+  </section>
+</main>
+
+<dialog id="destination" aria-labelledby="destination-title">
+  <div class="dialog-head"><h2 id="destination-title"></h2><form method="dialog"><button class="clear" aria-label="Close preview" data-icon="close" autofocus></button></form></div>
+  <p id="destination-note"></p>
+  <pre id="destination-preview"></pre>
+</dialog>
+
+<script>
+'use strict';
+const projects = { Beacon: '#83b9ff', Relay: '#77d5ab', 'Field Notes': '#c1a6f4', Atlas: '#eabc7c' };
+const states = {
+  all: { label: 'All' },
+  attention: { label: 'Needs you', icon: 'alert' },
+  review: { label: 'Ready for review', icon: 'review' },
+  working: { label: 'Working', icon: 'working' },
+  done: { label: 'Reviewed', icon: 'check' },
+};
+const tasks = [
+  { id: 1, title: 'Fix retry budget reset', project: 'Beacon', agent: 'Pi', state: 'attention', time: '2m ago', branch: 'fix/retry-budget', files: ['src/retry.ts', 'test/retry.test.ts'], kind: 'Waiting for approval', activity: 'Pi is waiting for permission to run the local test suite.', prompt: 'The retry budget resets after a 429, which lets slow jobs run much longer than expected. Track down the reset and add a regression test.', reply: 'I traced the retry budget reset to a fresh counter created after the server asks us to wait. The patch keeps the counter on the job and includes a test for two consecutive 429s.' },
+  { id: 2, title: 'Review the JSON export', project: 'Field Notes', agent: 'Claude Code', state: 'review', time: '8m ago', branch: 'feat/json-export', files: ['src/export.ts', 'test/export.test.ts', 'docs/export.md'], kind: 'Agent finished', activity: 'The export has tests for empty collections and stable ordering. Three changed files are ready for review.', prompt: 'Add a JSON export for notebooks. Keep the output deterministic so people can diff two exports.', reply: 'The export sorts notebooks and entries by stable ID. I added fixtures for empty notebooks and repeated exports and updated the guide.' },
+  { id: 3, title: 'Decide how to handle empty migration rows', project: 'Atlas', agent: 'Codex', state: 'attention', time: '12m ago', branch: 'feat/import-v2', files: ['src/import.ts'], kind: 'Waiting for an answer', activity: 'Codex found empty rows in the migration fixtures. It’s asking whether to skip them or stop the import with an error.', prompt: 'Prepare the import v2 migration. Handle legacy rows without an external ID and flag decisions that need input.', reply: 'The migration found rows with no record fields. Skipping them allows the import to finish, but those rows would not appear in the report. Should I skip them or stop?' },
+  { id: 4, title: 'Test reconnect on slow networks', project: 'Relay', agent: 'Codex', state: 'review', time: '21m ago', branch: 'test/reconnect', files: ['test/reconnect.test.ts', 'test/fake-clock.ts'], kind: 'Agent finished', activity: 'The slow-network test now uses a fake clock. Two changed files are ready for review.', prompt: 'Add a regression test for reconnects after a slow handshake. Verify the retry budget isn’t renewed by reconnecting.', reply: 'The regression test now moves a fake clock through two failed handshakes and asserts that the retry budget is shared across both attempts.' },
+  { id: 5, title: 'Simplify the settings panel', project: 'Beacon', agent: 'Pi', state: 'working', time: '24m ago', branch: 'refactor/settings-panel', files: ['src/settings.tsx'], kind: 'Agent is working', activity: 'Pi is moving advanced settings into a separate section and checking that saved preferences still load.', prompt: 'Separate everyday settings from advanced settings without changing how preferences are saved.', reply: 'I found the save rules in the preferences service. The new section will use the existing write path.' },
+  { id: 6, title: 'Document the worker timeouts', project: 'Relay', agent: 'Claude Code', state: 'done', time: '1d ago', branch: 'docs/worker-timeouts', files: ['docs/worker.md'], kind: 'Previously reviewed', activity: 'The guide explains how a worker stops after too many retries.', prompt: 'Write down the limits a worker applies to failed jobs, including the retry budget.', reply: 'The worker stops after three failures or when its retry budget reaches 45 seconds, whichever comes first. The guide now includes an example timeline.' },
+];
+const $ = (id) => document.getElementById(id);
+const esc = (value) => String(value).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+const icon = (name) => `<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><use href="#i-${name}"></use></svg>`;
+const ui = { view: 'inbox', project: 'all', filter: 'all', agent: 'all', inboxId: 1, searchId: 1 };
+const openTasks = tasks.filter((task) => task.state !== 'done');
+const priority = { attention: 0, review: 1, working: 2 };
+const projectOptions = '<option value="all">All projects</option>' + Object.keys(projects).map((name) => `<option>${esc(name)}</option>`).join('');
+for (const button of document.querySelectorAll('[data-icon]')) button.innerHTML = icon(button.dataset.icon);
+for (const select of document.querySelectorAll('[data-project]')) select.innerHTML = projectOptions;
+$('brand-icon').innerHTML = icon('brand');
+$('shortcut').textContent = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
+$('inbox-count').textContent = openTasks.filter((task) => task.state !== 'working').length;
+$('project-nav').innerHTML = Object.entries(projects).map(([name, color]) => `<button class="nav-btn" type="button" data-project-name="${esc(name)}" aria-pressed="false"><span class="project-dot" style="--project:${color}"></span>${esc(name)}</button>`).join('');
+
+function inProject(task) { return ui.project === 'all' || ui.project === task.project; }
+function row(task, { selected, snippet }) {
+  const state = states[task.state];
+  return `<button class="row" type="button" data-task="${task.id}" aria-pressed="${selected}"><span class="glyph" data-state="${task.state}" title="${state.label}">${icon(state.icon)}</span><span><strong>${esc(task.title)}</strong><span class="row-meta">${esc(task.project)}<span class="separator">/</span>${esc(task.agent)}${snippet ? '' : `<span class="separator">·</span><span data-state="${task.state}">${state.label}</span>`}</span>${snippet ? `<span class="snippet">${snippet}</span>` : ''}</span><time>${esc(task.time)}</time></button>`;
+}
+function actions(task, primary) {
+  return `<div class="actions"><button class="action ${primary === 'terminal' ? 'primary' : ''}" type="button" data-open="terminal" data-id="${task.id}">${icon('terminal')} Open terminal</button>${task.files.length ? `<button class="action ${primary === 'git' ? 'primary' : ''}" type="button" data-open="git" data-id="${task.id}">${icon('diff')} Review changes</button>` : ''}</div>`;
+}
+function taskHeading(task) {
+  return `<div><h3>${esc(task.title)}</h3><div class="row-meta">${esc(task.project)}<span class="separator">/</span>${esc(task.agent)}<span class="separator">·</span><code>${esc(task.branch)}</code></div></div>`;
+}
+function taskTag(task) { return `<span class="detail-tag" data-state="${task.state}">${icon(states[task.state].icon)} ${states[task.state].label}</span>`; }
+function renderInbox() {
+  const visible = openTasks.filter(inProject).sort((a, b) => priority[a.state] - priority[b.state]);
+  const results = visible.filter((task) => ui.filter === 'all' || ui.filter === task.state);
+  $('filters').innerHTML = ['all', 'attention', 'review', 'working'].map((key) => {
+    const count = key === 'all' ? visible.length : visible.filter((task) => task.state === key).length;
+    return `<button class="chip" type="button" data-filter="${key}" aria-pressed="${key === ui.filter}">${states[key].label}<span class="num">${count}</span></button>`;
+  }).join('');
+  const active = results.find((task) => task.id === ui.inboxId) || results[0];
+  ui.inboxId = active?.id ?? null;
+  $('inbox-list-label').textContent = results.length === 1 ? '1 task' : `${results.length} tasks`;
+  $('inbox-rows').innerHTML = results.map((task) => row(task, { selected: task === active })).join('') || '<div class="empty"><strong>Nothing in this view</strong>Choose another status or project to see more tasks.</div>';
+  $('inbox-detail').innerHTML = active ? `${taskTag(active)}${taskHeading(active)}<div class="context"><div class="context-label">${esc(active.kind)}</div><p>${esc(active.activity)}</p><div class="context-label">Task prompt</div><p>${esc(active.prompt)}</p></div><p class="detail-note">${active.state === 'attention' ? 'Answer in the native terminal. The inbox doesn’t approve or send anything.' : 'Open the original task to continue. This inbox only shows task status.'}</p>${actions(active, active.state === 'review' ? 'git' : 'terminal')}` : '<div class="empty"><strong>No task selected</strong>Details appear here when there’s a task to look at.</div>';
+}
+function queryTerms() {
+  return Array.from($('query').value.matchAll(/"([^"]+)"|([^\s"]+)/g), (match) => (match[1] || match[2]).trim().toLowerCase()).filter(Boolean);
+}
+function highlight(text, terms) {
+  if (!terms.length) return esc(text);
+  const alternatives = [...new Set(terms)].sort((a, b) => b.length - a.length).map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const pattern = new RegExp(alternatives.join('|'), 'gi');
+  let result = '', offset = 0;
+  for (const match of text.matchAll(pattern)) {
+    result += esc(text.slice(offset, match.index)) + '<mark>' + esc(match[0]) + '</mark>';
+    offset = match.index + match[0].length;
+  }
+  return result + esc(text.slice(offset));
+}
+function renderSearch() {
+  const terms = queryTerms();
+  const results = terms.length ? tasks.filter((task) => inProject(task) && (ui.agent === 'all' || ui.agent === task.agent) && terms.every((term) => [task.prompt, task.reply].some((text) => text.toLowerCase().includes(term)))) : [];
+  const active = results.find((task) => task.id === ui.searchId) || results[0];
+  ui.searchId = active?.id ?? null;
+  $('search-list-label').textContent = results.length === 1 ? '1 conversation' : `${results.length} conversations`;
+  $('search-rows').innerHTML = results.map((task) => {
+    const best = [task.reply, task.prompt].map((text) => ({ text, hits: terms.filter((term) => text.toLowerCase().includes(term)).length })).sort((a, b) => b.hits - a.hits)[0].text;
+    const index = best.toLowerCase().indexOf(terms.find((term) => best.toLowerCase().includes(term)));
+    const previousSpace = best.lastIndexOf(' ', Math.max(0, index - 26));
+    const start = previousSpace < 0 ? 0 : previousSpace + 1;
+    const requestedEnd = Math.max(start + 103, index + Math.max(...terms.map((term) => term.length)));
+    const nextSpace = best.indexOf(' ', requestedEnd);
+    const end = nextSpace < 0 ? best.length : nextSpace;
+    return row(task, { selected: task === active, snippet: highlight((start ? '…' : '') + best.slice(start, end) + (end < best.length ? '…' : ''), terms) });
+  }).join('') || `<div class="empty"><strong>${terms.length ? 'No matching conversations' : 'Search for something you remember'}</strong>${terms.length ? 'Try a shorter phrase or clear the project and agent filters.' : 'Type a few words from a prompt or reply.'}</div>`;
+  $('search-detail').innerHTML = active ? `<span class="detail-tag" data-state="working">${icon('chat')} Matched conversation</span>${taskHeading(active)}<div class="context"><div class="context-label">You · Prompt</div><p>${highlight(active.prompt, terms)}</p><div class="context-label">${esc(active.agent)} · Saved reply</div><p>${highlight(active.reply, terms)}</p></div><p class="detail-note">Read-only excerpt. Open the task to return to its conversation.</p>${actions(active, 'terminal')}` : '<div class="empty"><strong>No match selected</strong>Select a result to preview its prompt and reply.</div>';
+}
+function render() {
+  for (const view of ['inbox', 'search']) {
+    const active = ui.view === view;
+    $(`${view}-view`).hidden = !active;
+    $(`${view}-nav`).setAttribute('aria-pressed', active);
+    $(`${view}-project`).value = ui.project;
+  }
+  for (const button of document.querySelectorAll('[data-project-name]')) button.setAttribute('aria-pressed', button.dataset.projectName === ui.project);
+  if (ui.view === 'inbox') renderInbox(); else renderSearch();
+}
+function go(view, focusSearch) {
+  ui.view = view;
+  render();
+  if (focusSearch) $('query').focus({ preventScroll: true });
+}
+function openDestination(task, view) {
+  const terminal = view === 'terminal';
+  $('destination-title').textContent = `${terminal ? 'Agent terminal' : 'Git review'} · ${task.title}`;
+  $('destination-note').textContent = `In Quarterdeck, this opens the ${terminal ? 'native agent terminal' : 'Uncommitted Git view'} for the original task. Nothing is opened or run in this mockup.`;
+  $('destination-preview').textContent = terminal ? `${task.project} / ${task.agent}\n${task.branch}\n\n${task.activity}` : `${task.project} / ${task.branch}\nCompare: HEAD → working copy\n\n${task.files.map((file) => 'M  ' + file).join('\n')}`;
+  $('destination').showModal();
+}
+document.addEventListener('click', (event) => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  if (button.dataset.go) {
+    if ('reset' in button.dataset) {
+      ui.project = 'all'; ui.filter = 'all'; ui.agent = 'all';
+      $('search-agent').value = 'all'; $('query').value = 'retry budget';
+    }
+    go(button.dataset.go, button.dataset.go === 'search');
+    if ('reset' in button.dataset) document.querySelector('.window').scrollIntoView({ block: 'nearest' });
+  } else if (button.dataset.projectName) {
+    ui.project = ui.project === button.dataset.projectName ? 'all' : button.dataset.projectName;
+    render();
+  } else if (button.dataset.filter) {
+    ui.filter = button.dataset.filter;
+    render();
+    document.querySelector(`[data-filter="${ui.filter}"]`).focus({ preventScroll: true });
+  } else if (button.dataset.task) {
+    const taskId = Number(button.dataset.task);
+    ui[ui.view === 'inbox' ? 'inboxId' : 'searchId'] = taskId;
+    render();
+    $(`${ui.view}-rows`).querySelector(`[data-task="${taskId}"]`).focus({ preventScroll: true });
+  } else if (button.dataset.open) {
+    openDestination(tasks.find((task) => task.id === Number(button.dataset.id)), button.dataset.open);
+  }
+});
+for (const select of document.querySelectorAll('[data-project]')) select.addEventListener('change', () => { ui.project = select.value; render(); });
+$('search-agent').addEventListener('change', (event) => { ui.agent = event.target.value; renderSearch(); });
+$('query').addEventListener('input', renderSearch);
+document.addEventListener('keydown', (event) => {
+  if (!event.repeat && !$('destination').open && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault(); go('search', true);
+  }
+});
+render();
+</script>
+</body>
+</html>

@@ -95,9 +95,11 @@ Update details show the installed and available versions, the owning prefix, and
 
 ## Shared settings and preferences
 
-Desktop windows using the same canonical state home share global settings, project settings, project organization, boards, and session history. Persistent UI preferences also belong to that runtime: onboarding and tips, saved panel sizes, editor wrap/preview, Git comparison options, preferred application, and remembered task/prompt choices are stored in `ui-preferences.json`. Settings changes notify connected clients; reconnecting or returning to a window refreshes its settings.
+Desktop windows using the same canonical state home share global settings, project settings, project organization, boards, and session history. Shared UI preferences also belong to that runtime: onboarding and tips, saved panel sizes, editor wrap/preview, Git comparison options, preferred application, and remembered task/prompt choices are stored in `ui-preferences.json`. Settings changes notify connected clients; reconnecting or returning to a window refreshes its settings.
 
 On the first upgraded visit, valid preferences already present in the desktop profile seed only missing shared values. Existing runtime-owned shared values and explicit resets win. Browser-profile-only values are not automatically imported into Electron; save or synchronize desired preferences through the old version before upgrading, then adjust remaining choices normally. A fresh profile does not publish defaults during startup. Preference loading and save failures are visible rather than silently replacing shared values.
+
+Appearance is a preference of the desktop profile and its runtime-state partition, not a shared runtime setting. The workspace and its Compare windows update together; separately configured profiles keep their own choice.
 
 Window geometry, current navigation and selected files/tasks, unsaved drafts, browser permissions, authentication, and diagnostic records stay with their owning window or profile. Project-group collapse choices seed later visits without changing another open window's navigation. Native executable-folder overrides remain desktop launch configuration; an attached app uses the owning CLI's process environment. Sharing settings does not make independently launched processes inherit identical shell environments.
 

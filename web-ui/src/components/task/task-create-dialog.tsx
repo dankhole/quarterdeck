@@ -207,7 +207,7 @@ export function TaskCreateDialog({
 								<button
 									type="button"
 									onClick={handleSplitIntoTasks}
-									className="inline-flex items-center gap-1.5 text-[12px] text-status-blue hover:text-[#86BEFF] cursor-pointer shrink-0"
+									className="inline-flex items-center gap-1.5 text-[12px] text-status-blue hover:text-status-blue-hover cursor-pointer shrink-0"
 								>
 									<List size={12} />
 									Split into {detectedItems.length} tasks
@@ -293,7 +293,7 @@ export function TaskCreateDialog({
 										onCheckedChange={onUseWorktreeChange}
 										className="relative h-5 w-9 shrink-0 cursor-pointer rounded-full bg-surface-4 data-[state=checked]:bg-accent"
 									>
-										<RadixSwitch.Thumb className="block h-4 w-4 rounded-full bg-white shadow-sm transition-transform translate-x-0.5 data-[state=checked]:translate-x-[18px]" />
+										<RadixSwitch.Thumb className="block h-4 w-4 rounded-full bg-white shadow-sm transition-transform translate-x-0.5 data-[state=checked]:translate-x-[18px] data-[state=checked]:bg-accent-foreground" />
 									</RadixSwitch.Root>
 									Use isolated worktree
 								</label>
@@ -311,7 +311,7 @@ export function TaskCreateDialog({
 										disabled={!useWorktree}
 										className="relative h-5 w-9 shrink-0 cursor-pointer rounded-full bg-surface-4 data-[state=checked]:bg-accent disabled:cursor-default"
 									>
-										<RadixSwitch.Thumb className="block h-4 w-4 rounded-full bg-white shadow-sm transition-transform translate-x-0.5 data-[state=checked]:translate-x-[18px]" />
+										<RadixSwitch.Thumb className="block h-4 w-4 rounded-full bg-white shadow-sm transition-transform translate-x-0.5 data-[state=checked]:translate-x-[18px] data-[state=checked]:bg-accent-foreground" />
 									</RadixSwitch.Root>
 									Create feature branch
 								</label>
@@ -368,7 +368,7 @@ export function TaskCreateDialog({
 						onCheckedChange={setCreateMore}
 						className="relative h-5 w-9 rounded-full bg-surface-4 data-[state=checked]:bg-accent cursor-pointer"
 					>
-						<RadixSwitch.Thumb className="block h-4 w-4 rounded-full bg-white shadow-sm transition-transform translate-x-0.5 data-[state=checked]:translate-x-[18px]" />
+						<RadixSwitch.Thumb className="block h-4 w-4 rounded-full bg-white shadow-sm transition-transform translate-x-0.5 data-[state=checked]:translate-x-[18px] data-[state=checked]:bg-accent-foreground" />
 					</RadixSwitch.Root>
 					<span>Create more</span>
 				</label>
@@ -405,7 +405,7 @@ export function TaskCreateDialog({
 												variant="primary"
 												size="sm"
 												disabled={!prompt.trim() || (useWorktree && !branchRef)}
-												className="rounded-l-none border-l border-white/20 px-1"
+												className="rounded-l-none border-l border-accent-foreground/20! px-1"
 												aria-label="More start options"
 											>
 												<ChevronDown size={12} />

@@ -514,7 +514,6 @@ function RefRow({
 				paddingRight: 4,
 				overflow: "hidden",
 				borderRadius: 4,
-				color: isSelected ? "var(--color-text-primary)" : "var(--color-text-secondary)",
 			}}
 		>
 			<button

@@ -437,7 +437,7 @@ describe("CardDetailView", () => {
 		}
 	});
 
-	it("uses surface-primary colors for the detail terminal panel", async () => {
+	it("separates the themed panel frame from the fixed terminal background", async () => {
 		await act(async () => {
 			renderWithProviders(
 				root,
@@ -452,7 +452,7 @@ describe("CardDetailView", () => {
 
 		const lastCall = mockAgentTerminalPanel.mock.calls.at(-1);
 		expect(lastCall?.[0]).toMatchObject({
-			panelBackgroundColor: TERMINAL_THEME_COLORS.surfacePrimary,
+			panelBackgroundColor: "var(--color-surface-0)",
 			terminalBackgroundColor: TERMINAL_THEME_COLORS.surfacePrimary,
 		});
 	});

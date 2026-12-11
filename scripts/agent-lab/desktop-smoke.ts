@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import type { Page } from "playwright-core";
 
+import { exerciseDesktopAppearance } from "./desktop-appearance";
 import { exerciseDesktopCompareWindow, validateDesktopCompareWindowSelection } from "./desktop-compare-window";
 import { DesktopLabDriver, withDesktopDeadline } from "./desktop-driver";
 import { exerciseDesktopEnvironmentSettings } from "./desktop-environment-settings";
@@ -614,11 +615,32 @@ export async function runDesktopSmoke(options: {
 	npmLaunch?: boolean;
 	manualShells?: boolean;
 	compareWindow?: boolean;
+	appearance?: boolean;
 	markdownDocument?: boolean;
 	notifications?: boolean;
 	reviewTask?: boolean;
 	agentMode?: DesktopAgentMode;
 }): Promise<{ runId: string; manifestPath: string; artifactDir: string }> {
+	if (
+		options.appearance &&
+		(process.platform !== "darwin" ||
+			options.includeAgent !== false ||
+			options.showWindow ||
+			(options.agentMode ?? "fake") !== "fake" ||
+			options.nativeExperience ||
+			options.performance ||
+			options.fakePi ||
+			options.mainLoss ||
+			options.sessionRecovery ||
+			options.windowsTerminalFocus ||
+			options.npmLaunch ||
+			options.manualShells ||
+			options.compareWindow ||
+			options.markdownDocument ||
+			options.notifications ||
+			options.reviewTask)
+	)
+		throw new Error("--appearance requires hidden macOS, --no-agent, fake mode, and no other scenario.");
 	if (options.markdownDocument) validateDesktopMarkdownSelection(options);
 	if (!["darwin", "win32"].includes(process.platform))
 		throw new Error("Packaged desktop smoke requires macOS or Windows.");
@@ -761,6 +783,9 @@ export async function runDesktopSmoke(options: {
 			await driver.inspect("completed");
 		} else if (options.compareWindow) {
 			await exerciseDesktopCompareWindow(page, driver);
+			await driver.inspect("completed");
+		} else if (options.appearance) {
+			await exerciseDesktopAppearance(page, driver, () => invokeNativeMenu(driver, "desktop.reload"));
 			await driver.inspect("completed");
 		} else if (options.markdownDocument) {
 			await exerciseDesktopMarkdown(page, driver);

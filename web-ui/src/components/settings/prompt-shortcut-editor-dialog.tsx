@@ -309,7 +309,7 @@ export function PromptShortcutEditorDialog({
 						<AlertDialogCancel onClick={() => setPendingDelete(null)}>Cancel</AlertDialogCancel>
 						<AlertDialogAction onClick={handleRevertToDefault}>Revert to default</AlertDialogAction>
 						<AlertDialogAction
-							className="bg-status-red hover:bg-status-red/80 text-white"
+							className="bg-status-red hover:bg-status-red/80 text-status-red-foreground"
 							onClick={handleDeleteEntirely}
 						>
 							Delete entirely
@@ -319,7 +319,7 @@ export function PromptShortcutEditorDialog({
 					<>
 						<AlertDialogCancel onClick={() => setPendingDelete(null)}>Cancel</AlertDialogCancel>
 						<AlertDialogAction
-							className="bg-status-red hover:bg-status-red/80 text-white"
+							className="bg-status-red hover:bg-status-red/80 text-status-red-foreground"
 							onClick={handleDeleteEntirely}
 						>
 							Hide default

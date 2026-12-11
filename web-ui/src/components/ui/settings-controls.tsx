@@ -37,7 +37,7 @@ export function SettingsSwitch({
 					onCheckedChange={onCheckedChange}
 					className="relative mt-0.5 h-5 w-9 shrink-0 rounded-full bg-surface-4 data-[state=checked]:bg-accent cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-border-focus disabled:cursor-default disabled:opacity-40"
 				>
-					<RadixSwitch.Thumb className="block h-4 w-4 rounded-full bg-white shadow-sm transition-transform translate-x-0.5 data-[state=checked]:translate-x-[18px]" />
+					<RadixSwitch.Thumb className="block h-4 w-4 rounded-full bg-white shadow-sm transition-transform translate-x-0.5 data-[state=checked]:translate-x-[18px] data-[state=checked]:bg-accent-foreground" />
 				</RadixSwitch.Root>
 				<span id={labelId} className="min-w-0 text-sm font-medium leading-6 text-text-primary">
 					{label}
@@ -77,7 +77,7 @@ export function SettingsCheckbox({
 			)}
 		>
 			<RadixCheckbox.Indicator>
-				<Check size={12} className="text-white" />
+				<Check size={12} className="text-accent-foreground" />
 			</RadixCheckbox.Indicator>
 		</RadixCheckbox.Root>
 	);

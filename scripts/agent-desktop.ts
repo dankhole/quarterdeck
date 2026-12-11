@@ -21,6 +21,7 @@ program
 	.option("--npm-launch", "Check typed npm project handoff and installation identity with hidden synthetic state")
 	.option("--manual-shells", "Check Home/Detail shell panel lifetime without a task agent")
 	.option("--compare-window", "Check an independent hidden read-only Compare window; requires --no-agent")
+	.option("--appearance", "Check appearance across Settings, reload, and Compare on hidden macOS; requires --no-agent")
 	.option("--markdown-document", "Check standalone Markdown editing on macOS; requires hidden --no-agent")
 	.option("--notifications", "Check hidden desktop tone intent, Settings volume, and muted events with a fake task")
 	.option(
@@ -50,6 +51,7 @@ program
 			npmLaunch?: boolean;
 			manualShells?: boolean;
 			compareWindow?: boolean;
+			appearance?: boolean;
 			markdownDocument?: boolean;
 			notifications?: boolean;
 			reviewTask?: boolean;
@@ -72,6 +74,7 @@ program
 				npmLaunch: options.npmLaunch,
 				manualShells: options.manualShells,
 				compareWindow: options.compareWindow,
+				appearance: options.appearance,
 				markdownDocument: options.markdownDocument,
 				notifications: options.notifications,
 				reviewTask: options.reviewTask,

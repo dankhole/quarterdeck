@@ -138,7 +138,9 @@ export function ProjectRow({
 					disabled={dragDisabled}
 					className={cn(
 						"shrink-0 cursor-grab opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 transition-opacity touch-none disabled:cursor-default",
-						isCurrent ? "text-white/50 hover:text-white/80" : "text-text-tertiary hover:text-text-secondary",
+						isCurrent
+							? "text-selection-foreground/50 hover:text-selection-foreground/80"
+							: "text-text-tertiary hover:text-text-secondary",
 						isDragging && "opacity-100 cursor-grabbing",
 					)}
 					onClick={(event) => event.stopPropagation()}
@@ -164,7 +166,7 @@ export function ProjectRow({
 						<span
 							className={cn(
 								"font-medium whitespace-nowrap overflow-hidden text-ellipsis text-sm",
-								isCurrent ? "text-white" : "text-text-primary",
+								isCurrent ? "text-selection-foreground" : "text-text-primary",
 							)}
 						>
 							{project.name}{" "}
@@ -174,7 +176,7 @@ export function ProjectRow({
 					<div
 						className={cn(
 							"font-mono text-[10px] whitespace-nowrap overflow-hidden text-ellipsis",
-							isCurrent ? "text-white/60" : "text-text-secondary",
+							isCurrent ? "text-selection-muted" : "text-text-secondary",
 						)}
 					>
 						{displayPath}
@@ -187,7 +189,7 @@ export function ProjectRow({
 									key={badge.id}
 									className={cn(
 										"inline-flex items-center gap-1 rounded-full text-[10px] px-1.5 py-px font-medium",
-										isCurrent ? "bg-white/20 text-white" : badge.toneClassName,
+										isCurrent ? "bg-selection-foreground/20 text-selection-foreground" : badge.toneClassName,
 									)}
 									title={badge.title}
 								>
@@ -207,10 +209,7 @@ export function ProjectRow({
 								size="sm"
 								icon={isRemovingProject ? <Spinner size={12} /> : <Ellipsis size={14} />}
 								disabled={actionsDisabled || managementPending || (hasAnyProjectRemoval && !isRemovingProject)}
-								className={cn(
-									"w-6 shrink-0 px-0!",
-									isCurrent && "text-white hover:bg-white/20 hover:text-white active:bg-white/30",
-								)}
+								className="w-6 shrink-0 px-0!"
 								onClick={(event) => {
 									event.stopPropagation();
 								}}

@@ -127,6 +127,9 @@ describe("search preview", () => {
 		expect(editor).toHaveBeenLastCalledWith(expect.objectContaining({ path: "a.ts" }));
 		await key(input, "ArrowDown");
 		expect(editor).toHaveBeenLastCalledWith(expect.objectContaining({ path: "b.ts" }));
+		const markedResults = container.querySelectorAll(".kb-search-result-selected");
+		expect(markedResults).toHaveLength(1);
+		expect(markedResults[0]?.textContent).toContain("b.ts");
 		expect(document.activeElement).toBe(input);
 		expect(onSelect).not.toHaveBeenCalled();
 		const first = [...container.querySelectorAll("span")].find((node) => node.textContent === "a.ts")!;
@@ -184,6 +187,9 @@ describe("search preview", () => {
 		expect(editor).toHaveBeenLastCalledWith(expect.objectContaining({ scrollToLine: 12, readOnly: true }));
 		await key(input, "ArrowDown");
 		expect(editor).toHaveBeenLastCalledWith(expect.objectContaining({ scrollToLine: 30 }));
+		const markedResults = container.querySelectorAll(".kb-search-result-selected");
+		expect(markedResults).toHaveLength(1);
+		expect(markedResults[0]?.textContent).toContain("30");
 		expect(getContent).toHaveBeenCalledTimes(1);
 		expect(onSelect).not.toHaveBeenCalled();
 		expect(document.activeElement).toBe(input);

@@ -8,6 +8,7 @@ import { CompareWindowError, CompareWindowRoot } from "@/components/compare-wind
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { initializeBrowserDiagnostics, recordBrowserLog } from "@/diagnostics";
 import { getRuntimeEnvironment } from "@/runtime/runtime-environment";
+import { initializeAppTheme } from "@/theme/app-theme";
 import { installGlobalErrorCapture, setGlobalErrorCallback } from "@/utils/global-error-capture";
 import { createUnexpectedErrorNotifier } from "@/utils/unexpected-error-notification";
 import "@/styles/globals.css";
@@ -17,6 +18,7 @@ getRuntimeEnvironment();
 initializeBrowserDiagnostics();
 setGlobalErrorCallback(recordBrowserLog);
 installGlobalErrorCapture(createUnexpectedErrorNotifier());
+initializeAppTheme();
 
 const root = document.getElementById("root");
 if (!root) {

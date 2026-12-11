@@ -22,7 +22,7 @@ The former interactive standalone browser lab (`start`, named browser actions an
 
 ## Scenario selection
 
-Use `npm run agent:desktop -- smoke --help` for the exact current combinations. Windows supports the hidden fake-provider scenarios below except `--npm-launch`, `--performance`, `--fake-pi`, `--main-loss`, and `--markdown-document`, which require macOS. The default Windows run includes typed same-instance launch handoff. Important boundaries:
+Use `npm run agent:desktop -- smoke --help` for the exact current combinations. Windows supports the hidden fake-provider scenarios below except `--appearance`, `--npm-launch`, `--performance`, `--fake-pi`, `--main-loss`, and `--markdown-document`, which require macOS. The default Windows run includes typed same-instance launch handoff. Important boundaries:
 
 | Scenario | Claim |
 | --- | --- |
@@ -31,6 +31,7 @@ Use `npm run agent:desktop -- smoke --help` for the exact current combinations. 
 | `--npm-launch --no-agent` | Synthetic npm/app identity, project handoff and alternate-owner refusal |
 | `--manual-shells --no-agent` | Home/Detail shell process survives Hide and viewer detach, explicit Terminate retires it, reopening creates a fresh shell. On macOS it also checks native Close, which enters Quit on Windows. |
 | `--compare-window --no-agent` | Independent read-only comparison surface without taking editable/native-command authority |
+| `--appearance --no-agent` | Built-in themes apply to the workspace and an open Compare window, survive reload, and can return to the original palette. Checks contrast and captures desktop and narrow layouts. |
 | `--markdown-document --no-agent` | Standalone macOS Markdown editor outside registered projects: preview, exact disk saves, external conflict and draft preservation, duplicate opens, dirty-close decisions, and New/Save As. Simulates a warm Electron `open-file` event and native dialog responses. Does not test Finder delivery, cold document launch, native focus, or physical dialogs. |
 | `--notifications` | Hidden fake-task tone intent, Settings volume and muted events through the simulation ledger; not actual audible sound or OS banners |
 | `--review-task` | Hidden, non-crash fake-provider scenario: a saved Review card opens without a PTY, Save & Start uses the edited prompt, and Trash/Restore preserves the stopped chat until explicit exact resume |

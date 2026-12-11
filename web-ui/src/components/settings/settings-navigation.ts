@@ -9,6 +9,7 @@ export type SettingsCategoryId =
 	| "prompt-shortcuts"
 	| "task-creation"
 	| "shortcuts"
+	| "appearance"
 	| "runtime-environment"
 	| "diagnostics"
 	| "troubleshooting";
@@ -19,6 +20,7 @@ export interface SettingsCategory {
 	id: SettingsCategoryId;
 	title: string;
 	scope: SettingsCategoryScope;
+	description?: string;
 }
 
 export interface SettingsNavigationGroup {
@@ -36,6 +38,12 @@ const CATEGORIES: readonly SettingsCategory[] = [
 	{ id: "prompt-shortcuts", title: "Prompt shortcuts", scope: "global" },
 	{ id: "task-creation", title: "Task creation", scope: "project" },
 	{ id: "shortcuts", title: "Command shortcuts", scope: "project" },
+	{
+		id: "appearance",
+		title: "Appearance",
+		scope: "desktop",
+		description: "Theme changes apply immediately and save to this desktop profile, separately from Save changes.",
+	},
 	{ id: "runtime-environment", title: "Runtime environment", scope: "desktop" },
 	{ id: "diagnostics", title: "Diagnostics & AI setup", scope: "tools" },
 	{ id: "troubleshooting", title: "Troubleshooting", scope: "tools" },

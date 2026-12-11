@@ -128,7 +128,7 @@ describe("TaskDetailTerminalSurface", () => {
 		}
 	});
 
-	it("renders the task agent terminal with the detail terminal styling", async () => {
+	it("themes the task agent panel frame without changing the terminal background", async () => {
 		const summary = createTestTaskSessionSummary({ taskId: "task-1", pid: 1234 });
 		await act(async () => {
 			root.render(
@@ -148,7 +148,7 @@ describe("TaskDetailTerminalSurface", () => {
 			expect.objectContaining({
 				taskId: "task-1",
 				projectId: "project-1",
-				panelBackgroundColor: TERMINAL_THEME_COLORS.surfacePrimary,
+				panelBackgroundColor: "var(--color-surface-0)",
 				terminalBackgroundColor: TERMINAL_THEME_COLORS.surfacePrimary,
 			}),
 		);
@@ -350,7 +350,7 @@ describe("TaskDetailTerminalSurface", () => {
 				onClose: terminalProps.onBottomTerminalClose,
 				onTerminate: terminalProps.onBottomTerminalTerminate,
 				onRestart: terminalProps.onBottomTerminalRestart,
-				panelBackgroundColor: TERMINAL_THEME_COLORS.surfaceRaised,
+				panelBackgroundColor: "var(--color-surface-1)",
 				terminalBackgroundColor: TERMINAL_THEME_COLORS.surfaceRaised,
 			}),
 		);

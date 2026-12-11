@@ -40,7 +40,7 @@ describe("settings navigation", () => {
 			"Prompt shortcuts",
 		]);
 		expect(groups[1]?.categories.map((category) => category.id)).toEqual(["task-creation", "shortcuts"]);
-		expect(getSettingsNavigationGroups("Atlas")[2]?.categories[0]?.id).toBe("runtime-environment");
+		expect(groups[2]?.categories.map((category) => category.title)).toEqual(["Appearance", "Runtime environment"]);
 	});
 
 	it("uses the identity-matched registry entry rather than the first or current board project", () => {

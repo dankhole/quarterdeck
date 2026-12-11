@@ -122,7 +122,7 @@ export function CheckoutConfirmationDialog({
 						<Button
 							variant="primary"
 							size="sm"
-							className="bg-status-orange border-status-orange hover:bg-status-orange hover:opacity-90"
+							className="bg-status-orange text-status-orange-foreground border-status-orange hover:bg-status-orange hover:opacity-90"
 							onClick={handleConfirm}
 							disabled={isStashingAndCheckingOut}
 						>

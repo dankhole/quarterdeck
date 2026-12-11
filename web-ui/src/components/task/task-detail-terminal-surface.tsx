@@ -82,7 +82,7 @@ export function TaskDetailTerminalSurface({
 							onSummary={terminalState.onSessionSummary}
 							showSessionToolbar={false}
 							autoFocus
-							panelBackgroundColor={TERMINAL_THEME_COLORS.surfacePrimary}
+							panelBackgroundColor="var(--color-surface-0)"
 							terminalBackgroundColor={TERMINAL_THEME_COLORS.surfacePrimary}
 							taskColumnId={column.id}
 						/>
@@ -145,7 +145,7 @@ export function TaskDetailTerminalSurface({
 							onTerminate={terminalProps.onBottomTerminalTerminate}
 							headerTitle="Shell"
 							headerSubtitle={terminalProps.bottomTerminalSubtitle}
-							panelBackgroundColor={TERMINAL_THEME_COLORS.surfaceRaised}
+							panelBackgroundColor="var(--color-surface-1)"
 							terminalBackgroundColor={TERMINAL_THEME_COLORS.surfaceRaised}
 							cursorColor={TERMINAL_THEME_COLORS.textPrimary}
 							launchCommand={terminalProps.bottomTerminalAgentCommand}

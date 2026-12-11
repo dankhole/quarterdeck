@@ -32,7 +32,29 @@ body,
 	background: var(--color-text-tertiary);
 }
 
+/* Alternative workspace palettes also theme native controls and text selection. */
+:root[data-theme]:not(:where([data-theme="quarterdeck"])) {
+	color-scheme: dark;
+}
+
+:where(:root[data-theme]:not([data-theme="quarterdeck"])) ::selection {
+	background: var(--color-selection);
+	color: var(--color-selection-foreground);
+}
+
+/* Don't inherit the app highlight into xterm's accessibility DOM. */
+:where(:root[data-theme]:not([data-theme="quarterdeck"])) :where(.xterm, .xterm *)::selection {
+	background: revert;
+	color: revert;
+}
+
 /* -- Focus ring -- */
+
+@layer base {
+	:where(:root[data-theme]:not([data-theme="quarterdeck"])) :where(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
+		outline: 2px solid var(--color-border-focus);
+	}
+}
 
 :focus:not(:focus-visible) {
 	outline: none;

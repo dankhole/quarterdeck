@@ -68,7 +68,7 @@ describe("TextSearchOverlay", () => {
 		await render();
 		await act(async () => container.querySelector<HTMLButtonElement>("[aria-pressed]")!.click());
 		await startSearch();
-		const highlights = container.querySelectorAll(".text-amber-200");
+		const highlights = container.querySelectorAll("mark");
 		expect(Array.from(highlights, (span) => span.textContent)).toEqual(["needle"]);
 		expect(container.textContent).toContain(content);
 		expect(highlights[0]!.nextSibling?.textContent).toBe("(); // needle");
@@ -81,7 +81,7 @@ describe("TextSearchOverlay", () => {
 		});
 		await render();
 		await startSearch();
-		expect(container.querySelectorAll(".text-amber-200")).toHaveLength(2);
+		expect(container.querySelectorAll("mark")).toHaveLength(2);
 	});
 
 	it("explains an old runtime rather than showing an unfiltered response or claiming no matches", async () => {

@@ -17,21 +17,50 @@
 	--color-text-secondary: #8B949E;
 	--color-text-tertiary: #6E7681;
 
-	/* Accent / brand */
+	/* Accent ink, filled actions, and selected navigation rows */
 	--color-accent: #0084FF;
 	--color-accent-hover: #339DFF;
+	--color-accent-foreground: #FFF;
+	--color-action-primary: var(--color-accent);
+	--color-action-primary-hover: var(--color-accent-hover);
+	--color-action-primary-focus: var(--color-accent);
+	--color-selection: var(--color-accent);
+	--color-selection-foreground: #FFF;
+	--color-selection-muted: color-mix(in oklab, var(--color-selection-foreground) 60%, transparent);
 
 	/* Status colors */
 	--color-status-blue: #4C9AFF;
 	--color-status-green: #3FB950;
 	--color-status-orange: #D29922;
+	--color-status-orange-foreground: #FFF;
 	--color-status-red: #F85149;
+	--color-status-red-foreground: #FFF;
 	--color-status-purple: #A371F7;
 	--color-status-gold: #D4A72C;
 	--color-status-violet: #8B5CF6;
 	--color-status-rose: #F43F5E;
 	--color-status-cyan: #06B6D4;
 	--color-status-lime: #84CC16;
+	--color-status-blue-hover: #86BEFF;
+
+	/* Search keeps its original zinc/amber palette in the default theme. */
+	--color-search-panel: var(--color-zinc-900);
+	--color-search-input: var(--color-zinc-800);
+	--color-search-border: var(--color-zinc-700);
+	--color-search-border-focus: var(--color-search-border);
+	--color-search-hover: var(--color-zinc-800);
+	--color-search-selected: var(--color-zinc-700);
+	--color-search-selected-hover: var(--color-search-hover);
+	--color-search-filter-active: var(--color-zinc-600);
+	--color-search-heading: color-mix(in oklab, var(--color-zinc-800) 50%, transparent);
+	--color-search-text: var(--color-zinc-100);
+	--color-search-text-hover: var(--color-zinc-200);
+	--color-search-text-detail: var(--color-zinc-300);
+	--color-search-text-secondary: var(--color-zinc-400);
+	--color-search-text-muted: var(--color-zinc-500);
+	--color-search-match: color-mix(in oklab, var(--color-amber-500) 30%, transparent);
+	--color-search-match-foreground: var(--color-amber-200);
+	--color-search-changed: var(--color-amber-400);
 
 	/* Typography */
 	--font-sans: "Geist", "Inter", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
@@ -42,4 +71,175 @@
 	--radius-md: 6px;
 	--radius-lg: 8px;
 	--radius-xl: 12px;
+}
+
+/* Only workspace renderers set data-theme. An absent attribute also keeps the default. */
+:root[data-theme]:not(:where([data-theme="quarterdeck"])) {
+	--color-action-primary-focus: var(--color-accent-foreground);
+	--color-selection-muted: var(--color-text-secondary);
+
+	--color-search-panel: var(--color-surface-1);
+	--color-search-border-focus: var(--color-border-focus);
+	--color-search-hover: var(--color-surface-3);
+	--color-search-selected: var(--color-selection);
+	--color-search-selected-hover: var(--color-selection);
+	--color-search-filter-active: var(--color-selection);
+	--color-search-heading: var(--color-surface-2);
+	--color-search-text: var(--color-text-primary);
+	--color-search-text-hover: var(--color-text-primary);
+	--color-search-text-detail: var(--color-text-primary);
+	--color-search-text-secondary: var(--color-text-secondary);
+	--color-search-text-muted: var(--color-text-tertiary);
+	--color-search-changed: var(--color-status-orange);
+
+	--editor-syntax-comment: var(--color-text-secondary);
+	--editor-syntax-invalid: var(--color-status-red);
+
+	--diff-symbol-fill: color-mix(in srgb, var(--color-accent) 4%, transparent);
+}
+
+/* Slate and powder blue from the Inbox and Search mockup. */
+:root[data-theme="blue-gray"] {
+	--color-surface-0: #14171D;
+	--color-surface-1: #191D24;
+	--color-surface-2: #1C212A;
+	--color-surface-3: #252C37;
+	--color-surface-4: #303947;
+
+	--color-border: #2C333F;
+	--color-border-bright: #414B5A;
+	--color-border-focus: #84B7FF;
+	--color-divider: #101216;
+
+	--color-text-primary: #E9EEF6;
+	--color-text-secondary: #A2ADBE;
+	/* Slightly lighter than the mockup's quiet ink for hover and selected surfaces. */
+	--color-text-tertiary: #98A4B6;
+
+	--color-accent: #84B7FF;
+	--color-accent-hover: #A8CAFF;
+	--color-accent-foreground: #101C2B;
+	--color-action-primary: #A2CBFF;
+	--color-action-primary-hover: #C5DEFF;
+	--color-selection: #1D324E;
+	--color-selection-foreground: #BCDAFF;
+
+	--color-status-blue: #84B7FF;
+	--color-status-green: #79D9AF;
+	--color-status-orange: #F2BD72;
+	--color-status-orange-foreground: #231608;
+	--color-status-red: #FA9996;
+	--color-status-red-foreground: #2B1118;
+	--color-status-purple: #C1A6F4;
+	--color-status-gold: #F0CA79;
+	--color-status-violet: #B8A1F1;
+	--color-status-rose: #F4A1BA;
+	--color-status-cyan: #8DD4E1;
+	--color-status-lime: #BBD88A;
+	--color-status-blue-hover: var(--color-accent-hover);
+
+	--color-search-input: #11151C;
+	--color-search-border: #435778;
+	--color-search-match: #493924;
+	--color-search-match-foreground: #FFE1A5;
+
+	/* Darker than the status ink: row, inline, and symbol tints can overlap. */
+	--diff-add-tint: #234039;
+	--diff-remove-tint: #492C39;
+}
+
+/* Adapted from the Mocha palette at https://catppuccin.com/palette/. */
+:root[data-theme="catppuccin-mocha"] {
+	--color-surface-0: #1E1E2E;
+	--color-surface-1: #242437;
+	--color-surface-2: #313244;
+	--color-surface-3: #393B4F;
+	--color-surface-4: #45475A;
+
+	--color-border: #36374C;
+	--color-border-bright: #5A5D77;
+	--color-border-focus: var(--color-accent);
+	--color-divider: #181825;
+
+	--color-text-primary: #CDD6F4;
+	--color-text-secondary: #BAC2DE;
+	--color-text-tertiary: #B0B7D4;
+
+	--color-accent: #B4BEFE;
+	--color-accent-hover: #CDD2FF;
+	--color-accent-foreground: #191A2A;
+	--color-selection: #353B60;
+	--color-selection-foreground: #D9DEFF;
+
+	--color-status-blue: #95BEFF;
+	--color-status-green: #A6E3A1;
+	--color-status-orange: #FAB387;
+	--color-status-orange-foreground: #292018;
+	--color-status-red: #FFADBF;
+	--color-status-red-foreground: #2D1624;
+	--color-status-purple: #D1AEFA;
+	--color-status-gold: #F9E2AF;
+	--color-status-violet: #C5B0F4;
+	--color-status-rose: #F3A8B5;
+	--color-status-cyan: #89DCEB;
+	--color-status-lime: #CEE7A8;
+	--color-status-blue-hover: #B3D1FF;
+
+	--color-search-input: #181825;
+	--color-search-border: #6C7295;
+	--color-search-match: #4B362C;
+	--color-search-match-foreground: #FFDBBE;
+
+	--editor-syntax-keyword: var(--color-status-purple);
+	--editor-syntax-string: var(--color-status-orange);
+	--diff-add-tint: #325747;
+	--diff-remove-tint: #5C394A;
+}
+
+/* Medium dark, adapted from https://github.com/morhetz/gruvbox/blob/master/colors/gruvbox.vim. */
+:root[data-theme="gruvbox-dark"] {
+	--color-surface-0: #282828;
+	--color-surface-1: #302D2B;
+	--color-surface-2: #3C3836;
+	--color-surface-3: #443D38;
+	--color-surface-4: #504945;
+
+	--color-border: #49413C;
+	--color-border-bright: #6C5F53;
+	--color-border-focus: var(--color-accent);
+	--color-divider: #1D2021;
+
+	--color-text-primary: #EBDBB2;
+	--color-text-secondary: #D5C4A1;
+	--color-text-tertiary: #C8B99E;
+
+	--color-accent: #FABD2F;
+	--color-accent-hover: #FFD57E;
+	--color-accent-foreground: #282016;
+	--color-selection: #453821;
+	--color-selection-foreground: #F9E5A5;
+
+	--color-status-blue: #A7C8BE;
+	--color-status-green: #C1C44A;
+	--color-status-orange: #FFAD71;
+	--color-status-orange-foreground: #282016;
+	--color-status-red: #FFBCA6;
+	--color-status-red-foreground: #2E1614;
+	--color-status-purple: #E7ACC0;
+	--color-status-gold: #F4CC75;
+	--color-status-violet: #CBB3DC;
+	--color-status-rose: #F3ADAF;
+	--color-status-cyan: #9BCBC3;
+	--color-status-lime: #C4D078;
+	--color-status-blue-hover: #BBD9CB;
+
+	--color-search-input: #232222;
+	--color-search-border: #897861;
+	--color-search-match: #613F2D;
+	--color-search-match-foreground: #FFE3AE;
+
+	--editor-syntax-keyword: var(--color-status-purple);
+	--editor-syntax-string: var(--color-status-green);
+	--diff-add-tint: #495331;
+	--diff-remove-tint: #643B32;
 }

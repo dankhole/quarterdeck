@@ -15,11 +15,11 @@
 }
 
 .kb-diff-row-added:hover {
-	background: rgba(63, 185, 80, 0.25);
+	background: color-mix(in srgb, var(--diff-add-tint, var(--color-status-green)) 25%, transparent);
 }
 
 .kb-diff-row-removed:hover {
-	background: rgba(248, 81, 73, 0.25);
+	background: color-mix(in srgb, var(--diff-remove-tint, var(--color-status-red)) 25%, transparent);
 }
 
 .kb-diff-line-number {
@@ -70,19 +70,19 @@
 }
 
 .kb-diff-row-commented.kb-diff-row-added {
-	background: rgba(63, 185, 80, 0.25);
+	background: color-mix(in srgb, var(--diff-add-tint, var(--color-status-green)) 25%, transparent);
 }
 
 .kb-diff-row-commented.kb-diff-row-removed {
-	background: rgba(248, 81, 73, 0.25);
+	background: color-mix(in srgb, var(--diff-remove-tint, var(--color-status-red)) 25%, transparent);
 }
 
 .kb-diff-row-added {
-	background: rgba(63, 185, 80, 0.15);
+	background: color-mix(in srgb, var(--diff-add-tint, var(--color-status-green)) 15%, transparent);
 }
 
 .kb-diff-row-removed {
-	background: rgba(248, 81, 73, 0.15);
+	background: color-mix(in srgb, var(--diff-remove-tint, var(--color-status-red)) 15%, transparent);
 }
 
 .kb-diff-row-context {
@@ -106,11 +106,11 @@
 }
 
 .kb-diff-row-noncommentable.kb-diff-row-added:hover {
-	background: rgba(63, 185, 80, 0.2);
+	background: color-mix(in srgb, var(--diff-add-tint, var(--color-status-green)) 20%, transparent);
 }
 
 .kb-diff-row-noncommentable.kb-diff-row-removed:hover {
-	background: rgba(248, 81, 73, 0.2);
+	background: color-mix(in srgb, var(--diff-remove-tint, var(--color-status-red)) 20%, transparent);
 }
 
 /* -- Split diff -- */
@@ -129,14 +129,15 @@
 }
 
 .kb-diff-split-grid-background-column {
-	background-color: rgba(110, 118, 129, 0.06);
+	--diff-stripe: color-mix(in srgb, var(--color-text-tertiary) 18%, transparent);
+	background-color: color-mix(in srgb, var(--color-text-tertiary) 6%, transparent);
 	background-image: linear-gradient(
 		135deg,
-		rgba(110, 118, 129, 0.18) 25%,
+		var(--diff-stripe) 25%,
 		transparent 25%,
 		transparent 50%,
-		rgba(110, 118, 129, 0.18) 50%,
-		rgba(110, 118, 129, 0.18) 75%,
+		var(--diff-stripe) 50%,
+		var(--diff-stripe) 75%,
 		transparent 75%,
 		transparent
 	);
@@ -178,12 +179,12 @@
 /* -- Inline segments -- */
 
 .kb-diff-segment-added {
-	background: rgba(63, 185, 80, 0.3);
+	background: color-mix(in srgb, var(--diff-add-tint, var(--color-status-green)) 30%, transparent);
 	border-radius: 2px;
 }
 
 .kb-diff-segment-removed {
-	background: rgba(248, 81, 73, 0.3);
+	background: color-mix(in srgb, var(--diff-remove-tint, var(--color-status-red)) 30%, transparent);
 	border-radius: 2px;
 }
 
@@ -201,7 +202,7 @@
 }
 
 .kb-diff-symbol-occurrence {
-	background: color-mix(in srgb, var(--color-status-blue) 24%, transparent);
+	background: var(--diff-symbol-fill, color-mix(in srgb, var(--color-status-blue) 24%, transparent));
 	box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--color-status-blue) 65%, transparent);
 	border-radius: 2px;
 }
@@ -259,12 +260,12 @@
 
 .kb-diff-readonly .kb-diff-row-added,
 .kb-diff-readonly .kb-diff-row-added:hover {
-	background: rgba(63, 185, 80, 0.15);
+	background: color-mix(in srgb, var(--diff-add-tint, var(--color-status-green)) 15%, transparent);
 }
 
 .kb-diff-readonly .kb-diff-row-removed,
 .kb-diff-readonly .kb-diff-row-removed:hover {
-	background: rgba(248, 81, 73, 0.15);
+	background: color-mix(in srgb, var(--diff-remove-tint, var(--color-status-red)) 15%, transparent);
 }
 
 .kb-diff-readonly .kb-diff-row-context,

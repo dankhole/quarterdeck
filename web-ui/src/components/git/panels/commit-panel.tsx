@@ -105,7 +105,7 @@ function CommitFileRow({
 						className="flex items-center justify-center w-4 h-4 shrink-0 rounded-sm border border-border bg-surface-2 data-[state=checked]:bg-accent data-[state=checked]:border-accent cursor-pointer"
 					>
 						<Checkbox.Indicator>
-							<Check size={12} className="text-white" />
+							<Check size={12} className="text-accent-foreground" />
 						</Checkbox.Indicator>
 					</Checkbox.Root>
 					<FileText size={14} className="shrink-0 text-text-tertiary" />
@@ -238,9 +238,9 @@ export function CommitPanel({ projectId, taskId, baseRef, navigateToFile }: Comm
 					>
 						<Checkbox.Indicator>
 							{isIndeterminate ? (
-								<Minus size={12} className="text-white" />
+								<Minus size={12} className="text-accent-foreground" />
 							) : (
-								<Check size={12} className="text-white" />
+								<Check size={12} className="text-accent-foreground" />
 							)}
 						</Checkbox.Indicator>
 					</Checkbox.Root>

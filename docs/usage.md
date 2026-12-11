@@ -113,12 +113,21 @@ Settings groups categories by where changes apply:
 
 - **All projects** controls shared agent, notification, terminal, editor, branch-picker, code-navigation, and agent prompt-shortcut preferences.
 - **Project: _name_** controls only the named project's task-creation defaults and command shortcuts. Command shortcuts run shell commands; agent prompt shortcuts paste editable text into the task agent’s input without submitting it.
-- **This desktop** contains native environment preferences when using the desktop app.
+- **This desktop** contains appearance and native environment preferences.
 - **Tools** contains diagnostics, AI setup guidance, and troubleshooting actions.
 
 An open Settings dialog stays tied to its original project even if the selected project changes. If that project is removed or its folder becomes unavailable, the dialog blocks form saves—including all-project preferences—rather than transferring drafts to another project. Restore the folder's availability, or cancel and reopen Settings for an available project.
 
 Moving between categories keeps your unsaved edits. **Save changes** saves the form's edits across categories; **Cancel** discards those drafts. Actions labelled **now** or described as saving immediately are separate and are not undone by Cancel. Configuration-file links are secondary actions, not the indication of which project you are editing.
+
+Open **Settings → This desktop → Appearance** to choose a dark theme:
+
+- **Quarterdeck** — the original palette and default.
+- **Blue Gray** — charcoal panels and soft blue accents.
+- **Catppuccin Mocha** — deep blue-purple panels and soft lavender, adapted from [Catppuccin](https://catppuccin.com/palette/).
+- **Gruvbox Dark** — warm charcoal, cream text, and amber, adapted from [Gruvbox](https://github.com/morhetz/gruvbox).
+
+The choice applies immediately to the workspace and open Compare windows, and is remembered on this desktop. **Save changes** is not required, and **Cancel** does not undo it. Terminal colors and the standalone Markdown editor are unchanged.
 
 Enable **Settings → All projects → Git branches → Group branches by folder**, then **Save changes**, to display slash-separated branch names in expandable folders across branch pickers. It is off by default and applies to all projects. Search still matches full branch names and shows flat results. Pinned sections stay flat. Grouping changes only presentation, never branch names or Git actions.
 

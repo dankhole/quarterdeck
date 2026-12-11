@@ -13,13 +13,27 @@
 
 .kb-project-row-selected,
 .kb-project-row-selected:hover {
-	background: #0084FF;
-	color: #fff;
+	background: var(--color-selection);
+	color: var(--color-selection-foreground);
 }
 
 .kb-project-row:hover .kb-project-row-actions,
 .kb-project-row:focus-within .kb-project-row-actions {
 	opacity: 1;
+}
+
+.kb-project-row-selected .kb-project-row-actions > button {
+	color: var(--color-selection-foreground);
+}
+
+@media (hover: hover) {
+	.kb-project-row-selected .kb-project-row-actions > button:hover {
+		background: color-mix(in oklab, var(--color-selection-foreground) 20%, transparent);
+	}
+}
+
+.kb-project-row-selected .kb-project-row-actions > button:active {
+	background: color-mix(in oklab, var(--color-selection-foreground) 30%, transparent);
 }
 
 /* -- File tree rows -- */
@@ -49,14 +63,10 @@
 	color: var(--color-text-tertiary);
 }
 
-.kb-file-tree-row-selected {
-	background: var(--color-accent);
-	color: #fff;
-}
-
+.kb-file-tree-row-selected,
 .kb-file-tree-row.kb-file-tree-row-selected:hover {
-	background: var(--color-accent);
-	color: #fff;
+	background: var(--color-selection);
+	color: var(--color-selection-foreground);
 }
 
 /* -- File content viewer -- */
@@ -91,14 +101,14 @@
 }
 
 .kb-file-content-selection-layer::selection {
-	background: rgba(0, 132, 255, 0.35);
+	background: color-mix(in srgb, var(--color-accent) 35%, transparent);
 	color: transparent;
 	-webkit-text-fill-color: transparent;
 }
 
 .kb-file-content-selection-layer:focus-visible {
 	box-shadow: inset 0 0 0 1px var(--color-border-focus);
-	background: rgba(0, 132, 255, 0.04);
+	background: color-mix(in srgb, var(--color-accent) 4%, transparent);
 }
 
 .kb-file-content-selection-layer[data-word-wrap="true"] {
@@ -117,6 +127,7 @@
 
 .kb-git-ref-row {
 	background: none;
+	color: var(--color-text-secondary);
 }
 
 .kb-git-ref-row + .kb-git-ref-row,
@@ -130,18 +141,22 @@
 
 .kb-git-ref-row-selected,
 .kb-git-ref-row-selected:hover {
-	background: var(--color-accent);
-	color: #fff;
+	background: var(--color-selection);
+	color: var(--color-text-primary);
+}
+
+:root[data-theme]:not(:where([data-theme="quarterdeck"])) .kb-git-ref-row-selected {
+	color: var(--color-selection-foreground);
 }
 
 .kb-git-ref-row-selected-warning,
 .kb-git-ref-row-selected-warning:hover {
-	background: rgba(210, 153, 34, 0.2);
+	background: color-mix(in srgb, var(--color-status-orange) 20%, transparent);
 	color: var(--color-text-primary);
 }
 
 .kb-git-working-copy-header {
-	background: rgba(210, 153, 34, 0.2);
+	background: color-mix(in srgb, var(--color-status-orange) 20%, transparent);
 }
 
 .kb-git-commit-row {
@@ -154,15 +169,84 @@
 
 .kb-git-commit-row-selected,
 .kb-git-commit-row-selected:hover {
-	background: var(--color-accent);
-	color: #fff;
+	background: var(--color-selection);
+	color: var(--color-selection-foreground);
 }
 
 .kb-git-commit-row-selected .kb-git-commit-row-meta,
 .kb-git-commit-row-selected:hover .kb-git-commit-row-meta,
 .kb-git-commit-row-selected .kb-git-commit-row-message,
 .kb-git-commit-row-selected:hover .kb-git-commit-row-message {
-	color: #fff !important;
+	color: var(--color-selection-foreground) !important;
+}
+
+:root[data-theme]:not(:where([data-theme="quarterdeck"])) {
+	/* Search keeps keyboard focus in the query field, so mark the current result. */
+	.kb-search-result-selected {
+		box-shadow: inset 3px 0 var(--color-accent);
+	}
+
+	/* CodeMirror draws selection behind token colors; keep those fills dark. */
+	.cm-editor.cm-focused {
+		outline: 1px solid var(--color-border-focus);
+		outline-offset: -1px;
+	}
+
+	.cm-editor .cm-selectionBackground,
+	.cm-editor.cm-focused .cm-selectionLayer .cm-selectionBackground {
+		background-color: var(--color-selection);
+	}
+
+	.cm-editor .cm-selectionMatch {
+		background-color: color-mix(in srgb, var(--color-accent) 8%, transparent);
+	}
+
+	.cm-editor .cm-selectionMatch-main {
+		background-color: color-mix(in srgb, var(--color-accent) 12%, transparent);
+		outline-color: var(--color-accent);
+	}
+
+	.cm-editor .cm-searchMatch .cm-selectionMatch {
+		background-color: transparent;
+	}
+
+	.cm-editor .cm-searchMatch {
+		background-color: color-mix(in srgb, var(--color-status-orange) 10%, transparent);
+		outline-color: var(--color-status-orange);
+	}
+
+	.cm-editor .cm-searchMatch-selected {
+		background-color: var(--color-selection);
+		outline-color: var(--color-accent);
+	}
+
+	/* Sonner uses its own palette for buttons and descriptions. */
+	[data-sonner-toaster] {
+		--normal-bg: var(--color-surface-1);
+		--normal-bg-hover: var(--color-surface-3);
+		--normal-border: var(--color-border-bright);
+		--normal-border-hover: var(--color-border-focus);
+		--normal-text: var(--color-text-primary);
+		--gray11: var(--color-text-secondary);
+
+		[data-description] {
+			color: var(--color-text-secondary);
+		}
+
+		[data-cancel] {
+			background: var(--color-surface-3);
+		}
+
+		[data-action] {
+			background: var(--color-action-primary);
+			color: var(--color-accent-foreground);
+		}
+
+		:is([data-sonner-toast], [data-button], [data-close-button]):focus-visible {
+			outline: 2px solid var(--color-border-focus);
+			outline-offset: 2px;
+		}
+	}
 }
 
 /* -- Terminal scrollbar -- */

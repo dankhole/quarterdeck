@@ -340,7 +340,7 @@ export function HomeView({
 										onTerminate={terminal.terminateHomeTerminal}
 										headerTitle="Shell"
 										headerSubtitle={terminal.homeTerminalSubtitle}
-										panelBackgroundColor={TERMINAL_THEME_COLORS.surfaceRaised}
+										panelBackgroundColor="var(--color-surface-1)"
 										terminalBackgroundColor={TERMINAL_THEME_COLORS.surfaceRaised}
 										cursorColor={TERMINAL_THEME_COLORS.textPrimary}
 										launchCommand={projectRuntime.agentCommand}

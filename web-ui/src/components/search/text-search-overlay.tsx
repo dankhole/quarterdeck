@@ -31,9 +31,9 @@ function highlightMatches(
 		for (const [index, range] of ranges.entries()) {
 			parts.push(<span key={`p${index}`}>{content.slice(offset, range.start)}</span>);
 			parts.push(
-				<span key={`m${index}`} className="bg-amber-500/30 text-amber-200">
+				<mark key={`m${index}`} className="bg-search-match text-search-match-foreground">
 					{content.slice(range.start, range.end)}
-				</span>,
+				</mark>,
 			);
 			offset = range.end;
 		}
@@ -51,9 +51,9 @@ function highlightMatches(
 			acc.push(<span key={`p${String(i)}`}>{part}</span>);
 			if (i < matches.length) {
 				acc.push(
-					<span key={`m${String(i)}`} className="bg-amber-500/30 text-amber-200">
+					<mark key={`m${String(i)}`} className="bg-search-match text-search-match-foreground">
 						{matches[i]}
-					</span>,
+					</mark>,
 				);
 			}
 			return acc;
@@ -109,7 +109,7 @@ function TextSearchOverlayContent({
 
 	return (
 		<SearchOverlayShell onDismiss={onDismiss}>
-			<div className="flex items-center gap-1 border-b border-zinc-700 bg-zinc-800 px-1">
+			<div className="flex items-center gap-1 border-b border-search-border bg-search-input px-1 focus-within:border-search-border-focus">
 				<input
 					ref={inputRef}
 					name="text-search-query"
@@ -118,13 +118,15 @@ function TextSearchOverlayContent({
 					onChange={(e) => search.setQuery(e.target.value)}
 					onKeyDown={search.handleKeyDown}
 					placeholder="Search text in files..."
-					className="flex-1 bg-transparent px-4 py-3 text-sm text-zinc-100 placeholder-zinc-500 outline-none"
+					className="flex-1 bg-transparent px-4 py-3 text-sm text-search-text placeholder:text-search-text-muted outline-none"
 				/>
 				<button
 					type="button"
 					onClick={search.toggleCaseSensitive}
 					className={`px-2 py-1 text-xs font-mono rounded ${
-						search.caseSensitive ? "bg-zinc-600 text-zinc-100" : "text-zinc-400 hover:text-zinc-200"
+						search.caseSensitive
+							? "bg-search-filter-active text-search-text"
+							: "text-search-text-secondary hover:text-search-text-hover"
 					}`}
 					title="Case sensitive"
 				>
@@ -134,7 +136,9 @@ function TextSearchOverlayContent({
 					type="button"
 					onClick={search.toggleIsRegex}
 					className={`px-2 py-1 text-xs font-mono rounded ${
-						search.isRegex ? "bg-zinc-600 text-zinc-100" : "text-zinc-400 hover:text-zinc-200"
+						search.isRegex
+							? "bg-search-filter-active text-search-text"
+							: "text-search-text-secondary hover:text-search-text-hover"
 					}`}
 					title="Use regular expression"
 				>
@@ -144,7 +148,7 @@ function TextSearchOverlayContent({
 					type="button"
 					aria-pressed={search.ignoreComments}
 					onClick={search.toggleIgnoreComments}
-					className={`rounded px-2 py-1 text-xs ${search.ignoreComments ? "bg-zinc-600 text-zinc-100" : "text-zinc-400 hover:text-zinc-200"}`}
+					className={`rounded px-2 py-1 text-xs ${search.ignoreComments ? "bg-search-filter-active text-search-text" : "text-search-text-secondary hover:text-search-text-hover"}`}
 					title="Ignore matches in recognized comment syntax. Unknown languages are retained."
 				>
 					Ignore comments
@@ -152,7 +156,7 @@ function TextSearchOverlayContent({
 			</div>
 
 			{search.totalMatches > 0 && (
-				<div className="text-xs text-zinc-400 px-4 py-1">
+				<div className="text-xs text-search-text-secondary px-4 py-1">
 					{search.totalMatches} match{search.totalMatches !== 1 ? "es" : ""} in {search.results.length} file
 					{search.results.length !== 1 ? "s" : ""}
 					{search.truncated ? " (results truncated)" : ""}
@@ -160,7 +164,7 @@ function TextSearchOverlayContent({
 			)}
 
 			{search.isLoading && (
-				<div className="flex items-center justify-center py-8 text-sm text-zinc-500">Searching...</div>
+				<div className="flex items-center justify-center py-8 text-sm text-search-text-muted">Searching...</div>
 			)}
 
 			{search.error && (
@@ -170,7 +174,7 @@ function TextSearchOverlayContent({
 			)}
 
 			{!search.isLoading && !search.error && search.hasSearched && search.results.length === 0 && (
-				<div className="flex items-center justify-center py-8 text-sm text-zinc-500">No results found</div>
+				<div className="flex items-center justify-center py-8 text-sm text-search-text-muted">No results found</div>
 			)}
 
 			{!search.isLoading && search.results.length > 0 && (
@@ -228,9 +232,9 @@ function FileGroup({
 }: FileGroupProps): React.ReactElement {
 	return (
 		<div>
-			<div className="px-4 py-1.5 text-xs font-medium text-zinc-300 bg-zinc-800/50 sticky top-0">
+			<div className="px-4 py-1.5 text-xs font-medium text-search-text-detail bg-search-heading sticky top-0">
 				{file.path}
-				<span className="ml-2 text-zinc-500">({file.matches.length})</span>
+				<span className="ml-2 text-search-text-muted">({file.matches.length})</span>
 			</div>
 			{file.matches.map((match, matchIdx) => {
 				const currentFlatIndex = flatIndexStart + matchIdx;
@@ -240,14 +244,16 @@ function FileGroup({
 						key={`${String(match.line)}:${String(matchIdx)}`}
 						ref={isSelected ? selectedRowRef : undefined}
 						className={`flex items-center gap-3 px-4 py-1 cursor-pointer text-sm ${
-							isSelected ? "bg-zinc-700" : "hover:bg-zinc-800"
+							isSelected ? "kb-search-result-selected bg-search-selected" : "hover:bg-search-hover"
 						}`}
 						onClick={() => onClickMatch(file.path, match.line)}
 						onMouseEnter={() => onHoverMatch(currentFlatIndex)}
 						onKeyDown={undefined}
 					>
-						<span className="text-zinc-500 font-mono text-xs w-10 text-right shrink-0">{match.line}</span>
-						<span className="text-zinc-300 truncate">
+						<span className="text-search-text-muted font-mono text-xs w-10 text-right shrink-0">
+							{match.line}
+						</span>
+						<span className="text-search-text-detail truncate">
 							{highlightMatches(match.content, query, isRegex, caseSensitive, match.ranges)}
 						</span>
 					</div>

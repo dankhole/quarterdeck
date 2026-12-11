@@ -344,7 +344,9 @@ export function TaskStartAgentOnboardingCarousel({
 											!agent.installed && "opacity-50",
 										)}
 									>
-										{activeAgentId === agent.id ? <Check size={12} className="text-white" /> : null}
+										{activeAgentId === agent.id ? (
+											<Check size={12} className="text-accent-foreground" />
+										) : null}
 									</span>
 									<span className="text-[13px] text-text-primary">{agent.label}</span>
 								</span>

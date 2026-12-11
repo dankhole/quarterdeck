@@ -3,6 +3,7 @@ import { ExternalLink, Settings } from "lucide-react";
 import { type ReactElement, type ReactNode, useCallback, useRef, useState } from "react";
 import { showAppToast } from "@/components/app-toaster";
 import { HarnessSection } from "@/components/settings/agent-section";
+import { AppearanceSection } from "@/components/settings/appearance-section";
 import { CodeNavigationSection } from "@/components/settings/code-navigation-section";
 import { DesktopEnvironmentSection } from "@/components/settings/desktop-environment-section";
 import { AiFeaturesSection, NotificationsSection, TerminalSection } from "@/components/settings/display-sections";
@@ -85,6 +86,12 @@ function SettingsDialogSession({
 	const openerRef = useRef<HTMLElement | null>(null);
 	const groups = getSettingsNavigationGroups(projectName);
 	const category = getSettingsCategory(selectedCategory);
+	const isAppearance = selectedCategory === "appearance";
+	const categoryDescription =
+		category.description ??
+		(category.scope === "project" && !projectId
+			? "Select a project to edit its settings. All-project settings remain available."
+			: getSettingsScopeDescription(category.scope, projectName));
 	const destinationError = !projectId
 		? null
 		: !project
@@ -101,6 +108,7 @@ function SettingsDialogSession({
 	const controlsDisabled = isLoading || isSaving || config === null || destinationError !== null;
 	const canEditProject = Boolean(project && config?.projectConfigPath && destinationError === null);
 	const { fields, setField, hasUnsavedChanges, changedScopes } = useSettingsForm(config, true);
+	const showRuntimeStatus = !isAppearance || hasUnsavedChanges;
 	useDesktopDraftProtection("Settings", hasUnsavedChanges || isSaving);
 
 	const selectCategory = (next: SettingsCategoryId) => {
@@ -178,6 +186,7 @@ function SettingsDialogSession({
 		) : (
 			<ProjectSettingsEmptyState projectId={projectId} reason={destinationError} />
 		),
+		appearance: <AppearanceSection />,
 		"runtime-environment": <DesktopEnvironmentSection open />,
 		diagnostics: (
 			<>
@@ -217,7 +226,7 @@ function SettingsDialogSession({
 			contentStyle={{ maxWidth: "1060px", height: "min(760px, 90dvh)", maxHeight: "90dvh" }}
 		>
 			<DialogHeader title="Settings" icon={<Settings size={16} />} />
-			{blockingError ? (
+			{blockingError && showRuntimeStatus ? (
 				<div className="shrink-0 border-b border-border px-4 py-2 text-sm leading-5">
 					<p role="alert" className="m-0 text-status-red">
 						{blockingError}
@@ -291,11 +300,7 @@ function SettingsDialogSession({
 						<h2 id="settings-category-heading" className="m-0 text-xl font-semibold leading-7 text-text-primary">
 							{category.title}
 						</h2>
-						<p className="mt-1 mb-0 text-sm leading-6 text-text-secondary">
-							{category.scope === "project" && !projectId
-								? "Select a project to edit its settings. All-project settings remain available."
-								: getSettingsScopeDescription(category.scope, projectName)}
-						</p>
+						<p className="mt-1 mb-0 text-sm leading-6 text-text-secondary">{categoryDescription}</p>
 						<div className="mt-1 flex flex-wrap items-start gap-x-4 gap-y-1">
 							{category.scope === "project" && project?.path ? (
 								<details className="min-w-0 max-w-full text-xs leading-5 text-text-secondary">
@@ -322,12 +327,12 @@ function SettingsDialogSession({
 							) : null}
 						</div>
 					</header>
-					{isLoading ? (
+					{isLoading && showRuntimeStatus ? (
 						<p role="status" className="text-sm text-text-secondary">
 							Loading settings…
 						</p>
 					) : null}
-					{scopeChanged ? (
+					{scopeChanged && showRuntimeStatus ? (
 						<p
 							role="status"
 							className="mb-4 rounded-md border border-status-orange/40 p-3 text-sm leading-6 text-text-primary"

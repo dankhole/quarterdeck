@@ -15,7 +15,9 @@
 - Only use inline `style={{}}` for truly dynamic values (colors from props/variables, computed positions from drag-and-drop, runtime-dependent dimensions).
 - The design system tokens are defined in `src/styles/theme.css` inside `@theme { ... }`; `globals.css` is the stylesheet import entry point. Use Tailwind utilities that reference them: `bg-surface-0`, `text-text-primary`, `border-border`, etc.
 
-## Design tokens (defined in src/styles/theme.css @theme)
+## Design tokens (default palette)
+
+The values below are for the original Quarterdeck palette. Use the semantic names so each preset can supply its own values.
 
 - Surface hierarchy: `surface-0` (#1F2428, app bg / columns), `surface-1` (#24292E, navbar / project col / raised), `surface-2` (#2D3339, cards/inputs), `surface-3` (#353C43, hover), `surface-4` (#3E464E, pressed/scrollbars)
 - Borders: `border` (#30363D, default), `border-bright` (#444C56, more visible), `border-focus` (#0084FF, focus rings)
@@ -51,11 +53,12 @@
 
 Task and home checkout confirmations, cherry-pick landing confirmations, and eligible trash worktree notices always appear. Do not add suppression preferences or “don’t show again” controls.
 
-## Dark theme
+## Dark themes
 
-- The app is always in dark theme. Colors are set via CSS custom properties in `src/styles/theme.css`.
-- Surface hierarchy: `bg-surface-0` (app background) -> `bg-surface-1` (raised panels) -> `bg-surface-2` (cards/inputs) -> `bg-surface-3` (hover) -> `bg-surface-4` (pressed).
-- Do NOT use Blueprint, Tailwind's light-mode defaults, or any `dark:` prefix. The theme is always dark.
+- Workspace and Compare windows use the same semantic CSS tokens from `src/styles/theme.css`. The original Quarterdeck palette defines the defaults; the catalog in `src/theme/theme-catalog.ts` matches the other palette IDs to document-root overrides. Shared styles for the alternate presets should read tokens, not name an individual preset. Add new palettes to the catalog and stylesheet, and check contrast in the actual controls, search results, and Git diffs.
+- Surface hierarchy: `bg-surface-0` (app background) -> `bg-surface-1` (raised panels) -> `bg-surface-2` (cards/inputs) -> `bg-surface-3` (hover) -> `bg-surface-4` (pressed). Pair filled controls with their designated foreground: `bg-action-primary` with `text-accent-foreground`, `bg-selection` with `text-selection-foreground`, and `bg-status-red` with `text-status-red-foreground`.
+- The renderer reads the desktop profile's theme preference before mounting. This is not a project setting or a runtime config field. The terminal renderer, native startup and recovery screens, and standalone Markdown editor do not follow it.
+- All presets are dark. Do not use Blueprint, Tailwind's light-mode defaults, or the `dark:` prefix.
 
 ## Hooks architecture
 
