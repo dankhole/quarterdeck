@@ -29,6 +29,12 @@ export const preloadBuildOptions = {
 	format: "cjs",
 };
 
+export const markdownPreloadBuildOptions = {
+	...preloadBuildOptions,
+	entryPoints: ["src/markdown-preload.ts"],
+	outfile: "dist/markdown-preload.cjs",
+};
+
 export const npmUpdateWorkerBuildOptions = {
 	...shared,
 	external: [],

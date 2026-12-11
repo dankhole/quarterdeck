@@ -1,0 +1,10 @@
+@import "tailwindcss" source(none);
+@import "../styles/theme.css";
+@import "../styles/base.css";
+@import "../styles/markdown.css";
+@import "../styles/syntax-highlighting.css";
+
+@source "./";
+@source "../components/editor/source-editor-core.tsx";
+@source "../components/shared/markdown-preview.tsx";
+@source "../components/ui";

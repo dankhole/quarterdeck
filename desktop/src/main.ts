@@ -43,10 +43,12 @@ import { type DesktopInstallationPreflight, preflightDesktopInstallation } from 
 import { showInstallationProgress } from "./installation-progress.js";
 import { type DesktopLaunchConfig, readDesktopLaunchConfig, validateDesktopLaunchRequest } from "./launch-config.js";
 import type { DesktopLaunchEnvironmentResult } from "./launch-environment.js";
+import { MarkdownOpenRequests } from "./markdown-open-requests.js";
+import { DesktopMarkdownWindows } from "./markdown-windows.js";
 import { desktopMenuTemplate } from "./native-menus.js";
 import { DesktopNotifications } from "./notifications.js";
 import { proxyRuntimeRequest } from "./protocol-proxy.js";
-import { DesktopQuitCoordinator, type DesktopQuitReason } from "./quit-coordinator.js";
+import { DesktopQuitCoordinator } from "./quit-coordinator.js";
 import {
 	type ApprovedRenderer,
 	DESKTOP_BOOTSTRAP_CHANNEL,
@@ -75,11 +77,20 @@ import {
 import { type DesktopSurface, startupSurface } from "./startup-surface.js";
 import { DESKTOP_RELEASE_NOTES_URL, DesktopUpdateController } from "./update-controller.js";
 import { installDesktopUpdateIpc } from "./update-ipc.js";
-import { installWindowState, readWindowState, restoreWindowState } from "./window-state.js";
+import { bindWindowState } from "./window-state.js";
 
 // Electron's ordinary fs treats app.asar as a virtual directory; package identity
 // must read the archive's actual bytes without changing process-wide ASAR policy.
 const readDesktopArchive = promisify(originalFs.readFile);
+
+const markdownOpens = new MarkdownOpenRequests();
+// Finder can deliver its first Apple event before Electron's ready event or installation preflight.
+if (process.platform === "darwin") {
+	app.on("open-file", (event, path) => {
+		event.preventDefault();
+		markdownOpens.accept(path);
+	});
+}
 
 protocol.registerSchemesAsPrivileged([
 	{
@@ -110,6 +121,9 @@ async function launchDesktop(
 	let renderer: ApprovedRenderer | null = null;
 	const rendererRegistry = new DesktopRendererRegistry(() => renderer);
 	let compareWindows: DesktopCompareWindows | null = null;
+	let markdownWindows: DesktopMarkdownWindows | null = null;
+	let showInitialBoard: (() => void) | undefined;
+	let quitRequestPending = false;
 	let supervisor: RuntimeSupervisor | null = null;
 	let commands: DesktopRendererCommands | null = null;
 	let coordinator: DesktopQuitCoordinator | null = null;
@@ -170,12 +184,16 @@ async function launchDesktop(
 		}
 	};
 	const restoreWindow = (): void => {
+		if (!quitRequestPending && !shutdownConfirmed) showInitialBoard?.();
 		if (showWindow) {
 			restoreDesktopWindow(renderer);
 			record({ kind: "lifecycle", action: "window_restored" });
 		}
 	};
-	const dialogs = new DesktopDialogs(getWindow, launch.synthetic);
+	const dialogs = new DesktopDialogs(getWindow, launch.synthetic, () => {
+		const focused = BrowserWindow.getFocusedWindow();
+		return markdownWindows?.isDocumentWindow(focused) ? focused : getWindow();
+	});
 	const checkInstallationForRuntimeWork = async (): Promise<boolean> => {
 		if (!installation) return true;
 		try {
@@ -211,6 +229,7 @@ async function launchDesktop(
 				!refreshing &&
 				!recovering &&
 				!updates?.isBusy() &&
+				!quitRequestPending &&
 				!shutdownConfirmed,
 		);
 	const canUpdate = (): boolean =>
@@ -227,6 +246,7 @@ async function launchDesktop(
 				!supervisor?.isRecoveryRunning() &&
 				!coordinator.isPending() &&
 				!coordinator.isNormalQuitPending() &&
+				!quitRequestPending &&
 				!shutdownConfirmed,
 		);
 	const connectedProduct = (): boolean => productReady() && renderer?.generation === selection.get()?.generation;
@@ -273,11 +293,25 @@ async function launchDesktop(
 	});
 	const rebuildMenu = (): void => {
 		const update = updates?.getSnapshot();
+		const documentFocused = markdownWindows?.isDocumentWindow(BrowserWindow.getFocusedWindow()) ?? false;
 		Menu.setApplicationMenu(
 			Menu.buildFromTemplate(
 				desktopMenuTemplate({
 					appName: app.getName(),
 					productReady: productReady(),
+					markdown: markdownWindows
+						? {
+								focused: documentFocused,
+								newDocument: () => {
+									void markdownWindows?.newDocument();
+								},
+								openDocument: () => {
+									void markdownWindows?.chooseOpen();
+								},
+								dispatch: (command) => markdownWindows?.dispatch(command),
+								showBoard: restoreWindow,
+							}
+						: undefined,
 					availableCommands: commands?.availability()?.commands ?? [],
 					runtimeConnected:
 						connectedProduct() &&
@@ -294,7 +328,8 @@ async function launchDesktop(
 									? "Checking for Updates…"
 									: "Check for Updates…",
 					dispatch: (command) => {
-						if (productReady()) commands?.dispatch(command);
+						if (productReady() && !markdownWindows?.isDocumentWindow(BrowserWindow.getFocusedWindow()))
+							commands?.dispatch(command);
 					},
 					showUpdateGuidance: () => {
 						void updates?.request(update?.phase === "available" ? "details" : "check");
@@ -720,28 +755,38 @@ async function launchDesktop(
 			rebuildMenu();
 		}
 	};
-	const requestQuit = async (reason: DesktopQuitReason): Promise<boolean> => {
-		if (!coordinator || stopping || updates?.isBusy()) return false;
+	const requestQuit = async (): Promise<boolean> => {
+		if (!coordinator || stopping || quitRequestPending || updates?.isBusy()) return false;
 		// Provisional navigation temporarily clears document authority; no lifecycle action may use that gap.
 		if (recovering || supervisor?.isRecoveryRunning()) return false;
 		if (navigating || reloading || ((refreshing || starting) && loadedGeneration !== null)) {
 			await dialogs.inform("frontend_unavailable");
 			return false;
 		}
-		record({ kind: "shutdown", phase: "requested", intent: reason === "restart" ? "retry" : reason });
-		const result = await coordinator.request(reason);
-		if (result.kind === "cancelled") {
-			if (reason === "quit") coordinator.cancelNormalQuit();
-			record({ kind: "shutdown", phase: "cancelled", intent: reason === "restart" ? "retry" : reason });
-			restoreWindow();
-			return false;
+		quitRequestPending = true;
+		try {
+			if (markdownWindows && !(await markdownWindows.beginQuit())) return false;
+			// The document prompt can run while the board is finishing a navigation or recovery.
+			if (stopping || recovering || supervisor?.isRecoveryRunning() || navigating || reloading) return false;
+			record({ kind: "shutdown", phase: "requested", intent: "quit" });
+			const result = await coordinator.request("quit");
+			if (result.kind === "cancelled") {
+				coordinator.cancelNormalQuit();
+				record({ kind: "shutdown", phase: "cancelled", intent: "quit" });
+				// Markdown cancellation returns earlier. The board may now be showing a blocked draft review.
+				restoreWindow();
+				return false;
+			}
+			stopping = true;
+			await clearRuntime();
+			markdownWindows?.commitQuit();
+			shutdownConfirmed = true;
+			rebuildMenu();
+			return true;
+		} finally {
+			if (!shutdownConfirmed) markdownWindows?.cancelQuit();
+			quitRequestPending = false;
 		}
-		stopping = true;
-		await clearRuntime();
-		shutdownConfirmed = true;
-		rebuildMenu();
-		// Runtime restart still requires confirmed cleanup.
-		return reason === "quit" || result.kind === "clean";
 	};
 
 	app.on("second-instance", (_event, _args, _cwd, additionalData: unknown) => {
@@ -771,14 +816,19 @@ async function launchDesktop(
 				});
 		})().catch(() => undefined);
 	});
-	app.on("activate", () => {
+	app.on("activate", (_event, hasVisibleWindows) => {
 		record({ kind: "lifecycle", action: "activate" });
-		restoreWindow();
+		if (
+			!markdownOpens.hasPending() &&
+			!(hasVisibleWindows && markdownWindows?.hasVisibleDocuments()) &&
+			!markdownWindows?.isDocumentWindow(BrowserWindow.getFocusedWindow())
+		)
+			restoreWindow();
 	});
 	app.on("before-quit", (event) => {
 		if (shutdownConfirmed) return;
 		event.preventDefault();
-		void requestQuit("quit")
+		void requestQuit()
 			.then((allowed) => {
 				if (allowed) app.quit();
 			})
@@ -840,6 +890,19 @@ async function launchDesktop(
 		getRenderer: () => renderer,
 		choosePath: (request) => dialogs.chooseDraftPath(request),
 	});
+	const documentLaunch = process.platform === "darwin" && markdownOpens.hasPending() && !launch.request;
+	if (process.platform === "darwin") {
+		markdownWindows = new DesktopMarkdownWindows({
+			ipc: ipcMain,
+			session: session.fromPartition("quarterdeck-markdown"),
+			assetsPath: join(import.meta.dirname, "markdown"),
+			preloadPath: join(import.meta.dirname, "markdown-preload.cjs"),
+			showWindow,
+			synthetic: launch.synthetic,
+			syntheticRoot: launch.lab?.tempRoot,
+			onFocusChanged: rebuildMenu,
+		});
+	}
 	const createWindow = (): void => {
 		const launcher =
 			process.platform === "win32" && installation ? join(installation.appPath, "Quarterdeck.exe") : null;
@@ -847,7 +910,7 @@ async function launchDesktop(
 			partition,
 			preloadPath: join(import.meta.dirname, "preload.cjs"),
 			isSynthetic: launch.synthetic,
-			showWindow,
+			showWindow: showWindow && !documentLaunch,
 			...(launcher && {
 				windowsAppDetails: {
 					appId: desktopApplicationBundleId,
@@ -933,10 +996,11 @@ async function launchDesktop(
 		});
 		const window = getWindow();
 		if (window) {
-			const path = join(launch.userDataPath, "window-state.json");
-			restoreWindowState(window, readWindowState(path));
-			installWindowState(window, path);
-			window.on("focus", () => notifications?.refreshFocus());
+			bindWindowState(window, join(launch.userDataPath, "window-state.json"), { deferUntilShown: documentLaunch });
+			window.on("focus", () => {
+				notifications?.refreshFocus();
+				if (markdownWindows) rebuildMenu();
+			});
 			window.on("blur", () => notifications?.refreshFocus());
 			window.on("hide", () => {
 				record({ kind: "lifecycle", action: "window_hidden" });
@@ -1012,13 +1076,16 @@ async function launchDesktop(
 		getEnvironment: () => executableEnvironment,
 		canTransition: canUpdate,
 		requestQuit: async (authorize) => {
-			if (!coordinator || !canUpdate()) return { kind: "cancelled" };
+			if (!coordinator || !canUpdate() || (markdownWindows && !(await markdownWindows.beginQuit())))
+				return { kind: "cancelled" };
+			if (!canUpdate()) return { kind: "cancelled" };
 			record({ kind: "shutdown", phase: "requested", intent: "update" });
 			const result = await coordinator.request("update", authorize);
 			if (result.kind === "clean") await clearRuntime();
 			return result;
 		},
 		onCancelledQuit: () => {
+			markdownWindows?.cancelQuit();
 			// Clean shutdown can precede a cancelled final seal or commit. Keep runtime recovery reachable.
 			if (runtimeIdentity && !supervisor?.isRunning() && loadedGeneration) {
 				surface = "runtime_failed";
@@ -1030,9 +1097,10 @@ async function launchDesktop(
 				/* A retired document cannot prevent runtime recovery. */
 			}
 			record({ kind: "shutdown", phase: "cancelled", intent: "update" });
-			restoreWindow();
+			if (!markdownWindows?.isDocumentWindow(BrowserWindow.getFocusedWindow())) restoreWindow();
 		},
 		quit: () => {
+			markdownWindows?.commitQuit();
 			shutdownConfirmed = true;
 			app.quit();
 		},
@@ -1052,6 +1120,7 @@ async function launchDesktop(
 		controller: environmentController,
 	});
 	app.once("will-quit", () => {
+		markdownWindows?.dispose();
 		compareWindows?.dispose();
 		updates?.dispose();
 		disposeUpdateIpc();
@@ -1064,9 +1133,34 @@ async function launchDesktop(
 	});
 	powerMonitor.on("suspend", () => record({ kind: "lifecycle", action: "sleep" }));
 	powerMonitor.on("resume", () => record({ kind: "lifecycle", action: "wake" }));
-	await showSurface("starting");
+	// A cold Finder open can edit and quit without booting a project runtime. If the user
+	// asks for the board (or a CLI launch arrives), continue through its existing startup.
+	const initialBoard = documentLaunch
+		? new Promise<void>((show) => {
+				showInitialBoard = show;
+			})
+		: null;
+	if (markdownWindows) {
+		const documents = markdownWindows;
+		let revealBoardIfOpenFails = documentLaunch;
+		markdownOpens.attach(
+			(path) => documents.open(path),
+			() => {
+				if (revealBoardIfOpenFails && !documents.hasDocuments() && !quitRequestPending && !shutdownConfirmed)
+					restoreWindow();
+				revealBoardIfOpenFails = false;
+			},
+		);
+	}
+	if (initialBoard) {
+		rebuildMenu();
+		await initialBoard;
+		showInitialBoard = undefined;
+	}
 	if (stopping || shutdownConfirmed) return;
 	try {
+		await showSurface("starting");
+		if (stopping || shutdownConfirmed) return;
 		preparation = (async () => {
 			diagnostics = await createDesktopDiagnostics({
 				stateHome: launch.stateHome,
@@ -1166,8 +1260,11 @@ async function launchDesktop(
 		preparation = null;
 		record({ kind: "startup", phase: "failed", failureCode: "bundle_invalid" });
 		if (!stopping && !shutdownConfirmed) {
-			await getDiagnostics()?.markFailed();
-			await showSurface("startup_failed");
+			await getDiagnostics()
+				?.markFailed()
+				.catch(() => undefined);
+			// A failed board renderer must not tear down live standalone editors.
+			await showSurface("startup_failed").catch(() => undefined);
 		}
 	} finally {
 		updateController.start();

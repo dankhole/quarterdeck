@@ -4,6 +4,7 @@
 @import "./base.css";
 @import "./board.css";
 @import "./diff.css";
+@import "./syntax-highlighting.css";
 @import "./markdown.css";
 @import "./components.css";
 @import "./animations.css";

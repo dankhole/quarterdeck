@@ -77,9 +77,9 @@ function getPathBasename(path: string): string {
 
 export function resolvePrismLanguageByAlias(alias: string): string | null {
 	const lower = alias.toLowerCase();
-	if (Prism.languages[lower]) return lower;
-	const mapped = PRISM_LANGUAGE_BY_EXTENSION[lower];
-	if (mapped && Prism.languages[mapped]) return mapped;
+	if (resolvePrismGrammar(lower)) return lower;
+	const mapped = Object.hasOwn(PRISM_LANGUAGE_BY_EXTENSION, lower) ? PRISM_LANGUAGE_BY_EXTENSION[lower] : null;
+	if (mapped && resolvePrismGrammar(mapped)) return mapped;
 	return null;
 }
 
@@ -96,10 +96,9 @@ export function resolvePrismLanguage(path: string): string | null {
 }
 
 export function resolvePrismGrammar(language: string | null): Prism.Grammar | null {
-	if (!language) {
-		return null;
-	}
-	return Prism.languages[language] ?? null;
+	if (!language || !Object.hasOwn(Prism.languages, language)) return null;
+	const grammar = Prism.languages[language];
+	return grammar && typeof grammar === "object" ? grammar : null;
 }
 
 export function getHighlightedLineHtml(

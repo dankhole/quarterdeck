@@ -7,6 +7,43 @@ function items(template: MenuItemConstructorOptions[]): MenuItemConstructorOptio
 }
 
 describe("native menus", () => {
+	it("routes Markdown commands independently of project readiness and only enables Save for a document", () => {
+		const markdown = {
+			focused: true,
+			newDocument: vi.fn(),
+			openDocument: vi.fn(),
+			dispatch: vi.fn(),
+			showBoard: vi.fn(),
+		};
+		const actions = {
+			platform: "darwin" as const,
+			appName: "Quarterdeck",
+			productReady: false,
+			updateGuidanceAvailable: false,
+			dispatch: vi.fn(),
+			showUpdateGuidance: vi.fn(),
+			reloadWindow: vi.fn(),
+			markdown,
+		};
+		const get = (id: string) => items(desktopMenuTemplate(actions)).find((item) => item.id === id);
+		expect(get("desktop.markdownNew")).toMatchObject({ accelerator: "Cmd+N" });
+		expect(get("desktop.markdownOpen")).toMatchObject({ accelerator: "Cmd+Shift+O" });
+		const save = get("desktop.markdownSave");
+		expect(save).toMatchObject({ accelerator: "Cmd+S", enabled: true });
+		save?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
+		expect(markdown.dispatch).toHaveBeenCalledExactlyOnceWith("save");
+		const saveAs = get("desktop.markdownSaveAs");
+		expect(saveAs).toMatchObject({ accelerator: "Cmd+Shift+S", enabled: true });
+		saveAs?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
+		expect(markdown.dispatch).toHaveBeenLastCalledWith("save-as");
+		expect(get("desktop.showBoard")?.click).toBe(markdown.showBoard);
+		markdown.focused = false;
+		expect(get("desktop.markdownSave")?.enabled).toBe(false);
+		expect(
+			items(desktopMenuTemplate({ ...actions, platform: "win32" })).some((item) => item.id?.includes("markdown")),
+		).toBe(false);
+	});
+
 	it("keeps Select All in the Windows menu but leaves Ctrl+A to the focused renderer", () => {
 		const actions = {
 			appName: "Quarterdeck",

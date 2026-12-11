@@ -24,6 +24,7 @@ import { prepareDesktopLabFixture } from "./desktop-fixture";
 import { waitForDesktopHelperExit } from "./desktop-helper-exit";
 import { exerciseDesktopMainLoss } from "./desktop-main-loss-scenario";
 import { exerciseDesktopManualShells, validateDesktopManualShellSelection } from "./desktop-manual-shells";
+import { exerciseDesktopMarkdown, validateDesktopMarkdownSelection } from "./desktop-markdown";
 import { DesktopNativeExperienceError, exerciseDesktopNativeExperience } from "./desktop-native-experience";
 import { exerciseDesktopNotifications, validateDesktopNotificationSelection } from "./desktop-notifications";
 import {
@@ -613,10 +614,12 @@ export async function runDesktopSmoke(options: {
 	npmLaunch?: boolean;
 	manualShells?: boolean;
 	compareWindow?: boolean;
+	markdownDocument?: boolean;
 	notifications?: boolean;
 	reviewTask?: boolean;
 	agentMode?: DesktopAgentMode;
 }): Promise<{ runId: string; manifestPath: string; artifactDir: string }> {
+	if (options.markdownDocument) validateDesktopMarkdownSelection(options);
 	if (!["darwin", "win32"].includes(process.platform))
 		throw new Error("Packaged desktop smoke requires macOS or Windows.");
 	if (process.platform === "win32" && options.agentMode === "real-codex")
@@ -758,6 +761,9 @@ export async function runDesktopSmoke(options: {
 			await driver.inspect("completed");
 		} else if (options.compareWindow) {
 			await exerciseDesktopCompareWindow(page, driver);
+			await driver.inspect("completed");
+		} else if (options.markdownDocument) {
+			await exerciseDesktopMarkdown(page, driver);
 			await driver.inspect("completed");
 		} else if (options.manualShells) {
 			await exerciseDesktopManualShells(page, driver);

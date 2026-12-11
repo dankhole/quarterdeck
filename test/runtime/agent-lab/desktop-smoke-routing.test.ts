@@ -6,6 +6,8 @@ import type * as compareWindowModule from "../../../scripts/agent-lab/desktop-co
 import { exerciseDesktopCompareWindow } from "../../../scripts/agent-lab/desktop-compare-window";
 import { type DesktopLabFixture, prepareDesktopLabFixture } from "../../../scripts/agent-lab/desktop-fixture";
 import { exerciseDesktopMainLoss } from "../../../scripts/agent-lab/desktop-main-loss-scenario";
+import type * as markdownModule from "../../../scripts/agent-lab/desktop-markdown";
+import { exerciseDesktopMarkdown } from "../../../scripts/agent-lab/desktop-markdown";
 import { exercisePackagedDesktopPerformance } from "../../../scripts/agent-lab/desktop-performance-run";
 import {
 	exerciseDesktopRendererRecovery,
@@ -85,6 +87,10 @@ vi.mock("../../../scripts/agent-lab/desktop-renderer-recovery", () => ({
 	exerciseDesktopRendererRecovery: vi.fn(),
 }));
 vi.mock("../../../scripts/agent-lab/desktop-main-loss-scenario", () => ({ exerciseDesktopMainLoss: vi.fn() }));
+vi.mock("../../../scripts/agent-lab/desktop-markdown", async (importOriginal) => ({
+	...(await importOriginal<typeof markdownModule>()),
+	exerciseDesktopMarkdown: vi.fn(async () => {}),
+}));
 vi.mock("../../../scripts/agent-lab/desktop-performance-run", () => ({
 	exercisePackagedDesktopPerformance: vi.fn(async () => {}),
 }));
@@ -175,6 +181,14 @@ describe.skipIf(process.platform !== "win32")("Windows real-provider admission",
 		);
 		expect(prepareDesktopLabFixture).not.toHaveBeenCalled();
 	});
+});
+
+it.skipIf(process.platform === "darwin")("refuses the macOS Markdown scenario before preparing a fixture", async () => {
+	vi.mocked(prepareDesktopLabFixture).mockClear();
+	await expect(runDesktopSmoke({ appPath: "unused", markdownDocument: true, includeAgent: false })).rejects.toThrow(
+		"Markdown document checks require macOS",
+	);
+	expect(prepareDesktopLabFixture).not.toHaveBeenCalled();
 });
 
 describe.skipIf(process.platform !== "darwin")("packaged scenario routing", () => {
@@ -300,6 +314,28 @@ describe.skipIf(process.platform !== "darwin")("packaged scenario routing", () =
 		expect(prepareDesktopLabFixture).not.toHaveBeenCalled();
 		expect(mocks.driver.launch).not.toHaveBeenCalled();
 	});
+
+	it("runs only the standalone Markdown scenario before normal cleanup", async () => {
+		await runDesktopSmoke({ appPath: fixture.manifest.appPath, markdownDocument: true, includeAgent: false });
+		expect(exerciseDesktopMarkdown).toHaveBeenCalledExactlyOnceWith(mocks.page, expect.objectContaining({ fixture }));
+		expect(mocks.driver.inspect.mock.calls).toEqual([["ready"], ["completed"]]);
+		expect(mocks.driver.stop).toHaveBeenCalledExactlyOnceWith(undefined);
+		expect(proveDesktopSecondLaunch).not.toHaveBeenCalled();
+		expect(exerciseDesktopRendererRecovery).not.toHaveBeenCalled();
+	});
+
+	it.each([{ includeAgent: undefined }, { showWindow: true }, { compareWindow: true }, { reviewTask: true }])(
+		"refuses conflicting Markdown selection before creating a fixture: %j",
+		async (options) => {
+			await expect(
+				runDesktopSmoke({ appPath: "unused", markdownDocument: true, includeAgent: false, ...options }),
+			).rejects.toThrow(
+				"Markdown document checks require macOS, --no-agent, a hidden window, and no other scenario.",
+			);
+			expect(prepareDesktopLabFixture).not.toHaveBeenCalled();
+			expect(mocks.driver.launch).not.toHaveBeenCalled();
+		},
+	);
 
 	it("retains normal cleanup ownership when the Compare scenario fails", async () => {
 		const failure = new Error("Compare isolation proof failed");

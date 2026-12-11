@@ -5,6 +5,13 @@ export interface DesktopMenuActions {
 	platform?: NodeJS.Platform;
 	appName: string;
 	productReady: boolean;
+	markdown?: {
+		focused: boolean;
+		newDocument: () => void;
+		openDocument: () => void;
+		dispatch: (command: "save" | "save-as") => void;
+		showBoard: () => void;
+	};
 	availableCommands?: readonly DesktopAppCommand["command"][];
 	runtimeConnected?: boolean;
 	updateGuidanceAvailable: boolean;
@@ -21,6 +28,39 @@ export interface DesktopMenuActions {
 /** Native accelerators emit one typed product command; shared UI handlers retain enablement policy. */
 export function desktopMenuTemplate(actions: DesktopMenuActions): MenuItemConstructorOptions[] {
 	const mac = (actions.platform ?? process.platform) === "darwin";
+	const markdown = mac ? actions.markdown : undefined;
+	const productCommandsReady = actions.productReady && !markdown?.focused;
+	const markdownFileItems: MenuItemConstructorOptions[] = markdown
+		? [
+				{
+					id: "desktop.markdownNew",
+					label: "New Markdown Document",
+					accelerator: "Cmd+N",
+					click: markdown.newDocument,
+				},
+				{
+					id: "desktop.markdownOpen",
+					label: "Open Markdown…",
+					accelerator: "Cmd+Shift+O",
+					click: markdown.openDocument,
+				},
+				{
+					id: "desktop.markdownSave",
+					label: "Save Markdown",
+					accelerator: markdown.focused ? "Cmd+S" : undefined,
+					enabled: markdown.focused,
+					click: () => markdown.dispatch("save"),
+				},
+				{
+					id: "desktop.markdownSaveAs",
+					label: "Save Markdown As…",
+					accelerator: markdown.focused ? "Cmd+Shift+S" : undefined,
+					enabled: markdown.focused,
+					click: () => markdown.dispatch("save-as"),
+				},
+				{ type: "separator" },
+			]
+		: [];
 	const command = (
 		id: string,
 		label: string,
@@ -30,7 +70,7 @@ export function desktopMenuTemplate(actions: DesktopMenuActions): MenuItemConstr
 		id,
 		label,
 		accelerator,
-		enabled: actions.productReady && actions.availableCommands?.includes(value) === true,
+		enabled: productCommandsReady && actions.availableCommands?.includes(value) === true,
 		click: () => actions.dispatch(value),
 	});
 	const template: MenuItemConstructorOptions[] = [
@@ -63,6 +103,7 @@ export function desktopMenuTemplate(actions: DesktopMenuActions): MenuItemConstr
 				command("desktop.addProject", "Add Project…", "open-project", "Cmd+O"),
 				command("desktop.newTask", "New Task…", "new-task", "Alt+C"),
 				{ type: "separator" },
+				...markdownFileItems,
 				{
 					id: "desktop.restartRuntime",
 					label: "Restart Runtime…",
@@ -89,6 +130,9 @@ export function desktopMenuTemplate(actions: DesktopMenuActions): MenuItemConstr
 		{
 			label: "View",
 			submenu: [
+				...(markdown
+					? [{ id: "desktop.showBoard", label: "Show Quarterdeck Board", click: markdown.showBoard }]
+					: []),
 				command("desktop.home", "Home", "home"),
 				command("desktop.files", "Files", "files"),
 				command("desktop.git", "Git", "git"),
@@ -102,7 +146,7 @@ export function desktopMenuTemplate(actions: DesktopMenuActions): MenuItemConstr
 					id: "desktop.reload",
 					label: "Reload Window",
 					accelerator: "Cmd+R",
-					enabled: actions.productReady && actions.runtimeConnected === true,
+					enabled: productCommandsReady && actions.runtimeConnected === true,
 					click: actions.reloadWindow,
 				},
 				{ type: "separator" },

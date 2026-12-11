@@ -2,7 +2,7 @@ import { readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { type BrowserWindow, screen } from "electron";
 import { clampWindowBounds, type DesktopWindowState, parseWindowState } from "./window-geometry.js";
 
-export function readWindowState(path: string): DesktopWindowState | null {
+function readWindowState(path: string): DesktopWindowState | null {
 	try {
 		if (statSync(path).size > 8192) return null;
 		return parseWindowState(JSON.parse(readFileSync(path, "utf8")) as unknown);
@@ -11,7 +11,7 @@ export function readWindowState(path: string): DesktopWindowState | null {
 	}
 }
 
-export function restoreWindowState(window: BrowserWindow, state: DesktopWindowState | null): void {
+function restoreWindowState(window: BrowserWindow, state: DesktopWindowState | null): void {
 	if (!state) return;
 	window.setBounds(
 		clampWindowBounds(
@@ -25,7 +25,7 @@ export function restoreWindowState(window: BrowserWindow, state: DesktopWindowSt
 }
 
 /** Capture normal geometry, and persist only when hiding/quitting instead of on every drag event. */
-export function installWindowState(window: BrowserWindow, path: string): () => void {
+function installWindowState(window: BrowserWindow, path: string): void {
 	const save = (): void => {
 		if (window.isDestroyed()) return;
 		const state: DesktopWindowState = {
@@ -59,5 +59,15 @@ export function installWindowState(window: BrowserWindow, path: string): () => v
 		screen.off("display-removed", clamp);
 		screen.off("display-metrics-changed", clamp);
 	});
-	return save;
+}
+
+export function bindWindowState(window: BrowserWindow, path: string, { deferUntilShown = false } = {}): void {
+	const start = (): void => {
+		restoreWindowState(window, readWindowState(path));
+		installWindowState(window, path);
+	};
+	// Restoring maximized/fullscreen can show a hidden window. Do not restore or save
+	// board geometry until the user actually opens the board from a document launch.
+	if (deferUntilShown) window.once("show", start);
+	else start();
 }

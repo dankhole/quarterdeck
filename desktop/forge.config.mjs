@@ -57,7 +57,31 @@ export default {
 		// Match install-electron's cache and pinned checksums so packaging can reuse
 		// the verified archive without downloading it or a fresh checksum file again.
 		download: { cacheRoot: process.env.electron_config_cache, checksums: electronChecksums },
-		extendInfo: { LSMinimumSystemVersion: desktopPackage.quarterdeckDesktop.minimumMacOSVersion },
+		...(!windows && {
+			extendInfo: {
+				LSMinimumSystemVersion: desktopPackage.quarterdeckDesktop.minimumMacOSVersion,
+				CFBundleDocumentTypes: [
+					{
+						CFBundleTypeName: "Markdown Document",
+						CFBundleTypeRole: "Editor",
+						LSHandlerRank: "Alternate",
+						LSItemContentTypes: ["net.daringfireball.markdown"],
+						CFBundleTypeExtensions: ["md", "markdown"],
+					},
+				],
+				UTImportedTypeDeclarations: [
+					{
+						UTTypeIdentifier: "net.daringfireball.markdown",
+						UTTypeDescription: "Markdown Document",
+						UTTypeConformsTo: ["public.plain-text"],
+						UTTypeTagSpecification: {
+							"public.filename-extension": ["md", "markdown"],
+							"public.mime-type": ["text/markdown"],
+						},
+					},
+				],
+			},
+		}),
 		...(!windows && releaseSettings.distributionMode !== "local"
 			? {
 					osxSign: {

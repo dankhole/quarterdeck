@@ -268,6 +268,42 @@ export async function verifyRuntime(runtimePath) {
 	return manifest;
 }
 
+function verifyMarkdownEditor(appPath, resources) {
+	const plist = join(appPath, "Contents", "Info.plist");
+	const extractProperty = (key) =>
+		JSON.parse(
+			run("/usr/bin/plutil", ["-extract", key, "json", "-o", "-", plist], {
+				encoding: "utf8",
+				stdio: "pipe",
+			}).stdout,
+		);
+	const type = "net.daringfireball.markdown";
+	const suffixes = ["md", "markdown"];
+	const registrations = extractProperty("CFBundleDocumentTypes").filter(
+		(entry) =>
+			entry.LSItemContentTypes?.includes(type) ||
+			entry.CFBundleTypeExtensions?.some((extension) => suffixes.includes(extension.toLowerCase())),
+	);
+	const imported = extractProperty("UTImportedTypeDeclarations").find((entry) => entry.UTTypeIdentifier === type);
+	const extensions = imported?.UTTypeTagSpecification?.["public.filename-extension"];
+	if (
+		!registrations.some((entry) => entry.LSItemContentTypes?.includes(type)) ||
+		registrations.some((entry) => entry.CFBundleTypeRole !== "Editor" || entry.LSHandlerRank !== "Alternate") ||
+		!suffixes.every((extension) => extensions?.includes(extension))
+	)
+		throw new Error("The packaged app does not advertise the alternate Markdown editor association.");
+
+	const archive = join(resources, "app.asar");
+	const html = extractFile(archive, "dist/markdown/index.html").toString("utf8");
+	const script = /<script\b[^>]+src="(?:\.\/)?(assets\/[A-Za-z0-9_-]+\.js)"/u.exec(html)?.[1];
+	if (
+		!script ||
+		!extractFile(archive, `dist/markdown/${script}`).length ||
+		!extractFile(archive, "dist/markdown-preload.cjs").length
+	)
+		throw new Error("The packaged Markdown editor is missing its renderer or preload.");
+}
+
 export async function verifyApp(appPath) {
 	const windows = process.platform === "win32";
 	if (!windows && !appPath.endsWith(".app")) throw new Error("Pass the packaged .app path.");
@@ -314,6 +350,7 @@ export async function verifyApp(appPath) {
 			{ encoding: "utf8", stdio: "pipe" },
 		).stdout.trim();
 		if (appVersion !== manifest.version) throw new Error("Desktop shell and runtime product versions differ.");
+		verifyMarkdownEditor(appPath, resources);
 	}
 	const wire = await getCurrentFuseWire(windows ? join(appPath, "host", "Quarterdeck.exe") : appPath);
 	for (const [option, enabled] of [

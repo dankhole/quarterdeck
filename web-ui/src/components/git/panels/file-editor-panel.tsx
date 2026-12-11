@@ -15,10 +15,7 @@ import {
 	WrapText,
 	X,
 } from "lucide-react";
-import Prism from "prismjs";
-import { type FocusEvent, type HTMLAttributes, type ReactElement, type ReactNode, useCallback, useRef } from "react";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { type FocusEvent, type ReactElement, useCallback, useRef } from "react";
 
 import {
 	SourceEditor,
@@ -27,7 +24,7 @@ import {
 	type SourceEditorRange,
 } from "@/components/editor/source-editor";
 import { copyToClipboard } from "@/components/git/panels/context-menu-utils";
-import { resolvePrismGrammar, resolvePrismLanguageByAlias } from "@/components/shared/syntax-highlighting";
+import { MarkdownPreview } from "@/components/shared/markdown-preview";
 import { cn } from "@/components/ui/cn";
 import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
 import { AlertDialogDescription } from "@/components/ui/dialog";
@@ -42,32 +39,10 @@ import {
 import { LocalStorageKey } from "@/storage/local-storage-store";
 import { useBooleanLocalStorageValue } from "@/utils/react-use";
 
-const REMARK_PLUGINS = [remarkGfm];
-
 function isMarkdownFile(filePath: string): boolean {
 	const lower = filePath.toLowerCase();
 	return lower.endsWith(".md") || lower.endsWith(".markdown") || lower.endsWith(".mdx");
 }
-
-function MarkdownCodeBlock({
-	className,
-	children,
-}: HTMLAttributes<HTMLElement> & { children?: ReactNode }): ReactElement {
-	const match = /language-(\w+)/.exec(className ?? "");
-	if (!match) {
-		return <code className={className}>{children}</code>;
-	}
-	const language = resolvePrismLanguageByAlias(match[1]!);
-	const grammar = resolvePrismGrammar(language);
-	if (!grammar || !language) {
-		return <code className={className}>{children}</code>;
-	}
-	const code = String(children ?? "").replace(/\n$/, "");
-	const html = Prism.highlight(code, grammar, language);
-	return <code className={cn(className, "kb-syntax")} dangerouslySetInnerHTML={{ __html: html }} />;
-}
-
-const MARKDOWN_COMPONENTS = { code: MarkdownCodeBlock };
 
 interface FileEditorPanelProps {
 	embedded?: boolean;
@@ -490,9 +465,7 @@ export function FileEditorPanel({
 					) : showRendered ? (
 						<div className="flex-1 min-h-0 overflow-auto overscroll-contain">
 							<div className="kb-markdown-rendered px-6 py-4">
-								<Markdown remarkPlugins={REMARK_PLUGINS} components={MARKDOWN_COMPONENTS}>
-									{activeTab.value}
-								</Markdown>
+								<MarkdownPreview content={activeTab.value} scope="project" />
 							</div>
 						</div>
 					) : (

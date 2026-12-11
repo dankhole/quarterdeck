@@ -23,7 +23,8 @@ async function generatedMainPrefix(fixture, virtualArchiveView = false) {
 	const rawFsStub = join(fixture, "original-fs.mjs");
 	await writeFile(
 		electronStub,
-		"export const app = null, BrowserWindow = null, clipboard = null, ipcMain = null, Menu = null, Notification = null, powerMonitor = null, protocol = null, session = null, shell = null, dialog = null, screen = null;\n",
+		`import { EventEmitter } from "node:events";
+export const app = new EventEmitter(), BrowserWindow = null, clipboard = null, ipcMain = null, Menu = null, Notification = null, powerMonitor = null, protocol = null, session = null, shell = null, dialog = null, screen = null;\n`,
 	);
 	// Node supplies the raw filesystem API that Electron's original-fs exposes.
 	await writeFile(rawFsStub, 'export { default } from "node:fs";\n');
@@ -72,6 +73,34 @@ describe("generated desktop bundles", () => {
 			await rm(fixture, { recursive: true, force: true });
 		}
 	});
+
+	it.skipIf(process.platform !== "darwin")(
+		"claims cold document delivery before Electron startup or installation awaits",
+		async () => {
+			const cache = join(desktopRoot, ".cache");
+			await mkdir(cache, { recursive: true });
+			const fixture = await mkdtemp(join(cache, "generated-markdown-open-"));
+			try {
+				const { prefix } = await generatedMainPrefix(fixture);
+				const main = join(fixture, "main.mjs");
+				await writeFile(
+					main,
+					`${prefix}
+let prevented = false;
+app.emit("open-file", { preventDefault() { prevented = true; } }, "/synthetic/cold.md");
+if (!prevented || !markdownOpens.hasPending()) throw new Error("Cold open was not captured before startup");
+markdownOpens.attach(async (path) => console.log(path));
+`,
+				);
+				const started = spawnSync(process.execPath, [main], { encoding: "utf8", timeout: 10_000 });
+				expect(started.error).toBeUndefined();
+				expect(started.status, started.stderr).toBe(0);
+				expect(started.stdout.trim()).toBe("/synthetic/cold.md");
+			} finally {
+				await rm(fixture, { recursive: true, force: true });
+			}
+		},
+	);
 
 	it("hashes actual archive bytes through main's original-fs binding despite Electron's virtual fs view", async () => {
 		const cache = join(desktopRoot, ".cache");

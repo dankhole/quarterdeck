@@ -2,8 +2,6 @@ import { HighlightStyle } from "@codemirror/language";
 import { EditorView } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 
-export { languageExtension } from "./source-language-registry";
-
 export const quarterdeckEditorTheme = EditorView.theme(
 	{
 		"&": {

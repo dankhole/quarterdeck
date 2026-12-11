@@ -10,6 +10,7 @@
   },
   "scripts": {
     "build": "tsc --noEmit && vite build",
+    "build:markdown": "vite build --config vite.markdown.config.ts",
     "lint": "biome lint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

@@ -8,6 +8,14 @@ Installation, launch identity, and update ownership are shared between the npm C
 
 Choose **File → New Task…** or press **Alt+C** (**Option+C** on macOS) to open the task composer in the main window when the current project is available and the runtime is connected. This replaces the previous bare **C** and **Cmd/Ctrl+N** shortcuts.
 
+### Standalone Markdown documents on macOS
+
+Use **File → Open Markdown…** to edit an existing `.md` or `.markdown` file, or **File → New Markdown Document** to start without a file. The document opens in a separate window with a Markdown preview. It does not need a Git repository or Quarterdeck project, and opening it does not switch the current task. To return to the workspace, choose **View → Show Quarterdeck Board**.
+
+In Finder, pick **Open With → Quarterdeck** on a Markdown file. To opt in to double-clicking, select a Markdown file, choose **Get Info**, select **Quarterdeck** under **Open with**, and click **Change All…**. Repeat for another extension if Finder treats it as a separate file type. If Quarterdeck is not listed after updating, open the installed app once from Finder, then try again. Quarterdeck does not set itself as the default. Windows does not offer standalone Markdown documents.
+
+**Cmd+S** saves to the original file, or asks for a location for a new document. **Cmd+Shift+S** saves under a new name without replacing an existing file. Edits aren't autosaved. Quarterdeck asks before discarding unsaved edits on close, Quit, or update. If another program changed the original, Quarterdeck keeps your edits; save under another name or reload from disk to discard your edits and pick up that change. If the original cannot be replaced safely, use **Save As** in a writable location. Standalone documents must be UTF-8 and at most 2 MiB. The preview does not load images or neighboring documents.
+
 ### Windows installation and operation
 
 Windows desktop-capable npm releases support native x64 and ARM64 Windows 10/11. Install globally (`npm install --global quarterdeck`); a local `npm install quarterdeck` only adds a project dependency. The fixed per-user app lives at `%USERPROFILE%\AppData\Local\Programs\Quarterdeck`, with a Quarterdeck Start menu shortcut. No administrator installation is required. `quarterdeck` or `quarterdeck --desktop` validates the owning global npm package and requests the installed app. A missing or mismatched app requires repair; there is no browser fallback.
@@ -128,6 +136,8 @@ Owned desktop helpers bind an ephemeral loopback port and publish the actual end
 The window uses stable `app://quarterdeck` storage scoped to its canonical state home. Main proxies approved assets, runtime/project APIs, and browser diagnostic routes. Management and provider hook routes are excluded. Main injects a credential only for the selected generation and approved contents. Runtime state, terminal I/O, and terminal control sockets share one environment adapter.
 
 Compare-only windows use separately admitted sandboxed renderer documents and the same runtime generation. Uncommitted review uses an additive preload capability; if an attached shell predates it, update/restart the desktop app rather than substituting a branch comparison. Legacy Compare links retain their original meaning. They receive runtime transport access, not the main window's native command, notification, or quit-preflight authority. Runtime replacement closes these auxiliary windows; reopening captures a fresh comparison target. They never mount editable-file recovery or attach a terminal.
+
+Standalone Markdown windows use a separate, non-persistent Electron session with app-bundled assets and no runtime access. The desktop process owns the file selected by Finder or a native picker; the renderer cannot supply a path. Save atomically replaces the file after checking its identity and contents. It preserves ordinary Finder and download attributes, but the replacement can have a new creation date. A cold document open waits to start the project runtime until the board is requested. Document edits remain in memory, so Quit and update hold a separate document guard and only discard at final exit; restarting the project runtime does not close these windows.
 
 The renderer has context isolation, sandboxing, and no Node integration. Its versioned preload exposes typed commands and responses. Sender, frame, generation, schema, endpoint, and navigation checks are mandatory. Never expose arbitrary executable arguments, raw IPC, or general filesystem access. Existing domain owners remain the only board/session writers.
 
