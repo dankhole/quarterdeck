@@ -81,6 +81,19 @@ export function toBrowserSessionResponse<T extends BrowserSessionResponse>(respo
 	return browserResponse;
 }
 
+/** Refresh ephemeral workspace sessions at the tRPC boundary, not in command results. */
+export function toBrowserProjectSessionResponse<T extends BrowserSessionResponse>(
+	response: T,
+	project: {
+		projectStateForClient: (projectId: string, state: RuntimeProjectStateResponse) => RuntimeProjectStateResponse;
+	},
+	projectId: string,
+): T {
+	return toBrowserSessionResponse(
+		response.state ? { ...response, state: project.projectStateForClient(projectId, response.state) } : response,
+	);
+}
+
 export function buildSnapshotMessage(
 	runtimeBuildId: string,
 	currentProjectId: string | null,

@@ -58,6 +58,8 @@ export interface GitViewProps extends UseGitViewOptions {
 	codeNavigationConfig?: CodeNavigationConfig | null;
 	/** Slot for the branch pill + git status controls rendered in the tab bar. */
 	branchStatusSlot?: React.ReactNode;
+	/** Task-only workspace control, not part of the Git review's state. */
+	workspaceAction?: React.ReactNode;
 	/** When provided, renders the git history panel instead of the normal diff content. */
 	gitHistoryPanel?: React.ReactNode;
 	pinnedBranches?: string[];
@@ -71,6 +73,7 @@ export function GitView({
 	navigateToFile,
 	codeNavigationConfig,
 	branchStatusSlot,
+	workspaceAction,
 	gitHistoryPanel,
 	pinnedBranches,
 	groupBranchesByFolder = false,
@@ -138,7 +141,7 @@ export function GitView({
 	// --- Conflict resolution early return ---
 
 	if (conflictResolution.isActive && conflictResolution.conflictState) {
-		return (
+		const resolver = (
 			<ConflictResolutionPanel
 				key={JSON.stringify([
 					repositoryScope,
@@ -163,6 +166,16 @@ export function GitView({
 				actionError={conflictResolution.actionError}
 			/>
 		);
+		return workspaceAction ? (
+			<div className="flex min-h-0 min-w-0 flex-1 flex-col">
+				<div className="flex shrink-0 justify-end border-b border-border bg-surface-1 px-3 py-1">
+					{workspaceAction}
+				</div>
+				{resolver}
+			</div>
+		) : (
+			resolver
+		);
 	}
 
 	const emptyTitle = deriveEmptyTitle(
@@ -176,7 +189,7 @@ export function GitView({
 	return (
 		<div className="flex flex-col flex-1 min-h-0 min-w-0">
 			{/* Tab bar */}
-			<div className="flex items-center gap-1 px-3 h-9 border-b border-border bg-surface-1 shrink-0">
+			<div className="flex min-h-9 shrink-0 flex-wrap items-center gap-1 border-b border-border bg-surface-1 px-3 py-1">
 				<TabButton active={activeTab === "uncommitted"} onClick={() => setActiveTab("uncommitted")}>
 					Uncommitted
 				</TabButton>
@@ -189,6 +202,7 @@ export function GitView({
 				{!gitHistoryPanel ? <DiffLayoutSelector viewMode={viewMode} onViewModeChange={setViewMode} /> : null}
 
 				{branchStatusSlot}
+				{workspaceAction}
 
 				{!gitHistoryPanel ? (
 					<Tooltip content={activeTab === "compare" ? "Pop out Compare" : "Pop out Uncommitted review"}>

@@ -10,6 +10,7 @@ import { BoardReplyDrafts } from "@/state/board-reply-drafts";
 import { CardActionsProvider, type ReactiveCardState, type StableCardActions } from "@/state/card-actions-context";
 import { TERMINAL_THEME_COLORS } from "@/terminal/theme-colors";
 import { createTestTaskSessionSummary } from "@/test-utils/task-session-factory";
+import { createTestTaskWorkspaceTabs } from "@/test-utils/task-workspace-tabs-factory";
 import type { BoardCard, BoardColumn, CardSelection } from "@/types";
 
 const mockUseRuntimeWorkdirChanges = vi.fn();
@@ -132,6 +133,7 @@ const newRequiredProps = {
 		onDeselectTask: () => {},
 	},
 	terminalProps: {
+		workspace: createTestTaskWorkspaceTabs(),
 		bottomTerminalOpen: false,
 		bottomTerminalTaskId: null,
 		bottomTerminalSummary: null,

@@ -93,6 +93,7 @@ export interface SessionSummaryStore {
 	// Lifecycle
 	hydrateFromRecord(record: Record<string, RuntimeTaskSessionSummary>): void;
 	ensureEntry(taskId: string): RuntimeTaskSessionSummary;
+	removeEntry(taskId: string): void;
 
 	// Low-level update (used by session-manager for PTY event patches)
 	update(taskId: string, patch: Partial<RuntimeTaskSessionSummary>): RuntimeTaskSessionSummary | null;
@@ -355,6 +356,10 @@ export class InMemorySessionSummaryStore implements SessionSummaryStore {
 		const created = createDefaultSummary(taskId);
 		this.entries.set(taskId, created);
 		return cloneSummary(created);
+	}
+
+	removeEntry(taskId: string): void {
+		this.entries.delete(taskId);
 	}
 
 	// ── Low-level update ──────────────────────────────────────────────────

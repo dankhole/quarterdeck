@@ -48,6 +48,7 @@ export class TerminalSessionHandle {
 	private readonly sockets: SlotSocketManager;
 	private taskId: string | null = null;
 	private projectId: string | null = null;
+	private taskCreatedAt: number | undefined;
 	private latestSummary: RuntimeTaskSessionSummary | null = null;
 	private summaryConnectionVersion = -1;
 	private lastError: string | null = null;
@@ -124,6 +125,10 @@ export class TerminalSessionHandle {
 		return this.projectId;
 	}
 
+	get connectedTaskCreatedAt(): number | undefined {
+		return this.taskCreatedAt;
+	}
+
 	get sessionState(): string | null {
 		return this.latestSummary?.state ?? null;
 	}
@@ -191,8 +196,7 @@ export class TerminalSessionHandle {
 			this.reconnect("socket_pair_disconnected");
 			return;
 		}
-		this.sockets.connectIo(this.taskId, this.projectId);
-		this.sockets.connectControl(this.taskId, this.projectId);
+		this.connectSockets(this.taskId, this.projectId);
 		if (!this.sockets.connectionReady) {
 			this.scheduleConnectionReadyFallback();
 		}
@@ -222,16 +226,20 @@ export class TerminalSessionHandle {
 		this.notifyInputSessionChange();
 		this.connectTimestamp = performance.now();
 		this.restoreRequestTimestamp = null;
-		this.sockets.connectIo(this.taskId, this.projectId);
-		this.sockets.connectControl(this.taskId, this.projectId);
+		this.connectSockets(this.taskId, this.projectId);
 		this.scheduleConnectionReadyFallback();
 	}
 
-	connectToTask(taskId: string, projectId: string): void {
+	private connectSockets(taskId: string, projectId: string): void {
+		this.sockets.connectIo(taskId, projectId, this.taskCreatedAt);
+		this.sockets.connectControl(taskId, projectId, this.taskCreatedAt);
+	}
+
+	connectToTask(taskId: string, projectId: string, taskCreatedAt?: number): void {
 		if (this.callbacks.isDisposed()) {
 			return;
 		}
-		if (this.taskId === taskId && this.projectId === projectId) {
+		if (this.taskId === taskId && this.projectId === projectId && this.taskCreatedAt === taskCreatedAt) {
 			this.ensureConnected();
 			return;
 		}
@@ -240,9 +248,9 @@ export class TerminalSessionHandle {
 		}
 		this.taskId = taskId;
 		this.projectId = projectId;
+		this.taskCreatedAt = taskCreatedAt;
 		this.connectTimestamp = performance.now();
-		this.sockets.connectIo(taskId, projectId);
-		this.sockets.connectControl(taskId, projectId);
+		this.connectSockets(taskId, projectId);
 		this.scheduleConnectionReadyFallback();
 	}
 
@@ -262,6 +270,7 @@ export class TerminalSessionHandle {
 		this.clearConnectionReadyFallback();
 		this.taskId = null;
 		this.projectId = null;
+		this.taskCreatedAt = undefined;
 		this.subscribers.clear();
 		this.onceConnectionReadyCallback = null;
 		return previousTaskId;

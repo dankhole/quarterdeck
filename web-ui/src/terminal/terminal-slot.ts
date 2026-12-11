@@ -71,8 +71,8 @@ export class TerminalSlot {
 		this.attachment.ensureConnected();
 	}
 
-	connectToTask(taskId: string, projectId: string): void {
-		this.attachment.connectToTask(taskId, projectId);
+	connectToTask(taskId: string, projectId: string, taskCreatedAt?: number): void {
+		this.attachment.connectToTask(taskId, projectId, taskCreatedAt);
 	}
 
 	async disconnectFromTask(): Promise<void> {

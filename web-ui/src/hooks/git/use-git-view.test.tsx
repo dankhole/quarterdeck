@@ -1,5 +1,5 @@
 import type { RuntimeGitViewPreference } from "@runtime-contract";
-import { act } from "react";
+import { Activity, act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DiffLineComment } from "@/components/git/panels/diff-viewer-utils";
@@ -10,6 +10,7 @@ import { type UseGitViewOptions, type UseGitViewResult, useGitView } from "./use
 const mocks = vi.hoisted(() => ({
 	rootPath: undefined as string | undefined,
 	sourceRef: "feature",
+	filePaths: [] as string[],
 }));
 vi.mock("@/stores/project-metadata-store", () => ({
 	useTaskRepositoryInfoValue: () => (mocks.rootPath ? { path: mocks.rootPath } : null),
@@ -24,7 +25,11 @@ vi.mock("@/hooks/git/use-git-view-compare", () => ({
 	}),
 }));
 vi.mock("@/hooks/git/use-git-diff-data", () => ({
-	useGitDiffData: () => ({ activeFiles: [], enrichedFiles: [], hasNoChanges: true }),
+	useGitDiffData: () => ({
+		activeFiles: mocks.filePaths.map((path) => ({ path })),
+		enrichedFiles: [],
+		hasNoChanges: mocks.filePaths.length === 0,
+	}),
 }));
 vi.mock("@/hooks/settings/use-preference-storage-effect", () => ({ usePreferenceStorageEffect: () => {} }));
 vi.mock("@/resize/use-resize-drag", () => ({ useResizeDrag: () => ({ startDrag: vi.fn() }) }));
@@ -63,13 +68,20 @@ function Harness({ task }: { task: CardSelection | null }) {
 	latest = useGitView({ currentProjectId: project, selectedCard: task, projectPath: "/project", ...navigation });
 	return null;
 }
-function render(task: CardSelection | null = selection("task")) {
-	act(() => root.render(<Harness task={task} />));
+function render(task: CardSelection | null = selection("task"), visibility: "visible" | "hidden" = "visible") {
+	act(() =>
+		root.render(
+			<Activity mode={visibility}>
+				<Harness task={task} />
+			</Activity>,
+		),
+	);
 }
 beforeEach(() => {
 	project = `review-git-view-${++sequence}`;
 	mocks.rootPath = undefined;
 	mocks.sourceRef = "feature";
+	mocks.filePaths = [];
 	preferences.clear();
 	navigation = {};
 	vi.spyOn(sharedUiPreferences, "readGitView").mockImplementation((scope) => preferences.get(scope) ?? {});
@@ -143,6 +155,20 @@ describe("useGitView review owner", () => {
 		act(() => root.render(null));
 		render();
 		expect(latest.activeTab).toBe("uncommitted");
+	});
+
+	it("retains the selected file and open inline edit after hiding and reopening the same Git surface", () => {
+		mocks.filePaths = ["first.ts", "a.ts"];
+		const task = selection("task");
+		render(task);
+		act(() => latest.setSelectedPath("a.ts"));
+		act(() => latest.setDiffComments(new Map([["draft", { ...comment, editing: true }]])));
+		const drafts = latest.diffComments;
+		render(task, "hidden");
+		render(task);
+		expect(latest.selectedPath).toBe("a.ts");
+		expect(latest.diffComments).toBe(drafts);
+		expect(latest.diffComments.get("draft")).toMatchObject({ comment: "Draft", editing: true });
 	});
 
 	it("retains drafts across root metadata hydration, comparison switches and unmount", () => {

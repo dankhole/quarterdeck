@@ -1,4 +1,4 @@
-import { act } from "react";
+import { Activity, act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RuntimeWorkdirFileChange } from "@/runtime/types";
@@ -106,21 +106,28 @@ describe("live DiffViewerPanel scroll preservation", () => {
 		});
 	}
 
-	async function render(files: RuntimeWorkdirFileChange[], selectedPath: string | null = null, scope = "test") {
+	async function render(
+		files: RuntimeWorkdirFileChange[],
+		selectedPath: string | null = null,
+		scope = "test",
+		visibility: "visible" | "hidden" = "visible",
+	) {
 		await act(async () =>
 			root.render(
-				<DiffViewerPanel
-					projectFiles={files}
-					reviewScope={{
-						repository: { projectId: scope, taskId: null },
-						revisions: { kind: "commit", base: "a", head: "b" },
-					}}
-					selectedPath={selectedPath}
-					onSelectedPathChange={onSelectedPathChange}
-					comments={comments}
-					onCommentsChange={onCommentsChange}
-					viewMode={mode}
-				/>,
+				<Activity mode={visibility}>
+					<DiffViewerPanel
+						projectFiles={files}
+						reviewScope={{
+							repository: { projectId: scope, taskId: null },
+							revisions: { kind: "commit", base: "a", head: "b" },
+						}}
+						selectedPath={selectedPath}
+						onSelectedPathChange={onSelectedPathChange}
+						comments={comments}
+						onCommentsChange={onCommentsChange}
+						viewMode={mode}
+					/>
+				</Activity>,
 			),
 		);
 	}
@@ -205,6 +212,25 @@ describe("live DiffViewerPanel scroll preservation", () => {
 			expect(viewport().scrollTop).toBe(previousScroll + 2 * ROW_HEIGHT);
 		},
 	);
+
+	it("restores the line within the selected file after leaving and returning to the review", async () => {
+		const files = [file("a.ts", lines(12)), file("b.ts", lines(20))];
+		await render(files, "b.ts");
+		await scrollTo(row("b.ts", 9), -6);
+		const originalViewport = viewport();
+		await render(files, "b.ts", "test", "hidden");
+		// Emulate a collapsed layout losing its DOM scroll offset. The retained
+		// review must restore the line, not replay navigation to the file header.
+		originalViewport.scrollTop = 0;
+		await render(files, "b.ts");
+		expect(viewport()).toBe(originalViewport);
+		expect(relativeTop(row("b.ts", 9))).toBe(-6);
+
+		await render(files, "b.ts", "test", "hidden");
+		originalViewport.scrollTop = 0;
+		await render(files, "b.ts", "other-repository");
+		expect(viewport().scrollTop).toBe(0);
+	});
 
 	it("preserves the same reading line when only layout changes", async () => {
 		const files = [file("a.ts", lines(12), lines(12, "old"))];

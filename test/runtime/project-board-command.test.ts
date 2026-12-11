@@ -3,6 +3,9 @@ import { describe, expect, it } from "vitest";
 import type { RuntimeBoardData, RuntimeProjectBoardCommand } from "../../src/core";
 import {
 	applyProjectBoardCommand,
+	getRuntimeDetailTerminalTaskId,
+	getRuntimeTaskWorkspaceTerminalId,
+	RUNTIME_HOME_TERMINAL_TASK_ID,
 	runtimeClaudeOptionsSchema,
 	runtimeCodexOptionsSchema,
 	runtimePiOptionsSchema,
@@ -34,6 +37,19 @@ function createTaskCommand(taskId: string, prompt: string, createdAt: number): R
 }
 
 describe("applyProjectBoardCommand", () => {
+	it.each([
+		RUNTIME_HOME_TERMINAL_TASK_ID,
+		getRuntimeDetailTerminalTaskId("legacy"),
+		getRuntimeTaskWorkspaceTerminalId("legacy", "shell", "one"),
+		"__task_workspace_terminal__:malformed",
+	])("reserves terminal namespaces for new tasks without hiding legacy task IDs: %s", (taskId) => {
+		expect(runtimeProjectBoardCommandSchema.safeParse(createTaskCommand(taskId, "Test", 1)).success).toBe(false);
+		expect(
+			runtimeProjectBoardCommandSchema.safeParse({ kind: "update_task", taskId, prompt: "Edit", updatedAt: 2 })
+				.success,
+		).toBe(true);
+	});
+
 	it("does not expose retired move flags or accept Backlog as a runtime column", () => {
 		const move = {
 			kind: "move_task",

@@ -10,6 +10,7 @@ import { usePersistentTerminalSession } from "@/terminal/use-persistent-terminal
 export interface ShellTerminalPanelProps {
 	taskId: string;
 	projectId: string | null;
+	taskCreatedAt?: number;
 	terminalEnabled?: boolean;
 	summary: RuntimeTaskSessionSummary | null;
 	onSummary?: (projectId: string, summary: RuntimeTaskSessionSummary) => void;
@@ -35,6 +36,7 @@ export function ShellTerminalPanel(props: ShellTerminalPanelProps): ReactElement
 	const sessionControls: PersistentTerminalSessionControls = usePersistentTerminalSession({
 		taskId: props.taskId,
 		projectId: props.projectId,
+		taskCreatedAt: props.taskCreatedAt,
 		enabled: props.terminalEnabled ?? true,
 		onSummary: props.onSummary,
 		onExit: props.onExit,

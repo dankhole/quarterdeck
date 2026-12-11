@@ -52,6 +52,8 @@ import {
 	validateDesktopSessionRecoverySelection,
 } from "./desktop-session-recovery";
 import { desktopSettingsButton, dismissDesktopOnboarding } from "./desktop-settings";
+import { exerciseDesktopTaskWorkspace } from "./desktop-task-workspace";
+import { type DesktopTaskWorkspaceFixture, prepareDesktopTaskWorkspace } from "./desktop-task-workspace-fixture";
 import { exerciseWindowsTerminalFocus } from "./desktop-terminal-focus";
 import { type DesktopAgentMode, DesktopProcessEvidenceSchema } from "./desktop-types";
 import { proveWindowsChromiumCustody } from "./desktop-windows-custody";
@@ -614,6 +616,7 @@ export async function runDesktopSmoke(options: {
 	windowsTerminalFocus?: boolean;
 	npmLaunch?: boolean;
 	manualShells?: boolean;
+	taskWorkspace?: boolean;
 	compareWindow?: boolean;
 	appearance?: boolean;
 	markdownDocument?: boolean;
@@ -621,24 +624,29 @@ export async function runDesktopSmoke(options: {
 	reviewTask?: boolean;
 	agentMode?: DesktopAgentMode;
 }): Promise<{ runId: string; manifestPath: string; artifactDir: string }> {
+	const otherScenarioSelected =
+		options.nativeExperience ||
+		options.performance ||
+		options.fakePi ||
+		options.mainLoss ||
+		options.sessionRecovery ||
+		options.windowsTerminalFocus ||
+		options.npmLaunch ||
+		options.manualShells ||
+		options.compareWindow ||
+		options.markdownDocument ||
+		options.notifications ||
+		options.reviewTask;
+	const canRunHiddenFakeScenario =
+		!options.showWindow && (options.agentMode ?? "fake") === "fake" && !otherScenarioSelected;
+	if (options.taskWorkspace && (!canRunHiddenFakeScenario || options.appearance))
+		throw new Error("--task-workspace requires a hidden run with the fake fixture and no other scenario.");
 	if (
 		options.appearance &&
-		(process.platform !== "darwin" ||
-			options.includeAgent !== false ||
-			options.showWindow ||
-			(options.agentMode ?? "fake") !== "fake" ||
-			options.nativeExperience ||
-			options.performance ||
-			options.fakePi ||
-			options.mainLoss ||
-			options.sessionRecovery ||
-			options.windowsTerminalFocus ||
-			options.npmLaunch ||
-			options.manualShells ||
-			options.compareWindow ||
-			options.markdownDocument ||
-			options.notifications ||
-			options.reviewTask)
+		(!canRunHiddenFakeScenario ||
+			options.taskWorkspace ||
+			process.platform !== "darwin" ||
+			options.includeAgent !== false)
 	)
 		throw new Error("--appearance requires hidden macOS, --no-agent, fake mode, and no other scenario.");
 	if (options.markdownDocument) validateDesktopMarkdownSelection(options);
@@ -730,6 +738,7 @@ export async function runDesktopSmoke(options: {
 	let failure: unknown;
 	let cleanupFailure: unknown;
 	let externalTarget: Awaited<ReturnType<typeof prepareWindowsExternalTarget>> | undefined;
+	let taskWorkspace: DesktopTaskWorkspaceFixture | undefined;
 	// The installed experimental Electron SDK creates parallel handshake promises.
 	// An early executable exit may reject a sibling before the SDK awaits it.
 	// Keep the run's cleanup path active instead of letting Node abandon owned state.
@@ -757,6 +766,9 @@ export async function runDesktopSmoke(options: {
 		const recoverySeed = options.sessionRecovery
 			? await driver.prepareFixture(() => prepareDesktopSessionRecovery(fixture))
 			: null;
+		if (options.taskWorkspace) {
+			taskWorkspace = await driver.prepareFixture(() => prepareDesktopTaskWorkspace(fixture));
+		}
 		let page = await driver.launch();
 		if (recoverySeed) {
 			await exerciseDesktopSessionRecovery(page, driver, recoverySeed);
@@ -792,6 +804,9 @@ export async function runDesktopSmoke(options: {
 			await driver.inspect("completed");
 		} else if (options.manualShells) {
 			await exerciseDesktopManualShells(page, driver);
+			await driver.inspect("completed");
+		} else if (taskWorkspace) {
+			await exerciseDesktopTaskWorkspace(page, driver, taskWorkspace);
 			await driver.inspect("completed");
 		} else if (options.notifications) {
 			try {
@@ -945,6 +960,7 @@ export async function runDesktopSmoke(options: {
 		}
 		try {
 			await externalTarget?.cleanup();
+			await taskWorkspace?.blocked.close();
 		} catch (error) {
 			cleanupFailure = cleanupFailure
 				? new AggregateError([cleanupFailure, error], `${String(cleanupFailure)}\n${String(error)}`)

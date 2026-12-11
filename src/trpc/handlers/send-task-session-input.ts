@@ -1,9 +1,13 @@
 import {
 	canSendTaskQuickReply,
+	getRuntimeTerminalResourceTaskId,
+	isRuntimeManualTerminalTaskId,
+	isRuntimeTaskScopedTerminalId,
 	parseTaskSessionInputRequest,
 	TASK_QUICK_REPLY_MAX_LENGTH,
 	type TaskResourceOperationRunner,
 } from "../../core";
+import { assertManualTerminalIdsUnoccupied } from "../../server/task-workspace-checkout";
 import type { TerminalSessionManager } from "../../terminal";
 import { prepareTerminalImagePaste } from "../../terminal/terminal-image-paste";
 import type { RuntimeTrpcProjectScope } from "../app-router-context";
@@ -25,62 +29,80 @@ export async function handleSendTaskSessionInput(
 ) {
 	try {
 		const body = parseTaskSessionInputRequest(input);
-		const summary = await deps.taskResourceOperations.run(projectScope.projectId, body.taskId, async () => {
-			await deps.assertNativeInputAllowed?.(projectScope, body.taskId);
-			const terminalManager = await deps.getScopedTerminalManager(projectScope);
-			if ("images" in body) {
-				const identity = terminalManager.getTaskSessionProcessIdentity(body.taskId);
-				if (!identity?.agentId || identity.sessionInstanceId !== body.sessionInstanceId) {
-					throw new Error("Task session changed before image paste.");
+		const taskTerminal = isRuntimeTaskScopedTerminalId(body.taskId);
+		if (taskTerminal && !body.sessionInstanceId)
+			throw new Error("Workspace terminal input requires its current session instance ID.");
+		const summary = await deps.taskResourceOperations.run(
+			projectScope.projectId,
+			getRuntimeTerminalResourceTaskId(body.taskId),
+			async () => {
+				if (isRuntimeManualTerminalTaskId(body.taskId)) {
+					await assertManualTerminalIdsUnoccupied(projectScope.projectId, [body.taskId]);
 				}
-				const prepared = await prepareTerminalImagePaste(body.images);
-				let delivered = false;
-				try {
-					await deps.assertNativeInputAllowed?.(projectScope, body.taskId);
-					const current = terminalManager.getTaskSessionProcessIdentity(body.taskId);
-					if (current?.sessionInstanceId !== identity.sessionInstanceId || current.pid !== identity.pid) {
-						throw new Error("Task session changed during image paste.");
+				await deps.assertNativeInputAllowed?.(projectScope, body.taskId);
+				const terminalManager = await deps.getScopedTerminalManager(projectScope);
+				if (
+					taskTerminal &&
+					terminalManager.getTaskSessionProcessIdentity(body.taskId)?.sessionInstanceId !== body.sessionInstanceId
+				) {
+					throw new Error("Workspace terminal changed before input could be written.");
+				}
+				if ("images" in body) {
+					const identity = terminalManager.getTaskSessionProcessIdentity(body.taskId);
+					if (!identity?.agentId || identity.sessionInstanceId !== body.sessionInstanceId) {
+						throw new Error("Task session changed before image paste.");
 					}
-					const result = terminalManager.writeInput(body.taskId, prepared.data, { explicitUserSubmission: false });
-					delivered = result !== null;
-					return result;
-				} finally {
-					if (!delivered) await prepared.discard();
+					const prepared = await prepareTerminalImagePaste(body.images);
+					let delivered = false;
+					try {
+						await deps.assertNativeInputAllowed?.(projectScope, body.taskId);
+						const current = terminalManager.getTaskSessionProcessIdentity(body.taskId);
+						if (current?.sessionInstanceId !== identity.sessionInstanceId || current.pid !== identity.pid) {
+							throw new Error("Task session changed during image paste.");
+						}
+						const result = terminalManager.writeInput(body.taskId, prepared.data, {
+							explicitUserSubmission: false,
+						});
+						delivered = result !== null;
+						return result;
+					} finally {
+						if (!delivered) await prepared.discard();
+					}
 				}
-			}
-			let payloadText = body.appendNewline ? `${body.text}${getTerminalSubmitTerminator()}` : body.text;
-			if (body.replyToSessionInstanceId) {
-				const current = terminalManager.store.getSummary(body.taskId);
-				const identity = terminalManager.getTaskSessionProcessIdentity(body.taskId);
-				if (
-					!canSendTaskQuickReply(current) ||
-					current?.sessionInstanceId !== body.replyToSessionInstanceId ||
-					identity?.sessionInstanceId !== body.replyToSessionInstanceId
-				) {
-					throw new Error(
-						"The agent is no longer ready for this reply. Your draft is saved; open the agent to continue.",
-					);
+				let payloadText = body.appendNewline ? `${body.text}${getTerminalSubmitTerminator()}` : body.text;
+				if (body.replyToSessionInstanceId) {
+					const current = terminalManager.store.getSummary(body.taskId);
+					const identity = terminalManager.getTaskSessionProcessIdentity(body.taskId);
+					if (
+						!canSendTaskQuickReply(current) ||
+						current?.sessionInstanceId !== body.replyToSessionInstanceId ||
+						identity?.sessionInstanceId !== body.replyToSessionInstanceId
+					) {
+						throw new Error(
+							"The agent is no longer ready for this reply. Your draft is saved; open the agent to continue.",
+						);
+					}
+					// Preserve captured/editor text until this transport boundary. CRLF is a
+					// line ending; a standalone carriage return remains a terminal control.
+					const replyText = body.text.replace(/\r\n/g, "\n");
+					// biome-ignore lint/suspicious/noControlCharactersInRegex: Reject terminal control bytes in board replies.
+					const hasTerminalControls = /[\u0000-\u0008\u000b-\u001f\u007f]/u.test(replyText);
+					if (
+						body.intent !== "submit" ||
+						!body.text.trim() ||
+						body.text.length > TASK_QUICK_REPLY_MAX_LENGTH ||
+						hasTerminalControls
+					) {
+						throw new Error("Enter a reply of up to 8,000 characters without terminal control characters.");
+					}
+					// Native TUIs accept bracketed paste; multiline text must never become separate submissions.
+					payloadText = `\x1b[200~${replyText}\x1b[201~\r`;
 				}
-				// Preserve captured/editor text until this transport boundary. CRLF is a
-				// line ending; a standalone carriage return remains a terminal control.
-				const replyText = body.text.replace(/\r\n/g, "\n");
-				// biome-ignore lint/suspicious/noControlCharactersInRegex: Reject terminal control bytes in board replies.
-				const hasTerminalControls = /[\u0000-\u0008\u000b-\u001f\u007f]/u.test(replyText);
-				if (
-					body.intent !== "submit" ||
-					!body.text.trim() ||
-					body.text.length > TASK_QUICK_REPLY_MAX_LENGTH ||
-					hasTerminalControls
-				) {
-					throw new Error("Enter a reply of up to 8,000 characters without terminal control characters.");
-				}
-				// Native TUIs accept bracketed paste; multiline text must never become separate submissions.
-				payloadText = `\x1b[200~${replyText}\x1b[201~\r`;
-			}
-			return terminalManager.writeInput(body.taskId, Buffer.from(payloadText, "utf8"), {
-				explicitUserSubmission: body.intent === "submit",
-			});
-		});
+				return terminalManager.writeInput(body.taskId, Buffer.from(payloadText, "utf8"), {
+					explicitUserSubmission: body.intent === "submit",
+				});
+			},
+		);
 		if (!summary) {
 			return {
 				ok: false,

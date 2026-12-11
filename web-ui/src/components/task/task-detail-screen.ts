@@ -1,5 +1,6 @@
 import type { DropResult } from "@hello-pangea/dnd";
 import type { ReactNode } from "react";
+import type { UseTaskWorkspaceTabsResult } from "@/hooks/terminal/use-task-workspace-tabs";
 import type { MainViewId, SidebarId } from "@/resize/use-card-detail-layout";
 import type { RuntimeConfigResponse, RuntimeTaskSessionSummary } from "@/runtime/types";
 import type { BoardCard } from "@/types";
@@ -33,19 +34,14 @@ export interface TaskDetailRepositoryProps {
 }
 
 export interface TaskDetailTerminalProps {
+	workspace: Omit<UseTaskWorkspaceTabsResult, "lastAuxiliaryTab">;
 	bottomTerminalOpen: boolean;
 	bottomTerminalTaskId: string | null;
 	bottomTerminalSummary: RuntimeTaskSessionSummary | null;
 	bottomTerminalSubtitle?: string | null;
 	onBottomTerminalClose: () => void;
 	onBottomTerminalTerminate?: () => void;
-	onBottomTerminalCollapse?: () => void;
-	bottomTerminalPaneHeight?: number;
-	onBottomTerminalPaneHeightChange?: (height: number) => void;
 	bottomTerminalAgentCommand?: string | null;
 	onBottomTerminalSendAgentCommand?: () => void;
-	isBottomTerminalExpanded?: boolean;
-	onBottomTerminalToggleExpand?: () => void;
 	onBottomTerminalRestart?: () => void;
-	onBottomTerminalExit?: (taskId: string, exitCode: number | null) => void;
 }

@@ -48,7 +48,7 @@ interface DesktopCaptureModule {
 	};
 }
 
-async function captureProductPage(
+export async function captureProductPage(
 	page: Page,
 	driver: DesktopLabDriver,
 	path: string,

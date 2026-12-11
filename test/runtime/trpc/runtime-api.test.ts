@@ -25,6 +25,7 @@ const agentRegistryMocks = vi.hoisted(() => ({
 
 const taskWorktreeMocks = vi.hoisted(() => ({
 	assertTaskWorktreeRegistration: vi.fn(async () => {}),
+	assertTaskWorktreeReadyForLaunch: vi.fn(async (_path: string) => {}),
 	finishTaskWorktreeSetup: vi.fn(async (_options: unknown) => {}),
 	resolveTaskCwd: vi.fn(),
 	resolveTaskWorkingDirectory: vi.fn((): Promise<string> => Promise.resolve("/tmp/worktree")),
@@ -33,12 +34,12 @@ const taskWorktreeMocks = vi.hoisted(() => ({
 }));
 
 const projectStateMocks = vi.hoisted(() => ({
-	loadProjectScopeById: vi.fn<() => Promise<{ folderOnly?: boolean } | null>>(async () => null),
+	loadProjectScopeById: vi.fn<() => Promise<{ repoPath?: string; folderOnly?: boolean } | null>>(async () => null),
 	loadProjectState: vi.fn(),
 }));
 
 const taskBoardMutationMocks = vi.hoisted(() => ({
-	findCardInBoard: vi.fn((): Record<string, unknown> | null => null),
+	findCardInBoard: vi.fn((_board: unknown, _taskId: string): Record<string, unknown> | null => null),
 	getTaskColumnId: vi.fn(() => "review"),
 }));
 
@@ -56,16 +57,34 @@ vi.mock("../../../src/workdir/task-worktree.js", () => ({
 }));
 
 vi.mock("../../../src/workdir/task-worktree-setup", () => ({
+	assertTaskWorktreeReadyForLaunch: taskWorktreeMocks.assertTaskWorktreeReadyForLaunch,
 	finishTaskWorktreeSetup: taskWorktreeMocks.finishTaskWorktreeSetup,
 }));
 
 vi.mock("../../../src/workdir/task-worktree-identity.js", () => ({
 	assertTaskWorktreeRegistration: taskWorktreeMocks.assertTaskWorktreeRegistration,
+	getTaskWorktreePathKey: async (path: string) => path,
 }));
 
 vi.mock("../../../src/state/project-state.js", () => ({
 	loadProjectState: projectStateMocks.loadProjectState,
 	loadProjectScopeById: projectStateMocks.loadProjectScopeById,
+}));
+
+vi.mock("../../../src/state/project-state-index.js", () => ({
+	readProjectBoardUnderLock: async () => ({ columns: [] }),
+}));
+vi.mock("../../../src/state/project-state-transaction.js", () => ({
+	withProjectStateLock: (_id: string, operation: () => Promise<unknown>) => operation(),
+}));
+vi.mock("../../../src/state/project-task-lifecycle-operation-store.js", () => ({
+	hasPendingTaskLifecycleUnderLock: async () => false,
+}));
+vi.mock("../../../src/workdir/task-worktree-cleanup-path.js", () => ({
+	resolveTaskWorktreeCleanupPath: async ({ existingPath }: { existingPath?: string }) => existingPath,
+}));
+vi.mock("../../../src/workdir/task-worktree-restore.js", () => ({
+	getPendingTaskPatchRestore: async () => null,
 }));
 
 vi.mock("../../../src/core/task-board-mutations.js", () => ({
@@ -1196,12 +1215,17 @@ describe("createRuntimeApi stopTaskSession", () => {
 describe("createRuntimeApi startShellSession", () => {
 	beforeEach(() => {
 		taskWorktreeMocks.resolveTaskWorkingDirectory.mockReset();
-		taskWorktreeMocks.resolveTaskWorkingDirectory.mockResolvedValue("/tmp/worktree");
-		projectStateMocks.loadProjectState.mockResolvedValue(emptyBoard());
+		taskWorktreeMocks.assertTaskWorktreeReadyForLaunch.mockClear();
+		projectStateMocks.loadProjectScopeById.mockResolvedValue({
+			repoPath: defaultScope.projectPath,
+			folderOnly: false,
+		});
+		taskBoardMutationMocks.findCardInBoard.mockReset().mockReturnValue(null);
 	});
 
-	it("uses resolveTaskWorkingDirectory for shell sessions", async () => {
-		taskWorktreeMocks.resolveTaskWorkingDirectory.mockResolvedValue("/tmp/my-worktree");
+	it("uses the saved task checkout, not the request's base ref", async () => {
+		const card = createCard({ workingDirectory: "/tmp/my-worktree", useWorktree: true });
+		taskBoardMutationMocks.findCardInBoard.mockImplementation((_board, taskId) => (taskId === card.id ? card : null));
 
 		const terminalManager = {
 			startShellSession: vi.fn(async () => createSummary()),
@@ -1213,18 +1237,14 @@ describe("createRuntimeApi startShellSession", () => {
 		const result = await api.startShellSession(defaultScope, {
 			taskId: getRuntimeDetailTerminalTaskId("task-1"),
 			projectTaskId: "task-1",
-			baseRef: "main",
+			baseRef: "ignored-browser-ref",
+			taskCreatedAt: card.createdAt,
 		});
 
 		expect(result.ok).toBe(true);
-		expect(taskWorktreeMocks.resolveTaskWorkingDirectory).toHaveBeenCalledWith({
-			projectPath: "/tmp/repo",
-			taskId: "task-1",
-			baseRef: "main",
-			ensure: true,
-		});
+		expect(taskWorktreeMocks.assertTaskWorktreeReadyForLaunch).toHaveBeenCalledWith("/tmp/my-worktree");
 		expect(terminalManager.startShellSession).toHaveBeenCalledWith(
-			expect.objectContaining({ cwd: "/tmp/my-worktree" }),
+			expect.objectContaining({ cwd: "/tmp/my-worktree", taskCreatedAt: card.createdAt }),
 		);
 	});
 

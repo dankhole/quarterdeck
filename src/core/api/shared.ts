@@ -132,11 +132,29 @@ export const runtimeSlashCommandsResponseSchema = z.object({
 });
 export type RuntimeSlashCommandsResponse = z.infer<typeof runtimeSlashCommandsResponseSchema>;
 
+export const runtimeProjectShortcutIdSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/);
+export const runtimeProjectShortcutKindSchema = z.enum(["run", "test"]);
+
+export const runtimeProjectShortcutPreviewSchema = z.object({
+	port: z.number().int().min(1).max(65535),
+	path: z
+		.string()
+		.refine((path) => path.startsWith("/") && !path.startsWith("//") && !/[\\\s\p{Cc}]/u.test(path), {
+			message: "Use a local path such as /dashboard, not a URL.",
+		})
+		.optional(),
+	taskPort: z.boolean().optional(),
+});
+export type RuntimeProjectShortcutPreview = z.infer<typeof runtimeProjectShortcutPreviewSchema>;
+
 /** Project-level terminal command shortcuts (top bar). For agent prompt shortcuts, see promptShortcutSchema. */
 export const runtimeProjectShortcutSchema = z.object({
+	id: runtimeProjectShortcutIdSchema.optional(),
 	label: z.string(),
 	command: z.string(),
 	icon: z.string().optional(),
+	kind: runtimeProjectShortcutKindSchema.optional(),
+	preview: runtimeProjectShortcutPreviewSchema.optional(),
 });
 export type RuntimeProjectShortcut = z.infer<typeof runtimeProjectShortcutSchema>;
 

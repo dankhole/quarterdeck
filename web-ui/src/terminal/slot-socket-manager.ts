@@ -85,12 +85,12 @@ export class SlotSocketManager {
 		return true;
 	}
 
-	connectIo(taskId: string, projectId: string): void {
+	connectIo(taskId: string, projectId: string, taskCreatedAt?: number): void {
 		if (this.ioSocket) {
 			return;
 		}
 		const t0 = performance.now();
-		const ioSocket = new WebSocket(getTerminalWebSocketUrl("io", taskId, projectId, this.clientId));
+		const ioSocket = new WebSocket(getTerminalWebSocketUrl("io", taskId, projectId, this.clientId, taskCreatedAt));
 		ioSocket.binaryType = "arraybuffer";
 		ioSocket.addEventListener("message", (event) => {
 			if (this.callbacks.isDisposed() || this.ioSocket !== ioSocket) {
@@ -148,12 +148,14 @@ export class SlotSocketManager {
 		};
 	}
 
-	connectControl(taskId: string, projectId: string): void {
+	connectControl(taskId: string, projectId: string, taskCreatedAt?: number): void {
 		if (this.controlSocket) {
 			return;
 		}
 		const t0 = performance.now();
-		const controlSocket = new WebSocket(getTerminalWebSocketUrl("control", taskId, projectId, this.clientId));
+		const controlSocket = new WebSocket(
+			getTerminalWebSocketUrl("control", taskId, projectId, this.clientId, taskCreatedAt),
+		);
 		this.controlSocket = controlSocket;
 		this.beginRestoreCycle("initial_connect");
 		controlSocket.onopen = () => {

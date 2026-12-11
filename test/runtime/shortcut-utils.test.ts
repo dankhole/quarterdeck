@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { areRuntimeProjectShortcutsEqual } from "../../src/config";
 import type { RuntimeProjectShortcut } from "../../src/core";
+import { runtimeConfigSaveRequestSchema } from "../../src/core/api/config";
 
 describe("areRuntimeProjectShortcutsEqual", () => {
 	const shortcutA: RuntimeProjectShortcut = { label: "Build", command: "npm run build" };
@@ -42,11 +43,57 @@ describe("areRuntimeProjectShortcutsEqual", () => {
 		expect(areRuntimeProjectShortcutsEqual([a], [b])).toBe(false);
 	});
 
+	it("compares command IDs, kind, and preview fields", () => {
+		const preview = { port: 3000, path: "/app", taskPort: true };
+		const command: RuntimeProjectShortcut = { ...shortcutA, id: "local-build", kind: "run", preview };
+		expect(areRuntimeProjectShortcutsEqual([command], [structuredClone(command)])).toBe(true);
+		for (const edited of [
+			{ ...command, id: "another-build" },
+			{ ...command, kind: "test" as const },
+			{ ...command, preview: undefined },
+			{ ...command, preview: { ...preview, port: 4000 } },
+			{ ...command, preview: { ...preview, path: "/other" } },
+			{ ...command, preview: { ...preview, taskPort: false } },
+		]) {
+			expect(areRuntimeProjectShortcutsEqual([command], [edited])).toBe(false);
+		}
+	});
+
 	it("is order-sensitive", () => {
 		expect(areRuntimeProjectShortcutsEqual([shortcutA, shortcutB], [shortcutB, shortcutA])).toBe(false);
 	});
 
 	it("returns true for multiple identical shortcuts in order", () => {
 		expect(areRuntimeProjectShortcutsEqual([shortcutA, shortcutB], [{ ...shortcutA }, { ...shortcutB }])).toBe(true);
+	});
+});
+
+describe("project command configuration contract", () => {
+	const legacy = { label: "Run", command: "npm run dev", icon: "play" };
+
+	it("accepts legacy shortcuts without enabling preview and retains the new fields", () => {
+		const commands = {
+			shortcuts: [
+				legacy,
+				{ ...legacy, id: "dev", kind: "run", preview: { port: 3000, path: "/app?q=1", taskPort: true } },
+			],
+		};
+		expect(runtimeConfigSaveRequestSchema.parse(commands)).toEqual(commands);
+	});
+
+	it.each(["https://example.test", "//example.test", "/\\example.test", "/\u0000test", "/a\ntest", "dashboard"])(
+		"rejects non-local or malformed preview path %j",
+		(path) => {
+			const result = runtimeConfigSaveRequestSchema.safeParse({
+				shortcuts: [{ ...legacy, preview: { port: 3000, path } }],
+			});
+			expect(result.success).toBe(false);
+		},
+	);
+
+	it.each([0, 65536, 80.5])("rejects invalid port %s", (port) => {
+		expect(runtimeConfigSaveRequestSchema.safeParse({ shortcuts: [{ ...legacy, preview: { port } }] }).success).toBe(
+			false,
+		);
 	});
 });

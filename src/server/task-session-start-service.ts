@@ -5,6 +5,7 @@ import {
 	findCardInBoard,
 	getTaskColumnId,
 	type IRuntimeConfigProvider,
+	isRuntimeManualTerminalTaskId,
 	isRuntimeTaskBaseRefResolved,
 	type RuntimeBoardCard,
 	type RuntimeTaskSessionStartRequest,
@@ -189,6 +190,7 @@ export async function prepareTaskSessionStart(
 	deps: TaskSessionStartServiceDependencies,
 	options: TaskSessionStartServiceOptions = {},
 ): Promise<PreparedTaskSessionStart> {
+	if (isRuntimeManualTerminalTaskId(body.taskId)) throw new Error("A terminal identity cannot launch an agent.");
 	const scopedRuntimeConfig = await deps.config.loadScopedRuntimeConfig(projectScope);
 	const project = await loadProjectScopeById(projectScope.projectId);
 	const useWorktree = !project?.folderOnly && body.useWorktree !== false;

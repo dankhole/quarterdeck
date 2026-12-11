@@ -22,6 +22,7 @@ export function useDiffScrollSync({
 }: UseDiffScrollSyncOptions): UseDiffScrollSyncResult {
 	const scrollContainerRef = useRef<HTMLDivElement>(null);
 	const sectionElementsRef = useRef<Record<string, HTMLElement | null>>({});
+	const previousSelectedPath = useRef<string | null>(null);
 	const scrollSyncSelectionRef = useRef<{ path: string; at: number } | null>(null);
 	const suppressScrollSyncUntilRef = useRef(0);
 	const programmaticScrollUntilRef = useRef(0);
@@ -93,14 +94,18 @@ export function useDiffScrollSync({
 		return () => {
 			if (programmaticScrollClearTimerRef.current) {
 				clearTimeout(programmaticScrollClearTimerRef.current);
+				programmaticScrollClearTimerRef.current = null;
 			}
+			programmaticScrollUntilRef.current = 0;
 		};
 	}, []);
 
 	useEffect(() => {
-		if (!selectedPath) {
-			return;
-		}
+		// Effect reconnection is not file navigation: keep the user's precise
+		// position in the file when the retained review is shown again.
+		if (previousSelectedPath.current === selectedPath) return;
+		previousSelectedPath.current = selectedPath;
+		if (!selectedPath) return;
 
 		const syncSelection = scrollSyncSelectionRef.current;
 		if (syncSelection && syncSelection.path === selectedPath && Date.now() - syncSelection.at < 150) {

@@ -29,7 +29,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import { Dialog, DialogBody, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { useDesktopDraftProtection } from "@/hooks/app";
-import { buildSettingsSaveRequest } from "@/hooks/settings/settings-form";
+import { buildSettingsSaveRequest, getProjectShortcutSaveError } from "@/hooks/settings/settings-form";
 import { useSettingsForm } from "@/hooks/settings/use-settings-form";
 import { useLayoutCustomizations } from "@/resize/layout-customizations";
 import { openFileOnHost } from "@/runtime/runtime-config-query";
@@ -125,6 +125,14 @@ function SettingsDialogSession({
 		if (changedScopes.includes("project") && !canEditProject) {
 			setSaveError("Project changes need an available project destination. Your changes have not been saved.");
 			return;
+		}
+		if (canEditProject) {
+			const shortcutError = getProjectShortcutSaveError(fields.shortcuts);
+			if (shortcutError) {
+				if (selectedCategory !== "shortcuts") selectCategory("shortcuts");
+				setSaveError(shortcutError);
+				return;
+			}
 		}
 		const saved = await save(buildSettingsSaveRequest(fields, canEditProject));
 		if (!saved) {

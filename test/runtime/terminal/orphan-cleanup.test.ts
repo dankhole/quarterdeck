@@ -4,9 +4,12 @@ import type { AbandonedManagedProcess } from "../../../src/terminal/managed-proc
 import { findOrphanedAgentPids, killOrphanedAgentProcesses } from "../../../src/terminal/orphan-cleanup";
 
 function createManagedCandidate(pid: number, creationTime = "638920000000000000"): AbandonedManagedProcess {
+	const identity = { pid, creationTime };
 	return {
-		identity: { pid, creationTime },
-		records: [{ recordId: "12345678-1234-1234-1234-123456789abc", path: `/state/${pid}.json` }],
+		identity,
+		records: [
+			{ recordId: "12345678-1234-1234-1234-123456789abc", path: `/state/${pid}.json`, rootProcess: identity },
+		],
 	};
 }
 

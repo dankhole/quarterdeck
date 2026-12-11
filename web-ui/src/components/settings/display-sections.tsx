@@ -222,8 +222,8 @@ export function TerminalSection({ fields, setField, disabled }: SettingsSectionP
 				checked={fields.shellAutoRestartEnabled}
 				onCheckedChange={(v) => setField("shellAutoRestartEnabled", v)}
 				disabled={disabled}
-				label="Auto-restart shell terminals on unexpected exit"
-				description="When enabled, shells that exit unexpectedly restart while their terminal panel is visible. Hidden shells are not automatically restarted."
+				label="Auto-restart the project home shell"
+				description="Restart the home shell after an unexpected exit while its panel is visible. Task terminals stay stopped so you can inspect their output."
 			/>
 			<div className="settings-row">
 				<NumericSettingsInput

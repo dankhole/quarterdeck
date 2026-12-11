@@ -18,6 +18,7 @@ import {
 	findCardInBoard,
 	getRuntimeDetailTerminalTaskId,
 	getTaskColumnId,
+	isRuntimeManualTerminalTaskId,
 	runtimeClearTrashRequestSchema,
 	runtimeTaskLifecycleCommandSchema,
 } from "../core";
@@ -82,7 +83,8 @@ export interface ProjectTaskLifecycleServiceDependencies {
 		operationId: string,
 		expectedSessionInstanceId?: string | null,
 	) => Promise<RuntimeTaskSessionStartResponse | null>;
-	onTaskDeleted?: (scope: ProjectBoardCommandScope, taskId: string) => Promise<void>;
+	stopTaskWorkspaceTerminals?: (scope: ProjectBoardCommandScope, taskId: string) => Promise<StopTaskSessionResult>;
+	onTaskDeleted?: (scope: ProjectBoardCommandScope, taskId: string, taskCreatedAt: number) => Promise<void>;
 	getTaskSessionSummary?: (
 		scope: ProjectBoardCommandScope,
 		taskId: string,
@@ -329,6 +331,13 @@ export class ProjectTaskLifecycleService {
 		});
 
 		try {
+			if (isRuntimeManualTerminalTaskId(begun.operation.taskId)) {
+				return await this.finish(scope, begun.operation, {
+					status: "failed",
+					outcomeCode: "invalid_transition",
+					error: "Task ID is reserved for terminals; its lifecycle cannot be managed safely.",
+				});
+			}
 			switch (command.kind) {
 				case "create_and_start":
 					return await this.executeCreateAndStart(scope, command, begun.operation);
@@ -598,7 +607,7 @@ export class ProjectTaskLifecycleService {
 		}
 		operation = await this.recordBoardAccepted(scope, operation, moveResult.state.revision);
 		operation = await this.setPhase(scope, operation, "stopping_session");
-		const stopped = await this.stopTaskAndDetailShell(scope, command.taskId, command.operationId);
+		const stopped = await this.stopTaskAndWorkspaceTerminals(scope, command.taskId, command.operationId);
 		if (!this.didStop(stopped)) {
 			const compensated = await this.compensateMove(
 				scope,
@@ -687,7 +696,7 @@ export class ProjectTaskLifecycleService {
 		}
 
 		operation = await this.setPhase(scope, operation, "stopping_session");
-		const stopped = await this.stopTaskAndDetailShell(scope, command.taskId, command.operationId);
+		const stopped = await this.stopTaskAndWorkspaceTerminals(scope, command.taskId, command.operationId);
 		if (!this.didStop(stopped)) {
 			const compensated = await this.compensateMove(
 				scope,
@@ -961,7 +970,7 @@ export class ProjectTaskLifecycleService {
 				);
 				if (replayedDelete?.acceptedChange && !findCardInBoard(replayedDelete.state.board, command.taskId)) {
 					operation = await this.recordBoardAccepted(scope, operation, replayedDelete.state.revision);
-					await this.dependencies.onTaskDeleted?.(scope, command.taskId);
+					await this.dependencies.onTaskDeleted?.(scope, command.taskId, command.taskCreatedAt);
 					return await this.finish(scope, operation, {
 						status: "completed",
 						outcomeCode: "already_applied",
@@ -990,7 +999,7 @@ export class ProjectTaskLifecycleService {
 		}
 		operation = await this.setPhase(scope, operation, "stopping_session");
 		const stopped = await timed("stopMs", () =>
-			this.stopTaskAndDetailShell(
+			this.stopTaskAndWorkspaceTerminals(
 				scope,
 				command.taskId,
 				command.operationId,
@@ -1031,7 +1040,7 @@ export class ProjectTaskLifecycleService {
 				command: { kind: "delete_tasks", taskIds: [command.taskId] },
 			}),
 		);
-		if (!deleted.acceptedChange && findCardInBoard(deleted.state.board, command.taskId)) {
+		if (!deleted.acceptedChange) {
 			return await this.finish(scope, operation, {
 				status: "failed",
 				outcomeCode: "invalid_transition",
@@ -1040,7 +1049,7 @@ export class ProjectTaskLifecycleService {
 			});
 		}
 		operation = await this.recordBoardAccepted(scope, operation, deleted.state.revision);
-		await this.dependencies.onTaskDeleted?.(scope, command.taskId);
+		await this.dependencies.onTaskDeleted?.(scope, command.taskId, command.taskCreatedAt);
 		return await this.finish(scope, operation, {
 			status: "completed",
 			outcomeCode: deleted.replayed ? "already_applied" : "completed",
@@ -1398,7 +1407,7 @@ export class ProjectTaskLifecycleService {
 		return result.didExit && result.outcome !== "failed" && result.outcome !== "timed_out";
 	}
 
-	private async stopTaskAndDetailShell(
+	private async stopTaskAndWorkspaceTerminals(
 		scope: ProjectBoardCommandScope,
 		taskId: string,
 		operationId: string,
@@ -1416,9 +1425,19 @@ export class ProjectTaskLifecycleService {
 			});
 			return taskStop;
 		}
-		const shellStop = await this.stopOne(scope, getRuntimeDetailTerminalTaskId(taskId));
+		const shellStop = this.dependencies.stopTaskWorkspaceTerminals
+			? await this.dependencies.stopTaskWorkspaceTerminals(scope, taskId).catch(
+					(error): StopTaskSessionResult => ({
+						summary: null,
+						requestedSessionInstanceId: null,
+						didExit: false,
+						outcome: "failed",
+						error: toErrorMessage(error),
+					}),
+				)
+			: await this.stopOne(scope, getRuntimeDetailTerminalTaskId(taskId));
 		if (!this.didStop(shellStop)) {
-			log.warn("task lifecycle detail shell stop did not complete", {
+			log.warn("task lifecycle workspace terminal stop did not complete", {
 				projectId: scope.projectId,
 				taskId,
 				operationId,

@@ -142,7 +142,6 @@ function Harness({ showViewer, onSnapshot }: { showViewer: boolean; onSnapshot: 
 		agentCommand: null,
 		shellAutoRestartEnabled: true,
 		sessions,
-		findCard: () => null,
 		upsertSession,
 		sendTaskSessionInput: async () => ({ ok: true }),
 	});

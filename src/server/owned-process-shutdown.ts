@@ -7,6 +7,10 @@ import {
 
 export interface StopRuntimeOwnedProcessTreesOptions {
 	getRootPids: () => readonly number[];
+	/** Stronger launch-scoped admission when available (e.g. registered ConPTY creation identity). */
+	verifyRoot?: (root: OwnedProcessSnapshot) => boolean;
+	/** Previously captured identities are not rediscovered from surviving parents. */
+	getRetainedEvidence?: () => readonly OwnedProcessTreeEvidence[];
 	/** Fence lifecycle/restart and mark Interrupted; must not signal or dispose processes. */
 	stopSessions: () => void;
 	hasPendingLaunches?: () => boolean;
@@ -19,6 +23,17 @@ export interface StopRuntimeOwnedProcessTreesOptions {
 	signal?: (pid: number, signal: "SIGTERM" | "SIGKILL") => void;
 	/** One bounded, metadata-only report per settled incomplete attempt. */
 	onUnconfirmed?: (report: OwnedProcessShutdownBlockers) => void;
+}
+
+export interface OwnedProcessTreeEvidence {
+	readonly rootPids: readonly number[];
+	readonly targets: readonly OwnedProcessSnapshot[];
+	readonly coverageUncertain: boolean;
+}
+
+interface OwnedProcessTreeStop {
+	(stopSessions: () => void, timeoutMs?: number): Promise<RuntimeOwnedProcessShutdownOutcome>;
+	getEvidence(): OwnedProcessTreeEvidence | null;
 }
 
 export interface OwnedProcessShutdownBlockers {
@@ -78,7 +93,7 @@ function selectForest(
 /** One lifetime owner: retries retain the original identities and coverage gaps. */
 export function createRuntimeOwnedProcessShutdown(
 	options: Omit<StopRuntimeOwnedProcessTreesOptions, "stopSessions">,
-): (stopSessions: () => void) => Promise<RuntimeOwnedProcessShutdownOutcome> {
+): OwnedProcessTreeStop {
 	const snapshot = options.snapshot ?? queryOwnedProcessSnapshot;
 	const signal = options.signal ?? ((pid, name) => process.kill(pid, name));
 	const runtimePid = options.runtimePid ?? process.pid;
@@ -143,7 +158,11 @@ export function createRuntimeOwnedProcessShutdown(
 		}
 		return { status: "unconfirmed" };
 	};
-	const attempt = async (stopSessions: () => void): Promise<RuntimeOwnedProcessShutdownOutcome> => {
+	const attempt = async (
+		stopSessions: () => void,
+		timeoutOverride?: number,
+	): Promise<RuntimeOwnedProcessShutdownOutcome> => {
+		const requestedAt = Date.now();
 		if (!originalRoots) {
 			originalRoots = new Set(options.getRootPids());
 			uncertain = options.hasPendingLaunches?.() ?? false;
@@ -162,10 +181,22 @@ export function createRuntimeOwnedProcessShutdown(
 						if (row.parentPid === runtimePid && ancestry(runtime, row) !== "foreign") originalRoots.add(row.pid);
 					}
 				}
+				const retainedEvidence = options.getRetainedEvidence?.() ?? [];
+				const retainedRoots = new Set(retainedEvidence.flatMap(({ rootPids }) => rootPids));
+				const retainedTargets = retainedEvidence.flatMap(({ targets }) => targets);
+				if (retainedEvidence.some(({ coverageUncertain }) => coverageUncertain)) uncertain = true;
 				const verifiedRoots = new Set<number>();
 				for (const pid of originalRoots) {
 					const root = rows.find((row) => row.pid === pid);
-					if (!root || pid === runtimePid || ancestry(runtime, root) !== "verified") {
+					// An absent captured root does not erase its descendants. But a
+					// current root with a recycled PID must be independently admitted.
+					if (!root && retainedRoots.has(pid)) continue;
+					if (
+						!root ||
+						pid === runtimePid ||
+						ancestry(runtime, root) !== "verified" ||
+						options.verifyRoot?.(root) === false
+					) {
 						uncertain = true;
 						unverifiedRoots.add(pid);
 						continue;
@@ -173,7 +204,10 @@ export function createRuntimeOwnedProcessShutdown(
 					verifiedRoots.add(pid);
 				}
 				const forest = selectForest(rows, verifiedRoots);
-				targets = forest.owned;
+				targets = [...retainedTargets];
+				for (const row of forest.owned) {
+					if (!targets.some((target) => sameIdentity(target, row))) targets.push(row);
+				}
 				if (forest.possible.length !== forest.owned.length) uncertain = true;
 				observed = new Map(targets.map((row) => [row.pid, row]));
 			} catch {
@@ -186,8 +220,9 @@ export function createRuntimeOwnedProcessShutdown(
 		}
 		// Lifecycle semantics precede signals, but process disposal belongs here alone.
 		stopSessions();
-		const startedAt = Date.now();
-		const timeoutMs = options.timeoutMs ?? 4_000;
+		// Targeted stops share a bounded request deadline with PTY exit acknowledgement.
+		const startedAt = timeoutOverride === undefined ? Date.now() : requestedAt;
+		const timeoutMs = timeoutOverride ?? options.timeoutMs ?? 4_000;
 		const graceMs = options.graceMs ?? 500;
 		const termSent = new Set<number>();
 		const killSent = new Set<number>();
@@ -234,6 +269,7 @@ export function createRuntimeOwnedProcessShutdown(
 				}
 				if (!current || !sameIdentity(target, current) || current.zombie) continue;
 				remaining = true;
+				if (timeoutOverride !== undefined && Date.now() - startedAt >= timeoutMs) continue;
 				// Coarse BSD birth times cannot safely authorize a reparented/recycled PID.
 				if (!target.preciseIdentity && current.parentPid !== target.parentPid) {
 					if (
@@ -263,13 +299,15 @@ export function createRuntimeOwnedProcessShutdown(
 			}
 			if (!remaining) return uncertain ? unconfirmed("coverage_gap") : { status: "stopped" };
 			if (Date.now() - startedAt >= timeoutMs) return unconfirmed("deadline");
-			await new Promise<void>((resolve) => setTimeout(resolve, 25));
+			await new Promise<void>((resolve) =>
+				setTimeout(resolve, Math.min(25, Math.max(0, timeoutMs - (Date.now() - startedAt)))),
+			);
 		}
 	};
-	return (stopSessions) => {
+	const stop: OwnedProcessTreeStop = (stopSessions, timeoutMs) => {
 		if (stopped) return Promise.resolve({ status: "stopped" });
 		inFlight ??= Promise.resolve()
-			.then(() => attempt(stopSessions))
+			.then(() => attempt(stopSessions, timeoutMs))
 			.then(
 				(result) => {
 					stopped = result.status === "stopped";
@@ -283,6 +321,15 @@ export function createRuntimeOwnedProcessShutdown(
 			);
 		return inFlight;
 	};
+	stop.getEvidence = () =>
+		!originalRoots && !inFlight
+			? null
+			: {
+					rootPids: [...(originalRoots ?? options.getRootPids())],
+					targets: [...(targets ?? [])],
+					coverageUncertain: uncertain || !targets,
+				};
+	return stop;
 }
 
 /** One-shot cleanup. Runtime lifetime owners must reuse the factory across retries. */

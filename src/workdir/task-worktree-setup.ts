@@ -56,6 +56,17 @@ function assertCheckoutComplete(state: z.infer<typeof setupStateSchema> | null):
 	}
 }
 
+/** Workspace tools can reuse a ready checkout but must not perform or retry task setup. */
+export async function assertTaskWorktreeReadyForLaunch(worktreePath: string): Promise<void> {
+	const state = await readState(await setupDirectory(worktreePath));
+	assertCheckoutComplete(state);
+	if (state && state.status !== "succeeded") {
+		throw new Error(
+			"Worktree setup did not complete. Start or restart the task before opening a workspace terminal.",
+		);
+	}
+}
+
 /** A failed Git add may leave a registered checkout that must not count as a legacy workspace. */
 export async function markTaskWorktreeCheckoutFailed(worktreePath: string): Promise<void> {
 	await writeState(await setupDirectory(worktreePath), "checkout_failed");

@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type RefObject, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type DiffLineComment, formatCommentsForTerminal } from "@/components/git/panels/diff-viewer-utils";
 import { ReviewDrafts, type ReviewSendResult, reviewDrafts } from "@/state/review-drafts";
 import {
@@ -21,6 +21,7 @@ export interface UseDiffCommentsOptions {
 }
 
 export interface UseDiffCommentsResult {
+	editorFocusRequest: RefObject<DiffLineComment | null>;
 	handleAddComment: (
 		filePath: string,
 		lineNumber: number,
@@ -64,6 +65,17 @@ export function useDiffComments({
 	const key = reviewDraftKey ?? "local";
 	const draft = useReviewDraft(key, store);
 	const lastControlledComments = useRef(comments);
+	const editorFocusRequest = useRef<DiffLineComment | null>(null);
+	useLayoutEffect(() => {
+		// Child editors can claim the request in this commit, but not on a later mount.
+		editorFocusRequest.current = null;
+	});
+	useLayoutEffect(() => {
+		return () => {
+			// Discard an uncommitted request when Activity hides the viewer or its scope changes.
+			editorFocusRequest.current = null;
+		};
+	}, [key, store]);
 	const dispatchScope = useMemo(() => ({ active: false }), [key, store, onSendToTerminal]);
 	useLayoutEffect(() => {
 		dispatchScope.active = true;
@@ -81,8 +93,24 @@ export function useDiffComments({
 	}, [comments, reviewDraftKey, store, key]);
 
 	const updateComments = useCallback(
-		(update: (previous: Map<string, DiffLineComment>) => Map<string, DiffLineComment>) => {
-			store.updateComments(key, update);
+		(
+			update: (previous: Map<string, DiffLineComment>) => Map<string, DiffLineComment>,
+			{ focusEditor = false } = {},
+		) => {
+			store.updateComments(key, (previous) => {
+				const next = update(previous);
+				if (focusEditor) {
+					// Add/Edit open at most one editor; target its exact draft snapshot.
+					for (const [draftKey, comment] of next) {
+						const before = previous.get(draftKey);
+						if (comment.editing && (!before || before.editing === false)) {
+							editorFocusRequest.current = comment;
+							break;
+						}
+					}
+				}
+				return next;
+			});
 			const next = store.get(key).comments;
 			lastControlledComments.current = next;
 			onCommentsChange(next);
@@ -92,8 +120,10 @@ export function useDiffComments({
 
 	const handleAddComment = useCallback(
 		(filePath: string, lineNumber: number, lineText: string, variant: CommentVariant, anchorRevision?: string) => {
-			updateComments((previous) =>
-				addDiffComment(previous, filePath, lineNumber, lineText, variant, anchorRevision, crypto.randomUUID()),
+			updateComments(
+				(previous) =>
+					addDiffComment(previous, filePath, lineNumber, lineText, variant, anchorRevision, crypto.randomUUID()),
+				{ focusEditor: true },
 			);
 		},
 		[updateComments],
@@ -126,7 +156,7 @@ export function useDiffComments({
 	);
 	const handleEditComment = useCallback(
 		(...address: CommentAddress) => {
-			updateComments((previous) => changeDiffComment(previous, address, { editing: true }));
+			updateComments((previous) => changeDiffComment(previous, address, { editing: true }), { focusEditor: true });
 		},
 		[updateComments],
 	);
@@ -151,6 +181,7 @@ export function useDiffComments({
 	const nonEmptyComments = useMemo(() => sortedNonEmptyComments(draft.comments), [draft.comments]);
 	const formattedLength = useMemo(() => formatCommentsForTerminal(nonEmptyComments).length, [nonEmptyComments]);
 	return {
+		editorFocusRequest,
 		handleAddComment,
 		handleUpdateComment,
 		handleDeleteComment,

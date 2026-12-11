@@ -22,7 +22,12 @@ import type {
 	RuntimeHookMetadata,
 	RuntimeTaskSessionSummary,
 } from "../core";
-import { normalizeDiagnosticErrorClass } from "../core";
+import {
+	getRuntimeDetailTerminalTaskId,
+	getRuntimeTerminalResourceTaskId,
+	normalizeDiagnosticErrorClass,
+	parseRuntimeTaskWorkspaceTerminalId,
+} from "../core";
 import type { RuntimeDiagnostics } from "../diagnostics";
 import {
 	commitHookEventOrder,
@@ -76,6 +81,9 @@ import type {
 } from "./terminal-session-service";
 
 export type { StartShellSessionRequest, StartTaskSessionRequest };
+
+const MAX_ACTIVE_WORKSPACE_TERMINALS_PER_TASK = 16;
+const MAX_RETAINED_WORKSPACE_TERMINALS_PER_TASK = 32;
 
 export interface TerminalSessionManagerOptions {
 	projectId?: string;
@@ -148,6 +156,7 @@ export class TerminalSessionManager implements TerminalSessionService {
 	private runLaunchOperation: <T>(operation: () => Promise<T>) => Promise<T> = (operation) => operation();
 	private readonly pendingLaunchAdmissions = new Set<() => void>();
 	private launchAdmissionClosed = false;
+	private projectLaunchSuspensions = 0;
 
 	constructor(store: SessionSummaryStore, options: TerminalSessionManagerOptions = {}) {
 		this.store = store;
@@ -172,8 +181,13 @@ export class TerminalSessionManager implements TerminalSessionService {
 			entries: this.entries,
 			store: this.store,
 			applyTransitionEvent: (entry, event) => this.transitions.applyTransitionEvent(entry, event),
-			recoverMissingLaunchPath: (entry, warningMessage) =>
-				this.transitions.recoverMissingLaunchPath(entry, warningMessage),
+			recoverMissingLaunchPath: (entry, warningMessage) => {
+				if (getRuntimeTerminalResourceTaskId(entry.taskId) === entry.taskId) {
+					return this.transitions.recoverMissingLaunchPath(entry, warningMessage);
+				}
+				this.lifecycle.stopTaskSession(entry.taskId);
+				return this.store.update(entry.taskId, { warningMessage });
+			},
 		});
 	}
 
@@ -270,8 +284,12 @@ export class TerminalSessionManager implements TerminalSessionService {
 		return this.admitSessionLaunch(() => this.startAdmittedTaskSession(request));
 	}
 
+	private canAdmitSessionLaunch(): boolean {
+		return !this.launchAdmissionClosed && this.projectLaunchSuspensions === 0;
+	}
+
 	private async admitSessionLaunch<T>(operation: () => Promise<T>): Promise<T> {
-		if (this.launchAdmissionClosed) throw new TaskSessionStartCancelledError();
+		if (!this.canAdmitSessionLaunch()) throw new TaskSessionStartCancelledError();
 		let cancel!: () => void;
 		const cancelled = new Promise<never>((_resolve, reject) => {
 			cancel = () => reject(new TaskSessionStartCancelledError());
@@ -280,7 +298,7 @@ export class TerminalSessionManager implements TerminalSessionService {
 		try {
 			const launch = this.runLaunchOperation(() => {
 				this.pendingLaunchAdmissions.delete(cancel);
-				if (this.launchAdmissionClosed) throw new TaskSessionStartCancelledError();
+				if (!this.canAdmitSessionLaunch()) throw new TaskSessionStartCancelledError();
 				return operation();
 			});
 			return await Promise.race([launch, cancelled]);
@@ -331,7 +349,28 @@ export class TerminalSessionManager implements TerminalSessionService {
 	}
 
 	async startShellSession(request: StartShellSessionRequest): Promise<RuntimeTaskSessionSummary> {
-		return this.admitSessionLaunch(() => this.lifecycle.startShellSession(request));
+		return this.admitSessionLaunch(() => {
+			const workspace = parseRuntimeTaskWorkspaceTerminalId(request.taskId);
+			if (workspace) this.reserveWorkspaceTerminalSlot(workspace.taskId, request.taskId);
+			return this.lifecycle.startShellSession(request);
+		});
+	}
+
+	private reserveWorkspaceTerminalSlot(parentId: string, terminalId: string): void {
+		if (this.hasTaskSessionLifecycleActivity(terminalId)) return;
+		const ids = this.lifecycle.listTaskWorkspaceTerminalIds(parentId);
+		if (
+			ids.filter((id) => this.hasTaskSessionLifecycleActivity(id)).length >= MAX_ACTIVE_WORKSPACE_TERMINALS_PER_TASK
+		) {
+			throw new Error("This task already has 16 active workspace terminals. Stop one before starting another.");
+		}
+		if (ids.length < MAX_RETAINED_WORKSPACE_TERMINALS_PER_TASK || ids.includes(terminalId)) return;
+		const evictable = ids.find(
+			(id) => !this.hasTaskSessionLifecycleActivity(id) && !this.entries.get(id)?.listeners.size,
+		);
+		if (!evictable) throw new Error("Close a stopped workspace terminal before starting another.");
+		this.lifecycle.forgetStoppedWorkspaceTerminal(evictable);
+		this.previousSummaries.delete(evictable);
 	}
 
 	recoverStaleSession(taskId: string): RuntimeTaskSessionSummary | null {
@@ -410,13 +449,48 @@ export class TerminalSessionManager implements TerminalSessionService {
 	 */
 	hasTaskSessionLifecycleActivity(taskId: string): boolean {
 		const entry = this.entries.get(taskId);
-		return Boolean(entry?.active || this.hasPendingTaskSessionLaunch(taskId));
+		return Boolean(entry?.active || entry?.workspaceProcessStop || this.hasPendingTaskSessionLaunch(taskId));
+	}
+
+	listTaskWorkspaceTerminalIds(taskId: string, taskCreatedAt?: number): string[] {
+		const ids = [getRuntimeDetailTerminalTaskId(taskId), ...this.lifecycle.listTaskWorkspaceTerminalIds(taskId)];
+		return taskCreatedAt === undefined
+			? ids
+			: ids.filter((id) => this.lifecycle.matchesWorkspaceGeneration(id, taskCreatedAt));
+	}
+
+	hasTaskWorkspaceTerminalActivity(taskId: string): boolean {
+		return this.listTaskWorkspaceTerminalIds(taskId).some((id) => this.hasTaskSessionLifecycleActivity(id));
+	}
+
+	forgetStoppedTaskWorkspaceTerminals(taskId: string, taskCreatedAt: number): void {
+		const ids = this.listTaskWorkspaceTerminalIds(taskId, taskCreatedAt);
+		if (ids.some((id) => this.hasTaskSessionLifecycleActivity(id))) {
+			throw new Error("A workspace terminal is still active.");
+		}
+		for (const id of ids) {
+			this.lifecycle.forgetStoppedWorkspaceTerminal(id);
+			this.previousSummaries.delete(id);
+		}
+	}
+
+	getTaskWorkspacePreviewLaunch(taskId: string, sessionInstanceId: string) {
+		return this.lifecycle.getTaskWorkspacePreviewLaunch(taskId, sessionInstanceId);
+	}
+
+	getTaskCreatedAt(taskId: string): number | undefined {
+		return this.store.getSummary(taskId)?.taskCreatedAt;
 	}
 
 	/** In-flight launch/recovery protection without treating an idle agent PTY as foreground work. */
 	hasPendingTaskSessionLaunch(taskId: string): boolean {
 		const entry = this.entries.get(taskId);
-		return Boolean(entry?.pendingSessionStart || entry?.pendingAutoRestart || entry?.pendingStartupRecoveryToken);
+		return Boolean(
+			entry?.pendingSessionStart ||
+				entry?.pendingAutoRestart ||
+				entry?.pendingStartupRecoveryToken ||
+				this.lifecycle.hasPendingShellStart(taskId),
+		);
 	}
 
 	/** Exact live PTY identity for server-owned execution-owner fencing. */
@@ -724,14 +798,19 @@ export class TerminalSessionManager implements TerminalSessionService {
 
 	async stopTaskSessionAndWaitForExit(
 		taskId: string,
-		timeoutMs = 3_000,
+		timeoutMs?: number,
 		sessionInstanceId?: string,
 	): Promise<StopTaskSessionResult> {
 		this.clearStartupRecoveryRequirement(taskId);
 		const startedAt = Date.now();
-		this.record("session.stop_requested", { waitForExit: true, timeoutMs }, taskId, {
-			sessionInstanceId,
-		});
+		this.record(
+			"session.stop_requested",
+			{ waitForExit: true, ...(timeoutMs === undefined ? {} : { timeoutMs }) },
+			taskId,
+			{
+				sessionInstanceId,
+			},
+		);
 		const result = await this.lifecycle.stopTaskSessionAndWaitForExit(taskId, timeoutMs, sessionInstanceId);
 		const timedOut = result.outcome === "timed_out";
 		this.record(
@@ -746,14 +825,42 @@ export class TerminalSessionManager implements TerminalSessionService {
 		return result;
 	}
 
+	/** Hold until project removal/relocation commits or fails; never reopen a permanent shutdown fence. */
+	suspendLaunchesForProjectMutation(): () => void {
+		this.projectLaunchSuspensions++;
+		this.cancelQueuedLaunchAdmissions();
+		let released = false;
+		return () => {
+			if (released) return;
+			released = true;
+			this.projectLaunchSuspensions--;
+		};
+	}
+
+	/** Stop currently owned processes, including captured descendants without a live PTY root. */
+	async stopAllForProjectMutation(): Promise<StopTaskSessionResult | undefined> {
+		await this.waitForShutdownQuiescence();
+		const ids = [...this.entries.keys()].filter((id) => this.hasTaskSessionLifecycleActivity(id));
+		const results = await Promise.all(ids.map((id) => this.stopTaskSessionAndWaitForExit(id)));
+		return results.find((result) => !result.didExit);
+	}
+
 	markInterruptedAndStopAll(options?: { signalProcesses?: boolean }): RuntimeTaskSessionSummary[] {
 		// A relocation holds exclusive project admission while stopping this
 		// manager. Queued launches must settle without waiting for that same lock;
 		// admitted launches remain owned and drained by the lifecycle controller.
 		this.launchAdmissionClosed = true;
+		this.cancelQueuedLaunchAdmissions();
+		return this.lifecycle.markInterruptedAndStopAll(options);
+	}
+
+	private cancelQueuedLaunchAdmissions(): void {
 		for (const cancel of this.pendingLaunchAdmissions) cancel();
 		this.pendingLaunchAdmissions.clear();
-		return this.lifecycle.markInterruptedAndStopAll(options);
+	}
+
+	getRetainedProcessTreeEvidence() {
+		return this.lifecycle.getRetainedProcessTreeEvidence();
 	}
 
 	/** Live in-memory PTY roots only; retained session PIDs are never process ownership. */

@@ -3,25 +3,22 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { showAppToast } from "@/components/app-toaster";
 import { validateNewShortcut } from "@/hooks/settings/shortcut-actions";
 import { saveRuntimeConfig } from "@/runtime/runtime-config-query";
+import type { RuntimeProjectShortcut } from "@/runtime/types";
 import { getTerminalController } from "@/terminal/terminal-controller-registry";
 import { toErrorMessage } from "@/utils/to-error-message";
 
 const TERMINAL_INTERRUPT_SEQUENCE = "\u0003";
 const TERMINAL_PROMPT_WAIT_TIMEOUT_MS = 3000;
 
-interface RuntimeShortcut {
-	label: string;
-	command: string;
-	icon?: string;
-}
-
 interface UseShortcutActionsInput {
 	currentProjectId: string | null;
 	selectedTaskId: string | null;
+	selectedTaskCreatedAt: number | null;
 	setMainView: (view: "terminal") => void;
 	selectedShortcutLabel: string | null | undefined;
-	shortcuts: RuntimeShortcut[];
+	shortcuts: RuntimeProjectShortcut[];
 	refreshRuntimeProjectConfig: () => void;
+	runTaskShortcut: (shortcutId: string) => Promise<void>;
 	prepareTerminalForShortcut: () => Promise<{
 		ok: boolean;
 		targetTaskId?: string;
@@ -36,22 +33,24 @@ interface UseShortcutActionsResult {
 	runningShortcutLabel: string | null;
 	handleSelectShortcutLabel: (shortcutLabel: string) => void;
 	handleRunShortcut: (shortcutLabel: string) => Promise<void>;
-	handleCreateShortcut: (shortcut: RuntimeShortcut) => Promise<{ ok: boolean; message?: string }>;
+	handleCreateShortcut: (shortcut: RuntimeProjectShortcut) => Promise<{ ok: boolean; message?: string }>;
 }
 
 export function useShortcutActions({
 	currentProjectId,
 	selectedTaskId,
+	selectedTaskCreatedAt,
 	setMainView,
 	selectedShortcutLabel,
 	shortcuts,
 	refreshRuntimeProjectConfig,
+	runTaskShortcut,
 	prepareTerminalForShortcut,
 }: UseShortcutActionsInput): UseShortcutActionsResult {
 	const [runningShortcutLabel, setRunningShortcutLabel] = useState<string | null>(null);
 	const projectScope = useMemo(
-		() => ({ projectId: currentProjectId, taskId: selectedTaskId }),
-		[currentProjectId, selectedTaskId],
+		() => ({ projectId: currentProjectId, taskId: selectedTaskId, taskCreatedAt: selectedTaskCreatedAt }),
+		[currentProjectId, selectedTaskId, selectedTaskCreatedAt],
 	);
 	const projectScopeRef = useRef<typeof projectScope | null>(projectScope);
 	const activeRunRef = useRef<object | null>(null);
@@ -119,10 +118,14 @@ export function useShortcutActions({
 			let isCurrent = isCurrentRun;
 			setRunningShortcutLabel(shortcutLabel);
 			try {
-				// Files/Git unmount the detail shell viewer. Reveal its owning surface first;
-				// preparation retains this run's task/project while the viewer reconnects.
-				if (selectedTaskId) setMainView("terminal");
-				if (!isCurrentRun()) return;
+				if (selectedTaskId) {
+					if (!shortcut.id)
+						throw new Error("The saved command has no runtime ID. Reopen this project's settings.");
+					setMainView("terminal");
+					if (isCurrentRun()) await runTaskShortcut(shortcut.id);
+					return;
+				}
+				// Home retains its legacy interactive-shell shortcut behavior.
 				const prepared = await prepareTerminalForShortcut();
 				if (!isCurrentRun()) return;
 				if (prepared.isCurrent) {
@@ -175,11 +178,19 @@ export function useShortcutActions({
 				}
 			}
 		},
-		[currentProjectId, prepareTerminalForShortcut, projectScope, selectedTaskId, setMainView, shortcuts],
+		[
+			currentProjectId,
+			prepareTerminalForShortcut,
+			projectScope,
+			runTaskShortcut,
+			selectedTaskId,
+			setMainView,
+			shortcuts,
+		],
 	);
 
 	const handleCreateShortcut = useCallback(
-		async (shortcut: RuntimeShortcut): Promise<{ ok: boolean; message?: string }> => {
+		async (shortcut: RuntimeProjectShortcut): Promise<{ ok: boolean; message?: string }> => {
 			if (!currentProjectId) {
 				return { ok: false, message: "Select a project first." };
 			}
@@ -192,9 +203,9 @@ export function useShortcutActions({
 					shortcuts: [
 						...shortcuts,
 						{
+							...shortcut,
 							label: validated.label,
 							command: validated.command,
-							icon: shortcut.icon,
 						},
 					],
 					selectedShortcutLabel: validated.label,

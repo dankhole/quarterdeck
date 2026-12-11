@@ -1,13 +1,14 @@
 import { CONFIG_DEFAULTS } from "@runtime-config-defaults";
 import type { ReactNode } from "react";
-import { createContext, useCallback, useContext, useMemo, useRef } from "react";
+import { createContext, useCallback, useContext, useMemo } from "react";
 
 import { type UseTerminalPanelsResult, useTerminalPanels } from "@/hooks/terminal";
+import { LEGACY_SHELL_TAB } from "@/hooks/terminal/task-workspace-tabs";
+import { type UseTaskWorkspaceTabsResult, useTaskWorkspaceTabs } from "@/hooks/terminal/use-task-workspace-tabs";
 import { useBoardContext } from "@/providers/board-provider";
 import { useProjectNavigationContext, useProjectSyncContext } from "@/providers/project-provider";
 import { useProjectRuntimeContext } from "@/providers/project-runtime-provider";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
-import { findCardSelection } from "@/state/board-state";
 import { useTaskWorktreeInfoValue, useTaskWorktreeSnapshotValue } from "@/stores/project-metadata-store";
 
 // ---------------------------------------------------------------------------
@@ -49,6 +50,7 @@ export interface TerminalContextValue {
 	resetTerminalPanelsState: UseTerminalPanelsResult["resetTerminalPanelsState"];
 	handleShellExit: UseTerminalPanelsResult["handleShellExit"];
 	cancelPendingRestart: UseTerminalPanelsResult["cancelPendingRestart"];
+	taskWorkspace: UseTaskWorkspaceTabsResult;
 
 	// --- Derived terminal metadata ---
 	homeTerminalSummary: RuntimeTaskSessionSummary | null;
@@ -81,17 +83,9 @@ export function TerminalProvider({ children }: TerminalProviderProps): ReactNode
 		useProjectNavigationContext();
 	const isProjectUnavailable = currentProjectAvailability?.status === "unavailable";
 	const { projectGit, projectPath } = useProjectSyncContext();
-	const { configDefaultBaseRef, agentCommand, runtimeProjectConfig } = useProjectRuntimeContext();
+	const { configDefaultBaseRef, agentCommand, runtimeProjectConfig, shortcuts } = useProjectRuntimeContext();
 
-	const { board, selectedCard, sessions, upsertSession, sendTaskSessionInput } = useBoardContext();
-
-	// Stable findCard callback — avoids re-creating on every board change.
-	const boardRef = useRef(board);
-	boardRef.current = board;
-	const findCardStable = useCallback(
-		(cardId: string) => findCardSelection(boardRef.current, cardId)?.card ?? null,
-		[],
-	);
+	const { selectedCard, sessions, upsertSession, sendTaskSessionInput } = useBoardContext();
 
 	// Store subscriptions for detail terminal metadata.
 	const selectedTaskWorktreeInfo = useTaskWorktreeInfoValue(selectedCard?.card.id, selectedCard?.card.baseRef);
@@ -115,7 +109,9 @@ export function TerminalProvider({ children }: TerminalProviderProps): ReactNode
 		handleToggleExpandHomeTerminal,
 		handleToggleExpandDetailTerminal,
 		handleToggleHomeTerminal,
-		handleToggleDetailTerminal,
+		handleToggleDetailTerminal: toggleLegacyDetailTerminal,
+		showDetailTerminal,
+		openDetailShell,
 		handleSendAgentCommandToHomeTerminal,
 		handleSendAgentCommandToDetailTerminal,
 		handleRestartHomeTerminal,
@@ -133,7 +129,7 @@ export function TerminalProvider({ children }: TerminalProviderProps): ReactNode
 		cancelPendingRestart,
 	} = useTerminalPanels({
 		currentProjectId: isProjectUnavailable ? null : currentProjectId,
-		selectedCard: isProjectUnavailable ? null : selectedCard,
+		selectedCard: isProjectUnavailable || selectedCard?.column.id === "trash" ? null : selectedCard,
 		projectGit,
 		configDefaultBaseRef,
 		agentCommand: isProjectUnavailable ? null : agentCommand,
@@ -141,10 +137,25 @@ export function TerminalProvider({ children }: TerminalProviderProps): ReactNode
 			!isProjectUnavailable &&
 			(runtimeProjectConfig?.shellAutoRestartEnabled ?? CONFIG_DEFAULTS.shellAutoRestartEnabled),
 		sessions,
-		findCard: findCardStable,
 		upsertSession,
 		sendTaskSessionInput,
 	});
+
+	const taskWorkspace = useTaskWorkspaceTabs({
+		projectId: isProjectUnavailable ? null : currentProjectId,
+		selectedCard,
+		shortcuts,
+		sessions,
+		onSummary: upsertSession,
+		showWorkspace: showDetailTerminal,
+		hideWorkspace: closeDetailTerminal,
+		isWorkspaceOpen: isDetailTerminalOpen,
+		openLegacyShell: openDetailShell,
+	});
+	const handleToggleDetailTerminal = useCallback(() => {
+		if (!isDetailTerminalOpen && taskWorkspace.lastAuxiliaryTab !== LEGACY_SHELL_TAB) showDetailTerminal();
+		else toggleLegacyDetailTerminal();
+	}, [isDetailTerminalOpen, showDetailTerminal, taskWorkspace.lastAuxiliaryTab, toggleLegacyDetailTerminal]);
 
 	// --- Derived terminal metadata ---
 	const homeTerminalSummary = sessions[homeTerminalTaskId] ?? null;
@@ -197,6 +208,7 @@ export function TerminalProvider({ children }: TerminalProviderProps): ReactNode
 			resetTerminalPanelsState,
 			handleShellExit,
 			cancelPendingRestart,
+			taskWorkspace,
 			homeTerminalSummary,
 			homeTerminalSubtitle,
 			showHomeBottomTerminal,
@@ -236,6 +248,7 @@ export function TerminalProvider({ children }: TerminalProviderProps): ReactNode
 			resetTerminalPanelsState,
 			handleShellExit,
 			cancelPendingRestart,
+			taskWorkspace,
 			homeTerminalSummary,
 			homeTerminalSubtitle,
 			showHomeBottomTerminal,

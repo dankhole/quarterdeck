@@ -34,6 +34,7 @@ import { DiffScrollPreserver } from "./diff-scroll-preserver";
 import {
 	createDiffAnchorLookup,
 	type DiffAnchorLookup,
+	DiffCommentFocusContext,
 	type DiffLineComment,
 	type DiffViewMode,
 	type FileDiffGroup,
@@ -201,6 +202,7 @@ function InlineDiffViewerPanel({
 	}, [reportVisiblePaths, selectedPath]);
 
 	const {
+		editorFocusRequest,
 		handleAddComment,
 		handleUpdateComment,
 		handleDeleteComment,
@@ -349,7 +351,7 @@ function InlineDiffViewerPanel({
 		fileByPath,
 	]);
 
-	return (
+	const panel = (
 		<div
 			ref={finalSendShortcutRef}
 			tabIndex={-1}
@@ -659,4 +661,5 @@ function InlineDiffViewerPanel({
 			</AlertDialog>
 		</div>
 	);
+	return <DiffCommentFocusContext value={editorFocusRequest}>{panel}</DiffCommentFocusContext>;
 }

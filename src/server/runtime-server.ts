@@ -19,7 +19,8 @@ import {
 	getQuarterdeckRuntimeHost,
 	getQuarterdeckRuntimeOrigin,
 	getQuarterdeckRuntimePort,
-	getRuntimeDetailTerminalTaskId,
+	getRuntimeTerminalResourceTaskId,
+	isRuntimeManualTerminalTaskId,
 	KeyedOperationCoordinator,
 	normalizeDiagnosticErrorClass,
 	QUARTERDECK_BUILD_ID,
@@ -95,6 +96,7 @@ import {
 	type TaskSessionStartServiceResult,
 } from "./task-session-start-service";
 import { createTaskTitleService } from "./task-title-service";
+import { assertManualTerminalIdsUnoccupied } from "./task-workspace-checkout";
 
 const serverLog = createTaggedLogger("runtime-server");
 const EXECUTION_OWNERSHIP_RECONCILIATION_INTERVAL_MS = 10_000;
@@ -403,7 +405,11 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			taskId: string,
 			sessionInstanceId?: string | null,
 		) => {
-			if (deps.projectRegistry.getTerminalManagerForProject(scope.projectId)) {
+			const manager = deps.projectRegistry.getTerminalManagerForProject(scope.projectId);
+			if (manager) {
+				if (isRuntimeManualTerminalTaskId(taskId)) {
+					return await manager.stopTaskSessionAndWaitForExit(taskId, undefined, sessionInstanceId ?? undefined);
+				}
 				return await executionOwnership.stopCurrentOwner(scope, taskId, sessionInstanceId);
 			}
 			const saved = await loadSavedProjectStateById(scope.projectId);
@@ -663,11 +669,11 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 					const manager = await getScopedTerminalManager(scope);
 					if (
 						manager.hasTaskSessionLifecycleActivity(taskId) ||
-						manager.hasTaskSessionLifecycleActivity(getRuntimeDetailTerminalTaskId(taskId)) ||
+						manager.hasTaskWorkspaceTerminalActivity(taskId) ||
 						structuredOwners.get(scope.projectId, taskId)
 					) {
 						throw new Error(
-							"Task branch maintenance was skipped because a task or detail-shell session is active.",
+							"Task branch maintenance was skipped because a task session or workspace terminal is active.",
 						);
 					}
 					return await operation();
@@ -693,8 +699,26 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				return { ok: true, summary: result.summary };
 			},
 			stopTaskSession: async (scope, taskId, sessionInstanceId) => {
+				return await taskResourceOperations.run(scope.projectId, getRuntimeTerminalResourceTaskId(taskId), () =>
+					stopCurrentOwner(scope, taskId, sessionInstanceId),
+				);
+			},
+			stopTaskWorkspaceTerminals: async (scope, taskId) => {
 				return await taskResourceOperations.run(scope.projectId, taskId, async () => {
-					return await stopCurrentOwner(scope, taskId, sessionInstanceId);
+					const manager = deps.projectRegistry.getTerminalManagerForProject(scope.projectId);
+					const terminalIds = manager?.listTaskWorkspaceTerminalIds(taskId) ?? [];
+					if (terminalIds.length > 0) await assertManualTerminalIdsUnoccupied(scope.projectId, terminalIds);
+					const results = manager
+						? await Promise.all(terminalIds.map((id) => manager.stopTaskSessionAndWaitForExit(id)))
+						: [];
+					return (
+						results.find((result) => !result.didExit) ?? {
+							summary: null,
+							requestedSessionInstanceId: null,
+							didExit: true,
+							outcome: "not_running" as const,
+						}
+					);
 				});
 			},
 			restartStructuredTaskSession: async (scope, task, operationId, expectedSessionInstanceId) =>
@@ -724,7 +748,18 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 					}
 					return await executionOwnership.restartStructuredOwner(scope, task.id, operationId);
 				}),
-			onTaskDeleted: async (scope, taskId) => await executionOwnership.removeTask(scope, taskId),
+			onTaskDeleted: async (scope, taskId, taskCreatedAt) => {
+				await taskResourceOperations.run(scope.projectId, taskId, async () => {
+					deps.projectRegistry
+						.getTerminalManagerForProject(scope.projectId)
+						?.forgetStoppedTaskWorkspaceTerminals(taskId, taskCreatedAt);
+					// The legacy execution journal is keyed by task ID, not card generation.
+					// Never clear it once a replacement card can own that key.
+					if (!findCardInBoard(await loadProjectBoardById(scope.projectId), taskId)) {
+						await executionOwnership.removeTask(scope, taskId);
+					}
+				});
+			},
 			getTaskSessionSummary: async (scope, taskId) => {
 				const manager = await getScopedTerminalManager(scope);
 				return manager.store.getSummary(taskId);
@@ -844,6 +879,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			getScopedTerminalManager,
 			taskResourceOperations,
 			resolveInteractiveShellCommand: deps.resolveInteractiveShellCommand,
+			assignPreparedTaskWorktree: (scope, input) => deps.boardCommands.assignPreparedTaskWorktree(scope, input),
 			hostIntegrations: deps.hostIntegrations,
 			conversationSourceHints,
 			taskLifecycle,
@@ -865,6 +901,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				runProjectOperation,
 				requestedProjectId: scope.requestedProjectId,
 				projectScope: scope.projectScope,
+				projectStateForClient: deps.projectRegistry.projectStateForClient,
 				runtimeClientId,
 				codeNavigationApi,
 				runtimeApi,
@@ -1045,6 +1082,10 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			server,
 			diagnostics: deps.diagnostics,
 			resolveTerminalManager: (projectId) => deps.projectRegistry.getTerminalManagerForProject(projectId),
+			assertManualTerminalAvailable: async (projectId, taskId) => {
+				await assertManualTerminalIdsUnoccupied(projectId, [taskId]);
+				if (shuttingDown) throw new Error("Runtime is shutting down.");
+			},
 			shouldRecoverStaleSession: async (projectId, taskId) => {
 				if (structuredOwners.get(projectId, taskId)) return false;
 				const projectPath = deps.projectRegistry.getProjectPathById(projectId);
@@ -1052,7 +1093,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				const ownership = await executionOwnership.getOwnership({ projectId, projectPath }, taskId);
 				return ownership === null || ownership.state === "native_tui";
 			},
-			createTaskInputWriter: ({ projectId, taskId, terminalManager }) => {
+			createTaskInputWriter: ({ projectId, taskId, taskCreatedAt, terminalManager }) => {
 				const projectPath = deps.projectRegistry.getProjectPathById(projectId);
 				const manager = deps.projectRegistry.getTerminalManagerForProject(projectId);
 				if (!projectPath || !manager || manager !== terminalManager) {
@@ -1073,6 +1114,9 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 						if (await readProjectRelocationJournal(projectId)) {
 							throw new Error("Project folder relocation is awaiting recovery.");
 						}
+						if (taskCreatedAt !== undefined && manager.getTaskCreatedAt(taskId) !== taskCreatedAt) {
+							throw new Error("Task generation changed before terminal input could be written.");
+						}
 					},
 				});
 				return {
@@ -1088,10 +1132,11 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				};
 			},
 			stopTaskSession: async ({ projectId, taskId }) => {
-				await taskResourceOperations.run(projectId, taskId, async () => {
+				await taskResourceOperations.run(projectId, getRuntimeTerminalResourceTaskId(taskId), async () => {
 					const projectPath = deps.projectRegistry.getProjectPathById(projectId);
 					if (!projectPath) throw new Error("Project is not available.");
-					const stopped = await executionOwnership.stopCurrentOwner({ projectId, projectPath }, taskId);
+					if (isRuntimeManualTerminalTaskId(taskId)) await assertManualTerminalIdsUnoccupied(projectId, [taskId]);
+					const stopped = await stopCurrentOwner({ projectId, projectPath }, taskId);
 					if (!stopped.didExit && stopped.outcome !== "not_running") {
 						throw new Error(stopped.error ?? "Task execution owner did not stop.");
 					}
@@ -1384,6 +1429,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 						...managers.flatMap((manager) => manager.getOwnedProcessRootPids()),
 						...(startupStructuredOwners?.getOwnedProcessRootPids() ?? []),
 					],
+					getRetainedEvidence: () => managers.flatMap((manager) => manager.getRetainedProcessTreeEvidence()),
 					hasPendingLaunches: () =>
 						(startupStructuredOwners?.hasPendingLaunches() ?? false) ||
 						managers.some((manager) => manager.hasPendingOwnedProcessLaunches()),

@@ -1,4 +1,9 @@
 import { sessionSummaryMatchesTask } from "./api/task-indicators";
+import {
+	getRuntimeTerminalResourceTaskId,
+	isRuntimeManualTerminalTaskId,
+	RUNTIME_HOME_TERMINAL_TASK_ID,
+} from "./api/task-session";
 import type {
 	RuntimeAgentId,
 	RuntimeBoardCard,
@@ -564,10 +569,18 @@ function isLiveSessionSummary(summary: RuntimeTaskSessionSummary): boolean {
 function pruneUnlinkedBroadcastSessions(
 	sessions: Record<string, RuntimeTaskSessionSummary>,
 	board: RuntimeBoardData,
+	includeTaskWorkspaceTerminals = false,
 ): Record<string, RuntimeTaskSessionSummary> {
 	const boardTasks = new Map(board.columns.flatMap((column) => column.cards.map((card) => [card.id, card] as const)));
 	const pruned: Record<string, RuntimeTaskSessionSummary> = {};
 	for (const [taskId, summary] of Object.entries(sessions)) {
+		if (isRuntimeManualTerminalTaskId(taskId) && taskId !== RUNTIME_HOME_TERMINAL_TASK_ID) {
+			const parent = boardTasks.get(getRuntimeTerminalResourceTaskId(taskId));
+			if (includeTaskWorkspaceTerminals && parent && summary.taskCreatedAt === parent.createdAt) {
+				pruned[taskId] = summary;
+			}
+			continue;
+		}
 		const card = boardTasks.get(taskId);
 		if (card ? sessionSummaryMatchesTask(card, summary) : isLiveSessionSummary(summary)) pruned[taskId] = summary;
 	}
@@ -585,7 +598,7 @@ export function pruneOrphanSessionsForBroadcast(
 	sessions: Record<string, RuntimeTaskSessionSummary>,
 	board: RuntimeBoardData,
 ): Record<string, RuntimeTaskSessionSummary> {
-	return pruneUnlinkedBroadcastSessions(sessions, board);
+	return pruneUnlinkedBroadcastSessions(sessions, board, true);
 }
 
 /**
@@ -636,7 +649,7 @@ export function pruneOrphanSessionsForPersist(
 	const boardTaskIds = collectBoardTaskIds(board);
 	const pruned: Record<string, RuntimeTaskSessionSummary> = {};
 	for (const [taskId, summary] of Object.entries(sessions)) {
-		if (boardTaskIds.has(taskId)) {
+		if (!isRuntimeManualTerminalTaskId(taskId) && boardTaskIds.has(taskId)) {
 			pruned[taskId] = summary;
 		}
 	}

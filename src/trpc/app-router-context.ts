@@ -105,6 +105,11 @@ import type {
 } from "../core";
 import type { RuntimePiModelsResponse } from "../core/api/pi-models.js";
 import type { ProjectOrganizationRequest, ProjectOrganizationResponse } from "../core/api/project-organization.js";
+import type {
+	TaskWorkspacePreviewOpenResponse,
+	TaskWorkspacePreviewRequest,
+	TaskWorkspacePreviewStatus,
+} from "../core/api/task-workspace-preview";
 import type { RuntimeUiPreferences, RuntimeUiPreferencesPatch } from "../core/api/ui-preferences.js";
 import type { RuntimeCodexModelsResponse } from "../core/codex-model-contracts";
 import type { RuntimeCommitMessageGenerationContext } from "../title";
@@ -116,6 +121,7 @@ export interface RuntimeTrpcProjectScope {
 }
 
 export interface RuntimeTrpcContext {
+	projectStateForClient: (projectId: string, state: RuntimeProjectStateResponse) => RuntimeProjectStateResponse;
 	runProjectOperation: <T>(
 		scope: RuntimeTrpcProjectScope,
 		operation: () => Promise<T>,
@@ -160,6 +166,14 @@ export interface RuntimeTrpcContext {
 			scope: RuntimeTrpcProjectScope,
 			input: RuntimeShellSessionStartRequest,
 		) => Promise<RuntimeShellSessionStartResponse>;
+		getTaskWorkspacePreview: (
+			scope: RuntimeTrpcProjectScope,
+			input: TaskWorkspacePreviewRequest,
+		) => Promise<TaskWorkspacePreviewStatus>;
+		openTaskWorkspacePreview: (
+			scope: RuntimeTrpcProjectScope,
+			input: TaskWorkspacePreviewRequest,
+		) => Promise<TaskWorkspacePreviewOpenResponse>;
 		openProject: (
 			scope: RuntimeTrpcProjectScope,
 			input: RuntimeOpenProjectRequest,

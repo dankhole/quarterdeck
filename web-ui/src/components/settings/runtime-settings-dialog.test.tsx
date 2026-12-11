@@ -500,6 +500,40 @@ describe("RuntimeSettingsDialog", () => {
 		expect(getAppTheme()).toBe("blue-gray");
 	});
 
+	it("rejects an external preview path and saves the corrected preview under the same command ID", async () => {
+		const savedCommand = { id: "dev", label: "Dev", command: "npm run dev", kind: "run" as const };
+		await act(async () =>
+			root.render(
+				<RuntimeSettingsDialog
+					open
+					projectId="atlas"
+					projects={[{ id: "atlas", name: "Atlas", path: "/atlas" }]}
+					initialConfig={createSavedConfig({ projectConfigPath: "/atlas/config.json", shortcuts: [savedCommand] })}
+					initialSection="shortcuts"
+					onOpenChange={() => {}}
+				/>,
+			),
+		);
+		const page = document.getElementById("settings-page-shortcuts");
+		await act(async () => page?.querySelector<HTMLInputElement>('input[type="checkbox"]')?.click());
+		const path = page?.querySelector<HTMLInputElement>('input[placeholder="/"]');
+		expect(path).toBeDefined();
+		const setPath = (value: string) => {
+			Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(path, value);
+			path?.dispatchEvent(new Event("input", { bubbles: true }));
+		};
+		await act(async () => setPath("//external.test"));
+		await act(async () => findButtonByText(document.body, "Save changes")?.click());
+		expect(document.body.querySelector('[role="alert"]')?.textContent).toContain("enter a local preview path");
+		expect(saveMock).not.toHaveBeenCalled();
+
+		await act(async () => setPath("/dashboard"));
+		await act(async () => findButtonByText(document.body, "Save changes")?.click());
+		expect(saveMock).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ shortcuts: [{ ...savedCommand, preview: { port: 3000, path: "/dashboard" } }] }),
+		);
+	});
+
 	it("discards runtime drafts on cancel but keeps the theme and resets category selection on reopen", async () => {
 		const onOpenChange = vi.fn();
 		const props = { projectId: "atlas", initialConfig: savedConfig, onOpenChange };

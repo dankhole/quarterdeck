@@ -269,11 +269,13 @@ function AppContent({ searchOverlayResetRef }: AppContentProps): ReactElement {
 		useShortcutActions({
 			currentProjectId: isProjectUnavailable ? null : projectNavigation.currentProjectId,
 			selectedTaskId,
+			selectedTaskCreatedAt: selectedCard?.card.createdAt ?? null,
 			setMainView: navigation.setMainView,
 			selectedShortcutLabel: projectRuntime.runtimeProjectConfig?.selectedShortcutLabel,
 			shortcuts: projectRuntime.shortcuts,
 			refreshRuntimeProjectConfig: projectRuntime.refreshRuntimeProjectConfig,
 			prepareTerminalForShortcut: terminal.prepareTerminalForShortcut,
+			runTaskShortcut: terminal.taskWorkspace.runShortcut,
 		});
 
 	const {
@@ -608,21 +610,16 @@ function AppContent({ searchOverlayResetRef }: AppContentProps): ReactElement {
 								onDeselectTask: () => setSelectedTaskId(null),
 							}}
 							terminalProps={{
+								workspace: terminal.taskWorkspace,
 								bottomTerminalOpen: terminal.isDetailTerminalOpen,
 								bottomTerminalTaskId: terminal.detailTerminalTaskId,
 								bottomTerminalSummary: terminal.detailTerminalSummary,
 								bottomTerminalSubtitle: terminal.detailTerminalSubtitle,
 								onBottomTerminalClose: terminal.closeDetailTerminal,
 								onBottomTerminalTerminate: terminal.terminateDetailTerminal,
-								onBottomTerminalCollapse: terminal.collapseDetailTerminal,
-								bottomTerminalPaneHeight: terminal.detailTerminalPaneHeight,
-								onBottomTerminalPaneHeightChange: terminal.setDetailTerminalPaneHeight,
 								bottomTerminalAgentCommand: projectRuntime.agentCommand,
 								onBottomTerminalSendAgentCommand: terminal.handleSendAgentCommandToDetailTerminal,
-								isBottomTerminalExpanded: terminal.isDetailTerminalExpanded,
-								onBottomTerminalToggleExpand: terminal.handleToggleExpandDetailTerminal,
 								onBottomTerminalRestart: terminal.handleRestartDetailTerminal,
-								onBottomTerminalExit: terminal.handleShellExit,
 							}}
 						/>
 					) : (

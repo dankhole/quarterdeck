@@ -187,6 +187,8 @@ export function createProjectsApi(deps: CreateProjectsApiDependencies): RuntimeT
 			}
 		},
 		removeProject: async (_preferredProjectId, input) => {
+			let releaseTerminalLaunches: (() => void) | undefined;
+			let removalCommitted = false;
 			try {
 				const body = parseProjectRemoveRequest(input);
 				const projectsBeforeRemoval = await listProjectIndexEntries();
@@ -207,36 +209,34 @@ export function createProjectsApi(deps: CreateProjectsApiDependencies): RuntimeT
 				} catch {
 					// Best effort: if board state cannot be read, skip worktree cleanup IDs.
 				}
+				// Project admission drains client operations. Also fence the manager's own
+				// launch and recovery paths until removal either commits or fails.
+				let manager = deps.terminals.getTerminalManagerForProject(body.projectId);
+				releaseTerminalLaunches = manager?.suspendLaunchesForProjectMutation();
 				const preparation = await deps.prepareProjectRemoval(body.projectId, projectToRemove.repoPath);
 				if (!preparation.ok) {
-					return {
-						ok: false,
-						error: preparation.error ?? "A task execution owner could not be stopped safely.",
-					};
+					throw new Error(preparation.error ?? "A task execution owner could not be stopped safely.");
 				}
-
-				const removedTerminalManager = deps.terminals.getTerminalManagerForProject(body.projectId);
-				if (removedTerminalManager) {
-					removedTerminalManager.markInterruptedAndStopAll();
-					// Detach runtime session projection before awaiting shutdown. The
-					// interrupted summaries schedule a persistence timer; allowing that
-					// timer to survive state deletion can recreate the removed project.
-					await deps.disposeProject(body.projectId, {
-						stopTerminalSessions: false,
-					});
-					await removedTerminalManager.waitForShutdownQuiescence();
+				if (!manager) {
+					// Execution-owner preparation can hydrate a previously unloaded manager.
+					manager = deps.terminals.getTerminalManagerForProject(body.projectId);
+					releaseTerminalLaunches = manager?.suspendLaunchesForProjectMutation();
 				}
+				const failed = await manager?.stopAllForProjectMutation();
+				if (failed) throw new Error(failed.error ?? "Could not stop a terminal.");
 
 				const removed = await removeProjectIndexEntry(body.projectId);
 				if (!removed) {
 					throw new Error(`Could not remove project index entry for "${body.projectId}".`);
 				}
+				removalCommitted = true;
+				manager?.stopReconciliation();
+				manager?.markInterruptedAndStopAll({ signalProcesses: false });
+				// Detach projection before deleting the files, so stop summaries
+				// cannot recreate the removed project's persisted state.
+				await deps.disposeProject(body.projectId, { stopTerminalSessions: false });
+				await manager?.waitForShutdownQuiescence();
 				await removeProjectStateFiles(body.projectId);
-				if (!removedTerminalManager) {
-					await deps.disposeProject(body.projectId, {
-						stopTerminalSessions: false,
-					});
-				}
 
 				if (deps.projects.getActiveProjectId() === body.projectId) {
 					const remaining = await listProjectIndexEntries();
@@ -277,12 +277,14 @@ export function createProjectsApi(deps: CreateProjectsApiDependencies): RuntimeT
 					ok: true,
 				};
 			} catch (error) {
-				deps.onProjectRemovalFailed?.(input.projectId);
+				if (!removalCommitted) deps.onProjectRemovalFailed?.(input.projectId);
 				const message = error instanceof Error ? error.message : String(error);
 				return {
 					ok: false,
 					error: message,
 				};
+			} finally {
+				releaseTerminalLaunches?.();
 			}
 		},
 		pickProjectDirectory: async () => {

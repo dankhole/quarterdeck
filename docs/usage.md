@@ -112,7 +112,7 @@ To keep the configuration across shell sessions, add the exports to the shell st
 Settings groups categories by where changes apply:
 
 - **All projects** controls shared agent, notification, terminal, editor, branch-picker, code-navigation, and agent prompt-shortcut preferences.
-- **Project: _name_** controls only the named project's task-creation defaults and command shortcuts. Command shortcuts run shell commands; agent prompt shortcuts paste editable text into the task agent’s input without submitting it.
+- **Project: _name_** controls only the named project's task-creation defaults and command shortcuts. Command shortcuts launch saved shell commands; agent prompt shortcuts paste editable text into the task agent’s input without submitting it.
 - **This desktop** contains appearance and native environment preferences.
 - **Tools** contains diagnostics, AI setup guidance, and troubleshooting actions.
 
@@ -177,7 +177,7 @@ Enable **Settings → All projects → Git branches → Group branches by folder
 
 7. Clean up or resume.
 
-   Moving a card to Trash stops its agent and detail shell while preserving the task worktree, files, and provider resume identity. For an isolated worktree on a branch, Trash detaches it at the current commit so another checkout can use that branch. Staged and unstaged changes stay in place.
+   Moving a card to Trash stops its agent, shells, and saved-command runs while preserving the task worktree, files, and provider resume identity. For an isolated worktree on a branch, Trash detaches it at the current commit so another checkout can use that branch. Staged and unstaged changes stay in place.
 
    Restore returns the card to Review without starting an agent. Quarterdeck tries to reattach the original branch if it still points to the saved commit and is available. If the branch moved, was deleted, or is checked out elsewhere, the restored checkout stays detached and Quarterdeck shows a warning. Its files and commit remain intact. Choose **Resume chat** to continue an existing chat, or **Start** to launch a saved prompt. Tasks that were already detached stay detached. Permanent deletion removes the task workspace; Trash itself does not reclaim that disk space.
 
@@ -185,15 +185,21 @@ Enable **Settings → All projects → Git branches → Group branches by folder
 
 Existing saved tasks appear in the same Review list after upgrading; there’s nothing to move or recreate. To roll back to an older version, restore a backup from before the upgrade rather than reuse upgraded task state.
 
-## Manual shells
+## Task terminals, commands, and previews
 
-Use **Open terminal** to open a manual shell in the project folder or selected task workspace. Each project has its own home shell, and each task has its own detail shell. These are separate from the coding agent’s terminal.
+Open a task and add a named shell for each job you want to keep separate—for example, **Dev server** and **Tests**. **Agent** remains the coding agent’s terminal. Task terminals start in that task’s checkout; a task that uses the project folder directly starts there instead. The project home shell is separate.
 
-**Hide shell** (the Top Bar toggle or panel’s X), collapsing the panel, and switching tasks or projects leave the shell and its running commands alive. Reopening reconnects to the same shell, preserving its working directory, environment, and retained terminal output. A browser reload or disconnect also leaves it running while the runtime remains alive; reopen the panel to reconnect.
+Switching tabs, tasks, or projects and hiding the panel do not stop a process. Use the terminal’s stop control to end it. Select an exited task tab to inspect its bounded retained output; explicitly start it again when you want a new process. Quarterdeck remembers named tabs but does not carry live processes across a full quit. In Git, choose **Pin terminal** to review changes alongside a terminal without moving away from the current diff or its comment drafts.
 
-Use **Terminate shell** to stop it, or **Restart terminal** to stop it and start a fresh shell. Opening a shell that has exited or been terminated starts a new one; it does not recover the old shell’s environment or final output. **Behavior change:** hiding the panel no longer stops commands—use Terminate when you want them to stop. Trash and permanent deletion still stop the task’s shell. Shell processes do not survive runtime shutdown, and retained output is bounded rather than a permanent log.
+### Save commands for a project
 
-The optional automatic-restart setting applies only while a shell viewer is visible. Hiding it cancels a pending automatic restart, not a running command. A stopped background shell stays stopped until you open it again.
+In project **Settings → Command shortcuts**, add a named Run or Test command. Launch it from a task to run it in its own terminal. If that command is already running for the task, Quarterdeck shows its existing tab instead of sending the command to another shell. The last exit time and status describe that run, not whether the current changes pass. Saved commands run only on request; they are not worktree setup scripts. Use the syntax of your platform’s shell. On macOS, saved commands run non-interactively, so use an executable or script rather than an alias defined only in your interactive shell.
+
+### Open the right task’s local preview
+
+Enable a preview on a saved server command and choose a fixed port or a task-specific port. Have the server listen on IPv4 loopback (`127.0.0.1`) at `QUARTERDECK_PREVIEW_PORT`. On that same listener, handle `GET /.well-known/quarterdeck-preview?nonce=…` for a 64-character lowercase hexadecimal nonce. Return HTTP `200` with the lowercase hexadecimal HMAC-SHA256 of the nonce, using `QUARTERDECK_PREVIEW_TOKEN` as the key. For example, in Node the response body is `createHmac("sha256", token).update(nonce).digest("hex")`. Use no redirects or extra text. Do not send or print the key itself. Add this only to the local dev server, not production.
+
+**Open preview** displays the actual URL and rechecks the current run immediately before sending that URL to your normal browser. Quarterdeck reports an occupied fixed port rather than offering a link. Port checks are preflights, not reservations. Configure your server to fail rather than silently switching ports; if another process takes the port after selection, inspect the terminal and retry. Worktrees isolate checkout files, not ports, databases, or other services.
 
 ## File browser discovery
 

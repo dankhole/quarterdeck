@@ -1,4 +1,4 @@
-import { act } from "react";
+import { Activity, act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RuntimeWorkdirChangesResponse } from "@/runtime/types";
@@ -79,8 +79,14 @@ describe("useGitDiffData", () => {
 		result = useGitDiffData(options);
 		return null;
 	}
-	async function render(next = input) {
-		await act(async () => root.render(<Harness options={next} />));
+	async function render(next = input, visibility: "visible" | "hidden" = "visible") {
+		await act(async () =>
+			root.render(
+				<Activity mode={visibility}>
+					<Harness options={next} />
+				</Activity>,
+			),
+		);
 	}
 	beforeEach(() => {
 		previousActEnvironment = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
@@ -133,6 +139,25 @@ describe("useGitDiffData", () => {
 			expect(result.enrichedFiles?.[0]?.newText).toBe("first");
 		},
 	);
+
+	it("pauses working-copy polling while the retained Git surface is hidden and refreshes on return", async () => {
+		vi.useFakeTimers();
+		mocks.visible = true;
+		input = { ...input, activeTab: "uncommitted" };
+		await render();
+		await act(async () => vi.advanceTimersByTime(1_000));
+		expect(mocks.changes).toHaveBeenCalledTimes(2);
+
+		await render(input, "hidden");
+		await act(async () => vi.advanceTimersByTime(5_000));
+		expect(mocks.changes).toHaveBeenCalledTimes(2);
+
+		await render();
+		expect(mocks.changes).toHaveBeenCalledTimes(3);
+		expect(result.enrichedFiles?.[0]?.newText).toBe("first");
+		await act(async () => vi.advanceTimersByTime(1_000));
+		expect(mocks.changes).toHaveBeenCalledTimes(4);
+	});
 
 	it("shows pending rather than an empty review until the initial query and a new comparison resolve", async () => {
 		const initial = deferred<RuntimeWorkdirChangesResponse>();

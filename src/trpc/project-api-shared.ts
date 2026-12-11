@@ -190,6 +190,16 @@ export async function hasSharedCheckoutBranchSwitchBlocker(
 			const assignedSharedCheckout = card.workingDirectory
 				? isProjectCheckoutCwd(projectScope.projectPath, card.workingDirectory)
 				: card.useWorktree === false;
+			if (
+				manager?.listTaskWorkspaceTerminalIds?.(card.id).some((terminalId) => {
+					if (!manager.hasTaskSessionLifecycleActivity(terminalId)) return false;
+					const terminal = manager.store.getSummary(terminalId);
+					return terminal?.sessionLaunchPath
+						? isProjectCheckoutCwd(projectScope.projectPath, terminal.sessionLaunchPath)
+						: assignedSharedCheckout;
+				})
+			)
+				return true;
 			const candidate = manager?.store.getSummary(card.id);
 			const summary = candidate && sessionSummaryMatchesTask(card, candidate) ? candidate : null;
 			if (summary) {

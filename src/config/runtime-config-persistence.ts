@@ -2,7 +2,8 @@
 // Depends on normalizers for pure transformations.
 import { readFile, rm, rmdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import type { PromptShortcut, RuntimeAgentId, RuntimeProjectShortcut } from "../core";
+import { createTaggedLogger, type PromptShortcut, type RuntimeAgentId, type RuntimeProjectShortcut } from "../core";
+import { runtimeProjectShortcutPreviewSchema } from "../core/api/shared";
 import { type LockRequest, lockedFileSystem } from "../fs";
 import { getProjectDirectoryPath, getProjectPinnedBranchesPath, getRuntimeHomePath } from "../state";
 import { assertRuntimeWriteAdmission, withRuntimeWriteOperation } from "../state/runtime-write-admission.js";
@@ -36,6 +37,7 @@ import {
 // --- Constants ---
 
 const CONFIG_FILENAME = "config.json";
+const configLog = createTaggedLogger("runtime-config");
 
 // --- Path resolution ---
 
@@ -386,12 +388,20 @@ export interface RuntimeConfigFiles {
 
 export async function readRuntimeConfigFiles(projectId: string | null): Promise<RuntimeConfigFiles> {
 	const { globalConfigPath, projectConfigPath } = resolveRuntimeConfigPaths(projectId);
-	return {
-		globalConfigPath,
-		projectConfigPath,
-		globalConfig: await readRuntimeConfigFile<RuntimeGlobalConfigFileShape>(globalConfigPath),
-		projectConfig: projectConfigPath
-			? await readRuntimeConfigFile<RuntimeProjectConfigFileShape>(projectConfigPath)
-			: null,
-	};
+	const globalConfig = await readRuntimeConfigFile<RuntimeGlobalConfigFileShape>(globalConfigPath);
+	const projectConfig = projectConfigPath
+		? await readRuntimeConfigFile<RuntimeProjectConfigFileShape>(projectConfigPath)
+		: null;
+	if (
+		Array.isArray(projectConfig?.shortcuts) &&
+		projectConfig.shortcuts.some(
+			(shortcut) =>
+				shortcut?.preview !== undefined && !runtimeProjectShortcutPreviewSchema.safeParse(shortcut.preview).success,
+		)
+	) {
+		configLog.warn(
+			"Invalid saved command preview configuration was ignored. Check the project’s Command shortcuts settings.",
+		);
+	}
+	return { globalConfigPath, projectConfigPath, globalConfig, projectConfig };
 }

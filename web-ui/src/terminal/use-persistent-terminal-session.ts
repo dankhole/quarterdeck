@@ -17,6 +17,7 @@ const log = createClientLogger("persistent-terminal-session");
 interface UsePersistentTerminalSessionInput {
 	taskId: string;
 	projectId: string | null;
+	taskCreatedAt?: number;
 	enabled?: boolean;
 	onSummary?: (projectId: string, summary: RuntimeTaskSessionSummary) => void;
 	onConnectionReady?: (taskId: string) => void;
@@ -42,6 +43,7 @@ export interface UsePersistentTerminalSessionResult {
 export function usePersistentTerminalSession({
 	taskId,
 	projectId,
+	taskCreatedAt,
 	enabled = true,
 	onSummary,
 	onConnectionReady,
@@ -100,6 +102,7 @@ export function usePersistentTerminalSession({
 		const terminal = ensureDedicatedTerminal({
 			taskId,
 			projectId,
+			taskCreatedAt,
 			cursorColor,
 			terminalBackgroundColor,
 		});
@@ -131,13 +134,13 @@ export function usePersistentTerminalSession({
 			// process and output; a fresh viewer restores them on reattachment.
 			disposeDedicatedTerminal(projectId, taskId);
 		};
-	}, [enabled, isVisible, projectId, taskId]);
+	}, [enabled, isVisible, projectId, taskCreatedAt, taskId]);
 
 	useEffect(() => {
 		if (isDedicatedTerminalTaskId(taskId)) {
 			terminalRef.current?.show({ cursorColor, terminalBackgroundColor }, { autoFocus, isVisible });
 		}
-	}, [autoFocus, cursorColor, enabled, isVisible, projectId, taskId, terminalBackgroundColor]);
+	}, [autoFocus, cursorColor, enabled, isVisible, projectId, taskCreatedAt, taskId, terminalBackgroundColor]);
 
 	useEffect(() => {
 		if (isDedicatedTerminalTaskId(taskId)) {
@@ -252,7 +255,7 @@ export function usePersistentTerminalSession({
 			active = false;
 			unregister();
 		};
-	}, [enabled, isVisible, projectId, sessionInstanceId, sessionStartedAt, taskId]);
+	}, [enabled, isVisible, projectId, sessionInstanceId, sessionStartedAt, taskCreatedAt, taskId]);
 
 	const stopTerminal = useCallback(async () => {
 		const terminal = terminalRef.current;

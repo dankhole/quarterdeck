@@ -1,5 +1,5 @@
 import { MessageSquare, X } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { createContext, type RefObject, useContext, useEffect, useLayoutEffect, useRef } from "react";
 
 import { buildUnifiedDiffRows, type UnifiedDiffRow } from "@/components/shared/diff-renderer";
 import { Button } from "@/components/ui/button";
@@ -237,6 +237,9 @@ export function DiffLineGutter({
 	);
 }
 
+/** One-shot focus intent from a viewer's Add/Edit action, not part of the draft. */
+export const DiffCommentFocusContext = createContext<RefObject<DiffLineComment | null> | null>(null);
+
 export function InlineComment({
 	comment,
 	onChange,
@@ -255,17 +258,20 @@ export function InlineComment({
 	const textAreaRef = useRef<HTMLTextAreaElement>(null);
 	const editButtonRef = useRef<HTMLButtonElement>(null);
 	const wasNonEmptyRef = useRef(comment.comment.trim().length > 0);
+	const returnFocusRef = useRef(false);
+	const editorFocusRequest = useContext(DiffCommentFocusContext);
 	const editing = comment.editing !== false;
-	const wasEditingRef = useRef(editing);
 
-	useEffect(() => {
-		if (editing) textAreaRef.current?.focus();
-		else {
+	useLayoutEffect(() => {
+		if (editing && editorFocusRequest?.current === comment) {
+			editorFocusRequest.current = null;
+			textAreaRef.current?.focus();
+		} else if (!editing) {
 			wasNonEmptyRef.current = true;
-			if (wasEditingRef.current) editButtonRef.current?.focus();
+			if (returnFocusRef.current) editButtonRef.current?.focus();
 		}
-		wasEditingRef.current = editing;
-	}, [editing]);
+		returnFocusRef.current = false;
+	}, [comment, editing, editorFocusRequest]);
 
 	useEffect(() => {
 		const textarea = textAreaRef.current;
@@ -274,9 +280,17 @@ export function InlineComment({
 		textarea.style.height = `${Math.min(320, Math.max(72, textarea.scrollHeight))}px`;
 	}, [comment.comment, editing]);
 
+	const finishEditing = (action?: () => void) => {
+		if (!action) return;
+		returnFocusRef.current = true;
+		action();
+	};
+	const save = () => {
+		if (comment.comment.trim()) finishEditing(onSave);
+	};
 	const cancel = () => {
 		if (!comment.comment.trim()) onDelete();
-		else onCancel?.();
+		else finishEditing(onCancel);
 	};
 
 	return (
@@ -298,7 +312,7 @@ export function InlineComment({
 							} else if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.shiftKey) {
 								event.preventDefault();
 								event.stopPropagation();
-								if (comment.comment.trim()) onSave?.();
+								save();
 							}
 						}}
 						placeholder="Add a comment..."
@@ -306,7 +320,7 @@ export function InlineComment({
 						className="max-h-80 min-h-18 w-full resize-y rounded-md border border-border bg-surface-2 p-3 text-xs text-text-primary placeholder:text-text-tertiary focus:border-border-focus focus:outline-none"
 					/>
 					<div className="mt-2 flex gap-2">
-						<Button size="sm" onClick={onSave} disabled={!comment.comment.trim()}>
+						<Button size="sm" onClick={save} disabled={!comment.comment.trim()}>
 							{wasNonEmptyRef.current ? "Update comment" : "Add comment"}
 						</Button>
 						<Button size="sm" variant="ghost" onClick={cancel}>

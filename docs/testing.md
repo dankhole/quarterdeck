@@ -109,6 +109,8 @@ For a packaged macOS or Windows boundary, the same skill routes to `agent:deskto
 
 Packaged runs require native application, local socket, and process-inspection permission from the task runner. A restricted host sandbox can abort macOS application registration before Quarterdeck starts, displaying a system crash alert even for a hidden window. The driver checks process inspection before spawning Electron; if denied, use scoped permission for the isolated test rather than retrying the restricted launch. Hidden windows do not suppress macOS crash dialogs. The full fake smoke deliberately crashes the renderer to test recovery; use `--manual-shells --no-agent` or `--performance` for their separate checks without deliberate crashes. Explain possible system alerts before running an intentional crash scenario, and never change global crash-reporting settings to hide test effects.
 
+For task terminals, saved commands, previews, and the terminal beside Git, use the crash-free `smoke --app <candidate> --task-workspace --json` scenario. Run it on both native macOS and Windows to verify process cleanup and port conflicts; a pass on one platform does not establish those behaviors on the other. The external-browser check records the simulated URL’s scheme, host, port, and path without launching a browser. The simulator intentionally redacts queries and fragments; preview unit tests cover handing the complete URL through the host boundary.
+
 Within Agent Lab:
 
 - default to the deterministic fake provider;

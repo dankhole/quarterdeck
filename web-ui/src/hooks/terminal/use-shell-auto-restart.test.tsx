@@ -55,7 +55,6 @@ describe("useShellAutoRestart", () => {
 			scopeKey: "project-1/home/1",
 			shellAutoRestartEnabled: true,
 			restartHomeTerminal: vi.fn(async () => true),
-			restartDetailTerminal: vi.fn(async () => true),
 			writeToTerminal: vi.fn(),
 			getTerminalAttachment: vi.fn(() => attachment),
 			getSessionSummary: vi.fn((taskId) => exitedSummary(taskId)),
@@ -69,17 +68,21 @@ describe("useShellAutoRestart", () => {
 		vi.useRealTimers();
 	});
 
-	it.each([HOME, DETAIL])("passes exact exited identity to a single conditional restart for %s", async (taskId) => {
+	it("passes exact exited identity to a single conditional restart for the project home shell", async () => {
 		act(() => {
-			result.handleShellExit(taskId, 1);
-			result.handleShellExit(taskId, 1);
+			result.handleShellExit(HOME, 1);
+			result.handleShellExit(HOME, 1);
 		});
 		expect(options.writeToTerminal).not.toHaveBeenCalled();
 		await advance();
-		if (taskId === HOME)
-			expect(options.restartHomeTerminal).toHaveBeenCalledExactlyOnceWith("exited-instance", attachment);
-		else
-			expect(options.restartDetailTerminal).toHaveBeenCalledExactlyOnceWith("task-a", "exited-instance", attachment);
+		expect(options.restartHomeTerminal).toHaveBeenCalledExactlyOnceWith("exited-instance", attachment);
+	});
+
+	it("keeps a task shell stopped after a nonzero exit even when auto-restart is enabled", async () => {
+		act(() => result.handleShellExit(DETAIL, 1));
+		await advance();
+		expect(options.restartHomeTerminal).not.toHaveBeenCalled();
+		expect(options.writeToTerminal).not.toHaveBeenCalled();
 	});
 
 	it.each([0, null])("does not restart successful or ambiguous/signal exits: %s", async (exitCode) => {

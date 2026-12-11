@@ -24,7 +24,7 @@ import {
 } from "@/terminal/terminal-controller-registry";
 import type { SendTerminalInputOptions } from "@/terminal/terminal-input";
 import { disposeDedicatedTerminal, writeToTerminalBuffer } from "@/terminal/terminal-pool";
-import type { BoardCard, CardSelection } from "@/types";
+import type { CardSelection } from "@/types";
 import { createClientLogger } from "@/utils/client-logger";
 import { toErrorMessage } from "@/utils/to-error-message";
 
@@ -44,7 +44,6 @@ interface UseTerminalPanelsInput {
 	agentCommand: string | null;
 	shellAutoRestartEnabled: boolean;
 	sessions: Record<string, RuntimeTaskSessionSummary>;
-	findCard: (cardId: string) => BoardCard | null;
 	upsertSession: (projectId: string, summary: RuntimeTaskSessionSummary) => void;
 	sendTaskSessionInput: (
 		taskId: string,
@@ -80,6 +79,8 @@ export interface UseTerminalPanelsResult {
 	handleToggleExpandDetailTerminal: () => void;
 	handleToggleHomeTerminal: () => void;
 	handleToggleDetailTerminal: () => void;
+	showDetailTerminal: () => void;
+	openDetailShell: () => void;
 	handleSendAgentCommandToHomeTerminal: () => void;
 	handleSendAgentCommandToDetailTerminal: () => void;
 	handleRestartHomeTerminal: () => void;
@@ -124,6 +125,7 @@ function emptyPanelView(contextVersion: number, revision = 0): PanelView {
 interface ShellTarget extends ShellTerminalScope {
 	baseRef: string;
 	projectTaskId?: string;
+	taskCreatedAt?: number;
 }
 
 interface ShellStartResult {
@@ -140,16 +142,21 @@ export function useTerminalPanels({
 	agentCommand,
 	shellAutoRestartEnabled,
 	sessions,
-	findCard,
 	upsertSession,
 	sendTaskSessionInput,
 }: UseTerminalPanelsInput): UseTerminalPanelsResult {
 	const detailTerminalTaskId = selectedCard ? getDetailTerminalTaskId(selectedCard.card.id) : null;
-	const contextRef = useRef({ projectId: currentProjectId, taskId: detailTerminalTaskId, version: 0 });
-	if (contextRef.current.projectId !== currentProjectId || contextRef.current.taskId !== detailTerminalTaskId) {
+	const taskCreatedAt = selectedCard?.card.createdAt;
+	const contextRef = useRef({ projectId: currentProjectId, taskId: detailTerminalTaskId, taskCreatedAt, version: 0 });
+	if (
+		contextRef.current.projectId !== currentProjectId ||
+		contextRef.current.taskId !== detailTerminalTaskId ||
+		contextRef.current.taskCreatedAt !== taskCreatedAt
+	) {
 		contextRef.current = {
 			projectId: currentProjectId,
 			taskId: detailTerminalTaskId,
+			taskCreatedAt,
 			version: contextRef.current.version + 1,
 		};
 	}
@@ -208,7 +215,7 @@ export function useTerminalPanels({
 				disposeDedicatedTerminal(projectId, shellTaskId);
 			}
 		};
-	}, [currentProjectId, detailTerminalTaskId]);
+	}, [currentProjectId, detailTerminalTaskId, taskCreatedAt]);
 
 	useEffect(() => {
 		mountedRef.current = true;
@@ -256,15 +263,17 @@ export function useTerminalPanels({
 					projectId: currentProjectId,
 					taskId: detailTerminalTaskId,
 					projectTaskId: selectedCard.card.id,
+					taskCreatedAt: selectedCard.card.createdAt,
 					baseRef: selectedCard.card.baseRef,
 				}
 			: null;
 
-	const stopShell = useCallback(async (target: ShellTerminalScope) => {
+	const stopShell = useCallback(async (target: ShellTerminalScope, sessionInstanceId?: string) => {
 		log.info("stopping shell terminal", target);
 		const payload = await getRuntimeTrpcClient(target.projectId).runtime.stopTaskSession.mutate({
 			taskId: target.taskId,
 			waitForExit: true,
+			...(sessionInstanceId ? { sessionInstanceId } : {}),
 		});
 		if (
 			!payload.ok ||
@@ -281,6 +290,7 @@ export function useTerminalPanels({
 			target: ShellTarget,
 			options: {
 				restart?: boolean;
+				stopInstanceId?: string;
 				expectedExitedSessionInstanceId?: string;
 				recoveryAttachment?: TerminalControllerAttachment;
 			} = {},
@@ -288,7 +298,9 @@ export function useTerminalPanels({
 			const context = contextRef.current;
 			if (
 				context.projectId !== target.projectId ||
-				(target.taskId === HOME_TERMINAL_TASK_ID ? context.taskId !== null : context.taskId !== target.taskId)
+				(target.taskId === HOME_TERMINAL_TASK_ID
+					? context.taskId !== null
+					: context.taskId !== target.taskId || context.taskCreatedAt !== target.taskCreatedAt)
 			)
 				return Promise.resolve(null);
 			const version = context.version;
@@ -314,7 +326,7 @@ export function useTerminalPanels({
 				.run(target, async () => {
 					if (!isCurrent()) return null;
 					if (options.restart) {
-						const summary = await stopShell(target);
+						const summary = await stopShell(target, options.stopInstanceId);
 						if (!isCurrent()) return null;
 						if (summary) upsertSession(target.projectId, summary);
 					}
@@ -326,7 +338,9 @@ export function useTerminalPanels({
 						cols: geometry.cols,
 						rows: geometry.rows,
 						baseRef: target.baseRef,
-						...(target.projectTaskId ? { projectTaskId: target.projectTaskId } : {}),
+						...(target.projectTaskId
+							? { projectTaskId: target.projectTaskId, taskCreatedAt: target.taskCreatedAt }
+							: {}),
 						...(options.expectedExitedSessionInstanceId
 							? { expectedExitedSessionInstanceId: options.expectedExitedSessionInstanceId }
 							: {}),
@@ -363,19 +377,58 @@ export function useTerminalPanels({
 		if (viewRef.current.homeOpen) closeHomeTerminal();
 		else if (homeTarget) void startTerminal(homeTarget);
 	}, [closeHomeTerminal, homeTarget, startTerminal]);
+	const showDetailTerminal = useCallback(() => {
+		if (contextRef.current.taskId && !viewRef.current.detailOpen) {
+			updateView((previous) => ({ ...previous, detailOpen: true }));
+		}
+	}, [updateView]);
+	const openDetailShell = useCallback(() => {
+		const context = contextRef.current;
+		if (
+			!detailTarget ||
+			detailTarget.projectId !== context.projectId ||
+			detailTarget.taskId !== context.taskId ||
+			detailTarget.taskCreatedAt !== context.taskCreatedAt
+		)
+			return;
+		const summary = latestSessionsRef.current[detailTarget.taskId];
+		if (
+			(summary?.sessionInstanceId != null && summary.taskCreatedAt === detailTarget.taskCreatedAt) ||
+			viewRef.current.startingTaskId === detailTarget.taskId
+		) {
+			showDetailTerminal();
+		} else {
+			void startTerminal(detailTarget);
+		}
+	}, [detailTarget, showDetailTerminal, startTerminal]);
 	const handleToggleDetailTerminal = useCallback(() => {
 		if (viewRef.current.detailOpen) closeDetailTerminal();
-		else if (detailTarget) void startTerminal(detailTarget);
-	}, [closeDetailTerminal, detailTarget, startTerminal]);
+		else openDetailShell();
+	}, [closeDetailTerminal, openDetailShell]);
 
 	const terminateTerminal = useCallback(
 		(target: ShellTarget | null) => {
-			if (!target) return;
-			const version = contextRef.current.version;
+			const context = contextRef.current;
+			if (
+				!target ||
+				target.projectId !== context.projectId ||
+				(target.projectTaskId &&
+					(target.taskId !== context.taskId || target.taskCreatedAt !== context.taskCreatedAt))
+			)
+				return;
+			const version = context.version;
+			const candidate = latestSessionsRef.current[target.taskId];
+			const instanceId = candidate?.sessionInstanceId ?? undefined;
+			if (
+				target.projectTaskId &&
+				(!instanceId ||
+					(candidate?.taskCreatedAt !== undefined && candidate.taskCreatedAt !== target.taskCreatedAt))
+			)
+				return;
 			hideTerminal(target.taskId);
 			// Even if navigation follows, explicit termination must finish for its original project/task.
 			void operationsRef.current
-				.run(target, () => stopShell(target))
+				.run(target, () => stopShell(target, target.projectTaskId ? instanceId : undefined))
 				.then((summary) => {
 					if (summary && mountedRef.current && contextRef.current.version === version) {
 						upsertSession(target.projectId, summary);
@@ -394,7 +447,14 @@ export function useTerminalPanels({
 		if (homeTarget && isVisible(homeTarget.taskId)) void startTerminal(homeTarget, { restart: true });
 	}, [homeTarget, isVisible, startTerminal]);
 	const handleRestartDetailTerminal = useCallback(() => {
-		if (detailTarget && isVisible(detailTarget.taskId)) void startTerminal(detailTarget, { restart: true });
+		if (!detailTarget || !isVisible(detailTarget.taskId)) return;
+		const candidate = latestSessionsRef.current[detailTarget.taskId];
+		if (candidate?.taskCreatedAt !== undefined && candidate.taskCreatedAt !== detailTarget.taskCreatedAt) return;
+		if (candidate?.pid != null && !candidate.sessionInstanceId) return;
+		void startTerminal(detailTarget, {
+			restart: candidate?.pid != null,
+			stopInstanceId: candidate?.sessionInstanceId ?? undefined,
+		});
 	}, [detailTarget, isVisible, startTerminal]);
 
 	const { handleShellExit, cancelPendingRestart } = useShellAutoRestart({
@@ -404,15 +464,6 @@ export function useTerminalPanels({
 		restartHomeTerminal: (expectedExitedSessionInstanceId, recoveryAttachment) =>
 			homeTarget && isVisible(homeTarget.taskId)
 				? startTerminal(homeTarget, { expectedExitedSessionInstanceId, recoveryAttachment }).then(
-						(result) => result !== null,
-					)
-				: Promise.resolve(false),
-		restartDetailTerminal: (cardId, expectedExitedSessionInstanceId, recoveryAttachment) =>
-			detailTarget &&
-			findCard(cardId) &&
-			detailTerminalTaskId === getDetailTerminalTaskId(cardId) &&
-			isVisible(detailTarget.taskId)
-				? startTerminal(detailTarget, { expectedExitedSessionInstanceId, recoveryAttachment }).then(
 						(result) => result !== null,
 					)
 				: Promise.resolve(false),
@@ -428,7 +479,8 @@ export function useTerminalPanels({
 	cancelPendingRestartRef.current = cancelPendingRestart;
 
 	const prepareTerminalForShortcut = useCallback(async () => {
-		const target = selectedCard ? detailTarget : homeTarget;
+		if (contextRef.current.taskId !== null) return { ok: false, message: "Task commands use their own terminal." };
+		const target = homeTarget;
 		if (!target) return { ok: false, message: "Select a project first." };
 		const version = contextRef.current.version;
 		const viewerWasOpen = isVisible(target.taskId);
@@ -485,7 +537,7 @@ export function useTerminalPanels({
 				!attachment.signal.aborted &&
 				getTerminalControllerAttachment(target.taskId, scope) === attachment,
 		};
-	}, [detailTarget, homeTarget, isVisible, selectedCard, startTerminal]);
+	}, [homeTarget, isVisible, startTerminal]);
 
 	const persistBottomTerminalPaneHeight = useCallback((height: number | undefined) => {
 		if (typeof height === "number" && Number.isFinite(height)) {
@@ -539,10 +591,24 @@ export function useTerminalPanels({
 		}
 	}, [agentCommand, sendTaskSessionInput]);
 	const handleSendAgentCommandToDetailTerminal = useCallback(() => {
-		if (agentCommand && detailTerminalTaskId) {
-			void sendTaskSessionInput(detailTerminalTaskId, agentCommand, { intent: "submit", appendNewline: true });
-		}
-	}, [agentCommand, detailTerminalTaskId, sendTaskSessionInput]);
+		const context = contextRef.current;
+		if (
+			!agentCommand ||
+			!detailTarget ||
+			context.projectId !== detailTarget.projectId ||
+			context.taskId !== detailTarget.taskId ||
+			context.taskCreatedAt !== detailTarget.taskCreatedAt
+		)
+			return;
+		const summary = latestSessionsRef.current[detailTarget.taskId];
+		if (summary?.pid == null || !summary.sessionInstanceId || summary.taskCreatedAt !== detailTarget.taskCreatedAt)
+			return;
+		void sendTaskSessionInput(detailTarget.taskId, agentCommand, {
+			intent: "submit",
+			appendNewline: true,
+			sessionInstanceId: summary.sessionInstanceId,
+		});
+	}, [agentCommand, detailTarget, sendTaskSessionInput]);
 
 	return {
 		homeTerminalTaskId: HOME_TERMINAL_TASK_ID,
@@ -562,6 +628,8 @@ export function useTerminalPanels({
 		handleToggleExpandDetailTerminal,
 		handleToggleHomeTerminal,
 		handleToggleDetailTerminal,
+		showDetailTerminal,
+		openDetailShell,
 		handleSendAgentCommandToHomeTerminal,
 		handleSendAgentCommandToDetailTerminal,
 		handleRestartHomeTerminal,

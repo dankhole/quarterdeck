@@ -34,7 +34,9 @@ function HookHarness({
 	const actions = useShortcutActions({
 		currentProjectId,
 		selectedTaskId: null,
+		selectedTaskCreatedAt: null,
 		setMainView: () => {},
+		runTaskShortcut: async () => {},
 		selectedShortcutLabel: "Ship",
 		shortcuts: [{ label: "Ship", command: "npm run ship" }],
 		refreshRuntimeProjectConfig: () => {},

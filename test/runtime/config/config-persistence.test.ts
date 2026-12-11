@@ -386,11 +386,91 @@ describe("runtime-config persistence", { concurrent: false }, () => {
 				await updateRuntimeConfig("project-a", { worktreeSetupScript: " \n\t" });
 				expect((await loadRuntimeConfig("project-a")).worktreeSetupScript).toBe("");
 				expect(JSON.parse(readFileSync(join(configDir, "projects", "project-a", "config.json"), "utf8"))).toEqual({
-					shortcuts: [{ label: "Test", command: "npm test" }],
+					shortcuts: [{ id: expect.any(String), label: "Test", command: "npm test" }],
 				});
 				await expect(updateRuntimeConfig(null, { worktreeSetupScript: script })).rejects.toThrow(
 					"without a selected project",
 				);
+			});
+		} finally {
+			cleanup();
+		}
+	});
+
+	it("assigns repeatable legacy IDs and persists command metadata across reorder, rename, and reload", async () => {
+		const { path: tempHome, cleanup } = createTempDir("quarterdeck-home-command-config-");
+		try {
+			const configDir = join(tempHome, ".quarterdeck");
+			const projectDir = join(configDir, "projects", "project-a");
+			const projectConfigPath = join(projectDir, "config.json");
+			const legacyRows = [
+				{ label: "Launch", command: "npm run dev", icon: "rocket" },
+				{ label: "Launch", command: "npm run dev", icon: "rocket" },
+				{ id: "saved-test", label: "Test", command: "npm test", kind: "test" },
+			];
+			mkdirSync(projectDir, { recursive: true });
+			writeFileSync(join(configDir, "config.json"), "{}", "utf8");
+			writeFileSync(projectConfigPath, JSON.stringify({ shortcuts: legacyRows, worktreeSetupScript: "npm ci" }));
+
+			await withTemporaryEnv({ home: tempHome }, async () => {
+				const first = (await loadRuntimeConfig("project-a")).shortcuts;
+				const ids = first.map((row) => row.id);
+				expect(ids).toEqual([expect.stringMatching(/^legacy-/), expect.stringMatching(/^legacy-/), "saved-test"]);
+				expect(new Set(ids).size).toBe(3);
+				expect((await loadRuntimeConfig("project-a")).shortcuts).toEqual(first);
+				expect(JSON.parse(readFileSync(projectConfigPath, "utf8")).shortcuts).toEqual(legacyRows);
+
+				// An explicit save persists migrated IDs even when there are no semantic changes.
+				await updateRuntimeConfig("project-a", { shortcuts: first });
+				expect(
+					JSON.parse(readFileSync(projectConfigPath, "utf8")).shortcuts.map(({ id }: { id: string }) => id),
+				).toEqual(ids);
+
+				const [firstLaunch, secondLaunch, test] = first;
+				if (!firstLaunch || !secondLaunch || !test) throw new Error("Expected three project shortcuts");
+				const edited = [
+					{ ...test, label: "Unit tests" },
+					{
+						...secondLaunch,
+						label: "Dev server",
+						kind: "run" as const,
+						preview: { port: 4200, path: "/app", taskPort: true },
+					},
+					firstLaunch,
+				];
+				await updateRuntimeConfig("project-a", { shortcuts: edited });
+				const reloaded = await loadRuntimeConfig("project-a");
+				expect(reloaded.shortcuts).toEqual(edited);
+				expect(reloaded.worktreeSetupScript).toBe("npm ci");
+				expect((await loadRuntimeConfig("project-b")).shortcuts).toEqual([]);
+				expect((await loadGlobalRuntimeConfig()).shortcuts).toEqual([]);
+			});
+		} finally {
+			cleanup();
+		}
+	});
+
+	it("ignores invalid preview settings on legacy reads but rejects them on saves", async () => {
+		const { path: tempHome, cleanup } = createTempDir("quarterdeck-home-invalid-preview-");
+		try {
+			const configDir = join(tempHome, ".quarterdeck");
+			const projectDir = join(configDir, "projects", "project-a");
+			const projectConfigPath = join(projectDir, "config.json");
+			const shortcut = { id: "dev", label: "Dev", command: "npm run dev" };
+			const invalid = { ...shortcut, preview: { port: 3000, path: "//example.test" } };
+			const original = JSON.stringify({ shortcuts: [invalid] });
+			mkdirSync(projectDir, { recursive: true });
+			writeFileSync(join(configDir, "config.json"), "{}", "utf8");
+			writeFileSync(projectConfigPath, original);
+			await withTemporaryEnv({ home: tempHome }, async () => {
+				const loaded = (await loadRuntimeConfig("project-a")).shortcuts;
+				expect(loaded).toEqual([shortcut]);
+				expect(loaded[0]).not.toHaveProperty("preview");
+				await expect(updateRuntimeConfig("project-a", { shortcuts: [invalid] })).rejects.toThrow("local path");
+				await expect(
+					saveRuntimeConfig("project-a", createDefaultRuntimeConfigSaveRequest({ shortcuts: [invalid] })),
+				).rejects.toThrow("local path");
+				expect(readFileSync(projectConfigPath, "utf8")).toBe(original);
 			});
 		} finally {
 			cleanup();

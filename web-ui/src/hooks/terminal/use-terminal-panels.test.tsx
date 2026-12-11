@@ -98,7 +98,6 @@ function HookHarness({
 		agentCommand: null,
 		shellAutoRestartEnabled,
 		sessions: sessionOverride ?? sessions,
-		findCard: (cardId) => (selectedCard?.card.id === cardId ? selectedCard.card : null),
 		upsertSession,
 		sendTaskSessionInput: async () => ({ ok: true }),
 	});
@@ -216,6 +215,20 @@ describe("useTerminalPanels", () => {
 		expect(mocks.dispose).toHaveBeenCalledWith("project-2", HOME);
 	});
 
+	it("reopens an exited task shell without replacing its retained output until explicit restart", async () => {
+		await render(createSelection("task-a"), "project-1", {
+			[DETAIL_A]: createSummary(DETAIL_A, { taskCreatedAt: 1, pid: null, state: "idle", exitCode: 0 }),
+		});
+		await action(() => latestSnapshot.openDetailShell());
+		expect(latestSnapshot.isDetailTerminalOpen).toBe(true);
+		expect(mocks.start).not.toHaveBeenCalled();
+		await action(() => latestSnapshot.handleRestartDetailTerminal());
+		expect(mocks.start).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ taskId: DETAIL_A, taskCreatedAt: 1 }),
+		);
+		expect(mocks.stop).not.toHaveBeenCalled();
+	});
+
 	it.each([false, true])(
 		"explicitly terminates only the selected shell and waits for exit (detail: %s)",
 		async (detail) => {
@@ -226,7 +239,11 @@ describe("useTerminalPanels", () => {
 			await action(() =>
 				detail ? latestSnapshot.terminateDetailTerminal() : latestSnapshot.terminateHomeTerminal(),
 			);
-			expect(mocks.stop).toHaveBeenCalledExactlyOnceWith({ taskId: detail ? DETAIL_A : HOME, waitForExit: true });
+			expect(mocks.stop).toHaveBeenCalledExactlyOnceWith({
+				taskId: detail ? DETAIL_A : HOME,
+				waitForExit: true,
+				...(detail ? { sessionInstanceId: `${DETAIL_A}:instance` } : {}),
+			});
 			expect(detail ? latestSnapshot.isDetailTerminalOpen : latestSnapshot.isHomeTerminalOpen).toBe(false);
 		},
 	);
@@ -410,25 +427,26 @@ describe("useTerminalPanels", () => {
 		expect(latestSnapshot.isHomeTerminalStarting).toBe(false);
 	});
 
-	it.each([false, true])(
-		"reuses an already-open terminal for shortcuts without another process start (detail: %s)",
-		async (detail) => {
-			await render(detail ? createSelection("task-a") : null);
-			await action(() =>
-				detail ? latestSnapshot.handleToggleDetailTerminal() : latestSnapshot.handleToggleHomeTerminal(),
-			);
-			await act(async () => {
-				expect(await latestSnapshot.prepareTerminalForShortcut()).toEqual({
-					hadExistingSession: true,
-					ok: true,
-					targetTaskId: detail ? DETAIL_A : HOME,
-					targetSessionInstanceId: `${detail ? DETAIL_A : HOME}:instance`,
-					isCurrent: expect.any(Function),
-				});
+	it("reuses the open home terminal for legacy shortcuts without another process start", async () => {
+		await render();
+		await action(() => latestSnapshot.handleToggleHomeTerminal());
+		await act(async () => {
+			expect(await latestSnapshot.prepareTerminalForShortcut()).toEqual({
+				hadExistingSession: true,
+				ok: true,
+				targetTaskId: HOME,
+				targetSessionInstanceId: `${HOME}:instance`,
+				isCurrent: expect.any(Function),
 			});
-			expect(mocks.start).toHaveBeenCalledOnce();
-		},
-	);
+		});
+		expect(mocks.start).toHaveBeenCalledOnce();
+	});
+
+	it("does not prepare an interactive terminal for a task command", async () => {
+		await render(createSelection("task-a"));
+		expect(await latestSnapshot.prepareTerminalForShortcut()).toMatchObject({ ok: false });
+		expect(mocks.start).not.toHaveBeenCalled();
+	});
 
 	it("reattaches a hidden running process and tells shortcuts to interrupt its previous command", async () => {
 		await render();
@@ -522,7 +540,7 @@ describe("useTerminalPanels", () => {
 	it("rejects shortcut preparation when navigation occurs while connection readiness is pending", async () => {
 		const ready = deferred<null>();
 		mocks.waitForController.mockReturnValueOnce(ready.promise);
-		await render(createSelection("task-a"));
+		await render();
 		let preparation: Promise<{ ok: boolean }>;
 		await action(() => {
 			preparation = latestSnapshot.prepareTerminalForShortcut();

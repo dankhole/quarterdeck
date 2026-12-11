@@ -4,33 +4,10 @@ import { describe, expect, it } from "vitest";
 import {
 	canRestart,
 	MAX_RESTARTS,
-	parseRestartTarget,
 	RATE_LIMIT_WINDOW_MS,
 	RESTART_DELAY_MS,
 	recordRestart,
 } from "@/hooks/terminal/shell-auto-restart";
-
-describe("parseRestartTarget", () => {
-	it("returns home for HOME_TERMINAL_TASK_ID", () => {
-		expect(parseRestartTarget("__home_terminal__")).toEqual({ type: "home" });
-	});
-
-	it("returns detail with cardId for detail terminal prefix", () => {
-		expect(parseRestartTarget("__detail_terminal__:abc-123")).toEqual({ type: "detail", cardId: "abc-123" });
-	});
-
-	it("returns null for detail prefix with empty cardId", () => {
-		expect(parseRestartTarget("__detail_terminal__:")).toBeNull();
-	});
-
-	it("returns null for regular task IDs", () => {
-		expect(parseRestartTarget("task-123")).toBeNull();
-	});
-
-	it("returns null for empty string", () => {
-		expect(parseRestartTarget("")).toBeNull();
-	});
-});
 
 describe("canRestart", () => {
 	const now = 100_000;

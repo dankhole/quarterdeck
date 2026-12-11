@@ -131,6 +131,43 @@ describe("PtySession", () => {
 			expect(onExit).toHaveBeenCalledWith({ exitCode: null });
 		},
 	);
+	it("does not report a signal termination as a successful zero exit", () => {
+		const ptyProcess = createMockPtyProcess();
+		ptyMocks.spawn.mockReturnValue(ptyProcess);
+		const onExit = vi.fn();
+		PtySession.spawn({ binary: process.execPath, cwd: process.cwd(), cols: 80, rows: 24, onExit });
+		ptyProcess.emitExit({ exitCode: 0, signal: 15 });
+		expect(onExit).toHaveBeenCalledWith({ exitCode: null, signal: 15 });
+	});
+
+	it("admits preview environment keys only from the exact configured launch", () => {
+		vi.stubEnv("QUARTERDECK_PREVIEW_PORT", "60000");
+		vi.stubEnv("quarterdeck_preview_token", "not-authorized");
+		try {
+			const base = {
+				binary: process.execPath,
+				cwd: process.cwd(),
+				cols: 80,
+				rows: 24,
+				env: { QUARTERDECK_PREVIEW_TOKEN: "ignored-supplied-token" },
+			};
+			ptyMocks.spawn.mockReturnValue(createMockPtyProcess());
+			PtySession.spawn(base);
+			const noPreview = ptyMocks.spawn.mock.lastCall?.[2].env;
+			expect(Object.keys(noPreview).some((key) => /^QUARTERDECK_PREVIEW_/iu.test(key))).toBe(false);
+			PtySession.spawn({
+				...base,
+				workspacePreview: { port: 3000, token: "launch-proof", preparedAt: 1, url: "http://127.0.0.1:3000/" },
+			});
+			expect(ptyMocks.spawn.mock.lastCall?.[2].env).toMatchObject({
+				QUARTERDECK_PREVIEW_PORT: "3000",
+				QUARTERDECK_PREVIEW_TOKEN: "launch-proof",
+			});
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
 	it("prepares interruption without node-pty or process-group signals under external termination ownership", () => {
 		setPlatform("darwin");
 		const ptyProcess = createMockPtyProcess();
@@ -184,6 +221,7 @@ describe("PtySession", () => {
 		windowsCommandDirectory = mkdtempSync(join(tmpdir(), "quarterdeck-win-pty-default-"));
 		writeFileSync(join(windowsCommandDirectory, "codex.cmd"), "@echo off\r\n");
 		writeFileSync(join(windowsCommandDirectory, "claude.cmd"), "@echo off\r\n");
+		writeFileSync(join(windowsCommandDirectory, "node.exe"), "");
 		process.env.PATH = windowsCommandDirectory;
 		process.env.PATHEXT = ".cmd";
 	});
@@ -205,7 +243,13 @@ describe("PtySession", () => {
 	] as const)("uses bundled ConPTY only on Windows with opt-in (%s, %s)", (platform, optIn, expected) => {
 		setPlatform(platform);
 		ptyMocks.spawn.mockReturnValue(createMockPtyProcess());
-		PtySession.spawn({ binary: process.execPath, cwd: process.cwd(), cols: 80, rows: 24, useBundledConpty: optIn });
+		PtySession.spawn({
+			binary: join(windowsCommandDirectory, "node.exe"),
+			cwd: process.cwd(),
+			cols: 80,
+			rows: 24,
+			useBundledConpty: optIn,
+		});
 		const options = ptyMocks.spawn.mock.calls[0]?.[2];
 		expect(options).toBeDefined();
 		expect(options?.useConptyDll).toBe(expected);
@@ -221,7 +265,7 @@ describe("PtySession", () => {
 		ptyMocks.spawn.mockReturnValue(pty);
 		const onExit = vi.fn();
 		PtySession.spawn({
-			binary: process.execPath,
+			binary: join(windowsCommandDirectory, "node.exe"),
 			cwd: process.cwd(),
 			cols: 80,
 			rows: 24,
@@ -394,6 +438,7 @@ describe("PtySession", () => {
 		const handle = {
 			recordId: "12345678-1234-1234-1234-123456789abc",
 			path: "C:\\state\\managed-processes\\12345678-1234-1234-1234-123456789abc.json",
+			rootProcess: { pid: 4242, creationTime: "638920000000000200" },
 		};
 		managedProcessOwnershipMocks.register.mockResolvedValue(handle);
 
@@ -407,6 +452,8 @@ describe("PtySession", () => {
 		await session.registerManagedProcessOwnership(handle.recordId);
 
 		expect(managedProcessOwnershipMocks.register).toHaveBeenCalledWith(4242, handle.recordId);
+		expect(session.matchesOwnedProcessRoot(4242, handle.rootProcess.creationTime)).toBe(true);
+		expect(session.matchesOwnedProcessRoot(4242, "reused-pid")).toBe(false);
 		ptyProcess.emitExit({ exitCode: 0 });
 		await vi.waitFor(() => expect(managedProcessOwnershipMocks.retire).toHaveBeenCalledWith(handle));
 	});

@@ -1,12 +1,15 @@
+import { getRuntimeTaskWorkspaceTerminalId } from "@runtime-contract";
 import { act, type ReactNode, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TaskDetailTerminalProps } from "@/components/task/task-detail-screen";
 import { TaskDetailTerminalSurface } from "@/components/task/task-detail-terminal-surface";
 import type { CardDetailViewLayoutState, CardDetailViewTerminalState } from "@/hooks/board/use-card-detail-view";
+import { AGENT_TAB, LEGACY_SHELL_TAB } from "@/hooks/terminal/task-workspace-tabs";
 import { registerTerminalController } from "@/terminal/terminal-controller-registry";
 import { TERMINAL_THEME_COLORS } from "@/terminal/theme-colors";
 import { createTestTaskSessionSummary } from "@/test-utils/task-session-factory";
+import { createTestTaskWorkspaceTabs } from "@/test-utils/task-workspace-tabs-factory";
 import type { BoardCard, BoardColumn, CardSelection } from "@/types";
 
 const { mockAgentTerminalPanel, mockShellTerminalPanel, agentMount, agentUnmount } = vi.hoisted(() => ({
@@ -33,11 +36,7 @@ vi.mock("@/components/terminal", () => ({
 	},
 }));
 
-vi.mock("@/resize/resizable-bottom-pane", () => ({
-	ResizableBottomPane: ({ children }: { children: ReactNode }) => (
-		<div data-testid="bottom-terminal-pane">{children}</div>
-	),
-}));
+vi.mock("@/components/ui/tooltip", () => ({ Tooltip: ({ children }: { children: ReactNode }) => children }));
 
 function createCard(id: string): BoardCard {
 	return {
@@ -78,20 +77,15 @@ function createTerminalState(): CardDetailViewTerminalState {
 
 function createTerminalProps(bottomTerminalOpen = false): TaskDetailTerminalProps {
 	return {
+		workspace: createTestTaskWorkspaceTabs({ activeTab: bottomTerminalOpen ? LEGACY_SHELL_TAB : AGENT_TAB }),
 		bottomTerminalOpen,
 		bottomTerminalTaskId: bottomTerminalOpen ? "task-1" : null,
 		bottomTerminalSummary: null,
 		onBottomTerminalClose: vi.fn(),
 		onBottomTerminalTerminate: vi.fn(),
-		onBottomTerminalCollapse: () => {},
-		bottomTerminalPaneHeight: 240,
-		onBottomTerminalPaneHeightChange: () => {},
 		bottomTerminalAgentCommand: "npm test",
 		onBottomTerminalSendAgentCommand: () => {},
-		isBottomTerminalExpanded: false,
-		onBottomTerminalToggleExpand: () => {},
 		onBottomTerminalRestart: () => {},
-		onBottomTerminalExit: () => {},
 	};
 }
 
@@ -218,7 +212,9 @@ describe("TaskDetailTerminalSurface", () => {
 		expect(container.textContent).toContain("Chat is not running");
 		expect(container.querySelector('[data-testid="agent-terminal-panel"]')).not.toBeNull();
 		expect(terminalState.onResumeSession).not.toHaveBeenCalled();
-		const resumeButton = container.querySelector("button");
+		const resumeButton = [...container.querySelectorAll("button")].find(
+			(button) => button.textContent === "Resume chat",
+		);
 		expect(resumeButton?.textContent).toBe("Resume chat");
 		const focus = vi.fn();
 		const unregister = registerTerminalController(
@@ -256,13 +252,13 @@ describe("TaskDetailTerminalSurface", () => {
 				),
 			);
 			expect(container.querySelector('[role="status"]')?.textContent).toContain("Preparing worktree");
-			expect(container.querySelector("button")).toBeNull();
+			expect(container.querySelector('[role="tabpanel"] button')).toBeNull();
 			expect(mockAgentTerminalPanel).not.toHaveBeenCalled();
 			expect(container.textContent).toContain("Saved prompt");
 		},
 	);
 
-	it("keeps live agent terminals and the optional shell available", async () => {
+	it("only mounts the selected shell while keeping Agent available as a tab", async () => {
 		const summary = createTestTaskSessionSummary({
 			taskId: "task-1",
 			pid: 1234,
@@ -281,7 +277,8 @@ describe("TaskDetailTerminalSurface", () => {
 				/>,
 			),
 		);
-		expect(mockAgentTerminalPanel).toHaveBeenCalledWith(expect.objectContaining({ summary, terminalEnabled: true }));
+		expect(mockAgentTerminalPanel).not.toHaveBeenCalled();
+		expect(container.querySelector('[role="tab"]')?.textContent).toBe("Agent");
 		expect(container.querySelector('[data-testid="shell-terminal-panel"]')).not.toBeNull();
 		expect(container.textContent).not.toContain("Chat is not running");
 	});
@@ -304,7 +301,7 @@ describe("TaskDetailTerminalSurface", () => {
 						layoutState={createLayoutState()}
 						terminalState={{ ...terminalState, isSessionProcessless }}
 						sessionSummary={{ ...summary, pid: isSessionProcessless ? null : 1234 }}
-						terminalProps={createTerminalProps(true)}
+						terminalProps={createTerminalProps()}
 					/>,
 				),
 			);
@@ -318,12 +315,73 @@ describe("TaskDetailTerminalSurface", () => {
 		expect(container.querySelector('[data-testid="agent-terminal-panel"]')).toBe(terminal);
 		expect(container.textContent).toContain("Provider fatal exit detail");
 		expect(container.textContent).toContain("Chat is not running");
-		expect(container.querySelector('[data-testid="shell-terminal-panel"]')).not.toBeNull();
+		expect(container.querySelector('[data-testid="shell-terminal-panel"]')).toBeNull();
 		await render(false);
 		expect(container.querySelector('[data-testid="agent-terminal-panel"]')).toBe(terminal);
 		expect(container.textContent).not.toContain("Chat is not running");
 		expect(agentMount).toHaveBeenCalledTimes(1);
 		expect(agentUnmount).not.toHaveBeenCalled();
+	});
+
+	it("shows a visible exit label and attaches the retained command viewer only when selected", async () => {
+		const taskId = getRuntimeTaskWorkspaceTerminalId("task-1", "command", "test");
+		const summary = createTestTaskSessionSummary({
+			taskId,
+			pid: null,
+			sessionInstanceId: "last-test",
+			exitCode: 2,
+			updatedAt: 1_750_000_000_000,
+		});
+		const selectTab = vi.fn();
+		const startTab = vi.fn();
+		const render = (activeTab: string) =>
+			act(async () =>
+				root.render(
+					<TaskDetailTerminalSurface
+						selection={createSelection()}
+						currentProjectId="project-1"
+						layoutState={createLayoutState()}
+						terminalState={createTerminalState()}
+						sessionSummary={createTestTaskSessionSummary({ taskId: "task-1", pid: 1234 })}
+						terminalProps={{
+							...createTerminalProps(true),
+							workspace: createTestTaskWorkspaceTabs({
+								activeTab,
+								selectTab,
+								startTab,
+								tabs: [
+									{
+										id: "test",
+										terminalId: taskId,
+										label: "Test",
+										kind: "command",
+										summary,
+										error: null,
+										pending: null,
+									},
+								],
+							}),
+						}}
+						placement="git"
+					/>,
+				),
+			);
+		await render(AGENT_TAB);
+		const testTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((tab) =>
+			tab.textContent?.startsWith("Test"),
+		);
+		expect(testTab?.textContent).toContain("Exited 2");
+		expect(container.querySelector('[data-testid="agent-terminal-panel"]')).not.toBeNull();
+		expect(mockShellTerminalPanel).not.toHaveBeenCalled();
+		await act(async () => testTab?.click());
+		expect(selectTab).toHaveBeenCalledExactlyOnceWith("command:test");
+		await render("command:test");
+		expect(container.querySelector('[data-testid="agent-terminal-panel"]')).toBeNull();
+		expect(mockShellTerminalPanel).toHaveBeenCalledWith(expect.objectContaining({ taskId, summary }));
+		expect(container.textContent).toContain("Last run: exit 2");
+		expect(container.textContent).toContain("Does not reflect later edits");
+		expect(container.querySelector("time")?.dateTime).toBe(new Date(summary.updatedAt).toISOString());
+		expect(startTab).not.toHaveBeenCalled();
 	});
 
 	it("renders the open shell with separate hide, terminate and restart callbacks", async () => {
@@ -341,7 +399,7 @@ describe("TaskDetailTerminalSurface", () => {
 			);
 		});
 
-		expect(container.querySelector('[data-testid="bottom-terminal-pane"]')).not.toBeNull();
+		expect(container.querySelector('[role="tabpanel"]')).not.toBeNull();
 		expect(container.querySelector('[data-testid="shell-terminal-panel"]')).not.toBeNull();
 		expect(mockShellTerminalPanel).toHaveBeenCalledWith(
 			expect.objectContaining({

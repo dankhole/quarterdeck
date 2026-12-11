@@ -136,6 +136,20 @@ describe("SlotSocketManager", () => {
 		});
 	});
 
+	it("binds both workspace sockets to the card generation", () => {
+		const manager = new SlotSocketManager(7, "client-1", createCallbacks());
+		const taskId = '__task_workspace_terminal__:["task:1","command","tests"]';
+		manager.connectIo(taskId, "project-1", 1234);
+		manager.connectControl(taskId, "project-1", 1234);
+
+		for (const socket of [getSocket(0), getSocket(1)]) {
+			const { searchParams } = new URL(socket.url);
+			expect(searchParams.get("taskId")).toBe(taskId);
+			expect(searchParams.get("taskCreatedAt")).toBe("1234");
+		}
+		manager.resetConnectionState();
+	});
+
 	it("replays a queued restore request after the initial restore completes", async () => {
 		const callbacks = createCallbacks();
 		const manager = new SlotSocketManager(7, "client-1", callbacks);

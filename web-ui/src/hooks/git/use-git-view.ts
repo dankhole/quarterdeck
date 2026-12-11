@@ -68,9 +68,8 @@ export function useGitView({
 	onFileNavigationConsumed,
 }: UseGitViewOptions): UseGitViewResult {
 	const taskId = selectedCard?.card.id ?? null;
-	const { activeTab, setActiveTab, collapsedDirectories, setCollapsedDirectories } = useGitViewPreferences(
-		gitViewPreferenceScopeKey(currentProjectId, taskId, selectedCard?.card.createdAt),
-	);
+	const viewScope = gitViewPreferenceScopeKey(currentProjectId, taskId, selectedCard?.card.createdAt);
+	const { activeTab, setActiveTab, collapsedDirectories, setCollapsedDirectories } = useGitViewPreferences(viewScope);
 	const [fileTreeVisible, setFileTreeVisible] = useState(true);
 	const [fileTreeRatio, setFileTreeRatioState] = useState(() =>
 		loadResizePreference(GIT_VIEW_FILE_TREE_RATIO_PREFERENCE),
@@ -78,8 +77,29 @@ export function useGitView({
 	usePreferenceStorageEffect(GIT_VIEW_FILE_TREE_RATIO_PREFERENCE.key, () =>
 		setFileTreeRatioState(loadResizePreference(GIT_VIEW_FILE_TREE_RATIO_PREFERENCE)),
 	);
-	const [selectedPath, setSelectedPathRaw] = useState<string | null>(null);
+	const [fileSelection, setFileSelection] = useState(() => ({
+		viewScope,
+		tab: activeTab,
+		path: getLastSelectedPath(taskId, activeTab) ?? null,
+	}));
 	const [visibleDiffPaths, setVisibleDiffPaths] = useState<readonly string[]>([]);
+	// Reopening a hidden review reconnects its effects. Reset the selection only
+	// on a real scope or tab change, not when those effects reconnect.
+	if (fileSelection.viewScope !== viewScope || fileSelection.tab !== activeTab) {
+		setFileSelection({ viewScope, tab: activeTab, path: getLastSelectedPath(taskId, activeTab) ?? null });
+		setVisibleDiffPaths([]);
+	}
+	const selectedPath = fileSelection.path;
+	const setSelectedPathRaw = useCallback(
+		(path: string | null) => {
+			setFileSelection((previous) =>
+				previous.viewScope === viewScope && previous.tab === activeTab && previous.path !== path
+					? { ...previous, path }
+					: previous,
+			);
+		},
+		[viewScope, activeTab],
+	);
 
 	const contentRowRef = useRef<HTMLDivElement | null>(null);
 	const { startDrag: startFileTreeResize } = useResizeDrag();
@@ -112,7 +132,7 @@ export function useGitView({
 				setLastSelectedPath(taskId, activeTab, path);
 			}
 		},
-		[taskId, activeTab],
+		[taskId, activeTab, setSelectedPathRaw],
 	);
 
 	// --- Conflict resolution ---
@@ -159,10 +179,11 @@ export function useGitView({
 	useEffect(() => {
 		if (pendingFileNavigation?.targetView === "git") {
 			setActiveTab("uncommitted");
-			setSelectedPathRaw(pendingFileNavigation.filePath);
+			setFileSelection({ viewScope, tab: "uncommitted", path: pendingFileNavigation.filePath });
+			setVisibleDiffPaths([]);
 			onFileNavigationConsumed?.();
 		}
-	}, [pendingFileNavigation, onFileNavigationConsumed, setActiveTab]);
+	}, [pendingFileNavigation, onFileNavigationConsumed, setActiveTab, viewScope]);
 
 	// Compare tab state
 	const isCompareActive = activeTab === "compare";
@@ -211,20 +232,17 @@ export function useGitView({
 	const { comments: diffComments, setComments: setDiffComments } = useReviewDraft(reviewDraftKey);
 
 	// Auto-select file when file list changes
-	const availablePaths = useMemo(() => {
-		if (!activeFiles || activeFiles.length === 0) return [];
-		return activeFiles.map((file) => file.path);
-	}, [activeFiles]);
+	const availablePaths = useMemo(() => activeFiles?.map((file) => file.path) ?? null, [activeFiles]);
 
 	useEffect(() => {
-		if (selectedPath && availablePaths.includes(selectedPath)) return;
+		if (!availablePaths || (selectedPath && availablePaths.includes(selectedPath))) return;
 		const remembered = getLastSelectedPath(taskId, activeTab);
 		if (remembered && availablePaths.includes(remembered)) {
 			setSelectedPathRaw(remembered);
 			return;
 		}
 		setSelectedPathRaw(availablePaths[0] ?? null);
-	}, [availablePaths, selectedPath, taskId, activeTab]);
+	}, [availablePaths, selectedPath, taskId, activeTab, setSelectedPathRaw]);
 
 	// --- File rollback (uncommitted tab only) ---
 
@@ -265,18 +283,6 @@ export function useGitView({
 		},
 		[currentProjectId, taskId, baseRef, taskScope, uncommittedChanges?.files],
 	);
-
-	// --- Reset on context switches ---
-
-	useEffect(() => {
-		setSelectedPathRaw(getLastSelectedPath(taskId, activeTab) ?? null);
-		setVisibleDiffPaths([]);
-	}, [taskId, activeTab]);
-
-	useEffect(() => {
-		setSelectedPathRaw(null);
-		setVisibleDiffPaths([]);
-	}, [currentProjectId]);
 
 	return {
 		repositoryScope,

@@ -15,6 +15,7 @@ export type SendTerminalInputOptions =
 			asAgentDraft: true;
 			preferTerminal?: true;
 			replyToSessionInstanceId?: never;
+			sessionInstanceId?: never;
 	  }
 	| {
 			intent: "write" | "submit";
@@ -22,5 +23,6 @@ export type SendTerminalInputOptions =
 			mode?: "type" | "paste";
 			asAgentDraft?: false;
 			preferTerminal?: boolean;
+			sessionInstanceId?: string;
 			replyToSessionInstanceId?: string;
 	  };

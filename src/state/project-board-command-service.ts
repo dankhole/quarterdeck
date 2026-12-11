@@ -10,12 +10,14 @@ import type {
 } from "../core";
 import {
 	applyProjectBoardCommands,
+	areFileSystemPathsEqual,
 	createTaggedLogger,
 	findCardInBoard,
 	getTaskColumnId,
 	hasTaskSessionEvidence,
 	isLifecycleManagedBoardCommand,
 	normalizeRuntimeTaskSessionSummary,
+	patchTask,
 	projectRuntimeSessionsOntoBoard,
 	projectRuntimeTaskBaseRefOntoBoard,
 	projectRuntimeTaskMetadataOntoBoard,
@@ -23,6 +25,7 @@ import {
 	runtimeProjectBoardCommandEnvelopeSchema,
 	sessionSummaryMatchesTask,
 } from "../core";
+import { getTaskWorktreePathKey } from "../workdir/task-worktree-identity";
 import { findTaskPatch } from "../workdir/task-worktree-patch";
 import { normalizeTaskIdForWorktreePath } from "../workdir/task-worktree-path";
 import { taskWorktreeEntryExists } from "../workdir/task-worktree-restore";
@@ -347,6 +350,55 @@ export class ProjectBoardCommandService {
 		});
 	}
 
+	/** Record a prepared task workspace, without giving its terminal board or agent lifecycle authority. */
+	async assignPreparedTaskWorktree(
+		scope: ProjectBoardCommandScope,
+		input: {
+			taskId: string;
+			taskCreatedAt: number;
+			baseRef: string;
+			branch?: string | null;
+			observedBranch: string | null;
+			path: string;
+		},
+	): Promise<void> {
+		await this.executeInternalMutation(
+			scope,
+			(board) => {
+				const card = findCardInBoard(board, input.taskId);
+				if (!card || card.workingDirectory) return { board, changed: false };
+				const result = patchTask(board, card.id, { workingDirectory: input.path, useWorktree: true }, Date.now());
+				return { board: result.board, changed: result.updated };
+			},
+			async (board) => {
+				const card = findCardInBoard(board, input.taskId);
+				if (
+					!card ||
+					card.createdAt !== input.taskCreatedAt ||
+					getTaskColumnId(board, input.taskId) === "trash" ||
+					card.useWorktree === false ||
+					card.baseRef !== input.baseRef ||
+					(await hasPendingTaskLifecycleUnderLock(scope, card))
+				) {
+					throw new Error("The task checkout changed while its worktree was being prepared.");
+				}
+				if (
+					card.workingDirectory &&
+					!areFileSystemPathsEqual(card.workingDirectory, input.path) &&
+					(await getTaskWorktreePathKey(card.workingDirectory)) !== (await getTaskWorktreePathKey(input.path))
+				) {
+					throw new Error("The task now has a different checkout.");
+				}
+				if (
+					card.branch !== input.branch &&
+					!(card.workingDirectory && input.observedBranch && card.branch === input.observedBranch)
+				) {
+					throw new Error("The task branch changed while its worktree was being prepared.");
+				}
+			},
+		);
+	}
+
 	async reconcileRuntimeMetadata(
 		scope: ProjectBoardCommandScope,
 		metadata: RuntimeProjectMetadata,
@@ -497,10 +549,11 @@ export class ProjectBoardCommandService {
 	private async executeInternalMutation(
 		scope: ProjectBoardCommandScope,
 		mutate: Parameters<typeof applyProjectBoardMutation>[1]["mutate"],
+		validateMutationUnderLock?: Parameters<typeof applyProjectBoardMutation>[1]["validateMutationUnderLock"],
 	): Promise<ApplyProjectBoardMutationResult> {
 		return await this.runProjectOperation(scope, async () => {
 			const sessions = await this.dependencies.getAuthoritativeSessions(scope);
-			return await this.persistRuntimeProjection(scope, sessions, mutate);
+			return await this.persistRuntimeProjection(scope, sessions, mutate, validateMutationUnderLock);
 		});
 	}
 
@@ -511,11 +564,13 @@ export class ProjectBoardCommandService {
 		scope: ProjectBoardCommandScope,
 		sessions: Record<string, RuntimeTaskSessionSummary>,
 		mutate: Parameters<typeof applyProjectBoardMutation>[1]["mutate"],
+		validateMutationUnderLock?: Parameters<typeof applyProjectBoardMutation>[1]["validateMutationUnderLock"],
 	): Promise<ApplyProjectBoardMutationResult> {
 		const result = await applyProjectBoardMutationById(scope.projectId, {
 			sessions,
 			persistSessionsOnNoop: true,
 			mutate,
+			validateMutationUnderLock,
 		});
 		if (result.changed) {
 			this.requestPublication(scope, result, "authoritative runtime projection publication failed");

@@ -1,5 +1,7 @@
 import { resolve } from "node:path";
 import { UiPreferencesStore } from "../config/ui-preferences-store.js";
+import { parseRuntimeTaskWorkspaceTerminalId } from "../core/api/task-session";
+import type { TaskWorkspacePreviewRequest } from "../core/api/task-workspace-preview";
 import type { RuntimeUiPreferencesPatch } from "../core/api/ui-preferences.js";
 
 // Coordinates the runtime-side TRPC handlers used by the browser.
@@ -31,9 +33,14 @@ import { handleReadTaskConversation } from "./handlers/read-task-conversation";
 import { handleSaveConfig } from "./handlers/save-config";
 import { handleSendTaskSessionInput } from "./handlers/send-task-session-input";
 import { handleSetLogLevel } from "./handlers/set-log-level";
-import { handleStartShellSession } from "./handlers/start-shell-session";
+import { handleStartShellSession, type StartShellSessionDeps } from "./handlers/start-shell-session";
 import { handleStartTaskSession } from "./handlers/start-task-session";
 import { handleStopTaskSession } from "./handlers/stop-task-session";
+import {
+	handleGetTaskWorkspacePreview,
+	handleOpenTaskWorkspacePreview,
+	type PreviewSessionLookup,
+} from "./handlers/task-workspace-preview";
 
 export interface CreateRuntimeApiDependencies {
 	diagnostics?: Pick<RuntimeDiagnostics, "recordPiCatalogRefreshFailure">;
@@ -47,6 +54,7 @@ export interface CreateRuntimeApiDependencies {
 	getScopedTerminalManager: (scope: RuntimeTrpcProjectScope) => Promise<TerminalSessionManager>;
 	taskResourceOperations: TaskResourceOperationRunner;
 	resolveInteractiveShellCommand: () => { binary: string; args: string[] };
+	assignPreparedTaskWorktree?: StartShellSessionDeps["assignPreparedTaskWorktree"];
 	hostIntegrations: IRuntimeHostIntegrations;
 	onCodeNavigationConfigChanged: () => Promise<void>;
 	conversationSourceHints?: ConversationSourceHintReader;
@@ -187,6 +195,47 @@ class RuntimeApiImpl implements RuntimeApi {
 
 	async startShellSession(projectScope: RuntimeTrpcProjectScope, input: unknown) {
 		return handleStartShellSession(projectScope, input, this.deps);
+	}
+
+	private async createPreviewLookup(
+		scope: RuntimeTrpcProjectScope,
+		{ taskId, sessionInstanceId }: TaskWorkspacePreviewRequest,
+	): Promise<PreviewSessionLookup> {
+		if (parseRuntimeTaskWorkspaceTerminalId(taskId)?.kind !== "command") return () => ({ state: "not_running" });
+		const manager = await this.deps.getScopedTerminalManager(scope);
+		return () => {
+			const summary = manager.store.getSummary(taskId);
+			if (summary?.sessionInstanceId !== sessionInstanceId || summary.state !== "running" || !summary.pid) {
+				return { state: "not_running" };
+			}
+			const process = manager.getTaskSessionProcessIdentity(taskId);
+			if (process?.sessionInstanceId !== sessionInstanceId) return { state: "not_running" };
+			const preview = manager.getTaskWorkspacePreviewLaunch(taskId, sessionInstanceId);
+			if (preview === undefined) return { state: "not_running" };
+			return preview === null ? { state: "unconfigured" } : { state: "running", preview };
+		};
+	}
+
+	async getTaskWorkspacePreview(scope: RuntimeTrpcProjectScope, input: TaskWorkspacePreviewRequest) {
+		return await handleGetTaskWorkspacePreview(await this.createPreviewLookup(scope, input));
+	}
+
+	async openTaskWorkspacePreview(scope: RuntimeTrpcProjectScope, input: TaskWorkspacePreviewRequest) {
+		const terminal = parseRuntimeTaskWorkspaceTerminalId(input.taskId);
+		if (terminal?.kind !== "command") return { ok: false as const, error: "Select a saved command terminal first." };
+		return await this.deps.taskResourceOperations.run(
+			scope.projectId,
+			terminal.taskId,
+			async () =>
+				await handleOpenTaskWorkspacePreview(
+					await this.createPreviewLookup(scope, input),
+					this.deps.hostIntegrations,
+					{
+						projectId: scope.projectId,
+						taskId: terminal.taskId,
+					},
+				),
+		);
 	}
 
 	async openProject(projectScope: RuntimeTrpcProjectScope, input: unknown) {

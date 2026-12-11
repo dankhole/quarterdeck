@@ -7,6 +7,7 @@ import {
 	runtimeMaintainedAgentIdSchema,
 	runtimeTaskImageInputSchema,
 } from "./shared.js";
+import { isRuntimeManualTerminalTaskId } from "./task-session.js";
 
 const commandTaskIdSchema = z.string().trim().min(1);
 const commandTimestampSchema = z.number().finite().nonnegative();
@@ -15,7 +16,10 @@ export const runtimeProjectBoardCommandSchema = z.discriminatedUnion("kind", [
 	z.object({
 		kind: z.literal("create_task"),
 		columnId: runtimeBoardColumnIdSchema,
-		taskId: commandTaskIdSchema,
+		taskId: commandTaskIdSchema.refine(
+			(id) => !isRuntimeManualTerminalTaskId(id),
+			"Task ID is reserved for terminals.",
+		),
 		title: z.string().nullable().optional(),
 		prompt: z.string(),
 		images: z.array(runtimeTaskImageInputSchema).optional(),

@@ -2529,11 +2529,13 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 				});
 				const stopTaskSession = vi.fn();
 				const purgeTaskWorkspace = vi.fn();
+				const onTaskDeleted = vi.fn(async () => {});
 				const lifecycle = new ProjectTaskLifecycleService({
 					boardCommands,
 					startTaskSession: vi.fn(),
 					stopTaskSession,
 					purgeTaskWorkspace,
+					onTaskDeleted,
 					operationStore,
 				});
 
@@ -2545,6 +2547,7 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 					operation: { status: "completed", outcomeCode: "already_applied" },
 				});
 				expect(findCardInBoard(recovered?.state.board ?? initial.board, TASK_SPEC.taskId)).toBeNull();
+				expect(onTaskDeleted).toHaveBeenCalledExactlyOnceWith(scope, TASK_SPEC.taskId, TASK_SPEC.createdAt);
 				expect(stopTaskSession).not.toHaveBeenCalled();
 				expect(purgeTaskWorkspace).not.toHaveBeenCalled();
 			} finally {

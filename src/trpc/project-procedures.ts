@@ -74,7 +74,7 @@ import {
 	runtimeWorktreeEnsureRequestSchema,
 	runtimeWorktreeEnsureResponseSchema,
 } from "../core";
-import { toBrowserProjectStateResponse } from "../server/runtime-state-messages";
+import { toBrowserProjectSessionResponse, toBrowserProjectStateResponse } from "../server/runtime-state-messages";
 import { buildCommitMessageTaskContext, generateBranchName, generateCommitMessage } from "../title";
 import { projectGitProcedure, projectProcedure, savedProjectProcedure, t } from "./app-router-init";
 import { codeNavigationRouter } from "./code-navigation-router";
@@ -276,15 +276,19 @@ export const projectRouter = t.router({
 			return await ctx.projectApi.deleteWorkdirEntry(ctx.projectScope, input);
 		}),
 	getState: savedProjectProcedure.output(runtimeProjectStateResponseSchema).query(async ({ ctx }) => {
-		return toBrowserProjectStateResponse(await ctx.projectApi.loadState(ctx.projectScope));
+		const response = await ctx.projectApi.loadState(ctx.projectScope);
+		return toBrowserProjectStateResponse(ctx.projectStateForClient(ctx.projectScope.projectId, response));
 	}),
 	applyBoardCommands: projectProcedure
 		.input(runtimeProjectBoardCommandBatchEnvelopeSchema)
 		.output(runtimeProjectBoardCommandExecutionResultSchema)
-		.mutation(async ({ ctx, input }) => {
-			const result = await ctx.projectApi.applyBoardCommands(ctx.projectScope, input);
-			return { ...result, state: toBrowserProjectStateResponse(result.state) };
-		}),
+		.mutation(async ({ ctx, input }) =>
+			toBrowserProjectSessionResponse(
+				await ctx.projectApi.applyBoardCommands(ctx.projectScope, input),
+				ctx,
+				ctx.projectScope.projectId,
+			),
+		),
 	setFocusedTask: projectProcedure.input(z.object({ taskId: z.string().nullable() })).mutation(({ ctx, input }) => {
 		ctx.projectApi.setFocusedTask(ctx.projectScope, input.taskId);
 	}),

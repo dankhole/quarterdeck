@@ -665,8 +665,10 @@ export async function spawnShellSession(
 		session = PtySession.spawn({
 			binary: request.binary,
 			args: request.args ?? [],
+			windowsCommandLine: request.windowsCommandLine,
 			cwd: request.cwd,
 			env,
+			workspacePreview: request.workspacePreview,
 			cols,
 			rows,
 			onData: (chunk) => {
@@ -692,6 +694,7 @@ export async function spawnShellSession(
 		terminalStateMirror.dispose();
 		if (!deps.isLaunchAllowed()) throw new TaskSessionStartCancelledError();
 		deps.updateStore(request.taskId, {
+			taskCreatedAt: request.taskCreatedAt,
 			sessionInstanceId,
 			launchOperationId: null,
 			state: "awaiting_review",
@@ -728,6 +731,7 @@ export async function spawnShellSession(
 		sessionInstanceId,
 		launchOperationId: null,
 		agentId: null,
+		workspacePreview: request.workspacePreview,
 		cols,
 		rows,
 		willAutoTrust: false,
@@ -738,6 +742,7 @@ export async function spawnShellSession(
 	}
 
 	const summary = deps.updateStore(request.taskId, {
+		taskCreatedAt: request.taskCreatedAt,
 		sessionInstanceId,
 		launchOperationId: null,
 		state: "running",

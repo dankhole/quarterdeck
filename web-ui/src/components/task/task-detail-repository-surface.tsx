@@ -1,9 +1,12 @@
 import { sessionSummaryMatchesTask } from "@runtime-contract";
-import { Info } from "lucide-react";
+import { Info, Pin } from "lucide-react";
+import type { ReactNode } from "react";
 import { GitBranchStatusControl } from "@/components/app/top-bar";
 import { FilesView, GitView } from "@/components/git";
 import { BranchPillTrigger, BranchSelectorPopover, ScopeBar } from "@/components/git/panels";
 import type { TaskDetailRepositoryProps } from "@/components/task/task-detail-screen";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/components/ui/cn";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { CardDetailViewLayoutState, CardDetailViewRepositoryState } from "@/hooks/board/use-card-detail-view";
 import { useBoardContext } from "@/providers/board-provider";
@@ -34,7 +37,7 @@ function TaskBranchStatus({
 	detachedWorktree: DetachedWorktreeDisplayState | null;
 }): React.ReactElement {
 	return (
-		<div className="flex items-center gap-1">
+		<div className="flex min-w-0 items-center gap-1">
 			<GitBranchStatusControl
 				branchLabel={branchLabel}
 				changedFiles={changedFiles}
@@ -63,6 +66,7 @@ interface TaskDetailRepositorySurfaceProps {
 	currentProjectId: string | null;
 	sessionSummary: RuntimeTaskSessionSummary | null;
 	mainView: Extract<MainViewId, "files" | "git">;
+	terminalPin?: { pinned: boolean; paneId: string; onToggle: () => void };
 }
 
 export function TaskDetailRepositorySurface({
@@ -73,6 +77,7 @@ export function TaskDetailRepositorySurface({
 	currentProjectId,
 	sessionSummary,
 	mainView,
+	terminalPin,
 }: TaskDetailRepositorySurfaceProps): React.ReactElement {
 	const { sendTaskSessionInput } = useBoardContext();
 	const { runtimeProjectConfig } = useProjectRuntimeContext();
@@ -102,16 +107,25 @@ export function TaskDetailRepositorySurface({
 	const isDetachedTaskWorktree = detachedWorktree !== null;
 	const showDetachedPillHint = detachedWorktree !== null && repositoryState.taskResolvedScope?.type !== "branch_view";
 
+	const terminalPinControl: ReactNode = terminalPin ? (
+		<Tooltip content={terminalPin.pinned ? "Hide pinned terminal" : "Pin the selected terminal in Git"}>
+			<Button
+				variant="ghost"
+				size="sm"
+				icon={<Pin size={14} aria-hidden />}
+				className={cn("shrink-0", terminalPin.pinned && "bg-surface-3 text-text-primary")}
+				aria-label="Pin terminal in Git"
+				aria-pressed={terminalPin.pinned}
+				aria-controls={terminalPin.pinned ? terminalPin.paneId : undefined}
+				onClick={terminalPin.onToggle}
+			>
+				Terminal
+			</Button>
+		</Tooltip>
+	) : null;
+
 	const content = (
-		<div
-			ref={detailLayout.mainRowRef}
-			style={{
-				display: "flex",
-				flex: "1 1 0",
-				minHeight: 0,
-				overflow: "hidden",
-			}}
-		>
+		<div ref={detailLayout.mainRowRef} className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
 			{mainView === "git" ? (
 				<GitView
 					groupBranchesByFolder={runtimeProjectConfig?.groupBranchesByFolder ?? false}
@@ -140,6 +154,7 @@ export function TaskDetailRepositorySurface({
 						) : undefined
 					}
 					gitHistoryPanel={repositoryProps.gitHistoryPanel}
+					workspaceAction={terminalPinControl}
 					pinnedBranches={repositoryProps.pinnedBranches}
 					onTogglePinBranch={repositoryProps.onTogglePinBranch}
 					onSendToTerminal={repositoryState.handleSendToTerminal}

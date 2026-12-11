@@ -33,6 +33,7 @@ export interface ManagedProcessOwnershipRecord {
 export interface ManagedProcessOwnershipHandle {
 	recordId: string;
 	path: string;
+	rootProcess: ManagedProcessIdentity;
 }
 
 export interface AbandonedManagedProcess {
@@ -206,14 +207,15 @@ export async function registerManagedProcessOwnership(
 	}
 
 	const path = join(registryPath, `${recordId}.json`);
+	const rootIdentity = { pid: rootProcess.pid, creationTime: rootProcess.creationTime };
 	await writeOwnershipRecordExclusive(path, {
 		version: MANAGED_PROCESS_RECORD_VERSION,
 		recordId,
 		registeredAt: new Date().toISOString(),
 		ownerRuntime: { pid: ownerRuntime.pid, creationTime: ownerRuntime.creationTime },
-		rootProcess: { pid: rootProcess.pid, creationTime: rootProcess.creationTime },
+		rootProcess: rootIdentity,
 	});
-	return { recordId, path };
+	return { recordId, path, rootProcess: rootIdentity };
 }
 
 export async function retireManagedProcessOwnership(handle: ManagedProcessOwnershipHandle): Promise<void> {
@@ -240,7 +242,7 @@ async function readOwnershipRecords(
 			await unlink(path).catch(() => undefined);
 			continue;
 		}
-		records.push({ record, handle: { recordId: record.recordId, path } });
+		records.push({ record, handle: { recordId: record.recordId, path, rootProcess: record.rootProcess } });
 	}
 	return records;
 }

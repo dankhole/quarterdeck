@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const prepareAgentLaunchMock = vi.hoisted(() => vi.fn());
 const ptySessionSpawnMock = vi.hoisted(() => vi.fn());
+const snapshotMock = vi.hoisted(() => vi.fn());
 
 vi.mock("../../../src/terminal/agent-session-adapters.js", () => ({
 	prepareAgentLaunch: prepareAgentLaunchMock,
@@ -13,6 +14,12 @@ vi.mock("../../../src/terminal/pty-session.js", () => ({
 	},
 }));
 
+vi.mock("../../../src/server/owned-process-snapshot.js", async (importOriginal) => ({
+	...(await importOriginal<Record<string, unknown>>()),
+	queryOwnedProcessSnapshot: snapshotMock,
+}));
+
+import { getRuntimeDetailTerminalTaskId, getRuntimeTaskWorkspaceTerminalId } from "../../../src/core";
 import { InMemorySessionSummaryStore, TerminalSessionManager } from "../../../src/terminal";
 
 interface MockSpawnRequest {
@@ -38,6 +45,8 @@ function createMockPtySession(pid: number, request: MockSpawnRequest) {
 		resume: vi.fn(),
 		stop: vi.fn(),
 		registerManagedProcessOwnership: vi.fn(async () => undefined),
+		matchesOwnedProcessRoot: (selectedPid: number, identity: string) =>
+			selectedPid === pid && identity === String(pid),
 		wasInterrupted: vi.fn(() => false),
 		triggerData: (chunk: string | Buffer) => {
 			request.onData?.(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, "utf8"));
@@ -54,6 +63,7 @@ describe("TerminalSessionManager shell sessions", () => {
 	beforeEach(() => {
 		prepareAgentLaunchMock.mockReset();
 		ptySessionSpawnMock.mockReset();
+		snapshotMock.mockReset();
 
 		spawnedSessions = [];
 		ptySessionSpawnMock.mockImplementation((request: MockSpawnRequest) => {
@@ -81,6 +91,107 @@ describe("TerminalSessionManager shell sessions", () => {
 		expect(result.pid).toBe(111);
 		expect(result.sessionLaunchPath).toBe("/tmp/project");
 		expect(spawnedSessions[0]?.registerManagedProcessOwnership).toHaveBeenCalledWith(expect.any(String));
+	});
+
+	it("retains timed-out descendant evidence after the PTY root exits and retries the exact launch", async () => {
+		const manager = new TerminalSessionManager(new InMemorySessionSummaryStore());
+		const taskId = getRuntimeDetailTerminalTaskId("task-with-stop");
+		const request = { taskId, taskCreatedAt: 42, cwd: "/tmp/project", binary: "/bin/sh" };
+		const started = await manager.startShellSession(request);
+		const root = spawnedSessions[0];
+		const childPid = 222_222;
+		const row = (pid: number, parentPid: number, birth: bigint) => ({
+			pid,
+			parentPid,
+			creationIdentity: String(pid),
+			birthTime: { clock: "windows", value: birth },
+			preciseIdentity: true,
+			zombie: false,
+		});
+		let rows = [row(process.pid, 1, 1n), row(root.pid, process.pid, 2n), row(childPid, root.pid, 3n)];
+		snapshotMock.mockImplementation(async () => rows);
+		const kill = vi.spyOn(process, "kill").mockImplementation((pid) => {
+			if (pid === childPid && rows.some((target) => target.pid === root.pid)) {
+				rows = [rows[0], row(childPid, 1, 3n)];
+				root.wasInterrupted.mockReturnValue(true);
+				root.triggerExit(null);
+			}
+			return true;
+		});
+		try {
+			const first = await manager.stopTaskSessionAndWaitForExit(taskId, 200, started.sessionInstanceId ?? undefined);
+			expect(first).toMatchObject({ didExit: false, outcome: "timed_out", summary: { pid: null } });
+			expect(root.stop).toHaveBeenCalledExactlyOnceWith({ interrupted: true, signalProcess: false });
+			expect(kill.mock.calls.every(([pid]) => pid === childPid)).toBe(true);
+			expect(manager.getRetainedProcessTreeEvidence()[0]?.targets.map(({ pid }) => pid)).toEqual([
+				root.pid,
+				childPid,
+			]);
+			expect(manager.hasTaskWorkspaceTerminalActivity("task-with-stop")).toBe(true);
+			await expect(manager.startShellSession(request)).rejects.toThrow("still shutting down");
+			expect(() => manager.forgetStoppedTaskWorkspaceTerminals("task-with-stop", 42)).toThrow("still active");
+			rows = rows.filter(({ pid }) => pid !== childPid);
+			await expect(manager.stopTaskSessionAndWaitForExit(taskId, 500, "stale-instance")).resolves.toMatchObject({
+				outcome: "failed",
+			});
+			await expect(
+				manager.stopTaskSessionAndWaitForExit(taskId, 500, started.sessionInstanceId ?? undefined),
+			).resolves.toMatchObject({ didExit: true, outcome: "exited" });
+			expect(manager.getRetainedProcessTreeEvidence()).toEqual([]);
+		} finally {
+			kill.mockRestore();
+		}
+	});
+
+	it("keeps a completed one-shot result and removes summaries only for the exact card generation", async () => {
+		const manager = new TerminalSessionManager(new InMemorySessionSummaryStore());
+		const parent = "reused-card";
+		const taskId = getRuntimeTaskWorkspaceTerminalId(parent, "command", "run");
+		const request = { taskId, taskCreatedAt: 42, cwd: "/tmp/project", binary: "/bin/sh" };
+		const started = await manager.startShellSession(request);
+		expect(manager.getTaskWorkspacePreviewLaunch(taskId, started.sessionInstanceId ?? "")).toBeNull();
+		const native = spawnedSessions[0];
+		native.triggerExit(7);
+		const completed = manager.store.getSummary(taskId);
+		expect(completed).toMatchObject({ state: "idle", exitCode: 7 });
+		expect(manager.getTaskWorkspacePreviewLaunch(taskId, started.sessionInstanceId ?? "")).toBeUndefined();
+		await expect(manager.stopTaskSessionAndWaitForExit(taskId)).resolves.toMatchObject({
+			outcome: "not_running",
+			summary: completed,
+		});
+		await expect(manager.stopTaskSessionAndWaitForExit(taskId)).resolves.toMatchObject({
+			outcome: "not_running",
+			summary: completed,
+		});
+		expect(snapshotMock).not.toHaveBeenCalled();
+		manager.forgetStoppedTaskWorkspaceTerminals(parent, 41);
+		expect(manager.store.getSummary(taskId)).toEqual(completed);
+		manager.forgetStoppedTaskWorkspaceTerminals(parent, 42);
+		expect(manager.store.getSummary(taskId)).toBeNull();
+	});
+
+	it("returns an unconfirmed project stop and can release the temporary launch fence", async () => {
+		const manager = new TerminalSessionManager(new InMemorySessionSummaryStore());
+		const taskId = getRuntimeDetailTerminalTaskId("task-stop-failure");
+		const request = { taskId, taskCreatedAt: 42, cwd: "/tmp/project", binary: "/bin/sh" };
+		await manager.startShellSession(request);
+		snapshotMock.mockResolvedValue([]);
+		const release = manager.suspendLaunchesForProjectMutation();
+		const other = { ...request, taskId: getRuntimeDetailTerminalTaskId("other") };
+		try {
+			await expect(manager.startShellSession(other)).rejects.toThrow();
+			await expect(manager.stopAllForProjectMutation()).resolves.toMatchObject({
+				outcome: "failed",
+				didExit: false,
+			});
+		} finally {
+			release();
+		}
+		await expect(manager.startShellSession(other)).resolves.toMatchObject({ state: "running" });
+		const releaseDuringShutdown = manager.suspendLaunchesForProjectMutation();
+		manager.markInterruptedAndStopAll({ signalProcesses: false });
+		releaseDuringShutdown();
+		await expect(manager.startShellSession(other)).rejects.toThrow();
 	});
 
 	it("delivers output data to attached listeners", async () => {

@@ -6,6 +6,7 @@
  */
 
 import { CONFIG_DEFAULTS } from "@runtime-config-defaults";
+import { runtimeProjectShortcutPreviewSchema } from "@runtime-contract";
 import { areRuntimeProjectShortcutsEqual } from "@runtime-shortcuts";
 import type { RuntimeConfigResponse, RuntimeConfigSaveRequest, RuntimeProjectShortcut } from "@/runtime/types";
 
@@ -77,6 +78,23 @@ export function getChangedSettingsScopes(
 		if (!areSettingsFieldValuesEqual(key, current, initial)) changed.add(FIELD_SCOPES[key]);
 	}
 	return (["global", "project"] as const).filter((scope) => changed.has(scope));
+}
+
+export function getProjectShortcutSaveError(shortcuts: RuntimeProjectShortcut[]): string | null {
+	for (const [index, shortcut] of shortcuts.entries()) {
+		const name = shortcut.label.trim();
+		if (!name) return `Command shortcut ${index + 1}: enter a button label.`;
+		if (!shortcut.command.trim()) return `${name}: enter a shell command.`;
+		if (shortcut.preview) {
+			const preview = runtimeProjectShortcutPreviewSchema.safeParse(shortcut.preview);
+			if (!preview.success) {
+				return preview.error.issues[0]?.path[0] === "port"
+					? `${name}: enter a preview port from 1 to 65535.`
+					: `${name}: enter a local preview path such as /dashboard, not a URL.`;
+			}
+		}
+	}
+	return null;
 }
 
 /** A global save must not carry project defaults without a project destination. */

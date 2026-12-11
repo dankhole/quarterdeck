@@ -3,7 +3,9 @@ import { dirname, join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type RuntimeProjectStateResponse, TaskResourceOperationCoordinator } from "../../src/core";
+import { getRuntimeTaskWorkspaceTerminalId } from "../../src/core/api/task-session";
 import { createProjectRegistry } from "../../src/server/project-registry";
+import { buildProjectStateUpdatedMessage } from "../../src/server/runtime-state-messages";
 import {
 	applyProjectBoardMutation,
 	invalidateGitRepositoryInfoCache,
@@ -13,6 +15,8 @@ import {
 	saveProjectState,
 	updateProjectIndexMetadata,
 } from "../../src/state";
+import { runtimeAppRouter } from "../../src/trpc/app-router";
+import type { RuntimeTrpcContext } from "../../src/trpc/app-router-context";
 import * as gitUtils from "../../src/workdir/git-utils";
 import { commitAll, initGitRepository } from "../utilities/git-env";
 import { createDefaultMockConfig } from "../utilities/runtime-config-factory";
@@ -114,7 +118,12 @@ async function createFixture() {
 	});
 	const publications: RuntimeProjectStateResponse[] = [];
 	const commands = new ProjectBoardCommandService({
-		getAuthoritativeSessions: () => sessions,
+		getAuthoritativeSessions: ({ projectId }) => {
+			const manager = registry.getTerminalManagerForProject(projectId);
+			return manager
+				? Object.fromEntries(manager.store.listSummaries().map((summary) => [summary.taskId, summary]))
+				: sessions;
+		},
 		publishAuthoritativeState: async ({ projectId }, result) => {
 			const state = await registry.buildProjectStatePublication(projectId, result.state);
 			if (state) publications.push(state);
@@ -187,6 +196,95 @@ describe("committed project state publication", { concurrent: false }, () => {
 			expect(fixture.admission).not.toHaveBeenCalled();
 			expect(fixture.onTerminalManagerReady).not.toHaveBeenCalled();
 			expect(fixture.registry.listManagedProjects()).toEqual([]);
+		} finally {
+			fixture.cleanup();
+		}
+	});
+
+	it("keeps current running and exited workspace commands in authoritative responses to an unrelated board edit", async () => {
+		const fixture = await createFixture();
+		try {
+			const { scope, registry, commands } = fixture;
+			await registry.buildProjectStateSnapshot(scope.projectId);
+			const manager = registry.getTerminalManagerForProject(scope.projectId);
+			if (!manager) throw new Error("Expected the snapshot to hydrate a terminal manager");
+			const running = getRuntimeTaskWorkspaceTerminalId("task", "command", "server");
+			const exited = getRuntimeTaskWorkspaceTerminalId("task", "command", "tests");
+			const stale = getRuntimeTaskWorkspaceTerminalId("task", "command", "old-generation");
+			for (const taskId of [running, exited, stale]) manager.store.ensureEntry(taskId);
+			manager.store.update(running, {
+				taskCreatedAt: 1,
+				sessionInstanceId: "server-1",
+				state: "running",
+				pid: 3401,
+			});
+			manager.store.update(exited, { taskCreatedAt: 1, sessionInstanceId: "tests-1", state: "idle", exitCode: 1 });
+			manager.store.update(stale, { taskCreatedAt: 0, sessionInstanceId: "old-1", state: "running", pid: 3402 });
+			const runProjectOperation: RuntimeTrpcContext["runProjectOperation"] = (_scope, operation) => operation();
+			const applyBoardCommands = vi.fn(commands.executeClientBatch.bind(commands));
+			const clearTrash = vi.fn<RuntimeTrpcContext["runtimeApi"]["clearTrash"]>();
+			const caller = runtimeAppRouter.createCaller({
+				projectScope: scope,
+				requestedProjectId: scope.projectId,
+				projectStateForClient: registry.projectStateForClient,
+				runProjectOperation,
+				projectApi: {
+					applyBoardCommands,
+					loadState: () => registry.buildProjectStateSnapshot(scope.projectId),
+				},
+				runtimeApi: { clearTrash },
+			} as unknown as RuntimeTrpcContext);
+			const expectWorkspaceStatuses = ({ sessions }: RuntimeProjectStateResponse) => {
+				expect(sessions[running]).toMatchObject({
+					taskCreatedAt: 1,
+					sessionInstanceId: "server-1",
+					state: "running",
+					pid: 3401,
+				});
+				expect(sessions[exited]).toMatchObject({
+					taskCreatedAt: 1,
+					sessionInstanceId: "tests-1",
+					state: "idle",
+					exitCode: 1,
+				});
+				expect(sessions[stale]).toBeUndefined();
+			};
+			const initial = await caller.project.getState();
+			expectWorkspaceStatuses(initial);
+
+			const edited = await caller.project.applyBoardCommands({
+				commandId: "unrelated-create-task",
+				expectedRevision: initial.revision,
+				commands: [
+					{
+						kind: "create_task",
+						columnId: "review",
+						taskId: "other-task",
+						title: "Unrelated board edit",
+						prompt: "Synthetic task",
+						baseRef: "main",
+						createdAt: 2,
+					},
+				],
+			});
+			expect(edited.state.revision).toBeGreaterThan(initial.revision);
+			expectWorkspaceStatuses(edited.state);
+
+			const rawResult = await applyBoardCommands.mock.results[0]?.value;
+			if (!rawResult) throw new Error("Expected a committed board command result");
+			expect(Object.keys(rawResult.state.sessions)).toEqual(["task"]);
+			expect(Object.keys((await loadProjectState(scope.projectPath)).sessions)).toEqual(["task"]);
+			clearTrash.mockResolvedValueOnce({ projectId: scope.projectId, results: [], state: rawResult.state });
+			const cleared = await caller.runtime.clearTrash({
+				operationId: "unrelated-clear-trash",
+				expectedRevision: edited.state.revision,
+				tasks: [{ taskId: "different-trash-task", taskCreatedAt: 2 }],
+			});
+			expectWorkspaceStatuses(cleared.state);
+			await vi.waitFor(() => expect(fixture.publications.at(-1)?.revision).toBe(edited.state.revision));
+			const published = fixture.publications.at(-1);
+			if (!published) throw new Error("Expected an authoritative publication for the committed edit");
+			expectWorkspaceStatuses(buildProjectStateUpdatedMessage(scope.projectId, published).projectState);
 		} finally {
 			fixture.cleanup();
 		}

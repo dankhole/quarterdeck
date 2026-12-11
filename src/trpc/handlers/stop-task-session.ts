@@ -1,11 +1,14 @@
 import {
 	createTaggedLogger,
 	getRuntimeTerminalResourceTaskId,
+	isRuntimeManualTerminalTaskId,
+	isRuntimeTaskScopedTerminalId,
 	parseTaskSessionStopRequest,
 	type RuntimeTaskSessionStopOutcome,
 	type RuntimeTaskSessionStopResponse,
 	type TaskResourceOperationRunner,
 } from "../../core";
+import { assertManualTerminalIdsUnoccupied } from "../../server/task-workspace-checkout";
 import type { TerminalSessionManager } from "../../terminal";
 import type { RuntimeTrpcProjectScope } from "../app-router-context";
 
@@ -30,6 +33,9 @@ export async function handleStopTaskSession(
 ) {
 	try {
 		const body = parseTaskSessionStopRequest(input);
+		if (isRuntimeTaskScopedTerminalId(body.taskId) && !body.sessionInstanceId) {
+			throw new Error("Stopping a workspace terminal requires its current session instance ID.");
+		}
 		log.debug("stop-task-session request received", {
 			taskId: body.taskId,
 			projectId: projectScope.projectId,
@@ -39,12 +45,19 @@ export async function handleStopTaskSession(
 			projectScope.projectId,
 			getRuntimeTerminalResourceTaskId(body.taskId),
 			async () => {
+				if (isRuntimeManualTerminalTaskId(body.taskId)) {
+					await assertManualTerminalIdsUnoccupied(projectScope.projectId, [body.taskId]);
+				}
 				if (deps.stopTaskSession) {
 					return await deps.stopTaskSession(projectScope, body.taskId, body.sessionInstanceId, body.waitForExit);
 				}
 				const terminalManager = await deps.getScopedTerminalManager(projectScope);
-				if (body.waitForExit) {
-					return await terminalManager.stopTaskSessionAndWaitForExit(body.taskId, 3_000, body.sessionInstanceId);
+				if (body.waitForExit || body.sessionInstanceId) {
+					return await terminalManager.stopTaskSessionAndWaitForExit(
+						body.taskId,
+						isRuntimeTaskScopedTerminalId(body.taskId) ? undefined : 3_000,
+						body.sessionInstanceId,
+					);
 				}
 				const summary = terminalManager.stopTaskSession(body.taskId);
 				const outcome: RuntimeTaskSessionStopOutcome = summary ? "requested" : "not_running";

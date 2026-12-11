@@ -92,7 +92,10 @@ export function useTaskSessions({ currentProjectId, setSessions }: UseTaskSessio
 			const controller =
 				options.preferTerminal === false || options.replyToSessionInstanceId
 					? null
-					: getTerminalController(taskId, { projectId: currentProjectId });
+					: getTerminalController(taskId, {
+							projectId: currentProjectId,
+							sessionInstanceId: options.sessionInstanceId,
+						});
 			if (options.asAgentDraft) {
 				// biome-ignore lint/suspicious/noControlCharactersInRegex: Controls can escape the bracketed paste or act as keys.
 				if (/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/u.test(text.replace(/\r\n/g, "\n"))) {
@@ -128,6 +131,7 @@ export function useTaskSessions({ currentProjectId, setSessions }: UseTaskSessio
 					text,
 					appendNewline,
 					intent: options.intent,
+					sessionInstanceId: options.sessionInstanceId,
 					replyToSessionInstanceId: options.replyToSessionInstanceId,
 				});
 				if (activeProjectScopeRef.current !== projectScope) {

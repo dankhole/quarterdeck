@@ -388,6 +388,10 @@ function ownedProcessShutdown(
 			projectRegistry
 				.listManagedProjects()
 				.flatMap(({ terminalManager }) => terminalManager.getOwnedProcessRootPids()),
+		getRetainedEvidence: () =>
+			projectRegistry
+				.listManagedProjects()
+				.flatMap(({ terminalManager }) => terminalManager.getRetainedProcessTreeEvidence()),
 		hasPendingLaunches: () =>
 			(hasAdditionalPendingLaunches?.() ?? false) ||
 			projectRegistry

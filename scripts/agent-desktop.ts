@@ -20,6 +20,7 @@ program
 	.option("--no-agent", "Limit the smoke to startup, shortcuts, window, and renderer lifecycle")
 	.option("--npm-launch", "Check typed npm project handoff and installation identity with hidden synthetic state")
 	.option("--manual-shells", "Check Home/Detail shell panel lifetime without a task agent")
+	.option("--task-workspace", "Check isolated task commands, previews, transcripts, diff and Trash without providers")
 	.option("--compare-window", "Check an independent hidden read-only Compare window; requires --no-agent")
 	.option("--appearance", "Check appearance across Settings, reload, and Compare on hidden macOS; requires --no-agent")
 	.option("--markdown-document", "Check standalone Markdown editing on macOS; requires hidden --no-agent")
@@ -50,6 +51,7 @@ program
 			windowsTerminalFocus?: boolean;
 			npmLaunch?: boolean;
 			manualShells?: boolean;
+			taskWorkspace?: boolean;
 			compareWindow?: boolean;
 			appearance?: boolean;
 			markdownDocument?: boolean;
@@ -73,6 +75,7 @@ program
 				windowsTerminalFocus: options.windowsTerminalFocus,
 				npmLaunch: options.npmLaunch,
 				manualShells: options.manualShells,
+				taskWorkspace: options.taskWorkspace,
 				compareWindow: options.compareWindow,
 				appearance: options.appearance,
 				markdownDocument: options.markdownDocument,

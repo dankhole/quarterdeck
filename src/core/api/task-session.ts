@@ -4,13 +4,55 @@ import { runtimeAgentIdSchema, runtimeTaskImageSchema } from "./shared.js";
 
 export const RUNTIME_HOME_TERMINAL_TASK_ID = "__home_terminal__";
 export const RUNTIME_DETAIL_TERMINAL_TASK_PREFIX = "__detail_terminal__:";
+const RUNTIME_TASK_WORKSPACE_TERMINAL_PREFIX = "__task_workspace_terminal__:";
+const workspaceTerminalKindSchema = z.enum(["shell", "command"]);
+const workspaceTabIdSchema = z.string().min(1).max(128);
+type WorkspaceTerminalKind = z.infer<typeof workspaceTerminalKindSchema>;
 
 export function getRuntimeDetailTerminalTaskId(taskId: string): string {
 	return `${RUNTIME_DETAIL_TERMINAL_TASK_PREFIX}${taskId}`;
 }
 
-/** Manual detail shells share the checkout owner's task-resource lock. */
+export function getRuntimeTaskWorkspaceTerminalId(taskId: string, kind: WorkspaceTerminalKind, tabId: string): string {
+	return `${RUNTIME_TASK_WORKSPACE_TERMINAL_PREFIX}${JSON.stringify([taskId, kind, tabId])}`;
+}
+
+export function parseRuntimeTaskWorkspaceTerminalId(
+	terminalId: string,
+): { taskId: string; kind: WorkspaceTerminalKind; tabId: string } | null {
+	if (!terminalId.startsWith(RUNTIME_TASK_WORKSPACE_TERMINAL_PREFIX)) return null;
+	try {
+		const result = workspaceTerminalIdentitySchema.safeParse(
+			JSON.parse(terminalId.slice(RUNTIME_TASK_WORKSPACE_TERMINAL_PREFIX.length)),
+		);
+		if (!result.success) return null;
+		const [taskId, kind, tabId] = result.data;
+		return getRuntimeTaskWorkspaceTerminalId(taskId, kind, tabId) === terminalId ? { taskId, kind, tabId } : null;
+	} catch {
+		return null;
+	}
+}
+
+const workspaceTerminalIdentitySchema = z.tuple([z.string().min(1), workspaceTerminalKindSchema, workspaceTabIdSchema]);
+
+/** Reserve the entire namespace, including malformed workspace IDs, against agent launches. */
+export function isRuntimeManualTerminalTaskId(taskId: string): boolean {
+	return (
+		taskId === RUNTIME_HOME_TERMINAL_TASK_ID ||
+		taskId.startsWith(RUNTIME_DETAIL_TERMINAL_TASK_PREFIX) ||
+		taskId.startsWith(RUNTIME_TASK_WORKSPACE_TERMINAL_PREFIX)
+	);
+}
+
+/** Task terminals (including the default detail shell) need exact process identity for mutations. */
+export function isRuntimeTaskScopedTerminalId(taskId: string): boolean {
+	return taskId !== RUNTIME_HOME_TERMINAL_TASK_ID && isRuntimeManualTerminalTaskId(taskId);
+}
+
+/** Manual terminals share their checkout owner's task-resource lock. Home scopes to the project. */
 export function getRuntimeTerminalResourceTaskId(taskId: string): string {
+	const workspace = parseRuntimeTaskWorkspaceTerminalId(taskId);
+	if (workspace) return workspace.taskId;
 	return taskId.startsWith(RUNTIME_DETAIL_TERMINAL_TASK_PREFIX)
 		? taskId.slice(RUNTIME_DETAIL_TERMINAL_TASK_PREFIX.length)
 		: taskId;
@@ -489,6 +531,8 @@ const runtimeTaskSessionTextInputRequestSchema = z
 		text: z.string(),
 		appendNewline: z.boolean().optional(),
 		intent: z.enum(["write", "submit"]),
+		// Workspace terminal text targets this exact process.
+		sessionInstanceId: z.string().min(1).optional(),
 		// Board replies target this exact live launch before writing any bytes.
 		replyToSessionInstanceId: z.string().min(1).optional(),
 	})
@@ -536,14 +580,36 @@ export const runtimeTaskSessionInputResponseSchema = z.object({
 });
 export type RuntimeTaskSessionInputResponse = z.infer<typeof runtimeTaskSessionInputResponseSchema>;
 
-export const runtimeShellSessionStartRequestSchema = z.object({
-	taskId: z.string(),
-	expectedExitedSessionInstanceId: z.string().min(1).optional(),
-	cols: z.number().int().positive().optional(),
-	rows: z.number().int().positive().optional(),
-	projectTaskId: z.string().optional(),
-	baseRef: z.string(),
-});
+export const runtimeShellSessionStartRequestSchema = z
+	.object({
+		taskId: z.string(),
+		expectedExitedSessionInstanceId: z.string().min(1).optional(),
+		cols: z.number().int().positive().optional(),
+		rows: z.number().int().positive().optional(),
+		projectTaskId: z.string().optional(),
+		/** Required for the default detail shell; auxiliary terminals carry it in workspace. */
+		taskCreatedAt: z.number().finite().nonnegative().optional(),
+		baseRef: z.string().optional(),
+		workspace: z
+			.object({
+				kind: workspaceTerminalKindSchema,
+				tabId: workspaceTabIdSchema,
+				taskCreatedAt: z.number().finite().nonnegative(),
+			})
+			.strict()
+			.optional(),
+	})
+	.refine((request) => request.workspace !== undefined || request.baseRef !== undefined, {
+		path: ["baseRef"],
+		message: "A base ref is required for a legacy shell request.",
+	})
+	.refine(
+		(request) => !request.projectTaskId || request.workspace !== undefined || request.taskCreatedAt !== undefined,
+		{
+			path: ["taskCreatedAt"],
+			message: "Starting a task detail shell requires the current task generation.",
+		},
+	);
 export type RuntimeShellSessionStartRequest = z.infer<typeof runtimeShellSessionStartRequestSchema>;
 
 export const runtimeShellSessionStartResponseSchema = z.object({

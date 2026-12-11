@@ -19,12 +19,14 @@ import {
 	pickBestInstalledAgentIdFromDetected,
 	type RuntimeConfigState,
 	type RuntimeConfigUpdateInput,
+	type RuntimeProjectConfigFileShape,
 	toRuntimeConfigState,
 } from "./runtime-config-normalizers";
 import {
 	getRuntimeConfigLockRequests,
 	getRuntimeGlobalConfigPath,
 	readPinnedBranchesFile,
+	readRuntimeConfigFile,
 	readRuntimeConfigFiles,
 	resolveRuntimeConfigPaths,
 	writePinnedBranchesFile,
@@ -145,7 +147,7 @@ async function applyConfigUpdates({
 				...updates.audibleNotificationSuppressCurrentProject,
 			})
 		: current.audibleNotificationSuppressCurrentProject;
-	const nextShortcuts = projectConfigPath ? (updates.shortcuts ?? current.shortcuts) : current.shortcuts;
+	const nextShortcuts = projectConfigPath !== null ? (updates.shortcuts ?? current.shortcuts) : current.shortcuts;
 	const nextPinnedBranches = projectId ? (updates.pinnedBranches ?? current.pinnedBranches) : current.pinnedBranches;
 	const nextDefaultBaseRef = projectConfigPath
 		? (updates.defaultBaseRef ?? current.defaultBaseRef)
@@ -185,7 +187,20 @@ async function applyConfigUpdates({
 		nextWorktreeSetupScript !== current.worktreeSetupScript ||
 		pinnedBranchesChanged;
 
+	const projectConfig = {
+		shortcuts: nextShortcuts,
+		defaultBaseRef: nextDefaultBaseRef,
+		defaultUseWorktree: nextDefaultUseWorktree,
+		worktreeSetupScript: nextWorktreeSetupScript,
+	};
 	if (!hasChanges) {
+		// An explicit shortcut save also commits the deterministic IDs projected from legacy rows.
+		if (projectConfigPath !== null && updates.shortcuts !== undefined && nextShortcuts.length > 0) {
+			const persisted = await readRuntimeConfigFile<RuntimeProjectConfigFileShape>(projectConfigPath);
+			if (nextShortcuts.some((shortcut, index) => shortcut.id !== persisted?.shortcuts?.[index]?.id)) {
+				await writeRuntimeProjectConfigFile(projectConfigPath, projectConfig);
+			}
+		}
 		return current;
 	}
 
@@ -202,12 +217,7 @@ async function applyConfigUpdates({
 		audibleNotificationSuppressCurrentProject: nextAudibleNotificationSuppressCurrentProject,
 	});
 	if (projectConfigPath !== null) {
-		await writeRuntimeProjectConfigFile(projectConfigPath, {
-			shortcuts: nextShortcuts,
-			defaultBaseRef: nextDefaultBaseRef,
-			defaultUseWorktree: nextDefaultUseWorktree,
-			worktreeSetupScript: nextWorktreeSetupScript,
-		});
+		await writeRuntimeProjectConfigFile(projectConfigPath, projectConfig);
 	}
 	if (pinnedBranchesChanged && projectId !== null) {
 		await writePinnedBranchesFile(projectId, nextPinnedBranches);
@@ -285,9 +295,16 @@ export async function saveRuntimeConfig(
 	// (e.g. shutdown writes, tests that seed configs directly) where the agent
 	// availability state is intentionally stale.
 	const { globalConfigPath, projectConfigPath } = resolveRuntimeConfigPaths(projectId);
+	const {
+		shortcuts: rawShortcuts,
+		pinnedBranches,
+		defaultBaseRef,
+		defaultUseWorktree,
+		worktreeSetupScript,
+		...globalFields
+	} = config;
+	const shortcuts = normalizeShortcuts(rawShortcuts, { rejectInvalidPreview: true });
 	return await lockedFileSystem.withLocks(getRuntimeConfigLockRequests(projectId), async () => {
-		const { shortcuts, pinnedBranches, defaultBaseRef, defaultUseWorktree, worktreeSetupScript, ...globalFields } =
-			config;
 		await writeRuntimeGlobalConfigFile(globalConfigPath, globalFields);
 		await writeRuntimeProjectConfigFile(projectConfigPath, {
 			shortcuts,
@@ -300,6 +317,7 @@ export async function saveRuntimeConfig(
 		}
 		return createRuntimeConfigStateFromValues({
 			...config,
+			shortcuts,
 			globalConfigPath,
 			projectConfigPath,
 		});
@@ -312,6 +330,10 @@ export async function updateRuntimeConfig(
 	onUpdated?: RuntimeConfigUpdateObserver,
 ): Promise<RuntimeConfigState> {
 	const { globalConfigPath, projectConfigPath } = resolveRuntimeConfigPaths(projectId);
+	const shortcuts =
+		updates.shortcuts === undefined
+			? undefined
+			: normalizeShortcuts(updates.shortcuts, { rejectInvalidPreview: true });
 	// Probe agent availability before acquiring the config lock. A slow probe
 	// (timeout under load) must never hold the lock, or concurrent config writers
 	// exhaust their bounded lock-retry budget. `applyConfigUpdates` re-validates
@@ -321,7 +343,7 @@ export async function updateRuntimeConfig(
 	}
 	return await lockedFileSystem.withLocks(getRuntimeConfigLockRequests(projectId), async () => {
 		const current = await loadRuntimeConfigLocked(projectId);
-		if (projectConfigPath === null && normalizeShortcuts(updates.shortcuts).length > 0) {
+		if (projectConfigPath === null && shortcuts?.length) {
 			throw new Error("Cannot save project shortcuts without a selected project.");
 		}
 		if (projectConfigPath === null && updates.defaultUseWorktree === false) {
@@ -335,7 +357,7 @@ export async function updateRuntimeConfig(
 			projectConfigPath,
 			projectId,
 			current,
-			updates,
+			updates: { ...updates, shortcuts },
 			agentAvailabilityPreValidated: updates.selectedAgentId !== undefined,
 		});
 		// Capture changes under the persistence lock, before another save can replace them.

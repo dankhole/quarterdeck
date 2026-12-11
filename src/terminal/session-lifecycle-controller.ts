@@ -1,4 +1,12 @@
-import { createTaggedLogger, type RuntimeTaskSessionSummary } from "../core";
+import {
+	createTaggedLogger,
+	getRuntimeTerminalResourceTaskId,
+	isRuntimeManualTerminalTaskId,
+	parseRuntimeTaskWorkspaceTerminalId,
+	type RuntimeTaskSessionSummary,
+} from "../core";
+import type { OwnedProcessTreeEvidence } from "../server/owned-process-shutdown";
+import type { TaskWorkspacePreviewLaunch } from "../server/task-workspace-preview";
 import { stopWorkspaceTrustTimers } from "./claude-workspace-trust";
 import type { PtySession } from "./pty-session";
 import { clearInterruptRecoveryTimer, type InterruptSignal } from "./session-interrupt-recovery";
@@ -24,8 +32,33 @@ import {
 } from "./session-manager-types";
 import type { SessionSummaryStore, SessionTransitionResult } from "./session-summary-store";
 import type { SessionTransitionController } from "./session-transition-controller";
+import {
+	createWorkspaceProcessStop,
+	WORKSPACE_PROCESS_STOP_TIMEOUT_MS,
+	type WorkspaceProcessStop,
+} from "./workspace-process-stop";
 
 const sessionLog = createTaggedLogger("session-lifecycle");
+
+function waitBeforeDeadline<T>(promise: Promise<T>, timeoutMs: number): Promise<T | undefined> {
+	return new Promise((resolve, reject) => {
+		const timer = setTimeout(() => resolve(undefined), timeoutMs);
+		void promise.then(
+			(result) => {
+				clearTimeout(timer);
+				resolve(result);
+			},
+			(error: unknown) => {
+				clearTimeout(timer);
+				reject(error);
+			},
+		);
+	});
+}
+
+function isTaskWorkspaceTerminal(taskId: string): boolean {
+	return getRuntimeTerminalResourceTaskId(taskId) !== taskId;
+}
 
 export interface SessionLifecycleControllerOptions {
 	store: SessionSummaryStore;
@@ -68,7 +101,7 @@ export class SessionLifecycleController {
 	>();
 	private readonly inFlightShellStarts = new Map<
 		string,
-		{ cancelled: boolean; promise: Promise<RuntimeTaskSessionSummary> }
+		{ cancelled: boolean; taskCreatedAt?: number; promise: Promise<RuntimeTaskSessionSummary> }
 	>();
 	private shuttingDown = false;
 	private lifecycleGeneration = 0;
@@ -104,7 +137,58 @@ export class SessionLifecycleController {
 		};
 	}
 
+	getTaskWorkspacePreviewLaunch(
+		taskId: string,
+		sessionInstanceId: string,
+	): TaskWorkspacePreviewLaunch | null | undefined {
+		const entry = this.entries.get(taskId);
+		const active = entry?.active;
+		if (
+			this.shuttingDown ||
+			entry?.suppressAutoRestartOnExit ||
+			active?.sessionInstanceId !== sessionInstanceId ||
+			active.session.wasInterrupted()
+		)
+			return undefined;
+		return active.workspacePreview ? { ...active.workspacePreview } : null;
+	}
+
+	listTaskWorkspaceTerminalIds(taskId: string): string[] {
+		return [...new Set([...this.entries.keys(), ...this.inFlightShellStarts.keys()])].filter(
+			(id) => parseRuntimeTaskWorkspaceTerminalId(id)?.taskId === taskId,
+		);
+	}
+
+	hasPendingShellStart(taskId: string): boolean {
+		return this.inFlightShellStarts.has(taskId);
+	}
+
+	matchesWorkspaceGeneration(taskId: string, taskCreatedAt: number): boolean {
+		const pending = this.inFlightShellStarts.get(taskId);
+		return (pending ? pending.taskCreatedAt : this.store.getSummary(taskId)?.taskCreatedAt) === taskCreatedAt;
+	}
+
+	getRetainedProcessTreeEvidence(): OwnedProcessTreeEvidence[] {
+		return [...this.entries.values()].flatMap((entry) => {
+			const evidence = entry.workspaceProcessStop?.getEvidence();
+			return evidence ? [evidence] : [];
+		});
+	}
+
+	forgetStoppedWorkspaceTerminal(taskId: string): void {
+		const entry = this.entries.get(taskId);
+		if (entry?.active || entry?.workspaceProcessStop || this.inFlightShellStarts.has(taskId)) {
+			throw new Error("A workspace terminal is still active.");
+		}
+		if (entry) teardownActiveSession(entry);
+		this.entries.delete(taskId);
+		this.store.removeEntry(taskId);
+	}
+
 	async startTaskSessionWithReadiness(request: StartTaskSessionRequest): Promise<TaskSessionStartWithReadinessResult> {
+		if (isRuntimeManualTerminalTaskId(request.taskId)) {
+			throw new Error("A shell session already owns this terminal identity. Choose a non-terminal task ID.");
+		}
 		if (this.shuttingDown) {
 			throw new TaskSessionStartCancelledError();
 		}
@@ -232,13 +316,17 @@ export class SessionLifecycleController {
 	async startShellSession(request: StartShellSessionRequest): Promise<RuntimeTaskSessionSummary> {
 		if (this.shuttingDown) throw new TaskSessionStartCancelledError();
 		const existing = this.inFlightShellStarts.get(request.taskId);
-		if (existing) return await existing.promise;
+		if (existing) {
+			if (existing.taskCreatedAt !== request.taskCreatedAt) throw new Error("The task terminal generation changed.");
+			return await existing.promise;
+		}
 
 		const frozenRequest = cloneStartShellSessionRequest(request);
 		const generation = this.lifecycleGeneration;
 		// Own the launch before spawning or awaiting process-custody registration.
-		const start: { cancelled: boolean; promise: Promise<RuntimeTaskSessionSummary> } = {
+		const start: { cancelled: boolean; taskCreatedAt?: number; promise: Promise<RuntimeTaskSessionSummary> } = {
 			cancelled: false,
+			taskCreatedAt: frozenRequest.taskCreatedAt,
 			promise: Promise.resolve().then(() =>
 				this.startShellSessionOnce(
 					frozenRequest,
@@ -264,6 +352,18 @@ export class SessionLifecycleController {
 			throw new Error("An agent session already owns this terminal identity.");
 		}
 		const currentSummary = this.store.getSummary(request.taskId);
+		const workspace = parseRuntimeTaskWorkspaceTerminalId(request.taskId);
+		const command = workspace?.kind === "command";
+		if (command && request.expectedExitedSessionInstanceId) {
+			throw new Error("Saved commands do not restart automatically.");
+		}
+		if (
+			request.taskCreatedAt !== undefined &&
+			(entry.active || request.expectedExitedSessionInstanceId) &&
+			currentSummary?.taskCreatedAt !== request.taskCreatedAt
+		) {
+			throw new Error("The task terminal generation changed.");
+		}
 		if (
 			request.expectedExitedSessionInstanceId &&
 			(entry.active ||
@@ -277,12 +377,22 @@ export class SessionLifecycleController {
 		) {
 			return currentSummary ?? this.store.ensureEntry(request.taskId);
 		}
-		if (entry.active && entry.suppressAutoRestartOnExit) {
-			throw new Error("Shell session is still shutting down. Wait a moment and try again.");
+		if (entry.workspaceProcessStop || (entry.active && entry.suppressAutoRestartOnExit)) {
+			throw new Error("Shell session is still shutting down. Stop it again before starting another one.");
 		}
 		if (entry.active && currentSummary?.state === "running") return currentSummary;
+		if (entry.active && isTaskWorkspaceTerminal(request.taskId)) {
+			throw new Error("The previous workspace terminal has not exited. Stop it before starting another one.");
+		}
 
-		entry.restartRequest = { kind: "shell", request: { ...request, expectedExitedSessionInstanceId: undefined } };
+		// Keep shell classification for cleanup and reconciliation, but never retain
+		// a one-shot command line or its private preview token as restart intent.
+		entry.restartRequest = {
+			kind: "shell",
+			request: command
+				? { taskId: request.taskId, cwd: request.cwd, binary: request.binary }
+				: { ...request, expectedExitedSessionInstanceId: undefined },
+		};
 		entry.suppressAutoRestartOnExit = false;
 		teardownActiveSession(entry);
 		entry.pendingSessionStart = true;
@@ -340,6 +450,18 @@ export class SessionLifecycleController {
 	}
 
 	stopTaskSession(taskId: string, options?: { preserveStartupRecovery?: boolean }): RuntimeTaskSessionSummary | null {
+		const summary = this.requestStop(taskId, options);
+		const entry = this.entries.get(taskId);
+		if (entry?.workspaceProcessStop) {
+			void this.stopWorkspaceProcesses(entry, entry.workspaceProcessStop, WORKSPACE_PROCESS_STOP_TIMEOUT_MS);
+		}
+		return summary;
+	}
+
+	private requestStop(
+		taskId: string,
+		options?: { preserveStartupRecovery?: boolean },
+	): RuntimeTaskSessionSummary | null {
 		const pendingShellStart = this.inFlightShellStarts.get(taskId);
 		if (pendingShellStart) pendingShellStart.cancelled = true;
 		const entry = this.entries.get(taskId);
@@ -350,7 +472,10 @@ export class SessionLifecycleController {
 		if (!entry?.active) {
 			if (entry?.restartRequest?.kind === "shell") {
 				entry.suppressAutoRestartOnExit = true;
-				return this.store.update(taskId, { state: "awaiting_review", reviewReason: "interrupted" });
+				// Prevent legacy viewer recovery without rewriting a recorded workspace result.
+				if (!isTaskWorkspaceTerminal(taskId)) {
+					return this.store.update(taskId, { state: "awaiting_review", reviewReason: "interrupted" });
+				}
 			}
 			sessionLog.debug("stopTaskSession no-op — no active session", {
 				taskId,
@@ -358,6 +483,7 @@ export class SessionLifecycleController {
 			});
 			return this.store.getSummary(taskId);
 		}
+		if (entry.workspaceProcessStop) return this.store.getSummary(taskId);
 		const stopResult = this.transitions.applyTransitionEvent(entry, { type: "user.stop" });
 		sessionLog.debug("stopTaskSession invoked", {
 			taskId,
@@ -368,18 +494,92 @@ export class SessionLifecycleController {
 		// request is not proof that native startup has stopped reading them.
 		stopWorkspaceTrustTimers(entry.active);
 		clearInterruptRecoveryTimer(entry.active);
-		entry.active.session.stop({ interrupted: true });
+		if (isTaskWorkspaceTerminal(taskId)) {
+			this.prepareWorkspaceProcessStop(entry, entry.active);
+		} else {
+			entry.active.session.stop({ interrupted: true });
+		}
 		return stopResult?.summary ?? this.store.getSummary(taskId);
+	}
+
+	private prepareWorkspaceProcessStop(entry: ProcessEntry, active: NonNullable<ProcessEntry["active"]>): void {
+		entry.workspaceProcessStop ??= createWorkspaceProcessStop(active.session, active.sessionInstanceId);
+		// node-pty's asynchronous Windows console sweep and POSIX group signals
+		// would bypass the process forest and can orphan children before capture.
+		active.session.stop({ interrupted: true, signalProcess: false });
+	}
+
+	private async stopWorkspaceProcesses(
+		entry: ProcessEntry,
+		stop: WorkspaceProcessStop,
+		timeoutMs: number,
+	): Promise<StopTaskSessionResult> {
+		const startedAt = Date.now();
+		let error: string | undefined;
+		let outcome: StopTaskSessionResult["outcome"] = "timed_out";
+		try {
+			const result = await waitBeforeDeadline(stop.stop(timeoutMs), timeoutMs);
+			if (result?.outcome === "exited") {
+				// Keep the exact launch fenced until the native callback has also
+				// finalized the summary and released its viewer-facing resources.
+				const didExit =
+					entry.active?.sessionInstanceId !== stop.sessionInstanceId ||
+					(await this.waitForActivePtyExit(entry, Math.max(0, timeoutMs - (Date.now() - startedAt))));
+				if (didExit) {
+					if (entry.workspaceProcessStop === stop) entry.workspaceProcessStop = null;
+					outcome = "exited";
+				}
+			} else if (result) {
+				({ outcome, error } = result);
+			}
+		} catch {
+			outcome = "failed";
+			error = "Could not confirm that the workspace terminal and its child processes stopped.";
+		}
+		if (outcome === "timed_out")
+			error ??= "The workspace terminal or its child processes did not exit before the timeout.";
+		return {
+			summary: this.store.getSummary(entry.taskId),
+			requestedSessionInstanceId: stop.sessionInstanceId,
+			didExit: outcome === "exited",
+			outcome,
+			...(error ? { error } : {}),
+		};
+	}
+
+	private async waitForActivePtyExit(entry: ProcessEntry, timeoutMs: number): Promise<boolean> {
+		let resolveExit: (() => void) | undefined;
+		const exit = new Promise<true>((resolve) => {
+			resolveExit = () => resolve(true);
+			entry.pendingExitResolvers.push(resolveExit);
+		});
+		try {
+			return (await waitBeforeDeadline(exit, timeoutMs)) === true;
+		} finally {
+			entry.pendingExitResolvers = entry.pendingExitResolvers.filter((candidate) => candidate !== resolveExit);
+		}
 	}
 
 	async stopTaskSessionAndWaitForExit(
 		taskId: string,
-		timeoutMs = 3_000,
+		timeoutMs = isTaskWorkspaceTerminal(taskId) ? WORKSPACE_PROCESS_STOP_TIMEOUT_MS : 3_000,
 		requestedSessionInstanceId?: string,
 		options?: { preserveStartupRecovery?: boolean },
 	): Promise<StopTaskSessionResult> {
 		const pendingShellStart = this.inFlightShellStarts.get(taskId);
 		if (pendingShellStart) {
+			if (
+				requestedSessionInstanceId &&
+				this.entries.get(taskId)?.active?.sessionInstanceId !== requestedSessionInstanceId
+			) {
+				return {
+					summary: this.store.getSummary(taskId),
+					requestedSessionInstanceId,
+					didExit: false,
+					outcome: "failed",
+					error: "The requested session was replaced before it could be stopped.",
+				};
+			}
 			const startedAt = Date.now();
 			const settled = await new Promise<boolean>((resolve) => {
 				const timer = setTimeout(() => resolve(false), timeoutMs);
@@ -395,7 +595,7 @@ export class SessionLifecycleController {
 				);
 			});
 			if (!settled) {
-				pendingShellStart.cancelled = true;
+				if (!isTaskWorkspaceTerminal(taskId)) pendingShellStart.cancelled = true;
 				return {
 					summary: this.store.getSummary(taskId),
 					requestedSessionInstanceId: requestedSessionInstanceId ?? null,
@@ -407,6 +607,18 @@ export class SessionLifecycleController {
 			timeoutMs = Math.max(0, timeoutMs - (Date.now() - startedAt));
 		}
 		const entry = this.entries.get(taskId);
+		const workspaceSessionInstanceId =
+			entry?.workspaceProcessStop?.sessionInstanceId ?? entry?.active?.sessionInstanceId;
+		if (
+			entry &&
+			workspaceSessionInstanceId &&
+			isTaskWorkspaceTerminal(taskId) &&
+			(!requestedSessionInstanceId || requestedSessionInstanceId === workspaceSessionInstanceId)
+		) {
+			this.requestStop(taskId, options);
+			if (entry.workspaceProcessStop)
+				return await this.stopWorkspaceProcesses(entry, entry.workspaceProcessStop, timeoutMs);
+		}
 		if (!entry?.active) {
 			if (entry?.pendingSessionStart) {
 				return {
@@ -465,24 +677,9 @@ export class SessionLifecycleController {
 			currentPid: entry.active.session.pid,
 			sessionInstanceId: stoppedSessionInstanceId,
 		});
-		let resolveExit: (() => void) | null = null;
-		const exitPromise = new Promise<void>((resolve) => {
-			resolveExit = resolve;
-			entry.pendingExitResolvers.push(resolve);
-		});
+		const exitConfirmation = this.waitForActivePtyExit(entry, timeoutMs);
 		this.stopTaskSession(taskId, options);
-		const didExit = await new Promise<boolean>((resolve) => {
-			const timeoutHandle = setTimeout(() => {
-				if (resolveExit) {
-					entry.pendingExitResolvers = entry.pendingExitResolvers.filter((candidate) => candidate !== resolveExit);
-				}
-				resolve(false);
-			}, timeoutMs);
-			void exitPromise.then(() => {
-				clearTimeout(timeoutHandle);
-				resolve(true);
-			});
-		});
+		const didExit = await exitConfirmation;
 		if (!didExit) {
 			const latestSummary = this.store.getSummary(taskId);
 			sessionLog.warn("task session did not exit before timeout", {
@@ -520,6 +717,16 @@ export class SessionLifecycleController {
 			entry.pendingStartupRecoveryToken = null;
 			markTaskSessionLaunchCancelled(entry.launchMonitor);
 			if (!entry.active) {
+				if (entry.workspaceProcessStop) {
+					if (options?.signalProcesses !== false) {
+						void this.stopWorkspaceProcesses(
+							entry,
+							entry.workspaceProcessStop,
+							WORKSPACE_PROCESS_STOP_TIMEOUT_MS,
+						);
+					}
+					continue; // Preserve the exact exit summary, but keep process evidence for retries.
+				}
 				if (
 					entry.pendingSessionStart ||
 					entry.pendingAutoRestart ||
@@ -550,10 +757,17 @@ export class SessionLifecycleController {
 			}
 			stopWorkspaceTrustTimers(active);
 			clearInterruptRecoveryTimer(active);
-			active.session.stop({
-				interrupted: true,
-				...(options?.signalProcesses === false ? { signalProcess: false } : {}),
-			});
+			if (options?.signalProcesses !== false && isTaskWorkspaceTerminal(entry.taskId)) {
+				this.prepareWorkspaceProcessStop(entry, active);
+				if (entry.workspaceProcessStop) {
+					void this.stopWorkspaceProcesses(entry, entry.workspaceProcessStop, WORKSPACE_PROCESS_STOP_TIMEOUT_MS);
+				}
+			} else {
+				active.session.stop({
+					interrupted: true,
+					...(options?.signalProcesses === false ? { signalProcess: false } : {}),
+				});
+			}
 		}
 		return interrupted;
 	}

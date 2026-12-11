@@ -126,22 +126,66 @@ describe("settings section action scope and save behavior", () => {
 		expect(container.textContent).toContain("Command changes take effect after Save changes");
 		expect(container.textContent).not.toContain("Restore defaults");
 		act(() => button("Add command").click());
-		expect(setField).toHaveBeenCalledExactlyOnceWith("shortcuts", [{ label: "Run", command: "", icon: "play" }]);
+		expect(setField).toHaveBeenCalledExactlyOnceWith("shortcuts", [
+			{ id: expect.any(String), label: "Run", command: "", icon: "play", kind: "run" },
+		]);
+		const shortcuts = setField.mock.calls[0]?.[1];
 		act(() =>
-			root.render(
-				<ShortcutsSection
-					fields={{ ...fields, shortcuts: [{ label: "Run", command: "", icon: "play" }] }}
-					setField={setField}
-					disabled={false}
-				/>,
-			),
+			root.render(<ShortcutsSection fields={{ ...fields, shortcuts }} setField={setField} disabled={false} />),
 		);
 		const input = container.querySelector<HTMLInputElement>('input[name="project-shortcut-label-0"]');
-		const row = input?.closest("div");
+		const row = input?.closest('[role="group"]');
 		const scrollIntoView = vi.fn();
 		Object.defineProperty(row, "scrollIntoView", { configurable: true, value: scrollIntoView });
 		act(() => frames.at(-1)?.(0));
 		expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest", behavior: "smooth" });
 		expect(document.activeElement).toBe(input);
+	});
+
+	it("opts in to preview explicitly and keeps IDs on command edits and reorder", () => {
+		const first = { id: "existing-run", label: "Dev", command: "npm run dev" };
+		const second = { id: "existing-test", label: "Suite", command: "npm test" };
+		const fields = { ...resolveInitialValues(null), shortcuts: [first, second] };
+		const setField = vi.fn();
+		act(() => root.render(<ShortcutsSection fields={fields} setField={setField} disabled={false} />));
+		const checkbox = container.querySelector<HTMLInputElement>('input[type="checkbox"]');
+		expect(checkbox?.checked).toBe(false);
+		expect(container.textContent).not.toContain("QUARTERDECK_PREVIEW_TOKEN");
+		act(() => checkbox?.click());
+		const optIn = { ...first, preview: { port: 3000 } };
+		expect(setField).toHaveBeenLastCalledWith("shortcuts", [optIn, second]);
+		const kind = container.querySelector<HTMLSelectElement>("select");
+		if (!kind) throw new Error("Missing command kind picker");
+		act(() => {
+			kind.value = "test";
+			kind.dispatchEvent(new Event("change", { bubbles: true }));
+		});
+		expect(setField).toHaveBeenLastCalledWith("shortcuts", [{ ...first, kind: "test" }, second]);
+
+		act(() =>
+			root.render(
+				<ShortcutsSection
+					fields={{ ...fields, shortcuts: [optIn, second] }}
+					setField={setField}
+					disabled={false}
+				/>,
+			),
+		);
+		expect(container.textContent).toContain("GET /.well-known/quarterdeck-preview");
+		expect(container.textContent).toContain("QUARTERDECK_PREVIEW_TOKEN");
+		expect(container.textContent).toContain("HMAC-SHA256");
+		expect(container.textContent).toContain("Do not send the key");
+		const allocate = Array.from(container.querySelectorAll("select")).find((select) => select.value === "fixed");
+		if (!allocate) throw new Error("Missing preview port assignment picker");
+		act(() => {
+			allocate.value = "allocate";
+			allocate.dispatchEvent(new Event("change", { bubbles: true }));
+		});
+		expect(setField).toHaveBeenLastCalledWith("shortcuts", [
+			{ ...optIn, preview: { port: 3000, taskPort: true } },
+			second,
+		]);
+		act(() => container.querySelector<HTMLButtonElement>('[aria-label="Move Dev down"]')?.click());
+		expect(setField).toHaveBeenLastCalledWith("shortcuts", [second, optIn]);
 	});
 });
