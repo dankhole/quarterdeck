@@ -184,7 +184,7 @@ describe("generateTaskTitle", () => {
 		delete process.env.QUARTERDECK_TITLE_PROVIDER;
 		vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
 		expect(await generateTaskTitle("make automatic title generation more reliable")).toBe(
-			"Make Automatic Title Generation",
+			"make automatic title generation more reliable",
 		);
 		expect(codexMocks.callCodex).toHaveBeenCalledOnce();
 		expect(claudeMocks.callClaude).toHaveBeenCalledOnce();
@@ -193,7 +193,7 @@ describe("generateTaskTitle", () => {
 	it("reports model failure alongside a usable initial fallback", async () => {
 		vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("private network details"));
 		await expect(generateTaskTitleResult("fix authentication bug")).resolves.toEqual({
-			title: "Fix Authentication Bug",
+			title: "fix authentication bug",
 			error: TITLE_GENERATION_UNAVAILABLE_MESSAGE,
 		});
 	});
@@ -211,7 +211,7 @@ describe("generateTaskTitle", () => {
 	it("does not report an error for intentionally local generation", async () => {
 		process.env.QUARTERDECK_TITLE_PROVIDER = "local";
 		await expect(generateTaskTitleResult("fix authentication bug")).resolves.toEqual({
-			title: "Fix Authentication Bug",
+			title: "fix authentication bug",
 		});
 		await expect(
 			generateTaskTitleResult("fix authentication bug", { mode: "followup", currentTitle: "Existing Title" }),
@@ -223,23 +223,10 @@ describe("generateTaskTitle", () => {
 		const fetchSpy = vi.spyOn(globalThis, "fetch");
 
 		expect(await generateTaskTitle("make automatic title generation more reliable")).toBe(
-			"Make Automatic Title Generation",
+			"make automatic title generation more reliable",
 		);
 		expect(codexMocks.callCodex).not.toHaveBeenCalled();
 		expect(fetchSpy).not.toHaveBeenCalled();
-	});
-
-	it("uses the most recent activity when locally regenerating from labeled task context", async () => {
-		process.env.QUARTERDECK_TITLE_PROVIDER = "local";
-		const context = [
-			"Original prompt:\nFix the authentication bug",
-			"First agent response:\nAdded login validation",
-			"Most recent agent response:\nDocumented Windows setup commands",
-			"Previous agent response:\nRefactored the auth helper",
-		].join("\n\n");
-
-		expect(await generateTaskTitle(context)).toBe("Documented Windows Setup Commands");
-		expect(codexMocks.callCodex).not.toHaveBeenCalled();
 	});
 
 	it("uses the Codex default for an unsupported provider setting", async () => {
@@ -301,34 +288,51 @@ describe("generateTaskTitle", () => {
 
 	it("falls back when env vars are missing", async () => {
 		delete process.env.QUARTERDECK_LLM_BASE_URL;
-		expect(await generateTaskTitle("fix the authentication bug in login.ts")).toBe("Fix Authentication Bug Login");
+		expect(await generateTaskTitle("fix the authentication bug in login.ts")).toBe(
+			"fix the authentication bug in login.ts",
+		);
 	});
 
 	it("falls back when API key is missing", async () => {
 		delete process.env.QUARTERDECK_LLM_API_KEY;
-		expect(await generateTaskTitle("fix the authentication bug in login.ts")).toBe("Fix Authentication Bug Login");
+		expect(await generateTaskTitle("fix the authentication bug in login.ts")).toBe(
+			"fix the authentication bug in login.ts",
+		);
 	});
 
-	it("falls back on non-ok response", async () => {
-		vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("error", { status: 500 }));
-		expect(await generateTaskTitle("fix the authentication bug in login.ts")).toBe("Fix Authentication Bug Login");
+	it("falls back on non-ok response and discards the error body without reading it", async () => {
+		const cancel = vi.fn();
+		const response = new Response(new ReadableStream({ cancel }), { status: 500 });
+		const text = vi.spyOn(response, "text");
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(response);
+		expect(await generateTaskTitle("fix the authentication bug in login.ts")).toBe(
+			"fix the authentication bug in login.ts",
+		);
+		expect(cancel).toHaveBeenCalledOnce();
+		expect(text).not.toHaveBeenCalled();
 	});
 
 	it("falls back on network error", async () => {
 		vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("network failure"));
-		expect(await generateTaskTitle("fix the authentication bug in login.ts")).toBe("Fix Authentication Bug Login");
+		expect(await generateTaskTitle("fix the authentication bug in login.ts")).toBe(
+			"fix the authentication bug in login.ts",
+		);
 	});
 
 	it("falls back on timeout", async () => {
 		vi.spyOn(globalThis, "fetch").mockRejectedValue(
 			new DOMException("The operation was aborted due to timeout", "TimeoutError"),
 		);
-		expect(await generateTaskTitle("fix the authentication bug in login.ts")).toBe("Fix Authentication Bug Login");
+		expect(await generateTaskTitle("fix the authentication bug in login.ts")).toBe(
+			"fix the authentication bug in login.ts",
+		);
 	});
 
 	it("falls back when response has no choices", async () => {
 		vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }));
-		expect(await generateTaskTitle("fix the authentication bug in login.ts")).toBe("Fix Authentication Bug Login");
+		expect(await generateTaskTitle("fix the authentication bug in login.ts")).toBe(
+			"fix the authentication bug in login.ts",
+		);
 	});
 
 	it("trims whitespace from the returned title", async () => {
@@ -395,7 +399,9 @@ describe("generateTaskTitle", () => {
 				{ status: 200 },
 			),
 		);
-		expect(await generateTaskTitle("fix the authentication bug in login.ts")).toBe("Fix Authentication Bug Login");
+		expect(await generateTaskTitle("fix the authentication bug in login.ts")).toBe(
+			"fix the authentication bug in login.ts",
+		);
 	});
 
 	it("falls back when the returned title is only a collapsed transcript echo", async () => {
@@ -407,7 +413,98 @@ describe("generateTaskTitle", () => {
 				{ status: 200 },
 			),
 		);
-		expect(await generateTaskTitle("fix the authentication bug in login.ts")).toBe("Fix Authentication Bug Login");
+		expect(await generateTaskTitle("fix the authentication bug in login.ts")).toBe(
+			"fix the authentication bug in login.ts",
+		);
+	});
+
+	it.each([
+		"Title: Fix Login Timeout",
+		"Título: Error de fechas en Excel",
+		"タイトル：PDF 出力の文字化け",
+		"Voici le titre : Erreur OAuth",
+		"# Fix Login Timeout",
+		"Check login at https://example.test/?token=private",
+		"Sure, Fix Login Timeout",
+		"Fix Login Timeout. Let me know if that works.",
+		"- Fix Login Timeout",
+		"Fix Login Timeout\nThis names the problem without claiming a cause.",
+		"```\nFix Login Timeout\n```",
+		'{"title": "Fix Login Timeout"}',
+		"Could you share the logs?",
+		"I’m sorry, but I can’t generate that title.",
+		"Fix Login Timeout ".repeat(5).trim(),
+	])("rejects malformed gateway output without repairing it: %j", async (content) => {
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status: 200 }),
+		);
+		await expect(generateTaskTitleResult("investigate login timeout")).resolves.toEqual({
+			title: "investigate login timeout",
+			error: "The model did not return a usable title. Try again or enter a title manually.",
+		});
+	});
+
+	it.each(["length", "content_filter"])("rejects an incomplete gateway title (%s)", async (finishReason) => {
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			new Response(
+				JSON.stringify({ choices: [{ finish_reason: finishReason, message: { content: "Investigate Login" } }] }),
+				{ status: 200 },
+			),
+		);
+		await expect(generateTaskTitleResult("investigate timeout after signing in with OAuth")).resolves.toEqual({
+			title: "investigate timeout after signing in with OAuth",
+			error: TITLE_GENERATION_UNAVAILABLE_MESSAGE,
+		});
+	});
+
+	it.each(["Surefire Plugin Skips Tests During Maven Builds", "What Changes After Search Reconnect", "a".repeat(80)])(
+		"keeps a valid gateway title intact: %j",
+		async (content) => {
+			vi.spyOn(globalThis, "fetch").mockResolvedValue(
+				new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status: 200 }),
+			);
+			await expect(generateTaskTitleResult("review provider title validation")).resolves.toEqual({ title: content });
+		},
+	);
+
+	it.each([
+		['"Fix Login Timeout"', "Fix Login Timeout"],
+		["“Fix Login Timeout”", "Fix Login Timeout"],
+		["**Fix Login Timeout**", "Fix Login Timeout"],
+		["#4521 Crash on Save", "#4521 Crash on Save"],
+		["[Pi] Resume Shows Stale Output", "[Pi] Resume Shows Stale Output"],
+		["`npm ci` Fails on Windows", "npm ci Fails on Windows"],
+		["'Ghost' Tasks After Restart", "'Ghost' Tasks After Restart"],
+		["This Title Bar Overflows on Resize", "This Title Bar Overflows on Resize"],
+	])("keeps the useful title in %j", async (content, title) => {
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status: 200 }),
+		);
+		await expect(generateTaskTitleResult("investigate a task")).resolves.toEqual({ title });
+	});
+
+	it("tries the next provider on invalid titles without backing off a transport that responded", async () => {
+		delete process.env.QUARTERDECK_TITLE_PROVIDER;
+		codexMocks.callCodex.mockResolvedValueOnce("x".repeat(81)).mockResolvedValueOnce("Avoid Redundant Login Calls");
+		claudeMocks.callClaude.mockResolvedValueOnce("Title: Fix Login Timeout");
+		const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			new Response(
+				JSON.stringify({ choices: [{ message: { content: "Investigate Timeout After OAuth Reconnect" } }] }),
+				{
+					status: 200,
+				},
+			),
+		);
+
+		await expect(generateTaskTitleResult("investigate the login timeout")).resolves.toEqual({
+			title: "Investigate Timeout After OAuth Reconnect",
+		});
+		await expect(generateTaskTitleResult("avoid redundant login calls")).resolves.toEqual({
+			title: "Avoid Redundant Login Calls",
+		});
+		expect(codexMocks.callCodex).toHaveBeenCalledTimes(2);
+		expect(claudeMocks.callClaude).toHaveBeenCalledOnce();
+		expect(fetchSpy).toHaveBeenCalledOnce();
 	});
 
 	it("bounds title prompts while retaining closing requests", async () => {
@@ -436,23 +533,83 @@ describe("generateTaskTitle", () => {
 		});
 		const initial = codexMocks.callCodex.mock.calls[0]?.[0];
 		const followup = codexMocks.callCodex.mock.calls[1]?.[0];
-		expect(initial.systemPrompt).toContain("overall area or purpose");
-		expect(initial.systemPrompt).toContain("without inventing a future direction");
-		expect(initial.systemPrompt).toContain("Do not imply the requested work has already been completed");
-		expect(initial.systemPrompt).toContain('"UI Work" or "Kafka Investigation"');
-		expect(initial.systemPrompt).toContain("2-4 words, preferably 2-3");
-		expect(initial.systemPrompt).toContain("Never exceed 4 words");
-		expect(initial.systemPrompt).toContain("no required action verb");
-		expect(followup.systemPrompt).toContain("explicitly requested a new title");
-		expect(followup.systemPrompt).toContain("evolving overall purpose");
-		expect(followup.systemPrompt).toContain("Keep the current title exactly");
-		expect(followup.systemPrompt).toContain("already meets the length rules below");
-		expect(followup.systemPrompt).toContain("2-4 words, preferably 2-3");
-		expect(followup.systemPrompt).toContain("Never exceed 4 words");
-		expect(followup.systemPrompt).toContain("Replace an overly literal or detailed title");
+		expect(initial.systemPrompt).toContain("Read the whole request, including its closing instructions");
+		expect(initial.systemPrompt).toContain("distinguishing feature, symptom, or goal");
+		expect(initial.systemPrompt).toContain("never present a suspected cause as fact");
+		expect(initial.systemPrompt).toContain('"Restore Focus After Closing Search", not "Search UI Work"');
+		expect(initial.systemPrompt).toMatch(/(?:at most|never exceed) 80 characters/);
+		expect(followup.systemPrompt).toContain("recent substantive user requests and corrections");
+		expect(followup.systemPrompt).toContain('"yes, do that" adopts the proposal');
+		expect(followup.systemPrompt).toContain("output exactly KEEP_TITLE and stop");
+		expect(initial.systemPrompt).not.toContain("KEEP_TITLE");
+		expect(followup.systemPrompt).toMatch(/(?:at most|never exceed) 80 characters/);
 		expect(followup.userPrompt).toContain("Current title:\nReview Sorting Options");
 		expect(followup.userPrompt).toContain("Improve search and recommendations");
 	});
+
+	it("counts current-title framing against the context budget while retaining recent user direction", async () => {
+		process.env.QUARTERDECK_TITLE_PROVIDER = "codex";
+		codexMocks.callCodex.mockResolvedValue("Restore Search Scroll Position");
+		const currentTitle =
+			"Review the search sorting and filtering design before experimenting with alternative controls";
+		await generateTaskTitle(`Recent conversation:\n${"x".repeat(8000)}\n\nUser:\nRestore scroll position instead`, {
+			mode: "followup",
+			currentTitle,
+		});
+		const userPrompt = codexMocks.callCodex.mock.calls[0]?.[0]?.userPrompt;
+		expect(userPrompt).toHaveLength(6000);
+		expect(userPrompt).toContain(`Current title:\n${currentTitle}\n\nRecent conversation:`);
+		expect(userPrompt).toMatch(/User:\nRestore scroll position instead$/);
+	});
+
+	it("keeps a legacy title as stored when the model echoes its trimmed text", async () => {
+		const title =
+			"Title: Review the search sorting and filtering design before experimenting with alternative controls";
+		const currentTitle = `  ${title}  `;
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			new Response(JSON.stringify({ choices: [{ message: { content: title } }] }), { status: 200 }),
+		);
+		await expect(
+			generateTaskTitleResult("User:\nCommit the changes", { mode: "followup", currentTitle }),
+		).resolves.toEqual({
+			title: currentTitle,
+		});
+	});
+
+	it("uses the keep decision only when an existing title can be preserved", async () => {
+		codexMocks.callCodex.mockResolvedValue("\nKEEP_TITLE\n");
+		process.env.QUARTERDECK_TITLE_PROVIDER = "codex";
+		const currentTitle = `  ${"Existing title ".repeat(12).trim()}  `;
+		const prompt = "Clarify the tooltip for the new pause control";
+		await expect(generateTaskTitleResult(prompt, { mode: "followup", currentTitle })).resolves.toEqual({
+			title: currentTitle,
+		});
+		await expect(generateTaskTitleResult(prompt, { mode: "followup" })).resolves.toMatchObject({
+			title: null,
+			error: expect.stringContaining("did not return a usable title"),
+		});
+		await expect(generateTaskTitleResult(prompt)).resolves.toMatchObject({
+			title: prompt,
+			error: expect.stringContaining("did not return a usable title"),
+		});
+	});
+
+	it.each(["KEEP_TITLE.", "KEEP_TITLE!", "KEEP_TITLE—", "keep_title", "Keep Title", '" KEEP_TITLE. "'])(
+		"never publishes a malformed keep signal (%j)",
+		async (content) => {
+			vi.spyOn(globalThis, "fetch").mockImplementation(
+				async () => new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status: 200 }),
+			);
+			const prompt = "Update the login timeout";
+			const currentTitle = "Login Timing";
+			const invalid = expect.stringContaining("did not return a usable title");
+			await expect(generateTaskTitleResult(prompt, { mode: "followup", currentTitle })).resolves.toMatchObject({
+				title: currentTitle,
+				error: invalid,
+			});
+			await expect(generateTaskTitleResult(prompt)).resolves.toMatchObject({ title: prompt, error: invalid });
+		},
+	);
 
 	it("retains the current title when a followup provider call fails or returns invalid output", async () => {
 		const fetchSpy = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));

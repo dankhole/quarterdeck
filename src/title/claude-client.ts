@@ -80,6 +80,7 @@ interface ClaudeCallOptions {
 	userPrompt: string;
 	timeoutMs: number;
 	model: string;
+	preserveRawResponse?: boolean;
 }
 
 interface ClaudeCommandResult {
@@ -404,7 +405,7 @@ export async function callClaude(
 		if (!jsonResult) {
 			log.warn("Claude helper response was not the expected JSON result shape", {
 				durationMs: Date.now() - startTime,
-				stdoutSnippet: summarizeOutput(result.stdout),
+				...(options.preserveRawResponse ? {} : { stdoutSnippet: summarizeOutput(result.stdout) }),
 				model: options.model,
 			});
 			return null;
@@ -426,8 +427,11 @@ export async function callClaude(
 			return null;
 		}
 
-		const response = jsonResult.result ? sanitizeGenerationResponse(jsonResult.result) : null;
-		if (!response) {
+		const response =
+			options.preserveRawResponse || jsonResult.result === null
+				? jsonResult.result
+				: sanitizeGenerationResponse(jsonResult.result);
+		if (!response?.trim()) {
 			log.warn("Claude helper response was empty or rejected by sanitizer", {
 				durationMs: Date.now() - startTime,
 				resultLength: (jsonResult.result ?? "").length,

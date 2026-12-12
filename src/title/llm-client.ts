@@ -47,6 +47,8 @@ interface LlmCallOptions {
 	userPrompt: string;
 	maxTokens: number;
 	timeoutMs?: number;
+	/** Leave the response shape intact for the caller to validate. */
+	preserveRawResponse?: boolean;
 }
 
 interface LightweightLlmConfig {
@@ -173,13 +175,19 @@ export async function callLlm(options: LlmCallOptions): Promise<string | null> {
 		});
 
 		if (!response.ok) {
-			const bodySnippet = await response
-				.text()
-				.then((t) => t.slice(0, 500))
-				.catch(
-					(readErr: unknown) =>
-						`<failed to read body: ${readErr instanceof Error ? readErr.message : String(readErr)}>`,
-				);
+			let bodySnippet: string | undefined;
+			if (options.preserveRawResponse) {
+				// Error bodies may echo the task prompt. Discard the stream without logging its contents.
+				await response.body?.cancel().catch(() => undefined);
+			} else {
+				bodySnippet = await response
+					.text()
+					.then((t) => t.slice(0, 500))
+					.catch(
+						(readErr: unknown) =>
+							`<failed to read body: ${readErr instanceof Error ? readErr.message : String(readErr)}>`,
+					);
+			}
 			const retiredModelReplacement = resolveRetiredModelReplacement(config.model);
 			log.warn("LLM call failed: non-2xx response", {
 				status: response.status,
@@ -199,10 +207,19 @@ export async function callLlm(options: LlmCallOptions): Promise<string | null> {
 		}
 
 		const data = (await response.json()) as {
-			choices?: Array<{ message?: { content?: string } }>;
+			choices?: Array<{ finish_reason?: string | null; message?: { content?: string } }>;
 		};
-		const rawContent = data.choices?.[0]?.message?.content?.trim() || null;
-		if (!rawContent) {
+		const choice = data.choices?.[0];
+		if (
+			options.preserveRawResponse &&
+			(choice?.finish_reason === "length" || choice?.finish_reason === "content_filter")
+		) {
+			log.warn("LLM response was incomplete", { finishReason: choice.finish_reason, model: config.model });
+			return null;
+		}
+		const content = choice?.message?.content;
+		const rawContent = options.preserveRawResponse ? content : content?.trim();
+		if (typeof rawContent !== "string" || !rawContent.trim()) {
 			log.warn("LLM call returned empty content", {
 				durationMs: Date.now() - startTime,
 				model: config.model,
@@ -210,7 +227,7 @@ export async function callLlm(options: LlmCallOptions): Promise<string | null> {
 			});
 			return null;
 		}
-		const result = sanitizeGenerationResponse(rawContent);
+		const result = options.preserveRawResponse ? rawContent : sanitizeGenerationResponse(rawContent);
 		if (!result) {
 			log.warn("LLM response rejected by sanitizer (looked like a question, refusal, or empty after stripping)", {
 				rawContent,
