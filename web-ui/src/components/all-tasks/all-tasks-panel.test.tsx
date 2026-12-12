@@ -1,0 +1,341 @@
+import type { RuntimeUiPreferencesPatch } from "@runtime-contract";
+import { act, type ReactElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AllTasksEntry } from "@/hooks/inbox/all-tasks-projection";
+import { AllTasksProvider, useAllTasksContext } from "@/providers/all-tasks-provider";
+import type { RuntimeProjectNotificationStateMap } from "@/runtime/runtime-notification-projects";
+import { collectLegacyUiPreferences, sharedUiPreferences } from "@/storage/shared-ui-preferences";
+import { resetProjectMetadataStore, setTaskWorktreeSnapshot } from "@/stores/project-metadata-store";
+import { createTestTaskOutstandingInteraction, createTestTaskSessionSummary } from "@/test-utils/task-session-factory";
+import { CARD_LIST_DISPLAY_STORAGE_KEY, setCardListDisplay } from "@/theme/card-list-display";
+import type { BoardCard, BoardData } from "@/types";
+import { AllTasksPanel } from "./all-tasks-panel";
+
+const fixture = vi.hoisted(() => ({
+	selectedCard: null as { card: BoardCard } | null,
+	board: { columns: [] } as BoardData,
+	authoritativeBoardProjectId: null as string | null,
+}));
+const projectId = "catalog";
+const otherProjectId = "other";
+const unavailableProjectId = "unavailable";
+const projects = [
+	{ id: projectId, name: "Catalog", displayName: "Catalog platform with a long name" },
+	{ id: otherProjectId, name: "Other" },
+	{ id: unavailableProjectId, name: "Unavailable", availability: { status: "unavailable", reason: "missing" } },
+];
+const card: BoardCard = {
+	id: "task",
+	title: "Review checkout",
+	prompt: "Private prompt excerpt",
+	baseRef: "main",
+	createdAt: 1,
+	updatedAt: 1,
+};
+let notificationProjects: RuntimeProjectNotificationStateMap = {
+	[projectId]: {
+		sessions: {
+			task: createTestTaskSessionSummary({
+				taskId: card.id,
+				taskCreatedAt: card.createdAt,
+				state: "awaiting_review",
+				reviewReason: "exit",
+				exitCode: 1,
+				agentId: "codex",
+			}),
+			active: createTestTaskSessionSummary({ taskId: "active", taskCreatedAt: 1, agentId: "pi", state: "idle" }),
+		},
+		cards: {
+			task: {
+				taskId: card.id,
+				createdAt: card.createdAt,
+				title: card.title,
+				columnId: "review",
+				promptPreview: card.prompt,
+			},
+			active: {
+				taskId: "active",
+				createdAt: 1,
+				title: "Catalog progress",
+				columnId: "in_progress",
+				promptPreview: "",
+			},
+		},
+	},
+	[otherProjectId]: {
+		sessions: {
+			task: createTestTaskSessionSummary({
+				taskId: card.id,
+				taskCreatedAt: card.createdAt,
+				agentId: "pi",
+				outstandingInteraction: createTestTaskOutstandingInteraction(),
+			}),
+			failed: createTestTaskSessionSummary({
+				taskId: "failed",
+				taskCreatedAt: 5,
+				state: "awaiting_review",
+				reviewReason: "error",
+			}),
+		},
+		cards: {
+			task: {
+				taskId: card.id,
+				createdAt: card.createdAt,
+				title: "Answer question",
+				columnId: "review",
+				promptPreview: "",
+			},
+			failed: { taskId: "failed", createdAt: 5, title: "Failed remote task", columnId: "review", promptPreview: "" },
+		},
+	},
+	[unavailableProjectId]: {
+		sessions: { offline: createTestTaskSessionSummary({ taskId: "offline", taskCreatedAt: 1, state: "idle" }) },
+		cards: {
+			offline: { taskId: "offline", createdAt: 1, title: "Offline task", columnId: "review", promptPreview: "" },
+		},
+	},
+};
+
+vi.mock("@/providers/board-provider", () => ({
+	useBoardContext: () => ({ isInitialRuntimeLoad: false, selectedCard: fixture.selectedCard, board: fixture.board }),
+}));
+vi.mock("@/providers/project-provider", () => ({
+	useProjectNavigationContext: () => ({ currentProjectId: projectId, projects }),
+	useProjectSyncContext: () => ({ authoritativeBoardProjectId: fixture.authoritativeBoardProjectId }),
+	useProjectNotificationContext: () => ({ notificationProjects }),
+}));
+vi.mock("@/components/ui/tooltip", () => ({ Tooltip: ({ children }: { children: ReactElement }) => children }));
+
+function findButton(container: HTMLElement, label: string): HTMLButtonElement {
+	const button = [...container.querySelectorAll("button")].find((node) => node.textContent?.includes(label));
+	if (!button) throw new Error(`Expected a button for ${label}`);
+	return button;
+}
+
+describe("AllTasksPanel", () => {
+	let container: HTMLDivElement;
+	let root: Root;
+	const onOpenEntry = vi.fn<(entry: AllTasksEntry) => void>();
+	const onRestartEntry = vi.fn<(entry: AllTasksEntry) => void>();
+	const onCreateTask = vi.fn();
+	function render(canCreateTask = true) {
+		act(() =>
+			root.render(
+				<AllTasksProvider>
+					<AllTasksPanel
+						onOpenEntry={onOpenEntry}
+						onRestartEntry={onRestartEntry}
+						onCreateTask={canCreateTask ? onCreateTask : undefined}
+					/>
+				</AllTasksProvider>,
+			),
+		);
+	}
+	beforeEach(() => {
+		vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+		fixture.selectedCard = null;
+		fixture.board = { columns: [] };
+		fixture.authoritativeBoardProjectId = null;
+		window.localStorage.removeItem(CARD_LIST_DISPLAY_STORAGE_KEY);
+		container = document.createElement("div");
+		document.body.appendChild(container);
+		root = createRoot(container);
+	});
+	afterEach(() => {
+		act(() => root.unmount());
+		container.remove();
+		resetProjectMetadataStore(null);
+		vi.unstubAllGlobals();
+		vi.clearAllMocks();
+	});
+
+	it("starts with Review open and preserves a deliberately expanded In progress group across layout changes", () => {
+		render();
+		expect(findButton(container, "Create task")).toBe(container.querySelector("button"));
+		expect(findButton(container, "In progress").getAttribute("aria-expanded")).toBe("false");
+		expect(findButton(container, "Review").getAttribute("aria-expanded")).toBe("true");
+		expect(container.textContent).not.toMatch(/Catalog progress|Trash|Private prompt excerpt/);
+		act(() => findButton(container, "In progress").click());
+		expect(container.textContent).toContain("Catalog progress");
+		const row = findButton(container, "Catalog progress");
+		const scrollArea = row.closest(".overflow-y-auto");
+		if (!scrollArea) throw new Error("Missing All tasks scroll area");
+		scrollArea.scrollTop = 40;
+		row.focus();
+		fixture.selectedCard = { card };
+		render();
+		expect(findButton(container, "Catalog progress")).toBe(row);
+		expect(document.activeElement).toBe(row);
+		expect(scrollArea.scrollTop).toBe(40);
+	});
+
+	it("lists real task buttons with status detail, exact selection and cross-project navigation identity", () => {
+		fixture.selectedCard = { card };
+		render();
+		const review = findButton(container, "Review checkout");
+		const needsInput = findButton(container, "Answer question");
+		expect(review.closest("li")?.closest("ul")?.getAttribute("aria-label")).toBe("Review tasks");
+		expect(review.closest("li")?.getAttribute("data-all-tasks-key")).toBe(JSON.stringify([projectId, card.id]));
+		expect(review.closest("[data-task-id]")).toBeNull();
+		expect(container.textContent).not.toContain("Click a task to open its agent chat");
+		expect(review.type).toBe("button");
+		expect(review.title).toBe("Ready for review · Exited with code 1");
+		expect(review.getAttribute("aria-current")).toBe("true");
+		expect(review.querySelector('.kb-compact-task-title-row [data-task-status="review"]')).toBeNull();
+		const reviewStatus = review.querySelector('[data-task-card-indicator="status"] [data-task-status="review"]');
+		expect(reviewStatus?.getAttribute("aria-description")).toBe("New result to review");
+		expect(needsInput.querySelector(".lucide-eye")).toBeNull();
+		expect(needsInput.getAttribute("aria-current")).toBeNull();
+		expect(needsInput.getAttribute("data-attention")).toBe("needs_input");
+		expect(needsInput.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("Needs input");
+		expect(needsInput.querySelector(".kb-card-status-on-focus")?.textContent).toBe("Needs input");
+		expect(review.querySelector('[title="Catalog platform with a long name"]')).not.toBeNull();
+		expect(review.textContent).not.toContain("Codex");
+		expect(review.querySelector('[data-task-status="review"] .lucide-eye')).not.toBeNull();
+		act(() => needsInput.click());
+		expect(onOpenEntry).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ projectId: otherProjectId, taskId: card.id, taskCreatedAt: card.createdAt }),
+		);
+	});
+
+	it("clears the eye and the Projects count on open, and restores them for another turn", async () => {
+		const empty = { revision: 0, values: {}, collapsedProjectGroups: {} };
+		const patch = vi.fn(async (change: RuntimeUiPreferencesPatch) => ({
+			...empty,
+			revision: 1,
+			inboxSeenReviews: Object.fromEntries(
+				Object.entries(change.inboxSeenReviews ?? {}).flatMap(([key, mark]) =>
+					mark ? [[key, mark] as const] : [],
+				),
+			),
+		}));
+		const originalProjects = notificationProjects;
+		const bucket = notificationProjects[projectId]!;
+		const original = bucket.sessions.task!;
+		function Panel() {
+			const { markSeen, unreadReviewsByProject } = useAllTasksContext();
+			return (
+				<>
+					<AllTasksPanel onOpenEntry={markSeen} />
+					<output>{unreadReviewsByProject.get(projectId)?.size ?? 0}</output>
+				</>
+			);
+		}
+		const renderPanel = () =>
+			act(async () =>
+				root.render(
+					<AllTasksProvider>
+						<Panel />
+					</AllTasksProvider>,
+				),
+			);
+		const eye = () => findButton(container, "Review checkout").querySelector(".lucide-eye");
+		try {
+			await sharedUiPreferences.initialize(
+				{ read: async () => empty, patch },
+				collectLegacyUiPreferences(null),
+				vi.fn(),
+			);
+			await renderPanel();
+			expect(eye()).not.toBeNull();
+			expect(container.querySelector("output")?.textContent).toBe("1");
+			await act(async () => {
+				findButton(container, "Review checkout").click();
+				await sharedUiPreferences.flush();
+			});
+			expect(eye()).toBeNull();
+			expect(container.querySelector("output")?.textContent).toBe("0");
+			notificationProjects = {
+				...notificationProjects,
+				[projectId]: {
+					...bucket,
+					sessions: {
+						...bucket.sessions,
+						task: {
+							...original,
+							completedResponses: [{ text: "Another turn", capturedAt: 20, sessionIndex: 0 }],
+						},
+					},
+				},
+			};
+			await renderPanel();
+			expect(eye()).not.toBeNull();
+			expect(container.querySelector("output")?.textContent).toBe("1");
+		} finally {
+			notificationProjects = originalProjects;
+			await act(async () =>
+				sharedUiPreferences.initializeReadOnly({ read: async () => ({ ...empty, revision: 2 }) }),
+			);
+		}
+	});
+
+	it("offers the failed task retry on its second line without opening the card itself", () => {
+		render();
+		const task = findButton(container, "Failed remote task");
+		const restart = task.closest("li")?.querySelector<HTMLButtonElement>('button[aria-label="Restart"]');
+		expect(restart?.closest("[data-task-card-indicators]")?.parentElement?.classList.contains("row-start-2")).toBe(
+			true,
+		);
+		expect(task.contains(restart ?? null)).toBe(false);
+		act(() => restart?.click());
+		expect(onOpenEntry).not.toHaveBeenCalled();
+		expect(onRestartEntry).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ projectId: otherProjectId, taskId: "failed", taskCreatedAt: 5 }),
+		);
+	});
+
+	it("keeps a count hint on the current project’s change glyph and honors the agent preference", () => {
+		fixture.board = { columns: [{ id: "review", title: "Review", cards: [card] }] };
+		fixture.authoritativeBoardProjectId = projectId;
+		resetProjectMetadataStore(projectId);
+		setTaskWorktreeSnapshot(projectId, {
+			taskId: card.id,
+			path: "/tmp/worktree",
+			baseRef: card.baseRef,
+			branch: null,
+			isDetached: true,
+			headCommit: null,
+			changedFiles: 3,
+			additions: 11,
+			deletions: 4,
+			hasUnmergedChanges: false,
+			behindBaseCount: null,
+			behindRemoteBaseCount: null,
+			conflictState: null,
+		});
+		render();
+		const local = findButton(container, "Review checkout");
+		const remote = findButton(container, "Answer question");
+		const dirtyDot = '[aria-label="Uncommitted changes"]';
+		expect(local.textContent).not.toContain("3 files +11 −4");
+		expect(local.textContent).not.toContain("Codex");
+		expect(remote.textContent).not.toContain("3 files +11 −4");
+		expect(remote.querySelector(dirtyDot)).toBeNull();
+		act(() => {
+			setCardListDisplay("showLinesChanged", false);
+			setCardListDisplay("showAgent", true);
+		});
+		expect(local.textContent).not.toContain("3 files");
+		expect(local.textContent).toContain("Codex");
+		expect(remote.textContent).toContain("Pi");
+		const marker = local.closest("li")?.querySelector(dirtyDot);
+		expect(marker?.getAttribute("aria-description")).toBe("3 uncommitted changes");
+		expect(marker?.querySelector(".lucide-file-diff")).not.toBeNull();
+		expect(marker?.getAttribute("tabindex")).toBe("0");
+		expect(local.contains(marker ?? null)).toBe(false);
+	});
+
+	it("routes Create task in the current project and disables opening unavailable projects", () => {
+		render();
+		act(() => findButton(container, "Create task").click());
+		expect(onCreateTask).toHaveBeenCalledOnce();
+		const unavailable = findButton(container, "Offline task");
+		expect(unavailable.matches(":disabled")).toBe(true);
+		expect(unavailable.textContent).toContain("Folder unavailable");
+		act(() => unavailable.click());
+		expect(onOpenEntry).not.toHaveBeenCalled();
+		render(false);
+		expect(findButton(container, "Create task").disabled).toBe(true);
+	});
+});

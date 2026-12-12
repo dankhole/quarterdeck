@@ -111,7 +111,7 @@ export function CreateBranchDialog({
 							onChange={(e) => setBranchName(e.target.value)}
 							onKeyDown={handleKeyDown}
 							placeholder="feature/my-branch"
-							className="w-full h-8 rounded-md border border-border bg-surface-2 px-3 text-xs text-text-primary placeholder:text-text-tertiary focus:border-border-focus focus:outline-none font-mono"
+							className="w-full h-8 rounded-md border border-border bg-surface-2 px-3 text-xs text-text-primary placeholder:text-text-secondary focus:border-border-focus focus:outline-none font-mono"
 							disabled={isCreating}
 						/>
 					</div>

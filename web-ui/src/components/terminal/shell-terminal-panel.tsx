@@ -1,4 +1,4 @@
-import type { ReactElement } from "react";
+import type { ReactElement, ReactNode } from "react";
 
 import {
 	PersistentTerminalPanelLayout,
@@ -14,6 +14,8 @@ export interface ShellTerminalPanelProps {
 	terminalEnabled?: boolean;
 	summary: RuntimeTaskSessionSummary | null;
 	onSummary?: (projectId: string, summary: RuntimeTaskSessionSummary) => void;
+	/** Workspace panels supply their shared status row while retaining the viewer's Clear action. */
+	renderHeader?: (clearTerminal: PersistentTerminalSessionControls["clearTerminal"]) => ReactNode;
 	/** Hide the viewer without terminating the shell process. */
 	onClose?: () => void;
 	onTerminate?: () => void;
@@ -51,9 +53,8 @@ export function ShellTerminalPanel(props: ShellTerminalPanelProps): ReactElement
 	return (
 		<PersistentTerminalPanelLayout
 			taskId={props.taskId}
-			summary={props.summary}
 			sessionControls={sessionControls}
-			showSessionToolbar={false}
+			header={props.renderHeader?.(sessionControls.clearTerminal)}
 			onClose={props.onClose}
 			closeLabel="Hide shell"
 			onTerminate={props.onTerminate}

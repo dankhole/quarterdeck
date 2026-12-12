@@ -38,6 +38,8 @@ vi.mock("@/components/git/conflict-banner", () => ({
 	ConflictBanner: () => null,
 }));
 
+vi.mock("@/providers/terminal-provider", () => ({ useTerminalContext: () => ({}) }));
+
 vi.mock("@/components/terminal/agent-terminal-panel", () => ({
 	AgentTerminalPanel: mockAgentTerminalPanel,
 }));
@@ -53,8 +55,6 @@ vi.mock("@/components/git/panels/diff-viewer-panel", () => ({
 vi.mock("@/components/git/panels/file-tree-panel", () => ({
 	FileTreePanel: () => <div data-testid="file-tree-panel" />,
 }));
-
-vi.mock("@/components/inbox/inbox-view", () => ({ InboxView: () => <div>Inbox main view</div> }));
 
 vi.mock("@/resize/resizable-bottom-pane", () => ({
 	ResizableBottomPane: ({ children }: { children: ReactNode }) => <div>{children}</div>,
@@ -122,7 +122,6 @@ const newRequiredProps = {
 		mainView: "terminal" as const,
 		sidebar: "task_column" as const,
 		topBar: <div data-testid="top-bar" />,
-		onOpenInboxEntry: () => true,
 		sidePanelRatio: 0.25,
 		setSidePanelRatio: () => {},
 	},
@@ -360,9 +359,7 @@ const noopSurfaceNavigationContext: SurfaceNavigationContextValue = {
 	pendingCompareNavigation: null,
 	pendingFileNavigation: null,
 	openGitCompare: () => {},
-	openTaskGitReview: () => {},
-	pendingUncommittedNavigation: false,
-	clearPendingUncommittedNavigation: () => {},
+	openAllTasks: () => {},
 	clearPendingCompareNavigation: () => {},
 	navigateToFile: () => {},
 	clearPendingFileNavigation: () => {},
@@ -479,10 +476,10 @@ describe("CardDetailView", () => {
 		});
 
 		// Browser normalizes "30.0%" to "30%"
-		expect(requireSidePanel(container).style.flex).toBe("0 0 30%");
+		expect(requireSidePanel(container).style.flex).toBe("0 0 max(clamp(14rem, 17vw, 15.5rem), 30%)");
 	});
 
-	it("renders Inbox within task detail without dropping the Tasks panel", async () => {
+	it("leaves All tasks to App and renders only the agent terminal in task detail", async () => {
 		await act(async () =>
 			renderWithProviders(
 				root,
@@ -490,12 +487,12 @@ describe("CardDetailView", () => {
 					selection={createSelection()}
 					currentProjectId="project-1"
 					{...newRequiredProps}
-					layoutProps={{ ...newRequiredProps.layoutProps, mainView: "inbox" }}
+					layoutProps={{ ...newRequiredProps.layoutProps, sidebar: "all_tasks" }}
 				/>,
 			),
 		);
-		expect(container.textContent).toContain("Inbox main view");
-		expect(container.contains(requireSidePanel(container))).toBe(true);
+		expect(container.querySelector('[aria-label="Resize side panel"]')).toBeNull();
+		expect(container.querySelector('section[aria-label="Task terminal"]')).not.toBeNull();
 	});
 
 	it("fires setSidePanelRatio on resize drag", async () => {

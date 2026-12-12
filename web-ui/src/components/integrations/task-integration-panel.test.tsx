@@ -1,0 +1,174 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import type { useTaskIntegrationStatus } from "@/hooks/integrations/task-integration-status-provider";
+import type { BoardCard } from "@/types";
+import { TaskIntegrationPanel } from "./task-integration-panel";
+
+const useStatus = vi.hoisted(() => vi.fn<typeof useTaskIntegrationStatus>());
+vi.mock("@/hooks/integrations/task-integration-status-provider", () => ({ useTaskIntegrationStatus: useStatus }));
+
+const card = {
+	id: "task",
+	title: "Fix checkout retries",
+	prompt: "",
+	baseRef: "main",
+	createdAt: 1,
+	updatedAt: 1,
+	pullRequestLink: {
+		linkId: "pr",
+		url: "https://github.com/org/repo/pull/482",
+		provider: "github",
+		host: "github.com",
+		namespace: "org",
+		repo: "repo",
+		number: 482,
+		linkedAt: 1,
+	},
+	jiraLink: {
+		linkId: "jira",
+		key: "SDP-5455",
+		url: "https://jira.example/browse/SDP-5455",
+		host: "jira.example",
+		linkedAt: 1,
+	},
+} satisfies BoardCard;
+
+const now = 900_000;
+const entry = { taskId: card.id, stale: false, tracked: true, refreshing: false, lastAttempt: null };
+const prEntry = {
+	...entry,
+	linkId: card.pullRequestLink.linkId,
+	lastSuccess: {
+		fetchedAt: now - 120_000,
+		data: {
+			state: "open",
+			number: 482,
+			title: "Keep cart on retry",
+			url: card.pullRequestLink.url,
+			headCommitSha: "head",
+			headBranch: null,
+			baseBranch: null,
+			checks: {
+				summary: "failed",
+				commitSha: "head",
+				items: [{ name: "Test", state: "failed", url: null }],
+				truncated: false,
+			},
+			review: "review_required",
+		},
+	},
+} satisfies NonNullable<NonNullable<ReturnType<typeof useTaskIntegrationStatus>["pullRequest"]>["entry"]>;
+
+const jiraEntry = {
+	...entry,
+	linkId: card.jiraLink.linkId,
+	lastSuccess: {
+		fetchedAt: now - 30_000,
+		data: {
+			key: card.jiraLink.key,
+			summary: "Checkout retry loses cart",
+			statusName: "In Review",
+			statusCategory: "in_progress",
+			issueType: null,
+			assignee: null,
+			url: card.jiraLink.url,
+		},
+	},
+} satisfies NonNullable<NonNullable<ReturnType<typeof useTaskIntegrationStatus>["jira"]>["entry"]>;
+
+const refreshTask = vi.fn(async () => true);
+
+describe("TaskIntegrationPanel", () => {
+	let container: HTMLDivElement;
+	let root: Root;
+	beforeEach(() => {
+		vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+		container = document.createElement("div");
+		document.body.append(container);
+		root = createRoot(container);
+		refreshTask.mockClear();
+		useStatus.mockReturnValue({
+			projectId: "project",
+			pullRequest: { entry: prEntry, now },
+			jira: { entry: jiraEntry, now },
+			refreshTask,
+		});
+	});
+	afterEach(async () => {
+		await act(async () => root.unmount());
+		container.remove();
+		vi.unstubAllGlobals();
+	});
+
+	async function render(linkedCard: BoardCard = card) {
+		await act(async () =>
+			root.render(
+				<TooltipProvider>
+					<TaskIntegrationPanel
+						projectId="project"
+						card={linkedCard}
+						setBoard={vi.fn()}
+						localWorktree={{ headCommit: "head", changedFiles: 3 }}
+					/>
+				</TooltipProvider>,
+			),
+		);
+	}
+
+	it("shows the failing checks summary without opening task links; puts both check times and refresh below the detail", async () => {
+		await render();
+		const details = container.querySelector("details")!;
+		const summary = details.querySelector("summary")!;
+		expect(details.open).toBe(false);
+		expect(summary.textContent).toContain("PR #482 · SDP-5455");
+		expect(summary.textContent).toContain("Checks failed");
+		await act(async () => summary.click());
+		expect(details.open).toBe(true);
+		const sections = details.querySelectorAll("section");
+		expect(sections[0]?.querySelector('ul[aria-label="Checks"]')?.textContent).toContain("TestFailed");
+		expect(sections[0]?.textContent).toContain("Review required");
+		expect(sections[0]?.textContent).toContain("Uncommitted local changes not included in these checks");
+		expect(sections[1]?.textContent).toContain("In Review");
+		const footer = sections[0]?.parentElement?.nextElementSibling;
+		expect(footer?.textContent).toContain("PR: Last checked 2 minutes ago · Jira: Last checked just now");
+		const refresh = footer?.querySelector("button");
+		expect(refresh?.textContent).toBe("Refresh statuses");
+		await act(async () => refresh?.click());
+		expect(refreshTask).toHaveBeenCalledWith(card.id);
+	});
+
+	it("uses the same narrow-width action row for the PR and Jira sections", async () => {
+		await render();
+		const summary = container.querySelector("summary");
+		await act(async () => summary?.click());
+		const sections = container.querySelectorAll("section");
+		expect(sections).toHaveLength(2);
+		const rows = ["PR #482", "SDP-5455"].map((name, index) => {
+			const menu = sections[index]?.querySelector(`button[aria-label="More actions for ${name}"]`);
+			const row = menu?.parentElement;
+			expect(menu?.getAttribute("aria-haspopup")).toBe("menu");
+			expect(menu?.getAttribute("title")).toBe(`More actions for ${name}`);
+			expect(menu?.classList.contains("size-6!")).toBe(true);
+			expect(menu?.classList.contains("shrink-0")).toBe(true);
+			expect(menu?.classList.contains("hover:bg-surface-3")).toBe(true);
+			expect(menu?.querySelector("svg")?.getAttribute("width")).toBe("16");
+			expect(menu?.querySelectorAll("svg circle")).toHaveLength(3);
+			// The title, the Open link, and the menu share one wrapping row in both sections.
+			expect(row?.querySelector("h3")).not.toBeNull();
+			expect(row?.querySelector("a")).not.toBeNull();
+			expect(row?.querySelectorAll("button")).toHaveLength(1);
+			return row;
+		});
+		expect(rows[0]?.className).toBe(rows[1]?.className);
+		expect(rows[0]?.classList.contains("flex-wrap")).toBe(true);
+	});
+
+	it("does not show failed checks from a replaced pull request", async () => {
+		await render({ ...card, pullRequestLink: { ...card.pullRequestLink, linkId: "replacement", number: 483 } });
+		const summary = container.querySelector("summary");
+		expect(summary?.textContent).toContain("PR #483 · SDP-5455");
+		expect(summary?.textContent).not.toContain("Checks failed");
+	});
+});

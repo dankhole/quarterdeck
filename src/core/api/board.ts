@@ -14,7 +14,7 @@ import {
 	runtimeTaskImageRefSchema,
 } from "./shared.js";
 
-export { TASK_CARD_COLORS, taskColorSeed } from "../task-card-colors.js";
+export { resolveTaskCardColor, TASK_CARD_COLORS, taskColorSeed } from "../task-card-colors.js";
 
 const runtimeAgentModelIdSchema = z
 	.string()

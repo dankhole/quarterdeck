@@ -1,4 +1,4 @@
-import { act, useState } from "react";
+import { act, type ReactNode, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SourceEditorProps } from "@/components/editor/source-editor";
@@ -35,11 +35,14 @@ vi.mock("@/components/git/panels/file-browser-tree-panel", () => ({
 	FileBrowserTreePanel: ({
 		files,
 		onSelectPath,
+		treeToggle,
 	}: {
 		files: string[] | null;
 		onSelectPath: (path: string) => void;
+		treeToggle?: ReactNode;
 	}) => (
 		<nav aria-label="File tree">
+			{treeToggle}
 			{files?.length === 0 ? "No files" : null}
 			{files?.map((path) => (
 				<button type="button" key={path} onClick={() => onSelectPath(path)}>
@@ -190,6 +193,28 @@ describe("FilesView", () => {
 		if (!match) throw new Error(`Missing button: ${text}`);
 		return match;
 	}
+
+	it("moves the tree toggle into the editor when hidden and restores focus on each move", async () => {
+		await act(async () =>
+			root.render(
+				<TooltipProvider>
+					<Harness />
+				</TooltipProvider>,
+			),
+		);
+		const tree = container.querySelector('[aria-label="File tree"]');
+		const hide = tree?.querySelector<HTMLButtonElement>('button[aria-label="Hide file tree"]');
+		expect(hide).toBeInstanceOf(HTMLButtonElement);
+		await act(async () => hide?.click());
+		expect(container.querySelector('[aria-label="File tree"]')).toBeNull();
+		const show = container.querySelector<HTMLButtonElement>('button[aria-label="Show file tree"]');
+		expect(show).toBeInstanceOf(HTMLButtonElement);
+		expect(document.activeElement).toBe(show);
+		await act(async () => show?.click());
+		const restored = container.querySelector('[aria-label="File tree"] button[aria-label="Hide file tree"]');
+		expect(restored).not.toBeNull();
+		expect(document.activeElement).toBe(restored);
+	});
 
 	it("shows the listing error instead of No files and drops the error when switching scope", async () => {
 		vi.useFakeTimers();
@@ -418,7 +443,7 @@ describe("FilesView", () => {
 
 		await act(async () => button("src/app.ts").click());
 		expect(container.querySelector("[data-editor-path]")?.getAttribute("data-read-only")).toBe("false");
-		const targetTab = container.querySelector(`span[title="${target.path}"]`)?.closest("button");
+		const targetTab = container.querySelector<HTMLButtonElement>(`button[aria-label="${target.path}"]`);
 		expect(targetTab).not.toBeNull();
 		await act(async () => targetTab?.click());
 		expect(container.querySelector("[data-editor-path]")?.getAttribute("data-editor-path")).toBe(target.path);

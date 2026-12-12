@@ -1,7 +1,8 @@
 import { ArrowLeft } from "lucide-react";
+import { topBarIconClass } from "@/components/app/top-bar-control-styles";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
-import { Tooltip } from "@/components/ui/tooltip";
+import { useCardListDisplay } from "@/theme/card-list-display";
 import { formatPathForDisplay } from "@/utils/path-display";
 
 function getProjectPathLabel(path: string): string {
@@ -25,7 +26,10 @@ export function TopBarScopeSection({
 	runtimeHint,
 	onOpenSettings,
 	hideProjectDependentActions,
-	branchPillSlot,
+	repositorySlot,
+	condenseContext,
+	minimal,
+	baseRefDescription,
 }: {
 	onBack?: () => void;
 	scopeType: "home" | "task" | "branch_view";
@@ -37,51 +41,80 @@ export function TopBarScopeSection({
 	runtimeHint?: string;
 	onOpenSettings?: () => void;
 	hideProjectDependentActions: boolean;
-	branchPillSlot?: React.ReactNode;
+	repositorySlot?: React.ReactNode;
+	condenseContext: boolean;
+	minimal: boolean;
+	baseRefDescription?: string;
 }): React.ReactElement {
+	const { codeFontForNames } = useCardListDisplay();
 	const displayProjectPath = projectPath ? formatPathForDisplay(projectPath) : null;
 	const projectLabel = projectName ?? (displayProjectPath ? getProjectPathLabel(displayProjectPath) : null);
+	const hasTaskTitle = scopeType === "task" && Boolean(taskTitle);
+	const hideProjectLabel = condenseContext && hasTaskTitle;
+	const taskTooltip = hideProjectLabel
+		? [taskTitle, projectLabel, baseRefDescription].filter(Boolean).join(" — ")
+		: taskTitle;
 
 	return (
-		<div className="flex flex-nowrap items-center h-10 flex-1 min-w-0 overflow-hidden gap-1.5">
+		<div
+			className={cn(
+				"relative flex min-w-0 flex-1 items-center gap-1.5 @max-[62.5rem]/top-bar:gap-0.5",
+				scopeType !== "home" &&
+					"before:pointer-events-none before:absolute before:inset-y-1 before:-left-1.5 before:w-0.5 before:rounded-full",
+				scopeType === "task" && "before:bg-accent",
+				scopeType === "branch_view" && "before:bg-status-purple",
+			)}
+		>
 			{onBack ? (
-				<div className="flex items-center shrink-0 overflow-visible">
-					<Button
-						variant="ghost"
-						size="sm"
-						icon={<ArrowLeft size={16} />}
-						onClick={onBack}
-						aria-label="Back to board"
-						className="mr-1 shrink-0"
-					/>
-				</div>
+				<Button
+					variant="ghost"
+					size="sm"
+					icon={<ArrowLeft size={16} />}
+					onClick={onBack}
+					aria-label="Back to board"
+					title="Back to board"
+					className={topBarIconClass}
+				/>
 			) : null}
-			{scopeType === "task" && taskTitle ? (
-				<Tooltip side="bottom" content="Task name">
-					<span className="inline-flex items-center shrink min-w-0 mr-1.5 text-xs">
-						<span className="text-accent truncate max-w-[200px]">{taskTitle}</span>
-					</span>
-				</Tooltip>
+			{hasTaskTitle ? (
+				<span
+					className={cn(
+						"min-w-0 max-w-[300px] truncate text-[13.5px] font-medium text-accent-hover @min-[1100px]/top-bar:shrink-[0.03]",
+						!minimal && "min-w-[72px]",
+					)}
+					title={taskTooltip ?? undefined}
+				>
+					{taskTitle}
+				</span>
 			) : null}
-			{isProjectPathLoading ? (
+			{hideProjectLabel ? null : isProjectPathLoading ? (
 				<span
 					className="kb-skeleton inline-block"
 					style={{ height: 14, width: 320, borderRadius: 3 }}
 					aria-hidden
 				/>
 			) : projectLabel ? (
-				<div className="shrink min-w-0 max-w-[240px] overflow-hidden">
-					<span
-						className="font-mono truncate block w-full min-w-0 text-xs max-w-full text-text-secondary"
-						title={projectPath}
-						data-testid="project-path"
-					>
-						{projectLabel}
-					</span>
-				</div>
+				<span
+					className={cn(
+						"min-w-0 shrink-[4] truncate",
+						scopeType === "task" && "min-w-10",
+						codeFontForNames
+							? "font-mono text-xs text-text-secondary"
+							: scopeType === "task"
+								? "text-[13px] text-text-secondary"
+								: "text-sm font-medium text-text-primary",
+					)}
+					title={projectPath && projectPath !== projectLabel ? `${projectLabel} — ${projectPath}` : projectLabel}
+					data-testid="project-path"
+				>
+					{projectLabel}
+				</span>
 			) : null}
 			{!hideProjectDependentActions && projectHint ? (
-				<span className="kb-navbar-tag inline-flex items-center rounded border border-border bg-surface-2 px-1.5 py-0.5 text-xs text-text-secondary">
+				<span
+					className="max-w-48 min-w-0 shrink-[12] truncate rounded-md border border-border px-1.5 py-0.5 text-xs text-text-secondary"
+					title={projectHint}
+				>
 					{projectHint}
 				</span>
 			) : null}
@@ -90,26 +123,21 @@ export function TopBarScopeSection({
 					<button
 						type="button"
 						onClick={onOpenSettings}
-						className="kb-navbar-tag inline-flex items-center rounded border border-status-orange/30 bg-status-orange/10 px-1.5 py-0.5 text-xs text-status-orange transition-colors hover:bg-status-orange/15 focus:outline-none focus:ring-2 focus:ring-border-focus focus:ring-offset-0"
+						className="h-7 min-w-7 max-w-48 shrink-[12] truncate rounded-md border border-status-orange/30 px-1.5 text-xs text-status-orange hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
+						title={runtimeHint}
 					>
 						{runtimeHint}
 					</button>
 				) : (
-					<span className="kb-navbar-tag inline-flex items-center rounded border border-status-orange/30 bg-status-orange/10 px-1.5 py-0.5 text-xs text-status-orange">
+					<span
+						className="max-w-48 min-w-0 shrink-[12] truncate rounded-md border border-status-orange/30 px-1.5 py-0.5 text-xs text-status-orange"
+						title={runtimeHint}
+					>
 						{runtimeHint}
 					</span>
 				)
 			) : null}
-			{!hideProjectDependentActions && branchPillSlot ? branchPillSlot : null}
+			{repositorySlot}
 		</div>
-	);
-}
-
-export function getTopBarScopeBorderClass(scopeType: "home" | "task" | "branch_view"): string {
-	return cn(
-		"border-l-3",
-		scopeType === "home" && "border-l-text-secondary",
-		scopeType === "task" && "border-l-accent",
-		scopeType === "branch_view" && "border-l-status-purple",
 	);
 }

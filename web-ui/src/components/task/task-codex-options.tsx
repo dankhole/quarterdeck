@@ -57,9 +57,9 @@ export function TaskCodexOptions({
 					portalContainer={resolvedPortalContainer}
 				/>
 			</div>
-			{isLoading ? <p className="text-[11px] text-text-secondary">Loading Codex models…</p> : null}
+			{isLoading ? <p className="kb-meta-text text-xs">Loading Codex models…</p> : null}
 			{isError || (!isLoading && data && models.length === 0) ? (
-				<p role="status" className="text-[11px] text-text-secondary">
+				<p role="status" className="kb-meta-text text-xs">
 					Model choices are unavailable. You can still start with Codex default.
 				</p>
 			) : null}

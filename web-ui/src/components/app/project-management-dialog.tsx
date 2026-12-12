@@ -93,7 +93,7 @@ export function ProjectManagementDialog({ management }: { management: UseProject
 						</p>
 					) : null}
 					{error ? (
-						<p id={errorId} role="alert" className="text-sm text-status-red">
+						<p id={errorId} role="alert" className="text-sm text-readable-status-red">
 							{error}
 						</p>
 					) : null}

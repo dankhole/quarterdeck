@@ -1,19 +1,18 @@
 import type { RuntimeProjectSummary } from "@runtime-contract";
-import type { InboxEntry } from "@/hooks/inbox/inbox-types";
+import type { AllTasksEntry } from "@/hooks/inbox/all-tasks-projection";
 import { findCardSelection } from "@/state/board-state";
-import type { BoardCard, BoardData, ReviewTaskWorktreeSnapshot } from "@/types";
+import type { BoardCard, BoardData } from "@/types";
 
 export interface TaskNavigationTarget {
 	projectId: string | null;
 	taskId: string | null;
 	taskCreatedAt?: number;
-	destination: "terminal" | "review";
 }
 
 export interface TaskNavigationContext {
 	enabled: boolean;
 	taskDraftCount: number;
-	projects: readonly Pick<RuntimeProjectSummary, "id" | "availability" | "folderOnly">[];
+	projects: readonly Pick<RuntimeProjectSummary, "id" | "availability">[];
 	currentProjectId: string | null;
 	navigationProjectId: string | null;
 	boardProjectId: string | null;
@@ -21,18 +20,18 @@ export interface TaskNavigationContext {
 	board: BoardData;
 }
 
-export type TaskNavigationSource = "inbox" | "notification";
+export type TaskNavigationSource = "all-tasks" | "next-waiting-agent" | "notification";
 
 export type TaskNavigationDecision =
 	| { kind: "refuse"; message?: string }
 	| { kind: "wait" | "board" }
 	| { kind: "project"; projectId: string }
-	| { kind: "task"; card: BoardCard; folderOnly: boolean };
+	| { kind: "task"; card: BoardCard };
 
 export function resolveTaskNavigationTarget(
 	target: TaskNavigationTarget,
 	context: TaskNavigationContext,
-	source: TaskNavigationSource = "inbox",
+	source: TaskNavigationSource,
 ): TaskNavigationDecision {
 	if (!context.enabled) return { kind: "refuse" };
 	if (context.taskDraftCount > 0) {
@@ -68,13 +67,13 @@ export function resolveTaskNavigationTarget(
 			? { kind: "board" }
 			: { kind: "refuse", message: "That task is no longer available" };
 	}
-	return { kind: "task", card: selection.card, folderOnly: project.folderOnly === true };
+	return { kind: "task", card: selection.card };
 }
 
-type WaitingTaskIdentity = Pick<InboxEntry, "projectId" | "taskId" | "taskCreatedAt">;
+type WaitingTaskIdentity = Pick<AllTasksEntry, "projectId" | "taskId" | "taskCreatedAt">;
 
 /** Entries arrive oldest first; skip unavailable projects and the exact selected task. */
-export function pickNextWaitingAgent<Entry extends WaitingTaskIdentity & Pick<InboxEntry, "projectUnavailable">>(
+export function pickNextWaitingAgent<Entry extends WaitingTaskIdentity & Pick<AllTasksEntry, "projectUnavailable">>(
 	entries: readonly Entry[],
 	selected: WaitingTaskIdentity | null,
 ): Entry | null {
@@ -87,42 +86,4 @@ export function pickNextWaitingAgent<Entry extends WaitingTaskIdentity & Pick<In
 					entry.taskCreatedAt !== selected.taskCreatedAt),
 		) ?? null
 	);
-}
-
-export const TASK_REVIEW_WAIT_MS = 3_000;
-
-export function resolveTaskReviewDestination(
-	snapshot: Pick<ReviewTaskWorktreeSnapshot, "changedFiles" | "hasUnmergedChanges"> | null,
-	timedOut: boolean,
-): "wait" | "uncommitted" | "compare" | "terminal" {
-	if ((snapshot?.changedFiles ?? 0) > 0) return "uncommitted";
-	// A partial snapshot does not yet tell us whether Uncommitted should take precedence.
-	if (snapshot?.changedFiles != null && snapshot.hasUnmergedChanges !== null)
-		return snapshot.hasUnmergedChanges ? "compare" : "terminal";
-	if (!timedOut) return "wait";
-	return snapshot?.hasUnmergedChanges ? "compare" : "terminal";
-}
-
-export type TaskReviewNavigation =
-	| { kind: "wait" | "terminal" | "uncommitted" }
-	| { kind: "compare"; sourceRef: string; targetRef: string };
-
-export function resolveTaskReviewNavigation(input: {
-	projectId: string | null;
-	card: BoardCard;
-	folderOnly: boolean;
-	worktreeProjectId: string | null;
-	worktreeSnapshot: ReviewTaskWorktreeSnapshot | null;
-	timedOut: boolean;
-}): TaskReviewNavigation {
-	if (input.folderOnly) return { kind: "terminal" };
-	const { card, worktreeSnapshot } = input;
-	const snapshot =
-		input.worktreeProjectId === input.projectId &&
-		worktreeSnapshot?.taskId === card.id &&
-		(worktreeSnapshot.baseRef === undefined || worktreeSnapshot.baseRef === card.baseRef)
-			? worktreeSnapshot
-			: null;
-	const kind = resolveTaskReviewDestination(snapshot, input.timedOut);
-	return kind === "compare" ? { kind, sourceRef: snapshot?.branch ?? "HEAD", targetRef: card.baseRef } : { kind };
 }

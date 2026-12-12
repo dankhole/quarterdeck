@@ -5,7 +5,7 @@
 	grid-template-columns: 2rem minmax(0, 1fr);
 	gap: 8px;
 	padding: 1px 2px 1px 0;
-	line-height: 1.6;
+	line-height: 1.7;
 	font-size: 12px;
 	cursor: default;
 }
@@ -14,15 +14,12 @@
 	background: var(--color-surface-2);
 }
 
-.kb-diff-row-added:hover {
-	background: color-mix(in srgb, var(--diff-add-tint, var(--color-status-green)) 25%, transparent);
-}
-
-.kb-diff-row-removed:hover {
-	background: color-mix(in srgb, var(--diff-remove-tint, var(--color-status-red)) 25%, transparent);
+.kb-diff-addition-text {
+	color: color-mix(in srgb, var(--color-status-green) 42%, var(--color-text-primary));
 }
 
 .kb-diff-line-number {
+	color: color-mix(in srgb, var(--color-text-secondary) 40%, var(--color-text-primary));
 	position: relative;
 	text-align: right;
 	user-select: none;
@@ -69,20 +66,23 @@
 	background: var(--color-surface-2);
 }
 
-.kb-diff-row-commented.kb-diff-row-added {
-	background: color-mix(in srgb, var(--diff-add-tint, var(--color-status-green)) 25%, transparent);
+.kb-diff-row-added,
+.kb-diff-segment-added {
+	--diff-pigment: var(--diff-add-tint);
 }
 
-.kb-diff-row-commented.kb-diff-row-removed {
-	background: color-mix(in srgb, var(--diff-remove-tint, var(--color-status-red)) 25%, transparent);
+.kb-diff-row-removed,
+.kb-diff-segment-removed {
+	--diff-pigment: var(--diff-remove-tint);
 }
 
-.kb-diff-row-added {
-	background: color-mix(in srgb, var(--diff-add-tint, var(--color-status-green)) 15%, transparent);
-}
-
-.kb-diff-row-removed {
-	background: color-mix(in srgb, var(--diff-remove-tint, var(--color-status-red)) 15%, transparent);
+.kb-diff-row:is(.kb-diff-row-added, .kb-diff-row-removed) {
+	/* Lift only syntax inks that need more contrast on tinted rows and word highlights. */
+	--editor-comment-ink-strength: var(--diff-comment-ink-strength);
+	--editor-keyword-ink-strength: var(--diff-keyword-ink-strength);
+	--editor-detail-ink-strength: var(--diff-detail-ink-strength);
+	--diff-symbol-fill: color-mix(in srgb, var(--color-accent) 4%, transparent);
+	background: color-mix(in srgb, var(--diff-pigment) var(--diff-row-tint-strength, 25%), transparent);
 }
 
 .kb-diff-row-context {
@@ -105,19 +105,11 @@
 	background: transparent;
 }
 
-.kb-diff-row-noncommentable.kb-diff-row-added:hover {
-	background: color-mix(in srgb, var(--diff-add-tint, var(--color-status-green)) 20%, transparent);
-}
-
-.kb-diff-row-noncommentable.kb-diff-row-removed:hover {
-	background: color-mix(in srgb, var(--diff-remove-tint, var(--color-status-red)) 20%, transparent);
-}
-
 /* -- Split diff -- */
 
 .kb-diff-split-grid-shell {
 	position: relative;
-	background: var(--color-surface-1);
+	background: var(--color-editor);
 }
 
 .kb-diff-split-grid-backgrounds {
@@ -129,20 +121,8 @@
 }
 
 .kb-diff-split-grid-background-column {
-	--diff-stripe: color-mix(in srgb, var(--color-text-tertiary) 18%, transparent);
-	background-color: color-mix(in srgb, var(--color-text-tertiary) 6%, transparent);
-	background-image: linear-gradient(
-		135deg,
-		var(--diff-stripe) 25%,
-		transparent 25%,
-		transparent 50%,
-		var(--diff-stripe) 50%,
-		var(--diff-stripe) 75%,
-		transparent 75%,
-		transparent
-	);
-	background-size: 12px 12px;
-	background-position: 0 0;
+	--diff-stripe: color-mix(in srgb, var(--color-text-tertiary) 11.3%, transparent);
+	background-image: repeating-linear-gradient(135deg, var(--diff-stripe) 0 6px, transparent 6px 12px);
 }
 
 .kb-diff-split-grid-background-column-right {
@@ -152,6 +132,11 @@
 .kb-diff-split-grid-content {
 	position: relative;
 	z-index: 1;
+}
+
+/* The action spans both sides, not the hatched gaps beneath them. */
+.kb-diff-split-grid-content .kb-diff-hunk-action {
+	background-color: var(--color-editor);
 }
 
 .kb-diff-split-grid-row {
@@ -169,7 +154,7 @@
 }
 
 .kb-diff-split-cell-filled {
-	background: var(--color-surface-1);
+	background: var(--color-editor);
 }
 
 .kb-diff-split-cell-placeholder {
@@ -178,19 +163,15 @@
 
 /* -- Inline segments -- */
 
-.kb-diff-segment-added {
-	background: color-mix(in srgb, var(--diff-add-tint, var(--color-status-green)) 30%, transparent);
-	border-radius: 2px;
-}
-
-.kb-diff-segment-removed {
-	background: color-mix(in srgb, var(--diff-remove-tint, var(--color-status-red)) 30%, transparent);
+:is(.kb-diff-segment-added, .kb-diff-segment-removed) {
+	background: color-mix(in srgb, var(--diff-pigment) var(--diff-word-tint-strength, 8%), transparent);
 	border-radius: 2px;
 }
 
 /* -- Diff text -- */
 
 .kb-diff-text {
+	color: var(--color-text-primary);
 	min-width: 0;
 	white-space: pre-wrap;
 	word-break: break-word;
@@ -241,7 +222,7 @@
 	gap: 8px;
 	padding: 8px 12px;
 	border-top: 1px solid var(--color-border);
-	background: var(--color-surface-1);
+	background: var(--color-chrome);
 }
 
 .kb-diff-comments-count {
@@ -254,18 +235,8 @@
 	cursor: default;
 }
 
-.kb-diff-readonly .kb-diff-row:hover {
+.kb-diff-readonly .kb-diff-row:not(.kb-diff-row-added, .kb-diff-row-removed):hover {
 	background: inherit;
-}
-
-.kb-diff-readonly .kb-diff-row-added,
-.kb-diff-readonly .kb-diff-row-added:hover {
-	background: color-mix(in srgb, var(--diff-add-tint, var(--color-status-green)) 15%, transparent);
-}
-
-.kb-diff-readonly .kb-diff-row-removed,
-.kb-diff-readonly .kb-diff-row-removed:hover {
-	background: color-mix(in srgb, var(--diff-remove-tint, var(--color-status-red)) 15%, transparent);
 }
 
 .kb-diff-readonly .kb-diff-row-context,

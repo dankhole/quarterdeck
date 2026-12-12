@@ -13,9 +13,37 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import type { CardDetailViewLayoutState, CardDetailViewRepositoryState } from "@/hooks/board/use-card-detail-view";
 import type { UseBranchActionsResult } from "@/hooks/git/use-branch-actions";
 import type { UseFileBrowserDataResult } from "@/hooks/git/use-file-browser-data";
+import { resolveTaskTerminalControl, useGitTerminalPin } from "@/hooks/terminal/task-terminal-control";
+import { taskWorkspaceScopeKey } from "@/hooks/terminal/task-workspace-tabs";
 import type { RuntimeConfigResponse } from "@/runtime/types";
 import { createTestRuntimeConfigResponse } from "@/test-utils/runtime-config-factory";
 import type { BoardCard, BoardColumn, CardSelection } from "@/types";
+
+function TestTerminalToggle({
+	scope,
+	mainView,
+	panelOpen,
+	togglePanel,
+	openTerminalView,
+}: {
+	scope: string;
+	mainView: TaskDetailLayoutProps["mainView"];
+	panelOpen: boolean;
+	togglePanel: () => void;
+	openTerminalView: () => void;
+}) {
+	const gitPin = useGitTerminalPin(scope);
+	const control = resolveTaskTerminalControl({ mainView, panelOpen, gitPin, togglePanel, openTerminalView });
+	return (
+		<button
+			type="button"
+			data-terminal-toggle
+			data-registered-pin={Boolean(gitPin)}
+			aria-label={control.visible ? "Hide shell" : "Open terminal"}
+			onClick={control.toggle}
+		/>
+	);
+}
 
 const mockProjectRuntime = vi.hoisted(() => ({ config: null as RuntimeConfigResponse | null }));
 
@@ -81,7 +109,11 @@ vi.mock("@/components/task/task-detail-terminal-surface", () => ({
 		placement?: string;
 		terminalProps: TaskDetailTerminalProps;
 	}) => (
-		<div data-testid="terminal-view" data-placement={placement}>
+		<div
+			data-testid="terminal-view"
+			data-placement={placement}
+			data-workspace-open={terminalProps.bottomTerminalOpen}
+		>
 			{terminalProps.workspace.activeTab}
 		</div>
 	),
@@ -244,8 +276,6 @@ function createRepositoryState(): CardDetailViewRepositoryState {
 		onToggleGitHistory: () => {},
 		pendingCompareNavigation: null,
 		onCompareNavigationConsumed: () => {},
-		pendingUncommittedNavigation: false,
-		onUncommittedNavigationConsumed: () => {},
 		onOpenGitCompare: () => {},
 		pendingFileNavigation: null,
 		onFileNavigationConsumed: () => {},
@@ -347,8 +377,10 @@ describe("TaskDetailRepositorySurface", () => {
 		);
 	});
 
-	it("moves the one selected terminal between Git and the main view without replacing the review", async () => {
+	it("reveals the Git pin from the top bar and moves the same viewer without replacing the review", async () => {
 		const selection = createSelection();
+		const togglePanel = vi.fn();
+		const openTerminalView = vi.fn();
 		const terminalProps: TaskDetailTerminalProps = {
 			workspace: {
 				activeTab: "agent",
@@ -383,8 +415,15 @@ describe("TaskDetailRepositorySurface", () => {
 							layoutProps={{
 								mainView,
 								sidebar: null,
-								topBar: null,
-								onOpenInboxEntry: vi.fn(() => true),
+								topBar: (
+									<TestTerminalToggle
+										scope={taskWorkspaceScopeKey("project-1", selection.card.id, createdAt)}
+										mainView={mainView}
+										panelOpen={activeTab !== "agent"}
+										togglePanel={togglePanel}
+										openTerminalView={openTerminalView}
+									/>
+								),
 								sidePanelRatio: 0.25,
 								setSidePanelRatio: vi.fn(),
 							}}
@@ -397,7 +436,11 @@ describe("TaskDetailRepositorySurface", () => {
 								onSessionSummary: vi.fn(),
 								onResumeSession: vi.fn(),
 							}}
-							terminalProps={{ ...terminalProps, workspace: { ...terminalProps.workspace, activeTab } }}
+							terminalProps={{
+								...terminalProps,
+								bottomTerminalOpen: activeTab !== "agent",
+								workspace: { ...terminalProps.workspace, activeTab },
+							}}
 						/>
 					</TooltipProvider>,
 				),
@@ -406,13 +449,18 @@ describe("TaskDetailRepositorySurface", () => {
 		const git = () => container.querySelector<HTMLElement>('[data-testid="git-view"]');
 		const terminals = () => container.querySelectorAll<HTMLElement>('[data-testid="terminal-view"]');
 		const pin = () => container.querySelector<HTMLButtonElement>('[aria-label="Pin terminal in Git"]');
+		const toggle = () => container.querySelector<HTMLButtonElement>("[data-terminal-toggle]");
 
-		await render("git");
+		await render("git", "command:dev");
 		const review = git();
 		expect(review).not.toBeNull();
 		expect(terminals()).toHaveLength(0);
-		await act(async () => pin()?.click());
+		expect(toggle()?.getAttribute("aria-label")).toBe("Open terminal");
+		await act(async () => toggle()?.click());
 		expect(pin()?.getAttribute("aria-pressed")).toBe("true");
+		expect(toggle()?.getAttribute("aria-label")).toBe("Hide shell");
+		expect(togglePanel).not.toHaveBeenCalled();
+		expect(openTerminalView).not.toHaveBeenCalled();
 		const viewer = terminals()[0];
 		expect(viewer?.dataset.placement).toBe("git");
 		for (const activeTab of ["agent", "command:dev", "command:test"]) {
@@ -421,9 +469,11 @@ describe("TaskDetailRepositorySurface", () => {
 			expect(terminals()).toHaveLength(1);
 			expect(terminals()[0]).toBe(viewer);
 			expect(viewer?.textContent).toBe(activeTab);
+			expect(viewer?.dataset.workspaceOpen).toBe(String(activeTab !== "agent"));
 		}
 		await render("terminal", "command:test");
 		expect(review?.closest('[style*="display: none"]')).not.toBeNull();
+		expect(toggle()?.dataset.registeredPin).toBe("false");
 		expect(terminals()).toHaveLength(1);
 		expect(terminals()[0]).toBe(viewer);
 		expect(viewer?.dataset.placement).toBe("main");
@@ -440,6 +490,68 @@ describe("TaskDetailRepositorySurface", () => {
 		expect(pin()?.getAttribute("aria-pressed")).toBe("false");
 		expect(git()).not.toBe(review);
 		expect(terminals()).toHaveLength(0);
+	});
+
+	it("publishes a stable Git pin, so an ancestor subscriber does not re-render it in a loop", async () => {
+		const selection = createSelection();
+		const scope = taskWorkspaceScopeKey("project-1", selection.card.id, selection.card.createdAt);
+		let ancestorRenders = 0;
+		// Mirrors App-level subscribers: each ancestor render passes fresh props down.
+		function AncestorSubscriber() {
+			useGitTerminalPin(scope);
+			ancestorRenders += 1;
+			return (
+				<TaskDetailMainContent
+					selection={{ ...selection }}
+					currentProjectId="project-1"
+					sessionSummary={null}
+					layoutState={createLayoutState()}
+					layoutProps={{
+						mainView: "git",
+						sidebar: null,
+						topBar: null,
+						sidePanelRatio: 0.25,
+						setSidePanelRatio: vi.fn(),
+					}}
+					repositoryState={createRepositoryState()}
+					repositoryProps={createRepositoryProps()}
+					terminalState={{
+						isTaskTerminalEnabled: true,
+						isSessionProcessless: false,
+						pendingSessionLabel: null,
+						onSessionSummary: vi.fn(),
+						onResumeSession: vi.fn(),
+					}}
+					terminalProps={{
+						workspace: {
+							activeTab: "agent",
+							tabs: [],
+							configuredCommands: [],
+							canAddShell: false,
+							selectTab: vi.fn(),
+							saveShell: () => null,
+							removeShell: vi.fn(),
+							startTab: vi.fn(),
+							stopTab: vi.fn(),
+							runShortcut: vi.fn(async () => {}),
+						},
+						bottomTerminalOpen: false,
+						bottomTerminalTaskId: null,
+						bottomTerminalSummary: null,
+						onBottomTerminalClose: vi.fn(),
+					}}
+				/>
+			);
+		}
+		await act(async () =>
+			root.render(
+				<TooltipProvider>
+					<AncestorSubscriber />
+				</TooltipProvider>,
+			),
+		);
+		expect(container.querySelector('[aria-label="Pin terminal in Git"]')).not.toBeNull();
+		expect(ancestorRenders).toBeLessThan(5);
 	});
 
 	it.each([

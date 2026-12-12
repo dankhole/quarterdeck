@@ -37,10 +37,11 @@ export function SortableBoardCard({
 					{...listeners}
 					aria-label={`Move ${title}`}
 					title="Drag to move · Space and arrow keys to move with keyboard"
-					className="touch-none cursor-grab rounded p-1 text-text-tertiary hover:text-text-primary focus-visible:outline-2 focus-visible:outline-accent"
+					className="inline-grid size-6 cursor-grab touch-none place-items-center rounded-md text-card-icon hover:bg-surface-3 hover:text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus"
 					onClick={(event) => event.stopPropagation()}
+					onDoubleClick={(event) => event.stopPropagation()}
 				>
-					<GripVertical size={14} />
+					<GripVertical size={14} aria-hidden="true" />
 				</button>
 			),
 		[dragDisabled, title, setActivatorNodeRef, attributes, listeners],

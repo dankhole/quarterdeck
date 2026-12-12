@@ -204,10 +204,9 @@ export function useTaskWorkspaceTabs({
 				return;
 			}
 			setView((previous) => ({ ...previous, activeTab: tabKey }));
-			if (tabKey === LEGACY_SHELL_TAB) openLegacyShell();
-			else showWorkspace();
+			showWorkspace();
 		},
-		[activeTab, hideWorkspace, openLegacyShell, scope, showWorkspace],
+		[activeTab, hideWorkspace, scope, showWorkspace],
 	);
 	const saveShell = useCallback(
 		(name: string, id?: string): string | null => {
@@ -240,19 +239,23 @@ export function useTaskWorkspaceTabs({
 			try {
 				editTaskShellTabs(scope.key, (previous) => previous.filter((definition) => definition.id !== id));
 				setView((previous) => ({ ...previous, activeTab: LEGACY_SHELL_TAB }));
-				hideWorkspace();
 			} catch (error) {
 				notifyError(toErrorMessage(error));
 			}
 		},
-		[hideWorkspace, scope, tabs],
+		[scope, tabs],
 	);
 	const startTab = useCallback(
 		(key: string) => {
+			if (!scope || scope !== currentScope.current) return;
+			if (key === LEGACY_SHELL_TAB) {
+				openLegacyShell();
+				return;
+			}
 			const tab = tabs.find((tab) => taskWorkspaceTabKey(tab.kind, tab.id) === key);
 			if (tab && !tab.orphaned && tab.summary?.pid == null) void runAction(tab);
 		},
-		[runAction, tabs],
+		[openLegacyShell, runAction, scope, tabs],
 	);
 	const stopTab = useCallback(
 		(key: string, sessionInstanceId: string) => {

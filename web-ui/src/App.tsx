@@ -6,6 +6,7 @@ import { UiPreferencesBoundary } from "@/providers/ui-preferences-boundary";
 import { CONFIG_DEFAULTS } from "@runtime-config-defaults";
 import type { ReactElement, SetStateAction } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AllTasksPanel } from "@/components/all-tasks/all-tasks-panel";
 import { AppDialogs, ConnectedTopBar, HomeView, ProjectNavigationPanel } from "@/components/app";
 import { AppRuntimeBoundary } from "@/components/app/app-runtime-boundary";
 import { GitHistoryView } from "@/components/git";
@@ -26,10 +27,10 @@ import { useProjectUiState } from "@/hooks/project";
 import type { ProjectBoardSessionsState } from "@/hooks/project/project-sync";
 import { useShortcutActions } from "@/hooks/settings";
 import { useTerminalConfigSync } from "@/hooks/terminal";
+import { AllTasksProvider, useAllTasksContext } from "@/providers/all-tasks-provider";
 import { BoardProvider, useBoardContext } from "@/providers/board-provider";
 import { DialogProvider, useDialogContext } from "@/providers/dialog-provider";
 import { GitProvider, useGitContext } from "@/providers/git-provider";
-import { InboxProvider, useInboxContext } from "@/providers/inbox-provider";
 import { InteractionsProvider, useInteractionsContext } from "@/providers/interactions-provider";
 import {
 	ProjectProvider,
@@ -44,6 +45,7 @@ import { TaskEditorProvider, useTaskEditorContext } from "@/providers/task-edito
 import { TerminalProvider, useTerminalContext } from "@/providers/terminal-provider";
 import { LayoutCustomizationsProvider, useLayoutResetEffect } from "@/resize/layout-customizations";
 import { ResizeHandle } from "@/resize/resize-handle";
+import { sidePanelFlexBasis } from "@/resize/side-panel-width";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
 import { CardActionsProvider } from "@/state/card-actions-context";
 import {
@@ -132,12 +134,12 @@ function AppInner(): ReactElement {
 								<TerminalProvider>
 									<InteractionsProvider>
 										<DialogProvider>
-											<InboxProvider>
+											<AllTasksProvider>
 												<AppContent
 													searchOverlayResetRef={searchOverlayResetRef}
 													taskNavigation={taskNavigation}
 												/>
-											</InboxProvider>
+											</AllTasksProvider>
 										</DialogProvider>
 									</InteractionsProvider>
 								</TerminalProvider>
@@ -171,7 +173,7 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 	const terminal = useTerminalContext();
 	const interactions = useInteractionsContext();
 	const dialog = useDialogContext();
-	const { attentionCount, hasUrgent } = useInboxContext();
+	const { attentionCount, unreadReviewCount, hasUrgent, unreadReviewsByProject } = useAllTasksContext();
 
 	useEffect(() => {
 		updateBrowserSnapshotContext({ activeTaskId: selectedTaskId });
@@ -294,6 +296,7 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 		handleCardSelectWithFocus,
 		handleCardDoubleClick,
 		handleOpenTaskTerminal,
+		autoFocusAgent,
 		handleBack,
 		projectsBadgeColor,
 		tasksBadgeColor,
@@ -308,9 +311,8 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 		interactions,
 	});
 
-	const { isDesktopTransitionFrozen, handleOpenInboxEntry } = useAppTaskNavigation({
+	const { isDesktopTransitionFrozen, handleOpenAllTasksEntry, handleRestartAllTasksEntry } = useAppTaskNavigation({
 		taskNavigation,
-		worktreeSnapshot: selectedTaskWorktreeSnapshot,
 		handleMainViewChange,
 		handleCardSelectWithFocus,
 		handleOpenTaskTerminal,
@@ -358,6 +360,13 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 		handleSaveAndStartEditedTask,
 		handleOpenEditTask,
 	} = taskEditor;
+
+	const canCreateTaskFromAllTasks =
+		projectStream.hasReceivedSnapshot &&
+		projectNavigation.currentProjectId !== null &&
+		!isProjectUnavailable &&
+		!projectNavigation.isProjectSwitching &&
+		!projectNavigation.isRuntimeDisconnected;
 
 	const inlineTaskEditor =
 		editingTaskId && !isProjectUnavailable ? (
@@ -451,72 +460,59 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 							}
 							projectsBadgeColor={projectsBadgeColor}
 							tasksBadgeColor={selectedCard ? tasksBadgeColor : undefined}
-							inboxAttentionCount={attentionCount}
-							inboxHasUrgent={hasUrgent}
+							allTasksAttentionCount={attentionCount}
+							allTasksUnreadReviewCount={unreadReviewCount}
+							allTasksHasUrgent={hasUrgent}
 						/>
 
-						{!isProjectUnavailable && navigation.sidebar === "commit" && !selectedCard ? (
+						{navigation.sidebar === "all_tasks" ||
+						navigation.sidebar === "projects" ||
+						(navigation.sidebar !== null && !selectedCard) ? (
 							<>
 								<div
-									style={{
-										display: "flex",
-										flexDirection: "column",
-										flex: `0 0 ${homeSidePanelPercent}`,
-										minWidth: 0,
-										minHeight: 0,
-										overflow: "hidden",
-									}}
+									className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-panel"
+									style={{ flex: sidePanelFlexBasis(homeSidePanelPercent) }}
 								>
-									<CommitPanel
-										projectId={projectNavigation.currentProjectId ?? ""}
-										taskId={null}
-										baseRef={null}
-										navigateToFile={navigation.navigateToFile}
-									/>
+									{navigation.sidebar === "all_tasks" ? (
+										<AllTasksPanel
+											onCreateTask={canCreateTaskFromAllTasks ? handleOpenCreateTask : undefined}
+											onOpenEntry={handleOpenAllTasksEntry}
+											onRestartEntry={handleRestartAllTasksEntry}
+										/>
+									) : navigation.sidebar === "commit" && !isProjectUnavailable ? (
+										<CommitPanel
+											projectId={projectNavigation.currentProjectId ?? ""}
+											taskId={null}
+											baseRef={null}
+											navigateToFile={navigation.navigateToFile}
+										/>
+									) : (
+										<ProjectNavigationPanel
+											onCreateTask={handleOpenCreateTask}
+											projects={displayedProjects}
+											isLoadingProjects={isProjectListLoading}
+											currentProjectId={projectNavigation.navigationCurrentProjectId}
+											removingProjectId={projectNavigation.removingProjectId}
+											onSelectProject={projectNavigation.handleSelectProject}
+											onPreloadProject={projectNavigation.handlePreloadProject}
+											onRemoveProject={projectNavigation.handleRemoveProject}
+											organization={projectNavigation.organization}
+											onOrganization={projectNavigation.applyOrganization}
+											organizationDisabled={projectNavigation.isRuntimeDisconnected}
+											onAddProject={(groupId) => {
+												void projectNavigation.handleAddProject(groupId);
+											}}
+											needsInputByProject={projectNotifications.needsInputByProject}
+											errorByProject={projectNotifications.errorByProject}
+											unreadReviewsByProject={unreadReviewsByProject}
+										/>
+									)}
 								</div>
 								<ResizeHandle
 									orientation="vertical"
 									ariaLabel="Resize home side panel"
 									onMouseDown={handleHomeSidePanelSeparatorMouseDown}
-									className="z-10"
-								/>
-							</>
-						) : navigation.sidebar === "projects" || (navigation.sidebar !== null && !selectedCard) ? (
-							<>
-								<div
-									style={{
-										display: "flex",
-										flexDirection: "column",
-										flex: `0 0 ${homeSidePanelPercent}`,
-										minWidth: 0,
-										minHeight: 0,
-										overflow: "hidden",
-									}}
-								>
-									<ProjectNavigationPanel
-										onCreateTask={handleOpenCreateTask}
-										projects={displayedProjects}
-										isLoadingProjects={isProjectListLoading}
-										currentProjectId={projectNavigation.navigationCurrentProjectId}
-										removingProjectId={projectNavigation.removingProjectId}
-										onSelectProject={projectNavigation.handleSelectProject}
-										onPreloadProject={projectNavigation.handlePreloadProject}
-										onRemoveProject={projectNavigation.handleRemoveProject}
-										organization={projectNavigation.organization}
-										onOrganization={projectNavigation.applyOrganization}
-										organizationDisabled={projectNavigation.isRuntimeDisconnected}
-										onAddProject={(groupId) => {
-											void projectNavigation.handleAddProject(groupId);
-										}}
-										needsInputByProject={projectNotifications.needsInputByProject}
-										errorByProject={projectNotifications.errorByProject}
-									/>
-								</div>
-								<ResizeHandle
-									orientation="vertical"
-									ariaLabel="Resize home side panel"
-									onMouseDown={handleHomeSidePanelSeparatorMouseDown}
-									className="z-10"
+									className="z-10 [&>div:first-child]:bg-divider"
 								/>
 							</>
 						) : null}
@@ -533,7 +529,6 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 								mainView: navigation.mainView,
 								sidebar: navigation.sidebar,
 								topBar,
-								onOpenInboxEntry: handleOpenInboxEntry,
 								sidePanelRatio: navigation.sidePanelRatio,
 								setSidePanelRatio: navigation.setSidePanelRatio,
 							}}
@@ -576,11 +571,13 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 								onDeselectTask: handleBack,
 							}}
 							terminalProps={{
+								autoFocusAgent,
 								workspace: terminal.taskWorkspace,
 								bottomTerminalOpen: terminal.isDetailTerminalOpen,
 								bottomTerminalTaskId: terminal.detailTerminalTaskId,
 								bottomTerminalSummary: terminal.detailTerminalSummary,
 								bottomTerminalSubtitle: terminal.detailTerminalSubtitle,
+								projectRootPath: projectSync.projectPath,
 								onBottomTerminalClose: terminal.closeDetailTerminal,
 								onBottomTerminalTerminate: terminal.terminateDetailTerminal,
 								bottomTerminalAgentCommand: projectRuntime.agentCommand,
@@ -591,7 +588,6 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 					) : (
 						<HomeView
 							topBar={topBar}
-							onOpenInboxEntry={handleOpenInboxEntry}
 							onSelectTask={handleCardSelectWithFocus}
 							shouldShowProjectLoadingState={shouldShowProjectLoadingState}
 							editingTaskId={editingTaskId}

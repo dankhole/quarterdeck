@@ -1,7 +1,9 @@
 import * as Popover from "@radix-ui/react-popover";
 import { Gauge, X } from "lucide-react";
 import { useEffect, useId, useReducer, useState } from "react";
+import { topBarIconClass } from "@/components/app/top-bar-control-styles";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/components/ui/cn";
 import { Tooltip } from "@/components/ui/tooltip";
 import { type TaskUsageTarget, useTaskUsage } from "@/hooks/terminal/use-task-usage";
 import type { MainViewId } from "@/resize/use-card-detail-layout";
@@ -188,7 +190,7 @@ export function TaskUsageControl(props: TaskUsageControlProps) {
 						size="sm"
 						icon={<Gauge size={16} aria-hidden="true" />}
 						aria-label="Usage"
-						className="ml-0.5 aria-expanded:bg-surface-3 aria-expanded:text-text-primary max-[759px]:order-first"
+						className={cn(topBarIconClass, "aria-expanded:bg-surface-3 aria-expanded:text-text-primary")}
 					/>
 				</Popover.Trigger>
 			</Tooltip>

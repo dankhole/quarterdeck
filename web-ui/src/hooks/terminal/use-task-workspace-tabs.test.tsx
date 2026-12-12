@@ -2,13 +2,18 @@ import { getRuntimeTaskWorkspaceTerminalId } from "@runtime-contract";
 import { act, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AGENT_TAB, taskWorkspaceTabKey } from "@/hooks/terminal/task-workspace-tabs";
+import { AGENT_TAB, LEGACY_SHELL_TAB, taskWorkspaceTabKey } from "@/hooks/terminal/task-workspace-tabs";
 import { type UseTaskWorkspaceTabsResult, useTaskWorkspaceTabs } from "@/hooks/terminal/use-task-workspace-tabs";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
 import { createTestTaskSessionSummary } from "@/test-utils/task-session-factory";
 import type { CardSelection } from "@/types";
 
-const { start, stop, onSummary } = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn(), onSummary: vi.fn() }));
+const { start, stop, onSummary, openLegacyShell } = vi.hoisted(() => ({
+	start: vi.fn(),
+	stop: vi.fn(),
+	onSummary: vi.fn(),
+	openLegacyShell: vi.fn(),
+}));
 vi.mock("@/runtime/trpc-client", () => ({
 	getRuntimeTrpcClient: () => ({
 		runtime: { startShellSession: { mutate: start }, stopTaskSession: { mutate: stop } },
@@ -48,7 +53,7 @@ function Harness({
 		isWorkspaceOpen: open,
 		showWorkspace: () => setOpen(true),
 		hideWorkspace: () => setOpen(false),
-		openLegacyShell: () => setOpen(true),
+		openLegacyShell,
 		onSummary,
 	});
 	useEffect(() => receive(value), [receive, value]);
@@ -83,6 +88,7 @@ describe("task workspace terminals", () => {
 		start.mockReset();
 		stop.mockReset();
 		onSummary.mockReset();
+		openLegacyShell.mockReset();
 		node = document.createElement("div");
 		root = createRoot(node);
 	});
@@ -111,6 +117,21 @@ describe("task workspace terminals", () => {
 		expect(state.tabs[0]).toMatchObject({ id: tab.id, label: "Database logs", summary: null });
 		act(() => state.selectTab(taskWorkspaceTabKey("shell", tab.id)));
 		expect(start).not.toHaveBeenCalled();
+	});
+
+	it("selects the legacy shell without starting it and leaves the panel open when removing a named shell", async () => {
+		await render();
+		act(() => state.selectTab(LEGACY_SHELL_TAB));
+		expect(state.activeTab).toBe(LEGACY_SHELL_TAB);
+		expect(openLegacyShell).not.toHaveBeenCalled();
+		act(() => state.startTab(LEGACY_SHELL_TAB));
+		expect(openLegacyShell).toHaveBeenCalledOnce();
+		act(() => expect(state.saveShell("Scratch")).toBeNull());
+		act(() => state.removeShell(state.tabs[0]!.id));
+		expect(state.activeTab).toBe(LEGACY_SHELL_TAB);
+		expect(state.tabs).toHaveLength(0);
+		expect(start).not.toHaveBeenCalled();
+		expect(stop).not.toHaveBeenCalled();
 	});
 
 	it("uses only the saved command ID, selects a live command, and stops one exact launch", async () => {

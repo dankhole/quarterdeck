@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { URL } from "node:url";
 import type { ReactNode } from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -9,9 +11,11 @@ import type { RuntimeTaskSessionSummary } from "@/runtime/types";
 import { BoardReplyDrafts } from "@/state/board-reply-drafts";
 import {
 	createTestTaskHookActivity,
+	createTestTaskNativeWorkEvidence,
 	createTestTaskOutstandingInteraction,
 	createTestTaskSessionSummary,
 } from "@/test-utils/task-session-factory";
+import { CARD_LIST_DISPLAY_STORAGE_KEY, setCardListDisplay } from "@/theme/card-list-display";
 import type { ReviewTaskWorktreeSnapshot } from "@/types";
 
 let mockWorktreeSnapshot: ReviewTaskWorktreeSnapshot | undefined;
@@ -87,6 +91,7 @@ describe("BoardCard", () => {
 
 	beforeEach(() => {
 		mockWorktreeSnapshot = undefined;
+		window.localStorage.removeItem(CARD_LIST_DISPLAY_STORAGE_KEY);
 		previousActEnvironment = (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean })
 			.IS_REACT_ACT_ENVIRONMENT;
 		(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -120,6 +125,44 @@ describe("BoardCard", () => {
 		}
 	});
 
+	it.each([true, false])("selects cards with the accent ring without replacing their tint (rich=%s)", async (rich) => {
+		const style = document.createElement("style");
+		const moduleUrl = import.meta.url;
+		style.textContent =
+			readFileSync(new URL("../../styles/board.css", moduleUrl), "utf8") +
+			":root { --color-accent: #0084ff; --color-card: #24292e; --color-border: #30363d; --color-compact-selection: #1d3b58; }";
+		document.head.append(style);
+		const card = createCard({ colorIndex: 0 });
+		const render = (selected: boolean) =>
+			act(async () =>
+				root.render(
+					<Providers>
+						<BoardCard
+							card={card}
+							index={0}
+							columnId="review"
+							rich={rich}
+							selected={selected}
+							onClick={vi.fn()}
+						/>
+					</Providers>,
+				),
+			);
+		try {
+			await render(false);
+			const shell = container.querySelector<HTMLElement>(".kb-board-card-shell")!;
+			const before = getComputedStyle(shell).backgroundColor;
+			const tint = shell.style.getPropertyValue("--task-card-tint");
+			await render(true);
+			expect(shell.dataset.selected).toBe("true");
+			expect(getComputedStyle(shell).backgroundColor).toBe(before);
+			expect(shell.style.getPropertyValue("--task-card-tint")).toBe(tint);
+			expect(getComputedStyle(shell).boxShadow).toBe("inset 0 0 0 1px var(--color-card-selection)");
+		} finally {
+			style.remove();
+		}
+	});
+
 	it("keeps completed response text out of compact cards", async () => {
 		await act(async () => {
 			root.render(
@@ -139,7 +182,47 @@ describe("BoardCard", () => {
 		expect(container.textContent).toContain("Review API changes");
 		expect(container.textContent).not.toContain("A retained completed response");
 	});
-	it("opens a rich card from footer space and badges while keeping reply interactions inside the card", async () => {
+	it("puts a compact running card’s link line directly after the metadata", async () => {
+		await act(async () =>
+			root.render(
+				<Providers>
+					<BoardCard
+						card={createCard({
+							jiraLink: {
+								linkId: "jira",
+								host: "jira.example",
+								key: "PROJ-5",
+								url: "https://jira.example/browse/PROJ-5",
+								linkedAt: 1,
+							},
+						})}
+						columnId="in_progress"
+						index={0}
+						sessionSummary={createSummary("running", {
+							pid: 42,
+							sessionInstanceId: "launch",
+							nativeWorkEvidence: createTestTaskNativeWorkEvidence({
+								provider: "claude",
+								sessionInstanceId: "launch",
+							}),
+						})}
+						onClick={vi.fn()}
+					/>
+				</Providers>,
+			),
+		);
+		const card = container.querySelector(".kb-board-card-shell-compact");
+		const trigger = card?.querySelector(".kb-compact-task-trigger");
+		const links = trigger?.nextElementSibling;
+		expect(trigger?.querySelector('[data-task-status="running"]')).not.toBeNull();
+		expect(trigger?.classList.contains("pb-0")).toBe(true);
+		expect(trigger?.classList.contains("pb-1.5")).toBe(false);
+		expect(links?.querySelector('[aria-label="Open Jira issue PROJ-5"]')).not.toBeNull();
+		expect(links?.classList.contains("mt-[3px]")).toBe(true);
+		expect(links?.classList.contains("pb-1.5")).toBe(true);
+	});
+
+	it("opens a rich card from footer space and the title while keeping replies inside the card", async () => {
 		const card = createCard();
 		const summary = createSummary("awaiting_review");
 		const onClick = vi.fn();
@@ -155,19 +238,47 @@ describe("BoardCard", () => {
 						rich
 						onClick={onClick}
 						onDoubleClick={onDoubleClick}
+						onTogglePin={vi.fn()}
 						sessionSummary={summary}
 						replyScope={{ projectId: "project", drafts, sendInput: vi.fn() }}
 					/>
 				</Providers>,
 			);
 		});
-		const status = container.querySelector<HTMLElement>("[data-board-card-status-badge]")!;
-		const footer = status.closest("[data-board-card-status-row]")!.parentElement!;
+		const title = container.querySelector<HTMLElement>("[data-board-card-header]")!;
+		const footer = container.querySelector<HTMLElement>("[data-board-card-footer]")!;
+		expect(footer.classList.contains("mt-auto")).toBe(true);
+		expect(footer.classList.contains("pt-2")).toBe(true);
+		expect(footer.classList.contains("min-h-7")).toBe(true);
+		expect(footer.closest(".kb-board-card-shell-rich")?.classList.contains("pb-1")).toBe(true);
+		expect(footer.closest(".kb-board-card-shell-rich")?.classList.contains("min-h-40")).toBe(true);
+		const titleText = title.querySelector("p");
+		expect(titleText?.classList.contains("text-sm")).toBe(true);
+		expect(titleText?.classList.contains("font-bold")).toBe(true);
+		expect(titleText?.classList.contains("text-text-primary")).toBe(true);
+		expect(titleText?.classList.contains("line-clamp-2")).toBe(true);
+		const style = document.createElement("style");
+		const moduleUrl = import.meta.url;
+		style.textContent = readFileSync(new URL("../../styles/board.css", moduleUrl), "utf8");
+		document.head.append(style);
+		try {
+			const action = footer.querySelector(".kb-board-card-footer-action")!;
+			expect(getComputedStyle(footer).blockSize).toBe("28px");
+			expect(getComputedStyle(action).blockSize).toBe("24px");
+			expect(getComputedStyle(action).marginBlock).toBe("-2px");
+			const rail = footer.querySelector(".kb-board-card-action-reveal")!;
+			expect(getComputedStyle(rail).marginBlock).toBe("-2px");
+			expect(rail.querySelector('[aria-label="Pin task to top"]')?.classList.contains("size-6!")).toBe(true);
+		} finally {
+			style.remove();
+		}
+		expect(footer.querySelector('[data-board-card-action-rail] button[aria-label="Pin task to top"]')).not.toBeNull();
+		expect(container.querySelector(".kb-board-card-actions-overlay")).toBeNull();
 		const replyArea = footer.firstElementChild as HTMLElement;
 		await act(async () => {
 			footer.click();
 			replyArea.click();
-			status.click();
+			title.click();
 		});
 		expect(onClick).toHaveBeenCalledTimes(3);
 		onClick.mockClear();
@@ -198,6 +309,7 @@ describe("BoardCard", () => {
 							card={createCard({ pinned })}
 							columnId="trash"
 							index={0}
+							draggable={false}
 							onTogglePin={onTogglePin}
 							onHardDelete={vi.fn()}
 						/>
@@ -243,6 +355,7 @@ describe("BoardCard", () => {
 						card={createCard()}
 						index={0}
 						columnId="review"
+						rich
 						onStart={onStart}
 						onEdit={onEdit}
 						onClick={onClick}
@@ -251,16 +364,23 @@ describe("BoardCard", () => {
 				</Providers>,
 			);
 		});
-		expect(container.querySelector("[data-board-card-status-badge]")).toBeNull();
+		expect(container.querySelector('[data-task-status="not_started"]')?.getAttribute("aria-label")).toBe(
+			"Not started",
+		);
 		expect(container.querySelector('[aria-label="Restart agent session"]')).toBeNull();
-		await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Start task"]')?.click());
-		await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Edit prompt"]')?.click());
+		const start = container.querySelector<HTMLButtonElement>('[aria-label="Start task"]');
+		const edit = container.querySelector<HTMLButtonElement>('[aria-label="Edit prompt"]');
+		expect(start?.textContent).toBe("Start");
+		expect(start?.closest("[data-board-card-action-rail]")).toBeNull();
+		expect(edit?.closest("[data-board-card-action-rail]")).not.toBeNull();
+		await act(async () => start?.click());
+		await act(async () => edit?.click());
 		expect(onStart).toHaveBeenCalledWith("task-1");
 		expect(onEdit).toHaveBeenCalledWith("task-1");
 		expect(onClick).not.toHaveBeenCalled();
 	});
 
-	it("opens compact Review cards with Enter and only prewarms a live matched session", async () => {
+	it("opens compact Review cards through a native button and only prewarms a live matched session", async () => {
 		const onClick = vi.fn();
 		const onTerminalWarmup = vi.fn();
 		const render = (sessionSummary?: RuntimeTaskSessionSummary) =>
@@ -284,8 +404,9 @@ describe("BoardCard", () => {
 				task.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
 			});
 		await render();
-		const task = container.querySelector<HTMLElement>('[role="link"][aria-label="Open Review API changes"]')!;
-		await act(async () => task.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+		const task = container.querySelector<HTMLButtonElement>('[data-task-id="task-1"] button')!;
+		expect(task.type).toBe("button");
+		await act(async () => task.click());
 		expect(onClick).toHaveBeenCalledExactlyOnceWith("task-1");
 		await hover(task);
 		await render(createSummary("awaiting_review", { pid: null }));
@@ -318,92 +439,228 @@ describe("BoardCard", () => {
 		expect(onMoveToTrash).toHaveBeenCalledWith("task-1");
 	});
 
-	it("always shows running-task restart and trash actions on hover", async () => {
+	it.each([true, false])("keeps management controls in the footer or compact overlay (rich=%s)", async (rich) => {
+		const onRestartSession = vi.fn();
+		await act(async () => {
+			root.render(
+				<Providers>
+					<BoardCard
+						card={createCard()}
+						index={0}
+						columnId="in_progress"
+						rich={rich}
+						sessionSummary={createSummary("running")}
+						onRestartSession={onRestartSession}
+						onMoveToTrash={() => {}}
+						onTogglePin={() => {}}
+						onUpdateTitle={() => {}}
+						dragHandle={
+							<button type="button" aria-label="Move task">
+								Move
+							</button>
+						}
+					/>
+				</Providers>,
+			);
+		});
+		const location = rich ? "[data-board-card-footer]" : ".kb-board-card-actions-overlay";
+		const rail = container.querySelector(`${location} [data-board-card-action-rail]`)!;
+		const labels = Array.from(rail.querySelectorAll("button"), (action) => action.getAttribute("aria-label"));
+		expect(labels).toEqual(
+			rich
+				? ["Pin task to top", "Edit title", "Move task", "Force restart agent session", "Force move task to trash"]
+				: ["Pin task to top", "Move task", "Force move task to trash"],
+		);
+		for (const label of labels) {
+			const action = rail.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+			expect(action.tabIndex).toBe(0);
+			await act(async () => action.focus());
+			expect(document.activeElement).toBe(action);
+		}
+		await act(async () =>
+			rail.querySelector<HTMLButtonElement>('button[aria-label="Force restart agent session"]')?.click(),
+		);
+		if (rich) expect(onRestartSession).toHaveBeenCalledExactlyOnceWith("task-1");
+		else expect(onRestartSession).not.toHaveBeenCalled();
+	});
+
+	it("gives compact titles their full width until keyboard focus reveals actions", async () => {
+		const style = document.createElement("style");
+		const moduleUrl = import.meta.url;
+		style.textContent = readFileSync(new URL("../../styles/board.css", moduleUrl), "utf8");
+		document.head.append(style);
+		try {
+			await act(async () =>
+				root.render(
+					<Providers>
+						<BoardCard
+							card={createCard()}
+							index={0}
+							columnId="review"
+							onClick={vi.fn()}
+							onMoveToTrash={vi.fn()}
+						/>
+					</Providers>,
+				),
+			);
+			const titleRow = container.querySelector<HTMLElement>(".kb-compact-task-title-row")!;
+			const task = titleRow.closest("button")!;
+			expect(container.querySelector(".kb-board-card-actions:not(:empty)")).not.toBeNull();
+			expect(Number.parseFloat(getComputedStyle(titleRow).paddingRight || "0")).toBe(0);
+			task.focus();
+			expect(document.activeElement).toBe(task);
+			// JSDOM does not invalidate its computed style cache when only focus changes.
+			task.dataset.testFocused = "true";
+			expect(getComputedStyle(titleRow).paddingRight).toBe("72px");
+		} finally {
+			style.remove();
+		}
+	});
+
+	it.each([true, false])("keeps failed Restart on the bottom line outside the hover rail (rich=%s)", async (rich) => {
 		vi.useFakeTimers();
 		try {
+			const onRestartSession = vi.fn();
+			const onClick = vi.fn();
 			await act(async () => {
 				root.render(
 					<Providers>
 						<BoardCard
 							card={createCard()}
 							index={0}
-							columnId="in_progress"
-							sessionSummary={createSummary("running")}
-							onRestartSession={() => {}}
-							onMoveToTrash={() => {}}
+							columnId="review"
+							rich={rich}
+							onClick={onClick}
+							sessionSummary={createSummary("awaiting_review", { reviewReason: "error" })}
+							onMoveToTrash={vi.fn()}
+							onRestartSession={onRestartSession}
+							replyScope={{ projectId: "project", drafts: new BoardReplyDrafts(), sendInput: vi.fn() }}
 						/>
 					</Providers>,
 				);
 			});
-
-			const cardShell = container.querySelector('[data-task-id="task-1"]');
-			expect(cardShell).toBeInstanceOf(HTMLDivElement);
-
-			await act(async () => {
-				cardShell?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
-				// exceeds the 200ms hover delay in BoardCard before isHovered flips
-				vi.advanceTimersByTime(250);
-			});
-
-			expect(container.querySelector('button[aria-label="Force restart agent session"]')).toBeInstanceOf(
-				HTMLButtonElement,
-			);
-			expect(container.querySelector('button[aria-label="Force move task to trash"]')).toBeInstanceOf(
-				HTMLButtonElement,
-			);
+			const shell = container.querySelector('[data-task-id="task-1"]');
+			expect(shell?.getAttribute("data-attention")).toBe("failed");
+			const title = shell?.querySelector(rich ? "[data-board-card-header]" : ".kb-compact-task-title-row");
+			expect(title?.querySelector("[data-task-status]")).toBeNull();
+			const statusIcon = shell?.querySelector('[data-task-status="failed"] svg');
+			expect(statusIcon?.getAttribute("width")).toBe("14");
+			const restart = shell?.querySelector<HTMLButtonElement>('button[aria-label="Restart"]');
+			expect(restart?.textContent).toBe("");
+			expect(restart?.querySelector("svg")?.getAttribute("width")).toBe("14");
+			expect(restart?.classList.contains("text-text-primary!")).toBe(true);
+			const cluster = restart?.closest("[data-task-card-indicators]");
+			expect(Array.from(cluster?.children ?? [], (item) => item.getAttribute("data-task-card-indicator"))).toEqual([
+				"restart",
+				"status",
+			]);
+			expect(restart?.classList.contains("bg-transparent")).toBe(true);
+			if (rich) {
+				const footer = restart?.closest("[data-board-card-footer]");
+				expect(footer?.textContent).toContain("Reply");
+				expect(footer?.classList.contains("kb-board-card-footer")).toBe(true);
+				expect(title?.querySelector("[data-board-card-action-rail]")).toBeNull();
+				expect(
+					footer?.querySelector('[data-board-card-action-rail] button[aria-label="Move task to trash"]'),
+				).not.toBeNull();
+				expect(footer?.classList.contains("has-[form]:flex-wrap")).toBe(true);
+				expect(footer?.contains(statusIcon ?? null)).toBe(true);
+			} else {
+				expect(cluster?.parentElement?.classList.contains("row-start-2")).toBe(true);
+				expect(restart?.closest("[data-board-card-footer]")).toBe(cluster?.parentElement);
+				expect(shell?.querySelector("button[title=Failed]")?.contains(restart ?? null)).toBe(false);
+			}
+			expect(restart?.closest("[data-board-card-action-rail]")).toBeNull();
+			expect(restart?.getAttribute("aria-disabled")).toBe("true");
+			expect(restart?.classList.contains("size-6!")).toBe(true);
+			expect(restart?.classList.contains("aria-disabled:text-card-icon!")).toBe(true);
+			await act(async () => restart?.click());
+			expect(onRestartSession).not.toHaveBeenCalled();
+			await act(async () => restart?.focus());
+			expect(document.querySelector('[role="tooltip"]')?.textContent).toBe("Restart available in a moment");
+			await act(async () => vi.advanceTimersByTime(1000));
+			expect(restart?.getAttribute("aria-disabled")).toBeNull();
+			await act(async () => restart?.click());
+			expect(onRestartSession).toHaveBeenCalledExactlyOnceWith("task-1");
+			expect(onClick).not.toHaveBeenCalled();
 		} finally {
 			vi.useRealTimers();
 		}
 	});
 
-	it("groups edit and restart controls in a responsive action rail", async () => {
-		vi.useFakeTimers();
-		try {
+	it.each([true, false])(
+		"shows the unseen review eye only while both display settings are on (rich=%s)",
+		async (rich) => {
+			await act(async () =>
+				root.render(
+					<Providers>
+						<BoardCard
+							card={createCard()}
+							index={0}
+							columnId="review"
+							rich={rich}
+							unreadReview
+							sessionSummary={createSummary("awaiting_review")}
+						/>
+					</Providers>,
+				),
+			);
+			const icon = () => container.querySelector('[data-task-card-indicator="status"] [data-task-status="review"]');
+			expect(icon()?.querySelector(".lucide-eye")).not.toBeNull();
+			await act(async () => {
+				setCardListDisplay("showNewResultNotifications", false);
+			});
+			expect(icon()?.querySelector(".lucide-eye")).toBeNull();
+			expect(icon()?.getAttribute("aria-label")).toBe("Ready for review");
+			await act(async () => {
+				setCardListDisplay("showNewResultNotifications", true);
+				setCardListDisplay("showStatusIcons", false);
+			});
+			expect(icon()?.querySelector(".lucide-eye")).toBeNull();
+			expect(icon()?.getAttribute("aria-label")).toBe("Ready for review");
+		},
+	);
+
+	it.each([
+		["interrupted", null, "idle", "Interrupted"],
+		["exit", 1, "review", "Ready for review · Exited with code 1"],
+	] as const)(
+		"exposes the full focusable board card status for a %s session",
+		async (reviewReason, exitCode, visual, label) => {
 			await act(async () => {
 				root.render(
 					<Providers>
 						<BoardCard
 							card={createCard()}
 							index={0}
-							columnId="in_progress"
-							sessionSummary={createSummary("running")}
-							onUpdateTitle={() => {}}
-							onRestartSession={() => {}}
-							onMoveToTrash={() => {}}
+							columnId="review"
+							rich
+							sessionSummary={createSummary("awaiting_review", { reviewReason, exitCode })}
+							onClick={vi.fn()}
 						/>
 					</Providers>,
 				);
 			});
+			const card = container.querySelector('[role="link"][data-task-id="task-1"]');
+			const icon = card?.querySelector(`[data-task-status="${visual}"]`);
+			expect(card?.hasAttribute("title")).toBe(false);
+			const description = icon?.id ? icon : icon?.parentElement;
+			expect(description?.getAttribute("title")).toBe(label);
+			if (visual === "review") expect(icon?.querySelector("svg")).toBeNull();
+			const descriptionIds = card?.getAttribute("aria-describedby")?.split(" ");
+			expect(descriptionIds).toContain(description?.id);
+			const meta = card?.querySelector("[data-board-card-footer] .kb-card-meta");
+			expect(descriptionIds).toContain(meta?.id);
+			expect(icon?.getAttribute("aria-label")).toBe(label);
+			expect(icon?.hasAttribute("data-state")).toBe(false);
+			expect(card?.querySelector(".kb-card-status-on-focus")?.textContent).toBe(label);
+		},
+	);
 
-			const cardShell = container.querySelector('[data-task-id="task-1"]');
-			await act(async () => {
-				cardShell?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
-				vi.advanceTimersByTime(250);
-			});
-
-			const cardHeader = container.querySelector("[data-board-card-header]");
-			const cardTitle = cardHeader?.querySelector("[data-board-card-title]");
-			const actionRail = cardHeader?.querySelector("[data-board-card-action-rail]");
-			expect(cardHeader?.classList.contains("flex-nowrap")).toBe(true);
-			expect(cardTitle?.classList.contains("min-w-0")).toBe(true);
-			expect(cardTitle?.classList.contains("basis-0")).toBe(true);
-			expect(actionRail?.classList.contains("shrink")).toBe(true);
-			expect(actionRail?.classList.contains("w-max")).toBe(true);
-			expect(actionRail?.classList.contains("min-w-0")).toBe(true);
-			expect(actionRail?.classList.contains("max-w-full")).toBe(true);
-			expect(actionRail?.classList.contains("flex-wrap")).toBe(true);
-			expect(actionRail?.classList.contains("justify-end")).toBe(true);
-			expect(actionRail?.classList.contains("ml-auto")).toBe(true);
-			expect(actionRail?.querySelector('button[aria-label="Edit title"]')).toBeInstanceOf(HTMLButtonElement);
-			expect(actionRail?.querySelector('button[aria-label="Force restart agent session"]')).toBeInstanceOf(
-				HTMLButtonElement,
-			);
-		} finally {
-			vi.useRealTimers();
-		}
-	});
-
-	it("shows the task harness badge on Review cards without a chat", async () => {
+	it("shows the task harness badge on Review cards without a chat when enabled", async () => {
+		await act(async () => {
+			setCardListDisplay("showAgent", true);
+		});
 		await act(async () => {
 			root.render(
 				<Providers>
@@ -416,6 +673,9 @@ describe("BoardCard", () => {
 	});
 
 	it("shows the session harness badge instead of last tool activity", async () => {
+		await act(async () => {
+			setCardListDisplay("showAgent", true);
+		});
 		await act(async () => {
 			root.render(
 				<Providers>
@@ -445,7 +705,7 @@ describe("BoardCard", () => {
 		expect(container.textContent).not.toContain("Calling Read");
 	});
 
-	it("wraps between approval and harness badges without breaking badge text", async () => {
+	it("shows an icon-only Needs input state with an attention edge for permission requests", async () => {
 		await act(async () => {
 			root.render(
 				<Providers>
@@ -468,16 +728,53 @@ describe("BoardCard", () => {
 			);
 		});
 
-		const statusRow = container.querySelector("[data-board-card-status-row]");
-		const statusBadge = statusRow?.querySelector("[data-board-card-status-badge]");
-		const agentBadge = statusRow?.querySelector("[data-board-card-agent-badge]");
-		expect(statusRow?.classList.contains("flex-wrap")).toBe(true);
-		expect(statusBadge?.textContent).toBe("Waiting for approval");
-		expect(statusBadge?.classList.contains("shrink-0")).toBe(true);
-		expect(statusBadge?.classList.contains("whitespace-nowrap")).toBe(true);
-		expect(agentBadge?.textContent).toBe("Codex");
-		expect(agentBadge?.classList.contains("shrink-0")).toBe(true);
-		expect(agentBadge?.classList.contains("whitespace-nowrap")).toBe(true);
+		const shell = container.querySelector('[data-task-id="task-1"]');
+		expect(shell?.getAttribute("data-attention")).toBe("needs_input");
+		expect(shell?.querySelector('[role="img"][data-task-status="needs_input"]')?.getAttribute("aria-label")).toBe(
+			"Needs input",
+		);
+		expect(container.textContent).not.toMatch(/Waiting for approval|Needs input|Codex/);
+	});
+
+	it.each([
+		["permission", "Open to approve"],
+		["question", "Open agent"],
+	] as const)("uses existing card navigation for a %s request without submitting a reply", async (kind, label) => {
+		const onClick = vi.fn();
+		const sendInput = vi.fn();
+		await act(async () =>
+			root.render(
+				<Providers>
+					<BoardCard
+						card={createCard()}
+						columnId="review"
+						index={0}
+						rich
+						onClick={onClick}
+						sessionSummary={createSummary("awaiting_review", {
+							reviewReason: "hook",
+							outstandingInteraction: createTestTaskOutstandingInteraction({ kind }),
+						})}
+						replyScope={{ projectId: "project", drafts: new BoardReplyDrafts(), sendInput }}
+					/>
+				</Providers>,
+			),
+		);
+		const footer = container.querySelector("[data-board-card-footer]");
+		const open = footer?.querySelector("button");
+		expect(open?.textContent).toBe(label);
+		expect(footer?.textContent).toContain("Reply");
+		expect(container.querySelector('[data-task-status="needs_input"] svg')).not.toBeNull();
+		expect(open?.classList.contains("kb-board-card-reply-reveal")).toBe(true);
+		await act(async () => {
+			setCardListDisplay("showStatusIcons", false);
+		});
+		expect(container.querySelector('[data-task-status="needs_input"] svg')).toBeNull();
+		expect(container.querySelector('[data-attention="needs_input"]')).not.toBeNull();
+		expect(open?.classList.contains("kb-board-card-reply-reveal")).toBe(true);
+		await act(async () => open?.click());
+		expect(onClick).toHaveBeenCalledExactlyOnceWith("task-1");
+		expect(sendInput).not.toHaveBeenCalled();
 	});
 
 	describe("branch display precedence", () => {
@@ -498,6 +795,47 @@ describe("BoardCard", () => {
 				...overrides,
 			};
 		}
+
+		it.each([
+			[{ changedFiles: 0, additions: 0, deletions: 0 }, []],
+			[{ changedFiles: 1, additions: 0, deletions: 3 }, ["1 file", "−3"]],
+			[{ changedFiles: 2, additions: 3, deletions: 0 }, ["2 files", "+3"]],
+			[{ changedFiles: 3, additions: 0, deletions: 0 }, ["3 files"]],
+		] as const)("omits zero change counts from board cards (%o)", async (counts, visible) => {
+			mockWorktreeSnapshot = createSnapshot({ branch: "topic", ...counts });
+			await act(async () => {
+				root.render(
+					<Providers>
+						<BoardCard card={createCard()} columnId="review" index={0} rich />
+					</Providers>,
+				);
+			});
+			for (const label of visible) expect(container.textContent).toContain(label);
+			expect(container.textContent).not.toMatch(/0 files|\+0|−0/);
+			expect(container.textContent).toContain("topic");
+		});
+
+		it("shows the configured base in rich card metadata without inventing a branch", async () => {
+			await act(async () => {
+				setCardListDisplay("showAgent", true);
+			});
+			await act(async () => {
+				root.render(
+					<Providers>
+						<BoardCard card={createCard({ baseRef: "trunk", agentId: "pi" })} columnId="review" index={0} rich />
+					</Providers>,
+				);
+			});
+			const meta = container.querySelector("[data-board-card-footer] .kb-card-meta");
+			expect(meta?.classList.contains("kb-board-card-meta")).toBe(true);
+			expect(meta?.textContent).toContain("Pi");
+			expect(meta?.textContent).toContain("from trunk");
+			expect(meta?.getAttribute("title")).toMatch(/from trunk.*Pi/);
+			expect(container.querySelector("[data-board-card-header]")?.textContent).not.toContain("from trunk");
+			const shell = container.querySelector(".kb-board-card-shell-rich");
+			expect(shell?.classList.contains("kb-board-card-tinted")).toBe(true);
+			expect(shell?.getAttribute("style")).toMatch(/--task-card-tint: #[0-9A-F]{6}/iu);
+		});
 
 		it("prefers live metadata branch over stale card.branch", async () => {
 			mockWorktreeSnapshot = createSnapshot({ branch: "live-branch" });
@@ -568,7 +906,7 @@ describe("BoardCard", () => {
 			expect(container.textContent).toContain("deadbeef");
 		});
 
-		it("clarifies detached task worktrees by base ref", async () => {
+		it.each([true, false])("clarifies detached task worktrees by base ref (rich=%s)", async (rich) => {
 			mockWorktreeSnapshot = createSnapshot({
 				branch: null,
 				isDetached: true,
@@ -581,15 +919,100 @@ describe("BoardCard", () => {
 							card={createCard({ baseRef: "main" })}
 							index={0}
 							columnId="review"
+							rich={rich}
 							sessionSummary={createSummary("awaiting_review")}
 						/>
 					</Providers>,
 				);
 			});
 
-			expect(container.textContent).toContain("detached from main");
-			expect(container.textContent).not.toContain("deadbeef");
-			expect(container.querySelector('[aria-label="Detached worktree"]')).not.toBeNull();
+			expect(container.textContent).toContain("from main");
+			expect(container.textContent).not.toMatch(/detached from main|deadbeef/);
+			const icon = container.querySelector('[role="img"][aria-label="Detached worktree"]');
+			expect(icon?.getAttribute("title")).toContain("HEAD is at deadbeef");
+			expect(icon?.querySelector(".lucide-git-commit-horizontal")).not.toBeNull();
+		});
+
+		it.each([true, false])("hides change counts without hiding the dirty indicator (rich=%s)", async (rich) => {
+			mockWorktreeSnapshot = createSnapshot({ branch: "topic", changedFiles: 3, additions: 11, deletions: 4 });
+			await act(async () =>
+				root.render(
+					<Providers>
+						<BoardCard card={createCard()} columnId="review" index={0} rich={rich} />
+					</Providers>,
+				),
+			);
+			expect(container.textContent).toContain("3 files +11 −4");
+			await act(async () => {
+				setCardListDisplay("showLinesChanged", false);
+			});
+			expect(container.textContent).not.toContain("3 files +11 −4");
+			expect(container.querySelector('[aria-label="Uncommitted changes"]')).not.toBeNull();
+			expect(container.textContent).toContain("topic");
+		});
+
+		it("keeps whole footer items in priority order and retains the full summary when the rail appears", async () => {
+			mockWorktreeSnapshot = createSnapshot({
+				path: "/mock/project",
+				branch: "topic",
+				changedFiles: 3,
+				additions: 11,
+				deletions: 4,
+			});
+			await act(async () => {
+				setCardListDisplay("showAgent", true);
+				root.render(
+					<Providers>
+						<BoardCard
+							card={createCard({
+								useWorktree: false,
+								workingDirectory: "/mock/project",
+								pinned: true,
+								agentId: "codex",
+							})}
+							columnId="review"
+							index={0}
+							rich
+							onClick={vi.fn()}
+							onTogglePin={vi.fn()}
+						/>
+					</Providers>,
+				);
+			});
+			const footer = container.querySelector("[data-board-card-footer]");
+			const meta = footer?.querySelector(".kb-board-card-meta");
+			expect(
+				Array.from(meta?.children ?? [])
+					.filter((item) => !item.classList.contains("sr-only"))
+					.map((item) => item.textContent),
+			).toEqual(["3 files +11 −4", "Shared", "topic", "Codex"]);
+			expect(meta?.querySelector(".truncate")).toBeNull();
+			expect(meta?.querySelector(".kb-card-additions")?.textContent).toBe("+11");
+			expect(meta?.querySelector(".text-readable-status-red")?.textContent).toBe("−4");
+			expect(footer?.querySelector('[aria-label="Pinned to top"] svg')?.getAttribute("width")).toBe("14");
+			const cluster = footer?.querySelector("[data-task-card-indicators]");
+			expect(Array.from(cluster?.children ?? [], (item) => item.getAttribute("data-task-card-indicator"))).toEqual([
+				"uncommitted",
+				"pin",
+				"status",
+			]);
+			expect(meta?.querySelector('[aria-label="Uncommitted changes"]')).toBeNull();
+			expect(container.querySelector('[data-board-card-header] [aria-label="Pinned to top"]')).toBeNull();
+			const unpin = footer?.querySelector<HTMLButtonElement>('button[aria-label="Unpin task"]');
+			await act(async () => footer?.querySelector<HTMLElement>('[aria-label="Uncommitted changes"]')?.focus());
+			expect(document.querySelector('[role="tooltip"]')?.textContent).toBe("3 uncommitted changes");
+			await act(async () => unpin?.focus());
+			expect(footer?.getAttribute("title")).toContain("3 files +11 −4");
+			expect(footer?.getAttribute("title")).toContain("Running in shared checkout");
+			const status = footer?.querySelector("[data-task-status]");
+			expect(status?.querySelector("svg")).not.toBeNull();
+			await act(async () => {
+				setCardListDisplay("showStatusIcons", false);
+				setCardListDisplay("tintCardsByTask", false);
+			});
+			expect(footer?.querySelector("[data-task-status] svg")).toBeNull();
+			expect(footer?.querySelector("[data-task-status]")?.getAttribute("aria-label")).toBe("Not started");
+			expect(footer?.closest("[data-task-id]")?.classList.contains("kb-board-card-tinted")).toBe(false);
 		});
 
 		it("keeps assigned isolation separate from session launch drift", async () => {
@@ -621,7 +1044,45 @@ describe("BoardCard", () => {
 		});
 	});
 
+	it("only shows the agent on rich cards, compact cards, and Trash rows when enabled", async () => {
+		await act(async () =>
+			root.render(
+				<Providers>
+					<BoardCard
+						card={createCard({ id: "board", title: "On the board", agentId: "codex" })}
+						columnId="review"
+						index={0}
+						rich
+					/>
+					<BoardCard card={createCard({ id: "sidebar", agentId: "codex" })} columnId="in_progress" index={1} />
+					<BoardCard
+						card={createCard({ id: "trash", agentId: "codex" })}
+						columnId="trash"
+						index={2}
+						draggable={false}
+					/>
+				</Providers>,
+			),
+		);
+		expect(container.textContent).not.toContain("Codex");
+		await act(async () => {
+			setCardListDisplay("showAgent", true);
+		});
+		for (const id of ["board", "sidebar", "trash"]) {
+			expect(container.querySelector(`[data-task-id="${id}"]`)?.textContent).toContain("Codex");
+		}
+		await act(async () => {
+			setCardListDisplay("showAgent", false);
+			setCardListDisplay("wrapLongTitles", false);
+		});
+		expect(container.textContent).not.toContain("Codex");
+		expect(container.querySelector('[title="On the board"]')?.classList.contains("line-clamp-2")).toBe(true);
+	});
+
 	it("does not show transient agent messages in card metadata", async () => {
+		await act(async () => {
+			setCardListDisplay("showAgent", true);
+		});
 		await act(async () => {
 			root.render(
 				<Providers>

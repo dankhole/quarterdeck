@@ -47,7 +47,7 @@ export function CompareFilePreview({
 			}}
 		>
 			<Dialog.Portal>
-				<Dialog.Overlay className="fixed inset-0 z-50 bg-black/60" />
+				<Dialog.Overlay className="fixed inset-0 z-50 bg-scrim" />
 				<Dialog.Content
 					aria-label="Read-only live file preview"
 					aria-describedby="source-peek-description"
@@ -57,7 +57,7 @@ export function CompareFilePreview({
 					}}
 					className="fixed inset-4 z-50 m-auto flex min-h-0 min-w-0 max-w-6xl flex-col overflow-hidden rounded-lg border border-border-bright bg-surface-0 shadow-2xl focus:outline-none sm:inset-10"
 				>
-					<div className="flex h-9 shrink-0 items-center gap-3 border-b border-border bg-surface-1 px-3">
+					<div className="flex h-9 shrink-0 items-center gap-3 border-b border-border bg-chrome px-3">
 						<Button size="sm" onClick={onClose}>
 							Back to comparison
 						</Button>
@@ -68,7 +68,7 @@ export function CompareFilePreview({
 						Read-only live source peek. Escape closes the peek and returns to your unchanged review position.
 					</Dialog.Description>
 					{query.isError ? (
-						<p role="alert" className="p-4 text-status-red">
+						<p role="alert" className="kb-git-removal-text p-4">
 							Could not read the live file: {query.error?.message}
 						</p>
 					) : !content ? (

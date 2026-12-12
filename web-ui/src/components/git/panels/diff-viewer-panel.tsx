@@ -72,6 +72,12 @@ export interface DiffViewerPanelProps {
 	readOnlyReview?: boolean;
 	/** Focused review is always read-only; inline remains the default. */
 	presentation?: "inline" | "focused";
+	focusedLayout?: {
+		toolbarStart?: React.ReactNode;
+		renderHeader?: (viewMode: DiffViewMode, onViewModeChange: (mode: DiffViewMode) => void) => React.ReactNode;
+		sidebar?: React.ReactNode;
+		notice?: React.ReactNode;
+	};
 }
 
 export function DiffViewerPanel(props: DiffViewerPanelProps): React.ReactElement {
@@ -382,26 +388,25 @@ function InlineDiffViewerPanel({
 					ref={scrollContainerRef}
 					data-diff-scroll-container
 					onScroll={handlePanelScroll}
-					style={{
-						flex: "1 1 0",
-						minHeight: 0,
-						overflowY: "auto",
-						overscrollBehavior: "contain",
-						padding: "0 12px 12px",
-					}}
+					className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 pb-4"
 				>
 					{groupedByPath.length === 0 ? (
-						<p className="py-8 text-center text-xs text-text-tertiary">No changes to display.</p>
+						<p className="py-8 text-center text-xs text-text-secondary">No changes to display.</p>
 					) : null}
 					{!readOnlyReview && detachedComments.length > 0 ? (
 						<section aria-label="Unanchored review drafts" className="my-3 rounded-md border border-border p-3">
-							<h3 className="mb-2 text-xs font-medium text-text-secondary">Unanchored / outdated drafts</h3>
+							<h3
+								className="kb-meta-text mb-2 text-xs font-medium"
+								title="Comments whose original lines no longer match"
+							>
+								Comments on changed lines
+							</h3>
 							{detachedComments.map(({ key, comment, reason }) => (
 								<div key={key} className="mb-3">
 									<p className="text-xs text-text-secondary">
 										{reason} · {comment.filePath}:{comment.lineNumber} ({comment.variant})
 									</p>
-									<pre className="mt-1 whitespace-pre-wrap break-words text-xs text-text-tertiary">
+									<pre className="mt-1 whitespace-pre-wrap break-words text-xs text-text-secondary">
 										{comment.lineText}
 									</pre>
 									<InlineComment
@@ -447,7 +452,7 @@ function InlineDiffViewerPanel({
 									<ContextMenu.Trigger asChild>
 										<button
 											type="button"
-											className="kb-diff-file-header flex w-full items-center gap-2 rounded-t-md border border-border bg-surface-1 px-2 py-1.5 text-left text-[12px] text-text-primary hover:bg-surface-3 active:bg-surface-4 cursor-pointer"
+											className="kb-diff-file-header flex h-9 w-full cursor-pointer items-center gap-2 rounded-t-lg border border-border bg-diff-header px-2.5 text-left font-mono text-[12.5px]! text-text-primary hover:bg-surface-3 active:bg-surface-4 aria-[expanded=false]:rounded-lg! focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-focus"
 											aria-expanded={isExpanded}
 											aria-current={selectedPath === group.path ? "true" : undefined}
 											onClick={() => {
@@ -469,19 +474,19 @@ function InlineDiffViewerPanel({
 												});
 											}}
 										>
-											{isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-											<span
-												className="truncate"
-												title={group.path}
-												style={{ flex: "1 1 auto", minWidth: 0 }}
-											>
+											{isExpanded ? (
+												<ChevronDown size={14} className="shrink-0" aria-hidden />
+											) : (
+												<ChevronRight size={14} className="shrink-0" aria-hidden />
+											)}
+											<span className="min-w-0 flex-1 truncate" title={group.path}>
 												{truncatePathMiddle(group.path)}
 											</span>
-											<span style={{ flexShrink: 0 }}>
-												<span className="text-status-green">+{group.added}</span>{" "}
-												<span className="text-status-red">-{group.removed}</span>
+											<span className="flex shrink-0 gap-1 text-[11.5px]">
+												{group.added > 0 && <span className="kb-diff-addition-text">+{group.added}</span>}
+												{group.removed > 0 && <span className="kb-git-removal-text">−{group.removed}</span>}
 												{group.added === 0 && group.removed === 0 && hasBinaryEntry ? (
-													<span className="ml-2 text-text-tertiary">Binary</span>
+													<span className="kb-meta-text ml-2">Binary</span>
 												) : null}
 											</span>
 										</button>
@@ -498,7 +503,7 @@ function InlineDiffViewerPanel({
 													<ContextMenu.Item
 														className={cn(
 															CONTEXT_MENU_ITEM_CLASS,
-															canRollback ? "text-status-red" : "opacity-50",
+															canRollback ? "text-readable-status-red" : "opacity-50",
 														)}
 														disabled={!canRollback}
 														onSelect={canRollback ? () => onRollbackFile(group.path) : undefined}
@@ -515,10 +520,7 @@ function InlineDiffViewerPanel({
 									</ContextMenu.Portal>
 								</ContextMenu.Root>
 								{isExpanded ? (
-									<div
-										className="rounded-b-md border-x border-b border-border bg-surface-1"
-										style={{ overflow: "hidden" }}
-									>
+									<div className="overflow-hidden rounded-b-lg border-x border-b border-border bg-editor">
 										{loadError ? (
 											<p role="status" className="px-4 py-3 text-xs text-status-orange">
 												{file.oldText != null || file.newText != null
@@ -592,24 +594,26 @@ function InlineDiffViewerPanel({
 				</div>
 			</DiffScrollPreserver>
 			{!readOnlyReview && hasAnyComments ? (
-				<div className="kb-diff-comments-footer flex-wrap gap-2">
-					<div className="flex items-center gap-2">
-						<span className="kb-diff-comments-count text-text-secondary">
-							{nonEmptyCount} {nonEmptyCount === 1 ? "comment" : "comments"} across {fileCount}{" "}
-							{fileCount === 1 ? "file" : "files"}
-						</span>
-						<Button
-							variant="danger"
-							size="sm"
-							disabled={isSending}
-							onClick={() => {
-								if (nonEmptyCount > 0) setConfirmClear(true);
-								else handleClearAllComments();
-							}}
-						>
-							Clear all
-						</Button>
-					</div>
+				<div
+					role="group"
+					aria-label="Review comments"
+					className="@container/review-footer flex flex-wrap items-center gap-2.5 border-t border-border bg-chrome px-3.5 py-2"
+				>
+					<span className="mr-auto text-[13px] text-text-secondary">
+						{nonEmptyCount} {nonEmptyCount === 1 ? "comment" : "comments"} across {fileCount}{" "}
+						{fileCount === 1 ? "file" : "files"}
+					</span>
+					<Button
+						variant="ghost"
+						size="sm"
+						disabled={isSending}
+						onClick={() => {
+							if (nonEmptyCount > 0) setConfirmClear(true);
+							else handleClearAllComments();
+						}}
+					>
+						Clear all
+					</Button>
 					{onSendToTerminal ? (
 						<Button
 							variant="primary"
@@ -618,7 +622,10 @@ function InlineDiffViewerPanel({
 							onClick={() => void handleSendComments()}
 						>
 							{isSending ? "Sending…" : "Send all comments"}
-							<span className="ml-2 inline-flex items-center gap-1" aria-hidden>
+							<span
+								className="ml-1 inline-flex items-center gap-1 @max-[460px]/review-footer:hidden"
+								aria-hidden
+							>
 								{isMacPlatform ? <Command size={12} /> : <span>Ctrl</span>}
 								<span>Shift</span>
 								<CornerDownLeft size={12} />
@@ -626,14 +633,17 @@ function InlineDiffViewerPanel({
 						</Button>
 					) : null}
 					<p
-						className={cn("w-full text-xs", exceedsPayloadLimit ? "text-status-red" : "text-text-tertiary")}
+						className={cn(
+							"w-full text-xs",
+							exceedsPayloadLimit ? "text-readable-status-red" : "text-text-secondary",
+						)}
 						role={exceedsPayloadLimit ? "alert" : undefined}
 					>
 						{payloadLength.toLocaleString()} / {TASK_QUICK_REPLY_MAX_LENGTH.toLocaleString()} characters
 						{exceedsPayloadLimit ? " — shorten comments before sending. Nothing will be truncated or split." : ""}
 					</p>
 					{sendError ? (
-						<p role="alert" className="w-full text-xs text-status-red">
+						<p role="alert" className="w-full text-xs text-readable-status-red">
 							{sendError}
 						</p>
 					) : null}

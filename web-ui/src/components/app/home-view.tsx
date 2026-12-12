@@ -1,15 +1,14 @@
 import { CONFIG_DEFAULTS } from "@runtime-config-defaults";
 import { FolderOpen, FolderSearch, RefreshCw } from "lucide-react";
 import { type ReactElement, type ReactNode, useEffect, useMemo } from "react";
+import { GitChangeCount } from "@/components/app/git-branch-status-control";
 import { GitBranchStatusControl } from "@/components/app/top-bar";
 import { QuarterdeckBoard } from "@/components/board";
 import { ConflictBanner, FilesView, GitHistoryView, GitView } from "@/components/git";
 import { BranchPillTrigger, BranchSelectorPopover, ScopeBar } from "@/components/git/panels";
-import { InboxView } from "@/components/inbox/inbox-view";
 import { ShellTerminalPanel } from "@/components/terminal";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import type { InboxEntry } from "@/hooks/inbox/inbox-types";
 import { useBoardContext } from "@/providers/board-provider";
 import { useGitContext } from "@/providers/git-provider";
 import { useInteractionsContext } from "@/providers/interactions-provider";
@@ -25,7 +24,6 @@ import type { BoardCard } from "@/types";
 
 interface HomeViewProps {
 	topBar: ReactNode;
-	onOpenInboxEntry: (entry: InboxEntry) => boolean;
 	onSelectTask: (taskId: string) => void;
 	shouldShowProjectLoadingState: boolean;
 	editingTaskId: string | null;
@@ -36,7 +34,6 @@ interface HomeViewProps {
 
 export function HomeView({
 	topBar,
-	onOpenInboxEntry,
 	onSelectTask,
 	shouldShowProjectLoadingState,
 	editingTaskId,
@@ -80,13 +77,11 @@ export function HomeView({
 	return (
 		<div className="flex flex-col flex-1 min-w-0 overflow-hidden">
 			{topBar}
-			{!isProjectUnavailable && navigation.mainView !== "git" && navigation.mainView !== "inbox" && (
+			{!isProjectUnavailable && navigation.mainView !== "git" && (
 				<ConflictBanner taskId={selectedTaskId} onNavigateToResolver={navigation.navigateToGitView} />
 			)}
 			<div className="flex flex-1 flex-col min-h-0 min-w-0 overflow-hidden">
-				{navigation.mainView === "inbox" ? (
-					<InboxView onOpenEntry={onOpenInboxEntry} />
-				) : shouldShowProjectLoadingState && !isProjectUnavailable ? (
+				{shouldShowProjectLoadingState && !isProjectUnavailable ? (
 					<div className="flex flex-1 min-h-0 items-center justify-center bg-surface-0">
 						<Spinner size={30} />
 					</div>
@@ -159,8 +154,6 @@ export function HomeView({
 									board={board}
 									pendingCompareNavigation={navigation.pendingCompareNavigation}
 									onCompareNavigationConsumed={navigation.clearPendingCompareNavigation}
-									pendingUncommittedNavigation={navigation.pendingUncommittedNavigation}
-									onUncommittedNavigationConsumed={navigation.clearPendingUncommittedNavigation}
 									pendingFileNavigation={navigation.pendingFileNavigation}
 									onFileNavigationConsumed={navigation.clearPendingFileNavigation}
 									navigateToFile={navigation.navigateToFile}
@@ -175,9 +168,20 @@ export function HomeView({
 												deletions={homeGitSummary.deletions ?? 0}
 												onToggleGitHistory={navigation.handleToggleGitHistory}
 												isGitHistoryOpen={navigation.isGitHistoryOpen}
+												showChangeSummary={false}
 											/>
 										) : undefined
 									}
+									changeSummarySlot={
+										homeGitSummary ? (
+											<GitChangeCount
+												changedFiles={homeGitSummary.changedFiles ?? 0}
+												additions={homeGitSummary.additions ?? 0}
+												deletions={homeGitSummary.deletions ?? 0}
+											/>
+										) : undefined
+									}
+									onCloseHistory={navigation.isGitHistoryOpen ? navigation.handleToggleGitHistory : undefined}
 									gitHistoryPanel={
 										navigation.isGitHistoryOpen ? (
 											<GitHistoryView

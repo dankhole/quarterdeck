@@ -1,3 +1,4 @@
+import { CircleCheck, CircleX, TriangleAlert } from "lucide-react";
 import ReactDOM from "react-dom/client";
 import { Toaster } from "sonner";
 
@@ -40,6 +41,11 @@ ReactDOM.createRoot(root).render(
 			<Toaster
 				theme="dark"
 				position="bottom-right"
+				icons={{
+					success: <CircleCheck size={16} className="text-status-green" aria-hidden="true" />,
+					warning: <TriangleAlert size={16} className="text-status-orange" aria-hidden="true" />,
+					error: <CircleX size={16} className="text-status-red" aria-hidden="true" />,
+				}}
 				toastOptions={{
 					style: {
 						background: "var(--color-surface-1)",

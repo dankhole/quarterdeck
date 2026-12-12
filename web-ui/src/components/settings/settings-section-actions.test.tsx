@@ -53,7 +53,7 @@ describe("settings section action scope and save behavior", () => {
 			),
 		);
 		act(() => button("Worktree context prompt").click());
-		expect(container.querySelector("h3")?.textContent).toContain("Agent launch settings");
+		expect(container.querySelector("h3")?.textContent).toContain("Launch defaults");
 		expect(container.textContent).toContain("Use default template only changes this draft");
 		expect(container.textContent).toContain("It takes effect when you choose Save changes");
 		act(() => button("Use default template").click());

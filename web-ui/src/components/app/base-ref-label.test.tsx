@@ -189,7 +189,8 @@ describe("BaseRefLabel", () => {
 			);
 		});
 		expect(container.textContent).toContain(label);
-		expect(container.querySelector(".text-status-blue") !== null).toBe(highlighted);
+		expect(container.querySelector("button")?.title).toBe(`from main (${label})`);
+		expect(container.querySelector(".text-readable-status-blue") !== null).toBe(highlighted);
 	});
 
 	it("groups pinned local, local, and remote refs", async () => {

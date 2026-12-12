@@ -3,7 +3,7 @@ import type { TaskNavigationSource, TaskNavigationTarget } from "./task-navigati
 export interface PendingTaskNavigation {
 	target: TaskNavigationTarget;
 	source: TaskNavigationSource;
-	reviewDeadline?: number;
+	onOpened?: () => void;
 }
 
 export interface TaskNavigationStore {

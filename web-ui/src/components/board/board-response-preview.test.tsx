@@ -59,7 +59,7 @@ describe("BoardResponsePreview", () => {
 		expect(preview.classList.contains("kb-markdown-rendered")).toBe(false);
 	});
 
-	it("keeps list markers and blocks compact within one six-line hard height bound", async () => {
+	it("keeps list markers and blocks compact within one four-line hard height bound", async () => {
 		const preview = await render(
 			"# Heading\n\nParagraph\n\n- One\n\n- Two\n  - Nested\n\n> Quote\n\n```\ncode\n```\n\nLast paragraph",
 		);
@@ -67,21 +67,22 @@ describe("BoardResponsePreview", () => {
 		// jsdom cannot measure layout. These assert the CSS contract; browser
 		// validation must check the actual clipping across these nested blocks.
 		for (const className of [
-			"max-h-[108px]",
+			"max-h-[80.6px]",
 			"min-w-0",
-			"overflow-hidden",
-			"text-[12px]",
-			"leading-[18px]",
-			"[overflow-wrap:anywhere]",
+			"line-clamp-4",
+			"text-[13px]",
+			"leading-[1.55]",
+			"wrap-anywhere",
 		]) {
 			expect(preview.classList.contains(className)).toBe(true);
 		}
 		expect(preview.querySelector("ul")?.classList.contains("list-disc")).toBe(true);
-		expect(preview.querySelector("ul")?.classList.contains("pl-4")).toBe(true);
-		for (const element of preview.querySelectorAll("p, h1, ul, li, blockquote, pre")) {
+		expect(preview.querySelector("ul")?.classList.contains("pl-[18px]")).toBe(true);
+		for (const element of preview.querySelectorAll("p, h1, li, blockquote, pre")) {
 			expect(element.classList.contains("m-0")).toBe(true);
 		}
 		expect(preview.querySelector("[class*=line-clamp]")).toBeNull();
+		expect(preview.querySelector("ul")?.classList.contains("mt-0.5")).toBe(true);
 	});
 
 	it("renders GFM table cells and task states without checkbox controls", async () => {
@@ -104,7 +105,7 @@ describe("BoardResponsePreview", () => {
 		const word = "x".repeat(100);
 		const preview = await render(`${word}\n\n\`\`\`\n${word}\n\`\`\`\n\n| Value |\n|---|\n| ${word} |`);
 
-		expect(preview.classList.contains("[overflow-wrap:anywhere]")).toBe(true);
+		expect(preview.classList.contains("wrap-anywhere")).toBe(true);
 		expect(preview.querySelector("pre")?.classList.contains("whitespace-pre-wrap")).toBe(true);
 		expect(preview.querySelector("code")?.classList.contains("whitespace-pre-wrap")).toBe(true);
 		expect(preview.querySelector("pre code")?.textContent).toBe(`${word}\n`);

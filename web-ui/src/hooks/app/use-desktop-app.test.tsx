@@ -113,6 +113,7 @@ describe("desktop frontend lifecycle bridge", () => {
 				newTask: vi.fn(),
 				openProject: vi.fn(),
 				navigate: vi.fn(),
+				openAllTasks: vi.fn(),
 				nextWaitingAgent: vi.fn(),
 				fileFinder: vi.fn(),
 				textSearch: vi.fn(),
@@ -238,7 +239,6 @@ describe("desktop frontend lifecycle bridge", () => {
 		expect(onNotificationTarget).toHaveBeenCalledExactlyOnceWith({
 			projectId: "second",
 			taskId: "two",
-			destination: "terminal",
 		});
 		props = { ...props, currentProjectId: "second", runtimeConnected: false };
 		mount();
@@ -264,12 +264,12 @@ describe("desktop frontend lifecycle bridge", () => {
 			command?.({ runtimeGeneration: "current", command: "files" });
 			notificationTarget?.({ runtimeGeneration: "current", projectId: "other", taskId: "task" });
 		});
-		expect(props.handlers.navigate).toHaveBeenCalledExactlyOnceWith("inbox");
+		expect(props.handlers.openAllTasks).toHaveBeenCalledOnce();
+		expect(props.handlers.navigate).not.toHaveBeenCalled();
 		expect(props.handlers.nextWaitingAgent).toHaveBeenCalledOnce();
 		expect(onNotificationTarget).toHaveBeenCalledExactlyOnceWith({
 			projectId: "other",
 			taskId: "task",
-			destination: "terminal",
 		});
 	});
 

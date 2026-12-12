@@ -122,24 +122,34 @@ Moving between categories keeps your unsaved edits. **Save changes** saves the f
 
 Open **Settings → This desktop → Appearance** to choose a dark theme:
 
-- **Quarterdeck** — the original palette and default.
+- **Quarterdeck** — the default palette, with dark code panes and dialog fields.
+- **Quarterdeck Deep** — the same colours, code panes, and dialog fields, with darker toolbar chrome and a slightly cooler backdrop.
+- **Slate** — grey-green surfaces with the same deeper shade arrangement.
 - **Blue Gray** — charcoal panels and soft blue accents.
 - **Catppuccin Mocha** — deep blue-purple panels and soft lavender, adapted from [Catppuccin](https://catppuccin.com/palette/).
 - **Gruvbox Dark** — warm charcoal, cream text, and amber, adapted from [Gruvbox](https://github.com/morhetz/gruvbox).
 
-The choice applies immediately to the workspace and open Compare windows, and is remembered on this desktop. **Save changes** is not required, and **Cancel** does not undo it. Terminal colors and the standalone Markdown editor are unchanged.
+The choice applies immediately to the workspace and open Compare windows, and is remembered on this desktop. A saved Quarterdeck Grey preference becomes Quarterdeck. **Save changes** is not required, and **Cancel** does not undo it. Terminal colors and the standalone Markdown editor are unchanged.
+
+Under **Appearance → Cards and lists**, **Show agent** and **Show project location** are off by default. Turn them on to show agent names on task cards or folder paths under project names. A hidden folder path is still available from the project row’s tooltip and to screen readers. Folder-unavailable warnings still show.
+
+**Show status icons**, **Show new-result notifications**, and **Tint cards by task** are on by default. The green eye marks an unseen result on a task card. Projects counts only unseen results; viewing the agent chat in a visible, focused window clears the mark for that turn. Turning off either icon setting hides the eyes without removing accessible task status text. The separate notification setting leaves the other status icons on. The tint applies on the Board and in the Tasks and All tasks sidebars. **Recessed card text** is off by default; turn it on to add a darker background behind Board card previews without changing their layout. Failed tasks show Restart on the same line as the other actions or metadata. In All tasks, restarting a task from another project opens that project and task first.
+
+**Show lines changed** controls file counts on the Board and in Tasks. Turning it off keeps the uncommitted-changes dot and does not affect Git, the top bar, or Commit. All tasks does not show line counts. **Wrap long titles** lets titles in Tasks and All tasks use up to two lines. Display changes apply immediately on this desktop.
+
+**Project activity placement** defaults to **Beside the name**. Choose **Below the name** to give long project names more space. Activity appears below the folder path, or directly below the name if the path is hidden. The same placement applies to collapsed groups. Projects and groups without activity do not gain an extra line.
+
+**Code font for names** uses a fixed-width font for the project name in the top bar and file names in open tabs. File trees and lists always use sans-serif text. Under **Appearance → Toolbar**, turn off **Show diagnostics button** to remove the top-bar shortcut; **Help → Diagnostics…** still opens the panel. Turn off **Show usage button** to remove the task usage button from the top bar. These switches start on.
 
 Enable **Settings → All projects → Git branches → Group branches by folder**, then **Save changes**, to display slash-separated branch names in expandable folders across branch pickers. It is off by default and applies to all projects. Search still matches full branch names and shows flat results. Pinned sections stay flat. Grouping changes only presentation, never branch names or Git actions.
 
 ## Everyday Workflow
 
-Quarterdeck opens to **Inbox**, a live queue of tasks that need your attention across all projects. The project name on each row tells you where the task lives. Choose **Board** for the current project's In Progress, Review, and Trash lists. **Tasks** is the compact task list beside an open task. Opening Inbox leaves your current project, task, and side panel alone.
+Quarterdeck opens to the current project’s **Board** with **All tasks** beside it. All tasks lists agents across projects: expand **In progress** to see active work, or look under **Review** for tasks that need input, failed, or are ready to review. Tasks without an agent session and tasks in Trash stay on their project’s Board. The project name on each card tells you where it lives.
 
-- **Needs input** opens the task's agent terminal so you can answer a question or grant permission. Opening the terminal alone doesn't clear the row; answering moves it out of this group.
-- **Failed** opens the agent terminal, where you can see what happened and use the available recovery actions.
-- **Ready for review** opens Git **Uncommitted** when the task has working-copy changes, **Compare** when it has committed work to review against its base, or the agent terminal otherwise. Folder-only projects always open the terminal.
+Click a card or press **Enter** to open its agent terminal. Quarterdeck switches projects if needed and keeps All tasks open. Choose **Git** to inspect changes. Choose **Projects** to switch projects directly, or **Tasks** for the current project’s compact list beside an open task.
 
-Opening a Ready for review item successfully or choosing **Mark seen** clears its unread badge and moves it under **Seen** in the Inbox. It does not approve, complete, merge, or move the task on the Board. Seen marks are remembered; a later agent turn can make the task unread again.
+The All tasks rail badge is orange for input requests or failures, blue when only unread reviews remain, and hidden otherwise. Unread reviews carry a small accent dot in All tasks. Viewing a ready-for-review task's agent chat, from All tasks, the Board, the Tasks panel, a notification or Next Waiting Agent, marks that turn seen without approving, completing, merging, or moving the card. A later agent turn can make it unread again.
 
 Press **Cmd+Shift+J** on macOS or **Ctrl+Shift+J** on Windows to jump to the longest-waiting agent that needs input, even while a terminal has focus. You can also choose **View → Next Waiting Agent**. The shortcut skips the selected task and any unavailable projects. If no other task is available, Quarterdeck tells you without moving to another view.
 
@@ -175,7 +185,7 @@ Press **Cmd+Shift+J** on macOS or **Ctrl+Shift+J** on Windows to jump to the lon
 
    The task detail view includes terminal output, git diffs, a file browser, branch comparison, and line comments that can be sent back to the agent. The git view can also compare branches and inspect uncommitted work in either the project checkout or the selected task worktree.
 
-   Use **Uncommitted** to compare your working copy with the local branch's latest commit (`HEAD`), including staged, unstaged, and untracked changes. Use **Compare** to review against another branch. Both offer **View → Split**, **Unified**, and **Resulting file**, including in the separate review window. Resulting file shows the new code with green addition markers, blue modification markers, and red deletion markers. Click a marker to reveal its old/new block; click again to hide it. Deleted blocks remain discoverable even when no new lines replace them. Changing the layout preserves your comparison and comment drafts.
+   Use **Uncommitted** to compare your working copy with the local branch's latest commit (`HEAD`), including staged, unstaged, and untracked changes. Use **Compare** to review against another branch. Both offer **View → Split**, **Unified**, and **Resulting file**, including in the separate review window. A pane narrower than 720 pixels starts in Unified; wider panes start in Split. Resizing doesn’t change the layout, and your choice stays in effect while that Git view or review window is open. Resulting file shows the new code with green addition markers, blue modification markers, and red deletion markers. Click a marker to reveal its old/new block; click again to hide it. Deleted blocks remain discoverable even when no new lines replace them. Changing the layout preserves your comparison and comment drafts.
 
    Click a diff line to write a comment, then choose **Add comment** (⌘/Ctrl+Enter) to keep it inline as an **Unsent** draft. Use **Edit** or **Delete** while reviewing other lines and files. **Send all comments** (⌘/Ctrl+Shift+Enter) submits the latest non-empty comments together to the task's review-ready agent; nothing is sent when adding or editing an individual comment. Drafts clear only after confirmed delivery. If delivery cannot be confirmed, check the agent before resending.
 
@@ -199,9 +209,11 @@ Existing saved tasks appear in the same Review list after upgrading; there’s n
 
 ## Task terminals, commands, and previews
 
-Open a task and add a named shell for each job you want to keep separate—for example, **Dev server** and **Tests**. **Agent** remains the coding agent’s terminal. Task terminals start in that task’s checkout; a task that uses the project folder directly starts there instead. The project home shell is separate.
+When you open a task, its coding agent fills the **Terminal** view. To use a shell or run a saved command, choose **Open terminal** in the top bar. The bottom panel holds the **Shell** tab, any named shells you add (for example, **Dev server** and **Tests**), and **Run** and **Test** command tabs. Opening the panel starts the legacy **Shell** if that tab is selected and its shell is not running. Selecting a tab alone does not start it. Use **Start** for a named shell, or choose a command from **Run** or **Test**. Task terminals use the task’s checkout; the project home shell is separate.
 
-Switching tabs, tasks, or projects and hiding the panel do not stop a process. Use the terminal’s stop control to end it. Select an exited task tab to inspect its bounded retained output; explicitly start it again when you want a new process. Quarterdeck remembers named tabs but does not carry live processes across a full quit. In Git, choose **Pin terminal** to review changes alongside a terminal without moving away from the current diff or its comment drafts.
+Use **Hide shell** to close the panel without stopping its processes. Switching tabs, tasks, or projects also leaves them running. Use the stop control to end a process, or select an exited tab to inspect its retained output. Quarterdeck remembers named tabs but does not keep processes running after a full quit.
+
+In **Git**, **Open terminal** shows the task terminal panel alongside the current diff and its comment drafts. Use **Terminal** (labelled **Pin terminal in Git**) to pin or unpin the pane itself.
 
 ### Save commands for a project
 

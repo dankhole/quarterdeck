@@ -2,6 +2,7 @@ import { ProjectNavigationList } from "@/components/app/project-navigation-list"
 import { ProjectNavigationRemovalDialog } from "@/components/app/project-navigation-removal-dialog";
 import { ProjectNavigationSidebarSections } from "@/components/app/project-navigation-sidebar-sections";
 import { CreateTaskButton } from "@/components/task/create-task-button";
+import type { UnreadReviewsByProject } from "@/hooks/inbox/all-tasks-projection";
 import { useProjectNavigationPanel } from "@/hooks/project";
 import { ProjectManagementContext } from "@/providers/project-management-context";
 import type { ProjectOrganization, RuntimeProjectSummary } from "@/runtime/types";
@@ -21,6 +22,7 @@ export function ProjectNavigationPanel({
 	organizationDisabled,
 	needsInputByProject,
 	errorByProject,
+	unreadReviewsByProject,
 }: {
 	projects: RuntimeProjectSummary[];
 	isLoadingProjects?: boolean;
@@ -36,6 +38,7 @@ export function ProjectNavigationPanel({
 	onCreateTask: () => void;
 	needsInputByProject: Record<string, number>;
 	errorByProject: Record<string, number>;
+	unreadReviewsByProject?: UnreadReviewsByProject;
 }): React.ReactElement {
 	const management = useContext(ProjectManagementContext);
 	const isProjectUnavailable =
@@ -47,7 +50,7 @@ export function ProjectNavigationPanel({
 	});
 
 	return (
-		<div className="flex flex-col min-h-0 overflow-hidden bg-surface-1 flex-1">
+		<div className="flex flex-col min-h-0 overflow-hidden bg-panel flex-1">
 			<CreateTaskButton onClick={onCreateTask} disabled={isProjectUnavailable} />
 
 			<ProjectNavigationList
@@ -57,6 +60,7 @@ export function ProjectNavigationPanel({
 				removingProjectId={removingProjectId}
 				needsInputByProject={needsInputByProject}
 				errorByProject={errorByProject}
+				unreadReviewsByProject={unreadReviewsByProject}
 				onSelectProject={onSelectProject}
 				onPreloadProject={onPreloadProject}
 				onRequestRemoveProject={panel.requestProjectRemoval}

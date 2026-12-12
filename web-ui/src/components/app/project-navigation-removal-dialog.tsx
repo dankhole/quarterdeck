@@ -39,20 +39,21 @@ export function ProjectNavigationRemovalDialog({
 			</AlertDialogHeader>
 			<AlertDialogBody>
 				<AlertDialogDescription asChild>
-					<div className="flex flex-col gap-3">
-						<p>{pendingProjectRemoval ? pendingProjectRemoval.name : "This project"}</p>
-						<p className="text-text-primary">
-							This will delete all project tasks ({pendingProjectTaskCount}), remove task worktrees, and stop any
-							running processes for this project.
-						</p>
-						<p className="text-text-primary">This action cannot be undone.</p>
-					</div>
+					<p>
+						Removing{" "}
+						<strong className="font-semibold text-text-primary">
+							{pendingProjectRemoval ? pendingProjectRemoval.name : "this project"}
+						</strong>{" "}
+						deletes all of its tasks ({pendingProjectTaskCount}), removes their worktrees and stops any running
+						processes. This can't be undone.
+					</p>
 				</AlertDialogDescription>
 			</AlertDialogBody>
 			<AlertDialogFooter>
 				<AlertDialogCancel asChild>
 					<Button
 						variant="default"
+						size="dialog"
 						disabled={isProjectRemovalPending}
 						onClick={() => {
 							if (!isProjectRemovalPending) {
@@ -64,7 +65,12 @@ export function ProjectNavigationRemovalDialog({
 					</Button>
 				</AlertDialogCancel>
 				<AlertDialogAction asChild>
-					<Button variant="danger" disabled={isProjectRemovalPending} onClick={onConfirmProjectRemoval}>
+					<Button
+						variant="danger"
+						size="dialog"
+						disabled={isProjectRemovalPending}
+						onClick={onConfirmProjectRemoval}
+					>
 						{isProjectRemovalPending ? (
 							<>
 								<Spinner size={14} />

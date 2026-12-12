@@ -96,7 +96,7 @@ export function MarkdownDocumentWindow({ bridge }: { bridge: MarkdownDocumentBri
 				</p>
 			)}
 			{error && (
-				<div className="flex items-center gap-2 border-b border-border px-3 py-2 text-sm text-status-red">
+				<div className="flex items-center gap-2 border-b border-border px-3 py-2 text-sm text-readable-status-red">
 					<p role="alert">{error}</p>
 					{!buffer && (
 						<Button size="sm" disabled={locked} onClick={session.retryLoad}>

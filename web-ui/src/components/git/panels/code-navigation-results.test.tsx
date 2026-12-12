@@ -119,7 +119,10 @@ describe("CodeNavigationResults", () => {
 		await show({ ...result, locations: [other] }, true);
 		expect(document.activeElement).toBe(toggle);
 		expect(toggle.getAttribute("aria-pressed")).toBe("true");
-		expect(document.querySelector('[aria-selected="true"]')?.textContent).toContain("3:2");
+		expect(toggle.classList.contains("border-search-border-focus")).toBe(true);
+		const selectedResult = document.querySelector('[aria-selected="true"]');
+		expect(selectedResult?.textContent).toContain("3:2");
+		expect(selectedResult?.classList.contains("kb-search-result-selected")).toBe(true);
 		const list = document.querySelector<HTMLElement>('[role="listbox"]')!;
 		list.focus();
 		await act(async () => list.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));

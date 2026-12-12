@@ -247,7 +247,7 @@ describe("PromptShortcutEditorDialog", () => {
 			setInputValue(labelInputs[1]!, "Duplicate");
 		});
 
-		const errorMessages = Array.from(document.querySelectorAll("span.text-status-red"));
+		const errorMessages = Array.from(document.querySelectorAll("span.text-readable-status-red"));
 		expect(errorMessages).toHaveLength(2);
 		expect(errorMessages[0]?.textContent).toBe("Duplicate name");
 		expect(errorMessages[1]?.textContent).toBe("Duplicate name");

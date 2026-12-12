@@ -11,7 +11,7 @@ const LEVEL_COLORS: Record<BrowserDiagnosticTimelineRecord["level"], string> = {
 	debug: "text-text-tertiary",
 	info: "text-status-blue",
 	warn: "text-status-orange",
-	error: "text-status-red",
+	error: "text-readable-status-red",
 };
 
 function formatTimestamp(timestamp: number): string {

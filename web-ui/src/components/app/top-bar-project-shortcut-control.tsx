@@ -2,6 +2,12 @@ import * as RadixPopover from "@radix-ui/react-popover";
 import { Check, ChevronDown, Play, Plus, Terminal } from "lucide-react";
 import { useState } from "react";
 import {
+	topBarActionLabelClass,
+	topBarOutlineActionClass,
+	topBarSplitActionClass,
+	topBarSplitMenuClass,
+} from "@/components/app/top-bar-control-styles";
+import {
 	getRuntimeShortcutIconComponent,
 	getRuntimeShortcutPickerOption,
 	RUNTIME_SHORTCUT_ICON_OPTIONS,
@@ -131,7 +137,7 @@ function FirstShortcutDialog({
 						onChange={(event) => setNewShortcutLabel(event.target.value)}
 						placeholder="Label"
 						disabled={isSaving}
-						className="h-8 w-full rounded-md border border-border bg-surface-2 px-2 text-xs text-text-primary placeholder:text-text-tertiary focus:border-border-focus focus:outline-none disabled:opacity-60"
+						className="h-8 w-full rounded-md border border-border bg-surface-2 px-2 text-xs text-text-primary placeholder:text-text-secondary focus:border-border-focus focus:outline-none disabled:opacity-60"
 					/>
 					<input
 						name="first-shortcut-command"
@@ -139,11 +145,11 @@ function FirstShortcutDialog({
 						onChange={(event) => setNewShortcutCommand(event.target.value)}
 						placeholder="npm run dev"
 						disabled={isSaving}
-						className="h-8 w-full rounded-md border border-border bg-surface-2 px-2 text-xs text-text-primary placeholder:text-text-tertiary focus:border-border-focus focus:outline-none disabled:opacity-60"
+						className="h-8 w-full rounded-md border border-border bg-surface-2 px-2 text-xs text-text-primary placeholder:text-text-secondary focus:border-border-focus focus:outline-none disabled:opacity-60"
 					/>
 				</div>
 				{createShortcutError ? (
-					<p className="text-status-red text-[13px] mt-3 mb-0">{createShortcutError}</p>
+					<p className="text-readable-status-red text-[13px] mt-3 mb-0">{createShortcutError}</p>
 				) : null}
 			</DialogBody>
 			<DialogFooter>
@@ -221,27 +227,29 @@ export function TopBarProjectShortcutControl({
 	return (
 		<>
 			{selectedShortcut ? (
-				<div className="flex">
+				<div className="flex shrink-0">
 					<Button
-						variant="default"
+						variant="ghost"
 						size="sm"
 						icon={runningShortcutLabel ? <Spinner size={12} /> : <SelectedShortcutIcon size={14} />}
 						disabled={Boolean(runningShortcutLabel)}
 						onClick={() => onRunShortcut(selectedShortcut.label)}
-						className="text-xs rounded-r-none kb-navbar-btn"
+						aria-label={selectedShortcut.label}
+						title={selectedShortcut.label}
+						className={topBarSplitActionClass}
 					>
-						{selectedShortcut.label}
+						<span className={topBarActionLabelClass}>{selectedShortcut.label}</span>
 					</Button>
 					<RadixPopover.Root>
 						<RadixPopover.Trigger asChild>
 							<Button
 								size="sm"
-								variant="default"
-								icon={<ChevronDown size={12} />}
+								variant="ghost"
+								icon={<ChevronDown size={14} />}
 								aria-label="Select shortcut"
 								disabled={Boolean(runningShortcutLabel)}
-								className="rounded-l-none border-l-0 kb-navbar-btn"
-								style={{ width: 24, paddingLeft: 0, paddingRight: 0 }}
+								title="Select shortcut"
+								className={topBarSplitMenuClass}
 							/>
 						</RadixPopover.Trigger>
 						<RadixPopover.Portal>
@@ -288,13 +296,15 @@ export function TopBarProjectShortcutControl({
 				</div>
 			) : onCreateFirstShortcut ? (
 				<Button
-					variant="default"
+					variant="ghost"
 					size="sm"
 					icon={<Play size={14} />}
 					onClick={() => setIsCreateShortcutDialogOpen(true)}
-					className="text-xs kb-navbar-btn"
+					className={topBarOutlineActionClass}
+					aria-label="Run"
+					title="Set up a script shortcut"
 				>
-					Run
+					<span className={topBarActionLabelClass}>Run</span>
 				</Button>
 			) : null}
 			{onCreateFirstShortcut ? (

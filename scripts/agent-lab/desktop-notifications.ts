@@ -8,6 +8,7 @@ import {
 import type { DesktopLabDriver } from "./desktop-driver";
 import type { DesktopEvaluationModule } from "./desktop-evaluation-types";
 import { openDesktopSettings } from "./desktop-settings";
+import { agentTerminalInput } from "./desktop-terminal-locators";
 import type { DesktopAgentMode } from "./desktop-types";
 import { writeJsonAtomic } from "./paths";
 
@@ -102,14 +103,15 @@ export async function exerciseDesktopNotifications(
 	await mutedSettings.locator("#audible-notification-review").click();
 	await mutedSettings.getByRole("button", { name: "Save changes", exact: true }).click();
 	await mutedSettings.waitFor({ state: "hidden" });
-	const input = page.getByRole("textbox", { name: "Terminal input" });
+	const task = page.locator(`[data-task-id="${taskId}"]:visible`).first();
+	const input = agentTerminalInput(page);
 	await input.focus();
 	await page.keyboard.type("/working");
 	await page.keyboard.press("Enter");
-	await page.locator(`[data-task-id="${taskId}"]`).filter({ hasText: "Running" }).first().waitFor();
+	await task.locator('[data-task-status="running"]').waitFor();
 	await page.keyboard.type("/review Muted desktop notification check");
 	await page.keyboard.press("Enter");
-	await page.locator(`[data-task-id="${taskId}"]`).filter({ hasText: "Review" }).first().waitFor();
+	await task.locator('[data-task-status="review"]').waitFor();
 	await page.waitForTimeout(1_500);
 	const afterMuted = (await readEvents(driver)).filter(
 		(event) => event.kind === "notification_audio" && event.taskId === taskId,

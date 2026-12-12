@@ -109,12 +109,12 @@ export function TaskPiOptions({ projectId, value, onValueChange, portalContainer
 				/>
 			</div>
 			{pending ? (
-				<p role="status" className="text-[11px] text-text-secondary">
+				<p role="status" className="kb-meta-text text-xs">
 					{catalog ? "Updating Pi models…" : "Loading Pi models…"}
 				</p>
 			) : null}
 			{failure ? (
-				<p role="status" className="text-[11px] text-text-secondary">
+				<p role="status" className="kb-meta-text text-xs">
 					{failure}
 					{catalog?.usingCachedModels ? " Showing last loaded models." : ""} You can still start with Pi default.
 				</p>

@@ -206,13 +206,14 @@ describe("RuntimeSettingsDialog", () => {
 		expect(document.getElementById("settings-page-appearance")?.hidden).toBe(false);
 		expect(document.getElementById("settings-page-agents")?.hidden).toBe(true);
 		expect(document.getElementById("settings-category-heading")?.parentElement?.textContent).toContain(
-			"Theme changes apply immediately and save to this desktop profile",
+			"Theme and display preferences apply right away on this desktop. They aren't part of Save changes.",
 		);
 		expect(themeRadio("quarterdeck").checked).toBe(true);
 		expect(themeRadio("catppuccin-mocha").checked).toBe(false);
 		await act(async () => themeRadio("catppuccin-mocha").click());
 		expect(themeRadio("catppuccin-mocha").checked).toBe(true);
-		expect(findButtonByText(document.body, "Save changes")?.disabled).toBe(true);
+		expect(findButtonByText(document.body, "Done")).not.toBeNull();
+		expect(findButtonByText(document.body, "Save changes")).toBeNull();
 		expect(document.getElementById("settings-unsaved-changes")?.textContent).toBe("");
 		expect(saveMock).not.toHaveBeenCalled();
 		await navigateTo("Runtime environment");
@@ -223,7 +224,80 @@ describe("RuntimeSettingsDialog", () => {
 		expect(themeRadio("catppuccin-mocha").checked).toBe(true);
 	});
 
-	it("offers every built-in theme with a distinct accessible label and description", async () => {
+	it("saves Cards and lists and Toolbar switches immediately using the existing storage keys", async () => {
+		await act(async () =>
+			root.render(
+				<RuntimeSettingsDialog open projectId={null} initialConfig={savedConfig} onOpenChange={() => {}} />,
+			),
+		);
+		await navigateTo("Appearance");
+		const group = Array.from(document.querySelectorAll("#settings-page-appearance fieldset")).find(
+			(element) => element.querySelector("legend")?.textContent === "Cards and lists",
+		);
+		expect(group).toBeDefined();
+		const toolbar = Array.from(document.querySelectorAll("#settings-page-appearance fieldset")).find(
+			(element) => element.querySelector("legend")?.textContent === "Toolbar",
+		);
+		expect(toolbar).toBeDefined();
+		const key = "quarterdeck.card-list-display";
+		try {
+			for (const [label, defaultChecked] of [
+				["Show lines changed", true],
+				["Show agent", false],
+				["Show status icons", true],
+				["Show new-result notifications", true],
+				["Tint cards by task", true],
+				["Recessed card text", false],
+				["Wrap long titles", true],
+				["Show project location", false],
+				["Code font for names", true],
+			] as const) {
+				const toggle = findSwitchByLabel(group!, label);
+				expect(toggle?.getAttribute("aria-checked")).toBe(String(defaultChecked));
+				expect(toggle?.getAttribute("aria-describedby")).toBeTruthy();
+				await act(async () => toggle?.click());
+				expect(toggle?.getAttribute("aria-checked")).toBe(String(!defaultChecked));
+			}
+			for (const label of ["Show diagnostics button", "Show usage button"]) {
+				expect(findSwitchByLabel(group!, label)).toBeNull();
+				const toggle = findSwitchByLabel(toolbar!, label);
+				expect(toggle?.getAttribute("aria-checked")).toBe("true");
+				await act(async () => toggle?.click());
+				expect(toggle?.getAttribute("aria-checked")).toBe("false");
+			}
+			const placement = group?.querySelector("select");
+			expect(placement?.labels?.[0]?.textContent).toBe("Project activity placement");
+			expect(placement?.selectedOptions[0]?.textContent).toBe("Beside the name");
+			await act(async () => {
+				if (!placement) throw new Error("Missing project activity placement control");
+				placement.value = "below";
+				placement.dispatchEvent(new Event("change", { bubbles: true }));
+			});
+			expect(placement?.selectedOptions[0]?.textContent).toBe("Below the name");
+			expect(JSON.parse(window.localStorage.getItem(key) ?? "")).toEqual({
+				showLinesChanged: false,
+				showAgent: true,
+				showStatusIcons: false,
+				showNewResultNotifications: false,
+				tintCardsByTask: false,
+				recessedCardText: true,
+				wrapLongTitles: false,
+				showProjectLocation: true,
+				codeFontForNames: false,
+				showDiagnosticsButton: false,
+				showUsageButton: false,
+				projectActivityPlacement: "below",
+			});
+			expect(findButtonByText(document.body, "Done")).not.toBeNull();
+			expect(findButtonByText(document.body, "Save changes")).toBeNull();
+			expect(document.getElementById("settings-unsaved-changes")?.textContent).toBe("");
+			expect(saveMock).not.toHaveBeenCalled();
+		} finally {
+			window.localStorage.removeItem(key);
+		}
+	});
+
+	it("offers every built-in theme with an accessible label, readable description, and isolated swatches", async () => {
 		await act(async () =>
 			root.render(
 				<RuntimeSettingsDialog open projectId={null} initialConfig={savedConfig} onOpenChange={() => {}} />,
@@ -231,12 +305,30 @@ describe("RuntimeSettingsDialog", () => {
 		);
 		await navigateTo("Appearance");
 		const radios = document.querySelectorAll<HTMLInputElement>('#settings-page-appearance input[type="radio"]');
-		expect(Array.from(radios, (radio) => radio.value)).toEqual(APP_THEMES.map(({ id }) => id));
+		expect(Array.from(radios, (radio) => radio.value)).toEqual([
+			"quarterdeck",
+			"quarterdeck-deep",
+			"slate",
+			"blue-gray",
+			"catppuccin-mocha",
+			"gruvbox-dark",
+		]);
 
 		for (const { id, label, description } of APP_THEMES) {
 			const radio = themeRadio(id);
 			expect(document.getElementById(radio.getAttribute("aria-labelledby") ?? "")?.textContent).toBe(label);
-			expect(document.getElementById(radio.getAttribute("aria-describedby") ?? "")?.textContent).toBe(description);
+			const descriptionEl = document.getElementById(radio.getAttribute("aria-describedby") ?? "");
+			expect(descriptionEl?.textContent).toBe(description);
+			expect(descriptionEl?.classList.contains("kb-meta-text")).toBe(true);
+			const palette = radio.closest("label")?.querySelector<HTMLElement>("[data-theme-preview]");
+			expect(palette?.dataset.themePreview).toBe(id);
+			expect(palette?.getAttribute("aria-hidden")).toBe("true");
+			expect(palette?.firstElementChild?.children).toHaveLength(5);
+			expect(
+				Array.from(palette?.lastElementChild?.children ?? [], (child) =>
+					[...child.classList].find((className) => className.startsWith("bg-(--layout-")),
+				),
+			).toEqual(["bg-(--layout-chrome)", "bg-(--layout-panel)", "bg-(--layout-editor)"]);
 			await act(async () => {
 				radio.focus();
 				radio.click();
@@ -268,8 +360,30 @@ describe("RuntimeSettingsDialog", () => {
 		await act(async () => themeRadio("blue-gray").click());
 		expect(themeRadio("blue-gray").checked).toBe(true);
 		expect(getAppTheme()).toBe("blue-gray");
-		expect(findButtonByText(document.body, "Save changes")?.disabled).toBe(true);
+		expect(findButtonByText(document.body, "Done")).not.toBeNull();
+		expect(findButtonByText(document.body, "Save changes")).toBeNull();
 		expect(saveMock).not.toHaveBeenCalled();
+	});
+
+	it("keeps the guarded footer on Appearance when another page has edits", async () => {
+		const onOpenChange = vi.fn();
+		await act(async () =>
+			root.render(
+				<RuntimeSettingsDialog
+					open
+					projectId="project-1"
+					initialConfig={savedConfig}
+					onOpenChange={onOpenChange}
+				/>,
+			),
+		);
+		await navigateTo("Terminal & editor");
+		await act(async () => findSwitchByLabel(document.body, "Show generated worktrees")?.click());
+		await navigateTo("Appearance");
+		expect(findButtonByText(document.body, "Done")).toBeNull();
+		expect(findButtonByText(document.body, "Cancel")).not.toBeNull();
+		expect(findButtonByText(document.body, "Save changes")?.disabled).toBe(false);
+		expect(onOpenChange).not.toHaveBeenCalled();
 	});
 
 	it("reports a theme write failure inline without changing the applied selection", async () => {
@@ -395,7 +509,9 @@ describe("RuntimeSettingsDialog", () => {
 		const projectFolder = header?.querySelector("details");
 		expect(projectFolder?.open).toBe(false);
 		expect(projectFolder?.querySelector("summary")?.textContent).toBe("Project folder");
-		const fileAction = header?.querySelector('button[aria-label="Open configuration file for Actual project"]');
+		const fileAction = header
+			?.closest('[role="dialog"]')
+			?.querySelector('button[aria-label="Open configuration file for Actual project"]');
 		expect(fileAction?.textContent).toBe("Open configuration file");
 		expect(fileAction?.getAttribute("title")).toBe("/workspace/actual/config.json");
 		expect(document.getElementById("settings-page-shortcuts")?.textContent).not.toContain("Restore defaults");
@@ -959,7 +1075,7 @@ describe("RuntimeSettingsDialog", () => {
 
 		await navigateTo("Agents");
 		const bodyText = document.getElementById("settings-page-agents")?.textContent ?? "";
-		expect(bodyText).toContain("Agent launch settings");
+		expect(bodyText).toContain("Launch defaults");
 		expect(bodyText).toContain("checks the PATH");
 		expect(bodyText).toContain("Choose a harness in the new task dialog");
 		expect(bodyText).not.toContain("Cmd+Shift+D");

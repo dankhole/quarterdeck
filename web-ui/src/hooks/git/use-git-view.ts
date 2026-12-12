@@ -51,9 +51,6 @@ export interface UseGitViewOptions {
 	board?: BoardData;
 	pendingCompareNavigation?: GitViewCompareNavigation | null;
 	onCompareNavigationConsumed?: () => void;
-	/** Explicitly open the Uncommitted tab instead of restoring the previous tab. */
-	pendingUncommittedNavigation?: boolean;
-	onUncommittedNavigationConsumed?: () => void;
 	pendingFileNavigation?: { targetView: "git" | "files"; filePath: string } | null;
 	onFileNavigationConsumed?: () => void;
 }
@@ -67,8 +64,6 @@ export function useGitView({
 	board = { columns: [] },
 	pendingCompareNavigation,
 	onCompareNavigationConsumed,
-	pendingUncommittedNavigation,
-	onUncommittedNavigationConsumed,
 	pendingFileNavigation,
 	onFileNavigationConsumed,
 }: UseGitViewOptions): UseGitViewResult {
@@ -167,7 +162,6 @@ export function useGitView({
 	}, [fileTreeRatio, setFileTreeRatio, startFileTreeResize]);
 
 	const fileTreePercent = `${(fileTreeRatio * 100).toFixed(1)}%`;
-	const contentPercent = `${((1 - fileTreeRatio) * 100).toFixed(1)}%`;
 
 	// --- Data fetching ---
 
@@ -179,12 +173,6 @@ export function useGitView({
 			setActiveTab("compare");
 		}
 	}, [pendingCompareNavigation, setActiveTab]);
-
-	useEffect(() => {
-		if (!pendingUncommittedNavigation) return;
-		setActiveTab("uncommitted");
-		onUncommittedNavigationConsumed?.();
-	}, [pendingUncommittedNavigation, onUncommittedNavigationConsumed, setActiveTab]);
 
 	// Navigate to a specific file when external file navigation arrives (from commit panel)
 	useEffect(() => {
@@ -304,7 +292,6 @@ export function useGitView({
 		fileTreeVisible,
 		setFileTreeVisible,
 		fileTreePercent,
-		contentPercent,
 		contentRowRef,
 		handleFileTreeSeparatorMouseDown,
 		selectedPath,
@@ -335,7 +322,6 @@ export interface UseGitViewResult {
 	fileTreeVisible: boolean;
 	setFileTreeVisible: React.Dispatch<React.SetStateAction<boolean>>;
 	fileTreePercent: string;
-	contentPercent: string;
 	contentRowRef: React.MutableRefObject<HTMLDivElement | null>;
 	handleFileTreeSeparatorMouseDown: (event: ReactMouseEvent<HTMLDivElement>) => void;
 	selectedPath: string | null;

@@ -54,6 +54,7 @@ export function QuarterdeckBoard({
 	onRequestProgrammaticCardMoveReady?: (requestMove: RequestProgrammaticCardMove | null) => void;
 }): React.ReactElement {
 	const [activeDragTaskId, setActiveDragTaskId] = useState<string | null>(null);
+	const showCreateHint = !readOnly && !data.columns.some(({ id, cards }) => id !== "trash" && cards.length > 0);
 	const sensors = useSensors(
 		useSensor(PointerSensor, POINTER_SENSOR_OPTIONS),
 		useSensor(KeyboardSensor, KEYBOARD_SENSOR_OPTIONS),
@@ -117,6 +118,7 @@ export function QuarterdeckBoard({
 								key={column.id}
 								column={column}
 								readOnly={readOnly}
+								showCreateHint={showCreateHint}
 								taskSessions={taskSessions}
 								replyScope={replyScope}
 								onClearTrash={column.id === "trash" ? onClearTrash : undefined}

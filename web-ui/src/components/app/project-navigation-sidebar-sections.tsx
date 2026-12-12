@@ -1,5 +1,5 @@
-import * as Collapsible from "@radix-ui/react-collapsible";
-import { ChevronRight, ExternalLink, Lightbulb, X } from "lucide-react";
+import * as Popover from "@radix-ui/react-popover";
+import { ExternalLink, Lightbulb } from "lucide-react";
 import { Kbd } from "@/components/ui/kbd";
 import { LocalStorageKey } from "@/storage/local-storage-store";
 import { isMacPlatform, modifierKeyLabel } from "@/utils/platform";
@@ -14,7 +14,7 @@ const ONBOARDING_TIPS = [
 const MOD = isMacPlatform ? "⌘" : modifierKeyLabel;
 
 const SIDEBAR_SHORTCUTS = [
-	{ keys: ["C"], label: "New task" },
+	{ keys: ["Alt", "C"], label: "New task" },
 	{ keys: [MOD, "Shift", "S"], label: "Settings" },
 	{ keys: [MOD, "J"], label: "Toggle terminal" },
 	{ keys: [MOD, "P"], label: "Find file" },
@@ -23,128 +23,86 @@ const SIDEBAR_SHORTCUTS = [
 ] as const;
 
 const GITHUB_ISSUES_URL = "https://github.com/dankhole/quarterdeck/issues";
+const footerLinkClass =
+	"flex w-full items-center gap-2 rounded-md px-2 py-[5px] text-left text-[12.5px] text-text-secondary hover:bg-surface-3 hover:text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus";
 
-function ShortcutHint({ keys, label }: { keys: readonly string[]; label: string }): React.ReactElement {
-	return (
-		<div className="flex flex-wrap justify-between items-center gap-x-2 gap-y-1 py-px">
-			<span className="min-w-0 break-words text-text-tertiary text-xs">{label}</span>
-			<span className="ml-auto inline-flex max-w-full shrink-0 flex-wrap justify-end items-center gap-0.5">
-				{keys.map((key, index) => (
-					<Kbd key={`${key}-${index}`} className="shrink-0 whitespace-nowrap">
-						{key}
-					</Kbd>
-				))}
-			</span>
-		</div>
-	);
-}
-
-function OnboardingTips(): React.ReactElement | null {
+function OnboardingTips(): React.ReactElement {
 	const [isDismissed, setIsDismissed] = useBooleanLocalStorageValue(LocalStorageKey.OnboardingTipsDismissed, false);
 
-	if (isDismissed) {
-		return (
-			<div style={{ padding: "0 20px 4px" }}>
+	return (
+		<section>
+			<div className="flex items-center justify-between gap-2">
+				<h3 className="text-xs font-semibold text-text-primary">Getting started</h3>
 				<button
 					type="button"
-					onClick={() => setIsDismissed(false)}
-					className="flex cursor-pointer items-center gap-1 border-none bg-transparent p-0 text-[11px] text-text-tertiary hover:text-text-secondary"
+					onClick={() => setIsDismissed(!isDismissed)}
+					className="cursor-pointer rounded-sm text-xs text-text-secondary hover:underline focus-visible:outline-2 focus-visible:outline-border-focus"
 				>
-					<Lightbulb size={11} />
-					Show tips
+					{isDismissed ? "Show tips" : "Dismiss tips"}
 				</button>
 			</div>
-		);
-	}
-
-	return (
-		<div style={{ padding: "4px 12px" }}>
-			<div className="rounded-md border border-border-bright/50 bg-surface-0/60 px-3 py-2">
-				<div className="flex items-center justify-between mb-1.5">
-					<span className="text-[11px] font-medium text-text-secondary flex items-center gap-1">
-						<Lightbulb size={11} className="text-status-gold" />
-						Getting started
-					</span>
-					<button
-						type="button"
-						onClick={() => setIsDismissed(true)}
-						className="cursor-pointer border-none bg-transparent p-0 text-text-tertiary hover:text-text-secondary"
-						aria-label="Dismiss tips"
-					>
-						<X size={12} />
-					</button>
-				</div>
-				<ul className="m-0 p-0 list-none space-y-1">
-					{ONBOARDING_TIPS.map((tip) => (
-						<li key={tip.label} className="text-[11px] text-text-tertiary">
-							<span className="text-text-primary font-medium">{tip.label}</span> — {tip.hint}
+			{!isDismissed ? (
+				<ul className="mt-2 space-y-1 text-xs text-text-secondary">
+					{ONBOARDING_TIPS.map(({ label, hint }) => (
+						<li key={label}>
+							<span className="font-medium text-text-primary">{label}</span> — {hint}
 						</li>
 					))}
 				</ul>
-			</div>
-		</div>
-	);
-}
-
-function ShortcutsCard(): React.ReactElement {
-	return (
-		<div style={{ padding: "8px 12px" }}>
-			<div style={{ padding: "0 8px" }}>
-				<div className="flex flex-col gap-0.5">
-					{SIDEBAR_SHORTCUTS.map((shortcut) => (
-						<ShortcutHint key={shortcut.label} keys={shortcut.keys} label={shortcut.label} />
-					))}
-				</div>
-			</div>
-		</div>
-	);
-}
-
-function BetaNotice(): React.ReactElement {
-	return (
-		<div style={{ padding: "4px 12px 12px" }}>
-			<div className="flex items-start gap-2 rounded-md border border-status-orange/25 bg-status-orange/5 px-3 py-2.5">
-				<div className="flex flex-col gap-1.5">
-					<p className="m-0 text-xs text-status-orange/80">
-						Quarterdeck is in beta. Help me improve by sharing your experience.
-					</p>
-					<a
-						href={GITHUB_ISSUES_URL}
-						target="_blank"
-						rel="noopener noreferrer"
-						className="flex items-center gap-1 self-start text-xs font-semibold text-status-orange hover:text-status-orange/80 active:text-status-orange/60 no-underline"
-					>
-						Report issue <ExternalLink size={11} />
-					</a>
-				</div>
-			</div>
-		</div>
+			) : null}
+		</section>
 	);
 }
 
 export function ProjectNavigationSidebarSections(): React.ReactElement {
-	const [isExpanded, setIsExpanded] = useBooleanLocalStorageValue(LocalStorageKey.SidebarHelpExpanded, true);
-
 	return (
-		<Collapsible.Root
-			open={isExpanded}
-			onOpenChange={setIsExpanded}
-			className="flex max-h-[45%] min-h-0 shrink-0 flex-col"
-		>
-			<Collapsible.Trigger className="group flex w-full shrink-0 cursor-pointer items-center gap-1.5 border-none bg-transparent px-5 py-2 text-xs text-text-tertiary hover:text-text-secondary focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus">
-				<ChevronRight size={12} aria-hidden="true" className="group-data-[state=open]:rotate-90" />
-				Tips &amp; shortcuts
-			</Collapsible.Trigger>
-			<Collapsible.Content
-				role="region"
-				aria-label="Tips and shortcuts"
-				tabIndex={0}
-				className="min-h-0 overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus"
+		<footer className="flex shrink-0 flex-col gap-px border-t border-border px-2 pt-1.5 pb-2">
+			<Popover.Root>
+				<Popover.Trigger type="button" className={`${footerLinkClass} group/tips cursor-pointer`}>
+					<Lightbulb
+						size={14}
+						aria-hidden="true"
+						className="text-text-tertiary group-hover/tips:text-text-secondary group-focus-visible/tips:text-text-secondary"
+					/>
+					Tips &amp; shortcuts
+				</Popover.Trigger>
+				<Popover.Portal>
+					<Popover.Content
+						aria-label="Tips and shortcuts"
+						side="top"
+						align="start"
+						sideOffset={6}
+						collisionPadding={8}
+						className="z-50 max-h-(--radix-popover-content-available-height) w-72 max-w-(--radix-popover-content-available-width) overflow-y-auto rounded-md border border-border-bright bg-surface-1 p-3 shadow-lg"
+					>
+						<OnboardingTips />
+						<section className="mt-3 border-t border-border pt-3">
+							<h3 className="mb-2 text-xs font-semibold text-text-primary">Keyboard shortcuts</h3>
+							<dl className="space-y-1">
+								{SIDEBAR_SHORTCUTS.map(({ keys, label }) => (
+									<div key={label} className="flex flex-wrap items-center justify-between gap-1.5">
+										<dt className="text-xs text-text-secondary">{label}</dt>
+										<dd className="inline-flex gap-0.5">
+											{keys.map((key) => (
+												<Kbd key={key}>{key}</Kbd>
+											))}
+										</dd>
+									</div>
+								))}
+							</dl>
+						</section>
+					</Popover.Content>
+				</Popover.Portal>
+			</Popover.Root>
+			<a
+				href={GITHUB_ISSUES_URL}
+				target="_blank"
+				rel="noopener noreferrer"
+				className={`${footerLinkClass} text-readable-status-orange!`}
 			>
-				<OnboardingTips />
-				<ShortcutsCard />
-				<BetaNotice />
-			</Collapsible.Content>
-		</Collapsible.Root>
+				<ExternalLink size={14} aria-hidden="true" />
+				Beta · Report issue
+			</a>
+		</footer>
 	);
 }

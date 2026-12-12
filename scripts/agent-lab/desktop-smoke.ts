@@ -55,6 +55,7 @@ import { desktopSettingsButton, dismissDesktopOnboarding } from "./desktop-setti
 import { exerciseDesktopTaskWorkspace } from "./desktop-task-workspace";
 import { type DesktopTaskWorkspaceFixture, prepareDesktopTaskWorkspace } from "./desktop-task-workspace-fixture";
 import { exerciseWindowsTerminalFocus } from "./desktop-terminal-focus";
+import { agentTerminalInput } from "./desktop-terminal-locators";
 import { type DesktopAgentMode, DesktopProcessEvidenceSchema } from "./desktop-types";
 import { proveWindowsChromiumCustody } from "./desktop-windows-custody";
 import { prepareWindowsExternalTarget } from "./desktop-windows-external-target";
@@ -167,8 +168,11 @@ export async function exerciseFakeAgent(
 	const taskId = createdTaskId;
 	if (!taskId) throw new Error("Desktop task did not expose its identity.");
 	await page.locator(`[data-task-id="${taskId}"]`).first().click();
-	const input = page.getByRole("textbox", { name: "Terminal input" });
+	const input = agentTerminalInput(page);
 	await input.waitFor({ state: "visible" });
+	// All tasks can stay open after opening the card and hide In progress by default.
+	const tasks = page.getByRole("button", { name: "Tasks", exact: true, pressed: false });
+	if (await tasks.isVisible()) await tasks.click();
 	try {
 		await waitFor(async () => {
 			const session = await readDesktopTaskSession(driver.fixture.config.stateHome, taskId);
@@ -244,18 +248,15 @@ export async function exerciseFakeAgent(
 			return false;
 		}
 	}, "exact fixture-local fake conversation progress history");
+	const task = page.locator(`[data-task-id="${taskId}"]:visible`).first();
 	if (confirmWorking) {
 		await page.keyboard.type("/working");
 		await page.keyboard.press("Enter");
-		await page
-			.locator(`[data-task-id="${taskId}"]`)
-			.filter({ hasText: "Running" })
-			.first()
-			.waitFor({ state: "visible" });
+		await task.locator('[data-task-status="running"]').waitFor({ state: "visible" });
 	}
 	await page.keyboard.type("/review Packaged desktop PTY verified");
 	await page.keyboard.press("Enter");
-	await page.locator(`[data-task-id="${taskId}"]`).filter({ hasText: "Review" }).first().waitFor({ state: "visible" });
+	await task.locator('[data-task-status="review"]').waitFor({ state: "visible" });
 	await writeJsonAtomic(join(driver.fixture.manifest.artifactDir, "task-smoke.json"), {
 		taskId,
 		proofPath,
@@ -278,8 +279,8 @@ async function exercisePiTurn(
 	const previousDeliveries = new Set(current.recentProviderHookOrderObservations.map((hook) => hook.deliveryId));
 	const projectId = decodeURIComponent(new URL(page.url()).pathname.split("/").filter(Boolean)[0] ?? "");
 	if (!projectId) throw new Error("Pi turn requires an open project.");
-	const task = page.locator(`[data-task-id="${taskId}"]`);
-	const input = page.getByRole("textbox", { name: "Terminal input", exact: true });
+	const task = page.locator(`[data-task-id="${taskId}"]:visible`).first();
+	const input = agentTerminalInput(page);
 	const working = driver.sockets.terminalOutputFence(projectId, taskId, /AGENT LAB WORKING:[\s\S]*?lab> /u);
 	try {
 		await input.focus();
@@ -307,10 +308,7 @@ async function exercisePiTurn(
 		return Boolean(turnId);
 	}, `Pi ${phase} current AgentStart`);
 	// Durable AgentStart can precede the renderer moving a recovered card from Review to Running.
-	await task
-		.and(page.getByRole("button", { name: /\bRunning Pi\b/u }))
-		.first()
-		.waitFor({ state: "visible" });
+	await task.locator('[data-task-status="running"]').waitFor({ state: "visible" });
 	const review = driver.sockets.terminalOutputFence(projectId, taskId, /AGENT LAB REVIEW READY:/u);
 	try {
 		await input.focus();
@@ -339,7 +337,7 @@ async function exercisePiTurn(
 		});
 		return true;
 	}, `Pi ${phase} current AgentSettled for the started turn`);
-	await task.filter({ hasText: "Review" }).first().waitFor({ state: "visible" });
+	await task.locator('[data-task-status="review"]').waitFor({ state: "visible" });
 }
 
 async function captureFakeConversation(driver: DesktopLabDriver, taskId: string, provider: "codex" | "pi") {
@@ -582,7 +580,9 @@ async function exerciseWindowsTaskRestart(page: Page, driver: DesktopLabDriver, 
 	const conversation = await captureFakeConversation(driver, taskId, "codex");
 	const task = page.locator(`[data-task-id="${taskId}"]:visible`).first();
 	await task.hover({ position: { x: 4, y: 4 } });
-	const restart = task.getByRole("button", { name: /^(Force restart agent session|Restart agent session)$/ }).first();
+	const restart = task
+		.getByRole("button", { name: /^(Force restart agent session|Restart agent session|Restart)$/ })
+		.first();
 	await restart.waitFor({ state: "visible" });
 	await restart.press("Enter");
 	const exactRecovery = await verifyFakeConversationReplacement(

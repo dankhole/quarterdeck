@@ -5,6 +5,7 @@ import { desktopResourcesPath } from "../../src/desktop-install/layout";
 import { DesktopLabDriver } from "./desktop-driver";
 import { prepareDesktopLabFixture } from "./desktop-fixture";
 import { openDesktopPrimaryProject } from "./desktop-renderer-recovery";
+import { shellTerminalRegion } from "./desktop-terminal-locators";
 import { assertWindowsDesktopInUse, finishWindowsDesktopLifecycle } from "./desktop-windows-fixture";
 
 export async function runWindowsNativePaste(appPath: string, desktop: string): Promise<string> {
@@ -48,7 +49,9 @@ export async function runWindowsNativePaste(appPath: string, desktop: string): P
 		await driver.markReady();
 		await assertWindowsDesktopInUse(fixture);
 		await page.getByRole("button", { name: "Open terminal", exact: true }).click();
-		await page.locator("textarea.xterm-helper-textarea:visible").waitFor({ timeout: 15_000 });
+		await shellTerminalRegion(page, "home")
+			.getByRole("textbox", { name: "Terminal input", exact: true })
+			.waitFor({ timeout: 15_000 });
 		process.stdout.write(
 			"In the Agent Lab terminal, type node native-paste-probe.mjs and follow the Windows native smoke protocol.\n",
 		);

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { openDesktopPrimaryProject } from "../../../scripts/agent-lab/desktop-renderer-recovery";
 import { dismissDesktopOnboarding, openDesktopSettings } from "../../../scripts/agent-lab/desktop-settings";
 
-function fixture(onboardingVisible = false) {
+function fixture(onboardingVisible = false, projectsOpen = false) {
 	let handler: ((locator: Locator) => Promise<void>) | undefined;
 	const events: string[] = [];
 	const close = vi.fn(async () => {
@@ -26,9 +26,11 @@ function fixture(onboardingVisible = false) {
 			events.push("settings clicked");
 		}),
 	};
-	const home = {
+	const projects = {
+		waitFor: vi.fn(async () => {}),
+		getAttribute: vi.fn(async () => String(projectsOpen)),
 		click: vi.fn(async () => {
-			events.push("home clicked");
+			events.push("projects clicked");
 			onboardingVisible = true;
 		}),
 	};
@@ -40,6 +42,9 @@ function fixture(onboardingVisible = false) {
 		}),
 	};
 	const board = {
+		click: vi.fn(async () => {
+			events.push("board clicked");
+		}),
 		waitFor: vi.fn(async () => {
 			events.push("board visible");
 		}),
@@ -48,8 +53,9 @@ function fixture(onboardingVisible = false) {
 		getByTestId: vi.fn(() => button),
 		getByRole: vi.fn((_role: string, { name }: { name: string }) => {
 			if (name === "Get started") return onboarding;
-			if (name === "Home") return home;
+			if (name === "Projects") return projects;
 			if (name === "Open project") return project;
+			if (name === "Board") return board;
 			return settings;
 		}),
 		locator: vi.fn(() => board),
@@ -60,7 +66,18 @@ function fixture(onboardingVisible = false) {
 			handler = undefined;
 		}),
 	};
-	return { page: page as unknown as Page, calls: page, onboarding, button, settings, close, events, project, board };
+	return {
+		page: page as unknown as Page,
+		calls: page,
+		onboarding,
+		button,
+		settings,
+		close,
+		events,
+		projects,
+		project,
+		board,
+	};
 }
 
 describe("packaged Settings navigation", () => {
@@ -97,16 +114,33 @@ describe("packaged Settings navigation", () => {
 	});
 });
 
-it("closes late onboarding between Home and Open project without bypassing either click", async () => {
+it("closes late onboarding between opening Projects and selecting the project", async () => {
 	const f = fixture();
 	await openDesktopPrimaryProject(f.page);
-	expect(f.events).toEqual(["home clicked", "onboarding closed", "project clicked", "board visible"]);
+	expect(f.events).toEqual([
+		"projects clicked",
+		"onboarding closed",
+		"project clicked",
+		"board clicked",
+		"board visible",
+	]);
 	expect(f.calls.getByRole.mock.calls).toEqual([
 		["dialog", { name: "Get started", exact: true }],
-		["button", { name: "Home", exact: true }],
+		["button", { name: "Projects", exact: true, includeHidden: true }],
 		["button", { name: "Open project", exact: true }],
+		["button", { name: "Board", exact: true }],
 	]);
+	expect(f.projects.waitFor).toHaveBeenCalledExactlyOnceWith({ state: "visible" });
+	expect(f.projects.getAttribute).toHaveBeenCalledExactlyOnceWith("aria-pressed");
+	expect(f.projects.click).toHaveBeenCalledExactlyOnceWith();
 	expect(f.project.click).toHaveBeenCalledExactlyOnceWith();
 	expect(f.board.waitFor).toHaveBeenCalledExactlyOnceWith({ state: "visible" });
 	expect(f.calls.removeLocatorHandler).toHaveBeenCalledExactlyOnceWith(f.onboarding);
+});
+
+it("selects the project without closing an already-open Projects panel", async () => {
+	const f = fixture(false, true);
+	await openDesktopPrimaryProject(f.page);
+	expect(f.projects.click).not.toHaveBeenCalled();
+	expect(f.events).toEqual(["project clicked", "board clicked", "board visible"]);
 });

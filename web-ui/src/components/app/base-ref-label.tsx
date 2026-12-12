@@ -1,6 +1,7 @@
 import * as RadixPopover from "@radix-ui/react-popover";
 import { Check, Lock, LockOpen, Search } from "lucide-react";
 import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { topBarControlFillClass } from "@/components/app/top-bar-control-styles";
 import {
 	BRANCH_DROPDOWN_CLASS_NAME,
 	BRANCH_TOOLTIP_CLASS_NAME,
@@ -15,7 +16,11 @@ import { type FolderSelectRow, getFolderSelectRows } from "@/hooks/search/folder
 import { useFolderSelectRows } from "@/hooks/search/use-folder-select-rows";
 import type { RuntimeGitRef } from "@/runtime/types";
 import type { BoardCard } from "@/types";
-import { resolveTaskBaseRefDisplayState } from "@/utils/task-base-ref-display";
+import { resolveTaskBaseRefDisplayState, type TaskBaseRefDisplayState } from "@/utils/task-base-ref-display";
+
+export function formatTaskBaseRefTitle({ triggerLabel, behindLabel }: TaskBaseRefDisplayState): string {
+	return behindLabel ? `${triggerLabel} (${behindLabel})` : triggerLabel;
+}
 
 interface BaseRefLabelProps {
 	card: BoardCard;
@@ -53,7 +58,7 @@ function BaseRefSection({
 
 	return (
 		<>
-			<div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-text-tertiary">{title}</div>
+			<div className="px-3 py-1 text-xs font-semibold uppercase tracking-wider text-text-secondary">{title}</div>
 			{rows.map((row) =>
 				row.kind === "folder" ? (
 					<FolderSelectRowButton key={row.key} row={row} onToggle={() => onToggleFolder?.(row.key)} />
@@ -164,34 +169,36 @@ export function BaseRefLabel({
 			<RadixPopover.Trigger asChild>
 				<button
 					type="button"
+					title={formatTaskBaseRefTitle(baseRefDisplay)}
 					className={cn(
-						"flex cursor-pointer items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-xs",
-						isOpen
-							? "bg-surface-2 text-text-secondary"
-							: "text-text-tertiary hover:bg-surface-2 hover:text-text-secondary",
+						"flex h-6 min-w-9 max-w-72 shrink-[100] cursor-pointer items-center gap-1 rounded-md kb-meta-text text-left text-[12.5px] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus",
+						topBarControlFillClass,
+						"aria-expanded:bg-top-bar-control-hover!",
 					)}
 				>
-					{baseRefState.isResolved ? (
-						<>
-							{baseRefState.isPinned ? <Lock size={10} className="text-text-quaternary" /> : null}
-							from{" "}
-							<Tooltip
-								content={
-									<span className={cn(BRANCH_TOOLTIP_CLASS_NAME, "font-mono")}>{baseRefState.baseRef}</span>
-								}
-								delayDuration={150}
-							>
-								<span className="font-mono">{baseRefState.baseRef}</span>
-							</Tooltip>
-							{baseRefDisplay.behindLabel ? (
-								<span className={baseRefDisplay.isBehind ? "text-status-blue" : undefined}>
-									({baseRefDisplay.behindLabel})
-								</span>
-							) : null}
-						</>
-					) : (
-						<span className="text-status-orange">{baseRefDisplay.triggerLabel}</span>
-					)}
+					{baseRefState.isPinned ? <Lock size={10} className="shrink-0" aria-label="Pinned base ref" /> : null}
+					<span className="min-w-0 truncate">
+						{baseRefState.isResolved ? (
+							<>
+								from{" "}
+								<Tooltip
+									content={
+										<span className={cn(BRANCH_TOOLTIP_CLASS_NAME, "font-mono")}>{baseRefState.baseRef}</span>
+									}
+									delayDuration={150}
+								>
+									<span className="font-mono font-medium text-text-primary">{baseRefState.baseRef}</span>
+								</Tooltip>
+								{baseRefDisplay.behindLabel ? (
+									<span className={baseRefDisplay.isBehind ? "ml-1 text-readable-status-blue" : "ml-1"}>
+										({baseRefDisplay.behindLabel})
+									</span>
+								) : null}
+							</>
+						) : (
+							<span className="text-readable-status-orange">{baseRefDisplay.triggerLabel}</span>
+						)}
+					</span>
 				</button>
 			</RadixPopover.Trigger>
 			<RadixPopover.Portal>
@@ -208,7 +215,7 @@ export function BaseRefLabel({
 				>
 					<div className="flex flex-col">
 						<div className="flex items-center gap-1.5 border-b border-border px-2 py-1.5">
-							<Search size={12} className="shrink-0 text-text-quaternary" />
+							<Search size={12} className="shrink-0 text-text-tertiary" />
 							<input
 								ref={inputRef}
 								name={`base-ref-filter-${card.id}`}
@@ -219,17 +226,17 @@ export function BaseRefLabel({
 									if (e.key === "Escape") setIsOpen(false);
 								}}
 								placeholder="Filter refs..."
-								className="h-5 w-full bg-transparent font-mono text-xs text-text-primary placeholder:text-text-quaternary focus:outline-none"
+								className="h-5 w-full bg-transparent font-mono text-xs text-text-primary placeholder:text-text-secondary focus:outline-none"
 							/>
 						</div>
 						<div className="max-h-56 overflow-y-auto py-1">
 							{isLoadingBranches && !branches ? (
 								<div className="flex items-center justify-center gap-1.5 px-3 py-3">
 									<Spinner size={12} />
-									<span className="text-xs text-text-tertiary">Loading refs...</span>
+									<span className="text-xs text-text-secondary">Loading refs...</span>
 								</div>
 							) : !hasMatchingRefs ? (
-								<div className="px-3 py-2 text-xs text-text-quaternary">No matching refs</div>
+								<div className="px-3 py-2 text-xs text-text-secondary">No matching refs</div>
 							) : (
 								<>
 									<BaseRefSection
@@ -259,7 +266,7 @@ export function BaseRefLabel({
 							<div className="border-t border-border px-2 py-1.5">
 								<button
 									type="button"
-									className="flex cursor-pointer items-center gap-1.5 text-xs text-text-tertiary hover:text-text-secondary"
+									className="flex cursor-pointer items-center gap-1.5 text-xs text-text-secondary hover:text-text-primary"
 									onClick={() => {
 										const next = !isBaseRefPinned;
 										setIsBaseRefPinned(next);

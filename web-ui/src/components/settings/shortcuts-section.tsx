@@ -105,7 +105,7 @@ function ShortcutIconPicker({
 }
 
 const controlClass =
-	"mt-1 h-9 w-full rounded-md border border-border bg-surface-2 px-2 text-sm font-normal text-text-primary placeholder:text-text-tertiary focus:border-border-focus focus:outline-none disabled:opacity-40";
+	"mt-1 h-9 w-full rounded-md border border-border bg-field px-2 text-sm font-normal text-text-primary kb-meta-placeholder focus:border-border-focus focus:outline-none disabled:opacity-40";
 const labelClass = "min-w-0 text-sm font-medium leading-5 text-text-primary";
 const defaultPreviewPort = 3000;
 
@@ -236,7 +236,7 @@ export function ShortcutsSection({ fields, setField, disabled }: SettingsSection
 	return (
 		<section aria-labelledby="settings-command-shortcuts-heading" className="space-y-4">
 			<div className="flex flex-wrap items-center justify-between gap-3">
-				<h3 id="settings-command-shortcuts-heading" className="text-base font-semibold text-text-primary m-0">
+				<h3 id="settings-command-shortcuts-heading" className="kb-meta-text text-[13px] font-semibold m-0">
 					Shell command shortcuts
 				</h3>
 				<Button
@@ -350,7 +350,7 @@ export function ShortcutsSection({ fields, setField, disabled }: SettingsSection
 								value={shortcut.command}
 								onChange={(event) => updateShortcut(index, { command: event.target.value })}
 								placeholder="e.g. npm run dev"
-								className={cn(controlClass, "font-mono")}
+								className={cn(controlClass, "kb-search-code font-mono")}
 							/>
 						</label>
 						<ShortcutPreviewFields

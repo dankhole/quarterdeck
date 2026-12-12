@@ -1,6 +1,7 @@
 import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CARD_LIST_DISPLAY_STORAGE_KEY, setCardListDisplay } from "@/theme/card-list-display";
 import { DetailToolbar } from "./detail-toolbar";
 
 vi.mock("@/components/ui/tooltip", () => ({ Tooltip: ({ children }: { children: React.ReactNode }) => children }));
@@ -9,16 +10,18 @@ describe("DetailToolbar", () => {
 	let root: Root;
 	let container: HTMLDivElement;
 	const props: ComponentProps<typeof DetailToolbar> = {
-		activeMainView: "inbox",
-		activeSidebar: "projects",
+		activeMainView: "board",
+		activeSidebar: "all_tasks",
 		onMainViewChange: vi.fn(),
 		onSidebarChange: vi.fn(),
 		hasSelectedTask: false,
-		inboxAttentionCount: 0,
-		inboxHasUrgent: false,
+		allTasksAttentionCount: 0,
+		allTasksUnreadReviewCount: 0,
+		allTasksHasUrgent: false,
 	};
 	beforeEach(() => {
 		vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+		window.localStorage.removeItem(CARD_LIST_DISPLAY_STORAGE_KEY);
 		container = document.createElement("div");
 		root = createRoot(container);
 	});
@@ -31,40 +34,64 @@ describe("DetailToolbar", () => {
 		act(() => root.render(<DetailToolbar {...props} {...overrides} />));
 		return Array.from(container.querySelectorAll("button"));
 	}
-	it("puts Inbox and Board above the divider, Projects and Tasks below it", () => {
+	it("puts side panels above the divider and main views below it", () => {
 		const buttons = render({ hasSelectedTask: true });
-		expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
-			"Inbox",
-			"Board",
-			"Terminal",
-			"Files",
-			"Git",
-			"Projects",
-			"Tasks",
-			"Commit",
-		]);
-		expect(buttons[0]?.getAttribute("aria-pressed")).toBe("true");
-		expect(buttons[1]?.querySelector("svg")?.outerHTML).not.toBe(buttons[6]?.querySelector("svg")?.outerHTML);
+		expect(container.querySelector("nav")?.style.width).toBe("40px");
+		for (const button of buttons) {
+			expect(button.classList.contains("size-8")).toBe(true);
+			expect(button.querySelector("svg")?.getAttribute("width")).toBe("18");
+		}
+		expect(
+			[...container.querySelectorAll("button,hr")].map((node) => node.getAttribute("aria-label") ?? node.tagName),
+		).toEqual(["All tasks", "Projects", "Tasks", "Commit", "HR", "Board", "Terminal", "Files", "Git"]);
+		const [allTasks, , tasks, , board] = buttons;
+		expect(allTasks?.getAttribute("aria-pressed")).toBe("true");
+		expect(board?.getAttribute("aria-pressed")).toBe("true");
+		for (const button of [allTasks, board]) {
+			expect(button?.classList.contains("bg-selection")).toBe(false);
+			expect(button?.classList.contains("before:bg-accent")).toBe(true);
+			expect(button?.classList.contains("text-accent")).toBe(true);
+		}
+		expect(tasks?.classList.contains("before:bg-accent")).toBe(false);
 		act(() => {
-			buttons[0]?.click();
-			buttons[1]?.click();
-			buttons[6]?.click();
+			allTasks?.click();
+			board?.click();
+			tasks?.click();
 		});
-		expect(props.onMainViewChange).toHaveBeenNthCalledWith(1, "inbox");
-		expect(props.onMainViewChange).toHaveBeenNthCalledWith(2, "board");
-		expect(props.onSidebarChange).toHaveBeenCalledExactlyOnceWith("task_column");
+		expect(props.onMainViewChange).toHaveBeenCalledExactlyOnceWith("board");
+		expect(props.onSidebarChange).toHaveBeenNthCalledWith(1, "all_tasks");
+		expect(props.onSidebarChange).toHaveBeenNthCalledWith(2, "task_column");
+	});
+	it("hides only the unread part of the badge when new-result notifications are off", () => {
+		const [row] = render({ allTasksAttentionCount: 3, allTasksUnreadReviewCount: 2, allTasksHasUrgent: true });
+		act(() => {
+			setCardListDisplay("showNewResultNotifications", false);
+		});
+		expect(row?.querySelector(".bg-status-orange")).not.toBeNull();
+		expect(container.textContent).toContain("1 needing attention");
+		const [unreadOnly] = render({ allTasksAttentionCount: 2, allTasksUnreadReviewCount: 2 });
+		expect(unreadOnly?.getAttribute("aria-describedby")).toBeNull();
 	});
 	it.each([
 		[0, false, null],
 		[3, true, "orange"],
 		[3, false, "blue"],
 	] as const)(
-		"shows the Inbox badge for %d attention items (urgent: %s)",
-		(inboxAttentionCount, inboxHasUrgent, color) => {
-			const [inbox] = render({ inboxAttentionCount, inboxHasUrgent, projectUnavailable: true });
-			expect(inbox?.disabled).toBe(false);
-			expect(inbox?.querySelector("span")?.className.match(/bg-status-(\w+)/u)?.[1] ?? null).toBe(color);
-			expect(inbox?.getAttribute("aria-label")).toBe(inboxAttentionCount ? "Inbox (3 needing attention)" : "Inbox");
+		"shows the All tasks badge for %d attention items (urgent: %s)",
+		(allTasksAttentionCount, allTasksHasUrgent, color) => {
+			const [allTasks] = render({ allTasksAttentionCount, allTasksHasUrgent, projectUnavailable: true });
+			expect(allTasks?.disabled).toBe(false);
+			expect(allTasks?.querySelector("span")?.className.match(/bg-status-(\w+)/u)?.[1] ?? null).toBe(color);
+			expect(allTasks?.getAttribute("aria-label")).toBe("All tasks");
+			const description = allTasks?.getAttribute("aria-describedby");
+			expect(description !== null).toBe(allTasksAttentionCount > 0);
+			if (description) {
+				const text = [...container.querySelectorAll("[id]")].find(
+					(element) => element.id === description,
+				)?.textContent;
+				expect(text).toContain("3 needing attention");
+				expect(text?.includes("input requests or failures")).toBe(allTasksHasUrgent);
+			}
 		},
 	);
 });

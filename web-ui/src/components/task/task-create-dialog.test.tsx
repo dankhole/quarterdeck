@@ -92,10 +92,12 @@ vi.mock("@/components/task/task-prompt-composer", () => ({
 		value,
 		onValueChange,
 		images,
+		toolbarContent,
 	}: {
 		value: string;
 		onValueChange: (value: string) => void;
 		images?: TaskImage[];
+		toolbarContent?: ReactNode;
 	}) => (
 		<div>
 			<textarea
@@ -105,6 +107,7 @@ vi.mock("@/components/task/task-prompt-composer", () => ({
 				onChange={(event) => onValueChange(event.currentTarget.value)}
 			/>
 			<div data-testid="composer-image-count">{images?.length ?? 0}</div>
+			<div data-testid="composer-toolbar">{toolbarContent}</div>
 		</div>
 	),
 }));
@@ -112,6 +115,8 @@ vi.mock("@/components/task/task-prompt-composer", () => ({
 interface HarnessProps {
 	open?: boolean;
 	initialPrompt: string;
+	initialBranchName?: string;
+	onGenerateBranchName?: () => void;
 	groupBranchesByFolder?: boolean;
 	initialImages?: TaskImage[];
 	onCreate?: (options?: { keepDialogOpen?: boolean }) => string | null;
@@ -130,6 +135,8 @@ function createImage(id: string): TaskImage {
 function Harness({
 	open = true,
 	initialPrompt,
+	initialBranchName = "",
+	onGenerateBranchName = () => {},
 	initialImages = [],
 	groupBranchesByFolder,
 	onCreate = () => "task-1",
@@ -140,6 +147,7 @@ function Harness({
 	const [agentId, setAgentId] = useState<"claude" | "codex" | "pi">("claude");
 	const [useWorktree, setUseWorktree] = useState(true);
 	const [createFeatureBranch, setCreateFeatureBranch] = useState(false);
+	const [branchName, setBranchName] = useState(initialBranchName);
 	return (
 		<TaskCreateDialog
 			open={open}
@@ -194,9 +202,9 @@ function Harness({
 			onUseWorktreeChange={setUseWorktree}
 			createFeatureBranch={createFeatureBranch}
 			onCreateFeatureBranchChange={setCreateFeatureBranch}
-			branchName=""
-			onBranchNameEdit={() => {}}
-			onGenerateBranchName={() => {}}
+			branchName={branchName}
+			onBranchNameEdit={setBranchName}
+			onGenerateBranchName={onGenerateBranchName}
 			isGeneratingBranchName={false}
 			projectId="project-1"
 			currentBranch="main"
@@ -284,6 +292,12 @@ describe("TaskCreateDialog", () => {
 		expect(document.activeElement).toBe(terminal);
 		await act(async () => root.render(render(true)));
 		const dialog = document.querySelector('[role="dialog"]');
+		const close = dialog?.querySelector('[aria-label="Close dialog"]');
+		expect(close?.classList.contains("size-6")).toBe(true);
+		expect(close?.querySelector("svg")?.getAttribute("width")).toBe("16");
+		const title = close?.parentElement?.querySelector("h2");
+		expect(title?.classList.contains("text-sm")).toBe(true);
+		expect(title?.querySelector("svg")?.getAttribute("width")).toBe("14");
 		expect(dialog?.contains(document.activeElement)).toBe(true);
 		await act(async () => root.render(render(false)));
 		await vi.waitFor(() => expect(document.activeElement).toBe(terminal));
@@ -307,6 +321,54 @@ describe("TaskCreateDialog", () => {
 		expect(onCreateMultiple).toHaveBeenCalledExactlyOnceWith(["Draft changelog", "Ship beta"], {
 			keepDialogOpen: false,
 		});
+	});
+
+	it("groups agent and workspace controls and keeps list splitting in the composer toolbar", async () => {
+		await act(async () => root.render(<Harness initialPrompt={"- First task\n- Second task"} />));
+		const groups = [...container.querySelectorAll("section[aria-labelledby]")];
+		const headings = groups.map((group) => document.getElementById(group.getAttribute("aria-labelledby")!));
+		expect(headings.map((heading) => heading?.textContent)).toEqual(["Agent", "Workspace"]);
+		expect(headings.every((heading) => heading?.classList.contains("kb-meta-text"))).toBe(true);
+		expect(groups[0]?.querySelector('[aria-label="Task harness"]')).not.toBeNull();
+		expect(groups[1]?.querySelector('select[name="base-ref"]')).not.toBeNull();
+		const toolbar = container.querySelector<HTMLElement>('[data-testid="composer-toolbar"]')!;
+		expect(toolbar.textContent).toContain("mention a file");
+		expect(toolbar.textContent).toContain("paste images");
+		expect(toolbar.textContent).toContain("paste a list to create several tasks");
+		expect(findButtonByText(toolbar, "Split into 2 tasks")).toBeDefined();
+	});
+
+	it("shows an editable branch pill and keeps branch generation beside the workspace toggles", async () => {
+		const generate = vi.fn();
+		await act(async () =>
+			root.render(
+				<Harness
+					initialPrompt="Checkout retry"
+					initialBranchName="quarterdeck/checkout-retry"
+					onGenerateBranchName={generate}
+				/>,
+			),
+		);
+		const toggle = findSwitchByLabel(container, "Create feature branch");
+		expect(container.querySelector('[name="feature-branch-name"]')).toBeNull();
+		await act(async () => toggle.click());
+		const branch = container.querySelector<HTMLInputElement>('[name="feature-branch-name"]');
+		expect(branch?.labels?.[0]?.textContent).toBe("Feature branch name");
+		expect(branch?.value).toBe("quarterdeck/checkout-retry");
+		expect(branch?.title).toBe(branch?.value);
+		expect(branch?.classList.contains("font-mono")).toBe(true);
+		expect(branch?.closest("label")?.parentElement).toBe(toggle.parentElement?.nextElementSibling);
+		await act(async () => {
+			if (!branch) throw new Error("Missing branch name input");
+			Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(branch, "feature/edited");
+			branch.dispatchEvent(new Event("input", { bubbles: true }));
+		});
+		expect(branch?.title).toBe("feature/edited");
+		const generateButton = container.querySelector<HTMLButtonElement>(
+			'[aria-label="Generate branch name from prompt"]',
+		);
+		await act(async () => generateButton?.click());
+		expect(generate).toHaveBeenCalledOnce();
 	});
 
 	it("shows Pi starting models only for Pi and does not block creation when discovery fails", async () => {

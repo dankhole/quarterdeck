@@ -1,18 +1,27 @@
 import {
+	Folder,
 	FolderKanban,
-	FolderOpen,
 	GitCommitHorizontal,
 	GitCompareArrows,
-	Inbox,
+	Layers,
 	LayoutGrid,
-	ListTodo,
+	PanelLeft,
 	SquareTerminal,
 } from "lucide-react";
+import { type ReactElement, useId } from "react";
 import { cn } from "@/components/ui/cn";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { MainViewId, SidebarId } from "@/resize/use-card-detail-layout";
+import { useCardListDisplay } from "@/theme/card-list-display";
 
-const TOOLBAR_WIDTH = 40;
+export const TOOLBAR_WIDTH = 40;
+
+type BadgeColor = "red" | "blue" | "orange";
+const BADGE_COLOR_CLASS: Record<BadgeColor, string> = {
+	red: "bg-status-red",
+	blue: "bg-status-blue",
+	orange: "bg-status-orange",
+};
 
 interface DetailToolbarProps {
 	activeMainView: MainViewId;
@@ -26,110 +35,69 @@ interface DetailToolbarProps {
 	isBehindBase?: boolean;
 	projectsBadgeColor?: "orange";
 	tasksBadgeColor?: "orange";
-	inboxAttentionCount: number;
-	inboxHasUrgent: boolean;
+	allTasksAttentionCount: number;
+	allTasksUnreadReviewCount: number;
+	allTasksHasUrgent: boolean;
 }
 
-function Badge({ color }: { color: "red" | "blue" | "orange" }): React.ReactElement {
+function RailButton({
+	onClick,
+	active,
+	icon,
+	label,
+	badgeColor,
+	badgeDescription,
+	disabled,
+}: {
+	onClick: () => void;
+	active: boolean;
+	icon: ReactElement;
+	label: string;
+	badgeColor?: BadgeColor;
+	badgeDescription?: string;
+	disabled?: boolean;
+}): ReactElement {
+	const isActive = !disabled && active;
+	const descriptionId = useId();
 	return (
-		<span
-			className={cn(
-				"absolute top-1 right-1 w-2 h-2 rounded-full",
-				color === "red" ? "bg-status-red" : color === "orange" ? "bg-status-orange" : "bg-status-blue",
+		<>
+			<Tooltip content={badgeDescription ? `${label} · ${badgeDescription}` : label} side="right">
+				<button
+					type="button"
+					onClick={onClick}
+					disabled={disabled}
+					className={cn(
+						"relative grid size-8 shrink-0 place-items-center rounded-[7px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus",
+						disabled && "cursor-default text-text-tertiary opacity-35",
+						!disabled &&
+							(isActive
+								? "cursor-pointer text-accent before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-accent"
+								: "cursor-pointer text-text-secondary hover:bg-surface-3 hover:text-text-primary"),
+					)}
+					aria-label={label}
+					aria-pressed={isActive}
+					aria-describedby={badgeDescription ? descriptionId : undefined}
+				>
+					{icon}
+					{badgeColor && (
+						<span
+							aria-hidden="true"
+							className={cn(
+								"absolute top-[5px] right-[5px] size-1.5 rounded-full ring-1 ring-surface-1",
+								BADGE_COLOR_CLASS[badgeColor],
+							)}
+						/>
+					)}
+				</button>
+			</Tooltip>
+			{badgeDescription && (
+				<span className="sr-only" id={descriptionId}>
+					{badgeDescription}
+				</span>
 			)}
-		/>
+		</>
 	);
 }
-
-/** Main view button — left border accent when active */
-function MainViewButton({
-	viewId,
-	activeMainView,
-	onMainViewChange,
-	icon,
-	label,
-	badgeColor,
-	accessibleLabel,
-	disabled,
-}: {
-	viewId: MainViewId;
-	accessibleLabel?: string;
-	activeMainView: MainViewId;
-	onMainViewChange: (view: MainViewId) => void;
-	icon: React.ReactElement;
-	label: string;
-	badgeColor?: "red" | "blue" | "orange";
-	disabled?: boolean;
-}): React.ReactElement {
-	const isActive = !disabled && activeMainView === viewId;
-	return (
-		<Tooltip content={label} side="right">
-			<button
-				type="button"
-				onClick={() => onMainViewChange(viewId)}
-				disabled={disabled}
-				className={cn(
-					"relative flex items-center justify-center w-8 h-8 rounded-md cursor-pointer border-0",
-					disabled
-						? "opacity-35 pointer-events-none cursor-default text-text-tertiary"
-						: isActive
-							? "bg-transparent text-accent border-l-2 border-accent"
-							: "bg-transparent text-text-tertiary hover:text-text-secondary hover:bg-surface-2",
-				)}
-				aria-label={accessibleLabel ?? label}
-				aria-pressed={isActive}
-			>
-				{icon}
-				{badgeColor ? <Badge color={badgeColor} /> : null}
-			</button>
-		</Tooltip>
-	);
-}
-
-/** Sidebar button — filled background when active */
-function SidebarButton({
-	sidebarId,
-	activeSidebar,
-	onSidebarChange,
-	icon,
-	label,
-	badgeColor,
-	disabled,
-}: {
-	sidebarId: SidebarId;
-	activeSidebar: SidebarId | null;
-	onSidebarChange: (id: SidebarId) => void;
-	icon: React.ReactElement;
-	label: string;
-	badgeColor?: "red" | "blue" | "orange";
-	disabled?: boolean;
-}): React.ReactElement {
-	const isActive = !disabled && activeSidebar === sidebarId;
-	return (
-		<Tooltip content={label} side="right">
-			<button
-				type="button"
-				onClick={() => onSidebarChange(sidebarId)}
-				disabled={disabled}
-				className={cn(
-					"relative flex items-center justify-center w-8 h-8 rounded-md cursor-pointer border-0",
-					disabled
-						? "opacity-35 pointer-events-none cursor-default text-text-tertiary"
-						: isActive
-							? "bg-surface-3 text-text-primary"
-							: "bg-transparent text-text-tertiary hover:text-text-secondary hover:bg-surface-2",
-				)}
-				aria-label={label}
-				aria-pressed={isActive}
-			>
-				{icon}
-				{badgeColor ? <Badge color={badgeColor} /> : null}
-			</button>
-		</Tooltip>
-	);
-}
-
-export { TOOLBAR_WIDTH };
 
 export function DetailToolbar({
 	activeMainView,
@@ -143,94 +111,96 @@ export function DetailToolbar({
 	isBehindBase,
 	projectsBadgeColor,
 	tasksBadgeColor,
-	inboxAttentionCount,
-	inboxHasUrgent,
-}: DetailToolbarProps): React.ReactElement {
-	const filesBadgeColor: "blue" | undefined = hasSelectedTask && isBehindBase ? "blue" : undefined;
+	allTasksAttentionCount,
+	allTasksUnreadReviewCount,
+	allTasksHasUrgent,
+}: DetailToolbarProps): ReactElement {
+	const taskUnavailable = !hasSelectedTask || projectUnavailable;
+	const repoUnavailable = folderOnly || projectUnavailable;
+	const { showNewResultNotifications } = useCardListDisplay();
+	const visibleAttentionCount = allTasksAttentionCount - (showNewResultNotifications ? 0 : allTasksUnreadReviewCount);
+	const allTasksBadgeColor = visibleAttentionCount > 0 ? (allTasksHasUrgent ? "orange" : "blue") : undefined;
 
 	return (
-		<aside
-			className="flex flex-col items-center shrink-0 py-2 gap-1"
-			style={{
-				width: TOOLBAR_WIDTH,
-				minWidth: TOOLBAR_WIDTH,
-				background: "var(--color-surface-1)",
-				borderRight: "1px solid var(--color-divider)",
-			}}
+		<nav
+			aria-label="Views"
+			className="flex shrink-0 flex-col items-center gap-1 border-r border-divider bg-chrome py-2"
+			style={{ width: TOOLBAR_WIDTH }}
 		>
-			{/* Main view buttons — above divider */}
-			<MainViewButton
-				viewId="inbox"
-				activeMainView={activeMainView}
-				onMainViewChange={onMainViewChange}
-				icon={<Inbox size={18} />}
-				label="Inbox"
-				accessibleLabel={inboxAttentionCount > 0 ? `Inbox (${inboxAttentionCount} needing attention)` : undefined}
-				badgeColor={inboxAttentionCount > 0 ? (inboxHasUrgent ? "orange" : "blue") : undefined}
+			<RailButton
+				onClick={() => onSidebarChange("all_tasks")}
+				active={activeSidebar === "all_tasks"}
+				icon={<Layers size={18} aria-hidden="true" />}
+				label="All tasks"
+				badgeColor={allTasksBadgeColor}
+				badgeDescription={
+					allTasksBadgeColor
+						? `${visibleAttentionCount} needing attention${allTasksHasUrgent ? ", including input requests or failures" : ""}`
+						: undefined
+				}
 			/>
-			<MainViewButton
-				viewId="board"
-				activeMainView={activeMainView}
-				onMainViewChange={onMainViewChange}
-				icon={<LayoutGrid size={18} />}
-				label="Board"
-			/>
-			<MainViewButton
-				viewId="terminal"
-				activeMainView={activeMainView}
-				onMainViewChange={onMainViewChange}
-				icon={<SquareTerminal size={18} />}
-				label="Terminal"
-				disabled={!hasSelectedTask || projectUnavailable}
-			/>
-			<MainViewButton
-				viewId="files"
-				activeMainView={activeMainView}
-				onMainViewChange={onMainViewChange}
-				icon={<FolderOpen size={18} />}
-				label="Files"
-				disabled={projectUnavailable}
-				badgeColor={filesBadgeColor}
-			/>
-			<MainViewButton
-				viewId="git"
-				activeMainView={activeMainView}
-				onMainViewChange={onMainViewChange}
-				icon={<GitCompareArrows size={18} />}
-				label="Git"
-				disabled={folderOnly || projectUnavailable}
-				badgeColor={gitBadgeColor}
-			/>
-
-			{/* Divider between main view and sidebar buttons */}
-			<div className="w-5 my-1" style={{ height: 1, background: "var(--color-divider)" }} />
-
-			{/* Sidebar buttons — below divider */}
-			<SidebarButton
-				sidebarId="projects"
-				activeSidebar={activeSidebar}
-				onSidebarChange={onSidebarChange}
-				icon={<FolderKanban size={18} />}
+			<RailButton
+				onClick={() => onSidebarChange("projects")}
+				active={activeSidebar === "projects"}
+				icon={<FolderKanban size={18} aria-hidden="true" />}
 				label="Projects"
 				badgeColor={projectsBadgeColor}
+				badgeDescription={projectsBadgeColor ? "Other projects need input" : undefined}
 			/>
-			<SidebarButton
-				sidebarId="task_column"
-				activeSidebar={activeSidebar}
-				onSidebarChange={onSidebarChange}
-				icon={<ListTodo size={18} />}
+			<RailButton
+				onClick={() => onSidebarChange("task_column")}
+				active={activeSidebar === "task_column"}
+				icon={<PanelLeft size={18} aria-hidden="true" />}
 				label="Tasks"
 				badgeColor={tasksBadgeColor}
-				disabled={!hasSelectedTask || projectUnavailable}
+				badgeDescription={tasksBadgeColor ? "This project needs input" : undefined}
+				disabled={taskUnavailable}
 			/>
-			<SidebarButton
-				sidebarId="commit"
-				activeSidebar={activeSidebar}
-				onSidebarChange={onSidebarChange}
-				icon={<GitCommitHorizontal size={18} />}
+			<RailButton
+				onClick={() => onSidebarChange("commit")}
+				active={activeSidebar === "commit"}
+				icon={<GitCommitHorizontal size={18} aria-hidden="true" />}
 				label="Commit"
-				disabled={folderOnly || projectUnavailable}
+				disabled={repoUnavailable}
 			/>
-		</aside>
+			<hr className="my-1.5 w-5 shrink-0 border-border" />
+			<RailButton
+				onClick={() => onMainViewChange("board")}
+				active={activeMainView === "board"}
+				icon={<LayoutGrid size={18} aria-hidden="true" />}
+				label="Board"
+			/>
+			<RailButton
+				onClick={() => onMainViewChange("terminal")}
+				active={activeMainView === "terminal"}
+				icon={<SquareTerminal size={18} aria-hidden="true" />}
+				label="Terminal"
+				disabled={taskUnavailable}
+			/>
+			<RailButton
+				onClick={() => onMainViewChange("files")}
+				active={activeMainView === "files"}
+				icon={<Folder size={18} aria-hidden="true" />}
+				label="Files"
+				disabled={projectUnavailable}
+				badgeColor={hasSelectedTask && isBehindBase ? "blue" : undefined}
+				badgeDescription={hasSelectedTask && isBehindBase ? "Task branch is behind its base" : undefined}
+			/>
+			<RailButton
+				onClick={() => onMainViewChange("git")}
+				active={activeMainView === "git"}
+				icon={<GitCompareArrows size={18} aria-hidden="true" />}
+				label="Git"
+				disabled={repoUnavailable}
+				badgeColor={gitBadgeColor}
+				badgeDescription={
+					gitBadgeColor === "red"
+						? "Uncommitted changes"
+						: gitBadgeColor === "blue"
+							? "Unmerged changes"
+							: undefined
+				}
+			/>
+		</nav>
 	);
 }

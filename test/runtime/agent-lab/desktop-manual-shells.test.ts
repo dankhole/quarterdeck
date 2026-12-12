@@ -4,6 +4,7 @@ import {
 	assertDesktopManualShellFresh,
 	assertDesktopManualShellPreserved,
 	type DesktopManualShellSnapshot,
+	matchesRetiringManualShell,
 	requireDesktopManualShell,
 	waitForDesktopManualShellRetirement,
 } from "../../../scripts/agent-lab/desktop-manual-shell-evidence";
@@ -161,6 +162,34 @@ describe("packaged manual shell acceptance evidence", () => {
 		).rejects.toThrow("panel close timed out");
 		expect(ports.now()).toBe(20);
 	});
+	it("fences Darwin's argv-loss observation by the exact shell name, PID, birth, and parent", () => {
+		const before = requireDesktopManualShell(live()).process;
+		const exiting = { ...before, command: "(zsh)" };
+		expect(matchesRetiringManualShell(before, exiting, "darwin")).toBe(true);
+		expect(matchesRetiringManualShell(before, exiting, "linux")).toBe(false);
+		for (const different of [
+			{ pid: before.pid + 1 },
+			{ parentPid: before.parentPid + 1 },
+			{ startedAt: "reused PID" },
+			{ command: "(fish)" },
+			{ command: "/bin/zsh -c other" },
+		]) {
+			expect(matchesRetiringManualShell(before, { ...exiting, ...different }, "darwin")).toBe(false);
+		}
+	});
+	it.runIf(process.platform === "darwin")(
+		"waits for a Darwin shell after both its live summary and argv disappear",
+		async () => {
+			const before = requireDesktopManualShell(live());
+			const exiting = { ...retired(), process: { ...before.process, command: "(zsh)" } };
+			const capture = vi.fn().mockResolvedValueOnce(exiting).mockResolvedValue(retired());
+			const ports = observation(capture);
+			await expect(
+				waitForDesktopManualShellRetirement(before, ports, { timeoutMs: 100, quietMs: 20, pollMs: 10 }),
+			).resolves.toEqual(retired());
+			expect(ports.now()).toBe(30);
+		},
+	);
 	it("fails boundedly when close leaves a parked dedicated terminal", async () => {
 		const ports = observation(async () => ({ ...retired(), dedicatedSlotIds: [1], parkedTextareas: 1 }));
 		await expect(

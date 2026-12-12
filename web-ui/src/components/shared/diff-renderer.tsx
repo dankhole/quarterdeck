@@ -5,6 +5,7 @@ import { quarterdeckHighlightStyle } from "@/components/editor/source-presentati
 import { Button } from "@/components/ui/button";
 import { useSourceLanguage } from "@/hooks/editor/use-source-language";
 import { DeferredDiffRows } from "./deferred-diff-rows";
+import { DIFF_CODE_ROW_CLASS, DiffChangeMarker } from "./diff-change-marker";
 import { DiffContextRows } from "./diff-context-rows";
 import type { CollapsedContextBlock, ExpandedBlockState, UnifiedDiffRow } from "./diff-parser";
 import { buildDiffDisplayGroups, INCREMENTAL_EXPAND_STEP, INCREMENTAL_EXPAND_THRESHOLD } from "./diff-parser";
@@ -219,10 +220,11 @@ export const ReadOnlyUnifiedDiff = memo(function ReadOnlyUnifiedDiff({
 		const highlightedLineHtml = highlightCache.get(row.text);
 
 		return (
-			<div key={row.key} className={baseClass} style={{ cursor: "default" }}>
-				<span className="kb-diff-line-number" style={{ color: "var(--color-text-tertiary)" }}>
+			<div key={row.key} className={`${baseClass} ${DIFF_CODE_ROW_CLASS}`} style={{ cursor: "default" }}>
+				<span className="kb-diff-line-number">
 					<span className="kb-diff-line-number-text">{row.lineNumber ?? ""}</span>
 				</span>
+				<DiffChangeMarker variant={row.variant} />
 				<DiffRowText row={row} highlightedLineHtml={highlightedLineHtml} highlightCache={highlightCache} />
 			</div>
 		);

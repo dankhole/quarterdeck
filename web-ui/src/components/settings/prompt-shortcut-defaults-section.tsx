@@ -123,7 +123,7 @@ export function PromptShortcutDefaultsSection({
 						affected.
 					</AlertDialogDescription>
 					{error ? (
-						<p role="alert" className="text-status-red m-0">
+						<p role="alert" className="text-readable-status-red m-0">
 							{error}
 						</p>
 					) : null}

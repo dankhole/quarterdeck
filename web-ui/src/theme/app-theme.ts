@@ -7,8 +7,7 @@ const DEFAULT_APP_THEME: AppThemeId = "quarterdeck";
 let currentTheme: AppThemeId = DEFAULT_APP_THEME;
 const listeners = new Set<() => void>();
 
-function readStoredTheme(storage: Storage): AppThemeId {
-	const value = storage.getItem(APP_THEME_STORAGE_KEY);
+function resolveStoredTheme(value: string | null): AppThemeId {
 	return APP_THEMES.find(({ id }) => id === value)?.id ?? DEFAULT_APP_THEME;
 }
 
@@ -27,7 +26,7 @@ function onStorage(event: StorageEvent): void {
 		const storage = window.localStorage;
 		if (event.storageArea !== storage) return;
 		// Another renderer may have written again before this event arrived.
-		theme = readStoredTheme(storage);
+		theme = resolveStoredTheme(storage.getItem(APP_THEME_STORAGE_KEY));
 	} catch {
 		return; // Keep the applied theme when storage cannot be read.
 	}
@@ -38,7 +37,10 @@ export function initializeAppTheme(): void {
 	window.addEventListener("storage", onStorage);
 	let theme = DEFAULT_APP_THEME;
 	try {
-		theme = readStoredTheme(window.localStorage);
+		const storage = window.localStorage;
+		const stored = storage.getItem(APP_THEME_STORAGE_KEY);
+		theme = resolveStoredTheme(stored);
+		if (stored === "quarterdeck-grey") storage.setItem(APP_THEME_STORAGE_KEY, theme);
 	} catch {
 		// The renderer can still start with the default when storage is unavailable.
 	}

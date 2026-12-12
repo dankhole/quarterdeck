@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CodeNavigationResults } from "@/components/git/panels/code-navigation-results";
 import { FileBrowserTreePanel } from "@/components/git/panels/file-browser-tree-panel";
 import { FileEditorPanel } from "@/components/git/panels/file-editor-panel";
-import { cn } from "@/components/ui/cn";
+import { REPOSITORY_SMALL_ICON_BUTTON_CLASS } from "@/components/git/repository-toolbar-styles";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useFileEditorWorkspace } from "@/hooks/git";
 import type { CodeNavigationConfig } from "@/hooks/git/code-navigation";
@@ -75,6 +75,13 @@ export function FilesView({
 	scopeKey,
 }: FilesViewProps): React.ReactElement {
 	const [fileTreeVisible, setFileTreeVisible] = useState(true);
+	const restoreTreeToggleFocus = useRef(false);
+	const setTreeToggleRef = useCallback((button: HTMLButtonElement | null) => {
+		if (button && restoreTreeToggleFocus.current) {
+			restoreTreeToggleFocus.current = false;
+			button.focus({ preventScroll: true });
+		}
+	}, []);
 	const [fileTreeRatio, setFileTreeRatioState] = useState(() =>
 		loadResizePreference(FILES_VIEW_FILE_TREE_RATIO_PREFERENCE),
 	);
@@ -239,7 +246,6 @@ export function FilesView({
 	}, [fileTreeRatio, setFileTreeRatio, startFileTreeResize]);
 
 	const fileTreePercent = `${(fileTreeRatio * 100).toFixed(1)}%`;
-	const contentPercent = `${((1 - fileTreeRatio) * 100).toFixed(1)}%`;
 
 	const expandDirectoryPath = useCallback(
 		(path: string) => {
@@ -340,34 +346,32 @@ export function FilesView({
 
 	const canMutateEntries = fileBrowserData.canMutateEntries;
 	const fileListError = fileBrowserData.fileListError;
-	const showFileTree = fileTreeVisible;
+	const treeToggleLabel = fileTreeVisible ? "Hide file tree" : "Show file tree";
+	const treeToggle = (
+		<Tooltip content={treeToggleLabel}>
+			<button
+				ref={setTreeToggleRef}
+				type="button"
+				aria-label={treeToggleLabel}
+				aria-expanded={fileTreeVisible}
+				className={REPOSITORY_SMALL_ICON_BUTTON_CLASS}
+				onClick={() => {
+					restoreTreeToggleFocus.current = true;
+					setFileTreeVisible((visible) => !visible);
+				}}
+			>
+				<PanelLeft size={14} aria-hidden />
+			</button>
+		</Tooltip>
+	);
 
 	return (
 		<div className="flex flex-col flex-1 min-h-0 min-w-0">
 			{/* Scope bar slot */}
 			{showScopeBar ? scopeBar : null}
 
-			{/* Toolbar with file tree toggle */}
-			<div className="flex items-center gap-1 px-3 h-8 border-b border-border bg-surface-1 shrink-0">
-				<div className="flex-1" />
-				<Tooltip content={fileTreeVisible ? "Hide file tree" : "Show file tree"}>
-					<button
-						type="button"
-						onClick={() => setFileTreeVisible((v) => !v)}
-						className={cn(
-							"flex items-center justify-center w-6 h-6 rounded-md border-0 cursor-pointer",
-							fileTreeVisible
-								? "bg-surface-3 text-text-primary"
-								: "bg-transparent text-text-tertiary hover:text-text-secondary hover:bg-surface-2",
-						)}
-					>
-						<PanelLeft size={14} />
-					</button>
-				</Tooltip>
-			</div>
-
 			{fileListError ? (
-				<div role="alert" className="px-3 py-2 border-b border-border text-sm text-status-red break-words">
+				<div role="alert" className="px-3 py-2 border-b border-border text-sm text-readable-status-red break-words">
 					Unable to load files: {fileListError.message}
 				</div>
 			) : null}
@@ -375,17 +379,11 @@ export function FilesView({
 			{/* Content area: file tree + file viewer */}
 			<div ref={contentRowRef} className="flex flex-1 min-h-0">
 				<>
-					{showFileTree && (
+					{fileTreeVisible && (
 						<>
-							<div
-								style={{
-									display: "flex",
-									flex: `0 0 ${fileTreePercent}`,
-									minWidth: 0,
-									minHeight: 0,
-								}}
-							>
+							<div className="flex min-h-0 min-w-[min(50%,13rem)]" style={{ flex: `0 0 ${fileTreePercent}` }}>
 								<FileBrowserTreePanel
+									treeToggle={treeToggle}
 									directoryPages={fileBrowserData.directoryPages}
 									onLoadDirectory={fileBrowserData.loadDirectory}
 									files={fileBrowserData.files}
@@ -416,15 +414,10 @@ export function FilesView({
 						role="region"
 						aria-label="File code navigation"
 						tabIndex={-1}
-						style={{
-							display: "flex",
-							flexDirection: "column",
-							flex: showFileTree ? `0 0 ${contentPercent}` : "1 1 0",
-							minWidth: 0,
-							minHeight: 0,
-						}}
+						className="flex min-h-0 min-w-0 flex-1 flex-col"
 					>
 						<FileEditorPanel
+							treeToggle={fileTreeVisible ? undefined : treeToggle}
 							tabs={editorWorkspace.tabs}
 							activeTab={editorWorkspace.activeTab}
 							activePath={editorWorkspace.activePath}

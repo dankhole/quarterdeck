@@ -2,6 +2,7 @@
 
 import { Command } from "commander";
 
+import { runDesktopAllTasks } from "./agent-lab/desktop-all-tasks";
 import { runDesktopIntegrations } from "./agent-lab/desktop-integrations";
 import { runDesktopSmoke } from "./agent-lab/desktop-smoke";
 import { DesktopAgentModeSchema } from "./agent-lab/desktop-types";
@@ -99,6 +100,16 @@ program
 	.option("--json", "Print artifact references as JSON")
 	.action(async (options: { app: string; json?: boolean }) => {
 		const result = await runDesktopIntegrations(options.app);
+		process.stdout.write(options.json ? `${JSON.stringify(result, null, 2)}\n` : `${result.manifestPath}\n`);
+	});
+
+program
+	.command("desktop-all-tasks")
+	.description("Check cross-project task attention and navigation in a hidden synthetic desktop")
+	.requiredOption("--app <path>", "Fresh local packaged Quarterdeck application")
+	.option("--json", "Print artifact references as JSON")
+	.action(async (options: { app: string; json?: boolean }) => {
+		const result = await runDesktopAllTasks(options.app);
 		process.stdout.write(options.json ? `${JSON.stringify(result, null, 2)}\n` : `${result.manifestPath}\n`);
 	});
 

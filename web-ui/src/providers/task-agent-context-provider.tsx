@@ -177,7 +177,7 @@ export function TaskAgentContextProvider({
 								</p>
 							) : null}
 							{activeDraft.error || prompt.error ? (
-								<p role="alert" className="m-0 text-xs text-status-red">
+								<p role="alert" className="m-0 text-xs text-readable-status-red">
 									{activeDraft.error ?? prompt.error}
 								</p>
 							) : null}

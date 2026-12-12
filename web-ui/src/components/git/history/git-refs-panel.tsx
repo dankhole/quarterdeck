@@ -9,46 +9,27 @@ import {
 	FileText,
 	GitBranch,
 	GitBranchPlus,
-	Info,
 	Locate,
 	LogIn,
 	Pencil,
 	RotateCcw,
-	Search,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { CONTEXT_MENU_ITEM_CLASS, copyToClipboard } from "@/components/git/panels/context-menu-utils";
+import { REPOSITORY_TREE_ROW_CLASS } from "@/components/git/repository-toolbar-styles";
 import { renderFuzzyHighlightedText } from "@/components/shared/render-fuzzy-highlighted-text";
-import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
-import { Tooltip } from "@/components/ui/tooltip";
 import type { RuntimeGitRef } from "@/runtime/types";
 
-const ROW_HEIGHT = 30;
-const SELECTED_SUBTLE_TEXT_COLOR = "rgba(255, 255, 255, 0.64)";
+const ROW_HEIGHT = 26;
 const MATCHED_TEXT_STYLE = {
 	color: "var(--color-status-blue)",
 	fontWeight: 600,
 } as const;
-const MATCHED_TEXT_STYLE_SELECTED = {
-	color: "rgba(255, 255, 255, 0.92)",
-	fontWeight: 600,
-} as const;
 const HEAD_BADGE_BACKGROUND = "color-mix(in srgb, var(--color-status-blue) 15%, transparent)";
-const HEAD_BADGE_BACKGROUND_SELECTED = "color-mix(in srgb, white 18%, transparent)";
-const isMacPlatform =
-	typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
 
-function AheadBehindIndicator({
-	ahead,
-	behind,
-	isSelected = false,
-}: {
-	ahead?: number;
-	behind?: number;
-	isSelected?: boolean;
-}): React.ReactElement | null {
+function AheadBehindIndicator({ ahead, behind }: { ahead?: number; behind?: number }): React.ReactElement | null {
 	if (!ahead && !behind) {
 		return null;
 	}
@@ -59,7 +40,7 @@ function AheadBehindIndicator({
 				alignItems: "center",
 				gap: 3,
 				fontSize: 10,
-				color: isSelected ? SELECTED_SUBTLE_TEXT_COLOR : "var(--color-text-tertiary)",
+				color: "color-mix(in srgb, var(--color-text-secondary) 80%, var(--color-text-primary))",
 				flexShrink: 0,
 			}}
 		>
@@ -145,54 +126,13 @@ export function GitRefsPanel({
 	const isHeadBranchSelected =
 		!isWorkingCopySelected &&
 		(selectedRefName === headBranch?.name || (selectedRefName === null && headBranch?.isHead === true));
-	const closeShortcutLabel = isMacPlatform ? "Command G" : "Control G";
 
 	return (
 		<div
-			style={{
-				display: "flex",
-				flexDirection: "column",
-				width: panelWidth,
-				minWidth: 180,
-				flexShrink: 0,
-				overflow: "hidden",
-				background: "var(--color-surface-1)",
-			}}
+			className="flex w-(--history-refs-width) min-w-[170px] shrink-0 flex-col overflow-hidden bg-tree"
+			style={{ "--history-refs-width": `${panelWidth}px` } as React.CSSProperties}
 		>
-			<div
-				style={{
-					display: "flex",
-					alignItems: "center",
-					gap: 6,
-					padding: "8px 8px 8px 12px",
-				}}
-			>
-				<span
-					style={{
-						flex: 1,
-						fontSize: 14,
-						fontWeight: 600,
-						color: "var(--color-text-primary)",
-					}}
-				>
-					Git History
-				</span>
-				<Tooltip
-					content={
-						<div style={{ maxWidth: 260, whiteSpace: "normal", lineHeight: 1.4 }}>
-							<div>
-								Use {closeShortcutLabel} to close, or Escape to close, or click the button in the branch menu to
-								close.
-							</div>
-							<div>Double-click a branch to switch to that branch.</div>
-						</div>
-					}
-					side="bottom"
-				>
-					<Button variant="ghost" size="sm" icon={<Info size={14} />} aria-label="Git history help" />
-				</Tooltip>
-			</div>
-			<div style={{ overflowY: "auto", overscrollBehavior: "contain", padding: "8px 6px" }}>
+			<div className="overflow-y-auto overscroll-contain px-1.5 py-2">
 				{isLoading ? (
 					<div style={{ padding: "4px 6px" }}>
 						<div
@@ -210,7 +150,7 @@ export function GitRefsPanel({
 					</div>
 				) : errorMessage ? (
 					<div
-						className="flex flex-col items-center justify-center gap-3 py-12 text-text-tertiary"
+						className="flex flex-col items-center justify-center gap-3 py-12 text-text-secondary"
 						style={{ minHeight: 180, padding: 12 }}
 					>
 						<AlertCircle size={48} />
@@ -219,19 +159,26 @@ export function GitRefsPanel({
 					</div>
 				) : (
 					<>
+						{showSearch && (
+							<input
+								name="git-ref-filter"
+								className="h-7 w-full rounded-md border border-border-bright bg-surface-0 px-2 text-[12.5px] text-text-primary placeholder:text-text-secondary focus:border-border-focus focus:outline-none"
+								placeholder="Filter refs..."
+								aria-label="Filter refs"
+								value={searchQuery}
+								onChange={(event) => setSearchQuery(event.target.value)}
+							/>
+						)}
+						{(workingCopyChanges !== null || detachedRef) && <SectionLabel>Working copy</SectionLabel>}
 						{workingCopyChanges !== null && onSelectWorkingCopy ? (
-							<RefRow
-								isSelected={isWorkingCopySelected ?? false}
-								selectedClassName="kb-git-ref-row-selected-warning"
-								onSelect={onSelectWorkingCopy}
-							>
+							<RefRow isSelected={isWorkingCopySelected ?? false} onSelect={onSelectWorkingCopy}>
 								<FileText size={12} style={{ color: "var(--color-status-gold)" }} />
 								<span style={{ flex: 1 }}>Working Copy</span>
 								<span
-									className="inline-flex items-center rounded-full px-1.5 py-0.5 text-xs bg-surface-3 text-text-secondary"
+									className="inline-flex items-center rounded-full px-1.5 py-0.5 kb-meta-text text-xs bg-surface-3"
 									style={{ fontSize: 10 }}
 								>
-									{workingCopyChanges}
+									{workingCopyChanges > 0 ? workingCopyChanges : null}
 								</span>
 							</RefRow>
 						) : null}
@@ -248,6 +195,7 @@ export function GitRefsPanel({
 							</RefRow>
 						) : null}
 
+						{(headBranch || filteredOtherBranches.length > 0) && <SectionLabel>Local</SectionLabel>}
 						{headBranch ? (
 							<RefContextMenu
 								refName={headBranch.name}
@@ -264,43 +212,19 @@ export function GitRefsPanel({
 									<span className="kb-line-clamp-1" style={{ flex: 1 }}>
 										{headBranch.name}
 									</span>
-									<AheadBehindIndicator
-										ahead={headBranch.ahead}
-										behind={headBranch.behind}
-										isSelected={isHeadBranchSelected}
-									/>
+									<AheadBehindIndicator ahead={headBranch.ahead} behind={headBranch.behind} />
 									<span
 										className="inline-flex items-center rounded-full px-1.5 py-0.5 text-xs font-medium"
 										style={{
 											fontSize: 10,
-											backgroundColor: isHeadBranchSelected
-												? HEAD_BADGE_BACKGROUND_SELECTED
-												: HEAD_BADGE_BACKGROUND,
-											color: isHeadBranchSelected ? SELECTED_SUBTLE_TEXT_COLOR : "var(--color-status-blue)",
+											backgroundColor: HEAD_BADGE_BACKGROUND,
+											color: "var(--color-readable-status-blue)",
 										}}
 									>
 										HEAD
 									</span>
 								</RefRow>
 							</RefContextMenu>
-						) : null}
-
-						{showSearch ? (
-							<div style={{ padding: "6px 0 4px" }}>
-								<div className="relative">
-									<Search
-										size={14}
-										className="absolute left-2.5 top-1/2 -translate-y-1/2 text-text-tertiary"
-									/>
-									<input
-										name="git-ref-filter"
-										className="h-7 w-full rounded-md border border-border bg-surface-2 pl-8 pr-3 text-xs text-text-primary placeholder:text-text-tertiary focus:border-border-focus focus:outline-none"
-										placeholder="Filter refs..."
-										value={searchQuery}
-										onChange={(e) => setSearchQuery(e.target.value)}
-									/>
-								</div>
-							</div>
 						) : null}
 
 						{filteredOtherBranches.map((ref) => {
@@ -325,10 +249,10 @@ export function GitRefsPanel({
 											{renderFuzzyHighlightedText(
 												ref.name,
 												fuzzyBranchResultsByName.get(ref.name)?.positions,
-												isSelected ? MATCHED_TEXT_STYLE_SELECTED : MATCHED_TEXT_STYLE,
+												MATCHED_TEXT_STYLE,
 											)}
 										</span>
-										<AheadBehindIndicator ahead={ref.ahead} behind={ref.behind} isSelected={isSelected} />
+										<AheadBehindIndicator ahead={ref.ahead} behind={ref.behind} />
 									</RefRow>
 								</RefContextMenu>
 							);
@@ -354,7 +278,7 @@ export function GitRefsPanel({
 													{renderFuzzyHighlightedText(
 														ref.name,
 														fuzzyBranchResultsByName.get(ref.name)?.positions,
-														isSelected ? MATCHED_TEXT_STYLE_SELECTED : MATCHED_TEXT_STYLE,
+														MATCHED_TEXT_STYLE,
 													)}
 												</span>
 											</RefRow>
@@ -369,7 +293,7 @@ export function GitRefsPanel({
 								style={{
 									padding: "8px 8px",
 									fontSize: 12,
-									color: "var(--color-text-tertiary)",
+									color: "var(--color-text-secondary)",
 									textAlign: "center",
 								}}
 							>
@@ -384,20 +308,7 @@ export function GitRefsPanel({
 }
 
 function SectionLabel({ children }: { children: React.ReactNode }): React.ReactElement {
-	return (
-		<div
-			style={{
-				padding: "10px 8px 4px",
-				fontSize: 10,
-				fontWeight: 600,
-				letterSpacing: "0.05em",
-				textTransform: "uppercase",
-				color: "var(--color-text-tertiary)",
-			}}
-		>
-			{children}
-		</div>
-	);
+	return <div className="px-2 pt-2.5 pb-1 text-[11.5px] font-semibold text-text-secondary">{children}</div>;
 }
 
 function RefContextMenu({
@@ -489,54 +400,27 @@ function RefContextMenu({
 
 function RefRow({
 	isSelected,
-	selectedClassName,
 	onSelect,
 	onDoubleClick,
 	children,
 }: {
 	isSelected: boolean;
-	selectedClassName?: string;
 	onSelect: () => void;
 	onDoubleClick?: () => void;
 	children: React.ReactNode;
 }): React.ReactElement {
-	const resolvedSelectedClass = selectedClassName ?? "kb-git-ref-row-selected";
 	return (
-		<div
-			className={isSelected ? `kb-git-ref-row ${resolvedSelectedClass}` : "kb-git-ref-row"}
-			style={{
-				display: "flex",
-				alignItems: "center",
-				gap: 6,
-				width: "100%",
-				height: ROW_HEIGHT,
-				paddingLeft: 8,
-				paddingRight: 4,
-				overflow: "hidden",
-				borderRadius: 4,
-			}}
-		>
+		<div>
 			<button
 				type="button"
+				aria-current={isSelected || undefined}
 				onClick={onSelect}
 				onDoubleClick={onDoubleClick}
-				className="kb-git-ref-row-main"
-				style={{
-					display: "flex",
-					alignItems: "center",
-					gap: 6,
-					flex: 1,
-					minWidth: 0,
-					height: "100%",
-					padding: 0,
-					border: "none",
-					background: "transparent",
-					color: "inherit",
-					textAlign: "left",
-					fontFamily: "inherit",
-					fontSize: 12,
-					cursor: "pointer",
-				}}
+				className={cn(
+					REPOSITORY_TREE_ROW_CLASS,
+					"relative [&>svg]:shrink-0 [&>svg]:text-file-row-icon",
+					isSelected && "kb-selection-marker",
+				)}
 			>
 				{children}
 			</button>

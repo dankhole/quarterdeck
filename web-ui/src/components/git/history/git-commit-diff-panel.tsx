@@ -188,7 +188,7 @@ export function GitCommitDiffPanel({
 				}}
 			>
 				<div
-					className="flex flex-col items-center justify-center gap-3 py-12 text-text-tertiary"
+					className="flex flex-col items-center justify-center gap-3 py-12 text-text-secondary"
 					style={{ flex: 1 }}
 				>
 					{errorMessage ? <AlertCircle size={48} /> : <GitCommit size={48} />}
@@ -266,7 +266,7 @@ export function GitCommitDiffPanel({
 				}}
 			>
 				<div
-					className="flex flex-col items-center justify-center gap-3 py-12 text-text-tertiary"
+					className="flex flex-col items-center justify-center gap-3 py-12 text-text-secondary"
 					style={{ flex: 1 }}
 				>
 					<GitCompare size={48} />
@@ -323,7 +323,7 @@ export function GitCommitDiffPanel({
 							>
 								<button
 									type="button"
-									className="kb-diff-file-header flex w-full items-center gap-2 rounded-t-md border border-border bg-surface-1 px-3 py-2 text-left text-[13px] text-text-primary hover:bg-surface-3 active:bg-surface-4 cursor-pointer"
+									className="kb-diff-file-header flex h-9 w-full cursor-pointer items-center gap-2 rounded-t-lg border border-border bg-diff-header px-2.5 text-left font-mono text-[12.5px]! text-text-primary hover:bg-surface-3 active:bg-surface-4 aria-[expanded=false]:rounded-lg! focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-focus"
 									aria-expanded={isExpanded}
 									aria-current={selectedPath === path ? "true" : undefined}
 									onClick={() => {
@@ -350,20 +350,17 @@ export function GitCommitDiffPanel({
 									<span className="truncate flex-1" title={path}>
 										{truncatePathMiddle(path)}
 									</span>
-									<span className="shrink-0 text-xs">
-										{additions > 0 ? <span className="text-status-green">+{additions}</span> : null}
+									<span className="shrink-0 text-[11.5px]">
+										{additions > 0 ? <span className="text-readable-status-green">+{additions}</span> : null}
 										{additions > 0 && deletions > 0 ? " " : null}
-										{deletions > 0 ? <span className="text-status-red">-{deletions}</span> : null}
+										{deletions > 0 ? <span className="text-readable-status-red">−{deletions}</span> : null}
 										{additions === 0 && deletions === 0 && isBinaryFile ? (
-											<span className="text-text-tertiary">Binary</span>
+											<span className="kb-meta-text">Binary</span>
 										) : null}
 									</span>
 								</button>
 								{isExpanded && diffSource ? (
-									<div
-										className="rounded-b-md border-x border-b border-border bg-surface-1"
-										style={{ overflow: "hidden" }}
-									>
+									<div className="overflow-hidden rounded-b-lg border-x border-b border-border bg-editor">
 										<div className="kb-diff-entry">
 											<ReviewDocumentDiff
 												document={createReviewDocument(

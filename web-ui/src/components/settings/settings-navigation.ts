@@ -43,7 +43,7 @@ const CATEGORIES: readonly SettingsCategory[] = [
 		id: "appearance",
 		title: "Appearance",
 		scope: "desktop",
-		description: "Theme changes apply immediately and save to this desktop profile, separately from Save changes.",
+		description: "Theme and display preferences apply right away on this desktop. They aren't part of Save changes.",
 	},
 	{ id: "integrations", title: "Integrations", scope: "project" },
 	{ id: "runtime-environment", title: "Runtime environment", scope: "desktop" },

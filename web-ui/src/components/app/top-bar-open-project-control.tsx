@@ -1,6 +1,11 @@
 import * as RadixPopover from "@radix-ui/react-popover";
 import { Check, ChevronDown } from "lucide-react";
 import { useState } from "react";
+import {
+	topBarActionLabelClass,
+	topBarSplitActionClass,
+	topBarSplitMenuClass,
+} from "@/components/app/top-bar-control-styles";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import { Spinner } from "@/components/ui/spinner";
@@ -41,28 +46,29 @@ export function TopBarOpenProjectControl({
 	}
 
 	return (
-		<div className="mr-1 flex">
+		<div className="flex shrink-0">
 			<Button
 				size="sm"
-				variant="default"
+				variant="ghost"
 				icon={loading ? <Spinner size={12} /> : <OpenTargetIcon option={selectedOption} />}
 				disabled={disabled}
 				onClick={onOpen}
 				aria-label={`Open in ${selectedOption.label}`}
-				className="text-xs rounded-r-none kb-navbar-btn"
+				title={`Open in ${selectedOption.label}`}
+				className={topBarSplitActionClass}
 			>
-				Open
+				<span className={topBarActionLabelClass}>Open</span>
 			</Button>
 			<RadixPopover.Root open={isPopoverOpen} onOpenChange={setIsPopoverOpen}>
 				<RadixPopover.Trigger asChild>
 					<Button
 						size="sm"
-						variant="default"
-						icon={<ChevronDown size={12} />}
+						variant="ghost"
+						icon={<ChevronDown size={14} />}
 						disabled={disabled}
 						aria-label="Select open target"
-						className="rounded-l-none border-l-0 kb-navbar-btn"
-						style={{ width: 24, paddingLeft: 0, paddingRight: 0 }}
+						title="Select open target"
+						className={topBarSplitMenuClass}
 					/>
 				</RadixPopover.Trigger>
 				<RadixPopover.Portal>

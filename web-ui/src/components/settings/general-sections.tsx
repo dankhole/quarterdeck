@@ -11,12 +11,13 @@ import type { SettingsSectionProps } from "./settings-section-props";
 export function DiagnosticsSection(): React.ReactElement {
 	return (
 		<section aria-labelledby="settings-diagnostics-heading" className="space-y-2">
-			<h3 id="settings-diagnostics-heading" className="m-0 text-base font-semibold text-text-primary">
+			<h3 id="settings-diagnostics-heading" className="m-0 kb-meta-text text-[13px] font-semibold">
 				Diagnostics
 			</h3>
 			<p className="m-0 text-sm leading-6 text-text-secondary">
-				Open the Diagnostics panel from the toolbar. Console verbosity can be changed from the Timeline tab without
-				changing flight-recorder capture. These tools do not change settings in this form.
+				Open the Diagnostics panel from Help → Diagnostics… or from the toolbar when the button is shown. Console
+				verbosity can be changed from the Timeline tab without changing flight-recorder capture. These tools do not
+				change settings in this form.
 			</p>
 		</section>
 	);
@@ -31,7 +32,7 @@ const FILE_EDITOR_AUTOSAVE_LABELS: Record<FileEditorAutosaveMode, string> = {
 export function EditorSection({ fields, setField, disabled }: SettingsSectionProps): React.ReactElement {
 	return (
 		<section aria-labelledby="settings-editor-heading" className="mt-6 space-y-4 border-t border-border pt-6">
-			<h3 id="settings-editor-heading" className="m-0 text-base font-semibold text-text-primary">
+			<h3 id="settings-editor-heading" className="m-0 kb-meta-text text-[13px] font-semibold">
 				Editor
 			</h3>
 			<SettingsSwitch
@@ -41,35 +42,38 @@ export function EditorSection({ fields, setField, disabled }: SettingsSectionPro
 				label="Show generated worktrees"
 				description="Show generated worktree folders in the Files tree for all projects."
 			/>
-			<div className="settings-row">
-				<div className="flex flex-wrap items-center justify-between gap-3">
-					<label htmlFor="runtime-settings-file-editor-autosave" className="text-text-primary text-sm font-medium">
+			<div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border py-3">
+				<div className="min-w-0 flex-1 basis-40">
+					<label
+						htmlFor="runtime-settings-file-editor-autosave"
+						className="block text-[13.5px] leading-5 text-text-primary"
+					>
 						File editor autosave
 					</label>
-					<select
-						id="runtime-settings-file-editor-autosave"
-						name="fileEditorAutosaveMode"
-						aria-describedby="runtime-settings-file-editor-autosave-help"
-						value={fields.fileEditorAutosaveMode}
-						onChange={(event) => {
-							setField("fileEditorAutosaveMode", normalizeFileEditorAutosaveMode(event.currentTarget.value));
-						}}
-						disabled={disabled}
-						className="h-9 max-w-full rounded-md border border-border bg-surface-2 px-2 text-sm text-text-primary outline-none hover:border-border-bright focus:border-border-focus disabled:opacity-40"
+					<p
+						id="runtime-settings-file-editor-autosave-help"
+						className="m-0 text-xs leading-[18px] text-text-secondary"
 					>
-						{FILE_EDITOR_AUTOSAVE_MODES.map((mode) => (
-							<option key={mode} value={mode}>
-								{FILE_EDITOR_AUTOSAVE_LABELS[mode]}
-							</option>
-						))}
-					</select>
+						Controls saves made by the in-app Files editor. Manual save remains available in every mode.
+					</p>
 				</div>
-				<p
-					id="runtime-settings-file-editor-autosave-help"
-					className="text-text-secondary text-sm leading-6 mt-1 mb-0"
+				<select
+					id="runtime-settings-file-editor-autosave"
+					name="fileEditorAutosaveMode"
+					aria-describedby="runtime-settings-file-editor-autosave-help"
+					value={fields.fileEditorAutosaveMode}
+					onChange={(event) => {
+						setField("fileEditorAutosaveMode", normalizeFileEditorAutosaveMode(event.currentTarget.value));
+					}}
+					disabled={disabled}
+					className="h-7 max-w-full rounded-md border border-border-bright bg-surface-2 px-2 text-[13px] text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus disabled:opacity-40"
 				>
-					Controls saves made by the in-app Files editor. Manual save remains available in every mode.
-				</p>
+					{FILE_EDITOR_AUTOSAVE_MODES.map((mode) => (
+						<option key={mode} value={mode}>
+							{FILE_EDITOR_AUTOSAVE_LABELS[mode]}
+						</option>
+					))}
+				</select>
 			</div>
 		</section>
 	);
@@ -78,7 +82,7 @@ export function EditorSection({ fields, setField, disabled }: SettingsSectionPro
 export function BranchesSection({ fields, setField, disabled }: SettingsSectionProps): React.ReactElement {
 	return (
 		<section aria-labelledby="settings-branches-heading" className="space-y-4">
-			<h3 id="settings-branches-heading" className="m-0 text-base font-semibold text-text-primary">
+			<h3 id="settings-branches-heading" className="m-0 kb-meta-text text-[13px] font-semibold">
 				Branch pickers
 			</h3>
 			<SettingsSwitch
@@ -95,7 +99,7 @@ export function BranchesSection({ fields, setField, disabled }: SettingsSectionP
 export function TroubleshootingSection({ onResetLayout }: { onResetLayout: () => void }): React.ReactElement {
 	return (
 		<section aria-labelledby="settings-troubleshooting-heading" className="space-y-4">
-			<h3 id="settings-troubleshooting-heading" className="m-0 text-base font-semibold text-text-primary">
+			<h3 id="settings-troubleshooting-heading" className="m-0 kb-meta-text text-[13px] font-semibold">
 				Layout recovery
 			</h3>
 			<div>

@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
 	threeDotDiff: false,
 	compareBar: vi.fn(),
 	setComments: vi.fn(),
+	setActiveTab: vi.fn(),
 	viewer: vi.fn(),
 	comments: new Map<string, DiffLineComment>(),
 	hasNoChanges: false,
@@ -41,7 +42,7 @@ vi.mock("@/hooks/git/use-git-view", () => ({
 	useGitView: () => ({
 		repositoryScope: { projectId: "project", taskId: null },
 		activeTab: mocks.tab,
-		setActiveTab: vi.fn(),
+		setActiveTab: mocks.setActiveTab,
 		fileTreeVisible: false,
 		setFileTreeVisible: vi.fn(),
 		selectedPath: "src/app.ts",
@@ -66,12 +67,17 @@ vi.mock("@/hooks/git/use-git-view", () => ({
 describe("GitView Compare pop-out", () => {
 	let container: HTMLDivElement;
 	let root: Root;
+	let diffPaneWidth: number;
 	beforeEach(() => {
 		(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 		container = document.createElement("div");
 		document.body.appendChild(container);
 		root = createRoot(container);
 		vi.clearAllMocks();
+		diffPaneWidth = 900;
+		vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(function (this: Element) {
+			return this.hasAttribute("data-diff-layout-pane") ? diffPaneWidth : 1440;
+		});
 		mocks.tab = "compare";
 		mocks.sourceRef = "feature";
 		mocks.targetRef = "main";
@@ -85,6 +91,7 @@ describe("GitView Compare pop-out", () => {
 	afterEach(() => {
 		act(() => root.unmount());
 		container.remove();
+		vi.restoreAllMocks();
 	});
 	async function render() {
 		await act(async () =>
@@ -95,6 +102,66 @@ describe("GitView Compare pop-out", () => {
 			),
 		);
 	}
+	it("uses keyboard-accessible review tabs with task links below their toolbar", async () => {
+		mocks.tab = "uncommitted";
+		await act(async () =>
+			root.render(
+				<TooltipProvider>
+					<GitView
+						currentProjectId="project"
+						selectedCard={null}
+						changeSummarySlot={<span>3 files +12 -1</span>}
+						taskLinks={
+							<details>
+								<summary>Task links</summary>
+							</details>
+						}
+					/>
+				</TooltipProvider>,
+			),
+		);
+		const tabs = container.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+		const [uncommitted, compare] = tabs;
+		expect(uncommitted?.getAttribute("aria-selected")).toBe("true");
+		expect(uncommitted?.tabIndex).toBe(0);
+		expect(compare?.tabIndex).toBe(-1);
+		const panel = container.querySelector('[role="tabpanel"]');
+		expect(uncommitted?.getAttribute("aria-controls")).toBe(panel?.id);
+		expect(panel?.getAttribute("aria-labelledby")).toBe(uncommitted?.id);
+		const tablist = uncommitted?.closest('[role="tablist"]');
+		expect(tablist?.nextElementSibling?.textContent).toBe("3 files +12 -1");
+		expect(tablist?.parentElement?.nextElementSibling?.tagName).toBe("DETAILS");
+		await act(async () => {
+			uncommitted?.focus();
+			uncommitted?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+		});
+		expect(mocks.setActiveTab).toHaveBeenLastCalledWith("compare");
+		expect(document.activeElement).toBe(compare);
+	});
+
+	it("gives history its own toolbar and closes it through the caller’s existing action", async () => {
+		const closeHistory = vi.fn();
+		await act(async () =>
+			root.render(
+				<TooltipProvider>
+					<GitView
+						currentProjectId="project"
+						selectedCard={null}
+						gitHistoryPanel={<div>History contents</div>}
+						onCloseHistory={closeHistory}
+					/>
+				</TooltipProvider>,
+			),
+		);
+		expect(container.querySelector('[role="tablist"]')).toBeNull();
+		expect(container.querySelector('[role="region"][aria-label="Git history"]')?.textContent).toBe(
+			"History contents",
+		);
+		const close = container.querySelector<HTMLButtonElement>('[aria-label="Close history"]');
+		await act(async () => close?.click());
+		expect(closeHistory).toHaveBeenCalledOnce();
+	});
+
 	it.each([
 		{ tab: "compare", includeUncommitted: false, threeDotDiff: false },
 		{ tab: "compare", includeUncommitted: true, threeDotDiff: true },
@@ -131,6 +198,25 @@ describe("GitView Compare pop-out", () => {
 			expect(mocks.compareBar.mock.calls.at(-1)?.[0]).toEqual(initialCompare);
 		}
 		expect(mocks.setComments).not.toHaveBeenCalled();
+	});
+
+	it("uses a narrow diff pane, not the window, and keeps the layout across tab changes and resizing", async () => {
+		diffPaneWidth = 640;
+		await render();
+		const select = container.querySelector<HTMLSelectElement>('select[aria-label="Diff layout"]')!;
+		expect(select.value).toBe("unified");
+		diffPaneWidth = 900;
+		mocks.tab = "uncommitted";
+		await render();
+		expect(select.value).toBe("unified");
+		await act(async () => {
+			select.value = "split";
+			select.dispatchEvent(new Event("change", { bubbles: true }));
+		});
+		diffPaneWidth = 640;
+		mocks.tab = "compare";
+		await render();
+		expect(select.value).toBe("split");
 	});
 
 	it("keeps the layout local when switching main tabs without transferring it to a pop-out", async () => {

@@ -72,15 +72,20 @@ export function ConflictResultEditor({
 				: { kind: "text", oldText: file.oursContent, newText: file.theirsContent },
 	);
 	return (
-		<div className="flex flex-col flex-1 min-h-0 min-w-0">
-			<div className="flex items-center gap-2 p-2 border-b border-border text-xs">
-				<span>Sources (read-only)</span>
+		<div className="flex flex-col flex-1 min-h-0 min-w-0 bg-editor">
+			<div
+				role="group"
+				aria-label="Conflict sources (read-only)"
+				className="flex flex-wrap items-center gap-x-2 border-b border-border bg-chrome px-2 text-xs"
+			>
+				<span className="kb-meta-text">Sources (read-only)</span>
 				{(["changes", "base", "ours", "theirs"] as const).map((value) => (
-					<Button
+					<button
 						key={value}
-						size="sm"
+						type="button"
+						aria-pressed={source === value}
 						onClick={() => setSource(value)}
-						variant={source === value ? "primary" : "default"}
+						className="kb-meta-text min-h-8 cursor-pointer whitespace-nowrap border-b-2 border-transparent px-2 hover:text-text-primary! aria-pressed:border-accent aria-pressed:text-text-primary! focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-focus"
 					>
 						{value === "changes"
 							? "Ours → Theirs"
@@ -89,7 +94,7 @@ export function ConflictResultEditor({
 								: value === "ours"
 									? "Ours"
 									: "Theirs"}
-					</Button>
+					</button>
 				))}
 			</div>
 			<div
@@ -116,7 +121,7 @@ export function ConflictResultEditor({
 					/>
 				)}
 			</div>
-			<div className="flex gap-2 items-center p-2 border-b border-border text-xs">
+			<div className="flex flex-wrap items-center gap-2 border-b border-border p-2 text-xs">
 				<span className="flex-1">Worktree result — save, then stage to mark resolved</span>
 				<Button size="sm" disabled={!canCopySource} onClick={() => replaceResult(file.oursContent)}>
 					Use Ours in Result
@@ -127,6 +132,7 @@ export function ConflictResultEditor({
 				<Button
 					size="sm"
 					variant="primary"
+					className="bg-readable-action! hover:bg-readable-action-hover!"
 					disabled={
 						isMutating ||
 						!workspace.canEditActiveTab ||
@@ -162,6 +168,7 @@ export function ConflictResultEditor({
 			<div className="flex flex-col flex-1 min-h-0" data-conflict-result>
 				<FileEditorPanel
 					embedded
+					allowMarkdownPreview={false}
 					tabs={workspace.activeTab ? [workspace.activeTab] : []}
 					activeTab={workspace.activeTab}
 					activePath={file.path}

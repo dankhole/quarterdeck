@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useTitleActions } from "@/hooks/board";
 import type { BoardContextValue } from "@/providers/board-provider";
 import type { InteractionsContextValue } from "@/providers/interactions-provider";
@@ -11,6 +11,7 @@ import type { ReactiveCardState, StableCardActions } from "@/state/card-actions-
 import { getTerminalController } from "@/terminal/terminal-controller-registry";
 import { getTerminalPrewarmPolicy } from "@/terminal/terminal-prewarm-policy";
 import { createIdleTaskSession } from "@/utils/app-utils";
+import type { TaskNavigationSource } from "./task-navigation";
 import type { TaskNavigationStore } from "./task-navigation-store";
 
 interface UseAppActionModelsInput {
@@ -29,7 +30,8 @@ export interface UseAppActionModelsResult {
 	handleMainViewChange: (view: MainViewId) => void;
 	handleCardSelectWithFocus: (taskId: string, source?: "task-navigation") => void;
 	handleCardDoubleClick: (taskId: string) => void;
-	handleOpenTaskTerminal: (taskId: string) => void;
+	handleOpenTaskTerminal: (taskId: string, source?: TaskNavigationSource) => void;
+	autoFocusAgent: boolean;
 	handleBack: () => void;
 	projectsBadgeColor: "orange" | undefined;
 	tasksBadgeColor: "orange" | undefined;
@@ -46,6 +48,10 @@ export function useAppActionModels({
 	interactions,
 }: UseAppActionModelsInput): UseAppActionModelsResult {
 	const isProjectUnavailable = projectNavigation.currentProjectAvailability?.status === "unavailable";
+	const currentProjectId = projectNavigation.currentProjectId;
+	const [keepSidebarFocusFor, setKeepSidebarFocusFor] = useState<{ projectId: string | null; taskId: string } | null>(
+		null,
+	);
 	const terminalPrewarmPolicy = getTerminalPrewarmPolicy();
 	const handleTerminalWarmup = useCallback(
 		(taskId: string) => {
@@ -78,26 +84,32 @@ export function useAppActionModels({
 
 	const handleMainViewChange = useCallback(
 		(view: MainViewId) => {
-			if (isProjectUnavailable && view !== "board" && view !== "inbox") return;
+			if (isProjectUnavailable && view !== "board") return;
+			setKeepSidebarFocusFor(null);
 			navigation.setMainView(view, { setSelectedTaskId: board.setSelectedTaskId });
 		},
 		[board.setSelectedTaskId, isProjectUnavailable, navigation.setMainView],
 	);
 
-	const opensTasks = navigation.mainView === "inbox" || navigation.mainView === "board";
+	const opensTasks = navigation.mainView === "board";
 	const handleOpenTaskTerminal = useCallback(
-		(taskId: string) => {
+		(taskId: string, source?: TaskNavigationSource) => {
 			if (isProjectUnavailable) return;
 			navigation.closeGitHistory();
-			navigation.setMainView("terminal", { showTasks: opensTasks });
-			requestAnimationFrame(() => getTerminalController(taskId)?.focus?.());
+			const fromAllTasks = source === "all-tasks";
+			setKeepSidebarFocusFor(fromAllTasks ? { projectId: currentProjectId, taskId } : null);
+			navigation.setMainView("terminal", { showTasks: !fromAllTasks && (opensTasks || source !== undefined) });
+			if (!fromAllTasks) requestAnimationFrame(() => getTerminalController(taskId)?.focus?.());
 		},
-		[isProjectUnavailable, navigation.closeGitHistory, navigation.setMainView, opensTasks],
+		[currentProjectId, isProjectUnavailable, navigation.closeGitHistory, navigation.setMainView, opensTasks],
 	);
 
 	const handleCardSelectWithFocus = useCallback(
 		(taskId: string, source?: "task-navigation") => {
-			if (source !== "task-navigation") taskNavigation.cancel();
+			if (source !== "task-navigation") {
+				taskNavigation.cancel();
+				setKeepSidebarFocusFor(null);
+			}
 			if (isProjectUnavailable) return;
 			interactions.handleCardSelect(taskId);
 			if (source === "task-navigation") return;
@@ -179,6 +191,7 @@ export function useAppActionModels({
 
 	const handleBack = useCallback(() => {
 		taskNavigation.cancel();
+		setKeepSidebarFocusFor(null);
 		board.setSelectedTaskId(null);
 		navigation.closeGitHistory();
 	}, [taskNavigation, board.setSelectedTaskId, navigation.closeGitHistory]);
@@ -194,6 +207,11 @@ export function useAppActionModels({
 		handleCardSelectWithFocus,
 		handleCardDoubleClick,
 		handleOpenTaskTerminal,
+		autoFocusAgent: !(
+			navigation.sidebar === "all_tasks" &&
+			keepSidebarFocusFor?.projectId === currentProjectId &&
+			keepSidebarFocusFor.taskId === board.selectedTaskId
+		),
 		handleBack,
 		projectsBadgeColor,
 		tasksBadgeColor,

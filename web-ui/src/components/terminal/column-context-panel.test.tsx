@@ -3,7 +3,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ColumnContextPanel } from "@/components/terminal/column-context-panel";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { CardActionsProvider, type ReactiveCardState, type StableCardActions } from "@/state/card-actions-context";
+import { createTestTaskOutstandingInteraction, createTestTaskSessionSummary } from "@/test-utils/task-session-factory";
 import type { BoardColumn, CardSelection } from "@/types";
 
 const dndMock = vi.hoisted(() => ({
@@ -26,6 +28,11 @@ vi.mock("@hello-pangea/dnd", () => {
 			dndMock.onDragEnd = onDragEnd;
 			return <>{children}</>;
 		},
+		Draggable: ({ children }: { children: (provided: object, snapshot: { isDragging: boolean }) => ReactNode }) =>
+			children(
+				{ draggableProps: { "data-draggable": "true" }, dragHandleProps: { tabIndex: 0 } },
+				{ isDragging: false },
+			),
 		Droppable: ({
 			children,
 			droppableId,
@@ -48,30 +55,21 @@ const noopReactiveState: ReactiveCardState = {
 	isLlmGenerationDisabled: false,
 };
 
-vi.mock("@/components/board/board-card", () => ({
-	BoardCard: ({
-		card,
-		selected,
-		draggable,
-		onClick,
-	}: {
-		card: { id: string; prompt: string };
-		selected?: boolean;
-		draggable?: boolean;
-		onClick?: (taskId: string) => void;
-	}): React.ReactElement => {
-		return (
-			<div
-				data-task-id={card.id}
-				data-selected={selected ? "true" : "false"}
-				data-draggable={draggable === false ? "false" : "true"}
-				onClick={() => onClick?.(card.id)}
-			>
-				{card.prompt}
-			</div>
-		);
-	},
-}));
+function TestCardActions({
+	children,
+	stable = noopStableActions,
+}: {
+	children: ReactNode;
+	stable?: StableCardActions;
+}) {
+	return (
+		<TooltipProvider>
+			<CardActionsProvider stable={stable} reactive={noopReactiveState}>
+				{children}
+			</CardActionsProvider>
+		</TooltipProvider>
+	);
+}
 
 vi.mock("@/state/sort-column-cards", () => ({
 	sortColumnCards: (cards: unknown[]) => cards,
@@ -153,18 +151,20 @@ describe("ColumnContextPanel", () => {
 
 		await act(async () => {
 			root.render(
-				<CardActionsProvider stable={noopStableActions} reactive={noopReactiveState}>
+				<TestCardActions>
 					<ColumnContextPanel
 						selection={createSelection(columns, "task-1")}
 						onCardSelect={() => {}}
 						onTaskDragEnd={onTaskDragEnd}
 						taskSessions={{}}
 					/>
-				</CardActionsProvider>,
+				</TestCardActions>,
 			);
 		});
 
-		expect(container.querySelector('[data-task-id="task-1"]')?.getAttribute("data-draggable")).toBe("true");
+		const task = container.querySelector('[data-task-id="task-1"]');
+		expect(task?.getAttribute("data-draggable")).toBe("true");
+		expect(task?.querySelector<HTMLElement>('[role="button"][aria-label="Move Saved task"]')?.tabIndex).toBe(0);
 
 		await act(async () => {
 			dndMock.onBeforeCapture?.({ draggableId: "task-1" });
@@ -202,7 +202,7 @@ describe("ColumnContextPanel", () => {
 		];
 		const renderPanel = () =>
 			root.render(
-				<CardActionsProvider stable={noopStableActions} reactive={noopReactiveState}>
+				<TestCardActions>
 					<ColumnContextPanel
 						selection={createSelection(columns, "task-1")}
 						onCardSelect={onCardSelect}
@@ -210,7 +210,7 @@ describe("ColumnContextPanel", () => {
 						taskSessions={{}}
 						onCreateTask={onCreateTask}
 					/>
-				</CardActionsProvider>,
+				</TestCardActions>,
 			);
 		await act(async () => renderPanel());
 		expect(container.textContent).not.toContain("Backlog");
@@ -221,10 +221,55 @@ describe("ColumnContextPanel", () => {
 		columns[1]!.cards.push(createCard("task-2", "Future work"));
 		await act(async () => renderPanel());
 		expect(container.querySelector("[data-unstarted-heading]")).toBeNull();
-		const task = container.querySelector<HTMLElement>('[data-task-id="task-2"]');
-		expect(task).toBeInstanceOf(HTMLElement);
+		const task = container.querySelector<HTMLButtonElement>('[data-task-id="task-2"] button');
+		expect(task).toBeInstanceOf(HTMLButtonElement);
 		await act(async () => task?.click());
 		expect(onCardSelect).toHaveBeenCalledExactlyOnceWith("task-2");
+	});
+
+	it("keeps the selected task title, metadata, and keyboard status in one button with separate actions", async () => {
+		const onCardDoubleClick = vi.fn();
+		const onTogglePinTask = vi.fn();
+		const onCardSelect = vi.fn();
+		const columns: BoardColumn[] = [
+			{ id: "review", title: "Review", cards: [{ ...createCard("task-1", "Question about layout"), pinned: true }] },
+			{ id: "trash", title: "Trash", cards: [] },
+		];
+		await act(async () =>
+			root.render(
+				<TestCardActions stable={{ onTogglePinTask }}>
+					<ColumnContextPanel
+						selection={createSelection(columns, "task-1")}
+						onCardSelect={onCardSelect}
+						onCardDoubleClick={onCardDoubleClick}
+						onTaskDragEnd={() => {}}
+						taskSessions={{
+							"task-1": createTestTaskSessionSummary({
+								agentId: "pi",
+								outstandingInteraction: createTestTaskOutstandingInteraction(),
+							}),
+						}}
+					/>
+				</TestCardActions>,
+			),
+		);
+		const task = container.querySelector('[data-task-id="task-1"]')!;
+		const button = task.querySelector<HTMLButtonElement>('button[aria-current="true"]')!;
+		expect(button.title).toBe("Needs input");
+		expect(button.children[1]?.querySelector('[data-task-status="needs_input"]')?.getAttribute("aria-label")).toBe(
+			"Needs input",
+		);
+		expect(button.children[0]?.textContent).toBe("Question about layout");
+		expect(button.children[0]?.querySelector('[aria-label="Pinned to top"]')).toBeNull();
+		expect(button.children[1]?.querySelector('[aria-label="Pinned to top"] svg')?.getAttribute("width")).toBe("14");
+		expect(button.children[1]?.textContent).toBe("from main");
+		expect(button.querySelector(".kb-card-status-on-focus")?.textContent).toBe("Needs input");
+		expect(button.querySelector("button")).toBeNull();
+		await act(async () => button.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+		expect(onCardDoubleClick).toHaveBeenCalledExactlyOnceWith("task-1");
+		await act(async () => task.querySelector<HTMLButtonElement>('button[aria-label="Unpin task"]')?.click());
+		expect(onTogglePinTask).toHaveBeenCalledExactlyOnceWith("task-1");
+		expect(onCardSelect).not.toHaveBeenCalled();
 	});
 
 	it("centers the selected detail card when the selection changes", async () => {
@@ -240,14 +285,14 @@ describe("ColumnContextPanel", () => {
 
 		await act(async () => {
 			root.render(
-				<CardActionsProvider stable={noopStableActions} reactive={noopReactiveState}>
+				<TestCardActions>
 					<ColumnContextPanel
 						selection={createSelection(columns, "task-2")}
 						onCardSelect={() => {}}
 						onTaskDragEnd={() => {}}
 						taskSessions={{}}
 					/>
-				</CardActionsProvider>,
+				</TestCardActions>,
 			);
 		});
 
@@ -259,14 +304,14 @@ describe("ColumnContextPanel", () => {
 
 		await act(async () => {
 			root.render(
-				<CardActionsProvider stable={noopStableActions} reactive={noopReactiveState}>
+				<TestCardActions>
 					<ColumnContextPanel
 						selection={createSelection(columns, "task-3")}
 						onCardSelect={() => {}}
 						onTaskDragEnd={() => {}}
 						taskSessions={{}}
 					/>
-				</CardActionsProvider>,
+				</TestCardActions>,
 			);
 		});
 

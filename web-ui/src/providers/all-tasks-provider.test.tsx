@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { createTestTaskSessionSummary } from "@/test-utils/task-session-factory";
 import type { BoardData } from "@/types";
-import { InboxProvider, useInboxContext } from "./inbox-provider";
+import { AllTasksProvider, useAllTasksContext } from "./all-tasks-provider";
 
 const fixtures = vi.hoisted(() => ({
 	board: { columns: [] } as BoardData,
@@ -38,8 +38,8 @@ vi.mock("@/hooks/inbox/use-inbox-seen-reviews", () => ({
 }));
 
 function Reader() {
-	const { groups } = useInboxContext();
-	return <span>{groups.find(({ id }) => id === "ready_for_review")?.entries[0]?.title}</span>;
+	const { columns } = useAllTasksContext();
+	return <span>{columns.review[0]?.title}</span>;
 }
 
 function boardWithTitle(title: string): BoardData {
@@ -60,9 +60,9 @@ it("uses the notification title while a hover preload is visible and prefers the
 	const render = async () =>
 		act(async () =>
 			root.render(
-				<InboxProvider>
+				<AllTasksProvider>
 					<Reader />
-				</InboxProvider>,
+				</AllTasksProvider>,
 			),
 		);
 	try {

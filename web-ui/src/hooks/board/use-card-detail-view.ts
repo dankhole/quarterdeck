@@ -13,6 +13,7 @@ import { useGitContext } from "@/providers/git-provider";
 import { useProjectSyncContext } from "@/providers/project-provider";
 import { useProjectRuntimeContext } from "@/providers/project-runtime-provider";
 import { useSurfaceNavigationContext } from "@/providers/surface-navigation-provider";
+import type { SidebarId } from "@/resize/use-card-detail-layout";
 import { useResizeDrag } from "@/resize/use-resize-drag";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
 import {
@@ -29,7 +30,7 @@ interface UseCardDetailViewInput {
 	projectPath: string | null;
 	sidePanelRatio: number;
 	setSidePanelRatio: (ratio: number) => void;
-	sidebar: "projects" | "task_column" | "commit" | null;
+	sidebar: SidebarId | null;
 }
 
 export interface CardDetailViewLayoutState {
@@ -61,8 +62,6 @@ export interface CardDetailViewRepositoryState {
 	pendingCompareNavigation: ReturnType<typeof useSurfaceNavigationContext>["pendingCompareNavigation"];
 	onCompareNavigationConsumed: () => void;
 	/** Present only while an explicit Uncommitted-tab navigation is waiting to be consumed. */
-	pendingUncommittedNavigation: boolean;
-	onUncommittedNavigationConsumed: () => void;
 	onOpenGitCompare: ReturnType<typeof useSurfaceNavigationContext>["openGitCompare"];
 	pendingFileNavigation: ReturnType<typeof useSurfaceNavigationContext>["pendingFileNavigation"];
 	onFileNavigationConsumed: () => void;
@@ -233,8 +232,6 @@ export function useCardDetailView({
 			onToggleGitHistory: navigation.handleToggleGitHistory,
 			pendingCompareNavigation: navigation.pendingCompareNavigation,
 			onCompareNavigationConsumed: navigation.clearPendingCompareNavigation,
-			pendingUncommittedNavigation: navigation.pendingUncommittedNavigation,
-			onUncommittedNavigationConsumed: navigation.clearPendingUncommittedNavigation,
 			onOpenGitCompare: navigation.openGitCompare,
 			pendingFileNavigation: navigation.pendingFileNavigation,
 			onFileNavigationConsumed: navigation.clearPendingFileNavigation,

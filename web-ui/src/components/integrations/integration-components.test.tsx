@@ -8,6 +8,7 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RuntimeSettingsDialog } from "@/components/settings/runtime-settings-dialog";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { getDesktopProtectedDraftLabels } from "@/hooks/app/desktop-draft-protection";
 import { type TaskIntegrationLinks, taskIntegrationStatusKey } from "@/hooks/integrations/task-integration-statuses";
 import type { RuntimeConfigResponse } from "@/runtime/types";
@@ -139,12 +140,12 @@ const configured: RuntimeProjectIntegrationSettingsResponse = {
 
 let root: Root;
 let container: HTMLDivElement;
-const render = async (node: ReactNode) => act(async () => root.render(node));
+const render = async (node: ReactNode) => act(async () => root.render(<TooltipProvider>{node}</TooltipProvider>));
 const text = () => document.body.textContent ?? "";
 
 function button(name: string) {
 	const found = Array.from(document.querySelectorAll("button")).find(
-		(element) => element.textContent?.trim() === name,
+		(element) => (element.getAttribute("aria-label") ?? element.textContent?.trim()) === name,
 	);
 	if (!found) throw new Error(`No button ${name}`);
 	return found;
@@ -227,6 +228,16 @@ describe("task card integration summary", () => {
 		await render(<TaskIntegrationSummary card={card} />);
 		expect(text()).toContain("PR #142 · Stale · Checks failed · Changes requested");
 		expect(text()).toContain("PROJ-5 · In Review");
+		const links = [...container.querySelectorAll("a")];
+		expect(links.map((link) => link.getAttribute("aria-label"))).toEqual([
+			"Open pull request #142",
+			"Open Jira issue PROJ-5",
+		]);
+		expect(links.every((link) => link.classList.contains("kb-task-link-key"))).toBe(true);
+		const failures = container.querySelectorAll(".kb-task-failure-text");
+		expect(failures).toHaveLength(1);
+		expect(failures[0]?.textContent).toBe("Checks failed");
+		expect(failures[0]?.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
 		expect(container.querySelector("[title]")?.getAttribute("title")).toContain("Last checked just now");
 		await render(<TaskIntegrationSummary card={card} linkOnly />);
 		expect(text()).not.toContain("Checks failed");
@@ -303,7 +314,8 @@ describe("link preview and confirmation", () => {
 		);
 		await setValue("Pull request URL", "not a PR");
 		await click("Preview link");
-		expect(text()).toContain("Use a pull request URL.");
+		const validationError = document.querySelector('[role="alert"].text-readable-status-red');
+		expect(validationError?.textContent).toBe("Use a pull request URL.");
 		expect(onConfirm).not.toHaveBeenCalled();
 		await setValue("Pull request URL", repoLink.url);
 		await click("Preview link");
@@ -341,7 +353,16 @@ describe("link preview and confirmation", () => {
 		await act(async () => {
 			container.querySelector("summary")?.click();
 		});
-		await click("Replace Jira");
+		const chooseLinkAction = async (label: string, name: string) => {
+			const trigger = button(label);
+			await act(async () => trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+			const item = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(
+				(item) => item.textContent === name,
+			);
+			expect(item).toBeDefined();
+			await act(async () => item?.click());
+		};
+		await chooseLinkAction(`More actions for ${jiraLink.key}`, "Replace Jira issue");
 		await setValue("Jira issue URL or key", jiraLink.key);
 		await click("Preview link");
 		expect(board.columns[0]?.cards[0]?.jiraLink).toBe(jiraLink);
@@ -352,7 +373,7 @@ describe("link preview and confirmation", () => {
 			linkId: expect.any(String),
 		});
 		expect(board.columns[0]?.cards[0]?.jiraLink?.linkId).not.toBe(jiraLink.linkId);
-		await click("Unlink PR");
+		await chooseLinkAction(`More actions for PR #${repoLink.number}`, "Unlink pull request");
 		expect(board.columns[0]?.cards[0]?.pullRequestLink).toBeNull();
 		expect(board.columns[0]?.cards[0]?.jiraLink).not.toBeNull();
 	});
@@ -386,6 +407,9 @@ describe("board task links menu", () => {
 			await act(async () => item?.click());
 		};
 		await draw();
+		const trigger = container.querySelector("button");
+		expect(trigger?.title).toBe("Manage task links");
+		expect(trigger?.tabIndex).toBe(0);
 		await open();
 		await choose("Replace pull request");
 		expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Replace pull request");
@@ -535,16 +559,19 @@ describe("project integration settings", () => {
 		await setValue("Jira base URL", "https://jira.example?secret=test");
 		await click("Save integrations");
 		expect(mock.saveSettings).not.toHaveBeenCalled();
-		const errorFor = (label: string) =>
-			document.getElementById(input(label).getAttribute("aria-describedby") ?? "")?.textContent;
-		expect(errorFor("Repository base URL")).toContain("Use HTTPS");
-		expect(errorFor("Jira base URL")).toContain("without credentials, a query, or a fragment");
+		const errorFor = (label: string) => document.getElementById(input(label).getAttribute("aria-describedby") ?? "");
+		const repoError = errorFor("Repository base URL");
+		const jiraError = errorFor("Jira base URL");
+		expect(repoError?.textContent).toContain("Use HTTPS");
+		expect(jiraError?.textContent).toContain("without credentials, a query, or a fragment");
+		expect(repoError?.classList.contains("text-readable-status-red")).toBe(true);
+		expect(jiraError?.classList.contains("text-readable-status-red")).toBe(true);
 		await setValue("Repository base URL", "http://127.6.7.8:9000");
 		await setValue("Jira base URL", "http://[::1]:9001/jira");
 		await click("Save integrations");
 		expect(mock.saveSettings).toHaveBeenCalledOnce();
-		expect(errorFor("Repository base URL")).toBeUndefined();
-		expect(errorFor("Jira base URL")).toBeUndefined();
+		expect(errorFor("Repository base URL")).toBeNull();
+		expect(errorFor("Jira base URL")).toBeNull();
 	});
 
 	it("distinguishes an unavailable credential store from a missing token", async () => {

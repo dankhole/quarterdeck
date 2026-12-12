@@ -79,7 +79,7 @@ export async function openDesktopCompareReview(
 	marker: string,
 ): Promise<void> {
 	await page.getByRole("button", { name: "Git", exact: true }).click();
-	await page.getByRole("button", { name: reviewMode === "compare" ? "Compare" : "Uncommitted", exact: true }).click();
+	await page.getByRole("tab", { name: reviewMode === "compare" ? "Compare" : "Uncommitted", exact: true }).click();
 	if (reviewMode === "compare") {
 		// These labels belong to the owning Compare bar; avoid the unrelated top-bar branch picker.
 		const bar = page.locator('label[for="compare-three-dot-diff"]').locator("..");
@@ -175,7 +175,7 @@ export async function exerciseDesktopCompareWindow(page: Page, driver: DesktopLa
 			) {
 				throw new Error("Compare renderer exposes capabilities beyond transport bootstrap.");
 			}
-			await page.getByRole("button", { name: "Home", exact: true }).click();
+			await page.getByRole("button", { name: "Board", exact: true }).click();
 			await page.locator("section.kb-board").waitFor({ state: "visible" });
 			if (viewer.url() !== viewerUrl) throw new Error("Main navigation redirected the Compare viewer.");
 			await viewer.getByRole("main", { name: "Standalone Compare", exact: true }).waitFor({ state: "visible" });

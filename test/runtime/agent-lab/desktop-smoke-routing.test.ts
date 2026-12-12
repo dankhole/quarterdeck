@@ -24,6 +24,7 @@ import {
 import { runDesktopSmoke } from "../../../scripts/agent-lab/desktop-smoke";
 
 const mocks = vi.hoisted(() => {
+	const taskStatus = { waitFor: vi.fn(async () => {}) };
 	class Locator {
 		waitFor = vi.fn(async () => {});
 		click = vi.fn(async () => {});
@@ -32,6 +33,7 @@ const mocks = vi.hoisted(() => {
 		isVisible = vi.fn(async () => false);
 		getAttribute = vi.fn(async () => "task-one");
 		evaluateAll = vi.fn(async () => ["task-one"]);
+		locator = vi.fn((_selector: string) => taskStatus);
 		first() {
 			return this;
 		}
@@ -68,7 +70,7 @@ const mocks = vi.hoisted(() => {
 			}),
 		},
 	};
-	return { page, driver, locator };
+	return { page, driver, locator, taskStatus };
 });
 
 vi.mock("../../../scripts/agent-lab/desktop-driver", () => ({
@@ -205,6 +207,9 @@ describe.skipIf(process.platform !== "darwin")("packaged scenario routing", () =
 	it("routes performance without crash/reload, second launch or main loss", async () => {
 		await runDesktopSmoke({ appPath: fixture.manifest.appPath, performance: true });
 		expect(mocks.page.getByTestId).toHaveBeenCalledWith("open-settings-button");
+		expect(mocks.page.locator).toHaveBeenCalledWith('[data-task-id="task-one"]:visible');
+		expect(mocks.locator.locator).toHaveBeenCalledExactlyOnceWith('[data-task-status="review"]');
+		expect(mocks.taskStatus.waitFor).toHaveBeenCalledBefore(vi.mocked(exercisePackagedDesktopPerformance));
 		expect(exercisePackagedDesktopPerformance).toHaveBeenCalledExactlyOnceWith(
 			mocks.page,
 			expect.objectContaining({ fixture }),

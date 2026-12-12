@@ -16,17 +16,20 @@ export function AgentDiffHunkAction({
 	const agentContext = useTaskAgentContext();
 	if (!agentContext || !rows.some((row) => row.variant !== "context")) return null;
 	return (
-		<div className="flex justify-end border-b border-border bg-surface-1 px-2 py-1">
+		<div className="kb-diff-hunk-action flex justify-end border-b border-border/60 px-1.5">
 			<Button
 				variant="ghost"
 				size="sm"
-				icon={<MessageSquare size={12} />}
+				className="kb-meta-text h-6! gap-1 px-1.5 hover:text-text-primary! focus-visible:text-text-primary!"
+				aria-label="Ask agent about this change"
+				title="Ask agent about this change"
+				icon={<MessageSquare size={12} aria-hidden="true" />}
 				onClick={() => {
 					const context = captureDiffAgentContext(path, rows);
 					if (context) agentContext.openContext({ ...context, ...(source ? { source } : {}) });
 				}}
 			>
-				Ask agent about hunk…
+				Ask agent
 			</Button>
 		</div>
 	);

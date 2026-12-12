@@ -393,7 +393,7 @@ export function useTerminalPanels({
 			return;
 		const summary = latestSessionsRef.current[detailTarget.taskId];
 		if (
-			(summary?.sessionInstanceId != null && summary.taskCreatedAt === detailTarget.taskCreatedAt) ||
+			(summary?.pid != null && summary.taskCreatedAt === detailTarget.taskCreatedAt) ||
 			viewRef.current.startingTaskId === detailTarget.taskId
 		) {
 			showDetailTerminal();

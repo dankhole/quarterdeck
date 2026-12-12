@@ -143,9 +143,9 @@ describe("offline desktop draft review", () => {
 					finish = resolve;
 				}),
 		);
-		act(() => button("Save draft…").click());
-		expect(button("Save draft…").getAttribute("aria-busy")).toBe("true");
-		expect(button("Save draft…").disabled).toBe(true);
+		act(() => button("Save a copy…").click());
+		expect(button("Save a copy…").getAttribute("aria-busy")).toBe("true");
+		expect(button("Save a copy…").disabled).toBe(true);
 		await act(async () => finish?.("failed"));
 		expect(showAppToast).toHaveBeenCalledWith(expect.objectContaining({ intent: "danger" }));
 		expect(getFileEditorDrafts("all")[0]?.tab.value).toBe("Complete unsaved contents");

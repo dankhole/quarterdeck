@@ -25,16 +25,14 @@ export function TaskImageStrip({
 	return (
 		<div className={className}>
 			{label ? (
-				<div className="mb-1.5 text-[11px] font-medium uppercase tracking-[0.08em] text-text-tertiary">{label}</div>
+				<div className="mb-1.5 text-xs font-medium uppercase tracking-[0.08em] text-text-secondary">{label}</div>
 			) : null}
 			<div className="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto pr-1">
 				{images.map((image) => {
 					const preview = (
 						<>
 							<TaskImagePreview image={image} />
-							<span className="min-w-0 max-w-32 truncate text-[11px] text-text-secondary">
-								{image.name ?? "Image"}
-							</span>
+							<span className="kb-meta-text min-w-0 max-w-32 truncate text-xs">{image.name ?? "Image"}</span>
 							{onRemoveImage ? (
 								<X size={12} className="shrink-0 text-text-tertiary group-hover:text-accent" />
 							) : null}
@@ -53,12 +51,12 @@ export function TaskImageStrip({
 					}
 
 					return (
-						<Tooltip key={image.id} content="Click to delete">
+						<Tooltip key={image.id} content={`Remove ${image.name ?? "image"}`}>
 							<button
 								type="button"
 								onClick={() => onRemoveImage(image.id)}
 								className={cn(
-									"group inline-flex max-w-[260px] min-w-0 cursor-pointer items-center gap-1.5 rounded-md border border-border-bright bg-surface-2 px-1.5 py-1 hover:border-border-focus",
+									"group inline-flex max-w-[260px] min-w-0 cursor-pointer items-center gap-1.5 rounded-md border border-border-bright bg-surface-2 px-1.5 py-1 hover:border-border-focus focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus",
 								)}
 								aria-label={`Delete ${image.name ?? "image"}`}
 							>

@@ -11,6 +11,8 @@ import {
 	useSurfaceNavigationContext,
 } from "@/providers/surface-navigation-provider";
 
+import { LocalStorageKey } from "@/storage/local-storage-store";
+
 function HookHarness({ onValue }: { onValue: (result: SurfaceNavigationContextValue) => void }): null {
 	const value = useSurfaceNavigationContext();
 	useEffect(() => {
@@ -94,50 +96,40 @@ describe("SurfaceNavigationProvider", () => {
 		});
 	}
 
-	it("keeps Inbox + Projects when the project requested at mount is still loading", () => {
+	it("starts on Board and All tasks despite legacy persisted Inbox navigation", () => {
+		window.localStorage.setItem(LocalStorageKey.DetailMainView, "inbox");
 		renderProvider({
 			project: { currentProjectId: null, navigationCurrentProjectId: "first", isProjectSwitching: true },
 		});
-		expect(latestValue.mainView).toBe("inbox");
-		expect(latestValue.sidebar).toBe("projects");
+		expect(latestValue.mainView).toBe("board");
+		expect(latestValue.sidebar).toBe("all_tasks");
 		renderProvider({
 			project: { currentProjectId: "first", navigationCurrentProjectId: "first", isProjectSwitching: false },
 		});
-		expect(latestValue.mainView).toBe("inbox");
-		renderProvider({
-			project: {
-				currentProjectId: "first",
-				navigationCurrentProjectId: "second",
-				isProjectSwitching: true,
-				projectSwitchCount: 1,
-			},
-		});
 		expect(latestValue.mainView).toBe("board");
+		expect(latestValue.sidebar).toBe("all_tasks");
 	});
 
-	it("does not leave Inbox when the runtime substitutes a registered project for the removed startup URL", () => {
-		renderProvider({ project: { currentProjectId: "removed", navigationCurrentProjectId: "removed" } });
-		renderProvider({
-			project: { currentProjectId: "fallback", navigationCurrentProjectId: "fallback", isProjectSwitching: true },
-		});
-		expect(latestValue.mainView).toBe("inbox");
-		expect(latestValue.sidebar).toBe("projects");
+	it("shows Terminal for a task restored from the URL and keeps the startup sidebar", () => {
+		renderProvider({ board: { selectedTaskId: "deep-linked-task" } });
+		expect(latestValue.mainView).toBe("terminal");
+		expect(latestValue.sidebar).toBe("all_tasks");
 	});
 
 	it("cancels queued task navigation at a surface entry point", () => {
 		renderProvider();
 		taskNavigation.setPending({
-			target: { projectId: "second", taskId: "task", destination: "terminal" },
-			source: "inbox",
+			target: { projectId: "second", taskId: "task" },
+			source: "all-tasks",
 		});
-		act(() => latestValue.setMainView("inbox"));
+		act(() => latestValue.toggleSidebar("projects"));
 		expect(taskNavigation.getPending()).toBeNull();
 	});
 
 	it("opens git history through the surface seam and switches to the git view", () => {
 		renderProvider();
 
-		expect(latestValue.mainView).toBe("inbox");
+		expect(latestValue.mainView).toBe("board");
 		expect(latestValue.isGitHistoryOpen).toBe(false);
 
 		act(() => {
@@ -148,57 +140,90 @@ describe("SurfaceNavigationProvider", () => {
 		expect(latestValue.mainView).toBe("git");
 	});
 
-	it.each(["inbox", "board"] as const)("selects Terminal + Tasks from %s, then goes to Board on deselect", (view) => {
+	it("keeps All tasks open across a project switch started by one of its cards", () => {
+		renderProvider({ project: { currentProjectId: "first" } });
+		act(() => taskNavigation.setPending({ target: { projectId: "second", taskId: "one" }, source: "all-tasks" }));
+		renderProvider({
+			project: {
+				currentProjectId: "first",
+				navigationCurrentProjectId: "second",
+				isProjectSwitching: true,
+				projectSwitchCount: 1,
+			},
+		});
+		expect(latestValue.sidebar).toBe("all_tasks");
+		act(() => latestValue.setMainView("terminal"));
+		renderProvider({
+			project: { currentProjectId: "second", projectSwitchCount: 1 },
+			board: { selectedTaskId: "one" },
+		});
+		expect(latestValue.mainView).toBe("terminal");
+		expect(latestValue.sidebar).toBe("all_tasks");
+	});
+
+	it("chooses Tasks for Board opens and retains Tasks when switching tasks there", () => {
 		renderProvider();
-		act(() => latestValue.setMainView(view));
 		renderProvider({ board: { selectedTaskId: "one" } });
 		expect(latestValue.mainView).toBe("terminal");
 		expect(latestValue.sidebar).toBe("task_column");
-		renderProvider();
+		renderProvider({ board: { selectedTaskId: "two" } });
+		expect(latestValue.mainView).toBe("terminal");
+		expect(latestValue.sidebar).toBe("task_column");
+		act(() => latestValue.openAllTasks());
+		expect(latestValue.sidebar).toBe("all_tasks");
+		expect(window.localStorage.getItem(LocalStorageKey.DetailLastSidebarTab)).toBe("task_column");
+	});
+
+	it("returns to Projects on a project switch not initiated by All tasks", () => {
+		renderProvider({ project: { currentProjectId: "first" } });
+		renderProvider({
+			project: {
+				currentProjectId: "first",
+				navigationCurrentProjectId: "second",
+				isProjectSwitching: true,
+				projectSwitchCount: 1,
+			},
+		});
 		expect(latestValue.mainView).toBe("board");
 		expect(latestValue.sidebar).toBe("projects");
 	});
 
-	it("Inbox preserves task selection and sidebar, while Board deselects and opens Projects", () => {
+	it("opens All tasks idempotently without changing the selected task or main view", () => {
 		renderProvider();
+		act(() => latestValue.toggleSidebar("projects"));
 		const setSelectedTaskId = vi.fn();
 		renderProvider({ board: { selectedTaskId: "one", setSelectedTaskId } });
-		act(() => latestValue.setMainView("inbox"));
+		expect(latestValue.mainView).toBe("terminal");
 		expect(latestValue.sidebar).toBe("task_column");
+		act(() => latestValue.openAllTasks());
+		act(() => latestValue.openAllTasks());
+		expect(latestValue.mainView).toBe("terminal");
+		expect(latestValue.sidebar).toBe("all_tasks");
 		expect(setSelectedTaskId).not.toHaveBeenCalled();
-		act(() => latestValue.setMainView("board"));
-		expect(latestValue.sidebar).toBe("projects");
-		expect(setSelectedTaskId).toHaveBeenCalledExactlyOnceWith(null);
 	});
 
-	it("keeps Inbox on deselect but resets view and sidebar when switching projects", () => {
-		renderProvider();
-		renderProvider({ board: { selectedTaskId: "one" } });
-		act(() => latestValue.setMainView("inbox"));
-		renderProvider();
-		expect(latestValue.mainView).toBe("inbox");
-		expect(latestValue.sidebar).toBe("projects");
-		renderProvider({ project: { isProjectSwitching: true, projectSwitchCount: 1 } });
-		expect(latestValue.mainView).toBe("board");
-		expect(latestValue.sidebar).toBe("projects");
-	});
-
-	it("keeps Inbox but deselects an unusable task and reopens Projects", () => {
+	it("deselects an unavailable task without hiding All tasks", () => {
 		renderProvider();
 		const setSelectedTaskId = vi.fn();
 		const board = { selectedTaskId: "one", setSelectedTaskId };
+		act(() => latestValue.setMainView("terminal"));
 		renderProvider({ board });
-		act(() => latestValue.setMainView("inbox"));
-		expect(latestValue.sidebar).toBe("task_column");
-		renderProvider({ board, project: { currentProjectAvailability: { status: "unavailable", reason: "missing" } } });
-		expect(latestValue.mainView).toBe("inbox");
-		expect(latestValue.sidebar).toBe("projects");
+		expect(latestValue.mainView).toBe("terminal");
+		renderProvider({
+			board,
+			project: {
+				currentProjectId: "first",
+				currentProjectAvailability: { status: "unavailable", reason: "missing" },
+			},
+		});
+		expect(latestValue.mainView).toBe("board");
+		expect(latestValue.sidebar).toBe("all_tasks");
 		expect(setSelectedTaskId).toHaveBeenCalledWith(null);
 	});
 
-	it("reopens a collapsed Projects panel on an unavailable project even without a selected task", () => {
+	it("reopens Projects on an unavailable project if the sidebar was collapsed", () => {
 		renderProvider({ project: { currentProjectId: "first" } });
-		act(() => latestValue.toggleSidebar("projects"));
+		act(() => latestValue.toggleSidebar("all_tasks"));
 		expect(latestValue.sidebar).toBeNull();
 		renderProvider({
 			project: {
@@ -206,9 +231,8 @@ describe("SurfaceNavigationProvider", () => {
 				currentProjectAvailability: { status: "unavailable", reason: "missing" },
 			},
 		});
-		expect(latestValue.mainView).toBe("inbox");
+		expect(latestValue.mainView).toBe("board");
 		expect(latestValue.sidebar).toBe("projects");
-		// Opening Projects is a transition default, not a lock on the panel.
 		act(() => latestValue.toggleSidebar("projects"));
 		expect(latestValue.sidebar).toBeNull();
 	});
@@ -232,21 +256,6 @@ describe("SurfaceNavigationProvider", () => {
 		act(() => latestValue.setMainView("git"));
 		expect(latestValue.mainView).toBe("board");
 		expect(latestValue.visualMainView).toBe("board");
-	});
-
-	it("opens the explicit Git tab and replaces prior Git navigation and history", () => {
-		renderProvider();
-		act(() => latestValue.openGitHistory());
-		act(() => latestValue.openGitCompare({ targetRef: "old-base" }));
-		act(() => latestValue.openTaskGitReview());
-		expect(latestValue.mainView).toBe("git");
-		expect(latestValue.isGitHistoryOpen).toBe(false);
-		expect(latestValue.pendingCompareNavigation).toBeNull();
-		expect(latestValue.pendingUncommittedNavigation).toBe(true);
-		act(() => latestValue.clearPendingUncommittedNavigation());
-		expect(latestValue.pendingUncommittedNavigation).toBe(false);
-		act(() => latestValue.openTaskGitReview({ sourceRef: "task", targetRef: "base" }));
-		expect(latestValue.pendingCompareNavigation).toEqual({ sourceRef: "task", targetRef: "base" });
 	});
 
 	it("routes file navigation through the surface seam without going through GitContext", () => {
@@ -284,6 +293,6 @@ describe("SurfaceNavigationProvider", () => {
 		});
 
 		expect(latestValue.isGitHistoryOpen).toBe(false);
-		expect(latestValue.mainView).toBe("inbox");
+		expect(latestValue.mainView).toBe("board");
 	});
 });

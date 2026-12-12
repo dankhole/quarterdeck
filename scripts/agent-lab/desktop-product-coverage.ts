@@ -6,6 +6,7 @@ import {
 	type RuntimeHostIntegrationEvent,
 	runtimeHostIntegrationEventLedgerFileSchema,
 } from "../../src/core/api/host-integrations";
+import { deriveTaskIndicatorState } from "../../src/core/api/task-indicators";
 import { runtimeTaskLifecycleResultSchema } from "../../src/core/api/task-lifecycle";
 import { type DesktopLabDriver, withDesktopDeadline } from "./desktop-driver";
 import { projectDesktopFakeReadiness } from "./desktop-fake-readiness";
@@ -13,6 +14,7 @@ import { assertDesktopFakeExactRecovery, assertDesktopFakeInvocationOwnership } 
 import { listDesktopProcesses, sameDesktopProcess } from "./desktop-processes";
 import { readDesktopTaskSession } from "./desktop-session-evidence";
 import { openDesktopSettings } from "./desktop-settings";
+import { agentTerminalInput } from "./desktop-terminal-locators";
 import { readFakeInvocationReceipt } from "./fake-invocation-receipt";
 import { writeJsonAtomic } from "./paths";
 
@@ -181,7 +183,8 @@ async function exerciseDesktopHostCoverage(page: Page, driver: DesktopLabDriver)
 	await settings.waitFor({ state: "hidden" });
 	await page.getByRole("button", { name: "Files", exact: true }).click();
 	await page.getByRole("button", { name: "README.md", exact: true }).click();
-	await page.getByRole("button", { name: "Copy file contents", exact: true }).click();
+	await page.getByRole("button", { name: "Editor actions", exact: true }).click();
+	await page.getByRole("menuitem", { name: "Copy file contents", exact: true }).click();
 	await waitFor(
 		async () =>
 			(await readHostEvents(driver)).some(
@@ -193,7 +196,7 @@ async function exerciseDesktopHostCoverage(page: Page, driver: DesktopLabDriver)
 			),
 		"Files clipboard copy",
 	);
-	await page.getByRole("button", { name: "Home", exact: true }).click();
+	await page.getByRole("button", { name: "Board", exact: true }).click();
 }
 
 async function createSavedReviewTask(page: Page, promptText: string, selectCodex = false) {
@@ -228,7 +231,7 @@ async function openSavedReviewDetail(
 
 /** Retains unique former web smoke checks on the actual packaged renderer, without browser admission. */
 export async function exerciseDesktopProductCoverage(page: Page, driver: DesktopLabDriver): Promise<void> {
-	await page.getByRole("button", { name: "Home", exact: true }).click();
+	await page.getByRole("button", { name: "Board", exact: true }).click();
 	await page.locator("section.kb-board").waitFor({ state: "visible" });
 	for (const id of ["in_progress", "review", "trash"])
 		await page.locator(`section[data-column-id="${id}"]`).waitFor({ state: "visible" });
@@ -264,42 +267,73 @@ export async function exerciseDesktopProductCoverage(page: Page, driver: Desktop
 	await prompt.press("Escape");
 	await prompt.waitFor({ state: "hidden" });
 	await openSavedReviewDetail(page, driver, task);
-	const sideCard = page.locator(`.kb-board-card-shell[data-task-id="${taskId}"][data-selected="true"]:visible`);
-	await sideCard.waitFor({ state: "visible" });
+	await page.getByRole("region", { name: "Task terminal", exact: true }).waitFor();
+	const tasks = page.getByRole("button", { name: "Tasks", exact: true, pressed: false });
+	if (await tasks.isVisible()) await tasks.click();
+	const sideCard = page.locator(`.kb-board-card-shell-compact[data-task-id="${taskId}"]:visible`);
+	await sideCard.and(page.locator('[data-selected="true"]')).waitFor({ state: "visible" });
 	await driver.inspect("task-action-layout-ready");
-	const header = sideCard.locator("[data-board-card-header]");
-	const rail = header.locator("[data-board-card-action-rail]");
+	const rail = sideCard.locator(".kb-board-card-actions-overlay [data-board-card-action-rail]");
+	const pin = rail.getByRole("button", { name: "Pin task to top", exact: true });
+	const checkOpacity = (opacity: string, state: string) =>
+		waitFor(
+			() =>
+				rail.evaluate(
+					(element, value) => element.ownerDocument.defaultView?.getComputedStyle(element).opacity === value,
+					opacity,
+				),
+			state,
+		);
 	try {
-		for (const width of [126, 90]) {
+		await page.mouse.move(0, 0);
+		const focusedCardControl = sideCard.locator(":focus");
+		if (await focusedCardControl.count()) await focusedCardControl.blur();
+		await checkOpacity("1", "selected card actions visible");
+		// Disable selection styling to independently exercise hover and keyboard focus without changing the task.
+		await sideCard.evaluate((element) => element.setAttribute("data-selected", "false"));
+		for (const width of [200, 90]) {
 			await sideCard.evaluate((element, pixels) => {
 				element.style.width = `${pixels}px`;
 			}, width);
+			await checkOpacity("0", "idle card actions hidden");
+			const restingHeight = await sideCard.evaluate((element) => element.getBoundingClientRect().height);
 			await sideCard.hover({ position: { x: 4, y: 4 } });
-			await rail.getByRole("button", { name: "Edit title" }).waitFor({ state: "visible" });
-			await waitFor(() => header.evaluate((element) => element.scrollWidth <= element.clientWidth), "card overflow");
+			await checkOpacity("1", "card actions visible on hover");
+			await page.mouse.move(0, 0);
+			await checkOpacity("0", "card actions hide again after hover");
+			await pin.focus();
+			await checkOpacity("1", "card actions visible on focus");
 			const boxes = await rail.getByRole("button").evaluateAll((buttons) =>
 				buttons.map((button) => {
 					const { left, right, top, bottom } = button.getBoundingClientRect();
 					return { left, right, top, bottom };
 				}),
 			);
-			assertTaskActionLayout(boxes, width === 90);
+			assertTaskActionLayout(boxes, false);
 			const clip = await sideCard.boundingBox();
 			if (!clip) throw new Error("Task card disappeared before layout capture.");
+			if (
+				clip.height !== restingHeight ||
+				boxes.some(({ left, right }) => left < clip.x || right > clip.x + clip.width)
+			) {
+				throw new Error("Task action overlay changed the card height or extended outside the card.");
+			}
 			await captureProductPage(
 				page,
 				driver,
 				join(driver.fixture.manifest.artifactDir, `task-actions-${width}.png`),
 				clip,
 			);
+			await pin.blur();
 		}
 		await driver.inspect("task-action-layout");
 	} finally {
 		await sideCard.evaluate((element) => {
 			element.style.removeProperty("width");
+			element.setAttribute("data-selected", "true");
 		});
 		if (await prompt.isVisible()) await prompt.press("Escape");
-		await page.getByRole("button", { name: "Home", exact: true }).click();
+		await page.getByRole("button", { name: "Board", exact: true }).click();
 	}
 	await writeJsonAtomic(join(driver.fixture.manifest.artifactDir, "product-coverage.json"), {
 		boardColumns: true,
@@ -308,7 +342,7 @@ export async function exerciseDesktopProductCoverage(page: Page, driver: Desktop
 		reviewPromptEditor: true,
 		savedReviewOpensDetail: true,
 		escape: true,
-		taskActionWrapping: true,
+		taskActionOverlay: true,
 	});
 }
 
@@ -375,18 +409,18 @@ export async function exerciseDesktopReviewTask(page: Page, driver: DesktopLabDr
 	)
 		throw new Error("Restore launched a task that had no saved chat.");
 	await openSavedReviewDetail(page, driver, { card: review, taskId });
-	const savedPromptHeader = page.getByRole("heading", { name: "Saved prompt", exact: true }).locator("..");
-	await savedPromptHeader.locator("..").getByText(promptText, { exact: true }).waitFor({ state: "visible" });
-	const input = page.getByRole("textbox", { name: "Terminal input", exact: true });
+	const terminal = page.getByRole("region", { name: "Task terminal", exact: true });
+	await terminal.locator(".kb-markdown-rendered").getByText(promptText, { exact: true }).waitFor({ state: "visible" });
+	const input = agentTerminalInput(page);
 	if (await input.isVisible()) throw new Error("Saved Review detail exposed a live task terminal.");
 	await driver.inspect("saved-review-detail");
 
-	await savedPromptHeader.getByRole("button", { name: "Edit prompt", exact: true }).click();
-	const prompt = page.getByPlaceholder("Describe the task");
+	await terminal.getByRole("button", { name: "Edit prompt", exact: true }).click();
+	const prompt = terminal.getByPlaceholder("Describe the task");
 	if ((await prompt.inputValue()) !== promptText) throw new Error("Review task editor lost its prompt.");
 	// Only the edited prompt requests a completed turn; a stale start would leave the fake idle.
 	await prompt.fill(`[agent-lab:review] ${promptText}`);
-	await page.getByRole("button", { name: "Save & Start", exact: true }).click();
+	await terminal.getByRole("button", { name: "Save & Start", exact: true }).click();
 
 	const helper = driver.fixture.manifest.processes.find(
 		(process) => process.pid === driver.fixture.manifest.helperPid,
@@ -490,27 +524,72 @@ export async function exerciseDesktopLifecycleCoverage(
 	driver: DesktopLabDriver,
 	taskId: string,
 ): Promise<void> {
-	const card = page.locator(`[data-task-id="${taskId}"]`).first();
-	const projectRow = page.locator(".kb-project-row-selected:visible").first();
-	await page.getByRole("button", { name: "Home", exact: true }).click();
-	await projectRow.waitFor({ state: "visible" });
-	const count = async (title: "Review" | "Needs Input"): Promise<number> => {
-		const values = await projectRow.locator(`[title="${title}"]:visible`).allTextContents();
-		return Number(values[0]?.match(/\d+/)?.[0] ?? 0);
+	const projectId = decodeURIComponent(new URL(page.url()).pathname.split("/").filter(Boolean)[0] ?? "");
+	if (!projectId) throw new Error("Task lifecycle coverage lacks its project identity.");
+	const card = page.locator(`[data-task-id="${taskId}"]:visible`).first();
+	const projectRow = page.locator(`button[data-project-id="${projectId}"][aria-current="page"]`);
+	const openProjectBoard = async () => {
+		await page.getByRole("button", { name: "Board", exact: true }).click();
+		const projects = page.getByRole("button", { name: "Projects", exact: true, pressed: false });
+		if (await projects.isVisible()) await projects.click();
+		await projectRow.waitFor({ state: "visible" });
 	};
-	const initialReview = await count("Review");
-	const initialNeedsInput = await count("Needs Input");
+	await openProjectBoard();
+	const count = async (kind: "in_progress" | "needs_input"): Promise<number> => {
+		const name = kind === "in_progress" ? /^\d+ in progress$/u : /^\d+ needs? input$/u;
+		const [value] = await projectRow.getByRole("img", { name }).allTextContents();
+		return Number(value ?? 0);
+	};
+	const initialInProgress = await count("in_progress");
+	const initialNeedsInput = await count("needs_input");
+	const readSession = () => readDesktopTaskSession(driver.fixture.config.stateHome, taskId);
 	const command = async (value: string): Promise<void> => {
 		await card.press("Enter");
-		const input = page.getByRole("textbox", { name: "Terminal input" });
+		const input = agentTerminalInput(page);
 		await input.waitFor({ state: "visible" });
 		await input.focus();
 		await page.keyboard.type(value);
 		await page.keyboard.press("Enter");
 	};
-	const projection = async (text: string, review: number, needsInput: number): Promise<void> => {
+	const projection = async (
+		status: "running" | "needs_input" | "interrupted" | "response_pending" | "unconfirmed" | "review",
+		needsInput: number,
+	): Promise<void> => {
+		const labels = {
+			running: "Running",
+			needs_input: "Needs input",
+			interrupted: "Interrupted",
+			response_pending: "Response sent",
+			unconfirmed: "Not confirmed running",
+			review: "Ready for review",
+		};
+		const neutral = status === "interrupted" || status === "response_pending" || status === "unconfirmed";
+		const visual = neutral ? "idle" : status;
 		try {
-			await waitFor(async () => (await card.textContent())?.includes(text) === true, text);
+			await waitFor(async () => {
+				const summary = await readSession();
+				if (!summary) return false;
+				const indicator = deriveTaskIndicatorState(summary);
+				if (
+					neutral
+						? indicator.kind !== status
+						: status === "review"
+							? !indicator.reviewReady
+							: indicator.publicStatus !== status
+				)
+					return false;
+				const label =
+					status === "review" &&
+					indicator.kind === "completed" &&
+					summary.exitCode != null &&
+					summary.exitCode !== 0
+						? `${labels.review} · Exited with code ${summary.exitCode}`
+						: labels[status];
+				return await card
+					.getByRole("img", { name: label, exact: true })
+					.and(card.locator(`[data-task-status="${visual}"]`))
+					.isVisible();
+			}, status);
 		} catch (error) {
 			await captureProductPage(
 				page,
@@ -519,27 +598,29 @@ export async function exerciseDesktopLifecycleCoverage(
 			).catch(() => undefined);
 			throw error;
 		}
-		await page.getByRole("button", { name: "Home", exact: true }).click();
+		await openProjectBoard();
 		await waitFor(
-			async () => (await count("Review")) === review && (await count("Needs Input")) === needsInput,
+			async () =>
+				(await count("in_progress")) === initialInProgress + Number(status === "running") &&
+				(await count("needs_input")) === needsInput &&
+				(await projectRow.getByRole("img", { name: /^\d+ in Review$/u }).count()) === 0,
 			"project indicators",
 		);
-		const column = text === "Running" ? "in_progress" : "review";
+		const column = status === "running" ? "in_progress" : "review";
 		await page
 			.locator(`section[data-column-id="${column}"] [data-task-id="${taskId}"]`)
 			.waitFor({ state: "visible" });
 	};
 	const assertRunningStable = async (reason: string): Promise<void> => {
-		await page.getByRole("button", { name: "Home", exact: true }).click();
-		await projectRow.waitFor({ state: "visible" });
+		await openProjectBoard();
 		const deadline = Date.now() + 1_000;
 		do {
-			const current = await readDesktopTaskSession(driver.fixture.config.stateHome, taskId);
+			const current = await readSession();
 			if (
 				current?.state !== "running" ||
-				!(await card.getByText("Running", { exact: true }).isVisible()) ||
-				(await count("Review")) !== initialReview - 1 ||
-				(await count("Needs Input")) !== initialNeedsInput
+				!(await card.locator('[data-task-status="running"]').isVisible()) ||
+				(await count("in_progress")) !== initialInProgress + 1 ||
+				(await count("needs_input")) !== initialNeedsInput
 			)
 				throw new Error(`Packaged ${reason} changed the running session or its visible projections.`);
 			await page.waitForTimeout(50);
@@ -549,8 +630,6 @@ export async function exerciseDesktopLifecycleCoverage(
 	if (clipboard?.kind !== "clipboard_write" || clipboard.characterCount <= 0)
 		throw new Error("Files copy did not reach the simulated clipboard.");
 	const windows = process.platform === "win32";
-	const projectId = decodeURIComponent(new URL(page.url()).pathname.split("/").filter(Boolean)[0] ?? "");
-	if (!projectId) throw new Error("Task lifecycle coverage lacks its project identity.");
 	const acknowledgeWindowsOutput = async (pattern: RegExp, input: string): Promise<number> => {
 		const fence = driver.sockets.terminalOutputFence(projectId, taskId, pattern);
 		try {
@@ -583,9 +662,9 @@ export async function exerciseDesktopLifecycleCoverage(
 			)
 		: await terminalProcessed("initial OSC 52 clipboard read");
 	await command("/working provider-confirmed desktop coverage");
-	await projection("Running", initialReview - 1, initialNeedsInput);
+	await projection("running", initialNeedsInput);
 	await card.press("Enter");
-	await page.getByRole("textbox", { name: "Terminal input" }).focus();
+	await agentTerminalInput(page).focus();
 	await page.keyboard.press("Escape");
 	// Observe neutrality before typing again: Readline must finish interpreting
 	// standalone Escape rather than consume the receipt command's slash as Alt+/.
@@ -595,29 +674,29 @@ export async function exerciseDesktopLifecycleCoverage(
 		: await terminalProcessed("bare Escape");
 	await assertRunningStable("bare Escape");
 	await command("/native-interrupt");
-	await projection("Interrupted", initialReview, initialNeedsInput);
+	await projection("interrupted", initialNeedsInput);
 	await command("/new-turn after native interrupt");
-	await projection("Running", initialReview - 1, initialNeedsInput);
+	await projection("running", initialNeedsInput);
 	await command("/needs-input cancel before provider completion");
-	await projection("Waiting for approval", initialReview - 1, initialNeedsInput + 1);
+	await projection("needs_input", initialNeedsInput + 1);
 	await card.press("Enter");
-	await page.getByRole("textbox", { name: "Terminal input" }).focus();
+	await agentTerminalInput(page).focus();
 	await page.keyboard.press("Escape");
-	await projection("Response sent", initialReview, initialNeedsInput);
+	await projection("response_pending", initialNeedsInput);
 	await command("/needs-input-auto provider policy approved");
-	await projection("Waiting for approval", initialReview - 1, initialNeedsInput + 1);
-	await projection("Running", initialReview - 1, initialNeedsInput);
+	await projection("needs_input", initialNeedsInput + 1);
+	await projection("running", initialNeedsInput);
 	await command("/approval-overlay");
-	await projection("Waiting for approval", initialReview - 1, initialNeedsInput + 1);
+	await projection("needs_input", initialNeedsInput + 1);
 	await card.press("Enter");
-	await page.getByRole("textbox", { name: "Terminal input" }).focus();
+	await agentTerminalInput(page).focus();
 	await page.keyboard.type("y");
-	await projection("Response sent", initialReview, initialNeedsInput);
-	await projection("Running", initialReview - 1, initialNeedsInput);
+	await projection("response_pending", initialNeedsInput);
+	await projection("running", initialNeedsInput);
 	await command("/turn-interrupted");
-	await projection("Interrupted", initialReview, initialNeedsInput);
+	await projection("interrupted", initialNeedsInput);
 	await command("/new-turn historical redraw fence");
-	await projection("Running", initialReview - 1, initialNeedsInput);
+	await projection("running", initialNeedsInput);
 	const historicalRedrawReceipt = windows
 		? await acknowledgeWindowsOutput(
 				/AGENT LAB CURRENT TURN WORKING[\s\S]{0,4096}Ask Codex to do anything/u,
@@ -631,9 +710,9 @@ export async function exerciseDesktopLifecycleCoverage(
 	);
 	await assertRunningStable("historical interruption redraw");
 	await command("/turn-interrupted");
-	await projection("Interrupted", initialReview, initialNeedsInput);
+	await projection("interrupted", initialNeedsInput);
 	await command("/review Packaged desktop lifecycle verified");
-	await projection("Review", initialReview, initialNeedsInput);
+	await projection("review", initialNeedsInput);
 	await card.press("Enter");
 	await writeJsonAtomic(join(driver.fixture.manifest.artifactDir, "lifecycle-coverage.json"), {
 		taskId,

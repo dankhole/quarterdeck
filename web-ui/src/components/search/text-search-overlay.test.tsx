@@ -31,6 +31,9 @@ describe("TextSearchOverlay", () => {
 			),
 		);
 	}
+	function filter(label: string) {
+		return container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+	}
 	async function startSearch() {
 		const input = container.querySelector("input")!;
 		await act(async () => {
@@ -42,7 +45,7 @@ describe("TextSearchOverlay", () => {
 	it("offers an optional local toggle and reruns an empty search without moving focus or closing", async () => {
 		search.mockResolvedValue({ files: [], totalMatches: 0, truncated: false, ignoreComments: true });
 		await render();
-		const toggle = container.querySelector<HTMLButtonElement>("[aria-pressed]")!;
+		const toggle = filter("Ignore comments");
 		expect(toggle.getAttribute("aria-pressed")).toBe("false");
 		expect(toggle.title).toContain("recognized comment syntax");
 		expect(toggle.title).toContain("Unknown languages are retained");
@@ -54,6 +57,26 @@ describe("TextSearchOverlay", () => {
 		expect(document.activeElement).toBe(toggle);
 		expect(search).toHaveBeenLastCalledWith(expect.objectContaining({ query: "needle", ignoreComments: true }));
 	});
+	it.each(["Match case", "Use regular expression", "Ignore comments"])(
+		"uses the original filter tokens and no border for %s",
+		async (label) => {
+			await render();
+			const button = filter(label);
+			expect(button.getAttribute("aria-pressed")).toBe("false");
+			expect(button.classList.contains("bg-search-filter-active")).toBe(false);
+			expect(button.classList.contains("border")).toBe(false);
+			await act(async () => button.click());
+			expect(button.getAttribute("aria-pressed")).toBe("true");
+			expect(button.classList.contains("bg-search-filter-active")).toBe(false);
+			expect([...button.classList]).toEqual(
+				expect.arrayContaining(["border-search-border-focus!", "text-search-text"]),
+			);
+			await act(async () => button.click());
+			expect(button.getAttribute("aria-pressed")).toBe("false");
+			expect(button.classList.contains("bg-search-filter-active")).toBe(false);
+		},
+	);
+
 	it("highlights only surviving UTF-16 ranges on a mixed code/comment line", async () => {
 		const content = 'const label = "🦆"; needle(); // needle';
 		const start = content.indexOf("needle");
@@ -66,7 +89,7 @@ describe("TextSearchOverlay", () => {
 			ignoreComments: true,
 		});
 		await render();
-		await act(async () => container.querySelector<HTMLButtonElement>("[aria-pressed]")!.click());
+		await act(async () => filter("Ignore comments").click());
 		await startSearch();
 		const highlights = container.querySelectorAll("mark");
 		expect(Array.from(highlights, (span) => span.textContent)).toEqual(["needle"]);
@@ -87,7 +110,7 @@ describe("TextSearchOverlay", () => {
 	it("explains an old runtime rather than showing an unfiltered response or claiming no matches", async () => {
 		search.mockResolvedValue({ files: [], totalMatches: 0, truncated: false });
 		await render();
-		await act(async () => container.querySelector<HTMLButtonElement>("[aria-pressed]")!.click());
+		await act(async () => filter("Ignore comments").click());
 		await startSearch();
 		expect(container.querySelector('[role="alert"]')?.textContent).toMatch(/Upgrade.*runtime/);
 		expect(container.textContent).not.toContain("No results found");

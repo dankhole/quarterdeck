@@ -1,9 +1,12 @@
 import { PanelLeft, RefreshCw } from "lucide-react";
 import { useRef, useState } from "react";
 import { CompareBar } from "@/components/git/git-view-compare-bar";
+import { DiffLayoutSelector } from "@/components/git/panels/diff-layout-selector";
 import { type DiffLineComment, DiffViewerPanel } from "@/components/git/panels/diff-viewer-panel";
 import { FileTreePanel } from "@/components/git/panels/file-tree-panel";
-import { Button } from "@/components/ui/button";
+import { REPOSITORY_ICON_BUTTON_CLASS } from "@/components/git/repository-toolbar-styles";
+import { cn } from "@/components/ui/cn";
+import { Tooltip } from "@/components/ui/tooltip";
 import type { CompareWindowContext } from "@/hooks/git/compare-window-state";
 import { useCompareWindowCompare } from "@/hooks/git/use-compare-window-compare";
 import { useCompareWindowState } from "@/hooks/git/use-compare-window-state";
@@ -112,111 +115,149 @@ function CompareReview({
 			preventScroll: true,
 		});
 	};
+	const reviewNotice =
+		data.changesError || !data.isRuntimeAvailable ? (
+			<p role="alert" className="p-4 text-readable-status-red">
+				{data.changesError ? `Could not refresh review: ${data.changesError}. ` : null}
+				{reviewFiles !== null
+					? "Comparison refresh unavailable. Retaining the last loaded review; check the runtime, refs and workspace."
+					: "The captured repository comparison is unavailable. Check the runtime, refs and workspace."}
+			</p>
+		) : data.isChangesPending ? (
+			<p role="status" className="p-4 text-text-secondary">
+				Loading comparison…
+			</p>
+		) : data.hasNoChanges ? (
+			<p className="p-4 text-text-secondary">No changes in this comparison.</p>
+		) : null;
+
+	const projectLabel = context.project.displayName ?? context.project.name;
+	const taskLabel = context.task ? (context.task.title ?? context.task.id) : null;
+	const contextTitle = taskLabel ? `${projectLabel} · ${taskLabel}` : projectLabel;
+	const heading = (
+		<h1 className="flex min-w-0 items-center gap-2 text-[13px]" title={contextTitle}>
+			<span className="shrink-0 font-medium text-accent-hover">{uncommitted ? "Uncommitted" : "Compare"}</span>
+			<span className="min-w-0 truncate text-text-secondary">· {projectLabel}</span>
+			{taskLabel && (
+				<span className="min-w-0 max-w-60 truncate text-text-secondary @max-[1000px]/compare-window:sr-only">
+					· {taskLabel}
+				</span>
+			)}
+		</h1>
+	);
+
 	return (
 		<>
-			{uncommitted ? (
-				<div className="shrink-0 border-b border-border px-3 py-2 text-xs text-text-secondary">
-					Uncommitted · HEAD → live working copy, including untracked files
-				</div>
-			) : (
-				<CompareBar
-					{...compare}
-					groupBranchesByFolder={config?.groupBranchesByFolder ?? false}
-					onSourceRefChange={compare.setSourceRef}
-					onTargetRefChange={compare.setTargetRef}
-					onResetToDefaults={compare.resetToDefaults}
-					onIncludeUncommittedChange={compare.setIncludeUncommitted}
-					onThreeDotDiffChange={compare.setThreeDotDiff}
-				/>
-			)}
-			<div className="flex shrink-0 items-center border-b border-border px-2 py-1">
-				<Button
-					size="sm"
-					variant="ghost"
-					icon={<PanelLeft size={14} />}
-					aria-label={fileTreeVisible ? "Hide file tree" : "Show file tree"}
-					aria-expanded={fileTreeVisible}
-					aria-controls="review-file-tree"
-					onClick={() => setFileTreeVisible((visible) => !visible)}
-				>
-					Files
-				</Button>
-				<Button
-					size="sm"
-					variant="ghost"
-					icon={<RefreshCw size={14} />}
-					aria-label="Refresh review"
-					aria-busy={data.isRefreshing}
-					disabled={data.isRefreshing || data.isChangesPending}
-					onClick={() => {
-						void data.refresh();
+			<div ref={reviewRef} tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 outline-none">
+				<DiffViewerPanel
+					presentation="focused"
+					focusedLayout={{
+						renderHeader: (viewMode, onViewModeChange) => {
+							const controls = (
+								<div className="ml-auto flex shrink-0 items-center gap-2">
+									<DiffLayoutSelector
+										viewMode={viewMode}
+										onViewModeChange={onViewModeChange}
+										labelClassName="hidden"
+									/>
+									<Tooltip content="Refresh review">
+										<button
+											type="button"
+											className={REPOSITORY_ICON_BUTTON_CLASS}
+											aria-label="Refresh review"
+											aria-busy={data.isRefreshing}
+											disabled={data.isRefreshing || data.isChangesPending}
+											onClick={() => void data.refresh()}
+										>
+											<RefreshCw size={14} aria-hidden />
+										</button>
+									</Tooltip>
+								</div>
+							);
+							return (
+								<header className="shrink-0 border-b border-border bg-chrome px-3.5 @max-[1000px]/compare-window:px-2.5">
+									{uncommitted ? (
+										<div className="flex min-h-[42px] flex-wrap items-center gap-2 py-1">
+											{heading}
+											<span className="text-xs text-text-secondary">
+												HEAD → live working copy, including untracked files
+											</span>
+											{controls}
+										</div>
+									) : (
+										<CompareBar
+											{...compare}
+											groupBranchesByFolder={config?.groupBranchesByFolder ?? false}
+											onSourceRefChange={compare.setSourceRef}
+											onTargetRefChange={compare.setTargetRef}
+											onResetToDefaults={compare.resetToDefaults}
+											onIncludeUncommittedChange={compare.setIncludeUncommitted}
+											onThreeDotDiffChange={compare.setThreeDotDiff}
+											leadingControls={heading}
+											trailingControls={controls}
+										/>
+									)}
+									<p className="m-0 pb-1.5 text-xs text-text-secondary">
+										Read-only review · comment drafts stay in the main window
+									</p>
+								</header>
+							);
+						},
+						toolbarStart: (
+							<Tooltip content={fileTreeVisible ? "Hide file tree" : "Show file tree"}>
+								<button
+									type="button"
+									className={cn(REPOSITORY_ICON_BUTTON_CLASS, fileTreeVisible && "text-accent-hover")}
+									aria-label={fileTreeVisible ? "Hide file tree" : "Show file tree"}
+									aria-expanded={fileTreeVisible}
+									aria-controls="review-file-tree"
+									onClick={() => setFileTreeVisible((visible) => !visible)}
+								>
+									<PanelLeft size={14} aria-hidden />
+								</button>
+							</Tooltip>
+						),
+						sidebar: (
+							<aside
+								id="review-file-tree"
+								hidden={!fileTreeVisible}
+								className={
+									fileTreeVisible
+										? "flex w-[260px] shrink-0 border-r border-border @max-[1000px]/compare-window:w-[min(36%,210px)]"
+										: "hidden"
+								}
+							>
+								<FileTreePanel
+									projectFiles={data.isRuntimeAvailable ? data.activeFiles : reviewFiles}
+									selectedPath={selectedPath}
+									onSelectPath={setSelectedPath}
+									panelFlex="1 1 0"
+								/>
+							</aside>
+						),
+						notice: reviewNotice,
 					}}
-				>
-					Refresh
-				</Button>
-				<span className="ml-auto text-xs text-text-secondary">Comment drafts stay in the main window</span>
-			</div>
-			<div ref={reviewRef} tabIndex={-1} className="flex min-h-0 flex-1 outline-none">
-				<aside
-					id="review-file-tree"
-					hidden={!fileTreeVisible}
-					className={fileTreeVisible ? "flex w-64 shrink-0 border-r border-border" : "hidden"}
-				>
-					<FileTreePanel
-						projectFiles={data.isRuntimeAvailable ? data.activeFiles : reviewFiles}
-						selectedPath={selectedPath}
-						onSelectPath={setSelectedPath}
-						panelFlex="1 1 0"
-					/>
-				</aside>
-				<div className="flex min-h-0 min-w-0 flex-1 flex-col">
-					{data.changesError || !data.isRuntimeAvailable ? (
-						<p role="alert" className="p-4 text-status-red">
-							{data.changesError ? `Could not refresh review: ${data.changesError}. ` : null}
-							{reviewFiles !== null
-								? "Comparison refresh unavailable. Retaining the last loaded review; check the runtime, refs and workspace."
-								: "The captured repository comparison is unavailable. Check the runtime, refs and workspace."}
-						</p>
-					) : data.isChangesPending ? (
-						<p role="status" className="p-4 text-text-secondary">
-							Loading comparison…
-						</p>
-					) : data.hasNoChanges ? (
-						<p className="p-4 text-text-secondary">No changes in this comparison.</p>
-					) : null}
-					<div
-						className={
-							(data.changesError || !data.isRuntimeAvailable) && reviewFiles === null
-								? "hidden"
-								: "flex min-h-0 min-w-0 flex-1"
-						}
-					>
-						<DiffViewerPanel
-							presentation="focused"
-							reviewScope={{
-								repository,
-								revisions: {
-									kind: uncommitted ? "working-copy" : "compare",
-									base: uncommitted ? "HEAD" : (compare.targetRef ?? ""),
-									head: uncommitted || compare.includeUncommitted ? "WORKTREE" : (compare.sourceRef ?? ""),
-									headSource: uncommitted || compare.includeUncommitted ? "live-worktree" : "revision",
-									mode: !uncommitted && compare.threeDotDiff ? "three_dot" : "two_dot",
-								},
-							}}
-							projectFiles={reviewFiles}
-							selectedPath={selectedPath}
-							onSelectedPathChange={setSelectedPath}
-							onVisiblePathsChange={setVisibleDiffPaths}
-							fileLoadingState={data.fileLoadingState}
-							viewMode="split"
-							comments={emptyComments}
-							onCommentsChange={ignoreComments}
-							readOnlyReview
-							codeNavigationConfig={config}
-							navigateToFile={openPreview}
-						/>
-					</div>
-				</div>
+					reviewScope={{
+						repository,
+						revisions: {
+							kind: uncommitted ? "working-copy" : "compare",
+							base: uncommitted ? "HEAD" : (compare.targetRef ?? ""),
+							head: uncommitted || compare.includeUncommitted ? "WORKTREE" : (compare.sourceRef ?? ""),
+							headSource: uncommitted || compare.includeUncommitted ? "live-worktree" : "revision",
+							mode: !uncommitted && compare.threeDotDiff ? "three_dot" : "two_dot",
+						},
+					}}
+					projectFiles={reviewFiles}
+					selectedPath={selectedPath}
+					onSelectedPathChange={setSelectedPath}
+					onVisiblePathsChange={setVisibleDiffPaths}
+					fileLoadingState={data.fileLoadingState}
+					comments={emptyComments}
+					onCommentsChange={ignoreComments}
+					readOnlyReview
+					codeNavigationConfig={config}
+					navigateToFile={openPreview}
+				/>
 			</div>
 			{preview ? (
 				<CompareFilePreview
@@ -260,15 +301,10 @@ function CompareWindow({ target: initialTarget }: { target: CompareWindowTarget 
 			</main>
 		);
 	return (
-		<main className="flex h-[100svh] min-w-0 flex-col bg-surface-0 text-text-primary" aria-label="Standalone Compare">
-			<header className="flex h-10 shrink-0 items-center gap-3 border-b border-border bg-surface-1 px-3 text-sm">
-				<h1 className="truncate font-semibold">
-					{target.reviewMode === "uncommitted" ? "Uncommitted" : "Compare"} ·{" "}
-					{reviewContext.project.displayName ?? reviewContext.project.name}
-					{reviewContext.task ? ` · ${reviewContext.task.title ?? reviewContext.task.id}` : ""}
-				</h1>
-				<span className="ml-auto shrink-0 text-xs text-text-secondary">Read-only review</span>
-			</header>
+		<main
+			className="@container/compare-window flex h-[100svh] min-w-0 flex-col bg-surface-0 text-text-primary"
+			aria-label="Standalone Compare"
+		>
 			{context.status !== "ready" ? (
 				<p role="status" className="shrink-0 px-3 py-1 text-xs text-status-orange">
 					{context.status === "error" ? context.message : "Reconnecting…"} Last loaded review retained.

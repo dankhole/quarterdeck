@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { URL } from "node:url";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -38,7 +40,7 @@ describe("diff hunk agent actions", () => {
 				/>
 			);
 			await act(async () => root.render(content));
-			expect(container.textContent).not.toContain("Ask agent about hunk");
+			expect(container.textContent).not.toContain("Ask agent");
 			await act(async () =>
 				root.render(
 					<TaskAgentContextProvider
@@ -62,9 +64,22 @@ describe("diff hunk agent actions", () => {
 				),
 			);
 			const button = Array.from(container.querySelectorAll("button")).find((item) =>
-				item.textContent?.includes("Ask agent about hunk"),
+				item.textContent?.includes("Ask agent"),
 			);
 			expect(button).toBeDefined();
+			const strip = button?.closest(".kb-diff-hunk-action");
+			const moduleUrl = import.meta.url;
+			const style = document.createElement("style");
+			style.textContent = readFileSync(new URL("../../../styles/diff.css", moduleUrl), "utf8");
+			document.head.append(style);
+			try {
+				expect(strip).not.toBeNull();
+				expect(getComputedStyle(strip!).backgroundColor).toBe(
+					mode === "split" ? "var(--color-editor)" : "rgba(0, 0, 0, 0)",
+				);
+			} finally {
+				style.remove();
+			}
 			await act(async () => button?.click());
 			expect(document.querySelector("pre")?.textContent).toContain("Source: Compare: base → feature");
 			expect(document.querySelector("pre")?.textContent).toContain("-const before = 1;\n+const after = 2;");

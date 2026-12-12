@@ -7,7 +7,7 @@ import { openDesktopCompareReview, popOutDesktopCompare, stageDesktopCompareChan
 import { type DesktopLabDriver, withDesktopDeadline } from "./desktop-driver";
 import type { DesktopMenuEvaluationModule } from "./desktop-evaluation-types";
 import { openDesktopPrimaryProject } from "./desktop-renderer-recovery";
-import { openDesktopSettings } from "./desktop-settings";
+import { desktopSettingsButton, openDesktopSettings } from "./desktop-settings";
 import { writeJsonAtomic } from "./paths";
 
 const initialTheme = "quarterdeck" satisfies AppThemeId;
@@ -25,6 +25,9 @@ function themeChoice(settings: Locator, theme: (typeof APP_THEMES)[number]) {
 }
 
 async function openAppearance(page: Page, narrow = false) {
+	if (narrow && !(await desktopSettingsButton(page).isVisible())) {
+		await page.getByRole("button", { name: "More toolbar actions", exact: true }).click();
+	}
 	const settings = await openDesktopSettings(page);
 	if (narrow) {
 		await settings

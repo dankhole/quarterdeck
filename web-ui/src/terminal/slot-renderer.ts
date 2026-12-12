@@ -2,6 +2,7 @@ import type { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import type { Terminal } from "@xterm/xterm";
 
+import { fitTerminalToContainer } from "@/terminal/fit-terminal-to-container";
 import { applyTerminalInputFieldAttributes } from "@/terminal/terminal-helper-textarea";
 import type { PersistentTerminalAppearance } from "@/terminal/terminal-options";
 import {
@@ -54,17 +55,13 @@ export class SlotRenderer {
 			this.terminal.open(this.hostElement);
 			applyTerminalInputFieldAttributes(this.hostElement, this.slotId);
 			this.attachWebglAddon();
-			if (this.callbacks.getStageContainer() ?? this.callbacks.getVisibleContainer()) {
-				this.fitAddon.fit();
-			}
+			this.fitToContainer();
 			onOpen();
 		};
 
 		const refitAfterFontsReady = () => {
 			void document.fonts.ready.then(() => {
-				if (!this.isDisposed && (this.callbacks.getStageContainer() ?? this.callbacks.getVisibleContainer())) {
-					this.fitAddon.fit();
-				}
+				if (!this.isDisposed) this.fitToContainer();
 			});
 		};
 
@@ -75,6 +72,14 @@ export class SlotRenderer {
 			void Promise.race([document.fonts.ready, timeout]).then(openAndAttachWebgl);
 			refitAfterFontsReady();
 		}
+	}
+
+	private fitToContainer(): void {
+		fitTerminalToContainer(
+			this.terminal,
+			this.fitAddon,
+			this.callbacks.getVisibleContainer() ?? this.callbacks.getStageContainer(),
+		);
 	}
 
 	attachWebglAddon(): void {
@@ -178,7 +183,7 @@ export class SlotRenderer {
 
 		const t0 = performance.now();
 		// Clearing xterm's shared atlas invalidates peers; a geometry bounce clamps the buffer cursor.
-		this.fitAddon.fit();
+		this.fitToContainer();
 		this.terminal.refresh(0, this.terminal.rows - 1);
 
 		log.debug(`slot ${this.slotId} canvas repair`, {

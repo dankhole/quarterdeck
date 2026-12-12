@@ -7,6 +7,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import type { FileEditorDiscardPrompt } from "@/hooks/git";
 import type { FileEditorAutosaveMode, FileEditorTab } from "@/hooks/git/file-editor-workspace";
 import { browserHostIntegrations } from "@/runtime/browser-host-integrations";
+import { setCardListDisplay } from "@/theme/card-list-display";
 
 const sourceEditorRenderMock = vi.hoisted(() => vi.fn());
 const sourceEditorOpenSearchPanelMock = vi.hoisted(() => vi.fn());
@@ -117,6 +118,10 @@ describe("FileEditorPanel", () => {
 		tabs?: readonly FileEditorTab[];
 		activeTab?: FileEditorTab | null;
 		activePath?: string | null;
+		isLoading?: boolean;
+		isActiveTabDirty?: boolean;
+		onReloadActiveTab?: () => Promise<void>;
+		onSaveActiveTab?: () => Promise<void>;
 		onCloseTab?: (path: string) => void;
 		onCloseAllTabs?: () => void;
 		onSaveAllTabs?: () => Promise<void>;
@@ -125,8 +130,9 @@ describe("FileEditorPanel", () => {
 		autosaveMode?: FileEditorAutosaveMode;
 		onAutosaveFocusChange?: () => void;
 	}): Promise<void> {
-		const activeTab = input.activeTab ?? createTab("src/example.ts", "const one = 1;\n");
-		const tabs = input.tabs ?? [activeTab];
+		const activeTab =
+			input.activeTab === undefined ? createTab("src/example.ts", "const one = 1;\n") : input.activeTab;
+		const tabs = input.tabs ?? (activeTab ? [activeTab] : []);
 		await act(async () => {
 			root.render(
 				<TooltipProvider>
@@ -134,28 +140,46 @@ describe("FileEditorPanel", () => {
 						tabs={tabs}
 						activeTab={activeTab}
 						activePath={input.activePath ?? activeTab?.path ?? null}
-						isLoading={false}
+						isLoading={input.isLoading ?? false}
 						isError={false}
 						isReadOnly={false}
 						canEditActiveTab={activeTab?.editable ?? false}
-						isActiveTabDirty={false}
+						isActiveTabDirty={input.isActiveTabDirty ?? false}
 						hasDirtyTabs={input.hasDirtyTabs ?? false}
 						discardPrompt={input.discardPrompt ?? null}
 						autosaveMode={input.autosaveMode ?? "off"}
 						onSelectTab={() => {}}
 						onCloseTab={input.onCloseTab ?? (() => {})}
 						onChangeActiveContent={() => {}}
-						onSaveActiveTab={async () => {}}
+						onSaveActiveTab={input.onSaveActiveTab ?? (async () => {})}
 						onSaveAllTabs={input.onSaveAllTabs ?? (async () => {})}
 						onCloseAllTabs={input.onCloseAllTabs ?? (() => {})}
 						onAutosaveFocusChange={input.onAutosaveFocusChange ?? (() => {})}
-						onReloadActiveTab={async () => {}}
+						onReloadActiveTab={input.onReloadActiveTab ?? (async () => {})}
 						onCancelDiscardPrompt={() => {}}
 						onConfirmDiscardPrompt={async () => {}}
 					/>
 				</TooltipProvider>,
 			);
 		});
+	}
+
+	async function openEditorMenu() {
+		const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="Editor actions"]');
+		expect(trigger).not.toBeNull();
+		await act(async () => {
+			trigger?.focus();
+			trigger?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+		});
+		expect(trigger?.getAttribute("aria-expanded")).toBe("true");
+	}
+
+	function menuItem(name: string): HTMLElement {
+		const item = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(
+			(node) => node.textContent?.trim() === name,
+		);
+		if (!item) throw new Error(`Missing menu item: ${name}`);
+		return item;
 	}
 
 	it.each([
@@ -166,18 +190,13 @@ describe("FileEditorPanel", () => {
 		expect(sourceEditorRenderMock).toHaveBeenLastCalledWith(expect.objectContaining({ path, language: "" }));
 	});
 
-	it("copies the active tab content from the toolbar", async () => {
+	it("copies the active tab content from the editor actions menu", async () => {
 		const content = "const one = 1;\n";
 
 		await renderPanel({ activeTab: createTab("src/example.ts", content) });
 
-		const copyButton = container.querySelector('button[aria-label="Copy file contents"]');
-		expect(copyButton).toBeInstanceOf(HTMLButtonElement);
-
-		await act(async () => {
-			(copyButton as HTMLButtonElement).click();
-			await Promise.resolve();
-		});
+		await openEditorMenu();
+		await act(async () => menuItem("Copy file contents").click());
 
 		expect(clipboardWriteText).toHaveBeenCalledWith(content);
 		expect(showAppToastMock).toHaveBeenCalledWith({
@@ -226,22 +245,16 @@ describe("FileEditorPanel", () => {
 		expect(sourceEditorOpenSearchPanelMock).toHaveBeenCalledTimes(1);
 	});
 
-	it("runs save all and close all toolbar actions", async () => {
+	it("runs save all and close all from the editor actions menu", async () => {
 		const onSaveAllTabs = vi.fn().mockResolvedValue(undefined);
 		const onCloseAllTabs = vi.fn();
 
 		await renderPanel({ hasDirtyTabs: true, onSaveAllTabs, onCloseAllTabs });
 
-		const saveAllButton = container.querySelector('button[aria-label="Save all files"]');
-		const closeAllButton = container.querySelector('button[aria-label="Close all files"]');
-		expect(saveAllButton).toBeInstanceOf(HTMLButtonElement);
-		expect(closeAllButton).toBeInstanceOf(HTMLButtonElement);
-
-		await act(async () => {
-			(saveAllButton as HTMLButtonElement).click();
-			await Promise.resolve();
-			(closeAllButton as HTMLButtonElement).click();
-		});
+		await openEditorMenu();
+		await act(async () => menuItem("Save all files").click());
+		await openEditorMenu();
+		await act(async () => menuItem("Close all files").click());
 
 		expect(onSaveAllTabs).toHaveBeenCalledTimes(1);
 		expect(onCloseAllTabs).toHaveBeenCalledTimes(1);
@@ -261,16 +274,58 @@ describe("FileEditorPanel", () => {
 			hasDirtyTabs: true,
 		});
 
-		const closeButton = container.querySelector('button[aria-label="Close src/saving.ts"]');
-		const closeAllButton = container.querySelector('button[aria-label="Close all files"]');
-		const reloadButton = container.querySelector('button[aria-label="Reload file"]');
+		const closeButton = container.querySelector<HTMLButtonElement>('button[aria-label="Close src/saving.ts"]');
+		expect(closeButton?.disabled).toBe(true);
+		await openEditorMenu();
+		for (const name of ["Save all files", "Close all files", "Reload file"]) {
+			expect(menuItem(name).getAttribute("aria-disabled")).toBe("true");
+		}
+	});
 
-		expect(closeButton).toBeInstanceOf(HTMLButtonElement);
-		expect(closeAllButton).toBeInstanceOf(HTMLButtonElement);
-		expect(reloadButton).toBeInstanceOf(HTMLButtonElement);
-		expect((closeButton as HTMLButtonElement).disabled).toBe(true);
-		expect((closeAllButton as HTMLButtonElement).disabled).toBe(true);
-		expect((reloadButton as HTMLButtonElement).disabled).toBe(true);
+	it("puts Save, Find and actions beside the dirty tab and keeps the breadcrumb below the toolbar", async () => {
+		const tab = { ...createTab("src/utils/example.ts", "const one = 1;"), value: "const one = 2;" };
+		const save = vi.fn(async () => {});
+		await renderPanel({ activeTab: tab, isActiveTabDirty: true, onSaveActiveTab: save });
+		const toolbar = container.querySelector('[role="group"][aria-label="Open files"]')?.parentElement;
+		const selectedTab = toolbar?.querySelector('[aria-current="true"]');
+		expect(selectedTab?.getAttribute("aria-label")).toBe("src/utils/example.ts, unsaved");
+		expect(selectedTab?.parentElement?.classList.contains("has-[button[aria-current=true]]:bg-editor")).toBe(true);
+		expect(selectedTab?.getAttribute("title")).toBe("src/utils/example.ts (unsaved)");
+		expect(selectedTab?.querySelector('.bg-text-secondary[title="Unsaved"]')).not.toBeNull();
+		expect(selectedTab?.querySelector(".font-mono")?.textContent).toBe("example.ts");
+		await act(async () => {
+			setCardListDisplay("codeFontForNames", false);
+		});
+		expect(selectedTab?.querySelector(".font-mono")).toBeNull();
+		const closeTab = toolbar?.querySelector('button[aria-label="Close src/utils/example.ts"]');
+		expect(closeTab?.classList.contains("size-6")).toBe(true);
+		expect(closeTab?.querySelector("svg")?.getAttribute("width")).toBe("14");
+		const saveButton = toolbar?.querySelector<HTMLButtonElement>('button[aria-label="Save file"]');
+		expect(saveButton?.classList.contains("bg-transparent")).toBe(true);
+		expect(saveButton?.classList.contains("bg-action-primary")).toBe(false);
+		expect(toolbar?.querySelector('button[aria-label="Find and replace in file"]')).not.toBeNull();
+		expect(toolbar?.querySelector('button[aria-label="Editor actions"]')).not.toBeNull();
+		expect(toolbar?.nextElementSibling?.textContent).toContain("src / utils / example.ts");
+		await act(async () => saveButton?.click());
+		expect(save).toHaveBeenCalledOnce();
+	});
+
+	it("keeps open tabs reachable while a newly selected file loads", async () => {
+		const open = createTab("src/other.ts", "const other = 1;");
+		await renderPanel({ activeTab: null, activePath: "src/loading.ts", tabs: [open], isLoading: true });
+		expect(container.querySelector('button[aria-label="Close src/other.ts"]')).not.toBeNull();
+		expect(container.querySelector('[role="status"][aria-label="Loading file"]')).not.toBeNull();
+	});
+
+	it("does not treat opening the portaled actions menu as leaving the editor", async () => {
+		const onAutosaveFocusChange = vi.fn();
+		const onReloadActiveTab = vi.fn(async () => {});
+		await renderPanel({ autosaveMode: "focus", onAutosaveFocusChange, onReloadActiveTab });
+		await act(async () => container.querySelector<HTMLElement>('[data-testid="source-editor"]')?.focus());
+		await openEditorMenu();
+		expect(onAutosaveFocusChange).not.toHaveBeenCalled();
+		await act(async () => menuItem("Reload file").click());
+		expect(onReloadActiveTab).toHaveBeenCalledOnce();
 	});
 
 	it("requests autosave when focus leaves the editor panel in focus mode", async () => {

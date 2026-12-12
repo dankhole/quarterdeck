@@ -38,7 +38,7 @@ export function Tooltip({
 }
 
 /**
- * Tooltip that only appears when the child text is truncated (scrollWidth > clientWidth).
+ * Tooltip that only appears when the child text is truncated (horizontally or vertically).
  * Uses a fast 150ms delay so it feels responsive when scanning a list.
  */
 export function TruncateTooltip({
@@ -52,27 +52,16 @@ export function TruncateTooltip({
 }): React.ReactElement {
 	const [open, setOpen] = useState(false);
 	const triggerRef = useRef<HTMLElement | null>(null);
-	const truncatedRef = useRef(false);
-
-	/** Snapshot truncation state on pointer-enter so it's ready before the delay fires. */
-	const checkTruncation = useCallback(() => {
-		const el = triggerRef.current;
-		truncatedRef.current = el ? el.scrollWidth > el.clientWidth : false;
-	}, []);
-
-	/** Stay fully controlled — only allow open when the element is actually truncated. */
+	/** Measure when Radix requests an opening, including keyboard focus. */
 	const handleOpenChange = useCallback((nextOpen: boolean) => {
-		if (nextOpen && !truncatedRef.current) return;
+		const el = triggerRef.current;
+		if (nextOpen && (!el || (el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight))) return;
 		setOpen(nextOpen);
 	}, []);
 
 	return (
 		<RadixTooltip.Root delayDuration={150} open={open} onOpenChange={handleOpenChange}>
-			<RadixTooltip.Trigger
-				asChild
-				ref={triggerRef as React.Ref<HTMLButtonElement>}
-				onPointerEnter={checkTruncation}
-			>
+			<RadixTooltip.Trigger asChild ref={triggerRef as React.Ref<HTMLButtonElement>}>
 				{children}
 			</RadixTooltip.Trigger>
 			<RadixTooltip.Portal>

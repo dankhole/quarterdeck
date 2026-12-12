@@ -1,30 +1,37 @@
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import type { RuntimeCheckItem } from "@runtime-contract";
-import { Link2, RefreshCw } from "lucide-react";
-import { type Dispatch, type SetStateAction, useId, useState } from "react";
+import { Check, ChevronRight, CircleX, Link2, MoreHorizontal, RefreshCw, TriangleAlert } from "lucide-react";
+import { type Dispatch, type SetStateAction, useId, useRef, useState } from "react";
+import { REPOSITORY_MENU_CLASS } from "@/components/git/repository-toolbar-styles";
 import { IntegrationExternalLink } from "@/components/integrations/integration-external-link";
 import { LinkTaskDialog } from "@/components/integrations/link-task-dialog";
+import { TaskLinkMenuItems } from "@/components/integrations/task-links-menu";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/components/ui/cn";
+import { Tooltip } from "@/components/ui/tooltip";
 import { applyLinkChange } from "@/hooks/integrations/task-integration-links";
 import { useTaskIntegrationStatus } from "@/hooks/integrations/task-integration-status-provider";
 import type { IntegrationLinkKind, TaskLinkChange } from "@/hooks/integrations/use-link-task-dialog";
 import type { BoardCard, BoardData, ReviewTaskWorktreeSnapshot } from "@/types";
 import { checkItemLabels, presentJiraIssue, presentPullRequest } from "@/utils/integration-status-presentation";
 
+const OPEN_LINK_CLASS = "shrink-0 text-[12.5px] font-normal! text-accent-hover! [&>svg]:-order-1 [&>svg]:text-current";
+const LINK_ACTION_CLASS = "h-[26px]! border-0! text-[12.5px]! font-normal!";
+
 function CheckList({ items, truncated }: { items: RuntimeCheckItem[]; truncated: boolean }) {
 	if (items.length === 0) return null;
 	return (
 		<>
-			<ul aria-label="Checks" className="m-0 list-none divide-y divide-border p-0 text-[13px]">
+			<ul aria-label="Checks" className="mt-2 max-w-[380px] list-none p-0 font-mono text-xs">
 				{items.map((item, index) => (
-					<li
-						key={`${item.name}:${item.url}:${index}`}
-						className="flex min-w-0 items-baseline justify-between gap-3 py-1.5"
-					>
-						<IntegrationExternalLink url={item.url} className="min-w-0">
+					<li key={`${item.name}:${item.url}:${index}`} className="flex min-w-0 items-center gap-2 py-0.5">
+						<span className="flex size-[13px] shrink-0 items-center justify-center" aria-hidden>
+							{item.state === "failed" && <CircleX size={13} className="text-status-red" />}
+							{item.state === "passed" && <Check size={13} className="text-status-green" />}
+						</span>
+						<IntegrationExternalLink url={item.url} className="truncate font-normal! [&>span]:truncate">
 							{item.name || "Unnamed check"}
 						</IntegrationExternalLink>
-						<span className={cn("shrink-0", item.state === "failed" ? "text-status-red" : "text-text-secondary")}>
+						<span className="ml-auto shrink-0 text-[11.5px] text-text-secondary">
 							{checkItemLabels[item.state]}
 						</span>
 					</li>
@@ -37,42 +44,75 @@ function CheckList({ items, truncated }: { items: RuntimeCheckItem[]; truncated:
 	);
 }
 
-function StatusMeta({
-	problem,
-	stale,
-	lastChecked,
-}: {
-	problem?: string | null;
-	stale: boolean;
-	lastChecked?: string | null;
-}) {
-	const text = [problem, stale ? "Stale — last reported status" : null, lastChecked].filter(Boolean).join(" · ");
+function StatusMeta({ problem, stale }: { problem?: string | null; stale: boolean }) {
+	const text = [problem, stale ? "Stale — last reported status" : null].filter(Boolean).join(" · ");
 	return text ? <p className="m-0 text-xs leading-5 text-text-secondary">{text}</p> : null;
 }
 
 function LinkControls({
 	kind,
-	linked,
+	linkLabel,
 	onLink,
 	onUnlink,
 }: {
 	kind: IntegrationLinkKind;
-	linked: boolean;
-	onLink: (kind: IntegrationLinkKind) => void;
+	linkLabel?: string;
+	onLink: (kind: IntegrationLinkKind, trigger: HTMLButtonElement | null) => void;
 	onUnlink: (kind: IntegrationLinkKind) => void;
 }) {
+	const trigger = useRef<HTMLButtonElement>(null);
+	const openingDialog = useRef(false);
 	const name = kind === "pull_request" ? "PR" : "Jira";
-	return (
-		<div className="flex flex-wrap gap-1">
-			<Button size="sm" variant="ghost" onClick={() => onLink(kind)}>
-				{linked ? `Replace ${name}` : `Link ${name}`}
+	if (!linkLabel)
+		return (
+			<Button
+				ref={trigger}
+				size="sm"
+				variant="ghost"
+				className={LINK_ACTION_CLASS}
+				onClick={() => onLink(kind, trigger.current)}
+			>
+				Link {name}
 			</Button>
-			{linked && (
-				<Button size="sm" variant="ghost" onClick={() => onUnlink(kind)}>
-					Unlink {name}
-				</Button>
-			)}
-		</div>
+		);
+	const label = `More actions for ${linkLabel}`;
+	return (
+		<DropdownMenu.Root modal={false}>
+			<Tooltip content={label}>
+				<DropdownMenu.Trigger asChild>
+					<Button
+						ref={trigger}
+						size="sm"
+						variant="ghost"
+						className="size-6! shrink-0 px-0! text-card-icon! [&>svg]:shrink-0"
+						aria-label={label}
+						title={label}
+						icon={<MoreHorizontal size={16} aria-hidden="true" />}
+					/>
+				</DropdownMenu.Trigger>
+			</Tooltip>
+			<DropdownMenu.Portal>
+				<DropdownMenu.Content
+					align="end"
+					sideOffset={4}
+					className={REPOSITORY_MENU_CLASS}
+					onCloseAutoFocus={(event) => {
+						if (openingDialog.current) event.preventDefault();
+						openingDialog.current = false;
+					}}
+				>
+					<TaskLinkMenuItems
+						name={kind === "pull_request" ? "pull request" : "Jira issue"}
+						linked
+						onLink={() => {
+							openingDialog.current = true;
+							onLink(kind, trigger.current);
+						}}
+						onUnlink={() => onUnlink(kind)}
+					/>
+				</DropdownMenu.Content>
+			</DropdownMenu.Portal>
+		</DropdownMenu.Root>
 	);
 }
 
@@ -90,6 +130,11 @@ export function TaskIntegrationPanel({
 	const id = useId();
 	const statuses = useTaskIntegrationStatus(card, projectId);
 	const [linkKind, setLinkKind] = useState<IntegrationLinkKind | null>(null);
+	const linkTrigger = useRef<HTMLButtonElement | null>(null);
+	const openLink = (kind: IntegrationLinkKind, trigger: HTMLButtonElement | null) => {
+		linkTrigger.current = trigger;
+		setLinkKind(kind);
+	};
 	const [refreshing, setRefreshing] = useState(false);
 	const { pullRequestLink, jiraLink } = card;
 	const hasLinks = !!(pullRequestLink || jiraLink);
@@ -135,80 +180,134 @@ export function TaskIntegrationPanel({
 		}
 	};
 	const prior = linkKind === "pull_request" ? pullRequestLink : jiraLink;
+	const linkLabels = [pullRequestLink && `PR #${pullRequestLink.number}`, jiraLink?.key].filter(Boolean).join(" · ");
+	const lastChecked =
+		!pr || !jira || pr.lastChecked === jira.lastChecked
+			? (pr?.lastChecked ?? jira?.lastChecked)
+			: [pr.lastChecked && `PR: ${pr.lastChecked}`, jira.lastChecked && `Jira: ${jira.lastChecked}`]
+					.filter(Boolean)
+					.join(" · ");
+	const failedChecks = pr?.checks === "Checks failed";
 
 	return (
-		<details className="shrink-0 border-b border-border bg-surface-1">
-			<summary className="cursor-pointer px-3 py-2 text-xs font-semibold text-text-primary hover:bg-surface-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-focus">
-				<span className="inline-flex min-w-0 flex-wrap items-center gap-x-2 align-middle">
-					<Link2 size={14} aria-hidden="true" />
-					Task links
-					{hasLinks ? (
-						<span className="font-normal text-text-secondary">
-							{[pullRequestLink && `PR #${pullRequestLink.number}`, jiraLink?.key].filter(Boolean).join(" · ")}
-						</span>
-					) : null}
-				</span>
+		<details className="group/task-links @container/task-links shrink-0 border-b border-border bg-surface-1">
+			<summary className="group/links-summary flex h-9 min-w-0 cursor-pointer list-none items-center gap-2 px-3.5 text-[12.5px] text-text-primary hover:bg-surface-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-focus [&::-webkit-details-marker]:hidden">
+				<ChevronRight
+					size={13}
+					className="shrink-0 text-text-tertiary transition-transform motion-reduce:transition-none group-open/task-links:rotate-90"
+					aria-hidden
+				/>
+				<Link2 size={14} className="shrink-0 text-text-secondary" aria-hidden />
+				<span className="shrink-0 font-semibold">Task links</span>
+				{hasLinks && (
+					<span
+						className="truncate font-mono text-[11.5px] text-text-secondary group-hover/links-summary:text-text-primary"
+						title={linkLabels}
+					>
+						{linkLabels}
+					</span>
+				)}
+				{failedChecks && (
+					<span className="ml-auto inline-flex shrink-0 items-center gap-1 text-xs text-readable-status-red group-open/task-links:hidden">
+						<CircleX size={13} aria-hidden />
+						{pr.stale ? "Checks failed (stale)" : "Checks failed"}
+					</span>
+				)}
 			</summary>
-			<div className="max-h-[min(45dvh,26rem)] overflow-y-auto px-3 pb-3">
-				<div className="max-w-3xl space-y-4">
-					{mayRefresh && (
-						<Button
-							size="sm"
-							variant="ghost"
-							icon={<RefreshCw size={14} />}
-							disabled={refreshing}
-							onClick={() => void refresh()}
-						>
-							{refreshing ? "Refreshing…" : "Refresh statuses"}
-						</Button>
-					)}
-					<section aria-labelledby={`${id}-pr`} className="min-w-0 space-y-1.5">
-						<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-							<h3 id={`${id}-pr`} className="m-0 text-sm font-semibold">
+			<div className="max-h-[min(45dvh,280px)] overflow-y-auto pt-1 pr-3.5 pb-3 pl-9 @max-[956px]/task-links:pl-3.5">
+				<div className="grid grid-cols-2 gap-x-7 @max-[956px]/task-links:grid-cols-1">
+					<section aria-labelledby={`${id}-pr`} className="min-w-0">
+						<div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+							<h3 id={`${id}-pr`} className="m-0 text-[13.5px] font-semibold">
 								{pullRequestLink ? `PR #${pullRequestLink.number}` : "Pull request"}
-								{pr?.state && <span className="ml-2 font-normal text-text-secondary">{pr.state}</span>}
+								{pr?.state && (
+									<span className="ml-2 font-mono text-[11.5px] font-normal text-text-secondary">
+										{pr.state}
+									</span>
+								)}
 							</h3>
+							{pullRequestLink && (
+								<IntegrationExternalLink url={pullRequestLink.url} className={OPEN_LINK_CLASS}>
+									Open PR
+								</IntegrationExternalLink>
+							)}
 							<LinkControls
 								kind="pull_request"
-								linked={!!pullRequestLink}
-								onLink={setLinkKind}
+								linkLabel={pullRequestLink ? `PR #${pullRequestLink.number}` : undefined}
+								onLink={openLink}
 								onUnlink={unlink}
 							/>
 						</div>
 						{pr && pullRequestLink ? (
 							<>
-								{pr.title && <p className="m-0 text-sm wrap-anywhere">{pr.title}</p>}
-								<div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[13px] text-text-secondary">
-									<IntegrationExternalLink url={pullRequestLink.url}>Open PR</IntegrationExternalLink>
-									{pr.checks && <span>{pr.checks}</span>}
+								{pr.title && <p className="mt-0.5 mb-1.5 wrap-anywhere text-[13px]">{pr.title}</p>}
+								<div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[12.5px] text-text-secondary">
+									{pr.checks &&
+										(failedChecks ? (
+											<span className="inline-flex items-center gap-1 text-readable-status-red">
+												<CircleX size={13} aria-hidden />
+												{pr.checks}
+											</span>
+										) : (
+											<span>{pr.checks}</span>
+										))}
 									{pr.review && <span>{pr.review}</span>}
+									{pr.reviewerCounts && <span className="font-mono text-[11.5px]">{pr.reviewerCounts}</span>}
 								</div>
-								{pr.reviewerCounts && <p className="m-0 text-xs text-text-secondary">{pr.reviewerCounts}</p>}
-								<StatusMeta {...pr} />
-								{pr.divergence && <p className="m-0 text-xs text-status-orange">{pr.divergence}</p>}
 								<CheckList items={pr.checkItems} truncated={pr.checksTruncated} />
+								{pr.divergence && (
+									<p className="mt-2 flex items-center gap-1.5 text-xs text-readable-status-orange">
+										<TriangleAlert size={13} className="shrink-0" aria-hidden />
+										{pr.divergence}
+									</p>
+								)}
+								<StatusMeta {...pr} />
 							</>
 						) : null}
 					</section>
-					<section aria-labelledby={`${id}-jira`} className="min-w-0 space-y-1.5 border-t border-border pt-2">
-						<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-							<h3 id={`${id}-jira`} className="m-0 text-sm font-semibold">
+					<section
+						aria-labelledby={`${id}-jira`}
+						className="min-w-0 @max-[956px]/task-links:mt-3 @max-[956px]/task-links:border-t @max-[956px]/task-links:border-border @max-[956px]/task-links:pt-2.5"
+					>
+						<div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+							<h3 id={`${id}-jira`} className="m-0 text-[13.5px] font-semibold">
 								{jiraLink?.key ?? "Jira issue"}
 							</h3>
-							<LinkControls kind="jira" linked={!!jiraLink} onLink={setLinkKind} onUnlink={unlink} />
+							{jiraLink && (
+								<IntegrationExternalLink url={jiraLink.url} className={OPEN_LINK_CLASS}>
+									Open Jira issue
+								</IntegrationExternalLink>
+							)}
+							<LinkControls kind="jira" linkLabel={jiraLink?.key} onLink={openLink} onUnlink={unlink} />
 						</div>
 						{jira && jiraLink ? (
 							<>
-								{jira.title && <p className="m-0 text-sm wrap-anywhere">{jira.title}</p>}
-								<div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[13px] text-text-secondary">
-									<IntegrationExternalLink url={jiraLink.url}>Open Jira issue</IntegrationExternalLink>
-									{jira.status && <span className="wrap-anywhere">{jira.status}</span>}
-								</div>
+								{jira.title && <p className="mt-0.5 mb-1.5 wrap-anywhere text-[13px]">{jira.title}</p>}
+								{jira.status && (
+									<p className="m-0 wrap-anywhere text-[12.5px] text-text-secondary">{jira.status}</p>
+								)}
 								<StatusMeta {...jira} />
 							</>
 						) : null}
 					</section>
 				</div>
+				{(lastChecked || mayRefresh) && (
+					<div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 border-t border-border pt-2">
+						{lastChecked && <span className="font-mono text-[11.5px] text-text-secondary">{lastChecked}</span>}
+						{mayRefresh && (
+							<Button
+								size="sm"
+								variant="ghost"
+								className={LINK_ACTION_CLASS}
+								icon={<RefreshCw size={13} aria-hidden />}
+								disabled={refreshing}
+								onClick={() => void refresh()}
+							>
+								{refreshing ? "Refreshing…" : "Refresh statuses"}
+							</Button>
+						)}
+					</div>
+				)}
 			</div>
 			{linkKind && (
 				<LinkTaskDialog
@@ -216,6 +315,7 @@ export function TaskIntegrationPanel({
 					projectId={projectId}
 					kind={linkKind}
 					replacing={!!prior}
+					returnFocusTo={() => linkTrigger.current}
 					onConfirm={changeLink}
 					onClose={() => setLinkKind(null)}
 				/>

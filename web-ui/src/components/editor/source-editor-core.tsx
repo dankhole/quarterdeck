@@ -1,6 +1,13 @@
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { bracketMatching, foldGutter, foldKeymap, indentOnInput, syntaxHighlighting } from "@codemirror/language";
-import { highlightSelectionMatches, openSearchPanel, search, searchKeymap } from "@codemirror/search";
+import {
+	highlightSelectionMatches,
+	openSearchPanel,
+	type SearchQuery,
+	search,
+	searchKeymap,
+	setSearchQuery,
+} from "@codemirror/search";
 import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import {
 	crosshairCursor,
@@ -38,6 +45,7 @@ import {
 
 import { SOURCE_EDITOR_NAVIGATION_SHORTCUTS, sourceEditorNavigation } from "./source-editor-navigation";
 import { quarterdeckEditorTheme, quarterdeckHighlightStyle } from "./source-presentation";
+import { sourceSearchPreview } from "./source-search-preview";
 
 const noLanguage: Extension = [];
 const blockFileDrops = EditorView.domEventHandlers({
@@ -57,6 +65,9 @@ export interface SourceEditorCoreProps {
 	wordWrap: boolean;
 	scrollToLine?: number | null;
 	scrollToRange?: SourceEditorRange | null;
+	centerRangeHorizontally?: boolean;
+	/** Read-only file search: mark visible matches without opening the editor Find panel. */
+	previewSearch?: SearchQuery;
 	/** Results previews reveal a range without taking focus from the usages list. */
 	focusOnScrollToRange?: boolean;
 	actions?: readonly SourceEditorAction[];
@@ -92,6 +103,7 @@ function createExtensions(input: {
 	documentVersionRef: MutableRefObject<number>;
 	lineSeparator?: "\n" | "\r\n";
 	allowFileDrop: boolean;
+	isSearchPreview: boolean;
 	navigation: Extension;
 }): Extension[] {
 	return [
@@ -112,7 +124,7 @@ function createExtensions(input: {
 		crosshairCursor(),
 		highlightActiveLine(),
 		// Lexical whole-word matches, not semantic language-server references.
-		highlightSelectionMatches({ highlightWordAroundCursor: true }),
+		input.isSearchPreview ? sourceSearchPreview : highlightSelectionMatches({ highlightWordAroundCursor: true }),
 		scrollPastEnd(),
 		input.lineSeparator ? EditorState.lineSeparator.of(input.lineSeparator) : [],
 		input.allowFileDrop ? [] : blockFileDrops,
@@ -149,6 +161,8 @@ export const SourceEditorCore = forwardRef<SourceEditorHandle, SourceEditorCoreP
 		wordWrap,
 		scrollToLine,
 		scrollToRange,
+		centerRangeHorizontally = false,
+		previewSearch,
 		focusOnScrollToRange = true,
 		actions,
 		onBeforeChange,
@@ -203,6 +217,7 @@ export const SourceEditorCore = forwardRef<SourceEditorHandle, SourceEditorCoreP
 		[],
 	);
 
+	const isSearchPreview = previewSearch !== undefined;
 	const extensions = useMemo(
 		() =>
 			createExtensions({
@@ -220,6 +235,7 @@ export const SourceEditorCore = forwardRef<SourceEditorHandle, SourceEditorCoreP
 				documentVersionRef,
 				lineSeparator,
 				allowFileDrop,
+				isSearchPreview,
 				navigation: sourceEditorNavigation({
 					isEnabled: (id) => actionsRef.current?.some((action) => action.id === id && !action.disabled) ?? false,
 					run: (id, view, position) => {
@@ -232,7 +248,7 @@ export const SourceEditorCore = forwardRef<SourceEditorHandle, SourceEditorCoreP
 					},
 				}),
 			}),
-		[path, ariaLabel, wordWrap, lineSeparator, allowFileDrop, languageCompartment],
+		[path, ariaLabel, wordWrap, lineSeparator, allowFileDrop, languageCompartment, isSearchPreview],
 	);
 
 	useEffect(() => {
@@ -299,6 +315,11 @@ export const SourceEditorCore = forwardRef<SourceEditorHandle, SourceEditorCoreP
 
 	useEffect(() => {
 		const view = viewRef.current;
+		if (view && previewSearch) view.dispatch({ effects: setSearchQuery.of(previewSearch) });
+	}, [previewSearch, extensions]);
+
+	useEffect(() => {
+		const view = viewRef.current;
 		if (!view || scrollToLine == null) return;
 		const targetLine = Math.max(1, Math.min(scrollToLine, view.state.doc.lines));
 		const position = view.state.doc.line(targetLine).from;
@@ -316,11 +337,11 @@ export const SourceEditorCore = forwardRef<SourceEditorHandle, SourceEditorCoreP
 		const head = sourceEditorOffset(view.state, scrollToRange.end);
 		view.dispatch({
 			selection: { anchor, head },
-			effects: EditorView.scrollIntoView(anchor, { y: "center" }),
+			effects: EditorView.scrollIntoView(anchor, { y: "center", x: centerRangeHorizontally ? "center" : "nearest" }),
 		});
 		if (focusOnScrollToRange) view.focus();
 		onScrollToRangeConsumed?.();
-	}, [path, scrollToRange, focusOnScrollToRange, onScrollToRangeConsumed]);
+	}, [path, scrollToRange, centerRangeHorizontally, focusOnScrollToRange, onScrollToRangeConsumed, extensions]);
 
 	const editor = (
 		<div

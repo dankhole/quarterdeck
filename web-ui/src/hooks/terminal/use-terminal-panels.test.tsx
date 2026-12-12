@@ -196,7 +196,10 @@ describe("useTerminalPanels", () => {
 		await action(() => latestSnapshot.handleToggleHomeTerminal());
 		await action(() => latestSnapshot.collapseHomeTerminal());
 		await render(createSelection("task-a"));
+		const homeLaunches = mocks.start.mock.calls.length;
 		await action(() => latestSnapshot.handleToggleDetailTerminal());
+		expect(latestSnapshot.isDetailTerminalOpen).toBe(true);
+		expect(mocks.start).toHaveBeenCalledTimes(homeLaunches + 1);
 		await action(() => latestSnapshot.collapseDetailTerminal());
 		await action(() => latestSnapshot.handleToggleDetailTerminal());
 		await render(createSelection("task-b"));
@@ -215,17 +218,27 @@ describe("useTerminalPanels", () => {
 		expect(mocks.dispose).toHaveBeenCalledWith("project-2", HOME);
 	});
 
-	it("reopens an exited task shell without replacing its retained output until explicit restart", async () => {
+	it("starts an exited legacy shell when the top-bar toggle opens it", async () => {
 		await render(createSelection("task-a"), "project-1", {
 			[DETAIL_A]: createSummary(DETAIL_A, { taskCreatedAt: 1, pid: null, state: "idle", exitCode: 0 }),
 		});
-		await action(() => latestSnapshot.openDetailShell());
+		await action(() => latestSnapshot.handleToggleDetailTerminal());
 		expect(latestSnapshot.isDetailTerminalOpen).toBe(true);
-		expect(mocks.start).not.toHaveBeenCalled();
-		await action(() => latestSnapshot.handleRestartDetailTerminal());
 		expect(mocks.start).toHaveBeenCalledExactlyOnceWith(
 			expect.objectContaining({ taskId: DETAIL_A, taskCreatedAt: 1 }),
 		);
+		expect(mocks.stop).not.toHaveBeenCalled();
+	});
+
+	it("shows and hides a running legacy shell without replacing or stopping its process", async () => {
+		await render(createSelection("task-a"), "project-1", {
+			[DETAIL_A]: createSummary(DETAIL_A, { taskCreatedAt: 1, pid: 123 }),
+		});
+		await action(() => latestSnapshot.handleToggleDetailTerminal());
+		expect(latestSnapshot.isDetailTerminalOpen).toBe(true);
+		await action(() => latestSnapshot.handleToggleDetailTerminal());
+		expect(latestSnapshot.isDetailTerminalOpen).toBe(false);
+		expect(mocks.start).not.toHaveBeenCalled();
 		expect(mocks.stop).not.toHaveBeenCalled();
 	});
 
@@ -233,9 +246,7 @@ describe("useTerminalPanels", () => {
 		"explicitly terminates only the selected shell and waits for exit (detail: %s)",
 		async (detail) => {
 			await render(detail ? createSelection("task-a") : null);
-			await action(() =>
-				detail ? latestSnapshot.handleToggleDetailTerminal() : latestSnapshot.handleToggleHomeTerminal(),
-			);
+			await action(() => (detail ? latestSnapshot.openDetailShell() : latestSnapshot.handleToggleHomeTerminal()));
 			await action(() =>
 				detail ? latestSnapshot.terminateDetailTerminal() : latestSnapshot.terminateHomeTerminal(),
 			);
@@ -268,7 +279,7 @@ describe("useTerminalPanels", () => {
 
 	it("surfaces an explicit termination failure instead of swallowing it", async () => {
 		await render(createSelection("task-a"));
-		await action(() => latestSnapshot.handleToggleDetailTerminal());
+		await action(() => latestSnapshot.openDetailShell());
 		mocks.stop.mockRejectedValueOnce(new Error("Cannot stop shell"));
 		await action(() => latestSnapshot.terminateDetailTerminal());
 		expect(mocks.notify).toHaveBeenCalledWith("Cannot stop shell");
@@ -380,13 +391,13 @@ describe("useTerminalPanels", () => {
 			mocks.start.mockReturnValueOnce(start.promise);
 			await render(taskSwitch ? createSelection("task-a") : null);
 			await action(() =>
-				taskSwitch ? latestSnapshot.handleToggleDetailTerminal() : latestSnapshot.handleToggleHomeTerminal(),
+				taskSwitch ? latestSnapshot.openDetailShell() : latestSnapshot.handleToggleHomeTerminal(),
 			);
 			await render(taskSwitch ? createSelection("task-b") : null, taskSwitch ? "project-1" : "project-2");
 			const newerStart = deferred<{ ok: boolean; summary: RuntimeTaskSessionSummary; shellBinary: string }>();
 			mocks.start.mockReturnValueOnce(newerStart.promise);
 			await action(() =>
-				taskSwitch ? latestSnapshot.handleToggleDetailTerminal() : latestSnapshot.handleToggleHomeTerminal(),
+				taskSwitch ? latestSnapshot.openDetailShell() : latestSnapshot.handleToggleHomeTerminal(),
 			);
 			await action(() =>
 				start.resolve({

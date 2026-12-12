@@ -1,9 +1,12 @@
-import { useCallback } from "react";
+import { hasTaskSessionEvidence, sessionSummaryMatchesTask } from "@runtime-contract";
+import { useCallback, useRef } from "react";
 import { showAppToast } from "@/components/app-toaster";
-import type { InboxEntry } from "@/hooks/inbox/inbox-types";
+import type { AllTasksEntry } from "@/hooks/inbox/all-tasks-projection";
+import { toggleTaskTerminal } from "@/hooks/terminal/task-terminal-control";
+import { useAllTasksContext } from "@/providers/all-tasks-provider";
 import { useBoardContext } from "@/providers/board-provider";
 import { useDialogContext } from "@/providers/dialog-provider";
-import { useInboxContext } from "@/providers/inbox-provider";
+import { useInteractionsContext } from "@/providers/interactions-provider";
 import {
 	useProjectNavigationContext,
 	useProjectNotificationContext,
@@ -14,29 +17,28 @@ import { useProjectRuntimeContext } from "@/providers/project-runtime-provider";
 import { useSurfaceNavigationContext } from "@/providers/surface-navigation-provider";
 import { useTaskEditorContext } from "@/providers/task-editor-provider";
 import { useTerminalContext } from "@/providers/terminal-provider";
-import { getProjectMetadataProjectId } from "@/stores/project-metadata-store";
-import type { ReviewTaskWorktreeSnapshot } from "@/types";
+import { findCardSelection } from "@/state/board-state";
+import { presentTaskStatus } from "@/utils/task-status-presentation";
 import type { DesktopAppHandlers } from "./desktop-app";
-import { pickNextWaitingAgent } from "./task-navigation";
+import { pickNextWaitingAgent, type TaskNavigationSource } from "./task-navigation";
 import type { TaskNavigationStore } from "./task-navigation-store";
 import { useAppHotkeys } from "./use-app-hotkeys";
 import { useDesktopApp } from "./use-desktop-app";
 import { useEscapeHandler } from "./use-escape-handler";
+import { useMarkViewedReview } from "./use-mark-viewed-review";
 import { useTaskNavigation } from "./use-task-navigation";
 
 interface UseAppTaskNavigationInput {
 	taskNavigation: TaskNavigationStore;
-	worktreeSnapshot: ReviewTaskWorktreeSnapshot | null;
 	handleMainViewChange: DesktopAppHandlers["navigate"];
 	handleCardSelectWithFocus: (taskId: string, source?: "task-navigation") => void;
-	handleOpenTaskTerminal: (taskId: string) => void;
+	handleOpenTaskTerminal: (taskId: string, source: TaskNavigationSource) => void;
 	handleToggleFileFinder: () => void;
 	handleToggleTextSearch: () => void;
 }
 
 export function useAppTaskNavigation({
 	taskNavigation,
-	worktreeSnapshot,
 	handleMainViewChange,
 	handleCardSelectWithFocus,
 	handleOpenTaskTerminal,
@@ -44,20 +46,21 @@ export function useAppTaskNavigation({
 	handleToggleTextSearch,
 }: UseAppTaskNavigationInput): {
 	isDesktopTransitionFrozen: boolean;
-	handleOpenInboxEntry: (entry: InboxEntry) => boolean;
+	handleOpenAllTasksEntry: (entry: AllTasksEntry) => void;
+	handleRestartAllTasksEntry: (entry: AllTasksEntry) => void;
 } {
 	const projectNavigation = useProjectNavigationContext();
 	const projectStream = useProjectRuntimeStreamContext();
 	const projectSync = useProjectSyncContext();
 	const projectRuntime = useProjectRuntimeContext();
 	const { notificationProjects } = useProjectNotificationContext();
-	const { board, selectedCard, setSelectedTaskId } = useBoardContext();
+	const { board, selectedCard, setSelectedTaskId, sessions } = useBoardContext();
+	const { handleRestartTaskSession, handleStartTask } = useInteractionsContext();
 	const { taskEditor } = useTaskEditorContext();
 	const surface = useSurfaceNavigationContext();
 	const terminal = useTerminalContext();
 	const dialog = useDialogContext();
-	const { groups } = useInboxContext();
-	const waitingEntries = groups.find(({ id }) => id === "needs_input")?.entries;
+	const { columns, markSeen, nextWaitingEntry, waitingEntries } = useAllTasksContext();
 	const currentProjectId = projectNavigation.currentProjectId;
 
 	const runtimeConnected =
@@ -86,10 +89,21 @@ export function useAppTaskNavigation({
 				void projectNavigation.handleAddProject();
 			},
 			navigate: handleMainViewChange,
+			openAllTasks: surface.openAllTasks,
 			nextWaitingAgent: () => handleNextWaitingAgent(),
 			fileFinder: handleToggleFileFinder,
 			textSearch: handleToggleTextSearch,
-			toggleShell: selectedCard ? terminal.handleToggleDetailTerminal : terminal.handleToggleHomeTerminal,
+			toggleShell: selectedCard
+				? () =>
+						toggleTaskTerminal({
+							mainView: surface.mainView,
+							projectId: currentProjectId,
+							task: selectedCard.card,
+							panelOpen: terminal.isDetailTerminalOpen,
+							openTerminalView: () => surface.setMainView("terminal"),
+							togglePanel: terminal.handleToggleDetailTerminal,
+						})
+				: terminal.handleToggleHomeTerminal,
 		},
 		projectActionsEnabled,
 		selectedTask: selectedCard !== null,
@@ -113,38 +127,82 @@ export function useAppTaskNavigation({
 		boardProjectId: projectSync.authoritativeBoardProjectId,
 		isProjectSwitching: projectNavigation.isProjectSwitching,
 		board,
-		selectedCard: selectedCard?.card ?? null,
-		worktreeProjectId: getProjectMetadataProjectId(),
-		worktreeSnapshot,
 		selectProject: (projectId) => projectNavigation.handleSelectProject(projectId, "task-navigation"),
 		selectTask: (taskId) => handleCardSelectWithFocus(taskId, "task-navigation"),
 		openBoard: () => handleMainViewChange("board"),
 		openTerminal: handleOpenTaskTerminal,
-		openGitReview: surface.openTaskGitReview,
 	});
 
-	const handleOpenInboxEntry = useCallback(
-		({ projectId, taskId, taskCreatedAt, destination }: InboxEntry) =>
-			requestTaskNavigation({ projectId, taskId, taskCreatedAt, destination }),
+	// Viewing a ready review's agent chat marks that turn seen, whichever route
+	// opened it (All tasks, Board, Tasks, a notification or Next Waiting Agent).
+	const chatCovered = terminal.isDetailTerminalOpen && terminal.isDetailTerminalExpanded;
+	const viewedTaskId = surface.mainView === "terminal" && !chatCovered ? (selectedCard?.card.id ?? null) : null;
+	const viewedTaskCreatedAt = selectedCard?.card.createdAt ?? null;
+	const viewedUnreadReview = viewedTaskId
+		? columns.review.find(
+				(entry) =>
+					entry.unread &&
+					entry.projectId === currentProjectId &&
+					entry.taskId === viewedTaskId &&
+					entry.taskCreatedAt === viewedTaskCreatedAt,
+			)
+		: undefined;
+	useMarkViewedReview(viewedUnreadReview, markSeen);
+
+	const handleOpenAllTasksEntry = useCallback(
+		(entry: AllTasksEntry) => {
+			const { projectId, taskId, taskCreatedAt } = entry;
+			requestTaskNavigation({ projectId, taskId, taskCreatedAt }, "all-tasks");
+		},
 		[requestTaskNavigation],
 	);
+	// A cross-project retry waits for the same authoritative task generation as opening a card.
+	const retryCurrentTask = useRef<(entry: AllTasksEntry) => void>(() => {});
+	retryCurrentTask.current = ({ projectId, taskId, taskCreatedAt }) => {
+		if (projectId !== currentProjectId || projectId !== projectSync.authoritativeBoardProjectId) return;
+		const selection = findCardSelection(board, taskId);
+		const summary = sessions[taskId];
+		if (
+			!selection ||
+			selection.column.id === "trash" ||
+			selection.card.createdAt !== taskCreatedAt ||
+			!summary ||
+			!sessionSummaryMatchesTask(selection.card, summary) ||
+			presentTaskStatus(summary).visual !== "failed"
+		)
+			return;
+		if (hasTaskSessionEvidence(summary)) handleRestartTaskSession(taskId);
+		else if (selection.column.id === "review") handleStartTask(taskId);
+	};
+	const handleRestartAllTasksEntry = useCallback(
+		(entry: AllTasksEntry) => {
+			const { projectId, taskId, taskCreatedAt } = entry;
+			requestTaskNavigation({ projectId, taskId, taskCreatedAt }, "all-tasks", () =>
+				retryCurrentTask.current(entry),
+			);
+		},
+		[requestTaskNavigation],
+	);
+
 	const handleNextWaitingAgent = useCallback(() => {
 		const selected =
 			currentProjectId && selectedCard
 				? { projectId: currentProjectId, taskId: selectedCard.card.id, taskCreatedAt: selectedCard.card.createdAt }
 				: null;
-		const next = pickNextWaitingAgent(waitingEntries ?? [], selected);
-		if (next) handleOpenInboxEntry(next);
-		else {
+		const next = selected ? pickNextWaitingAgent(waitingEntries, selected) : nextWaitingEntry;
+		if (next) {
+			const { projectId, taskId, taskCreatedAt } = next;
+			requestTaskNavigation({ projectId, taskId, taskCreatedAt }, "next-waiting-agent");
+		} else {
 			taskNavigation.cancel();
 			showAppToast({
 				intent: "primary",
-				message: waitingEntries?.length
+				message: waitingEntries.length
 					? "No other available agents are waiting for input."
 					: "No agents are waiting for input.",
 			});
 		}
-	}, [currentProjectId, handleOpenInboxEntry, selectedCard, taskNavigation, waitingEntries]);
+	}, [currentProjectId, nextWaitingEntry, requestTaskNavigation, selectedCard, taskNavigation, waitingEntries]);
 
 	useAppHotkeys({
 		selectedCard,
@@ -167,5 +225,5 @@ export function useAppTaskNavigation({
 		onNavigate: taskNavigation.cancel,
 	});
 
-	return { isDesktopTransitionFrozen, handleOpenInboxEntry };
+	return { isDesktopTransitionFrozen, handleOpenAllTasksEntry, handleRestartAllTasksEntry };
 }

@@ -11,7 +11,7 @@ import type { SettingsSectionProps } from "./settings-section-props";
 export function AiFeaturesSection({ llmConfigured }: { llmConfigured: boolean }): React.ReactElement {
 	return (
 		<section aria-labelledby="settings-ai-heading" className="mt-6 space-y-2 border-t border-border pt-6">
-			<h3 id="settings-ai-heading" className="m-0 flex items-center gap-2 text-base font-semibold text-text-primary">
+			<h3 id="settings-ai-heading" className="m-0 flex items-center gap-2 kb-meta-text text-[13px] font-semibold">
 				<Sparkles size={16} />
 				AI features
 			</h3>
@@ -52,7 +52,7 @@ export function NotificationsSection({ fields, setField, disabled }: SettingsSec
 
 	return (
 		<section aria-labelledby="settings-notifications-heading" className="space-y-4">
-			<h3 id="settings-notifications-heading" className="m-0 text-base font-semibold text-text-primary">
+			<h3 id="settings-notifications-heading" className="m-0 kb-meta-text text-[13px] font-semibold">
 				Notification sounds
 			</h3>
 			<SettingsSwitch
@@ -215,7 +215,7 @@ function NotificationEventRow({
 export function TerminalSection({ fields, setField, disabled }: SettingsSectionProps): React.ReactElement {
 	return (
 		<section aria-labelledby="settings-terminal-heading" className="space-y-4">
-			<h3 id="settings-terminal-heading" className="m-0 text-base font-semibold text-text-primary">
+			<h3 id="settings-terminal-heading" className="m-0 kb-meta-text text-[13px] font-semibold">
 				Terminal
 			</h3>
 			<SettingsSwitch
@@ -225,20 +225,16 @@ export function TerminalSection({ fields, setField, disabled }: SettingsSectionP
 				label="Auto-restart the project home shell"
 				description="Restart the home shell after an unexpected exit while its panel is visible. Task terminals stay stopped so you can inspect their output."
 			/>
-			<div className="settings-row">
-				<NumericSettingsInput
-					id="terminal-font-weight"
-					label="Font weight"
-					value={fields.terminalFontWeight}
-					onChange={(v) => setField("terminalFontWeight", v)}
-					disabled={disabled}
-					min={100}
-					max={900}
-				/>
-				<p className="text-text-secondary text-sm leading-6 mt-1 mb-0">
-					CSS font weight for terminal text. Lower values are thinner. Typical range: 300–400.
-				</p>
-			</div>
+			<NumericSettingsInput
+				id="terminal-font-weight"
+				label="Font weight"
+				description="CSS font weight for terminal text. Lower values are thinner. Typical range: 300–400."
+				value={fields.terminalFontWeight}
+				onChange={(v) => setField("terminalFontWeight", v)}
+				disabled={disabled}
+				min={100}
+				max={900}
+			/>
 			<div className="border-t border-border pt-4">
 				<Button
 					size="sm"

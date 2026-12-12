@@ -2,6 +2,7 @@ import { memo, useMemo } from "react";
 import { createSourceLineCache } from "@/components/editor/source-line-highlighting";
 import { quarterdeckHighlightStyle } from "@/components/editor/source-presentation";
 import { DeferredDiffRows } from "@/components/shared/deferred-diff-rows";
+import { DIFF_CODE_ROW_CLASS, DiffChangeMarker } from "@/components/shared/diff-change-marker";
 import { DiffContextRows } from "@/components/shared/diff-context-rows";
 import {
 	buildDiffDisplayGroups,
@@ -175,9 +176,9 @@ export const SplitDiff = memo(function SplitDiff({
 		const highlightedLineHtml = row.segments ? null : highlightCache.get(row.text);
 
 		return (
-			<div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
+			<div className="flex min-w-0 flex-col bg-editor">
 				<div
-					className={rowClass}
+					className={`${rowClass} ${DIFF_CODE_ROW_CLASS}`}
 					data-current-difference={currentHunkRows?.has(row.key) || undefined}
 					data-diff-line={rowLineNumber}
 					data-diff-side={row.variant === "removed" ? "removed" : "current"}
@@ -203,6 +204,7 @@ export const SplitDiff = memo(function SplitDiff({
 								: undefined
 						}
 					/>
+					<DiffChangeMarker variant={row.variant} />
 					<DiffRowText row={row} highlightedLineHtml={highlightedLineHtml} highlightCache={highlightCache} />
 				</div>
 				{existingComment ? (

@@ -221,12 +221,14 @@ export function PromptShortcutEditorDialog({
 																onChange={(e) => updateShortcut(index, "label", e.target.value)}
 																placeholder="Name"
 																maxLength={30}
-																className="h-8 w-24 rounded-md border border-border bg-surface-2 px-2 text-[13px] text-text-primary placeholder:text-text-tertiary focus:border-border-focus focus:outline-none"
+																className="h-8 w-24 rounded-md border border-border bg-surface-2 px-2 text-[13px] text-text-primary placeholder:text-text-secondary focus:border-border-focus focus:outline-none"
 															/>
 															{isDuplicate ? (
-																<span className="text-status-red text-[11px]">Duplicate name</span>
+																<span className="text-readable-status-red text-[11px]">
+																	Duplicate name
+																</span>
 															) : isUnmodified ? (
-																<span className="text-text-tertiary text-[11px]">Default</span>
+																<span className="text-xs text-text-secondary">Default</span>
 															) : isDefault ? (
 																<span className="text-status-blue text-[11px]">Modified</span>
 															) : null}
@@ -237,7 +239,7 @@ export function PromptShortcutEditorDialog({
 															onChange={(e) => updateShortcut(index, "prompt", e.target.value)}
 															placeholder="Prompt text..."
 															rows={5}
-															className="flex-1 rounded-md border border-border bg-surface-2 px-2 py-1.5 text-[13px] text-text-primary placeholder:text-text-tertiary resize-y focus:border-border-focus focus:outline-none"
+															className="flex-1 rounded-md border border-border bg-field kb-search-code font-mono px-2 py-1.5 text-[13px] text-text-primary kb-meta-placeholder resize-y focus:border-border-focus focus:outline-none"
 														/>
 														<div className="flex flex-col gap-1 shrink-0 mt-1">
 															<Button

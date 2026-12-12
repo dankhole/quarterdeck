@@ -1,47 +1,188 @@
 import { type ReactElement, useId, useState, useSyncExternalStore } from "react";
+import { SettingsSwitch } from "@/components/ui/settings-controls";
 import { getAppTheme, setAppTheme, subscribeAppTheme } from "@/theme/app-theme";
+import { setCardListDisplay, useCardListDisplay } from "@/theme/card-list-display";
 import { APP_THEMES } from "@/theme/theme-catalog";
+
+const CARD_LIST_OPTIONS = [
+	{
+		id: "showLinesChanged",
+		label: "Show lines changed",
+		description: "Show changed files, additions, and deletions on the Board and in the Tasks sidebar.",
+	},
+	{ id: "showAgent", label: "Show agent", description: "Show the agent name on task cards, including Trash." },
+	{
+		id: "showStatusIcons",
+		label: "Show status icons",
+		description: "Show status icons on task cards and activity counts in Projects.",
+	},
+	{
+		id: "showNewResultNotifications",
+		label: "Show new-result notifications",
+		description: "Show an eye for unseen results on task cards and count them in Projects when status icons are on.",
+	},
+	{
+		id: "wrapLongTitles",
+		label: "Wrap long titles",
+		description: "Show up to two lines in the Tasks and All tasks sidebars.",
+	},
+	{
+		id: "showProjectLocation",
+		label: "Show project location",
+		description: "Show the folder path under each name in the Projects sidebar.",
+	},
+	{
+		id: "codeFontForNames",
+		label: "Code font for names",
+		description: "Use a fixed-width font for the top bar project name and open file tabs.",
+	},
+	{
+		id: "tintCardsByTask",
+		label: "Tint cards by task",
+		description: "Give task cards on the Board and in the sidebars their own tint.",
+	},
+	{
+		id: "recessedCardText",
+		label: "Recessed card text",
+		description: "Put a darker background behind Board card previews.",
+	},
+] as const;
+
+const TOOLBAR_OPTIONS = [
+	{
+		id: "showDiagnosticsButton",
+		label: "Show diagnostics button",
+		description: "Show the Diagnostics button in the top bar. Help → Diagnostics… always opens the panel.",
+	},
+	{
+		id: "showUsageButton",
+		label: "Show usage button",
+		description: "Show the task usage button in the top bar.",
+	},
+] as const;
 
 export function AppearanceSection(): ReactElement {
 	const id = useId();
 	const theme = useSyncExternalStore(subscribeAppTheme, getAppTheme);
+	const cardListDisplay = useCardListDisplay();
 	const [saveFailed, setSaveFailed] = useState(false);
+	const [displaySaveFailed, setDisplaySaveFailed] = useState(false);
 	const errorId = `${id}-theme-error`;
+	const displayErrorId = `${id}-card-list-error`;
+	const placementId = `${id}-project-activity-placement`;
+	const placementHelpId = `${placementId}-help`;
+	const renderSwitches = (options: typeof CARD_LIST_OPTIONS | typeof TOOLBAR_OPTIONS) =>
+		options.map(({ id: option, label, description }) => (
+			<SettingsSwitch
+				key={option}
+				label={label}
+				description={description}
+				checked={cardListDisplay[option]}
+				onCheckedChange={(checked) => setDisplaySaveFailed(!setCardListDisplay(option, checked))}
+				disabled={false}
+			/>
+		));
 
 	return (
-		<fieldset className="m-0 min-w-0 border-0 p-0" aria-describedby={saveFailed ? errorId : undefined}>
-			<legend className="mb-2 p-0 text-base font-semibold text-text-primary">Theme</legend>
-			{APP_THEMES.map(({ id: choice, label, description }) => {
-				const labelId = `${id}-${choice}-label`;
-				const descriptionId = `${id}-${choice}-description`;
-				return (
-					<label key={choice} className="flex w-fit cursor-pointer items-start gap-3 py-2 text-sm leading-5">
-						<input
-							type="radio"
-							name={`${id}-theme`}
-							value={choice}
-							checked={theme === choice}
-							onChange={() => setSaveFailed(!setAppTheme(choice))}
-							aria-labelledby={labelId}
-							aria-describedby={descriptionId}
-							className="mt-0.5 size-4 shrink-0 scheme-dark accent-accent focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-border-focus"
-						/>
-						<span className="min-w-0">
-							<span id={labelId} className="block font-medium text-text-primary">
-								{label}
-							</span>
-							<span id={descriptionId} className="mt-1 block text-text-secondary">
-								{description}
-							</span>
-						</span>
-					</label>
-				);
-			})}
-			{saveFailed ? (
-				<p id={errorId} role="alert" className="mt-2 mb-0 text-sm leading-5 text-status-red">
-					Could not save the theme. The previous theme is still in use. Choose a theme again to retry.
+		<>
+			<fieldset className="m-0 min-w-0 border-0 p-0" aria-describedby={saveFailed ? errorId : undefined}>
+				<legend className="sr-only">Theme</legend>
+				<div className="grid gap-2.5 [grid-template-columns:repeat(auto-fill,minmax(min(100%,190px),1fr))]">
+					{APP_THEMES.map(({ id: choice, label, description }) => {
+						const labelId = `${id}-${choice}-label`;
+						const descriptionId = `${id}-${choice}-description`;
+						return (
+							<label
+								key={choice}
+								className="flex min-w-0 cursor-pointer flex-col gap-2 rounded-[9px] border border-border bg-surface-2 p-2.5 leading-[18px] hover:border-border-bright has-checked:border-accent has-checked:shadow-[inset_0_0_0_1px_var(--color-accent)] has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-border-focus"
+							>
+								<span aria-hidden="true" data-theme-preview={choice} className="flex h-[26px] gap-1.5">
+									<span className="grid min-w-0 flex-1 grid-cols-5 overflow-hidden rounded-[5px] border border-border-bright/70">
+										<span className="bg-(--palette-surface)" />
+										<span className="bg-(--palette-raised)" />
+										<span className="bg-(--palette-action)" />
+										<span className="bg-(--palette-green)" />
+										<span className="bg-(--palette-orange)" />
+									</span>
+									<span
+										className="grid w-12 shrink-0 grid-cols-[12px_1fr] grid-rows-[8px_1fr] overflow-hidden rounded-[5px] border border-border-bright/70"
+										title="Toolbar, navigation and content"
+									>
+										<span className="col-span-2 border-b border-black/30 bg-(--layout-chrome)" />
+										<span className="border-r border-black/30 bg-(--layout-panel)" />
+										<span className="bg-(--layout-editor)" />
+									</span>
+								</span>
+								<span className="flex items-center gap-1.5">
+									<input
+										type="radio"
+										name={`${id}-theme`}
+										value={choice}
+										checked={theme === choice}
+										onChange={() => setSaveFailed(!setAppTheme(choice))}
+										aria-labelledby={labelId}
+										aria-describedby={descriptionId}
+										className="grid size-3.5 shrink-0 appearance-none place-items-center rounded-full border-[1.5px] border-border-bright checked:border-accent checked:after:size-1.5 checked:after:rounded-full checked:after:bg-accent checked:after:content-[''] focus-visible:outline-none!"
+									/>
+									<span id={labelId} className="min-w-0 text-[13px] font-medium text-text-primary">
+										{label}
+									</span>
+								</span>
+								<span id={descriptionId} className="kb-meta-text block text-xs">
+									{description}
+								</span>
+							</label>
+						);
+					})}
+				</div>
+				{saveFailed ? (
+					<p id={errorId} role="alert" className="mt-2 mb-0 text-sm leading-5 text-readable-status-red">
+						Could not save the theme. The previous theme is still in use. Choose a theme again to retry.
+					</p>
+				) : null}
+			</fieldset>
+			<fieldset
+				className="mt-6 min-w-0 border-0 p-0"
+				aria-describedby={displaySaveFailed ? displayErrorId : undefined}
+			>
+				<legend className="p-0 text-sm font-semibold text-text-primary">Cards and lists</legend>
+				{renderSwitches(CARD_LIST_OPTIONS)}
+				<div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border py-3">
+					<div className="min-w-0 flex-1 basis-40">
+						<label htmlFor={placementId} className="block text-[13.5px] leading-5 text-text-primary">
+							Project activity placement
+						</label>
+						<p id={placementHelpId} className="m-0 text-xs leading-[18px] text-text-secondary">
+							Move activity counts below to give project names more room.
+						</p>
+					</div>
+					<select
+						id={placementId}
+						aria-describedby={placementHelpId}
+						value={cardListDisplay.projectActivityPlacement}
+						onChange={(event) => {
+							const placement = event.currentTarget.value === "below" ? "below" : "beside";
+							setDisplaySaveFailed(!setCardListDisplay("projectActivityPlacement", placement));
+						}}
+						className="h-7 max-w-full rounded-md border border-border-bright bg-surface-2 px-2 text-[13px] text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus"
+					>
+						<option value="beside">Beside the name</option>
+						<option value="below">Below the name</option>
+					</select>
+				</div>
+			</fieldset>
+			<fieldset
+				className="mt-6 min-w-0 border-0 p-0"
+				aria-describedby={displaySaveFailed ? displayErrorId : undefined}
+			>
+				<legend className="p-0 text-sm font-semibold text-text-primary">Toolbar</legend>
+				{renderSwitches(TOOLBAR_OPTIONS)}
+			</fieldset>
+			{displaySaveFailed && (
+				<p id={displayErrorId} role="alert" className="kb-task-failure-text mt-2 mb-0 text-sm leading-5">
+					Could not save the display setting. Try changing it again.
 				</p>
-			) : null}
-		</fieldset>
+			)}
+		</>
 	);
 }

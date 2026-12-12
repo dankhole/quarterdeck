@@ -1,0 +1,124 @@
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import { CompactTaskCard } from "@/components/board/compact-task-card";
+import { UncommittedChangesIndicator } from "@/components/board/uncommitted-changes-indicator";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { CARD_LIST_DISPLAY_STORAGE_KEY, setCardListDisplay } from "@/theme/card-list-display";
+
+describe("CompactTaskCard", () => {
+	it("wraps long titles to two lines by default and can switch to a single line", () => {
+		vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+		const title = "Investigate why the sidebar truncates long task titles";
+		const container = document.createElement("div");
+		const root = createRoot(container);
+		try {
+			act(() => root.render(<CompactTaskCard title={title} status="idle" agentLabel="Pi" onClick={vi.fn()} />));
+			const label = container.querySelector(`[title="${title}"]`);
+			expect(label?.classList.contains("line-clamp-2")).toBe(true);
+			expect(label?.classList.contains("truncate")).toBe(false);
+			act(() => {
+				setCardListDisplay("wrapLongTitles", false);
+			});
+			expect(label?.classList.contains("line-clamp-2")).toBe(false);
+			expect(label?.classList.contains("truncate")).toBe(true);
+			expect(label?.textContent).toBe(title);
+		} finally {
+			act(() => root.unmount());
+			window.localStorage.removeItem(CARD_LIST_DISPLAY_STORAGE_KEY);
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("puts a complete project label and a folder icon on the second row when provided", () => {
+		const title = "Retry checkout";
+		const project = "International Partner Integrations";
+		const container = document.createElement("div");
+		container.innerHTML = renderToStaticMarkup(
+			<CompactTaskCard
+				title={title}
+				status="failed"
+				projectLabel={project}
+				agentLabel="Pi"
+				selected
+				onClick={vi.fn()}
+			/>,
+		);
+		const button = container.querySelector("button")!;
+		const [first, second] = button.children;
+		expect(button.getAttribute("aria-current")).toBe("true");
+		expect(button.classList.contains("kb-compact-task-card")).toBe(true);
+		expect(button.classList.contains("pt-2")).toBe(true);
+		expect(button.classList.contains("pb-1.5")).toBe(true);
+		expect(button.classList.contains("focus-visible:outline-offset-2")).toBe(true);
+		expect(button.getAttribute("data-attention")).toBe("failed");
+		expect(button.type).toBe("button");
+		expect(button.title).toBe("Failed");
+		expect(first?.textContent).toBe(title);
+		expect(first?.querySelector("[data-task-status]")).toBeNull();
+		expect(second?.querySelector('[role="img"][data-task-status="failed"]')?.getAttribute("aria-label")).toBe(
+			"Failed",
+		);
+		expect(second?.classList.contains("kb-meta-text")).toBe(true);
+		const projectLabel = second?.querySelector(`[title="${project}"]`);
+		expect(projectLabel?.textContent).toBe(project);
+		expect(projectLabel?.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+		expect(second?.textContent).not.toContain("Pi");
+	});
+
+	it("centres the second-line indicators in fixed slots with status rightmost", () => {
+		const container = document.createElement("div");
+		container.innerHTML = renderToStaticMarkup(
+			<TooltipProvider>
+				<CompactTaskCard
+					title="Pending reply"
+					status="running"
+					agentLabel="Pi"
+					projectLabel="Tools"
+					pinned
+					dirtyIndicator={<UncommittedChangesIndicator changedFiles={3} />}
+					restart={<button type="button" aria-label="Restart" />}
+					onClick={vi.fn()}
+				/>
+			</TooltipProvider>,
+		);
+		const cluster = container.querySelector("[data-task-card-indicators]");
+		expect(cluster?.parentElement?.classList.contains("row-start-2")).toBe(true);
+		expect(cluster?.classList.contains("items-center")).toBe(true);
+		expect(cluster?.classList.contains("gap-1.5")).toBe(true);
+		const slots = Array.from(cluster?.children ?? []);
+		expect(slots.map((slot) => slot.getAttribute("data-task-card-indicator"))).toEqual([
+			"restart",
+			"uncommitted",
+			"pin",
+			"status",
+		]);
+		for (const slot of slots) {
+			expect(slot.classList.contains("size-4")).toBe(true);
+			expect(slot.classList.contains("place-items-center")).toBe(true);
+		}
+		expect(cluster?.querySelector('[data-task-status="running"] svg')?.getAttribute("width")).toBe("14");
+		expect(container.querySelector(".kb-compact-task-title-row")?.textContent).toBe("Pending reply");
+	});
+
+	it("keeps full status available for keyboard focus on the task button without a second tab stop", () => {
+		const container = document.createElement("div");
+		container.innerHTML = renderToStaticMarkup(
+			<CompactTaskCard
+				title="Retry checkout"
+				status="idle"
+				statusLabel="Response sent"
+				agentLabel="Pi"
+				onClick={vi.fn()}
+			/>,
+		);
+		const button = container.querySelector('button[title="Response sent"]');
+		const icon = button?.querySelector('[data-task-status="idle"]');
+		expect(icon?.getAttribute("aria-label")).toBe("Response sent");
+		expect(icon?.hasAttribute("data-state")).toBe(false);
+		expect(button?.classList.contains("kb-compact-task-trigger")).toBe(true);
+		expect(button?.querySelector(".kb-card-status-on-focus")?.textContent).toBe("Response sent");
+		expect(container.querySelectorAll("button, [tabindex]")).toHaveLength(1);
+	});
+});

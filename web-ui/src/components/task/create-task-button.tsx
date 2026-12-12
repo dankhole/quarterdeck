@@ -10,17 +10,21 @@ export function CreateTaskButton({
 	disabled?: boolean;
 }): React.ReactElement {
 	return (
-		<div className="shrink-0 px-2 pt-3 pb-2">
+		<div className="@container/create-task shrink-0 px-2.5 pt-2.5 pb-1">
 			<Button
 				fill
-				className="h-11 rounded-lg shadow-sm"
-				icon={<Plus size={16} className="text-accent" />}
+				variant="default"
+				className="h-[34px] justify-start whitespace-nowrap rounded-[7px] px-[9px] text-[13.5px] focus-visible:outline-offset-2 focus-visible:outline-border-focus"
+				icon={<Plus size={16} className="shrink-0" aria-hidden="true" />}
 				aria-label="Create task"
 				aria-keyshortcuts="Alt+C"
 				onClick={onClick}
 				disabled={disabled}
 			>
-				Create task <Kbd className="ml-auto">Alt+C</Kbd>
+				<span className="min-w-0 truncate">Create task</span>
+				<Kbd className="ml-auto h-[17px] shrink-0 border-border-bright px-[5px] kb-meta-text @max-[9rem]/create-task:hidden">
+					Alt C
+				</Kbd>
 			</Button>
 		</div>
 	);

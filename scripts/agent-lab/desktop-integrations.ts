@@ -14,12 +14,8 @@ import type { CachedIntegrationStatus } from "../../src/integrations/status-cach
 import { ensureProjectEntry } from "../../src/state/project-state-index";
 import { DesktopLabDriver, withDesktopDeadline } from "./desktop-driver";
 import { type DesktopLabFixture, prepareDesktopLabFixture } from "./desktop-fixture";
-import {
-	desktopSettingsButton,
-	dismissDesktopOnboarding,
-	openDesktopSettings,
-	withDesktopOnboardingDismissal,
-} from "./desktop-settings";
+import { openDesktopPrimaryProject } from "./desktop-renderer-recovery";
+import { desktopSettingsButton, dismissDesktopOnboarding, openDesktopSettings } from "./desktop-settings";
 import { assertRendererIsolation } from "./desktop-smoke";
 import { writeJsonAtomic } from "./paths";
 
@@ -328,11 +324,11 @@ async function exerciseIntegrations(page: Page, driver: DesktopLabDriver) {
 		await stale.getByTitle(/PR #208.*Stale.*Checks pending/).waitFor();
 		await capture("board-stale-card", stale);
 
-		await page.getByRole("button", { name: /^Inbox(?: \(|$)/ }).click();
-		await page.getByRole("heading", { name: "Inbox", exact: true }).waitFor();
-		const inboxEntry = page.getByRole("button", { name: /Validate retry messaging/ });
-		await inboxEntry.click();
-		await capture("inbox-linked-task");
+		const allTasks = page.getByRole("region", { name: "All tasks", exact: true });
+		if (!(await allTasks.isVisible())) await page.getByRole("button", { name: "All tasks", exact: true }).click();
+		await allTasks.getByRole("button", { name: /Validate retry messaging/ }).click();
+		await page.getByRole("button", { name: "Terminal", exact: true, pressed: true }).waitFor();
+		await capture("all-tasks-linked-task");
 		await writeJsonAtomic(join(artifactDir, "integration-observations.json"), {
 			sizes,
 			screenshots,
@@ -379,12 +375,7 @@ export async function runDesktopIntegrations(appPath: string) {
 		page.setDefaultTimeout(10_000);
 		await desktopSettingsButton(page).waitFor({ state: "visible", timeout: 45_000 });
 		await dismissDesktopOnboarding(page);
-		await withDesktopOnboardingDismissal(page, async () => {
-			await page.getByRole("button", { name: "Open project", exact: true }).click();
-			const board = page.locator("section.kb-board");
-			if (!(await board.isVisible())) await page.getByRole("button", { name: "Board", exact: true }).click();
-			await board.waitFor();
-		});
+		await openDesktopPrimaryProject(page);
 		await assertRendererIsolation(page);
 		await driver.markReady();
 		await exerciseIntegrations(page, driver);

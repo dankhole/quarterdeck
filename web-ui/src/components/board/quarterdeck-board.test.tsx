@@ -67,6 +67,15 @@ describe("QuarterdeckBoard grid", () => {
 		expect(container.querySelector('[data-task-id="archived"]')).toBeNull();
 		const trash = container.querySelector<HTMLButtonElement>('[aria-controls="board-trash-cards"]')!;
 		expect(trash.textContent).toContain("Trash");
+		for (const [id, tone] of [
+			["in_progress", "bg-status-blue"],
+			["review", "bg-status-green"],
+			["trash", "bg-text-secondary"],
+		]) {
+			const dot = container.querySelector(`section[data-column-id="${id}"] span.${tone}`);
+			expect(dot?.classList.contains("size-[9px]")).toBe(true);
+			expect(dot?.classList.contains("rounded-full")).toBe(true);
+		}
 		expect(trash.getAttribute("aria-expanded")).toBe("false");
 		await act(async () => trash.click());
 		expect(container.querySelector('[data-task-id="archived"]')).not.toBeNull();

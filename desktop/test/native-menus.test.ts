@@ -144,7 +144,7 @@ describe("native menus", () => {
 	it.each([
 		["darwin", "Cmd+Shift+J"],
 		["win32", "Ctrl+Shift+J"],
-	] as const)("routes Inbox, Board, and Next Waiting Agent from View on %s", (platform, accelerator) => {
+	] as const)("routes All tasks, Board, and Next Waiting Agent from View on %s", (platform, accelerator) => {
 		const dispatch = vi.fn();
 		const template = desktopMenuTemplate({
 			platform,
@@ -159,16 +159,16 @@ describe("native menus", () => {
 		const view = template.find(({ label }) => label === "View");
 		const buttons = Array.isArray(view?.submenu) ? view.submenu : [];
 		expect(buttons.slice(0, 5).map(({ label }) => label)).toEqual([
-			"Inbox",
+			"All tasks",
 			"Board",
 			"Files",
 			"Git",
-			"Task Terminal",
+			"Agent Terminal",
 		]);
 		expect(items(template).filter((item) => item.accelerator === accelerator)).toEqual([
 			expect.objectContaining({ label: "Next Waiting Agent", enabled: true }),
 		]);
-		for (const label of ["Inbox", "Board", "Next Waiting Agent"]) {
+		for (const label of ["All tasks", "Board", "Next Waiting Agent"]) {
 			const item = buttons.find((button) => button.label === label);
 			expect(item?.enabled).toBe(true);
 			item?.click?.({} as Electron.MenuItem, {} as Electron.BrowserWindow, {} as Electron.KeyboardEvent);

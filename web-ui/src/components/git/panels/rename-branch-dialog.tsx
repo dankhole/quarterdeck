@@ -62,7 +62,7 @@ export function RenameBranchDialog({
 						if (e.key === "Enter" && isValid) handleConfirm();
 					}}
 					ref={inputRef}
-					className="w-full rounded-md border border-border bg-surface-2 px-3 py-1.5 text-sm text-text-primary placeholder:text-text-tertiary focus:border-border-focus focus:outline-none font-mono"
+					className="w-full rounded-md border border-border bg-surface-2 px-3 py-1.5 text-sm text-text-primary placeholder:text-text-secondary focus:border-border-focus focus:outline-none font-mono"
 				/>
 			</AlertDialogBody>
 			<AlertDialogFooter>

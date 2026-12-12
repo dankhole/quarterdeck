@@ -54,6 +54,7 @@ describe("native application intent", () => {
 			newTask: vi.fn(),
 			openProject: vi.fn(),
 			navigate: vi.fn(),
+			openAllTasks: vi.fn(),
 			nextWaitingAgent: vi.fn(),
 			fileFinder: vi.fn(),
 			textSearch: vi.fn(),
@@ -82,7 +83,8 @@ describe("native application intent", () => {
 		expect(actions.diagnostics).toHaveBeenCalledTimes(1);
 		expect(actions.newTask).toHaveBeenCalledTimes(1);
 		expect(actions.openProject).toHaveBeenCalledTimes(1);
-		expect(actions.navigate.mock.calls).toEqual([["inbox"], ["board"], ["files"]]);
+		expect(actions.openAllTasks).toHaveBeenCalledOnce();
+		expect(actions.navigate.mock.calls).toEqual([["board"], ["files"]]);
 		expect(actions.nextWaitingAgent).toHaveBeenCalledOnce();
 		expect(actions.fileFinder).toHaveBeenCalledTimes(1);
 		expect(actions.textSearch).toHaveBeenCalledTimes(1);

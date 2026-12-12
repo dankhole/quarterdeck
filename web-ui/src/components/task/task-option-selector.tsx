@@ -3,6 +3,14 @@ import { Check, ChevronDown } from "lucide-react";
 import { type ReactElement, useId } from "react";
 
 import { SearchSelectDropdown } from "@/components/search-select-dropdown";
+import { cn } from "@/components/ui/cn";
+import {
+	DIALOG_FIELD_LABEL_CLASS,
+	DIALOG_SELECT_BUTTON_CLASS,
+	DIALOG_SELECT_TRIGGER_CLASS,
+} from "@/components/ui/dialog-form-styles";
+
+const FIELD_LABEL = cn(DIALOG_FIELD_LABEL_CLASS, "mb-1 font-medium");
 
 export interface TaskOptionChoice {
 	value: string;
@@ -32,7 +40,7 @@ export function TaskOptionSelector({
 	if (searchable) {
 		return (
 			<div className="min-w-0">
-				<label htmlFor={id} className="mb-1 block text-[11px] text-text-secondary">
+				<label htmlFor={id} className={FIELD_LABEL}>
 					{label}
 				</label>
 				<SearchSelectDropdown
@@ -44,6 +52,8 @@ export function TaskOptionSelector({
 					disabled={disabled}
 					portalContainer={portalContainer}
 					placeholder="Search models…"
+					buttonClassName={cn(DIALOG_SELECT_BUTTON_CLASS, "font-medium")}
+					iconSize={12}
 					showSelectedIndicator
 					fill
 					size="sm"
@@ -53,17 +63,17 @@ export function TaskOptionSelector({
 	}
 	return (
 		<div className="min-w-0">
-			<span className="mb-1 block text-[11px] text-text-secondary">{label}</span>
+			<span className={FIELD_LABEL}>{label}</span>
 			<DropdownMenu.Root modal={false}>
 				<DropdownMenu.Trigger asChild>
 					<button
 						type="button"
 						aria-label={label}
 						disabled={disabled}
-						className="flex h-8 w-full items-center justify-between gap-2 rounded-md border border-border-bright bg-surface-2 px-2.5 text-left text-[12px] text-text-primary hover:bg-surface-3 disabled:cursor-default disabled:opacity-40"
+						className={cn(DIALOG_SELECT_TRIGGER_CLASS, "font-medium")}
 					>
 						<span className="truncate">{options.find((option) => option.value === value)?.label ?? value}</span>
-						<ChevronDown size={14} className="shrink-0 text-text-secondary" />
+						<ChevronDown size={12} className="shrink-0 text-text-secondary" aria-hidden />
 					</button>
 				</DropdownMenu.Trigger>
 				<DropdownMenu.Portal container={portalContainer}>
@@ -72,7 +82,7 @@ export function TaskOptionSelector({
 						align="start"
 						sideOffset={4}
 						onCloseAutoFocus={(event) => event.preventDefault()}
-						className="z-50 max-h-64 min-w-[200px] max-w-[340px] overflow-y-auto rounded-md border border-border-bright bg-surface-1 p-1 shadow-lg"
+						className="z-50 max-h-64 min-w-[min(200px,var(--radix-dropdown-menu-content-available-width))] max-w-[min(340px,var(--radix-dropdown-menu-content-available-width))] overflow-y-auto rounded-md border border-border-bright bg-surface-1 p-1 shadow-lg"
 					>
 						{options.map((option) => (
 							<DropdownMenu.Item

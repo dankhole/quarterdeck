@@ -79,7 +79,7 @@ function ServerEditor({
 							onChange={(event) => setDraft({ ...draft, [key]: event.target.value })}
 							placeholder={placeholder}
 							spellCheck={false}
-							className="mt-1 w-full rounded-md border border-border bg-surface-2 px-2 py-2 font-mono text-sm font-normal leading-6 focus:border-border-focus focus:outline-none"
+							className="mt-1 w-full rounded-md border border-border bg-field kb-search-code kb-meta-placeholder text-text-primary px-2 py-2 font-mono text-sm font-normal leading-6 focus:border-border-focus focus:outline-none"
 						/>
 					</label>
 				))}
@@ -90,7 +90,7 @@ function ServerEditor({
 						value={draft.initializationOptions}
 						onChange={(event) => setDraft({ ...draft, initializationOptions: event.target.value })}
 						spellCheck={false}
-						className="mt-1 w-full rounded-md border border-border bg-surface-2 px-2 py-2 font-mono text-sm font-normal leading-6 focus:border-border-focus focus:outline-none"
+						className="mt-1 w-full rounded-md border border-border bg-field kb-search-code kb-meta-placeholder text-text-primary px-2 py-2 font-mono text-sm font-normal leading-6 focus:border-border-focus focus:outline-none"
 					/>
 				</label>
 				<label className="block mt-4 text-sm font-medium leading-6 text-text-primary">
@@ -100,11 +100,11 @@ function ServerEditor({
 						value={draft.env}
 						onChange={(event) => setDraft({ ...draft, env: event.target.value })}
 						spellCheck={false}
-						className="mt-1 w-full rounded-md border border-border bg-surface-2 px-2 py-2 font-mono text-sm font-normal leading-6 focus:border-border-focus focus:outline-none"
+						className="mt-1 w-full rounded-md border border-border bg-field kb-search-code kb-meta-placeholder text-text-primary px-2 py-2 font-mono text-sm font-normal leading-6 focus:border-border-focus focus:outline-none"
 					/>
 				</label>
 				{error ? (
-					<p role="alert" className="mb-0 text-sm leading-6 text-status-red">
+					<p role="alert" className="mb-0 text-sm leading-6 text-readable-status-red">
 						{error}
 					</p>
 				) : null}
@@ -158,7 +158,7 @@ export function CodeNavigationSection({
 	};
 	return (
 		<section aria-labelledby="code-navigation-settings-heading" className="space-y-4">
-			<h3 id="code-navigation-settings-heading" className="m-0 text-base font-semibold text-text-primary">
+			<h3 id="code-navigation-settings-heading" className="m-0 kb-meta-text text-[13px] font-semibold">
 				Language server navigation
 			</h3>
 			<SettingsSwitch

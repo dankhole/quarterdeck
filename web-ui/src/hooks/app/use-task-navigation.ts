@@ -1,11 +1,7 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { showAppToast } from "@/components/app-toaster";
-import type { GitViewCompareNavigation } from "@/hooks/git/use-git-view-compare";
-import type { BoardCard, ReviewTaskWorktreeSnapshot } from "@/types";
 import {
 	resolveTaskNavigationTarget,
-	resolveTaskReviewNavigation,
-	TASK_REVIEW_WAIT_MS,
 	type TaskNavigationContext,
 	type TaskNavigationSource,
 	type TaskNavigationTarget,
@@ -13,35 +9,35 @@ import {
 import type { TaskNavigationStore } from "./task-navigation-store";
 
 interface UseTaskNavigationInput extends TaskNavigationContext {
-	selectedCard: BoardCard | null;
-	worktreeSnapshot: ReviewTaskWorktreeSnapshot | null;
-	worktreeProjectId: string | null;
 	selectProject: (projectId: string) => void;
 	selectTask: (taskId: string) => void;
 	openBoard: () => void;
-	openTerminal: (taskId: string) => void;
-	openGitReview: (compare?: GitViewCompareNavigation) => void;
+	openTerminal: (taskId: string, source: TaskNavigationSource) => void;
 }
 
 export function useTaskNavigation(
 	store: TaskNavigationStore,
 	input: UseTaskNavigationInput,
 ): {
-	requestTaskNavigation: (target: TaskNavigationTarget, source?: TaskNavigationSource) => boolean;
+	requestTaskNavigation: (
+		target: TaskNavigationTarget,
+		source: TaskNavigationSource,
+		onOpened?: () => void,
+	) => boolean;
 } {
 	const latest = useRef(input);
 	latest.current = input;
 	const pending = useSyncExternalStore(store.subscribe, store.getPending, store.getPending);
 	useEffect(() => store.cancel, [store]);
 	const requestTaskNavigation = useCallback(
-		(target: TaskNavigationTarget, source: TaskNavigationSource = "inbox") => {
+		(target: TaskNavigationTarget, source: TaskNavigationSource, onOpened?: () => void) => {
 			const decision = resolveTaskNavigationTarget(target, latest.current, source);
 			if (decision.kind === "refuse") {
 				store.cancel();
 				showRefusal(decision.message);
 				return false;
 			}
-			store.setPending({ target, source });
+			store.setPending({ target, source, onOpened });
 			return true;
 		},
 		[store],
@@ -49,55 +45,25 @@ export function useTaskNavigation(
 
 	useEffect(() => {
 		if (!pending) return;
-		const advance = () => {
-			if (store.getPending() !== pending) return;
+		let active = true;
+		// Select after the existing project-switch effects commit, not during their cleanup.
+		queueMicrotask(() => {
+			if (!active || store.getPending() !== pending) return;
 			const current = latest.current;
-			const { target, source, reviewDeadline } = pending;
+			const { target, source, onOpened } = pending;
 			const decision = resolveTaskNavigationTarget(target, current, source);
 			switch (decision.kind) {
 				case "wait":
 					return;
 				case "project":
-					if (reviewDeadline !== undefined) store.cancel();
-					else current.selectProject(decision.projectId);
+					current.selectProject(decision.projectId);
 					return;
-				case "task": {
-					const { card, folderOnly } = decision;
-					if (reviewDeadline === undefined) {
-						if (target.destination === "terminal" || folderOnly) {
-							store.cancel();
-							current.selectTask(card.id);
-							current.openTerminal(card.id);
-						} else {
-							current.selectTask(card.id);
-							store.setPending({
-								...pending,
-								target: { ...target, taskCreatedAt: card.createdAt },
-								reviewDeadline: Date.now() + TASK_REVIEW_WAIT_MS,
-							});
-						}
-						return;
-					}
-					if (current.selectedCard?.id !== card.id || current.selectedCard.createdAt !== card.createdAt) {
-						store.cancel();
-						return;
-					}
-					const destination = resolveTaskReviewNavigation({
-						projectId: target.projectId,
-						card,
-						folderOnly,
-						worktreeProjectId: current.worktreeProjectId,
-						worktreeSnapshot: current.worktreeSnapshot,
-						timedOut: Date.now() >= reviewDeadline,
-					});
-					if (destination.kind === "wait") return;
+				case "task":
 					store.cancel();
-					if (destination.kind === "terminal") current.openTerminal(card.id);
-					else if (destination.kind === "compare") {
-						current.openGitReview({ sourceRef: destination.sourceRef, targetRef: destination.targetRef });
-					} else current.openGitReview();
+					current.selectTask(decision.card.id);
+					current.openTerminal(decision.card.id, source);
+					onOpened?.();
 					return;
-				}
 				case "board":
 					store.cancel();
 					current.openBoard();
@@ -105,19 +71,10 @@ export function useTaskNavigation(
 				case "refuse":
 					store.cancel();
 					showRefusal(decision.message);
-					return;
 			}
-		};
-		// Select after the existing project-switch effects commit, not during their cleanup.
-		let active = true;
-		queueMicrotask(() => {
-			if (active) advance();
 		});
-		const deadline = pending.reviewDeadline;
-		const timer = deadline === undefined ? undefined : setTimeout(advance, Math.max(0, deadline - Date.now()));
 		return () => {
 			active = false;
-			clearTimeout(timer);
 		};
 	}, [
 		pending,
@@ -130,9 +87,6 @@ export function useTaskNavigation(
 		input.boardProjectId,
 		input.isProjectSwitching,
 		input.board,
-		input.selectedCard,
-		input.worktreeProjectId,
-		input.worktreeSnapshot,
 	]);
 
 	return { requestTaskNavigation };

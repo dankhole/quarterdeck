@@ -72,6 +72,8 @@ export function HarnessSection({
 	const CodexChevron = codexSettingsExpanded ? ChevronDown : ChevronRight;
 	const PiChevron = piSettingsExpanded ? ChevronDown : ChevronRight;
 	const PromptChevron = systemPromptExpanded ? ChevronDown : ChevronRight;
+	const disclosureClass =
+		"flex w-full items-center justify-between gap-3 rounded-md bg-surface-2 px-3 py-2.5 text-left text-sm text-text-primary hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-border-focus data-[state=open]:rounded-b-none";
 	const claudeSettingsSummary = `New/restarted sessions only · ${CLAUDE_PERMISSION_MODE_LABELS[fields.claudeLaunchPermissionMode]}`;
 	const codexSettingsSummary = `New/restarted sessions only · ${CODEX_APPROVALS_REVIEWER_LABELS[fields.codexApprovalsReviewer]}`;
 	const piSupportedVersions = SUPPORTED_PI_VERSIONS.join(", ");
@@ -79,8 +81,8 @@ export function HarnessSection({
 
 	return (
 		<section aria-labelledby="settings-agents-heading">
-			<h3 id="settings-agents-heading" className="m-0 mb-2 text-base font-semibold text-text-primary">
-				Agent launch settings
+			<h3 id="settings-agents-heading" className="m-0 mb-2 kb-meta-text text-[13px] font-semibold">
+				Launch defaults
 			</h3>
 			<p className="text-text-secondary text-sm leading-6 mt-0 mb-3">
 				Quarterdeck checks the <code className="text-sm bg-surface-3 px-1 rounded">PATH</code> inherited from the
@@ -102,18 +104,15 @@ export function HarnessSection({
 				className="settings-harness-row mt-4"
 			>
 				<RadixCollapsible.Trigger asChild>
-					<button
-						type="button"
-						className="flex w-full items-center justify-between gap-3 rounded-md border border-border bg-surface-2 px-3 py-3 text-left text-sm text-text-primary hover:border-border-bright hover:bg-surface-3 data-[state=open]:rounded-b-none"
-					>
+					<button type="button" className={disclosureClass}>
 						<span className="min-w-0">
 							<span className="block font-medium">Claude Code</span>
-							<span className="block text-sm leading-6 text-text-secondary">{claudeSettingsSummary}</span>
+							<span className="kb-meta-text block text-sm leading-6">{claudeSettingsSummary}</span>
 						</span>
 						<ClaudeChevron size={16} className="shrink-0 text-text-secondary" />
 					</button>
 				</RadixCollapsible.Trigger>
-				<RadixCollapsible.Content className="overflow-hidden rounded-b-md border-x border-b border-border bg-surface-1">
+				<RadixCollapsible.Content className="overflow-hidden rounded-b-md bg-surface-1">
 					<div className="px-3 py-3">
 						<div className="flex flex-wrap items-center justify-between gap-3">
 							<label
@@ -171,18 +170,15 @@ export function HarnessSection({
 				className="settings-harness-row mt-4"
 			>
 				<RadixCollapsible.Trigger asChild>
-					<button
-						type="button"
-						className="flex w-full items-center justify-between gap-3 rounded-md border border-border bg-surface-2 px-3 py-3 text-left text-sm text-text-primary hover:border-border-bright hover:bg-surface-3 data-[state=open]:rounded-b-none"
-					>
+					<button type="button" className={disclosureClass}>
 						<span className="min-w-0">
 							<span className="block font-medium">Codex</span>
-							<span className="block text-sm leading-6 text-text-secondary">{codexSettingsSummary}</span>
+							<span className="kb-meta-text block text-sm leading-6">{codexSettingsSummary}</span>
 						</span>
 						<CodexChevron size={16} className="shrink-0 text-text-secondary" />
 					</button>
 				</RadixCollapsible.Trigger>
-				<RadixCollapsible.Content className="overflow-hidden rounded-b-md border-x border-b border-border bg-surface-1">
+				<RadixCollapsible.Content className="overflow-hidden rounded-b-md bg-surface-1">
 					<div className="px-3 py-3">
 						<div className="flex flex-wrap items-center justify-between gap-3">
 							<label
@@ -233,18 +229,15 @@ export function HarnessSection({
 				className="settings-harness-row mt-4"
 			>
 				<RadixCollapsible.Trigger asChild>
-					<button
-						type="button"
-						className="flex w-full items-center justify-between gap-3 rounded-md border border-border bg-surface-2 px-3 py-3 text-left text-sm text-text-primary hover:border-border-bright hover:bg-surface-3 data-[state=open]:rounded-b-none"
-					>
+					<button type="button" className={disclosureClass}>
 						<span className="min-w-0">
 							<span className="block font-medium">Pi</span>
-							<span className="block text-sm leading-6 text-text-secondary">{piSettingsSummary}</span>
+							<span className="kb-meta-text block text-sm leading-6">{piSettingsSummary}</span>
 						</span>
 						<PiChevron size={16} className="shrink-0 text-text-secondary" />
 					</button>
 				</RadixCollapsible.Trigger>
-				<RadixCollapsible.Content className="overflow-hidden rounded-b-md border-x border-b border-border bg-surface-1">
+				<RadixCollapsible.Content className="overflow-hidden rounded-b-md bg-surface-1">
 					<div className="space-y-4 px-3 py-3 text-sm leading-6 text-text-secondary">
 						<p className="m-0">
 							Supported Pi releases: {piSupportedVersions}. Other releases are unavailable until Quarterdeck
@@ -264,13 +257,10 @@ export function HarnessSection({
 				className="settings-harness-row mt-6 border-t border-border pt-6"
 			>
 				<RadixCollapsible.Trigger asChild>
-					<button
-						type="button"
-						className="flex w-full items-center justify-between gap-3 rounded-md border border-border bg-surface-2 px-3 py-3 text-left text-sm text-text-primary hover:border-border-bright hover:bg-surface-3"
-					>
+					<button type="button" className={disclosureClass}>
 						<span className="min-w-0">
 							<span className="block font-medium">Worktree context prompt</span>
-							<span className="block text-sm leading-6 text-text-secondary">
+							<span className="kb-meta-text block text-sm leading-6">
 								{isCustomized ? "Custom launch context template" : "Default launch context template"}
 							</span>
 						</span>
@@ -311,7 +301,7 @@ export function HarnessSection({
 						onChange={(e) => setField("worktreeSystemPromptTemplate", e.target.value)}
 						disabled={disabled}
 						rows={8}
-						className="w-full rounded-md border border-border bg-surface-2 px-3 py-2 text-sm text-text-primary font-mono leading-relaxed resize-y focus:border-border-focus focus:outline-none disabled:opacity-40"
+						className="w-full rounded-md border border-border bg-field kb-search-code px-3 py-2 text-sm text-text-primary font-mono leading-relaxed resize-y focus:border-border-focus focus:outline-none disabled:opacity-40"
 						placeholder="System prompt template for worktree harnesses..."
 					/>
 				</RadixCollapsible.Content>

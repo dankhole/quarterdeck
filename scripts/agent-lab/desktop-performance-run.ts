@@ -4,6 +4,7 @@ import type { DesktopLabDriver } from "./desktop-driver";
 import { readDesktopFakeHistory } from "./desktop-fake-history";
 import { DesktopPerformanceScenarioError, exerciseDesktopPerformanceScenario } from "./desktop-performance-scenario";
 import { readDesktopTaskSession } from "./desktop-session-evidence";
+import { agentTerminalInput } from "./desktop-terminal-locators";
 import { writeJsonAtomic } from "./paths";
 
 interface RendererMeasurement {
@@ -53,10 +54,10 @@ export async function exercisePackagedDesktopPerformance(
 					const before = await page.evaluate(() =>
 						(globalThis as unknown as RendererMeasurement).performance.now(),
 					);
-					await page.getByRole("button", { name: "Home", exact: true }).click();
+					await page.getByRole("button", { name: "Board", exact: true }).click();
 					await page.locator("section.kb-board").waitFor({ state: "visible" });
 					await page.locator(`[data-task-id="${taskId}"]`).first().click();
-					await page.getByRole("textbox", { name: "Terminal input" }).waitFor({ state: "visible" });
+					await agentTerminalInput(page).waitFor({ state: "visible" });
 					return await page.evaluate((started) => {
 						const renderer = globalThis as unknown as RendererMeasurement;
 						return {
@@ -71,7 +72,7 @@ export async function exercisePackagedDesktopPerformance(
 					? {
 							mode: "required",
 							acknowledge: async (_client, marker) => {
-								const input = page.getByRole("textbox", { name: "Terminal input" });
+								const input = agentTerminalInput(page);
 								await input.focus();
 								await page.keyboard.type(`/progress ${marker}`);
 								await page.keyboard.press("Enter");

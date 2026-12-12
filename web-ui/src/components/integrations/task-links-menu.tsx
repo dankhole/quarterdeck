@@ -2,7 +2,6 @@ import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Link2 } from "lucide-react";
 import { type Dispatch, type SetStateAction, useContext, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/components/ui/cn";
 import { applyLinkChange } from "@/hooks/integrations/task-integration-links";
 import type { IntegrationLinkKind, TaskLinkChange } from "@/hooks/integrations/use-link-task-dialog";
 import { ProjectNavigationContext, ProjectSyncContext } from "@/providers/project-provider";
@@ -11,6 +10,31 @@ import { LinkTaskDialog } from "./link-task-dialog";
 
 const itemClassName = "cursor-default rounded-sm px-2 py-1.5 text-sm outline-none data-highlighted:bg-surface-3";
 const kinds = ["pull_request", "jira"] as const;
+
+export function TaskLinkMenuItems({
+	name,
+	linked,
+	onLink,
+	onUnlink,
+}: {
+	name: string;
+	linked: boolean;
+	onLink: () => void;
+	onUnlink: () => void;
+}): React.ReactElement {
+	return (
+		<>
+			<DropdownMenu.Item className={itemClassName} onSelect={onLink}>
+				{linked ? `Replace ${name}` : `Link ${name}`}
+			</DropdownMenu.Item>
+			{linked && (
+				<DropdownMenu.Item className={itemClassName} onSelect={onUnlink}>
+					Unlink {name}
+				</DropdownMenu.Item>
+			)}
+		</>
+	);
+}
 
 /** Task links are board state; these actions do not require a Git checkout. */
 export function BoardTaskLinksMenu({ card }: { card: BoardCard }): React.ReactElement | null {
@@ -58,17 +82,14 @@ export function TaskLinksMenu({
 						ref={trigger}
 						size="sm"
 						variant="ghost"
-						icon={<Link2 size={14} />}
+						icon={<Link2 size={14} aria-hidden="true" />}
+						className="size-6! px-0! text-card-icon! [&>svg]:shrink-0"
 						aria-label="Manage task links"
-						className={cn(
-							"h-[22px]",
-							!card.pullRequestLink &&
-								!card.jiraLink &&
-								"[@media(hover:hover)]:[.kb-board-card-shell:not(:hover):not(:focus-within)_&[data-state=closed]]:sr-only",
-						)}
+						title="Manage task links"
 						onPointerDown={(event) => event.stopPropagation()}
 						onMouseDown={(event) => event.stopPropagation()}
 						onClick={(event) => event.stopPropagation()}
+						onDoubleClick={(event) => event.stopPropagation()}
 						onKeyDown={(event) => event.stopPropagation()}
 					/>
 				</DropdownMenu.Trigger>
@@ -86,17 +107,12 @@ export function TaskLinksMenu({
 							const link = linkFor(kind);
 							return (
 								<DropdownMenu.Group key={kind}>
-									<DropdownMenu.Item className={itemClassName} onSelect={() => setDialog(kind)}>
-										{link ? `Replace ${name}` : `Link ${name}`}
-									</DropdownMenu.Item>
-									{link && (
-										<DropdownMenu.Item
-											className={itemClassName}
-											onSelect={() => changeLink({ kind, value: null })}
-										>
-											Unlink {name}
-										</DropdownMenu.Item>
-									)}
+									<TaskLinkMenuItems
+										name={name}
+										linked={Boolean(link)}
+										onLink={() => setDialog(kind)}
+										onUnlink={() => changeLink({ kind, value: null })}
+									/>
 								</DropdownMenu.Group>
 							);
 						})}

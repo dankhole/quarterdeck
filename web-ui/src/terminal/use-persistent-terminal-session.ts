@@ -35,9 +35,7 @@ export interface UsePersistentTerminalSessionResult {
 	lastError: string | null;
 	isLoading: boolean;
 	isContentPending: boolean;
-	isStopping: boolean;
 	clearTerminal: () => void;
-	stopTerminal: () => Promise<void>;
 }
 
 export function usePersistentTerminalSession({
@@ -70,7 +68,6 @@ export function usePersistentTerminalSession({
 	const [lastError, setLastError] = useState<string | null>(null);
 	const [isLoading, setIsLoading] = useState(true);
 	const [isContentPending, setIsContentPending] = useState(false);
-	const [isStopping, setIsStopping] = useState(false);
 	callbackRef.current = {
 		onSummary,
 		onConnectionReady,
@@ -91,7 +88,6 @@ export function usePersistentTerminalSession({
 		if (!enabled || !isVisible || !projectId) {
 			setLastError(enabled && isVisible && !projectId ? "No project selected." : null);
 			setIsLoading(false);
-			setIsStopping(false);
 			return;
 		}
 		const container = containerRef.current;
@@ -109,7 +105,6 @@ export function usePersistentTerminalSession({
 		terminalRef.current = terminal;
 		setLastError(null);
 		setIsLoading(true);
-		setIsStopping(false);
 		const unsubscribe = terminal.subscribe({
 			onConnectionReady: (connectedTaskId: string) => {
 				setIsLoading(false);
@@ -153,7 +148,6 @@ export function usePersistentTerminalSession({
 			releaseTaskTerminal(taskId);
 			setLastError(enabled ? "No project selected." : null);
 			setIsLoading(false);
-			setIsStopping(false);
 			return;
 		}
 		const container = containerRef.current;
@@ -168,7 +162,6 @@ export function usePersistentTerminalSession({
 		terminalRef.current = terminal;
 		setLastError(null);
 		setIsLoading(true);
-		setIsStopping(false);
 		const unsubscribe = terminal.subscribe({
 			onContentPending: setIsContentPending,
 			onConnectionReady: (connectedTaskId: string) => {
@@ -257,21 +250,6 @@ export function usePersistentTerminalSession({
 		};
 	}, [enabled, isVisible, projectId, sessionInstanceId, sessionStartedAt, taskCreatedAt, taskId]);
 
-	const stopTerminal = useCallback(async () => {
-		const terminal = terminalRef.current;
-		if (!terminal) {
-			return;
-		}
-		setIsStopping(true);
-		try {
-			await terminal.stop();
-		} catch {
-			// Keep terminal usable even if stop API fails.
-		} finally {
-			setIsStopping(false);
-		}
-	}, []);
-
 	const clearTerminal = useCallback(() => {
 		terminalRef.current?.clear();
 	}, []);
@@ -281,8 +259,6 @@ export function usePersistentTerminalSession({
 		lastError,
 		isLoading,
 		isContentPending,
-		isStopping,
 		clearTerminal,
-		stopTerminal,
 	};
 }

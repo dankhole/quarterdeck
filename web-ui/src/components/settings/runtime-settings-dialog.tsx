@@ -96,7 +96,9 @@ function SettingsDialogSession({
 		category.description ??
 		(category.scope === "project" && !projectId
 			? "Select a project to edit its settings. All-project settings remain available."
-			: getSettingsScopeDescription(category.scope, projectName));
+			: selectedCategory === "integrations"
+				? `Show pull request, CI and Jira status on task cards in ${projectName}. Read-only; nothing is posted to the hosts.`
+				: getSettingsScopeDescription(category.scope, projectName));
 	const destinationError = !projectId
 		? null
 		: !project
@@ -114,6 +116,7 @@ function SettingsDialogSession({
 	const canEditProject = Boolean(project && config?.projectConfigPath && destinationError === null);
 	const { fields, setField, hasUnsavedChanges, changedScopes } = useSettingsForm(config, true);
 	const showRuntimeStatus = !isAppearance || hasUnsavedChanges;
+	const canFinishAppearance = isAppearance && !hasUnsavedChanges && !integrationDraftDirty && !isSaving;
 	useDesktopDraftProtection("Settings", hasUnsavedChanges || integrationDraftDirty || isSaving);
 	const trackIntegrationDraft = useCallback((dirty: boolean) => {
 		setIntegrationDraftDirty(dirty);
@@ -260,12 +263,13 @@ function SettingsDialogSession({
 					opener.focus({ preventScroll: true });
 				}
 			}}
-			contentStyle={{ maxWidth: "1060px", height: "min(760px, 90dvh)", maxHeight: "90dvh" }}
+			contentClassName="overflow-hidden rounded-xl md:top-[72px] md:bottom-auto md:my-0"
+			contentStyle={{ width: "calc(100vw - 48px)", maxWidth: 980, height: "min(700px, calc(100dvh - 96px))" }}
 		>
-			<DialogHeader title="Settings" icon={<Settings size={16} />} />
+			<DialogHeader title="Settings" icon={<Settings size={16} />} variant="divided" />
 			{blockingError && showRuntimeStatus ? (
 				<div className="shrink-0 border-b border-border px-4 py-2 text-sm leading-5">
-					<p role="alert" className="m-0 text-status-red">
+					<p role="alert" className="m-0 text-readable-status-red">
 						{blockingError}
 					</p>
 					{loadFailed && !destinationError ? (
@@ -299,17 +303,18 @@ function SettingsDialogSession({
 				</div>
 				<nav
 					aria-label="Settings categories"
-					className="hidden md:block w-60 shrink-0 overflow-y-auto border-r border-border p-4 space-y-6"
+					className="hidden w-[180px] shrink-0 overflow-y-auto border-r border-border bg-surface-0 px-2 py-2.5 md:block min-[1000px]:w-[220px]"
 				>
 					{groups.map((group) => (
 						<div key={group.id}>
 							<p
 								id={`settings-group-${group.id}`}
-								className="m-0 mb-2 break-words text-sm font-semibold text-text-secondary"
+								className="m-0 truncate px-2 pt-2.5 pb-1 text-[11.5px] font-semibold text-text-secondary"
+								title={group.label}
 							>
 								{group.label}
 							</p>
-							<ul aria-labelledby={`settings-group-${group.id}`} className="list-none m-0 p-0 space-y-1">
+							<ul aria-labelledby={`settings-group-${group.id}`} className="m-0 list-none p-0">
 								{group.categories.map((item) => (
 									<li key={item.id}>
 										<button
@@ -318,10 +323,9 @@ function SettingsDialogSession({
 											aria-controls={`settings-page-${item.id}`}
 											onClick={() => selectCategory(item.id)}
 											className={cn(
-												"w-full rounded-md px-3 py-2 text-left text-sm leading-5 focus-visible:outline-2 focus-visible:outline-border-focus",
-												selectedCategory === item.id
-													? "bg-surface-3 font-semibold text-text-primary border-l-2 border-accent"
-													: "text-text-secondary hover:bg-surface-2 hover:text-text-primary",
+												"relative block w-full cursor-pointer rounded-md px-2 py-[5px] text-left text-[13px] leading-[19.5px] focus-visible:outline-2 focus-visible:outline-border-focus",
+												"kb-meta-text hover:bg-surface-3 hover:text-text-primary!",
+												selectedCategory === item.id && "kb-selection-marker",
 											)}
 										>
 											{item.title}
@@ -332,37 +336,26 @@ function SettingsDialogSession({
 						</div>
 					))}
 				</nav>
-				<div ref={pageRef} className="min-w-0 min-h-0 flex-1 overflow-y-auto p-3 md:p-6">
-					<header className="mb-4 border-b border-border pb-3 md:mb-6 md:pb-4">
-						<h2 id="settings-category-heading" className="m-0 text-xl font-semibold leading-7 text-text-primary">
+				<div ref={pageRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto p-3 md:px-[22px] md:py-[18px]">
+					<header className="mb-3.5">
+						<h2
+							id="settings-category-heading"
+							className="mb-0.5 text-base font-semibold leading-6 text-text-primary"
+						>
 							{category.title}
 						</h2>
-						<p className="mt-1 mb-0 text-sm leading-6 text-text-secondary">{categoryDescription}</p>
-						<div className="mt-1 flex flex-wrap items-start gap-x-4 gap-y-1">
-							{category.scope === "project" && project?.path ? (
-								<details className="min-w-0 max-w-full text-xs leading-5 text-text-secondary">
-									<summary
-										className="cursor-pointer w-fit focus-visible:outline-2 focus-visible:outline-border-focus"
-										title={project.path}
-									>
-										Project folder
-									</summary>
-									<p className="mt-1 mb-0 break-all font-mono">{formatPathForDisplay(project.path)}</p>
-								</details>
-							) : null}
-							{configPath ? (
-								<button
-									type="button"
-									onClick={() => handleOpenFilePath(configPath)}
-									className="inline-flex max-w-full items-start gap-1 text-left text-xs leading-5 text-text-secondary hover:text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus"
-									aria-label={`Open configuration file for ${category.scope === "global" ? "all projects" : projectName}`}
-									title={configPath}
+						<p className="m-0 text-[13px] leading-5 text-text-secondary">{categoryDescription}</p>
+						{category.scope === "project" && project?.path ? (
+							<details className="mt-1.5 min-w-0 max-w-full text-xs leading-[18px] text-text-secondary">
+								<summary
+									className="w-fit cursor-pointer focus-visible:outline-2 focus-visible:outline-border-focus"
+									title={project.path}
 								>
-									<span>Open configuration file</span>
-									<ExternalLink size={12} className="mt-1 shrink-0" />
-								</button>
-							) : null}
-						</div>
+									Project folder
+								</summary>
+								<p className="mt-1 mb-0 break-all font-mono">{formatPathForDisplay(project.path)}</p>
+							</details>
+						) : null}
 					</header>
 					{isLoading && showRuntimeStatus ? (
 						<p role="status" className="text-sm text-text-secondary">
@@ -400,7 +393,7 @@ function SettingsDialogSession({
 				)}
 			>
 				{saveError ? (
-					<p role="alert" className="m-0 text-status-red">
+					<p role="alert" className="m-0 text-readable-status-red">
 						{saveError}
 					</p>
 				) : null}
@@ -415,34 +408,55 @@ function SettingsDialogSession({
 				unsaved form changes, not immediate actions.
 			</p>
 			<DialogFooter>
-				<div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
+				<div className="mr-auto flex min-w-0 flex-wrap items-center gap-1">
+					{configPath ? (
+						<Button
+							variant="ghost"
+							size="dialog"
+							onClick={() => handleOpenFilePath(configPath)}
+							aria-label={`Open configuration file for ${category.scope === "global" ? "all projects" : projectName}`}
+							title={configPath}
+							icon={<ExternalLink size={12} />}
+						>
+							Open configuration file
+						</Button>
+					) : null}
 					<Button
-						size="sm"
+						size="dialog"
 						variant="ghost"
-						className="mr-auto"
-						icon={<ExternalLink size={14} />}
+						icon={<ExternalLink size={12} />}
 						onClick={() =>
 							window.open("https://github.com/dankhole/quarterdeck", "_blank", "noopener,noreferrer")
 						}
 					>
 						Read the docs
 					</Button>
-					<Button
-						onClick={() => onOpenChange(false)}
-						disabled={isSaving}
-						aria-describedby="settings-form-save-description"
-					>
-						Cancel
-					</Button>
-					<Button
-						variant="primary"
-						onClick={() => void handleSave()}
-						disabled={controlsDisabled || !hasUnsavedChanges}
-						aria-describedby="settings-form-save-description"
-					>
-						Save changes
-					</Button>
 				</div>
+				{canFinishAppearance ? (
+					<Button size="dialog" variant="primary" onClick={() => onOpenChange(false)}>
+						Done
+					</Button>
+				) : (
+					<div className="flex shrink-0 items-center gap-2">
+						<Button
+							size="dialog"
+							onClick={() => onOpenChange(false)}
+							disabled={isSaving}
+							aria-describedby="settings-form-save-description"
+						>
+							Cancel
+						</Button>
+						<Button
+							size="dialog"
+							variant="primary"
+							onClick={() => void handleSave()}
+							disabled={controlsDisabled || !hasUnsavedChanges}
+							aria-describedby="settings-form-save-description"
+						>
+							Save changes
+						</Button>
+					</div>
+				)}
 			</DialogFooter>
 		</Dialog>
 	);

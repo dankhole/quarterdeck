@@ -2,7 +2,7 @@
 
 import { RUNTIME_DETAIL_TERMINAL_TASK_PREFIX } from "@runtime-contract";
 import { describe, expect, it } from "vitest";
-import { type InboxProjectionInput, projectInbox } from "@/hooks/inbox/inbox-projection";
+import { type AllTasksProjectionInput, projectAllTasks } from "@/hooks/inbox/all-tasks-projection";
 import { createProjectTaskNotificationKey } from "@/hooks/notifications/project-notifications";
 import type { RuntimeProjectNotificationState } from "@/runtime/runtime-notification-projects";
 import type { RuntimeNotificationTaskCard, RuntimeTaskSessionSummary } from "@/runtime/types";
@@ -13,7 +13,7 @@ import {
 } from "@/test-utils/task-session-factory";
 import { truncateTaskPromptLabel } from "@/utils/task-prompt";
 
-const projects: InboxProjectionInput["projects"] = [{ id: "a", name: "Alpha" }];
+const projects: AllTasksProjectionInput["projects"] = [{ id: "a", name: "Alpha" }];
 
 function waiting(taskId: string, openedAt: number): RuntimeTaskSessionSummary {
 	return createTestTaskSessionSummary({
@@ -59,8 +59,8 @@ function bucket(
 	};
 }
 
-function project(summaries: RuntimeTaskSessionSummary[], input: Partial<InboxProjectionInput> = {}) {
-	return projectInbox({
+function project(summaries: RuntimeTaskSessionSummary[], input: Partial<AllTasksProjectionInput> = {}) {
+	return projectAllTasks({
 		notificationProjects: { a: bucket(summaries) },
 		projects,
 		currentBoard: null,
@@ -69,8 +69,8 @@ function project(summaries: RuntimeTaskSessionSummary[], input: Partial<InboxPro
 	});
 }
 
-describe("Inbox projection", () => {
-	it("groups classifier-derived prompts, failures, and reviews with reasons and wait starts", () => {
+describe("All tasks projection", () => {
+	it("orders Review by shared status, then by waiting time across projects", () => {
 		const result = project([
 			waiting("question", 5),
 			review("permission", {
@@ -91,45 +91,22 @@ describe("Inbox projection", () => {
 			review("exit-clean", { reviewReason: "exit", exitCode: 0, updatedAt: 65 }),
 			review("stalled", { reviewReason: "stalled", updatedAt: 72 }),
 		]);
-		expect(
-			result.groups.map(({ id, entries }) => [
-				id,
-				entries.map(({ reason, waitingSince, destination }) => [reason, waitingSince, destination]),
-			]),
-		).toEqual([
-			[
-				"needs_input",
-				[
-					["Waiting for an answer", 5, "terminal"],
-					["Waiting for permission · Bash", 10, "terminal"],
-				],
-			],
-			[
-				"failed",
-				[
-					["Outcome unknown", 20, "terminal"],
-					["Lost connection", 30, "terminal"],
-				],
-			],
-			[
-				"ready_for_review",
-				[
-					["Exited with code 2", 40, "review"],
-					["Finished a turn", 45, "review"],
-					["Exited unexpectedly", 50, "review"],
-					["Agent exited", 65, "review"],
-					["Stalled", 72, "review"],
-				],
-			],
+		expect(result.columns.review.map(({ taskId, visual, waitingSince }) => [taskId, visual, waitingSince])).toEqual([
+			["question", "needs_input", 5],
+			["permission", "needs_input", 10],
+			["unknown", "failed", 20],
+			["error", "failed", 30],
+			["exit-failed", "review", 40],
+			["turn", "review", 45],
+			["exit-unknown", "review", 50],
+			["exit-clean", "review", 65],
+			["stalled", "review", 72],
 		]);
 		expect(result).toMatchObject({ attentionCount: 9, hasUrgent: true, nextWaitingEntry: { taskId: "question" } });
-		expect(
-			result.groups[2]?.entries.filter(({ reasonTone }) => reasonTone === "warning").map(({ taskId }) => taskId),
-		).toEqual(["exit-failed", "exit-unknown"]);
 		expect(project([review("exit", { reviewReason: "exit", exitCode: 1 })]).hasUrgent).toBe(false);
 	});
 
-	it("excludes non-actionable summaries, Trash, missing and replaced cards, and removed projects", () => {
+	it("includes running and idle sessions but excludes Trash, stale matches, removed projects and cards without sessions", () => {
 		const summaries = [
 			review("running", {
 				state: "running",
@@ -149,23 +126,44 @@ describe("Inbox projection", () => {
 			review("missing"),
 			review("bad-id"),
 		];
-		const { groups, attentionCount, hasUrgent, nextWaitingEntry } = project(summaries, {
+		const activeBucket = bucket(summaries, {
+			running: { columnId: "in_progress" },
+			trashed: { columnId: "trash" },
+			replacement: { createdAt: 2 },
+			missing: null,
+			"bad-id": { taskId: "other" },
+		});
+		const { columns, attentionCount, hasUrgent, nextWaitingEntry } = project(summaries, {
 			notificationProjects: {
-				a: bucket(summaries, {
-					trashed: { columnId: "trash" },
-					replacement: { createdAt: 2 },
-					missing: null,
-					"bad-id": { taskId: "other" },
-				}),
+				a: {
+					...activeBucket,
+					cards: {
+						...activeBucket.cards,
+						saved: { taskId: "saved", title: "Saved", createdAt: 1, promptPreview: "", columnId: "review" },
+					},
+				},
 				removed: bucket([waiting("x", 1)]),
 			},
 		});
-		expect(groups.flatMap(({ entries }) => entries)).toEqual([]);
+		expect(columns.in_progress.map(({ taskId, visual }) => [taskId, visual])).toEqual([["running", "running"]]);
+		expect(new Set(columns.review.map(({ taskId }) => taskId))).toEqual(
+			new Set(["idle", "interrupted", "response-submitted", "unconfirmed"]),
+		);
 		expect({ attentionCount, hasUrgent, nextWaitingEntry }).toEqual({
 			attentionCount: 0,
 			hasUrgent: false,
 			nextWaitingEntry: null,
 		});
+	});
+
+	it("puts a needs-input agent in Review even when its board card is still In progress", () => {
+		const task = waiting("waiting", 10);
+		const result = project([task], {
+			notificationProjects: { a: bucket([task], { waiting: { columnId: "in_progress" } }) },
+		});
+		expect(result.columns.in_progress).toEqual([]);
+		expect(result.columns.review[0]).toMatchObject({ visual: "needs_input", statusLabel: "Needs input" });
+		expect(result.nextWaitingEntry).toBe(result.columns.review[0]);
 	});
 
 	it("requires a board card even when the notification bucket contains an actionable detail terminal", () => {
@@ -174,14 +172,14 @@ describe("Inbox projection", () => {
 		const task = review("task");
 		const notificationProjects = { a: bucket([detailTerminal, task], { [detailTerminalId]: null }) };
 		const result = project([], { notificationProjects });
-		expect(result.groups[2]?.entries.map(({ taskId }) => taskId)).toEqual(["task"]);
+		expect(result.columns.review.map(({ taskId }) => taskId)).toEqual(["task"]);
 		expect(result.attentionCount).toBe(1);
 	});
 
 	it("uses the oldest blocking subagent interaction unless a foreground question is waiting", () => {
 		const olderWait = createTestTaskOutstandingInteraction({ kind: "permission", toolName: "Edit", openedAt: 20 });
 		const foreground = createTestTaskOutstandingInteraction({ openedAt: 60 });
-		const { groups } = project([
+		const { columns } = project([
 			review("background", {
 				state: "running",
 				outstandingInteraction: { ...foreground, status: "response_submitted" },
@@ -189,9 +187,9 @@ describe("Inbox projection", () => {
 			}),
 			review("foreground", { outstandingInteraction: foreground, subagentInteractions: [olderWait] }),
 		]);
-		expect(groups[0]?.entries.map(({ reason, waitingSince }) => [reason, waitingSince])).toEqual([
-			["Subagent: Waiting for permission · Edit", 20],
-			["Waiting for an answer", 60],
+		expect(columns.review.map(({ taskId, waitingSince }) => [taskId, waitingSince])).toEqual([
+			["background", 20],
+			["foreground", 60],
 		]);
 	});
 
@@ -209,16 +207,15 @@ describe("Inbox projection", () => {
 			],
 		});
 		const seen = project([task], { seenReviews: marks });
-		expect(seen.groups[2]?.entries[0]).toMatchObject({ reviewMarker: mark.marker, waitingSince: 70, unread: false });
-		expect(seen.groups[2]?.entries[0]?.excerpt).toEqual({ label: "Latest reply", text: "latest" });
+		expect(seen.columns.review[0]).toMatchObject({ reviewMarker: mark.marker, waitingSince: 70, unread: false });
 		expect(seen.attentionCount).toBe(0);
 		const restored = { ...task, sessionInstanceId: "next-run", startedAt: 110, updatedAt: 111 };
-		expect(project([restored], { seenReviews: marks }).groups[2]?.entries[0]).toMatchObject({
+		expect(project([restored], { seenReviews: marks }).columns.review[0]).toMatchObject({
 			reviewMarker: mark.marker,
 			unread: false,
 		});
 		const activity = { ...task, lastHookAt: 112, updatedAt: 113 };
-		expect(project([activity], { seenReviews: marks }).groups[2]?.entries[0]).toMatchObject({
+		expect(project([activity], { seenReviews: marks }).columns.review[0]).toMatchObject({
 			reviewMarker: mark.marker,
 			unread: false,
 		});
@@ -240,22 +237,22 @@ describe("Inbox projection", () => {
 		const key = createProjectTaskNotificationKey("a", "task");
 		const task = review("task", { reviewReason: "exit", exitCode: 2, startedAt: 5, lastHookAt: 50 });
 		const seenReviews = { [key]: { taskCreatedAt: 1, marker: "exit:2", seenAt: 101 } };
-		expect(project([task], { seenReviews }).groups[2]?.entries[0]).toMatchObject({
+		expect(project([task], { seenReviews }).columns.review[0]).toMatchObject({
 			reviewMarker: "exit:2",
 			waitingSince: 50,
 			unread: false,
 		});
 		const active = { ...task, sessionInstanceId: "new", startedAt: 200, lastHookAt: 210, updatedAt: 220 };
-		expect(project([active], { seenReviews }).groups[2]?.entries[0]).toMatchObject({
+		expect(project([active], { seenReviews }).columns.review[0]).toMatchObject({
 			reviewMarker: "exit:2",
 			waitingSince: 210,
 			unread: false,
 		});
-		expect(project([{ ...task, exitCode: 3 }], { seenReviews }).groups[2]?.entries[0]).toMatchObject({
+		expect(project([{ ...task, exitCode: 3 }], { seenReviews }).columns.review[0]).toMatchObject({
 			reviewMarker: "exit:3",
 			unread: true,
 		});
-		expect(project([review("task")]).groups[2]?.entries[0]).toMatchObject({ reviewMarker: "hook:", unread: true });
+		expect(project([review("task")]).columns.review[0]).toMatchObject({ reviewMarker: "hook:", unread: true });
 	});
 
 	it("sorts ties by project display name then title; duplicate IDs and titles stay disambiguated", () => {
@@ -278,7 +275,7 @@ describe("Inbox projection", () => {
 			},
 		});
 		expect(
-			result.groups[0]?.entries.map(({ projectName, title, key, projectUnavailable }) => [
+			result.columns.review.map(({ projectName, title, key, projectUnavailable }) => [
 				projectName,
 				title,
 				key,
@@ -301,18 +298,17 @@ describe("Inbox projection", () => {
 		} as const;
 		const notificationProjects = { a: bucket([waiting("can-open", 40)]), b: bucket([waiting("cannot-open", 5)]) };
 		const result = project([], { projects: [...projects, unavailable], notificationProjects });
-		expect(result.groups[0]?.entries.map(({ taskId }) => taskId)).toEqual(["cannot-open", "can-open"]);
+		expect(result.columns.review.map(({ taskId }) => taskId)).toEqual(["cannot-open", "can-open"]);
 		expect(result.nextWaitingEntry?.taskId).toBe("can-open");
 		expect(project([], { projects: [unavailable], notificationProjects }).nextWaitingEntry).toBeNull();
 	});
 
-	it("uses the same untitled prompt label as the board and keeps the full excerpt on the entry", () => {
+	it("uses the same untitled prompt label as the board, without exposing its preview", () => {
 		const task = review("task");
 		const promptPreview = "A long prompt ".repeat(13).trim();
 		const notificationProjects = { a: bucket([task], { task: { title: null, promptPreview } }) };
-		expect(project([], { notificationProjects }).groups[2]?.entries[0]).toMatchObject({
+		expect(project([], { notificationProjects }).columns.review[0]).toMatchObject({
 			title: truncateTaskPromptLabel(promptPreview),
-			excerpt: { label: "Original prompt", text: promptPreview },
 		});
 	});
 
@@ -326,14 +322,14 @@ describe("Inbox projection", () => {
 			updatedAt: 2,
 			baseRef: "main",
 		};
-		const active = (cards = [card], id: "review" | "trash" = "review"): InboxProjectionInput["currentBoard"] => ({
+		const active = (cards = [card], id: "review" | "trash" = "review"): AllTasksProjectionInput["currentBoard"] => ({
 			projectId: "a",
 			board: { columns: [{ id, title: "Column", cards }] },
 		});
-		expect(project([task], { currentBoard: active() }).groups[2]?.entries[0]?.title).toBe("Live board prompt");
+		expect(project([task], { currentBoard: active() }).columns.review[0]?.title).toBe("Live board prompt");
 		expect(project([task], { currentBoard: active([], "review") }).attentionCount).toBe(0);
 		expect(project([task], { currentBoard: active([card], "trash") }).attentionCount).toBe(0);
 		expect(project([task], { currentBoard: active([{ ...card, createdAt: 2 }]) }).attentionCount).toBe(0);
-		expect(project([task]).groups[2]?.entries[0]?.title).toBe("task");
+		expect(project([task]).columns.review[0]?.title).toBe("task");
 	});
 });

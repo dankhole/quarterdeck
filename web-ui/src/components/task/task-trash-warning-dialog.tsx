@@ -1,3 +1,4 @@
+import { Trash2 } from "lucide-react";
 import type { ReactElement } from "react";
 import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
 import { AlertDialogDescription } from "@/components/ui/dialog";
@@ -33,8 +34,9 @@ export function TaskTrashWarningDialog({
 		<ConfirmationDialog
 			open={open}
 			title={title}
-			maxWidth="36rem"
+			warning
 			confirmLabel="Move to Trash"
+			confirmIcon={<Trash2 size={13} aria-hidden />}
 			confirmVariant="danger"
 			onCancel={onCancel}
 			onConfirm={onConfirm}
@@ -42,22 +44,18 @@ export function TaskTrashWarningDialog({
 			{warning?.isNonIsolated ? (
 				<>
 					<AlertDialogDescription>
-						{warning.taskTitle} has an active session in the shared project folder.
+						<strong>{warning.taskTitle}</strong> has an active session in the shared project folder. Moving it to
+						Trash stops the session. Restore the task to resume it.
 					</AlertDialogDescription>
-					<p>Moving to Trash will stop this task's session. Restore the task to resume it.</p>
 				</>
-			) : hasChanges ? (
+			) : warning && hasChanges ? (
 				<>
 					<AlertDialogDescription>
-						{warning
-							? `${warning.taskTitle} has ${warning.fileCount} changed file(s).`
-							: "This task has uncommitted changes."}
+						<strong>{warning.taskTitle}</strong> has {warning.fileCount} uncommitted{" "}
+						{warning.fileCount === 1 ? "file" : "files"}. Moving it to Trash stops the agent session. The isolated
+						worktree and its changes are kept, so you can restore the task later.
 					</AlertDialogDescription>
-					<p>
-						Moving to Trash will stop this task's session and keep its worktree, including uncommitted work.
-						Restore the task to resume it in the same worktree.
-					</p>
-					{warning?.worktreeInfo?.path ? (
+					{warning.worktreeInfo?.path ? (
 						<pre className="overflow-auto rounded-md bg-surface-0 p-3 font-mono text-xs text-text-secondary whitespace-pre-wrap">
 							{formatPathForDisplay(warning.worktreeInfo.path)}
 						</pre>

@@ -1,5 +1,6 @@
-import { ExternalLink } from "lucide-react";
+import { Globe } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { TASK_TERMINAL_COMPACT_BUTTON } from "@/components/terminal/task-terminal-tab-chrome";
 import { Button } from "@/components/ui/button";
 import { getRuntimeTrpcClient } from "@/runtime/trpc-client";
 
@@ -70,12 +71,13 @@ export function TaskWorkspacePreviewAction({
 	};
 
 	return (
-		<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+		<div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[11.5px]/[1.5]">
 			{status.status === "ready" ? (
 				<Button
-					variant="default"
+					variant="ghost"
 					size="sm"
-					icon={<ExternalLink size={13} />}
+					className={TASK_TERMINAL_COMPACT_BUTTON}
+					icon={<Globe size={14} />}
 					disabled={opening}
 					onClick={openPreview}
 				>
@@ -87,12 +89,12 @@ export function TaskWorkspacePreviewAction({
 				</span>
 			)}
 			{status.url ? (
-				<span className="min-w-0 truncate font-mono text-text-secondary" title={status.url}>
+				<span className="max-w-40 min-w-0 truncate font-mono text-text-secondary" title={status.url}>
 					{status.url}
 				</span>
 			) : null}
 			{openError ? (
-				<span role="alert" className="text-status-orange">
+				<span role="alert" className="wrap-anywhere text-status-orange">
 					{openError}
 				</span>
 			) : null}

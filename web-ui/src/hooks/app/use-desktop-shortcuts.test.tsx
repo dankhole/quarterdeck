@@ -26,6 +26,7 @@ describe("exclusive native shortcut delivery", () => {
 		newTask: vi.fn(),
 		openProject: vi.fn(),
 		navigate: vi.fn(),
+		openAllTasks: vi.fn(),
 		nextWaitingAgent: vi.fn(),
 		fileFinder: vi.fn(),
 		textSearch: vi.fn(),

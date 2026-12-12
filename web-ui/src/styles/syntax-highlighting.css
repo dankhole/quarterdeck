@@ -21,3 +21,28 @@
 :is(.kb-diff-text, .kb-syntax) :is(.token.operator, .token.punctuation) {
 	color: var(--color-text-secondary);
 }
+
+/* Diff fallback tokens use the same palette and contrast lifts as the editor. */
+.kb-diff-text :is(.token.comment, .token.prolog, .token.doctype, .token.cdata) {
+	color: color-mix(in srgb, var(--editor-syntax-comment, var(--color-text-secondary)) var(--editor-comment-ink-strength, 100%), var(--color-text-primary));
+}
+
+.kb-diff-text :is(.token.keyword, .token.atrule, .token.selector) {
+	color: color-mix(in srgb, var(--editor-syntax-keyword) var(--editor-keyword-ink-strength, 100%), var(--color-text-primary));
+}
+
+.kb-diff-text :is(.token.string, .token.char, .token.inserted) {
+	color: var(--editor-syntax-string);
+}
+
+.kb-diff-text :is(.token.function, .token.class-name) {
+	color: color-mix(in srgb, var(--editor-syntax-function) var(--editor-detail-ink-strength, 100%), var(--color-text-primary));
+}
+
+.kb-diff-text :is(.token.number, .token.boolean, .token.constant) {
+	color: var(--color-readable-status-orange);
+}
+
+.kb-diff-text :is(.token.operator, .token.punctuation) {
+	color: var(--color-text-primary);
+}

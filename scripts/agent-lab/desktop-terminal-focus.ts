@@ -3,6 +3,7 @@ import type { Page } from "playwright-core";
 import type { DesktopLabDriver } from "./desktop-driver";
 import type { DesktopMenuEvaluationModule } from "./desktop-evaluation-types";
 import { readDesktopTaskSession } from "./desktop-session-evidence";
+import { agentTerminalInput } from "./desktop-terminal-locators";
 import { writeJsonAtomic } from "./paths";
 
 // Referenced only inside Playwright's renderer callbacks; the harness runs in Node.
@@ -10,7 +11,7 @@ declare const document: { readonly activeElement: unknown };
 
 /** Test renderer focus, typed menu commands and PTY delivery, not physical accelerators. */
 export async function exerciseWindowsTerminalFocus(page: Page, driver: DesktopLabDriver, taskId: string) {
-	const input = page.getByRole("textbox", { name: "Terminal input", exact: true });
+	const input = agentTerminalInput(page);
 	const settings = page.getByRole("dialog", { name: "Settings", exact: true });
 	const newTask = page.getByRole("dialog", { name: "New task", exact: true });
 	const stateHome = driver.fixture.config.stateHome;

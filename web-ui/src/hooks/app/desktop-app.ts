@@ -19,6 +19,7 @@ export interface DesktopAppHandlers {
 	newTask: () => void;
 	openProject: () => void;
 	navigate: (view: MainViewId) => void;
+	openAllTasks: () => void;
 	nextWaitingAgent: () => void;
 	fileFinder: () => void;
 	textSearch: () => void;
@@ -63,6 +64,7 @@ export function dispatchDesktopAppCommand(
 	else if (command === "file-finder") handlers.fileFinder();
 	else if (command === "text-search") handlers.textSearch();
 	else if (command === "toggle-shell") handlers.toggleShell();
+	else if (command === "inbox") handlers.openAllTasks();
 	else if (command === "next-waiting-agent") handlers.nextWaitingAgent();
 	else handlers.navigate(command === "home" ? "board" : command);
 	return true;
@@ -73,7 +75,7 @@ export function parseDesktopNotificationTarget(event: unknown, generation: strin
 	const parsed = desktopNotificationTargetSchema.safeParse(event);
 	if (!parsed.success || parsed.data.runtimeGeneration !== generation) return null;
 	const { projectId, taskId } = parsed.data;
-	return { projectId, taskId, destination: "terminal" };
+	return { projectId, taskId };
 }
 
 export function deriveDesktopFrontendStatus(

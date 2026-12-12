@@ -3,12 +3,7 @@
 import { describe, expect, it } from "vitest";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
 import { createTestTaskOutstandingInteraction, createTestTaskSessionSummary } from "@/test-utils/task-session-factory";
-import {
-	describeSessionState,
-	getSessionStatusBadgeStyle,
-	getSessionStatusTooltip,
-	isApprovalState,
-} from "./session-status";
+import { describeSessionState, getSessionStatusTooltip, isApprovalState } from "./session-status";
 
 function makeSummary(overrides: Partial<RuntimeTaskSessionSummary> = {}): RuntimeTaskSessionSummary {
 	return createTestTaskSessionSummary({
@@ -121,66 +116,6 @@ describe("describeSessionState", () => {
 
 	it("returns 'Review' for unknown review reason in awaiting_review", () => {
 		expect(describeSessionState(makeSummary({ state: "awaiting_review", reviewReason: null }))).toBe("Review");
-	});
-});
-
-describe("getSessionStatusBadgeStyle", () => {
-	it("returns neutral for null", () => {
-		expect(getSessionStatusBadgeStyle(null)).toBe("neutral");
-	});
-
-	it("returns running for running state", () => {
-		expect(getSessionStatusBadgeStyle(makeSummary({ state: "running" }))).toBe("running");
-	});
-
-	it("returns review (green) for stalled review state", () => {
-		expect(getSessionStatusBadgeStyle(makeSummary({ state: "awaiting_review", reviewReason: "stalled" }))).toBe(
-			"review",
-		);
-	});
-
-	it("returns review for awaiting_review with exit reason", () => {
-		expect(getSessionStatusBadgeStyle(makeSummary({ state: "awaiting_review", reviewReason: "exit" }))).toBe(
-			"review",
-		);
-	});
-
-	it("returns error for awaiting_review with error reason", () => {
-		expect(getSessionStatusBadgeStyle(makeSummary({ state: "awaiting_review", reviewReason: "error" }))).toBe(
-			"error",
-		);
-	});
-
-	it("returns neutral for awaiting_review with interrupted reason", () => {
-		expect(getSessionStatusBadgeStyle(makeSummary({ state: "awaiting_review", reviewReason: "interrupted" }))).toBe(
-			"neutral",
-		);
-	});
-
-	it("returns needs_input for a durable permission interaction", () => {
-		expect(
-			getSessionStatusBadgeStyle(
-				makeSummary({
-					state: "awaiting_review",
-					reviewReason: "hook",
-					outstandingInteraction: createTestTaskOutstandingInteraction({
-						provider: "codex",
-						kind: "permission",
-						requestEventName: "PermissionRequest",
-					}),
-				}),
-			),
-		).toBe("needs_input");
-	});
-
-	it("returns review for non-permission hook", () => {
-		expect(getSessionStatusBadgeStyle(makeSummary({ state: "awaiting_review", reviewReason: "hook" }))).toBe(
-			"review",
-		);
-	});
-
-	it("returns neutral for idle state", () => {
-		expect(getSessionStatusBadgeStyle(makeSummary({ state: "idle" }))).toBe("neutral");
 	});
 });
 

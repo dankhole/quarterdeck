@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { URL } from "node:url";
 import { LanguageDescription, type LanguageSupport } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 import { act } from "react";
@@ -80,6 +82,26 @@ describe.each(["unified", "split", "patch"] as const)("%s lazy review highlighti
 		});
 	}
 
+	if (view === "split") {
+		it("paints unmatched lines with the shared single hatch, without renderer overrides", async () => {
+			await render("unknown.extension", "unchanged context");
+			const columns = [...container.querySelectorAll<HTMLElement>(".kb-diff-split-grid-background-column")];
+			expect(columns.map((column) => column.className)).toEqual([
+				"kb-diff-split-grid-background-column",
+				"kb-diff-split-grid-background-column kb-diff-split-grid-background-column-right",
+			]);
+			for (const column of columns) expect(column.getAttribute("style")).toBeNull();
+			const moduleUrl = import.meta.url;
+			const css = readFileSync(new URL("../../../styles/diff.css", moduleUrl), "utf8");
+			const rule = css.match(/^\.kb-diff-split-grid-background-column\s*\{([^}]+)\}/mu)?.[1];
+			expect(rule).toContain("--diff-stripe: color-mix(in srgb, var(--color-text-tertiary) 11.3%, transparent);");
+			expect(rule).toContain(
+				"background-image: repeating-linear-gradient(135deg, var(--diff-stripe) 0 6px, transparent 6px 12px);",
+			);
+			expect(rule).not.toMatch(/\bbackground(?:-color)?:/u);
+		});
+	}
+
 	function mockPendingLanguages(paths: readonly string[]) {
 		const pending = new Map(paths.map((path) => [path, deferred<LanguageSupport>()]));
 		const descriptions = new Map(
@@ -110,6 +132,16 @@ describe.each(["unified", "split", "patch"] as const)("%s lazy review highlighti
 			await render(path, source);
 			expect(resolve).toHaveBeenCalledWith("", path);
 			expect(container.querySelector(".kb-diff-text .token.string")).not.toBeNull();
+			if (view === "patch") {
+				const added = container.querySelector('.kb-diff-row-added [aria-label="Added"]');
+				const removed = container.querySelector('.kb-diff-row-removed [aria-label="Removed"]');
+				expect(added?.className).toContain("before:content-['+']");
+				expect(removed?.className).toContain("before:content-['−']");
+				expect(
+					added?.closest(".kb-diff-row")?.querySelector(".kb-diff-line-number")?.getAttribute("style"),
+				).toBeNull();
+				expect(container.querySelector(".kb-diff-line-number button")).toBeNull();
+			}
 			const rows = [...container.querySelectorAll(".kb-diff-row")];
 			const text = container.textContent;
 			await act(async () => pending.get(path)!.resolve(supports.get(path)!));
@@ -125,6 +157,17 @@ describe.each(["unified", "split", "patch"] as const)("%s lazy review highlighti
 			}
 		},
 	);
+
+	it("does not force a foreground on changed rows or inline word marks", () => {
+		const moduleUrl = import.meta.url;
+		const css = readFileSync(new URL("../../../styles/diff.css", moduleUrl), "utf8");
+		const rules = [...css.matchAll(/([^{}]+)\{([^{}]+)\}/gu)].filter(([, selector]) =>
+			/kb-diff-(row|segment)-(added|removed)/u.test(selector ?? ""),
+		);
+		expect(rules.length).toBeGreaterThan(0);
+		for (const [, , declarations] of rules) expect(declarations).not.toMatch(/^\s*color\s*:/mu);
+		expect(css).not.toContain("--editor-syntax-strength");
+	});
 
 	it("retains Prism after a grammar load failure and plain text for an unknown path", async () => {
 		const fixture = fixtures[0];

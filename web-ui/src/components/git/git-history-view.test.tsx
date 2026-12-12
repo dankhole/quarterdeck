@@ -159,6 +159,17 @@ describe("GitHistoryView", () => {
 		expect(window.localStorage.getItem(LocalStorageKey.GitHistoryCommitsPanelWidth)).toBe("500");
 	});
 
+	it("keeps commit details mounted below the list in the responsive history region", async () => {
+		await act(async () => root.render(<GitHistoryView projectId="project-1" gitHistory={createGitHistory()} />));
+		const list = container.querySelector('[data-testid="git-commit-list-panel"]');
+		const diff = container.querySelector('[data-testid="git-commit-diff-panel"]');
+		const panes = container.querySelector('[data-testid="git-history-commit-panes"]');
+		expect(list?.parentElement).toBe(panes);
+		expect(diff?.parentElement).toBe(panes);
+		expect(panes?.classList.contains("@max-[881px]/git-history:flex-col")).toBe(true);
+		expect(list?.nextElementSibling?.classList.contains("@max-[881px]/git-history:hidden")).toBe(true);
+	});
+
 	it.each([false, true])("passes folder grouping %s to the landing picker", async (groupBranchesByFolder) => {
 		const commit: RuntimeGitCommit = {
 			hash: "abc123456789",

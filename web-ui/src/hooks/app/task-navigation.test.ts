@@ -4,23 +4,30 @@ import { describe, expect, it } from "vitest";
 import type { BoardCard } from "@/types";
 import {
 	pickNextWaitingAgent,
-	resolveTaskNavigationTarget,
-	resolveTaskReviewDestination,
+	resolveTaskNavigationTarget as resolveTarget,
 	type TaskNavigationContext,
 } from "./task-navigation";
 
 const card: BoardCard = { id: "task", title: null, prompt: "Prompt", baseRef: "main", createdAt: 1, updatedAt: 1 };
-const target = { projectId: "second", taskId: card.id, taskCreatedAt: card.createdAt, destination: "review" as const };
+const target = { projectId: "second", taskId: card.id, taskCreatedAt: card.createdAt };
 const context: TaskNavigationContext = {
 	enabled: true,
 	taskDraftCount: 0,
-	projects: [{ id: "first" }, { id: "second", folderOnly: true }],
+	projects: [{ id: "first" }, { id: "second" }],
 	currentProjectId: "second",
 	navigationProjectId: "second",
 	boardProjectId: "second",
 	isProjectSwitching: false,
 	board: { columns: [{ id: "review", title: "Review", cards: [card] }] },
 };
+
+function resolveTaskNavigationTarget(
+	target: Parameters<typeof resolveTarget>[0],
+	context: TaskNavigationContext,
+	source: Parameters<typeof resolveTarget>[2] = "all-tasks",
+) {
+	return resolveTarget(target, context, source);
+}
 
 describe("resolveTaskNavigationTarget", () => {
 	it("checks connection and drafts before starting a project switch", () => {
@@ -52,7 +59,7 @@ describe("resolveTaskNavigationTarget", () => {
 			resolveTaskNavigationTarget(target, { ...other, navigationProjectId: "second", isProjectSwitching: true }),
 		).toEqual({ kind: "wait" });
 		expect(resolveTaskNavigationTarget(target, { ...context, boardProjectId: "first" })).toEqual({ kind: "wait" });
-		expect(resolveTaskNavigationTarget(target, context)).toEqual({ kind: "task", card, folderOnly: true });
+		expect(resolveTaskNavigationTarget(target, context)).toEqual({ kind: "task", card });
 	});
 
 	it("rejects missing, replaced, and trashed tasks on the hydrated board", () => {
@@ -71,11 +78,7 @@ describe("resolveTaskNavigationTarget", () => {
 
 	it("accepts legacy desktop notifications without task timestamps and retains project-only navigation", () => {
 		expect(
-			resolveTaskNavigationTarget(
-				{ projectId: "second", taskId: card.id, destination: "terminal" },
-				context,
-				"notification",
-			),
+			resolveTaskNavigationTarget({ projectId: "second", taskId: card.id }, context, "notification"),
 		).toMatchObject({ kind: "task" });
 		expect(resolveTaskNavigationTarget({ ...target, taskId: null }, context, "notification")).toEqual({
 			kind: "board",
@@ -99,20 +102,5 @@ describe("pickNextWaitingAgent", () => {
 		// A recycled ID or a matching ID in a different project is not the open task.
 		expect(pickNextWaitingAgent(entries, { ...first, taskCreatedAt: 2 })).toBe(first);
 		expect(pickNextWaitingAgent(entries, { ...first, projectId: "other" })).toBe(first);
-	});
-});
-
-describe("resolveTaskReviewDestination", () => {
-	it("prefers Uncommitted, then Compare, then Terminal", () => {
-		expect(resolveTaskReviewDestination({ changedFiles: 3, hasUnmergedChanges: true }, false)).toBe("uncommitted");
-		expect(resolveTaskReviewDestination({ changedFiles: 0, hasUnmergedChanges: true }, false)).toBe("compare");
-		expect(resolveTaskReviewDestination({ changedFiles: 0, hasUnmergedChanges: false }, false)).toBe("terminal");
-	});
-
-	it("waits for useful information only until the deadline", () => {
-		expect(resolveTaskReviewDestination(null, false)).toBe("wait");
-		expect(resolveTaskReviewDestination(null, true)).toBe("terminal");
-		expect(resolveTaskReviewDestination({ changedFiles: null, hasUnmergedChanges: true }, false)).toBe("wait");
-		expect(resolveTaskReviewDestination({ changedFiles: null, hasUnmergedChanges: true }, true)).toBe("compare");
 	});
 });

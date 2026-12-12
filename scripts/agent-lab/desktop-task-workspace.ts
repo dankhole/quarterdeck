@@ -37,7 +37,8 @@ const timeout = 30_000;
 const taskBoard = (page: Page) => page.getByRole("region", { name: "Task board", exact: true });
 const taskTerminal = (page: Page) => page.getByRole("region", { name: "Task terminal", exact: true });
 const boardTask = (page: Page, taskId: string) => taskBoard(page).locator(`[data-task-id="${taskId}"]`).first();
-const previewButton = (page: Page) => taskTerminal(page).getByRole("button", { name: "Open preview", exact: true });
+const terminalPanel = (page: Page) => taskTerminal(page).getByRole("region", { name: "Task terminals", exact: true });
+const previewButton = (page: Page) => terminalPanel(page).getByRole("button", { name: "Open preview", exact: true });
 
 async function waitFor<T>(label: string, read: () => Promise<T | null>): Promise<T> {
 	const deadline = Date.now() + timeout;
@@ -90,7 +91,9 @@ async function readProject(page: Page, projectId: string) {
 
 async function navigateProject(page: Page, projectId: string): Promise<void> {
 	await withDesktopOnboardingDismissal(page, async () => {
-		await page.getByRole("button", { name: "Home", exact: true }).click();
+		await page.getByRole("button", { name: "Board", exact: true }).click();
+		const projects = page.getByRole("button", { name: "Projects", exact: true, pressed: false });
+		if (await projects.isVisible()) await projects.click();
 		await page.locator(`button[data-project-id="${projectId}"]`).click();
 		await waitFor("selected project", async () => (selectedProjectId(page) === projectId ? true : null));
 		await taskBoard(page).waitFor({ state: "visible" });
@@ -159,10 +162,16 @@ async function launchSavedCommand(page: Page, name: keyof typeof LAB_WORKSPACE_C
 }
 
 async function selectCommandTerminal(page: Page, name: keyof typeof LAB_WORKSPACE_COMMANDS): Promise<void> {
+	const terminal = taskTerminal(page);
+	await terminal.waitFor();
+	const panel = terminalPanel(page);
+	if (!(await panel.isVisible())) {
+		const showPinned = terminal.getByRole("button", { name: "Show task terminals", exact: true });
+		if (await showPinned.isVisible()) await showPinned.click();
+		else await page.getByRole("button", { name: "Open terminal", exact: true }).click();
+	}
 	const label = LAB_WORKSPACE_COMMANDS[name].label;
-	await taskTerminal(page)
-		.getByRole("tab", { name: new RegExp(`^${label}(?:\\s+.+)?$`, "u") })
-		.click();
+	await panel.getByRole("tab", { name: new RegExp(`^${label} — `, "u") }).click();
 }
 
 async function readExternalIntents(driver: DesktopLabDriver) {
@@ -339,7 +348,6 @@ async function assertServerPreserved(page: Page, projectId: string, original: Ta
 }
 
 async function startSyntheticAgent(page: Page, driver: DesktopLabDriver, projectId: string, task: TaskServer) {
-	await taskTerminal(page).getByRole("tab", { name: "Agent", exact: true }).click();
 	await taskTerminal(page).getByRole("button", { name: "Start task", exact: true }).click();
 	const launch = await waitFor("live fake agent alongside task commands", async () => {
 		// The browser-facing state intentionally omits launch-scoped hook observations.
@@ -386,7 +394,7 @@ async function runIsolatedTest(
 		`TEST-PASSED:${task.marker}`,
 		async () => {
 			if (!inGit) return await launchSavedCommand(page, "test");
-			await taskTerminal(page).getByRole("button", { name: "Test", exact: true }).click();
+			await terminalPanel(page).getByRole("button", { name: "Test", exact: true }).click();
 			await page.getByRole("menuitem", { name: LAB_WORKSPACE_COMMANDS.test.label, exact: true }).click();
 		},
 	);
@@ -466,7 +474,7 @@ async function assertPreviewOpenRechecksProof(
 
 async function reviewAlongsideTerminal(page: Page, projectId: string, task: TaskServer, other: TaskServer) {
 	await page.getByRole("button", { name: "Git", exact: true }).click();
-	await page.getByRole("button", { name: "Uncommitted", exact: true }).click();
+	await page.getByRole("tab", { name: "Uncommitted", exact: true }).click();
 	const diff = page.locator('[data-diff-path="example.ts"]');
 	const changedLine = diff.getByText(task.marker, { exact: false }).first();
 	await changedLine.waitFor({ state: "visible" });
@@ -520,7 +528,7 @@ async function capturePinnedWorkspace(page: Page, driver: DesktopLabDriver, task
 }
 
 async function trashTask(page: Page, projectId: string, task: TaskServer): Promise<void> {
-	await page.getByRole("button", { name: "Home", exact: true }).click();
+	await page.getByRole("button", { name: "Board", exact: true }).click();
 	const card = boardTask(page, task.taskId);
 	await card.hover({ position: { x: 4, y: 4 } });
 	await card.getByRole("button", { name: "Move task to trash", exact: true }).click();
@@ -559,7 +567,7 @@ export async function exerciseDesktopTaskWorkspace(
 	if (selectedProjectId(page) !== projectId) await navigateProject(page, projectId);
 	const primary = await saveTask(page, projectId, "A");
 	const first = await startTaskServer(page, driver, projectId, primary);
-	await page.getByRole("button", { name: "Home", exact: true }).click();
+	await page.getByRole("button", { name: "Board", exact: true }).click();
 	const sibling = await saveTask(page, projectId, "B");
 	const second = await startTaskServer(page, driver, projectId, sibling);
 	await driver.inspect("task-workspace-listeners");
@@ -602,7 +610,7 @@ export async function exerciseDesktopTaskWorkspace(
 		.waitFor({ state: "visible" });
 	await driver.inspect("task-workspace-diff-and-terminal");
 	await capturePinnedWorkspace(page, driver, first);
-	await page.getByRole("button", { name: "Home", exact: true }).click();
+	await page.getByRole("button", { name: "Board", exact: true }).click();
 	const secondReplay = await expectTerminalReplay(page, projectId, second, async () => {
 		await openTask(page, second.taskId);
 		await selectCommandTerminal(page, "run");

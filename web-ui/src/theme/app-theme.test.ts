@@ -30,6 +30,14 @@ describe("app theme", () => {
 		expect(document.documentElement.dataset.theme).toBe(expected);
 	});
 
+	it("migrates a persisted Quarterdeck Grey theme to Quarterdeck", () => {
+		window.localStorage.setItem(STORAGE_KEY, "quarterdeck-grey");
+		initializeAppTheme();
+		expect(getAppTheme()).toBe("quarterdeck");
+		expect(document.documentElement.dataset.theme).toBe("quarterdeck");
+		expect(window.localStorage.getItem(STORAGE_KEY)).toBe("quarterdeck");
+	});
+
 	it("starts with Quarterdeck when obtaining local storage fails", () => {
 		vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
 			throw new DOMException("Storage blocked", "SecurityError");

@@ -12,6 +12,7 @@ import {
 	retireFileEditorScopes,
 } from "@/hooks/git/file-editor-cache";
 import type { RuntimeConflictFile } from "@/runtime/types";
+import { LocalStorageKey } from "@/storage/local-storage-store";
 import { ConflictResultEditor } from "./conflict-result-editor";
 
 const query = vi.hoisted(() => vi.fn());
@@ -103,6 +104,42 @@ describe("conflict result workspace", () => {
 			expect(editor.dataset.path).toBe("styles/theme.scss");
 			expect(editor.dataset.language).toBe("");
 		}
+	});
+
+	it("shows Markdown conflict markers literally even when Markdown preview is enabled", async () => {
+		const markers = "# Release notes\n\n<<<<<<< HEAD\nOurs\n=======\nTheirs\n>>>>>>> topic\n";
+		window.localStorage.setItem(LocalStorageKey.FileBrowserMarkdownPreview, "true");
+		try {
+			query.mockResolvedValue({ ...content(markers, "conflict-hash"), language: "markdown" });
+			await render({ ...file, path: "notes.md" });
+			const result = host.querySelector<HTMLElement>("[data-conflict-result]");
+			const editor = result?.querySelector<HTMLTextAreaElement>('textarea[aria-label="Result"]');
+			expect(editor?.value).toBe(markers);
+			expect(editor?.readOnly).toBe(false);
+			expect(result?.querySelector(".kb-markdown-rendered, h1, blockquote")).toBeNull();
+			await act(async () => {
+				button("Editor actions").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+			});
+			const menu = document.querySelector('[role="menu"]');
+			expect(menu?.textContent).toContain("Reload file");
+			expect(menu?.textContent).not.toMatch(/Show source|Preview markdown/);
+			expect(window.localStorage.getItem(LocalStorageKey.FileBrowserMarkdownPreview)).toBe("true");
+		} finally {
+			window.localStorage.removeItem(LocalStorageKey.FileBrowserMarkdownPreview);
+		}
+	});
+
+	it("switches preview sources with an accessible edge instead of a competing primary action", async () => {
+		await render();
+		const source = button("Ours → Theirs");
+		expect(source.getAttribute("aria-pressed")).toBe("true");
+		expect(source.classList.contains("aria-pressed:border-accent")).toBe(true);
+		expect(source.classList.contains("bg-action-primary")).toBe(false);
+		await click("Base");
+		expect(button("Base").getAttribute("aria-pressed")).toBe("true");
+		expect(source.getAttribute("aria-pressed")).toBe("false");
+		expect(host.querySelector("[data-conflict-source]")?.getAttribute("data-conflict-source")).toBe("base");
+		expect(button("Stage & Mark Resolved").classList.contains("bg-action-primary")).toBe(true);
 	});
 
 	it("stages binary sources through Git even when the current worktree result is text", async () => {

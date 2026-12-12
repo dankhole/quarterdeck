@@ -1147,14 +1147,10 @@ describe("useProjectSync", () => {
 						isProjectSwitching: false,
 						boardProjectId: snapshot.authoritativeBoardProjectId,
 						board: snapshot.board,
-						selectedCard: null,
-						worktreeProjectId: null,
-						worktreeSnapshot: null,
 						selectProject: vi.fn(),
 						selectTask,
 						openBoard: vi.fn(),
 						openTerminal,
-						openGitReview: vi.fn(),
 					});
 					return null;
 				}
@@ -1178,8 +1174,8 @@ describe("useProjectSync", () => {
 				await act(async () => root.render(<Harness connected />));
 				await act(async () => {
 					store.setPending({
-						target: { projectId, taskId, taskCreatedAt: 1, destination: "terminal" },
-						source: "inbox",
+						target: { projectId, taskId, taskCreatedAt: 1 },
+						source: "all-tasks",
 					});
 				});
 				expect(selectTask).not.toHaveBeenCalled();
@@ -1187,7 +1183,7 @@ describe("useProjectSync", () => {
 				await act(async () => vi.advanceTimersByTimeAsync(3_000));
 				expect(fetchProjectStateMock.mock.calls).toEqual([[projectId], [projectId]]);
 				expect(selectTask).toHaveBeenCalledExactlyOnceWith(taskId);
-				expect(openTerminal).toHaveBeenCalledExactlyOnceWith(taskId);
+				expect(openTerminal).toHaveBeenCalledExactlyOnceWith(taskId, "all-tasks");
 				expect(store.getPending()).toBeNull();
 			} finally {
 				vi.useRealTimers();

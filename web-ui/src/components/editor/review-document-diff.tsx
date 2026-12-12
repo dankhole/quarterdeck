@@ -79,18 +79,18 @@ export function ReviewDocumentDiff({
 	return (
 		<div data-review-document={document.key} data-readonly="true">
 			{document.oldPath && document.newPath && document.oldPath !== document.newPath ? (
-				<div className="px-3 py-2 text-xs text-text-tertiary">
-					Renamed from <code>{document.oldPath}</code>
+				<div className="px-3 py-2 text-xs kb-meta-text">
+					Renamed from <code className="kb-search-code font-mono text-text-primary">{document.oldPath}</code>
 				</div>
 			) : null}
 			{content.kind === "binary" ? (
-				<div className="p-3 text-xs text-text-tertiary">Binary file</div>
+				<div className="p-3 text-xs kb-meta-text">Binary file</div>
 			) : content.kind === "loading" ? (
-				<div role="status" className="p-3 text-xs text-text-tertiary">
+				<div role="status" className="p-3 text-xs kb-meta-text">
 					Loading diff…
 				</div>
 			) : content.kind === "unavailable" ? (
-				<div role="status" className="p-3 text-xs text-text-tertiary">
+				<div role="status" className="p-3 text-xs kb-meta-text">
 					{content.message ?? "No textual diff available."}
 				</div>
 			) : interactiveDiff ? (
@@ -108,7 +108,7 @@ export function ReviewDocumentDiff({
 			) : rows?.length ? (
 				<ReadOnlyUnifiedDiff key={document.key} path={path} rows={rows} />
 			) : (
-				<div className="p-3 text-xs text-text-tertiary">No textual diff available.</div>
+				<div className="p-3 text-xs kb-meta-text">No textual diff available.</div>
 			)}
 		</div>
 	);

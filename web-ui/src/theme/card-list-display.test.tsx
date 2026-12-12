@@ -1,0 +1,138 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CARD_LIST_DISPLAY_STORAGE_KEY, setCardListDisplay, useCardListDisplay } from "@/theme/card-list-display";
+
+const defaults = {
+	showLinesChanged: true,
+	showAgent: false,
+	showStatusIcons: true,
+	showNewResultNotifications: true,
+	tintCardsByTask: true,
+	recessedCardText: false,
+	wrapLongTitles: true,
+	showProjectLocation: false,
+	codeFontForNames: true,
+	showDiagnosticsButton: true,
+	showUsageButton: true,
+	projectActivityPlacement: "beside",
+};
+
+function Snapshot(): React.ReactElement {
+	return <output>{JSON.stringify(useCardListDisplay())}</output>;
+}
+
+describe("card and list display preferences", () => {
+	let container: HTMLDivElement;
+	let root: Root;
+
+	beforeEach(() => {
+		vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+		window.localStorage.clear();
+		container = document.createElement("div");
+		root = createRoot(container);
+	});
+
+	afterEach(() => {
+		act(() => root.unmount());
+		vi.restoreAllMocks();
+		vi.unstubAllGlobals();
+	});
+
+	function mount(): void {
+		act(() => root.render(<Snapshot />));
+	}
+
+	function expectDisplay(display: typeof defaults): void {
+		expect(container.textContent).toBe(JSON.stringify(display));
+	}
+
+	it("uses the default display when local storage is unavailable", () => {
+		vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
+			throw new Error("Storage is unavailable");
+		});
+		mount();
+		expectDisplay(defaults);
+		expect(setCardListDisplay("showAgent", false)).toBe(false);
+	});
+
+	it("uses the default display when nothing is stored or when the stored value is malformed", () => {
+		mount();
+		expectDisplay(defaults);
+		window.localStorage.setItem(CARD_LIST_DISPLAY_STORAGE_KEY, "broken json");
+		act(() =>
+			window.dispatchEvent(
+				new StorageEvent("storage", {
+					key: CARD_LIST_DISPLAY_STORAGE_KEY,
+					storageArea: window.localStorage,
+				}),
+			),
+		);
+		expectDisplay(defaults);
+	});
+
+	it("reads saved options on mount and persists a toggle without resetting other options", () => {
+		window.localStorage.setItem(
+			CARD_LIST_DISPLAY_STORAGE_KEY,
+			JSON.stringify({
+				showAgent: true,
+				showProjectLocation: true,
+				showStatusIcons: false,
+				showNewResultNotifications: false,
+				tintCardsByTask: false,
+				recessedCardText: true,
+			}),
+		);
+		mount();
+		const saved = {
+			...defaults,
+			showAgent: true,
+			showProjectLocation: true,
+			showStatusIcons: false,
+			showNewResultNotifications: false,
+			tintCardsByTask: false,
+			recessedCardText: true,
+		};
+		expectDisplay(saved);
+		act(() => expect(setCardListDisplay("projectActivityPlacement", "below")).toBe(true));
+		const next = { ...saved, projectActivityPlacement: "below" };
+		expectDisplay(next);
+		expect(JSON.parse(window.localStorage.getItem(CARD_LIST_DISPLAY_STORAGE_KEY) ?? "")).toEqual(next);
+	});
+
+	it("keeps the current value when a write fails", () => {
+		mount();
+		vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+			throw new Error("Storage is full");
+		});
+		expect(setCardListDisplay("showLinesChanged", false)).toBe(false);
+		expectDisplay(defaults);
+	});
+
+	it("reads the latest local storage values on another window's write or clear", () => {
+		mount();
+		window.localStorage.setItem(CARD_LIST_DISPLAY_STORAGE_KEY, JSON.stringify({ showLinesChanged: false }));
+		act(() =>
+			window.dispatchEvent(
+				new StorageEvent("storage", {
+					key: CARD_LIST_DISPLAY_STORAGE_KEY,
+					storageArea: window.sessionStorage,
+				}),
+			),
+		);
+		expectDisplay(defaults);
+		act(() =>
+			window.dispatchEvent(
+				new StorageEvent("storage", {
+					key: CARD_LIST_DISPLAY_STORAGE_KEY,
+					newValue: '{"showAgent":false}', // Out of date by the time the event arrives.
+					storageArea: window.localStorage,
+				}),
+			),
+		);
+		expectDisplay({ ...defaults, showLinesChanged: false });
+		window.localStorage.clear();
+		act(() => window.dispatchEvent(new StorageEvent("storage", { storageArea: window.localStorage })));
+		expectDisplay(defaults);
+	});
+});

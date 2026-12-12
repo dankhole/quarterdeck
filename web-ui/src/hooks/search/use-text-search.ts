@@ -2,13 +2,11 @@ import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { getRuntimeTrpcClient } from "@/runtime/trpc-client.js";
-import type { RuntimeWorkdirTextSearchFile } from "@/runtime/types";
+import type { RuntimeWorkdirTextSearchFile, RuntimeWorkdirTextSearchMatch } from "@/runtime/types";
 import type { WorkdirSearchScope } from "./search-scope";
 
-export interface FlatMatch {
+export interface FlatMatch extends RuntimeWorkdirTextSearchMatch {
 	path: string;
-	line: number;
-	content: string;
 }
 
 export interface UseTextSearchResult {
@@ -81,7 +79,7 @@ export function useTextSearch({ projectId, searchScope, onSelect }: UseTextSearc
 		const flat: FlatMatch[] = [];
 		for (const file of results) {
 			for (const match of file.matches) {
-				flat.push({ path: file.path, line: match.line, content: match.content });
+				flat.push({ path: file.path, ...match });
 			}
 		}
 		return flat;

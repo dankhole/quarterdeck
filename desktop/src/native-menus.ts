@@ -133,11 +133,11 @@ export function desktopMenuTemplate(actions: DesktopMenuActions): MenuItemConstr
 				...(markdown
 					? [{ id: "desktop.showBoard", label: "Show Quarterdeck Board", click: markdown.showBoard }]
 					: []),
-				command("desktop.inbox", "Inbox", "inbox"),
+				command("desktop.inbox", "All tasks", "inbox"),
 				command("desktop.home", "Board", "home"),
 				command("desktop.files", "Files", "files"),
 				command("desktop.git", "Git", "git"),
-				command("desktop.terminal", "Task Terminal", "terminal"),
+				command("desktop.terminal", "Agent Terminal", "terminal"),
 				command("desktop.nextWaitingAgent", "Next Waiting Agent", "next-waiting-agent", "Cmd+Shift+J"),
 				{ type: "separator" },
 				command("desktop.toggleShell", "Toggle Shell", "toggle-shell"),

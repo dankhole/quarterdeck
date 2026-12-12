@@ -1,6 +1,6 @@
-import { MessageSquare, X } from "lucide-react";
+import { MessageSquare, Pencil, Trash2, X } from "lucide-react";
 import { createContext, type RefObject, useContext, useEffect, useLayoutEffect, useRef } from "react";
-
+import { REPOSITORY_SMALL_ICON_BUTTON_CLASS } from "@/components/git/repository-toolbar-styles";
 import { buildUnifiedDiffRows, type UnifiedDiffRow } from "@/components/shared/diff-renderer";
 import { Button } from "@/components/ui/button";
 import { buildFileTree } from "@/utils/file-tree";
@@ -210,7 +210,7 @@ export function DiffLineGutter({
 	onDeleteComment?: () => void;
 }): React.ReactElement {
 	return (
-		<span className="kb-diff-line-number" style={{ color: "var(--color-text-tertiary)" }}>
+		<span className="kb-diff-line-number">
 			<span className="kb-diff-line-number-text">{lineNumber ?? ""}</span>
 			{lineNumber != null && canComment ? (
 				<span
@@ -317,7 +317,7 @@ export function InlineComment({
 						}}
 						placeholder="Add a comment..."
 						rows={3}
-						className="max-h-80 min-h-18 w-full resize-y rounded-md border border-border bg-surface-2 p-3 text-xs text-text-primary placeholder:text-text-tertiary focus:border-border-focus focus:outline-none"
+						className="max-h-80 min-h-18 w-full resize-y rounded-md border border-border bg-surface-2 p-3 text-xs text-text-primary placeholder:text-text-secondary focus:border-border-focus focus:outline-none"
 					/>
 					<div className="mt-2 flex gap-2">
 						<Button size="sm" onClick={save} disabled={!comment.comment.trim()}>
@@ -329,17 +329,37 @@ export function InlineComment({
 					</div>
 				</>
 			) : (
-				<div className="rounded-md border border-border bg-surface-2 p-3 text-xs">
-					<div className="mb-2 flex items-center gap-2 text-text-secondary">
-						<span className="flex-1">Unsent</span>
-						<Button ref={editButtonRef} size="sm" variant="ghost" onClick={onEdit}>
-							Edit
-						</Button>
-						<Button size="sm" variant="ghost" onClick={onDelete}>
-							Delete
-						</Button>
+				<div className="@container/comment mx-1.5 my-0.5 rounded-lg border border-border-bright bg-surface-1 text-[13px] leading-normal">
+					<div className="flex items-center gap-1 pl-2.5 pr-1.5 pt-1.5 text-xs text-text-secondary @[260px]/comment:gap-2">
+						<strong className="text-text-primary">You</strong>
+						<span className="hidden whitespace-nowrap @[260px]/comment:inline">on line {comment.lineNumber}</span>
+						<span className="rounded-sm border border-border-bright px-1.5 text-[11.5px] font-medium">
+							Unsent
+						</span>
+						<div className="flex-1" />
+						<button
+							type="button"
+							ref={editButtonRef}
+							className={REPOSITORY_SMALL_ICON_BUTTON_CLASS}
+							aria-label="Edit"
+							title="Edit comment"
+							onClick={onEdit}
+						>
+							<Pencil size={12} aria-hidden />
+							<span className="sr-only">Edit</span>
+						</button>
+						<button
+							type="button"
+							className={REPOSITORY_SMALL_ICON_BUTTON_CLASS}
+							aria-label="Delete"
+							title="Delete comment"
+							onClick={onDelete}
+						>
+							<Trash2 size={12} aria-hidden />
+							<span className="sr-only">Delete</span>
+						</button>
 					</div>
-					<p className="whitespace-pre-wrap break-words text-text-primary">{comment.comment}</p>
+					<p className="mt-1 whitespace-pre-wrap wrap-anywhere px-2.5 pb-2 text-text-primary">{comment.comment}</p>
 				</div>
 			)}
 		</div>

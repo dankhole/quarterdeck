@@ -163,6 +163,37 @@ describe("TerminalViewport pending autofocus", () => {
 		expect(focus).toHaveBeenCalledOnce();
 	});
 
+	it("cancels pending autofocus when the open viewer yields focus to another surface", async () => {
+		show();
+		show(false);
+		await reveal();
+		expect(focus).not.toHaveBeenCalled();
+	});
+
+	it("does not reveal or scroll an already-visible restored viewer when its autofocus changes", async () => {
+		const scrollToBottom = vi.spyOn(Terminal.prototype, "scrollToBottom").mockImplementation(() => {});
+		openRenderer();
+		show(true, true);
+		await advanceFrame();
+		await advanceFrame();
+		expect(host.style.visibility).toBe("visible");
+		expect(scrollToBottom).toHaveBeenCalled();
+		scrollToBottom.mockClear();
+
+		show(false, true);
+		show(true, true);
+		expect(frames.size).toBe(0);
+		expect(scrollToBottom).not.toHaveBeenCalled();
+		expect(focus).toHaveBeenCalledOnce();
+
+		viewport.hide();
+		show(true, true);
+		expect(scrollToBottom).toHaveBeenCalled();
+		await advanceFrame();
+		await advanceFrame();
+		expect(focus).toHaveBeenCalledTimes(2);
+	});
+
 	it("does not add autofocus after activation without it", async () => {
 		show(false);
 		show(true);

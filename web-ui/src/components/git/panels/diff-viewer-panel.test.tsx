@@ -658,7 +658,7 @@ describe("DiffViewerPanel", () => {
 			),
 		);
 		expect(container.textContent).toContain("2 comments across 2 files");
-		expect(container.querySelector(".kb-diff-comments-footer")?.textContent).not.toContain("Add");
+		expect(container.querySelector('[role="group"][aria-label="Review comments"]')?.textContent).not.toContain("Add");
 		await type("Latest editor text");
 		await click("Send all comments");
 		expect(send).toHaveBeenCalledTimes(1);

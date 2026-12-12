@@ -4,6 +4,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { Terminal } from "@xterm/xterm";
 import { estimateTaskSessionGeometry } from "@/runtime/task-session-geometry";
 import type { RuntimeAgentId, RuntimeTerminalWsClientMessage } from "@/runtime/types";
+import { fitTerminalToContainer } from "@/terminal/fit-terminal-to-container";
 import { SlotDomHost } from "@/terminal/slot-dom-host";
 import { SlotRenderer } from "@/terminal/slot-renderer";
 import { SlotResizeManager } from "@/terminal/slot-resize-manager";
@@ -78,10 +79,17 @@ export class TerminalViewport {
 		});
 		this.renderer = this.createRenderer();
 		this.resizer = this.createResizeManager();
+		let constructing = true;
 		this.renderer.openWhenFontsReady(() => {
 			this.rendererOpened = true;
+			// A resize may have been skipped while xterm was still waiting to measure its
+			// cells. When fonts are already loaded this runs synchronously, before any
+			// container is observed and before the owning controller has wired the session
+			// callbacks the resizer reads, so there is nothing to redo yet.
+			if (!constructing) this.resizer.request();
 			this.focusAfterReveal();
 		});
+		constructing = false;
 	}
 
 	get visibleContainer(): HTMLDivElement | null {
@@ -293,7 +301,7 @@ export class TerminalViewport {
 			return;
 		}
 		const { hadPreviousStage } = this.domHost.attachToStageContainer(container);
-		this.fitAddon.fit();
+		fitTerminalToContainer(this.terminal, this.fitAddon, container);
 		log.debug(`slot ${this.slotId} staged`, {
 			reparent: hadPreviousStage,
 			cols: this.terminal.cols,
@@ -313,8 +321,11 @@ export class TerminalViewport {
 			this.hide();
 			return;
 		}
-		this.terminal.refresh(0, this.terminal.rows - 1);
 		this.autoFocus.setVisible(true, options.autoFocus === true);
+		// The dock can change focus eligibility while this viewer is already
+		// open. Keep its current scrollback position instead of revealing it again.
+		if (this.visibleContainer !== null && this.visibleContainer === this.stageContainer) return;
+		this.terminal.refresh(0, this.terminal.rows - 1);
 		this.domHost.markVisible();
 		if (this.stageContainer) {
 			this.resizer.observe(this.stageContainer);
