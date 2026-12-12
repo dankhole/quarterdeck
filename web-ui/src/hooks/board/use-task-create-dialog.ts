@@ -25,6 +25,7 @@ interface CreateTaskOptions {
 
 interface UseTaskCreateDialogInput {
 	open: boolean;
+	canSubmit?: boolean;
 	prompt: string;
 	onPromptChange: (value: string) => void;
 	onImagesChange: Dispatch<SetStateAction<TaskImage[]>>;
@@ -60,6 +61,7 @@ interface UseTaskCreateDialogResult {
 
 export function useTaskCreateDialog({
 	open,
+	canSubmit = true,
 	prompt,
 	onPromptChange,
 	onImagesChange,
@@ -128,9 +130,10 @@ export function useTaskCreateDialog({
 	}, [onPromptChange, taskPrompts]);
 
 	const handleCreateSingle = useCallback(() => {
+		if (!canSubmit) return;
 		const createdTaskId = onCreate({ keepDialogOpen: createMore });
 		resetAfterSuccessfulCreate(createdTaskId ? 1 : 0);
-	}, [createMore, onCreate, resetAfterSuccessfulCreate]);
+	}, [canSubmit, createMore, onCreate, resetAfterSuccessfulCreate]);
 
 	const handleCreateAndStartSingle = useCallback(() => {
 		const createdTaskId = onCreateAndStart?.({ keepDialogOpen: createMore });
@@ -144,6 +147,7 @@ export function useTaskCreateDialog({
 
 	const handleRunSingleStartAction = useCallback(
 		(action: TaskCreateStartAction) => {
+			if (!canSubmit) return;
 			setStoredPrimaryStartAction(action);
 			if (action === "start_and_open") {
 				handleCreateStartAndOpenSingle();
@@ -151,16 +155,16 @@ export function useTaskCreateDialog({
 			}
 			handleCreateAndStartSingle();
 		},
-		[handleCreateAndStartSingle, handleCreateStartAndOpenSingle, setStoredPrimaryStartAction],
+		[canSubmit, handleCreateAndStartSingle, handleCreateStartAndOpenSingle, setStoredPrimaryStartAction],
 	);
 
 	const handleCreateAll = useCallback(() => {
-		if (validTaskPrompts.length === 0) {
+		if (!canSubmit || validTaskPrompts.length === 0) {
 			return;
 		}
 		const createdTaskIds = onCreateMultiple(validTaskPrompts, { keepDialogOpen: createMore });
 		resetAfterSuccessfulCreate(createdTaskIds.length);
-	}, [createMore, onCreateMultiple, resetAfterSuccessfulCreate, validTaskPrompts]);
+	}, [canSubmit, createMore, onCreateMultiple, resetAfterSuccessfulCreate, validTaskPrompts]);
 
 	useHotkeys(
 		"mod+enter, mod+shift+enter, mod+alt+enter",

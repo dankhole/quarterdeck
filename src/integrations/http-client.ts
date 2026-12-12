@@ -163,7 +163,8 @@ export class IntegrationHttpClient {
 	}
 
 	private pruneBudget(state: OriginState, now: number): void {
-		while (state.automaticStarts.length && state.automaticStarts[0] <= now - 60_000) state.automaticStarts.shift();
+		while (state.automaticStarts.length && (state.automaticStarts[0] ?? Number.POSITIVE_INFINITY) <= now - 60_000)
+			state.automaticStarts.shift();
 	}
 
 	isDeferred(origin: string, automatic: boolean): boolean {

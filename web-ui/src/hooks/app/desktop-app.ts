@@ -4,6 +4,7 @@ import type { RuntimeProjectNotificationStateMap } from "@/runtime/runtime-notif
 import type {
 	DesktopAppCommand,
 	DesktopFrontendStatus,
+	DesktopNotificationNavigation,
 	DesktopQuitPreflightResponse,
 } from "../../../../src/shared/desktop-bridge-contract";
 import {
@@ -11,7 +12,6 @@ import {
 	desktopNotificationTargetSchema,
 	desktopQuitPreflightRequestSchema,
 } from "../../../../src/shared/desktop-bridge-contract";
-import type { TaskNavigationTarget } from "./task-navigation";
 
 export interface DesktopAppHandlers {
 	settings: () => void;
@@ -70,10 +70,14 @@ export function dispatchDesktopAppCommand(
 	return true;
 }
 
-/** Validate the native envelope, then hand an ordinary task-navigation intent to the shell. */
-export function parseDesktopNotificationTarget(event: unknown, generation: string): TaskNavigationTarget | null {
+/** Validate the native envelope before passing its navigation intent to the shell. */
+export function parseDesktopNotificationTarget(
+	event: unknown,
+	generation: string,
+): DesktopNotificationNavigation | null {
 	const parsed = desktopNotificationTargetSchema.safeParse(event);
 	if (!parsed.success || parsed.data.runtimeGeneration !== generation) return null;
+	if ("work" in parsed.data) return { work: parsed.data.work };
 	const { projectId, taskId } = parsed.data;
 	return { projectId, taskId };
 }

@@ -11,6 +11,10 @@ import type {
 	RuntimeStateStreamMessage,
 	RuntimeTaskSessionSummary,
 } from "../../../src/core";
+import type {
+	RuntimeStateStreamWorkNotificationMessage,
+	RuntimeWorkNotification,
+} from "../../../src/core/api/notification-presentation";
 import type { RuntimeNotificationTaskCard } from "../../../src/core/api/streams";
 import type { RuntimeDiagnostics } from "../../../src/diagnostics";
 import { lockedFileSystem } from "../../../src/fs/locked-file-system";
@@ -76,13 +80,15 @@ interface TestRuntimeClient {
 	terminate: () => void;
 }
 
-function createRuntimeClient(): { client: TestRuntimeClient; messages: RuntimeStateStreamMessage[] } {
-	const messages: RuntimeStateStreamMessage[] = [];
+type TestRuntimeMessage = RuntimeStateStreamMessage | RuntimeStateStreamWorkNotificationMessage;
+
+function createRuntimeClient(): { client: TestRuntimeClient; messages: TestRuntimeMessage[] } {
+	const messages: TestRuntimeMessage[] = [];
 	return {
 		client: {
 			readyState: 1,
 			send: (payload) => {
-				messages.push(JSON.parse(payload) as RuntimeStateStreamMessage);
+				messages.push(JSON.parse(payload) as TestRuntimeMessage);
 			},
 			terminate: vi.fn(),
 		},
@@ -245,6 +251,20 @@ describe("RuntimeStateHub", () => {
 				),
 			);
 			expect(first.messages.at(-1)).toMatchObject({ type: "notification_presentation", granted: true });
+			const renderer = createRuntimeClient();
+			internals.clients.registerGlobalClient(renderer.client);
+			const event: RuntimeWorkNotification = {
+				eventId: "1".repeat(64),
+				kind: "direct_ask",
+				target: { profileId: "work-profile", itemId: "item" },
+			};
+			hub.publishWorkNotification(event);
+			hub.publishWorkNotification(event);
+			expect(first.messages.filter(({ type }) => type === "work_notification")).toEqual([
+				{ type: "work_notification", event },
+			]);
+			expect(second.messages.some(({ type }) => type === "work_notification")).toBe(false);
+			expect(renderer.messages.some(({ type }) => type === "work_notification")).toBe(false);
 			first.client.close();
 			const released = second.messages.at(-1);
 			if (released?.type !== "notification_presentation") throw new Error("Expected lease release");
@@ -260,6 +280,13 @@ describe("RuntimeStateHub", () => {
 				),
 			);
 			expect(second.messages.at(-1)).toMatchObject({ type: "notification_presentation", granted: true });
+			// Reacquiring the lease doesn't replay already delivered events.
+			hub.publishWorkNotification(event);
+			const next = { ...event, eventId: "2".repeat(64) };
+			hub.publishWorkNotification(next);
+			expect(second.messages.filter(({ type }) => type === "work_notification")).toEqual([
+				{ type: "work_notification", event: next },
+			]);
 			hub.broadcastLogLevel("warn");
 			expect(second.messages.at(-1)).toMatchObject({ type: "notification_preferences" });
 			second.emitter.emit(

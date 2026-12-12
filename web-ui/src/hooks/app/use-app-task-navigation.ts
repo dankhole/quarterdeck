@@ -1,4 +1,4 @@
-import { hasTaskSessionEvidence, sessionSummaryMatchesTask } from "@runtime-contract";
+import { hasTaskSessionEvidence, sessionSummaryMatchesTask, type WorkNotificationTarget } from "@runtime-contract";
 import { useCallback, useRef } from "react";
 import { showAppToast } from "@/components/app-toaster";
 import type { AllTasksEntry } from "@/hooks/inbox/all-tasks-projection";
@@ -35,6 +35,7 @@ interface UseAppTaskNavigationInput {
 	handleOpenTaskTerminal: (taskId: string, source: TaskNavigationSource) => void;
 	handleToggleFileFinder: () => void;
 	handleToggleTextSearch: () => void;
+	onOpenWorkItem: (target: WorkNotificationTarget) => void;
 }
 
 export function useAppTaskNavigation({
@@ -44,6 +45,7 @@ export function useAppTaskNavigation({
 	handleOpenTaskTerminal,
 	handleToggleFileFinder,
 	handleToggleTextSearch,
+	onOpenWorkItem,
 }: UseAppTaskNavigationInput): {
 	isDesktopTransitionFrozen: boolean;
 	handleOpenAllTasksEntry: (entry: AllTasksEntry) => void;
@@ -110,7 +112,9 @@ export function useAppTaskNavigation({
 		onboarding,
 		currentProjectId,
 		onNotificationTarget: (target) => {
-			requestTaskNavigation(target, "notification");
+			if ("work" in target) {
+				if (taskDraftCount === 0) onOpenWorkItem(target.work);
+			} else requestTaskNavigation(target, "notification");
 		},
 		onTransitionSealed: taskNavigation.cancel,
 		runtimeConnected,

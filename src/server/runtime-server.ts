@@ -30,6 +30,7 @@ import {
 	shouldRejectLegacyRuntimeStreamClient,
 	TaskResourceOperationCoordinator,
 } from "../core";
+import { getRuntimeHomePath } from "../core/runtime-state-home.js";
 import { handleDiagnosticsHttpRequest, type RuntimeDiagnostics } from "../diagnostics";
 import {
 	ClaudeStructuredOwnerRegistry,
@@ -74,6 +75,7 @@ import { createCodeNavigationApi } from "../trpc/code-navigation-api";
 import { applyRuntimeMutationEffects, createTaskTitleUpdatedEffects } from "../trpc/runtime-mutation-effects";
 import { CodexAccountQuotaService } from "../usage/codex-account-quota";
 import { PiUsageStore } from "../usage/pi-usage-store";
+import { createRuntimeWorkService } from "../work/work-components.js";
 import { getWebUiDir, normalizeRequestPath, readAsset } from "./assets";
 import { createAutomaticTaskTitlePostCommitListener } from "./automatic-task-title-scheduler";
 import { createClaudeTaskTitleMonitor } from "./claude-task-title-monitor";
@@ -320,6 +322,24 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				}),
 		});
 		startupPreparation.push(() => integrationStatuses.dispose(false));
+		const workApi = createRuntimeWorkService({
+			stateHome: getRuntimeHomePath(),
+			publishNotification: deps.runtimeStateHub.publishWorkNotification,
+			resolveProjectPath: async (projectId) => (await loadProjectScopeById(projectId))?.repoPath ?? null,
+			listProjectTasks: async (projectId) => {
+				if (!(await loadProjectScopeById(projectId))) return null;
+				const board = await loadProjectBoardById(projectId);
+				return new Map(
+					board.columns.flatMap((column) => column.cards.map((card) => [card.id, card.createdAt] as const)),
+				);
+			},
+		});
+		startupPreparation.push(() => workApi.close(false));
+		const disposeWorkDiagnostics = deps.diagnostics.registerSnapshotProvider({
+			name: "work",
+			capture: (scope) => (scope.projectId === null ? workApi.getDiagnosticsSnapshot() : null),
+		});
+		startupCleanup.push(disposeWorkDiagnostics);
 		const disposeCodeNavigationDiagnostics = deps.diagnostics.registerSnapshotProvider({
 			name: "code_navigation",
 			capture: (scope) => codeNavigation.getSnapshot(scope.projectId ?? undefined),
@@ -515,6 +535,9 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				deps.projectRegistry.suspendProjectObservation(projectId);
 				const publicationsDrained = deps.projectStatePublications?.drainProject(projectId);
 				await codeNavigation.stopProject(projectId);
+				await workApi
+					.clearProjectRoutes(projectId)
+					.catch(() => deps.warn("Could not clear Work routing for the relocated project."));
 				// The hub also purges retained project metadata for the old location.
 				await deps.runtimeStateHub.suspendProject(projectId);
 				await deps.runtimeSessionPersistence.disposeProject(projectId);
@@ -778,6 +801,9 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 						await executionOwnership.removeTask(scope, taskId);
 					}
 				});
+				void workApi
+					.removeTaskLinks(scope.projectId, taskId, taskCreatedAt)
+					.catch(() => deps.warn("Could not remove a deleted task’s Work links."));
 			},
 			getTaskSessionSummary: async (scope, taskId) => {
 				const manager = await getScopedTerminalManager(scope);
@@ -907,7 +933,14 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			diagnostics: deps.diagnostics,
 			runProjectOperation,
 			onCodeNavigationConfigChanged: () => codeNavigation.reset(),
-			config: deps.projectRegistry,
+			config: {
+				getActiveRuntimeConfig: deps.projectRegistry.getActiveRuntimeConfig,
+				loadScopedRuntimeConfig: deps.projectRegistry.loadScopedRuntimeConfig,
+				setActiveRuntimeConfig: (config) => {
+					deps.projectRegistry.setActiveRuntimeConfig(config);
+					workApi.setEnabled(config.workEnabled);
+				},
+			},
 			broadcaster: deps.runtimeStateHub,
 			getActiveProjectId: deps.projectRegistry.getActiveProjectId,
 			getScopedTerminalManager,
@@ -954,6 +987,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				runtimeClientId,
 				codeNavigationApi,
 				integrationsApi,
+				workApi,
 				runtimeApi,
 				projectApi: createProjectApi({
 					taskTitles,
@@ -979,6 +1013,9 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 						return async () => {
 							await Promise.allSettled([
 								integrationStatuses.forgetProject(projectId),
+								workApi
+									.clearProjectRoutes(projectId, true)
+									.catch(() => deps.warn("Could not clear Work routing for the removed project.")),
 								...(snapshot ? [integrationSettings.forgetProject(projectId, snapshot)] : []),
 							]);
 						};
@@ -1308,6 +1345,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 					integrationStatuses.dispose(
 						options?.persistenceAllowed !== false && deps.persistenceAllowed?.() !== false,
 					),
+					workApi.close(options?.persistenceAllowed !== false && deps.persistenceAllowed?.() !== false),
 					claudeTitles.close(),
 					runtimeApi.closePiModelDiscovery(),
 					codexQuota.close(),
@@ -1376,6 +1414,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 		};
 
 		claudeTitles.start();
+		workApi.setEnabled(deps.projectRegistry.getActiveRuntimeConfig().workEnabled);
 		return {
 			url,
 			getQuitSummary: () => ({

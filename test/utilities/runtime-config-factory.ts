@@ -75,6 +75,7 @@ function buildRuntimeConfigFixture<T extends RuntimeConfigFixtureShape>(
 function createDefaultRuntimeConfigBase(): RuntimeConfigState {
 	return {
 		...DEFAULT_RUNTIME_CONFIG_STATE,
+		workEnabled: DEFAULT_RUNTIME_CONFIG_STATE.workEnabled,
 		globalConfigPath: "/tmp/global-config.json",
 		projectConfigPath: "/tmp/project-config.json",
 		audibleNotificationEvents: { ...DEFAULT_RUNTIME_CONFIG_STATE.audibleNotificationEvents },

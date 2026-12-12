@@ -247,6 +247,17 @@ describe("desktop frontend lifecycle bridge", () => {
 		expect(reportContext).toHaveBeenLastCalledWith({ currentProjectId: null });
 	});
 
+	it("forwards a Work notification target only from the current runtime", () => {
+		const onNotificationTarget = vi.fn();
+		props = { ...props, onNotificationTarget };
+		mount();
+		const work = { profileId: "profile", itemId: "item" };
+		act(() => notificationTarget?.({ runtimeGeneration: "old", work }));
+		expect(onNotificationTarget).not.toHaveBeenCalled();
+		act(() => notificationTarget?.({ runtimeGeneration: "current", work }));
+		expect(onNotificationTarget).toHaveBeenCalledExactlyOnceWith({ work });
+	});
+
 	it("keeps global native navigation available while project actions are still hydrating", () => {
 		const onNotificationTarget = vi.fn();
 		props = { ...props, projectActionsEnabled: false, onNotificationTarget };

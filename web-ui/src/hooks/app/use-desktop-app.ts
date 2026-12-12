@@ -9,6 +9,7 @@ import {
 import { getRuntimeEnvironment } from "@/runtime/runtime-environment";
 import type { RuntimeProjectNotificationStateMap } from "@/runtime/runtime-notification-projects";
 import {
+	type DesktopNotificationNavigation,
 	desktopProjectOpenRequestSchema,
 	desktopQuitPreflightRequestSchema,
 } from "../../../../src/shared/desktop-bridge-contract";
@@ -22,7 +23,6 @@ import {
 } from "./desktop-app";
 import { getDesktopProtectedDraftLabels } from "./desktop-draft-protection";
 import { DesktopTransitionFreeze } from "./desktop-transition-freeze";
-import type { TaskNavigationTarget } from "./task-navigation";
 
 export interface UseDesktopAppInput {
 	handlers: DesktopAppHandlers;
@@ -31,7 +31,7 @@ export interface UseDesktopAppInput {
 	selectedTask?: boolean;
 	onboarding?: boolean;
 	currentProjectId?: string | null;
-	onNotificationTarget?: (target: TaskNavigationTarget) => void;
+	onNotificationTarget?: (target: DesktopNotificationNavigation) => void;
 	onTransitionSealed?: () => void;
 	notificationProjects: RuntimeProjectNotificationStateMap;
 	/** Open task draft editors require their ordinary save or cancel flow. */

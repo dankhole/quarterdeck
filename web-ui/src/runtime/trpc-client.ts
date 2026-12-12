@@ -32,10 +32,10 @@ export function getRuntimeTrpcClient(projectId: string | null): RuntimeTrpcClien
 	};
 	const created = createTRPCProxyClient<RuntimeAppRouter>({
 		links: [
-			// Integration calls can wait on remote hosts; keep them out of shared batches
-			// so board, Git, and session requests never wait behind a slow host.
+			// Integration and Work calls can wait on remote hosts; keep them out of shared
+			// batches so board, Git, and session requests never wait behind a slow host.
 			splitLink({
-				condition: (operation) => operation.path.startsWith("integrations."),
+				condition: (operation) => operation.path.startsWith("integrations.") || operation.path.startsWith("work."),
 				true: httpLink(linkOptions),
 				false: httpBatchLink(linkOptions),
 			}),

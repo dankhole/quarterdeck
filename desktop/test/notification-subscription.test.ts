@@ -84,6 +84,7 @@ describe("main-process notification subscription", () => {
 	let sockets: FakeSocket[];
 	let subscription: DesktopNotificationSubscription;
 	const notification = vi.fn();
+	const workNotification = vi.fn();
 	const badge = vi.fn();
 	const factory = vi.fn();
 	const reset = vi.fn();
@@ -98,6 +99,7 @@ describe("main-process notification subscription", () => {
 		};
 		sockets = [];
 		notification.mockReset();
+		workNotification.mockReset();
 		badge.mockReset();
 		factory.mockReset();
 		reset.mockReset();
@@ -117,6 +119,7 @@ describe("main-process notification subscription", () => {
 			buildId: "synthetic",
 			getFocus: () => ({ focused: false, currentProjectId: null }),
 			onNotification: notification,
+			onWorkNotification: workNotification,
 			onBadge: badge,
 			onPresentationReset: reset,
 			createSocket: factory,
@@ -154,6 +157,23 @@ describe("main-process notification subscription", () => {
 		expect(socket.close).toHaveBeenCalledOnce();
 		expect(badge).toHaveBeenLastCalledWith(0);
 	});
+	it("only presents valid Work events after the subscription owns presentation", () => {
+		const socket = start();
+		const event = { eventId: "a".repeat(64), kind: "direct_ask", target: { profileId: "profile", itemId: "item" } };
+		const message = { type: "work_notification", event };
+		socket.message(message);
+		baseline(socket);
+		socket.message(message);
+		expect(workNotification).not.toHaveBeenCalled();
+		grant(socket);
+		socket.message({ ...message, event: { ...event, target: { ...event.target, itemId: "" } } });
+		socket.message(message);
+		socket.message({ type: "notification_presentation", state: state("desktop", secondEpoch), granted: false });
+		socket.message(message);
+		expect(workNotification).toHaveBeenCalledExactlyOnceWith(event);
+		expect(notification).not.toHaveBeenCalled();
+	});
+
 	it("passes fractional and muted volume while cancelling playback on preference and ownership changes", () => {
 		const socket = start();
 		baseline(socket);

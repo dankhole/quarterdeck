@@ -89,6 +89,8 @@ export function TaskCreateDialog({
 	onBranchRefChange,
 	defaultBaseRef,
 	onSetDefaultBaseRef,
+	baseRefWarning,
+	requireExplicitBaseRef = false,
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
@@ -127,7 +129,10 @@ export function TaskCreateDialog({
 	onBranchRefChange: (value: string) => void;
 	defaultBaseRef?: string;
 	onSetDefaultBaseRef?: (value: string | null) => void;
+	baseRefWarning?: string;
+	requireExplicitBaseRef?: boolean;
 }): ReactElement {
+	const missingBaseRef = (useWorktree || requireExplicitBaseRef) && !branchRef;
 	const useWorktreeId = useId();
 	const baseRefId = useId();
 	const agentHeadingId = useId();
@@ -167,6 +172,7 @@ export function TaskCreateDialog({
 		onCreateAndStart,
 		onCreateMultiple,
 		onCreateStartAndOpen,
+		canSubmit: !missingBaseRef,
 	});
 
 	return (
@@ -284,6 +290,12 @@ export function TaskCreateDialog({
 					<h3 id={workspaceHeadingId} className={GROUP_LABEL}>
 						Workspace
 					</h3>
+					{baseRefWarning && (
+						<p role="status" className="text-sm text-readable-status-orange">
+							{baseRefWarning}
+							{requireExplicitBaseRef ? " Choose a base ref to continue." : ""}
+						</p>
+					)}
 					{folderOnly ? (
 						<p className="kb-meta-text text-xs">
 							Folder project: tasks run directly in this folder without Git or isolated worktrees.
@@ -300,12 +312,12 @@ export function TaskCreateDialog({
 									groupBranchesByFolder={groupBranchesByFolder}
 									selectedValue={branchRef}
 									onSelect={onBranchRefChange}
-									disabled={!useWorktree}
+									disabled={!useWorktree && !requireExplicitBaseRef}
 									fill
 									size="sm"
 									buttonClassName={cn(DIALOG_SELECT_BUTTON_CLASS, "font-medium")}
 									iconSize={12}
-									emptyText="No branches detected"
+									emptyText={branchOptions.length ? "Choose a base ref" : "No branches detected"}
 									defaultValue={defaultBaseRef || null}
 									onSetDefault={onSetDefaultBaseRef}
 									portalContainer={dropdownPortalContainer}
@@ -410,11 +422,7 @@ export function TaskCreateDialog({
 				</label>
 				{mode === "single" ? (
 					<>
-						<Button
-							size="dialog"
-							onClick={handleCreateSingle}
-							disabled={!prompt.trim() || (useWorktree && !branchRef)}
-						>
+						<Button size="dialog" onClick={handleCreateSingle} disabled={!prompt.trim() || missingBaseRef}>
 							<span className="inline-flex items-center">
 								Create
 								<ButtonShortcut includeAlt />
@@ -428,7 +436,7 @@ export function TaskCreateDialog({
 										size="dialog"
 										icon={<Play size={13} />}
 										onClick={() => handleRunSingleStartAction(primaryStartAction)}
-										disabled={!prompt.trim() || (useWorktree && !branchRef)}
+										disabled={!prompt.trim() || missingBaseRef}
 										className={cn("h-[30px]", onCreateStartAndOpen && "rounded-r-none")}
 									>
 										<span className="inline-flex items-center">
@@ -441,7 +449,7 @@ export function TaskCreateDialog({
 											<Button
 												variant="primary"
 												size="dialog"
-												disabled={!prompt.trim() || (useWorktree && !branchRef)}
+												disabled={!prompt.trim() || missingBaseRef}
 												className="h-[30px] w-7 rounded-l-none border-l border-accent-foreground/40! px-0 text-accent-foreground"
 												aria-label="More start options"
 												title="More start options"
@@ -476,11 +484,7 @@ export function TaskCreateDialog({
 					</>
 				) : (
 					<>
-						<Button
-							size="dialog"
-							onClick={handleCreateAll}
-							disabled={validTaskCount === 0 || (useWorktree && !branchRef)}
-						>
+						<Button size="dialog" onClick={handleCreateAll} disabled={validTaskCount === 0 || missingBaseRef}>
 							<span className="inline-flex items-center">
 								Create {validTaskCount} {taskCountLabel}
 								<ButtonShortcut />

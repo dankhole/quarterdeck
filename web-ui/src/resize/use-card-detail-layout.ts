@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePreferenceStorageEffect } from "@/hooks/settings/use-preference-storage-effect";
+import { useNarrowWorkViewport } from "@/hooks/work/use-narrow-work-layout";
 
 import { clampBetween } from "@/resize/resize-persistence";
 import {
@@ -12,7 +13,7 @@ import { LocalStorageKey, writeLocalStorageItem } from "@/storage/local-storage-
 
 // --- New dual-selection types ---
 
-export type MainViewId = "board" | "terminal" | "files" | "git";
+export type MainViewId = "board" | "terminal" | "files" | "git" | "work";
 export type SidebarId = "all_tasks" | "projects" | "task_column" | "commit";
 
 export type SetMainView = (
@@ -64,6 +65,10 @@ export function useCardDetailLayout({
 	// Navigation is transient: start on Board + All tasks.
 	const [mainView, setMainViewState] = useState<MainViewId>("board");
 	const [sidebar, setSidebarState] = useState<SidebarId | null>("all_tasks");
+	const [narrowWorkSidebar, setNarrowWorkSidebar] = useState<SidebarId | null>(null);
+	const narrowViewport = useNarrowWorkViewport();
+	const narrowWorkOpen = mainView === "work" && narrowViewport;
+	const visibleSidebar = narrowWorkOpen ? narrowWorkSidebar : sidebar;
 	const sidebarRef = useRef(sidebar);
 	sidebarRef.current = sidebar;
 	const [sidePanelRatio, setSidePanelRatioState] = useState(() => loadResizePreference(SIDE_PANEL_RATIO_PREFERENCE));
@@ -94,15 +99,20 @@ export function useCardDetailLayout({
 	/**
 	 * Set the main view. Auto-coupling rules:
 	 * - "board" → deselects the task; opens Projects unless All tasks is open.
+	 * - "work" → same default on wide windows; starts with the side panel collapsed on narrow windows.
 	 * - "files" / "git" → collapse non-Commit sidebars (integrated tree replaces them).
 	 *   Remembers the collapsed sidebar for restoration.
 	 * - "terminal" → restores sidebar if it was auto-collapsed by a previous view switch.
 	 */
 	const setMainView = useCallback<SetMainView>(
 		(view, options) => {
-			setMainViewPersist(view);
-			if (view === "board") {
-				showProjectSidebar();
+			if (view === "work") {
+				setMainViewState(view);
+				setNarrowWorkSidebar(null);
+				if (sidebarRef.current !== "all_tasks") setSidebarState("projects");
+			} else setMainViewPersist(view);
+			if (view === "board" || view === "work") {
+				if (view === "board") showProjectSidebar();
 				sidebarBeforeAutoCollapseRef.current = null;
 				options?.setSelectedTaskId?.(null);
 			} else if ((view === "files" || view === "git") && sidebarRef.current !== "commit") {
@@ -132,6 +142,10 @@ export function useCardDetailLayout({
 	const toggleSidebar = useCallback(
 		(id: SidebarId) => {
 			sidebarBeforeAutoCollapseRef.current = null;
+			if (narrowWorkOpen) {
+				setNarrowWorkSidebar((current) => (id === current ? null : id));
+				return;
+			}
 			if (id === sidebar) {
 				setSidebarPersist(null);
 				return;
@@ -141,13 +155,13 @@ export function useCardDetailLayout({
 				persistTasksSidebarForCompatibility();
 			}
 		},
-		[sidebar, setSidebarPersist],
+		[narrowWorkOpen, sidebar, setSidebarPersist],
 	);
 
 	// Derive visual highlight indicators for the toolbar.
 	// Both always reflect the actual state — no hints or overrides.
 	const visualMainView: MainViewId = mainView;
-	const visualSidebar: SidebarId | null = sidebar;
+	const visualSidebar: SidebarId | null = visibleSidebar;
 
 	// Couple a new Board task selection to Terminal. A task restored at mount (a
 	// startup task link) opens Terminal too, since the task detail renders its chat,
@@ -165,7 +179,7 @@ export function useCardDetailLayout({
 
 		if (selectedTaskId) {
 			// From Terminal, Files, or Git, keep the current layout.
-			if (currentMainView === "board") {
+			if (currentMainView === "board" || currentMainView === "work") {
 				setMainViewPersist("terminal");
 				showTasks();
 			}
@@ -187,6 +201,13 @@ export function useCardDetailLayout({
 		if (previousSwitch.current === projectSwitchCount) return;
 		previousSwitch.current = projectSwitchCount;
 		sidebarBeforeAutoCollapseRef.current = null;
+		if (mainViewRef.current === "work") {
+			// Work project selection (e.g. Start task) must not reopen the narrow panel.
+			if (isAllTasksSwitchPending()) return;
+			setSidebarState("projects");
+			setNarrowWorkSidebar(null);
+			return;
+		}
 		setMainViewPersist("board");
 		if (!isAllTasksSwitchPending() || sidebarRef.current !== "all_tasks") setSidebarPersist("projects");
 	}, [projectSwitchCount, isAllTasksSwitchPending, setMainViewPersist, setSidebarPersist]);
@@ -201,7 +222,7 @@ export function useCardDetailLayout({
 
 	return {
 		mainView,
-		sidebar,
+		sidebar: visibleSidebar,
 		setMainView,
 		toggleSidebar,
 		visualMainView,

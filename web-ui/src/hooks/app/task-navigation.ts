@@ -20,7 +20,7 @@ export interface TaskNavigationContext {
 	board: BoardData;
 }
 
-export type TaskNavigationSource = "all-tasks" | "next-waiting-agent" | "notification";
+export type TaskNavigationSource = "all-tasks" | "next-waiting-agent" | "notification" | "work";
 
 export type TaskNavigationDecision =
 	| { kind: "refuse"; message?: string }

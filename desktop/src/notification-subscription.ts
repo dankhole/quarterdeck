@@ -2,10 +2,12 @@ import { randomUUID } from "node:crypto";
 import { type RawData, WebSocket } from "ws";
 import {
 	type RuntimeNotificationPreferences,
+	type RuntimeWorkNotification,
 	runtimeNotificationPreferencesSchema,
 	runtimeNotificationPresentationStateSchema,
 	runtimeStateStreamNotificationPreferencesMessageSchema,
 	runtimeStateStreamNotificationPresentationMessageSchema,
+	runtimeStateStreamWorkNotificationMessageSchema,
 } from "../../src/core/api/notification-presentation.js";
 import { RUNTIME_MANAGEMENT_GENERATION_HEADER } from "../../src/core/api/runtime-management.js";
 import { QUARTERDECK_RUNTIME_PROTOCOL_VERSION } from "../../src/core/api/runtime-protocol.js";
@@ -26,6 +28,7 @@ export interface DesktopNotificationSubscriptionOptions {
 	buildId: string;
 	getFocus: () => DesktopNotificationFocus;
 	onNotification: (event: DesktopTaskNotification & { projectName: string; volume: number }) => void;
+	onWorkNotification?: (event: RuntimeWorkNotification) => void;
 	onPresentationReset?: () => void;
 	onBadge: (count: number) => void;
 	createSocket?: SocketFactory;
@@ -195,6 +198,11 @@ export class DesktopNotificationSubscription {
 				this.options.onPresentationReset?.();
 				this.preferences = preferences.data.preferences;
 				this.deliver();
+				return;
+			}
+			const work = runtimeStateStreamWorkNotificationMessageSchema.safeParse(raw);
+			if (work.success) {
+				if (this.ready && this.grantedEpoch) this.options.onWorkNotification?.(work.data.event);
 				return;
 			}
 			const parsed = runtimeStateStreamMessageSchema.safeParse(raw);

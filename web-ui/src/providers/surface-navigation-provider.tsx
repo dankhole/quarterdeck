@@ -135,6 +135,8 @@ export function SurfaceNavigationProvider({ children, taskNavigation }: SurfaceN
 		previousUnavailableProject.current = unavailable ? currentProjectId : null;
 		if (!unavailable) return;
 		setIsGitHistoryOpen(false);
+		// Work is not project-scoped; it stays usable while the current project is unavailable.
+		if (mainView === "work") return;
 		if (mainView !== "board") {
 			setLayoutMainView("board", { setSelectedTaskId });
 			return;

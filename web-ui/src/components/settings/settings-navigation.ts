@@ -11,6 +11,7 @@ export type SettingsCategoryId =
 	| "shortcuts"
 	| "appearance"
 	| "integrations"
+	| "work"
 	| "runtime-environment"
 	| "diagnostics"
 	| "troubleshooting";
@@ -37,6 +38,12 @@ const CATEGORIES: readonly SettingsCategory[] = [
 	{ id: "branches", title: "Git branches", scope: "global" },
 	{ id: "code-navigation", title: "Code navigation", scope: "global" },
 	{ id: "prompt-shortcuts", title: "Prompt shortcuts", scope: "global" },
+	{
+		id: "work",
+		title: "Work",
+		scope: "global",
+		description: "Follow messages, pull requests, and Jira issues in one place.",
+	},
 	{ id: "task-creation", title: "Task creation", scope: "project" },
 	{ id: "shortcuts", title: "Command shortcuts", scope: "project" },
 	{

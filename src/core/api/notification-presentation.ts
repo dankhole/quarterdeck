@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { workNotificationKindSchema, workNotificationTargetSchema } from "./work-notification.js";
 
 const notificationEventPreferencesSchema = z.strictObject({
 	permission: z.boolean(),
@@ -46,3 +47,15 @@ export const runtimeStateStreamNotificationPreferencesMessageSchema = z.strictOb
 export type RuntimeStateStreamNotificationPreferencesMessage = z.infer<
 	typeof runtimeStateStreamNotificationPreferencesMessageSchema
 >;
+
+/** Live only, sent exclusively to the desktop presentation owner. No source content on this channel. */
+export const runtimeStateStreamWorkNotificationMessageSchema = z.strictObject({
+	type: z.literal("work_notification"),
+	event: z.strictObject({
+		eventId: z.string().regex(/^[a-f0-9]{64}$/),
+		kind: workNotificationKindSchema,
+		target: workNotificationTargetSchema,
+	}),
+});
+export type RuntimeStateStreamWorkNotificationMessage = z.infer<typeof runtimeStateStreamWorkNotificationMessageSchema>;
+export type RuntimeWorkNotification = RuntimeStateStreamWorkNotificationMessage["event"];

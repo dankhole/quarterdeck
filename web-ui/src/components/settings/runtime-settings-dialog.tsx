@@ -26,12 +26,14 @@ import {
 } from "@/components/settings/settings-navigation";
 import { ShortcutsSection } from "@/components/settings/shortcuts-section";
 import { TaskCreationSection } from "@/components/settings/task-creation-section";
+import { WorkSettingsSection } from "@/components/settings/work-settings-section";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import { Dialog, DialogBody, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { useDesktopDraftProtection } from "@/hooks/app";
 import { buildSettingsSaveRequest, getProjectShortcutSaveError } from "@/hooks/settings/settings-form";
 import { useSettingsForm } from "@/hooks/settings/use-settings-form";
+import { invalidateWorkSettings } from "@/hooks/work/work-state";
 import { useLayoutCustomizations } from "@/resize/layout-customizations";
 import { openFileOnHost } from "@/runtime/runtime-config-query";
 import type { RuntimeConfigResponse } from "@/runtime/types";
@@ -39,9 +41,10 @@ import { useRuntimeConfig } from "@/runtime/use-runtime-config";
 import { formatPathForDisplay } from "@/utils/path-display";
 import { toErrorMessage } from "@/utils/to-error-message";
 
-export type RuntimeSettingsSection = "shortcuts" | "integrations";
+export type RuntimeSettingsSection = "shortcuts" | "integrations" | "work";
 
 const SAVE_INTEGRATIONS_FIRST = "Use Save integrations before saving changes in other settings categories.";
+const SAVE_WORK_PROFILE_FIRST = "Save or discard your Work profile changes before saving other settings.";
 
 interface RuntimeSettingsDialogProps {
 	open: boolean;
@@ -87,6 +90,8 @@ function SettingsDialogSession({
 	const [selectedCategory, setSelectedCategory] = useState<SettingsCategoryId>(initialSection ?? "agents");
 	const [visitedIntegrations, setVisitedIntegrations] = useState(initialSection === "integrations");
 	const [integrationDraftDirty, setIntegrationDraftDirty] = useState(false);
+	const [visitedWork, setVisitedWork] = useState(initialSection === "work");
+	const [workDraftDirty, setWorkDraftDirty] = useState(false);
 	const pageRef = useRef<HTMLDivElement | null>(null);
 	const openerRef = useRef<HTMLElement | null>(null);
 	const groups = getSettingsNavigationGroups(projectName);
@@ -116,8 +121,13 @@ function SettingsDialogSession({
 	const canEditProject = Boolean(project && config?.projectConfigPath && destinationError === null);
 	const { fields, setField, hasUnsavedChanges, changedScopes } = useSettingsForm(config, true);
 	const showRuntimeStatus = !isAppearance || hasUnsavedChanges;
-	const canFinishAppearance = isAppearance && !hasUnsavedChanges && !integrationDraftDirty && !isSaving;
-	useDesktopDraftProtection("Settings", hasUnsavedChanges || integrationDraftDirty || isSaving);
+	const canFinishAppearance =
+		isAppearance && !hasUnsavedChanges && !integrationDraftDirty && !workDraftDirty && !isSaving;
+	useDesktopDraftProtection("Settings", hasUnsavedChanges || integrationDraftDirty || workDraftDirty || isSaving);
+	const trackWorkDraft = useCallback((dirty: boolean) => {
+		setWorkDraftDirty(dirty);
+		if (!dirty) setSaveError((error) => (error === SAVE_WORK_PROFILE_FIRST ? null : error));
+	}, []);
 	const trackIntegrationDraft = useCallback((dirty: boolean) => {
 		setIntegrationDraftDirty(dirty);
 		if (!dirty) setSaveError((error) => (error === SAVE_INTEGRATIONS_FIRST ? null : error));
@@ -126,6 +136,7 @@ function SettingsDialogSession({
 	const selectCategory = (next: SettingsCategoryId) => {
 		setSelectedCategory(next);
 		if (next === "integrations") setVisitedIntegrations(true);
+		if (next === "work") setVisitedWork(true);
 		if (pageRef.current) pageRef.current.scrollTop = 0;
 	};
 
@@ -134,6 +145,11 @@ function SettingsDialogSession({
 		if (integrationDraftDirty) {
 			selectCategory("integrations");
 			setSaveError(SAVE_INTEGRATIONS_FIRST);
+			return;
+		}
+		if (workDraftDirty) {
+			selectCategory("work");
+			setSaveError(SAVE_WORK_PROFILE_FIRST);
 			return;
 		}
 		if (!config || isSaving || destinationError) {
@@ -152,11 +168,15 @@ function SettingsDialogSession({
 				return;
 			}
 		}
-		const saved = await save(buildSettingsSaveRequest(fields, canEditProject));
+		const workChanged = fields.workEnabled !== (config.workEnabled ?? false);
+		const payload = buildSettingsSaveRequest(fields, canEditProject);
+		if (!workChanged) delete payload.workEnabled;
+		const saved = await save(payload);
 		if (!saved) {
 			setSaveError("Could not save runtime settings. Check runtime logs and try again.");
 			return;
 		}
+		if (workChanged) invalidateWorkSettings();
 		onSaved?.();
 		onOpenChange(false);
 	};
@@ -226,6 +246,14 @@ function SettingsDialogSession({
 			) : (
 				<ProjectSettingsEmptyState projectId={projectId} reason={destinationError} />
 			),
+		work: visitedWork && (
+			<WorkSettingsSection
+				{...sectionProps}
+				projects={projects}
+				agents={config?.agents ?? []}
+				onDirtyChange={trackWorkDraft}
+			/>
+		),
 		"runtime-environment": <DesktopEnvironmentSection open />,
 		diagnostics: (
 			<>
@@ -245,6 +273,7 @@ function SettingsDialogSession({
 		scope === "global" ? "All projects" : `Project: ${projectName}`,
 	);
 	if (integrationDraftDirty) changedScopeLabels.push("Integrations");
+	if (workDraftDirty) changedScopeLabels.push("Work profile");
 
 	return (
 		<Dialog
@@ -404,8 +433,8 @@ function SettingsDialogSession({
 				</p>
 			</div>
 			<p id="settings-form-save-description" className="sr-only">
-				Save changes includes all categories except Integrations, which has its own save button. Cancel discards
-				unsaved form changes, not immediate actions.
+				Save changes saves the main form, including Enable Work. Integrations and Work profiles save separately.
+				Cancel discards unsaved form changes, not immediate actions.
 			</p>
 			<DialogFooter>
 				<div className="mr-auto flex min-w-0 flex-wrap items-center gap-1">

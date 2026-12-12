@@ -1,0 +1,917 @@
+import {
+	type WorkAction,
+	type WorkNotificationTarget,
+	workItemDetailResponseSchema,
+	workItemSummarySchema,
+	workProfileSettingsSchema,
+} from "@runtime-contract";
+import { TRPCClientError } from "@trpc/client";
+import { act, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DetailToolbar } from "@/components/terminal/detail-toolbar";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { useWorkState } from "@/hooks/work/work-queries";
+import { WorkActionApproval } from "./work-actions";
+import { WorkView } from "./work-view";
+
+const api = vi.hoisted(() => ({
+	getState: { query: vi.fn() },
+	getProfile: { query: vi.fn() },
+	listItems: { query: vi.fn() },
+	getItem: { query: vi.fn() },
+	markSeen: { mutate: vi.fn() },
+	setVisibility: { mutate: vi.fn() },
+	approveAction: { mutate: vi.fn() },
+	updateAction: { mutate: vi.fn() },
+	proposeAction: { mutate: vi.fn() },
+	requestSuggestion: { mutate: vi.fn() },
+	refresh: { mutate: vi.fn() },
+	actionHistory: { query: vi.fn() },
+}));
+vi.mock("@/runtime/trpc-client", () => ({ getRuntimeTrpcClient: () => ({ work: api }) }));
+
+const state = {
+	enabled: true,
+	activeProfileId: "profile",
+	profiles: [{ id: "profile", name: "Example", paused: false, needsYouCount: 2 }],
+};
+const item = {
+	id: "acme-1",
+	profileId: "profile",
+	source: "manual",
+	sourceKey: "example-1",
+	kind: "manual",
+	title: "Check the queue",
+	reason: "Needs a decision from alice",
+	state: "needs_you",
+	stateSource: "rule",
+	url: "https://example.com/items/1",
+	firstSeenAt: 10,
+	updatedAt: 11,
+	sourceUpdatedAt: 11,
+	sourceVersion: "v2",
+	snoozedUntil: null,
+	hiddenByRuleId: null,
+	parentItemId: null,
+	groupKeys: [],
+	changeNote: null,
+	sourceClosed: false,
+	unread: false,
+	messages: [],
+	body: "<img src=x onerror=alert(1)> Check the queue details.",
+	facet: { source: "manual" },
+	taskLinks: [],
+};
+const exactText = `${"Long description ".repeat(150)}exact final line`;
+const action: WorkAction = {
+	id: "action-1",
+	profileId: "profile",
+	itemId: "acme-1",
+	origin: "user",
+	suggestionId: null,
+	status: "proposed",
+	basedOnVersion: "v2",
+	payloadHash: "1".repeat(64),
+	preview: "Comment on ACME-1",
+	practice: false,
+	createdAt: 12,
+	completedAt: null,
+	approvedAt: null,
+	resultUrl: null,
+	message: null,
+	payload: { kind: "jira_comment", key: "ACME-1", text: exactText },
+};
+const detail = workItemDetailResponseSchema.parse({
+	item,
+	actions: [action],
+	children: [],
+	templates: [],
+	why: [],
+	suggestions: [
+		{
+			id: "summary-1",
+			profileId: "profile",
+			itemId: "acme-1",
+			feature: "summary",
+			status: "succeeded",
+			trigger: "user",
+			basedOnVersion: "v1",
+			agent: { agentId: "pi" },
+			createdAt: 10,
+			startedAt: 10,
+			completedAt: 11,
+			costUsd: null,
+			error: null,
+			question: null,
+			output: { feature: "summary", summary: "Earlier notes" },
+		},
+	],
+});
+const other = workItemDetailResponseSchema.parse({
+	...detail,
+	item: { ...item, id: "acme-2", title: "Contact bob", unread: true },
+	suggestions: [],
+	actions: [],
+});
+
+const zeroCost = { estimatedUsd: 0, totalRuns: 0, byFeature: {}, automaticStoppedReason: null };
+
+let root: Root;
+let container: HTMLDivElement;
+
+async function render(component: ReactNode) {
+	await act(async () => root.render(<TooltipProvider>{component}</TooltipProvider>));
+}
+
+function findButton(label: string | RegExp, host: ParentNode = container) {
+	return [...host.querySelectorAll("button")].find((button) => {
+		const text = button.getAttribute("aria-label") ?? button.textContent?.trim() ?? "";
+		return typeof label === "string" ? text === label : label.test(text);
+	});
+}
+
+function renderWork(initialTarget?: WorkNotificationTarget, workState = state) {
+	return render(
+		<WorkView
+			state={workState}
+			initialTarget={initialTarget}
+			onState={vi.fn()}
+			onChanged={vi.fn()}
+			onOpenSettings={vi.fn()}
+			currentProjectId={null}
+			projects={[]}
+			onOpenTask={vi.fn()}
+			onSelectProject={vi.fn()}
+			taskLabel={() => null}
+		/>,
+	);
+}
+
+beforeEach(() => {
+	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	container = document.createElement("div");
+	document.body.append(container);
+	root = createRoot(container);
+	vi.resetAllMocks();
+	api.getState.query.mockResolvedValue(state);
+	api.getProfile.query.mockResolvedValue({
+		profile: workProfileSettingsSchema.parse({ id: "profile", name: "Example", createdAt: 1, updatedAt: 1 }),
+		credentials: [],
+		health: [],
+	});
+	api.setVisibility.mutate.mockResolvedValue({ ok: true });
+	api.markSeen.mutate.mockResolvedValue({ ok: true });
+	api.approveAction.mutate.mockResolvedValue({ ...action, status: "executing" });
+	api.listItems.query.mockResolvedValue({
+		items: [detail.item, other.item].map((entry) =>
+			workItemSummarySchema.parse({
+				...entry,
+				latestSuggestionFeatures: [],
+				pendingActionCount: 0,
+				preview: entry.reason,
+			}),
+		),
+		counts: { needs_you: 2 },
+		health: [],
+		revision: 1,
+		cost: zeroCost,
+	});
+	api.getItem.query.mockImplementation(async ({ itemId }: { itemId: string }) =>
+		itemId === other.item.id ? other : detail,
+	);
+});
+
+afterEach(async () => {
+	await act(async () => root.unmount());
+	container.remove();
+	vi.unstubAllGlobals();
+});
+
+describe("Work queues", () => {
+	it("keeps unread, pending approval, and closed at source available together on a row", async () => {
+		const summary = workItemSummarySchema.parse({
+			...item,
+			unread: true,
+			pendingActionCount: 2,
+			sourceClosed: true,
+			latestSuggestionFeatures: [],
+			preview: item.reason,
+		});
+		api.listItems.query.mockResolvedValue({ items: [summary], health: [], counts: { needs_you: 1 }, cost: zeroCost });
+		await renderWork();
+		const row = container.querySelector(`[data-work-item-row="${item.id}"]`);
+		const card = row?.closest("li");
+		expect(row?.getAttribute("aria-current")).toBe("true");
+		expect(card?.getAttribute("data-attention")).toBe("needs_input");
+		expect([...(row?.querySelectorAll('[role="img"]') ?? [])].map((icon) => icon.getAttribute("aria-label"))).toEqual(
+			["Unread", "2 to approve", "Closed at source"],
+		);
+		const statusId = row?.getAttribute("aria-describedby")?.split(" ").at(-1);
+		expect(document.getElementById(statusId ?? "")?.textContent).toBe("Unread · 2 to approve · Closed at source");
+	});
+	it("uses the queue filter to show snoozed work items", async () => {
+		await renderWork();
+		const filter = findButton("Filter work items");
+		await act(async () => filter?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+		const snoozed = document.querySelector<HTMLElement>('[role="menuitemcheckbox"]');
+		expect(snoozed?.textContent?.trim()).toBe("Show snoozed items");
+		expect(snoozed?.getAttribute("aria-checked")).toBe("false");
+		await act(async () => snoozed?.click());
+		expect(api.listItems.query).toHaveBeenLastCalledWith(expect.objectContaining({ includeSnoozed: true }));
+	});
+
+	it("marks exactly one queue as current and moves selection when the queue changes", async () => {
+		await renderWork();
+		const nav = container.querySelector('[aria-label="Work queues"]');
+		expect(nav?.querySelector('[aria-current="page"]')?.textContent).toMatch(/^Needs you/);
+		const waiting = findButton("Waiting");
+		await act(async () => waiting?.click());
+		expect([...(nav?.querySelectorAll('[aria-current="page"]') ?? [])]).toEqual([waiting]);
+	});
+
+	it("shows only configured source queues and refreshes both Alert providers", async () => {
+		api.getProfile.query.mockResolvedValue({
+			profile: workProfileSettingsSchema.parse({
+				id: "profile",
+				name: "Example",
+				createdAt: 1,
+				updatedAt: 1,
+				connections: {
+					jenkins: [{ id: "jenkins", baseUrl: "https://jenkins.example.com", username: "alice" }],
+					pagerduty: {
+						apiBaseUrl: "https://api.example.com",
+						webUrl: "https://alerts.example.com",
+						email: "alice@example.com",
+					},
+					datadog: { site: "datadoghq.com" },
+					outlook: { tenantId: "example.com", clientId: "acme" },
+				},
+			}),
+			credentials: [],
+			health: [],
+		});
+		api.refresh.mutate.mockResolvedValue({ ok: true });
+		await renderWork();
+		for (const label of ["Messages", "Builds", "Alerts", "Calendar"]) expect(findButton(label)).toBeDefined();
+		for (const label of ["Jira", "Pull requests"]) expect(findButton(label)).toBeUndefined();
+		await act(async () => findButton("Alerts")?.click());
+		expect(api.listItems.query).toHaveBeenLastCalledWith(
+			expect.objectContaining({ profileId: "profile", tab: "alerts" }),
+		);
+		await act(async () => findButton("Refresh")?.click());
+		expect(api.refresh.mutate.mock.calls).toEqual([
+			[{ profileId: "profile", source: "pagerduty" }],
+			[{ profileId: "profile", source: "datadog" }],
+		]);
+	});
+
+	it("renders Jenkins console output literally and only proposes the rebuild until approval", async () => {
+		const build = workItemDetailResponseSchema.parse({
+			...detail,
+			item: {
+				...item,
+				source: "jenkins",
+				kind: "build_failed",
+				url: "http://jenkins.example.com/job/service/42/",
+				body: "Error: <script>not markup</script>",
+				facet: {
+					source: "jenkins",
+					hostId: "jenkins",
+					jobPath: "team/service",
+					jobName: "Service",
+					buildNumber: 42,
+					result: "FAILURE",
+					branch: "main",
+					commit: "0123456789",
+					prNumber: null,
+					culprits: ["alice"],
+					causedByMe: true,
+					startedAt: 10,
+					durationMs: 11,
+					failures: ["unit test"],
+					failingStreak: 2,
+				},
+			},
+			suggestions: [],
+			actions: [],
+		});
+		const payload = { kind: "jenkins_rebuild", hostId: "jenkins", jobPath: "team/service", buildNumber: 42 } as const;
+		const proposed = {
+			...action,
+			basedOnVersion: "v1",
+			preview: "Rebuild Service #42 as alice",
+			payload: { ...payload, parameters: { SUITE: "smoke", NOTES: "" } },
+		};
+		const completed = {
+			...proposed,
+			id: "previous-build",
+			status: "succeeded",
+			resultUrl: "http://jenkins.example.com/job/service/41/",
+		};
+		api.getItem.query.mockResolvedValue(build);
+		api.proposeAction.mutate.mockImplementation(async () => {
+			api.getItem.query.mockResolvedValue({ ...build, actions: [proposed, completed] });
+			return proposed;
+		});
+		await renderWork();
+		expect(container.querySelector("pre")?.textContent).toContain("<script>not markup</script>");
+		expect(container.querySelector("pre script")).toBeNull();
+		expect(container.textContent).toContain("unit test");
+		expect(container.textContent).toContain("http://jenkins.example.com/job/service/42/");
+		expect(container.querySelector('a[href^="http:"]')).toBeNull();
+		for (const label of ["Start task", "Rebuild"]) {
+			expect(
+				findButton(label)!.compareDocumentPosition(container.querySelector("pre")!) &
+					Node.DOCUMENT_POSITION_FOLLOWING,
+			).toBeTruthy();
+		}
+		await act(async () => findButton("Rebuild")?.click());
+		expect(api.proposeAction.mutate).toHaveBeenCalledExactlyOnceWith({
+			itemId: item.id,
+			payload,
+			suggestionId: null,
+		});
+		expect(api.approveAction.mutate).not.toHaveBeenCalled();
+		await act(async () => findButton("Review and approve")?.click());
+		const dialog = document.querySelector('[role="dialog"]');
+		expect(dialog?.textContent).toContain("Rebuild Service #42 as alice");
+		expect(dialog?.textContent).toContain("SUITE: smoke");
+		expect(dialog?.textContent).toContain("NOTES: (empty)");
+		expect(container.textContent).toContain(completed.resultUrl);
+		expect(container.querySelector('a[href^="http:"]')).toBeNull();
+		await act(async () => findButton("View latest source content", document)?.click());
+		expect(dialog?.textContent).toContain("http://jenkins.example.com/job/service/42/");
+		expect(dialog?.querySelector('a[href^="http:"]')).toBeNull();
+		await act(async () => findButton("Send anyway", document)?.click());
+		expect(api.approveAction.mutate).toHaveBeenCalledExactlyOnceWith({
+			actionId: action.id,
+			payloadHash: action.payloadHash,
+			acknowledgeSourceChange: true,
+		});
+	});
+
+	it("routes PagerDuty incident actions through proposals and never offers them for shifts", async () => {
+		const incident = workItemDetailResponseSchema.parse({
+			...detail,
+			item: {
+				...item,
+				source: "pagerduty",
+				kind: "incident_assigned",
+				body: "Sample incident",
+				facet: {
+					source: "pagerduty",
+					entity: "incident",
+					id: "ACME1",
+					incidentNumber: 1,
+					status: "triggered",
+					urgency: "high",
+					serviceId: "web",
+					serviceName: "Example API",
+					assignees: ["bob"],
+					assignedToMe: true,
+					escalationPolicy: null,
+					createdAt: 10,
+					shiftStart: null,
+					shiftEnd: null,
+					scheduleName: null,
+				},
+			},
+			suggestions: [],
+			actions: [],
+		});
+		api.getItem.query.mockResolvedValue(incident);
+		api.proposeAction.mutate.mockResolvedValue(action);
+		await renderWork();
+		expect(container.textContent).toContain("Example API");
+		await act(async () => findButton("Acknowledge")?.click());
+		await act(async () => findButton("Resolve")?.click());
+		await act(async () => findButton("Add note")?.click());
+		expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Incident note");
+		expect(api.proposeAction.mutate.mock.calls.map(([call]) => call.payload)).toEqual([
+			{ kind: "pagerduty_acknowledge", incidentId: "ACME1" },
+			{ kind: "pagerduty_resolve", incidentId: "ACME1" },
+		]);
+		expect(api.approveAction.mutate).not.toHaveBeenCalled();
+		await act(async () => findButton("Cancel", document)?.click());
+		api.getItem.query.mockResolvedValue({
+			...incident,
+			item: { ...incident.item, facet: { ...incident.item.facet, assignedToMe: false } },
+		});
+		await act(async () => findButton("Refresh")?.click());
+		expect(findButton("Acknowledge")).toBeUndefined();
+		expect(findButton("Resolve")).toBeUndefined();
+		expect(findButton("Add note")).toBeDefined();
+		api.getItem.query.mockResolvedValue({
+			...incident,
+			item: {
+				...incident.item,
+				kind: "oncall_shift",
+				facet: {
+					...incident.item.facet,
+					entity: "oncall",
+					status: "ended",
+					scheduleName: "Example rotation",
+					shiftStart: 10,
+					shiftEnd: 10000,
+				},
+			},
+		});
+		await act(async () => findButton("Refresh")?.click());
+		expect(container.textContent).toContain("Example rotation");
+		expect(container.textContent).toContain("Ended");
+		for (const label of ["Acknowledge", "Resolve", "Add note"]) expect(findButton(label)).toBeUndefined();
+	});
+
+	it("opens only secure meeting links and requests a meeting prep brief", async () => {
+		const meeting = workItemDetailResponseSchema.parse({
+			...detail,
+			item: {
+				...item,
+				source: "outlook",
+				kind: "meeting",
+				facet: {
+					source: "outlook",
+					entity: "event",
+					id: "meeting",
+					conversationId: null,
+					from: null,
+					receivedAt: null,
+					importance: "normal",
+					isRead: false,
+					flagged: false,
+					categories: [],
+					matchedRuleId: null,
+					start: 100,
+					end: 200,
+					organizer: "alice@example.com",
+					attendeeCount: 2,
+					location: "Example room",
+					onlineMeetingUrl: "https://meet.example.com/demo",
+					responseStatus: "accepted",
+				},
+			},
+			actions: [],
+			suggestions: [
+				{
+					...detail.suggestions[0],
+					feature: "meeting_prep",
+					basedOnVersion: item.sourceVersion,
+					output: {
+						feature: "meeting_prep",
+						brief: "Review the rollout plan.",
+						questions: ["Who will test the change?"],
+						relatedItemIds: [],
+					},
+				},
+			],
+		});
+		api.getItem.query.mockResolvedValue(meeting);
+		api.requestSuggestion.mutate.mockResolvedValue(meeting.suggestions[0]);
+		await renderWork();
+		const link = container.querySelector<HTMLAnchorElement>('a[aria-label="Join meeting on meet.example.com"]');
+		expect(link?.href).toBe("https://meet.example.com/demo");
+		expect(link?.target).toBe("_blank");
+		expect(link?.textContent).toContain("meet.example.com");
+		expect(container.textContent).toContain("Review the rollout plan.");
+		expect(container.textContent).toContain("Who will test the change?");
+		await act(async () => findButton("Prepare for meeting")?.click());
+		expect(api.requestSuggestion.mutate).toHaveBeenCalledWith(
+			expect.objectContaining({ itemId: item.id, feature: "meeting_prep" }),
+		);
+		api.getItem.query.mockResolvedValue({
+			...meeting,
+			item: { ...meeting.item, facet: { ...meeting.item.facet, onlineMeetingUrl: "http://meet.example.com/demo" } },
+		});
+		await act(async () => findButton("Refresh")?.click());
+		expect(container.querySelector('a[aria-label^="Join meeting"]')).toBeNull();
+	});
+
+	it("shows Datadog alert groups and Outlook mail metadata without offering writes", async () => {
+		const monitor = workItemDetailResponseSchema.parse({
+			...detail,
+			item: {
+				...item,
+				source: "datadog",
+				kind: "monitor_alert",
+				facet: {
+					source: "datadog",
+					monitorId: 42,
+					monitorName: "Example latency",
+					monitorType: "query alert",
+					state: "Alert",
+					priority: 2,
+					tags: ["team:platform"],
+					groups: [{ name: "host:web-1", status: "Alert" }],
+					lastTriggeredAt: 10,
+					muted: false,
+				},
+			},
+			actions: [],
+			suggestions: [],
+		});
+		api.getItem.query.mockResolvedValue(monitor);
+		await renderWork();
+		for (const fact of ["P2", "host:web-1 · Alert", "team:platform"]) expect(container.textContent).toContain(fact);
+		expect(container.querySelector('[aria-label="Proposed actions"]')).toBeNull();
+
+		const mail = workItemDetailResponseSchema.parse({
+			...detail,
+			item: {
+				...item,
+				source: "outlook",
+				kind: "mail",
+				facet: {
+					source: "outlook",
+					entity: "mail",
+					id: "mail",
+					conversationId: null,
+					from: { name: "Alice", address: "alice@example.com" },
+					sender: { name: "Bob", address: "bob@mail.example.com" },
+					externalSender: true,
+					receivedAt: 10,
+					importance: "high",
+					isRead: false,
+					flagged: true,
+					categories: [],
+					matchedRuleId: null,
+					start: null,
+					end: null,
+					organizer: null,
+					attendeeCount: null,
+					location: null,
+					onlineMeetingUrl: null,
+					responseStatus: null,
+				},
+			},
+			actions: [],
+			suggestions: [],
+		});
+		api.getItem.query.mockResolvedValue(mail);
+		await act(async () => findButton("Refresh")?.click());
+		for (const fact of [
+			"Bob <bob@mail.example.com> on behalf of Alice <alice@example.com>",
+			"External sender",
+			"Received",
+			"High",
+			"Flagged",
+		])
+			expect(container.textContent).toContain(fact);
+		expect(container.querySelector('[aria-label="Proposed actions"]')).toBeNull();
+		expect(findButton("Prepare for meeting")).toBeUndefined();
+	});
+
+	it("opens the selected work item, renders source text literally, and labels outdated notes", async () => {
+		await renderWork();
+		expect(container.textContent).toContain("Earlier notes");
+		expect(container.textContent).toContain("Out of date");
+		expect(container.textContent).toContain("<img src=x onerror=alert(1)>");
+		expect(container.querySelector("img")).toBeNull();
+		expect(findButton("Messages")).toBeUndefined();
+		const row = findButton(/Contact bob/);
+		expect(row).toBeDefined();
+		await act(async () => row?.click());
+		expect(container.querySelector('[aria-label="Work item detail"] h2')?.textContent).toBe("Contact bob");
+		expect(api.getItem.query).toHaveBeenLastCalledWith({ itemId: "acme-2" });
+		expect(api.markSeen.mutate).toHaveBeenCalledWith({ itemId: "acme-2", attentionVersion: "v2" });
+	});
+
+	it("marks each new attention version even when the source version has not changed", async () => {
+		vi.useFakeTimers();
+		try {
+			api.getItem.query
+				.mockResolvedValueOnce({ ...other, item: { ...other.item, attentionVersion: "attention-1" } })
+				.mockResolvedValue({ ...other, item: { ...other.item, attentionVersion: "attention-2" } });
+			await renderWork({ profileId: "profile", itemId: "acme-2" });
+			expect(api.markSeen.mutate).toHaveBeenCalledExactlyOnceWith({
+				itemId: "acme-2",
+				attentionVersion: "attention-1",
+			});
+			await act(async () => vi.advanceTimersByTimeAsync(10_000));
+			expect(api.markSeen.mutate).toHaveBeenLastCalledWith({ itemId: "acme-2", attentionVersion: "attention-2" });
+			await act(async () => vi.advanceTimersByTimeAsync(10_000));
+			expect(api.markSeen.mutate).toHaveBeenCalledTimes(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("opens the notification’s item outside the current queue or active profile, including on a narrow screen", async () => {
+		const measure = vi
+			.spyOn(HTMLElement.prototype, "getBoundingClientRect")
+			.mockReturnValue(new DOMRect(0, 0, 390, 600));
+		try {
+			api.listItems.query.mockImplementation(async () => ({
+				items: [],
+				counts: {},
+				health: [],
+				revision: 1,
+				cost: zeroCost,
+			}));
+			api.getItem.query.mockResolvedValue({ ...other, item: { ...other.item, profileId: "secondary" } });
+			await renderWork(
+				{ profileId: "secondary", itemId: "acme-2" },
+				{
+					...state,
+					profiles: [
+						...state.profiles,
+						{ id: "secondary", name: "Second profile", paused: false, needsYouCount: 0 },
+					],
+				},
+			);
+			expect(container.querySelector<HTMLSelectElement>('select[aria-label="Work profile"]')?.value).toBe(
+				"secondary",
+			);
+			expect(container.querySelector('[aria-label="Work item detail"] h2')?.textContent).toBe("Contact bob");
+			expect(api.getItem.query).toHaveBeenCalledExactlyOnceWith({ itemId: "acme-2" });
+		} finally {
+			measure.mockRestore();
+		}
+	});
+
+	it("sends no approval until the user confirms a preview with the full text and destination", async () => {
+		await renderWork();
+		const review = findButton("Review and approve");
+		expect(review).toBeDefined();
+		expect(api.approveAction.mutate).not.toHaveBeenCalled();
+		await act(async () => review?.click());
+		const dialog = document.querySelector('[role="dialog"]');
+		expect(dialog?.querySelector("h2")?.textContent).toBe("Review and approve");
+		expect([...(dialog?.querySelectorAll("dd") ?? [])].map((field) => field.textContent)).toEqual([
+			"ACME-1",
+			exactText,
+		]);
+		expect(api.approveAction.mutate).not.toHaveBeenCalled();
+		await act(async () => {
+			if (dialog) findButton("Approve this action", dialog)?.click();
+		});
+		expect(api.approveAction.mutate).toHaveBeenCalledExactlyOnceWith({
+			actionId: action.id,
+			payloadHash: action.payloadHash,
+		});
+	});
+
+	it("shows the latest content and sends a source-change acknowledgement only after Send anyway", async () => {
+		api.getItem.query.mockResolvedValue({
+			...detail,
+			item: { ...detail.item, sourceVersion: "v3", body: "Bob updated the issue." },
+		});
+		await renderWork();
+		await act(async () => findButton("Review and approve")?.click());
+		const dialog = document.querySelector('[role="dialog"]');
+		expect(dialog?.textContent).toContain("The conversation or source changed after this was drafted.");
+		expect(findButton("Approve this action", document)).toBeUndefined();
+		expect(api.approveAction.mutate).not.toHaveBeenCalled();
+		await act(async () => findButton("View latest source content", document)?.click());
+		const latest = dialog?.querySelector('[aria-label="Latest source content"]');
+		expect(latest?.textContent).toContain("Bob updated the issue.");
+		expect(document.activeElement).toBe(latest);
+		expect(api.approveAction.mutate).not.toHaveBeenCalled();
+		await act(async () => findButton("Send anyway", document)?.click());
+		expect(api.approveAction.mutate).toHaveBeenCalledExactlyOnceWith({
+			actionId: action.id,
+			payloadHash: action.payloadHash,
+			acknowledgeSourceChange: true,
+		});
+	});
+
+	it("reloads the item on an approval conflict and does not retry until Send anyway is clicked", async () => {
+		api.approveAction.mutate.mockRejectedValueOnce(
+			Object.assign(new TRPCClientError("Source changed"), { data: { code: "CONFLICT" } }),
+		);
+		api.getItem.query.mockResolvedValueOnce(detail).mockResolvedValue({
+			...detail,
+			item: { ...detail.item, sourceVersion: "v3", body: "New source after review opened." },
+		});
+		await renderWork();
+		await act(async () => findButton("Review and approve")?.click());
+		await act(async () => findButton("Approve this action", document)?.click());
+		expect(api.getItem.query).toHaveBeenCalledTimes(2);
+		expect(api.approveAction.mutate).toHaveBeenCalledExactlyOnceWith({
+			actionId: action.id,
+			payloadHash: action.payloadHash,
+		});
+		expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+			"The conversation or source changed after this was drafted.",
+		);
+		await act(async () => findButton("View latest source content", document)?.click());
+		expect(document.querySelector('[aria-label="Latest source content"]')?.textContent).toContain(
+			"New source after review opened.",
+		);
+		await act(async () => findButton("Send anyway", document)?.click());
+		expect(api.approveAction.mutate).toHaveBeenNthCalledWith(2, {
+			actionId: action.id,
+			payloadHash: action.payloadHash,
+			acknowledgeSourceChange: true,
+		});
+	});
+
+	it("does not let a source change override a concurrently replaced proposal", async () => {
+		api.approveAction.mutate.mockRejectedValueOnce(
+			Object.assign(new TRPCClientError("Changed proposal"), { data: { code: "CONFLICT" } }),
+		);
+		api.getItem.query.mockResolvedValueOnce(detail).mockResolvedValue({
+			...detail,
+			item: { ...detail.item, sourceVersion: "v3" },
+			actions: [{ ...action, payloadHash: "2".repeat(64) }],
+		});
+		await renderWork();
+		await act(async () => findButton("Review and approve")?.click());
+		await act(async () => findButton("Approve this action", document)?.click());
+		const send = findButton("Send anyway", document);
+		expect(send?.disabled).toBe(true);
+		expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+			"This proposal changed or is no longer available.",
+		);
+		await act(async () => send?.click());
+		expect(api.approveAction.mutate).toHaveBeenCalledOnce();
+	});
+
+	it("does not offer a source-change override for pull request review status", async () => {
+		const approve = vi.fn().mockResolvedValue(undefined);
+		const reviewAction: WorkAction = {
+			...action,
+			basedOnVersion: "head-commit",
+			payload: {
+				kind: "pr_review_status",
+				hostId: "git",
+				namespace: "ACME",
+				repo: "example",
+				number: 12,
+				status: "approved",
+				commit: "head-commit",
+			},
+		};
+		await render(
+			<WorkActionApproval
+				reviewed={reviewAction}
+				current={reviewAction}
+				item={detail.item}
+				onApprove={approve}
+				onClose={vi.fn()}
+				onRefreshItem={vi.fn()}
+			/>,
+		);
+		expect(findButton("Send anyway", document)).toBeUndefined();
+		expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain("changed after this was drafted");
+		await act(async () => findButton("Approve this action", document)?.click());
+		expect(approve).toHaveBeenCalledExactlyOnceWith({ actionId: action.id, payloadHash: action.payloadHash });
+	});
+
+	it("refuses to confirm if the reviewed proposal was concurrently replaced", async () => {
+		const approve = vi.fn();
+		await render(
+			<WorkActionApproval
+				reviewed={action}
+				current={{ ...action, payloadHash: "2".repeat(64) }}
+				item={detail.item}
+				onRefreshItem={vi.fn()}
+				onApprove={approve}
+				onClose={vi.fn()}
+			/>,
+		);
+		const button = findButton("Approve this action", document);
+		expect(button?.disabled).toBe(true);
+		await act(async () => button?.click());
+		expect(approve).not.toHaveBeenCalled();
+	});
+	it("refreshes an edit conflict without discarding the typed draft", async () => {
+		api.updateAction.mutate.mockRejectedValue(
+			Object.assign(new TRPCClientError("Changed elsewhere"), { data: { code: "CONFLICT" } }),
+		);
+		await renderWork();
+		await act(async () => findButton("Edit")?.click());
+		const field = document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea');
+		expect(field).not.toBeNull();
+		await act(async () => {
+			Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(field, "My draft remains");
+			field?.dispatchEvent(new Event("input", { bubbles: true }));
+		});
+		await act(async () => findButton("Save proposal", document)?.click());
+		expect(api.updateAction.mutate).toHaveBeenCalledExactlyOnceWith({
+			actionId: action.id,
+			expectedPayloadHash: action.payloadHash,
+			payload: { ...action.payload, text: "My draft remains" },
+		});
+		expect(field?.value).toBe("My draft remains");
+		expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toContain(
+			"Your draft is still here",
+		);
+		expect(api.getItem.query).toHaveBeenCalledTimes(2);
+	});
+
+	it("moves focus to the new narrow-list row without marking it seen until opening detail", async () => {
+		const measure = vi
+			.spyOn(HTMLElement.prototype, "getBoundingClientRect")
+			.mockImplementation(() => new DOMRect(0, 0, 390, 600));
+		try {
+			await renderWork();
+			const first = findButton(/Check the queue/);
+			const second = findButton(/Contact bob/);
+			await act(async () => {
+				first?.focus();
+				first?.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "j" }));
+			});
+			expect(document.activeElement).toBe(second);
+			expect(api.markSeen.mutate).not.toHaveBeenCalled();
+			await act(async () => second?.click());
+			const detail = container.querySelector('[aria-label="Work item detail"]');
+			expect(detail?.querySelector("h2")?.textContent).toBe("Contact bob");
+			expect(document.activeElement?.contains(detail)).toBe(true);
+			expect(api.markSeen.mutate).toHaveBeenCalledExactlyOnceWith({ itemId: "acme-2", attentionVersion: "v2" });
+			const back = findButton("Work list");
+			expect(back).toBeDefined();
+			await act(async () => back?.click());
+			expect(document.activeElement).toBe(second);
+			expect(findButton("Work list")).toBeUndefined();
+		} finally {
+			measure.mockRestore();
+		}
+	});
+
+	it.each([undefined, 0, 2])("shows the action quarantine notice only for a positive count (%s)", async (count) => {
+		api.actionHistory.query.mockResolvedValue({ actions: [], quarantinedCount: count });
+		await renderWork();
+		await act(async () => findButton("Action history")?.click());
+		const history = container.querySelector('[aria-label="Action history"]');
+		expect(history?.textContent).toContain("No actions recorded.");
+		if (count) {
+			expect(history?.querySelector('[role="status"]')?.textContent).toBe(
+				"2 damaged action records were set aside; they were not sent again.",
+			);
+		} else expect(history?.querySelector('[role="status"]')).toBeNull();
+	});
+
+	it("polls executing action history without continuing to poll inbox items", async () => {
+		vi.useFakeTimers();
+		try {
+			api.actionHistory.query
+				.mockResolvedValueOnce({ actions: [{ ...action, status: "executing" }] })
+				.mockResolvedValue({ actions: [{ ...action, status: "succeeded" }] });
+			await renderWork();
+			await act(async () => findButton("Action history")?.click());
+			expect(container.textContent).toContain("Sending…");
+			await act(async () => vi.advanceTimersByTimeAsync(10_000));
+			expect(container.textContent).toContain("Completed");
+			await act(async () => vi.advanceTimersByTimeAsync(10_000));
+			expect(api.actionHistory.query).toHaveBeenCalledTimes(2);
+			expect(api.listItems.query).toHaveBeenCalledOnce();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+});
+
+function WorkRail({ enabled }: { enabled: boolean }) {
+	const work = useWorkState(enabled);
+	return (
+		<DetailToolbar
+			activeMainView="board"
+			activeSidebar={null}
+			onMainViewChange={vi.fn()}
+			onSidebarChange={vi.fn()}
+			hasSelectedTask={false}
+			allTasksAttentionCount={0}
+			allTasksUnreadReviewCount={0}
+			allTasksHasUrgent={false}
+			workNeedsYouCount={work.state?.profiles[0]?.needsYouCount}
+		/>
+	);
+}
+
+describe("optional Work toolbar", () => {
+	it("is hidden and does not query a disabled feature", async () => {
+		await render(<WorkRail enabled={false} />);
+		expect(findButton("Work")).toBeUndefined();
+		expect(api.getState.query).not.toHaveBeenCalled();
+	});
+
+	it("shows the needs-you badge only after runtime support is confirmed", async () => {
+		await render(<WorkRail enabled />);
+		const description = findButton("Work")?.getAttribute("aria-describedby");
+		expect(document.getElementById(description ?? "")?.textContent).toBe("2 work items need you");
+		expect(findButton("Work")?.textContent).toBe("");
+		expect(findButton("Work")?.querySelector("span.bg-status-orange")).not.toBeNull();
+		await render(<WorkRail enabled={false} />);
+		expect(findButton("Work")).toBeUndefined();
+	});
+
+	it("shows no attention dot or count description at zero", async () => {
+		api.getState.query.mockResolvedValue({ ...state, profiles: [{ ...state.profiles[0], needsYouCount: 0 }] });
+		await render(<WorkRail enabled />);
+		expect(findButton("Work")).toBeDefined();
+		expect(findButton("Work")?.hasAttribute("aria-describedby")).toBe(false);
+		expect(findButton("Work")?.querySelector("span")).toBeNull();
+	});
+
+	it("stays hidden on a runtime without the Work router and stops polling", async () => {
+		api.getState.query.mockRejectedValue(
+			Object.assign(new TRPCClientError("No procedure found"), { data: { code: "NOT_FOUND" } }),
+		);
+		await render(<WorkRail enabled />);
+		expect(findButton("Work")).toBeUndefined();
+		await render(<WorkRail enabled={false} />);
+		await render(<WorkRail enabled />);
+		expect(api.getState.query).toHaveBeenCalledOnce();
+	});
+});

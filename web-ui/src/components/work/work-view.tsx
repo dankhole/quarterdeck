@@ -1,0 +1,736 @@
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import type {
+	RuntimeProjectSummary,
+	WorkListTab,
+	WorkNotificationTarget,
+	WorkPullRequestQueue,
+	WorkStateResponse,
+} from "@runtime-contract";
+import { ArrowLeft, Check, Ellipsis, ListFilter, RefreshCw, Search, Settings } from "lucide-react";
+import { type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { topBarControlFillClass } from "@/components/app/top-bar-control-styles";
+import {
+	REPOSITORY_ICON_BUTTON_CLASS,
+	REPOSITORY_MENU_CLASS,
+	REPOSITORY_MENU_ITEM_CLASS,
+	REPOSITORY_PANEL_HEADER_CLASS,
+	REPOSITORY_TAB_CLASS,
+} from "@/components/git/repository-toolbar-styles";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/components/ui/cn";
+import { DIALOG_INPUT_CLASS } from "@/components/ui/dialog-form-styles";
+import { useDocumentVisibility } from "@/hooks/notifications/use-document-visibility";
+import { useNarrowWorkLayout } from "@/hooks/work/use-narrow-work-layout";
+import { getWorkApi, useWorkItem, useWorkItems, useWorkProfile, useWorkVisibility } from "@/hooks/work/work-queries";
+import { getWorkSourceTabs } from "@/hooks/work/work-source-tabs";
+import type { WorkTaskTarget } from "@/hooks/work/work-task-handoff";
+import type { LinkedWorkTaskLabel } from "@/hooks/work/work-task-label";
+import { useResizeDrag } from "@/resize/use-resize-drag";
+import { WorkItemDetail } from "./work-item-detail";
+import { TAB_LABEL, WorkItemList, WorkJiraBoard, WorkSourceHealthList } from "./work-item-list";
+import { NewWaitingDialog, WorkActionHistory, WorkCostFooter, WorkDailySummary } from "./work-profile-tools";
+
+const PR_QUEUES: ReadonlyArray<{ value: WorkPullRequestQueue; label: string }> = [
+	{ value: "needs_my_review", label: "Needs my review" },
+	{ value: "mine", label: "My pull requests" },
+	{ value: "waiting_for_replies", label: "Waiting for replies" },
+	{ value: "needs_verification", label: "Needs verification" },
+	{ value: "tracked", label: "Tracked" },
+	{ value: "recently_closed", label: "Recently closed" },
+];
+const TOOLBAR_SELECT = cn(DIALOG_INPUT_CLASS, "w-auto! max-w-[min(16rem,100%)] truncate");
+
+export interface WorkViewProps {
+	state: WorkStateResponse;
+	initialTarget?: WorkNotificationTarget;
+	onState: (state: WorkStateResponse) => void;
+	onChanged: () => void;
+	onOpenSettings: () => void;
+	currentProjectId: string | null;
+	projects: readonly RuntimeProjectSummary[];
+	onOpenTask: (target: WorkTaskTarget) => void;
+	onSelectProject: (projectId: string) => void;
+	taskLabel: (target: WorkTaskTarget) => LinkedWorkTaskLabel | null;
+}
+
+export function WorkView({ state, initialTarget, onState, onOpenSettings, ...props }: WorkViewProps) {
+	const visible = useDocumentVisibility();
+	useWorkVisibility(visible);
+	// An OS click selects a profile in this window without changing the shared active profile.
+	const [target, setTarget] = useState(initialTarget);
+	const current =
+		state.profiles.find(({ id }) => id === target?.profileId) ??
+		state.profiles.find(({ id }) => id === state.activeProfileId) ??
+		state.profiles[0];
+	const [switching, setSwitching] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+	return (
+		<main
+			aria-label="Work"
+			className="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface-0 text-text-primary"
+		>
+			<header className={REPOSITORY_PANEL_HEADER_CLASS}>
+				<div className="flex min-w-0 flex-1 items-center gap-2">
+					<h1 className="shrink-0 text-sm font-semibold">Work</h1>
+					{current && (
+						<select
+							aria-label="Work profile"
+							className={TOOLBAR_SELECT}
+							disabled={switching}
+							value={current.id}
+							onChange={(event) => {
+								setSwitching(true);
+								setError(null);
+								void getWorkApi()
+									.setActiveProfile.mutate({ profileId: event.target.value })
+									.then((next) => {
+										setTarget(undefined);
+										onState(next);
+									})
+									.catch(() => setError("Could not switch Work profiles. Try again."))
+									.finally(() => setSwitching(false));
+							}}
+						>
+							{state.profiles.map((profile) => (
+								<option key={profile.id} value={profile.id}>
+									{profile.name}
+									{profile.paused ? " (paused)" : ""}
+								</option>
+							))}
+						</select>
+					)}
+				</div>
+				<Button
+					size="sm"
+					variant="ghost"
+					className="shrink-0 @max-[480px]:w-7 @max-[480px]:px-0"
+					icon={<Settings size={14} aria-hidden="true" />}
+					aria-label="Work settings"
+					title="Work settings"
+					onClick={onOpenSettings}
+				>
+					<span className="@max-[480px]:sr-only">Work settings</span>
+				</Button>
+			</header>
+			{error && (
+				<p role="alert" className="px-4 py-2 text-sm text-readable-status-orange">
+					{error}
+				</p>
+			)}
+			{current ? (
+				<WorkInbox
+					key={current.id}
+					profileId={current.id}
+					initialItemId={current.id === target?.profileId ? target.itemId : undefined}
+					paused={current.paused}
+					visible={visible}
+					{...props}
+				/>
+			) : (
+				<div className="space-y-2 p-5">
+					<h2 className="font-semibold">Set up a Work profile</h2>
+					<p className="text-sm text-text-secondary">
+						Connect a source in Work settings to see the items you want to track.
+					</p>
+					<Button variant="primary" size="sm" onClick={onOpenSettings}>
+						Set up Work
+					</Button>
+				</div>
+			)}
+		</main>
+	);
+}
+
+function WorkInbox({
+	profileId,
+	initialItemId,
+	paused,
+	visible,
+	onChanged,
+	currentProjectId,
+	projects,
+	onOpenTask,
+	onSelectProject,
+	taskLabel,
+}: Omit<WorkViewProps, "state" | "initialTarget" | "onState" | "onOpenSettings"> & {
+	profileId: string;
+	initialItemId?: string;
+	paused: boolean;
+	visible: boolean;
+}) {
+	const [tab, setTab] = useState<WorkListTab>("needs_you");
+	const [queue, setQueue] = useState<WorkPullRequestQueue>();
+	const [board, setBoard] = useState("");
+	const [search, setSearch] = useState("");
+	const [query, setQuery] = useState("");
+	const [includeSnoozed, setIncludeSnoozed] = useState(false);
+	const [selected, setSelected] = useState<string | null>(initialItemId ?? null);
+	const [narrowDetail, setNarrowDetail] = useState(!!initialItemId);
+	const [startRequest, setStartRequest] = useState<string | null>(null);
+	const [mode, setMode] = useState<"inbox" | "history" | "daily">("inbox");
+	const [refreshing, setRefreshing] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+	const [waiting, setWaiting] = useState(false);
+	const inbox = useRef<HTMLDivElement>(null);
+	const narrow = useNarrowWorkLayout(inbox);
+	const listFocus = useRef<HTMLDivElement>(null);
+	const detailPane = useRef<HTMLDivElement>(null);
+	const [focusRequest, setFocusRequest] = useState<{ target: "row" | "detail" } | null>(null);
+	const listWidth = useRef(350);
+	const [width, setWidth] = useState(350);
+	const { startDrag } = useResizeDrag();
+	const keyHandler = useRef<((key: string) => boolean) | null>(null);
+	const registerKeys = useCallback((controls: ((key: string) => boolean) | null) => {
+		keyHandler.current = controls;
+	}, []);
+	const profileQuery = useWorkProfile(profileId);
+	const profile = profileQuery.data;
+	const { tabs, activeTab, refreshSources, sourceScope } = getWorkSourceTabs(profile?.profile, tab);
+	const queueNav = useRef<HTMLElement>(null);
+	// Keep the active queue visible in the single scrolling tab row on narrow windows.
+	useEffect(() => {
+		queueNav.current
+			?.querySelector<HTMLElement>(`[data-work-tab="${activeTab}"]`)
+			?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+	}, [activeTab, mode]);
+	const list = useWorkItems(
+		{
+			profileId,
+			tab: activeTab,
+			query: query || undefined,
+			prQueue: activeTab === "pull_requests" ? queue : undefined,
+			jiraBoardId: activeTab === "jira" ? board || undefined : undefined,
+			includeSnoozed,
+		},
+		mode === "inbox",
+		visible,
+	);
+	const items = list.data?.items ?? [];
+	const selectedId = selected ?? (activeTab === "jira" ? null : (items[0]?.id ?? null));
+	const detailVisible = visible && mode === "inbox" && (!narrow || narrowDetail);
+	const detail = useWorkItem(mode === "inbox" ? selectedId : null, detailVisible);
+
+	useEffect(() => {
+		const timer = window.setTimeout(() => {
+			setQuery(search.trim());
+		}, 200);
+		return () => window.clearTimeout(timer);
+	}, [search]);
+	useEffect(() => {
+		if (selectedId) detailPane.current?.scrollTo?.(0, 0);
+	}, [selectedId]);
+
+	useLayoutEffect(() => {
+		if (!focusRequest) return;
+		const target =
+			focusRequest.target === "detail"
+				? detailPane.current
+				: (listFocus.current?.querySelector<HTMLElement>("[data-work-item-row][aria-current=true]") ??
+					listFocus.current);
+		target?.focus({ preventScroll: true });
+		target?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+		setFocusRequest(null);
+	}, [focusRequest]);
+
+	const select = (id: string, start = false) => {
+		setSelected(id);
+		setNarrowDetail(true);
+		if (narrow) setFocusRequest({ target: "detail" });
+		setStartRequest(start ? id : null);
+	};
+	const showList = () => {
+		setNarrowDetail(false);
+		setFocusRequest({ target: "row" });
+	};
+	const changed = () => {
+		void list.refetch();
+		void detail.refetch();
+		void profileQuery.refetch();
+		onChanged();
+	};
+	const perform = async (action: () => Promise<unknown>) => {
+		setRefreshing(true);
+		setError(null);
+		try {
+			await action();
+		} catch (cause) {
+			setError(cause instanceof Error ? cause.message : "Could not complete the Work request.");
+		} finally {
+			setRefreshing(false);
+			changed();
+		}
+	};
+	const triageKey = (event: KeyboardEvent<HTMLDivElement>) => {
+		if (
+			event.altKey ||
+			event.metaKey ||
+			event.ctrlKey ||
+			event.shiftKey ||
+			event.defaultPrevented ||
+			event.repeat ||
+			mode !== "inbox"
+		)
+			return;
+		if (
+			!(event.target instanceof HTMLElement) ||
+			event.target.closest("input, textarea, select, [contenteditable], [role=dialog]")
+		)
+			return;
+		const row = event.target.closest<HTMLElement>("[data-work-item-row]");
+		const isFromList = !!listFocus.current?.contains(event.target);
+		const isFromDetail = !!detailPane.current?.contains(event.target);
+		if (event.key === "j" || event.key === "k") {
+			if (!isFromList && !isFromDetail) return;
+			const current = items.findIndex(({ id }) => id === (row?.dataset.workItemRow ?? selectedId));
+			const next = items[Math.max(0, Math.min(items.length - 1, current + (event.key === "j" ? 1 : -1)))];
+			if (next) {
+				event.preventDefault();
+				setSelected(next.id);
+				setStartRequest(null);
+				setFocusRequest({ target: narrow && narrowDetail ? "detail" : "row" });
+			}
+		} else if (
+			((detailVisible && isFromDetail) || (row && row.dataset.workItemRow === selectedId)) &&
+			keyHandler.current?.(event.key)
+		) {
+			event.preventDefault();
+		}
+	};
+	const changeWidth = (next: number) => {
+		const value = Math.min(560, Math.max(240, next));
+		listWidth.current = value;
+		setWidth(value);
+	};
+	const orderedColumns = list.data?.jiraColumns?.find(({ boardId }) => boardId === board)?.columns ?? [];
+
+	return (
+		<div
+			ref={inbox}
+			onKeyDown={triageKey}
+			className="flex min-h-0 min-w-0 flex-1 flex-col"
+			aria-label="Work queues and details"
+			role="region"
+		>
+			<div
+				className={cn(
+					REPOSITORY_PANEL_HEADER_CLASS,
+					mode === "inbox" && narrowDetail && selectedId && "@max-[739px]:hidden",
+				)}
+			>
+				{mode === "inbox" ? (
+					<>
+						<label className="flex w-48 min-w-0 items-center gap-1.5 text-text-secondary @max-[600px]:flex-1">
+							<Search size={14} aria-hidden />
+							<input
+								aria-label="Search work items"
+								type="search"
+								maxLength={500}
+								placeholder="Search work items"
+								value={search}
+								onChange={(event) => {
+									setSearch(event.target.value);
+									setSelected(null);
+									setNarrowDetail(false);
+								}}
+								className={DIALOG_INPUT_CLASS}
+							/>
+						</label>
+						<Button
+							size="sm"
+							variant="ghost"
+							icon={<RefreshCw size={14} aria-hidden />}
+							aria-label="Refresh"
+							title="Refresh"
+							className="shrink-0 @max-[600px]:w-7 @max-[600px]:px-0"
+							disabled={refreshing || paused}
+							onClick={() => {
+								void perform(async () => {
+									const api = getWorkApi();
+									if (!refreshSources) return api.refresh.mutate({ profileId });
+									const results = await Promise.allSettled(
+										refreshSources.map((source) => api.refresh.mutate({ profileId, source })),
+									);
+									const failed = results.find((result) => result.status === "rejected");
+									if (failed) throw failed.reason;
+								});
+							}}
+						>
+							<span className="@max-[600px]:sr-only">Refresh</span>
+						</Button>
+						{activeTab === "needs_you" && (
+							<DropdownMenu.Root>
+								<DropdownMenu.Trigger
+									aria-label="Filter work items"
+									title={includeSnoozed ? "Filter work items · Showing snoozed items" : "Filter work items"}
+									className={cn(
+										REPOSITORY_ICON_BUTTON_CLASS,
+										includeSnoozed && "bg-surface-3 text-text-primary",
+									)}
+								>
+									<ListFilter size={15} aria-hidden="true" />
+								</DropdownMenu.Trigger>
+								<DropdownMenu.Portal>
+									<DropdownMenu.Content className={REPOSITORY_MENU_CLASS} align="end" sideOffset={4}>
+										<DropdownMenu.CheckboxItem
+											className={REPOSITORY_MENU_ITEM_CLASS}
+											checked={includeSnoozed}
+											onCheckedChange={setIncludeSnoozed}
+										>
+											<span className="grid size-4 place-items-center">
+												<DropdownMenu.ItemIndicator>
+													<Check size={13} aria-hidden="true" />
+												</DropdownMenu.ItemIndicator>
+											</span>
+											Show snoozed items
+										</DropdownMenu.CheckboxItem>
+									</DropdownMenu.Content>
+								</DropdownMenu.Portal>
+							</DropdownMenu.Root>
+						)}
+						{activeTab === "waiting" && (
+							<Button
+								size="sm"
+								className={cn(topBarControlFillClass, "shrink-0")}
+								onClick={() => setWaiting(true)}
+							>
+								Wait for a reply
+							</Button>
+						)}
+					</>
+				) : (
+					<Button
+						size="sm"
+						variant="ghost"
+						icon={<ArrowLeft size={14} aria-hidden />}
+						onClick={() => setMode("inbox")}
+					>
+						Back to queues
+					</Button>
+				)}
+				<div className="ml-auto hidden shrink-0 items-center gap-1 @min-[601px]:flex">
+					{mode !== "daily" && (
+						<Button size="sm" variant="ghost" onClick={() => setMode("daily")}>
+							Daily summary
+						</Button>
+					)}
+					{mode !== "history" && (
+						<Button size="sm" variant="ghost" onClick={() => setMode("history")}>
+							Action history
+						</Button>
+					)}
+				</div>
+				<DropdownMenu.Root>
+					<DropdownMenu.Trigger
+						className={cn(REPOSITORY_ICON_BUTTON_CLASS, "ml-auto @min-[601px]:hidden")}
+						aria-label="More Work actions"
+						title="More Work actions"
+					>
+						<Ellipsis size={16} aria-hidden="true" />
+					</DropdownMenu.Trigger>
+					<DropdownMenu.Portal>
+						<DropdownMenu.Content className={REPOSITORY_MENU_CLASS} align="end" sideOffset={4}>
+							{mode !== "daily" && (
+								<DropdownMenu.Item className={REPOSITORY_MENU_ITEM_CLASS} onSelect={() => setMode("daily")}>
+									Daily summary
+								</DropdownMenu.Item>
+							)}
+							{mode !== "history" && (
+								<DropdownMenu.Item className={REPOSITORY_MENU_ITEM_CLASS} onSelect={() => setMode("history")}>
+									Action history
+								</DropdownMenu.Item>
+							)}
+						</DropdownMenu.Content>
+					</DropdownMenu.Portal>
+				</DropdownMenu.Root>
+			</div>
+			{error && (
+				<p role="alert" className="px-4 py-2 text-sm text-readable-status-orange">
+					{error}
+				</p>
+			)}
+			{paused && (
+				<p className="px-4 py-2 text-sm text-readable-status-orange">
+					This profile is paused. Background checks and AI runs are stopped.
+				</p>
+			)}
+			{profileQuery.isError && (
+				<p role="alert" className="px-4 py-2 text-sm text-readable-status-orange">
+					Could not load profile settings.{" "}
+					<Button
+						size="sm"
+						variant="ghost"
+						onClick={() => {
+							void profileQuery.refetch();
+						}}
+					>
+						Retry
+					</Button>
+				</p>
+			)}
+			{mode === "history" ? (
+				<WorkActionHistory
+					profileId={profileId}
+					visible={visible}
+					onOpenItem={(itemId) => {
+						select(itemId);
+						setMode("inbox");
+					}}
+				/>
+			) : mode === "daily" ? (
+				<WorkDailySummary
+					profileId={profileId}
+					visible={visible}
+					disabled={paused || profile?.profile.ai.features.daily_summary.mode === "off"}
+					initial={list.data?.dailySummary}
+					onChanged={changed}
+				/>
+			) : (
+				<>
+					<nav
+						ref={queueNav}
+						aria-label="Work queues"
+						className={cn(REPOSITORY_PANEL_HEADER_CLASS, "gap-0.5 overflow-x-auto py-1")}
+					>
+						{tabs.map((value) => (
+							<button
+								key={value}
+								type="button"
+								data-work-tab={value}
+								aria-current={activeTab === value ? "page" : undefined}
+								className={cn(
+									REPOSITORY_TAB_CLASS,
+									"cursor-pointer whitespace-nowrap aria-[current=page]:bg-surface-3 aria-[current=page]:font-medium aria-[current=page]:text-text-primary",
+								)}
+								onClick={() => {
+									setTab(value);
+									setSelected(null);
+									setNarrowDetail(false);
+									setStartRequest(null);
+								}}
+							>
+								{TAB_LABEL[value]}
+								{list.data?.counts[value] ? (
+									<span className="ml-1.5 text-xs tabular-nums">{list.data.counts[value]}</span>
+								) : null}
+							</button>
+						))}
+					</nav>
+					{(activeTab === "pull_requests" || activeTab === "jira") && (
+						<div
+							className={cn(REPOSITORY_PANEL_HEADER_CLASS, narrowDetail && selectedId && "@max-[739px]:hidden")}
+						>
+							{activeTab === "pull_requests" && (
+								<select
+									aria-label="Pull request queue"
+									className={TOOLBAR_SELECT}
+									value={queue ?? ""}
+									onChange={(event) => {
+										setQueue(PR_QUEUES.find(({ value }) => value === event.target.value)?.value);
+										setSelected(null);
+									}}
+								>
+									<option value="">All pull requests</option>
+									{PR_QUEUES.map(({ value, label }) => (
+										<option key={value} value={value}>
+											{label}
+										</option>
+									))}
+								</select>
+							)}
+							{activeTab === "jira" && (
+								<select
+									aria-label="Jira board or filter"
+									className={TOOLBAR_SELECT}
+									value={board}
+									onChange={(event) => {
+										setBoard(event.target.value);
+										setSelected(null);
+									}}
+								>
+									<option value="">All boards and filters</option>
+									{profile?.profile.watch.jira.boards.map(({ id, name }) => (
+										<option key={id} value={id}>
+											{name}
+										</option>
+									))}
+								</select>
+							)}
+						</div>
+					)}
+					<div className="relative flex min-h-0 min-w-0 flex-1">
+						<div
+							ref={listFocus}
+							tabIndex={0}
+							role="region"
+							aria-label="Work list"
+							onFocus={(event) => {
+								if (!narrow || narrowDetail || !(event.target instanceof HTMLElement)) return;
+								const id = event.target.closest<HTMLElement>("[data-work-item-row]")?.dataset.workItemRow;
+								if (id && id !== selectedId) setSelected(id);
+							}}
+							className={cn(
+								"min-w-0 flex-1 overflow-auto bg-panel focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-focus",
+								narrowDetail && selectedId && "hidden @min-[740px]:block",
+								(activeTab !== "jira" || selectedId) &&
+									"@min-[740px]:w-(--work-list-width) @min-[740px]:flex-none",
+							)}
+							style={{ "--work-list-width": `${width}px` } as React.CSSProperties}
+						>
+							{list.data && <WorkSourceHealthList health={list.data.health} sources={sourceScope} />}
+							{list.isError && (
+								<p role="alert" className="px-4 py-2 text-sm text-readable-status-orange">
+									Could not refresh work items. {list.data ? "Showing the last loaded results. " : ""}
+									<Button
+										size="sm"
+										variant="ghost"
+										onClick={() => {
+											void list.refetch();
+										}}
+									>
+										Retry
+									</Button>
+								</p>
+							)}
+							{!list.data
+								? !list.isError && (
+										<p role="status" className="p-4 text-sm text-text-secondary">
+											Loading work items…
+										</p>
+									)
+								: items.length === 0 &&
+									!list.isError && (
+										<p className="p-4 text-sm text-text-secondary">
+											{query
+												? "No items match your search."
+												: list.data.health.some(
+															(entry) =>
+																sourceScope.has(entry.source) &&
+																!["ok", "paused"].includes(entry.status),
+														)
+													? "No items loaded for this queue. Check source health above for gaps."
+													: "No items in this queue."}
+										</p>
+									)}
+							{activeTab === "jira" ? (
+								<WorkJiraBoard
+									orderedColumns={orderedColumns}
+									items={items}
+									selectedId={selectedId}
+									onSelect={select}
+									onStart={(id) => select(id, true)}
+								/>
+							) : (
+								<WorkItemList items={items} selectedId={selectedId} onSelect={select} />
+							)}
+						</div>
+						{(activeTab !== "jira" || selectedId) && (
+							<>
+								<div
+									role="separator"
+									aria-label="Resize work list"
+									aria-orientation="vertical"
+									aria-valuemin={240}
+									aria-valuemax={560}
+									aria-valuenow={width}
+									tabIndex={0}
+									className="relative z-10 hidden w-px shrink-0 cursor-ew-resize bg-border hover:bg-accent focus-visible:outline-2 focus-visible:outline-border-focus @min-[740px]:block before:absolute before:inset-y-0 before:-mx-1 before:w-2"
+									onDoubleClick={() => changeWidth(350)}
+									onKeyDown={(event) => {
+										if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+											event.preventDefault();
+											changeWidth(listWidth.current + (event.key === "ArrowLeft" ? -24 : 24));
+										}
+									}}
+									onMouseDown={(event) => {
+										const initial = event.clientX;
+										const old = listWidth.current;
+										startDrag(event, {
+											axis: "x",
+											cursor: "ew-resize",
+											onMove: (x) => changeWidth(old + x - initial),
+										});
+									}}
+								/>
+								<div
+									ref={detailPane}
+									tabIndex={-1}
+									className={cn(
+										"min-w-0 flex-1 overflow-auto bg-surface-0",
+										narrowDetail && selectedId ? "block" : "hidden @min-[740px]:block",
+									)}
+								>
+									{narrowDetail && (
+										<div className="px-3 pt-2 @min-[740px]:hidden">
+											<Button
+												size="sm"
+												variant="ghost"
+												icon={<ArrowLeft size={14} aria-hidden />}
+												onClick={showList}
+											>
+												Work list
+											</Button>
+										</div>
+									)}
+									{activeTab === "jira" && selectedId && (
+										<Button
+											size="sm"
+											variant="ghost"
+											className="m-2 hidden @min-[740px]:inline-flex"
+											onClick={() => {
+												setSelected(null);
+												setNarrowDetail(false);
+											}}
+										>
+											Show full board
+										</Button>
+									)}
+									{detail.isError && (
+										<p role="alert" className="p-4 text-sm text-readable-status-orange">
+											Could not refresh this item's details.{" "}
+											<Button
+												variant="ghost"
+												size="sm"
+												onClick={() => {
+													void detail.refetch();
+												}}
+											>
+												Retry
+											</Button>
+										</p>
+									)}
+									{detail.data ? (
+										<WorkItemDetail
+											key={detail.data.item.id}
+											detail={detail.data}
+											profile={profile}
+											projects={projects}
+											currentProjectId={currentProjectId}
+											changed={changed}
+											refreshItem={detail.refetch}
+											onOpenTask={onOpenTask}
+											onOpenItem={select}
+											onSelectProject={onSelectProject}
+											taskLabel={taskLabel}
+											registerKeys={registerKeys}
+											detailVisible={detailVisible}
+											startRequested={startRequest === detail.data.item.id}
+											onStartRequestConsumed={() => setStartRequest(null)}
+										/>
+									) : (
+										!detail.isError && (
+											<p className="p-4 text-sm text-text-secondary">
+												{selectedId ? "Loading work item…" : "Select a work item to see its details."}
+											</p>
+										)
+									)}
+								</div>
+							</>
+						)}
+					</div>
+				</>
+			)}
+			{list.data?.cost && <WorkCostFooter cost={list.data.cost} />}
+			{waiting && <NewWaitingDialog profileId={profileId} onClose={() => setWaiting(false)} onCreated={changed} />}
+		</div>
+	);
+}

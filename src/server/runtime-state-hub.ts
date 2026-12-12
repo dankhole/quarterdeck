@@ -31,6 +31,8 @@ import {
 } from "../core";
 import {
 	type RuntimeNotificationPreferences,
+	type RuntimeStateStreamWorkNotificationMessage,
+	type RuntimeWorkNotification,
 	runtimeNotificationPresentationRenewSchema,
 } from "../core/api/notification-presentation";
 import type { RuntimeNotificationTaskCard } from "../core/api/streams.js";
@@ -119,6 +121,7 @@ export interface CreateRuntimeStateHubDependencies {
 
 export interface RuntimeStateHub extends IRuntimeBroadcaster {
 	configureNotificationPresentation?: (runtimeGeneration: string) => void;
+	publishWorkNotification: (event: RuntimeWorkNotification) => void;
 	trackTerminalManager: (projectId: string, manager: TerminalSessionManager) => void;
 	broadcastRuntimeProjectStateSnapshot: (projectId: string, state: RuntimeProjectStateResponse) => void;
 	broadcastProjectError: (projectId: string, message: string) => void;
@@ -319,6 +322,12 @@ export class RuntimeStateHubImpl extends Disposable implements RuntimeStateHub {
 		if (this.notificationPresentation) throw new Error("Notification presentation is already configured");
 		this.notificationPresentation = new RuntimeNotificationPresentationLease(runtimeGeneration, (state) => {
 			this.clients.broadcastToAll({ type: "notification_presentation", state });
+		});
+	};
+
+	publishWorkNotification = (event: RuntimeWorkNotification): void => {
+		this.notificationPresentation?.publishWorkNotification(event, (client) => {
+			this.sendMessage(client, { type: "work_notification", event });
 		});
 	};
 
@@ -912,7 +921,10 @@ export class RuntimeStateHubImpl extends Disposable implements RuntimeStateHub {
 		}
 	}
 
-	private sendMessage(client: WebSocket, payload: RuntimeStateStreamMessage): void {
+	private sendMessage(
+		client: WebSocket,
+		payload: RuntimeStateStreamMessage | RuntimeStateStreamWorkNotificationMessage,
+	): void {
 		if (client.readyState !== WebSocket.OPEN) {
 			return;
 		}

@@ -4,6 +4,7 @@ import { UiPreferencesBoundary } from "@/providers/ui-preferences-boundary";
 // push runtime-specific orchestration down into hooks and service modules.
 
 import { CONFIG_DEFAULTS } from "@runtime-config-defaults";
+import type { WorkNotificationTarget } from "@runtime-contract";
 import type { ReactElement, SetStateAction } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AllTasksPanel } from "@/components/all-tasks/all-tasks-panel";
@@ -16,6 +17,7 @@ import { FileFinderOverlay } from "@/components/search/file-finder-overlay";
 import { TextSearchOverlay } from "@/components/search/text-search-overlay";
 import { CardDetailView, TaskInlineCreateCard } from "@/components/task";
 import { DetailToolbar } from "@/components/terminal";
+import { WorkView } from "@/components/work/work-view";
 import { createInitialBoardData } from "@/data/board-data";
 import { updateBrowserSnapshotContext } from "@/diagnostics";
 import { useAppActionModels, useAppSideEffects, useHomeSidePanelResize, useNavbarState } from "@/hooks/app";
@@ -27,6 +29,8 @@ import { useProjectUiState } from "@/hooks/project";
 import type { ProjectBoardSessionsState } from "@/hooks/project/project-sync";
 import { useShortcutActions } from "@/hooks/settings";
 import { useTerminalConfigSync } from "@/hooks/terminal";
+import { useWorkState, useWorkTaskLinks } from "@/hooks/work/work-queries";
+import { describeLinkedWorkTask } from "@/hooks/work/work-task-label";
 import { AllTasksProvider, useAllTasksContext } from "@/providers/all-tasks-provider";
 import { BoardProvider, useBoardContext } from "@/providers/board-provider";
 import { DialogProvider, useDialogContext } from "@/providers/dialog-provider";
@@ -174,6 +178,32 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 	const interactions = useInteractionsContext();
 	const dialog = useDialogContext();
 	const { attentionCount, unreadReviewCount, hasUrgent, unreadReviewsByProject } = useAllTasksContext();
+	// Work is global; a project switch may briefly clear the scoped config snapshot.
+	const knownWorkEnabled = useRef(false);
+	if (projectRuntime.runtimeProjectConfig) {
+		knownWorkEnabled.current = projectRuntime.runtimeProjectConfig.workEnabled === true;
+	}
+	const work = useWorkState(knownWorkEnabled.current);
+	const [workNotification, setWorkNotification] = useState<{
+		sequence: number;
+		target: WorkNotificationTarget;
+	} | null>(null);
+	const workTaskLinks = useWorkTaskLinks(
+		projectNavigation.currentProjectId,
+		work.state !== null &&
+			navigation.mainView === "board" &&
+			selectedCard === null &&
+			projectSync.isDocumentVisible &&
+			!projectNavigation.isProjectSwitching &&
+			projectSync.boardProjectId === projectNavigation.currentProjectId &&
+			boardContext.board.columns.some((column) => column.id !== "trash" && column.cards.length > 0),
+	);
+	useEffect(() => {
+		if (navigation.mainView === "work" && !work.state && projectRuntime.runtimeProjectConfig) {
+			navigation.setMainView("board");
+		}
+		if (navigation.mainView !== "work") setWorkNotification(null);
+	}, [navigation.mainView, navigation.setMainView, work.state, projectRuntime.runtimeProjectConfig]);
 
 	useEffect(() => {
 		updateBrowserSnapshotContext({ activeTaskId: selectedTaskId });
@@ -318,6 +348,11 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 		handleOpenTaskTerminal,
 		handleToggleFileFinder,
 		handleToggleTextSearch,
+		onOpenWorkItem: (target) => {
+			if (!work.state) return;
+			setWorkNotification((previous) => ({ sequence: (previous?.sequence ?? 0) + 1, target }));
+			navigation.setMainView("work");
+		},
 	});
 
 	const { sidebarAreaRef, homeSidePanelPercent, handleHomeSidePanelSeparatorMouseDown } = useHomeSidePanelResize({
@@ -438,7 +473,11 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 							projectUnavailable={isProjectUnavailable}
 							activeMainView={navigation.visualMainView}
 							activeSidebar={navigation.visualSidebar}
-							onMainViewChange={handleMainViewChange}
+							onMainViewChange={(view) => {
+								if (view === "work") {
+									if (work.state) navigation.setMainView("work");
+								} else handleMainViewChange(view);
+							}}
 							onSidebarChange={navigation.toggleSidebar}
 							hasSelectedTask={selectedCard !== null}
 							gitBadgeColor={
@@ -463,6 +502,14 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 							allTasksAttentionCount={attentionCount}
 							allTasksUnreadReviewCount={unreadReviewCount}
 							allTasksHasUrgent={hasUrgent}
+							workNeedsYouCount={
+								work.state
+									? ((
+											work.state.profiles.find(({ id }) => id === work.state?.activeProfileId) ??
+											work.state.profiles[0]
+										)?.needsYouCount ?? 0)
+									: undefined
+							}
 						/>
 
 						{navigation.sidebar === "all_tasks" ||
@@ -594,6 +641,28 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 							inlineTaskEditor={inlineTaskEditor}
 							handleOpenEditTask={handleOpenEditTask}
 							homeGitSummary={homeGitSummary}
+							workTaskLinks={workTaskLinks.links}
+							workSurface={
+								work.state && navigation.mainView === "work" ? (
+									<WorkView
+										key={workNotification?.sequence}
+										initialTarget={workNotification?.target}
+										state={work.state}
+										onState={work.setData}
+										onOpenSettings={() => dialog.handleOpenSettings("work")}
+										currentProjectId={projectNavigation.currentProjectId}
+										projects={projectNavigation.projects}
+										onSelectProject={projectNavigation.handleSelectProject}
+										onOpenTask={(target) => taskNavigation.setPending({ target, source: "work" })}
+										taskLabel={(target) =>
+											describeLinkedWorkTask(projectNotifications.notificationProjects, target)
+										}
+										onChanged={() => {
+											void work.refetch();
+										}}
+									/>
+								) : null
+							}
 						/>
 					)}
 					<AppDialogs savePromptShortcuts={savePromptShortcuts} />

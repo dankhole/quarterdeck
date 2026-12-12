@@ -38,6 +38,7 @@ describe("settings navigation", () => {
 			"Git branches",
 			"Code navigation",
 			"Prompt shortcuts",
+			"Work",
 		]);
 		expect(groups[1]?.categories.map((category) => category.id)).toEqual([
 			"task-creation",

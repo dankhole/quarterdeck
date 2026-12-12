@@ -2,7 +2,7 @@
 
 Link a task to its pull request and Jira issue to see what is blocking it without leaving Quarterdeck: checks running or failed, review requested or approved, the PR merged or closed, and the issue's Jira status. Integrations are optional and per project. When they are not set up, the host is unreachable (for example, the VPN is disconnected), or a token is missing, every other part of Quarterdeck works exactly as before; the card just shows the link and an honest "unavailable" or stale status.
 
-Quarterdeck only reads from GitHub, Bitbucket, and Jira. Linking never pushes, comments, approves, merges, moves a Jira issue, or moves the task.
+These per-project integrations only read from GitHub, Bitbucket, and Jira. Linking never pushes, comments, approves, merges, moves a Jira issue, or moves the task. The separate, optional [Work](work-assistant-plan.md) area can post comments, approvals, Jira changes, and Slack replies, but only actions you approve one at a time, using its own per-profile tokens.
 
 ## Link a task
 

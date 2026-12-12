@@ -15,6 +15,7 @@ import type { RuntimeConfigResponse, RuntimeConfigSaveRequest, RuntimeProjectSho
 // ---------------------------------------------------------------------------
 
 export interface SettingsFormValues {
+	workEnabled: boolean;
 	shellAutoRestartEnabled: boolean;
 	claudeLaunchPermissionMode: RuntimeConfigResponse["claudeLaunchPermissionMode"];
 	codexApprovalsReviewer: RuntimeConfigResponse["codexApprovalsReviewer"];
@@ -48,6 +49,7 @@ export type SettingsSaveScope = "global" | "project";
 
 /** Every main-form field declares its persistence scope, including future additions. */
 const FIELD_SCOPES = {
+	workEnabled: "global",
 	shellAutoRestartEnabled: "global",
 	claudeLaunchPermissionMode: "global",
 	codexApprovalsReviewer: "global",
@@ -110,6 +112,7 @@ export function buildSettingsSaveRequest(fields: SettingsFormValues, hasProject:
 
 export function resolveInitialValues(config: RuntimeConfigResponse | null): SettingsFormValues {
 	return {
+		workEnabled: config?.workEnabled ?? CONFIG_DEFAULTS.workEnabled,
 		shellAutoRestartEnabled: config?.shellAutoRestartEnabled ?? CONFIG_DEFAULTS.shellAutoRestartEnabled,
 		claudeLaunchPermissionMode: config?.claudeLaunchPermissionMode ?? CONFIG_DEFAULTS.claudeLaunchPermissionMode,
 		codexApprovalsReviewer: config?.codexApprovalsReviewer ?? CONFIG_DEFAULTS.codexApprovalsReviewer,

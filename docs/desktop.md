@@ -123,6 +123,12 @@ Desktop cancels pending playback when presentation ownership is lost, the connec
 
 If previews work but task tones remain silent, check the event and focus suppression settings first. Playback failures appear as `notification_audio` events with a `failed` outcome in the desktop diagnostics journal; they contain the tone category, not task content or filesystem paths. Synthetic desktop tests record playback intent without using speakers or displaying native banners.
 
+### Work notifications
+
+In **Settings → Work**, open a profile’s **Notifications** to choose which Work events show a desktop banner. Banners respect that profile’s quiet hours and your system notification settings. They are silent and show the type of event, not source content. Click a banner to open its Work item when the app can still navigate to it.
+
+Background checks publish new events to the desktop notification owner even while Work is closed. The runtime sends each event ID to only one owner and does not replay past banners on reconnect.
+
 ## Process and storage ownership
 
 Electron main owns the window, native presentation, update guidance, and private IPC to a separate real Node helper. The helper owns PTYs, provider hooks, and existing runtime services. Its dependencies are built for bundled Node, separately from Electron's ABI. Runtime code, paired web assets, Node, and native modules live outside ASAR.

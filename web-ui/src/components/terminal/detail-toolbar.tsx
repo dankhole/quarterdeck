@@ -1,4 +1,5 @@
 import {
+	BriefcaseBusiness,
 	Folder,
 	FolderKanban,
 	GitCommitHorizontal,
@@ -38,6 +39,8 @@ interface DetailToolbarProps {
 	allTasksAttentionCount: number;
 	allTasksUnreadReviewCount: number;
 	allTasksHasUrgent: boolean;
+	/** Undefined until Work is enabled and the runtime has confirmed support. */
+	workNeedsYouCount?: number;
 }
 
 function RailButton({
@@ -114,6 +117,7 @@ export function DetailToolbar({
 	allTasksAttentionCount,
 	allTasksUnreadReviewCount,
 	allTasksHasUrgent,
+	workNeedsYouCount,
 }: DetailToolbarProps): ReactElement {
 	const taskUnavailable = !hasSelectedTask || projectUnavailable;
 	const repoUnavailable = folderOnly || projectUnavailable;
@@ -201,6 +205,20 @@ export function DetailToolbar({
 							: undefined
 				}
 			/>
+			{workNeedsYouCount !== undefined && (
+				<RailButton
+					onClick={() => onMainViewChange("work")}
+					active={activeMainView === "work"}
+					icon={<BriefcaseBusiness size={18} aria-hidden="true" />}
+					label="Work"
+					badgeColor={workNeedsYouCount > 0 ? "orange" : undefined}
+					badgeDescription={
+						workNeedsYouCount > 0
+							? `${workNeedsYouCount} work ${workNeedsYouCount === 1 ? "item needs" : "items need"} you`
+							: undefined
+					}
+				/>
+			)}
 		</nav>
 	);
 }

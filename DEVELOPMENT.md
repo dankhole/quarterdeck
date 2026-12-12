@@ -98,6 +98,8 @@ The heading remains a stable documentation anchor; this is now the **renderer/ru
 
 `QUARTERDECK_RUNTIME_PROTOCOL_VERSION` in [`src/core/api/runtime-protocol.ts`](src/core/api/runtime-protocol.ts) declares the shared renderer/runtime contract. Increment it when compatibility breaks in either direction: removed/changed APIs, WebSocket shapes or meaning, or newly required fields/endpoints without a fallback. Optional compatible additions do not require a bump. Do not derive this version from package semver or generate it during builds.
 
+Protocol 17 adds the optional Work area (profiles with Jenkins, PagerDuty, Datadog, and Outlook connections). Renderers and runtimes must match: an older renderer saving a Work profile would drop the newer connection fields, and the runtime would treat those connections as removed and delete their saved tokens.
+
 Protocol 16 adds task links and the `set_task_links` board command. Before downgrading to an older runtime, back up your project state to retain these links: the older runtime strips the link fields from `board.json` on its next write but keeps the tasks.
 
 Desktop-only admission removes browser bootstrap URLs, cookie sessions and standalone HTTP UI entrypoints. Quit the previous runtime before upgrading and install the matching desktop pair. Existing projects, settings and provider identities need no state-home migration; unsaved browser-profile data must be saved before upgrade. See [migration guidance](docs/desktop.md#desktop-installation-and-migration).

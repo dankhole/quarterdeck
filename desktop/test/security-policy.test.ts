@@ -50,6 +50,8 @@ describe("desktop transport boundaries", () => {
 		expect(isPermittedHttpPath("/api/trpc/runtime.getConfig,projects.list", "GET")).toBe(true);
 		expect(isPermittedHttpPath("/api/trpc/integrations.getTaskStatuses", "GET")).toBe(true);
 		expect(isPermittedHttpPath("/api/trpc/integrations.setCredential", "POST")).toBe(true);
+		expect(isPermittedHttpPath("/api/trpc/work.getState", "GET")).toBe(true);
+		expect(isPermittedHttpPath("/api/trpc/work.approveAction", "POST")).toBe(true);
 		expect(isPermittedHttpPath("/api/trpc/taskImages.get", "GET")).toBe(true);
 		expect(isPermittedHttpPath("/api/diagnostics/browser-status", "GET")).toBe(true);
 		expect(isPermittedHttpPath("/api/diagnostics/browser-export", "POST")).toBe(true);

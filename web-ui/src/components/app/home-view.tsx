@@ -1,4 +1,5 @@
 import { CONFIG_DEFAULTS } from "@runtime-config-defaults";
+import type { WorkTaskLinksResponse } from "@runtime-contract";
 import { FolderOpen, FolderSearch, RefreshCw } from "lucide-react";
 import { type ReactElement, type ReactNode, useEffect, useMemo } from "react";
 import { GitChangeCount } from "@/components/app/git-branch-status-control";
@@ -9,6 +10,7 @@ import { BranchPillTrigger, BranchSelectorPopover, ScopeBar } from "@/components
 import { ShellTerminalPanel } from "@/components/terminal";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
+import { WorkTaskLinksContext } from "@/components/work/work-task-indicator";
 import { useBoardContext } from "@/providers/board-provider";
 import { useGitContext } from "@/providers/git-provider";
 import { useInteractionsContext } from "@/providers/interactions-provider";
@@ -30,6 +32,8 @@ interface HomeViewProps {
 	inlineTaskEditor: ReactNode | undefined;
 	handleOpenEditTask: (task: BoardCard, options?: { preserveDetailSelection?: boolean }) => void;
 	homeGitSummary: RuntimeGitSyncSummary | null;
+	workSurface?: ReactNode;
+	workTaskLinks?: WorkTaskLinksResponse["links"] | null;
 }
 
 export function HomeView({
@@ -40,6 +44,8 @@ export function HomeView({
 	inlineTaskEditor,
 	handleOpenEditTask,
 	homeGitSummary,
+	workSurface,
+	workTaskLinks = null,
 }: HomeViewProps): ReactElement {
 	const projectNavigation = useProjectNavigationContext();
 	const projectManagement = useProjectManagementContext();
@@ -74,14 +80,18 @@ export function HomeView({
 		navigation.setActiveFileSearchScope(git.homeFileBrowserData.searchScope);
 	}, [git.homeFileBrowserData.searchScope, navigation.setActiveFileSearchScope]);
 
+	const isWorkView = !!workSurface && navigation.mainView === "work";
+
 	return (
 		<div className="flex flex-col flex-1 min-w-0 overflow-hidden">
 			{topBar}
-			{!isProjectUnavailable && navigation.mainView !== "git" && (
+			{!isWorkView && !isProjectUnavailable && navigation.mainView !== "git" && (
 				<ConflictBanner taskId={selectedTaskId} onNavigateToResolver={navigation.navigateToGitView} />
 			)}
 			<div className="flex flex-1 flex-col min-h-0 min-w-0 overflow-hidden">
-				{shouldShowProjectLoadingState && !isProjectUnavailable ? (
+				{isWorkView ? (
+					workSurface
+				) : shouldShowProjectLoadingState && !isProjectUnavailable ? (
 					<div className="flex flex-1 min-h-0 items-center justify-center bg-surface-0">
 						<Spinner size={30} />
 					</div>
@@ -311,20 +321,22 @@ export function HomeView({
 									<Spinner size={30} />
 								</div>
 							) : (
-								<QuarterdeckBoard
-									key={projectNavigation.currentProjectId}
-									readOnly={isProjectUnavailable}
-									replyScope={replyScope}
-									data={board}
-									taskSessions={sessions}
-									onCardSelect={onSelectTask}
-									onClearTrash={interactions.handleOpenClearTrash}
-									editingTaskId={editingTaskId}
-									inlineTaskEditor={inlineTaskEditor}
-									onEditTask={handleOpenEditTask}
-									onRequestProgrammaticCardMoveReady={interactions.handleProgrammaticCardMoveReady}
-									onDragEnd={interactions.handleDragEnd}
-								/>
+								<WorkTaskLinksContext.Provider value={workTaskLinks}>
+									<QuarterdeckBoard
+										key={projectNavigation.currentProjectId}
+										readOnly={isProjectUnavailable}
+										replyScope={replyScope}
+										data={board}
+										taskSessions={sessions}
+										onCardSelect={onSelectTask}
+										onClearTrash={interactions.handleOpenClearTrash}
+										editingTaskId={editingTaskId}
+										inlineTaskEditor={inlineTaskEditor}
+										onEditTask={handleOpenEditTask}
+										onRequestProgrammaticCardMoveReady={interactions.handleProgrammaticCardMoveReady}
+										onDragEnd={interactions.handleDragEnd}
+									/>
+								</WorkTaskLinksContext.Provider>
 							)}
 						</div>
 					</div>

@@ -195,6 +195,7 @@ These are defaults, not locks. The user can override them unless the target surf
 | Trigger | Main view result | Sidebar result |
 | --- | --- | --- |
 | `setMainView("board")` | Board; deselects task | Keeps All tasks if open; otherwise Projects |
+| `setMainView("work")` | Work; deselects task | Starts collapsed below 740px without saving a layout preference; otherwise keeps All tasks if open or opens Projects |
 | `setMainView("files")` or `"git"` | Files/Git; folder-only projects show Board instead of Git | Collapses sidebar unless it is Commit |
 | `setMainView("terminal")` | Terminal | Restores sidebar that Files/Git auto-collapsed, when still applicable |
 | Task opened from All tasks | Terminal; switches projects if needed | Keeps the same All tasks panel and its focus |

@@ -65,6 +65,7 @@ import {
 import { integrationsRouter } from "./integrations-router.js";
 import { projectRouter } from "./project-procedures";
 import { taskImagesRouter } from "./task-images-router";
+import { workRouter } from "./work-router.js";
 
 // Re-export context types for consumers.
 export type { RuntimeTrpcContext, RuntimeTrpcProjectScope } from "./app-router-context";
@@ -257,6 +258,7 @@ export const runtimeAppRouter = t.router({
 	projects: projectsRouter,
 	taskImages: taskImagesRouter,
 	integrations: integrationsRouter,
+	work: workRouter,
 	hooks: hooksRouter,
 });
 

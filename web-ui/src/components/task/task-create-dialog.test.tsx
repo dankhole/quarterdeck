@@ -121,6 +121,9 @@ interface HarnessProps {
 	initialImages?: TaskImage[];
 	onCreate?: (options?: { keepDialogOpen?: boolean }) => string | null;
 	onCreateMultiple?: (prompts: string[]) => string[];
+	baseRef?: string;
+	baseRefWarning?: string;
+	requireExplicitBaseRef?: boolean;
 }
 
 function createImage(id: string): TaskImage {
@@ -141,6 +144,9 @@ function Harness({
 	groupBranchesByFolder,
 	onCreate = () => "task-1",
 	onCreateMultiple = (prompts) => prompts.map((taskPrompt, index) => `${taskPrompt}-${index}`),
+	baseRef = "main",
+	baseRefWarning,
+	requireExplicitBaseRef,
 }: HarnessProps): React.ReactElement {
 	const [prompt, setPrompt] = useState(initialPrompt);
 	const [images, setImages] = useState<TaskImage[]>(initialImages);
@@ -208,8 +214,13 @@ function Harness({
 			isGeneratingBranchName={false}
 			projectId="project-1"
 			currentBranch="main"
-			branchRef="main"
-			branchOptions={[{ value: "main", label: "main" }]}
+			branchRef={baseRef}
+			branchOptions={[
+				{ value: "main", label: "main" },
+				...(baseRef.startsWith("origin/") ? [{ value: baseRef, label: baseRef }] : []),
+			]}
+			baseRefWarning={baseRefWarning}
+			requireExplicitBaseRef={requireExplicitBaseRef}
 			groupBranchesByFolder={groupBranchesByFolder}
 			onBranchRefChange={() => {}}
 			defaultBaseRef="main"
@@ -321,6 +332,39 @@ describe("TaskCreateDialog", () => {
 		expect(onCreateMultiple).toHaveBeenCalledExactlyOnceWith(["Draft changelog", "Ship beta"], {
 			keepDialogOpen: false,
 		});
+	});
+
+	it("shows a Work pull request warning and requires an explicit base even if isolation is turned off", async () => {
+		const onCreate = vi.fn();
+		await act(async () =>
+			root.render(
+				<Harness
+					initialPrompt="Review ACME-1"
+					baseRef=""
+					baseRefWarning="The pull request head is unavailable."
+					requireExplicitBaseRef
+					onCreate={onCreate}
+				/>,
+			),
+		);
+		expect(container.textContent).toContain("The pull request head is unavailable. Choose a base ref to continue.");
+		expect(findButtonByText(container, "Create").disabled).toBe(true);
+		await act(async () => findSwitchByLabel(container, "Use isolated worktree").click());
+		expect(findButtonByText(container, "Create").disabled).toBe(true);
+		await act(async () => findButtonByText(container, "Create").click());
+		expect(onCreate).not.toHaveBeenCalled();
+		await act(async () =>
+			root.render(
+				<Harness
+					initialPrompt="Review ACME-1"
+					baseRef="origin/acme-1"
+					requireExplicitBaseRef
+					onCreate={onCreate}
+				/>,
+			),
+		);
+		expect(container.textContent).toContain("origin/acme-1");
+		expect(findButtonByText(container, "Create").disabled).toBe(false);
 	});
 
 	it("groups agent and workspace controls and keeps list splitting in the composer toolbar", async () => {

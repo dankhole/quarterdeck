@@ -18,6 +18,7 @@ import { TaskIntegrationSummary } from "@/components/integrations/task-integrati
 import { InlineTitleEditor } from "@/components/task/inline-title-editor";
 import { cn } from "@/components/ui/cn";
 import { Tooltip, TruncateTooltip } from "@/components/ui/tooltip";
+import { WorkTaskMetadata } from "@/components/work/work-task-indicator";
 import { useBoardCard } from "@/hooks/board/use-board-card";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
 import type { BoardReplyScope } from "@/state/board-reply-drafts";
@@ -343,7 +344,11 @@ export const BoardCard = memo(function BoardCard({
 							readOnly={readOnly}
 							primaryAction={startAction}
 							onOpenTask={opensCard ? openCard : undefined}
-							integrationSummary={integrationSummary}
+							integrationSummary={
+								<WorkTaskMetadata taskId={card.id} taskCreatedAt={card.createdAt}>
+									{integrationSummary}
+								</WorkTaskMetadata>
+							}
 							cardMeta={richMeta}
 							cardMetaTitle={metaTitle || undefined}
 							cardActions={cardActions}
