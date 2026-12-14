@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadPiModelCatalog, parsePiModelCatalog } from "../../../src/config/pi-model-catalog.js";
 import { PiModelDiscoveryError } from "../../../src/config/pi-model-discovery-error.js";
 import { PiModelDiscoveryPool } from "../../../src/config/pi-model-discovery-pool.js";
+import { runtimePiOptionsSchema } from "../../../src/core/api/board.js";
 
 const { prepareDiscovery } = vi.hoisted(() => ({
 	prepareDiscovery: vi.fn(async () => ({
@@ -38,6 +39,25 @@ describe("Pi model catalog", () => {
 			models: [models[0]],
 		});
 	});
+	it("keeps valid thinking levels in the catalog only and deduplicates by provider and model ID", () => {
+		const withLevels = { ...models[0], thinkingLevels: ["low", "medium", "xhigh"] };
+		const parsed = parsePiModelCatalog(
+			JSON.stringify({ models: [withLevels, { ...models[0], thinkingLevels: ["off"] }, ...models.slice(1)] }),
+		);
+		expect(parsed.models).toEqual([withLevels, ...models.slice(1)]);
+		expect(runtimePiOptionsSchema.parse({ model: withLevels })).toStrictEqual({ model: models[0] });
+	});
+
+	it("drops malformed or unknown optional levels without rejecting the catalog", () => {
+		const withEmptyLevels = { ...models[1], thinkingLevels: [] };
+		for (const thinkingLevels of [null, "low", ["high", "private-secret"]]) {
+			const parsed = parsePiModelCatalog(
+				JSON.stringify({ models: [{ ...models[0], thinkingLevels }, withEmptyLevels] }),
+			);
+			expect(JSON.stringify(parsed)).toBe(JSON.stringify({ models: [models[0], withEmptyLevels] }));
+		}
+	});
+
 	it("handles native empty catalogs and rejects malformed output without reflecting it", () => {
 		expect(parsePiModelCatalog('{"models":[]}')).toEqual({ models: [] });
 		for (const output of [

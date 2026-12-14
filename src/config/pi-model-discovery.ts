@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { z } from "zod";
 
 import { isSupportedPiVersion } from "../core/agent-catalog.js";
+import { PI_THINKING_LEVELS } from "../core/api/pi-models.js";
 import { resolveWindowsBinaryPath } from "../core/command-discovery.js";
 import { resolveQuarterdeckCommandParts } from "../core/quarterdeck-command.js";
 import { PiModelDiscoveryError } from "./pi-model-discovery-error.js";
@@ -125,17 +126,44 @@ async function resolveInstalledPackage(binary: string): Promise<{ packageDir: st
 export function buildPiModelDiscoverySource(packageDir: string, cwd: string): string {
 	const moduleUrl = (relative: string): string =>
 		JSON.stringify(pathToFileURL(join(packageDir, "dist", relative)).href);
+	const modelRuntimeUrl = moduleUrl("core/model-runtime.js");
 	return `import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { createRequire, findPackageJSON } from "node:module";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { CONFIG_DIR_NAME, getAgentDir } from ${moduleUrl("config.js")};
 import { SettingsManager } from ${moduleUrl("core/settings-manager.js")};
 import { ReadOnlyAuthStorage } from ${moduleUrl("core/auth-storage.js")};
-import { ModelRuntime } from ${moduleUrl("core/model-runtime.js")};
+import { ModelRuntime } from ${modelRuntimeUrl};
 import { resolveModelScopeFromModels } from ${moduleUrl("core/model-resolver.js")};
 
 // No CLI main, session, resource loader, extensions, or credential resolution requests.
 process.env.PI_OFFLINE = "1";
+const knownThinkingLevels = new Set(${JSON.stringify(PI_THINKING_LEVELS)});
+const getSupportedThinkingLevels = (() => {
+ try {
+  // Resolve from Pi’s model runtime, not the checkout or task directory. Pi AI exports
+  // this synchronous ESM module as ./models with an import-only condition.
+  const packageJson = findPackageJSON("@earendil-works/pi-ai", ${modelRuntimeUrl});
+  if (!packageJson) return undefined;
+  const ai = createRequire(${modelRuntimeUrl})(join(dirname(packageJson), "dist/models.js"));
+  return typeof ai.getSupportedThinkingLevels === "function" ? ai.getSupportedThinkingLevels : undefined;
+ } catch {
+  // Capability metadata is optional even when the rest of the SDK is usable.
+ }
+})();
+function catalogModel(model) {
+ const { provider, id } = model;
+ try {
+  const levels = getSupportedThinkingLevels?.(model);
+  if (Array.isArray(levels) && levels.length <= knownThinkingLevels.size && levels.every(level => knownThinkingLevels.has(level))) {
+   return { provider, id, thinkingLevels: levels };
+  }
+ } catch {
+  // Do not emit native errors or lose the model if its capability lookup fails.
+ }
+ return { provider, id };
+}
 async function discover() {
  const signal = AbortSignal.timeout(4_000);
  let failure = "settings";
@@ -179,7 +207,7 @@ async function discover() {
     ? resolveModelScopeFromModels(patterns, available).scopedModels.map(entry => entry.model)
     : available;
   signal.throwIfAborted();
-  return { models: models.map(({ provider, id }) => ({ provider, id })) };
+  return { models: models.map(catalogModel) };
  } catch {
   // Native errors can contain private settings, endpoints, or credentials. Emit none of them.
   return { error: signal.aborted ? "timeout" : failure };

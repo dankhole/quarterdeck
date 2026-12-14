@@ -18,7 +18,7 @@ export function parsePiModelCatalog(stdout: string): RuntimePiModelsResponse {
 	const seen = new Set<string>();
 	return {
 		models: parsed.data.models.filter((model) => {
-			const key = JSON.stringify(model);
+			const key = JSON.stringify([model.provider, model.id]);
 			if (seen.has(key)) return false;
 			seen.add(key);
 			return true;

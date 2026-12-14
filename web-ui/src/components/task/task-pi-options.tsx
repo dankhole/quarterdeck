@@ -61,6 +61,12 @@ export function TaskPiOptions({ projectId, value, onValueChange, portalContainer
 	const pending = projectId !== null && fresh === null;
 	const catalog = fresh === "error" || fresh === null ? current?.cached : fresh;
 	const models = catalog?.models ?? [];
+	const findModel = (key: string) => models.find(({ provider, id }) => `${provider}/${id}` === key);
+	const modelKey = value?.model ? `${value.model.provider}/${value.model.id}` : "";
+	const modelThinkingLevels = findModel(modelKey)?.thinkingLevels;
+	const thinkingLevels = modelThinkingLevels ?? PI_THINKING_LEVELS;
+	const savedThinkingUnsupported =
+		value?.thinkingLevel !== undefined && modelThinkingLevels?.includes(value.thinkingLevel) === false;
 	const failure =
 		fresh === "error"
 			? "Model choices are unavailable."
@@ -73,7 +79,7 @@ export function TaskPiOptions({ projectId, value, onValueChange, portalContainer
 				<TaskOptionSelector
 					label="Starting model"
 					searchable
-					value={value?.model ? `${value.model.provider}/${value.model.id}` : ""}
+					value={modelKey}
 					options={[
 						{ value: "", label: "Pi default" },
 						...models.map((model) => ({
@@ -82,10 +88,13 @@ export function TaskPiOptions({ projectId, value, onValueChange, portalContainer
 						})),
 					]}
 					onSelect={(selected) => {
-						const model = models.find((model) => `${model.provider}/${model.id}` === selected);
+						const model = findModel(selected);
+						const thinkingLevel = value?.thinkingLevel;
 						const next = {
-							...(model ? { model } : {}),
-							...(value?.thinkingLevel ? { thinkingLevel: value.thinkingLevel } : {}),
+							...(model ? { model: { provider: model.provider, id: model.id } } : {}),
+							...(thinkingLevel && model?.thinkingLevels?.includes(thinkingLevel) !== false
+								? { thinkingLevel }
+								: {}),
 						};
 						onValueChange(Object.keys(next).length ? next : undefined);
 					}}
@@ -96,7 +105,7 @@ export function TaskPiOptions({ projectId, value, onValueChange, portalContainer
 					value={value?.thinkingLevel ?? ""}
 					options={[
 						{ value: "", label: "Pi default" },
-						...PI_THINKING_LEVELS.map((level) => ({ value: level, label: level })),
+						...thinkingLevels.map((level) => ({ value: level, label: level })),
 					]}
 					onSelect={(thinkingLevel) => {
 						const next = runtimePiOptionsSchema.parse({
@@ -108,6 +117,12 @@ export function TaskPiOptions({ projectId, value, onValueChange, portalContainer
 					portalContainer={resolvedPortalContainer}
 				/>
 			</div>
+			{savedThinkingUnsupported ? (
+				<p role="status" className="kb-meta-text text-xs">
+					This model doesn’t support the saved thinking level. Pi will use a supported level unless you choose one
+					here.
+				</p>
+			) : null}
 			{pending ? (
 				<p role="status" className="kb-meta-text text-xs">
 					{catalog ? "Updating Pi models…" : "Loading Pi models…"}

@@ -335,8 +335,10 @@ try {
 	assert.equal(version.stdout.trim(), candidateVersion);
 	pass(`private SDK manifest and native CLI are exactly ${candidateVersion}`);
 
-	const fresh = rpc("fresh");
+	const fresh = rpc("fresh", ["--thinking", "high"]);
 	const initial = object((await fresh.command("get_state")).data);
+	assert.equal(initial.thinkingLevel, "off");
+	pass("native CLI clamps explicit high to off for the non-reasoning synthetic model");
 	const sessionId = String(initial.sessionId);
 	const sessionFile = String(initial.sessionFile);
 	const meta = await hook(fresh.env, "session_meta");
@@ -507,7 +509,14 @@ try {
 					baseUrl: "http://synthetic.invalid",
 					api: "openai-completions",
 					apiKey: "synthetic-not-a-credential",
-					models: [model("first"), model("second")],
+					models: [
+						model("first"),
+						{
+							...model("second"),
+							reasoning: true,
+							thinkingLevelMap: { off: null, minimal: null, xhigh: "xhigh" },
+						},
+					],
 				},
 			},
 		}),
@@ -523,8 +532,8 @@ try {
 	assert.equal(discovered.code, 0, discovered.stderr);
 	const reply = {
 		models: [
-			{ provider: "quarterdeck-discovery", id: "second" },
-			{ provider: "quarterdeck-discovery", id: "first" },
+			{ provider: "quarterdeck-discovery", id: "second", thinkingLevels: ["low", "medium", "high", "xhigh"] },
+			{ provider: "quarterdeck-discovery", id: "first", thinkingLevels: ["off"] },
 		],
 	};
 	assert.deepEqual(discovered.stdout.split("\n"), [
@@ -535,7 +544,7 @@ try {
 	]);
 	assert.deepEqual(await Promise.all([home, fallback, sessions].map(snapshot)), beforeDiscovery);
 	pass(
-		"production offline model discovery uses the installed Pi SDK, preserves scope order, executes no extensions, and writes nothing",
+		"production offline model discovery returns native per-model thinking levels in scope order, executes no extensions, and writes nothing",
 	);
 
 	assert.equal(await readFile(networkAudit, "utf8"), "", "Unexpected Node network attempt occurred");

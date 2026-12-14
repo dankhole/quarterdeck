@@ -277,7 +277,7 @@ describe("installed Pi metadata discovery", () => {
 		});
 		await expect(preparePiModelDiscovery(f.binary, f.cwd)).rejects.toMatchObject({ reason: "launch" });
 	});
-	it("uses static imports from the selected installation and emits identities only without writes", async () => {
+	it("keeps the catalog read-only and usable when the installed SDK has no thinking metadata", async () => {
 		const f = await fixture();
 		await f.put(
 			join(f.agentDir, "settings.json"),
@@ -292,6 +292,36 @@ describe("installed Pi metadata discovery", () => {
 			stderr: "",
 		});
 		expect(await snapshot(f.root)).toEqual(before);
+	});
+
+	it("uses the selected SDK’s per-model capabilities and isolates missing or invalid metadata", async () => {
+		const f = await fixture();
+		const moduleName = "node_modules/@earendil-works/pi-ai";
+		const sdk = join(f.packageDir, moduleName);
+		const taskSdk = join(f.cwd, moduleName);
+		const manifest = JSON.stringify({ type: "module", exports: { "./models": { import: "./dist/models.js" } } });
+		for (const dir of [sdk, taskSdk]) await f.put(join(dir, "package.json"), manifest);
+		await f.put(join(taskSdk, "dist/models.js"), "export const getSupportedThinkingLevels = () => ['max'];");
+		await f.put(
+			join(sdk, "dist/models.js"),
+			`export function getSupportedThinkingLevels(model) {
+  if (model.name === "Friendly First" && model.headers.secret === "private-key") return ["low", "xhigh"];
+  if (model.name === "Qwen") return ["off", "private-model-detail"];
+  throw new Error("private-provider-detail");
+}`,
+		);
+		const result = await run(f);
+		expect(result).toEqual({
+			code: 0,
+			stdout: JSON.stringify({
+				models: [
+					{ provider: "alpha", id: "first", thinkingLevels: ["low", "xhigh"] },
+					{ provider: "alpha", id: "second" },
+					{ provider: "local", id: "qwen:7b" },
+				],
+			}),
+			stderr: "",
+		});
 	});
 
 	it("forwards glob, suffix, literal-colon, bracket and fuzzy-name patterns unchanged, preserving native order", async () => {

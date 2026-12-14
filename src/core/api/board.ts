@@ -5,7 +5,7 @@ import {
 	runtimeTaskJiraLinkSchema,
 	runtimeTaskPullRequestLinkSchema,
 } from "./integrations.js";
-import { runtimePiModelSchema } from "./pi-models.js";
+import { runtimePiModelSchema, runtimePiThinkingLevelSchema } from "./pi-models.js";
 
 import {
 	runtimeAgentIdSchema,
@@ -35,11 +35,6 @@ export const runtimeCodexOptionsSchema = z.object({
 	reasoningEffort: runtimeAgentEffortTokenSchema.optional(),
 });
 export type RuntimeCodexOptions = z.infer<typeof runtimeCodexOptionsSchema>;
-
-/** Native Pi `--thinking` levels; Pi clamps unsupported levels for the selected model. */
-export const PI_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
-export const runtimePiThinkingLevelSchema = z.enum(PI_THINKING_LEVELS);
-export type RuntimePiThinkingLevel = z.infer<typeof runtimePiThinkingLevelSchema>;
 
 /** Omission inherits Pi configuration; explicit choices apply only to new sessions. */
 export const runtimePiOptionsSchema = z.object({

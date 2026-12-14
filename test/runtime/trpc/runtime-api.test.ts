@@ -1386,8 +1386,8 @@ describe("createRuntimeApi Pi model catalog", () => {
 		expect(deps.config.loadScopedRuntimeConfig).not.toHaveBeenCalled();
 	});
 
-	it("keeps cached choices during a refresh and on failure, logs once, and replaces them on empty success", async () => {
-		const catalog = { models: [{ provider: "alpha", id: "chosen" }] };
+	it("keeps cached choices and thinking levels during refresh/on failure, then replaces them on empty success", async () => {
+		const catalog = { models: [{ provider: "alpha", id: "chosen", thinkingLevels: ["off", "high"] }] };
 		let rejectRefresh!: (error: Error) => void;
 		const refresh = new Promise<typeof catalog>((_resolve, reject) => {
 			rejectRefresh = reject;
