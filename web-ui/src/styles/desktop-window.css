@@ -5,7 +5,8 @@
 }
 
 [data-mac-window-chrome="windowed"] {
-	--mac-traffic-light-space: 78px;
+	/* Window buttons end near 72px; leave a clear gap before Create task. */
+	--mac-traffic-light-space: 90px;
 }
 
 [data-mac-window-chrome] .kb-workspace {
