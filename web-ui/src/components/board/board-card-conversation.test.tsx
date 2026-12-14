@@ -313,13 +313,13 @@ describe("board card conversation", () => {
 		);
 		const reply = container.querySelector("button");
 		expect(reply?.textContent).toBe("Reply");
-		expect(reply?.parentElement?.classList.contains("kb-board-card-reply-reveal")).toBe(true);
+		expect(reply?.parentElement?.classList.contains("kb-board-card-reply-focus-reveal")).toBe(true);
 		expect(reply?.parentElement?.parentElement?.hasAttribute("data-board-card-footer")).toBe(true);
 		expect(reply?.tabIndex).toBe(0);
 		await act(async () => reply?.focus());
 		expect(document.activeElement).toBe(reply);
 		await act(async () => reply?.click());
-		expect(container.querySelector("form")?.closest(".kb-board-card-reply-reveal")).toBeNull();
+		expect(container.querySelector("form")?.closest(".kb-board-card-reply-focus-reveal")).toBeNull();
 		const send = container.querySelector<HTMLButtonElement>('button[type="submit"]');
 		expect(send?.disabled).toBe(true);
 		expect(document.getElementById(send?.getAttribute("aria-describedby") ?? "")?.textContent).toContain(
@@ -375,7 +375,7 @@ describe("board card conversation", () => {
 		);
 		const confirmation = container.querySelector('[role="status"]');
 		expect(confirmation?.textContent).toBe("Reply sent");
-		expect(confirmation?.closest(".kb-board-card-reply-reveal")).toBeNull();
+		expect(confirmation?.closest(".kb-board-card-reply-focus-reveal")).toBeNull();
 		expect(drafts.get(key).text).toBe("");
 	});
 
@@ -441,7 +441,7 @@ describe("board card conversation", () => {
 		const continueDraft = Array.from(container.querySelectorAll("button")).find(
 			(button) => button.textContent === "Continue draft",
 		);
-		expect(continueDraft?.closest(".kb-board-card-reply-reveal")).toBeNull();
+		expect(continueDraft?.closest(".kb-board-card-reply-focus-reveal")).toBeNull();
 		await act(async () => continueDraft?.click());
 		expect(container.querySelector("textarea")?.value).toBe("Try this");
 		expect(sendInput).toHaveBeenCalledOnce();

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { runtimeBoardCardSchema } from "./board.js";
 import { diagnosticRecordEnvelopeSchema, diagnosticRecordingStateSchema } from "./diagnostics.js";
 import {
 	runtimeNotificationPreferencesSchema,
@@ -40,6 +41,7 @@ export const runtimeNotificationTaskCardSchema = z.object({
 	createdAt: z.number(),
 	title: z.string().nullable(),
 	promptPreview: z.string().max(RUNTIME_NOTIFICATION_TASK_PROMPT_PREVIEW_MAX),
+	colorIndex: runtimeBoardCardSchema.shape.colorIndex,
 	columnId: runtimeBoardColumnIdSchema,
 });
 export type RuntimeNotificationTaskCard = z.infer<typeof runtimeNotificationTaskCardSchema>;

@@ -915,6 +915,7 @@ describe("RuntimeStateHub", () => {
 			const board = createReviewBoard("unrelated-task", "Unrelated task", "task-1");
 			const card = board.columns.find((column) => column.id === "trash")?.cards[0];
 			if (!card) throw new Error("Expected a Trash card in the fixture");
+			card.colorIndex = 65;
 			await mkdir(getProjectDirectoryPath(projectId), { recursive: true });
 			await writeFile(getProjectBoardPath(projectId), JSON.stringify(board));
 			state.projectBoardReadCache.forget(projectId);
@@ -961,6 +962,7 @@ describe("RuntimeStateHub", () => {
 							createdAt: card.createdAt,
 							title: null,
 							promptPreview: "Already trashed task",
+							colorIndex: 65,
 							columnId: "trash",
 						},
 					]);

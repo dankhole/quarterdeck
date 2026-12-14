@@ -18,6 +18,7 @@ export function collectNotificationTaskCards(
 				createdAt: card.createdAt,
 				title: card.title,
 				promptPreview: toNotificationTaskPromptPreview(card.prompt),
+				colorIndex: card.colorIndex,
 				columnId: column.id,
 			});
 			if (remainingTaskIds.size === 0) return cards;

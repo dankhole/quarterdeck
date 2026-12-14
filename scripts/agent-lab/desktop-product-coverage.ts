@@ -273,7 +273,7 @@ export async function exerciseDesktopProductCoverage(page: Page, driver: Desktop
 	const sideCard = page.locator(`.kb-board-card-shell-compact[data-task-id="${taskId}"]:visible`);
 	await sideCard.and(page.locator('[data-selected="true"]')).waitFor({ state: "visible" });
 	await driver.inspect("task-action-layout-ready");
-	const rail = sideCard.locator(".kb-board-card-actions-overlay [data-board-card-action-rail]");
+	const rail = sideCard.locator("[data-board-card-footer] .kb-board-card-action-reveal");
 	const pin = rail.getByRole("button", { name: "Pin task to top", exact: true });
 	const checkOpacity = (opacity: string, state: string) =>
 		waitFor(
@@ -288,9 +288,7 @@ export async function exerciseDesktopProductCoverage(page: Page, driver: Desktop
 		await page.mouse.move(0, 0);
 		const focusedCardControl = sideCard.locator(":focus");
 		if (await focusedCardControl.count()) await focusedCardControl.blur();
-		await checkOpacity("1", "selected card actions visible");
-		// Disable selection styling to independently exercise hover and keyboard focus without changing the task.
-		await sideCard.evaluate((element) => element.setAttribute("data-selected", "false"));
+		await checkOpacity("0", "selected card actions hidden at rest");
 		for (const width of [200, 90]) {
 			await sideCard.evaluate((element, pixels) => {
 				element.style.width = `${pixels}px`;
@@ -299,6 +297,7 @@ export async function exerciseDesktopProductCoverage(page: Page, driver: Desktop
 			const restingHeight = await sideCard.evaluate((element) => element.getBoundingClientRect().height);
 			await sideCard.hover({ position: { x: 4, y: 4 } });
 			await checkOpacity("1", "card actions visible on hover");
+			const hoveredHeight = await sideCard.evaluate((element) => element.getBoundingClientRect().height);
 			await page.mouse.move(0, 0);
 			await checkOpacity("0", "card actions hide again after hover");
 			await pin.focus();
@@ -312,12 +311,23 @@ export async function exerciseDesktopProductCoverage(page: Page, driver: Desktop
 			assertTaskActionLayout(boxes, false);
 			const clip = await sideCard.boundingBox();
 			if (!clip) throw new Error("Task card disappeared before layout capture.");
-			if (
-				clip.height !== restingHeight ||
-				boxes.some(({ left, right }) => left < clip.x || right > clip.x + clip.width)
-			) {
-				throw new Error("Task action overlay changed the card height or extended outside the card.");
+			if (clip.height !== restingHeight || hoveredHeight !== restingHeight) {
+				throw new Error("Revealing task footer actions changed the card height.");
 			}
+			// The narrow rail scrolls rather than wrapping or hiding its keyboard actions.
+			for (const action of await rail.getByRole("button").all()) {
+				await action.focus();
+				await waitFor(
+					() =>
+						action.evaluate((element) => {
+							const reveal = element.closest(".kb-board-card-action-reveal")?.getBoundingClientRect();
+							const icon = element.querySelector("svg")?.getBoundingClientRect();
+							return Boolean(reveal && icon && icon.left >= reveal.left && icon.right <= reveal.right);
+						}),
+					"focused task footer action scrolled into view",
+				);
+			}
+			await pin.focus();
 			await captureProductPage(
 				page,
 				driver,
@@ -330,7 +340,6 @@ export async function exerciseDesktopProductCoverage(page: Page, driver: Desktop
 	} finally {
 		await sideCard.evaluate((element) => {
 			element.style.removeProperty("width");
-			element.setAttribute("data-selected", "true");
 		});
 		if (await prompt.isVisible()) await prompt.press("Escape");
 		await page.getByRole("button", { name: "Board", exact: true }).click();
@@ -342,7 +351,7 @@ export async function exerciseDesktopProductCoverage(page: Page, driver: Desktop
 		reviewPromptEditor: true,
 		savedReviewOpensDetail: true,
 		escape: true,
-		taskActionOverlay: true,
+		taskActionFooter: true,
 	});
 }
 

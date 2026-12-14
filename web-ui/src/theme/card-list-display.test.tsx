@@ -4,13 +4,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CARD_LIST_DISPLAY_STORAGE_KEY, setCardListDisplay, useCardListDisplay } from "@/theme/card-list-display";
 
 const defaults = {
-	showLinesChanged: true,
+	showLineCounts: false,
 	showAgent: false,
 	showStatusIcons: true,
 	showNewResultNotifications: true,
+	keepSeenReviewIcon: false,
 	tintCardsByTask: true,
+	tintSidebarCards: true,
 	recessedCardText: false,
-	wrapLongTitles: true,
+	twoLineTitles: false,
 	showProjectLocation: false,
 	codeFontForNames: true,
 	showDiagnosticsButton: true,
@@ -80,6 +82,7 @@ describe("card and list display preferences", () => {
 				showStatusIcons: false,
 				showNewResultNotifications: false,
 				tintCardsByTask: false,
+				tintSidebarCards: false,
 				recessedCardText: true,
 			}),
 		);
@@ -91,6 +94,7 @@ describe("card and list display preferences", () => {
 			showStatusIcons: false,
 			showNewResultNotifications: false,
 			tintCardsByTask: false,
+			tintSidebarCards: false,
 			recessedCardText: true,
 		};
 		expectDisplay(saved);
@@ -100,18 +104,27 @@ describe("card and list display preferences", () => {
 		expect(JSON.parse(window.localStorage.getItem(CARD_LIST_DISPLAY_STORAGE_KEY) ?? "")).toEqual(next);
 	});
 
+	it("ignores the legacy default-on field but keeps other saved preferences", () => {
+		window.localStorage.setItem(
+			CARD_LIST_DISPLAY_STORAGE_KEY,
+			JSON.stringify({ showLinesChanged: true, showAgent: true }),
+		);
+		mount();
+		expectDisplay({ ...defaults, showAgent: true });
+	});
+
 	it("keeps the current value when a write fails", () => {
 		mount();
 		vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
 			throw new Error("Storage is full");
 		});
-		expect(setCardListDisplay("showLinesChanged", false)).toBe(false);
+		expect(setCardListDisplay("showLineCounts", true)).toBe(false);
 		expectDisplay(defaults);
 	});
 
 	it("reads the latest local storage values on another window's write or clear", () => {
 		mount();
-		window.localStorage.setItem(CARD_LIST_DISPLAY_STORAGE_KEY, JSON.stringify({ showLinesChanged: false }));
+		window.localStorage.setItem(CARD_LIST_DISPLAY_STORAGE_KEY, JSON.stringify({ showLineCounts: true }));
 		act(() =>
 			window.dispatchEvent(
 				new StorageEvent("storage", {
@@ -130,7 +143,7 @@ describe("card and list display preferences", () => {
 				}),
 			),
 		);
-		expectDisplay({ ...defaults, showLinesChanged: false });
+		expectDisplay({ ...defaults, showLineCounts: true });
 		window.localStorage.clear();
 		act(() => window.dispatchEvent(new StorageEvent("storage", { storageArea: window.localStorage })));
 		expectDisplay(defaults);

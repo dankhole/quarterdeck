@@ -29,7 +29,7 @@ export function ProjectNavigationActivity({
 	below?: boolean;
 	className?: string;
 }) {
-	const { showStatusIcons, showNewResultNotifications } = useCardListDisplay();
+	const { showStatusIcons, showNewResultNotifications, keepSeenReviewIcon } = useCardListDisplay();
 	const activity = indicators.flatMap(({ key, visual, description, tone }) => {
 		const count = counts[key];
 		if (count <= 0) return [];
@@ -44,7 +44,14 @@ export function ProjectNavigationActivity({
 					label: `${unreadReviewCount} new ${unreadReviewCount === 1 ? "result" : "results"} to review`,
 					tone: "text-readable-status-green",
 				}
-			: null;
+			: keepSeenReviewIcon && counts.review > 0
+				? {
+						visual: "review" as const,
+						count: counts.review,
+						label: `${counts.review} ready for review, already viewed`,
+						tone: "text-text-secondary",
+					}
+				: null;
 	const items = unseen ? [...activity, unseen] : activity;
 	return (
 		<span
@@ -66,10 +73,20 @@ export function ProjectNavigationActivity({
 						role="img"
 						aria-label={label}
 						title={label}
-						className={cn("inline-flex items-center gap-[3px]", tone)}
+						className={cn(
+							"inline-flex items-center gap-[3px]",
+							tone,
+							tone === "text-text-secondary" && "kb-project-activity-seen",
+						)}
 					>
 						<span aria-hidden="true" className="inline-flex">
-							<TaskStatusIcon visual={visual} label={label} size={12} tooltip={false} />
+							<TaskStatusIcon
+								visual={visual}
+								label={label}
+								size={12}
+								tooltip={false}
+								toneClassName={tone === "text-text-secondary" ? tone : undefined}
+							/>
 						</span>
 						{count}
 					</span>

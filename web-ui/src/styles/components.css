@@ -235,6 +235,25 @@
 	color: var(--color-text-primary);
 }
 
+.kb-project-row {
+	--project-row-focus: color-mix(in srgb, var(--color-border-focus) 90%, var(--color-text-primary));
+	background-color: color-mix(in srgb, var(--color-surface-3) 35%, transparent);
+}
+
+.kb-project-row:hover {
+	background-color: color-mix(in srgb, var(--color-surface-3) 70%, transparent);
+}
+
+.kb-project-row-selected {
+	--project-row-selection: color-mix(in srgb, var(--color-accent) 12%, transparent);
+	background-image: linear-gradient(var(--project-row-selection), var(--project-row-selection));
+}
+
+/* Keep the viewed eye neutral and lift its count for the brighter project tiles. */
+.kb-project-row :is(.kb-meta-text, .kb-project-activity-seen) {
+	color: color-mix(in srgb, var(--color-text-secondary) 65%, var(--color-text-primary));
+}
+
 /* File rows reserve a disclosure column; put the bar just before the file glyph. */
 .kb-file-tree-row-selected {
 	--nav-selection-inset: calc(var(--nav-row-indent) + 22px);
@@ -249,4 +268,8 @@
 	background-color: var(--color-accent);
 	content: "";
 	pointer-events: none;
+}
+
+.kb-project-row-selected::before {
+	background-color: color-mix(in srgb, var(--color-accent) 90%, var(--color-text-primary));
 }

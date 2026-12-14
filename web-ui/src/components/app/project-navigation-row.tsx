@@ -19,7 +19,6 @@ const PRELOAD_HOVER_DELAY_MS = 150;
 export function ProjectRow({
 	project,
 	isCurrent,
-	striped = false,
 	removingProjectId,
 	needsInputCount = 0,
 	errorCount = 0,
@@ -36,7 +35,6 @@ export function ProjectRow({
 }: {
 	project: RuntimeProjectSummary;
 	isCurrent: boolean;
-	striped?: boolean;
 	removingProjectId: string | null;
 	needsInputCount?: number;
 	errorCount?: number;
@@ -101,11 +99,9 @@ export function ProjectRow({
 					}
 				}}
 				className={cn(
-					"kb-project-row group/project-row relative flex items-center rounded-md",
-					"hover:bg-surface-3",
+					"kb-project-row group/project-row relative flex items-center rounded-[7px]",
 					isCurrent && "kb-project-row-selected kb-selection-marker",
-					striped && "bg-white/[0.025]",
-					isDragging && "bg-surface-2 shadow-lg",
+					isDragging && "bg-surface-2! shadow-lg",
 				)}
 			>
 				<button
@@ -133,10 +129,9 @@ export function ProjectRow({
 					aria-label={`Open ${project.name}`}
 					aria-describedby={`${isUnavailable ? `${availabilityId} ` : ""}${activityId} ${locationId}`}
 					className={cn(
-						"flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md py-1.5 pr-2 pl-3 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px]",
+						"flex min-h-9 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-[inherit] py-1.5 pr-2 pl-3 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-(--project-row-focus)",
 						"group-hover/project-row:pr-14 group-focus-within/project-row:pr-14 group-hover/project-row:[&>[role=group]]:sr-only group-focus-within/project-row:[&>[role=group]]:sr-only",
 						isMenuOpen && "pr-14 [&>[role=group]]:sr-only",
-						"focus-visible:outline-border-focus",
 					)}
 				>
 					<span className="min-w-0 flex-1">

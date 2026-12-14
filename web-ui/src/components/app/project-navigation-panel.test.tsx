@@ -100,13 +100,17 @@ describe("ProjectNavigationPanel", () => {
 		expect(projectRow?.textContent).toContain("Quarterdeck");
 	});
 
-	it("preserves odd-row stripes and the selected row's path and current-page state", () => {
+	it("gives every project the same rounded tile and keeps the selected row’s current-page state", () => {
 		const secondProject = { ...PROJECTS[0]!, id: "project-2", name: "Another project", path: "/tmp/another" };
 		const projects = [PROJECTS[0]!, secondProject];
 		renderPanel({ projects });
 		const rows = container.querySelectorAll(".kb-project-row");
-		expect(rows[0]?.classList.contains("bg-white/[0.025]")).toBe(false);
-		expect(rows[1]?.classList.contains("bg-white/[0.025]")).toBe(true);
+		expect(rows).toHaveLength(2);
+		for (const row of rows) {
+			expect(row.classList.contains("rounded-[7px]")).toBe(true);
+			expect(row.classList.contains("bg-white/[0.025]")).toBe(false);
+			expect(row.parentElement?.classList.contains("mb-[3px]")).toBe(true);
+		}
 		renderPanel({ projects, currentProjectId: secondProject.id });
 		const selected = container.querySelector('[aria-current="page"]');
 		expect(selected?.getAttribute("aria-label")).toBe("Open Another project");
@@ -164,7 +168,6 @@ describe("ProjectNavigationPanel", () => {
 		expect(row.closest(".kb-project-row")?.classList.contains("kb-project-row-selected")).toBe(true);
 		const quiet = container.querySelector('[aria-label="Open Quiet project"]')!;
 		expect(quiet.querySelector('[role="group"]')?.hasAttribute("hidden")).toBe(true);
-		expect(quiet.closest(".kb-project-row")?.classList.contains("bg-white/[0.025]")).toBe(true);
 		act(() => {
 			setCardListDisplay("showProjectLocation", false);
 		});

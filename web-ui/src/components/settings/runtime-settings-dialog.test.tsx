@@ -242,13 +242,15 @@ describe("RuntimeSettingsDialog", () => {
 		const key = "quarterdeck.card-list-display";
 		try {
 			for (const [label, defaultChecked] of [
-				["Show lines changed", true],
+				["Show lines changed", false],
 				["Show agent", false],
 				["Show status icons", true],
 				["Show new-result notifications", true],
+				["Keep a grey eye after viewing", false],
+				["Tint sidebar cards", true],
 				["Tint cards by task", true],
 				["Recessed card text", false],
-				["Wrap long titles", true],
+				["Two-line titles", false],
 				["Show project location", false],
 				["Code font for names", true],
 			] as const) {
@@ -258,6 +260,10 @@ describe("RuntimeSettingsDialog", () => {
 				await act(async () => toggle?.click());
 				expect(toggle?.getAttribute("aria-checked")).toBe(String(!defaultChecked));
 			}
+			const sidebarTint = findSwitchByLabel(group!, "Tint sidebar cards");
+			const taskTint = findSwitchByLabel(group!, "Tint cards by task");
+			expect(taskTint?.parentElement?.nextElementSibling).toBe(sidebarTint?.parentElement);
+			expect(sidebarTint?.matches(":disabled")).toBe(true);
 			for (const label of ["Show diagnostics button", "Show usage button"]) {
 				expect(findSwitchByLabel(group!, label)).toBeNull();
 				const toggle = findSwitchByLabel(toolbar!, label);
@@ -275,13 +281,15 @@ describe("RuntimeSettingsDialog", () => {
 			});
 			expect(placement?.selectedOptions[0]?.textContent).toBe("Below the name");
 			expect(JSON.parse(window.localStorage.getItem(key) ?? "")).toEqual({
-				showLinesChanged: false,
+				showLineCounts: true,
 				showAgent: true,
 				showStatusIcons: false,
 				showNewResultNotifications: false,
+				keepSeenReviewIcon: true,
 				tintCardsByTask: false,
+				tintSidebarCards: false,
 				recessedCardText: true,
-				wrapLongTitles: false,
+				twoLineTitles: true,
 				showProjectLocation: true,
 				codeFontForNames: false,
 				showDiagnosticsButton: false,

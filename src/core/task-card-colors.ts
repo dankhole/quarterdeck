@@ -48,18 +48,45 @@ export const TASK_CARD_COLORS = [
 	"#B99FFA",
 	"#C69CEC",
 	"#ACB9C7",
+	// Appended lively pastel wheel (no reds); indices are persisted, so never reorder.
+	"#F3B680",
+	"#EDC47D",
+	"#EAD47D",
+	"#CEDB7C",
+	"#ADD78B",
+	"#97D6A0",
+	"#7EDBAE",
+	"#6EDBBF",
+	"#5FD8CB",
+	"#5AD7DA",
+	"#58D1E5",
+	"#62CEF0",
+	"#75C8FC",
+	"#87BAFD",
+	"#96B4FF",
+	"#A4AAFF",
+	"#B3A5FF",
+	"#C1A0FB",
+	"#D39EF3",
+	"#E09AE6",
+	"#EB96D7",
+	"#F79DCB",
+	"#A9B9CA",
+	"#C5BDAC",
 ] as const;
 // Seeds predate the appended tints; keep their modulus so unsaved fallbacks stay stable.
 const LEGACY_SEED_PALETTE_SIZE = 40;
 
-// Display teal, cyan, indigo, violet or slate only. Remap other saved indices without rewriting boards.
-export const ALLOWED_TASK_CARD_COLOR_INDICES = [7, 10, 19, 31, 34, 40, 41, 42, 43, 44, 45, 46] as const;
-// New cards use the stronger, more varied appended tints.
-export const NEW_TASK_CARD_COLOR_INDICES = [40, 41, 42, 43, 44, 45, 46] as const;
+// Display only the appended pastel wheel, minus index 68 (its pink read as red). Older saved indices remap deterministically without
+// rewriting boards.
+export const ALLOWED_TASK_CARD_COLOR_INDICES = [
+	47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 69, 70,
+] as const;
+export const NEW_TASK_CARD_COLOR_INDICES = ALLOWED_TASK_CARD_COLOR_INDICES;
 const allowedIndices = new Set<number>(ALLOWED_TASK_CARD_COLOR_INDICES);
-// Preserve the earlier ten-slot legacy mapping, replacing only the retired pink-leaning slots.
+// Step around the wheel so neighbouring legacy indices land on visibly different hues.
 const legacyTintSlots: readonly (typeof ALLOWED_TASK_CARD_COLOR_INDICES)[number][] = [
-	7, 10, 31, 34, 19, 34, 10, 31, 7, 19,
+	47, 52, 57, 62, 67, 48, 53, 58, 63, 49, 54, 59, 64, 69, 50, 55, 60, 65, 70, 51, 56, 61, 66,
 ];
 
 function toAllowedIndex(index: number): number {
@@ -68,7 +95,7 @@ function toAllowedIndex(index: number): number {
 }
 
 export function resolveTaskCardColor(id: string, colorIndex?: number): string {
-	return TASK_CARD_COLORS[toAllowedIndex(colorIndex ?? taskColorSeed(id))] ?? TASK_CARD_COLORS[7];
+	return TASK_CARD_COLORS[toAllowedIndex(colorIndex ?? taskColorSeed(id))] ?? TASK_CARD_COLORS[47];
 }
 
 export function taskColorSeed(id: string): number {

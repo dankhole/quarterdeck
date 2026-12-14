@@ -67,13 +67,18 @@ function QuickReply({
 	};
 	if (!open)
 		return (
-			<div className={cn("flex min-w-0 items-center gap-2", !draft.text && !sent && "kb-board-card-reply-reveal")}>
+			<div
+				className={cn(
+					"flex min-w-0 items-center gap-2",
+					!draft.text && !sent && "kb-board-card-reply-focus-reveal",
+				)}
+			>
 				<Button
 					variant="ghost"
 					size="sm"
 					className={cn(
 						"kb-board-card-footer-action shrink-0 whitespace-nowrap text-[12.5px] text-text-primary!",
-						!draft.text && sent && "kb-board-card-reply-reveal",
+						!draft.text && sent && "kb-board-card-reply-focus-reveal",
 					)}
 					icon={<MessageSquare size={14} aria-hidden="true" />}
 					onDoubleClick={(event) => event.stopPropagation()}

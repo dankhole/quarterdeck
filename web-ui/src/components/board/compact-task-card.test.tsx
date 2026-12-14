@@ -1,3 +1,4 @@
+import { resolveTaskCardColor } from "@runtime-contract";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -8,7 +9,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { CARD_LIST_DISPLAY_STORAGE_KEY, setCardListDisplay } from "@/theme/card-list-display";
 
 describe("CompactTaskCard", () => {
-	it("wraps long titles to two lines by default and can switch to a single line", () => {
+	it("keeps titles to one line by default and can reserve two lines", () => {
 		vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 		const title = "Investigate why the sidebar truncates long task titles";
 		const container = document.createElement("div");
@@ -16,14 +17,53 @@ describe("CompactTaskCard", () => {
 		try {
 			act(() => root.render(<CompactTaskCard title={title} status="idle" agentLabel="Pi" onClick={vi.fn()} />));
 			const label = container.querySelector(`[title="${title}"]`);
-			expect(label?.classList.contains("line-clamp-2")).toBe(true);
-			expect(label?.classList.contains("truncate")).toBe(false);
-			act(() => {
-				setCardListDisplay("wrapLongTitles", false);
-			});
-			expect(label?.classList.contains("line-clamp-2")).toBe(false);
 			expect(label?.classList.contains("truncate")).toBe(true);
+			expect(label?.classList.contains("line-clamp-2")).toBe(false);
+			act(() => {
+				setCardListDisplay("twoLineTitles", true);
+			});
+			expect(label?.classList.contains("line-clamp-2")).toBe(true);
+			expect(label?.classList.contains("h-[2lh]")).toBe(true);
+			expect(label?.classList.contains("truncate")).toBe(false);
 			expect(label?.textContent).toBe(title);
+		} finally {
+			act(() => root.unmount());
+			window.localStorage.removeItem(CARD_LIST_DISPLAY_STORAGE_KEY);
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("uses the saved Board tint only when both tint preferences are on", () => {
+		vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+		const container = document.createElement("div");
+		const root = createRoot(container);
+		const tintIdentity = { id: "task-1", colorIndex: 48 };
+		try {
+			act(() =>
+				root.render(
+					<CompactTaskCard
+						title="Task"
+						status="idle"
+						agentLabel="Pi"
+						tintIdentity={tintIdentity}
+						onClick={vi.fn()}
+					/>,
+				),
+			);
+			const card = container.querySelector<HTMLElement>(".kb-compact-task-card")!;
+			const tint = () => card.style.getPropertyValue("--task-card-tint");
+			const expected = resolveTaskCardColor(tintIdentity.id, tintIdentity.colorIndex);
+			expect(card.classList.contains("kb-board-card-tinted")).toBe(true);
+			expect(tint()).toBe(expected);
+			act(() => setCardListDisplay("tintSidebarCards", false));
+			expect(tint()).toBe("");
+			act(() => {
+				setCardListDisplay("tintCardsByTask", false);
+				setCardListDisplay("tintSidebarCards", true);
+			});
+			expect(tint()).toBe("");
+			act(() => setCardListDisplay("tintCardsByTask", true));
+			expect(tint()).toBe(expected);
 		} finally {
 			act(() => root.unmount());
 			window.localStorage.removeItem(CARD_LIST_DISPLAY_STORAGE_KEY);
@@ -49,8 +89,9 @@ describe("CompactTaskCard", () => {
 		const [first, second] = button.children;
 		expect(button.getAttribute("aria-current")).toBe("true");
 		expect(button.classList.contains("kb-compact-task-card")).toBe(true);
-		expect(button.classList.contains("pt-2")).toBe(true);
-		expect(button.classList.contains("pb-1.5")).toBe(true);
+		expect(button.classList.contains("pt-2.5")).toBe(true);
+		expect(button.classList.contains("px-3")).toBe(true);
+		expect(button.classList.contains("pb-2")).toBe(true);
 		expect(button.classList.contains("focus-visible:outline-offset-2")).toBe(true);
 		expect(button.getAttribute("data-attention")).toBe("failed");
 		expect(button.type).toBe("button");

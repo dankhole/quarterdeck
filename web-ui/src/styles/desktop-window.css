@@ -1,0 +1,74 @@
+/* Only the admitted macOS workspace preload sets this attribute. */
+[data-mac-window-chrome] {
+	--workspace-header-height: 42px;
+	--mac-traffic-light-space: 0px;
+}
+
+[data-mac-window-chrome="windowed"] {
+	--mac-traffic-light-space: 78px;
+}
+
+[data-mac-window-chrome] .kb-workspace {
+	--mac-header-inset: max(0px, var(--mac-traffic-light-space) - var(--workspace-rail-width));
+
+	.kb-sidebar-rail {
+		position: relative;
+		padding-top: calc(var(--workspace-header-height) + 8px);
+	}
+
+	/* Span the rail's divider so it starts below, rather than splitting, the header. */
+	.kb-sidebar-rail::before {
+		content: "";
+		position: absolute;
+		inset: 0 -1px auto 0;
+		height: var(--workspace-header-height);
+		border-bottom: 1px solid var(--color-border);
+		background: var(--color-chrome);
+		-webkit-app-region: drag;
+		app-region: drag;
+	}
+
+	&:has(.kb-sidebar-header) .kb-sidebar-rail::before {
+		background: var(--color-panel);
+	}
+
+	.kb-sidebar-header {
+		display: flex;
+		flex: none;
+		align-items: center;
+		height: var(--workspace-header-height);
+		padding: 0 8px 0 max(10px, var(--mac-header-inset));
+		border-bottom: 1px solid var(--color-border);
+		background: var(--color-panel);
+		-webkit-app-region: drag;
+		app-region: drag;
+	}
+
+	.kb-sidebar-header > button {
+		height: 28px;
+	}
+
+	.kb-top-bar {
+		height: var(--workspace-header-height);
+		-webkit-app-region: drag;
+		app-region: drag;
+	}
+
+	/* Git, Files and task detail use this same Top Bar when only the rail is visible. */
+	&:not(:has(.kb-sidebar-header)) .kb-top-bar {
+		padding-inline-start: calc(8px + var(--mac-header-inset));
+	}
+}
+
+/* Portal content can overlap a drag region even though it is not a child of the header. */
+[data-mac-window-chrome] :is(
+	[data-window-no-drag],
+	[data-radix-popper-content-wrapper],
+	[role="dialog"],
+	[role="alertdialog"],
+	.kb-sidebar-header button,
+	.kb-top-bar :is(button, a, input, select, textarea, [contenteditable], [role="button"], [role="menu"])
+) {
+	-webkit-app-region: no-drag;
+	app-region: no-drag;
+}

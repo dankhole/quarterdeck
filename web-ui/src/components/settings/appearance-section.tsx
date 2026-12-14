@@ -6,7 +6,7 @@ import { APP_THEMES } from "@/theme/theme-catalog";
 
 const CARD_LIST_OPTIONS = [
 	{
-		id: "showLinesChanged",
+		id: "showLineCounts",
 		label: "Show lines changed",
 		description: "Show changed files, additions, and deletions on the Board and in the Tasks sidebar.",
 	},
@@ -22,9 +22,16 @@ const CARD_LIST_OPTIONS = [
 		description: "Show an eye for unseen results on task cards and count them in Projects when status icons are on.",
 	},
 	{
-		id: "wrapLongTitles",
-		label: "Wrap long titles",
-		description: "Show up to two lines in the Tasks and All tasks sidebars.",
+		id: "keepSeenReviewIcon",
+		label: "Keep a grey eye after viewing",
+		description:
+			"After you view a result, keep a grey eye on its card and project instead of hiding it. It turns green again for new results.",
+	},
+	{
+		id: "twoLineTitles",
+		label: "Two-line titles",
+		description:
+			"Give titles in the Tasks and All tasks sidebars two lines. Every card keeps room for both, so cards stay the same size.",
 	},
 	{
 		id: "showProjectLocation",
@@ -40,6 +47,11 @@ const CARD_LIST_OPTIONS = [
 		id: "tintCardsByTask",
 		label: "Tint cards by task",
 		description: "Give task cards on the Board and in the sidebars their own tint.",
+	},
+	{
+		id: "tintSidebarCards",
+		label: "Tint sidebar cards",
+		description: "Give task cards in the Tasks and All tasks sidebars the same tint as their Board card.",
 	},
 	{
 		id: "recessedCardText",
@@ -79,7 +91,7 @@ export function AppearanceSection(): ReactElement {
 				description={description}
 				checked={cardListDisplay[option]}
 				onCheckedChange={(checked) => setDisplaySaveFailed(!setCardListDisplay(option, checked))}
-				disabled={false}
+				disabled={option === "tintSidebarCards" && !cardListDisplay.tintCardsByTask}
 			/>
 		));
 

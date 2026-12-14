@@ -10,6 +10,8 @@ Choose **File → New Task…** or press **Alt+C** (**Option+C** on macOS) to op
 
 The **View** menu opens the **All tasks** side panel or the current project's **Board**. **View → Next Waiting Agent** jumps to the longest-waiting input request across projects: **Cmd+Shift+J** on macOS or **Ctrl+Shift+J** on Windows.
 
+On macOS, the main window puts its red, yellow, and green buttons in Quarterdeck's top row instead of a separate title bar. Drag the empty space in that row to move the window. When a side panel offers **Create task**, its button appears in the same row. The window-button inset disappears in native full screen; detached windows retain their native title bars.
+
 ### Task usage
 
 Open a task and select **Usage** beside the terminal controls. Usage is informational: opening the panel or refreshing it does not change the task or its agent status.
@@ -160,6 +162,8 @@ Compare-only windows use separately admitted sandboxed renderer documents and th
 Standalone Markdown windows use a separate, non-persistent Electron session with app-bundled assets and no runtime access. The desktop process owns the file selected by Finder or a native picker; the renderer cannot supply a path. Save atomically replaces the file after checking its identity and contents. It preserves ordinary Finder and download attributes, but the replacement can have a new creation date. A cold document open waits to start the project runtime until the board is requested. Document edits remain in memory, so Quit and update hold a separate document guard and only discard at final exit; restarting the project runtime does not close these windows.
 
 The renderer has context isolation, sandboxing, and no Node integration. Its versioned preload exposes typed commands and responses. Sender, frame, generation, schema, endpoint, and navigation checks are mandatory. Never expose arbitrary executable arguments, raw IPC, or general filesystem access. Existing domain owners remain the only board/session writers.
+
+The sandboxed workspace preload marks the macOS window chrome for CSS using the admitted bootstrap and a document-scoped, one-way native full-screen update. This adds no API for page scripts and does not change renderer admission.
 
 Only admitted desktop renderers receive product access. Browser bootstrap URLs, cookie sessions and standalone HTML entrypoints have been removed. Management, provider hook and diagnostic credentials retain their separate scopes. Internal test/development execution does not relax desktop renderer authentication.
 

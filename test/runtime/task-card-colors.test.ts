@@ -29,26 +29,23 @@ function oklchHue(hex: string): number {
 }
 
 describe("task card colors", () => {
-	it("allows only teal, cyan, indigo, violet or neutral slate and does not allocate retired mauves", () => {
+	it("allows a pastel wheel without reds and does not allocate retired colours", () => {
+		expect(allowedColors.size).toBeGreaterThan(20);
 		for (const color of allowedColors) {
-			// The appended slate is nearly neutral, so its hue angle carries no status meaning.
-			if (color === "#ACB9C7") continue;
+			// Low-chroma slate and stone carry no status meaning, whatever their hue angle.
+			if (color === "#A9B9CA" || color === "#C5BDAC") continue;
 			const hue = oklchHue(color);
-			expect((hue >= 170 && hue <= 225) || (hue >= 275 && hue <= 310), `${color}: ${hue}°`).toBe(true);
+			expect(hue < 345 && hue > 45, `${color}: ${hue}°`).toBe(true);
 		}
 		for (const index of NEW_TASK_CARD_COLOR_INDICES) expect(allowedIndices.has(index)).toBe(true);
-		for (const index of [11, 12, 22, 23, 35]) expect(allowedIndices.has(index)).toBe(false);
+		for (const index of [0, 7, 10, 12, 22, 31, 40, 46, 68]) expect(allowedIndices.has(index)).toBe(false);
 	});
 	it("remaps legacy tints deterministically without changing existing allowed colors", () => {
-		expect(TASK_CARD_COLORS).toHaveLength(47);
+		expect(TASK_CARD_COLORS).toHaveLength(71);
 		expect(TASK_CARD_COLORS[0]).toBe("#E8B4B8");
-		expect(resolveTaskCardColor("legacy", 0)).toBe(TASK_CARD_COLORS[7]);
-		expect(resolveTaskCardColor("legacy", 4)).toBe(TASK_CARD_COLORS[19]);
-		expect(resolveTaskCardColor("retired", 11)).toBe(TASK_CARD_COLORS[10]);
-		expect(resolveTaskCardColor("retired", 12)).toBe(TASK_CARD_COLORS[31]);
-		expect(resolveTaskCardColor("retired", 22)).toBe(TASK_CARD_COLORS[31]);
-		expect(resolveTaskCardColor("retired", 23)).toBe(TASK_CARD_COLORS[34]);
-		expect(resolveTaskCardColor("retired", 35)).toBe(TASK_CARD_COLORS[34]);
+		expect(resolveTaskCardColor("legacy", 0)).toBe(TASK_CARD_COLORS[47]);
+		expect(resolveTaskCardColor("legacy", 22)).toBe(TASK_CARD_COLORS[66]);
+		expect(resolveTaskCardColor("legacy", 37)).toBe(TASK_CARD_COLORS[50]);
 		for (const [index, original] of TASK_CARD_COLORS.entries()) {
 			const color = resolveTaskCardColor("task", index);
 			expect(color).toBe(resolveTaskCardColor("another task", index));

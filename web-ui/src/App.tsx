@@ -5,7 +5,7 @@ import { UiPreferencesBoundary } from "@/providers/ui-preferences-boundary";
 
 import { CONFIG_DEFAULTS } from "@runtime-config-defaults";
 import type { WorkNotificationTarget } from "@runtime-contract";
-import type { ReactElement, SetStateAction } from "react";
+import type { CSSProperties, ReactElement, SetStateAction } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AllTasksPanel } from "@/components/all-tasks/all-tasks-panel";
 import { AppDialogs, ConnectedTopBar, HomeView, ProjectNavigationPanel } from "@/components/app";
@@ -16,7 +16,7 @@ import { CommitPanel } from "@/components/git/panels";
 import { FileFinderOverlay } from "@/components/search/file-finder-overlay";
 import { TextSearchOverlay } from "@/components/search/text-search-overlay";
 import { CardDetailView, TaskInlineCreateCard } from "@/components/task";
-import { DetailToolbar } from "@/components/terminal";
+import { DetailToolbar, TOOLBAR_WIDTH } from "@/components/terminal";
 import { WorkView } from "@/components/work/work-view";
 import { createInitialBoardData } from "@/data/board-data";
 import { updateBrowserSnapshotContext } from "@/diagnostics";
@@ -455,11 +455,13 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 				<div
 					ref={sidebarAreaRef}
 					aria-busy={isDesktopTransitionFrozen}
-					className="flex h-[100svh] min-w-0 overflow-hidden"
+					className="kb-workspace flex h-[100svh] min-w-0 overflow-hidden"
+					style={{ "--workspace-rail-width": `${TOOLBAR_WIDTH}px` } as CSSProperties}
 				>
 					{isDesktopTransitionFrozen ? (
 						<div
 							role="status"
+							data-window-no-drag
 							aria-live="polite"
 							className="fixed inset-0 z-[1000] flex items-center justify-center bg-surface-0/70 text-text-primary"
 						>
@@ -527,12 +529,15 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 											onRestartEntry={handleRestartAllTasksEntry}
 										/>
 									) : navigation.sidebar === "commit" && !isProjectUnavailable ? (
-										<CommitPanel
-											projectId={projectNavigation.currentProjectId ?? ""}
-											taskId={null}
-											baseRef={null}
-											navigateToFile={navigation.navigateToFile}
-										/>
+										<>
+											<div className="kb-sidebar-header" aria-hidden="true" />
+											<CommitPanel
+												projectId={projectNavigation.currentProjectId ?? ""}
+												taskId={null}
+												baseRef={null}
+												navigateToFile={navigation.navigateToFile}
+											/>
+										</>
 									) : (
 										<ProjectNavigationPanel
 											onCreateTask={handleOpenCreateTask}

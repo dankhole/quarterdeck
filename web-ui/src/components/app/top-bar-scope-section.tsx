@@ -82,6 +82,7 @@ export function TopBarScopeSection({
 						"min-w-0 max-w-[300px] truncate text-[13.5px] font-medium text-accent-hover @min-[1100px]/top-bar:shrink-[0.03]",
 						!minimal && "min-w-[72px]",
 					)}
+					data-window-no-drag
 					title={taskTooltip ?? undefined}
 				>
 					{taskTitle}
@@ -104,6 +105,7 @@ export function TopBarScopeSection({
 								? "text-[13px] text-text-secondary"
 								: "text-sm font-medium text-text-primary",
 					)}
+					data-window-no-drag
 					title={projectPath && projectPath !== projectLabel ? `${projectLabel} — ${projectPath}` : projectLabel}
 					data-testid="project-path"
 				>

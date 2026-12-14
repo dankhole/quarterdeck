@@ -158,6 +158,9 @@ describe("BoardCard", () => {
 			expect(getComputedStyle(shell).backgroundColor).toBe(before);
 			expect(shell.style.getPropertyValue("--task-card-tint")).toBe(tint);
 			expect(getComputedStyle(shell).boxShadow).toBe("inset 0 0 0 1px var(--color-card-selection)");
+			await act(async () => setCardListDisplay("tintSidebarCards", false));
+			expect(shell.classList.contains("kb-board-card-tinted")).toBe(rich);
+			expect(shell.style.getPropertyValue("--task-card-tint")).toBe(rich ? tint : "");
 		} finally {
 			style.remove();
 		}
@@ -212,14 +215,17 @@ describe("BoardCard", () => {
 			),
 		);
 		const card = container.querySelector(".kb-board-card-shell-compact");
-		const trigger = card?.querySelector(".kb-compact-task-trigger");
-		const links = trigger?.nextElementSibling;
-		expect(trigger?.querySelector('[data-task-status="running"]')).not.toBeNull();
-		expect(trigger?.classList.contains("pb-0")).toBe(true);
-		expect(trigger?.classList.contains("pb-1.5")).toBe(false);
+		const footer = card?.querySelector("[data-board-card-footer]");
+		const compactCard = footer?.parentElement;
+		const links = compactCard?.nextElementSibling;
+		expect(footer?.querySelector('[data-task-status="running"]')).not.toBeNull();
+		expect(footer?.querySelector("[data-board-card-action-rail]")).not.toBeNull();
+		expect(compactCard?.classList.contains("pb-0")).toBe(true);
+		expect(compactCard?.classList.contains("pb-2")).toBe(false);
 		expect(links?.querySelector('[aria-label="Open Jira issue PROJ-5"]')).not.toBeNull();
 		expect(links?.classList.contains("mt-[3px]")).toBe(true);
-		expect(links?.classList.contains("pb-1.5")).toBe(true);
+		expect(links?.classList.contains("pb-2")).toBe(true);
+		expect(links?.classList.contains("px-3")).toBe(true);
 	});
 
 	it("opens a rich card from footer space and the title while keeping replies inside the card", async () => {
@@ -273,7 +279,6 @@ describe("BoardCard", () => {
 			style.remove();
 		}
 		expect(footer.querySelector('[data-board-card-action-rail] button[aria-label="Pin task to top"]')).not.toBeNull();
-		expect(container.querySelector(".kb-board-card-actions-overlay")).toBeNull();
 		const replyArea = footer.firstElementChild as HTMLElement;
 		await act(async () => {
 			footer.click();
@@ -463,8 +468,8 @@ describe("BoardCard", () => {
 				</Providers>,
 			);
 		});
-		const location = rich ? "[data-board-card-footer]" : ".kb-board-card-actions-overlay";
-		const rail = container.querySelector(`${location} [data-board-card-action-rail]`)!;
+		const rail = container.querySelector("[data-board-card-footer] [data-board-card-action-rail]")!;
+		expect(rail.closest("[data-board-card-header], button")).toBeNull();
 		const labels = Array.from(rail.querySelectorAll("button"), (action) => action.getAttribute("aria-label"));
 		expect(labels).toEqual(
 			rich
@@ -484,7 +489,7 @@ describe("BoardCard", () => {
 		else expect(onRestartSession).not.toHaveBeenCalled();
 	});
 
-	it("gives compact titles their full width until keyboard focus reveals actions", async () => {
+	it("keeps the full compact title width when the footer actions receive focus", async () => {
 		const style = document.createElement("style");
 		const moduleUrl = import.meta.url;
 		style.textContent = readFileSync(new URL("../../styles/board.css", moduleUrl), "utf8");
@@ -503,15 +508,16 @@ describe("BoardCard", () => {
 					</Providers>,
 				),
 			);
-			const titleRow = container.querySelector<HTMLElement>(".kb-compact-task-title-row")!;
-			const task = titleRow.closest("button")!;
-			expect(container.querySelector(".kb-board-card-actions:not(:empty)")).not.toBeNull();
+			const titleRow = container.querySelector<HTMLElement>("[data-board-card-header]")!;
+			const action = container.querySelector<HTMLButtonElement>(
+				'[data-board-card-footer] .kb-board-card-action-reveal button[aria-label="Move task to trash"]',
+			)!;
 			expect(Number.parseFloat(getComputedStyle(titleRow).paddingRight || "0")).toBe(0);
-			task.focus();
-			expect(document.activeElement).toBe(task);
+			await act(async () => action.focus());
+			expect(document.activeElement).toBe(action);
 			// JSDOM does not invalidate its computed style cache when only focus changes.
-			task.dataset.testFocused = "true";
-			expect(getComputedStyle(titleRow).paddingRight).toBe("72px");
+			action.dataset.testFocused = "true";
+			expect(Number.parseFloat(getComputedStyle(titleRow).paddingRight || "0")).toBe(0);
 		} finally {
 			style.remove();
 		}
@@ -595,23 +601,35 @@ describe("BoardCard", () => {
 				root.render(
 					<Providers>
 						<BoardCard
-							card={createCard()}
+							card={createCard({ pinned: true })}
 							index={0}
 							columnId="review"
 							rich={rich}
+							onClick={vi.fn()}
 							unreadReview
 							sessionSummary={createSummary("awaiting_review")}
 						/>
 					</Providers>,
 				),
 			);
-			const icon = () => container.querySelector('[data-task-card-indicator="status"] [data-task-status="review"]');
+			const slot = () => container.querySelector('[data-task-card-indicator="status"]');
+			const icon = () => slot()?.querySelector('[data-task-status="review"]');
 			expect(icon()?.querySelector(".lucide-eye")).not.toBeNull();
+			expect(slot()?.classList.contains("size-4")).toBe(true);
 			await act(async () => {
 				setCardListDisplay("showNewResultNotifications", false);
 			});
+			expect(slot()?.className).toBe("sr-only");
+			expect(slot()?.previousElementSibling?.getAttribute("data-task-card-indicator")).toBe("pin");
 			expect(icon()?.querySelector(".lucide-eye")).toBeNull();
 			expect(icon()?.getAttribute("aria-label")).toBe("Ready for review");
+			if (rich) {
+				const descriptionId = icon()?.id;
+				expect(descriptionId).toBeTruthy();
+				expect(container.querySelector('[role="link"]')?.getAttribute("aria-describedby")?.split(" ")).toContain(
+					descriptionId,
+				);
+			}
 			await act(async () => {
 				setCardListDisplay("showNewResultNotifications", true);
 				setCardListDisplay("showStatusIcons", false);
@@ -804,6 +822,7 @@ describe("BoardCard", () => {
 		] as const)("omits zero change counts from board cards (%o)", async (counts, visible) => {
 			mockWorktreeSnapshot = createSnapshot({ branch: "topic", ...counts });
 			await act(async () => {
+				setCardListDisplay("showLineCounts", true);
 				root.render(
 					<Providers>
 						<BoardCard card={createCard()} columnId="review" index={0} rich />
@@ -933,7 +952,7 @@ describe("BoardCard", () => {
 			expect(icon?.querySelector(".lucide-git-commit-horizontal")).not.toBeNull();
 		});
 
-		it.each([true, false])("hides change counts without hiding the dirty indicator (rich=%s)", async (rich) => {
+		it.each([true, false])("shows the dirty icon and keeps line counts opt-in (rich=%s)", async (rich) => {
 			mockWorktreeSnapshot = createSnapshot({ branch: "topic", changedFiles: 3, additions: 11, deletions: 4 });
 			await act(async () =>
 				root.render(
@@ -942,13 +961,15 @@ describe("BoardCard", () => {
 					</Providers>,
 				),
 			);
-			expect(container.textContent).toContain("3 files +11 −4");
-			await act(async () => {
-				setCardListDisplay("showLinesChanged", false);
-			});
 			expect(container.textContent).not.toContain("3 files +11 −4");
-			expect(container.querySelector('[aria-label="Uncommitted changes"]')).not.toBeNull();
 			expect(container.textContent).toContain("topic");
+			const marker = container.querySelector('[aria-label="Uncommitted changes"]');
+			expect(marker?.classList.contains("text-readable-status-red")).toBe(true);
+			await act(async () => {
+				setCardListDisplay("showLineCounts", true);
+			});
+			expect(container.textContent).toContain("3 files +11 −4");
+			expect(container.querySelector('[aria-label="Uncommitted changes"]')).toBe(marker);
 		});
 
 		it("keeps whole footer items in priority order and retains the full summary when the rail appears", async () => {
@@ -961,6 +982,7 @@ describe("BoardCard", () => {
 			});
 			await act(async () => {
 				setCardListDisplay("showAgent", true);
+				setCardListDisplay("showLineCounts", true);
 				root.render(
 					<Providers>
 						<BoardCard
@@ -1073,7 +1095,7 @@ describe("BoardCard", () => {
 		}
 		await act(async () => {
 			setCardListDisplay("showAgent", false);
-			setCardListDisplay("wrapLongTitles", false);
+			setCardListDisplay("twoLineTitles", false);
 		});
 		expect(container.textContent).not.toContain("Codex");
 		expect(container.querySelector('[title="On the board"]')?.classList.contains("line-clamp-2")).toBe(true);

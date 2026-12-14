@@ -64,8 +64,12 @@ export function startupSurface(
 		surface === "startup_failed" && failureCode === "recovery_custody_unconfirmed"
 			? '<a href="app://quarterdeck/__desktop/recover">Recover sessions…</a>'
 			: "";
+	const dragRegion =
+		process.platform === "darwin"
+			? '<div aria-hidden="true" style="position:fixed;inset:0 0 auto;height:42px;-webkit-app-region:drag;app-region:drag"></div>'
+			: "";
 	return new Response(
-		`<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Quarterdeck</title><style>html{color-scheme:dark;background:#24292e;color:#e6edf3;font:16px system-ui}body{margin:0;min-height:100vh;display:grid;place-items:center}main{max-width:34rem;padding:3rem}h1{font-size:1.6rem;font-weight:600}p{line-height:1.65;color:#aeb7c2}nav{display:flex;flex-wrap:wrap;gap:.7rem}a{display:inline-block;padding:.7rem 1rem;border:1px solid #57606a;border-radius:6px;color:#e6edf3;text-decoration:none}a:focus-visible{outline:2px solid #58a6ff;outline-offset:4px}</style></head><body><main role="status"><h1>${title}</h1><p>${detail}</p><nav>${link}${recoveryLink}</nav></main></body></html>`,
+		`<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Quarterdeck</title><style>html{color-scheme:dark;background:#24292e;color:#e6edf3;font:16px system-ui}body{margin:0;min-height:100vh;display:grid;place-items:center}main{max-width:34rem;padding:3rem}h1{font-size:1.6rem;font-weight:600}p{line-height:1.65;color:#aeb7c2}nav{display:flex;flex-wrap:wrap;gap:.7rem}a{display:inline-block;padding:.7rem 1rem;border:1px solid #57606a;border-radius:6px;color:#e6edf3;text-decoration:none}a:focus-visible{outline:2px solid #58a6ff;outline-offset:4px}</style></head><body>${dragRegion}<main role="status"><h1>${title}</h1><p>${detail}</p><nav>${link}${recoveryLink}</nav></main></body></html>`,
 		{
 			headers: {
 				"Content-Type": "text/html; charset=utf-8",

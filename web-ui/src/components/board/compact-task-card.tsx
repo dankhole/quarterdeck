@@ -19,6 +19,7 @@ export interface CompactTaskCardProps {
 	titleAccessory?: ReactNode;
 	restart?: ReactNode;
 	dirtyIndicator?: ReactNode;
+	actions?: ReactNode;
 	unreadReview?: boolean;
 	className?: string;
 	embedded?: boolean;
@@ -41,6 +42,7 @@ export function CompactTaskCard({
 	titleAccessory,
 	restart,
 	dirtyIndicator,
+	actions,
 	unreadReview,
 	className,
 	embedded = false,
@@ -48,19 +50,30 @@ export function CompactTaskCard({
 	onClick,
 	onDoubleClick,
 }: CompactTaskCardProps): React.ReactElement {
-	const { showAgent, showStatusIcons, showNewResultNotifications, tintCardsByTask, wrapLongTitles } =
-		useCardListDisplay();
+	const {
+		showAgent,
+		showStatusIcons,
+		showNewResultNotifications,
+		keepSeenReviewIcon,
+		tintCardsByTask,
+		tintSidebarCards,
+		twoLineTitles,
+	} = useCardListDisplay();
+	// Embedded cards are painted by the BoardCard shell, including the link row.
 	const tint =
-		!embedded && tintCardsByTask && tintIdentity
+		!embedded && tintCardsByTask && tintSidebarCards && tintIdentity
 			? resolveTaskCardColor(tintIdentity.id, tintIdentity.colorIndex)
 			: undefined;
 	const tintStyle: (CSSProperties & { "--task-card-tint": string }) | undefined = tint
 		? { "--task-card-tint": tint }
 		: undefined;
 	const visibleAgent = showAgent && agentLabel;
-	const visibleStatus = showStatusIcons && (status !== "review" || (showNewResultNotifications && unreadReview));
-	// Retry and the focusable change hint must not be nested inside the card button.
-	const separateCluster = Boolean(onClick && (restart || dirtyIndicator));
+	const visibleStatus =
+		showStatusIcons && (status !== "review" || keepSeenReviewIcon || (showNewResultNotifications && unreadReview));
+	const visibleIndicators = Boolean(visibleStatus || pinned || restart || dirtyIndicator);
+	const hasActions = Boolean(actions);
+	// Keep all interactive footer controls outside the task button.
+	const separateCluster = hasActions || Boolean(onClick && (restart || dirtyIndicator));
 	const indicators = (
 		<TaskCardIndicators
 			visual={status}
@@ -75,11 +88,15 @@ export function CompactTaskCard({
 	);
 	const content = (
 		<>
-			<span className="kb-compact-task-title-row col-span-2 flex min-w-0 items-center gap-1.5">
+			<span
+				className="kb-compact-task-title-row col-span-2 flex min-w-0 items-center gap-1.5"
+				data-board-card-header
+			>
 				<span
 					className={cn(
-						"min-w-0 flex-1 text-[13px] font-medium text-text-primary",
-						wrapLongTitles ? "line-clamp-2 wrap-anywhere" : "truncate",
+						"min-w-0 flex-1 text-[13px] leading-4 font-medium text-text-primary",
+						// Two-line mode reserves both lines so every card keeps the same height.
+						twoLineTitles ? "line-clamp-2 h-[2lh] wrap-anywhere" : "truncate",
 					)}
 					title={title}
 				>
@@ -88,11 +105,8 @@ export function CompactTaskCard({
 				{titleAccessory}
 			</span>
 			<span
-				className={cn(
-					"kb-meta-text flex min-w-0 items-center gap-2 text-xs",
-					Boolean(projectLabel || meta || visibleAgent || visibleStatus || pinned || restart || dirtyIndicator) &&
-						"mt-0.5",
-				)}
+				// Always reserve the metadata line so every compact card has the same height.
+				className="kb-meta-text mt-1 flex min-h-5 min-w-0 items-center gap-2 text-xs"
 			>
 				{projectLabel ? (
 					<span
@@ -114,13 +128,15 @@ export function CompactTaskCard({
 		</>
 	);
 	const rootClassName = cn(
-		"relative block w-full min-w-0 pt-2 pr-2.5 pl-[11px] text-left",
-		followedByLinks ? "pb-0" : "pb-1.5",
+		"relative block w-full min-w-0 px-3 pt-2.5 text-left",
+		followedByLinks ? "pb-0" : "pb-2",
 		embedded
 			? "rounded-[6px] focus-visible:outline-offset-[-1px]"
 			: "kb-compact-task-card task-card-attention rounded-[7px] border border-border focus-visible:outline-offset-2",
 		tint && "kb-board-card-tinted",
-		onClick && "kb-compact-task-trigger focus-visible:outline-2 focus-visible:outline-border-focus",
+		onClick &&
+			!separateCluster &&
+			"kb-compact-task-trigger focus-visible:outline-2 focus-visible:outline-border-focus",
 		className,
 	);
 	const attention = status === "needs_input" || status === "failed" ? status : undefined;
@@ -129,31 +145,47 @@ export function CompactTaskCard({
 			{statusLabel}
 		</span>
 	);
-	if (onClick && separateCluster) {
+	if (separateCluster) {
+		const taskGrid = "col-span-2 col-start-1 row-span-3 row-start-1 grid grid-cols-subgrid grid-rows-subgrid";
 		return (
 			<div
-				className={cn(rootClassName, "grid grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_auto_auto] gap-x-1")}
+				className={cn(
+					rootClassName,
+					"grid grid-cols-[minmax(0,1fr)_minmax(0,max-content)] grid-rows-[auto_auto_auto]",
+					visibleIndicators && "gap-x-1",
+				)}
 				data-attention={attention}
 				data-selected={selected || undefined}
 				style={tintStyle}
 			>
-				<button
-					type="button"
-					title={statusLabel}
-					aria-current={selected || undefined}
-					className="kb-compact-task-trigger col-span-2 col-start-1 row-span-3 row-start-1 grid grid-cols-subgrid grid-rows-subgrid rounded-[inherit] text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-focus"
-					onClick={onClick}
-					onDoubleClick={onDoubleClick}
+				{onClick ? (
+					<button
+						type="button"
+						title={statusLabel}
+						aria-current={selected || undefined}
+						className={cn(
+							taskGrid,
+							"kb-compact-task-trigger rounded-[inherit] text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-focus",
+						)}
+						onClick={onClick}
+						onDoubleClick={onDoubleClick}
+					>
+						{content}
+						{focusStatus}
+					</button>
+				) : (
+					<div className={taskGrid}>{content}</div>
+				)}
+				<div
+					className={cn(
+						"kb-compact-task-footer relative z-1 col-start-2 row-start-2 mt-1 flex items-center",
+						hasActions && "h-5",
+					)}
+					data-board-card-footer
 				>
-					{content}
-					{focusStatus}
-				</button>
-				<span
-					className="relative z-1 col-start-2 row-start-2 mt-0.5 flex items-center"
-					data-board-card-footer={embedded ? "" : undefined}
-				>
+					{hasActions && <div className="kb-board-card-action-reveal">{actions}</div>}
 					{indicators}
-				</span>
+				</div>
 			</div>
 		);
 	}

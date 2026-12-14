@@ -102,9 +102,8 @@ export const BoardCard = memo(function BoardCard({
 		sessionSummary,
 		onRestartSession: readOnly ? undefined : onRestartSession,
 	});
-	const { showAgent, showLinesChanged, showStatusIcons, showNewResultNotifications, tintCardsByTask } =
+	const { showAgent, showLineCounts, showStatusIcons, showNewResultNotifications, tintCardsByTask, tintSidebarCards } =
 		useCardListDisplay();
-	const cardTint = tintCardsByTask ? resolveTaskCardColor(card.id, card.colorIndex) : undefined;
 	const cardDescriptionId = useId();
 	const metaDescriptionId = useId();
 	const opensCard = !readOnly && isCardInteractive && Boolean(onClick);
@@ -126,7 +125,7 @@ export const BoardCard = memo(function BoardCard({
 	) : (
 		<GitBranch size={12} className="inline-block shrink-0 text-card-icon align-middle" aria-hidden="true" />
 	);
-	const changeCounts = showLinesChanged && !isTrashCard ? taskChangeCounts(reviewWorktreeSnapshot) : null;
+	const changeCounts = showLineCounts && !isTrashCard ? taskChangeCounts(reviewWorktreeSnapshot) : null;
 	const changesLabel = changeCounts ? Object.values(changeCounts).filter(Boolean).join(" ") : null;
 	const changes = changeCounts && (
 		<>
@@ -216,6 +215,10 @@ export const BoardCard = memo(function BoardCard({
 		const isDragging = snapshot?.isDragging ?? false;
 		// The Tasks sidebar uses list drag; the board's Trash uses a short grid row.
 		const boardTrashRow = isTrashCard && !rich && !provided;
+		const cardTint =
+			tintCardsByTask && (rich || boardTrashRow || tintSidebarCards)
+				? resolveTaskCardColor(card.id, card.colorIndex)
+				: undefined;
 		const compactActions = !rich && !boardTrashRow;
 		const openCard = (event: MouseEvent<HTMLElement>) => {
 			if (!isDragging && opensCard && canNavigateFrom(event)) onClick?.(card.id);
@@ -393,9 +396,12 @@ export const BoardCard = memo(function BoardCard({
 						{integrationSummary && <div className="mt-0.5">{integrationSummary}</div>}
 					</>
 				) : (
-					<div className="rounded-[inherit] bg-inherit" data-board-card-header>
+					// The shell paints the tint, selection ring, and attention bar behind the compact contents.
+					<div className="rounded-[inherit]">
 						{titleEditor ? (
-							<div className="flex px-3 pt-2">{titleEditor}</div>
+							<div className="flex px-3 pt-2" data-board-card-header>
+								{titleEditor}
+							</div>
 						) : (
 							<CompactTaskCard
 								status={status.visual}
@@ -407,6 +413,7 @@ export const BoardCard = memo(function BoardCard({
 								pinned={card.pinned}
 								restart={failedRestart}
 								dirtyIndicator={uncommitted}
+								actions={cardActions}
 								titleAccessory={launchWarning}
 								meta={
 									(changeCounts || branchLabel) && (
@@ -441,8 +448,7 @@ export const BoardCard = memo(function BoardCard({
 								onDoubleClick={opensCard && onDoubleClick ? openCardFromDoubleClick : undefined}
 							/>
 						)}
-						{integrationSummary && <div className="mt-[3px] pr-2.5 pb-1.5 pl-[11px]">{integrationSummary}</div>}
-						{cardActions && <div className="kb-board-card-actions-overlay">{cardActions}</div>}
+						{integrationSummary && <div className="mt-[3px] px-3 pb-2">{integrationSummary}</div>}
 					</div>
 				)}
 			</div>

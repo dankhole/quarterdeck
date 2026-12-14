@@ -128,7 +128,7 @@ export function DetailToolbar({
 	return (
 		<nav
 			aria-label="Views"
-			className="flex shrink-0 flex-col items-center gap-1 border-r border-divider bg-chrome py-2"
+			className="kb-sidebar-rail flex shrink-0 flex-col items-center gap-1 border-r border-divider bg-chrome py-2"
 			style={{ width: TOOLBAR_WIDTH }}
 		>
 			<RailButton

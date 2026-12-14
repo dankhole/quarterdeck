@@ -55,6 +55,7 @@ export function Dialog({
 		<RadixDialog.Root open={open} onOpenChange={onOpenChange}>
 			<RadixDialog.Portal>
 				<RadixDialog.Overlay
+					data-window-no-drag
 					className="fixed inset-0 z-50 bg-scrim"
 					style={{ animation: "kb-overlay-show 150ms ease" }}
 				/>
@@ -152,6 +153,7 @@ export function AlertDialog({
 		<RadixAlertDialog.Root open={open} onOpenChange={onOpenChange}>
 			<RadixAlertDialog.Portal>
 				<RadixAlertDialog.Overlay
+					data-window-no-drag
 					className="fixed inset-0 z-50 bg-scrim"
 					style={{ animation: "kb-overlay-show 150ms ease" }}
 				/>

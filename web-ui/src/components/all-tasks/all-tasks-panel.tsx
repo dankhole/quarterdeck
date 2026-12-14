@@ -51,7 +51,7 @@ function AllTasksCard({
 				status={entry.visual}
 				statusLabel={entry.statusLabel}
 				projectLabel={entry.projectName}
-				tintIdentity={{ id: entry.taskId, colorIndex: activeCard?.colorIndex }}
+				tintIdentity={{ id: entry.taskId, colorIndex: entry.colorIndex }}
 				agentLabel={entry.agentId ? getTaskAgentShortLabel(entry.agentId) : ""}
 				selected={selected}
 				restart={

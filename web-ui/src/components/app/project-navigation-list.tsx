@@ -86,7 +86,6 @@ export function ProjectNavigationList({
 						key={project.id}
 						project={project}
 						disabled={disabled}
-						striped={index % 2 === 1}
 						isCurrent={currentProjectId === project.id}
 						removingProjectId={removingProjectId}
 						needsInputCount={needsInputByProject[project.id] ?? 0}

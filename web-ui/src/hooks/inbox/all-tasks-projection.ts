@@ -33,6 +33,7 @@ export interface AllTasksEntry {
 	projectUnavailable: boolean;
 	taskId: string;
 	taskCreatedAt: number;
+	colorIndex?: number;
 	title: string;
 	agentId: RuntimeAgentId | null;
 	visual: TaskStatusVisual;
@@ -144,6 +145,7 @@ export function projectAllTasks({
 				projectUnavailable: project.availability?.status === "unavailable",
 				taskId: card.taskId,
 				taskCreatedAt: card.createdAt,
+				colorIndex: card.colorIndex,
 				title: card.title?.trim() || truncateTaskPromptLabel(card.promptPreview) || "Untitled task",
 				agentId: summary?.agentId ?? null,
 				visual,

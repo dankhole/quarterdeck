@@ -84,6 +84,7 @@ describe("notification task cards", () => {
 		const trashCard = board.columns.find((column) => column.id === "trash")?.cards[0];
 		if (!reviewCard || !trashCard) throw new Error("Expected the fixture's Review and Trash cards");
 		reviewCard.title = "Named task";
+		reviewCard.colorIndex = 65;
 		const summaries = [summary, trashedSummary, orphanSummary];
 		const cards = collectNotificationTaskCards(board, summaries);
 		const notification = buildTaskNotificationMessage(projectId, 7, summaries, {
@@ -98,6 +99,7 @@ describe("notification task cards", () => {
 					taskId: "task-1",
 					createdAt: reviewCard.createdAt,
 					title: "Named task",
+					colorIndex: 65,
 					promptPreview: `${prefix}${excerptTail}`,
 					columnId: "review",
 				},

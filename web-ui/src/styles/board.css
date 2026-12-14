@@ -10,13 +10,25 @@
 
 .kb-board-grid {
 	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
 	gap: 12px;
 	align-items: stretch;
 }
 
 .kb-board-grid:has(form) {
 	align-items: start;
+}
+
+/* Rich cards are at least 4:3. A named container keeps cqw tied to each grid cell,
+   rows still stretch to the tallest card, and open replies can grow a card. */
+.kb-board-grid:not(.kb-board-trash-grid) > * {
+	container: board-card / inline-size;
+}
+
+@container board-card (min-width: 0px) {
+	.kb-board-card-shell-rich {
+		min-height: max(10rem, 75cqw);
+	}
 }
 
 .kb-board-trash-grid {
@@ -148,35 +160,8 @@
 	background: color-mix(in srgb, var(--color-status-red) 8%, transparent);
 }
 
-.kb-board-card-actions-overlay {
-	position: absolute;
-	inset: 5px 6px auto auto;
-	z-index: 1;
-	max-width: calc(100% - 12px);
-	background: inherit;
-	pointer-events: none;
-}
-
-.kb-board-card-actions-overlay > .kb-board-card-actions {
-	padding-left: 4px;
-	background: inherit;
-	pointer-events: auto;
-}
-
 .kb-board-card-actions:empty {
 	display: none;
-}
-
-/* Reserve the space for the compact rail only while it is visible. */
-.kb-board-card-shell-compact:has(.kb-board-card-actions:not(:empty)):hover .kb-compact-task-title-row,
-.kb-board-card-shell-compact:has(.kb-board-card-actions:not(:empty)):focus-within .kb-compact-task-title-row {
-	padding-right: 72px;
-}
-
-@media (hover: none) {
-	.kb-board-card-shell-compact:has(.kb-board-card-actions:not(:empty)) .kb-compact-task-title-row {
-		padding-right: 72px;
-	}
 }
 
 .kb-card-status-on-focus {
@@ -218,7 +203,7 @@
 }
 
 .kb-board-card-footer-action,
-[data-board-card-footer] .kb-board-card-action-reveal {
+.kb-board-card-footer .kb-board-card-action-reveal {
 	margin-block: -2px;
 }
 
@@ -230,7 +215,7 @@
 	scrollbar-width: none;
 }
 
-/* The rich rail yields its width to the metadata when hidden. Its buttons stay
+/* The rail yields its width to the metadata when hidden. Its buttons stay
    in the tab order, and right alignment reveals them without wrapping mid-motion. */
 .kb-board-card-action-reveal {
 	display: flex;
@@ -240,6 +225,11 @@
 	interpolate-size: allow-keywords;
 	overflow: clip;
 	overflow-clip-margin: 3px;
+}
+
+/* On very narrow sidebar cards, keep the start of the rail reachable by scrolling. */
+.kb-compact-task-footer .kb-board-card-action-reveal {
+	justify-content: safe end;
 }
 
 .kb-board-card-action-reveal > .kb-board-card-actions {
@@ -255,7 +245,10 @@
 }
 
 @media (hover: hover) {
-	.kb-board-card-shell-rich:not(:hover, :focus-within, [data-selected="true"])
+	:is(.kb-board-card-shell-rich:not([data-selected="true"]), .kb-board-card-shell-compact, .kb-compact-task-card):not(
+			:hover,
+			:focus-within
+		)
 		.kb-board-card-action-reveal:not(:has([data-state="open"])) {
 		inline-size: 0;
 		opacity: 0;
@@ -267,13 +260,9 @@
 		display: none;
 	}
 
-	.kb-board-card-shell-compact:not(:hover, :focus-within) .kb-board-card-actions-overlay {
-		opacity: 0;
-		pointer-events: none;
-	}
-
-	.kb-board-card-shell-compact:not(:hover, :focus-within) .kb-board-card-actions-overlay > .kb-board-card-actions {
-		pointer-events: none;
+	/* Reply stays out of the way on mouse hover; keyboard focus still reveals it. */
+	.kb-board-card-shell:not(:focus-visible, :has(:focus-visible)) .kb-board-card-reply-focus-reveal {
+		display: none;
 	}
 }
 

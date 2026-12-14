@@ -34,6 +34,7 @@ export function isBootstrapPayload(payload: unknown): boolean {
 
 export interface ApprovedRenderer extends ApprovedRendererDocument {
 	contents: WebContents;
+	getMacWindowFullscreen?: () => boolean;
 	role?: "compare";
 	/** Main-created, immutable destination for the transport-only Compare role. */
 	documentUrl?: string;

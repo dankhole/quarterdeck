@@ -1,7 +1,8 @@
 import { type AppDetailsOptions, BrowserWindow } from "electron";
+import { DESKTOP_WINDOW_FULLSCREEN_CHANNEL, type DesktopWindowFullscreen } from "./desktop-ipc-channels.js";
 import { openDesktopExternalUrl } from "./desktop-shell-open.js";
 import type { ApprovedRenderer } from "./renderer-admission.js";
-import { desktopUrl, externalWebUrl } from "./security-policy.js";
+import { desktopUrl, externalWebUrl, isProductPage } from "./security-policy.js";
 import { type DesktopSurfaceAction, desktopSurfaceAction } from "./startup-surface.js";
 
 export interface DesktopWindowOptions {
@@ -10,6 +11,7 @@ export interface DesktopWindowOptions {
 	isQuitting: () => boolean;
 	isSynthetic: boolean;
 	showWindow: boolean;
+	macInsetTitleBar?: boolean;
 	windowsAppDetails?: AppDetailsOptions;
 	closeBehavior?: "hide" | "destroy" | "quit";
 	onQuitRequested?: () => void;
@@ -20,6 +22,7 @@ export interface DesktopWindowOptions {
 }
 
 export function createDesktopWindow(options: DesktopWindowOptions): ApprovedRenderer {
+	const macInsetTitleBar = process.platform === "darwin" && options.macInsetTitleBar;
 	const window = new BrowserWindow({
 		width: 1280,
 		height: 860,
@@ -29,6 +32,7 @@ export function createDesktopWindow(options: DesktopWindowOptions): ApprovedRend
 		autoHideMenuBar: process.platform === "win32",
 		backgroundColor: "#24292e",
 		title: options.title ?? "Quarterdeck",
+		...(macInsetTitleBar && { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 14, y: 14 } }),
 		webPreferences: {
 			preload: options.preloadPath,
 			partition: options.partition,
@@ -46,6 +50,18 @@ export function createDesktopWindow(options: DesktopWindowOptions): ApprovedRend
 		if (options.showWindow) window.show();
 	}
 	const renderer: ApprovedRenderer = { contents: window.webContents, generation: null };
+	if (macInsetTitleBar) {
+		renderer.getMacWindowFullscreen = () => window.isFullScreen();
+		const sendFullscreen = (fullscreen: boolean): void => {
+			if (!renderer.documentId || !renderer.generation || renderer.contents.isDestroyed()) return;
+			const frame = renderer.contents.mainFrame;
+			if (!isProductPage(frame.url)) return;
+			const state: DesktopWindowFullscreen = { documentId: renderer.documentId, fullscreen };
+			frame.send(DESKTOP_WINDOW_FULLSCREEN_CHANNEL, state);
+		};
+		window.on("enter-full-screen", () => sendFullscreen(true));
+		window.on("leave-full-screen", () => sendFullscreen(false));
+	}
 	window.on("close", (event) => {
 		if (!options.isQuitting() && options.closeBehavior !== "destroy") {
 			event.preventDefault();

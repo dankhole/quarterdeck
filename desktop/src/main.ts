@@ -871,6 +871,7 @@ async function launchDesktop(
 				? {
 						bootstrap: selection.bootstrap(sender.generation),
 						documentId: sender.documentId,
+						macWindowFullscreen: sender.getMacWindowFullscreen?.(),
 						...(sender.role === "compare" ? { role: "compare" } : {}),
 					}
 				: null;
@@ -911,6 +912,7 @@ async function launchDesktop(
 			preloadPath: join(import.meta.dirname, "preload.cjs"),
 			isSynthetic: launch.synthetic,
 			showWindow: showWindow && !documentLaunch,
+			macInsetTitleBar: true,
 			...(launcher && {
 				windowsAppDetails: {
 					appId: desktopApplicationBundleId,

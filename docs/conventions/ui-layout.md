@@ -17,6 +17,12 @@ Use these names consistently in specs, code comments, and conversation:
 - **Task terminal panel**: resizable bottom panel for the legacy Shell, named shells, and Run/Test command tabs. It can also be shown in a pinned Terminal pane in Git.
 - **Tasks**: compact board-column side panel rendered by `ColumnContextPanel`.
 
+### macOS workspace header
+
+In the macOS desktop workspace, the first 42px form a single header. The section above the rail and open side panel matches the panel background, keeps its divider from the work area's Top Bar, and holds **Create task** in All tasks, Projects, and Tasks. The rail and sidebar content start just below it. Commit has the same strip without a create button. With only the rail visible, the shared Top Bar (also used by task detail, Files, and Git) reserves the remaining space for the window controls. Native full screen removes their inset. Other platforms keep the separate title bar and the button above the sidebar content.
+
+Keep empty header space draggable and controls, scope titles, and portalled menus interactive. Apply the treatment only with the main window's macOS preload marker.
+
 ### Shell terminal lifetime
 
 In task detail, **Open terminal** reveals the task terminal panel, pinning it alongside the diff when Git is open. If the legacy **Shell** tab is selected, opening the panel starts it only if it is not already running. Selecting a tab alone does not start it. Named shells use **Start**, and Run/Test commands run only on request. The separate Home Terminal starts its project shell lazily when opened.
@@ -120,11 +126,11 @@ Do not route task-scoped panels through the home side-panel path; task panels us
 - No-task layout: renders `QuarterdeckBoard` for the current project.
 - Selecting Board deselects the current task and keeps All tasks open, or opens Projects if another panel is selected.
 
-The Board stacks In Progress and Review sections with responsive card grids. Trash is a visible, collapsed row that mounts its compact cards only when expanded. Create task stays above the project list in the Projects side panel and above the scrollable sections in the task sidebar. The Board has no separate header row. All Review cards share one list and open task detail; editing a saved prompt and starting an agent are explicit actions.
+The Board stacks In Progress and Review sections with responsive card grids. Trash is a visible, collapsed row that mounts its compact cards only when expanded. Create task stays above sidebar content: in the merged header on macOS and in the sidebar body elsewhere. The Board has no separate header row. All Review cards share one list and open task detail; editing a saved prompt and starting an agent are explicit actions.
 
 Rich cards show safe, compact Markdown previews from the existing session projection, bounded to 500 source characters and four visual lines (about 81px). Cards show a single preview without an expandable previous response; links are non-navigable text, images reduce to alt text without loading, embedded HTML is omitted, and previews add no interactive controls. Running progress takes precedence over the current final response, then the latest retained response, then the saved prompt. Preview rendering does not mount terminals or fetch transcripts. Inline replies use the existing task-input API with an exact session-instance fence; only a live, review-ready native agent can receive them. Approvals and busy agents keep drafts without sending. `BoardReplyDrafts` owns window-local drafts keyed by project, task, and creation time, surviving navigation and column changes without writing board state.
 
-Rich card footers place agent, branch, and worktree details beside the primary action. Hover, keyboard focus, or selection reveals the card controls and leaves less space for the metadata; its full text remains available in a tooltip. The Tasks and All tasks side panels use compact cards. All tasks does not show file-change counts. Its current-project dirty indicator uses existing worktree metadata; inactive projects do not trigger additional Git reads.
+Rich card footers place agent, branch, and worktree details beside the primary action. Hover, keyboard focus, or selection reveals the card controls and leaves less space for the metadata; its full text remains available in a tooltip. The Tasks and All tasks side panels use compact cards with a 6px gap. One-line titles and the optional two-line mode reserve the same title and metadata space on every card in that mode; linked tasks can add a link line below. Their tints match the Board by default; **Tint sidebar cards** in Appearance turns off only the sidebar tints. In Tasks, hover or keyboard focus reveals actions on the bottom line next to the status indicators. The metadata gives up space without rewrapping the title. All tasks does not show file-change counts. Its current-project dirty indicator uses existing worktree metadata; inactive projects do not trigger additional Git reads.
 
 The Board grid uses dnd-kit with dedicated pointer/keyboard handles; the compact task sidebar retains its list drag implementation. Grid drops resolve task IDs back to the existing board/lifecycle intent path. Dragging a Review card does not launch an agent.
 
@@ -169,6 +175,7 @@ Inline diff comments are window-local review drafts, not terminal input or durab
 
 - No-task layout: renders `ProjectNavigationPanel`.
 - Task-detail layout: does not render a task side panel.
+- Project rows are rounded tiles with 3px gaps. The current project keeps an accent bar and tint; the keyboard focus outline is separate. Rows grow when they show activity below the name or a project location.
 
 Named project groups are one level deep. Each project belongs to at most one group; Ungrouped appears last only when needed (and as a drop target during dragging). With no groups, the original flat list remains. The Projects plus menu offers Add project and New group; group menus offer add, rename, reorder, and removal. Removing a group moves its projects to Ungrouped without touching tasks or repositories.
 

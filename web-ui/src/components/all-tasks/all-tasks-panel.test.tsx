@@ -1,4 +1,4 @@
-import type { RuntimeUiPreferencesPatch } from "@runtime-contract";
+import { type RuntimeUiPreferencesPatch, resolveTaskCardColor } from "@runtime-contract";
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -83,6 +83,7 @@ let notificationProjects: RuntimeProjectNotificationStateMap = {
 				taskId: card.id,
 				createdAt: card.createdAt,
 				title: "Answer question",
+				colorIndex: 65,
 				columnId: "review",
 				promptPreview: "",
 			},
@@ -168,6 +169,16 @@ describe("AllTasksPanel", () => {
 		expect(findButton(container, "Catalog progress")).toBe(row);
 		expect(document.activeElement).toBe(row);
 		expect(scrollArea.scrollTop).toBe(40);
+	});
+
+	it("uses each project’s saved card tint without loading the other project’s board", () => {
+		fixture.board = { columns: [{ id: "review", title: "Review", cards: [{ ...card, colorIndex: 48 }] }] };
+		fixture.authoritativeBoardProjectId = projectId;
+		render();
+		const local = findButton(container, "Review checkout").closest<HTMLElement>(".kb-compact-task-card");
+		const remote = findButton(container, "Answer question").closest<HTMLElement>(".kb-compact-task-card");
+		expect(local?.style.getPropertyValue("--task-card-tint")).toBe(resolveTaskCardColor(card.id, 48));
+		expect(remote?.style.getPropertyValue("--task-card-tint")).toBe(resolveTaskCardColor(card.id, 65));
 	});
 
 	it("lists real task buttons with status detail, exact selection and cross-project navigation identity", () => {
@@ -313,7 +324,7 @@ describe("AllTasksPanel", () => {
 		expect(remote.textContent).not.toContain("3 files +11 −4");
 		expect(remote.querySelector(dirtyDot)).toBeNull();
 		act(() => {
-			setCardListDisplay("showLinesChanged", false);
+			setCardListDisplay("showLineCounts", true);
 			setCardListDisplay("showAgent", true);
 		});
 		expect(local.textContent).not.toContain("3 files");

@@ -6,13 +6,15 @@ export const CARD_LIST_DISPLAY_STORAGE_KEY = "quarterdeck.card-list-display";
 export type ProjectActivityPlacement = "beside" | "below";
 
 interface CardListDisplay {
-	readonly showLinesChanged: boolean;
+	readonly showLineCounts: boolean;
 	readonly showAgent: boolean;
 	readonly showStatusIcons: boolean;
 	readonly showNewResultNotifications: boolean;
+	readonly keepSeenReviewIcon: boolean;
 	readonly tintCardsByTask: boolean;
+	readonly tintSidebarCards: boolean;
 	readonly recessedCardText: boolean;
-	readonly wrapLongTitles: boolean;
+	readonly twoLineTitles: boolean;
 	readonly showProjectLocation: boolean;
 	readonly codeFontForNames: boolean;
 	readonly showDiagnosticsButton: boolean;
@@ -21,13 +23,15 @@ interface CardListDisplay {
 }
 
 const DEFAULT_DISPLAY: CardListDisplay = {
-	showLinesChanged: true,
+	showLineCounts: false,
 	showAgent: false,
 	showStatusIcons: true,
 	showNewResultNotifications: true,
+	keepSeenReviewIcon: false,
 	tintCardsByTask: true,
+	tintSidebarCards: true,
 	recessedCardText: false,
-	wrapLongTitles: true,
+	twoLineTitles: false,
 	showProjectLocation: false,
 	codeFontForNames: true,
 	showDiagnosticsButton: true,
@@ -43,13 +47,17 @@ function readStoredDisplay(storage: Storage): CardListDisplay {
 	try {
 		const value: Partial<CardListDisplay> | null = JSON.parse(raw);
 		return {
-			showLinesChanged: value?.showLinesChanged !== false,
+			// The legacy showLinesChanged field included a default-on value, not a user opt-in.
+			showLineCounts: value?.showLineCounts === true,
 			showAgent: value?.showAgent === true,
 			showStatusIcons: value?.showStatusIcons !== false,
 			showNewResultNotifications: value?.showNewResultNotifications !== false,
+			keepSeenReviewIcon: value?.keepSeenReviewIcon === true,
 			tintCardsByTask: value?.tintCardsByTask !== false,
+			tintSidebarCards: value?.tintSidebarCards !== false,
 			recessedCardText: value?.recessedCardText === true,
-			wrapLongTitles: value?.wrapLongTitles !== false,
+			// Replaces the default-on wrapLongTitles field; one-line titles keep sidebar cards uniform.
+			twoLineTitles: value?.twoLineTitles === true,
 			showProjectLocation: value?.showProjectLocation === true,
 			codeFontForNames: value?.codeFontForNames !== false,
 			showDiagnosticsButton: value?.showDiagnosticsButton !== false,
@@ -63,13 +71,15 @@ function readStoredDisplay(storage: Storage): CardListDisplay {
 
 function applyDisplay(display: CardListDisplay): void {
 	if (
-		currentDisplay?.showLinesChanged === display.showLinesChanged &&
+		currentDisplay?.showLineCounts === display.showLineCounts &&
 		currentDisplay.showAgent === display.showAgent &&
 		currentDisplay.showStatusIcons === display.showStatusIcons &&
 		currentDisplay.showNewResultNotifications === display.showNewResultNotifications &&
+		currentDisplay.keepSeenReviewIcon === display.keepSeenReviewIcon &&
 		currentDisplay.tintCardsByTask === display.tintCardsByTask &&
+		currentDisplay.tintSidebarCards === display.tintSidebarCards &&
 		currentDisplay.recessedCardText === display.recessedCardText &&
-		currentDisplay.wrapLongTitles === display.wrapLongTitles &&
+		currentDisplay.twoLineTitles === display.twoLineTitles &&
 		currentDisplay.showProjectLocation === display.showProjectLocation &&
 		currentDisplay.codeFontForNames === display.codeFontForNames &&
 		currentDisplay.showDiagnosticsButton === display.showDiagnosticsButton &&

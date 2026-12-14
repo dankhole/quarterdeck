@@ -1,20 +1,94 @@
 import { EventEmitter } from "node:events";
-import { describe, expect, it, vi } from "vitest";
+import type { BrowserWindowConstructorOptions } from "electron";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { DESKTOP_WINDOW_FULLSCREEN_CHANNEL } from "../src/desktop-ipc-channels.js";
 import { createDesktopWindow } from "../src/desktop-window.js";
 
-const windows = vi.hoisted(() => [] as Array<EventEmitter & { hide: ReturnType<typeof vi.fn> }>);
+const windows = vi.hoisted(
+	() =>
+		[] as Array<
+			EventEmitter & {
+				options: BrowserWindowConstructorOptions;
+				hide: ReturnType<typeof vi.fn>;
+				isFullScreen: ReturnType<typeof vi.fn>;
+				webContents: { mainFrame: { url: string; send: ReturnType<typeof vi.fn> } };
+			}
+		>,
+);
 
 vi.mock("electron", () => ({
 	BrowserWindow: class extends EventEmitter {
-		webContents = Object.assign(new EventEmitter(), { setWindowOpenHandler: vi.fn() });
+		webContents = Object.assign(new EventEmitter(), {
+			setWindowOpenHandler: vi.fn(),
+			isDestroyed: () => false,
+			mainFrame: { url: "app://quarterdeck/", send: vi.fn() },
+		});
 		hide = vi.fn();
-		constructor() {
+		isFullScreen = vi.fn(() => false);
+		constructor(readonly options: BrowserWindowConstructorOptions) {
 			super();
 			windows.push(this);
 		}
 	},
 	shell: { openExternal: vi.fn() },
 }));
+
+describe("macOS workspace window chrome", () => {
+	afterEach(() => vi.unstubAllGlobals());
+
+	function openWindow(platform: NodeJS.Platform, macInsetTitleBar: boolean) {
+		vi.stubGlobal("process", Object.create(process, { platform: { value: platform } }));
+		const renderer = createDesktopWindow({
+			partition: "synthetic",
+			preloadPath: "/synthetic/preload.cjs",
+			isQuitting: () => false,
+			isSynthetic: true,
+			showWindow: false,
+			macInsetTitleBar,
+			onSurfaceAction: vi.fn(),
+			onRendererFailed: vi.fn(),
+		});
+		const window = windows.at(-1);
+		if (!window) throw new Error("Desktop window was not constructed.");
+		return { renderer, window };
+	}
+
+	it("merges the title bar and sends full-screen updates only to an admitted product document", () => {
+		const { renderer, window } = openWindow("darwin", true);
+		expect(window.options).toMatchObject({
+			titleBarStyle: "hiddenInset",
+			trafficLightPosition: { x: 14, y: 14 },
+			webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
+		});
+		window.isFullScreen.mockReturnValue(true);
+		expect(renderer.getMacWindowFullscreen?.()).toBe(true);
+		const frame = window.webContents.mainFrame;
+		window.emit("enter-full-screen");
+		renderer.generation = "generation";
+		renderer.documentId = "document";
+		frame.url = "app://quarterdeck/__desktop/error";
+		window.emit("enter-full-screen");
+		expect(frame.send).not.toHaveBeenCalled();
+		frame.url = "app://quarterdeck/";
+		window.emit("enter-full-screen");
+		window.emit("leave-full-screen");
+		expect(frame.send.mock.calls).toEqual([
+			[DESKTOP_WINDOW_FULLSCREEN_CHANNEL, { documentId: "document", fullscreen: true }],
+			[DESKTOP_WINDOW_FULLSCREEN_CHANNEL, { documentId: "document", fullscreen: false }],
+		]);
+	});
+
+	it.each([
+		["win32", true],
+		["linux", true],
+		["darwin", false],
+	] as const)("leaves native title bars unchanged on %s (workspace opt-in: %s)", (platform, macInsetTitleBar) => {
+		const { renderer, window } = openWindow(platform, macInsetTitleBar);
+		expect(window.options.titleBarStyle).toBeUndefined();
+		expect(window.options.trafficLightPosition).toBeUndefined();
+		expect(renderer.getMacWindowFullscreen).toBeUndefined();
+	});
+});
 
 describe("trusted startup surface navigation", () => {
 	it("routes a Windows close through guarded quit and permits destruction after confirmation", () => {

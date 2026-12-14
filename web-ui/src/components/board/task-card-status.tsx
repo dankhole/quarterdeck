@@ -2,6 +2,7 @@ import { Pin } from "lucide-react";
 import type { ReactNode } from "react";
 import { TaskStatusIcon } from "@/components/shared/task-status-icon";
 import { cn } from "@/components/ui/cn";
+import { useCardListDisplay } from "@/theme/card-list-display";
 import type { TaskStatusVisual } from "@/utils/task-status-presentation";
 
 function TaskCardPin({ inTrash = false }: { inTrash?: boolean }): React.ReactElement {
@@ -24,17 +25,20 @@ function TaskCardStatus({
 	showIcon,
 	id,
 	tooltip = true,
+	seen = false,
 }: {
 	visual: TaskStatusVisual;
 	label: string;
 	showIcon: boolean;
 	id?: string;
 	tooltip?: boolean;
+	seen?: boolean;
 }): React.ReactElement {
 	if (!showIcon) {
-		return <span id={id} role="img" aria-label={label} title={label} data-task-status={visual} className="sr-only" />;
+		return <span id={id} role="img" aria-label={label} title={label} data-task-status={visual} />;
 	}
-	const description = visual === "review" ? "New result to review" : undefined;
+	const viewed = visual === "review" && seen;
+	const description = visual === "review" ? (viewed ? "Result viewed" : "New result to review") : undefined;
 	return (
 		<span id={id} className="inline-flex shrink-0 items-center" title={tooltip ? undefined : (description ?? label)}>
 			<TaskStatusIcon
@@ -48,7 +52,7 @@ function TaskCardStatus({
 						? "text-readable-status-blue"
 						: visual === "failed"
 							? "text-card-error-icon"
-							: visual === "not_started" || visual === "idle"
+							: viewed || visual === "not_started" || visual === "idle"
 								? "text-card-icon"
 								: undefined
 				}
@@ -59,7 +63,7 @@ function TaskCardStatus({
 
 const INDICATOR_SLOT = "inline-grid size-4 shrink-0 place-items-center";
 
-/** Keep status at the trailing edge; other indicators can appear without moving it. */
+/** Right-align visible indicators and keep hidden status available to assistive technology. */
 export function TaskCardIndicators({
 	visual,
 	label,
@@ -83,7 +87,9 @@ export function TaskCardIndicators({
 	dirtyIndicator?: ReactNode;
 	unreadReview?: boolean;
 }): React.ReactElement {
-	const visibleStatus = showIcon && (visual !== "review" || unreadReview);
+	const { keepSeenReviewIcon } = useCardListDisplay();
+	const seenReview = visual === "review" && !unreadReview && keepSeenReviewIcon && !inTrash;
+	const visibleStatus = showIcon && (visual !== "review" || unreadReview || seenReview);
 	return (
 		<span
 			className={cn(
@@ -107,13 +113,14 @@ export function TaskCardIndicators({
 					<TaskCardPin inTrash={inTrash} />
 				</span>
 			)}
-			<span className={cn(INDICATOR_SLOT, !showIcon && "sr-only")} data-task-card-indicator="status">
+			<span className={visibleStatus ? INDICATOR_SLOT : "sr-only"} data-task-card-indicator="status">
 				<TaskCardStatus
 					visual={visual}
 					label={label}
 					showIcon={Boolean(visibleStatus)}
 					id={statusId}
 					tooltip={tooltip}
+					seen={seenReview}
 				/>
 			</span>
 		</span>

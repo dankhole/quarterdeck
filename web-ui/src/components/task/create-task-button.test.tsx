@@ -9,6 +9,7 @@ describe("CreateTaskButton", () => {
 		const button = container.querySelector('button[aria-label="Create task"]');
 		expect(button?.classList.contains("whitespace-nowrap")).toBe(true);
 		expect(button?.getAttribute("aria-keyshortcuts")).toBe("Alt+C");
+		expect(button?.getAttribute("title")).toBe("Create task (Alt+C)");
 		expect(button?.parentElement?.classList.contains("@container/create-task")).toBe(true);
 		expect(button?.className.split(" ")).toEqual(
 			expect.arrayContaining(["bg-surface-2", "border-border-bright", "text-text-primary", "font-medium"]),
