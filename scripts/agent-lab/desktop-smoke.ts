@@ -579,11 +579,12 @@ async function verifyFakeConversationReplacement(
 
 async function exerciseWindowsTaskRestart(page: Page, driver: DesktopLabDriver, taskId: string): Promise<void> {
 	const conversation = await captureFakeConversation(driver, taskId, "codex");
-	const task = page.locator(`[data-task-id="${taskId}"]:visible`).first();
+	// The compact terminal sidebar omits Restart for healthy sessions. Use the
+	// full Review card for the conversation that just completed the lifecycle check.
+	await page.getByRole("button", { name: "Board", exact: true }).click();
+	const task = page.locator(`section.kb-board section[data-column-id="review"] [data-task-id="${taskId}"]`);
 	await task.hover({ position: { x: 4, y: 4 } });
-	const restart = task
-		.getByRole("button", { name: /^(Force restart agent session|Restart agent session|Restart)$/ })
-		.first();
+	const restart = task.getByRole("button", { name: "Restart agent session", exact: true });
 	await restart.waitFor({ state: "visible" });
 	await restart.press("Enter");
 	const exactRecovery = await verifyFakeConversationReplacement(

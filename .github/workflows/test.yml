@@ -23,7 +23,8 @@ permissions:
 jobs:
   build-check-test:
     if: ${{ !inputs.focused_windows }}
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 25 || 10 }}
+    # macOS runs the root and web suites sequentially, which can exceed ten minutes on a busy host.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 25 || matrix.os == 'macos-latest' && 15 || 10 }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
