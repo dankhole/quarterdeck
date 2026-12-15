@@ -552,8 +552,6 @@ export async function exerciseDesktopLifecycleCoverage(
 		const [value] = await projectRow.getByRole("img", { name }).allTextContents();
 		return Number(value ?? 0);
 	};
-	const initialInProgress = await count("in_progress");
-	const initialNeedsInput = await count("needs_input");
 	const readSession = () => readDesktopTaskSession(driver.fixture.config.stateHome, taskId);
 	const command = async (value: string): Promise<void> => {
 		await card.press("Enter");
@@ -565,7 +563,6 @@ export async function exerciseDesktopLifecycleCoverage(
 	};
 	const projection = async (
 		status: "running" | "needs_input" | "interrupted" | "response_pending" | "unconfirmed" | "review",
-		needsInput: number,
 	): Promise<void> => {
 		const labels = {
 			running: "Running",
@@ -613,10 +610,10 @@ export async function exerciseDesktopLifecycleCoverage(
 		await openProjectBoard();
 		await waitFor(
 			async () =>
-				(await count("in_progress")) === initialInProgress + Number(status === "running") &&
-				(await count("needs_input")) === needsInput &&
+				(await count("in_progress")) === Number(status === "running") &&
+				(await count("needs_input")) === Number(status === "needs_input") &&
 				(await projectRow.getByRole("img", { name: /^\d+ in Review$/u }).count()) === 0,
-			"project indicators",
+			`project indicators for ${status}`,
 		);
 		const column = status === "running" ? "in_progress" : "review";
 		await page
@@ -631,8 +628,8 @@ export async function exerciseDesktopLifecycleCoverage(
 			if (
 				current?.state !== "running" ||
 				!(await card.locator('[data-task-status="running"]').isVisible()) ||
-				(await count("in_progress")) !== initialInProgress + 1 ||
-				(await count("needs_input")) !== initialNeedsInput
+				(await count("in_progress")) !== 1 ||
+				(await count("needs_input")) !== 0
 			)
 				throw new Error(`Packaged ${reason} changed the running session or its visible projections.`);
 			await page.waitForTimeout(50);
@@ -667,6 +664,10 @@ export async function exerciseDesktopLifecycleCoverage(
 			characterCount: clipboard.characterCount,
 			label,
 		});
+	// The other fixture card is a saved prompt, so only this task can contribute
+	// to In progress or Needs input. Its preceding Review badge can arrive
+	// before the board move and project counts; verify all three before starting.
+	await projection("review");
 	const initialReceipt = windows
 		? await acknowledgeWindowsOutput(
 				/AGENT LAB LOCAL ACTION: initial-lifecycle-fence/u,
@@ -674,7 +675,7 @@ export async function exerciseDesktopLifecycleCoverage(
 			)
 		: await terminalProcessed("initial OSC 52 clipboard read");
 	await command("/working provider-confirmed desktop coverage");
-	await projection("running", initialNeedsInput);
+	await projection("running");
 	await card.press("Enter");
 	await agentTerminalInput(page).focus();
 	await page.keyboard.press("Escape");
@@ -686,29 +687,29 @@ export async function exerciseDesktopLifecycleCoverage(
 		: await terminalProcessed("bare Escape");
 	await assertRunningStable("bare Escape");
 	await command("/native-interrupt");
-	await projection("interrupted", initialNeedsInput);
+	await projection("interrupted");
 	await command("/new-turn after native interrupt");
-	await projection("running", initialNeedsInput);
+	await projection("running");
 	await command("/needs-input cancel before provider completion");
-	await projection("needs_input", initialNeedsInput + 1);
+	await projection("needs_input");
 	await card.press("Enter");
 	await agentTerminalInput(page).focus();
 	await page.keyboard.press("Escape");
-	await projection("response_pending", initialNeedsInput);
+	await projection("response_pending");
 	await command("/needs-input-auto provider policy approved");
-	await projection("needs_input", initialNeedsInput + 1);
-	await projection("running", initialNeedsInput);
+	await projection("needs_input");
+	await projection("running");
 	await command("/approval-overlay");
-	await projection("needs_input", initialNeedsInput + 1);
+	await projection("needs_input");
 	await card.press("Enter");
 	await agentTerminalInput(page).focus();
 	await page.keyboard.type("y");
-	await projection("response_pending", initialNeedsInput);
-	await projection("running", initialNeedsInput);
+	await projection("response_pending");
+	await projection("running");
 	await command("/turn-interrupted");
-	await projection("interrupted", initialNeedsInput);
+	await projection("interrupted");
 	await command("/new-turn historical redraw fence");
-	await projection("running", initialNeedsInput);
+	await projection("running");
 	const historicalRedrawReceipt = windows
 		? await acknowledgeWindowsOutput(
 				/AGENT LAB CURRENT TURN WORKING[\s\S]{0,4096}Ask Codex to do anything/u,
@@ -722,9 +723,9 @@ export async function exerciseDesktopLifecycleCoverage(
 	);
 	await assertRunningStable("historical interruption redraw");
 	await command("/turn-interrupted");
-	await projection("interrupted", initialNeedsInput);
+	await projection("interrupted");
 	await command("/review Packaged desktop lifecycle verified");
-	await projection("review", initialNeedsInput);
+	await projection("review");
 	await card.press("Enter");
 	await writeJsonAtomic(join(driver.fixture.manifest.artifactDir, "lifecycle-coverage.json"), {
 		taskId,

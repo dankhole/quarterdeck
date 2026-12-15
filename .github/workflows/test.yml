@@ -23,7 +23,7 @@ permissions:
 jobs:
   build-check-test:
     if: ${{ !inputs.focused_windows }}
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 25 || 10 }}
+    timeout-minutes: ${{ matrix.timeout-minutes || 10 }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -35,9 +35,12 @@ jobs:
             node-version: 24.21.0
           - os: macos-latest
             node-version: 22.23.2
+            # The root and web suites run sequentially and can exceed ten minutes on a busy host.
+            timeout-minutes: 15
           # Windows source checks run in parallel in windows-native below.
           - os: windows-latest
             node-version: 22.23.2
+            timeout-minutes: 25
     steps:
       - name: Checkout
         uses: actions/checkout@v7
