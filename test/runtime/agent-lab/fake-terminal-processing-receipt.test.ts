@@ -74,6 +74,11 @@ it("preserves historical redraw through the clipboard reply and still renders a 
 				.poll(async () => readFile(hooksPath, "utf8").catch(() => ""), { timeout: 10_000 })
 				.toContain("SessionStart");
 			const beforeHooks = await readFile(hooksPath, "utf8");
+			// Queue the next command's prefix before the previous handler redraws its prompt.
+			execution.child.stdin?.write("/local-action first\n/loc");
+			await expect.poll(() => output, { timeout: 10_000 }).toMatch(/AGENT LAB LOCAL ACTION: first[\s\S]*lab> /u);
+			execution.child.stdin?.write("al-action second\n");
+			await expect.poll(() => output, { timeout: 10_000 }).toContain("AGENT LAB LOCAL ACTION: second");
 			const encodedClipboard = Buffer.from("synthetic clipboard").toString("base64");
 			const reply = `\u001b]52;c;${encodedClipboard}\u0007`;
 			execution.child.stdin?.write("/clipboard-read\n");
