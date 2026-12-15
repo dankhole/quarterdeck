@@ -52,6 +52,7 @@ import {
 	validateDesktopSessionRecoverySelection,
 } from "./desktop-session-recovery";
 import { desktopSettingsButton, dismissDesktopOnboarding } from "./desktop-settings";
+import { waitForDesktopTaskReview } from "./desktop-task-card-status";
 import { exerciseDesktopTaskWorkspace } from "./desktop-task-workspace";
 import { type DesktopTaskWorkspaceFixture, prepareDesktopTaskWorkspace } from "./desktop-task-workspace-fixture";
 import { exerciseWindowsTerminalFocus } from "./desktop-terminal-focus";
@@ -256,7 +257,7 @@ export async function exerciseFakeAgent(
 	}
 	await page.keyboard.type("/review Packaged desktop PTY verified");
 	await page.keyboard.press("Enter");
-	await task.locator('[data-task-status="review"]').waitFor({ state: "visible" });
+	await waitForDesktopTaskReview(task);
 	await writeJsonAtomic(join(driver.fixture.manifest.artifactDir, "task-smoke.json"), {
 		taskId,
 		proofPath,
@@ -337,7 +338,7 @@ async function exercisePiTurn(
 		});
 		return true;
 	}, `Pi ${phase} current AgentSettled for the started turn`);
-	await task.locator('[data-task-status="review"]').waitFor({ state: "visible" });
+	await waitForDesktopTaskReview(task);
 }
 
 async function captureFakeConversation(driver: DesktopLabDriver, taskId: string, provider: "codex" | "pi") {

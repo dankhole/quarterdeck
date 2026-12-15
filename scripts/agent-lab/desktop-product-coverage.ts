@@ -14,6 +14,7 @@ import { assertDesktopFakeExactRecovery, assertDesktopFakeInvocationOwnership } 
 import { listDesktopProcesses, sameDesktopProcess } from "./desktop-processes";
 import { readDesktopTaskSession } from "./desktop-session-evidence";
 import { openDesktopSettings } from "./desktop-settings";
+import { desktopTaskCardStatus } from "./desktop-task-card-status";
 import { agentTerminalInput } from "./desktop-terminal-locators";
 import { readFakeInvocationReceipt } from "./fake-invocation-receipt";
 import { writeJsonAtomic } from "./paths";
@@ -258,6 +259,8 @@ export async function exerciseDesktopProductCoverage(page: Page, driver: Desktop
 	const promptText = `saved-review-${driver.fixture.manifest.runId}`;
 	const task = await createSavedReviewTask(page, promptText);
 	const { card, taskId } = task;
+	// The card footer only accepts pointer input after hover reveals its actions.
+	await card.hover({ position: { x: 4, y: 4 } });
 	await card.getByRole("button", { name: "Edit prompt", exact: true }).click();
 	const prompt = page.getByPlaceholder("Describe the task");
 	await prompt.waitFor({ state: "visible" });
@@ -594,10 +597,10 @@ export async function exerciseDesktopLifecycleCoverage(
 					summary.exitCode !== 0
 						? `${labels.review} · Exited with code ${summary.exitCode}`
 						: labels[status];
-				return await card
-					.getByRole("img", { name: label, exact: true })
-					.and(card.locator(`[data-task-status="${visual}"]`))
-					.isVisible();
+				const cardStatus = desktopTaskCardStatus(card, visual, label);
+				// Seen reviews and neutral states can be accessibility-only, unlike
+				// the painted running and input-request badges.
+				return neutral || status === "review" ? (await cardStatus.count()) === 1 : await cardStatus.isVisible();
 			}, status);
 		} catch (error) {
 			await captureProductPage(

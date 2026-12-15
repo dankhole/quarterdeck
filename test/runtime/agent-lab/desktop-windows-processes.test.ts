@@ -1,4 +1,5 @@
 import type * as childProcess from "node:child_process";
+import { promisify } from "node:util";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { listWindowsDesktopProcesses } from "../../../scripts/agent-lab/desktop-windows-processes";
 
@@ -27,10 +28,21 @@ describe("Windows desktop lab process snapshot", () => {
 		]);
 		const [, args, options] = run.mock.calls[0] ?? [];
 		const script = Buffer.from(args.at(-1), "base64").toString("utf16le");
+		expect(script).toContain("[System.Management.ManagementObjectSearcher]::new(");
 		expect(script).toContain("SELECT ProcessId, ParentProcessId, CreationDate, CommandLine FROM Win32_Process");
-		expect(script).toContain(".ToUniversalTime().Ticks.ToString($culture)");
-		expect(script.match(/Import-Module/gu)).toHaveLength(1);
+		expect(script).toContain("ManagementDateTimeConverter]::ToDateTime($creation).ToUniversalTime().Ticks");
+		expect(script).not.toMatch(/Import-Module|Get-CimInstance|Get-WmiObject/u);
 		expect(options).toMatchObject({ timeout: 10_000, windowsHide: true });
+	});
+
+	it.runIf(process.platform === "win32")("reads the current process identity through native WMI", async () => {
+		const native = await vi.importActual<typeof childProcess>("node:child_process");
+		run.mockImplementationOnce(promisify(native.execFile));
+		const self = (await listWindowsDesktopProcesses()).find(({ pid }) => pid === process.pid);
+		// Do not print raw process arguments when an assertion fails.
+		expect(self?.parentPid).toBe(process.ppid);
+		expect(self?.startedAt).toMatch(/^windows:[1-9]\d{17}$/u);
+		expect(Boolean(self?.command)).toBe(true);
 	});
 
 	it.each(["", "done\t101\n", `${row(101, 25, "1", "powershell.exe")}\n`, `${row(101, 25, "", "")}\ndone\t101\n`])(
@@ -47,10 +59,10 @@ describe("Windows desktop lab process snapshot", () => {
 			stdout: "private process inventory",
 			code: 1,
 			stderr:
-				"qd-stage=load-cim\r\nqd-stage=query\r\nqd-hresult=80041017\r\nqd-cim-status=15\r\nprivate command text\r\n",
+				"qd-stage=load-wmi\r\nqd-stage=query\r\nqd-hresult=80131501\r\nqd-wmi-status=80041017\r\nprivate command text\r\n",
 		});
 		await expect(listWindowsDesktopProcesses()).rejects.toThrow(
-			/^Windows process snapshot failed \(stage=query, elapsed=\d+ms, code=1, HRESULT=0x80041017, CIM status=15\)\.$/u,
+			/^Windows process snapshot failed \(stage=query, elapsed=\d+ms, code=1, HRESULT=0x80131501, WMI status=0x80041017\)\.$/u,
 		);
 	});
 

@@ -6,7 +6,7 @@ import { mergeProcessEnvironment } from "./process-environment.js";
 import { terminateProcessForTimeout } from "./process-termination.js";
 import { resolveWindowsPowerShellPath } from "./windows-system-paths.js";
 
-const PRIVATE_PATHS_ENVIRONMENT_KEY = "QUARTERDECK_PRIVATE_PATHS";
+const PRIVATE_PATH_PREFIX = "QUARTERDECK_PRIVATE_PATH_";
 const WINDOWS_ACL_TIMEOUT_MS = 10_000;
 const WINDOWS_ACL_FAILURE_PREFIX = "QUARTERDECK_ACL_FAILURE|";
 
@@ -16,12 +16,11 @@ const WINDOWS_PRIVATE_DIRECTORY_ACL_SCRIPT = [
 	"$ErrorActionPreference = 'Stop'",
 	"$stage = 'setup'",
 	`trap { $failure = $_.Exception; while ($failure.InnerException) { $failure = $failure.InnerException }; [Console]::Error.WriteLine('${WINDOWS_ACL_FAILURE_PREFIX}' + $stage + '|' + $failure.GetType().FullName + '|' + $_.FullyQualifiedErrorId); exit 1 }`,
-	"Import-Module ([IO.Path]::Combine($PSHOME,'Modules','Microsoft.PowerShell.Utility','Microsoft.PowerShell.Utility.psd1')) -ErrorAction Stop",
-	`$serializedPaths = [Environment]::GetEnvironmentVariable('${PRIVATE_PATHS_ENVIRONMENT_KEY}', 'Process')`,
-	"if ([string]::IsNullOrWhiteSpace($serializedPaths)) { throw 'Missing private paths.' }",
-	// Windows PowerShell 5.1 can retain a JSON array as one pipeline value. Let
-	// foreach enumerate it and cast each member before overload resolution.
-	"$paths = ConvertFrom-Json -InputObject $serializedPaths",
+	// Avoid loading PowerShell.Utility for JSON parsing on a cold, isolated Windows host.
+	// Read only the requested indexes, never unrelated inherited environment entries.
+	`$count = [int][Environment]::GetEnvironmentVariable('${PRIVATE_PATH_PREFIX}COUNT', 'Process')`,
+	"if ($count -lt 1) { throw 'Missing private paths.' }",
+	`$paths = @(for ($i = 0; $i -lt $count; $i++) { $value = [Environment]::GetEnvironmentVariable('${PRIVATE_PATH_PREFIX}' + $i, 'Process'); if ([string]::IsNullOrWhiteSpace($value)) { throw 'Missing private path.' }; $value })`,
 	"$owner = [System.Security.Principal.WindowsIdentity]::GetCurrent().User",
 	"$system = [System.Security.Principal.SecurityIdentifier]::new('S-1-5-18')",
 	"$rights = [System.Security.AccessControl.FileSystemRights]::FullControl",
@@ -100,7 +99,8 @@ function runPowerShellAclCommand(command: string, paths: readonly string[]): Pro
 			{
 				encoding: "utf8",
 				env: mergeProcessEnvironment(process.env, {
-					[PRIVATE_PATHS_ENVIRONMENT_KEY]: JSON.stringify(paths),
+					[`${PRIVATE_PATH_PREFIX}COUNT`]: String(paths.length),
+					...Object.fromEntries(paths.map((path, index) => [`${PRIVATE_PATH_PREFIX}${index}`, path])),
 				}),
 				windowsHide: true,
 			},

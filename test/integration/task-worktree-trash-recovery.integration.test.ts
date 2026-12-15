@@ -6,6 +6,7 @@ import {
 	openSync,
 	readdirSync,
 	readFileSync,
+	realpathSync,
 	renameSync,
 	rmSync,
 	unlinkSync,
@@ -459,7 +460,7 @@ describe("Trash workspace recovery", { concurrent: false }, () => {
 			expect(restored.warning).toBeUndefined();
 			expect(startTaskSession).not.toHaveBeenCalled();
 			expect(restored.state.board.columns.find((column) => column.id === "review")?.cards[0]?.workingDirectory).toBe(
-				path,
+				realpathSync.native(path),
 			);
 			expect(runGit(path, ["branch", "--show-current"])).toBe(branch);
 			expect(existsSync(branchMarkerPath(path))).toBe(false);
@@ -501,7 +502,7 @@ describe("Trash workspace recovery", { concurrent: false }, () => {
 				restoreFromTrash: true,
 				restoreOnly: { previouslyHadWorkspace: true },
 			});
-			expect(restored).toMatchObject({ ok: true, path, branch, baseCommit: commit });
+			expect(restored).toMatchObject({ ok: true, path: realpathSync.native(path), branch, baseCommit: commit });
 			if (!restored.ok) throw new Error(restored.error);
 			expect(restored.warning).toContain("recovered-task-files");
 			expect(readFileSync(join(path, "task.txt"), "utf8")).toBe("committed work\n");

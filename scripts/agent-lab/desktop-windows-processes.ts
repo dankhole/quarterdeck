@@ -10,25 +10,34 @@ const SNAPSHOT_TIMEOUT_MS = 10_000;
 const SNAPSHOT_SCRIPT = [
 	"$ErrorActionPreference='Stop'",
 	"try {",
-	"[Console]::Error.WriteLine('qd-stage=load-cim')",
-	"Import-Module ([IO.Path]::Combine($PSHOME,'Modules','CimCmdlets','CimCmdlets.psd1'))",
+	// Hosted Windows ARM64 can spend the entire deadline importing CimCmdlets,
+	// even with its absolute manifest path. Query the same local WMI provider
+	// through Windows PowerShell's .NET Framework without loading any cmdlets.
+	"[Console]::Error.WriteLine('qd-stage=load-wmi')",
+	"[void][Reflection.Assembly]::Load('System.Management, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a')",
 	"[Console]::Error.WriteLine('qd-stage=query')",
-	"$rows = @(Get-CimInstance -Query 'SELECT ProcessId, ParentProcessId, CreationDate, CommandLine FROM Win32_Process')",
-	"[Console]::Error.WriteLine('qd-stage=output')",
-	"$culture = [Globalization.CultureInfo]::InvariantCulture",
-	// A small ASCII wire format avoids loading PowerShell.Utility just to serialize the rows.
+	"$searcher = [System.Management.ManagementObjectSearcher]::new('SELECT ProcessId, ParentProcessId, CreationDate, CommandLine FROM Win32_Process')",
+	"try {",
+	"  $rows = $searcher.Get()",
+	"  [Console]::Error.WriteLine('qd-stage=output')",
+	"  $culture = [Globalization.CultureInfo]::InvariantCulture",
 	// Base64 keeps Unicode argv and embedded tab/newline characters within one record.
-	"foreach ($row in $rows) {",
-	"  $birth = if ($null -ne $row.CreationDate) { $row.CreationDate.ToUniversalTime().Ticks.ToString($culture) } else { '' }",
-	"  $command = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$row.CommandLine))",
-	'  [Console]::WriteLine(("{0}`t{1}`t{2}`t{3}" -f $row.ProcessId, $row.ParentProcessId, $birth, $command))',
+	"  foreach ($row in $rows) {",
+	"    $creation = $row.GetPropertyValue('CreationDate')",
+	"    $birth = if ($null -ne $creation) { [System.Management.ManagementDateTimeConverter]::ToDateTime($creation).ToUniversalTime().Ticks.ToString($culture) } else { '' }",
+	"    $command = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$row.GetPropertyValue('CommandLine')))",
+	'    [Console]::WriteLine(("{0}`t{1}`t{2}`t{3}" -f $row.GetPropertyValue("ProcessId"), $row.GetPropertyValue("ParentProcessId"), $birth, $command))',
+	"  }",
+	"} finally {",
+	"  if ($null -ne $rows) { $rows.Dispose() }",
+	"  $searcher.Dispose()",
 	"}",
 	'[Console]::WriteLine(("done`t{0}" -f $PID))',
 	"} catch {",
-	"  $failure = $_.Exception",
+	"  $failure = $_.Exception.GetBaseException()",
 	"  [Console]::Error.WriteLine(('qd-hresult={0:X8}' -f $failure.HResult))",
-	"  if ($failure.GetType().FullName -eq 'Microsoft.Management.Infrastructure.CimException') {",
-	"    [Console]::Error.WriteLine(('qd-cim-status={0}' -f [int]$failure.NativeErrorCode))",
+	"  if ($failure.GetType().FullName -eq 'System.Management.ManagementException') {",
+	"    [Console]::Error.WriteLine(('qd-wmi-status={0:X8}' -f [int]$failure.ErrorCode))",
 	"  }",
 	"  exit 1",
 	"}",
@@ -67,10 +76,10 @@ function parseSnapshot(stdout: string): DesktopLabProcess[] {
 function snapshotFailure(error: unknown, startedAt: number): Error {
 	const failure = error as { code?: unknown; signal?: unknown; killed?: unknown; stderr?: unknown };
 	const stderr = typeof failure.stderr === "string" ? failure.stderr : "";
-	const stage = /^qd-stage=(output|query|load-cim)\r?$/gmu;
+	const stage = /^qd-stage=(output|query|load-wmi)\r?$/gmu;
 	const lastStage = [...stderr.matchAll(stage)].at(-1)?.[1] ?? "startup";
 	const hresult = /^qd-hresult=([A-F0-9]{8})\r?$/mu.exec(stderr)?.[1];
-	const cimStatus = /^qd-cim-status=(\d{1,10})\r?$/mu.exec(stderr)?.[1];
+	const wmiStatus = /^qd-wmi-status=([A-F0-9]{8})\r?$/mu.exec(stderr)?.[1];
 	const { code, signal } = failure;
 	const status =
 		typeof code === "number" || (typeof code === "string" && /^[A-Z0-9_]{1,48}$/u.test(code)) ? `, code=${code}` : "";
@@ -80,7 +89,7 @@ function snapshotFailure(error: unknown, startedAt: number): Error {
 		failure.killed === true && code == null && elapsed >= SNAPSHOT_TIMEOUT_MS ? ", deadline exceeded" : "";
 	// Never attach the raw child error: its argv or stdout can contain process command lines.
 	return new Error(
-		`Windows process snapshot failed (stage=${lastStage}, elapsed=${elapsed}ms${status}${ended}${deadline}${hresult ? `, HRESULT=0x${hresult}` : ""}${cimStatus ? `, CIM status=${cimStatus}` : ""}).`,
+		`Windows process snapshot failed (stage=${lastStage}, elapsed=${elapsed}ms${status}${ended}${deadline}${hresult ? `, HRESULT=0x${hresult}` : ""}${wmiStatus ? `, WMI status=0x${wmiStatus}` : ""}).`,
 	);
 }
 

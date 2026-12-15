@@ -40,9 +40,8 @@ const mocks = vi.hoisted(() => {
 		filter() {
 			return this;
 		}
-		getByRole() {
-			return this;
-		}
+		getByRole = vi.fn((_role: string, _options: { name: string | RegExp; exact?: boolean }) => this);
+		and = vi.fn((status: typeof taskStatus) => status);
 		getByPlaceholder() {
 			return this;
 		}
@@ -209,6 +208,9 @@ describe.skipIf(process.platform !== "darwin")("packaged scenario routing", () =
 		expect(mocks.page.getByTestId).toHaveBeenCalledWith("open-settings-button");
 		expect(mocks.page.locator).toHaveBeenCalledWith('[data-task-id="task-one"]:visible');
 		expect(mocks.locator.locator).toHaveBeenCalledExactlyOnceWith('[data-task-status="review"]');
+		expect(mocks.locator.getByRole).toHaveBeenCalledWith("img", { name: "Ready for review", exact: true });
+		expect(mocks.locator.and).toHaveBeenCalledExactlyOnceWith(mocks.taskStatus);
+		expect(mocks.taskStatus.waitFor).toHaveBeenCalledExactlyOnceWith({ state: "attached" });
 		expect(mocks.taskStatus.waitFor).toHaveBeenCalledBefore(vi.mocked(exercisePackagedDesktopPerformance));
 		expect(exercisePackagedDesktopPerformance).toHaveBeenCalledExactlyOnceWith(
 			mocks.page,

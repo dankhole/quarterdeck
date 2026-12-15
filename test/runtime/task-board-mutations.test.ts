@@ -331,21 +331,16 @@ describe("pruneOrphanSessionsForPersist", () => {
 	});
 });
 
-describe("pruneOrphanSessionsForBroadcast", () => {
-	function boardWithCards(cardIds: string[]): RuntimeBoardData {
-		let board = createBoard();
-		for (const id of cardIds) {
-			const created = addTaskToColumn(board, "review", { prompt: id, baseRef: "main" }, () => `${id}1234`);
-			board = created.board;
-		}
-		return board;
-	}
+function boardWithCard(columnId: RuntimeBoardData["columns"][number]["id"]) {
+	return addTaskToColumn(createBoard(), columnId, { prompt: "Task", baseRef: "main" }, () => "aaaaa111", 100);
+}
 
+describe("pruneOrphanSessionsForBroadcast", () => {
 	it("keeps summaries for cards currently on the board", () => {
-		const board = boardWithCards(["aaaaa"]);
-		const boardCardId = board.columns.find((c) => c.id === "review")?.cards[0]?.id ?? "";
+		const { board, task } = boardWithCard("review");
+		const boardCardId = task.id;
 		const sessions = {
-			[boardCardId]: createTestTaskSessionSummary({ taskId: boardCardId }),
+			[boardCardId]: createTestTaskSessionSummary({ taskId: boardCardId, taskCreatedAt: task.createdAt }),
 		};
 
 		const pruned = pruneOrphanSessionsForBroadcast(sessions, board);
@@ -354,7 +349,7 @@ describe("pruneOrphanSessionsForBroadcast", () => {
 	});
 
 	it("keeps live shell summaries even when the board has no matching card", () => {
-		const board = boardWithCards([]);
+		const board = createBoard();
 		const sessions = {
 			__home_terminal__: createTestTaskSessionSummary({
 				taskId: "__home_terminal__",
@@ -369,7 +364,7 @@ describe("pruneOrphanSessionsForBroadcast", () => {
 	});
 
 	it("drops idle summaries for tasks no longer on the board", () => {
-		const board = boardWithCards(["aaaaa"]);
+		const { board } = boardWithCard("review");
 		const sessions = {
 			"orphan-task": createTestTaskSessionSummary({
 				taskId: "orphan-task",
@@ -386,91 +381,76 @@ describe("pruneOrphanSessionsForBroadcast", () => {
 });
 
 describe("pruneOrphanSessionsForNotification", () => {
-	function boardWithCard(columnId: RuntimeBoardData["columns"][number]["id"], cardId: string): RuntimeBoardData {
-		return addTaskToColumn(createBoard(), columnId, { prompt: cardId, baseRef: "main" }, () => `${cardId}1234`).board;
-	}
-
-	it("keeps summaries for tasks in active work columns", () => {
-		const board = boardWithCard("in_progress", "aaaaa");
-		const taskId = board.columns.find((column) => column.id === "in_progress")?.cards[0]?.id ?? "";
+	it.each(["in_progress", "review"] as const)("keeps current summaries in %s", (columnId) => {
+		const { board, task } = boardWithCard(columnId);
 		const sessions = {
-			[taskId]: createTestTaskSessionSummary({
-				taskId,
+			[task.id]: createTestTaskSessionSummary({
+				taskId: task.id,
+				taskCreatedAt: task.createdAt,
 				state: "awaiting_review",
 				reviewReason: "hook",
 			}),
 		};
 
-		const pruned = pruneOrphanSessionsForNotification(sessions, board);
-
-		expect(Object.keys(pruned)).toEqual([taskId]);
+		expect(pruneOrphanSessionsForNotification(sessions, board)).toEqual(sessions);
 	});
 
-	it("drops summaries for unstarted and trash cards", () => {
-		const unstartedBoard = boardWithCard("review", "aaaaa");
-		const unstartedTaskId = unstartedBoard.columns.find((column) => column.id === "review")?.cards[0]?.id ?? "";
-		const trashBoard = boardWithCard("trash", "bbbbb");
-		const trashTaskId = trashBoard.columns.find((column) => column.id === "trash")?.cards[0]?.id ?? "";
-
-		expect(
-			pruneOrphanSessionsForNotification(
-				{
-					[unstartedTaskId]: createTestTaskSessionSummary({ taskId: unstartedTaskId }),
-				},
-				unstartedBoard,
-			),
-		).toEqual({});
-		expect(
-			pruneOrphanSessionsForNotification(
-				{
-					[trashTaskId]: createTestTaskSessionSummary({ taskId: trashTaskId }),
-				},
-				trashBoard,
-			),
-		).toEqual({});
+	it("drops summaries for trashed cards even when the identity matches", () => {
+		const { board, task } = boardWithCard("trash");
+		const sessions = {
+			[task.id]: createTestTaskSessionSummary({ taskId: task.id, taskCreatedAt: task.createdAt }),
+		};
+		expect(pruneOrphanSessionsForNotification(sessions, board)).toEqual({});
 	});
 });
 
-describe("pruneOrphanSessionsForNotificationDelta", () => {
-	function boardWithCard(columnId: RuntimeBoardData["columns"][number]["id"], cardId: string): RuntimeBoardData {
-		return addTaskToColumn(createBoard(), columnId, { prompt: cardId, baseRef: "main" }, () => `${cardId}1234`).board;
-	}
+it("excludes live sessions from a previous card with the same ID from all projections", () => {
+	const { board, task } = boardWithCard("review");
+	const sessions = {
+		[task.id]: createTestTaskSessionSummary({
+			taskId: task.id,
+			taskCreatedAt: task.createdAt - 1,
+			pid: 1234,
+			updatedAt: 200,
+		}),
+	};
+	expect(pruneOrphanSessionsForBroadcast(sessions, board)).toEqual({});
+	expect(pruneOrphanSessionsForNotification(sessions, board)).toEqual({});
+	expect(pruneOrphanSessionsForNotificationDelta(sessions, board)).toEqual({});
+});
 
-	it("keeps live unstarted-linked deltas while board save catches up", () => {
-		const board = boardWithCard("review", "aaaaa");
-		const taskId = board.columns.find((column) => column.id === "review")?.cards[0]?.id ?? "";
+describe("pruneOrphanSessionsForNotificationDelta", () => {
+	it("keeps live deltas linked to Review while board save catches up", () => {
+		const { board, task } = boardWithCard("review");
 		const sessions = {
-			[taskId]: createTestTaskSessionSummary({
-				taskId,
+			[task.id]: createTestTaskSessionSummary({
+				taskId: task.id,
+				taskCreatedAt: task.createdAt,
 				state: "running",
 				pid: 1234,
 			}),
 		};
 
-		const pruned = pruneOrphanSessionsForNotificationDelta(sessions, board);
-
-		expect(Object.keys(pruned)).toEqual([taskId]);
+		expect(pruneOrphanSessionsForNotificationDelta(sessions, board)).toEqual(sessions);
 	});
 
 	it("keeps processless board-linked review deltas until authoritative replacement", () => {
-		const board = boardWithCard("review", "aaaaa");
-		const taskId = board.columns.find((column) => column.id === "review")?.cards[0]?.id ?? "";
+		const { board, task } = boardWithCard("review");
 		const sessions = {
-			[taskId]: createTestTaskSessionSummary({
-				taskId,
+			[task.id]: createTestTaskSessionSummary({
+				taskId: task.id,
+				taskCreatedAt: task.createdAt,
 				state: "awaiting_review",
 				reviewReason: "hook",
 				pid: null,
 			}),
 		};
 
-		const pruned = pruneOrphanSessionsForNotificationDelta(sessions, board);
-
-		expect(Object.keys(pruned)).toEqual([taskId]);
+		expect(pruneOrphanSessionsForNotificationDelta(sessions, board)).toEqual(sessions);
 	});
 
 	it("drops non-live orphan deltas", () => {
-		const board = boardWithCard("in_progress", "aaaaa");
+		const { board } = boardWithCard("in_progress");
 		const sessions = {
 			orphan: createTestTaskSessionSummary({
 				taskId: "orphan",

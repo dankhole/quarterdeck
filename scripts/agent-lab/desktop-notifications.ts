@@ -8,6 +8,7 @@ import {
 import type { DesktopLabDriver } from "./desktop-driver";
 import type { DesktopEvaluationModule } from "./desktop-evaluation-types";
 import { openDesktopSettings } from "./desktop-settings";
+import { waitForDesktopTaskReview } from "./desktop-task-card-status";
 import { agentTerminalInput } from "./desktop-terminal-locators";
 import type { DesktopAgentMode } from "./desktop-types";
 import { writeJsonAtomic } from "./paths";
@@ -111,7 +112,7 @@ export async function exerciseDesktopNotifications(
 	await task.locator('[data-task-status="running"]').waitFor();
 	await page.keyboard.type("/review Muted desktop notification check");
 	await page.keyboard.press("Enter");
-	await task.locator('[data-task-status="review"]').waitFor();
+	await waitForDesktopTaskReview(task);
 	await page.waitForTimeout(1_500);
 	const afterMuted = (await readEvents(driver)).filter(
 		(event) => event.kind === "notification_audio" && event.taskId === taskId,
