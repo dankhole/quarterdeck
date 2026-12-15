@@ -28,11 +28,13 @@ function QuickReply({
 	summary,
 	scope,
 	secondary,
+	classic,
 }: {
 	card: BoardCard;
 	summary?: RuntimeTaskSessionSummary;
 	scope: BoardReplyScope;
 	secondary: boolean;
+	classic: boolean;
 }): React.ReactElement {
 	const key = JSON.stringify([scope.projectId, card.id, card.createdAt]);
 	const subscribe = useCallback((listener: () => void) => scope.drafts.subscribe(key, listener), [scope.drafts, key]);
@@ -70,7 +72,7 @@ function QuickReply({
 			<div
 				className={cn(
 					"flex min-w-0 items-center gap-2",
-					!draft.text && !sent && "kb-board-card-reply-focus-reveal",
+					!classic && !draft.text && !sent && "kb-board-card-reply-focus-reveal",
 				)}
 			>
 				<Button
@@ -78,7 +80,7 @@ function QuickReply({
 					size="sm"
 					className={cn(
 						"kb-board-card-footer-action shrink-0 whitespace-nowrap text-[12.5px] text-text-primary!",
-						!draft.text && sent && "kb-board-card-reply-focus-reveal",
+						!classic && !draft.text && sent && "kb-board-card-reply-focus-reveal",
 					)}
 					icon={<MessageSquare size={14} aria-hidden="true" />}
 					onDoubleClick={(event) => event.stopPropagation()}
@@ -90,7 +92,7 @@ function QuickReply({
 					}}
 				>
 					<span className={ready && !secondary ? "text-text-primary" : "kb-meta-text"}>
-						{draft.text ? "Continue draft" : "Reply"}
+						{draft.text ? "Continue draft" : classic && !ready ? "Draft reply" : "Reply"}
 					</span>
 				</Button>
 				{sent ? (
@@ -179,6 +181,8 @@ export function BoardCardConversation({
 	cardMetaTitle,
 	cardActions,
 	cardStatus,
+	classic = false,
+	classicChips,
 	hasVisibleNeedsInputCue = false,
 	readOnly = false,
 }: {
@@ -193,6 +197,8 @@ export function BoardCardConversation({
 	cardMetaTitle?: string;
 	cardActions?: ReactNode;
 	cardStatus?: ReactNode;
+	classic?: boolean;
+	classicChips?: ReactNode;
 	hasVisibleNeedsInputCue?: boolean;
 	readOnly?: boolean;
 }): React.ReactElement {
@@ -226,8 +232,15 @@ export function BoardCardConversation({
 	);
 	return (
 		<>
-			<div className={cn("mt-2.5", recessedCardText && "kb-board-card-text-well")}>
-				{savedPrompt && <span className="kb-card-meta mb-0.5 block text-[11.5px]">Saved prompt</span>}
+			{classic && cardMeta}
+			<div
+				className={cn(
+					"mt-2.5",
+					classic && "kb-classic-card-preview",
+					recessedCardText && "kb-board-card-text-well",
+				)}
+			>
+				{!classic && savedPrompt && <span className="kb-card-meta mb-0.5 block text-[11.5px]">Saved prompt</span>}
 				<BoardResponsePreview
 					text={response || card.prompt || "No response yet. Open the agent to follow its progress."}
 					emphasizeLead={Boolean(response)}
@@ -238,7 +251,7 @@ export function BoardCardConversation({
 					}
 				/>
 			</div>
-			{integrationSummary}
+			{!classic && integrationSummary}
 			<div
 				className="kb-board-card-footer mt-auto flex min-h-7 shrink-0 items-center gap-x-1 gap-y-1 pt-2 has-[form]:flex-wrap"
 				data-board-card-footer
@@ -251,12 +264,14 @@ export function BoardCardConversation({
 						summary={currentSummary}
 						scope={replyScope}
 						secondary={Boolean(primaryAction || inputAction)}
+						classic={classic}
 					/>
 				)}
 				{(readOnly || columnId === "trash") && (
 					<span className="kb-meta-text text-xs leading-5">{readOnly ? "Saved task" : "In Trash"}</span>
 				)}
-				{(cardMeta || cardActions || cardStatus) && (
+				{classic && classicChips}
+				{!classic && (cardMeta || cardActions || cardStatus) && (
 					<div className="flex min-w-0 flex-1 items-center justify-end">
 						{cardMeta}
 						{cardActions && <div className="kb-board-card-action-reveal">{cardActions}</div>}
@@ -264,6 +279,7 @@ export function BoardCardConversation({
 					</div>
 				)}
 			</div>
+			{classic && integrationSummary}
 		</>
 	);
 }

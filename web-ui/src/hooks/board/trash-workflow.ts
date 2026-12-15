@@ -7,7 +7,7 @@
  */
 
 import type { TaskTrashWarningViewModel } from "@/components/task";
-import type { BoardCard, BoardColumnId, BoardData } from "@/types";
+import type { BoardCard, BoardData } from "@/types";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -17,8 +17,6 @@ export interface TrashWarningState {
 	open: boolean;
 	warning: TaskTrashWarningViewModel | null;
 	card: BoardCard | null;
-	fromColumnId: BoardColumnId | null;
-	optimisticMoveApplied: boolean;
 }
 
 export interface HardDeleteDialogState {
@@ -35,8 +33,6 @@ export const INITIAL_TRASH_WARNING_STATE: TrashWarningState = {
 	open: false,
 	warning: null,
 	card: null,
-	fromColumnId: null,
-	optimisticMoveApplied: false,
 };
 
 export const INITIAL_HARD_DELETE_DIALOG_STATE: HardDeleteDialogState = {

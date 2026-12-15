@@ -14,6 +14,12 @@ export class DesktopRendererRegistry {
 		return compare && !compare.contents.isDestroyed() ? compare : null;
 	};
 
+	*list(): Iterable<ApprovedRenderer> {
+		const main = this.get();
+		if (main) yield main;
+		yield* this.compareRenderers.values();
+	}
+
 	addCompare(renderer: ApprovedRenderer): () => void {
 		if (renderer.role !== "compare" || !renderer.documentUrl)
 			throw new Error("Invalid Compare renderer registration.");

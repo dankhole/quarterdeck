@@ -12,6 +12,7 @@ import type { ProjectManagementMenuActions } from "@/hooks/project/use-project-m
 import { useProjectMode } from "@/hooks/project/use-project-mode";
 import type { RuntimeProjectSummary } from "@/runtime/types";
 import { useCardListDisplay } from "@/theme/card-list-display";
+import { useClassicStyle } from "@/theme/classic-style";
 import { formatPathForDisplay } from "@/utils/path-display";
 
 const PRELOAD_HOVER_DELAY_MS = 150;
@@ -53,8 +54,9 @@ export function ProjectRow({
 	const availabilityId = useId();
 	const locationId = useId();
 	const mode = useProjectMode(project);
-	const { showProjectLocation, projectActivityPlacement } = useCardListDisplay();
-	const activityBelow = projectActivityPlacement === "below";
+	const { showProjectLocation, projectActivityPlacement, showStatusIcons } = useCardListDisplay();
+	const classic = useClassicStyle();
+	const activityBelow = classic || projectActivityPlacement === "below";
 	const hoverTimerRef = useRef<number | null>(null);
 	const [isMenuOpen, setIsMenuOpen] = useState(false);
 	const isRemovingProject = removingProjectId === project.id;
@@ -111,7 +113,7 @@ export function ProjectRow({
 					{...dragHandleProps}
 					disabled={dragDisabled}
 					className={cn(
-						"absolute top-1/2 right-[27px] z-10 grid size-6 -translate-y-1/2 cursor-grab touch-none place-items-center rounded-md opacity-0 transition-opacity focus-visible:outline-2 focus-visible:outline-current disabled:cursor-default motion-reduce:transition-none",
+						"kb-project-row-grip absolute top-1/2 right-[27px] z-10 grid size-6 -translate-y-1/2 cursor-grab touch-none place-items-center rounded-md opacity-0 transition-opacity focus-visible:outline-2 focus-visible:outline-current disabled:cursor-default motion-reduce:transition-none",
 						"pointer-events-none group-hover/project-row:pointer-events-auto group-hover/project-row:opacity-100 group-focus-within/project-row:pointer-events-auto group-focus-within/project-row:opacity-100",
 						"text-text-secondary hover:text-text-primary",
 						isDragging && "cursor-grabbing opacity-100",
@@ -135,14 +137,17 @@ export function ProjectRow({
 					)}
 				>
 					<span className="min-w-0 flex-1">
-						<span className="block truncate text-[13.5px] leading-[20px] font-medium text-text-primary">
+						<span className="kb-project-row-name block truncate text-[13.5px] leading-[20px] font-medium text-text-primary">
+							{classic && showStatusIcons && needsInputCount > 0 && (
+								<span className="kb-classic-project-input-dot" aria-hidden="true" />
+							)}
 							{project.name}
 							{project.folderOnly ? (
 								<span className="kb-meta-text ml-1 text-[11px] font-medium">Folder</span>
 							) : null}
 						</span>
 						{showProjectLocation && (
-							<span className="kb-meta-text block truncate font-mono text-[11px] leading-[16px]">
+							<span className="kb-project-row-path kb-meta-text block truncate font-mono text-[11px] leading-[16px]">
 								{formatPathForDisplay(project.path)}
 							</span>
 						)}
@@ -160,7 +165,7 @@ export function ProjectRow({
 				</button>
 				<div
 					className={cn(
-						"absolute top-1/2 right-[3px] z-10 -translate-y-1/2",
+						"kb-project-row-menu absolute top-1/2 right-[3px] z-10 -translate-y-1/2",
 						isMenuOpen
 							? "opacity-100"
 							: "pointer-events-none opacity-0 group-hover/project-row:pointer-events-auto group-hover/project-row:opacity-100 group-focus-within/project-row:pointer-events-auto group-focus-within/project-row:opacity-100",

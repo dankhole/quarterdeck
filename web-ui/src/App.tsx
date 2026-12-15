@@ -588,7 +588,6 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 								navigateToFile: navigation.navigateToFile,
 								onCardSelect: handleCardSelectWithFocus,
 								onCardDoubleClick: handleCardDoubleClick,
-								onTaskDragEnd: interactions.handleDragEnd,
 								onCreateTask: handleOpenCreateTask,
 								onClearTrash: interactions.handleOpenClearTrash,
 								editingTaskId,

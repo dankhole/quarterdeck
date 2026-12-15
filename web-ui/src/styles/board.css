@@ -31,6 +31,28 @@
 	}
 }
 
+/* Use the spare height of 4:3 cards, leaving room for a two-line title, links and footer. */
+[data-board-response-preview] {
+	--preview-lines: 4;
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: var(--preview-lines);
+	max-block-size: calc(var(--preview-lines) * 1lh);
+	overflow: hidden;
+}
+
+@container board-card (min-width: 300px) {
+	[data-board-response-preview] { --preview-lines: 6; }
+}
+
+@container board-card (min-width: 340px) {
+	[data-board-response-preview] { --preview-lines: 7; }
+}
+
+@container board-card (min-width: 380px) {
+	[data-board-response-preview] { --preview-lines: 8; }
+}
+
 .kb-board-trash-grid {
 	grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
 	gap: 8px;
@@ -207,6 +229,24 @@
 	margin-block: -2px;
 }
 
+/* A branchless title has the full first line. The second wraps beside the
+   floated controls as they appear, without measuring or resizing the card. */
+.kb-compact-task-inline-controls {
+	position: relative;
+	float: right;
+	display: flex;
+	align-items: center;
+	max-inline-size: 100%;
+	block-size: 2lh;
+	padding-block-start: calc(2lh - 24px);
+	shape-outside: inset(1lh 0 0 0);
+	pointer-events: none;
+}
+
+.kb-compact-task-inline-controls > * {
+	pointer-events: auto;
+}
+
 /* The rail may exhaust the metadata space, but never displace Reply or the status cluster. */
 [data-board-card-footer] .kb-board-card-action-reveal {
 	flex-shrink: 1;
@@ -249,7 +289,7 @@
 			:hover,
 			:focus-within
 		)
-		.kb-board-card-action-reveal:not(:has([data-state="open"])) {
+		.kb-board-card-action-reveal:not(:where(.kb-classic-card-actions *), :has([data-state="open"])) {
 		inline-size: 0;
 		opacity: 0;
 		pointer-events: none;

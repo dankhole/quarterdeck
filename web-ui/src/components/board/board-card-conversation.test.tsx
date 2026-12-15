@@ -246,8 +246,7 @@ describe("board card conversation", () => {
 			expect(bounded.querySelector("strong")?.textContent).toBe("Bounded");
 			expect(bounded.textContent).toBe(`Bounded ${"x".repeat(500 - "**Bounded** ".length)}`);
 			expect(bounded.textContent).not.toContain("omitted tail");
-			expect(bounded.classList.contains("max-h-[80.6px]")).toBe(true);
-			expect(bounded.classList.contains("line-clamp-4")).toBe(true);
+			expect(bounded.hasAttribute("data-board-response-preview")).toBe(true);
 		},
 	);
 
@@ -299,7 +298,7 @@ describe("board card conversation", () => {
 		expect(container.querySelector("[aria-expanded]")).toBeNull();
 	});
 
-	it("opens Reply while the agent is busy and explains why Send is disabled", async () => {
+	it.for([true, false])("opens a draft without sending while the agent is busy (Classic=%s)", async (classic) => {
 		const sendInput = vi.fn();
 		await act(async () =>
 			root.render(
@@ -307,13 +306,14 @@ describe("board card conversation", () => {
 					card={card}
 					columnId="in_progress"
 					summary={running}
+					classic={classic}
 					replyScope={{ projectId: "project", drafts: new BoardReplyDrafts(), sendInput }}
 				/>,
 			),
 		);
 		const reply = container.querySelector("button");
-		expect(reply?.textContent).toBe("Reply");
-		expect(reply?.parentElement?.classList.contains("kb-board-card-reply-focus-reveal")).toBe(true);
+		expect(reply?.textContent).toBe(classic ? "Draft reply" : "Reply");
+		expect(reply?.parentElement?.classList.contains("kb-board-card-reply-focus-reveal")).toBe(!classic);
 		expect(reply?.parentElement?.parentElement?.hasAttribute("data-board-card-footer")).toBe(true);
 		expect(reply?.tabIndex).toBe(0);
 		await act(async () => reply?.focus());

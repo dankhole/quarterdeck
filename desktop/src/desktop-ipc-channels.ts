@@ -2,6 +2,7 @@
 export const DESKTOP_COMPARE_OPEN_CHANNEL = "quarterdeck:desktop-open-compare:v1";
 export const DESKTOP_BOOTSTRAP_CHANNEL = "quarterdeck:desktop-bootstrap:v1";
 export const DESKTOP_WINDOW_FULLSCREEN_CHANNEL = "quarterdeck:desktop-window-fullscreen:v1";
+export const DESKTOP_CLASSIC_STYLE_CHANNEL = "quarterdeck:desktop-classic-style:v1";
 
 export interface DesktopWindowFullscreen {
 	documentId: string;

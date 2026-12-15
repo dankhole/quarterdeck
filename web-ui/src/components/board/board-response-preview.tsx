@@ -109,11 +109,7 @@ export function BoardResponsePreview({
 	return (
 		<div
 			data-board-response-preview
-			className={cn(
-				// Clamp the whole preview and cap its height even for nested Markdown blocks.
-				"line-clamp-4 max-h-[80.6px] min-w-0 wrap-anywhere text-[13px] leading-[1.55] font-normal",
-				className,
-			)}
+			className={cn("min-w-0 wrap-anywhere text-[13px] leading-[1.55] font-normal", className)}
 		>
 			<Markdown
 				remarkPlugins={REMARK_PLUGINS}

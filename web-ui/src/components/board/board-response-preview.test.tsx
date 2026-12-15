@@ -59,21 +59,14 @@ describe("BoardResponsePreview", () => {
 		expect(preview.classList.contains("kb-markdown-rendered")).toBe(false);
 	});
 
-	it("keeps list markers and blocks compact within one four-line hard height bound", async () => {
+	it("keeps list markers and blocks compact under the shared responsive preview clamp", async () => {
 		const preview = await render(
 			"# Heading\n\nParagraph\n\n- One\n\n- Two\n  - Nested\n\n> Quote\n\n```\ncode\n```\n\nLast paragraph",
 		);
 
 		// jsdom cannot measure layout. These assert the CSS contract; browser
 		// validation must check the actual clipping across these nested blocks.
-		for (const className of [
-			"max-h-[80.6px]",
-			"min-w-0",
-			"line-clamp-4",
-			"text-[13px]",
-			"leading-[1.55]",
-			"wrap-anywhere",
-		]) {
+		for (const className of ["min-w-0", "text-[13px]", "leading-[1.55]", "wrap-anywhere"]) {
 			expect(preview.classList.contains(className)).toBe(true);
 		}
 		expect(preview.querySelector("ul")?.classList.contains("list-disc")).toBe(true);
@@ -81,7 +74,7 @@ describe("BoardResponsePreview", () => {
 		for (const element of preview.querySelectorAll("p, h1, li, blockquote, pre")) {
 			expect(element.classList.contains("m-0")).toBe(true);
 		}
-		expect(preview.querySelector("[class*=line-clamp]")).toBeNull();
+		expect(preview.querySelector("[class*=line-clamp], [data-board-response-preview]")).toBeNull();
 		expect(preview.querySelector("ul")?.classList.contains("mt-0.5")).toBe(true);
 	});
 

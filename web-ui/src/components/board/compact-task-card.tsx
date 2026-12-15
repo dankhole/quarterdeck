@@ -1,9 +1,11 @@
 import { resolveTaskCardColor } from "@runtime-contract";
 import { Folder } from "lucide-react";
-import type { CSSProperties, MouseEventHandler, ReactNode } from "react";
+import { type CSSProperties, type MouseEventHandler, type ReactNode, useId } from "react";
+import { ClassicTaskCardChips } from "@/components/board/classic-task-card-chips";
 import { TaskCardIndicators } from "@/components/board/task-card-status";
 import { cn } from "@/components/ui/cn";
 import { useCardListDisplay } from "@/theme/card-list-display";
+import { useClassicStyle } from "@/theme/classic-style";
 import { type TaskStatusVisual, taskStatusLabel } from "@/utils/task-status-presentation";
 
 export interface CompactTaskCardProps {
@@ -11,11 +13,14 @@ export interface CompactTaskCardProps {
 	status: TaskStatusVisual;
 	statusLabel?: string;
 	agentLabel: string;
+	agentTooltip?: string;
+	sharedLabel?: string | null;
 	projectLabel?: string;
 	tintIdentity?: { id: string; colorIndex?: number };
 	selected?: boolean;
 	pinned?: boolean;
 	meta?: ReactNode;
+	links?: ReactNode;
 	titleAccessory?: ReactNode;
 	restart?: ReactNode;
 	dirtyIndicator?: ReactNode;
@@ -34,11 +39,14 @@ export function CompactTaskCard({
 	status,
 	statusLabel = taskStatusLabel(status),
 	agentLabel,
+	agentTooltip,
+	sharedLabel,
 	projectLabel,
 	tintIdentity,
 	selected,
 	pinned,
 	meta,
+	links,
 	titleAccessory,
 	restart,
 	dirtyIndicator,
@@ -54,11 +62,13 @@ export function CompactTaskCard({
 		showAgent,
 		showStatusIcons,
 		showNewResultNotifications,
-		keepSeenReviewIcon,
+		keepSeenTaskReviewIcon,
 		tintCardsByTask,
 		tintSidebarCards,
 		twoLineTitles,
 	} = useCardListDisplay();
+	const classic = useClassicStyle();
+	const metadataId = useId();
 	// Embedded cards are painted by the BoardCard shell, including the link row.
 	const tint =
 		!embedded && tintCardsByTask && tintSidebarCards && tintIdentity
@@ -69,7 +79,8 @@ export function CompactTaskCard({
 		: undefined;
 	const visibleAgent = showAgent && agentLabel;
 	const visibleStatus =
-		showStatusIcons && (status !== "review" || keepSeenReviewIcon || (showNewResultNotifications && unreadReview));
+		showStatusIcons &&
+		(status !== "review" || (showNewResultNotifications && (keepSeenTaskReviewIcon || unreadReview)));
 	const visibleIndicators = Boolean(visibleStatus || pinned || restart || dirtyIndicator);
 	const hasActions = Boolean(actions);
 	// Keep all interactive footer controls outside the task button.
@@ -77,15 +88,87 @@ export function CompactTaskCard({
 	const indicators = (
 		<TaskCardIndicators
 			visual={status}
-			unreadReview={showNewResultNotifications && unreadReview}
+			unreadReview={unreadReview}
 			label={statusLabel}
 			showIcon={showStatusIcons}
 			tooltip={!onClick}
 			pinned={pinned}
 			restart={restart}
 			dirtyIndicator={dirtyIndicator}
+			placement={classic ? "header" : "footer"}
 		/>
 	);
+	const project = projectLabel && (
+		<span
+			className="kb-card-meta flex min-w-0 flex-1 items-center gap-[5px] text-xs font-medium"
+			title={projectLabel}
+		>
+			<Folder size={12} aria-hidden="true" className="shrink-0 text-card-icon" />
+			<span className="truncate">{projectLabel}</span>
+		</span>
+	);
+	const attention = status === "needs_input" || status === "failed" ? status : undefined;
+	if (classic) {
+		const caption = (
+			<span className="min-w-0 flex-1 truncate" title={title}>
+				{title}
+			</span>
+		);
+		return (
+			<div
+				className={cn(
+					"kb-classic-sidebar-card relative min-w-0",
+					embedded
+						? "rounded-[inherit]"
+						: "kb-compact-task-card task-card-attention rounded-lg border border-border",
+					tint && "kb-board-card-tinted",
+					className,
+				)}
+				data-attention={attention}
+				data-selected={selected || undefined}
+				style={tintStyle}
+			>
+				<div className="kb-classic-card-header" data-board-card-header>
+					{indicators}
+					{onClick ? (
+						<button
+							type="button"
+							className="kb-compact-task-trigger flex min-h-6 min-w-0 flex-1 items-center rounded-sm text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus"
+							aria-current={selected || undefined}
+							aria-describedby={project || meta ? metadataId : undefined}
+							title={statusLabel}
+							onClick={onClick}
+							onDoubleClick={onDoubleClick}
+						>
+							{caption}
+						</button>
+					) : (
+						caption
+					)}
+					{titleAccessory}
+					{actions && (
+						<div className="kb-classic-card-actions" data-board-card-footer>
+							<div className="kb-board-card-action-reveal">{actions}</div>
+						</div>
+					)}
+				</div>
+				<ClassicTaskCardChips
+					status={status}
+					statusLabel={statusLabel}
+					showStatus={showStatusIcons}
+					agent={visibleAgent ? { label: visibleAgent, tooltip: agentTooltip } : null}
+					sharedLabel={sharedLabel}
+				/>
+				{(project || meta) && (
+					<div id={metadataId} className="kb-classic-sidebar-meta flex min-w-0 items-center gap-2">
+						{project}
+						{meta}
+					</div>
+				)}
+				{links}
+			</div>
+		);
+	}
 	const content = (
 		<>
 			<span
@@ -95,8 +178,7 @@ export function CompactTaskCard({
 				<span
 					className={cn(
 						"min-w-0 flex-1 text-[13px] leading-4 font-medium text-text-primary",
-						// Two-line mode reserves both lines so every card keeps the same height.
-						twoLineTitles ? "line-clamp-2 h-[2lh] wrap-anywhere" : "truncate",
+						twoLineTitles ? "line-clamp-2 wrap-anywhere" : "truncate",
 					)}
 					title={title}
 				>
@@ -104,19 +186,8 @@ export function CompactTaskCard({
 				</span>
 				{titleAccessory}
 			</span>
-			<span
-				// Always reserve the metadata line so every compact card has the same height.
-				className="kb-meta-text mt-1 flex min-h-5 min-w-0 items-center gap-2 text-xs"
-			>
-				{projectLabel ? (
-					<span
-						className="kb-card-meta flex min-w-0 flex-1 items-center gap-[5px] text-xs font-medium"
-						title={projectLabel}
-					>
-						<Folder size={12} aria-hidden="true" className="shrink-0 text-card-icon" />
-						<span className="truncate">{projectLabel}</span>
-					</span>
-				) : null}
+			<span className="kb-meta-text mt-1 flex min-h-5 min-w-0 items-center gap-2 text-xs">
+				{project}
 				{meta}
 				{visibleAgent && (
 					<span className="kb-card-meta ml-auto min-w-0 max-w-[40%] truncate" title={agentLabel}>
@@ -139,12 +210,52 @@ export function CompactTaskCard({
 			"kb-compact-task-trigger focus-visible:outline-2 focus-visible:outline-border-focus",
 		className,
 	);
-	const attention = status === "needs_input" || status === "failed" ? status : undefined;
 	const focusStatus = (
 		<span className="kb-card-status-on-focus kb-meta-text col-span-2 mt-0.5 text-xs" aria-hidden="true">
 			{statusLabel}
 		</span>
 	);
+	const footerControls = (
+		<>
+			{hasActions && <div className="kb-board-card-action-reveal">{actions}</div>}
+			{indicators}
+		</>
+	);
+	if (twoLineTitles && !projectLabel && !meta && !visibleAgent && !titleAccessory) {
+		// Keep the controls outside the open button. Only line two flows around their actual width.
+		return (
+			<div
+				className={rootClassName}
+				data-attention={attention}
+				data-selected={selected || undefined}
+				style={tintStyle}
+			>
+				{onClick && (
+					<button
+						type="button"
+						className="kb-compact-task-trigger absolute inset-0 w-full cursor-pointer rounded-[inherit] focus-visible:outline-2 focus-visible:outline-border-focus"
+						aria-current={selected || undefined}
+						aria-label={title}
+						aria-description={statusLabel}
+						title={title}
+						onClick={onClick}
+						onDoubleClick={onDoubleClick}
+					/>
+				)}
+				<div
+					className="kb-compact-task-title-row line-clamp-2 min-h-10 text-[13px] leading-5 font-medium wrap-anywhere text-text-primary"
+					data-board-card-header
+				>
+					<div className="kb-compact-task-footer kb-compact-task-inline-controls" data-board-card-footer>
+						{footerControls}
+					</div>
+					<span aria-hidden={onClick ? true : undefined} title={title}>
+						{title}
+					</span>
+				</div>
+			</div>
+		);
+	}
 	if (separateCluster) {
 		const taskGrid = "col-span-2 col-start-1 row-span-3 row-start-1 grid grid-cols-subgrid grid-rows-subgrid";
 		return (
@@ -183,8 +294,7 @@ export function CompactTaskCard({
 					)}
 					data-board-card-footer
 				>
-					{hasActions && <div className="kb-board-card-action-reveal">{actions}</div>}
-					{indicators}
+					{footerControls}
 				</div>
 			</div>
 		);

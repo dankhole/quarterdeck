@@ -16,7 +16,7 @@ export function ProjectNavigationItem({
 				drop.setNodeRef(element);
 			}}
 			className={cn(
-				"relative mb-[3px]",
+				"kb-project-item relative mb-[3px]",
 				drag.isDragging && "opacity-35",
 				drop.isOver &&
 					!drag.isDragging &&

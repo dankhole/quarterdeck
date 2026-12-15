@@ -333,8 +333,6 @@ export function HomeView({
 										editingTaskId={editingTaskId}
 										inlineTaskEditor={inlineTaskEditor}
 										onEditTask={handleOpenEditTask}
-										onRequestProgrammaticCardMoveReady={interactions.handleProgrammaticCardMoveReady}
-										onDragEnd={interactions.handleDragEnd}
 									/>
 								</WorkTaskLinksContext.Provider>
 							)}

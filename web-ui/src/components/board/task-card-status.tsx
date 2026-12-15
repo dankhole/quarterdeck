@@ -75,6 +75,7 @@ export function TaskCardIndicators({
 	restart,
 	dirtyIndicator,
 	unreadReview,
+	placement = "footer",
 }: {
 	visual: TaskStatusVisual;
 	label: string;
@@ -86,14 +87,17 @@ export function TaskCardIndicators({
 	restart?: ReactNode;
 	dirtyIndicator?: ReactNode;
 	unreadReview?: boolean;
+	placement?: "header" | "footer";
 }): React.ReactElement {
-	const { keepSeenReviewIcon } = useCardListDisplay();
-	const seenReview = visual === "review" && !unreadReview && keepSeenReviewIcon && !inTrash;
-	const visibleStatus = showIcon && (visual !== "review" || unreadReview || seenReview);
+	const { keepSeenTaskReviewIcon, showNewResultNotifications } = useCardListDisplay();
+	const seenReview = visual === "review" && !unreadReview && keepSeenTaskReviewIcon && !inTrash;
+	const visibleStatus =
+		showIcon && (visual !== "review" || (showNewResultNotifications && (unreadReview || seenReview)));
 	return (
 		<span
 			className={cn(
-				"ml-auto inline-flex shrink-0 items-center gap-1.5",
+				"inline-flex shrink-0 items-center gap-1.5",
+				placement === "header" ? "kb-classic-card-indicators" : "ml-auto",
 				!restart && !dirtyIndicator && !pinned && !visibleStatus && "sr-only",
 			)}
 			data-task-card-indicators

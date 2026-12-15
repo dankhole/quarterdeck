@@ -1,0 +1,440 @@
+/* Classic presentation leaves theme choice and navigation intact. */
+:root[data-ui-style="classic"] {
+	--color-card: var(--color-surface-1);
+	--color-sidebar-card: var(--color-surface-1);
+	--color-all-tasks-panel: var(--color-surface-0);
+	--color-dialog: var(--color-surface-1);
+	--color-dialog-chrome: var(--color-surface-2);
+	--color-dialog-section: var(--color-dialog);
+	--color-field: var(--color-surface-2);
+	--color-composer: var(--color-surface-3);
+	--color-tree: var(--color-surface-1);
+	--color-top-bar-control: var(--color-chrome);
+	--color-top-bar-control-hover: var(--color-surface-2);
+
+	/* Keep the original steps without bringing back their low-contrast labels. */
+	--classic-muted-ink: color-mix(in srgb, var(--color-text-secondary) 70%, var(--color-text-primary));
+	--classic-accent-fill: var(--color-action-primary);
+
+	&, body, #root {
+		-webkit-font-smoothing: auto;
+		-moz-osx-font-smoothing: auto;
+	}
+
+	.kb-workspace {
+		--classic-row-stripe: rgb(255 255 255 / 0.025);
+	}
+
+	/* The chrome marker describes the actual window, not the setting that will apply on restart. */
+	&:not([data-mac-window-chrome]) .kb-top-bar {
+		height: 40px;
+	}
+
+	&:not([data-mac-window-chrome]) .kb-sidebar-header:has(> button) {
+		padding: 12px 8px 8px;
+	}
+
+	&:not([data-mac-window-chrome]) .kb-sidebar-header > button {
+		height: 44px;
+	}
+
+	.kb-sidebar-header > button {
+		padding-inline: 12px;
+		font-size: 13px;
+		font-weight: 600;
+		border-radius: var(--radius-md);
+		border-color: var(--color-border-bright);
+	}
+
+	.kb-sidebar-header > button > svg {
+		color: var(--color-accent);
+	}
+
+	.kb-top-bar button {
+		--color-top-bar-icon: var(--color-text-secondary);
+	}
+
+	.kb-top-bar .kb-top-bar-action {
+		height: 28px;
+		font-size: 12px;
+		font-weight: 600;
+	}
+
+	.kb-top-bar :is(.kb-top-bar-action, .kb-top-bar-action-menu) {
+		--color-border: var(--color-border-bright);
+	}
+
+	.kb-top-bar .kb-top-bar-action-menu {
+		height: 28px;
+	}
+
+	.kb-sidebar-rail button {
+		border-radius: var(--radius-md);
+	}
+
+	/* Side-panel tiles were filled; main-view tiles keep the accent edge. */
+	.kb-sidebar-rail .kb-sidebar-rail-panel[aria-pressed="true"] {
+		color: var(--color-text-primary);
+		background: var(--color-surface-3);
+		&::before {
+			content: none;
+		}
+	}
+
+	.kb-board {
+		gap: 28px;
+		padding-bottom: 28px;
+	}
+
+	.kb-board-grid:not(.kb-board-trash-grid) {
+		gap: 14px;
+	}
+
+	.kb-board-section-heading {
+		margin-bottom: 16px;
+
+		h2 {
+			font-size: 14px;
+		}
+
+		.kb-meta-text {
+			padding-inline: 6px;
+			border-radius: var(--radius-sm);
+			background: var(--color-surface-2);
+			color: var(--classic-muted-ink);
+		}
+	}
+
+	:is(.kb-board-card-shell, .kb-compact-task-card) {
+		border-color: var(--color-border-bright);
+	}
+
+	.kb-board-card-tinted {
+		/* Classic mixes a little colour into the panel instead of darkening the card first. */
+		--task-card-fill: color-mix(in srgb, var(--task-card-tint) 7%, var(--task-card-base));
+		border-color: color-mix(in srgb, var(--task-card-tint) 18%, var(--color-border));
+		&:hover {
+			--task-card-fill: color-mix(in srgb, var(--task-card-tint) 11%, var(--task-card-base));
+		}
+	}
+
+	.kb-board-card-shell-rich {
+		min-height: 14rem;
+		border-radius: var(--radius-xl);
+		padding: 12px;
+
+		[data-board-response-preview] {
+			--preview-lines: 5;
+			font-size: 12.5px;
+			line-height: 1.5;
+			color: var(--color-text-primary);
+		}
+
+		.kb-board-card-footer {
+			block-size: auto;
+			border-top: 1px solid var(--color-border);
+			padding-top: 6px;
+			justify-content: space-between;
+			flex-wrap: wrap;
+		}
+	}
+
+	.kb-classic-card-preview {
+		flex: 1 0 auto;
+		min-height: 120px;
+		margin-block: 8px;
+		padding: 6px 8px;
+		border-radius: var(--radius-md);
+		&.kb-board-card-text-well {
+			background: color-mix(in srgb, var(--color-surface-0) 60%, transparent);
+			&::before {
+				content: none;
+			}
+		}
+	}
+
+	.kb-classic-card-header {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		min-width: 0;
+		min-height: 24px;
+	}
+
+	.kb-classic-card-actions:empty, .kb-classic-card-actions:not(:has(button, [role="button"])) {
+		display: none;
+	}
+
+	.kb-classic-card-actions .kb-board-card-actions {
+		flex-wrap: nowrap;
+	}
+
+	.kb-board-card-shell-compact {
+		container: classic-task / inline-size;
+	}
+
+	.kb-classic-sidebar-card {
+		display: flex;
+		flex-direction: column;
+		gap: 3px;
+		min-height: 100px;
+		padding: 10px;
+		font-size: 13px;
+		font-weight: 600;
+
+		.kb-compact-task-trigger::after {
+			content: "";
+			position: absolute;
+			inset: 0;
+			border-radius: inherit;
+			cursor: pointer;
+		}
+
+		/* Keep the single card button clickable over its rows, with actions and links above it. */
+		:is(.kb-classic-card-indicators, .kb-classic-card-actions, .kb-task-integration-summary) {
+			position: relative;
+			z-index: 1;
+		}
+
+		.kb-task-integration-summary { pointer-events: none; }
+		.kb-task-integration-summary a { pointer-events: auto; }
+
+		.kb-classic-card-actions {
+			max-inline-size: 60%;
+			.kb-board-card-action-reveal {
+				max-inline-size: 100%;
+				justify-content: safe end;
+			}
+		}
+
+		/* Keep the common actions visible without crowding out the title. */
+		&:not(:hover, :focus-within, :has([data-state="open"])) .kb-classic-sidebar-secondary {
+			display: none;
+		}
+	}
+
+	/* At narrow sidebar widths keep the title usable and all controls reachable,
+	   including Start and Trash when Pin appears on focus or hover. */
+	@container classic-task (width < 230px) {
+		.kb-classic-sidebar-card .kb-classic-card-header {
+			flex-wrap: wrap;
+			.kb-classic-card-actions {
+				flex-basis: 100%;
+				max-inline-size: 100%;
+				.kb-board-card-action-reveal { inline-size: 100%; }
+			}
+		}
+	}
+
+	.kb-classic-card-indicators:not(.sr-only) {
+		gap: 1px;
+		[data-task-card-indicator="status"] { order: -2; }
+		[data-task-card-indicator="pin"] { order: -1; }
+	}
+
+	.kb-classic-card-indicators [aria-label="Uncommitted changes"] {
+		&::before {
+			content: "";
+			width: 6px;
+			height: 6px;
+			border-radius: 50%;
+			background: currentColor;
+		}
+		svg { display: none; }
+	}
+
+	:is(.kb-board-card-shell, .kb-compact-task-card) .kb-card-meta {
+		color: var(--classic-muted-ink);
+	}
+
+	.kb-board-card-meta {
+		flex-wrap: nowrap;
+		font-weight: 400;
+		&::before { content: none; }
+	}
+
+	:is(.kb-board-card-shell-compact, .kb-compact-task-card) {
+		border-radius: var(--radius-lg);
+	}
+
+	:is(.kb-board-card-shell-rich, .kb-classic-sidebar-card) .kb-task-integration-summary {
+		margin-top: 2px;
+		gap: 4px 8px;
+		.kb-task-link-key { color: var(--color-text-primary); }
+		.kb-task-link-key svg { display: block; }
+	}
+
+	:is(.kb-classic-task-chip, .kb-classic-project-badge) {
+		--classic-chip-ink: var(--classic-muted-ink);
+		--classic-chip-fill: color-mix(in srgb, var(--classic-chip-ink) 10%, transparent);
+		padding-inline: 5px;
+		color: var(--classic-chip-ink);
+		background: var(--classic-chip-fill);
+		font-size: 11.5px;
+		font-weight: 600;
+		line-height: 17px;
+		&[data-tone="blue"] { --classic-chip-ink: var(--color-readable-status-blue); }
+		&[data-tone="green"] { --classic-chip-ink: var(--color-readable-status-green); }
+		&[data-tone="orange"] { --classic-chip-ink: var(--color-readable-status-orange); }
+		&[data-tone="red"] { --classic-chip-ink: var(--color-readable-status-red); }
+	}
+
+	.kb-classic-task-chip { border-radius: var(--radius-sm); }
+	.kb-classic-project-badge { border-radius: 999px; }
+
+	/* Restore coloured status fills without manufacturing an icon the user turned off. */
+	[data-task-card-indicator="status"]:not(.sr-only) {
+		border-radius: var(--radius-sm);
+
+		&:has([data-task-status="running"]) {
+			background: color-mix(in srgb, var(--color-status-blue) 15%, transparent);
+		}
+
+		&:has([data-task-status="needs_input"]) {
+			background: color-mix(in srgb, var(--color-status-orange) 14%, transparent);
+		}
+
+		&:has([data-task-status="review"]:not(.text-card-icon)) {
+			background: color-mix(in srgb, var(--color-status-green) 14%, transparent);
+		}
+
+		&:has([data-task-status="failed"]) {
+			background: color-mix(in srgb, var(--color-status-red) 14%, transparent);
+		}
+	}
+
+	.kb-task-sidebar-scroll { background: var(--color-surface-0); }
+
+	.kb-task-sidebar-section {
+		margin: 0 2px 8px;
+		padding-inline: 8px;
+		border-radius: var(--radius-lg);
+		background: var(--color-surface-1);
+	}
+
+	.kb-task-sidebar-column-header { height: 40px; }
+	.kb-task-sidebar-cards {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		padding: 6px 0 12px;
+		> li { margin: 0; }
+	}
+
+	.kb-task-sidebar-section :is(.kb-board-card-shell-compact:nth-child(even), li:nth-child(even) .kb-compact-task-card):not(.kb-board-card-tinted, :hover, [data-selected="true"]) {
+		background-image: linear-gradient(var(--classic-row-stripe), var(--classic-row-stripe));
+	}
+
+	.kb-project-item { margin-bottom: 4px; }
+
+	.kb-project-section {
+		margin-bottom: 4px;
+		background-color: var(--classic-row-stripe);
+		.kb-project-section-disclosure > span:first-of-type { font-size: 14px; }
+		&:has(.kb-project-section-actions) .kb-project-section-disclosure { padding-inline-end: 26px; }
+		.kb-project-section-actions { opacity: 1; pointer-events: auto; }
+		.kb-project-section-grip { visibility: hidden; }
+		&:is(:hover, :focus-within) .kb-project-section-grip { visibility: visible; }
+	}
+
+	.kb-project-row {
+		border-radius: var(--radius-lg);
+		background-color: transparent;
+
+		&:hover {
+			background-color: var(--color-surface-2);
+		}
+
+		> [data-project-id] {
+			min-height: 66px;
+			padding: 6px 26px 6px 18px;
+		}
+
+		.kb-project-row-name { font-size: 14px; font-weight: 600; }
+		.kb-project-row-path { font-size: 11.5px; }
+		.kb-project-row-menu { opacity: 1; pointer-events: auto; }
+		:is(.kb-project-row-menu, .kb-project-row-grip) { top: 5px; translate: none; }
+		&:is(:hover, :focus-within) > [data-project-id] { padding-inline-end: 50px; }
+	}
+
+	.kb-classic-project-activity:not(.sr-only, [hidden]) { column-gap: 4px; }
+
+	.kb-classic-project-input-dot {
+		display: inline-block;
+		margin-inline-end: 6px;
+		width: 8px;
+		height: 8px;
+		border-radius: 50%;
+		background: var(--color-status-orange);
+	}
+
+	.kb-project-item:nth-child(even of .kb-project-item) > .kb-project-row:not(.kb-project-row-selected, :hover) {
+		background-color: var(--classic-row-stripe);
+	}
+
+	.kb-project-row-selected {
+		--project-row-focus: var(--color-accent-foreground);
+		--color-border-focus: var(--project-row-focus);
+		background-color: var(--classic-accent-fill);
+		background-image: none;
+
+		&:hover {
+			background-color: var(--classic-accent-fill);
+		}
+
+		&::before {
+			content: none;
+		}
+
+		:is([data-project-id], [role="group"], .text-text-primary, .text-text-secondary, .kb-meta-text, .kb-project-activity-seen) {
+			color: var(--color-accent-foreground);
+		}
+
+		.kb-classic-project-badge {
+			color: var(--color-accent-foreground);
+			background: rgb(0 0 0 / 0.16);
+		}
+
+		.kb-classic-project-input-dot { background: currentColor; }
+		.text-readable-status-orange {
+			border-radius: var(--radius-sm);
+			padding-inline: 3px;
+			background: var(--color-surface-1);
+		}
+	}
+
+	:is([role="dialog"], [role="alertdialog"]) {
+		--color-text-secondary: var(--classic-muted-ink);
+	}
+
+	[data-column-indicator] {
+		width: 13px;
+		height: 13px;
+	}
+
+	[data-column-indicator="in_progress"] {
+		border: 2px solid var(--color-status-blue);
+		background: conic-gradient(var(--color-status-blue) 50%, transparent 0);
+	}
+
+	[data-column-indicator="review"] {
+		border: 2px solid var(--color-status-green);
+		background: conic-gradient(transparent 25%, var(--color-status-green) 0);
+	}
+
+	[data-column-indicator="trash"] {
+		background: var(--color-status-red);
+	}
+}
+
+/* White labels require darker accent fills than the old exact blue. Presets with dark accent ink retain their own fill. */
+:root[data-ui-style="classic"]:not(:where([data-theme="blue-gray"], [data-theme="catppuccin-mocha"], [data-theme="gruvbox-dark"])) {
+	--classic-accent-fill: color-mix(in srgb, var(--color-action-primary) 76%, var(--color-surface-0));
+}
+
+@media (max-width: 700px) {
+	:root[data-ui-style="classic"] .kb-board {
+		padding: 16px;
+		gap: 24px;
+	}
+}

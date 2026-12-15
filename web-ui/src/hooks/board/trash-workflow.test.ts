@@ -66,8 +66,6 @@ describe("initial states", () => {
 			open: false,
 			warning: null,
 			card: null,
-			fromColumnId: null,
-			optimisticMoveApplied: false,
 		});
 	});
 

@@ -1,5 +1,6 @@
 import type { Dispatch, SetStateAction } from "react";
 import { useCallback, useMemo, useRef, useState } from "react";
+import { buildTrashWarningViewModel } from "@/hooks/board/task-trash-actions";
 import {
 	findDeletableTrashTaskIds,
 	type HardDeleteDialogState,
@@ -7,12 +8,12 @@ import {
 	INITIAL_TRASH_WARNING_STATE,
 	type TrashWarningState,
 } from "@/hooks/board/trash-workflow";
-import type { UseTaskLifecycleResult } from "@/hooks/board/use-task-lifecycle";
 import type { UseTaskLifecycleOperationsResult } from "@/hooks/board/use-task-lifecycle-operations";
 import { findCardSelection, moveTaskToColumn } from "@/state/board-state";
-import { clearTaskWorktreeInfo } from "@/stores/project-metadata-store";
-import type { BoardCard, BoardColumnId, BoardData } from "@/types";
+import { clearTaskWorktreeInfo, getTaskWorktreeInfo, getTaskWorktreeSnapshot } from "@/stores/project-metadata-store";
+import type { BoardData, CardSelection } from "@/types";
 import { createClientLogger } from "@/utils/client-logger";
+import { getNextDetailTaskIdAfterTrashMove } from "@/utils/detail-view-task-order";
 import type { ClearTrash } from "./use-clear-trash-operation";
 
 export type { HardDeleteDialogState, TrashWarningState } from "@/hooks/board/trash-workflow";
@@ -20,44 +21,13 @@ export { INITIAL_HARD_DELETE_DIALOG_STATE, INITIAL_TRASH_WARNING_STATE } from "@
 
 const log = createClientLogger("trash-workflow");
 
-interface SelectedBoardCard {
-	card: BoardCard;
-	column: {
-		id: BoardColumnId;
-	};
-}
-
 interface UseTrashWorkflowInput {
 	board: BoardData;
 	presentLifecycleBoard: Dispatch<SetStateAction<BoardData>>;
-	selectedCard: SelectedBoardCard | null;
-	selectedTaskId: string | null;
 	setSelectedTaskId: Dispatch<SetStateAction<string | null>>;
 	setIsClearTrashDialogOpen: Dispatch<SetStateAction<boolean>>;
 	clearTrash: ClearTrash;
 	executeTaskLifecycle: UseTaskLifecycleOperationsResult["executeTaskLifecycle"];
-	resumeTaskFromTrash: UseTaskLifecycleResult["resumeTaskFromTrash"];
-	tryProgrammaticCardMove: (
-		taskId: string,
-		fromColumnId: BoardColumnId,
-		toColumnId: BoardColumnId,
-		options?: { skipTrashWorkflow?: boolean; skipWorkingChangeWarning?: boolean },
-	) => "started" | "blocked" | "unavailable";
-	requestMoveTaskToTrash: (
-		taskId: string,
-		fromColumnId: BoardColumnId,
-		options?: { optimisticMoveApplied?: boolean; skipWorkingChangeWarning?: boolean },
-	) => Promise<void>;
-	requestMoveTaskToTrashWithAnimation: (
-		taskId: string,
-		fromColumnId: BoardColumnId,
-		options?: { optimisticMoveApplied?: boolean; skipWorkingChangeWarning?: boolean },
-	) => Promise<void>;
-	confirmMoveTaskToTrash: (
-		task: BoardCard,
-		currentBoard?: BoardData,
-		sourceColumnId?: Exclude<BoardColumnId, "trash">,
-	) => Promise<void>;
 }
 
 export interface UseTrashWorkflowResult {
@@ -65,8 +35,6 @@ export interface UseTrashWorkflowResult {
 	trashTaskCount: number;
 	trashWarningState: TrashWarningState;
 	hardDeleteDialogState: HardDeleteDialogState;
-	setTaskMoveToTrashLoading: (taskId: string, isLoading: boolean) => void;
-	handleMoveToTrash: () => void;
 	handleMoveReviewCardToTrash: (taskId: string) => void;
 	handleRestoreTaskFromTrash: (taskId: string) => void;
 	handleHardDeleteTrashTask: (taskId: string) => void;
@@ -76,28 +44,20 @@ export interface UseTrashWorkflowResult {
 	handleConfirmClearTrash: () => void;
 	handleCancelTrashWarning: () => void;
 	handleConfirmTrashWarning: () => void;
-	setTrashWarningState: Dispatch<SetStateAction<TrashWarningState>>;
 	resetTrashWorkflowState: () => void;
 }
 
 export function useTrashWorkflow({
 	board,
 	presentLifecycleBoard,
-	selectedCard,
 	setSelectedTaskId,
 	setIsClearTrashDialogOpen,
 	clearTrash,
 	executeTaskLifecycle,
-	resumeTaskFromTrash,
-	tryProgrammaticCardMove,
-	requestMoveTaskToTrash,
-	requestMoveTaskToTrashWithAnimation,
-	confirmMoveTaskToTrash,
 }: UseTrashWorkflowInput): UseTrashWorkflowResult {
-	const moveToTrashLoadingByIdRef = useRef<Record<string, true>>({});
+	const pendingTrashTasksRef = useRef(new Set<string>());
 	const [moveToTrashLoadingById, setMoveToTrashLoadingById] = useState<Record<string, boolean>>({});
 	const [trashWarningState, setTrashWarningState] = useState<TrashWarningState>(INITIAL_TRASH_WARNING_STATE);
-	const trashWarningConfirmedRef = useRef(false);
 	const [hardDeleteDialogState, setHardDeleteDialogState] = useState<HardDeleteDialogState>(
 		INITIAL_HARD_DELETE_DIALOG_STATE,
 	);
@@ -106,84 +66,42 @@ export function useTrashWorkflow({
 	const trashTaskIds = useMemo(() => findDeletableTrashTaskIds(board), [board.columns]);
 	const trashTaskCount = trashTaskIds.length;
 
-	const setTaskMoveToTrashLoading = useCallback((taskId: string, isLoading: boolean) => {
-		if (isLoading) {
-			moveToTrashLoadingByIdRef.current[taskId] = true;
-			setMoveToTrashLoadingById((current) => {
-				if (current[taskId]) {
-					return current;
+	const presentTaskMove = useCallback(
+		({ card, column }: CardSelection, targetColumnId: "review" | "trash") => {
+			presentLifecycleBoard((currentBoard) => {
+				const current = findCardSelection(currentBoard, card.id);
+				if (current?.card.createdAt !== card.createdAt || current.column.id !== column.id) {
+					return currentBoard;
 				}
-				return {
-					...current,
-					[taskId]: true,
-				};
+				return moveTaskToColumn(currentBoard, card.id, targetColumnId, { insertAtTop: targetColumnId === "review" })
+					.board;
 			});
-			return;
-		}
-
-		delete moveToTrashLoadingByIdRef.current[taskId];
-		setMoveToTrashLoadingById((current) => {
-			if (!current[taskId]) {
-				return current;
-			}
-			const next = { ...current };
-			delete next[taskId];
-			return next;
-		});
-	}, []);
-
-	const handleMoveToTrash = useCallback(() => {
-		if (!selectedCard) {
-			return;
-		}
-		if (moveToTrashLoadingByIdRef.current[selectedCard.card.id] || trashWarningState.open) {
-			return;
-		}
-		setTaskMoveToTrashLoading(selectedCard.card.id, true);
-		void requestMoveTaskToTrash(selectedCard.card.id, selectedCard.column.id).finally(() => {
-			setTaskMoveToTrashLoading(selectedCard.card.id, false);
-		});
-	}, [requestMoveTaskToTrash, selectedCard, setTaskMoveToTrashLoading, trashWarningState.open]);
+		},
+		[presentLifecycleBoard],
+	);
 
 	const handleMoveReviewCardToTrash = useCallback(
 		(taskId: string) => {
-			if (moveToTrashLoadingByIdRef.current[taskId] || trashWarningState.open) {
-				return;
-			}
+			if (pendingTrashTasksRef.current.has(taskId) || trashWarningState.open) return;
 			const selection = findCardSelection(board, taskId);
-			const fromColumnId = selection?.column.id ?? "review";
-			setTaskMoveToTrashLoading(taskId, true);
-			void requestMoveTaskToTrash(taskId, fromColumnId).finally(() => {
-				setTaskMoveToTrashLoading(taskId, false);
-			});
+			if (!selection || selection.column.id === "trash") return;
+
+			const { card } = selection;
+			const snapshot = getTaskWorktreeSnapshot(taskId);
+			const warning = buildTrashWarningViewModel(card, snapshot?.changedFiles ?? 0, getTaskWorktreeInfo(taskId));
+			setTrashWarningState({ open: true, warning, card });
 		},
-		[board, requestMoveTaskToTrash, setTaskMoveToTrashLoading, trashWarningState.open],
+		[board, trashWarningState.open],
 	);
 
 	const handleRestoreTaskFromTrash = useCallback(
 		(taskId: string) => {
-			const programmaticMoveAttempt = tryProgrammaticCardMove(taskId, "trash", "review");
-			if (programmaticMoveAttempt === "started") {
-				return;
-			}
-
 			const selection = findCardSelection(board, taskId);
-			if (selection?.column.id !== "trash") {
-				return;
-			}
-
-			const moved = moveTaskToColumn(board, taskId, "review", { insertAtTop: true });
-			if (!moved.moved) {
-				return;
-			}
-			presentLifecycleBoard(moved.board);
-			const movedSelection = findCardSelection(moved.board, taskId);
-			if (!movedSelection) {
-				return;
-			}
-			void resumeTaskFromTrash(movedSelection.card, taskId, { optimisticMoveApplied: true });
+			if (selection?.column.id !== "trash") return;
+			presentTaskMove(selection, "review");
+			void executeTaskLifecycle({ kind: "restore", taskId, taskCreatedAt: selection.card.createdAt });
 		},
-		[board, presentLifecycleBoard, resumeTaskFromTrash, tryProgrammaticCardMove],
+		[board, executeTaskLifecycle, presentTaskMove],
 	);
 
 	const executeHardDelete = useCallback(
@@ -268,67 +186,45 @@ export function useTrashWorkflow({
 	}, [board, clearTrash, setIsClearTrashDialogOpen, trashTaskIds]);
 
 	const handleCancelTrashWarning = useCallback(() => {
-		// When the user clicks confirm, Radix AlertDialog fires onOpenChange(false) which triggers
-		// this cancel handler with a stale closure (React state hasn't re-rendered yet). The ref
-		// lets us detect that confirm already ran and skip the revert.
-		if (trashWarningConfirmedRef.current) {
-			log.debug("trash warning cancel skipped after confirm");
-			trashWarningConfirmedRef.current = false;
-			return;
-		}
-		const { card, fromColumnId, optimisticMoveApplied } = trashWarningState;
-		log.debug("trash warning cancel handler fired", {
-			open: trashWarningState.open,
-			cardId: card?.id ?? null,
-			fromColumnId,
-			optimisticMoveApplied,
-		});
-		if (trashWarningState.open && card && fromColumnId && optimisticMoveApplied) {
-			log.debug("trash warning reverting optimistic move", { cardId: card.id, fromColumnId });
-			presentLifecycleBoard((currentBoard) => {
-				const reverted = moveTaskToColumn(currentBoard, card.id, fromColumnId);
-				return reverted.moved ? reverted.board : currentBoard;
-			});
-		}
 		setTrashWarningState(INITIAL_TRASH_WARNING_STATE);
-	}, [presentLifecycleBoard, trashWarningState]);
+	}, []);
 
 	const handleConfirmTrashWarning = useCallback(() => {
-		if (!trashWarningState.open || !trashWarningState.card) {
-			log.debug("trash warning confirm skipped without open card");
-			return;
-		}
-		const { card, fromColumnId, optimisticMoveApplied } = trashWarningState;
-		log.debug("trash warning confirm accepted", { cardId: card.id, fromColumnId, optimisticMoveApplied });
-		trashWarningConfirmedRef.current = true;
+		const { card } = trashWarningState;
+		if (!trashWarningState.open || !card) return;
 		setTrashWarningState(INITIAL_TRASH_WARNING_STATE);
 
-		if (!optimisticMoveApplied && fromColumnId) {
-			setTaskMoveToTrashLoading(card.id, true);
-			void requestMoveTaskToTrashWithAnimation(card.id, fromColumnId, {
-				skipWorkingChangeWarning: true,
-			})
-				.then(
-					() => log.debug("confirmed trash move resolved", { cardId: card.id }),
-					(err) => log.error("confirmed trash move failed", { cardId: card.id, err }),
-				)
-				.finally(() => {
-					setTaskMoveToTrashLoading(card.id, false);
-				});
-			return;
-		}
+		const selection = findCardSelection(board, card.id);
+		if (!selection || selection.card.createdAt !== card.createdAt || selection.column.id === "trash") return;
+		const pending = pendingTrashTasksRef.current;
+		if (pending.has(card.id)) return;
+		pending.add(card.id);
+		setMoveToTrashLoadingById((current) => ({ ...current, [card.id]: true }));
 
-		if (!fromColumnId || fromColumnId === "trash") {
-			return;
-		}
-		void confirmMoveTaskToTrash(card, undefined, fromColumnId).then(
-			() => log.debug("trash warning confirm move resolved", { cardId: card.id }),
-			(err) => log.error("trash warning confirm move failed", { cardId: card.id, err }),
+		presentTaskMove(selection, "trash");
+		setSelectedTaskId((current) =>
+			current === card.id ? getNextDetailTaskIdAfterTrashMove(board, card.id) : current,
 		);
-	}, [confirmMoveTaskToTrash, requestMoveTaskToTrashWithAnimation, setTaskMoveToTrashLoading, trashWarningState]);
+		void executeTaskLifecycle({
+			kind: "trash",
+			taskId: card.id,
+			taskCreatedAt: card.createdAt,
+			sourceColumnId: selection.column.id,
+		})
+			.catch((err) => log.error("confirmed trash move failed", { cardId: card.id, err }))
+			.finally(() => {
+				if (pending !== pendingTrashTasksRef.current) return;
+				pending.delete(card.id);
+				setMoveToTrashLoadingById((current) => {
+					const next = { ...current };
+					delete next[card.id];
+					return next;
+				});
+			});
+	}, [board, executeTaskLifecycle, presentTaskMove, setSelectedTaskId, trashWarningState]);
 
 	const resetTrashWorkflowState = useCallback(() => {
-		moveToTrashLoadingByIdRef.current = {};
+		pendingTrashTasksRef.current = new Set();
 		setMoveToTrashLoadingById({});
 		setIsClearTrashDialogOpen(false);
 		setTrashWarningState(INITIAL_TRASH_WARNING_STATE);
@@ -340,8 +236,6 @@ export function useTrashWorkflow({
 		trashTaskCount,
 		trashWarningState,
 		hardDeleteDialogState,
-		setTaskMoveToTrashLoading,
-		handleMoveToTrash,
 		handleMoveReviewCardToTrash,
 		handleRestoreTaskFromTrash,
 		handleHardDeleteTrashTask,
@@ -351,7 +245,6 @@ export function useTrashWorkflow({
 		handleConfirmClearTrash,
 		handleCancelTrashWarning,
 		handleConfirmTrashWarning,
-		setTrashWarningState,
 		resetTrashWorkflowState,
 	};
 }

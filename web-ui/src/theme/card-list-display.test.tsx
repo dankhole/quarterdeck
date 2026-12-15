@@ -1,6 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { installTestClassicStyle } from "@/test-utils/classic-style";
 import { CARD_LIST_DISPLAY_STORAGE_KEY, setCardListDisplay, useCardListDisplay } from "@/theme/card-list-display";
 
 const defaults = {
@@ -8,7 +9,8 @@ const defaults = {
 	showAgent: false,
 	showStatusIcons: true,
 	showNewResultNotifications: true,
-	keepSeenReviewIcon: false,
+	keepSeenTaskReviewIcon: false,
+	keepSeenProjectReviewIcon: true,
 	tintCardsByTask: true,
 	tintSidebarCards: true,
 	recessedCardText: false,
@@ -46,8 +48,37 @@ describe("card and list display preferences", () => {
 	}
 
 	function expectDisplay(display: typeof defaults): void {
-		expect(container.textContent).toBe(JSON.stringify(display));
+		expect(JSON.parse(container.textContent ?? "{}")).toEqual(display);
 	}
+
+	it("applies Classic defaults without storing them and honors explicit choices in both styles", ({
+		onTestFinished,
+	}) => {
+		const style = installTestClassicStyle(false);
+		onTestFinished(style.dispose);
+		mount();
+		expectDisplay(defaults);
+		act(() => style.set(true));
+		expectDisplay({
+			...defaults,
+			showLineCounts: true,
+			showAgent: true,
+			recessedCardText: true,
+			showProjectLocation: true,
+		});
+		expect(window.localStorage.getItem(CARD_LIST_DISPLAY_STORAGE_KEY)).toBeNull();
+		act(() => {
+			setCardListDisplay("showAgent", false);
+		});
+		expectDisplay({ ...defaults, showLineCounts: true, recessedCardText: true, showProjectLocation: true });
+		const stored = JSON.parse(window.localStorage.getItem(CARD_LIST_DISPLAY_STORAGE_KEY) ?? "{}");
+		expect(stored.showAgent).toBe(false);
+		expect(stored).not.toHaveProperty("showLineCounts");
+		act(() => style.set(false));
+		expectDisplay(defaults);
+		act(() => style.set(true));
+		expectDisplay({ ...defaults, showLineCounts: true, recessedCardText: true, showProjectLocation: true });
+	});
 
 	it("uses the default display when local storage is unavailable", () => {
 		vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
@@ -101,7 +132,34 @@ describe("card and list display preferences", () => {
 		act(() => expect(setCardListDisplay("projectActivityPlacement", "below")).toBe(true));
 		const next = { ...saved, projectActivityPlacement: "below" };
 		expectDisplay(next);
-		expect(JSON.parse(window.localStorage.getItem(CARD_LIST_DISPLAY_STORAGE_KEY) ?? "")).toEqual(next);
+		const { showLineCounts: _, ...explicit } = next;
+		expect(JSON.parse(window.localStorage.getItem(CARD_LIST_DISPLAY_STORAGE_KEY) ?? "{}")).toEqual(explicit);
+	});
+
+	it.each([false, true])("uses legacy grey eye value %s for projects only", (legacy) => {
+		window.localStorage.setItem(CARD_LIST_DISPLAY_STORAGE_KEY, JSON.stringify({ keepSeenReviewIcon: legacy }));
+		mount();
+		const migrated = { ...defaults, keepSeenProjectReviewIcon: legacy };
+		expectDisplay(migrated);
+		act(() => expect(setCardListDisplay("showAgent", true)).toBe(true));
+		expectDisplay({ ...migrated, showAgent: true });
+		const stored = JSON.parse(window.localStorage.getItem(CARD_LIST_DISPLAY_STORAGE_KEY) ?? "{}");
+		expect(stored).not.toHaveProperty("keepSeenReviewIcon");
+		expect(stored.keepSeenProjectReviewIcon).toBe(legacy);
+		expect(stored.keepSeenTaskReviewIcon).toBe(false);
+	});
+
+	it("honors explicit split choices over legacy values and changes each choice independently", () => {
+		window.localStorage.setItem(
+			CARD_LIST_DISPLAY_STORAGE_KEY,
+			JSON.stringify({ keepSeenReviewIcon: false, keepSeenTaskReviewIcon: true, keepSeenProjectReviewIcon: true }),
+		);
+		mount();
+		expectDisplay({ ...defaults, keepSeenTaskReviewIcon: true });
+		act(() => expect(setCardListDisplay("keepSeenProjectReviewIcon", false)).toBe(true));
+		expectDisplay({ ...defaults, keepSeenTaskReviewIcon: true, keepSeenProjectReviewIcon: false });
+		act(() => expect(setCardListDisplay("keepSeenTaskReviewIcon", false)).toBe(true));
+		expectDisplay({ ...defaults, keepSeenProjectReviewIcon: false });
 	});
 
 	it("ignores the legacy default-on field but keeps other saved preferences", () => {

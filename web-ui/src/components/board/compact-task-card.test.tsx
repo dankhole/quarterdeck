@@ -9,23 +9,56 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { CARD_LIST_DISPLAY_STORAGE_KEY, setCardListDisplay } from "@/theme/card-list-display";
 
 describe("CompactTaskCard", () => {
-	it("keeps titles to one line by default and can reserve two lines", () => {
+	it("wraps only when needed and shares the second line with controls unless metadata is present", () => {
 		vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 		const title = "Investigate why the sidebar truncates long task titles";
 		const container = document.createElement("div");
 		const root = createRoot(container);
 		try {
-			act(() => root.render(<CompactTaskCard title={title} status="idle" agentLabel="Pi" onClick={vi.fn()} />));
-			const label = container.querySelector(`[title="${title}"]`);
-			expect(label?.classList.contains("truncate")).toBe(true);
-			expect(label?.classList.contains("line-clamp-2")).toBe(false);
+			const open = vi.fn();
+			const edit = vi.fn();
+			act(() =>
+				root.render(
+					<CompactTaskCard
+						title={title}
+						status="idle"
+						agentLabel="Pi"
+						onClick={open}
+						actions={
+							<button type="button" onClick={edit}>
+								Edit title
+							</button>
+						}
+					/>,
+				),
+			);
+			const label = () => container.querySelector(`.kb-compact-task-title-row [title="${title}"]`);
+			expect(label()?.classList.contains("truncate")).toBe(true);
 			act(() => {
 				setCardListDisplay("twoLineTitles", true);
 			});
-			expect(label?.classList.contains("line-clamp-2")).toBe(true);
-			expect(label?.classList.contains("h-[2lh]")).toBe(true);
-			expect(label?.classList.contains("truncate")).toBe(false);
-			expect(label?.textContent).toBe(title);
+			const action = label()
+				?.closest(".line-clamp-2")
+				?.querySelector<HTMLButtonElement>("[data-board-card-footer] button");
+			const trigger = container.querySelector<HTMLButtonElement>("button.kb-compact-task-trigger");
+			expect(trigger?.getAttribute("aria-label")).toBe(title);
+			expect(trigger?.contains(action ?? null)).toBe(false);
+			act(() => action?.click());
+			expect(edit).toHaveBeenCalledOnce();
+			expect(open).not.toHaveBeenCalled();
+			act(() => trigger?.click());
+			expect(open).toHaveBeenCalledOnce();
+			for (const details of [{ meta: <span>main</span> }, { projectLabel: "Project" }]) {
+				act(() =>
+					root.render(
+						<CompactTaskCard title={title} status="idle" agentLabel="Pi" onClick={vi.fn()} {...details} />,
+					),
+				);
+				expect(label()?.classList.contains("line-clamp-2")).toBe(true);
+				expect(label()?.classList.contains("h-[2lh]")).toBe(false);
+				expect(label()?.textContent).toBe(title);
+				expect(container.querySelector(".kb-compact-task-inline-controls")).toBeNull();
+			}
 		} finally {
 			act(() => root.unmount());
 			window.localStorage.removeItem(CARD_LIST_DISPLAY_STORAGE_KEY);

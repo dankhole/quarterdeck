@@ -1,53 +1,12 @@
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
 import { ColumnContextPanel } from "@/components/terminal/column-context-panel";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { CardActionsProvider, type ReactiveCardState, type StableCardActions } from "@/state/card-actions-context";
+import { installTestClassicStyle } from "@/test-utils/classic-style";
 import { createTestTaskOutstandingInteraction, createTestTaskSessionSummary } from "@/test-utils/task-session-factory";
 import type { BoardColumn, CardSelection } from "@/types";
-
-const dndMock = vi.hoisted(() => ({
-	onBeforeCapture: null as ((start: { draggableId: string }) => void) | null,
-	onDragEnd: null as ((result: object) => void) | null,
-}));
-
-vi.mock("@hello-pangea/dnd", () => {
-	return {
-		DragDropContext: ({
-			children,
-			onBeforeCapture,
-			onDragEnd,
-		}: {
-			children: ReactNode;
-			onBeforeCapture: (start: { draggableId: string }) => void;
-			onDragEnd: (result: object) => void;
-		}) => {
-			dndMock.onBeforeCapture = onBeforeCapture;
-			dndMock.onDragEnd = onDragEnd;
-			return <>{children}</>;
-		},
-		Draggable: ({ children }: { children: (provided: object, snapshot: { isDragging: boolean }) => ReactNode }) =>
-			children(
-				{ draggableProps: { "data-draggable": "true" }, dragHandleProps: { tabIndex: 0 } },
-				{ isDragging: false },
-			),
-		Droppable: ({
-			children,
-			droppableId,
-			isDropDisabled,
-		}: {
-			children: (provided: { innerRef: () => void; droppableProps: object; placeholder: ReactNode }) => ReactNode;
-			droppableId: string;
-			isDropDisabled: boolean;
-		}) => (
-			<div data-droppable-id={droppableId} data-drop-disabled={isDropDisabled ? "true" : "false"}>
-				{children({ innerRef: () => {}, droppableProps: {}, placeholder: null })}
-			</div>
-		),
-	};
-});
 
 const noopStableActions: StableCardActions = {};
 const noopReactiveState: ReactiveCardState = {
@@ -130,8 +89,6 @@ describe("ColumnContextPanel", () => {
 			root.unmount();
 		});
 		vi.restoreAllMocks();
-		dndMock.onBeforeCapture = null;
-		dndMock.onDragEnd = null;
 		container.remove();
 		if (previousActEnvironment === undefined) {
 			delete (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
@@ -141,56 +98,40 @@ describe("ColumnContextPanel", () => {
 		}
 	});
 
-	it("keeps sidebar cards draggable and forwards allowed board moves", async () => {
-		const columns: BoardColumn[] = [
-			{ id: "in_progress", title: "In Progress", cards: [] },
-			{ id: "review", title: "Review", cards: [createCard("task-1", "Saved task")] },
-			{ id: "trash", title: "Trash", cards: [] },
-		];
-		const onTaskDragEnd = vi.fn();
-
-		await act(async () => {
-			root.render(
-				<TestCardActions>
-					<ColumnContextPanel
-						selection={createSelection(columns, "task-1")}
-						onCardSelect={() => {}}
-						onTaskDragEnd={onTaskDragEnd}
-						taskSessions={{}}
-					/>
-				</TestCardActions>,
+	it.for([false, true])(
+		"renames a task without opening or dragging it (Classic=%s)",
+		async (classic, { onTestFinished }) => {
+			onTestFinished(installTestClassicStyle(classic).dispose);
+			const columns: BoardColumn[] = [
+				{ id: "review", title: "Review", cards: [{ ...createCard("task-1", "Saved task"), title: "Old name" }] },
+			];
+			const onUpdateTaskTitle = vi.fn();
+			const onCardSelect = vi.fn();
+			await act(async () =>
+				root.render(
+					<TestCardActions stable={{ onUpdateTaskTitle }}>
+						<ColumnContextPanel
+							selection={createSelection(columns, "task-1")}
+							onCardSelect={onCardSelect}
+							taskSessions={{}}
+						/>
+					</TestCardActions>,
+				),
 			);
-		});
-
-		const task = container.querySelector('[data-task-id="task-1"]');
-		expect(task?.getAttribute("data-draggable")).toBe("true");
-		expect(task?.querySelector<HTMLElement>('[role="button"][aria-label="Move Saved task"]')?.tabIndex).toBe(0);
-
-		await act(async () => {
-			dndMock.onBeforeCapture?.({ draggableId: "task-1" });
-		});
-
-		expect(container.querySelector('[data-droppable-id="in_progress"]')?.getAttribute("data-drop-disabled")).toBe(
-			"true",
-		);
-		expect(container.querySelector('[data-droppable-id="review"]')?.getAttribute("data-drop-disabled")).toBe("false");
-		expect(container.querySelector('[data-droppable-id="trash"]')?.getAttribute("data-drop-disabled")).toBe("false");
-
-		const result = {
-			draggableId: "task-1",
-			type: "CARD",
-			source: { droppableId: "review", index: 0 },
-			destination: { droppableId: "trash", index: 0 },
-			reason: "DROP",
-			mode: "FLUID",
-			combine: null,
-		};
-		await act(async () => {
-			dndMock.onDragEnd?.(result);
-		});
-
-		expect(onTaskDragEnd).toHaveBeenCalledWith(result);
-	});
+			const task = container.querySelector('[data-task-id="task-1"]')!;
+			expect(task.querySelector('[title^="Drag to move"]')).toBeNull();
+			await act(async () => task.querySelector<HTMLButtonElement>('button[aria-label="Edit title"]')!.click());
+			const input = task.querySelector<HTMLInputElement>('input[name="task-title"]')!;
+			expect(input.value).toBe("Old name");
+			await act(async () => {
+				Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "New name");
+				input.dispatchEvent(new Event("input", { bubbles: true }));
+			});
+			await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+			expect(onUpdateTaskTitle).toHaveBeenCalledExactlyOnceWith("task-1", "New name");
+			expect(onCardSelect).not.toHaveBeenCalled();
+		},
+	);
 
 	it("opens Review cards without a chat, without a separate group", async () => {
 		const onCreateTask = vi.fn();
@@ -206,7 +147,6 @@ describe("ColumnContextPanel", () => {
 					<ColumnContextPanel
 						selection={createSelection(columns, "task-1")}
 						onCardSelect={onCardSelect}
-						onTaskDragEnd={() => {}}
 						taskSessions={{}}
 						onCreateTask={onCreateTask}
 					/>
@@ -242,7 +182,6 @@ describe("ColumnContextPanel", () => {
 						selection={createSelection(columns, "task-1")}
 						onCardSelect={onCardSelect}
 						onCardDoubleClick={onCardDoubleClick}
-						onTaskDragEnd={() => {}}
 						taskSessions={{
 							"task-1": createTestTaskSessionSummary({
 								agentId: "pi",
@@ -288,7 +227,6 @@ describe("ColumnContextPanel", () => {
 					<ColumnContextPanel
 						selection={createSelection(columns, "task-2")}
 						onCardSelect={() => {}}
-						onTaskDragEnd={() => {}}
 						taskSessions={{}}
 					/>
 				</TestCardActions>,
@@ -307,7 +245,6 @@ describe("ColumnContextPanel", () => {
 					<ColumnContextPanel
 						selection={createSelection(columns, "task-3")}
 						onCardSelect={() => {}}
-						onTaskDragEnd={() => {}}
 						taskSessions={{}}
 					/>
 				</TestCardActions>,

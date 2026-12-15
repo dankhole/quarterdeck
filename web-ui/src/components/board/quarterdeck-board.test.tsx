@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { QuarterdeckBoard, type RequestProgrammaticCardMove } from "@/components/board/quarterdeck-board";
+import { QuarterdeckBoard } from "@/components/board/quarterdeck-board";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useBoardCard } from "@/hooks/board/use-board-card";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
@@ -59,7 +59,7 @@ describe("QuarterdeckBoard grid", () => {
 			root.render(
 				<TooltipProvider>
 					<CardActionsProvider stable={{}} reactive={reactive}>
-						<QuarterdeckBoard data={data} taskSessions={{}} onCardSelect={() => {}} onDragEnd={() => {}} />
+						<QuarterdeckBoard data={data} taskSessions={{}} onCardSelect={noop} />
 					</CardActionsProvider>
 				</TooltipProvider>,
 			),
@@ -88,13 +88,7 @@ describe("QuarterdeckBoard grid", () => {
 			root.render(
 				<TooltipProvider>
 					<CardActionsProvider stable={{}} reactive={reactive}>
-						<QuarterdeckBoard
-							data={data}
-							taskSessions={{}}
-							onCardSelect={onCardSelect}
-							onEditTask={onEditTask}
-							onDragEnd={noop}
-						/>
+						<QuarterdeckBoard data={data} taskSessions={{}} onCardSelect={onCardSelect} onEditTask={onEditTask} />
 					</CardActionsProvider>
 				</TooltipProvider>,
 			),
@@ -102,6 +96,7 @@ describe("QuarterdeckBoard grid", () => {
 		const task = container.querySelector<HTMLElement>('[role="link"][aria-label="Open draft"]')!;
 		await act(async () => task.click());
 		await act(async () => task.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+		expect(container.querySelector('[title^="Drag to move"]')).toBeNull();
 		expect(onCardSelect.mock.calls).toEqual([["draft"], ["draft"]]);
 		expect(onEditTask).not.toHaveBeenCalled();
 		await act(async () => task.querySelector<HTMLButtonElement>('[aria-label="Edit prompt"]')!.click());
@@ -109,41 +104,8 @@ describe("QuarterdeckBoard grid", () => {
 		expect(onCardSelect).toHaveBeenCalledTimes(2);
 	});
 
-	it("forwards programmatic moves through the existing lifecycle callback and unregisters on unmount", async () => {
-		let request: RequestProgrammaticCardMove | null = null;
-		const ready = (value: RequestProgrammaticCardMove | null) => {
-			request = value;
-		};
-		const onDrop = vi.fn();
-		await act(async () =>
-			root.render(
-				<TooltipProvider>
-					<CardActionsProvider stable={{}} reactive={reactive}>
-						<QuarterdeckBoard
-							data={data}
-							taskSessions={{}}
-							onCardSelect={() => {}}
-							onDragEnd={onDrop}
-							onRequestProgrammaticCardMoveReady={ready}
-						/>
-					</CardActionsProvider>
-				</TooltipProvider>,
-			),
-		);
-		await act(async () =>
-			expect(request?.({ taskId: "archived", fromColumnId: "trash", toColumnId: "review", insertAtTop: true })).toBe(
-				true,
-			),
-		);
-		expect(onDrop).toHaveBeenCalledWith(
-			expect.objectContaining({ draggableId: "archived", destination: { droppableId: "review", index: 0 } }),
-		);
-		await act(async () => root.render(null));
-		expect(request).toBeNull();
-	});
 	it("keeps saved cards and previews readable while removing every task action from a read-only board", async () => {
 		const onAction = vi.fn();
-		let request: RequestProgrammaticCardMove | null = null;
 		await act(async () =>
 			root.render(
 				<TooltipProvider>
@@ -168,10 +130,6 @@ describe("QuarterdeckBoard grid", () => {
 							onCardSelect={onAction}
 							onEditTask={onAction}
 							onClearTrash={onAction}
-							onDragEnd={onAction}
-							onRequestProgrammaticCardMoveReady={(value) => {
-								request = value;
-							}}
 						/>
 					</CardActionsProvider>
 				</TooltipProvider>,
@@ -183,9 +141,6 @@ describe("QuarterdeckBoard grid", () => {
 			container.querySelector<HTMLElement>('[data-task-id="working"]')!.click();
 			container.querySelector<HTMLElement>('[data-task-id="draft"]')!.click();
 			container.querySelector<HTMLButtonElement>('[aria-controls="board-trash-cards"]')!.click();
-			expect(
-				request?.({ taskId: "working", fromColumnId: "in_progress", toColumnId: "review", insertAtTop: true }),
-			).toBe(false);
 		});
 		expect(container.querySelector('[data-task-id="archived"]')).not.toBeNull();
 		expect(container.querySelectorAll("button")).toHaveLength(1);
@@ -196,14 +151,14 @@ describe("QuarterdeckBoard grid", () => {
 
 	it("does not re-render an unrelated card when only one task's session summary changes", async () => {
 		// Stable (module-scope) no-ops: a fresh inline closure passed as
-		// onCardSelect/onDragEnd on every render would itself defeat the very
+		// onCardSelect on every render would itself defeat the very
 		// memoization this test verifies, the same way an unmemoized caller in
 		// the real app would.
 		function Harness({ taskSessions }: { taskSessions: Record<string, RuntimeTaskSessionSummary> }) {
 			return (
 				<TooltipProvider>
 					<CardActionsProvider stable={{}} reactive={reactive}>
-						<QuarterdeckBoard data={data} taskSessions={taskSessions} onCardSelect={noop} onDragEnd={noop} />
+						<QuarterdeckBoard data={data} taskSessions={taskSessions} onCardSelect={noop} />
 					</CardActionsProvider>
 				</TooltipProvider>
 			);

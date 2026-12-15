@@ -1,4 +1,3 @@
-import type { DropResult } from "@hello-pangea/dnd";
 import type { ReactNode } from "react";
 import type { UseTaskWorkspaceTabsResult } from "@/hooks/terminal/use-task-workspace-tabs";
 import type { MainViewId, SidebarId } from "@/resize/use-card-detail-layout";
@@ -17,7 +16,6 @@ export interface TaskDetailSidePanelProps {
 	navigateToFile: (nav: { targetView: "git" | "files"; filePath: string; lineNumber?: number }) => void;
 	onCardSelect: (taskId: string) => void;
 	onCardDoubleClick?: (taskId: string) => void;
-	onTaskDragEnd: (result: DropResult) => void;
 	onCreateTask?: () => void;
 	onClearTrash?: () => void;
 	editingTaskId?: string | null;

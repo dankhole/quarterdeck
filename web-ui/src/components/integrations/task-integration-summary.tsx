@@ -88,7 +88,7 @@ export function TaskIntegrationSummary({
 	return (
 		<div
 			className={cn(
-				"kb-meta-text flex min-w-0 items-baseline gap-y-0.5",
+				"kb-task-integration-summary kb-meta-text flex min-w-0 items-baseline gap-y-0.5",
 				compact ? "gap-x-2 text-[11.5px]" : "mt-2 flex-wrap gap-x-3.5 text-xs",
 			)}
 			title={title}

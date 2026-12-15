@@ -7,6 +7,7 @@ import { AllTasksProvider, useAllTasksContext } from "@/providers/all-tasks-prov
 import type { RuntimeProjectNotificationStateMap } from "@/runtime/runtime-notification-projects";
 import { collectLegacyUiPreferences, sharedUiPreferences } from "@/storage/shared-ui-preferences";
 import { resetProjectMetadataStore, setTaskWorktreeSnapshot } from "@/stores/project-metadata-store";
+import { installTestClassicStyle } from "@/test-utils/classic-style";
 import { createTestTaskOutstandingInteraction, createTestTaskSessionSummary } from "@/test-utils/task-session-factory";
 import { CARD_LIST_DISPLAY_STORAGE_KEY, setCardListDisplay } from "@/theme/card-list-display";
 import type { BoardCard, BoardData } from "@/types";
@@ -16,6 +17,19 @@ const fixture = vi.hoisted(() => ({
 	selectedCard: null as { card: BoardCard } | null,
 	board: { columns: [] } as BoardData,
 	authoritativeBoardProjectId: null as string | null,
+}));
+const rename = vi.hoisted(() => vi.fn());
+vi.mock("@/runtime/trpc-client", () => ({
+	getRuntimeTrpcClient: (id: string) => ({
+		project: {
+			updateTaskTitle: {
+				mutate: async (input: { taskId: string; title: string }) => {
+					rename(id, input);
+					return { ok: true };
+				},
+			},
+		},
+	}),
 }));
 const projectId = "catalog";
 const otherProjectId = "other";
@@ -151,6 +165,44 @@ describe("AllTasksPanel", () => {
 		vi.clearAllMocks();
 	});
 
+	it.for([true, false])(
+		"renames the task in its own project without switching projects (Classic=%s)",
+		async (classic, { onTestFinished }) => {
+			onTestFinished(installTestClassicStyle(classic).dispose);
+			render();
+			const remote = findButton(container, "Answer question").closest("li")!;
+			expect(
+				findButton(container, "Offline task").closest("li")?.querySelector('[aria-label="Edit title"]'),
+			).toBeNull();
+			act(() => remote.querySelector<HTMLButtonElement>('[aria-label="Edit title"]')!.click());
+			const input = remote.querySelector<HTMLInputElement>('input[name="task-title"]')!;
+			expect(input.value).toBe("Answer question");
+			act(() => {
+				Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Updated task");
+				input.dispatchEvent(new Event("input", { bubbles: true }));
+			});
+			await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+			expect(rename).toHaveBeenCalledExactlyOnceWith(otherProjectId, { taskId: card.id, title: "Updated task" });
+			expect(onOpenEntry).not.toHaveBeenCalled();
+		},
+	);
+
+	it("keeps cross-project navigation and moves status and project into Classic card rows", ({ onTestFinished }) => {
+		const style = installTestClassicStyle();
+		onTestFinished(style.dispose);
+		render();
+		const remote = findButton(container, "Answer question");
+		const row = remote.closest("[data-all-tasks-key]")!;
+		expect(row.querySelector("[data-board-card-header] [data-task-status=needs_input]")).not.toBeNull();
+		expect(row.querySelector("[data-board-card-status-row]")?.textContent).toContain("Needs input");
+		expect(row.querySelector(".kb-classic-sidebar-meta")?.textContent).toContain("Other");
+		act(() => remote.click());
+		expect(onOpenEntry).toHaveBeenCalledWith(expect.objectContaining({ projectId: otherProjectId }));
+		act(() => style.set(false));
+		expect(row.querySelector(".kb-classic-sidebar-card")).toBeNull();
+		expect(row.querySelector(".kb-card-meta")?.textContent).toContain("Other");
+	});
+
 	it("starts with Review open and preserves a deliberately expanded In progress group across layout changes", () => {
 		render();
 		expect(findButton(container, "Create task")).toBe(container.querySelector("button"));
@@ -194,23 +246,27 @@ describe("AllTasksPanel", () => {
 		expect(review.title).toBe("Ready for review · Exited with code 1");
 		expect(review.getAttribute("aria-current")).toBe("true");
 		expect(review.querySelector('.kb-compact-task-title-row [data-task-status="review"]')).toBeNull();
-		const reviewStatus = review.querySelector('[data-task-card-indicator="status"] [data-task-status="review"]');
+		const reviewStatus = review
+			.closest("li")
+			?.querySelector('[data-task-card-indicator="status"] [data-task-status="review"]');
 		expect(reviewStatus?.getAttribute("aria-description")).toBe("New result to review");
 		expect(needsInput.querySelector(".lucide-eye")).toBeNull();
 		expect(needsInput.getAttribute("aria-current")).toBeNull();
-		expect(needsInput.getAttribute("data-attention")).toBe("needs_input");
-		expect(needsInput.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("Needs input");
+		expect(needsInput.closest("[data-attention]")?.getAttribute("data-attention")).toBe("needs_input");
+		expect(needsInput.closest("li")?.querySelector("[data-task-status]")?.getAttribute("aria-label")).toBe(
+			"Needs input",
+		);
 		expect(needsInput.querySelector(".kb-card-status-on-focus")?.textContent).toBe("Needs input");
 		expect(review.querySelector('[title="Catalog platform with a long name"]')).not.toBeNull();
 		expect(review.textContent).not.toContain("Codex");
-		expect(review.querySelector('[data-task-status="review"] .lucide-eye')).not.toBeNull();
+		expect(review.closest("li")?.querySelector('[data-task-status="review"] .lucide-eye')).not.toBeNull();
 		act(() => needsInput.click());
 		expect(onOpenEntry).toHaveBeenCalledExactlyOnceWith(
 			expect.objectContaining({ projectId: otherProjectId, taskId: card.id, taskCreatedAt: card.createdAt }),
 		);
 	});
 
-	it("clears the eye and the Projects count on open, and restores them for another turn", async () => {
+	it("clears unread on open, shows grey only when enabled, and restores green for a new turn", async () => {
 		const empty = { revision: 0, values: {}, collapsedProjectGroups: {} };
 		const patch = vi.fn(async (change: RuntimeUiPreferencesPatch) => ({
 			...empty,
@@ -241,7 +297,7 @@ describe("AllTasksPanel", () => {
 					</AllTasksProvider>,
 				),
 			);
-		const eye = () => findButton(container, "Review checkout").querySelector(".lucide-eye");
+		const eye = () => findButton(container, "Review checkout").closest("li")!.querySelector(".lucide-eye");
 		try {
 			await sharedUiPreferences.initialize(
 				{ read: async () => empty, patch },
@@ -249,7 +305,7 @@ describe("AllTasksPanel", () => {
 				vi.fn(),
 			);
 			await renderPanel();
-			expect(eye()).not.toBeNull();
+			expect(eye()?.closest(".text-status-green")).toBeTruthy();
 			expect(container.querySelector("output")?.textContent).toBe("1");
 			await act(async () => {
 				findButton(container, "Review checkout").click();
@@ -257,6 +313,8 @@ describe("AllTasksPanel", () => {
 			});
 			expect(eye()).toBeNull();
 			expect(container.querySelector("output")?.textContent).toBe("0");
+			act(() => setCardListDisplay("keepSeenTaskReviewIcon", true));
+			expect(eye()?.closest(".text-card-icon")).toBeTruthy();
 			notificationProjects = {
 				...notificationProjects,
 				[projectId]: {
@@ -271,7 +329,7 @@ describe("AllTasksPanel", () => {
 				},
 			};
 			await renderPanel();
-			expect(eye()).not.toBeNull();
+			expect(eye()?.closest(".text-status-green")).toBeTruthy();
 			expect(container.querySelector("output")?.textContent).toBe("1");
 		} finally {
 			notificationProjects = originalProjects;

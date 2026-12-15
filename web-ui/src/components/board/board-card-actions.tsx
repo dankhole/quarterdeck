@@ -1,4 +1,4 @@
-import { Pencil, Pin, PinOff, Play, RotateCcw, RotateCw, Trash2 } from "lucide-react";
+import { Pencil, Pin, PinOff, Play, RotateCcw, RotateCw, TextCursorInput, Trash2 } from "lucide-react";
 import type { MouseEvent, ReactNode } from "react";
 import { BoardTaskLinksMenu } from "@/components/integrations/task-links-menu";
 import { Button } from "@/components/ui/button";
@@ -70,6 +70,17 @@ function TaskAction({
 	);
 }
 
+export function EditTaskTitleAction({ onClick }: { onClick: () => void }): React.ReactElement {
+	return (
+		<TaskAction
+			label="Edit title"
+			tooltip="Rename task"
+			icon={<TextCursorInput size={14} aria-hidden="true" />}
+			onClick={onClick}
+		/>
+	);
+}
+
 export function RestartSessionAction({
 	cardId,
 	onRestartSession,
@@ -107,14 +118,16 @@ export function RestartSessionAction({
 export function StartTaskAction({
 	cardId,
 	onStart,
+	iconOnly = false,
 }: {
 	cardId: string;
 	onStart: NonNullable<BoardCardActionCallbacks["onStart"]>;
+	iconOnly?: boolean;
 }): React.ReactElement {
 	return (
 		<TaskAction
 			label="Start task"
-			caption="Start"
+			caption={iconOnly ? undefined : "Start"}
 			icon={<Play size={14} aria-hidden="true" />}
 			onClick={() => onStart(cardId)}
 		/>
@@ -128,8 +141,9 @@ export function BoardCardActions({
 	isSessionDead,
 	isMoveToTrashLoading,
 	isEditingTitle,
-	dragHandle,
 	restartAction,
+	startAction,
+	classicSidebar = false,
 	onEditTitle,
 	onEditPrompt,
 	onMoveToTrash,
@@ -143,8 +157,9 @@ export function BoardCardActions({
 	isSessionDead: boolean;
 	isMoveToTrashLoading: boolean;
 	isEditingTitle: boolean;
-	dragHandle?: ReactNode;
 	restartAction?: ReactNode;
+	startAction?: ReactNode;
+	classicSidebar?: boolean;
 	onEditTitle?: () => void;
 	onEditPrompt?: BoardCardActionCallbacks["onEdit"];
 } & Omit<BoardCardActionCallbacks, "onStart" | "onEdit" | "onRestartSession">): React.ReactElement {
@@ -156,34 +171,34 @@ export function BoardCardActions({
 			className="kb-board-card-actions ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end [&>*]:shrink-0"
 			data-board-card-action-rail
 		>
-			{!compact && !isEditingTitle && !isTrash && <BoardTaskLinksMenu card={card} />}
+			{!isEditingTitle && !isTrash && onEditTitle && <EditTaskTitleAction onClick={onEditTitle} />}
+			{!isEditingTitle && onEditPrompt && (
+				<TaskAction
+					label="Edit prompt"
+					icon={<Pencil size={14} aria-hidden="true" />}
+					className={classicSidebar ? "kb-classic-sidebar-secondary text-card-icon!" : undefined}
+					onClick={() => onEditPrompt(id)}
+				/>
+			)}
+			{(!compact || classicSidebar) && !isEditingTitle && !isTrash && <BoardTaskLinksMenu card={card} />}
 			{!isEditingTitle && onTogglePin && (
 				<TaskAction
 					label={pinned ? "Unpin task" : isTrash ? "Pin task in trash" : "Pin task to top"}
 					tooltip={pinned ? "Unpin" : isTrash ? "Keep in Trash" : "Pin to top"}
 					icon={pinned ? <PinOff size={14} aria-hidden="true" /> : <Pin size={14} aria-hidden="true" />}
+					className={classicSidebar ? "kb-classic-sidebar-secondary text-card-icon!" : undefined}
 					onClick={() => onTogglePin(id)}
 				/>
 			)}
-			{!compact && !isEditingTitle && !isTrash && onEditTitle && (
-				<TaskAction label="Edit title" icon={<Pencil size={14} aria-hidden="true" />} onClick={onEditTitle} />
-			)}
-			{!isEditingTitle && onEditPrompt && (
-				<TaskAction
-					label="Edit prompt"
-					icon={<Pencil size={14} aria-hidden="true" />}
-					onClick={() => onEditPrompt(id)}
-				/>
-			)}
-			{dragHandle}
 			{!compact && restartAction}
+			{startAction}
 			{!isTrash && (onMoveToTrash || isMoveToTrashLoading) && (
 				<TaskAction
 					label={force ? "Force move task to trash" : "Move task to trash"}
 					tooltip={force ? "Force trash task" : "Move to Trash"}
 					icon={isMoveToTrashLoading ? <Spinner size={14} /> : <Trash2 size={14} aria-hidden="true" />}
 					disabled={isMoveToTrashLoading}
-					className="text-card-error-icon! hover:text-text-primary!"
+					className="not-first:ml-1 text-card-error-icon! hover:text-text-primary!"
 					onClick={() => onMoveToTrash?.(id)}
 				/>
 			)}
@@ -200,7 +215,7 @@ export function BoardCardActions({
 					label="Delete task permanently"
 					tooltip="Delete permanently"
 					icon={<Trash2 size={14} aria-hidden="true" />}
-					className="text-card-error-icon! hover:text-readable-status-red!"
+					className="ml-1 text-card-error-icon! hover:text-readable-status-red!"
 					onClick={() => onHardDelete(id)}
 				/>
 			)}

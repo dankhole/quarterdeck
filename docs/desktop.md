@@ -10,7 +10,7 @@ Choose **File → New Task…** or press **Alt+C** (**Option+C** on macOS) to op
 
 The **View** menu opens the **All tasks** side panel or the current project's **Board**. **View → Next Waiting Agent** jumps to the longest-waiting input request across projects: **Cmd+Shift+J** on macOS or **Ctrl+Shift+J** on Windows.
 
-On macOS, the main window puts its red, yellow, and green buttons in Quarterdeck's top row instead of a separate title bar. Drag the empty space in that row to move the window. When a side panel offers **Create task**, its button appears in the same row. The window-button inset disappears in native full screen; detached windows retain their native title bars.
+On macOS, by default the main window puts its red, yellow, and green buttons in Quarterdeck's top row instead of a separate title bar. Drag the empty space in that row to move the window. When a side panel offers **Create task**, its button appears in the same row. The window-button inset disappears in native full screen; detached windows retain their native title bars. Turn on **Classic style** in Appearance and restart Quarterdeck to use the standard title bar in the main window.
 
 ### Task usage
 
@@ -163,7 +163,7 @@ Standalone Markdown windows use a separate, non-persistent Electron session with
 
 The renderer has context isolation, sandboxing, and no Node integration. Its versioned preload exposes typed commands and responses. Sender, frame, generation, schema, endpoint, and navigation checks are mandatory. Never expose arbitrary executable arguments, raw IPC, or general filesystem access. Existing domain owners remain the only board/session writers.
 
-The sandboxed workspace preload marks the macOS window chrome for CSS using the admitted bootstrap and a document-scoped, one-way native full-screen update. This adds no API for page scripts and does not change renderer admission.
+The sandboxed workspace preload marks the actual merged macOS window chrome for CSS using the admitted bootstrap and a document-scoped, one-way native full-screen update. Classic style is stored in the private desktop profile so main can choose the title bar before creating the window. Only the admitted workspace document can save this Boolean preference over the preload bridge; Compare windows receive the visual preference but cannot change it. It is not runtime configuration and does not change renderer admission.
 
 Only admitted desktop renderers receive product access. Browser bootstrap URLs, cookie sessions and standalone HTML entrypoints have been removed. Management, provider hook and diagnostic credentials retain their separate scopes. Internal test/development execution does not relax desktop renderer authentication.
 

@@ -51,6 +51,7 @@ function RailButton({
 	badgeColor,
 	badgeDescription,
 	disabled,
+	panel = false,
 }: {
 	onClick: () => void;
 	active: boolean;
@@ -59,6 +60,7 @@ function RailButton({
 	badgeColor?: BadgeColor;
 	badgeDescription?: string;
 	disabled?: boolean;
+	panel?: boolean;
 }): ReactElement {
 	const isActive = !disabled && active;
 	const descriptionId = useId();
@@ -71,6 +73,7 @@ function RailButton({
 					disabled={disabled}
 					className={cn(
 						"relative grid size-8 shrink-0 place-items-center rounded-[7px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus",
+						panel && "kb-sidebar-rail-panel",
 						disabled && "cursor-default text-text-tertiary opacity-35",
 						!disabled &&
 							(isActive
@@ -136,6 +139,7 @@ export function DetailToolbar({
 				active={activeSidebar === "all_tasks"}
 				icon={<Layers size={18} aria-hidden="true" />}
 				label="All tasks"
+				panel
 				badgeColor={allTasksBadgeColor}
 				badgeDescription={
 					allTasksBadgeColor
@@ -148,6 +152,7 @@ export function DetailToolbar({
 				active={activeSidebar === "projects"}
 				icon={<FolderKanban size={18} aria-hidden="true" />}
 				label="Projects"
+				panel
 				badgeColor={projectsBadgeColor}
 				badgeDescription={projectsBadgeColor ? "Other projects need input" : undefined}
 			/>
@@ -156,6 +161,7 @@ export function DetailToolbar({
 				active={activeSidebar === "task_column"}
 				icon={<PanelLeft size={18} aria-hidden="true" />}
 				label="Tasks"
+				panel
 				badgeColor={tasksBadgeColor}
 				badgeDescription={tasksBadgeColor ? "This project needs input" : undefined}
 				disabled={taskUnavailable}
@@ -165,6 +171,7 @@ export function DetailToolbar({
 				active={activeSidebar === "commit"}
 				icon={<GitCommitHorizontal size={18} aria-hidden="true" />}
 				label="Commit"
+				panel
 				disabled={repoUnavailable}
 			/>
 			<hr className="my-1.5 w-5 shrink-0 border-border" />

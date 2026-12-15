@@ -10,6 +10,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { initializeBrowserDiagnostics, recordBrowserLog } from "@/diagnostics";
 import { getRuntimeEnvironment } from "@/runtime/runtime-environment";
 import { initializeAppTheme } from "@/theme/app-theme";
+import { initializeClassicStyle } from "@/theme/classic-style";
 import { installGlobalErrorCapture, setGlobalErrorCallback } from "@/utils/global-error-capture";
 import { createUnexpectedErrorNotifier } from "@/utils/unexpected-error-notification";
 import "@/styles/globals.css";
@@ -20,6 +21,7 @@ initializeBrowserDiagnostics();
 setGlobalErrorCallback(recordBrowserLog);
 installGlobalErrorCapture(createUnexpectedErrorNotifier());
 initializeAppTheme();
+initializeClassicStyle();
 
 const root = document.getElementById("root");
 if (!root) {

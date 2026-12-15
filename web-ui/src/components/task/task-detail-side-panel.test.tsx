@@ -71,7 +71,6 @@ function createSidePanelProps(): TaskDetailSidePanelProps {
 		navigateToFile: () => {},
 		onCardSelect: () => {},
 		onCardDoubleClick: () => {},
-		onTaskDragEnd: () => {},
 		onCreateTask: () => {},
 		onClearTrash: () => {},
 		onEditTask: () => {},

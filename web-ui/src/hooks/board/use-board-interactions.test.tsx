@@ -2,28 +2,17 @@ import { act, type Dispatch, type SetStateAction, useEffect, useState } from "re
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { useBoardInteractions } from "@/hooks/board/use-board-interactions";
-import { shouldWarnForNonIsolatedResume } from "@/hooks/board/use-task-lifecycle";
+import { shouldWarnForNonIsolatedResume, useBoardInteractions } from "@/hooks/board/use-board-interactions";
 import type { UseTaskLifecycleOperationsResult } from "@/hooks/board/use-task-lifecycle-operations";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
 import { createTestTaskSessionSummary } from "@/test-utils/task-session-factory";
 import type { BoardCard, BoardData } from "@/types";
 
 const showAppToastMock = vi.hoisted(() => vi.fn());
-const useTaskTrashActionsMock = vi.hoisted(() => vi.fn());
-const useProgrammaticCardMovesMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/components/app-toaster", () => ({
 	notifyError: vi.fn(),
 	showAppToast: showAppToastMock,
-}));
-
-vi.mock("@/hooks/board/use-task-trash-actions", () => ({
-	useTaskTrashActions: useTaskTrashActionsMock,
-}));
-
-vi.mock("@/hooks/board/use-programmatic-card-moves", () => ({
-	useProgrammaticCardMoves: useProgrammaticCardMovesMock,
 }));
 
 function createTask(taskId: string, prompt: string, createdAt: number): BoardCard {
@@ -51,7 +40,6 @@ interface HookSnapshot {
 	handleRestoreTaskFromTrash: (taskId: string) => void;
 	handleRestartTaskSession: (taskId: string) => void;
 	handleStartTask: (taskId: string) => void;
-	handleDragEnd: ReturnType<typeof useBoardInteractions>["handleDragEnd"];
 	handleCardSelect: (taskId: string) => void;
 }
 
@@ -60,7 +48,6 @@ function HookHarness({
 	setBoard,
 	executeTaskLifecycle,
 	sessions = {},
-	selectedCard = null,
 	setSelectedTaskIdOverride,
 	onSnapshot,
 }: {
@@ -68,7 +55,6 @@ function HookHarness({
 	setBoard: Dispatch<SetStateAction<BoardData>>;
 	executeTaskLifecycle: UseTaskLifecycleOperationsResult["executeTaskLifecycle"];
 	sessions?: Record<string, RuntimeTaskSessionSummary>;
-	selectedCard?: { card: BoardCard; column: { id: "review" | "in_progress" | "review" | "trash" } } | null;
 	setSelectedTaskIdOverride?: Dispatch<SetStateAction<string | null>>;
 	onSnapshot?: (snapshot: HookSnapshot) => void;
 }): null {
@@ -77,11 +63,8 @@ function HookHarness({
 	const actions = useBoardInteractions({
 		clearTrash: async () => null,
 		board,
-		setBoard,
 		presentLifecycleBoard: setBoard,
 		sessions,
-		selectedCard,
-		selectedTaskId: null,
 		currentProjectId: "project-1",
 		setSelectedTaskId: setSelectedTaskIdOverride ?? setSelectedTaskId,
 		setIsClearTrashDialogOpen,
@@ -94,12 +77,10 @@ function HookHarness({
 			handleRestoreTaskFromTrash: actions.handleRestoreTaskFromTrash,
 			handleRestartTaskSession: actions.handleRestartTaskSession,
 			handleStartTask: actions.handleStartTask,
-			handleDragEnd: actions.handleDragEnd,
 			handleCardSelect: actions.handleCardSelect,
 		});
 	}, [
 		actions.handleCardSelect,
-		actions.handleDragEnd,
 		actions.handleRestartTaskSession,
 		actions.handleRestoreTaskFromTrash,
 		actions.handleStartTask,
@@ -115,30 +96,7 @@ describe("useBoardInteractions", () => {
 	let previousActEnvironment: boolean | undefined;
 
 	beforeEach(() => {
-		vi.useFakeTimers();
-		vi.spyOn(performance, "now").mockImplementation(() => Date.now());
-		vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback: FrameRequestCallback) => {
-			return window.setTimeout(() => callback(performance.now()), 16);
-		});
-		vi.spyOn(window, "cancelAnimationFrame").mockImplementation((handle: number) => {
-			window.clearTimeout(handle);
-		});
 		showAppToastMock.mockReset();
-		useProgrammaticCardMovesMock.mockReturnValue({
-			handleProgrammaticCardMoveReady: () => {},
-			setRequestMoveTaskToTrashHandler: () => {},
-			tryProgrammaticCardMove: () => "unavailable",
-			consumeProgrammaticCardMove: () => ({}),
-			resolvePendingProgrammaticTrashMove: () => {},
-			resetProgrammaticCardMoves: () => {},
-			requestMoveTaskToTrashWithAnimation: async () => {},
-		});
-		useTaskTrashActionsMock.mockReturnValue({
-			handleCreateDependency: () => {},
-			handleDeleteDependency: () => {},
-			confirmMoveTaskToTrash: async () => {},
-			requestMoveTaskToTrash: async () => {},
-		});
 		previousActEnvironment = (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean })
 			.IS_REACT_ACT_ENVIRONMENT;
 		(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -150,7 +108,6 @@ describe("useBoardInteractions", () => {
 	afterEach(() => {
 		act(() => root.unmount());
 		vi.restoreAllMocks();
-		vi.useRealTimers();
 		container.remove();
 		if (previousActEnvironment === undefined) {
 			delete (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
@@ -169,44 +126,7 @@ describe("useBoardInteractions", () => {
 		});
 	});
 
-	it("starts only on explicit Start, not by dragging the same Review card to In Progress", async () => {
-		let latestSnapshot: HookSnapshot | null = null;
-		const executeTaskLifecycle = vi.fn<UseTaskLifecycleOperationsResult["executeTaskLifecycle"]>(async () => null);
-		const setBoard = vi.fn();
-		await act(async () => {
-			root.render(
-				<HookHarness
-					board={createBoard()}
-					setBoard={setBoard}
-					executeTaskLifecycle={executeTaskLifecycle}
-					onSnapshot={(snapshot) => {
-						latestSnapshot = snapshot;
-					}}
-				/>,
-			);
-		});
-		await act(async () =>
-			requireSnapshot(latestSnapshot).handleDragEnd({
-				draggableId: "task-1",
-				type: "CARD",
-				mode: "SNAP",
-				reason: "DROP",
-				combine: null,
-				source: { droppableId: "review", index: 0 },
-				destination: { droppableId: "in_progress", index: 0 },
-			}),
-		);
-		expect(executeTaskLifecycle).not.toHaveBeenCalled();
-		expect(setBoard).not.toHaveBeenCalled();
-		await act(async () => requireSnapshot(latestSnapshot).handleStartTask("task-1"));
-		expect(executeTaskLifecycle).toHaveBeenCalledExactlyOnceWith({
-			kind: "start",
-			taskId: "task-1",
-			taskCreatedAt: 1,
-		});
-	});
-
-	it("starts immediately from detail view without a second client-side lifecycle chain", async () => {
+	it("starts a Review task through one lifecycle command", async () => {
 		let latestSnapshot: HookSnapshot | null = null;
 		const board = createBoard();
 		const setBoard = vi.fn<Dispatch<SetStateAction<BoardData>>>();
@@ -218,7 +138,6 @@ describe("useBoardInteractions", () => {
 					board={board}
 					setBoard={setBoard}
 					executeTaskLifecycle={executeTaskLifecycle}
-					selectedCard={{ card: board.columns[0]!.cards[0]!, column: { id: "review" } }}
 					onSnapshot={(snapshot) => {
 						latestSnapshot = snapshot;
 					}}
@@ -258,7 +177,7 @@ describe("useBoardInteractions", () => {
 			await Promise.resolve();
 		});
 
-		expect(executeTaskLifecycle).toHaveBeenCalledWith({
+		expect(executeTaskLifecycle).toHaveBeenCalledExactlyOnceWith({
 			kind: "restore",
 			taskId: "task-trash",
 			taskCreatedAt: 2,

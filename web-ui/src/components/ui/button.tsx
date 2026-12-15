@@ -24,9 +24,15 @@ const variantStyles: Record<ButtonVariant, string> = {
 };
 
 const sizeStyles: Record<ButtonSize, string> = {
-	sm: "h-7 px-2 text-xs gap-1.5",
-	md: "h-8 px-3 text-[13px] gap-2",
-	dialog: "h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-[13px]",
+	sm: "h-7 text-xs gap-1.5",
+	md: "h-8 text-[13px] gap-2",
+	dialog: "h-7 shrink-0 gap-1.5 whitespace-nowrap text-[13px]",
+};
+
+const labelPadding: Record<ButtonSize, string> = {
+	sm: "px-2",
+	md: "px-3",
+	dialog: "px-2.5",
 };
 
 const dialogVariantStyles: Partial<Record<ButtonVariant, string>> = {
@@ -63,7 +69,8 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
 				(isDialog && dialogVariantStyles[variant]) || variantStyles[variant],
 				sizeStyles[size],
 				fill && "w-full",
-				iconOnly && "px-0 aspect-square",
+				// Never give an icon-only button label padding: the SVG would shrink to fit it.
+				iconOnly ? "shrink-0 px-0 aspect-square [&>svg]:shrink-0" : labelPadding[size],
 				className,
 			)}
 			disabled={disabled}

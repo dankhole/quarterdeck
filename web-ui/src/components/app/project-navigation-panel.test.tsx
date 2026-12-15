@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ProjectNavigationPanel } from "@/components/app/project-navigation-panel";
 import type { RuntimeProjectSummary } from "@/runtime/types";
+import { installTestClassicStyle } from "@/test-utils/classic-style";
 import { setCardListDisplay } from "@/theme/card-list-display";
 
 vi.mock("@/resize/layout-customizations", () => ({
@@ -79,6 +80,38 @@ describe("ProjectNavigationPanel", () => {
 			);
 		});
 	}
+
+	it("shows Classic path and badge rows without changing the saved modern placement", ({ onTestFinished }) => {
+		const style = installTestClassicStyle();
+		onTestFinished(style.dispose);
+		const project = { ...PROJECTS[0]!, taskCounts: { in_progress: 1, review: 6, trash: 0 } };
+		renderPanel({
+			projects: [project],
+			needsInputByProject: { [project.id]: 1 },
+			errorByProject: { [project.id]: 1 },
+		});
+		const button = container.querySelector<HTMLButtonElement>(`[data-project-id="${project.id}"]`)!;
+		const path = button.querySelector(".kb-project-row-path")!;
+		const group = button.querySelector("[role=group]")!;
+		expect(path.textContent).toBe(project.path);
+		expect(path.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect([...group.children].map((badge) => badge.textContent)).toEqual(["IP|1", "R|4", "Error|1", "NI|1"]);
+		act(() => {
+			setCardListDisplay("keepSeenProjectReviewIcon", false);
+			setCardListDisplay("showNewResultNotifications", false);
+		});
+		expect(group.querySelector('[aria-label="4 ready for review"]')?.textContent).toBe("R|4");
+		act(() => setCardListDisplay("showStatusIcons", false));
+		expect(group.classList.contains("sr-only")).toBe(true);
+		expect(group.getAttribute("aria-label")).toContain("4 ready for review");
+		act(() => {
+			setCardListDisplay("showStatusIcons", true);
+			style.set(false);
+		});
+		expect(button.querySelector(".kb-project-row-path")).toBeNull();
+		expect(button.querySelector(".kb-classic-project-badge")).toBeNull();
+		expect(button.querySelector("[role=group]")?.parentElement).toBe(button);
+	});
 
 	it("opens task creation from the button above the projects", () => {
 		const onCreateTask = vi.fn();
@@ -240,7 +273,8 @@ describe("ProjectNavigationPanel", () => {
 		expect(eye()).toBeNull();
 	});
 
-	it("leaves Review out of project activity without hiding needs-input", () => {
+	it("can hide viewed reviews without hiding needs-input", () => {
+		setCardListDisplay("keepSeenProjectReviewIcon", false);
 		renderPanel({
 			projects: PROJECTS.map((project) => ({
 				...project,
@@ -276,13 +310,15 @@ describe("ProjectNavigationPanel", () => {
 		const row = container.querySelector('[aria-label="Open Quarterdeck"]');
 		const [activityDescription] = row?.getAttribute("aria-describedby")?.split(" ") ?? [];
 		expect(document.getElementById(activityDescription ?? "")?.getAttribute("aria-label")).toBe(
-			"1 in progress, 1 needs input, 2 failed",
+			"1 in progress, 1 needs input, 2 failed, 1 ready for review, already viewed",
 		);
 		act(() => {
 			setCardListDisplay("showStatusIcons", false);
 		});
 		const description = document.getElementById(activityDescription ?? "");
-		expect(description?.getAttribute("aria-label")).toBe("1 in progress, 1 needs input, 2 failed");
+		expect(description?.getAttribute("aria-label")).toBe(
+			"1 in progress, 1 needs input, 2 failed, 1 ready for review, already viewed",
+		);
 		expect(description?.querySelector("svg")).toBeNull();
 	});
 
@@ -339,9 +375,14 @@ describe("ProjectNavigationPanel", () => {
 		expect(activity?.classList.contains("kb-project-section-activity-beside")).toBe(false);
 		expect(disclosure.nextElementSibling).toBe(activity);
 		expect(activity?.querySelector('[aria-label="3 in progress"] [data-task-status="running"]')).not.toBeNull();
-		expect(activity?.querySelector('[aria-label$="in Review"], [data-task-status="review"]')).toBeNull();
+		expect(activity?.querySelector('[aria-label="2 ready for review, already viewed"]')?.textContent).toBe("2");
 		expect(activity?.querySelector('[aria-label="2 failed"]')?.textContent).toBe("2");
 		expect(activity?.querySelector('[aria-label="1 needs input"] [data-task-status="needs_input"]')).not.toBeNull();
+		act(() => setCardListDisplay("keepSeenProjectReviewIcon", false));
+		expect(activity?.querySelector('[aria-label="2 ready for review, already viewed"]')).toBeNull();
+		expect(activity?.querySelector('[aria-label="2 failed"]')?.textContent).toBe("2");
+		renderPanel({ ...props, unreadReviewsByProject: new Map([["project-2", new Map([["task-a", 10]])]]) });
+		expect(activity?.querySelector('[aria-label="1 new result to review"] .lucide-eye')).not.toBeNull();
 		renderPanel({ ...props, currentProjectId: "project-2" });
 		expect(container.querySelector("#project-group-work")?.hasAttribute("hidden")).toBe(false);
 		expect(onSelectProject).not.toHaveBeenCalled();

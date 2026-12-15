@@ -9,6 +9,7 @@ import { BoardCard } from "@/components/board/board-card";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
 import { BoardReplyDrafts } from "@/state/board-reply-drafts";
+import { installTestClassicStyle } from "@/test-utils/classic-style";
 import {
 	createTestTaskHookActivity,
 	createTestTaskNativeWorkEvidence,
@@ -19,23 +20,6 @@ import { CARD_LIST_DISPLAY_STORAGE_KEY, setCardListDisplay } from "@/theme/card-
 import type { ReviewTaskWorktreeSnapshot } from "@/types";
 
 let mockWorktreeSnapshot: ReviewTaskWorktreeSnapshot | undefined;
-
-vi.mock("@hello-pangea/dnd", () => ({
-	Draggable: ({
-		children,
-	}: {
-		children: (
-			provided: {
-				innerRef: (element: HTMLDivElement | null) => void;
-				draggableProps: object;
-				dragHandleProps: object;
-			},
-			snapshot: { isDragging: boolean },
-		) => ReactNode;
-	}): React.ReactElement => (
-		<>{children({ innerRef: () => {}, draggableProps: {}, dragHandleProps: {} }, { isDragging: false })}</>
-	),
-}));
 
 vi.mock("@/stores/project-metadata-store", () => ({
 	useTaskWorktreeSnapshotValue: () => mockWorktreeSnapshot,
@@ -125,6 +109,79 @@ describe("BoardCard", () => {
 		}
 	});
 
+	it.for([true, false])(
+		"places the same Board controls and content in the expected rows (Classic=%s)",
+		async (classic, { onTestFinished }) => {
+			onTestFinished(installTestClassicStyle(classic).dispose);
+			const onStart = vi.fn();
+			const onClick = vi.fn();
+			const card = createCard({ title: "Review API changes", agentId: "pi", baseRef: "trunk" });
+			await act(async () =>
+				root.render(
+					<Providers>
+						<BoardCard card={card} columnId="review" layout="board" onStart={onStart} onClick={onClick} />
+					</Providers>,
+				),
+			);
+			const header = container.querySelector("[data-board-card-header]");
+			const footer = container.querySelector("[data-board-card-footer]");
+			const start = container.querySelector<HTMLButtonElement>('[aria-label="Start task"]');
+			const preview = container.querySelector("[data-board-response-preview]");
+			expect(header?.querySelector("p")?.classList.contains("truncate")).toBe(classic);
+			expect(header?.contains(start)).toBe(classic);
+			expect(footer?.contains(start)).toBe(!classic);
+			expect(preview?.closest(".kb-board-card-text-well") !== null).toBe(classic);
+			expect(footer?.querySelector(".kb-board-card-meta") !== null).toBe(!classic);
+			expect(footer?.querySelector("[data-board-card-agent-badge]")?.textContent).toBe(classic ? "Pi" : undefined);
+			await act(async () => start?.click());
+			expect(onStart).toHaveBeenCalledExactlyOnceWith(card.id);
+			expect(onClick).not.toHaveBeenCalled();
+		},
+	);
+
+	it("keeps the Classic Tasks sidebar actions separate from card navigation and obeys chip settings", async ({
+		onTestFinished,
+	}) => {
+		onTestFinished(installTestClassicStyle().dispose);
+		const onClick = vi.fn();
+		const onMoveToTrash = vi.fn();
+		const card = createCard({ title: "Review API changes", agentId: "pi", baseRef: "trunk" });
+		await act(async () =>
+			root.render(
+				<Providers>
+					<BoardCard
+						card={card}
+						columnId="review"
+						onMoveToTrash={onMoveToTrash}
+						onClick={onClick}
+						sessionSummary={createSummary("awaiting_review", { reviewReason: "error", agentId: "pi" })}
+					/>
+				</Providers>,
+			),
+		);
+		const header = container.querySelector("[data-board-card-header]");
+		const open = header?.querySelector<HTMLButtonElement>(".kb-compact-task-trigger");
+		const trash = header?.querySelector<HTMLButtonElement>(
+			'[data-board-card-footer] .kb-board-card-action-reveal [aria-label="Move task to trash"]',
+		);
+		expect(open?.textContent).toBe(card.title);
+		expect(open?.contains(trash ?? null)).toBe(false);
+		expect(container.querySelector("[data-board-card-status-row]")?.textContent).toContain("Error");
+		expect(container.querySelector("[data-board-card-agent-badge]")?.textContent).toBe("Pi");
+		expect(container.querySelector(".kb-classic-sidebar-meta")?.textContent).toContain("from trunk");
+		await act(async () => trash?.click());
+		expect(onMoveToTrash).toHaveBeenCalledExactlyOnceWith(card.id);
+		expect(onClick).not.toHaveBeenCalled();
+		await act(async () => {
+			setCardListDisplay("showAgent", false);
+			setCardListDisplay("showStatusIcons", false);
+		});
+		expect(container.querySelector("[data-board-card-agent-badge]")).toBeNull();
+		expect(container.querySelector("[data-board-card-status-row]")?.textContent ?? "").not.toContain("Error");
+		await act(async () => open?.click());
+		expect(onClick).toHaveBeenCalledExactlyOnceWith(card.id);
+	});
+
 	it.each([true, false])("selects cards with the accent ring without replacing their tint (rich=%s)", async (rich) => {
 		const style = document.createElement("style");
 		const moduleUrl = import.meta.url;
@@ -139,9 +196,8 @@ describe("BoardCard", () => {
 					<Providers>
 						<BoardCard
 							card={card}
-							index={0}
 							columnId="review"
-							rich={rich}
+							layout={rich ? "board" : "sidebar"}
 							selected={selected}
 							onClick={vi.fn()}
 						/>
@@ -173,7 +229,6 @@ describe("BoardCard", () => {
 					<BoardCard
 						card={createCard()}
 						columnId="review"
-						index={0}
 						sessionSummary={createSummary("awaiting_review", {
 							completedResponses: [{ text: "A retained completed response", capturedAt: 1, sessionIndex: 0 }],
 						})}
@@ -200,7 +255,6 @@ describe("BoardCard", () => {
 							},
 						})}
 						columnId="in_progress"
-						index={0}
 						sessionSummary={createSummary("running", {
 							pid: 42,
 							sessionInstanceId: "launch",
@@ -240,8 +294,7 @@ describe("BoardCard", () => {
 					<BoardCard
 						card={card}
 						columnId="review"
-						index={0}
-						rich
+						layout="board"
 						onClick={onClick}
 						onDoubleClick={onDoubleClick}
 						onTogglePin={vi.fn()}
@@ -304,6 +357,35 @@ describe("BoardCard", () => {
 		expect(onDoubleClick).not.toHaveBeenCalled();
 	});
 
+	it.for([false, true])(
+		"gives a long Board Trash title the full row above its controls (Classic=%s)",
+		async (classic, { onTestFinished }) => {
+			onTestFinished(installTestClassicStyle(classic).dispose);
+			const title = `Review the full task description including a long identifier ${"x".repeat(70)}`;
+			await act(async () =>
+				root.render(
+					<Providers>
+						<BoardCard
+							card={createCard({ title })}
+							layout="board"
+							columnId="trash"
+							onUpdateTitle={vi.fn()}
+							onRestoreFromTrash={vi.fn()}
+						/>
+					</Providers>,
+				),
+			);
+			const heading = container.querySelector("[data-board-card-header]");
+			expect(heading?.textContent).toBe(title);
+			expect(heading?.classList.contains("wrap-anywhere")).toBe(true);
+			expect(heading?.querySelector("button")).toBeNull();
+			expect(
+				container.querySelector('[data-board-card-footer] [aria-label="Restore task from trash"]'),
+			).not.toBeNull();
+			expect(container.querySelector('[aria-label="Edit title"]')).toBeNull();
+		},
+	);
+
 	it("lets trash tasks be pinned and hides permanent delete until unpinned", async () => {
 		const onTogglePin = vi.fn();
 		for (const pinned of [false, true, false]) {
@@ -313,8 +395,7 @@ describe("BoardCard", () => {
 						<BoardCard
 							card={createCard({ pinned })}
 							columnId="trash"
-							index={0}
-							draggable={false}
+							layout="board"
 							onTogglePin={onTogglePin}
 							onHardDelete={vi.fn()}
 						/>
@@ -338,7 +419,7 @@ describe("BoardCard", () => {
 		await act(async () => {
 			root.render(
 				<Providers>
-					<BoardCard card={createCard()} index={0} columnId="review" isMoveToTrashLoading />
+					<BoardCard card={createCard()} columnId="review" isMoveToTrashLoading />
 				</Providers>,
 			);
 		});
@@ -358,9 +439,8 @@ describe("BoardCard", () => {
 				<Providers>
 					<BoardCard
 						card={createCard()}
-						index={0}
 						columnId="review"
-						rich
+						layout="board"
 						onStart={onStart}
 						onEdit={onEdit}
 						onClick={onClick}
@@ -394,7 +474,6 @@ describe("BoardCard", () => {
 					<Providers>
 						<BoardCard
 							card={createCard()}
-							index={0}
 							columnId="review"
 							sessionSummary={sessionSummary}
 							onTerminalWarmup={onTerminalWarmup}
@@ -429,7 +508,7 @@ describe("BoardCard", () => {
 		await act(async () => {
 			root.render(
 				<Providers>
-					<BoardCard card={createCard()} index={0} columnId="review" onMoveToTrash={onMoveToTrash} />
+					<BoardCard card={createCard()} columnId="review" onMoveToTrash={onMoveToTrash} />
 				</Providers>,
 			);
 		});
@@ -444,26 +523,20 @@ describe("BoardCard", () => {
 		expect(onMoveToTrash).toHaveBeenCalledWith("task-1");
 	});
 
-	it.each([true, false])("keeps management controls in the footer or compact overlay (rich=%s)", async (rich) => {
+	it.each([true, false])("keeps editing first and Trash last in the footer (rich=%s)", async (rich) => {
 		const onRestartSession = vi.fn();
 		await act(async () => {
 			root.render(
 				<Providers>
 					<BoardCard
 						card={createCard()}
-						index={0}
 						columnId="in_progress"
-						rich={rich}
+						layout={rich ? "board" : "sidebar"}
 						sessionSummary={createSummary("running")}
 						onRestartSession={onRestartSession}
 						onMoveToTrash={() => {}}
 						onTogglePin={() => {}}
 						onUpdateTitle={() => {}}
-						dragHandle={
-							<button type="button" aria-label="Move task">
-								Move
-							</button>
-						}
 					/>
 				</Providers>,
 			);
@@ -473,8 +546,8 @@ describe("BoardCard", () => {
 		const labels = Array.from(rail.querySelectorAll("button"), (action) => action.getAttribute("aria-label"));
 		expect(labels).toEqual(
 			rich
-				? ["Pin task to top", "Edit title", "Move task", "Force restart agent session", "Force move task to trash"]
-				: ["Pin task to top", "Move task", "Force move task to trash"],
+				? ["Edit title", "Pin task to top", "Force restart agent session", "Force move task to trash"]
+				: ["Edit title", "Pin task to top", "Force move task to trash"],
 		);
 		for (const label of labels) {
 			const action = rail.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
@@ -498,13 +571,7 @@ describe("BoardCard", () => {
 			await act(async () =>
 				root.render(
 					<Providers>
-						<BoardCard
-							card={createCard()}
-							index={0}
-							columnId="review"
-							onClick={vi.fn()}
-							onMoveToTrash={vi.fn()}
-						/>
+						<BoardCard card={createCard()} columnId="review" onClick={vi.fn()} onMoveToTrash={vi.fn()} />
 					</Providers>,
 				),
 			);
@@ -533,9 +600,8 @@ describe("BoardCard", () => {
 					<Providers>
 						<BoardCard
 							card={createCard()}
-							index={0}
 							columnId="review"
-							rich={rich}
+							layout={rich ? "board" : "sidebar"}
 							onClick={onClick}
 							sessionSummary={createSummary("awaiting_review", { reviewReason: "error" })}
 							onMoveToTrash={vi.fn()}
@@ -602,9 +668,8 @@ describe("BoardCard", () => {
 					<Providers>
 						<BoardCard
 							card={createCard({ pinned: true })}
-							index={0}
 							columnId="review"
-							rich={rich}
+							layout={rich ? "board" : "sidebar"}
 							onClick={vi.fn()}
 							unreadReview
 							sessionSummary={createSummary("awaiting_review")}
@@ -650,9 +715,8 @@ describe("BoardCard", () => {
 					<Providers>
 						<BoardCard
 							card={createCard()}
-							index={0}
 							columnId="review"
-							rich
+							layout="board"
 							sessionSummary={createSummary("awaiting_review", { reviewReason, exitCode })}
 							onClick={vi.fn()}
 						/>
@@ -682,7 +746,7 @@ describe("BoardCard", () => {
 		await act(async () => {
 			root.render(
 				<Providers>
-					<BoardCard card={createCard({ agentId: "claude" })} index={0} columnId="review" />
+					<BoardCard card={createCard({ agentId: "claude" })} columnId="review" />
 				</Providers>,
 			);
 		});
@@ -699,7 +763,6 @@ describe("BoardCard", () => {
 				<Providers>
 					<BoardCard
 						card={createCard()}
-						index={0}
 						columnId="in_progress"
 						sessionSummary={createSummary("running", {
 							agentId: "codex",
@@ -729,7 +792,6 @@ describe("BoardCard", () => {
 				<Providers>
 					<BoardCard
 						card={createCard()}
-						index={0}
 						columnId="review"
 						sessionSummary={createSummary("awaiting_review", {
 							agentId: "codex",
@@ -766,8 +828,7 @@ describe("BoardCard", () => {
 					<BoardCard
 						card={createCard()}
 						columnId="review"
-						index={0}
-						rich
+						layout="board"
 						onClick={onClick}
 						sessionSummary={createSummary("awaiting_review", {
 							reviewReason: "hook",
@@ -825,7 +886,7 @@ describe("BoardCard", () => {
 				setCardListDisplay("showLineCounts", true);
 				root.render(
 					<Providers>
-						<BoardCard card={createCard()} columnId="review" index={0} rich />
+						<BoardCard card={createCard()} columnId="review" layout="board" />
 					</Providers>,
 				);
 			});
@@ -841,7 +902,7 @@ describe("BoardCard", () => {
 			await act(async () => {
 				root.render(
 					<Providers>
-						<BoardCard card={createCard({ baseRef: "trunk", agentId: "pi" })} columnId="review" index={0} rich />
+						<BoardCard card={createCard({ baseRef: "trunk", agentId: "pi" })} columnId="review" layout="board" />
 					</Providers>,
 				);
 			});
@@ -863,7 +924,6 @@ describe("BoardCard", () => {
 					<Providers>
 						<BoardCard
 							card={createCard({ branch: "stale-branch" })}
-							index={0}
 							columnId="in_progress"
 							sessionSummary={createSummary("running")}
 						/>
@@ -881,7 +941,6 @@ describe("BoardCard", () => {
 					<Providers>
 						<BoardCard
 							card={createCard({ branch: "persisted-branch" })}
-							index={0}
 							columnId="review"
 							sessionSummary={createSummary("awaiting_review")}
 						/>
@@ -898,7 +957,6 @@ describe("BoardCard", () => {
 					<Providers>
 						<BoardCard
 							card={createCard({ branch: "saved-branch" })}
-							index={0}
 							columnId="review"
 							sessionSummary={createSummary("awaiting_review")}
 						/>
@@ -913,12 +971,7 @@ describe("BoardCard", () => {
 			await act(async () => {
 				root.render(
 					<Providers>
-						<BoardCard
-							card={createCard()}
-							index={0}
-							columnId="in_progress"
-							sessionSummary={createSummary("running")}
-						/>
+						<BoardCard card={createCard()} columnId="in_progress" sessionSummary={createSummary("running")} />
 					</Providers>,
 				);
 			});
@@ -936,9 +989,8 @@ describe("BoardCard", () => {
 					<Providers>
 						<BoardCard
 							card={createCard({ baseRef: "main" })}
-							index={0}
 							columnId="review"
-							rich={rich}
+							layout={rich ? "board" : "sidebar"}
 							sessionSummary={createSummary("awaiting_review")}
 						/>
 					</Providers>,
@@ -957,7 +1009,7 @@ describe("BoardCard", () => {
 			await act(async () =>
 				root.render(
 					<Providers>
-						<BoardCard card={createCard()} columnId="review" index={0} rich={rich} />
+						<BoardCard card={createCard()} columnId="review" layout={rich ? "board" : "sidebar"} />
 					</Providers>,
 				),
 			);
@@ -993,8 +1045,7 @@ describe("BoardCard", () => {
 								agentId: "codex",
 							})}
 							columnId="review"
-							index={0}
-							rich
+							layout="board"
 							onClick={vi.fn()}
 							onTogglePin={vi.fn()}
 						/>
@@ -1051,7 +1102,6 @@ describe("BoardCard", () => {
 								useWorktree: true,
 								workingDirectory: "/mock/project/.quarterdeck/worktrees/task-1",
 							})}
-							index={0}
 							columnId="in_progress"
 							sessionSummary={createSummary("running", {
 								sessionLaunchPath: "/mock/project",
@@ -1073,16 +1123,10 @@ describe("BoardCard", () => {
 					<BoardCard
 						card={createCard({ id: "board", title: "On the board", agentId: "codex" })}
 						columnId="review"
-						index={0}
-						rich
+						layout="board"
 					/>
-					<BoardCard card={createCard({ id: "sidebar", agentId: "codex" })} columnId="in_progress" index={1} />
-					<BoardCard
-						card={createCard({ id: "trash", agentId: "codex" })}
-						columnId="trash"
-						index={2}
-						draggable={false}
-					/>
+					<BoardCard card={createCard({ id: "sidebar", agentId: "codex" })} columnId="in_progress" />
+					<BoardCard card={createCard({ id: "trash", agentId: "codex" })} columnId="trash" layout="board" />
 				</Providers>,
 			),
 		);
@@ -1110,7 +1154,6 @@ describe("BoardCard", () => {
 				<Providers>
 					<BoardCard
 						card={createCard()}
-						index={0}
 						columnId="in_progress"
 						sessionSummary={createSummary("running", {
 							agentId: "codex",

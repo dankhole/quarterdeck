@@ -27,6 +27,7 @@ import { desktopApplicationBundleId } from "../../src/desktop-install/receipt.js
 import { type DesktopLaunchAppIdentity, readDesktopLaunchRequest } from "../../src/shared/desktop-launch-contract.js";
 import { desktopAppRoot } from "./app-layout.js";
 import { DesktopCompareWindows } from "./compare-windows.js";
+import { installDesktopAppearance } from "./desktop-appearance.js";
 import { createDesktopDiagnostics, type DesktopDiagnostics } from "./desktop-diagnostics.js";
 import { DesktopDialogs } from "./desktop-dialogs.js";
 import { DesktopHostEffectDispatcher } from "./desktop-host-effects.js";
@@ -843,6 +844,12 @@ async function launchDesktop(
 	const partition = desktopPartition(launch.stateHome);
 	const desktopSession = session.fromPartition(partition);
 	installRendererAdmission(desktopSession, rendererRegistry.get, selection);
+	const appearance = installDesktopAppearance({
+		ipc: ipcMain,
+		userDataPath: launch.userDataPath,
+		registry: rendererRegistry,
+		getGeneration: () => selection.get()?.generation ?? null,
+	});
 	compareWindows = new DesktopCompareWindows({
 		ipc: ipcMain,
 		registry: rendererRegistry,
@@ -872,6 +879,7 @@ async function launchDesktop(
 						bootstrap: selection.bootstrap(sender.generation),
 						documentId: sender.documentId,
 						macWindowFullscreen: sender.getMacWindowFullscreen?.(),
+						classicStyle: appearance.getClassicStyle(),
 						...(sender.role === "compare" ? { role: "compare" } : {}),
 					}
 				: null;
@@ -912,7 +920,7 @@ async function launchDesktop(
 			preloadPath: join(import.meta.dirname, "preload.cjs"),
 			isSynthetic: launch.synthetic,
 			showWindow: showWindow && !documentLaunch,
-			macInsetTitleBar: true,
+			macInsetTitleBar: !appearance.getClassicStyle(),
 			...(launcher && {
 				windowsAppDetails: {
 					appId: desktopApplicationBundleId,
@@ -1129,6 +1137,7 @@ async function launchDesktop(
 		disposeEnvironmentIpc();
 		commands?.dispose();
 		disposeDraftSave();
+		appearance.dispose();
 		hostEffects.dispose();
 		notifications?.stop();
 		void diagnostics?.close();

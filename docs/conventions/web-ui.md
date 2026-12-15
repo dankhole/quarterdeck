@@ -46,7 +46,7 @@ The values below are for the original Quarterdeck palette. Use the semantic name
 
 - Use Radix directly for headless behavior: `@radix-ui/react-popover`, `@radix-ui/react-dropdown-menu`, `@radix-ui/react-checkbox`, `@radix-ui/react-switch`, `@radix-ui/react-collapsible`, `@radix-ui/react-select`.
 - Style Radix components with Tailwind classes. Use `data-[state=checked]:` for state-driven styling.
-- **Radix AlertDialog `onOpenChange` gotcha**: When using a controlled AlertDialog (`open` + `onOpenChange`), Both confirm and cancel paths can invoke `onOpenChange(false)`; that callback alone does not distinguish the accepted action from cancellation. This means if `onOpenChange` routes to a cancel handler, it will also fire after confirm. The confirm handler updates state via `setState` (async), so the cancel handler's closure still sees the old state. Fix: use a `useRef` flag — set it synchronously in the confirm handler, check it in the cancel handler, skip the revert if set. See `trashWarningConfirmedRef` in `hooks/board/use-trash-workflow.ts` for the reference pattern. This applies to any controlled AlertDialog where confirm and cancel have different side effects.
+- **Radix AlertDialog `onOpenChange` gotcha**: When using a controlled AlertDialog (`open` + `onOpenChange`), Both confirm and cancel paths can invoke `onOpenChange(false)`; that callback alone does not distinguish the accepted action from cancellation. This means if `onOpenChange` routes to a cancel handler, it will also fire after confirm. The confirm handler updates state via `setState` (async), so the cancel handler's closure still sees the old state. Fix: use a `useRef` flag — set it synchronously in the confirm handler, check it in the cancel handler, skip the revert if set. This applies to any controlled AlertDialog where confirm and cancel have different side effects.
 - **Radix `asChild` requires `forwardRef` + rest props**: Any component passed as a child of a Radix `asChild` trigger (Popover.Trigger, Dialog.Trigger, DropdownMenu.Trigger, etc.) **must** use `React.forwardRef` and spread `...rest` props onto its root DOM element. Radix's internal `Slot` uses `cloneElement` to inject `onClick`, `aria-expanded`, `data-state`, and a `ref` — if the component doesn't forward these, the trigger renders visually but never opens. No error or warning is emitted. See `BranchPillTrigger` in `branch-selector-popover.tsx` for the correct pattern.
 
 ## Confirmations
@@ -71,7 +71,7 @@ Prefer existing `react-use` hooks through `@/utils/react-use` when applicable. K
 Hooks live in `src/hooks/` organized by domain. Every hook belongs to a domain subdirectory — the `src/hooks/` root is not a dumping ground for flat files. Current domains:
 
 - `hooks/app/` — app-wide wiring (hotkeys, side effects, action models, layout resize)
-- `hooks/board/` — task lifecycle, board state, drag-and-drop, trash workflow
+- `hooks/board/` — task lifecycle, board state, trash workflow
 - `hooks/diagnostics/` — unified flight-recorder panel, filters, snapshots, and bounded capture controls
 - `hooks/debug/` — explicitly enabled developer-only tooling; do not add a second logging or diagnostic buffer here
 - `hooks/git/` — branch operations, diffs, conflict resolution, commit panel

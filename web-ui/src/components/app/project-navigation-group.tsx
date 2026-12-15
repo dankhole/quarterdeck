@@ -7,6 +7,7 @@ import { resolveProjectNavigationTaskCounts } from "@/components/app/project-nav
 import { cn } from "@/components/ui/cn";
 import { type ProjectSection, UNGROUPED } from "@/hooks/project/project-groups";
 import { useCardListDisplay } from "@/theme/card-list-display";
+import { useClassicStyle } from "@/theme/classic-style";
 
 export const projectMenuItemClass =
 	"rounded-sm px-2 py-1.5 text-[13px] cursor-pointer outline-none data-[highlighted]:bg-surface-3 data-[disabled]:opacity-40 data-[disabled]:pointer-events-none";
@@ -39,7 +40,8 @@ export function ProjectNavigationGroup({
 }) {
 	const activityId = useId();
 	const { projectActivityPlacement } = useCardListDisplay();
-	const activityBelow = collapsed && projectActivityPlacement === "below";
+	const classic = useClassicStyle();
+	const activityBelow = collapsed && (classic || projectActivityPlacement === "below");
 	const ungrouped = section.id === UNGROUPED;
 	const drag = useDraggable({ id: `group:${section.id}`, disabled: disabled || ungrouped });
 	const drop = useDroppable({ id: `section:${section.id}` });
@@ -117,7 +119,7 @@ export function ProjectNavigationGroup({
 							aria-label={`Drag group ${section.name}`}
 							title={`Drag group ${section.name}`}
 							disabled={disabled}
-							className="grid size-6 shrink-0 cursor-grab touch-none place-items-center rounded-md text-text-secondary hover:bg-surface-4 hover:text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus disabled:cursor-default"
+							className="kb-project-section-grip grid size-6 shrink-0 cursor-grab touch-none place-items-center rounded-md text-text-secondary hover:bg-surface-4 hover:text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus disabled:cursor-default"
 						>
 							<GripVertical size={14} aria-hidden="true" />
 						</button>

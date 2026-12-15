@@ -1,82 +1,75 @@
-import { act, useState } from "react";
+import { act, useEffect, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { BoardCard, BoardColumnId, BoardData } from "@/types";
+import type { UseTaskLifecycleOperationsResult } from "@/hooks/board/use-task-lifecycle-operations";
+import { findCardSelection } from "@/state/board-state";
+import type { BoardCard, BoardData } from "@/types";
 
 import { type UseTrashWorkflowResult, useTrashWorkflow } from "./use-trash-workflow";
 
-type RequestMoveTaskToTrash = (
-	taskId: string,
-	fromColumnId: BoardColumnId,
-	options?: { optimisticMoveApplied?: boolean; skipWorkingChangeWarning?: boolean },
-) => Promise<void>;
+const getTaskWorktreeSnapshot = vi.hoisted(() => vi.fn<() => { changedFiles: number | null } | null>());
+vi.mock("@/stores/project-metadata-store", () => ({
+	clearTaskWorktreeInfo: vi.fn(),
+	getTaskWorktreeInfo: () => null,
+	getTaskWorktreeSnapshot,
+}));
 
 interface HookSnapshot {
 	actions: UseTrashWorkflowResult;
 	board: BoardData;
+	selectedTaskId: string | null;
 }
 
 function requireSnapshot(snapshot: HookSnapshot | null): HookSnapshot {
-	if (!snapshot) {
-		throw new Error("Expected a hook snapshot.");
-	}
+	if (!snapshot) throw new Error("Expected a hook snapshot.");
 	return snapshot;
 }
 
 const task: BoardCard = {
 	id: "task-1",
-	title: "Review task",
+	title: "Selected task",
 	prompt: "Review the implementation",
 	baseRef: "main",
 	createdAt: 1,
 	updatedAt: 1,
 };
+const nextTask: BoardCard = { ...task, id: "task-2", title: "Next task", createdAt: 2, updatedAt: 2 };
 
-function createBoard(taskColumnId: "review" | "trash" = "review"): BoardData {
+function createBoard(taskColumnId: "in_progress" | "review", card = task): BoardData {
 	return {
 		columns: [
-			{ id: "in_progress", title: "In Progress", cards: [] },
-			{ id: "review", title: "Review", cards: taskColumnId === "review" ? [task] : [] },
-			{ id: "trash", title: "Trash", cards: taskColumnId === "trash" ? [task] : [] },
+			{ id: "in_progress", title: "In Progress", cards: taskColumnId === "in_progress" ? [card] : [] },
+			{ id: "review", title: "Review", cards: taskColumnId === "review" ? [card, nextTask] : [nextTask] },
+			{ id: "trash", title: "Trash", cards: [] },
 		],
 	};
 }
 
 function HookHarness({
-	initialBoard,
-	requestMoveTaskToTrash,
-	requestMoveTaskToTrashWithAnimation,
-	confirmMoveTaskToTrash,
+	authoritativeBoard,
+	executeTaskLifecycle,
 	onSnapshot,
 }: {
-	initialBoard: BoardData;
-	requestMoveTaskToTrash: RequestMoveTaskToTrash;
-	requestMoveTaskToTrashWithAnimation: RequestMoveTaskToTrash;
-	confirmMoveTaskToTrash: (task: BoardCard, currentBoard?: BoardData) => Promise<void>;
+	authoritativeBoard: BoardData;
+	executeTaskLifecycle: UseTaskLifecycleOperationsResult["executeTaskLifecycle"];
 	onSnapshot: (snapshot: HookSnapshot) => void;
 }): null {
-	const [board, setBoard] = useState(initialBoard);
+	const [board, setBoard] = useState(authoritativeBoard);
 	const [selectedTaskId, setSelectedTaskId] = useState<string | null>(task.id);
 	const [, setIsClearTrashDialogOpen] = useState(false);
+	useEffect(() => setBoard(authoritativeBoard), [authoritativeBoard]);
 
 	const actions = useTrashWorkflow({
 		clearTrash: async () => null,
 		board,
 		presentLifecycleBoard: setBoard,
-		selectedCard: { card: task, column: { id: "review" } },
-		selectedTaskId,
 		setSelectedTaskId,
 		setIsClearTrashDialogOpen,
-		executeTaskLifecycle: async () => null,
-		resumeTaskFromTrash: async () => {},
-		tryProgrammaticCardMove: () => "unavailable",
-		requestMoveTaskToTrash,
-		requestMoveTaskToTrashWithAnimation,
-		confirmMoveTaskToTrash,
+		executeTaskLifecycle,
 	});
 
-	onSnapshot({ actions, board });
+	useEffect(() => onSnapshot({ actions, board, selectedTaskId }), [actions, board, onSnapshot, selectedTaskId]);
 	return null;
 }
 
@@ -86,6 +79,7 @@ describe("useTrashWorkflow", () => {
 	let previousActEnvironment: boolean | undefined;
 
 	beforeEach(() => {
+		getTaskWorktreeSnapshot.mockReset().mockReturnValue(null);
 		previousActEnvironment = (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean })
 			.IS_REACT_ACT_ENVIRONMENT;
 		(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -95,9 +89,7 @@ describe("useTrashWorkflow", () => {
 	});
 
 	afterEach(() => {
-		act(() => {
-			root.unmount();
-		});
+		act(() => root.unmount());
 		container.remove();
 		if (previousActEnvironment === undefined) {
 			delete (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
@@ -107,122 +99,88 @@ describe("useTrashWorkflow", () => {
 		}
 	});
 
-	it("keeps a clicked review task in place until confirmation, then starts the existing trash move", async () => {
-		let snapshot: HookSnapshot | null = null;
-		const requestMoveTaskToTrashWithAnimation = vi.fn<RequestMoveTaskToTrash>(async () => {});
-		const confirmMoveTaskToTrash = vi.fn(async () => {});
-		const requestMoveTaskToTrash = vi.fn<RequestMoveTaskToTrash>(async (_taskId, fromColumnId) => {
-			if (!snapshot) {
-				throw new Error("Expected a hook snapshot.");
-			}
-			snapshot.actions.setTrashWarningState({
-				open: true,
-				warning: {
-					taskTitle: task.title ?? task.prompt,
-					fileCount: 0,
-					worktreeInfo: null,
-					isNonIsolated: false,
-				},
-				card: task,
-				fromColumnId,
-				optimisticMoveApplied: false,
+	it.each(["review", "in_progress"] as const)(
+		"confirms Trash from %s without moving the task before acceptance",
+		async (sourceColumnId) => {
+			let snapshot: HookSnapshot | null = null;
+			let completeLifecycle = () => {};
+			const lifecycle = new Promise<null>((resolve) => {
+				completeLifecycle = () => resolve(null);
 			});
-		});
+			const executeTaskLifecycle = vi.fn(() => lifecycle);
+			await act(async () => {
+				root.render(
+					<HookHarness
+						authoritativeBoard={createBoard(sourceColumnId)}
+						executeTaskLifecycle={executeTaskLifecycle}
+						onSnapshot={(next) => {
+							snapshot = next;
+						}}
+					/>,
+				);
+			});
 
-		await act(async () => {
+			await act(async () => requireSnapshot(snapshot).actions.handleMoveReviewCardToTrash(task.id));
+			const warning = requireSnapshot(snapshot);
+			expect(warning.actions.trashWarningState).toMatchObject({ open: true, warning: { fileCount: 0 } });
+			expect(findCardSelection(warning.board, task.id)?.column.id).toBe(sourceColumnId);
+			expect(warning.selectedTaskId).toBe(task.id);
+			expect(executeTaskLifecycle).not.toHaveBeenCalled();
+
+			await act(async () => warning.actions.handleCancelTrashWarning());
+			const cancelled = requireSnapshot(snapshot);
+			expect(cancelled.actions.trashWarningState.open).toBe(false);
+			expect(cancelled.board).toBe(warning.board);
+			expect(executeTaskLifecycle).not.toHaveBeenCalled();
+
+			getTaskWorktreeSnapshot.mockReturnValue({ changedFiles: 3 });
+			await act(async () => cancelled.actions.handleMoveReviewCardToTrash(task.id));
+			const confirmed = requireSnapshot(snapshot);
+			expect(confirmed.actions.trashWarningState.warning?.fileCount).toBe(3);
+			await act(async () => {
+				confirmed.actions.handleConfirmTrashWarning();
+				confirmed.actions.handleConfirmTrashWarning();
+				// The dialog also fires onOpenChange(false) after confirmation.
+				confirmed.actions.handleCancelTrashWarning();
+			});
+
+			expect(executeTaskLifecycle).toHaveBeenCalledExactlyOnceWith({
+				kind: "trash",
+				taskId: task.id,
+				taskCreatedAt: task.createdAt,
+				sourceColumnId,
+			});
+			const pending = requireSnapshot(snapshot);
+			expect(pending.actions.trashWarningState.open).toBe(false);
+			expect(pending.actions.moveToTrashLoadingById[task.id]).toBe(true);
+			expect(findCardSelection(pending.board, task.id)?.column.id).toBe("trash");
+			expect(pending.selectedTaskId).toBe(nextTask.id);
+
+			await act(async () => completeLifecycle());
+			expect(requireSnapshot(snapshot).actions.moveToTrashLoadingById[task.id]).toBeUndefined();
+		},
+	);
+
+	it("does not trash a replacement card with the same ID after confirmation opens", async () => {
+		let snapshot: HookSnapshot | null = null;
+		const executeTaskLifecycle = vi.fn(async () => null);
+		const render = (board: BoardData) =>
 			root.render(
 				<HookHarness
-					initialBoard={createBoard()}
-					requestMoveTaskToTrash={requestMoveTaskToTrash}
-					requestMoveTaskToTrashWithAnimation={requestMoveTaskToTrashWithAnimation}
-					confirmMoveTaskToTrash={confirmMoveTaskToTrash}
-					onSnapshot={(nextSnapshot) => {
-						snapshot = nextSnapshot;
+					authoritativeBoard={board}
+					executeTaskLifecycle={executeTaskLifecycle}
+					onSnapshot={(next) => {
+						snapshot = next;
 					}}
 				/>,
 			);
-		});
+		await act(async () => render(createBoard("review")));
+		await act(async () => requireSnapshot(snapshot).actions.handleMoveReviewCardToTrash(task.id));
+		const replacement = { ...task, createdAt: 3, updatedAt: 3 };
+		await act(async () => render(createBoard("review", replacement)));
+		await act(async () => requireSnapshot(snapshot).actions.handleConfirmTrashWarning());
 
-		await act(async () => {
-			requireSnapshot(snapshot).actions.handleMoveReviewCardToTrash(task.id);
-			await Promise.resolve();
-		});
-
-		const warningSnapshot = requireSnapshot(snapshot);
-		expect(requestMoveTaskToTrash).toHaveBeenCalledWith(task.id, "review");
-		expect(requestMoveTaskToTrashWithAnimation).not.toHaveBeenCalled();
-		expect(confirmMoveTaskToTrash).not.toHaveBeenCalled();
-		expect(warningSnapshot.actions.trashWarningState.open).toBe(true);
-		expect(warningSnapshot.board.columns.find((column) => column.id === "review")?.cards).toEqual([task]);
-		expect(warningSnapshot.board.columns.find((column) => column.id === "trash")?.cards).toEqual([]);
-
-		await act(async () => {
-			warningSnapshot.actions.handleCancelTrashWarning();
-		});
-
-		const cancelledSnapshot = requireSnapshot(snapshot);
-		expect(cancelledSnapshot.actions.trashWarningState.open).toBe(false);
-		expect(cancelledSnapshot.board.columns.find((column) => column.id === "review")?.cards).toEqual([task]);
-		expect(cancelledSnapshot.board.columns.find((column) => column.id === "trash")?.cards).toEqual([]);
-		expect(requestMoveTaskToTrashWithAnimation).not.toHaveBeenCalled();
-		expect(confirmMoveTaskToTrash).not.toHaveBeenCalled();
-
-		await act(async () => {
-			cancelledSnapshot.actions.handleMoveReviewCardToTrash(task.id);
-			await Promise.resolve();
-		});
-
-		const confirmedWarningSnapshot = requireSnapshot(snapshot);
-		await act(async () => {
-			confirmedWarningSnapshot.actions.handleConfirmTrashWarning();
-			await Promise.resolve();
-		});
-
-		expect(requestMoveTaskToTrash).toHaveBeenCalledTimes(2);
-		expect(requestMoveTaskToTrashWithAnimation).toHaveBeenCalledWith(task.id, "review", {
-			skipWorkingChangeWarning: true,
-		});
-		expect(confirmMoveTaskToTrash).not.toHaveBeenCalled();
-		expect(requireSnapshot(snapshot).actions.trashWarningState.open).toBe(false);
-	});
-
-	it("keeps the existing finalize path for drag moves that are already optimistic", async () => {
-		let snapshot: HookSnapshot | null = null;
-		const requestMoveTaskToTrash = vi.fn<RequestMoveTaskToTrash>(async () => {});
-		const requestMoveTaskToTrashWithAnimation = vi.fn<RequestMoveTaskToTrash>(async () => {});
-		const confirmMoveTaskToTrash = vi.fn(async () => {});
-
-		await act(async () => {
-			root.render(
-				<HookHarness
-					initialBoard={createBoard("trash")}
-					requestMoveTaskToTrash={requestMoveTaskToTrash}
-					requestMoveTaskToTrashWithAnimation={requestMoveTaskToTrashWithAnimation}
-					confirmMoveTaskToTrash={confirmMoveTaskToTrash}
-					onSnapshot={(nextSnapshot) => {
-						snapshot = nextSnapshot;
-					}}
-				/>,
-			);
-		});
-
-		await act(async () => {
-			requireSnapshot(snapshot).actions.setTrashWarningState({
-				open: true,
-				warning: null,
-				card: task,
-				fromColumnId: "review",
-				optimisticMoveApplied: true,
-			});
-		});
-
-		const warningSnapshot = requireSnapshot(snapshot);
-		await act(async () => {
-			warningSnapshot.actions.handleConfirmTrashWarning();
-			await Promise.resolve();
-		});
-
-		expect(confirmMoveTaskToTrash).toHaveBeenCalledWith(task, undefined, "review");
-		expect(requestMoveTaskToTrashWithAnimation).not.toHaveBeenCalled();
+		expect(executeTaskLifecycle).not.toHaveBeenCalled();
+		expect(findCardSelection(requireSnapshot(snapshot).board, task.id)?.card).toBe(replacement);
 	});
 });

@@ -1,40 +1,35 @@
-import type { DropResult } from "@hello-pangea/dnd";
 import { hasTaskSessionEvidence, sessionSummaryMatchesTask } from "@runtime-contract";
 import type { Dispatch, SetStateAction } from "react";
 import { useCallback, useEffect } from "react";
 
-import type { TaskTrashWarningViewModel } from "@/components/task";
-import { useBoardDragHandler } from "@/hooks/board/use-board-drag-handler";
-import { useProgrammaticCardMoves } from "@/hooks/board/use-programmatic-card-moves";
-import {
-	shouldWarnForNonIsolatedResume,
-	showNonIsolatedResumeWarning,
-	useTaskLifecycle,
-} from "@/hooks/board/use-task-lifecycle";
+import { showAppToast } from "@/components/app-toaster";
 import type { UseTaskLifecycleOperationsResult } from "@/hooks/board/use-task-lifecycle-operations";
-import { useTaskTrashActions } from "@/hooks/board/use-task-trash-actions";
 import { type HardDeleteDialogState, type TrashWarningState, useTrashWorkflow } from "@/hooks/board/use-trash-workflow";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
 import { findCardSelection } from "@/state/board-state";
-import type { BoardCard, BoardColumnId, BoardData } from "@/types";
-import { createClientLogger } from "@/utils/client-logger";
+import type { BoardData } from "@/types";
 
-const log = createClientLogger("board-interactions");
+export function shouldWarnForNonIsolatedResume(
+	agentId: string | null | undefined,
+	resumeSessionId: string | null | undefined,
+): boolean {
+	return !agentId || !resumeSessionId;
+}
 
-interface SelectedBoardCard {
-	card: BoardCard;
-	column: {
-		id: BoardColumnId;
-	};
+function showNonIsolatedResumeWarning(): void {
+	showAppToast({
+		intent: "warning",
+		icon: "info-sign",
+		message:
+			"Non-isolated tasks resume the most recent agent session in this repo. If other agents have run here, this may not be the original conversation.",
+		timeout: 9000,
+	});
 }
 
 interface UseBoardInteractionsInput {
 	board: BoardData;
-	setBoard: Dispatch<SetStateAction<BoardData>>;
 	presentLifecycleBoard: Dispatch<SetStateAction<BoardData>>;
 	sessions: Record<string, RuntimeTaskSessionSummary>;
-	selectedCard: SelectedBoardCard | null;
-	selectedTaskId: string | null;
 	currentProjectId: string | null;
 	setSelectedTaskId: Dispatch<SetStateAction<string | null>>;
 	setIsClearTrashDialogOpen: Dispatch<SetStateAction<boolean>>;
@@ -44,16 +39,8 @@ interface UseBoardInteractionsInput {
 }
 
 export interface UseBoardInteractionsResult {
-	handleProgrammaticCardMoveReady: ReturnType<typeof useProgrammaticCardMoves>["handleProgrammaticCardMoveReady"];
-	confirmMoveTaskToTrash: (
-		task: BoardCard,
-		currentBoard?: BoardData,
-		sourceColumnId?: Exclude<BoardColumnId, "trash">,
-	) => Promise<void>;
-	handleDragEnd: (result: DropResult, options?: { selectDroppedTask?: boolean }) => void;
 	handleStartTask: (taskId: string) => void;
 	handleCardSelect: (taskId: string) => void;
-	handleMoveToTrash: () => void;
 	handleMoveReviewCardToTrash: (taskId: string) => void;
 	handleRestoreTaskFromTrash: (taskId: string) => void;
 	handleHardDeleteTrashTask: (taskId: string) => void;
@@ -72,11 +59,8 @@ export interface UseBoardInteractionsResult {
 
 export function useBoardInteractions({
 	board,
-	setBoard,
 	presentLifecycleBoard,
 	sessions,
-	selectedCard,
-	selectedTaskId,
 	currentProjectId,
 	setSelectedTaskId,
 	setIsClearTrashDialogOpen,
@@ -84,52 +68,12 @@ export function useBoardInteractions({
 	clearTrash,
 	executeTaskLifecycle,
 }: UseBoardInteractionsInput): UseBoardInteractionsResult {
-	const {
-		handleProgrammaticCardMoveReady,
-		setRequestMoveTaskToTrashHandler,
-		tryProgrammaticCardMove,
-		consumeProgrammaticCardMove,
-		resolvePendingProgrammaticTrashMove,
-		resetProgrammaticCardMoves,
-		requestMoveTaskToTrashWithAnimation,
-	} = useProgrammaticCardMoves();
-
-	// ── Core lifecycle operations ────────────────────────────────────────
-	const { resumeTaskFromTrash } = useTaskLifecycle({ executeTaskLifecycle });
-
-	// ── Trash actions ───
-	const { confirmMoveTaskToTrash, requestMoveTaskToTrash } = useTaskTrashActions({
-		board,
-		presentLifecycleBoard,
-		setSelectedTaskId,
-		executeTaskLifecycle,
-		onRequestTrashConfirmation: (
-			viewModel: TaskTrashWarningViewModel,
-			card: BoardCard,
-			fromColumnId: BoardColumnId,
-			optimisticMoveApplied: boolean,
-		) => {
-			log.debug("showing trash warning dialog", {
-				cardId: card.id,
-				fileCount: viewModel.fileCount,
-				fromColumnId,
-				optimisticMoveApplied,
-			});
-			setTrashWarningState({ open: true, warning: viewModel, card, fromColumnId, optimisticMoveApplied });
-		},
-	});
-
-	useEffect(() => {
-		setRequestMoveTaskToTrashHandler(requestMoveTaskToTrash);
-	}, [requestMoveTaskToTrash, setRequestMoveTaskToTrashHandler]);
-
 	// ── Trash workflow (dialogs, loading, clear, hard delete) ────────────
 	const {
 		moveToTrashLoadingById,
 		trashTaskCount,
 		trashWarningState,
 		hardDeleteDialogState,
-		handleMoveToTrash,
 		handleMoveReviewCardToTrash,
 		handleRestoreTaskFromTrash,
 		handleHardDeleteTrashTask,
@@ -139,34 +83,14 @@ export function useBoardInteractions({
 		handleConfirmClearTrash,
 		handleCancelTrashWarning,
 		handleConfirmTrashWarning,
-		setTrashWarningState,
 		resetTrashWorkflowState,
 	} = useTrashWorkflow({
 		board,
 		presentLifecycleBoard,
-		selectedCard,
-		selectedTaskId,
 		setSelectedTaskId,
 		setIsClearTrashDialogOpen,
 		clearTrash,
 		executeTaskLifecycle,
-		resumeTaskFromTrash,
-		tryProgrammaticCardMove,
-		requestMoveTaskToTrash,
-		requestMoveTaskToTrashWithAnimation,
-		confirmMoveTaskToTrash,
-	});
-
-	// ── Drag and drop ────────────────────────────────────────────────────
-	const { handleDragEnd } = useBoardDragHandler({
-		board,
-		setBoard,
-		presentLifecycleBoard,
-		setSelectedTaskId,
-		resumeTaskFromTrash,
-		consumeProgrammaticCardMove,
-		requestMoveTaskToTrash,
-		resolvePendingProgrammaticTrashMove,
 	});
 
 	// ── Remaining small handlers ─────────────────────────────────────────
@@ -227,16 +151,11 @@ export function useBoardInteractions({
 	// ── Reset on project change ──────────────────────────────────────────
 	useEffect(() => {
 		resetTrashWorkflowState();
-		resetProgrammaticCardMoves();
-	}, [currentProjectId, resetProgrammaticCardMoves, resetTrashWorkflowState]);
+	}, [currentProjectId, resetTrashWorkflowState]);
 
 	return {
-		handleProgrammaticCardMoveReady,
-		confirmMoveTaskToTrash,
-		handleDragEnd,
 		handleStartTask,
 		handleCardSelect,
-		handleMoveToTrash,
 		handleMoveReviewCardToTrash,
 		handleRestoreTaskFromTrash,
 		handleHardDeleteTrashTask,

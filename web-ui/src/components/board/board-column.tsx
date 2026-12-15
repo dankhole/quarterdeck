@@ -1,9 +1,6 @@
-import { useDroppable } from "@dnd-kit/core";
-import { rectSortingStrategy, SortableContext } from "@dnd-kit/sortable";
 import { ChevronRight, Trash2 } from "lucide-react";
-import { Fragment, type ReactNode, useCallback, useState } from "react";
+import { type ReactNode, useCallback, useState } from "react";
 import { BoardCard } from "@/components/board/board-card";
-import { SortableBoardCard } from "@/components/board/sortable-board-card";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import { ColumnIndicator } from "@/components/ui/column-indicator";
@@ -12,9 +9,8 @@ import { useCurrentProjectUnreadReviews } from "@/providers/all-tasks-provider";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
 import type { BoardReplyScope } from "@/state/board-reply-drafts";
 import { useReactiveCardState, useStableCardActions } from "@/state/card-actions-context";
-import { isCardDropDisabled } from "@/state/drag-rules";
 import { sortColumnCards } from "@/state/sort-column-cards";
-import type { BoardCard as BoardCardModel, BoardColumnId, BoardColumn as BoardColumnModel } from "@/types";
+import type { BoardCard as BoardCardModel, BoardColumn as BoardColumnModel } from "@/types";
 
 export function BoardColumn({
 	column,
@@ -26,8 +22,7 @@ export function BoardColumn({
 	editingTaskId,
 	inlineTaskEditor,
 	onEditTask,
-	onCardClick,
-	activeDragSourceColumnId,
+	onCardSelect,
 }: {
 	column: BoardColumnModel;
 	readOnly?: boolean;
@@ -38,8 +33,7 @@ export function BoardColumn({
 	editingTaskId?: string | null;
 	inlineTaskEditor?: ReactNode;
 	onEditTask?: (card: BoardCardModel) => void;
-	onCardClick?: (card: BoardCardModel) => void;
-	activeDragSourceColumnId?: BoardColumnId | null;
+	onCardSelect?: (taskId: string) => void;
 }): React.ReactElement {
 	const {
 		onStartTask,
@@ -54,26 +48,12 @@ export function BoardColumn({
 	const unreadReviews = useCurrentProjectUnreadReviews();
 	const { moveToTrashLoadingById } = useReactiveCardState();
 	const canClearTrash = !readOnly && column.id === "trash" && onClearTrash;
-	const isDropDisabled = readOnly || isCardDropDisabled(column.id, activeDragSourceColumnId ?? null);
 	const [trashOpen, setTrashOpen] = useState(false);
 	const isTrash = column.id === "trash";
 	const title = column.id === "in_progress" ? "In progress" : column.title;
 	const open = !isTrash || trashOpen;
-	const { setNodeRef, isOver } = useDroppable({ id: column.id, disabled: isDropDisabled });
 	const cards = sortColumnCards(column.cards, column.id);
 
-	// One stable callback per column, not one per card: the id-taking signature
-	// lets every card in the column share the same function reference across
-	// renders (looked up by id on click), instead of each card receiving a
-	// fresh inline closure that would defeat memo(BoardCard) on every render.
-	const handleCardClick = useCallback(
-		(taskId: string) => {
-			const card = column.cards.find((candidate) => candidate.id === taskId);
-			if (!card) return;
-			onCardClick?.(card);
-		},
-		[column.cards, onCardClick],
-	);
 	const handleEditTask = useCallback(
 		(taskId: string) => {
 			const card = column.cards.find((candidate) => candidate.id === taskId);
@@ -84,16 +64,11 @@ export function BoardColumn({
 
 	return (
 		<section
-			ref={setNodeRef}
 			data-column-id={column.id}
 			aria-label={column.title}
-			className={cn(
-				"min-w-0",
-				isTrash && "border-t border-border pt-1",
-				isOver && "rounded-lg bg-accent/5 ring-1 ring-accent",
-			)}
+			className={cn("min-w-0", isTrash && "border-t border-border pt-1")}
 		>
-			<div className={cn("flex items-center gap-2", isTrash ? "min-h-[42px]" : "mb-2.5")}>
+			<div className={cn("flex items-center gap-2", isTrash ? "min-h-[42px]" : "kb-board-section-heading mb-2.5")}>
 				{isTrash ? (
 					<button
 						type="button"
@@ -133,57 +108,40 @@ export function BoardColumn({
 				) : null}
 			</div>
 			{open ? (
-				<SortableContext
-					items={cards.filter((card) => readOnly || card.id !== editingTaskId).map((card) => card.id)}
-					strategy={rectSortingStrategy}
-				>
+				<>
 					<div
 						id={isTrash ? "board-trash-cards" : undefined}
 						className={cn("kb-board-grid", isTrash && "kb-board-trash-grid mt-1")}
 					>
-						{cards.map((card, index) => (
-							<Fragment key={card.id}>
+						{cards.map((card) => (
+							<div key={card.id} className="min-w-0">
 								{!readOnly && column.id === "review" && editingTaskId === card.id ? (
-									<div key={card.id} data-task-id={card.id} data-column-id={column.id}>
+									<div data-task-id={card.id} data-column-id={column.id}>
 										{inlineTaskEditor}
 									</div>
 								) : (
-									<SortableBoardCard
-										key={card.id}
-										id={card.id}
-										title={card.title || "task"}
-										dropDisabled={isDropDisabled}
-										dragDisabled={readOnly}
-									>
-										{(handle) => (
-											<BoardCard
-												key={card.id}
-												draggable={false}
-												readOnly={readOnly}
-												rich={column.id !== "trash"}
-												dragHandle={handle}
-												replyScope={replyScope}
-												card={card}
-												index={index}
-												columnId={column.id}
-												sessionSummary={taskSessions[card.id]}
-												unreadReview={unreadReviews?.get(card.id) === card.createdAt}
-												onStart={onStartTask}
-												onEdit={onEditTask ? handleEditTask : undefined}
-												onRestartSession={onRestartSessionTask}
-												onMoveToTrash={onMoveToTrashTask}
-												onRestoreFromTrash={onRestoreFromTrashTask}
-												onHardDelete={onHardDeleteTrashTask}
-												onRegenerateTitle={onRegenerateTitleTask}
-												onUpdateTitle={onUpdateTaskTitle}
-												onTogglePin={onTogglePinTask}
-												isMoveToTrashLoading={moveToTrashLoadingById[card.id] ?? false}
-												onClick={handleCardClick}
-											/>
-										)}
-									</SortableBoardCard>
+									<BoardCard
+										layout="board"
+										readOnly={readOnly}
+										replyScope={replyScope}
+										card={card}
+										columnId={column.id}
+										sessionSummary={taskSessions[card.id]}
+										unreadReview={unreadReviews?.get(card.id) === card.createdAt}
+										onStart={onStartTask}
+										onEdit={onEditTask ? handleEditTask : undefined}
+										onRestartSession={onRestartSessionTask}
+										onMoveToTrash={onMoveToTrashTask}
+										onRestoreFromTrash={onRestoreFromTrashTask}
+										onHardDelete={onHardDeleteTrashTask}
+										onRegenerateTitle={onRegenerateTitleTask}
+										onUpdateTitle={onUpdateTaskTitle}
+										onTogglePin={onTogglePinTask}
+										isMoveToTrashLoading={moveToTrashLoadingById[card.id] ?? false}
+										onClick={onCardSelect}
+									/>
 								)}
-							</Fragment>
+							</div>
 						))}
 					</div>
 					{cards.length === 0 ? (
@@ -201,7 +159,7 @@ export function BoardColumn({
 							)}
 						</p>
 					) : null}
-				</SortableContext>
+				</>
 			) : null}
 		</section>
 	);

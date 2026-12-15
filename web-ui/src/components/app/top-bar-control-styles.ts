@@ -5,7 +5,7 @@ export const topBarActionClass =
 	"shrink-0 whitespace-nowrap px-2.5 text-[13px] font-normal @max-[1000px]/top-bar:px-[7px] @max-[575px]/top-bar:size-7 @max-[575px]/top-bar:px-0 [&>svg]:shrink-0";
 // These controls also use the shared Button ghost variant, whose transparent fill otherwise wins.
 export const topBarControlFillClass = "bg-top-bar-control! hover:bg-top-bar-control-hover!";
-export const topBarOutlineActionClass = `${topBarActionClass} ${topBarControlFillClass} h-[30px] border-border! text-text-primary!`;
+export const topBarOutlineActionClass = `kb-top-bar-action ${topBarActionClass} ${topBarControlFillClass} h-[30px] border-border! text-text-primary!`;
 export const topBarSplitActionClass = `${topBarOutlineActionClass} max-w-28 rounded-r-none border-r-0`;
-export const topBarSplitMenuClass = `${topBarControlFillClass} h-[30px] min-w-6 shrink-0 aspect-auto! rounded-l-none border-border! px-[5px] text-top-bar-icon hover:border-border! hover:text-text-primary @max-[1000px]/top-bar:px-[3px]`;
+export const topBarSplitMenuClass = `kb-top-bar-action-menu ${topBarControlFillClass} h-[30px] min-w-6 shrink-0 aspect-auto! rounded-l-none border-border! px-[5px] text-top-bar-icon hover:border-border! hover:text-text-primary @max-[1000px]/top-bar:px-[3px]`;
 export const topBarActionLabelClass = "min-w-0 truncate @max-[575px]/top-bar:sr-only";

@@ -1,18 +1,27 @@
 import * as Collapsible from "@radix-ui/react-collapsible";
 import { ChevronRight } from "lucide-react";
-import { type ReactElement, useMemo } from "react";
-import { RestartSessionAction } from "@/components/board/board-card-actions";
+import { type ReactElement, useMemo, useState } from "react";
+import { EditTaskTitleAction, RestartSessionAction, stopCardActionEvent } from "@/components/board/board-card-actions";
 import { CompactTaskCard } from "@/components/board/compact-task-card";
 import { UncommittedChangesIndicator } from "@/components/board/uncommitted-changes-indicator";
+import { TaskIntegrationSummary } from "@/components/integrations/task-integration-summary";
 import { CreateTaskButton } from "@/components/task/create-task-button";
+import { InlineTitleEditor } from "@/components/task/inline-title-editor";
 import { ColumnIndicator } from "@/components/ui/column-indicator";
+import { useTitleActions } from "@/hooks/board/use-title-actions";
 import type { AllTasksColumnId, AllTasksEntry } from "@/hooks/inbox/all-tasks-projection";
 import { useAllTasksContext } from "@/providers/all-tasks-provider";
 import { useBoardContext } from "@/providers/board-provider";
 import { useProjectNavigationContext, useProjectSyncContext } from "@/providers/project-provider";
-import { getProjectMetadataProjectId, useTaskWorktreeSnapshotValue } from "@/stores/project-metadata-store";
+import {
+	getProjectMetadataProjectId,
+	getProjectPath,
+	useTaskWorktreeSnapshotValue,
+} from "@/stores/project-metadata-store";
+import { useClassicStyle } from "@/theme/classic-style";
 import type { BoardCard } from "@/types";
 import { getTaskAgentShortLabel } from "@/utils/task-agent-display";
+import { resolveTaskIdentity } from "@/utils/task-identity";
 
 const COLUMNS = [
 	{ id: "in_progress", label: "In progress" },
@@ -38,12 +47,36 @@ function AllTasksCard({
 	onOpenEntry: AllTasksPanelProps["onOpenEntry"];
 	onRestartEntry?: AllTasksPanelProps["onRestartEntry"];
 }): ReactElement {
+	const classic = useClassicStyle();
+	const [editingTitle, setEditingTitle] = useState(false);
+	// All tasks may show identical task IDs from different projects. Edit the row's project, not the open one.
+	const { handleUpdateTaskTitle } = useTitleActions({ currentProjectId: entry.projectId });
 	const activeCard = card?.createdAt === entry.taskCreatedAt ? card : undefined;
 	const snapshot = useTaskWorktreeSnapshotValue(activeCard?.id, activeCard?.baseRef);
-	const changedFiles =
-		!entry.projectUnavailable && getProjectMetadataProjectId() === entry.projectId
-			? snapshot?.changedFiles
-			: undefined;
+	const hasProjectMetadata = !entry.projectUnavailable && getProjectMetadataProjectId() === entry.projectId;
+	const changedFiles = hasProjectMetadata ? snapshot?.changedFiles : undefined;
+	const shared =
+		classic &&
+		activeCard &&
+		resolveTaskIdentity({
+			card: activeCard,
+			projectRootPath: hasProjectMetadata ? getProjectPath() : null,
+			worktreeSnapshot: hasProjectMetadata ? (snapshot ?? null) : null,
+			sessionSummary: null,
+		}).isAssignedShared;
+	if (editingTitle && !entry.projectUnavailable) {
+		return (
+			<div className="flex min-h-15 items-center rounded-lg border border-border bg-panel px-3">
+				<InlineTitleEditor
+					cardId={entry.taskId}
+					currentTitle={entry.title}
+					onSave={handleUpdateTaskTitle}
+					onClose={() => setEditingTitle(false)}
+					stopEvent={stopCardActionEvent}
+				/>
+			</div>
+		);
+	}
 	return (
 		<fieldset disabled={entry.projectUnavailable} className="min-w-0 disabled:opacity-60">
 			<CompactTaskCard
@@ -53,7 +86,17 @@ function AllTasksCard({
 				projectLabel={entry.projectName}
 				tintIdentity={{ id: entry.taskId, colorIndex: entry.colorIndex }}
 				agentLabel={entry.agentId ? getTaskAgentShortLabel(entry.agentId) : ""}
+				sharedLabel={shared ? "Running in shared checkout (not isolated)" : undefined}
 				selected={selected}
+				actions={!entry.projectUnavailable && <EditTaskTitleAction onClick={() => setEditingTitle(true)} />}
+				pinned={classic && activeCard?.pinned}
+				links={
+					classic &&
+					activeCard &&
+					(activeCard.pullRequestLink || activeCard.jiraLink) && (
+						<TaskIntegrationSummary card={activeCard} linkOnly />
+					)
+				}
 				restart={
 					entry.visual === "failed" &&
 					onRestartEntry && (
@@ -102,8 +145,8 @@ export function AllTasksPanel({ onOpenEntry, onRestartEntry, onCreateTask }: All
 			</div>
 			<div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 pt-1.5 pb-2">
 				{COLUMNS.map(({ id, label }) => (
-					<Collapsible.Root key={id} defaultOpen={id === "review"}>
-						<Collapsible.Trigger className="group flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-1.5 text-left text-[13px] font-semibold text-text-primary hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus">
+					<Collapsible.Root key={id} className="kb-task-sidebar-section" defaultOpen={id === "review"}>
+						<Collapsible.Trigger className="kb-task-sidebar-column-header group flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-1.5 text-left text-[13px] font-semibold text-text-primary hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus">
 							<ChevronRight
 								size={16}
 								aria-hidden="true"
@@ -117,7 +160,7 @@ export function AllTasksPanel({ onOpenEntry, onRestartEntry, onCreateTask }: All
 						</Collapsible.Trigger>
 						<Collapsible.Content>
 							{columns[id].length > 0 && (
-								<ul aria-label={`${label} tasks`} className="space-y-1.5 pt-0.5 pb-2.5">
+								<ul aria-label={`${label} tasks`} className="kb-task-sidebar-cards space-y-1.5 pt-0.5 pb-2.5">
 									{columns[id].map((entry) => {
 										const activeCard =
 											entry.projectId === currentProjectId ? activeCards.get(entry.taskId) : undefined;

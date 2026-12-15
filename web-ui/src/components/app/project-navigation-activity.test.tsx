@@ -29,14 +29,18 @@ describe("ProjectNavigationActivity review eye", () => {
 		);
 	const eye = () => container.querySelector('[data-task-status="review"]');
 
-	it("shows a grey eye with the review count only when the keep-seen setting is on", async () => {
+	it("shows a grey review count by default and keeps the unseen count when opted out", async () => {
 		await render(0);
-		expect(eye()).toBeNull();
-		await act(async () => {
-			setCardListDisplay("keepSeenReviewIcon", true);
-		});
 		expect(eye()?.classList.contains("text-text-secondary")).toBe(true);
 		expect(container.textContent).toContain("3");
+		await act(async () => {
+			setCardListDisplay("keepSeenTaskReviewIcon", true);
+		});
+		expect(eye()?.classList.contains("text-text-secondary")).toBe(true);
+		await act(async () => {
+			setCardListDisplay("keepSeenProjectReviewIcon", false);
+		});
+		expect(eye()).toBeNull();
 		await render(2);
 		expect(eye()?.classList.contains("text-text-secondary")).toBe(false);
 		expect(container.textContent).toContain("2");

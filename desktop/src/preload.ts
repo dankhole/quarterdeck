@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 import { type DesktopBootstrap, QUARTERDECK_DESKTOP_BRIDGE_VERSION } from "../../src/shared/desktop-bridge-contract.js";
 import { DESKTOP_BOOTSTRAP_CHANNEL, DESKTOP_WINDOW_FULLSCREEN_CHANNEL } from "./desktop-ipc-channels.js";
+import { createDesktopAppearanceBridge } from "./preload-appearance-bridge.js";
 import { createCompareDesktopBridge, createDesktopBridge, createDesktopCompareBridge } from "./preload-bridge.js";
 import { createDesktopEnvironmentBridge } from "./preload-environment-bridge.js";
 import { createDesktopUpdateBridge } from "./preload-update-bridge.js";
@@ -53,11 +54,18 @@ if (
 		typeof envelope.documentId === "string"
 	) {
 		const compare = "role" in envelope && envelope.role === "compare";
+		const bootstrap = envelope.bootstrap as DesktopBootstrap;
+		if ("classicStyle" in envelope && typeof envelope.classicStyle === "boolean") {
+			contextBridge.exposeInMainWorld(
+				"quarterdeckDesktopAppearance",
+				createDesktopAppearanceBridge(bootstrap, ipcRenderer, envelope.documentId, envelope.classicStyle, compare),
+			);
+		}
 		contextBridge.exposeInMainWorld(
 			"quarterdeckDesktop",
 			compare
-				? createCompareDesktopBridge(envelope.bootstrap as DesktopBootstrap)
-				: createDesktopBridge(envelope.bootstrap as DesktopBootstrap, ipcRenderer, envelope.documentId),
+				? createCompareDesktopBridge(bootstrap)
+				: createDesktopBridge(bootstrap, ipcRenderer, envelope.documentId),
 		);
 		if (!compare) {
 			if ("macWindowFullscreen" in envelope && typeof envelope.macWindowFullscreen === "boolean") {
@@ -65,15 +73,15 @@ if (
 			}
 			contextBridge.exposeInMainWorld(
 				"quarterdeckDesktopCompare",
-				createDesktopCompareBridge(envelope.bootstrap as DesktopBootstrap, ipcRenderer, envelope.documentId),
+				createDesktopCompareBridge(bootstrap, ipcRenderer, envelope.documentId),
 			);
 			contextBridge.exposeInMainWorld(
 				"quarterdeckDesktopEnvironment",
-				createDesktopEnvironmentBridge(envelope.bootstrap as DesktopBootstrap, ipcRenderer, envelope.documentId),
+				createDesktopEnvironmentBridge(bootstrap, ipcRenderer, envelope.documentId),
 			);
 			contextBridge.exposeInMainWorld(
 				"quarterdeckDesktopUpdates",
-				createDesktopUpdateBridge(envelope.bootstrap as DesktopBootstrap, ipcRenderer, envelope.documentId),
+				createDesktopUpdateBridge(bootstrap, ipcRenderer, envelope.documentId),
 			);
 		}
 	}

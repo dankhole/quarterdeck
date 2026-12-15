@@ -2,7 +2,9 @@ import { type ReactElement, useId, useState, useSyncExternalStore } from "react"
 import { SettingsSwitch } from "@/components/ui/settings-controls";
 import { getAppTheme, setAppTheme, subscribeAppTheme } from "@/theme/app-theme";
 import { setCardListDisplay, useCardListDisplay } from "@/theme/card-list-display";
+import { useClassicStyle } from "@/theme/classic-style";
 import { APP_THEMES } from "@/theme/theme-catalog";
+import { isMacPlatform } from "@/utils/platform";
 
 const CARD_LIST_OPTIONS = [
 	{
@@ -22,16 +24,20 @@ const CARD_LIST_OPTIONS = [
 		description: "Show an eye for unseen results on task cards and count them in Projects when status icons are on.",
 	},
 	{
-		id: "keepSeenReviewIcon",
-		label: "Keep a grey eye after viewing",
+		id: "keepSeenTaskReviewIcon",
+		label: "Keep a grey eye on task cards",
+		description: "After you view a result, keep a grey eye on its task card in Board, Tasks, and All tasks.",
+	},
+	{
+		id: "keepSeenProjectReviewIcon",
+		label: "Keep a grey eye on project cards",
 		description:
-			"After you view a result, keep a grey eye on its card and project instead of hiding it. It turns green again for new results.",
+			"In the default style, show a grey review count on project cards and collapsed groups when there are no new results.",
 	},
 	{
 		id: "twoLineTitles",
 		label: "Two-line titles",
-		description:
-			"Give titles in the Tasks and All tasks sidebars two lines. Every card keeps room for both, so cards stay the same size.",
+		description: "Let long titles wrap to a second line in Tasks and All tasks. Short titles stay on one line.",
 	},
 	{
 		id: "showProjectLocation",
@@ -77,6 +83,10 @@ export function AppearanceSection(): ReactElement {
 	const id = useId();
 	const theme = useSyncExternalStore(subscribeAppTheme, getAppTheme);
 	const cardListDisplay = useCardListDisplay();
+	const classicStyle = useClassicStyle();
+	const setClassicStyle = window.quarterdeckDesktopAppearance?.setClassicStyle;
+	const [classicSavePending, setClassicSavePending] = useState(false);
+	const [classicSaveFailed, setClassicSaveFailed] = useState(false);
 	const [saveFailed, setSaveFailed] = useState(false);
 	const [displaySaveFailed, setDisplaySaveFailed] = useState(false);
 	const errorId = `${id}-theme-error`;
@@ -88,10 +98,15 @@ export function AppearanceSection(): ReactElement {
 			<SettingsSwitch
 				key={option}
 				label={label}
-				description={description}
-				checked={cardListDisplay[option]}
+				description={
+					classicStyle && option === "twoLineTitles" ? "Classic style uses one-line titles." : description
+				}
+				checked={!(classicStyle && option === "twoLineTitles") && cardListDisplay[option]}
 				onCheckedChange={(checked) => setDisplaySaveFailed(!setCardListDisplay(option, checked))}
-				disabled={option === "tintSidebarCards" && !cardListDisplay.tintCardsByTask}
+				disabled={
+					(option === "tintSidebarCards" && !cardListDisplay.tintCardsByTask) ||
+					(classicStyle && option === "twoLineTitles")
+				}
 			/>
 		));
 
@@ -153,6 +168,35 @@ export function AppearanceSection(): ReactElement {
 					</p>
 				) : null}
 			</fieldset>
+			{setClassicStyle && (
+				<div className="mt-2" aria-busy={classicSavePending}>
+					<SettingsSwitch
+						label="Classic style"
+						description={
+							"Use the original Quarterdeck look with larger sidebar cards, boxed previews, and lighter dialogs." +
+							(isMacPlatform ? " Restart Quarterdeck to apply the title bar change." : "")
+						}
+						checked={classicStyle}
+						disabled={false}
+						onCheckedChange={async (checked) => {
+							if (classicSavePending) return;
+							setClassicSavePending(true);
+							try {
+								setClassicSaveFailed(!(await setClassicStyle(checked)));
+							} catch {
+								setClassicSaveFailed(true);
+							} finally {
+								setClassicSavePending(false);
+							}
+						}}
+					/>
+					{classicSaveFailed && (
+						<p role="alert" className="kb-task-failure-text mt-2 mb-0 text-sm leading-5">
+							Could not save Classic style. The previous style is still in use. Try changing it again.
+						</p>
+					)}
+				</div>
+			)}
 			<fieldset
 				className="mt-6 min-w-0 border-0 p-0"
 				aria-describedby={displaySaveFailed ? displayErrorId : undefined}
@@ -165,13 +209,16 @@ export function AppearanceSection(): ReactElement {
 							Project activity placement
 						</label>
 						<p id={placementHelpId} className="m-0 text-xs leading-[18px] text-text-secondary">
-							Move activity counts below to give project names more room.
+							{classicStyle
+								? "Classic style always puts badges below the name."
+								: "Move activity counts below to give project names more room."}
 						</p>
 					</div>
 					<select
 						id={placementId}
 						aria-describedby={placementHelpId}
-						value={cardListDisplay.projectActivityPlacement}
+						value={classicStyle ? "below" : cardListDisplay.projectActivityPlacement}
+						disabled={classicStyle}
 						onChange={(event) => {
 							const placement = event.currentTarget.value === "below" ? "below" : "beside";
 							setDisplaySaveFailed(!setCardListDisplay("projectActivityPlacement", placement));
