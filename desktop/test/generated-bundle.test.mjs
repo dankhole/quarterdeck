@@ -152,7 +152,8 @@ markdownOpens.attach(async (path) => console.log(path));
 		}
 	});
 
-	it("validates shared app identity against physical archive metadata in Electron's generated main", async () => {
+	// This case starts three separate Node processes, each with its own 10 s limit.
+	it("checks physical archive metadata in the generated Electron main", { timeout: 15_000 }, async () => {
 		const cache = join(desktopRoot, ".cache");
 		await mkdir(cache, { recursive: true });
 		const fixture = await mkdtemp(join(cache, "generated-app-identity-test-"));
