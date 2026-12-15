@@ -1,5 +1,17 @@
 import { randomUUID } from "node:crypto";
-import { cp, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import {
+	cp,
+	lstat,
+	mkdir,
+	mkdtemp,
+	readdir,
+	readFile,
+	realpath,
+	rename,
+	rm,
+	symlink,
+	writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -27,9 +39,14 @@ async function retainMutationBootstrap(appPath: string, stage: string) {
 describe.skipIf(process.platform === "win32")("one owned desktop installation", () => {
 	it("imports into one stable path, preserves the source, and validates offline", async () => {
 		const fixture = await createDesktopAppFixture(root);
-		const { dependencies } = await createInstallerDependencies(root, fixture);
+		const { dependencies, commands } = await createInstallerDependencies(root, fixture);
 		const service = createDesktopInstallationService(dependencies);
 		const installed = await service.ensureDesktopInstallation({ version: "0.12.8", from: fixture.appPath });
+		expect(commands.find(({ command }) => command === "/bin/cp")?.args).toEqual([
+			"-cRp",
+			await realpath(fixture.appPath),
+			expect.stringContaining(".Quarterdeck-install-"),
+		]);
 		expect(installed.appPath).toBe(dependencies.appPath);
 		expect(installed.owner).toEqual(dependencies.owner);
 		expect(await service.validateDesktopInstallation()).toEqual(installed);
@@ -38,6 +55,23 @@ describe.skipIf(process.platform === "win32")("one owned desktop installation", 
 		expect(await readdir(dependencies.managedRoot)).toEqual(["managed-installation.json"]);
 		expect(await readdir(join(root, "Applications"))).toEqual(["Quarterdeck.app"]);
 		expect(dependencies.download).not.toHaveBeenCalled();
+	});
+	it("rejects a changed local copy before admitting a replacement", async () => {
+		const fixture = await createDesktopAppFixture(root);
+		const { dependencies } = await createInstallerDependencies(root, fixture);
+		const { runCommand } = dependencies;
+		const service = createDesktopInstallationService({
+			...dependencies,
+			async runCommand(command, args) {
+				const result = await runCommand(command, args);
+				if (command === "/bin/cp") await writeFile(join(args[2], "unexpected"), "changed");
+				return result;
+			},
+		});
+		await expect(service.ensureDesktopInstallation({ version: "0.12.8", from: fixture.appPath })).rejects.toThrow(
+			"The source app changed or its copy is incomplete",
+		);
+		expect(dependencies.acquireMutation).not.toHaveBeenCalled();
 	});
 	it("replaces a same-version paired local build and removes its temporary backup", async () => {
 		const first = await createDesktopAppFixture(root);
@@ -68,7 +102,7 @@ describe.skipIf(process.platform === "win32")("one owned desktop installation", 
 				from: other.appPath,
 			}),
 		).rejects.toThrow("different source or local build");
-		expect(commands.some((c) => c.command === "/usr/bin/ditto")).toBe(false);
+		expect(commands.some((c) => c.command === "/bin/cp" || c.command === "/usr/bin/ditto")).toBe(false);
 	});
 	it("downloads and verifies before in-use admission, preserving the installed pair on refusal", async () => {
 		const fixture = await createDesktopAppFixture(root);

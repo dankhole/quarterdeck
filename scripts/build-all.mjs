@@ -58,7 +58,10 @@ export async function buildCheckout(repoRoot, options = {}) {
 	}
 
 	await cleanCheckout(repoRoot, options);
-	const webBuildCommand = resolveNpmCommand(["run", "web:build"]);
+	// Forward through both the root and web-ui npm scripts. Keep warnings and
+	// errors visible without the full asset table during desktop packaging.
+	const viteArgs = options.compactBuild ? ["--", "--", "--logLevel", "warn"] : [];
+	const webBuildCommand = resolveNpmCommand(["run", "web:build", ...viteArgs]);
 	run(webBuildCommand.command, webBuildCommand.args);
 	run(process.execPath, ["scripts/build.mjs"]);
 	assertBuildIdentity();

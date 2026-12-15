@@ -131,6 +131,15 @@ export function resolveGlobalPackageLocation() {
 	return { packageSlot: join(readNpmPath(["root", "-g"]), "quarterdeck"), prefix: readNpmPath(["prefix", "-g"]) };
 }
 
+function stageTimer() {
+	let previous = performance.now();
+	return (stage) => {
+		const now = performance.now();
+		console.log(`[desktop timing] ${stage}: ${((now - previous) / 1000).toFixed(1)}s`);
+		previous = now;
+	};
+}
+
 /** Build a local candidate; only the paired installer may replace an installed owner's build. */
 export async function buildDesktopCheckout(checkoutRoot, options = {}) {
 	await assertStandaloneBuildIsSafe(checkoutRoot, {
@@ -144,10 +153,14 @@ export async function buildDesktopCheckout(checkoutRoot, options = {}) {
 			throw new Error("Desktop builds cannot use x64 Node under Rosetta. Use native arm64 Node and rerun npm run link.");
 		}
 	}
+	const completed = stageTimer();
 	await ensureDependencies(checkoutRoot, { ...options, desktop: true });
-	const identity = await (options.buildCheckout ?? buildRuntimeCheckout)(checkoutRoot, options);
+	completed("Dependencies");
+	const identity = await (options.buildCheckout ?? buildRuntimeCheckout)(checkoutRoot, { ...options, compactBuild: true });
+	completed("Web UI and runtime");
 	const executeNpm = options.executeNpm ?? ((args) => runNpm(args, checkoutRoot));
 	await executeNpm(["--prefix", "desktop", "run", "package", "--", `--arch=${process.arch}`]);
+	completed("Desktop packaging and verification");
 	const appPath = packagedDesktopPath(checkoutRoot);
 	console.log(`Built desktop app: ${appPath}`);
 	return { appPath, identity };
@@ -204,6 +217,7 @@ export async function linkCheckout(checkoutRoot, options = {}) {
 		...options,
 		pairedDesktopInstall: true,
 	});
+	const completed = stageTimer();
 	const expectedIdentity = await (options.readBuildIdentity ?? (() => readBuildManifest(join(checkoutRoot, "dist"))))();
 	await executeNpm(["link", "--ignore-scripts"]);
 	const resolvedCheckout = await realpath(checkoutRoot);
@@ -215,7 +229,9 @@ export async function linkCheckout(checkoutRoot, options = {}) {
 		}
 	};
 	await verifyLink();
+	completed("CLI link");
 	await (options.installDesktop ?? ((ownerLocation) => installLinkedDesktop(checkoutRoot, ownerLocation)))(location);
+	completed("App installation");
 	await verifyLink();
 	const status = await (options.readDesktopStatus ?? (() => readLinkedDesktopStatus(checkoutRoot)))(location);
 	const installation = status?.installation;
@@ -227,6 +243,7 @@ export async function linkCheckout(checkoutRoot, options = {}) {
 	) {
 		throw new Error("The CLI was linked, but its exact desktop pair is not ready or cleanup remains pending. Quit Quarterdeck and rerun npm run link -- --desktop in this checkout to repair the installation.");
 	}
+	completed("Installed pair verification");
 	console.log("Linked CLI and desktop app installation completed for this checkout.");
 }
 
