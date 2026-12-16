@@ -157,6 +157,26 @@ describe("useGitView review owner", () => {
 		expect(latest.activeTab).toBe("uncommitted");
 	});
 
+	it("waits for History to close before selecting the file requested by Commit", () => {
+		mocks.filePaths = ["first.ts", "a.ts"];
+		const consumed = vi.fn();
+		act(() => latest.setActiveTab("compare"));
+		navigation = {
+			reviewVisible: false,
+			pendingFileNavigation: { targetView: "git", filePath: "a.ts" },
+			onFileNavigationConsumed: consumed,
+		};
+		render();
+		expect(latest.activeTab).toBe("compare");
+		expect(consumed).not.toHaveBeenCalled();
+
+		navigation.reviewVisible = true;
+		render();
+		expect(latest.activeTab).toBe("uncommitted");
+		expect(latest.selectedPath).toBe("a.ts");
+		expect(consumed).toHaveBeenCalledOnce();
+	});
+
 	it("retains the selected file and open inline edit after hiding and reopening the same Git surface", () => {
 		mocks.filePaths = ["first.ts", "a.ts"];
 		const task = selection("task");

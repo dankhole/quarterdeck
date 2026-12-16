@@ -183,7 +183,9 @@ describe("RuntimeSettingsDialog", () => {
 				<RuntimeSettingsDialog open projectId={null} initialConfig={savedConfig} onOpenChange={() => {}} />,
 			),
 		);
-		expect(document.getElementById("settings-category-heading")?.textContent).toBe("Agents");
+		const heading = document.getElementById("settings-category-heading");
+		expect(heading?.textContent).toBe("Agents");
+		expect(heading?.parentElement?.textContent).toContain("Use Save changes to apply edits.");
 		expect(document.body.querySelector('nav button[aria-current="page"]')?.textContent).toBe("Agents");
 		const groupLabels = Array.from(document.body.querySelectorAll("nav ul[aria-labelledby]")).map(
 			(list) => document.getElementById(list.getAttribute("aria-labelledby")!)?.textContent,
@@ -224,7 +226,22 @@ describe("RuntimeSettingsDialog", () => {
 		expect(themeRadio("catppuccin-mocha").checked).toBe(true);
 	});
 
-	it("saves Cards and lists and Toolbar switches immediately using the existing storage keys", async () => {
+	it("distinguishes the page-level saves from the main form save", async () => {
+		await act(async () =>
+			root.render(
+				<RuntimeSettingsDialog open projectId="project-1" initialConfig={savedConfig} onOpenChange={() => {}} />,
+			),
+		);
+		const description = () => document.getElementById("settings-category-heading")?.parentElement?.textContent;
+		await navigateTo("Integrations");
+		expect(description()).toContain("Use Save integrations on this page to apply edits.");
+		await navigateTo("Work");
+		expect(description()).toContain("Use Save profile for profile edits.");
+		expect(findButtonByText(document.body, "Save changes")?.disabled).toBe(true);
+		expect(saveMock).not.toHaveBeenCalled();
+	});
+
+	it("saves Cards and lists and Toolbar and file tabs switches immediately using the existing storage keys", async () => {
 		await act(async () =>
 			root.render(
 				<RuntimeSettingsDialog open projectId={null} initialConfig={savedConfig} onOpenChange={() => {}} />,
@@ -236,7 +253,7 @@ describe("RuntimeSettingsDialog", () => {
 		);
 		expect(group).toBeDefined();
 		const toolbar = Array.from(document.querySelectorAll("#settings-page-appearance fieldset")).find(
-			(element) => element.querySelector("legend")?.textContent === "Toolbar",
+			(element) => element.querySelector("legend")?.textContent === "Toolbar and file tabs",
 		);
 		expect(toolbar).toBeDefined();
 		const key = "quarterdeck.card-list-display";
@@ -253,7 +270,6 @@ describe("RuntimeSettingsDialog", () => {
 				["Recessed card text", false],
 				["Two-line titles", false],
 				["Show project location", false],
-				["Code font for names", true],
 			] as const) {
 				const toggle = findSwitchByLabel(group!, label);
 				expect(toggle?.getAttribute("aria-checked")).toBe(String(defaultChecked));
@@ -265,9 +281,15 @@ describe("RuntimeSettingsDialog", () => {
 			const taskTint = findSwitchByLabel(group!, "Tint cards by task");
 			expect(taskTint?.parentElement?.nextElementSibling).toBe(sidebarTint?.parentElement);
 			expect(sidebarTint?.matches(":disabled")).toBe(true);
-			for (const label of ["Show diagnostics button", "Show usage button"]) {
+			for (const [label, description] of [
+				["Show Diagnostics in toolbar menu", "Add Diagnostics to More toolbar actions"],
+				["Show Usage in toolbar menu", "Add Usage to More toolbar actions"],
+				["Code font for file tabs", "Use a fixed-width font for open file tabs"],
+			] as const) {
 				expect(findSwitchByLabel(group!, label)).toBeNull();
 				const toggle = findSwitchByLabel(toolbar!, label);
+				const descriptionId = toggle?.getAttribute("aria-describedby");
+				expect(document.getElementById(descriptionId ?? "")?.textContent).toContain(description);
 				expect(toggle?.getAttribute("aria-checked")).toBe("true");
 				await act(async () => toggle?.click());
 				expect(toggle?.getAttribute("aria-checked")).toBe("false");

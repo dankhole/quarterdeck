@@ -18,7 +18,7 @@ import type { RuntimeGitRef } from "@/runtime/types";
 import type { BoardCard } from "@/types";
 import { resolveTaskBaseRefDisplayState, type TaskBaseRefDisplayState } from "@/utils/task-base-ref-display";
 
-export function formatTaskBaseRefTitle({ triggerLabel, behindLabel }: TaskBaseRefDisplayState): string {
+function formatTaskBaseRefTitle({ triggerLabel, behindLabel }: TaskBaseRefDisplayState): string {
 	return behindLabel ? `${triggerLabel} (${behindLabel})` : triggerLabel;
 }
 
@@ -106,6 +106,11 @@ export function BaseRefLabel({
 		behindRemoteBaseCount,
 	});
 	const baseRefState = baseRefDisplay.baseRefState;
+	const tracking = formatTaskBaseRefTitle(baseRefDisplay);
+	const behindSources = [
+		behindBaseCount && behindBaseCount > 0 ? `${behindBaseCount} local` : null,
+		behindRemoteBaseCount && behindRemoteBaseCount > 0 ? `${behindRemoteBaseCount} remote` : null,
+	].filter(Boolean);
 	const [isBaseRefPinned, setIsBaseRefPinned] = useState(baseRefState.isPinned);
 	const inputRef = useRef<HTMLInputElement>(null);
 
@@ -169,9 +174,10 @@ export function BaseRefLabel({
 			<RadixPopover.Trigger asChild>
 				<button
 					type="button"
-					title={formatTaskBaseRefTitle(baseRefDisplay)}
+					title={tracking}
+					aria-description={baseRefDisplay.behindLabel ?? undefined}
 					className={cn(
-						"flex h-6 min-w-9 max-w-72 shrink-[100] cursor-pointer items-center gap-1 rounded-md kb-meta-text text-left text-[12.5px] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus",
+						"flex h-6 min-w-9 max-w-96 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 kb-meta-text text-left text-[12.5px] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus @max-[1500px]/top-bar:max-w-56 @max-[1000px]/top-bar:max-w-32 @max-[640px]/top-bar:max-w-28",
 						topBarControlFillClass,
 						"aria-expanded:bg-top-bar-control-hover!",
 					)}
@@ -190,7 +196,13 @@ export function BaseRefLabel({
 									<span className="font-mono font-medium text-text-primary">{baseRefState.baseRef}</span>
 								</Tooltip>
 								{baseRefDisplay.behindLabel ? (
-									<span className={baseRefDisplay.isBehind ? "ml-1 text-readable-status-blue" : "ml-1"}>
+									<span
+										aria-hidden
+										className={cn(
+											"ml-1 @max-[1500px]/top-bar:hidden",
+											baseRefDisplay.isBehind && "text-readable-status-blue",
+										)}
+									>
 										({baseRefDisplay.behindLabel})
 									</span>
 								) : null}
@@ -199,6 +211,12 @@ export function BaseRefLabel({
 							<span className="text-readable-status-orange">{baseRefDisplay.triggerLabel}</span>
 						)}
 					</span>
+					{baseRefDisplay.isBehind && (
+						<span className="shrink-0 text-readable-status-blue @min-[1500px]/top-bar:hidden" aria-hidden>
+							<span className="@min-[1000px]/top-bar:hidden">behind</span>
+							<span className="@max-[1000px]/top-bar:hidden">behind: {behindSources.join(" · ")}</span>
+						</span>
+					)}
 				</button>
 			</RadixPopover.Trigger>
 			<RadixPopover.Portal>
@@ -214,6 +232,9 @@ export function BaseRefLabel({
 					}}
 				>
 					<div className="flex flex-col">
+						{baseRefDisplay.behindLabel && (
+							<p className="kb-meta-text px-3 pt-2 text-xs wrap-anywhere">{tracking}</p>
+						)}
 						<div className="flex items-center gap-1.5 border-b border-border px-2 py-1.5">
 							<Search size={12} className="shrink-0 text-text-tertiary" />
 							<input

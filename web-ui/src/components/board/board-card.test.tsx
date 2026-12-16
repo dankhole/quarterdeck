@@ -397,6 +397,7 @@ describe("BoardCard", () => {
 							columnId="trash"
 							layout="board"
 							onTogglePin={onTogglePin}
+							onRestoreFromTrash={vi.fn()}
 							onHardDelete={vi.fn()}
 						/>
 					</Providers>,
@@ -406,7 +407,12 @@ describe("BoardCard", () => {
 			const pin = container.querySelector<HTMLButtonElement>(
 				`button[aria-label="${pinned ? "Unpin task" : "Pin task in trash"}"]`,
 			);
-			expect(pin).not.toBeNull();
+			expect(pin).toBeInstanceOf(HTMLButtonElement);
+			const controls = container.querySelector("[data-board-card-footer] > .ml-auto");
+			expect(controls?.contains(pin)).toBe(true);
+			expect(controls?.querySelector('[aria-label="Restore task from trash"]')).toBeInstanceOf(HTMLButtonElement);
+			expect(Boolean(pin?.closest('[data-task-card-indicator="pin"]'))).toBe(pinned);
+			expect(Boolean(pin?.closest("[data-board-card-action-rail]"))).toBe(!pinned);
 			await act(async () => {
 				pin?.click();
 			});
@@ -414,6 +420,59 @@ describe("BoardCard", () => {
 		expect(onTogglePin).toHaveBeenCalledTimes(3);
 		expect(onTogglePin).toHaveBeenCalledWith("task-1");
 	});
+
+	it.for([true, false])(
+		"uses the pinned indicator as the only unpin action on sidebar cards (Classic=%s)",
+		async (classic, { onTestFinished }) => {
+			onTestFinished(installTestClassicStyle(classic).dispose);
+			const onTogglePin = vi.fn();
+			const onClick = vi.fn();
+			const onDoubleClick = vi.fn();
+			const onRestoreFromTrash = vi.fn();
+			await act(async () =>
+				root.render(
+					<Providers>
+						<BoardCard
+							card={createCard({ pinned: true })}
+							columnId="review"
+							onTogglePin={onTogglePin}
+							onClick={onClick}
+							onDoubleClick={onDoubleClick}
+						/>
+						<BoardCard
+							card={createCard({ id: "trash-task", pinned: true })}
+							columnId="trash"
+							onTogglePin={onTogglePin}
+							onRestoreFromTrash={onRestoreFromTrash}
+						/>
+					</Providers>,
+				),
+			);
+			for (const task of container.querySelectorAll("[data-task-id]")) {
+				const slot = task.querySelector('[data-task-card-indicator="pin"]');
+				const unpin = slot?.querySelector<HTMLButtonElement>('button[aria-label="Unpin task"]');
+				expect(unpin).toBeInstanceOf(HTMLButtonElement);
+				expect(unpin?.tabIndex).toBe(0);
+				expect(unpin?.parentElement?.closest("button")).toBeNull();
+				expect(slot?.querySelector(".lucide-pin")).not.toBeNull();
+				expect(task.querySelector('[data-board-card-action-rail] button[aria-label*="pin task" i]')).toBeNull();
+				await act(async () => unpin?.focus());
+				expect(document.activeElement).toBe(unpin);
+				expect(document.querySelector('[role="tooltip"]')?.textContent).toBe("Unpin");
+				await act(async () => {
+					unpin?.click();
+					unpin?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+				});
+			}
+			expect(onTogglePin.mock.calls).toEqual([["task-1"], ["trash-task"]]);
+			expect(onClick).not.toHaveBeenCalled();
+			expect(onDoubleClick).not.toHaveBeenCalled();
+			await act(async () =>
+				container.querySelector<HTMLButtonElement>('button[aria-label="Restore task from trash"]')?.click(),
+			);
+			expect(onRestoreFromTrash).toHaveBeenCalledExactlyOnceWith("trash-task");
+		},
+	);
 
 	it("shows a loading state on the review trash button while moving to trash", async () => {
 		await act(async () => {
@@ -1025,6 +1084,9 @@ describe("BoardCard", () => {
 		});
 
 		it("keeps whole footer items in priority order and retains the full summary when the rail appears", async () => {
+			const onClick = vi.fn();
+			const onDoubleClick = vi.fn();
+			const onTogglePin = vi.fn();
 			mockWorktreeSnapshot = createSnapshot({
 				path: "/mock/project",
 				branch: "topic",
@@ -1046,8 +1108,9 @@ describe("BoardCard", () => {
 							})}
 							columnId="review"
 							layout="board"
-							onClick={vi.fn()}
-							onTogglePin={vi.fn()}
+							onClick={onClick}
+							onDoubleClick={onDoubleClick}
+							onTogglePin={onTogglePin}
 						/>
 					</Providers>,
 				);
@@ -1062,7 +1125,6 @@ describe("BoardCard", () => {
 			expect(meta?.querySelector(".truncate")).toBeNull();
 			expect(meta?.querySelector(".kb-card-additions")?.textContent).toBe("+11");
 			expect(meta?.querySelector(".text-readable-status-red")?.textContent).toBe("−4");
-			expect(footer?.querySelector('[aria-label="Pinned to top"] svg')?.getAttribute("width")).toBe("14");
 			const cluster = footer?.querySelector("[data-task-card-indicators]");
 			expect(Array.from(cluster?.children ?? [], (item) => item.getAttribute("data-task-card-indicator"))).toEqual([
 				"uncommitted",
@@ -1070,11 +1132,21 @@ describe("BoardCard", () => {
 				"status",
 			]);
 			expect(meta?.querySelector('[aria-label="Uncommitted changes"]')).toBeNull();
-			expect(container.querySelector('[data-board-card-header] [aria-label="Pinned to top"]')).toBeNull();
-			const unpin = footer?.querySelector<HTMLButtonElement>('button[aria-label="Unpin task"]');
+			expect(container.querySelector('[data-board-card-header] [data-task-card-indicator="pin"]')).toBeNull();
+			const unpin = cluster?.querySelector<HTMLButtonElement>('button[aria-label="Unpin task"]');
+			expect(unpin?.querySelector(".lucide-pin")?.getAttribute("width")).toBe("14");
+			expect(footer?.querySelector('[data-board-card-action-rail] [aria-label="Unpin task"]')).toBeNull();
 			await act(async () => footer?.querySelector<HTMLElement>('[aria-label="Uncommitted changes"]')?.focus());
 			expect(document.querySelector('[role="tooltip"]')?.textContent).toBe("3 uncommitted changes");
-			await act(async () => unpin?.focus());
+			await act(async () => {
+				unpin?.focus();
+				unpin?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+				unpin?.click();
+				unpin?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+			});
+			expect(onTogglePin).toHaveBeenCalledExactlyOnceWith("task-1");
+			expect(onClick).not.toHaveBeenCalled();
+			expect(onDoubleClick).not.toHaveBeenCalled();
 			expect(footer?.getAttribute("title")).toContain("3 files +11 −4");
 			expect(footer?.getAttribute("title")).toContain("Running in shared checkout");
 			const status = footer?.querySelector("[data-task-status]");

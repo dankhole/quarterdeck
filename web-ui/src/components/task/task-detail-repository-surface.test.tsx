@@ -57,12 +57,6 @@ const { mockGitView, mockFilesView, mockBranchPillTrigger, mockBranchSelectorPop
 	}),
 );
 
-vi.mock("@/components/app/top-bar", () => ({
-	GitBranchStatusControl: ({ branchLabel }: { branchLabel: string }) => (
-		<div data-testid="git-branch-status">{branchLabel}</div>
-	),
-}));
-
 vi.mock("@/providers/board-provider", () => ({
 	useBoardContext: () => ({ sendTaskSessionInput: vi.fn(async () => ({ ok: true })) }),
 }));
@@ -79,21 +73,9 @@ vi.mock("@/providers/task-agent-context-provider", () => ({
 
 vi.mock("@/components/git", () => ({
 	ConflictBanner: () => null,
-	GitView: ({
-		branchStatusSlot,
-		workspaceAction,
-		...props
-	}: {
-		branchStatusSlot?: ReactNode;
-		workspaceAction?: ReactNode;
-	}) => {
+	GitView: ({ workspaceAction, ...props }: { workspaceAction?: ReactNode }) => {
 		mockGitView(props);
-		return (
-			<div data-testid="git-view">
-				{branchStatusSlot}
-				{workspaceAction}
-			</div>
-		);
+		return <div data-testid="git-view">{workspaceAction}</div>;
 	},
 	FilesView: ({ scopeBar, showScopeBar = true, ...props }: { scopeBar: ReactNode; showScopeBar?: boolean }) => {
 		mockFilesView({ showScopeBar, ...props });
@@ -414,7 +396,7 @@ describe("TaskDetailRepositorySurface", () => {
 							layoutState={createLayoutState()}
 							layoutProps={{
 								mainView,
-								sidebar: null,
+								sidebar: "commit",
 								topBar: (
 									<TestTerminalToggle
 										scope={taskWorkspaceScopeKey("project-1", selection.card.id, createdAt)}
@@ -452,6 +434,7 @@ describe("TaskDetailRepositorySurface", () => {
 		const toggle = () => container.querySelector<HTMLButtonElement>("[data-terminal-toggle]");
 
 		await render("git", "command:dev");
+		expect(mockGitView).toHaveBeenLastCalledWith(expect.objectContaining({ commitPanelOpen: true }));
 		const review = git();
 		expect(review).not.toBeNull();
 		expect(terminals()).toHaveLength(0);
@@ -661,9 +644,10 @@ describe("TaskDetailRepositorySurface", () => {
 		);
 	});
 
-	it("uses assigned metadata identity for detached git branch labels", async () => {
+	it("passes the detached checkout cue and History action without needing a duplicate Git branch button", async () => {
 		const selection = createSelection();
 		const repositoryState = createRepositoryState();
+		repositoryState.onToggleGitHistory = vi.fn();
 		repositoryState.taskRepositoryInfo = {
 			taskId: selection.card.id,
 			path: "/tmp/assigned-worktree",
@@ -690,8 +674,15 @@ describe("TaskDetailRepositorySurface", () => {
 			);
 		});
 
-		expect(container.querySelector('[data-testid="git-branch-status"]')?.textContent).toContain("deadbeef");
-		expect(container.textContent).toContain("detached from main");
+		expect(mockGitView).toHaveBeenCalledWith(
+			expect.objectContaining({
+				detachedCheckout: expect.objectContaining({
+					label: "detached from main",
+					tooltip: expect.stringContaining("deadbeef"),
+				}),
+				onOpenHistory: repositoryState.onToggleGitHistory,
+			}),
+		);
 	});
 
 	it.each(["git", "files"] as const)(

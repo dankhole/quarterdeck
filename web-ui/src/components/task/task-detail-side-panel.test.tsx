@@ -68,6 +68,7 @@ function createSidePanelState(): CardDetailViewSidePanelState {
 
 function createSidePanelProps(): TaskDetailSidePanelProps {
 	return {
+		sidebarHeader: <div data-testid="project-switcher" />,
 		navigateToFile: () => {},
 		onCardSelect: () => {},
 		onCardDoubleClick: () => {},
@@ -122,7 +123,7 @@ describe("TaskDetailSidePanelSurface", () => {
 			);
 		});
 
-		expect(container.querySelector('[data-testid="commit-panel"]')).not.toBeNull();
+		expect(container.querySelector('[data-testid="project-switcher"] + [data-testid="commit-panel"]')).not.toBeNull();
 		expect(container.querySelector('[data-testid="side-panel-resize-handle"]')).not.toBeNull();
 		expect(mockCommitPanel).toHaveBeenCalledWith(
 			expect.objectContaining({
@@ -147,7 +148,9 @@ describe("TaskDetailSidePanelSurface", () => {
 			);
 		});
 
-		expect(container.querySelector('[data-testid="column-context-panel"]')).not.toBeNull();
+		expect(
+			container.querySelector('[data-testid="project-switcher"] + [data-testid="column-context-panel"]'),
+		).not.toBeNull();
 		expect(mockColumnContextPanel).toHaveBeenCalledWith(
 			expect.objectContaining({
 				panelWidth: "100%",

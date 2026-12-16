@@ -154,7 +154,7 @@ function CompareReview({
 					focusedLayout={{
 						renderHeader: (viewMode, onViewModeChange) => {
 							const controls = (
-								<div className="ml-auto flex shrink-0 items-center gap-2">
+								<div className={cn("flex shrink-0 items-center gap-2", uncommitted && "ml-auto")}>
 									<DiffLayoutSelector
 										viewMode={viewMode}
 										onViewModeChange={onViewModeChange}

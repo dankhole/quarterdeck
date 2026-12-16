@@ -84,7 +84,9 @@ export function DialogHeader({
 	icon,
 	children,
 	variant = "default",
+	className,
 }: {
+	className?: string;
 	title: string;
 	icon?: ReactNode;
 	children?: ReactNode;
@@ -95,6 +97,7 @@ export function DialogHeader({
 			className={cn(
 				"flex min-h-10 shrink-0 items-center gap-2 rounded-t-[inherit] border-b border-border bg-dialog-chrome px-2 py-2",
 				variant === "plain" && "border-b-0",
+				className,
 			)}
 		>
 			<RadixDialog.Title className="flex min-w-0 flex-1 items-center gap-2 text-sm font-semibold text-text-primary">

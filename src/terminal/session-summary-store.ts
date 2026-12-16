@@ -17,6 +17,7 @@ import {
 	type RuntimeTaskSessionSummary,
 } from "../core";
 import { sessionSummaryMatchesTask } from "../core/api/task-indicators";
+import { boundCompletedReply } from "../core/foreground-completion.js";
 import { advanceLocalForegroundInterrupt, compactProviderHookOrderObservations } from "./hook-event-order";
 import { deriveStartupRecoveryPolicy } from "./session-startup-recovery-policy";
 import {
@@ -502,8 +503,7 @@ export class InMemorySessionSummaryStore implements SessionSummaryStore {
 			return null;
 		}
 
-		// Truncate hook-provided text to 500 chars as a UI/state safety net.
-		const text = entry.text.length > 500 ? `${entry.text.slice(0, 500)}\u2026` : entry.text;
+		const text = boundCompletedReply(entry.text);
 
 		const existing = sessionEntry.completedResponses;
 		// A repeated reply (e.g. Pi's deferred Review restating the reply already

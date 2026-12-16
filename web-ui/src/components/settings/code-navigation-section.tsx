@@ -170,7 +170,7 @@ export function CodeNavigationSection({
 			/>
 			<div className="space-y-4">
 				{fields.lspServers.map((server, index) => (
-					<div key={server.id} className="rounded-md border border-border p-4">
+					<div key={server.id} className="settings-server-row rounded-md border border-border p-4">
 						<div className="flex flex-wrap items-center gap-2">
 							<h4 className="m-0 min-w-0 flex-1 text-sm font-semibold leading-6 text-text-primary">
 								{server.label}{" "}

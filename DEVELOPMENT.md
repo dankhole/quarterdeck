@@ -173,6 +173,8 @@ Deep recording admits lower-level candidates matching the optional project/task/
 
 ### Isolated lab behavior and visual evidence
 
+For desktop UI changes, use the [main-window design priorities](docs/conventions/ui-layout.md#desktop-width-priorities) and [layout validation guide](docs/testing.md#desktop-layout-checks).
+
 `QUARTERDECK_AGENT_LAB=1` is set by isolated lab/fixture launchers. It automatically selects the richer bounded `agent-lab` admission profile for synthetic data and cannot be stopped through deep-recording controls. Packaged lab checkpoints use the same canonical bundle format and may additionally contain synthetic fixture state, Git diffs, terminal viewport text, process logs and Playwright artifacts. Cleanup evidence must distinguish a confirmed graceful stop from fallback termination or unconfirmed remaining processes.
 
 Live diagnostics can describe viewport/layout bounds, terminal buffer metrics, and application state, but they cannot recreate pixels that were never captured. For spacing, clipping, contrast, stacking, responsive, or terminal-paint failures, use the isolated lab and save explicit screenshots or a Playwright trace as described in [`docs/agent-functional-testing.md`](./docs/agent-functional-testing.md).

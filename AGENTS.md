@@ -36,10 +36,10 @@ Claude Code, Codex, and Pi are supported desktop task-agent targets. Pi supports
 
 Read the referenced document before editing the listed area:
 
-- Frontend work under `web-ui`: `docs/conventions/web-ui.md`.
+- Frontend work under `web-ui`: `docs/conventions/web-ui.md`. For UI design, review, and screenshots, follow [desktop width priorities](docs/conventions/ui-layout.md#desktop-width-priorities): 1920px+ ideal, 1440px fully supported without compromise, 1280px minimum design target, smaller windows best effort. These are main-window CSS widths, not native resize limits or panel breakpoints.
 - Browser/runtime API or WebSocket contract changes: the compatibility-version policy in `DEVELOPMENT.md#browserruntime-compatibility`.
 - Hook/domain extraction or provider/context contracts: `docs/conventions/frontend-hooks.md`.
-- Main views, sidebars, toolbar tabs, task-detail routing, or surface navigation: `docs/conventions/ui-layout.md`.
+- Main views, sidebars, toolbar tabs, task-detail routing, or surface navigation: `docs/conventions/ui-layout.md`. Keep toolbar and tab-bar controls anchored left and right with one flexible gap, never floating in the middle.
 - Durable board state, board commands/receipts, lifecycle board transitions, authoritative hydration, project-scoped projections, automatic titles, notifications, or task indicators: `docs/conventions/runtime-state.md`.
 - Project naming, folder availability, or project relocation: `docs/project-management.md`.
 - Task-agent start/stop/resume/restart, startup recovery, session reconciliation, PTY identity, terminal restore, agent adapters, native hooks, input state, or host process launches: `docs/conventions/session-lifecycle.md`.
@@ -100,6 +100,7 @@ Avoid broad edits to copied config mocks during feature work. Prefer the shared 
 - Test fixtures that redirect `HOME` must also redirect or remove `QUARTERDECK_STATE_HOME`, which takes precedence over the home directory. Root Vitest strips inherited `QUARTERDECK_*` launcher settings and creates a temporary default `HOME`/`USERPROFILE` with global-setup cleanup; preserve that isolation so fallback paths never target an active instance's state.
 - Do not run an umbrella command and its constituent commands on the same unchanged tree. Reconcile the final base before relying on CI's broad gate, and re-run only validation affected by later changes.
 - Documentation-only work does not require runtime or browser tests. Validate the instruction bridge only when it changed and check only links added or modified.
+- When sharing visual work, create a small, self-contained review packet outside the repo and open it in the user’s browser. Do not post images or image links in chat. Follow [desktop layout checks](docs/testing.md#desktop-layout-checks).
 - Use the deterministic Agent Lab only when renderer/runtime/PTY, persistence, Git/Files, host-integration, or visual behavior is part of the claim. Use screenshots only for visual claims and packaged recovery scenarios only for cold-start or recovery claims.
 - Use a real provider only with explicit authorization and only when provider TUI, hooks, event ordering, version compatibility, or launcher behavior is the unresolved risk.
 - When Agent Lab is selected, use the repo-owned `quarterdeck-functional-testing` skill. Never attach automation to the user's active Quarterdeck instance or substitute `npm run dev` or `quarterdeck` for the lab.

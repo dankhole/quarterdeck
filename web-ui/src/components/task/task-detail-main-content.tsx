@@ -95,6 +95,7 @@ export function TaskDetailMainContent({
 							<TaskDetailRepositorySurface
 								{...repositorySurfaceProps}
 								mainView="git"
+								commitPanelOpen={layoutProps.sidebar === "commit" && layoutState.isTaskSidePanelOpen}
 								terminalPin={terminalPin}
 							/>
 						</Activity>

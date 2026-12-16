@@ -1,6 +1,7 @@
 /* -- Board layout -- */
 
 .kb-board {
+	container: board / inline-size;
 	display: flex;
 	flex-direction: column;
 	gap: 26px;
@@ -9,10 +10,25 @@
 }
 
 .kb-board-grid {
+	--card-gap: 12px;
 	display: grid;
 	grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
-	gap: 12px;
+	gap: var(--card-gap);
 	align-items: stretch;
+}
+
+/* Spend empty columns on wider previews, but don't stretch a lone card across the window. */
+:root:not([data-ui-style="classic"]) .kb-board-grid:not(.kb-board-trash-grid) {
+	--card-width: 448px;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+	max-inline-size: calc(var(--board-card-count) * (var(--card-width) + var(--card-gap)) - var(--card-gap));
+}
+
+/* Below two columns (2 × 340px + gap), stacked cards need only one column's width. */
+@container board (width < 692px) {
+	.kb-board-grid {
+		inline-size: min(100%, var(--card-width, 100%));
+	}
 }
 
 .kb-board-grid:has(form) {
@@ -46,11 +62,19 @@
 }
 
 @container board-card (min-width: 340px) {
-	[data-board-response-preview] { --preview-lines: 7; }
+	[data-board-response-preview] { --preview-lines: 8; }
 }
 
-@container board-card (min-width: 380px) {
-	[data-board-response-preview] { --preview-lines: 8; }
+@container board-card (min-width: 375px) {
+	[data-board-response-preview] { --preview-lines: 9; }
+}
+
+@container board-card (min-width: 400px) {
+	[data-board-response-preview] { --preview-lines: 10; }
+}
+
+@container board-card (min-width: 420px) {
+	[data-board-response-preview] { --preview-lines: 11; }
 }
 
 .kb-board-trash-grid {

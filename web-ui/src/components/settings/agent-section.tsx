@@ -73,7 +73,7 @@ export function HarnessSection({
 	const PiChevron = piSettingsExpanded ? ChevronDown : ChevronRight;
 	const PromptChevron = systemPromptExpanded ? ChevronDown : ChevronRight;
 	const disclosureClass =
-		"flex w-full items-center justify-between gap-3 rounded-md bg-surface-2 px-3 py-2.5 text-left text-sm text-text-primary hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-border-focus data-[state=open]:rounded-b-none";
+		"settings-disclosure flex w-full items-center justify-between gap-3 rounded-md bg-surface-2 px-3 py-2.5 text-left text-sm text-text-primary hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-border-focus data-[state=open]:rounded-b-none";
 	const claudeSettingsSummary = `New/restarted sessions only · ${CLAUDE_PERMISSION_MODE_LABELS[fields.claudeLaunchPermissionMode]}`;
 	const codexSettingsSummary = `New/restarted sessions only · ${CODEX_APPROVALS_REVIEWER_LABELS[fields.codexApprovalsReviewer]}`;
 	const piSupportedVersions = SUPPORTED_PI_VERSIONS.join(", ");
@@ -254,7 +254,7 @@ export function HarnessSection({
 			<RadixCollapsible.Root
 				open={systemPromptExpanded}
 				onOpenChange={setSystemPromptExpanded}
-				className="settings-harness-row mt-6 border-t border-border pt-6"
+				className="settings-harness-row settings-section-break mt-6 border-t border-border pt-6"
 			>
 				<RadixCollapsible.Trigger asChild>
 					<button type="button" className={disclosureClass}>

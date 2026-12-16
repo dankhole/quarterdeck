@@ -192,6 +192,12 @@ export function GitHistoryView({
 
 	useEffect(() => {
 		updateHistoryLayoutWidth();
+		const container = historyLayoutRef.current;
+		if (!container || typeof ResizeObserver === "undefined") return;
+		// The Git region also changes width when its neighboring sidebar is opened or resized.
+		const observer = new ResizeObserver(updateHistoryLayoutWidth);
+		observer.observe(container);
+		return () => observer.disconnect();
 	}, [updateHistoryLayoutWidth]);
 
 	useWindowEvent("resize", updateHistoryLayoutWidth);

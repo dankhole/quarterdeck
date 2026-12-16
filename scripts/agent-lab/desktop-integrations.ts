@@ -14,6 +14,11 @@ import type { CachedIntegrationStatus } from "../../src/integrations/status-cach
 import { ensureProjectEntry } from "../../src/state/project-state-index";
 import { DesktopLabDriver, withDesktopDeadline } from "./desktop-driver";
 import { type DesktopLabFixture, prepareDesktopLabFixture } from "./desktop-fixture";
+import {
+	captureDesktopCssScreenshot,
+	mainWindowViewports,
+	withDesktopCssViewport,
+} from "./desktop-main-window-viewports";
 import { openDesktopPrimaryProject } from "./desktop-renderer-recovery";
 import { desktopSettingsButton, dismissDesktopOnboarding, openDesktopSettings } from "./desktop-settings";
 import { assertRendererIsolation } from "./desktop-smoke";
@@ -23,9 +28,13 @@ const offlineHost = "https://127.0.0.1:9";
 const authProblem =
 	/Couldn't read the system keychain|credential store (?:unavailable|could not be read)|Not signed in/i;
 const sizes = {
-	desktop: { width: 1440, height: 900 },
+	ideal: mainWindowViewports.ideal,
+	desktop: mainWindowViewports.fullSupport,
+	minimum: mainWindowViewports.minimum,
 	narrow: { width: 800, height: 900 },
 };
+const reviewWidths = ["ideal", "desktop", "minimum", "narrow"] as const;
+const standardWidths = ["desktop", "minimum"] as const;
 
 async function assertClosedLoopbackPort() {
 	const host = new URL(offlineHost);
@@ -185,33 +194,19 @@ async function openIntegrations(page: Page) {
 
 async function exerciseIntegrations(page: Page, driver: DesktopLabDriver) {
 	const artifactDir = driver.fixture.manifest.artifactDir;
-	const cdp = await page.context().newCDPSession(page);
 	const screenshots: string[] = [];
-	async function size(viewport: (typeof sizes)[keyof typeof sizes]) {
-		await withDesktopDeadline(
-			cdp.send("Emulation.setDeviceMetricsOverride", { ...viewport, deviceScaleFactor: 1, mobile: false }),
-			"Set integration screenshot viewport",
-			5_000,
-		);
-		await page.waitForFunction(
-			({ width, height }) =>
-				Reflect.get(globalThis, "innerWidth") === width && Reflect.get(globalThis, "innerHeight") === height,
-			viewport,
-			{ timeout: 5_000 },
-		);
-	}
-	async function capture(name: string, anchor?: Locator) {
-		for (const [label, viewport] of Object.entries(sizes)) {
-			await size(viewport);
-			await anchor?.scrollIntoViewIfNeeded();
-			const path = join(artifactDir, `${name}-${label}.png`);
-			const png = await page.screenshot({ path, animations: "disabled", scale: "css", timeout: 10_000 });
-			assert.deepEqual({ width: png.readUInt32BE(16), height: png.readUInt32BE(20) }, viewport);
-			screenshots.push(path);
+	await withDesktopCssViewport(page, async (size) => {
+		async function capture(name: string, anchor?: Locator, widths: readonly (keyof typeof sizes)[] = standardWidths) {
+			for (const label of widths) {
+				const viewport = sizes[label];
+				await size(viewport);
+				await anchor?.scrollIntoViewIfNeeded();
+				const path = join(artifactDir, `${name}-${label}.png`);
+				await captureDesktopCssScreenshot(page, path, viewport);
+				screenshots.push(path);
+			}
+			await size(sizes.desktop);
 		}
-		await size(sizes.desktop);
-	}
-	try {
 		await size(sizes.desktop);
 		const card = (id: string) => page.locator(`section[data-column-id="review"] [data-task-id="${id}"]`);
 		const unlinked = card("plain");
@@ -219,7 +214,7 @@ async function exerciseIntegrations(page: Page, driver: DesktopLabDriver) {
 		const tracked = card("fixture-links");
 		await unlinked.waitFor();
 		assert.equal(await unlinked.getByRole("link", { name: /Open pull request|Open Jira issue/ }).count(), 0);
-		await capture("board-with-seeded-links", card("jira"));
+		await capture("board-with-seeded-links", card("jira"), reviewWidths);
 
 		const manage = pullRequest.getByRole("button", { name: "Manage task links", exact: true });
 		await pullRequest.focus();
@@ -235,7 +230,7 @@ async function exerciseIntegrations(page: Page, driver: DesktopLabDriver) {
 			await menuItem.evaluate((node) => node === node.ownerDocument.activeElement),
 			"Menu did not focus its first item.",
 		);
-		await capture("task-links-menu");
+		await capture("task-links-menu", undefined, reviewWidths);
 		await page.keyboard.press("Enter");
 		const prDialog = page.getByRole("dialog", { name: "Link pull request", exact: true });
 		const prUrl = prDialog.getByRole("textbox", { name: "Pull request URL", exact: true });
@@ -263,7 +258,7 @@ async function exerciseIntegrations(page: Page, driver: DesktopLabDriver) {
 			.waitFor();
 		assert.equal(await repoUrl.getAttribute("aria-invalid"), "true");
 		assert(await settings.getByRole("button", { name: "Save changes", exact: true }).isDisabled());
-		await capture("settings-validation-and-unsaved-token", save);
+		await capture("settings-validation-and-unsaved-token", save, reviewWidths);
 		await repoUrl.fill(offlineHost);
 		await settings.getByRole("combobox", { name: "Jira authentication", exact: true }).selectOption("bearer");
 		await settings.getByRole("textbox", { name: "Jira base URL", exact: true }).fill(offlineHost);
@@ -295,22 +290,23 @@ async function exerciseIntegrations(page: Page, driver: DesktopLabDriver) {
 
 		await tracked.press("Enter");
 		await page.getByRole("button", { name: "Git", exact: true }).click();
-		await page.locator("summary").filter({ hasText: "Task links" }).click();
-		const details = page
-			.locator("details[open]")
-			.filter({ has: page.getByRole("button", { name: "Replace PR", exact: true }) });
+		await page.getByRole("button", { name: "Task links", exact: true }).click();
+		const details = page.getByRole("region", { name: "Task link details", exact: true });
 		const refresh = details.getByRole("button", { name: "Refresh statuses", exact: true });
 		await refresh.click();
 		await details
 			.getByText(/Last checked/)
 			.first()
 			.waitFor();
-		await details.getByRole("button", { name: "Unlink PR", exact: true }).waitFor();
-		await details.getByRole("button", { name: "Replace Jira", exact: true }).waitFor();
-		await details.getByRole("button", { name: "Unlink Jira", exact: true }).waitFor();
+		await details.getByRole("button", { name: "More actions for APP-123", exact: true }).click();
+		await page.getByRole("menuitem", { name: "Replace Jira issue", exact: true }).waitFor();
+		await page.getByRole("menuitem", { name: "Unlink Jira issue", exact: true }).waitFor();
+		await page.keyboard.press("Escape");
 		await page.getByText("No uncommitted changes", { exact: true }).waitFor();
-		await capture("task-git-links");
-		await details.getByRole("button", { name: "Replace PR", exact: true }).click();
+		await capture("task-git-links", undefined, reviewWidths);
+		await details.getByRole("button", { name: "More actions for PR #206", exact: true }).click();
+		await page.getByRole("menuitem", { name: "Unlink pull request", exact: true }).waitFor();
+		await page.getByRole("menuitem", { name: "Replace pull request", exact: true }).click();
 		const replace = page.getByRole("dialog", { name: "Replace pull request", exact: true });
 		await replace.waitFor();
 		await page.keyboard.press("Escape");
@@ -336,9 +332,7 @@ async function exerciseIntegrations(page: Page, driver: DesktopLabDriver) {
 			closedLoopbackProbe: "ECONNREFUSED",
 			staleStatusSource: "seeded status cache",
 		});
-	} finally {
-		await cdp.detach();
-	}
+	});
 }
 
 /** Hidden macOS visual lane; deliberately uses the unavailable integration credential store. */

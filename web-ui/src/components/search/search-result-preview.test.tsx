@@ -158,7 +158,15 @@ describe("search preview", () => {
 		});
 		const onSelect = vi.fn();
 		await act(async () =>
-			root.render(<FileFinderOverlay projectId="p" searchScope={scope} onSelect={onSelect} onDismiss={() => {}} />),
+			root.render(
+				<FileFinderOverlay
+					projectId="p"
+					searchScope={scope}
+					workspaceLabel="p / Project files"
+					onSelect={onSelect}
+					onDismiss={() => {}}
+				/>,
+			),
 		);
 		const input = container.querySelector("input")!;
 		await type(input, "ts");
@@ -184,7 +192,13 @@ describe("search preview", () => {
 		expect(onSelect).toHaveBeenCalledWith("a.ts");
 		await act(async () =>
 			root.render(
-				<FileFinderOverlay projectId="other" searchScope={scope} onSelect={onSelect} onDismiss={() => {}} />,
+				<FileFinderOverlay
+					projectId="other"
+					searchScope={scope}
+					workspaceLabel="other / Project files"
+					onSelect={onSelect}
+					onDismiss={() => {}}
+				/>,
 			),
 		);
 		expect(container.querySelector("input")?.value).toBe("");
@@ -201,6 +215,7 @@ describe("search preview", () => {
 					{open && (
 						<FileFinderOverlay
 							projectId="p"
+							workspaceLabel="p / Project files"
 							searchScope={scope}
 							onSelect={() => {}}
 							onDismiss={() => setOpen(false)}
@@ -225,7 +240,15 @@ describe("search preview", () => {
 		const old = deferred<{ files: { name: string; path: string }[] }>();
 		searchFiles.mockReturnValueOnce(old.promise).mockResolvedValueOnce({ files: [] });
 		await act(async () =>
-			root.render(<FileFinderOverlay projectId="p" searchScope={scope} onSelect={() => {}} onDismiss={() => {}} />),
+			root.render(
+				<FileFinderOverlay
+					projectId="p"
+					searchScope={scope}
+					workspaceLabel="p / Project files"
+					onSelect={() => {}}
+					onDismiss={() => {}}
+				/>,
+			),
 		);
 		const input = container.querySelector("input")!;
 		await type(input, "old");
@@ -257,7 +280,15 @@ describe("search preview", () => {
 		});
 		const onSelect = vi.fn();
 		await act(async () =>
-			root.render(<TextSearchOverlay projectId="p" searchScope={scope} onSelect={onSelect} onDismiss={() => {}} />),
+			root.render(
+				<TextSearchOverlay
+					projectId="p"
+					searchScope={scope}
+					workspaceLabel="p / Project files"
+					onSelect={onSelect}
+					onDismiss={() => {}}
+				/>,
+			),
 		);
 		const input = container.querySelector("input")!;
 		await type(input, "needle");

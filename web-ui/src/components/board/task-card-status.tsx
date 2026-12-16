@@ -1,11 +1,46 @@
-import { Pin } from "lucide-react";
+import { Pin, PinOff } from "lucide-react";
 import type { ReactNode } from "react";
+import { stopCardActionEvent } from "@/components/board/board-card-actions";
 import { TaskStatusIcon } from "@/components/shared/task-status-icon";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
+import { Tooltip } from "@/components/ui/tooltip";
 import { useCardListDisplay } from "@/theme/card-list-display";
 import type { TaskStatusVisual } from "@/utils/task-status-presentation";
 
-function TaskCardPin({ inTrash = false }: { inTrash?: boolean }): React.ReactElement {
+function TaskCardPin({ inTrash, onUnpin }: { inTrash?: boolean; onUnpin?: () => void }): React.ReactElement {
+	if (onUnpin) {
+		return (
+			<Tooltip content="Unpin">
+				<Button
+					variant="ghost"
+					size="sm"
+					aria-label="Unpin task"
+					className="group/pin relative size-4! text-card-icon! after:absolute after:inset-x-0 after:-inset-y-1 hover:text-text-primary! focus-visible:outline-offset-2 focus-visible:text-text-primary!"
+					icon={
+						<>
+							<Pin
+								size={14}
+								aria-hidden="true"
+								className="group-hover/pin:hidden group-focus-visible/pin:hidden"
+							/>
+							<PinOff
+								size={14}
+								aria-hidden="true"
+								className="hidden group-hover/pin:block group-focus-visible/pin:block"
+							/>
+						</>
+					}
+					onMouseDown={stopCardActionEvent}
+					onDoubleClick={stopCardActionEvent}
+					onClick={(event) => {
+						stopCardActionEvent(event);
+						onUnpin();
+					}}
+				/>
+			</Tooltip>
+		);
+	}
 	return (
 		<span
 			role="img"
@@ -72,6 +107,7 @@ export function TaskCardIndicators({
 	tooltip,
 	pinned,
 	inTrash,
+	onUnpin,
 	restart,
 	dirtyIndicator,
 	unreadReview,
@@ -84,6 +120,7 @@ export function TaskCardIndicators({
 	tooltip?: boolean;
 	pinned?: boolean;
 	inTrash?: boolean;
+	onUnpin?: () => void;
 	restart?: ReactNode;
 	dirtyIndicator?: ReactNode;
 	unreadReview?: boolean;
@@ -114,7 +151,7 @@ export function TaskCardIndicators({
 			)}
 			{pinned && (
 				<span className={INDICATOR_SLOT} data-task-card-indicator="pin">
-					<TaskCardPin inTrash={inTrash} />
+					<TaskCardPin inTrash={inTrash} onUnpin={onUnpin} />
 				</span>
 			)}
 			<span className={visibleStatus ? INDICATOR_SLOT : "sr-only"} data-task-card-indicator="status">

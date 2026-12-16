@@ -5,6 +5,7 @@ import { GitHistoryView } from "@/components/git/git-history-view";
 import type { UseGitHistoryDataResult } from "@/components/git/history/use-git-history-data";
 import type { RuntimeGitCommit } from "@/runtime/types";
 import { LocalStorageKey } from "@/storage/local-storage-store";
+import { installTestClassicStyle } from "@/test-utils/classic-style";
 
 const mockGitRefsPanel = vi.fn((_props: { panelWidth: number }) => <div data-testid="git-refs-panel" />);
 const mockGitCommitListPanel = vi.fn((_props: { panelWidth: number }) => <div data-testid="git-commit-list-panel" />);
@@ -157,6 +158,50 @@ describe("GitHistoryView", () => {
 		expect(mockGitCommitListPanel.mock.calls.at(-1)?.[0]).toMatchObject({ panelWidth: 500 });
 		expect(window.localStorage.getItem(LocalStorageKey.GitHistoryRefsPanelWidth)).toBe("400");
 		expect(window.localStorage.getItem(LocalStorageKey.GitHistoryCommitsPanelWidth)).toBe("500");
+	});
+
+	it("gives commit subjects more default width without changing Classic or saving that default", async () => {
+		const classic = installTestClassicStyle(false);
+		currentOffsetWidth = 1400;
+		try {
+			await act(async () => root.render(<GitHistoryView projectId="project-1" gitHistory={createGitHistory()} />));
+			expect(mockGitCommitListPanel.mock.lastCall?.[0].panelWidth).toBe(460);
+			await act(async () => classic.set(true));
+			expect(mockGitCommitListPanel.mock.lastCall?.[0].panelWidth).toBe(360);
+			expect(window.localStorage.getItem(LocalStorageKey.GitHistoryCommitsPanelWidth)).toBeNull();
+		} finally {
+			await act(async () => classic.dispose());
+		}
+	});
+
+	it("reclamps to the history region when a neighboring panel resizes without changing the viewport", async () => {
+		let notifyResize: (() => void) | undefined;
+		const disconnect = vi.fn();
+		vi.stubGlobal(
+			"ResizeObserver",
+			class {
+				constructor(update: () => void) {
+					notifyResize = update;
+				}
+				observe() {}
+				disconnect = disconnect;
+			},
+		);
+		try {
+			currentOffsetWidth = 1400;
+			await act(async () => root.render(<GitHistoryView projectId="project-1" gitHistory={createGitHistory()} />));
+			expect(mockGitCommitListPanel.mock.lastCall?.[0].panelWidth).toBe(460);
+			currentOffsetWidth = 930;
+			await act(async () => notifyResize?.());
+			expect(mockGitCommitListPanel.mock.lastCall?.[0].panelWidth).toBe(368);
+			currentOffsetWidth = 1400;
+			await act(async () => notifyResize?.());
+			expect(mockGitCommitListPanel.mock.lastCall?.[0].panelWidth).toBe(460);
+			await act(async () => root.render(null));
+			expect(disconnect).toHaveBeenCalledOnce();
+		} finally {
+			vi.unstubAllGlobals();
+		}
 	});
 
 	it("keeps commit details mounted below the list in the responsive history region", async () => {

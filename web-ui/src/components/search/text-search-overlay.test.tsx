@@ -27,7 +27,13 @@ describe("TextSearchOverlay", () => {
 	async function render() {
 		await act(async () =>
 			root.render(
-				<TextSearchOverlay projectId="p" searchScope={{ taskId: null }} onSelect={vi.fn()} onDismiss={vi.fn()} />,
+				<TextSearchOverlay
+					projectId="p"
+					workspaceLabel="Export service / Revision: main"
+					searchScope={{ taskId: null, ref: "main" }}
+					onSelect={vi.fn()}
+					onDismiss={vi.fn()}
+				/>,
 			),
 		);
 	}
@@ -50,6 +56,8 @@ describe("TextSearchOverlay", () => {
 		expect(toggle.title).toContain("recognized comment syntax");
 		expect(toggle.title).toContain("Unknown languages are retained");
 		await startSearch();
+		expect(container.querySelector("h2")?.textContent).toBe("Search text in files");
+		expect(container.textContent).toContain("Export service / Revision: main");
 		expect(container.textContent).toContain("No results found");
 		toggle.focus();
 		await act(async () => toggle.click());

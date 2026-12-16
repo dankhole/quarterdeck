@@ -203,6 +203,20 @@ describe("AllTasksPanel", () => {
 		expect(row.querySelector(".kb-card-meta")?.textContent).toContain("Other");
 	});
 
+	it("keeps the Classic pin indicator read-only for the current authoritative task", ({ onTestFinished }) => {
+		onTestFinished(installTestClassicStyle().dispose);
+		fixture.board = { columns: [{ id: "review", title: "Review", cards: [{ ...card, pinned: true }] }] };
+		fixture.authoritativeBoardProjectId = projectId;
+		render();
+		const local = findButton(container, "Review checkout").closest("li");
+		const remote = findButton(container, "Answer question").closest("li");
+		expect(local?.querySelector('[data-task-card-indicator="pin"] [role="img"]')?.getAttribute("aria-label")).toBe(
+			"Pinned to top",
+		);
+		expect(local?.querySelector('[data-task-card-indicator="pin"] button')).toBeNull();
+		expect(remote?.querySelector('[data-task-card-indicator="pin"]')).toBeNull();
+	});
+
 	it("starts with Review open and preserves a deliberately expanded In progress group across layout changes", () => {
 		render();
 		expect(findButton(container, "Create task")).toBe(container.querySelector("button"));

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { useTaskIntegrationStatus } from "@/hooks/integrations/task-integration-status-provider";
 import type { BoardCard } from "@/types";
-import { TaskIntegrationPanel } from "./task-integration-panel";
+import { TaskIntegrationPanel, type TaskLinksLayout } from "./task-integration-panel";
 
 const useStatus = vi.hoisted(() => vi.fn<typeof useTaskIntegrationStatus>());
 vi.mock("@/hooks/integrations/task-integration-status-provider", () => ({ useTaskIntegrationStatus: useStatus }));
@@ -102,7 +102,7 @@ describe("TaskIntegrationPanel", () => {
 		vi.unstubAllGlobals();
 	});
 
-	async function render(linkedCard: BoardCard = card) {
+	async function render(linkedCard: BoardCard = card, renderLayout?: TaskLinksLayout) {
 		await act(async () =>
 			root.render(
 				<TooltipProvider>
@@ -111,6 +111,7 @@ describe("TaskIntegrationPanel", () => {
 						card={linkedCard}
 						setBoard={vi.fn()}
 						localWorktree={{ headCommit: "head", changedFiles: 3 }}
+						renderLayout={renderLayout}
 					/>
 				</TooltipProvider>,
 			),
@@ -137,6 +138,36 @@ describe("TaskIntegrationPanel", () => {
 		expect(refresh?.textContent).toBe("Refresh statuses");
 		await act(async () => refresh?.click());
 		expect(refreshTask).toHaveBeenCalledWith(card.id);
+	});
+
+	it("keeps the compact toolbar trigger labeled and expands details in the separate region", async () => {
+		await render(card, (trigger, details) => (
+			<>
+				<div data-toolbar>{trigger}</div>
+				{details}
+			</>
+		));
+		const trigger = container.querySelector<HTMLButtonElement>('[data-toolbar] button[aria-label="Task links"]')!;
+		const details = container.querySelector<HTMLElement>('[role="region"][aria-label="Task link details"]')!;
+		expect(trigger.getAttribute("aria-controls")).toBe(details.id);
+		expect(trigger.getAttribute("aria-description")).toBe("PR #482 · SDP-5455 — Checks failed");
+		expect(trigger.getAttribute("aria-expanded")).toBe("false");
+		expect(details.hidden).toBe(true);
+		expect(trigger.parentElement?.nextElementSibling).toBe(details);
+		await act(async () => {
+			trigger.focus();
+			trigger.click();
+		});
+		expect(trigger.getAttribute("aria-expanded")).toBe("true");
+		expect(details.hidden).toBe(false);
+		expect(document.activeElement).toBe(trigger);
+		const refresh = Array.from(details.querySelectorAll("button")).find(
+			(button) => button.textContent === "Refresh statuses",
+		);
+		await act(async () => refresh?.click());
+		expect(refreshTask).toHaveBeenCalledWith(card.id);
+		await act(async () => trigger.click());
+		expect(details.hidden).toBe(true);
 	});
 
 	it("uses the same narrow-width action row for the PR and Jira sections", async () => {

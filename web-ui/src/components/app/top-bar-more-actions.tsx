@@ -14,7 +14,7 @@ export function TopBarMoreActions({ children }: { children: ReactNode }) {
 					icon={<Ellipsis size={16} />}
 					aria-label="More toolbar actions"
 					title="More toolbar actions"
-					className={topBarIconClass}
+					className={`${topBarIconClass} aria-expanded:bg-surface-3 aria-expanded:text-text-primary`}
 				/>
 			</Popover.Trigger>
 			<Popover.Portal>

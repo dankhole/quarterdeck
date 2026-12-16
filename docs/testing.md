@@ -33,6 +33,14 @@ This document owns test selection. [`DEVELOPMENT.md`](../DEVELOPMENT.md) lists d
 | Documentation only | Formatting, `check:agent-instructions` when its bridge changed, and validation of links added or changed | Run code tests only when documentation tooling or executable examples changed. |
 | Broad final integration or release readiness | CI on the final reconciled, pushed tree | Run a local umbrella command only to reproduce a CI failure or when CI cannot cover the surface. Add web, E2E, or provider lanes only when those surfaces changed or the release gate requires them. |
 
+### Desktop layout checks
+
+Use the [main-window width priorities](conventions/ui-layout.md#desktop-width-priorities). For a broad layout change or review packet, lead with **1920 × 1080**, check **1440 × 900** for full support, and verify the affected workflows at **1280 × 720**. Heights are representative, not minimums. For a local fix, capture the affected view at the widths that exercise it; do not repeat an entire tour for one control.
+
+Share design options or visual results as a small, self-contained HTML review packet outside the checkout. Open the local file in the user’s browser instead of posting images or links to images in chat. Show the affected screens first, keep original 1× captures available, and compare the same width and state when possible. Distinguish mockups from packaged captures. A review packet does not require a dev server or access to the running app.
+
+A sub-1280px window is optional stress evidence, not a substitute for desktop coverage. Keep focused regression checks for narrow panes, resizing, scaling, focus and accessible controls. A failure that blocks an action or prevents recovery still matters; a different arrangement at 880px alone is not a reason to redesign the full-width view.
+
 ## Command scopes
 
 | Command | Actual scope | Not included |

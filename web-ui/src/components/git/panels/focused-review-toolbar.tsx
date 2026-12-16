@@ -43,7 +43,7 @@ export function FocusedReviewToolbar({
 			</span>
 			<nav
 				aria-label="Review navigation"
-				className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-text-secondary"
+				className="ml-auto flex flex-wrap items-center justify-end gap-2 font-mono text-[11.5px] text-text-secondary"
 			>
 				<div className="flex items-center gap-1">
 					<span className="whitespace-nowrap">

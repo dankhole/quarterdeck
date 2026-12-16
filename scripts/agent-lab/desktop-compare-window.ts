@@ -81,13 +81,12 @@ export async function openDesktopCompareReview(
 	await page.getByRole("button", { name: "Git", exact: true }).click();
 	await page.getByRole("tab", { name: reviewMode === "compare" ? "Compare" : "Uncommitted", exact: true }).click();
 	if (reviewMode === "compare") {
-		// These labels belong to the owning Compare bar; avoid the unrelated top-bar branch picker.
-		const bar = page.locator('label[for="compare-three-dot-diff"]').locator("..");
-		for (const index of [0, 1]) {
-			await bar.getByRole("button", { name: "Switch branch", exact: true }).nth(index).click();
+		const bar = page.getByRole("group", { name: "Comparison controls" });
+		for (const name of [/^Select target branch:/, /^Select source branch:/]) {
+			await bar.getByRole("button", { name }).click();
 			const picker = page.getByRole("dialog").filter({ has: page.getByPlaceholder("Filter branches...") });
 			await picker.getByPlaceholder("Filter branches...").fill("main");
-			await picker.getByRole("button", { name: "main", exact: true }).click();
+			await picker.locator('button[title="main"]').click();
 			await picker.waitFor({ state: "hidden" });
 		}
 		const uncommitted = page.getByRole("checkbox", { name: "Include uncommitted work", exact: true });

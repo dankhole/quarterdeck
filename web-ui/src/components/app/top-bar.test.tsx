@@ -2,13 +2,19 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { TaskUsageControl } from "@/components/app/task-usage-control";
 import { TopBar } from "@/components/app/top-bar";
 import { DiagnosticsSection } from "@/components/settings/general-sections";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { CARD_LIST_DISPLAY_STORAGE_KEY, setCardListDisplay } from "@/theme/card-list-display";
 import type { OpenTargetOption } from "@/utils/open-targets";
 
-const barMeasurement = vi.hoisted(() => ({ width: 1400 }));
+const { barMeasurement, copyToClipboard } = vi.hoisted(() => ({
+	barMeasurement: { width: 1400 },
+	copyToClipboard: vi.fn(),
+}));
+
+vi.mock("@/components/git/panels/context-menu-utils", () => ({ copyToClipboard }));
 
 vi.mock("@/utils/react-use", async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),
@@ -26,7 +32,7 @@ function setInputValue(input: HTMLInputElement, value: string): void {
 	input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-describe("TopBar script shortcut onboarding", () => {
+describe("TopBar", () => {
 	let container: HTMLDivElement;
 	let root: Root;
 	let previousActEnvironment: boolean | undefined;
@@ -201,7 +207,7 @@ describe("TopBar script shortcut onboarding", () => {
 		expect(onRunShortcut).toHaveBeenCalledWith(shortcutLabel);
 	});
 
-	it("moves prompt shortcuts and Copy conversation out of a narrow top bar but keeps terminal and usage visible", async () => {
+	it("moves secondary task actions into the overflow while keeping the terminal toggle visible", async () => {
 		const prompt = { label: "Squash Merge", prompt: "Summarize the current changes" };
 		const onRunPromptShortcut = vi.fn();
 		const onSelectPromptShortcutLabel = vi.fn();
@@ -240,18 +246,18 @@ describe("TopBar script shortcut onboarding", () => {
 		expect(container.querySelector(promptSelector)).not.toBeNull();
 		expect(container.querySelector(copySelector)).not.toBeNull();
 		expect(container.querySelector(debugSelector)).not.toBeNull();
-		expect(container.querySelector(moreSelector)).toBeNull();
+		expect(container.querySelector(moreSelector)).not.toBeNull();
 		const iconGroup = () => container.querySelector('[aria-label="Open terminal"]')?.parentElement;
 		expect(iconGroup()?.classList.contains("gap-1")).toBe(true);
 
-		// The sidebar and rail leave less than 600px for the toolbar in an 880px window.
+		// These are toolbar content widths, not main-window targets. A resized panel can squeeze the bar.
 		for (const width of [880, 608, 584]) {
 			await renderAtWidth(width);
 			expect(container.querySelector(promptSelector)).toBeNull();
 			expect(container.querySelector('[aria-label="Select prompt shortcut"]')).toBeNull();
 			expect(container.querySelector(copySelector)).toBeNull();
 			expect(container.querySelector(debugSelector)).toBeNull();
-			expect(container.querySelector('[aria-label="Usage"]')).not.toBeNull();
+			expect(container.querySelector('[aria-label="Usage"]')).toBeNull();
 			expect(iconGroup()?.classList.contains("gap-0.5")).toBe(true);
 		}
 		const terminal = container.querySelector<HTMLButtonElement>('[aria-label="Open terminal"]');
@@ -261,6 +267,7 @@ describe("TopBar script shortcut onboarding", () => {
 		await act(async () => container.querySelector<HTMLButtonElement>(moreSelector)?.click());
 		const moreActions = document.querySelector('[role="dialog"][aria-label="More toolbar actions"]');
 		expect(moreActions?.querySelector('[aria-label="Select prompt shortcut"]')).not.toBeNull();
+		expect(moreActions?.querySelector('[aria-label="Usage"]')).not.toBeNull();
 		await act(async () => moreActions?.querySelector<HTMLButtonElement>(promptSelector)?.click());
 		await act(async () => moreActions?.querySelector<HTMLButtonElement>(copySelector)?.click());
 		await act(async () => moreActions?.querySelector<HTMLButtonElement>(debugSelector)?.click());
@@ -279,7 +286,7 @@ describe("TopBar script shortcut onboarding", () => {
 	it("keeps the same horizontal padding in every width mode, so measuring cannot flip the mode", async () => {
 		const paddingAt = async (width: number) => {
 			barMeasurement.width = width;
-			await act(async () => root.render(<TopBar scopeType="task" taskTitle="Task" projectName="Project" />));
+			await act(async () => root.render(<TopBar scopeType="task" taskTitle="Task" />));
 			const nav = container.querySelector("nav");
 			return (nav?.className.split(/\s+/) ?? []).filter((name) => /^(p|px|pl|pr)-/.test(name)).sort();
 		};
@@ -289,77 +296,54 @@ describe("TopBar script shortcut onboarding", () => {
 		}
 	});
 
-	it("gives the compact task title the space used by the project and base ref without losing the base-ref action", async () => {
+	it("keeps branch, base and sync distinct and visible beside the task title", async () => {
 		const taskTitle = "Polish the project import flow";
-		const projectName = "Storefront Platform";
-		const baseDescription = "from origin/main (1 behind local · 0 behind remote)";
 		const onChooseBaseRef = vi.fn();
-		async function renderAtWidth(width: number) {
+		for (const width of [1180, 1000, 608, 584, 400]) {
 			barMeasurement.width = width;
 			await act(async () => {
 				root.render(
 					<TopBar
 						scopeType="task"
 						taskTitle={taskTitle}
-						projectName={projectName}
+						projectPath="/projects/storefront"
 						repositoryActions={{
 							branch: <button type="button" aria-label="Switch branch" />,
-							baseRef: {
-								control: (
-									<button type="button" onClick={onChooseBaseRef}>
-										{baseDescription}
-									</button>
-								),
-								description: baseDescription,
-							},
+							baseRef: (
+								<button type="button" onClick={onChooseBaseRef}>
+									from origin/main
+								</button>
+							),
 							sync: <button type="button" aria-label="Fetch from upstream" />,
 						}}
 					/>,
 				);
 			});
-		}
-
-		await renderAtWidth(1180);
-		expect(container.querySelector('[data-testid="project-path"]')?.textContent).toBe(projectName);
-		expect(findButtonByText(container, baseDescription)).not.toBeNull();
-		const title = container.querySelector(`[title="${taskTitle}"]`);
-		expect(title?.textContent).toBe(taskTitle);
-		expect(title?.classList.contains("text-[13.5px]")).toBe(true);
-		expect(title?.classList.contains("font-medium")).toBe(true);
-
-		for (const width of [1100, 1000, 880, 608]) {
-			await renderAtWidth(width);
-			expect(container.querySelector('[data-testid="project-path"]')).toBeNull();
-			expect(findButtonByText(container, baseDescription)).toBeNull();
-			expect(
-				container.querySelector(`[title="${taskTitle} — ${projectName} — ${baseDescription}"]`)?.textContent,
-			).toBe(taskTitle);
-			const branch = container.querySelector('[aria-label="Switch branch"]');
-			expect(branch?.parentElement?.classList.contains("@max-[62.5rem]/top-bar:gap-0.5")).toBe(true);
+			const title = container.querySelector(`[title="${taskTitle}"]`);
+			expect(title?.textContent).toBe(taskTitle);
+			expect(title?.classList.contains("max-w-[300px]")).toBe(false);
+			expect(container.textContent).not.toContain("storefront");
+			expect(container.querySelector('[aria-label="Switch branch"]')).not.toBeNull();
+			expect(findButtonByText(container, "from origin/main")).not.toBeNull();
 			expect(container.querySelector('[aria-label="Fetch from upstream"]')).not.toBeNull();
 		}
-
-		const more = container.querySelector<HTMLButtonElement>('button[aria-label="More toolbar actions"]');
-		await act(async () => more?.click());
-		const actions = document.querySelector('[role="dialog"][aria-label="More toolbar actions"]');
-		expect(actions).not.toBeNull();
-		await act(async () => actions && findButtonByText(actions as HTMLElement, baseDescription)?.click());
+		await act(async () => findButtonByText(container, "from origin/main")?.click());
 		expect(onChooseBaseRef).toHaveBeenCalledOnce();
 	});
 
-	it.each(["home", "branch_view"] as const)(
-		"keeps the project as the compact %s title when no task is selected",
-		async (scopeType) => {
-			barMeasurement.width = 608;
-			await act(async () => {
-				root.render(
-					<TopBar scopeType={scopeType} projectName="Storefront Platform" projectPath="/projects/storefront" />,
-				);
-			});
-			expect(container.querySelector('[data-testid="project-path"]')?.textContent).toBe("Storefront Platform");
-			expect(container.querySelector('[aria-label="More toolbar actions"]')).toBeNull();
-		},
-	);
+	it.each(["home", "branch_view"] as const)("keeps the folder path in the %s overflow only", async (scopeType) => {
+		const projectPath = "/projects/storefront";
+		await act(async () => {
+			root.render(<TopBar scopeType={scopeType} projectPath={projectPath} />);
+		});
+		expect(container.textContent).not.toContain("storefront");
+		expect(container.querySelector(`[title="${projectPath}"]`)).toBeNull();
+		await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="More toolbar actions"]')?.click());
+		const copyPath = findButtonByText(document.body, "Copy folder path");
+		expect(copyPath?.title).toBe(projectPath);
+		await act(async () => copyPath?.click());
+		expect(copyToClipboard).toHaveBeenLastCalledWith(projectPath, "Folder path");
+	});
 
 	it("keeps Back and Hide shell in a squeezed bar and moves repository and settings actions into the disclosure", async () => {
 		barMeasurement.width = 160;
@@ -406,44 +390,61 @@ describe("TopBar script shortcut onboarding", () => {
 		expect(container.querySelector('[aria-label="Open in VS Code"]')).toBeNull();
 	});
 
-	it("puts Usage with the task terminal controls and omits it from Home", async () => {
-		const taskUsageSlot = <button type="button" aria-label="Usage" />;
-		const props = {
-			taskUsageSlot,
-			onToggleTerminal: () => {},
-			onCopyConversation: () => {},
-			onOpenDiagnostics: () => {},
-		};
-		async function render(selectedTaskId?: string, hideProjectDependentActions?: boolean) {
+	it("opens Usage from overflow for a selected task and returns focus on Escape", async () => {
+		await act(async () =>
+			root.render(
+				<TopBar
+					selectedTaskId="task-1"
+					taskUsageSlot={
+						<TaskUsageControl
+							projectId="project"
+							taskId="task-1"
+							taskCreatedAt={1}
+							sessionInstanceId={null}
+							agent="claude"
+							mainView="terminal"
+						/>
+					}
+				/>,
+			),
+		);
+		expect(container.querySelector('[aria-label="Usage"]')).toBeNull();
+		const more = container.querySelector<HTMLButtonElement>('[aria-label="More toolbar actions"]');
+		await act(async () => more?.click());
+		const usage = findButtonByText(document.body, "Usage");
+		expect(usage).not.toBeNull();
+		await act(async () => usage?.click());
+		expect(document.querySelector('[aria-label="Close usage"]')).not.toBeNull();
+		expect(usage?.getAttribute("aria-expanded")).toBe("true");
+		await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+		expect(document.querySelector('[aria-label="Close usage"]')).toBeNull();
+		await vi.waitFor(() => expect(document.activeElement).toBe(usage));
+		await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+		await vi.waitFor(() => expect(document.activeElement).toBe(more));
+	});
+
+	it.each([
+		[undefined, false],
+		["task-1", true],
+	] as const)(
+		"omits Usage for selectedTaskId=%s and hidden actions=%s",
+		async (selectedTaskId, hideProjectDependentActions) => {
 			await act(async () =>
 				root.render(
-					<TooltipProvider>
-						<TopBar
-							{...props}
-							selectedTaskId={selectedTaskId}
-							hideProjectDependentActions={hideProjectDependentActions}
-						/>
-					</TooltipProvider>,
+					<TopBar
+						selectedTaskId={selectedTaskId}
+						hideProjectDependentActions={hideProjectDependentActions}
+						taskUsageSlot={<button type="button">Usage</button>}
+						onOpenDiagnostics={() => {}}
+					/>,
 				),
 			);
-		}
-		await render("task-1");
-		const actions = Array.from(container.querySelectorAll("button[aria-label]"), (button) =>
-			button.getAttribute("aria-label"),
-		);
-		const terminalIndex = actions.indexOf("Open terminal");
-		expect(terminalIndex).toBeGreaterThanOrEqual(0);
-		expect(actions.slice(terminalIndex, terminalIndex + 4)).toEqual([
-			"Open terminal",
-			"Usage",
-			"Copy full conversation",
-			"Open diagnostics",
-		]);
-		await render();
-		expect(container.querySelector('[aria-label="Usage"]')).toBeNull();
-		await render("task-1", true);
-		expect(container.querySelector('[aria-label="Usage"]')).toBeNull();
-	});
+			await act(async () =>
+				container.querySelector<HTMLButtonElement>('[aria-label="More toolbar actions"]')?.click(),
+			);
+			expect(findButtonByText(document.body, "Usage")).toBeNull();
+		},
+	);
 
 	it("labels the prompt paste action and keeps pointer clicks from stealing terminal focus", async () => {
 		const onRunPromptShortcut = vi.fn();
@@ -558,34 +559,6 @@ describe("TopBar script shortcut onboarding", () => {
 		expect(onOpenSettings).toHaveBeenCalledTimes(1);
 	});
 
-	it("shows only the project directory name in the top bar path", async () => {
-		await act(async () => {
-			root.render(<TopBar projectPath="/Users/alice/.quarterdeck/worktrees/fd8c0/quarterdeck" />);
-		});
-
-		const projectPath = container.querySelector<HTMLElement>('[data-testid="project-path"]');
-		expect(projectPath?.textContent).toBe("quarterdeck");
-		expect(projectPath?.title).toBe("quarterdeck — /Users/alice/.quarterdeck/worktrees/fd8c0/quarterdeck");
-	});
-
-	it.each([false, true])(
-		"shows the indexed name and full folder tooltip when actions are hidden: %s",
-		async (hidden) => {
-			await act(async () => {
-				root.render(
-					<TopBar
-						projectName="Folder Recovery Demo"
-						projectPath="/projects/project"
-						hideProjectDependentActions={hidden}
-					/>,
-				);
-			});
-			const label = container.querySelector<HTMLElement>('[data-testid="project-path"]');
-			expect(label?.textContent).toBe("Folder Recovery Demo");
-			expect(label?.title).toBe("Folder Recovery Demo — /projects/project");
-		},
-	);
-
 	it.each([
 		[false, "Open terminal"],
 		[true, "Hide shell"],
@@ -607,55 +580,42 @@ describe("TopBar script shortcut onboarding", () => {
 		expect(onToggleTerminal).toHaveBeenCalledTimes(1);
 	});
 
-	it("uses the code font for project names by default and updates immediately when disabled", async () => {
-		await act(async () => root.render(<TopBar projectName="event-relay" />));
-		const label = container.querySelector('[data-testid="project-path"]');
-		expect(label?.className.split(" ")).toEqual(
-			expect.arrayContaining(["font-mono", "text-xs", "text-text-secondary"]),
-		);
-		await act(async () => {
-			setCardListDisplay("codeFontForNames", false);
-		});
-		expect(label?.classList.contains("font-mono")).toBe(false);
-		expect(label?.classList.contains("font-medium")).toBe(true);
-	});
-
-	it("shows the Diagnostics button by default and hides only the shortcut when disabled", async () => {
+	it("opens Diagnostics from overflow without changing the Help route", async () => {
+		const onOpenDiagnostics = vi.fn();
 		await act(async () => {
 			root.render(
-				<TooltipProvider>
-					<TopBar onOpenDiagnostics={vi.fn()} />
+				<>
+					<TopBar onOpenDiagnostics={onOpenDiagnostics} />
 					<DiagnosticsSection />
-				</TooltipProvider>,
+				</>,
 			);
 		});
-		const button = container.querySelector<HTMLButtonElement>('[aria-label="Open diagnostics"]');
-		expect(button).toBeInstanceOf(HTMLButtonElement);
-		await act(async () => button?.focus());
-		expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("Diagnostics");
-		await act(async () => {
-			setCardListDisplay("showDiagnosticsButton", false);
-		});
 		expect(container.querySelector('[aria-label="Open diagnostics"]')).toBeNull();
+		await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="More toolbar actions"]')?.click());
+		const button = findButtonByText(document.body, "Diagnostics");
+		expect(button).not.toBeNull();
+		await act(async () => button?.click());
+		expect(onOpenDiagnostics).toHaveBeenCalledOnce();
+		expect(findButtonByText(document.body, "Diagnostics")).toBeNull();
+		await act(async () => setCardListDisplay("showDiagnosticsButton", false));
+		expect(container.querySelector('[aria-label="More toolbar actions"]')).toBeNull();
 		expect(container.textContent).toContain("Help → Diagnostics…");
 	});
 
-	it("hides the task Usage button when its preference is off", async () => {
+	it("hides the task Usage entry when its preference is off", async () => {
 		await act(async () =>
 			root.render(
-				<TooltipProvider>
-					<TopBar selectedTaskId="task-1" taskUsageSlot={<button type="button" aria-label="Usage" />} />
-				</TooltipProvider>,
+				<TopBar
+					selectedTaskId="task-1"
+					onOpenDiagnostics={() => {}}
+					taskUsageSlot={<button type="button">Usage</button>}
+				/>,
 			),
 		);
-		expect(container.querySelector('[aria-label="Usage"]')).not.toBeNull();
-		await act(async () => {
-			setCardListDisplay("showUsageButton", false);
-		});
-		expect(container.querySelector('[aria-label="Usage"]')).toBeNull();
-		await act(async () => {
-			setCardListDisplay("showUsageButton", true);
-		});
+		await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="More toolbar actions"]')?.click());
+		expect(findButtonByText(document.body, "Usage")).not.toBeNull();
+		await act(async () => setCardListDisplay("showUsageButton", false));
+		expect(findButtonByText(document.body, "Usage")).toBeNull();
 	});
 
 	it("applies the Diagnostics preference to the minimal toolbar overflow", async () => {

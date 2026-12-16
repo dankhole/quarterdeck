@@ -38,11 +38,11 @@ import type {
 	RuntimeCodexOptions,
 	RuntimePiOptions,
 } from "@/runtime/types";
+import { useClassicStyle } from "@/theme/classic-style";
 import type { TaskImage } from "@/types";
 import { isMacPlatform, pasteShortcutLabel } from "@/utils/platform";
 
-const OPTION_GROUP = "min-w-0 shrink-0 space-y-2 rounded-[10px] border border-border bg-dialog-section px-3.5 py-3";
-const GROUP_LABEL = "kb-meta-text text-[11.5px] font-medium uppercase tracking-[0.04em]";
+const CLASSIC_GROUP = "min-w-0 shrink-0 space-y-2 rounded-[10px] border border-border bg-dialog-section px-3.5 py-3";
 const FIELD_LABEL = cn(DIALOG_FIELD_LABEL_CLASS, "mb-1 font-medium");
 const SWITCH_CLASS =
 	"relative h-[18px] w-8 shrink-0 cursor-pointer rounded-full bg-surface-4 data-[state=checked]:bg-action-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus disabled:cursor-default";
@@ -132,6 +132,11 @@ export function TaskCreateDialog({
 	baseRefWarning?: string;
 	requireExplicitBaseRef?: boolean;
 }): ReactElement {
+	const classic = useClassicStyle();
+	const groupClass = classic ? CLASSIC_GROUP : "kb-task-options grid min-w-0 shrink-0 gap-2";
+	const headingClass = classic
+		? "kb-meta-text text-[11.5px] font-medium uppercase tracking-[0.04em]"
+		: "col-span-full text-sm font-semibold text-text-primary";
 	const missingBaseRef = (useWorktree || requireExplicitBaseRef) && !branchRef;
 	const useWorktreeId = useId();
 	const baseRefId = useId();
@@ -196,8 +201,18 @@ export function TaskCreateDialog({
 			contentClassName="resize overflow-hidden rounded-xl"
 			contentStyle={DIALOG_STYLE}
 		>
-			<DialogHeader title={dialogTitle} icon={<PencilLine size={14} />} variant="divided" />
-			<DialogBody className="flex flex-col gap-3 px-3 pt-4 pb-1.5 sm:px-[18px]">
+			<DialogHeader
+				title={dialogTitle}
+				icon={<PencilLine size={14} />}
+				variant={classic ? "divided" : "plain"}
+				className={classic ? undefined : "px-3 pt-3 sm:px-[18px]"}
+			/>
+			<DialogBody
+				className={cn(
+					"flex flex-col px-3 sm:px-[18px]",
+					classic ? "gap-3 pt-4 pb-1.5" : "@container/task-create gap-5 pt-1 pb-5",
+				)}
+			>
 				{mode === "single" ? (
 					<div className="flex flex-1 flex-col">
 						<TaskPromptComposer
@@ -248,8 +263,11 @@ export function TaskCreateDialog({
 					/>
 				)}
 
-				<section aria-labelledby={agentHeadingId} className={OPTION_GROUP}>
-					<h3 id={agentHeadingId} className={GROUP_LABEL}>
+				<section
+					aria-labelledby={agentHeadingId}
+					className={cn(groupClass, !classic && "@[640px]/task-create:grid-cols-[1fr_2fr]")}
+				>
+					<h3 id={agentHeadingId} className={headingClass}>
 						Agent
 					</h3>
 					<div>
@@ -286,8 +304,8 @@ export function TaskCreateDialog({
 						/>
 					) : null}
 				</section>
-				<section aria-labelledby={workspaceHeadingId} className={OPTION_GROUP}>
-					<h3 id={workspaceHeadingId} className={GROUP_LABEL}>
+				<section aria-labelledby={workspaceHeadingId} className={groupClass}>
+					<h3 id={workspaceHeadingId} className={headingClass}>
 						Workspace
 					</h3>
 					{baseRefWarning && (

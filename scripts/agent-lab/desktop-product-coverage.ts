@@ -237,6 +237,7 @@ export async function exerciseDesktopProductCoverage(page: Page, driver: Desktop
 	for (const id of ["in_progress", "review", "trash"])
 		await page.locator(`section[data-column-id="${id}"]`).waitFor({ state: "visible" });
 	await page.getByRole("button", { name: "Switch branch" }).waitFor({ state: "visible" });
+	await page.getByRole("button", { name: "More toolbar actions", exact: true }).click();
 	await page.getByTestId("open-diagnostics-button").click();
 	const panel = page.getByTestId("diagnostics-panel");
 	await panel.waitFor({ state: "visible" });

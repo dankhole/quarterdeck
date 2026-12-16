@@ -1,4 +1,4 @@
-import { Pencil, Pin, PinOff, Play, RotateCcw, RotateCw, TextCursorInput, Trash2 } from "lucide-react";
+import { Pencil, Pin, Play, RotateCcw, RotateCw, TextCursorInput, Trash2 } from "lucide-react";
 import type { MouseEvent, ReactNode } from "react";
 import { BoardTaskLinksMenu } from "@/components/integrations/task-links-menu";
 import { Button } from "@/components/ui/button";
@@ -181,12 +181,16 @@ export function BoardCardActions({
 				/>
 			)}
 			{(!compact || classicSidebar) && !isEditingTitle && !isTrash && <BoardTaskLinksMenu card={card} />}
-			{!isEditingTitle && onTogglePin && (
+			{!isEditingTitle && !pinned && onTogglePin && (
 				<TaskAction
-					label={pinned ? "Unpin task" : isTrash ? "Pin task in trash" : "Pin task to top"}
-					tooltip={pinned ? "Unpin" : isTrash ? "Keep in Trash" : "Pin to top"}
-					icon={pinned ? <PinOff size={14} aria-hidden="true" /> : <Pin size={14} aria-hidden="true" />}
-					className={classicSidebar ? "kb-classic-sidebar-secondary text-card-icon!" : undefined}
+					label={isTrash ? "Pin task in trash" : "Pin task to top"}
+					tooltip={isTrash ? "Keep in Trash" : "Pin to top"}
+					icon={<Pin size={14} aria-hidden="true" />}
+					className={
+						classicSidebar
+							? "kb-classic-sidebar-secondary text-card-icon! [@media(hover:none)]:inline-flex!"
+							: undefined
+					}
 					onClick={() => onTogglePin(id)}
 				/>
 			)}

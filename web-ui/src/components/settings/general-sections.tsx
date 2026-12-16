@@ -15,9 +15,9 @@ export function DiagnosticsSection(): React.ReactElement {
 				Diagnostics
 			</h3>
 			<p className="m-0 text-sm leading-6 text-text-secondary">
-				Open the Diagnostics panel from Help → Diagnostics… or from the toolbar when the button is shown. Console
-				verbosity can be changed from the Timeline tab without changing flight-recorder capture. These tools do not
-				change settings in this form.
+				Open the Diagnostics panel from Help → Diagnostics… or choose Diagnostics under More toolbar actions when
+				enabled in Appearance. Change console verbosity from the Timeline tab without changing flight-recorder
+				capture. These tools do not change settings in this form.
 			</p>
 		</section>
 	);
@@ -31,7 +31,10 @@ const FILE_EDITOR_AUTOSAVE_LABELS: Record<FileEditorAutosaveMode, string> = {
 
 export function EditorSection({ fields, setField, disabled }: SettingsSectionProps): React.ReactElement {
 	return (
-		<section aria-labelledby="settings-editor-heading" className="mt-6 space-y-4 border-t border-border pt-6">
+		<section
+			aria-labelledby="settings-editor-heading"
+			className="settings-section-break mt-6 space-y-4 border-t border-border pt-6"
+		>
 			<h3 id="settings-editor-heading" className="m-0 kb-meta-text text-[13px] font-semibold">
 				Editor
 			</h3>
@@ -42,7 +45,7 @@ export function EditorSection({ fields, setField, disabled }: SettingsSectionPro
 				label="Show generated worktrees"
 				description="Show generated worktree folders in the Files tree for all projects."
 			/>
-			<div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border py-3">
+			<div className="settings-control-row flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border py-3">
 				<div className="min-w-0 flex-1 basis-40">
 					<label
 						htmlFor="runtime-settings-file-editor-autosave"

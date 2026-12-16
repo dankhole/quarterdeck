@@ -1,3 +1,4 @@
+import { MAX_COMPLETED_REPLY_CHARS } from "@runtime-contract";
 import { Children } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -117,7 +118,7 @@ export function BoardResponsePreview({
 				components={emphasizeLead ? RESPONSE_COMPONENTS : PREVIEW_COMPONENTS}
 				skipHtml
 			>
-				{text.slice(0, 500)}
+				{text.slice(0, MAX_COMPLETED_REPLY_CHARS)}
 			</Markdown>
 		</div>
 	);

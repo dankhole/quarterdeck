@@ -1,5 +1,6 @@
 import {
 	type WorkAction,
+	type WorkItem,
 	type WorkNotificationTarget,
 	workItemDetailResponseSchema,
 	workItemSummarySchema,
@@ -117,6 +118,23 @@ const other = workItemDetailResponseSchema.parse({
 
 const zeroCost = { estimatedUsd: 0, totalRuns: 0, byFeature: {}, automaticStoppedReason: null };
 
+function workList(...items: WorkItem[]) {
+	return {
+		items: items.map((entry) =>
+			workItemSummarySchema.parse({
+				...entry,
+				latestSuggestionFeatures: [],
+				pendingActionCount: 0,
+				preview: entry.reason,
+			}),
+		),
+		counts: { needs_you: items.length },
+		health: [],
+		revision: 1,
+		cost: zeroCost,
+	};
+}
+
 let root: Root;
 let container: HTMLDivElement;
 
@@ -163,20 +181,7 @@ beforeEach(() => {
 	api.setVisibility.mutate.mockResolvedValue({ ok: true });
 	api.markSeen.mutate.mockResolvedValue({ ok: true });
 	api.approveAction.mutate.mockResolvedValue({ ...action, status: "executing" });
-	api.listItems.query.mockResolvedValue({
-		items: [detail.item, other.item].map((entry) =>
-			workItemSummarySchema.parse({
-				...entry,
-				latestSuggestionFeatures: [],
-				pendingActionCount: 0,
-				preview: entry.reason,
-			}),
-		),
-		counts: { needs_you: 2 },
-		health: [],
-		revision: 1,
-		cost: zeroCost,
-	});
+	api.listItems.query.mockResolvedValue(workList(detail.item, other.item));
 	api.getItem.query.mockImplementation(async ({ itemId }: { itemId: string }) =>
 		itemId === other.item.id ? other : detail,
 	);
@@ -210,7 +215,10 @@ describe("Work queues", () => {
 		const statusId = row?.getAttribute("aria-describedby")?.split(" ").at(-1);
 		expect(document.getElementById(statusId ?? "")?.textContent).toBe("Unread · 2 to approve · Closed at source");
 	});
-	it("uses the queue filter to show snoozed work items", async () => {
+	it("previews snoozed work items from the queue filter without marking them seen", async () => {
+		api.listItems.query.mockImplementation(async ({ includeSnoozed }) =>
+			includeSnoozed ? workList(other.item) : workList(detail.item),
+		);
 		await renderWork();
 		const filter = findButton("Filter work items");
 		await act(async () => filter?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
@@ -219,15 +227,22 @@ describe("Work queues", () => {
 		expect(snoozed?.getAttribute("aria-checked")).toBe("false");
 		await act(async () => snoozed?.click());
 		expect(api.listItems.query).toHaveBeenLastCalledWith(expect.objectContaining({ includeSnoozed: true }));
+		expect(container.querySelector('[aria-label="Work item detail"] h2')?.textContent).toBe("Contact bob");
+		expect(api.markSeen.mutate).not.toHaveBeenCalled();
 	});
 
-	it("marks exactly one queue as current and moves selection when the queue changes", async () => {
+	it("marks exactly one queue as current and previews its first result without marking it seen", async () => {
+		api.listItems.query.mockImplementation(async ({ tab }) =>
+			tab === "waiting" ? workList(other.item) : workList(detail.item),
+		);
 		await renderWork();
 		const nav = container.querySelector('[aria-label="Work queues"]');
 		expect(nav?.querySelector('[aria-current="page"]')?.textContent).toMatch(/^Needs you/);
 		const waiting = findButton("Waiting");
 		await act(async () => waiting?.click());
 		expect([...(nav?.querySelectorAll('[aria-current="page"]') ?? [])]).toEqual([waiting]);
+		expect(container.querySelector('[aria-label="Work item detail"] h2')?.textContent).toBe("Contact bob");
+		expect(api.markSeen.mutate).not.toHaveBeenCalled();
 	});
 
 	it("shows only configured source queues and refreshes both Alert providers", async () => {
@@ -576,24 +591,100 @@ describe("Work queues", () => {
 		expect(api.markSeen.mutate).toHaveBeenCalledWith({ itemId: "acme-2", attentionVersion: "v2" });
 	});
 
-	it("marks each new attention version even when the source version has not changed", async () => {
+	it.each(["row", "detail"])("keeps the wide preview unread until interaction with its %s", async (target) => {
+		api.listItems.query.mockResolvedValue(workList(other.item));
+		await renderWork();
+		const heading = container.querySelector<HTMLElement>('[aria-label="Work item detail"] h2');
+		const row = findButton(/Contact bob/);
+		expect(heading?.textContent).toBe("Contact bob");
+		expect(row?.querySelector('[aria-label="Unread"]')).not.toBeNull();
+		await act(async () => row?.focus());
+		expect(api.markSeen.mutate).not.toHaveBeenCalled();
+		await act(async () => (target === "row" ? row : heading)?.click());
+		expect(api.markSeen.mutate).toHaveBeenCalledExactlyOnceWith({ itemId: "acme-2", attentionVersion: "v2" });
+	});
+
+	it("opens and marks the destination of wide keyboard navigation, not the original preview", async () => {
+		const firstUnread = { ...detail, item: { ...detail.item, unread: true } };
+		api.listItems.query.mockResolvedValue(workList(firstUnread.item, other.item));
+		api.getItem.query.mockImplementation(async ({ itemId }) => (itemId === other.item.id ? other : firstUnread));
+		await renderWork();
+		const first = findButton(/Check the queue/);
+		await act(async () => {
+			first?.focus();
+			first?.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true }));
+		});
+		expect(document.activeElement).toBe(findButton(/Contact bob/));
+		expect(container.querySelector('[aria-label="Work item detail"] h2')?.textContent).toBe("Contact bob");
+		expect(api.markSeen.mutate).toHaveBeenCalledExactlyOnceWith({ itemId: "acme-2", attentionVersion: "v2" });
+	});
+
+	it("does not acknowledge a newly polled attention version until another explicit interaction", async () => {
 		vi.useFakeTimers();
 		try {
+			api.listItems.query.mockResolvedValue(workList(other.item));
 			api.getItem.query
 				.mockResolvedValueOnce({ ...other, item: { ...other.item, attentionVersion: "attention-1" } })
 				.mockResolvedValue({ ...other, item: { ...other.item, attentionVersion: "attention-2" } });
-			await renderWork({ profileId: "profile", itemId: "acme-2" });
+			await renderWork();
+			await act(async () => findButton(/Contact bob/)?.click());
 			expect(api.markSeen.mutate).toHaveBeenCalledExactlyOnceWith({
 				itemId: "acme-2",
 				attentionVersion: "attention-1",
 			});
 			await act(async () => vi.advanceTimersByTimeAsync(10_000));
+			expect(api.getItem.query).toHaveBeenCalledTimes(2);
+			expect(api.markSeen.mutate).toHaveBeenCalledTimes(1);
+			const start = findButton("Start task");
+			await act(async () => start?.focus());
+			expect(api.markSeen.mutate).toHaveBeenCalledTimes(1);
+			await act(async () => start?.dispatchEvent(new KeyboardEvent("keydown", { key: "s", bubbles: true })));
+			expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe("Snooze item");
 			expect(api.markSeen.mutate).toHaveBeenLastCalledWith({ itemId: "acme-2", attentionVersion: "attention-2" });
 			await act(async () => vi.advanceTimersByTimeAsync(10_000));
 			expect(api.markSeen.mutate).toHaveBeenCalledTimes(2);
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+
+	it("cancels a pending acknowledgement when the queue changes before the item loads", async () => {
+		let resolve!: (value: typeof other) => void;
+		const pending = new Promise<typeof other>((done) => {
+			resolve = done;
+		});
+		api.getItem.query.mockImplementation(async ({ itemId }) => (itemId === other.item.id ? pending : detail));
+		api.listItems.query.mockImplementation(async ({ tab }) =>
+			tab === "waiting" ? workList(other.item) : workList(detail.item, other.item),
+		);
+		await renderWork();
+		await act(async () => findButton(/Contact bob/)?.click());
+		expect(container.textContent).toContain("Loading work item…");
+		await act(async () => findButton("Waiting")?.click());
+		await act(async () => resolve(other));
+		expect(container.querySelector('[aria-label="Work item detail"] h2')?.textContent).toBe("Contact bob");
+		expect(api.markSeen.mutate).not.toHaveBeenCalled();
+	});
+
+	it("does not carry acknowledgement intent or deduplication into a new profile", async () => {
+		const secondaryProfile = { id: "secondary", name: "Second profile", paused: false, needsYouCount: 1 };
+		const secondary = { ...other, item: { ...other.item, profileId: secondaryProfile.id } };
+		const profiles = [...state.profiles, secondaryProfile];
+		api.listItems.query.mockImplementation(async ({ profileId }) =>
+			workList(profileId === secondaryProfile.id ? secondary.item : other.item),
+		);
+		await renderWork(undefined, { ...state, profiles });
+		await act(async () => findButton(/Contact bob/)?.click());
+		expect(api.markSeen.mutate).toHaveBeenCalledOnce();
+		api.getItem.query.mockResolvedValue(secondary);
+		await renderWork(undefined, { ...state, profiles, activeProfileId: secondaryProfile.id });
+		expect(container.querySelector<HTMLSelectElement>('select[aria-label="Work profile"]')?.value).toBe(
+			secondaryProfile.id,
+		);
+		expect(container.querySelector('[aria-label="Work item detail"] h2')?.textContent).toBe("Contact bob");
+		expect(api.markSeen.mutate).toHaveBeenCalledOnce();
+		await act(async () => findButton(/Contact bob/)?.click());
+		expect(api.markSeen.mutate).toHaveBeenCalledTimes(2);
 	});
 
 	it("opens the notification’s item outside the current queue or active profile, including on a narrow screen", async () => {
@@ -624,6 +715,9 @@ describe("Work queues", () => {
 			);
 			expect(container.querySelector('[aria-label="Work item detail"] h2')?.textContent).toBe("Contact bob");
 			expect(api.getItem.query).toHaveBeenCalledExactlyOnceWith({ itemId: "acme-2" });
+			expect(api.markSeen.mutate).not.toHaveBeenCalled();
+			await act(async () => container.querySelector<HTMLElement>('[aria-label="Work item detail"] h2')?.click());
+			expect(api.markSeen.mutate).toHaveBeenCalledExactlyOnceWith({ itemId: "acme-2", attentionVersion: "v2" });
 		} finally {
 			measure.mockRestore();
 		}

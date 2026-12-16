@@ -41,6 +41,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { isNestedRepository } from "@/hooks/git/commit-panel";
 import { useCommitPanel } from "@/hooks/git/use-commit-panel";
 import { useCommitPanelLayout } from "@/hooks/git/use-commit-panel-layout";
+import type { FileNavigation } from "@/hooks/git/use-git-navigation";
 import { ResizeHandle } from "@/resize/resize-handle";
 import type { RuntimeWorkdirFileChange } from "@/runtime/types";
 import { useHomeStashCount } from "@/stores/project-metadata-store";
@@ -50,7 +51,7 @@ export interface CommitPanelProps {
 	projectId: string;
 	taskId: string | null;
 	baseRef: string | null;
-	navigateToFile?: (nav: { targetView: "git" | "files"; filePath: string }) => void;
+	navigateToFile?: (nav: FileNavigation) => void;
 }
 
 function CommitFileRow({
@@ -64,7 +65,7 @@ function CommitFileRow({
 	checked: boolean;
 	onToggle: () => void;
 	onRollback: () => void;
-	onNavigateToFile?: (nav: { targetView: "git" | "files"; filePath: string }) => void;
+	onNavigateToFile?: (nav: FileNavigation) => void;
 }): React.ReactElement {
 	if (isNestedRepository(file)) {
 		return (
@@ -90,6 +91,8 @@ function CommitFileRow({
 	const folderEnd = file.path.lastIndexOf("/");
 	const fileName = file.path.slice(folderEnd + 1);
 	const canRollback = file.status !== "renamed" && file.status !== "copied";
+	const FileLabel = onNavigateToFile ? "button" : "span";
+	const openDiff = () => onNavigateToFile?.({ targetView: "git", filePath: file.path });
 
 	return (
 		<ContextMenu.Root>
@@ -111,7 +114,17 @@ function CommitFileRow({
 						</Checkbox.Indicator>
 					</Checkbox.Root>
 					<span className={cn(REPOSITORY_FILE_LETTER_CLASS, badge.className)}>{badge.letter}</span>
-					<span className="@container/commit-file-name flex min-w-0 items-baseline" title={file.path}>
+					<FileLabel
+						className={cn(
+							"@container/commit-file-name flex min-w-0 items-baseline text-left",
+							onNavigateToFile &&
+								"min-h-6 cursor-pointer items-center rounded-sm hover:text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus [&:is(:hover,:focus-visible)>span:first-child]:underline",
+						)}
+						title={file.path}
+						type={onNavigateToFile ? "button" : undefined}
+						aria-label={onNavigateToFile ? `Review changes to ${file.path}` : undefined}
+						onClick={onNavigateToFile ? openDiff : undefined}
+					>
 						<span className="flex min-w-0 max-w-full shrink-0">
 							<FileRowName name={fileName} path={file.path} />
 						</span>
@@ -126,7 +139,7 @@ function CommitFileRow({
 								</span>
 							</span>
 						) : null}
-					</span>
+					</FileLabel>
 					{file.additions > 0 || file.deletions > 0 ? (
 						<span className="flex shrink-0 gap-1 font-mono text-[11px] @max-[160px]/commit-panel:col-start-3">
 							{file.additions > 0 ? <span className="text-readable-status-green">+{file.additions}</span> : null}
@@ -147,10 +160,7 @@ function CommitFileRow({
 					</ContextMenu.Item>
 					{onNavigateToFile ? (
 						<>
-							<ContextMenu.Item
-								className={CONTEXT_MENU_ITEM_CLASS}
-								onSelect={() => onNavigateToFile({ targetView: "git", filePath: file.path })}
-							>
+							<ContextMenu.Item className={CONTEXT_MENU_ITEM_CLASS} onSelect={openDiff}>
 								<GitCompare size={14} className="text-text-secondary" />
 								Open in Diff Viewer
 							</ContextMenu.Item>

@@ -371,7 +371,7 @@ export function TaskPromptComposer({
 			className={cn(
 				fillHeight && "flex flex-1 flex-col",
 				hasToolbar &&
-					"rounded-lg border border-border-bright bg-composer focus-within:border-border-focus focus-within:ring-[3px] focus-within:ring-border-focus/18",
+					"kb-prompt-composer rounded-lg border border-border-bright bg-composer focus-within:border-border-focus focus-within:ring-[3px] focus-within:ring-border-focus/18",
 			)}
 		>
 			<div
@@ -446,7 +446,7 @@ export function TaskPromptComposer({
 				<div
 					className={cn(
 						hasToolbar
-							? "mx-2 flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-border pt-2 pb-1.5"
+							? "kb-prompt-toolbar mx-2 flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-border pt-2 pb-1.5"
 							: "mt-1.5",
 					)}
 				>

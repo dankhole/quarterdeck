@@ -1,5 +1,5 @@
 import { ChevronRight, Trash2 } from "lucide-react";
-import { type ReactNode, useCallback, useState } from "react";
+import { type CSSProperties, type ReactNode, useCallback, useState } from "react";
 import { BoardCard } from "@/components/board/board-card";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
@@ -53,6 +53,7 @@ export function BoardColumn({
 	const title = column.id === "in_progress" ? "In progress" : column.title;
 	const open = !isTrash || trashOpen;
 	const cards = sortColumnCards(column.cards, column.id);
+	const gridStyle: CSSProperties & { "--board-card-count": number } = { "--board-card-count": cards.length };
 
 	const handleEditTask = useCallback(
 		(taskId: string) => {
@@ -111,6 +112,7 @@ export function BoardColumn({
 				<>
 					<div
 						id={isTrash ? "board-trash-cards" : undefined}
+						style={gridStyle}
 						className={cn("kb-board-grid", isTrash && "kb-board-trash-grid mt-1")}
 					>
 						{cards.map((card) => (

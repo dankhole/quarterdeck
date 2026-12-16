@@ -4,6 +4,7 @@ import { openDesktopExternalUrl } from "./desktop-shell-open.js";
 import type { ApprovedRenderer } from "./renderer-admission.js";
 import { desktopUrl, externalWebUrl, isProductPage } from "./security-policy.js";
 import { type DesktopSurfaceAction, desktopSurfaceAction } from "./startup-surface.js";
+import { MIN_WINDOW_BOUNDS } from "./window-geometry.js";
 
 export interface DesktopWindowOptions {
 	partition: string;
@@ -26,13 +27,14 @@ export function createDesktopWindow(options: DesktopWindowOptions): ApprovedRend
 	const window = new BrowserWindow({
 		width: 1280,
 		height: 860,
-		minWidth: 760,
-		minHeight: 540,
+		minWidth: MIN_WINDOW_BOUNDS.width,
+		minHeight: MIN_WINDOW_BOUNDS.height,
 		show: options.showWindow && !options.windowsAppDetails,
 		autoHideMenuBar: process.platform === "win32",
 		backgroundColor: "#24292e",
 		title: options.title ?? "Quarterdeck",
-		...(macInsetTitleBar && { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 14, y: 14 } }),
+		// Center the 14px native buttons in the renderer’s 46px workspace header.
+		...(macInsetTitleBar && { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 14, y: 16 } }),
 		webPreferences: {
 			preload: options.preloadPath,
 			partition: options.partition,

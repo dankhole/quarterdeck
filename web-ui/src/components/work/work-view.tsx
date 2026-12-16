@@ -1,6 +1,7 @@
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import type {
 	RuntimeProjectSummary,
+	WorkItem,
 	WorkListTab,
 	WorkNotificationTarget,
 	WorkPullRequestQueue,
@@ -166,6 +167,8 @@ function WorkInbox({
 	const [includeSnoozed, setIncludeSnoozed] = useState(false);
 	const [selected, setSelected] = useState<string | null>(initialItemId ?? null);
 	const [narrowDetail, setNarrowDetail] = useState(!!initialItemId);
+	const pendingSeenItem = useRef<string | null>(null);
+	const seenVersions = useRef(new Map<string, string>());
 	const [startRequest, setStartRequest] = useState<string | null>(null);
 	const [mode, setMode] = useState<"inbox" | "history" | "daily">("inbox");
 	const [refreshing, setRefreshing] = useState(false);
@@ -209,6 +212,30 @@ function WorkInbox({
 	const selectedId = selected ?? (activeTab === "jira" ? null : (items[0]?.id ?? null));
 	const detailVisible = visible && mode === "inbox" && (!narrow || narrowDetail);
 	const detail = useWorkItem(mode === "inbox" ? selectedId : null, detailVisible);
+	const detailData = detail.data?.item.profileId === profileId ? detail.data : null;
+	const detailItem = detailData?.item;
+
+	const markSeen = useCallback((item: WorkItem) => {
+		const attentionVersion = item.attentionVersion ?? item.sourceVersion;
+		const seen = seenVersions.current;
+		if (!item.unread || seen.get(item.id) === attentionVersion) return;
+		seen.set(item.id, attentionVersion);
+		void getWorkApi()
+			.markSeen.mutate({ itemId: item.id, attentionVersion })
+			.catch(() => {
+				if (seen.get(item.id) === attentionVersion) seen.delete(item.id);
+			});
+	}, []);
+	useEffect(() => {
+		// An explicit open can precede the detail response. Spend that intent once, not on later polls.
+		if (!detailVisible || pendingSeenItem.current !== selectedId) pendingSeenItem.current = null;
+		if (!detailItem || pendingSeenItem.current !== detailItem.id) return;
+		pendingSeenItem.current = null;
+		markSeen(detailItem);
+	}, [detailItem, detailVisible, markSeen, selectedId]);
+	const acknowledgeDetail = () => {
+		if (detailVisible && detailItem) markSeen(detailItem);
+	};
 
 	useEffect(() => {
 		const timer = window.setTimeout(() => {
@@ -233,12 +260,25 @@ function WorkInbox({
 	}, [focusRequest]);
 
 	const select = (id: string, start = false) => {
+		if (visible && detailItem?.id === id) {
+			pendingSeenItem.current = null;
+			markSeen(detailItem);
+		} else {
+			pendingSeenItem.current = visible ? id : null;
+		}
 		setSelected(id);
 		setNarrowDetail(true);
 		if (narrow) setFocusRequest({ target: "detail" });
 		setStartRequest(start ? id : null);
 	};
+	const resetSelection = () => {
+		pendingSeenItem.current = null;
+		setSelected(null);
+		setNarrowDetail(false);
+		setStartRequest(null);
+	};
 	const showList = () => {
+		pendingSeenItem.current = null;
 		setNarrowDetail(false);
 		setFocusRequest({ target: "row" });
 	};
@@ -285,6 +325,8 @@ function WorkInbox({
 			const next = items[Math.max(0, Math.min(items.length - 1, current + (event.key === "j" ? 1 : -1)))];
 			if (next) {
 				event.preventDefault();
+				// In the narrow list, j/k moves focus without opening an item.
+				pendingSeenItem.current = detailVisible && next.id !== selectedId ? next.id : null;
 				setSelected(next.id);
 				setStartRequest(null);
 				setFocusRequest({ target: narrow && narrowDetail ? "detail" : "row" });
@@ -293,6 +335,7 @@ function WorkInbox({
 			((detailVisible && isFromDetail) || (row && row.dataset.workItemRow === selectedId)) &&
 			keyHandler.current?.(event.key)
 		) {
+			acknowledgeDetail();
 			event.preventDefault();
 		}
 	};
@@ -329,8 +372,7 @@ function WorkInbox({
 								value={search}
 								onChange={(event) => {
 									setSearch(event.target.value);
-									setSelected(null);
-									setNarrowDetail(false);
+									resetSelection();
 								}}
 								className={DIALOG_INPUT_CLASS}
 							/>
@@ -374,7 +416,10 @@ function WorkInbox({
 										<DropdownMenu.CheckboxItem
 											className={REPOSITORY_MENU_ITEM_CLASS}
 											checked={includeSnoozed}
-											onCheckedChange={setIncludeSnoozed}
+											onCheckedChange={(checked) => {
+												pendingSeenItem.current = null;
+												setIncludeSnoozed(checked);
+											}}
 										>
 											<span className="grid size-4 place-items-center">
 												<DropdownMenu.ItemIndicator>
@@ -503,9 +548,7 @@ function WorkInbox({
 								)}
 								onClick={() => {
 									setTab(value);
-									setSelected(null);
-									setNarrowDetail(false);
-									setStartRequest(null);
+									resetSelection();
 								}}
 							>
 								{TAB_LABEL[value]}
@@ -526,7 +569,7 @@ function WorkInbox({
 									value={queue ?? ""}
 									onChange={(event) => {
 										setQueue(PR_QUEUES.find(({ value }) => value === event.target.value)?.value);
-										setSelected(null);
+										resetSelection();
 									}}
 								>
 									<option value="">All pull requests</option>
@@ -544,7 +587,7 @@ function WorkInbox({
 									value={board}
 									onChange={(event) => {
 										setBoard(event.target.value);
-										setSelected(null);
+										resetSelection();
 									}}
 								>
 									<option value="">All boards and filters</option>
@@ -676,10 +719,7 @@ function WorkInbox({
 											size="sm"
 											variant="ghost"
 											className="m-2 hidden @min-[740px]:inline-flex"
-											onClick={() => {
-												setSelected(null);
-												setNarrowDetail(false);
-											}}
+											onClick={resetSelection}
 										>
 											Show full board
 										</Button>
@@ -698,10 +738,10 @@ function WorkInbox({
 											</Button>
 										</p>
 									)}
-									{detail.data ? (
+									{detailData ? (
 										<WorkItemDetail
-											key={detail.data.item.id}
-											detail={detail.data}
+											key={detailData.item.id}
+											detail={detailData}
 											profile={profile}
 											projects={projects}
 											currentProjectId={currentProjectId}
@@ -712,8 +752,8 @@ function WorkInbox({
 											onSelectProject={onSelectProject}
 											taskLabel={taskLabel}
 											registerKeys={registerKeys}
-											detailVisible={detailVisible}
-											startRequested={startRequest === detail.data.item.id}
+											onInteract={acknowledgeDetail}
+											startRequested={startRequest === detailData.item.id}
 											onStartRequestConsumed={() => setStartRequest(null)}
 										/>
 									) : (

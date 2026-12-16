@@ -227,8 +227,10 @@ export const runtimeTaskLocalForegroundInterruptSchema = z.object({
 });
 export type RuntimeTaskLocalForegroundInterrupt = z.infer<typeof runtimeTaskLocalForegroundInterruptSchema>;
 
+export { MAX_COMPLETED_REPLY_CHARS } from "../foreground-completion.js";
+
 export const completedAgentResponseSchema = z.object({
-	/** The extracted assistant message text, capped at 500 chars. */
+	/** The bounded assistant reply, with a trailing ellipsis if truncated. */
 	text: z.string(),
 	/** Timestamp when this completed foreground response was captured. */
 	capturedAt: z.number(),

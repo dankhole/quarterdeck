@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TaskCreateDialog } from "@/components/task/task-create-dialog";
 import type * as DialogComponents from "@/components/ui/dialog";
+import { installTestClassicStyle } from "@/test-utils/classic-style";
 import type { TaskImage } from "@/types";
 
 const { piModelsQuery, dialogFixture } = vi.hoisted(() => ({ piModelsQuery: vi.fn(), dialogFixture: { real: false } }));
@@ -372,7 +373,8 @@ describe("TaskCreateDialog", () => {
 		const groups = [...container.querySelectorAll("section[aria-labelledby]")];
 		const headings = groups.map((group) => document.getElementById(group.getAttribute("aria-labelledby")!));
 		expect(headings.map((heading) => heading?.textContent)).toEqual(["Agent", "Workspace"]);
-		expect(headings.every((heading) => heading?.classList.contains("kb-meta-text"))).toBe(true);
+		expect(headings.every((heading) => heading?.classList.contains("text-text-primary"))).toBe(true);
+		expect(groups.every((group) => !group.classList.contains("border"))).toBe(true);
 		expect(groups[0]?.querySelector('[aria-label="Task harness"]')).not.toBeNull();
 		expect(groups[1]?.querySelector('select[name="base-ref"]')).not.toBeNull();
 		const toolbar = container.querySelector<HTMLElement>('[data-testid="composer-toolbar"]')!;
@@ -380,6 +382,21 @@ describe("TaskCreateDialog", () => {
 		expect(toolbar.textContent).toContain("paste images");
 		expect(toolbar.textContent).toContain("paste a list to create several tasks");
 		expect(findButtonByText(toolbar, "Split into 2 tasks")).toBeDefined();
+	});
+
+	it("keeps framed option groups in Classic and preserves the draft across a style change", async () => {
+		const style = installTestClassicStyle();
+		try {
+			await act(async () => root.render(<Harness initialPrompt="Keep this draft" />));
+			expect(container.querySelectorAll("section.border h3.kb-meta-text")).toHaveLength(2);
+			const prompt = requireTextarea(container);
+			act(() => style.set(false));
+			expect(container.querySelectorAll("section.border")).toHaveLength(0);
+			expect(requireTextarea(container)).toBe(prompt);
+			expect(prompt.value).toBe("Keep this draft");
+		} finally {
+			act(() => style.dispose());
+		}
 	});
 
 	it("shows an editable branch pill and keeps branch generation beside the workspace toggles", async () => {

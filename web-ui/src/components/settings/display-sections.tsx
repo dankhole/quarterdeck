@@ -10,7 +10,10 @@ import type { SettingsSectionProps } from "./settings-section-props";
 
 export function AiFeaturesSection({ llmConfigured }: { llmConfigured: boolean }): React.ReactElement {
 	return (
-		<section aria-labelledby="settings-ai-heading" className="mt-6 space-y-2 border-t border-border pt-6">
+		<section
+			aria-labelledby="settings-ai-heading"
+			className="settings-section-break mt-6 space-y-2 border-t border-border pt-6"
+		>
 			<h3 id="settings-ai-heading" className="m-0 flex items-center gap-2 kb-meta-text text-[13px] font-semibold">
 				<Sparkles size={16} />
 				AI features
@@ -61,7 +64,12 @@ export function NotificationsSection({ fields, setField, disabled }: SettingsSec
 				disabled={disabled}
 				label="Play sounds when tasks need attention"
 			/>
-			<div className={cn("settings-row flex items-start gap-3 text-sm leading-6", masterOff && "opacity-40")}>
+			<div
+				className={cn(
+					"settings-row settings-available-copy flex items-start gap-3 text-sm leading-6",
+					masterOff && "opacity-40",
+				)}
+			>
 				<SettingsCheckbox
 					id="audible-notification-only-when-hidden"
 					checked={fields.audibleNotificationsOnlyWhenHidden}
@@ -99,7 +107,12 @@ export function NotificationsSection({ fields, setField, disabled }: SettingsSec
 					</span>
 				</div>
 			</div>
-			<fieldset className={cn("m-0 min-w-0 border-0 border-t border-border p-0 pt-4", masterOff && "opacity-40")}>
+			<fieldset
+				className={cn(
+					"settings-available-copy settings-section-break m-0 min-w-0 border-0 border-t border-border p-0 pt-4",
+					masterOff && "opacity-40",
+				)}
+			>
 				<legend className="text-sm font-medium text-text-primary pr-2">Sounds by event</legend>
 				<div className="grid grid-cols-[auto_minmax(0,7rem)_minmax(0,1fr)] gap-x-3 gap-y-4 items-start text-sm leading-6">
 					<span className="font-medium text-text-secondary">Enabled</span>
@@ -130,7 +143,7 @@ export function NotificationsSection({ fields, setField, disabled }: SettingsSec
 					))}
 				</div>
 			</fieldset>
-			<div className="border-t border-border pt-4">
+			<div className="settings-section-break border-t border-border pt-4">
 				<Button
 					size="sm"
 					disabled={masterOff}
@@ -204,7 +217,10 @@ function NotificationEventRow({
 					Mute {label.toLowerCase()} sounds while viewing the project
 				</label>
 			</div>
-			<label htmlFor={`audible-notification-${eventKey}`} className={cn("cursor-pointer", rowOff && "opacity-40")}>
+			<label
+				htmlFor={`audible-notification-${eventKey}`}
+				className={cn("settings-available-copy cursor-pointer", rowOff && "opacity-40")}
+			>
 				<span className="block font-medium text-text-primary">{label}</span>
 				<span className="block text-text-secondary">{description}</span>
 			</label>
@@ -235,7 +251,7 @@ export function TerminalSection({ fields, setField, disabled }: SettingsSectionP
 				min={100}
 				max={900}
 			/>
-			<div className="border-t border-border pt-4">
+			<div className="settings-section-break border-t border-border pt-4">
 				<Button
 					size="sm"
 					onClick={() => {

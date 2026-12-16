@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import http from "node:http";
 import { isAbsolute } from "node:path";
-import { buildHookIngestRequest } from "../commands/hook-metadata.js";
+import { boundHookReplyText, buildHookIngestRequest } from "../commands/hook-metadata.js";
 import { createHookDeliveryIdGenerator } from "../hook-delivery-order.js";
 import { abandonPublishedHook, deliverPublishedHook, HookPublicationUnavailableError, publishReliableHook } from "../hook-reliable-delivery.js";
 
@@ -152,16 +152,8 @@ function truncate(value, maxLength = MAX_TEXT_LENGTH) {
 }
 
 // Final replies are Markdown, unlike compact activity/tool/identity metadata.
-// Retain the same character budget while preserving line breaks and indentation.
 function truncateReply(value) {
-	if (typeof value !== "string") {
-		return null;
-	}
-	const normalized = value.replaceAll("\r\n", "\n").replaceAll("\r", "\n").trim();
-	if (!normalized) {
-		return null;
-	}
-	return normalized.length > MAX_TEXT_LENGTH ? normalized.slice(0, MAX_TEXT_LENGTH) + "..." : normalized;
+	return typeof value === "string" ? boundHookReplyText(value) || null : null;
 }
 
 function readHookCommandParts() {

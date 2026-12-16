@@ -81,6 +81,33 @@ describe("QuarterdeckBoard grid", () => {
 		expect(container.querySelector('[data-task-id="archived"]')).not.toBeNull();
 		expect(container.querySelectorAll(".kb-board-grid")).toHaveLength(3);
 	});
+	it("sizes each section from its own card count, including a task being edited", async () => {
+		const board: BoardData = {
+			columns: data.columns.map((column) =>
+				column.id === "review" ? { ...column, cards: [...column.cards, card("second")] } : column,
+			),
+		};
+		await act(async () =>
+			root.render(
+				<TooltipProvider>
+					<CardActionsProvider stable={{}} reactive={reactive}>
+						<QuarterdeckBoard
+							data={board}
+							taskSessions={{}}
+							onCardSelect={noop}
+							editingTaskId="draft"
+							inlineTaskEditor={<form />}
+						/>
+					</CardActionsProvider>
+				</TooltipProvider>,
+			),
+		);
+		const counts = Array.from(container.querySelectorAll<HTMLElement>(".kb-board-grid"), (grid) =>
+			grid.style.getPropertyValue("--board-card-count"),
+		);
+		expect(counts).toEqual(["1", "2"]);
+	});
+
 	it("opens a Review card on click or Enter and only edits via its explicit action", async () => {
 		const onCardSelect = vi.fn();
 		const onEditTask = vi.fn();

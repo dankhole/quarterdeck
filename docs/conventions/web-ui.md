@@ -2,6 +2,8 @@
 
 > Read this before any frontend work in `web-ui/`.
 
+Follow the [desktop width priorities](ui-layout.md#desktop-width-priorities) for layout decisions. Design at 1920px first, then check 1440px and 1280px. A narrow container inside a desktop window is not a narrow-window design target.
+
 ## Stack
 
 - Quarterdeck web-ui uses Tailwind CSS v4 for styling, Radix UI for accessible headless primitives, and Lucide React for icons.

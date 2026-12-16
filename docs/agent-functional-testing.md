@@ -31,7 +31,7 @@ Use `npm run agent:desktop -- smoke --help` for the exact current combinations. 
 | `--npm-launch --no-agent` | Synthetic npm/app identity, project handoff and alternate-owner refusal |
 | `--manual-shells --no-agent` | Home/Detail shell process survives Hide and viewer detach, explicit Terminate retires it, reopening creates a fresh shell. On macOS it also checks native Close, which enters Quit on Windows. |
 | `--compare-window --no-agent` | Independent read-only comparison surface without taking editable/native-command authority |
-| `--appearance --no-agent` | Built-in themes apply to the workspace and an open Compare window, survive reload, and can return to the original palette. Checks contrast and captures desktop and narrow layouts. |
+| `--appearance --no-agent` | Built-in themes apply to the workspace and an open Compare window, survive reload, and can return to the original palette. Checks desktop theme contrast and separately probes narrow dialog fallback behavior. |
 | `--markdown-document --no-agent` | Standalone macOS Markdown editor outside registered projects: preview, exact disk saves, external conflict and draft preservation, duplicate opens, dirty-close decisions, and New/Save As. Simulates a warm Electron `open-file` event and native dialog responses. Does not test Finder delivery, cold document launch, native focus, or physical dialogs. |
 | `--notifications` | Hidden fake-task tone intent, Settings volume and muted events through the simulation ledger; not actual audible sound or OS banners |
 | `--review-task` | Hidden, non-crash fake-provider scenario: Restore leaves a task without a saved chat stopped, and Save & Start uses the edited prompt. After Trash stops the agent, Restore alone reopens the exact saved chat in a new PTY; a follow-up produces terminal output and a current provider hook. |
@@ -63,6 +63,8 @@ Real provider launchers isolate provider-owned history/configuration and suppres
 Codex can defer its resume hook until the next turn. Its packaged scenario uses bounded, agent-reviewed screenshots before sending a fixed cancellation/no-tools follow-up. Inspect each actual PNG and write only the exact requested accept/refuse observation; an observation is not provider approval or new user authorization. A visible composer during “Resuming session…” is not readiness. Exact session identity and fresh native work evidence remain required; typed input alone never proves Running.
 
 ## Evidence and cleanup
+
+For main-window visual evidence, use the [desktop layout checks](testing.md#desktop-layout-checks) and the shared [Agent Lab viewport presets](../scripts/agent-lab/desktop-main-window-viewports.ts). Record the measured renderer viewport, not just requested window bounds. Capture at 1× CSS scale and label the actual dimensions. A clamped window is not evidence for the requested width. Device emulation proves renderer layout, not native window geometry. Separate narrow fallback probes from the main desktop review.
 
 Keep the returned `desktop-manifest.json`, artifact identity, checkpoints, diagnostic bundles and cleanup result. The runner's typed simulated host effects establish intent and outcome without launching a real IDE, opening user folders, playing sound or showing OS notifications. Never replace those assertions with claims about native presentation.
 

@@ -119,9 +119,9 @@ describe("hook metadata", () => {
 		expect(normalizeHookMetadata("to_review", null, replayMetadata ?? {})?.finalMessage).toBe(MARKDOWN_REPLY);
 	});
 
-	it("retains reply flag precedence and the existing character caps on direct and compatibility ingress", () => {
+	it("retains reply flag precedence and bounds reply previews on direct and compatibility ingress", () => {
 		const text = `${MARKDOWN_REPLY}\n${"x".repeat(1_000)}`;
-		const expected = `${text.slice(0, 500)}\u2026`;
+		const expected = `${text.slice(0, 800)}\u2026`;
 		const flags = parseMetadataFromOptions({ finalMessage: text });
 		expect(flags.finalMessage).toBe(expected);
 		expect(
@@ -442,9 +442,9 @@ describe("hook metadata", () => {
 			{ source: "claude" },
 		);
 
-		expect(metadata?.finalMessage).toHaveLength(501);
+		expect(metadata?.finalMessage).toHaveLength(801);
 		expect(metadata?.finalMessage).toMatch(/\u2026$/);
-		expect(metadata?.conversationSummaryText).toHaveLength(501);
+		expect(metadata?.conversationSummaryText).toHaveLength(801);
 		expect(metadata?.activityText).toHaveLength(501);
 	});
 

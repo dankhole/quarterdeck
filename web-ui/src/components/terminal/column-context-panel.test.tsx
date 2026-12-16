@@ -198,14 +198,17 @@ describe("ColumnContextPanel", () => {
 		const footer = task.querySelector("[data-board-card-footer]");
 		expect(footer?.querySelector('[data-task-status="needs_input"]')?.getAttribute("aria-label")).toBe("Needs input");
 		expect(button.querySelector("[data-board-card-header]")?.textContent).toBe("Question about layout");
-		expect(button.querySelector('[aria-label="Pinned to top"]')).toBeNull();
-		expect(footer?.querySelector('[aria-label="Pinned to top"] svg')?.getAttribute("width")).toBe("14");
+		const unpin = footer?.querySelector<HTMLButtonElement>(
+			'[data-task-card-indicator="pin"] button[aria-label="Unpin task"]',
+		);
+		expect(unpin?.querySelector(".lucide-pin")?.getAttribute("width")).toBe("14");
+		expect(task.querySelectorAll('button[aria-label="Unpin task"]')).toHaveLength(1);
 		expect(button.children[1]?.textContent).toBe("from main");
 		expect(button.querySelector(".kb-card-status-on-focus")?.textContent).toBe("Needs input");
 		expect(button.querySelector("button")).toBeNull();
 		await act(async () => button.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
 		expect(onCardDoubleClick).toHaveBeenCalledExactlyOnceWith("task-1");
-		await act(async () => footer?.querySelector<HTMLButtonElement>('button[aria-label="Unpin task"]')?.click());
+		await act(async () => unpin?.click());
 		expect(onTogglePinTask).toHaveBeenCalledExactlyOnceWith("task-1");
 		expect(onCardSelect).not.toHaveBeenCalled();
 	});

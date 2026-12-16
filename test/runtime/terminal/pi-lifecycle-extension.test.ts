@@ -295,7 +295,7 @@ describe("Pi lifecycle extension source", () => {
 				"```",
 			].join("\n");
 			const text = truncated ? `${markdown}\n${"x".repeat(1_000)}` : markdown;
-			const expected = truncated ? `${text.slice(0, 500)}…` : text;
+			const expected = truncated ? `${text.slice(0, 800)}…` : text;
 			const calls = await captureLifecycleHooks((handlers, context) => {
 				handlers.get("agent_start")?.({}, context);
 				handlers.get("agent_end")?.(

@@ -6,6 +6,12 @@ import { APP_THEMES, type AppThemeId } from "../../web-ui/src/theme/theme-catalo
 import { openDesktopCompareReview, popOutDesktopCompare, stageDesktopCompareChange } from "./desktop-compare-window";
 import { type DesktopLabDriver, withDesktopDeadline } from "./desktop-driver";
 import type { DesktopMenuEvaluationModule } from "./desktop-evaluation-types";
+import {
+	captureDesktopCssScreenshot,
+	type DesktopCssViewport,
+	mainWindowViewports,
+	withDesktopCssViewport,
+} from "./desktop-main-window-viewports";
 import { openDesktopPrimaryProject } from "./desktop-renderer-recovery";
 import { desktopSettingsButton, openDesktopSettings } from "./desktop-settings";
 import { writeJsonAtomic } from "./paths";
@@ -208,24 +214,16 @@ async function readCompareContrast(viewer: Page, marker: string) {
 	};
 }
 
-function cssViewport(page: Page) {
-	return page.evaluate(() => ({
-		width: Reflect.get(globalThis, "innerWidth") as number,
-		height: Reflect.get(globalThis, "innerHeight") as number,
-	}));
+async function captureAppearance(page: Page, artifactDir: string, file: string, expected?: DesktopCssViewport) {
+	return { file, viewport: await captureDesktopCssScreenshot(page, join(artifactDir, file), expected) };
 }
 
-async function captureAppearance(page: Page, artifactDir: string, file: string) {
-	const viewport = await cssViewport(page);
-	const png = await page.screenshot({
-		path: join(artifactDir, file),
-		animations: "disabled",
-		scale: "css",
-		timeout: 10_000,
+function captureDesktopPalette(page: Page, artifactDir: string, theme: AppThemeId) {
+	return withDesktopCssViewport(page, async (size) => {
+		const viewport = mainWindowViewports.fullSupport;
+		await size(viewport);
+		return captureAppearance(page, artifactDir, `appearance-${theme}-desktop.png`, viewport);
 	});
-	// Playwright returns a PNG; its IHDR dimensions prove the capture wasn't a scaled native frame.
-	assert.deepEqual({ width: png.readUInt32BE(16), height: png.readUInt32BE(20) }, viewport, file);
-	return { file, viewport };
 }
 
 /** A CSS viewport below Electron's native minimum size, without showing or resizing the window. */
@@ -234,22 +232,9 @@ async function captureNarrowAppearance(
 	artifactDir: string,
 	expected: Awaited<ReturnType<typeof readAppearance>>,
 ) {
-	const desktopViewport = await cssViewport(page);
-	const client = await page.context().newCDPSession(page);
-	const viewport = { width: 390, height: 844 };
-	let screenshot: Awaited<ReturnType<typeof captureAppearance>>;
-	try {
-		await withDesktopDeadline(
-			client.send("Emulation.setDeviceMetricsOverride", { ...viewport, deviceScaleFactor: 1, mobile: false }),
-			"Set narrow appearance viewport",
-			5_000,
-		);
-		await page.waitForFunction(
-			({ width, height }) =>
-				Reflect.get(globalThis, "innerWidth") === width && Reflect.get(globalThis, "innerHeight") === height,
-			viewport,
-			{ timeout: 5_000, polling: 100 },
-		);
+	return withDesktopCssViewport(page, async (size) => {
+		const viewport = { width: 390, height: 844 };
+		await size(viewport);
 		const settings = await openAppearance(page, true);
 		assert.deepEqual(
 			await readAppearance(page, settings, persistenceTheme),
@@ -267,22 +252,15 @@ async function captureNarrowAppearance(
 				"The narrow Appearance dialog or a theme choice is clipped by the viewport.",
 			);
 		}
-		screenshot = await captureAppearance(page, artifactDir, `appearance-${persistenceTheme}-narrow.png`);
-		assert.deepEqual(screenshot.viewport, viewport);
+		const screenshot = await captureAppearance(
+			page,
+			artifactDir,
+			`appearance-${persistenceTheme}-narrow.png`,
+			viewport,
+		);
 		await closeAppearance(settings);
-	} finally {
-		try {
-			await withDesktopDeadline(
-				client.send("Emulation.clearDeviceMetricsOverride"),
-				"Restore appearance viewport",
-				5_000,
-			);
-		} finally {
-			await client.detach();
-		}
-	}
-	assert.deepEqual(await cssViewport(page), desktopViewport, "Appearance did not restore the desktop CSS viewport.");
-	return screenshot;
+		return screenshot;
+	});
 }
 
 async function stageAppearanceDiff(driver: DesktopLabDriver): Promise<string> {
@@ -327,9 +305,18 @@ export async function exerciseDesktopAppearance(
 		const original = await readAppearance(page, settings, initialTheme);
 		assert.equal(original.main, initialMain);
 		assert.equal(await readCompareSurface(viewer, initialTheme), initialMain);
-		const desktopScreenshot = await captureAppearance(page, artifactDir, `appearance-${initialTheme}-desktop.png`);
-		assert(desktopScreenshot.viewport.width >= 760, "Expected the regular desktop viewport.");
-		const screenshots = [desktopScreenshot];
+		// Review layout at all three widths once, then sweep the remaining palettes at full support.
+		const screenshots = await withDesktopCssViewport(page, async (size) => {
+			const captures: Awaited<ReturnType<typeof captureAppearance>>[] = [];
+			for (const [preset, viewport] of Object.entries(mainWindowViewports)) {
+				await size(viewport);
+				const label = preset === "fullSupport" ? "desktop" : preset;
+				captures.push(
+					await captureAppearance(page, artifactDir, `appearance-${initialTheme}-${label}.png`, viewport),
+				);
+			}
+			return captures;
+		});
 		const palettes = new Map<AppThemeId, typeof original>([[initialTheme, original]]);
 		const contrast = new Map<AppThemeId, Record<string, Awaited<ReturnType<typeof readTextContrast>>>>();
 		const alternateThemes = APP_THEMES.filter(({ id }) => id !== initialTheme && id !== persistenceTheme);
@@ -350,7 +337,7 @@ export async function exerciseDesktopAppearance(
 				"Compare must update in place.",
 			);
 			palettes.set(theme.id, colors);
-			screenshots.push(await captureAppearance(page, artifactDir, `appearance-${theme.id}-desktop.png`));
+			screenshots.push(await captureDesktopPalette(page, artifactDir, theme.id));
 			screenshots.push(await captureAppearance(viewer, artifactDir, `appearance-${theme.id}-compare.png`));
 			const button = contrastThemes.has(theme.id) ? await readSettingsButtonContrast(settings) : null;
 			await closeAppearance(settings);

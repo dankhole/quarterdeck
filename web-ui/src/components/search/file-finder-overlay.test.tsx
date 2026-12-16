@@ -32,6 +32,7 @@ describe("FileFinderOverlay", () => {
 			root.render(
 				<FileFinderOverlay
 					projectId="project"
+					workspaceLabel="Export service / Project files"
 					searchScope={{ taskId: null }}
 					onSelect={() => {}}
 					onDismiss={() => {}}
@@ -45,6 +46,8 @@ describe("FileFinderOverlay", () => {
 		});
 		await act(async () => vi.advanceTimersByTimeAsync(200));
 		expect(search).toHaveBeenCalledWith({ taskId: null, query: "needle", limit: 50 });
+		expect(container.querySelector("h2")?.textContent).toBe("Find files by name");
+		expect(container.textContent).toContain("Export service / Project files");
 		expect(container.textContent).toContain("Partial results");
 		expect(container.textContent).toContain("No matches in the scanned files");
 		expect(container.textContent).not.toContain("No files found");

@@ -10,6 +10,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AllTasksPanel } from "@/components/all-tasks/all-tasks-panel";
 import { AppDialogs, ConnectedTopBar, HomeView, ProjectNavigationPanel } from "@/components/app";
 import { AppRuntimeBoundary } from "@/components/app/app-runtime-boundary";
+import { SidebarProjectSwitcher } from "@/components/app/sidebar-project-switcher";
 import { GitHistoryView } from "@/components/git";
 import { FileEditorDraftsDialog } from "@/components/git/file-editor-drafts-dialog";
 import { CommitPanel } from "@/components/git/panels";
@@ -27,6 +28,7 @@ import { usePromptShortcuts } from "@/hooks/board";
 import { useFileEditorDirtyUnloadGuard } from "@/hooks/git";
 import { useProjectUiState } from "@/hooks/project";
 import type { ProjectBoardSessionsState } from "@/hooks/project/project-sync";
+import { searchWorkspaceLabel } from "@/hooks/search/search-scope";
 import { useShortcutActions } from "@/hooks/settings";
 import { useTerminalConfigSync } from "@/hooks/terminal";
 import { useWorkState, useWorkTaskLinks } from "@/hooks/work/work-queries";
@@ -243,6 +245,20 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 	const [isFileFinderOpen, setIsFileFinderOpen] = useState(false);
 	const [isTextSearchOpen, setIsTextSearchOpen] = useState(false);
 
+	const searchProject =
+		isFileFinderOpen || isTextSearchOpen
+			? projectNavigation.projects.find((project) => project.id === projectNavigation.currentProjectId)
+			: undefined;
+	const searchProps = {
+		projectId: projectNavigation.currentProjectId,
+		searchScope: navigation.activeFileSearchScope,
+		workspaceLabel: searchWorkspaceLabel(
+			navigation.activeFileSearchScope,
+			searchProject?.displayName ?? searchProject?.name,
+			selectedCard?.card,
+		),
+	};
+
 	const handleToggleFileFinder = useCallback(() => {
 		if (isProjectUnavailable) return;
 		setIsTextSearchOpen(false);
@@ -424,6 +440,15 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 			/>
 		) : undefined;
 
+	const sidebarHeader = (
+		<SidebarProjectSwitcher
+			projects={displayedProjects}
+			currentProjectId={projectNavigation.navigationCurrentProjectId}
+			onSelectProject={projectNavigation.handleSelectProject}
+			loading={isProjectListLoading || projectNavigation.isProjectSwitching}
+		/>
+	);
+
 	const topBar = (
 		<ConnectedTopBar
 			onBack={!isProjectUnavailable && selectedCard ? handleBack : undefined}
@@ -522,6 +547,7 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 									className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-panel"
 									style={{ flex: sidePanelFlexBasis(homeSidePanelPercent) }}
 								>
+									{sidebarHeader}
 									{navigation.sidebar === "all_tasks" ? (
 										<AllTasksPanel
 											onCreateTask={canCreateTaskFromAllTasks ? handleOpenCreateTask : undefined}
@@ -529,15 +555,12 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 											onRestartEntry={handleRestartAllTasksEntry}
 										/>
 									) : navigation.sidebar === "commit" && !isProjectUnavailable ? (
-										<>
-											<div className="kb-sidebar-header" aria-hidden="true" />
-											<CommitPanel
-												projectId={projectNavigation.currentProjectId ?? ""}
-												taskId={null}
-												baseRef={null}
-												navigateToFile={navigation.navigateToFile}
-											/>
-										</>
+										<CommitPanel
+											projectId={projectNavigation.currentProjectId ?? ""}
+											taskId={null}
+											baseRef={null}
+											navigateToFile={navigation.navigateToFile}
+										/>
 									) : (
 										<ProjectNavigationPanel
 											onCreateTask={handleOpenCreateTask}
@@ -585,6 +608,7 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 								setSidePanelRatio: navigation.setSidePanelRatio,
 							}}
 							sidePanelProps={{
+								sidebarHeader,
 								navigateToFile: navigation.navigateToFile,
 								onCardSelect: handleCardSelectWithFocus,
 								onCardDoubleClick: handleCardDoubleClick,
@@ -672,16 +696,14 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 					<AppDialogs savePromptShortcuts={savePromptShortcuts} />
 					{!isProjectUnavailable && isFileFinderOpen && (
 						<FileFinderOverlay
-							projectId={projectNavigation.currentProjectId}
-							searchScope={navigation.activeFileSearchScope}
+							{...searchProps}
 							onSelect={handleSearchFileSelect}
 							onDismiss={() => setIsFileFinderOpen(false)}
 						/>
 					)}
 					{!isProjectUnavailable && isTextSearchOpen && (
 						<TextSearchOverlay
-							projectId={projectNavigation.currentProjectId}
-							searchScope={navigation.activeFileSearchScope}
+							{...searchProps}
 							onSelect={handleSearchFileSelect}
 							onDismiss={() => setIsTextSearchOpen(false)}
 						/>

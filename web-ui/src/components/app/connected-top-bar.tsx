@@ -1,7 +1,7 @@
 import { isRuntimeTaskBaseRefResolved, sessionSummaryMatchesTask } from "@runtime-contract";
 import { ArrowDown, ArrowUp, CircleArrowDown } from "lucide-react";
 import { type ReactElement, useCallback } from "react";
-import { BaseRefLabel, formatTaskBaseRefTitle } from "@/components/app/base-ref-label";
+import { BaseRefLabel } from "@/components/app/base-ref-label";
 import { TaskUsageControl } from "@/components/app/task-usage-control";
 import { TopBar } from "@/components/app/top-bar";
 import { topBarControlFillClass, topBarSyncClass } from "@/components/app/top-bar-control-styles";
@@ -32,7 +32,6 @@ import type {
 	RuntimeProjectShortcut,
 } from "@/runtime/types";
 import type { ReviewTaskWorktreeSnapshot } from "@/types";
-import { resolveTaskBaseRefDisplayState } from "@/utils/task-base-ref-display";
 
 interface ConnectedTopBarProps {
 	onBack: (() => void) | undefined;
@@ -83,13 +82,6 @@ export function ConnectedTopBar({
 		behindBaseCount: selectedTaskWorktreeSnapshot?.behindBaseCount,
 		behindRemoteBaseCount: selectedTaskWorktreeSnapshot?.behindRemoteBaseCount,
 	};
-	const baseRefDisplay = task
-		? resolveTaskBaseRefDisplayState({
-				baseRef: task.baseRef,
-				baseRefPinned: task.baseRefPinned,
-				...baseRefTracking,
-			})
-		: null;
 	const usageSession =
 		task && selectedSession && sessionSummaryMatchesTask(task, selectedSession) ? selectedSession : null;
 	const copyConversation = useCopyConversation(
@@ -158,7 +150,6 @@ export function ConnectedTopBar({
 	return (
 		<TopBar
 			onBack={onBack}
-			projectName={projectNavigation.navigationProjectName}
 			projectPath={navbarProjectPath}
 			isProjectPathLoading={shouldShowProjectLoadingState}
 			projectHint={navbarProjectHint}
@@ -255,7 +246,7 @@ export function ConnectedTopBar({
 									trigger={
 										<BranchPillTrigger
 											label={git.topbarBranchLabel}
-											className={`${topBarControlFillClass} h-6 min-w-16 max-w-40 shrink-[0.5] gap-[5px] rounded-md border-border! px-2 font-medium text-text-primary focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus [&>svg]:size-[13px] [&>svg]:text-top-bar-icon @max-[1000px]/top-bar:max-w-[84px] @max-[1000px]/top-bar:shrink-0 @max-[1000px]/top-bar:gap-1 @max-[1000px]/top-bar:px-[3px] @max-[1000px]/top-bar:[&>svg:last-child]:hidden`}
+											className={`${topBarControlFillClass} h-6 min-w-16 max-w-40 shrink-0 gap-[5px] rounded-md border-border! px-2 font-medium text-text-primary focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus [&>svg]:size-[13px] [&>svg]:text-top-bar-icon @max-[1000px]/top-bar:max-w-26 @max-[1000px]/top-bar:gap-1 @max-[1000px]/top-bar:px-[3px] @max-[1000px]/top-bar:[&>svg:last-child]:hidden`}
 											aheadCount={showHomeBranchTracking ? homeGitSummary?.aheadCount : undefined}
 											behindCount={showHomeBranchTracking ? homeGitSummary?.behindCount : undefined}
 											detachedWorktreeBaseRef={git.topbarDetachedWorktree?.baseRef}
@@ -264,26 +255,18 @@ export function ConnectedTopBar({
 									}
 								/>
 							),
-							baseRef:
-								task && baseRefDisplay
-									? {
-											description: formatTaskBaseRefTitle(baseRefDisplay),
-											control: (
-												<BaseRefLabel
-													groupBranchesByFolder={
-														projectRuntime.runtimeProjectConfig?.groupBranchesByFolder ?? false
-													}
-													card={task}
-													{...baseRefTracking}
-													branches={git.topbarBranchActions.branches}
-													isLoadingBranches={git.topbarBranchActions.isLoadingBranches}
-													requestBranches={git.topbarBranchActions.requestBranches}
-													onUpdateBaseRef={handleUpdateBaseRef}
-													pinnedBranches={projectRuntime.pinnedBranches}
-												/>
-											),
-										}
-									: undefined,
+							baseRef: task ? (
+								<BaseRefLabel
+									groupBranchesByFolder={projectRuntime.runtimeProjectConfig?.groupBranchesByFolder ?? false}
+									card={task}
+									{...baseRefTracking}
+									branches={git.topbarBranchActions.branches}
+									isLoadingBranches={git.topbarBranchActions.isLoadingBranches}
+									requestBranches={git.topbarBranchActions.requestBranches}
+									onUpdateBaseRef={handleUpdateBaseRef}
+									pinnedBranches={projectRuntime.pinnedBranches}
+								/>
+							) : undefined,
 							sync: (
 								<div className="flex shrink-0 items-center gap-0.5">
 									<Tooltip side="bottom" content="Fetch latest refs from upstream">

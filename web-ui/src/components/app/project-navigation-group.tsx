@@ -63,7 +63,11 @@ export function ProjectNavigationGroup({
 		{ inProgress: 0, review: 0, needsInput: 0, error: 0 },
 	);
 	return (
-		<section ref={drag.setNodeRef} aria-label={section.name} className={cn("mt-1", drag.isDragging && "opacity-35")}>
+		<section
+			ref={drag.setNodeRef}
+			aria-label={section.name}
+			className={cn("mt-1", !classic && "[&+&]:mt-2.5", drag.isDragging && "opacity-35")}
+		>
 			<div
 				ref={drop.setNodeRef}
 				className={cn(
@@ -144,7 +148,7 @@ export function ProjectNavigationGroup({
 					</div>
 				) : null}
 			</div>
-			<div id={`project-group-${section.id}`} hidden={collapsed}>
+			<div id={`project-group-${section.id}`} hidden={collapsed} className={classic ? undefined : "pt-1"}>
 				{children}
 			</div>
 		</section>

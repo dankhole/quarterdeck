@@ -1,5 +1,5 @@
-import { ExternalLink, Info, PanelLeft, X } from "lucide-react";
-import { useId, useState } from "react";
+import { ExternalLink, History, Info, PanelLeft, PanelLeftClose, PanelLeftOpen, X } from "lucide-react";
+import { type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
 import { showAppToast } from "@/components/app-toaster";
 import { openCompareWindow } from "@/components/compare-window/open-compare-window";
 
@@ -15,6 +15,7 @@ import {
 	REPOSITORY_SMALL_ICON_BUTTON_CLASS,
 	REPOSITORY_TAB_CLASS,
 } from "@/components/git/repository-toolbar-styles";
+import type { TaskLinksLayout } from "@/components/integrations/task-integration-panel";
 import { cn } from "@/components/ui/cn";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { CodeNavigationConfig } from "@/hooks/git/code-navigation";
@@ -23,6 +24,7 @@ import type { FileNavigation } from "@/hooks/git/use-git-navigation";
 import { type UseGitViewOptions, useGitView } from "@/hooks/git/use-git-view";
 import { useInitialDiffLayout } from "@/hooks/git/use-initial-diff-layout";
 import { ResizeHandle } from "@/resize/resize-handle";
+import { useClassicStyle } from "@/theme/classic-style";
 
 const GIT_TABS = [
 	{ id: "uncommitted", label: "Uncommitted" },
@@ -35,15 +37,18 @@ export interface GitViewProps extends UseGitViewOptions {
 	/** Navigate to a file in a different main view (e.g. file browser). */
 	navigateToFile?: (nav: FileNavigation) => void;
 	codeNavigationConfig?: CodeNavigationConfig | null;
-	/** Branch pill and repository status controls rendered in the tab bar. */
+	/** Keep the former branch/status control in the Classic toolbar. */
 	branchStatusSlot?: React.ReactNode;
+	commitPanelOpen?: boolean;
+	onOpenHistory?: () => void;
+	detachedCheckout?: { label: string; tooltip?: string } | null;
 	/** Change counts associated with the branch, displayed beside the review tabs. */
 	changeSummarySlot?: React.ReactNode;
 	onCloseHistory?: () => void;
 	/** Task-only workspace control, not part of the Git review's state. */
 	workspaceAction?: React.ReactNode;
-	/** Task links disclosure, below the review toolbar and above the diff. */
-	taskLinks?: React.ReactNode;
+	/** Without a layout, render the existing standalone disclosure (Classic, History, or conflicts). */
+	taskLinks?: (renderLayout?: TaskLinksLayout) => ReactNode;
 	/** When provided, renders the git history panel instead of the normal diff content. */
 	gitHistoryPanel?: React.ReactNode;
 	pinnedBranches?: string[];
@@ -57,6 +62,9 @@ export function GitView({
 	navigateToFile,
 	codeNavigationConfig,
 	branchStatusSlot,
+	commitPanelOpen = false,
+	onOpenHistory,
+	detachedCheckout,
 	changeSummarySlot,
 	onCloseHistory,
 	workspaceAction,
@@ -71,6 +79,17 @@ export function GitView({
 	const tabsId = useId();
 	const panelId = `${tabsId}-panel`;
 	const [isOpeningCompare, setIsOpeningCompare] = useState(false);
+	const classic = useClassicStyle();
+	const useCommitTreeOverride = !classic && commitPanelOpen;
+	const [commitTree, setCommitTree] = useState({ active: useCommitTreeOverride, visible: false });
+	if (commitTree.active !== useCommitTreeOverride) {
+		// Each Commit visit starts with one file list; don't overwrite the normal Git tree preference.
+		setCommitTree({ active: useCommitTreeOverride, visible: false });
+	}
+	const reviewVisible = !gitHistoryPanel;
+	const openHistoryButtonRef = useRef<HTMLButtonElement>(null);
+	const closeHistoryButtonRef = useRef<HTMLButtonElement>(null);
+	const historyOpenedFromToolbar = useRef(false);
 	const { paneRef: diffPaneRef, viewMode, setViewMode } = useInitialDiffLayout();
 	const {
 		repositoryScope,
@@ -78,8 +97,8 @@ export function GitView({
 		setActiveTab,
 		collapsedDirectories,
 		setCollapsedDirectories,
-		fileTreeVisible,
-		setFileTreeVisible,
+		fileTreeVisible: normalTreeVisible,
+		setFileTreeVisible: setNormalTreeVisible,
 		fileTreePercent,
 		contentRowRef,
 		handleFileTreeSeparatorMouseDown,
@@ -99,7 +118,22 @@ export function GitView({
 		isChangesPending,
 		hasNoChanges,
 		handleRollbackFile,
-	} = useGitView({ ...hookOptions, reviewVisible: !gitHistoryPanel });
+	} = useGitView({ ...hookOptions, reviewVisible });
+
+	const navigateToUncommitted = hookOptions.pendingFileNavigation?.targetView === "git";
+	useLayoutEffect(() => {
+		if (navigateToUncommitted) {
+			historyOpenedFromToolbar.current = false;
+			if (!reviewVisible && !conflictResolution.isActive) onCloseHistory?.();
+			return;
+		}
+		if (!historyOpenedFromToolbar.current) return;
+		if (!reviewVisible) closeHistoryButtonRef.current?.focus();
+		else {
+			openHistoryButtonRef.current?.focus();
+			historyOpenedFromToolbar.current = false;
+		}
+	}, [reviewVisible, navigateToUncommitted, conflictResolution.isActive, onCloseHistory]);
 
 	const handlePopOutCompare = () => {
 		const sourceRef = activeTab === "uncommitted" ? "HEAD" : compare.sourceRef;
@@ -161,7 +195,7 @@ export function GitView({
 						{workspaceAction}
 					</div>
 				)}
-				{taskLinks}
+				{taskLinks?.()}
 				{resolver}
 			</div>
 		) : (
@@ -187,6 +221,7 @@ export function GitView({
 								type="button"
 								className={REPOSITORY_ICON_BUTTON_CLASS}
 								aria-label="Close history"
+								ref={closeHistoryButtonRef}
 								onClick={onCloseHistory}
 							>
 								<X size={14} aria-hidden />
@@ -196,7 +231,7 @@ export function GitView({
 						branchStatusSlot
 					)}
 				</div>
-				{taskLinks}
+				{taskLinks?.()}
 				<div className="flex min-h-0 min-w-0 flex-1 overflow-hidden" role="region" aria-label="Git history">
 					{gitHistoryPanel}
 				</div>
@@ -212,92 +247,175 @@ export function GitView({
 		compare.targetRef,
 	);
 
+	const fileTreeVisible = useCommitTreeOverride ? commitTree.active && commitTree.visible : normalTreeVisible;
 	const treeToggleLabel = fileTreeVisible ? "Hide file tree" : "Show file tree";
+	const TreeToggleIcon = classic ? PanelLeft : fileTreeVisible ? PanelLeftClose : PanelLeftOpen;
+	const handleToggleTree = () => {
+		if (useCommitTreeOverride) setCommitTree({ active: true, visible: !fileTreeVisible });
+		else setNormalTreeVisible((visible) => !visible);
+	};
+
+	const diffLayout = (
+		<DiffLayoutSelector
+			viewMode={viewMode}
+			onViewModeChange={setViewMode}
+			labelClassName={classic ? "@max-[956px]/git-view:hidden" : "hidden"}
+		/>
+	);
+	const renderToolbar = (linksTrigger?: ReactNode) => (
+		<div
+			className={cn(
+				REPOSITORY_PANEL_HEADER_CLASS,
+				classic
+					? "flex-wrap @max-[956px]/git-view:gap-1.5 @max-[956px]/git-view:pl-2"
+					: "flex-wrap gap-x-1 gap-y-0.5 px-2 py-1",
+			)}
+		>
+			<Tooltip content={treeToggleLabel}>
+				<button
+					type="button"
+					aria-label={treeToggleLabel}
+					aria-expanded={fileTreeVisible}
+					onClick={handleToggleTree}
+					className={cn(
+						REPOSITORY_ICON_BUTTON_CLASS,
+						classic
+							? "@max-[956px]/git-view:w-auto @max-[956px]/git-view:gap-1 @max-[956px]/git-view:px-1.5"
+							: useCommitTreeOverride &&
+									"@min-[1120px]/git-view:w-auto @min-[1120px]/git-view:gap-1 @min-[1120px]/git-view:px-1.5",
+					)}
+				>
+					<TreeToggleIcon size={14} aria-hidden />
+					<span
+						aria-hidden="true"
+						className={cn(
+							"kb-meta-text hidden text-xs",
+							classic
+								? "@max-[956px]/git-view:inline"
+								: useCommitTreeOverride && "@min-[1120px]/git-view:inline",
+						)}
+					>
+						{fileTreeVisible ? "Hide tree" : "Show tree"}
+					</span>
+				</button>
+			</Tooltip>
+			<div role="tablist" aria-label="Git review" className="flex shrink-0 items-center gap-0.5">
+				{GIT_TABS.map(({ id, label }, index) => (
+					<button
+						key={id}
+						id={`${tabsId}-${id}`}
+						type="button"
+						role="tab"
+						aria-selected={activeTab === id}
+						aria-controls={panelId}
+						tabIndex={activeTab === id ? 0 : -1}
+						className={REPOSITORY_TAB_CLASS}
+						onClick={() => setActiveTab(id)}
+						onKeyDown={(event) => {
+							const next =
+								event.key === "Home"
+									? 0
+									: event.key === "End"
+										? 1
+										: event.key === "ArrowLeft" || event.key === "ArrowRight"
+											? 1 - index
+											: null;
+							if (next === null) return;
+							event.preventDefault();
+							const target = GIT_TABS[next]!;
+							setActiveTab(target.id);
+							document.getElementById(`${tabsId}-${target.id}`)?.focus();
+						}}
+					>
+						{label}
+					</button>
+				))}
+			</div>
+			{changeSummarySlot && (
+				<div
+					className={cn(
+						"ml-1 min-w-0",
+						classic ? "@max-[956px]/git-view:hidden" : "@max-[1120px]/git-view:hidden",
+					)}
+				>
+					{changeSummarySlot}
+				</div>
+			)}
+			{linksTrigger && (
+				<div className="ml-1 flex shrink-0 items-center border-l border-border-bright pl-1 @max-[650px]/git-view:ml-0 @max-[650px]/git-view:border-0 @max-[650px]/git-view:pl-0">
+					{linksTrigger}
+				</div>
+			)}
+			<div className="flex-1" />
+			{classic && diffLayout}
+			{classic ? (
+				branchStatusSlot
+			) : (
+				<>
+					{detachedCheckout ? (
+						<Tooltip content={detachedCheckout.tooltip ?? detachedCheckout.label}>
+							<span className="kb-meta-text flex min-w-0 max-w-32 items-center gap-1 text-xs @min-[1000px]/git-view:max-w-40">
+								<Info size={12} className="shrink-0" aria-hidden />
+								<span className="truncate @max-[800px]/git-view:sr-only">{detachedCheckout.label}</span>
+							</span>
+						</Tooltip>
+					) : null}
+					{onOpenHistory && (
+						<Tooltip content="Git history">
+							<button
+								type="button"
+								aria-label="Open Git history"
+								className={cn(
+									REPOSITORY_ICON_BUTTON_CLASS,
+									"@min-[600px]/git-view:w-auto @min-[600px]/git-view:gap-1 @min-[600px]/git-view:px-2",
+								)}
+								ref={openHistoryButtonRef}
+								onClick={() => {
+									historyOpenedFromToolbar.current = true;
+									onOpenHistory();
+								}}
+							>
+								<History size={14} aria-hidden />
+								<span className="kb-meta-text hidden text-xs @min-[600px]/git-view:inline">History</span>
+							</button>
+						</Tooltip>
+					)}
+				</>
+			)}
+			{!classic && diffLayout}
+			{workspaceAction}
+
+			<Tooltip content={activeTab === "compare" ? "Pop out Compare" : "Pop out Uncommitted review"}>
+				<button
+					type="button"
+					aria-label={activeTab === "compare" ? "Pop out Compare" : "Pop out Uncommitted review"}
+					onClick={handlePopOutCompare}
+					disabled={
+						(activeTab === "compare" && !hasCompareRefs) || !hookOptions.currentProjectId || isOpeningCompare
+					}
+					className={REPOSITORY_ICON_BUTTON_CLASS}
+				>
+					<ExternalLink size={14} aria-hidden />
+				</button>
+			</Tooltip>
+		</div>
+	);
 
 	return (
 		<div className="@container/git-view flex min-h-0 min-w-0 flex-1 flex-col bg-surface-0">
-			<div
-				className={cn(
-					REPOSITORY_PANEL_HEADER_CLASS,
-					"flex-wrap @max-[956px]/git-view:gap-1.5 @max-[956px]/git-view:pl-2",
-				)}
-			>
-				<Tooltip content={treeToggleLabel}>
-					<button
-						type="button"
-						aria-label={treeToggleLabel}
-						aria-expanded={fileTreeVisible}
-						onClick={() => setFileTreeVisible((v) => !v)}
-						className={cn(
-							REPOSITORY_ICON_BUTTON_CLASS,
-							"@max-[956px]/git-view:w-auto @max-[956px]/git-view:gap-1 @max-[956px]/git-view:px-1.5",
-						)}
-					>
-						<PanelLeft size={14} aria-hidden />
-						<span aria-hidden="true" className="kb-meta-text hidden text-xs @max-[956px]/git-view:inline">
-							{fileTreeVisible ? "Hide tree" : "Show tree"}
-						</span>
-					</button>
-				</Tooltip>
-				<div role="tablist" aria-label="Git review" className="flex shrink-0 items-center gap-0.5">
-					{GIT_TABS.map(({ id, label }, index) => (
-						<button
-							key={id}
-							id={`${tabsId}-${id}`}
-							type="button"
-							role="tab"
-							aria-selected={activeTab === id}
-							aria-controls={panelId}
-							tabIndex={activeTab === id ? 0 : -1}
-							className={REPOSITORY_TAB_CLASS}
-							onClick={() => setActiveTab(id)}
-							onKeyDown={(event) => {
-								const next =
-									event.key === "Home"
-										? 0
-										: event.key === "End"
-											? 1
-											: event.key === "ArrowLeft" || event.key === "ArrowRight"
-												? 1 - index
-												: null;
-								if (next === null) return;
-								event.preventDefault();
-								const target = GIT_TABS[next]!;
-								setActiveTab(target.id);
-								document.getElementById(`${tabsId}-${target.id}`)?.focus();
-							}}
-						>
-							{label}
-						</button>
-					))}
-				</div>
-				{changeSummarySlot && <div className="ml-1 min-w-0 @max-[956px]/git-view:hidden">{changeSummarySlot}</div>}
-				<div className="flex-1" />
-
-				<DiffLayoutSelector
-					viewMode={viewMode}
-					onViewModeChange={setViewMode}
-					labelClassName="@max-[956px]/git-view:hidden"
-				/>
-
-				{branchStatusSlot}
-				{workspaceAction}
-
-				<Tooltip content={activeTab === "compare" ? "Pop out Compare" : "Pop out Uncommitted review"}>
-					<button
-						type="button"
-						aria-label={activeTab === "compare" ? "Pop out Compare" : "Pop out Uncommitted review"}
-						onClick={handlePopOutCompare}
-						disabled={
-							(activeTab === "compare" && !hasCompareRefs) || !hookOptions.currentProjectId || isOpeningCompare
-						}
-						className={REPOSITORY_ICON_BUTTON_CLASS}
-					>
-						<ExternalLink size={14} aria-hidden />
-					</button>
-				</Tooltip>
-			</div>
-			{taskLinks}
+			{!classic && taskLinks ? (
+				taskLinks((trigger, details) => (
+					<>
+						{renderToolbar(trigger)}
+						{details}
+					</>
+				))
+			) : (
+				<>
+					{renderToolbar()}
+					{taskLinks?.()}
+				</>
+			)}
 
 			{activeTab === "compare" && (
 				<CompareBar

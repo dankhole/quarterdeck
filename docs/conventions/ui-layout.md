@@ -1,14 +1,27 @@
 # UI Layout Conventions
 
-As-built reference for the browser UI shell: region names, main-view/sidebar state, render ownership, and the checklist for adding a new view or panel.
+As-built reference for the desktop workspace: region names, main-view/sidebar state, render ownership, and the checklist for adding a new view or panel.
 
 Read this before changing main views, sidebar panels, toolbar tabs, or task-detail layout routing.
+
+## Desktop width priorities
+
+Design the main window for sustained desktop use. Measure the renderer’s available width in CSS pixels (`window.innerWidth`), not a monitor’s advertised resolution, a Retina screenshot’s pixel count, or the space left after opening a sidebar. For example, a 1920-pixel display at 150% scaling may provide only 1280 logical pixels across.
+
+| Main-window width | Design priority | What to preserve |
+| --- | --- | --- |
+| **1920px and above** | Ideal experience | Start here. Give code, diffs, task titles and previews the available space. |
+| **1440px** | Fully supported, no compromises | Keep the same workflows, readable controls and visual hierarchy. Do not treat this as a compact fallback. |
+| **1280px** | Minimum design target | Keep core actions reachable and content usable with normal panels open. Reflow or move secondary actions to overflow before shrinking text or targets. |
+| **Below 1280px** | Best effort | Keep resizing and useful fallbacks. Do not squeeze the desktop layout, add a setting or build a separate layout just to fit a half-width window. |
+
+These are review widths, not required CSS breakpoints. Adapt to the space a component actually gets. For example, a diff pane can need Unified mode even in a large window when other panels are open. Preserve keyboard access, zoom, scrolling, safe dismissal and the ability to resize back. Do not turn 1280px into a hard window minimum or widen a saved window on restore.
 
 ## Region Names
 
 Use these names consistently in specs, code comments, and conversation:
 
-- **Top Bar**: horizontal bar across the top with project path, git state, shortcuts, terminal toggle, settings, and debug entry points.
+- **Top Bar**: horizontal bar with the task title, separate branch, base and sync controls, shortcuts, terminal toggle and Settings. The open side panel owns the project switcher, so the Top Bar does not repeat its name. **More toolbar actions** includes Copy folder path, Diagnostics and task Usage when available.
 - **Sidebar Toolbar**: 40px vertical icon strip rendered by `DetailToolbar`; side panels are above the divider, main views below it.
 - **Side Panel**: resizable panel next to the toolbar. It can show All tasks, Projects, Tasks, or Commit.
 - **Main View**: large content area to the right of the side panel.
@@ -17,11 +30,21 @@ Use these names consistently in specs, code comments, and conversation:
 - **Task terminal panel**: resizable bottom panel for the legacy Shell, named shells, and Run/Test command tabs. It can also be shown in a pinned Terminal pane in Git.
 - **Tasks**: compact board-column side panel rendered by `ColumnContextPanel`.
 
+### Toolbar and tab bar alignment
+
+Anchor tabs, context and navigation on the left. Keep related actions together on the right. Leave **one flexible gap** between the groups, not one on each side of a third group. On wrapped rows, keep actions right-aligned. Center controls vertically within each row.
+
+For example, Compare keeps the revision range on the left. The source selector (when comparing the working copy), options, layout picker and Refresh share the right group. Let the parent position that group; a second auto margin on the layout picker would leave the options floating in the middle.
+
+### Project switcher
+
+Every open side panel starts with the same searchable project switcher. It shows the current display name and delegates selection to project navigation by ID. Selecting a project sets the workspace, not a filter on All tasks. All tasks, Projects and Tasks place the full-width 44px **Create task** button below it, outside the scroll area. Commit has the switcher but no create button.
+
 ### macOS workspace header
 
-By default in the macOS desktop workspace, the first 42px form a single header. The section above the rail and open side panel matches the panel background, keeps its divider from the work area's Top Bar, and holds **Create task** in All tasks, Projects, and Tasks. The rail and sidebar content start just below it. Commit has the same strip without a create button. With only the rail visible, the shared Top Bar (also used by task detail, Files, and Git) reserves the remaining space for the window controls. Native full screen removes their inset. Other platforms keep the separate title bar and the button above the sidebar content.
+By default in the macOS desktop workspace, the first 46px form a single header. The section above the rail and open side panel matches the panel background and keeps its divider from the work area’s Top Bar. The project switcher sits beside the native window controls. The rail and sidebar body start just below it. With only the rail visible, the shared Top Bar (also used by task detail, Files, and Git) reserves the remaining space for the window controls. Native full screen removes their inset. Other platforms keep the separate title bar.
 
-**Classic style** uses the standard macOS title bar the next time the app starts. **Create task** then sits at the top of the sidebar body, with no traffic-light inset or draggable regions in the workspace. Keep empty merged-header space draggable and controls, scope titles, and portalled menus interactive. The main window's macOS preload marker describes how the current window was created, so it continues to control layout until restart even when the Classic colours have already changed.
+**Classic style** uses the standard macOS title bar the next time the app starts. The sidebar header then needs no traffic-light inset or draggable regions. Keep empty merged-header space draggable and controls, scope titles, and portalled menus interactive. The main window's macOS preload marker describes how the current window was created, so it continues to control layout until restart even when the Classic colours have already changed.
 
 ### Shell terminal lifetime
 
@@ -126,9 +149,9 @@ Do not route task-scoped panels through the home side-panel path; task panels us
 - No-task layout: renders `QuarterdeckBoard` for the current project.
 - Selecting Board deselects the current task and keeps All tasks open, or opens Projects if another panel is selected.
 
-The Board stacks In Progress and Review sections with responsive card grids. Trash is a visible, collapsed row that mounts its compact cards only when expanded. Create task stays above sidebar content: in the default merged header on macOS and in the sidebar body with a standard title bar. The Board has no separate header row. All Review cards share one list and open task detail; editing a saved prompt and starting an agent are explicit actions.
+The Board stacks In Progress and Review sections with responsive card grids. Trash is a visible, collapsed row that mounts its compact cards only when expanded. The Board has no separate header row. All Review cards share one list and open task detail; editing a saved prompt and starting an agent are explicit actions.
 
-Rich cards show safe, compact Markdown previews from the existing session projection, bounded to 500 source characters. The default style uses up to six to eight lines as card width increases (four for cards under 300px); Classic uses five lines inside its shorter preview. Cards show a single preview without an expandable previous response; links are non-navigable text, images reduce to alt text without loading, embedded HTML is omitted, and previews add no interactive controls. Running progress takes precedence over the current final response, then the latest retained response, then the saved prompt. Preview rendering does not mount terminals or fetch transcripts. Inline replies use the existing task-input API with an exact session-instance fence; only a live, review-ready native agent can receive them. Approvals and busy agents keep drafts without sending. `BoardReplyDrafts` owns window-local drafts keyed by project, task, and creation time, surviving navigation and column changes without writing board state.
+Rich cards show safe, compact Markdown previews from the existing session projection, bounded to 800 source characters. In the default style, spare columns give cards up to 448px each on sparse boards. Previews show up to 8–11 lines at normal widths, six below 340px and four below 300px. Classic keeps its five-line preview. Cards show a single preview without an expandable previous response; links are non-navigable text, images reduce to alt text without loading, embedded HTML is omitted, and previews add no interactive controls. Running progress takes precedence over the current final response, then the latest retained response, then the saved prompt. Preview rendering does not mount terminals or fetch transcripts. Inline replies use the existing task-input API with an exact session-instance fence; only a live, review-ready native agent can receive them. Approvals and busy agents keep drafts without sending. `BoardReplyDrafts` owns window-local drafts keyed by project, task, and creation time, surviving navigation and column changes without writing board state.
 
 In the default style, rich card footers place agent, branch, and worktree details beside the primary action. Hover, keyboard focus, or selection reveals the card controls and leaves less space for the metadata; its full text remains available in a tooltip. The Tasks and All tasks side panels use compact cards with a 6px gap. Titles normally use one line. In two-line mode, only long titles wrap; when there is no metadata, the second line flows beside the controls. Linked tasks can add a link line below. Their tints match the Board by default; **Tint sidebar cards** in Appearance turns off only the sidebar tints. In Tasks, hover or keyboard focus reveals actions on the bottom line next to the status indicators. The metadata gives up space without rewrapping the title. All tasks does not show file-change counts. Its current-project dirty indicator uses existing worktree metadata; inactive projects do not trigger additional Git reads.
 
@@ -152,7 +175,7 @@ Task cards are not draggable. Pinning and task state determine their placement. 
 ### Git
 
 - Renders `GitView` in home or task context.
-- Includes its own changed-file tree and internal tabs: Uncommitted, Compare.
+- Includes its own changed-file tree and internal tabs: Uncommitted, Compare. In the default style, History replaces the duplicate checkout button. Task links share this row and expand below it.
 - Remembers the last tab and changed-file folder expansion per project/task creation identity (with a separate home scope), including across Git-view remounts and reloads. Both tabs share that task’s folder choices. New scopes default to Uncommitted with expanded folders; explicit file/compare navigation still selects its target tab.
 - Git history is a nested panel controlled by `SurfaceNavigationProvider`, not a separate main view.
 - **Pop out Compare** and **Pop out Uncommitted review** open a separate focused-review window pinned to the current project/task creation identity and selected file. Compare retains its refs and options; Uncommitted always means HEAD versus the live working copy, including untracked files. The main window can show another task or the agent terminal without retargeting the review.
@@ -196,6 +219,7 @@ Collapse state is a shared preference scoped to the stable organization ID. Each
 - No-task layout: renders `CommitPanel` for the repository.
 - Task-detail layout: renders `CommitPanel` for the task worktree.
 - Exempt from Files/Git auto-collapse so users can stage or commit while inspecting repository views.
+- Commit filenames navigate to Uncommitted without changing the checkboxes. In the default style, the Git tree starts hidden for each Commit visit; its temporary toggle must not overwrite the normal tree preference.
 
 ## Auto-Coupling Rules
 
@@ -286,4 +310,4 @@ Main-view and sidebar keys, including `DetailLastSidebarTab`, are still written 
 
 ## Validation
 
-Follow [`../testing.md`](../testing.md). Start with the affected layout hook and component tests. Use Playwright or deterministic Agent Lab when navigation, persisted selection, cross-surface coupling, responsive layout, or a real runtime projection is part of the claim. Capture pixel evidence only for spacing, clipping, stacking, paint, or responsive behavior.
+Follow [`../testing.md`](../testing.md). Start with the affected layout hook and component tests. Use the isolated packaged Agent Lab when navigation, persisted selection, cross-surface coupling, responsive layout, or a real runtime projection is part of the claim. Capture pixel evidence only for spacing, clipping, stacking, paint, or responsive behavior.

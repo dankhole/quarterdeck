@@ -45,11 +45,6 @@ const CARD_LIST_OPTIONS = [
 		description: "Show the folder path under each name in the Projects sidebar.",
 	},
 	{
-		id: "codeFontForNames",
-		label: "Code font for names",
-		description: "Use a fixed-width font for the top bar project name and open file tabs.",
-	},
-	{
 		id: "tintCardsByTask",
 		label: "Tint cards by task",
 		description: "Give task cards on the Board and in the sidebars their own tint.",
@@ -66,16 +61,21 @@ const CARD_LIST_OPTIONS = [
 	},
 ] as const;
 
-const TOOLBAR_OPTIONS = [
+const TOOLBAR_AND_TAB_OPTIONS = [
 	{
 		id: "showDiagnosticsButton",
-		label: "Show diagnostics button",
-		description: "Show the Diagnostics button in the top bar. Help → Diagnostics… always opens the panel.",
+		label: "Show Diagnostics in toolbar menu",
+		description: "Add Diagnostics to More toolbar actions. Help → Diagnostics… always opens the panel.",
 	},
 	{
 		id: "showUsageButton",
-		label: "Show usage button",
-		description: "Show the task usage button in the top bar.",
+		label: "Show Usage in toolbar menu",
+		description: "Add Usage to More toolbar actions when a task is selected.",
+	},
+	{
+		id: "codeFontForNames",
+		label: "Code font for file tabs",
+		description: "Use a fixed-width font for open file tabs.",
 	},
 ] as const;
 
@@ -93,7 +93,7 @@ export function AppearanceSection(): ReactElement {
 	const displayErrorId = `${id}-card-list-error`;
 	const placementId = `${id}-project-activity-placement`;
 	const placementHelpId = `${placementId}-help`;
-	const renderSwitches = (options: typeof CARD_LIST_OPTIONS | typeof TOOLBAR_OPTIONS) =>
+	const renderSwitches = (options: typeof CARD_LIST_OPTIONS | typeof TOOLBAR_AND_TAB_OPTIONS) =>
 		options.map(({ id: option, label, description }) => (
 			<SettingsSwitch
 				key={option}
@@ -121,7 +121,7 @@ export function AppearanceSection(): ReactElement {
 						return (
 							<label
 								key={choice}
-								className="flex min-w-0 cursor-pointer flex-col gap-2 rounded-[9px] border border-border bg-surface-2 p-2.5 leading-[18px] hover:border-border-bright has-checked:border-accent has-checked:shadow-[inset_0_0_0_1px_var(--color-accent)] has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-border-focus"
+								className="settings-theme-option flex min-w-0 cursor-pointer flex-col gap-2 rounded-[9px] border border-border bg-surface-2 p-2.5 leading-[18px] hover:border-border-bright has-checked:border-accent has-checked:shadow-[inset_0_0_0_1px_var(--color-accent)] has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-border-focus"
 							>
 								<span aria-hidden="true" data-theme-preview={choice} className="flex h-[26px] gap-1.5">
 									<span className="grid min-w-0 flex-1 grid-cols-5 overflow-hidden rounded-[5px] border border-border-bright/70">
@@ -203,7 +203,7 @@ export function AppearanceSection(): ReactElement {
 			>
 				<legend className="p-0 text-sm font-semibold text-text-primary">Cards and lists</legend>
 				{renderSwitches(CARD_LIST_OPTIONS)}
-				<div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border py-3">
+				<div className="settings-control-row flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border py-3">
 					<div className="min-w-0 flex-1 basis-40">
 						<label htmlFor={placementId} className="block text-[13.5px] leading-5 text-text-primary">
 							Project activity placement
@@ -234,8 +234,8 @@ export function AppearanceSection(): ReactElement {
 				className="mt-6 min-w-0 border-0 p-0"
 				aria-describedby={displaySaveFailed ? displayErrorId : undefined}
 			>
-				<legend className="p-0 text-sm font-semibold text-text-primary">Toolbar</legend>
-				{renderSwitches(TOOLBAR_OPTIONS)}
+				<legend className="p-0 text-sm font-semibold text-text-primary">Toolbar and file tabs</legend>
+				{renderSwitches(TOOLBAR_AND_TAB_OPTIONS)}
 			</fieldset>
 			{displaySaveFailed && (
 				<p id={displayErrorId} role="alert" className="kb-task-failure-text mt-2 mb-0 text-sm leading-5">

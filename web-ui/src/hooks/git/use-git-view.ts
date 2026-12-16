@@ -174,15 +174,15 @@ export function useGitView({
 		}
 	}, [pendingCompareNavigation, setActiveTab]);
 
-	// Navigate to a specific file when external file navigation arrives (from commit panel)
+	// Wait for History to close before applying a request for the working diff.
 	useEffect(() => {
-		if (pendingFileNavigation?.targetView === "git") {
+		if (reviewVisible && pendingFileNavigation?.targetView === "git") {
 			setActiveTab("uncommitted");
 			setFileSelection({ viewScope, tab: "uncommitted", path: pendingFileNavigation.filePath });
 			setVisibleDiffPaths([]);
 			onFileNavigationConsumed?.();
 		}
-	}, [pendingFileNavigation, onFileNavigationConsumed, setActiveTab, viewScope]);
+	}, [reviewVisible, pendingFileNavigation, onFileNavigationConsumed, setActiveTab, viewScope]);
 
 	// Compare tab state
 	const isCompareActive = activeTab === "compare";

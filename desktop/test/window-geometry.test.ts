@@ -10,6 +10,11 @@ describe("desktop window restoration", () => {
 		expect(clampWindowBounds(saved, [primary, secondary], primary)).toEqual(saved);
 	});
 
+	it("restores a user-sized window below the 1280px design target without widening it", () => {
+		const saved = { x: 100, y: 50, width: 960, height: 720 };
+		expect(clampWindowBounds(saved, [primary], primary)).toEqual(saved);
+	});
+
 	it("moves a removed-display window completely into the primary work area", () => {
 		expect(clampWindowBounds({ x: -1700, y: 100, width: 1800, height: 1000 }, [primary], primary)).toEqual({
 			x: 0,

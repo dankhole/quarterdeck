@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from "react";
 import { usePreferenceStorageEffect } from "@/hooks/settings/use-preference-storage-effect";
 
 import { useLayoutResetEffect } from "@/resize/layout-customizations";
-import { clampAtLeast, clampWidthToContainer } from "@/resize/resize-persistence";
+import { clampAtLeast, clampWidthToContainer, readOptionalPersistedResizeNumber } from "@/resize/resize-persistence";
 import {
 	getResizePreferenceDefaultValue,
 	loadResizePreference,
@@ -10,6 +10,7 @@ import {
 	type ResizeNumberPreference,
 } from "@/resize/resize-preferences";
 import { LocalStorageKey } from "@/storage/local-storage-store";
+import { useClassicStyle } from "@/theme/classic-style";
 
 export const MIN_GIT_REFS_PANEL_WIDTH = 180;
 export const MIN_GIT_COMMITS_PANEL_WIDTH = 260;
@@ -24,7 +25,7 @@ const REFS_PANEL_WIDTH_PREFERENCE: ResizeNumberPreference = {
 
 const COMMITS_PANEL_WIDTH_PREFERENCE: ResizeNumberPreference = {
 	key: LocalStorageKey.GitHistoryCommitsPanelWidth,
-	defaultValue: 360,
+	defaultValue: 460,
 	normalize: (value) => clampAtLeast(value, MIN_GIT_COMMITS_PANEL_WIDTH, true),
 };
 
@@ -58,11 +59,14 @@ export function useGitHistoryLayout({ containerWidth }: { containerWidth: number
 	usePreferenceStorageEffect(REFS_PANEL_WIDTH_PREFERENCE.key, () =>
 		setRefsPanelWidthState(loadResizePreference(REFS_PANEL_WIDTH_PREFERENCE)),
 	);
-	const [commitsPanelWidth, setCommitsPanelWidthState] = useState(() =>
-		loadResizePreference(COMMITS_PANEL_WIDTH_PREFERENCE),
+	const classic = useClassicStyle();
+	const [storedCommitsWidth, setStoredCommitsWidth] = useState(() =>
+		readOptionalPersistedResizeNumber(COMMITS_PANEL_WIDTH_PREFERENCE),
 	);
+	const commitsPanelWidth =
+		storedCommitsWidth ?? (classic ? 360 : getResizePreferenceDefaultValue(COMMITS_PANEL_WIDTH_PREFERENCE));
 	usePreferenceStorageEffect(COMMITS_PANEL_WIDTH_PREFERENCE.key, () =>
-		setCommitsPanelWidthState(loadResizePreference(COMMITS_PANEL_WIDTH_PREFERENCE)),
+		setStoredCommitsWidth(readOptionalPersistedResizeNumber(COMMITS_PANEL_WIDTH_PREFERENCE)),
 	);
 
 	const setRefsPanelWidth = useCallback((width: number) => {
@@ -70,12 +74,12 @@ export function useGitHistoryLayout({ containerWidth }: { containerWidth: number
 	}, []);
 
 	const setCommitsPanelWidth = useCallback((width: number) => {
-		setCommitsPanelWidthState(persistResizePreference(COMMITS_PANEL_WIDTH_PREFERENCE, width));
+		setStoredCommitsWidth(persistResizePreference(COMMITS_PANEL_WIDTH_PREFERENCE, width));
 	}, []);
 
 	useLayoutResetEffect(() => {
 		setRefsPanelWidthState(getResizePreferenceDefaultValue(REFS_PANEL_WIDTH_PREFERENCE));
-		setCommitsPanelWidthState(getResizePreferenceDefaultValue(COMMITS_PANEL_WIDTH_PREFERENCE));
+		setStoredCommitsWidth(undefined);
 	});
 
 	const { displayRefsPanelWidth, displayCommitsPanelWidth } = useMemo(() => {

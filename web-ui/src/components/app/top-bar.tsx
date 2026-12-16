@@ -1,11 +1,13 @@
-import { Activity, Command, Copy, Settings, Terminal, Wrench } from "lucide-react";
+import * as Popover from "@radix-ui/react-popover";
+import { Activity, ClipboardCopy, Command, Copy, Settings, Terminal, Wrench } from "lucide-react";
 import { DesktopUpdateControl } from "@/components/app/desktop-update-control";
-import { topBarIconClass } from "@/components/app/top-bar-control-styles";
+import { topBarIconClass, topBarMoreActionClass } from "@/components/app/top-bar-control-styles";
 import { TopBarMoreActions } from "@/components/app/top-bar-more-actions";
 import { TopBarOpenProjectControl } from "@/components/app/top-bar-open-project-control";
 import { TopBarProjectShortcutControl } from "@/components/app/top-bar-project-shortcut-control";
 import { TopBarPromptShortcutControl } from "@/components/app/top-bar-prompt-shortcut-control";
 import { TopBarScopeSection } from "@/components/app/top-bar-scope-section";
+import { copyToClipboard } from "@/components/git/panels/context-menu-utils";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import { Spinner } from "@/components/ui/spinner";
@@ -17,17 +19,17 @@ import { isMacPlatform } from "@/utils/platform";
 import { useMeasure } from "@/utils/react-use";
 
 const TOP_BAR_COMPACT_WIDTH = 1000;
-// Drop supplementary context before the project and base labels shrink to fragments.
-const TOP_BAR_FULL_CONTEXT_WIDTH = 1180;
 // At this width a resized sidebar can leave less space than the fixed controls need.
 const TOP_BAR_MINIMAL_WIDTH = 560;
+// Only an extremely wide resized sidebar pushes the separate Git controls into overflow.
+const TOP_BAR_REPOSITORY_MIN_WIDTH = 400;
 
 type SettingsSection = "shortcuts";
 type CreateShortcutResult = { ok: boolean; message?: string };
 
 interface TopBarRepositoryActions {
 	branch: React.ReactNode;
-	baseRef?: { control: React.ReactNode; description: string };
+	baseRef?: React.ReactNode;
 	sync?: React.ReactNode;
 }
 
@@ -35,7 +37,6 @@ export { GitBranchStatusControl } from "@/components/app/git-branch-status-contr
 
 export function TopBar({
 	onBack,
-	projectName,
 	projectPath,
 	isProjectPathLoading = false,
 	projectHint,
@@ -75,7 +76,6 @@ export function TopBar({
 	taskTitle,
 }: {
 	onBack?: () => void;
-	projectName?: string;
 	projectPath?: string;
 	isProjectPathLoading?: boolean;
 	projectHint?: string;
@@ -122,9 +122,15 @@ export function TopBar({
 	const { showDiagnosticsButton, showUsageButton } = useCardListDisplay();
 	const compact = width < TOP_BAR_COMPACT_WIDTH;
 	const minimal = width < TOP_BAR_MINIMAL_WIDTH;
+	const repositoryInMoreActions = width < TOP_BAR_REPOSITORY_MIN_WIDTH;
 	const repository = hideProjectDependentActions ? undefined : repositoryActions;
-	const condenseContext = width < TOP_BAR_FULL_CONTEXT_WIDTH;
-	const baseRefInMenu = condenseContext ? repository?.baseRef : undefined;
+	const repositoryControls = repository ? (
+		<>
+			{repository.branch}
+			{repository.baseRef}
+			{repository.sync}
+		</>
+	) : null;
 
 	const openProjectAction =
 		!hideProjectDependentActions &&
@@ -174,24 +180,42 @@ export function TopBar({
 				onClick={onCopyConversation}
 				disabled={isCopyingConversation}
 				aria-label="Copy full conversation"
-				className={topBarIconClass}
-			/>
+				className={compact ? topBarMoreActionClass : topBarIconClass}
+			>
+				{compact && "Copy full conversation"}
+			</Button>
 		</Tooltip>
 	) : null;
 	const diagnosticsAction =
 		showDiagnosticsButton && onOpenDiagnostics ? (
-			<Tooltip side="bottom" content="Diagnostics">
+			<Popover.Close asChild>
 				<Button
 					variant="ghost"
 					size="sm"
-					icon={<Activity size={16} />}
+					icon={<Activity size={16} aria-hidden="true" />}
 					onClick={onOpenDiagnostics}
 					aria-label="Open diagnostics"
 					data-testid="open-diagnostics-button"
-					className={topBarIconClass}
-				/>
-			</Tooltip>
+					className={topBarMoreActionClass}
+				>
+					Diagnostics
+				</Button>
+			</Popover.Close>
 		) : null;
+	const copyPathAction =
+		!hideProjectDependentActions && projectPath && !isProjectPathLoading ? (
+			<Button
+				variant="ghost"
+				size="sm"
+				icon={<ClipboardCopy size={16} aria-hidden="true" />}
+				onClick={() => copyToClipboard(projectPath, "Folder path")}
+				title={projectPath}
+				className={topBarMoreActionClass}
+			>
+				Copy folder path
+			</Button>
+		) : null;
+	const debugInMenu = minimal || (compact && scopeType === "task");
 	const debugAction =
 		showDebugButton && onOpenDebugDialog ? (
 			<Tooltip side="bottom" content="Developer tools">
@@ -202,12 +226,12 @@ export function TopBar({
 					onClick={onOpenDebugDialog}
 					aria-label="Developer tools"
 					data-testid="open-debug-dialog-button"
-					className={topBarIconClass}
-				/>
+					className={debugInMenu ? topBarMoreActionClass : topBarIconClass}
+				>
+					{debugInMenu && "Developer tools"}
+				</Button>
 			</Tooltip>
 		) : null;
-	// Keep the task title readable in a narrow bar, including when developer tools are enabled.
-	const debugInMoreActions = compact && scopeType === "task" ? debugAction : null;
 	const desktopUpdateAction = (
 		<div
 			className="contents @max-[74rem]/top-bar:[&>button]:ml-0 @max-[74rem]/top-bar:[&>button]:size-7 @max-[74rem]/top-bar:[&>button]:gap-0 @max-[74rem]/top-bar:[&>button]:px-0 @max-[74rem]/top-bar:[&>button]:text-[0px]"
@@ -225,8 +249,10 @@ export function TopBar({
 			aria-label="Settings"
 			title="Settings"
 			data-testid="open-settings-button"
-			className={topBarIconClass}
-		/>
+			className={minimal ? topBarMoreActionClass : topBarIconClass}
+		>
+			{minimal && "Settings"}
+		</Button>
 	);
 	const usageAction = showUsageButton && !hideProjectDependentActions && selectedTaskId ? taskUsageSlot : null;
 
@@ -234,7 +260,7 @@ export function TopBar({
 		<nav
 			ref={topBarRef}
 			className={cn(
-				"kb-top-bar @container/top-bar flex h-[42px] min-w-0 shrink-0 items-center border-b border-border bg-chrome pr-1 pl-2",
+				"kb-top-bar @container/top-bar flex h-(--workspace-header-height) min-w-0 shrink-0 items-center border-b border-border bg-chrome pr-1 pl-2",
 				// Padding must not depend on the measured mode: the measurement is the
 				// content box, so mode-dependent padding would flip the mode back and forth.
 				compact ? "gap-0.5" : "gap-1",
@@ -244,25 +270,10 @@ export function TopBar({
 				onBack={onBack}
 				scopeType={scopeType}
 				taskTitle={taskTitle}
-				projectName={projectName}
-				projectPath={projectPath}
-				isProjectPathLoading={isProjectPathLoading}
-				projectHint={minimal ? undefined : projectHint}
-				runtimeHint={minimal ? undefined : runtimeHint}
+				projectHint={minimal || hideProjectDependentActions ? undefined : projectHint}
+				runtimeHint={minimal || hideProjectDependentActions ? undefined : runtimeHint}
 				onOpenSettings={onOpenSettings ? () => onOpenSettings() : undefined}
-				hideProjectDependentActions={hideProjectDependentActions}
-				condenseContext={condenseContext}
-				minimal={minimal}
-				baseRefDescription={repository?.baseRef?.description}
-				repositorySlot={
-					!minimal && repository ? (
-						<>
-							{repository.branch}
-							{!condenseContext && repository.baseRef?.control}
-							{repository.sync}
-						</>
-					) : null
-				}
+				repositorySlot={repositoryInMoreActions ? null : repositoryControls}
 			/>
 			<div className="flex shrink-0 items-center gap-0.5">
 				{!minimal && openProjectAction}
@@ -301,13 +312,14 @@ export function TopBar({
 							/>
 						</Tooltip>
 					) : null}
-					{!minimal && usageAction}
 					{!compact && copyConversationAction}
-					{!minimal && diagnosticsAction}
-					{!minimal && !debugInMoreActions && debugAction}
+					{!debugInMenu && debugAction}
 					{!minimal && desktopUpdateAction}
-					{baseRefInMenu ||
-					(compact && (minimal || promptShortcutAction || copyConversationAction || debugInMoreActions)) ? (
+					{minimal ||
+					copyPathAction ||
+					usageAction ||
+					diagnosticsAction ||
+					(compact && (promptShortcutAction || copyConversationAction || (debugInMenu && debugAction))) ? (
 						<TopBarMoreActions>
 							{minimal && !hideProjectDependentActions ? (
 								<>
@@ -317,16 +329,15 @@ export function TopBar({
 									{runtimeHint ? <p className="basis-full text-xs text-status-orange">{runtimeHint}</p> : null}
 								</>
 							) : null}
-							{minimal && repository?.branch}
-							{baseRefInMenu?.control}
-							{minimal && repository?.sync}
+							{repositoryInMoreActions && repositoryControls}
 							{minimal && openProjectAction}
 							{minimal && runShortcutAction}
 							{compact && promptShortcutAction}
-							{minimal && usageAction}
 							{compact && copyConversationAction}
-							{minimal && diagnosticsAction}
-							{minimal ? debugAction : debugInMoreActions}
+							{copyPathAction}
+							{usageAction}
+							{diagnosticsAction}
+							{debugInMenu && debugAction}
 							{minimal && desktopUpdateAction}
 							{minimal && settingsAction}
 						</TopBarMoreActions>

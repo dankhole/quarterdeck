@@ -169,6 +169,25 @@
 	color: var(--color-search-text);
 }
 
+/* New task: raise the pickers slightly, leaving the prompt as the single recessed surface. */
+.kb-task-options {
+	--color-field: color-mix(in srgb, var(--color-surface-3) 55%, var(--color-dialog));
+	--color-border-bright: color-mix(in srgb, var(--color-border) 45%, var(--color-field));
+}
+
+:root:not([data-ui-style="classic"]) .kb-prompt-composer {
+	border-color: var(--color-border);
+	box-shadow: none;
+
+	&:has(textarea:focus) {
+		border-color: color-mix(in srgb, var(--color-border-focus) 75%, var(--color-text-secondary));
+	}
+
+	.kb-prompt-toolbar {
+		border-top: 0;
+	}
+}
+
 /* Keep branch names and refs intact; an exceptionally long ref can scroll. */
 .kb-alert-dialog-body :where(:not(pre) > code) {
 	display: inline-block;

@@ -169,6 +169,9 @@ export function HomeView({
 									navigateToFile={navigation.navigateToFile}
 									pinnedBranches={projectRuntime.pinnedBranches}
 									onTogglePinBranch={projectRuntime.handleTogglePinBranch}
+									commitPanelOpen={navigation.sidebar === "commit"}
+									onOpenHistory={navigation.openGitHistory}
+									detachedCheckout={homeGitSummary?.currentBranch === null ? { label: "Detached HEAD" } : null}
 									branchStatusSlot={
 										homeGitSummary ? (
 											<GitBranchStatusControl
@@ -191,7 +194,7 @@ export function HomeView({
 											/>
 										) : undefined
 									}
-									onCloseHistory={navigation.isGitHistoryOpen ? navigation.handleToggleGitHistory : undefined}
+									onCloseHistory={navigation.isGitHistoryOpen ? navigation.closeGitHistory : undefined}
 									gitHistoryPanel={
 										navigation.isGitHistoryOpen ? (
 											<GitHistoryView

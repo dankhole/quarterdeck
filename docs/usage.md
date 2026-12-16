@@ -150,13 +150,15 @@ Both switches leave green eyes on for new results.
 
 **Project activity placement** defaults to **Beside the name**. Choose **Below the name** to give long project names more space. Activity appears below the folder path, or directly below the name if the path is hidden. The same placement applies to collapsed groups. Projects and groups without activity do not gain an extra line.
 
-**Code font for names** uses a fixed-width font for the project name in the top bar and file names in open tabs. File trees and lists always use sans-serif text. Under **Appearance → Toolbar**, turn off **Show diagnostics button** to remove the top-bar shortcut; **Help → Diagnostics…** still opens the panel. Turn off **Show usage button** to remove the task usage button from the top bar. These switches start on.
+**Appearance → Toolbar and file tabs** controls the code font for open file tabs and the **Diagnostics** and **Usage** entries in **More toolbar actions (…)**. Usage is available when a task is selected. Both entries are on by default. **Help → Diagnostics…** opens the panel even if its menu entry is hidden. File trees and lists always use sans-serif text.
 
 Enable **Settings → All projects → Git branches → Group branches by folder**, then **Save changes**, to display slash-separated branch names in expandable folders across branch pickers. It is off by default and applies to all projects. Search still matches full branch names and shows flat results. Pinned sections stay flat. Grouping changes only presentation, never branch names or Git actions.
 
 ## Everyday Workflow
 
 Quarterdeck opens to the current project’s **Board** with **All tasks** beside it. All tasks lists agents across projects: expand **In progress** to see active work, or look under **Review** for tasks that need input, failed, or are ready to review. Tasks without an agent session and tasks in Trash stay on their project’s Board. The project name on each card tells you where it lives.
+
+Use the project name at the top of an open side panel to search for and switch projects. **Create task** below it targets that project. Switching changes the active workspace without filtering the cross-project **All tasks** list.
 
 To rename a task on the Board or in either task sidebar, choose the text-cursor icon (**Rename task**). Press **Enter** to save or **Escape** to cancel. In **All tasks**, renaming a task updates its own project without switching projects. The pencil edits a saved prompt instead. Task cards follow their status automatically; use **Pin to top** rather than dragging to keep one at the top.
 
@@ -188,6 +190,8 @@ Press **Cmd+Shift+J** on macOS or **Ctrl+Shift+J** on Windows to jump to the lon
 
    Cards show task state, latest agent activity, review readiness, permission/input needs, and Git change indicators. Opening a card shows the saved prompt or its agent terminal. **Resume chat** continues an existing session without sending the original prompt again.
 
+   The Board saves up to 800 characters of each new completed reply for previews, with a total budget of 2,000 characters per task. Narrow cards show fewer lines. Older previews stay as saved. Restart existing Pi sessions after upgrading to use the longer previews.
+
    With the terminal focused, **Ctrl+A** on Windows or **Command+A** on macOS selects the terminal buffer, not just the agent’s draft. **Ctrl+Shift+A** on Windows sends the terminal’s original Ctrl+A input, which moves the cursor to the start of the line in Pi.
 
    For a connected Claude, Codex, or Pi task, use **Copy full conversation** in the top toolbar to copy saved prompts and replies as Markdown, including messages outside the terminal viewport. For Codex it reads all history pages through Codex’s API and also includes progress messages and plans; attachments appear as labels. For Claude it reads the task’s exact saved session transcript under the launch profile (`CLAUDE_CONFIG_DIR` or `~/.claude`), follows the active branch after rewinds, and marks each compaction with `[Context compacted]` while keeping the earlier history; attachments are omitted. For Pi it reads only the exact saved session file reported by the current launch, including custom session-storage locations, and follows the saved active branch while preserving pre-compaction prompts and replies. It marks compactions with `[Context compacted]` and branch changes with `[Branch changed]`; in-memory tree navigation without a saved append does not change the copied branch. Pi tools, reasoning, attachments, and extension/system context are excluded; tool logs are excluded for all providers. The copy fails explicitly if the full result exceeds 8 MB, a Claude or Pi transcript exceeds 128 MB, or the history cannot be read completely or belongs to another session. Messages still being generated may not have been saved yet. Restart Pi processes launched before session-source reporting was installed to enable full-conversation copy.
@@ -200,11 +204,15 @@ Press **Cmd+Shift+J** on macOS or **Ctrl+Shift+J** on Windows to jump to the lon
 
    Use **Uncommitted** to compare your working copy with the local branch's latest commit (`HEAD`), including staged, unstaged, and untracked changes. Use **Compare** to review against another branch. Both offer **View → Split**, **Unified**, and **Resulting file**, including in the separate review window. A pane narrower than 720 pixels starts in Unified; wider panes start in Split. Resizing doesn’t change the layout, and your choice stays in effect while that Git view or review window is open. Resulting file shows the new code with green addition markers, blue modification markers, and red deletion markers. Click a marker to reveal its old/new block; click again to hide it. Deleted blocks remain discoverable even when no new lines replace them. Changing the layout preserves your comparison and comment drafts.
 
+   In the default style, **History** opens the commit list. **Task links** expands the linked pull request and Jira issue below the Git toolbar. In **Compare**, the arrow points from the comparison base to the revision or working copy you’re reviewing.
+
    Click a diff line to write a comment, then choose **Add comment** (⌘/Ctrl+Enter) to keep it inline as an **Unsent** draft. Use **Edit** or **Delete** while reviewing other lines and files. **Send all comments** (⌘/Ctrl+Shift+Enter) submits the latest non-empty comments together to the task's review-ready agent; nothing is sent when adding or editing an individual comment. Drafts clear only after confirmed delivery. If delivery cannot be confirmed, check the agent before resending.
 
    Drafts survive navigation between Files, Git, Terminal, tasks, and comparisons in the same window. They belong to their original project/task/comparison and are not shared between windows or retained after a window reload or close. If a line changes or disappears, its draft remains available separately with its original code context rather than moving silently to another line.
 
 6. Land the work.
+
+   Open **Commit** and click a filename to review its diff. Use the checkbox to change which files to commit. In the default style, opening Commit hides the duplicate Git file tree. **Show tree** restores it for that visit; closing Commit returns to your previous tree setting.
 
    Use the Git view to commit or cherry-pick reviewed work. The task toolbar has two built-in saved prompts: **Squash Merge** asks the agent to update the task from `main` or `master` and squash the work onto that branch; **Implement** asks it to plan, implement, and review work with parallel subagents. Selecting a prompt from the dropdown changes the toolbar shortcut. With the task agent’s terminal open and ready for input, click the toolbar shortcut to paste its text. Review or edit it, then press Enter when you’re ready to send. The former built-in **Commit** prompt is no longer included; customized Commit prompts are kept.
 
@@ -246,7 +254,7 @@ VCS metadata directories and `node_modules` remain hidden. Git projects also pru
 
 While Files is active, only the root and expanded visible folders are polled. First pages are reused for 30 seconds; external changes appear on a later poll after expiry. Quarterdeck file-entry mutations, `.gitignore` saves, and worktree-changing Git actions invalidate affected listings. Paths accessed through different symlink aliases may still wait for expiry. Ordinary content saves do not rescan directories. Pagination cursors are temporary: expiry, eviction, or invalidation restarts that directory's enumeration rather than failing the whole project. Refreshes restore the number of pages you already loaded before replacing the displayed entries. Enumeration is not a frozen filesystem snapshot, so listing absence never closes an open file or discards a draft.
 
-File search is independent of tree expansion. Folder-project searches use bounded filesystem scans and report partial results when their work/time budget is reached; generated agent worktrees are excluded. Git and ref search retain their separate indexes. Ref browsing is read-only; unusually wide ref directories remain subject to Git subprocess output-size and retained-data limits.
+The search dialog shows whether you’re finding files by name or searching their contents, along with the project, task workspace, or revision being searched. File search is independent of tree expansion. Folder-project searches use bounded filesystem scans and report partial results when their work/time budget is reached; generated agent worktrees are excluded. Git and ref search retain their separate indexes. Ref browsing is read-only; unusually wide ref directories remain subject to Git subprocess output-size and retained-data limits.
 
 ## Troubleshooting
 

@@ -1,4 +1,4 @@
-import { act, type ComponentProps } from "react";
+import { act, type ComponentProps, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DiffViewerPanel } from "@/components/git/panels/diff-viewer-panel";
@@ -6,6 +6,7 @@ import type { DiffLineComment } from "@/components/git/panels/diff-viewer-utils"
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { diffCodeNavigationUnavailableReason } from "@/hooks/git/diff-code-navigation";
 import { createReviewDocument } from "@/hooks/git/review-document";
+import { installTestClassicStyle } from "@/test-utils/classic-style";
 import { GitView } from "./git-view";
 
 const mocks = vi.hoisted(() => ({
@@ -38,30 +39,37 @@ vi.mock("@/components/git/panels/diff-viewer-panel", () => ({
 		return null;
 	},
 }));
+vi.mock("@/components/git/panels/file-tree-panel", () => ({
+	FileTreePanel: () => <div data-testid="git-file-tree" />,
+}));
 vi.mock("@/hooks/git/use-git-view", () => ({
-	useGitView: () => ({
-		repositoryScope: { projectId: "project", taskId: null },
-		activeTab: mocks.tab,
-		setActiveTab: mocks.setActiveTab,
-		fileTreeVisible: false,
-		setFileTreeVisible: vi.fn(),
-		selectedPath: "src/app.ts",
-		conflictResolution: { isActive: false },
-		compare: {
-			sourceRef: mocks.sourceRef,
-			targetRef: mocks.targetRef,
-			includeUncommitted: mocks.includeUncommitted,
-			threeDotDiff: mocks.threeDotDiff,
-		},
-		hasCompareRefs: Boolean(mocks.sourceRef && mocks.targetRef),
-		hasNoChanges: mocks.hasNoChanges,
-		isChangesPending: mocks.isChangesPending,
-		diffComments: mocks.comments,
-		setDiffComments: mocks.setComments,
-		reviewDraftKey: "window-scoped-review",
-		enrichedFiles: [],
-		isRuntimeAvailable: true,
-	}),
+	useGitView: () => {
+		const [fileTreeVisible, setFileTreeVisible] = useState(true);
+		return {
+			repositoryScope: { projectId: "project", taskId: null },
+			activeTab: mocks.tab,
+			setActiveTab: mocks.setActiveTab,
+			fileTreeVisible,
+			setFileTreeVisible,
+			fileTreePercent: "31%",
+			selectedPath: "src/app.ts",
+			conflictResolution: { isActive: false },
+			compare: {
+				sourceRef: mocks.sourceRef,
+				targetRef: mocks.targetRef,
+				includeUncommitted: mocks.includeUncommitted,
+				threeDotDiff: mocks.threeDotDiff,
+			},
+			hasCompareRefs: Boolean(mocks.sourceRef && mocks.targetRef),
+			hasNoChanges: mocks.hasNoChanges,
+			isChangesPending: mocks.isChangesPending,
+			diffComments: mocks.comments,
+			setDiffComments: mocks.setComments,
+			reviewDraftKey: "window-scoped-review",
+			enrichedFiles: [],
+			isRuntimeAvailable: true,
+		};
+	},
 }));
 
 describe("GitView Compare pop-out", () => {
@@ -93,16 +101,75 @@ describe("GitView Compare pop-out", () => {
 		container.remove();
 		vi.restoreAllMocks();
 	});
-	async function render() {
+	async function render(overrides: Partial<ComponentProps<typeof GitView>> = {}) {
 		await act(async () =>
 			root.render(
 				<TooltipProvider>
-					<GitView currentProjectId="project" selectedCard={null} />
+					<GitView currentProjectId="project" selectedCard={null} {...overrides} />
 				</TooltipProvider>,
 			),
 		);
 	}
-	it("uses keyboard-accessible review tabs with task links below their toolbar", async () => {
+	it.each([true, false])("isolates Commit tree visibility from the normal preference (%s)", async (normalVisible) => {
+		const tree = () => container.querySelector('[data-testid="git-file-tree"]');
+		const toggle = (action: "Show" | "Hide") =>
+			container.querySelector<HTMLButtonElement>(`[aria-label="${action} file tree"]`)!;
+		await render();
+		if (!normalVisible) await act(async () => toggle("Hide").click());
+		expect(Boolean(tree())).toBe(normalVisible);
+
+		await render({ commitPanelOpen: true });
+		expect(tree()).toBeNull();
+		expect(toggle("Show").getAttribute("aria-expanded")).toBe("false");
+		await act(async () => toggle("Show").click());
+		expect(tree()?.parentElement?.style.flexBasis).toBe("31%");
+		await act(async () => toggle("Hide").click());
+		expect(tree()).toBeNull();
+		await act(async () => toggle("Show").click());
+
+		await render();
+		expect(Boolean(tree())).toBe(normalVisible);
+		await render({ commitPanelOpen: true });
+		expect(tree()).toBeNull();
+	});
+
+	it("keeps the History action and detached context without repeating the branch control", async () => {
+		const onOpenHistory = vi.fn();
+		const branchStatusSlot = <span>Repeated branch name</span>;
+		await render({ onOpenHistory, branchStatusSlot });
+		expect(container.textContent).not.toContain("Repeated branch name");
+		const history = container.querySelector<HTMLButtonElement>('[aria-label="Open Git history"]');
+		await act(async () => history?.click());
+		expect(onOpenHistory).toHaveBeenCalledOnce();
+
+		await render({ onOpenHistory, branchStatusSlot, detachedCheckout: { label: "detached from main" } });
+		expect(container.textContent).toContain("detached from main");
+		expect(container.textContent).not.toContain("Repeated branch name");
+	});
+
+	it("keeps the Classic branch control and tree layout", async () => {
+		const classic = installTestClassicStyle();
+		try {
+			await render({ commitPanelOpen: true, onOpenHistory: vi.fn(), branchStatusSlot: <span>Classic branch</span> });
+			expect(container.querySelector('[data-testid="git-file-tree"]')).not.toBeNull();
+			expect(container.textContent).toContain("Classic branch");
+			expect(container.querySelector('[aria-label="Open Git history"]')).toBeNull();
+		} finally {
+			await act(async () => classic.dispose());
+		}
+	});
+
+	it("closes History when the Commit list requests a working diff", async () => {
+		const onCloseHistory = vi.fn();
+		await render({
+			onCloseHistory,
+			gitHistoryPanel: <div>History</div>,
+			pendingFileNavigation: { targetView: "git", filePath: "src/a.ts" },
+		});
+		expect(onCloseHistory).toHaveBeenCalledOnce();
+	});
+
+	it("uses keyboard-accessible review tabs with inline Task links and details below the toolbar", async () => {
 		mocks.tab = "uncommitted";
 		await act(async () =>
 			root.render(
@@ -111,10 +178,8 @@ describe("GitView Compare pop-out", () => {
 						currentProjectId="project"
 						selectedCard={null}
 						changeSummarySlot={<span>3 files +12 -1</span>}
-						taskLinks={
-							<details>
-								<summary>Task links</summary>
-							</details>
+						taskLinks={(layout) =>
+							layout?.(<button type="button">Task links</button>, <div>Task link details</div>)
 						}
 					/>
 				</TooltipProvider>,
@@ -130,13 +195,42 @@ describe("GitView Compare pop-out", () => {
 		expect(panel?.getAttribute("aria-labelledby")).toBe(uncommitted?.id);
 		const tablist = uncommitted?.closest('[role="tablist"]');
 		expect(tablist?.nextElementSibling?.textContent).toBe("3 files +12 -1");
-		expect(tablist?.parentElement?.nextElementSibling?.tagName).toBe("DETAILS");
+		expect(tablist?.parentElement?.textContent).toContain("Task links");
+		expect(tablist?.parentElement?.nextElementSibling?.textContent).toBe("Task link details");
+		expect(tablist?.parentElement?.nextElementSibling?.nextElementSibling).toBe(panel);
 		await act(async () => {
 			uncommitted?.focus();
 			uncommitted?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
 		});
 		expect(mocks.setActiveTab).toHaveBeenLastCalledWith("compare");
 		expect(document.activeElement).toBe(compare);
+	});
+
+	it("moves keyboard focus into History and returns it to the toolbar when closed", async () => {
+		function Review() {
+			const [open, setOpen] = useState(false);
+			return (
+				<GitView
+					currentProjectId="project"
+					selectedCard={null}
+					onOpenHistory={() => setOpen(true)}
+					onCloseHistory={() => setOpen(false)}
+					gitHistoryPanel={open ? <div>History contents</div> : undefined}
+				/>
+			);
+		}
+		await act(async () =>
+			root.render(
+				<TooltipProvider>
+					<Review />
+				</TooltipProvider>,
+			),
+		);
+		const getButton = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+		await act(async () => getButton("Open Git history").click());
+		expect(document.activeElement).toBe(getButton("Close history"));
+		await act(async () => getButton("Close history").click());
+		expect(document.activeElement).toBe(getButton("Open Git history"));
 	});
 
 	it("gives history its own toolbar and closes it through the caller’s existing action", async () => {

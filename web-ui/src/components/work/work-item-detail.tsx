@@ -90,7 +90,7 @@ export function WorkItemDetail({
 	onSelectProject,
 	taskLabel,
 	registerKeys,
-	detailVisible,
+	onInteract,
 	startRequested,
 	onStartRequestConsumed,
 }: {
@@ -107,7 +107,7 @@ export function WorkItemDetail({
 	onStartRequestConsumed?: () => void;
 	taskLabel: (target: WorkTaskTarget) => LinkedWorkTaskLabel | null;
 	registerKeys: (controls: ((key: string) => boolean) | null) => void;
-	detailVisible: boolean;
+	onInteract: () => void;
 }) {
 	const { item, actions, suggestions, templates } = detail;
 	const [panel, setPanel] = useState<Panel | null>(null);
@@ -128,24 +128,12 @@ export function WorkItemDetail({
 	const [created, setCreated] = useState<WorkTaskTarget | null>(null);
 	const sourceAnchor = useRef<HTMLDivElement>(null);
 	const busyRef = useRef(false);
-	const seen = useRef<string | null>(null);
 	const comment = defaultComment(item);
 	const options = muteOptions(item);
 	const paused = profile?.profile.paused === true;
 	const enabled = (feature: WorkSuggestionFeature) => profile?.profile.ai.features[feature]?.mode !== "off" && !paused;
 	const hasActionControls = !!comment || hasProviderActions(item);
 	const meeting = item.facet.source === "outlook" && item.facet.entity === "event";
-
-	const attentionVersion = item.attentionVersion ?? item.sourceVersion;
-	useEffect(() => {
-		if (!detailVisible || !item.unread || seen.current === attentionVersion) return;
-		seen.current = attentionVersion;
-		void getWorkApi()
-			.markSeen.mutate({ itemId: item.id, attentionVersion })
-			.catch(() => {
-				if (seen.current === attentionVersion) seen.current = null;
-			});
-	}, [detailVisible, item.id, item.unread, attentionVersion]);
 
 	async function run(action: () => Promise<unknown>, success?: string) {
 		if (busyRef.current) return;
@@ -246,7 +234,14 @@ export function WorkItemDetail({
 		});
 
 	return (
-		<article aria-label="Work item detail" className="space-y-6 p-4 text-sm text-text-primary sm:p-5">
+		<article
+			aria-label="Work item detail"
+			className="space-y-6 p-4 text-sm text-text-primary sm:p-5"
+			onClickCapture={(event) => {
+				// Native button and link activation also arrives here as a click. Portals are not part of the visible detail.
+				if (event.target instanceof Node && event.currentTarget.contains(event.target)) onInteract();
+			}}
+		>
 			<WorkItemSource
 				detail={detail}
 				profile={profile}

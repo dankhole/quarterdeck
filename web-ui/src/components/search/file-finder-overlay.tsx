@@ -16,6 +16,7 @@ import { useFileFinder } from "@/hooks/search/use-file-finder";
 export interface FileFinderOverlayProps {
 	projectId: string | null;
 	searchScope: WorkdirSearchScope;
+	workspaceLabel: string;
 	onSelect: (filePath: string) => void;
 	onDismiss: () => void;
 }
@@ -37,6 +38,7 @@ export function FileFinderOverlay(props: FileFinderOverlayProps): ReactElement {
 function FileFinderOverlayContent({
 	projectId,
 	searchScope,
+	workspaceLabel,
 	onSelect,
 	onDismiss,
 }: FileFinderOverlayProps): ReactElement {
@@ -54,6 +56,7 @@ function FileFinderOverlayContent({
 	return (
 		<SearchOverlayShell
 			title="Find files by name"
+			workspaceLabel={workspaceLabel}
 			onDismiss={onDismiss}
 			summary={results.length > 0 ? `${results.length} ${results.length === 1 ? "file" : "files"}` : null}
 			query={

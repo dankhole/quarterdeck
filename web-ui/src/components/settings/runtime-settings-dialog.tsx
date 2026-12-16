@@ -102,8 +102,11 @@ function SettingsDialogSession({
 		(category.scope === "project" && !projectId
 			? "Select a project to edit its settings. All-project settings remain available."
 			: selectedCategory === "integrations"
-				? `Show pull request, CI and Jira status on task cards in ${projectName}. Read-only; nothing is posted to the hosts.`
+				? `Show pull request, CI and Jira status on task cards in ${projectName}. Nothing is posted to the hosts. Use Save integrations on this page to apply edits.`
 				: getSettingsScopeDescription(category.scope, projectName));
+	const usesMainSave =
+		(category.scope === "global" && selectedCategory !== "prompt-shortcuts" && selectedCategory !== "work") ||
+		(category.scope === "project" && selectedCategory !== "integrations" && Boolean(projectId));
 	const destinationError = !projectId
 		? null
 		: !project
@@ -365,15 +368,21 @@ function SettingsDialogSession({
 						</div>
 					))}
 				</nav>
-				<div ref={pageRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto p-3 md:px-[22px] md:py-[18px]">
-					<header className="mb-3.5">
+				<div
+					ref={pageRef}
+					className="settings-content min-h-0 min-w-0 flex-1 overflow-y-auto p-3 md:px-[22px] md:py-[18px]"
+				>
+					<header className="settings-page-header mb-3.5">
 						<h2
 							id="settings-category-heading"
 							className="mb-0.5 text-base font-semibold leading-6 text-text-primary"
 						>
 							{category.title}
 						</h2>
-						<p className="m-0 text-[13px] leading-5 text-text-secondary">{categoryDescription}</p>
+						<p className="m-0 text-[13px] leading-5 text-text-secondary">
+							{categoryDescription}
+							{usesMainSave ? " Use Save changes to apply edits." : null}
+						</p>
 						{category.scope === "project" && project?.path ? (
 							<details className="mt-1.5 min-w-0 max-w-full text-xs leading-[18px] text-text-secondary">
 								<summary
@@ -433,8 +442,8 @@ function SettingsDialogSession({
 				</p>
 			</div>
 			<p id="settings-form-save-description" className="sr-only">
-				Save changes saves the main form, including Enable Work. Integrations and Work profiles save separately.
-				Cancel discards unsaved form changes, not immediate actions.
+				Save changes applies edits in the main form, including Enable Work. Use Save integrations and Save profile
+				on their own pages. Cancel discards unsaved edits but does not undo saved changes or immediate actions.
 			</p>
 			<DialogFooter>
 				<div className="mr-auto flex min-w-0 flex-wrap items-center gap-1">

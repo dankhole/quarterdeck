@@ -38,6 +38,8 @@ Turning **Enable Work** off hides the Work area, stops background checks, and ca
 
 Open **Work** from the sidebar toolbar. The badge shows how many items need you.
 
+The first item can appear as a preview without being marked read. Opening the queue, changing filters, or receiving an update leaves unread items unread. Select an item or interact with its details to mark that version read in Quarterdeck.
+
 | Tab | Shows |
 | --- | --- |
 | **Needs you** | Direct questions, review requests, and things blocking your PRs. |

@@ -389,19 +389,17 @@ describe("TerminalSessionManager", () => {
 			expect(result?.completedResponses.length).toBeGreaterThanOrEqual(2);
 		});
 
-		it("truncates individual entry text to 500 chars", () => {
+		it("keeps 800 characters per reply without expanding the 2,000-character history budget", () => {
 			const manager = createTestManager();
 			manager.store.hydrateFromRecord({
 				"task-1": createSummary({ state: "running" }),
 			});
 
-			const longText = "Y".repeat(600);
-			const result = manager.store.appendCompletedResponse("task-1", {
-				text: longText,
-				capturedAt: 1000,
-			});
-
-			expect(result?.completedResponses[0].text.length).toBe(501); // 500 + ellipsis
+			const first = "A".repeat(800);
+			manager.store.appendCompletedResponse("task-1", { text: first, capturedAt: 1000 });
+			manager.store.appendCompletedResponse("task-1", { text: "B".repeat(400), capturedAt: 1001 });
+			const result = manager.store.appendCompletedResponse("task-1", { text: "C".repeat(801), capturedAt: 1002 });
+			expect(result?.completedResponses.map(({ text }) => text)).toEqual([first, `${"C".repeat(800)}…`]);
 		});
 
 		it("returns null for a nonexistent task", () => {

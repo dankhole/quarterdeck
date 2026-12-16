@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { UseCommitPanelResult } from "@/hooks/git/use-commit-panel";
+import type { FileNavigation } from "@/hooks/git/use-git-navigation";
 import type { RuntimeWorkdirFileChange } from "@/runtime/types";
 
 const useCommitPanelMock = vi.hoisted(() => vi.fn<() => UseCommitPanelResult>());
@@ -118,15 +119,32 @@ describe("CommitPanel", () => {
 		}
 	});
 
-	function render(): void {
+	function render(navigateToFile?: (nav: FileNavigation) => void): void {
 		act(() => {
 			root.render(
 				<TooltipProvider>
-					<CommitPanel projectId="project-1" taskId={null} baseRef="main" />
+					<CommitPanel projectId="project-1" taskId={null} baseRef="main" navigateToFile={navigateToFile} />
 				</TooltipProvider>,
 			);
 		});
 	}
+
+	it("opens the working diff from the filename without toggling the file checkbox", () => {
+		const toggleFile = vi.fn();
+		const navigateToFile = vi.fn();
+		useCommitPanelMock.mockReturnValue(createCommitPanelResult({ toggleFile }));
+		render(navigateToFile);
+
+		const filename = requireElement(container, 'button[aria-label="Review changes to src/a.ts"]');
+		const checkbox = requireElement(container, '[role="checkbox"][aria-label="src/a.ts"]');
+		act(() => filename.click());
+		expect(navigateToFile).toHaveBeenCalledWith({ targetView: "git", filePath: "src/a.ts" });
+		expect(toggleFile).not.toHaveBeenCalled();
+
+		act(() => checkbox.click());
+		expect(toggleFile).toHaveBeenCalledExactlyOnceWith("src/a.ts");
+		expect(navigateToFile).toHaveBeenCalledOnce();
+	});
 
 	it("explains nested repositories, disables their checkboxes, and counts only selectable files", () => {
 		useCommitPanelMock.mockReturnValue(

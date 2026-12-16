@@ -13,6 +13,7 @@ export interface TaskDetailLayoutProps {
 }
 
 export interface TaskDetailSidePanelProps {
+	sidebarHeader?: ReactNode;
 	navigateToFile: (nav: { targetView: "git" | "files"; filePath: string; lineNumber?: number }) => void;
 	onCardSelect: (taskId: string) => void;
 	onCardDoubleClick?: (taskId: string) => void;

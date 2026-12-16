@@ -40,16 +40,14 @@ export function TaskDetailSidePanelSurface({
 					overflow: "hidden",
 				}}
 			>
+				{sidePanelProps.sidebarHeader}
 				{sidebar === "commit" ? (
-					<>
-						<div className="kb-sidebar-header" aria-hidden="true" />
-						<CommitPanel
-							projectId={currentProjectId ?? ""}
-							taskId={selection.card.id}
-							baseRef={selection.card.baseRef}
-							navigateToFile={sidePanelProps.navigateToFile}
-						/>
-					</>
+					<CommitPanel
+						projectId={currentProjectId ?? ""}
+						taskId={selection.card.id}
+						baseRef={selection.card.baseRef}
+						navigateToFile={sidePanelProps.navigateToFile}
+					/>
 				) : (
 					<ColumnContextPanel
 						selection={selection}

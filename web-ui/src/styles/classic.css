@@ -26,28 +26,8 @@
 	}
 
 	/* The chrome marker describes the actual window, not the setting that will apply on restart. */
-	&:not([data-mac-window-chrome]) .kb-top-bar {
-		height: 40px;
-	}
-
-	&:not([data-mac-window-chrome]) .kb-sidebar-header:has(> button) {
-		padding: 12px 8px 8px;
-	}
-
-	&:not([data-mac-window-chrome]) .kb-sidebar-header > button {
-		height: 44px;
-	}
-
-	.kb-sidebar-header > button {
-		padding-inline: 12px;
-		font-size: 13px;
-		font-weight: 600;
-		border-radius: var(--radius-md);
-		border-color: var(--color-border-bright);
-	}
-
-	.kb-sidebar-header > button > svg {
-		color: var(--color-accent);
+	&:not([data-mac-window-chrome]) {
+		--workspace-header-height: 40px;
 	}
 
 	.kb-top-bar button {

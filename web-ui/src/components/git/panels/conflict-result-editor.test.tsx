@@ -129,6 +129,17 @@ describe("conflict result workspace", () => {
 		}
 	});
 
+	it("names the read-only sources and editable worktree result", async () => {
+		await render();
+		const [sources, result] = host.querySelectorAll("h2");
+		expect(sources?.textContent).toBe("Sources (read-only)");
+		expect(result?.textContent).toBe("Worktree result (editable)");
+		expect(host.querySelector("[data-conflict-result]")?.getAttribute("aria-labelledby")).toBe(result?.id);
+		await click("Ours");
+		expect(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Source"]')?.readOnly).toBe(true);
+		expect(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Result"]')?.readOnly).toBe(false);
+	});
+
 	it("switches preview sources with an accessible edge instead of a competing primary action", async () => {
 		await render();
 		const source = button("Ours → Theirs");
@@ -161,6 +172,7 @@ describe("conflict result workspace", () => {
 	it("retains explicit complete-side resolution when the result exceeds the editor read limit", async () => {
 		query.mockRejectedValue(new Error("File exceeds the read limit."));
 		await render();
+		expect(host.textContent).not.toContain("(editable)");
 		expect(button("Stage & Mark Resolved").disabled).toBe(true);
 		await click("Use Ours & Stage");
 		expect(resolveFile).toHaveBeenCalledWith("file.ts", "ours", undefined);

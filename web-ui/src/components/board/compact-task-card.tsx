@@ -19,6 +19,8 @@ export interface CompactTaskCardProps {
 	tintIdentity?: { id: string; colorIndex?: number };
 	selected?: boolean;
 	pinned?: boolean;
+	inTrash?: boolean;
+	onUnpin?: () => void;
 	meta?: ReactNode;
 	links?: ReactNode;
 	titleAccessory?: ReactNode;
@@ -45,6 +47,8 @@ export function CompactTaskCard({
 	tintIdentity,
 	selected,
 	pinned,
+	inTrash,
+	onUnpin,
 	meta,
 	links,
 	titleAccessory,
@@ -84,7 +88,7 @@ export function CompactTaskCard({
 	const visibleIndicators = Boolean(visibleStatus || pinned || restart || dirtyIndicator);
 	const hasActions = Boolean(actions);
 	// Keep all interactive footer controls outside the task button.
-	const separateCluster = hasActions || Boolean(onClick && (restart || dirtyIndicator));
+	const separateCluster = hasActions || Boolean(onClick && (restart || dirtyIndicator || (pinned && onUnpin)));
 	const indicators = (
 		<TaskCardIndicators
 			visual={status}
@@ -93,6 +97,8 @@ export function CompactTaskCard({
 			showIcon={showStatusIcons}
 			tooltip={!onClick}
 			pinned={pinned}
+			inTrash={inTrash}
+			onUnpin={onUnpin}
 			restart={restart}
 			dirtyIndicator={dirtyIndicator}
 			placement={classic ? "header" : "footer"}

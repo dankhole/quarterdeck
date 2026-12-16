@@ -188,9 +188,6 @@ export function ColumnContextPanel({
 					/>
 				))}
 			</div>
-			<div className="shrink-0 border-t border-border px-3.5 pt-2 pb-2.5 text-xs text-text-secondary">
-				Double-click a task to open agent chat
-			</div>
 		</div>
 	);
 }

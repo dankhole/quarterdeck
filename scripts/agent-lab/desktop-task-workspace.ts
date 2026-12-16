@@ -20,6 +20,13 @@ import { areFileSystemPathsEqual, isFileSystemPathWithin } from "../../src/core/
 import { isNodeError } from "../../src/fs/node-error";
 import type { DesktopLabDriver } from "./desktop-driver";
 import { assertDesktopFakeProcessOwnership, projectDesktopFakeReadiness } from "./desktop-fake-readiness";
+import {
+	captureDesktopCssScreenshot,
+	type DesktopCssViewport,
+	mainWindowViewports,
+	readDesktopCssViewport,
+	withDesktopCssViewport,
+} from "./desktop-main-window-viewports";
 import { collectOwnedDesktopProcesses, listDesktopProcesses, sameDesktopProcess } from "./desktop-processes";
 import { captureProductPage } from "./desktop-product-coverage";
 import { readDesktopTaskSession } from "./desktop-session-evidence";
@@ -495,35 +502,67 @@ async function reviewAlongsideTerminal(page: Page, projectId: string, task: Task
 
 async function capturePinnedWorkspace(page: Page, driver: DesktopLabDriver, task: TaskServer) {
 	const artifactDir = driver.fixture.manifest.artifactDir;
+	const warnings: string[] = [];
+	const screenshotFile = (label: string) => `task-workspace-${label}.png`;
+	const writeEvidence = (label: string, viewport: DesktopCssViewport, preset?: string) =>
+		writeJsonAtomic(join(artifactDir, `task-workspace-${label}.json`), {
+			screenshot: screenshotFile(label),
+			viewport,
+			preset,
+			taskId: task.taskId,
+			sessionInstanceId: task.sessionInstanceId,
+			previewUrl: task.url,
+			diffMarker: task.marker,
+			document: page.url(),
+		});
+	const originalViewport = await readDesktopCssViewport(page);
+	try {
+		await withDesktopCssViewport(page, async (size) => {
+			for (const [preset, target] of Object.entries(mainWindowViewports)) {
+				const label = preset === "fullSupport" ? "wide" : preset;
+				try {
+					await size(target);
+					await taskTerminal(page).waitFor({ state: "visible", timeout: 5_000 });
+					await page
+						.locator('[data-diff-path="example.ts"]')
+						.getByText(task.marker, { exact: false })
+						.first()
+						.waitFor({ state: "visible", timeout: 5_000 });
+					const viewport = await captureDesktopCssScreenshot(
+						page,
+						join(artifactDir, screenshotFile(label)),
+						target,
+					);
+					await writeEvidence(label, viewport, preset);
+				} catch (error) {
+					warnings.push(`${preset}: ${String(error)}`);
+				}
+			}
+		});
+	} catch (error) {
+		const viewport = await readDesktopCssViewport(page);
+		if (viewport.width !== originalViewport.width || viewport.height !== originalViewport.height) {
+			throw new Error("Pinned workspace did not restore the original CSS viewport.", { cause: error });
+		}
+		warnings.push(`Desktop viewport: ${String(error)}`);
+	}
+
+	// Retain the native narrow capture as fallback evidence, not as a design target.
 	const original = await page.evaluate<{ width: number; height: number }>(
 		"({ width: outerWidth, height: outerHeight })",
 	);
 	try {
-		for (const { label, width } of [
-			{ label: "wide", width: 1440 },
-			{ label: "narrow", width: 760 },
-		]) {
-			await driver.resizeOwnedWindow(width, 820);
-			await page.waitForFunction(`Math.abs(innerWidth - ${width}) <= 32`, undefined, { timeout: 5_000 });
-			const viewport = await page.evaluate<{ width: number; height: number }>(
-				"({ width: innerWidth, height: innerHeight })",
-			);
-			const screenshot = `task-workspace-${label}.png`;
-			await captureProductPage(page, driver, join(artifactDir, screenshot));
-			await writeJsonAtomic(join(artifactDir, `task-workspace-${label}.json`), {
-				screenshot,
-				viewport,
-				taskId: task.taskId,
-				sessionInstanceId: task.sessionInstanceId,
-				previewUrl: task.url,
-				diffMarker: task.marker,
-				document: page.url(),
-			});
-		}
+		await driver.resizeOwnedWindow(760, 820);
+		await page.waitForFunction("Math.abs(innerWidth - 760) <= 32", undefined, { timeout: 5_000 });
+		const viewport = await readDesktopCssViewport(page);
+		await captureProductPage(page, driver, join(artifactDir, screenshotFile("narrow")));
+		await writeEvidence("narrow", viewport);
 	} catch (error) {
-		await writeFile(join(artifactDir, "task-workspace-screenshot-warning.txt"), String(error));
+		warnings.push(`narrow: ${String(error)}`);
 	} finally {
 		await driver.resizeOwnedWindow(original.width, original.height);
+		if (warnings.length)
+			await writeFile(join(artifactDir, "task-workspace-screenshot-warning.txt"), warnings.join("\n"));
 	}
 }
 

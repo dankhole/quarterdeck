@@ -226,7 +226,7 @@ describe("board card conversation", () => {
 	it.each(["progress", "final", "retained", "prompt"] as const)(
 		"bounds the %s source through the shared formatted preview",
 		async (source) => {
-			const text = `**Bounded** ${"x".repeat(600)} omitted tail`;
+			const text = `**Bounded** ${"x".repeat(900)} omitted tail`;
 			const summary: RuntimeTaskSessionSummary = {
 				...running,
 				latestHookActivity: source === "final" ? { ...ready.latestHookActivity!, finalMessage: text } : null,
@@ -244,7 +244,7 @@ describe("board card conversation", () => {
 			);
 			const bounded = preview();
 			expect(bounded.querySelector("strong")?.textContent).toBe("Bounded");
-			expect(bounded.textContent).toBe(`Bounded ${"x".repeat(500 - "**Bounded** ".length)}`);
+			expect(bounded.textContent).toBe(`Bounded ${"x".repeat(800 - "**Bounded** ".length)}`);
 			expect(bounded.textContent).not.toContain("omitted tail");
 			expect(bounded.hasAttribute("data-board-response-preview")).toBe(true);
 		},

@@ -19,6 +19,7 @@ import { TaskAgentContextProvider } from "@/providers/task-agent-context-provide
 import type { MainViewId } from "@/resize/use-card-detail-layout";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
 import { getProjectPath } from "@/stores/project-metadata-store";
+import { useClassicStyle } from "@/theme/classic-style";
 import type { CardSelection } from "@/types";
 import { type DetachedWorktreeDisplayState, resolveDetachedTaskWorktreeDisplay } from "@/utils/task-base-ref-display";
 import { resolveTaskGitState } from "@/utils/task-git-state";
@@ -74,6 +75,7 @@ interface TaskDetailRepositorySurfaceProps {
 	sessionSummary: RuntimeTaskSessionSummary | null;
 	mainView: Extract<MainViewId, "files" | "git">;
 	terminalPin?: GitTerminalPin;
+	commitPanelOpen?: boolean;
 }
 
 export function TaskDetailRepositorySurface({
@@ -85,7 +87,9 @@ export function TaskDetailRepositorySurface({
 	sessionSummary,
 	mainView,
 	terminalPin,
+	commitPanelOpen = false,
 }: TaskDetailRepositorySurfaceProps): React.ReactElement {
+	const classic = useClassicStyle();
 	const { sendTaskSessionInput, setBoard } = useBoardContext();
 	const { runtimeProjectConfig } = useProjectRuntimeContext();
 	const browsingBranchRef =
@@ -127,13 +131,17 @@ export function TaskDetailRepositorySurface({
 				variant="ghost"
 				size="sm"
 				icon={<Pin size={14} aria-hidden />}
-				className={cn("shrink-0", terminalPin.pinned && "bg-surface-3 text-text-primary")}
+				className={cn(
+					"shrink-0",
+					!classic && "@max-[800px]/git-view:w-7 @max-[800px]/git-view:px-0",
+					terminalPin.pinned && "bg-surface-3 text-text-primary",
+				)}
 				aria-label="Pin terminal in Git"
 				aria-pressed={terminalPin.pinned}
 				aria-controls={terminalPin.pinned ? terminalPin.paneId : undefined}
 				onClick={terminalPin.onToggle}
 			>
-				Terminal
+				{classic ? "Terminal" : <span className="@max-[800px]/git-view:hidden">Terminal</span>}
 			</Button>
 		</Tooltip>
 	) : null;
@@ -143,16 +151,20 @@ export function TaskDetailRepositorySurface({
 			{mainView === "git" ? (
 				<div className="flex min-h-0 min-w-0 flex-1 flex-col">
 					<GitView
+						commitPanelOpen={commitPanelOpen}
 						taskLinks={
-							currentProjectId && selection.column.id !== "trash" ? (
-								<TaskIntegrationPanel
-									key={JSON.stringify([currentProjectId, selection.card.id, selection.card.createdAt])}
-									projectId={currentProjectId}
-									card={selection.card}
-									localWorktree={repositoryState.taskWorktreeSnapshot}
-									setBoard={setBoard}
-								/>
-							) : null
+							currentProjectId && selection.column.id !== "trash"
+								? (renderLayout) => (
+										<TaskIntegrationPanel
+											key={JSON.stringify([currentProjectId, selection.card.id, selection.card.createdAt])}
+											projectId={currentProjectId}
+											card={selection.card}
+											localWorktree={repositoryState.taskWorktreeSnapshot}
+											setBoard={setBoard}
+											renderLayout={renderLayout}
+										/>
+									)
+								: undefined
 						}
 						groupBranchesByFolder={runtimeProjectConfig?.groupBranchesByFolder ?? false}
 						codeNavigationConfig={runtimeProjectConfig}
@@ -166,6 +178,8 @@ export function TaskDetailRepositorySurface({
 						pendingFileNavigation={repositoryState.pendingFileNavigation}
 						onFileNavigationConsumed={repositoryState.onFileNavigationConsumed}
 						navigateToFile={repositoryState.navigateToFile}
+						onOpenHistory={repositoryState.onToggleGitHistory}
+						detachedCheckout={detachedWorktree ?? (taskGitState.isDetached ? { label: "Detached HEAD" } : null)}
 						branchStatusSlot={
 							taskGitState.hasRepositoryMetadata ? (
 								<TaskBranchStatus

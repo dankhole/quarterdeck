@@ -121,7 +121,7 @@ describe("ProjectNavigationPanel", () => {
 			button.compareDocumentPosition(container.querySelector(".kb-project-row")!) & Node.DOCUMENT_POSITION_FOLLOWING,
 		).toBeTruthy();
 		expect(button.getAttribute("aria-keyshortcuts")).toBe("Alt+C");
-		expect(button.querySelector("kbd")?.textContent).toBe("Alt C");
+		expect(button.querySelector("kbd")?.textContent).toBe("Alt+C");
 		act(() => button.click());
 		expect(onCreateTask).toHaveBeenCalledOnce();
 	});

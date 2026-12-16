@@ -1,12 +1,14 @@
 import * as RadixCheckbox from "@radix-ui/react-checkbox";
 import { ArrowRight, Check, CornerDownLeft } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 
 import { topBarControlFillClass } from "@/components/app/top-bar-control-styles";
 import { BranchPillTrigger, BranchSelectorPopover } from "@/components/git/panels/branch-selector-popover";
+import { REPOSITORY_ICON_BUTTON_CLASS } from "@/components/git/repository-toolbar-styles";
 import { cn } from "@/components/ui/cn";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { RuntimeGitRef } from "@/runtime/types";
+import { useClassicStyle } from "@/theme/classic-style";
 
 const COMPARE_REF_PILL_CLASS = `${topBarControlFillClass} h-6! max-w-[min(32vw,18rem)] gap-[5px]! rounded-md! border-border! px-2! font-medium text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus`;
 
@@ -31,6 +33,46 @@ export interface CompareBarProps {
 	trailingControls?: ReactNode;
 }
 
+function CompareOption({
+	label,
+	checked,
+	onChange,
+	classic,
+}: {
+	label: string;
+	checked: boolean;
+	onChange: (checked: boolean) => void;
+	classic: boolean;
+}): React.ReactElement {
+	const id = useId();
+	return (
+		<label
+			htmlFor={id}
+			className={cn(
+				"flex cursor-pointer select-none items-center gap-1.5 text-xs",
+				classic ? "text-text-secondary" : "kb-meta-text min-h-6",
+			)}
+		>
+			<RadixCheckbox.Root
+				id={id}
+				checked={checked}
+				onCheckedChange={(value) => onChange(value === true)}
+				className={cn(
+					"flex size-3.5 shrink-0 translate-y-px cursor-pointer items-center justify-center rounded-sm border bg-surface-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus",
+					classic
+						? "border-border data-[state=checked]:border-accent data-[state=checked]:bg-accent"
+						: "border-file-row-icon data-[state=checked]:border-readable-action data-[state=checked]:bg-readable-action",
+				)}
+			>
+				<RadixCheckbox.Indicator className="flex items-center justify-center">
+					<Check size={10} aria-hidden className="block text-accent-foreground" />
+				</RadixCheckbox.Indicator>
+			</RadixCheckbox.Root>
+			{label}
+		</label>
+	);
+}
+
 export function CompareBar({
 	sourceRef,
 	targetRef,
@@ -51,104 +93,141 @@ export function CompareBar({
 	leadingControls,
 	trailingControls,
 }: CompareBarProps): React.ReactElement {
+	const classic = useClassicStyle();
 	const [sourcePopoverOpen, setSourcePopoverOpen] = useState(false);
 	const [targetPopoverOpen, setTargetPopoverOpen] = useState(false);
+	const sourceLabelId = useId();
+	const targetLabelId = useId();
+	const rangeDescriptionId = useId();
+	const pickerProps = { branches, worktreeBranches, pinnedBranches, groupBranchesByFolder, onTogglePinBranch };
+	const refClassName = cn(
+		COMPARE_REF_PILL_CLASS,
+		!classic && "[&>svg]:text-top-bar-icon! focus-visible:-outline-offset-2",
+	);
+	const sourcePicker = (
+		<BranchSelectorPopover
+			{...pickerProps}
+			currentBranch={sourceRef}
+			isOpen={sourcePopoverOpen}
+			onOpenChange={setSourcePopoverOpen}
+			disableContextMenu
+			onSelectBranchView={(ref) => {
+				onSourceRefChange(ref);
+				setSourcePopoverOpen(false);
+			}}
+			trigger={
+				<BranchPillTrigger
+					aria-labelledby={sourceLabelId}
+					label={sourceRef ?? "select branch"}
+					className={cn(refClassName, !classic && !includeUncommitted && "h-7! text-[13px] font-semibold")}
+				/>
+			}
+		/>
+	);
+	const targetPicker = (
+		<BranchSelectorPopover
+			{...pickerProps}
+			currentBranch={targetRef}
+			isOpen={targetPopoverOpen}
+			onOpenChange={setTargetPopoverOpen}
+			disableContextMenu
+			onSelectBranchView={(ref) => {
+				onTargetRefChange(ref);
+				setTargetPopoverOpen(false);
+			}}
+			trigger={
+				<BranchPillTrigger
+					aria-labelledby={targetLabelId}
+					label={targetRef ?? "select branch"}
+					className={cn(refClassName, !classic && "h-7! text-[13px] font-semibold")}
+				/>
+			}
+		/>
+	);
+	const browsing = isBrowsing && (
+		<span className={classic ? "text-[11px] font-medium text-status-purple" : "kb-meta-text text-xs"}>Browsing</span>
+	);
+	const end = includeUncommitted ? "the working copy" : (sourceRef ?? "the source branch");
+	const start = threeDotDiff
+		? `the merge base of ${targetRef ?? "the target branch"} and ${includeUncommitted ? "HEAD" : end}`
+		: (targetRef ?? "the target branch");
 
 	return (
 		<div
+			role="group"
+			aria-label="Comparison controls"
+			aria-describedby={rangeDescriptionId}
 			className={cn(
 				"flex min-h-10 min-w-0 flex-wrap items-center gap-x-2 gap-y-1",
 				!leadingControls && !trailingControls && "shrink-0 border-b border-border bg-chrome px-3 py-1",
+				!classic && "gap-x-3 py-1",
 			)}
 		>
 			{leadingControls}
-			{isBrowsing && <span className="text-[11px] font-medium text-status-purple">Browsing</span>}
-
-			<BranchSelectorPopover
-				groupBranchesByFolder={groupBranchesByFolder}
-				isOpen={sourcePopoverOpen}
-				onOpenChange={setSourcePopoverOpen}
-				branches={branches}
-				currentBranch={sourceRef}
-				worktreeBranches={worktreeBranches}
-				pinnedBranches={pinnedBranches}
-				onTogglePinBranch={onTogglePinBranch}
-				disableContextMenu
-				onSelectBranchView={(ref) => {
-					onSourceRefChange(ref);
-					setSourcePopoverOpen(false);
-				}}
-				trigger={<BranchPillTrigger label={sourceRef ?? "select branch"} className={COMPARE_REF_PILL_CLASS} />}
-			/>
-
-			<ArrowRight size={12} className="text-text-tertiary shrink-0" />
-
-			<BranchSelectorPopover
-				groupBranchesByFolder={groupBranchesByFolder}
-				isOpen={targetPopoverOpen}
-				onOpenChange={setTargetPopoverOpen}
-				branches={branches}
-				currentBranch={targetRef}
-				worktreeBranches={worktreeBranches}
-				pinnedBranches={pinnedBranches}
-				onTogglePinBranch={onTogglePinBranch}
-				disableContextMenu
-				onSelectBranchView={(ref) => {
-					onTargetRefChange(ref);
-					setTargetPopoverOpen(false);
-				}}
-				trigger={<BranchPillTrigger label={targetRef ?? "select branch"} className={COMPARE_REF_PILL_CLASS} />}
-			/>
-
+			<span id={targetLabelId} className="sr-only">{`Select target branch: ${targetRef ?? "none selected"}`}</span>
+			<span id={sourceLabelId} className="sr-only">{`Select source branch: ${sourceRef ?? "none selected"}`}</span>
+			<span id={rangeDescriptionId} className="sr-only">{`Changes from ${start} to ${end}.`}</span>
+			{classic ? (
+				<>
+					{browsing}
+					{sourcePicker}
+					<ArrowRight size={12} aria-hidden className="shrink-0 text-text-tertiary" />
+					{targetPicker}
+				</>
+			) : (
+				<div className="flex min-w-0 max-w-full items-center gap-2">
+					{threeDotDiff && <span className="kb-meta-text shrink-0 text-xs">Merge base with</span>}
+					{targetPicker}
+					<ArrowRight size={16} aria-hidden className="shrink-0 text-top-bar-icon" />
+					{includeUncommitted ? (
+						<span className="shrink-0 whitespace-nowrap text-[13px] font-semibold text-text-primary">
+							Working copy
+						</span>
+					) : (
+						sourcePicker
+					)}
+				</div>
+			)}
+			{!classic && !includeUncommitted && browsing}
 			{hasOverride && (
 				<Tooltip content="Return to context">
 					<button
 						type="button"
 						aria-label="Return to context"
 						onClick={onResetToDefaults}
-						className="flex items-center justify-center w-6 h-6 rounded-md border-0 cursor-pointer bg-transparent text-text-tertiary hover:text-text-secondary hover:bg-surface-2"
+						className={
+							classic
+								? "flex size-6 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-text-tertiary hover:bg-surface-2 hover:text-text-secondary focus-visible:outline-2 focus-visible:outline-border-focus"
+								: cn(REPOSITORY_ICON_BUTTON_CLASS, "text-top-bar-icon")
+						}
 					>
-						<CornerDownLeft size={13} />
+						<CornerDownLeft size={classic ? 13 : 14} aria-hidden />
 					</button>
 				</Tooltip>
 			)}
 
-			<div className="ml-auto flex flex-wrap items-center gap-x-2 gap-y-1">
-				<label
-					htmlFor="compare-three-dot-diff"
-					className="flex items-center gap-1.5 text-[12px] text-text-secondary cursor-pointer select-none"
-				>
-					<RadixCheckbox.Root
-						id="compare-three-dot-diff"
-						checked={threeDotDiff}
-						onCheckedChange={(checked) => onThreeDotDiffChange(checked === true)}
-						className="flex h-3.5 w-3.5 shrink-0 translate-y-px cursor-pointer items-center justify-center rounded-sm border border-border bg-surface-2 data-[state=checked]:bg-accent data-[state=checked]:border-accent"
-					>
-						<RadixCheckbox.Indicator className="flex items-center justify-center">
-							<Check size={10} className="block text-accent-foreground" />
-						</RadixCheckbox.Indicator>
-					</RadixCheckbox.Root>
-					Only branch changes
-				</label>
-
-				<label
-					htmlFor="compare-include-uncommitted"
-					className="flex items-center gap-1.5 text-[12px] text-text-secondary cursor-pointer select-none"
-				>
-					<RadixCheckbox.Root
-						id="compare-include-uncommitted"
-						checked={includeUncommitted}
-						onCheckedChange={(checked) => onIncludeUncommittedChange(checked === true)}
-						className="flex h-3.5 w-3.5 shrink-0 translate-y-px cursor-pointer items-center justify-center rounded-sm border border-border bg-surface-2 data-[state=checked]:bg-accent data-[state=checked]:border-accent"
-					>
-						<RadixCheckbox.Indicator className="flex items-center justify-center">
-							<Check size={10} className="block text-accent-foreground" />
-						</RadixCheckbox.Indicator>
-					</RadixCheckbox.Root>
-					Include uncommitted work
-				</label>
+			<div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
+				{!classic && includeUncommitted && (
+					<div className="flex min-w-0 max-w-full items-center gap-1.5">
+						<span className="kb-meta-text shrink-0 text-xs">Source branch</span>
+						{sourcePicker}
+						{browsing}
+					</div>
+				)}
+				<CompareOption
+					classic={classic}
+					label="Only branch changes"
+					checked={threeDotDiff}
+					onChange={onThreeDotDiffChange}
+				/>
+				<CompareOption
+					classic={classic}
+					label="Include uncommitted work"
+					checked={includeUncommitted}
+					onChange={onIncludeUncommittedChange}
+				/>
+				{trailingControls}
 			</div>
-			{trailingControls}
 		</div>
 	);
 }

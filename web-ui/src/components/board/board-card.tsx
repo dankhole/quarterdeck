@@ -61,6 +61,7 @@ export const BoardCard = memo(function BoardCard({
 	onClick,
 	onDoubleClick,
 	onRestartSession,
+	onTogglePin,
 	onRegenerateTitle,
 	onUpdateTitle,
 	isMoveToTrashLoading = false,
@@ -237,9 +238,11 @@ export const BoardCard = memo(function BoardCard({
 			force={columnId === "in_progress" && !isSessionDead}
 		/>
 	);
+	const unpin = !readOnly && !isEditingTitle && onTogglePin ? () => onTogglePin(card.id) : undefined;
 	const cardActions = !readOnly && (
 		<BoardCardActions
 			{...actions}
+			onTogglePin={onTogglePin}
 			card={card}
 			columnId={columnId}
 			compact={compactActions}
@@ -266,6 +269,7 @@ export const BoardCard = memo(function BoardCard({
 			showIcon={showStatusIcons}
 			tooltip={!isRichLink}
 			pinned={card.pinned}
+			onUnpin={unpin}
 			restart={failedRestart}
 			dirtyIndicator={uncommitted}
 			placement={classic ? "header" : "footer"}
@@ -374,22 +378,25 @@ export const BoardCard = memo(function BoardCard({
 					<div className="text-sm font-medium wrap-anywhere text-text-primary" data-board-card-header>
 						{displayTitle}
 					</div>
+					{integrationSummary && <div className="mt-0.5">{integrationSummary}</div>}
 					<div className="mt-auto flex min-w-0 flex-wrap items-center gap-2" data-board-card-footer>
 						{agent && (
 							<span className="kb-card-meta shrink-0 font-mono text-xs" title={agent.tooltip}>
 								{agent.label}
 							</span>
 						)}
-						{cardActions}
-						<TaskCardIndicators
-							visual={status.visual}
-							label={status.label}
-							showIcon={showStatusIcons}
-							pinned={card.pinned}
-							inTrash
-						/>
+						<div className="ml-auto flex shrink-0 items-center gap-1">
+							{cardActions}
+							<TaskCardIndicators
+								visual={status.visual}
+								label={status.label}
+								showIcon={showStatusIcons}
+								pinned={card.pinned}
+								inTrash
+								onUnpin={unpin}
+							/>
+						</div>
 					</div>
-					{integrationSummary && <div className="mt-0.5">{integrationSummary}</div>}
 				</>
 			) : (
 				// The shell paints the tint, selection ring, and attention bar behind the compact contents.
@@ -410,6 +417,8 @@ export const BoardCard = memo(function BoardCard({
 							links={classic && integrationSummary}
 							selected={selected}
 							pinned={card.pinned}
+							inTrash={isTrashCard}
+							onUnpin={unpin}
 							restart={failedRestart}
 							dirtyIndicator={uncommitted}
 							actions={cardActions}

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import type { RuntimeHookEvent, RuntimeHookIngestRequest, RuntimeHookMetadata } from "../core/api/task-session.js";
 import { CODEX_SESSION_START_SOURCES, type CodexSessionStartSource } from "../core/codex-session-start-sources.js";
+import { boundCompletedReply } from "../core/foreground-completion.js";
 
 const HOOK_METADATA_TEXT_MAX_LENGTH = 500;
 
@@ -29,12 +30,8 @@ function compactHookMetadataText(value: string): string {
 }
 
 // Reply previews retain Markdown structure; activity/tool metadata stays single-line.
-// Keep the existing character cap and ellipsis, not the transcript reader's byte cap.
-function boundHookReplyText(value: string): string {
-	const normalized = value.replaceAll("\r\n", "\n").replaceAll("\r", "\n").trim();
-	return normalized.length > HOOK_METADATA_TEXT_MAX_LENGTH
-		? `${normalized.slice(0, HOOK_METADATA_TEXT_MAX_LENGTH)}\u2026`
-		: normalized;
+export function boundHookReplyText(value: string): string {
+	return boundCompletedReply(value.replaceAll("\r\n", "\n").replaceAll("\r", "\n").trim());
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {

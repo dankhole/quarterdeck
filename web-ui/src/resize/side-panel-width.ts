@@ -1,11 +1,10 @@
 /**
  * Flex basis for the resizable side panel (All tasks, Projects, Tasks, Commit).
- * The saved ratio scales with the window, but never below a readable floor: at
- * 880 px the default 15% would leave about 130 px, which truncates task titles,
- * project names and the commit form to a few characters.
+ * Keep the panel readable independently of the main-window design targets.
+ * Even at 1280px, the default 15% alone would leave only 192px.
  */
 export const SIDE_PANEL_MIN_WIDTH = "14rem";
-/** The mockup's width at a 1440 px window: 248 px. Narrow windows use the 14rem floor. */
+/** Aim for about 248px at the fully supported 1440px width, with a 14rem floor. */
 const SIDE_PANEL_PREFERRED_WIDTH = "clamp(14rem, 17vw, 15.5rem)";
 
 export function sidePanelFlexBasis(percent: string): string {

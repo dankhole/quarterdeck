@@ -56,8 +56,10 @@ describe("macOS workspace window chrome", () => {
 	it("merges the title bar and sends full-screen updates only to an admitted product document", () => {
 		const { renderer, window } = openWindow("darwin", true);
 		expect(window.options).toMatchObject({
+			minWidth: 760,
+			minHeight: 540,
 			titleBarStyle: "hiddenInset",
-			trafficLightPosition: { x: 14, y: 14 },
+			trafficLightPosition: { x: 14, y: 16 },
 			webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
 		});
 		window.isFullScreen.mockReturnValue(true);

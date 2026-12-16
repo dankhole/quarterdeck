@@ -1,10 +1,9 @@
 import * as Popover from "@radix-ui/react-popover";
 import { Gauge, X } from "lucide-react";
 import { useEffect, useId, useReducer, useState } from "react";
-import { topBarIconClass } from "@/components/app/top-bar-control-styles";
+import { topBarMoreActionClass } from "@/components/app/top-bar-control-styles";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
-import { Tooltip } from "@/components/ui/tooltip";
 import { type TaskUsageTarget, useTaskUsage } from "@/hooks/terminal/use-task-usage";
 import type { MainViewId } from "@/resize/use-card-detail-layout";
 import type { RuntimeAgentId } from "@/runtime/types";
@@ -183,17 +182,17 @@ export function TaskUsageControl(props: TaskUsageControlProps) {
 
 	return (
 		<Popover.Root key={scopeKey}>
-			<Tooltip side="bottom" content="Usage">
-				<Popover.Trigger asChild>
-					<Button
-						variant="ghost"
-						size="sm"
-						icon={<Gauge size={16} aria-hidden="true" />}
-						aria-label="Usage"
-						className={cn(topBarIconClass, "aria-expanded:bg-surface-3 aria-expanded:text-text-primary")}
-					/>
-				</Popover.Trigger>
-			</Tooltip>
+			<Popover.Trigger asChild>
+				<Button
+					variant="ghost"
+					size="sm"
+					icon={<Gauge size={16} aria-hidden="true" />}
+					aria-label="Usage"
+					className={cn(topBarMoreActionClass, "aria-expanded:bg-surface-3")}
+				>
+					Usage
+				</Button>
+			</Popover.Trigger>
 			<Popover.Portal>
 				<Popover.Content
 					aria-labelledby={headingId}

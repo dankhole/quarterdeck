@@ -15,6 +15,7 @@ const SEARCH_KEY_CLASS = "h-[17px] min-w-0 border-search-border bg-search-input!
 
 export function SearchOverlayShell({
 	title,
+	workspaceLabel,
 	query,
 	filters,
 	summary,
@@ -22,6 +23,7 @@ export function SearchOverlayShell({
 	onDismiss,
 }: {
 	title: string;
+	workspaceLabel: string;
 	query: ReactNode;
 	filters?: ReactNode;
 	summary?: ReactNode;
@@ -34,7 +36,6 @@ export function SearchOverlayShell({
 		<RadixDialog.Root open onOpenChange={(open) => !open && onDismiss()}>
 			<RadixDialog.Overlay className="fixed inset-0 z-50 bg-scrim" />
 			<RadixDialog.Content
-				aria-describedby={undefined}
 				onOpenAutoFocus={() => {
 					const active = document.activeElement;
 					openerRef.current = active instanceof HTMLElement && active !== document.body ? active : null;
@@ -45,8 +46,14 @@ export function SearchOverlayShell({
 				}}
 				className="fixed inset-0 z-50 m-auto flex h-[calc(100dvh-40px)] w-[calc(100%-24px)] flex-col overflow-hidden rounded-xl border border-search-border bg-panel shadow-2xl focus:outline-none sm:top-10 sm:bottom-auto sm:my-0 sm:h-[calc(100dvh-120px)] sm:w-[calc(100%-64px)]"
 			>
-				<RadixDialog.Title className="sr-only">{title}</RadixDialog.Title>
-				<div className="flex min-h-[52px] shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-search-border px-3 py-2">
+				<div className="flex min-w-0 shrink-0 items-baseline gap-2 px-3 pt-2.5 text-xs text-search-text-secondary">
+					<RadixDialog.Title className="shrink-0 font-semibold text-search-text">{title}</RadixDialog.Title>
+					<span aria-hidden="true">·</span>
+					<RadixDialog.Description className="truncate" title={workspaceLabel}>
+						{workspaceLabel}
+					</RadixDialog.Description>
+				</div>
+				<div className="flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-search-border px-3 pt-1 pb-2">
 					<Search aria-hidden size={15} className="shrink-0 text-search-text-secondary" />
 					{query}
 					<RadixDialog.Close asChild>

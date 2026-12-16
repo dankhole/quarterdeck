@@ -21,6 +21,7 @@ import { useMeasure } from "@/utils/react-use";
 export interface TextSearchOverlayProps {
 	projectId: string | null;
 	searchScope: WorkdirSearchScope;
+	workspaceLabel: string;
 	onSelect: (filePath: string, lineNumber?: number) => void;
 	onDismiss: () => void;
 }
@@ -70,6 +71,7 @@ export function TextSearchOverlay(props: TextSearchOverlayProps): React.ReactEle
 function TextSearchOverlayContent({
 	projectId,
 	searchScope,
+	workspaceLabel,
 	onSelect,
 	onDismiss,
 }: TextSearchOverlayProps): React.ReactElement {
@@ -110,6 +112,7 @@ function TextSearchOverlayContent({
 	return (
 		<SearchOverlayShell
 			title="Search text in files"
+			workspaceLabel={workspaceLabel}
 			onDismiss={onDismiss}
 			query={
 				<input

@@ -42,7 +42,7 @@ const CATEGORIES: readonly SettingsCategory[] = [
 		id: "work",
 		title: "Work",
 		scope: "global",
-		description: "Follow messages, pull requests, and Jira issues in one place.",
+		description: "Follow messages, pull requests, and Jira issues in one place. Use Save profile for profile edits.",
 	},
 	{ id: "task-creation", title: "Task creation", scope: "project" },
 	{ id: "shortcuts", title: "Command shortcuts", scope: "project" },

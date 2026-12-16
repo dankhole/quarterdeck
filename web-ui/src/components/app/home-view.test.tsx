@@ -6,6 +6,9 @@ import { BoardReplyDrafts } from "@/state/board-reply-drafts";
 
 const mocks = vi.hoisted(() => ({
 	mainView: "board",
+	sidebar: null as string | null,
+	openGitHistory: vi.fn(),
+	gitView: vi.fn(),
 	hasNoProjects: false,
 	requestLocate: vi.fn(),
 	checkAvailability: vi.fn(),
@@ -59,7 +62,12 @@ vi.mock("@/providers/terminal-provider", () => ({
 	}),
 }));
 vi.mock("@/providers/surface-navigation-provider", () => ({
-	useSurfaceNavigationContext: () => ({ mainView: mocks.mainView, setActiveFileSearchScope: () => {} }),
+	useSurfaceNavigationContext: () => ({
+		mainView: mocks.mainView,
+		sidebar: mocks.sidebar,
+		openGitHistory: mocks.openGitHistory,
+		setActiveFileSearchScope: () => {},
+	}),
 }));
 vi.mock("@/components/app/top-bar", () => ({ GitBranchStatusControl: () => null }));
 vi.mock("@/components/board", () => ({
@@ -70,7 +78,10 @@ vi.mock("@/components/board", () => ({
 vi.mock("@/components/git", () => ({
 	ConflictBanner: () => <div>Conflict banner</div>,
 	FilesView: () => <div>Live files</div>,
-	GitView: () => <div>Live Git</div>,
+	GitView: (props: object) => {
+		mocks.gitView(props);
+		return <div>Live Git</div>;
+	},
 	GitHistoryView: () => <div>Git history</div>,
 }));
 vi.mock("@/components/git/panels", () => ({
@@ -98,6 +109,8 @@ describe("HomeView", () => {
 	beforeEach(() => {
 		(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 		mocks.mainView = "board";
+		mocks.sidebar = null;
+		mocks.gitView.mockClear();
 		mocks.hasNoProjects = false;
 		mocks.pendingProjectId = null;
 		mocks.boardProjectId = "saved-project";
@@ -163,6 +176,27 @@ describe("HomeView", () => {
 		);
 		expect(container.textContent).toContain("No projects yet");
 		expect(container.querySelector("button")?.textContent).toBe("Add Project");
+	});
+
+	it("passes the open Commit panel and named History action to Home Git", async () => {
+		mocks.isProjectUnavailable = false;
+		mocks.mainView = "git";
+		mocks.sidebar = "commit";
+		await act(async () =>
+			root.render(
+				<HomeView
+					topBar={null}
+					shouldShowProjectLoadingState={false}
+					editingTaskId={null}
+					inlineTaskEditor={undefined}
+					handleOpenEditTask={() => {}}
+					homeGitSummary={null}
+				/>,
+			),
+		);
+		expect(mocks.gitView).toHaveBeenCalledWith(
+			expect.objectContaining({ commitPanelOpen: true, onOpenHistory: mocks.openGitHistory }),
+		);
 	});
 
 	it("forwards separate hide, terminate and restart actions to the home shell", async () => {

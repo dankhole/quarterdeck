@@ -1,11 +1,14 @@
+:root {
+	--workspace-header-height: 46px;
+}
+
 /* Only the admitted macOS workspace preload sets this attribute. */
 [data-mac-window-chrome] {
-	--workspace-header-height: 42px;
 	--mac-traffic-light-space: 0px;
 }
 
 [data-mac-window-chrome="windowed"] {
-	/* Window buttons end near 72px; leave a clear gap before Create task. */
+	/* Window buttons end near 72px; leave a clear gap before the project switcher. */
 	--mac-traffic-light-space: 90px;
 }
 
@@ -34,23 +37,12 @@
 	}
 
 	.kb-sidebar-header {
-		display: flex;
-		flex: none;
-		align-items: center;
-		height: var(--workspace-header-height);
-		padding: 0 8px 0 max(10px, var(--mac-header-inset));
-		border-bottom: 1px solid var(--color-border);
-		background: var(--color-panel);
+		padding-inline-start: max(8px, var(--mac-header-inset));
 		-webkit-app-region: drag;
 		app-region: drag;
 	}
 
-	.kb-sidebar-header > button {
-		height: 28px;
-	}
-
 	.kb-top-bar {
-		height: var(--workspace-header-height);
 		-webkit-app-region: drag;
 		app-region: drag;
 	}

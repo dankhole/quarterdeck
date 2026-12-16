@@ -1,12 +1,13 @@
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import type { RuntimeCheckItem } from "@runtime-contract";
 import { Check, ChevronRight, CircleX, Link2, MoreHorizontal, RefreshCw, TriangleAlert } from "lucide-react";
-import { type Dispatch, type SetStateAction, useId, useRef, useState } from "react";
-import { REPOSITORY_MENU_CLASS } from "@/components/git/repository-toolbar-styles";
+import { type Dispatch, type ReactNode, type SetStateAction, useId, useRef, useState } from "react";
+import { REPOSITORY_ICON_BUTTON_CLASS, REPOSITORY_MENU_CLASS } from "@/components/git/repository-toolbar-styles";
 import { IntegrationExternalLink } from "@/components/integrations/integration-external-link";
 import { LinkTaskDialog } from "@/components/integrations/link-task-dialog";
 import { TaskLinkMenuItems } from "@/components/integrations/task-links-menu";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/components/ui/cn";
 import { Tooltip } from "@/components/ui/tooltip";
 import { applyLinkChange } from "@/hooks/integrations/task-integration-links";
 import { useTaskIntegrationStatus } from "@/hooks/integrations/task-integration-status-provider";
@@ -116,18 +117,24 @@ function LinkControls({
 	);
 }
 
+export type TaskLinksLayout = (trigger: ReactNode, details: ReactNode) => React.ReactElement;
+
 export function TaskIntegrationPanel({
 	projectId,
 	card,
 	localWorktree,
 	setBoard,
+	renderLayout,
 }: {
 	projectId: string;
 	card: BoardCard;
 	localWorktree: Pick<ReviewTaskWorktreeSnapshot, "headCommit" | "changedFiles"> | null;
 	setBoard: Dispatch<SetStateAction<BoardData>>;
+	/** Place the trigger in the Git toolbar and its disclosure below the toolbar. */
+	renderLayout?: TaskLinksLayout;
 }): React.ReactElement {
 	const id = useId();
+	const [expanded, setExpanded] = useState(false);
 	const statuses = useTaskIntegrationStatus(card, projectId);
 	const [linkKind, setLinkKind] = useState<IntegrationLinkKind | null>(null);
 	const linkTrigger = useRef<HTMLButtonElement | null>(null);
@@ -137,7 +144,7 @@ export function TaskIntegrationPanel({
 	};
 	const [refreshing, setRefreshing] = useState(false);
 	const { pullRequestLink, jiraLink } = card;
-	const hasLinks = !!(pullRequestLink || jiraLink);
+	const linkCount = Number(Boolean(pullRequestLink)) + Number(Boolean(jiraLink));
 	const prStatus = statuses.pullRequest;
 	const jiraStatus = statuses.jira;
 	const checking = !!statuses.projectId;
@@ -189,31 +196,34 @@ export function TaskIntegrationPanel({
 					.join(" · ");
 	const failedChecks = pr?.checks === "Checks failed";
 
-	return (
-		<details className="group/task-links @container/task-links shrink-0 border-b border-border bg-surface-1">
-			<summary className="group/links-summary flex h-9 min-w-0 cursor-pointer list-none items-center gap-2 px-3.5 text-[12.5px] text-text-primary hover:bg-surface-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-focus [&::-webkit-details-marker]:hidden">
-				<ChevronRight
-					size={13}
-					className="shrink-0 text-text-tertiary transition-transform motion-reduce:transition-none group-open/task-links:rotate-90"
-					aria-hidden
-				/>
-				<Link2 size={14} className="shrink-0 text-text-secondary" aria-hidden />
-				<span className="shrink-0 font-semibold">Task links</span>
-				{hasLinks && (
-					<span
-						className="truncate font-mono text-[11.5px] text-text-secondary group-hover/links-summary:text-text-primary"
-						title={linkLabels}
-					>
-						{linkLabels}
-					</span>
-				)}
-				{failedChecks && (
-					<span className="ml-auto inline-flex shrink-0 items-center gap-1 text-xs text-readable-status-red group-open/task-links:hidden">
-						<CircleX size={13} aria-hidden />
-						{pr.stale ? "Checks failed (stale)" : "Checks failed"}
-					</span>
-				)}
-			</summary>
+	const panelClass = "@container/task-links shrink-0 border-b border-border bg-surface-1";
+	const legacySummary = (
+		<summary className="group/links-summary flex h-9 min-w-0 cursor-pointer list-none items-center gap-2 px-3.5 text-[12.5px] text-text-primary hover:bg-surface-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-focus [&::-webkit-details-marker]:hidden">
+			<ChevronRight
+				size={13}
+				className="shrink-0 text-text-tertiary transition-transform motion-reduce:transition-none group-open/task-links:rotate-90"
+				aria-hidden
+			/>
+			<Link2 size={14} className="shrink-0 text-text-secondary" aria-hidden />
+			<span className="shrink-0 font-semibold">Task links</span>
+			{linkCount > 0 && (
+				<span
+					className="truncate font-mono text-[11.5px] text-text-secondary group-hover/links-summary:text-text-primary"
+					title={linkLabels}
+				>
+					{linkLabels}
+				</span>
+			)}
+			{failedChecks && (
+				<span className="ml-auto inline-flex shrink-0 items-center gap-1 text-xs text-readable-status-red group-open/task-links:hidden">
+					<CircleX size={13} aria-hidden />
+					{pr.stale ? "Checks failed (stale)" : "Checks failed"}
+				</span>
+			)}
+		</summary>
+	);
+	const details = (
+		<>
 			<div className="max-h-[min(45dvh,280px)] overflow-y-auto pt-1 pr-3.5 pb-3 pl-9 @max-[956px]/task-links:pl-3.5">
 				<div className="grid grid-cols-2 gap-x-7 @max-[956px]/task-links:grid-cols-1">
 					<section aria-labelledby={`${id}-pr`} className="min-w-0">
@@ -320,6 +330,66 @@ export function TaskIntegrationPanel({
 					onClose={() => setLinkKind(null)}
 				/>
 			)}
-		</details>
+		</>
+	);
+	if (!renderLayout) {
+		return (
+			<details className={cn("group/task-links", panelClass)}>
+				{legacySummary}
+				{details}
+			</details>
+		);
+	}
+
+	const failedChecksLabel = failedChecks ? (pr.stale ? "Checks failed (stale)" : "Checks failed") : null;
+	const triggerDescription = ["Task links", linkLabels, failedChecksLabel].filter(Boolean).join(" — ");
+	return renderLayout(
+		<Tooltip content={triggerDescription}>
+			<button
+				type="button"
+				aria-label="Task links"
+				aria-description={[linkLabels, failedChecksLabel].filter(Boolean).join(" — ") || undefined}
+				aria-controls={`${id}-details`}
+				aria-expanded={expanded}
+				onClick={() => setExpanded((previous) => !previous)}
+				className={cn(
+					REPOSITORY_ICON_BUTTON_CLASS,
+					"w-auto max-w-64 gap-1.5 px-1.5 aria-expanded:bg-surface-3 @max-[650px]/git-view:size-7 @max-[650px]/git-view:px-0",
+				)}
+			>
+				<ChevronRight
+					size={12}
+					className={cn("shrink-0 @max-[650px]/git-view:hidden", expanded && "rotate-90")}
+					aria-hidden
+				/>
+				<Link2 size={14} className="shrink-0" aria-hidden />
+				<span className="shrink-0 text-xs font-semibold text-text-primary @max-[650px]/git-view:hidden" aria-hidden>
+					Task links
+				</span>
+				{linkCount > 0 && (
+					<>
+						<span className="kb-meta-text min-w-0 truncate text-xs @max-[1020px]/git-view:hidden" aria-hidden>
+							{linkLabels}
+						</span>
+						<span
+							className="kb-meta-text hidden text-xs @min-[651px]/git-view:@max-[1020px]/git-view:inline"
+							aria-hidden
+						>
+							{linkCount}
+						</span>
+					</>
+				)}
+				{failedChecks && (
+					<CircleX
+						size={13}
+						className="shrink-0 text-readable-status-red @max-[650px]/git-view:hidden"
+						aria-hidden
+					/>
+				)}
+			</button>
+		</Tooltip>,
+		<div id={`${id}-details`} role="region" aria-label="Task link details" hidden={!expanded} className={panelClass}>
+			{details}
+		</div>,
 	);
 }

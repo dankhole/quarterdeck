@@ -170,34 +170,34 @@ describe("BoardResponsePreview", () => {
 		expect(preview.querySelector("strong")?.textContent).toBe("Markdown");
 	});
 
-	it.each([499, 500, 501, 1000])("bounds %s plain source characters to 500", async (length) => {
+	it.each([799, 800, 801, 1000])("bounds %s plain source characters to 800", async (length) => {
 		const preview = await render("x".repeat(length));
-		expect(preview.textContent).toBe("x".repeat(Math.min(length, 500)));
+		expect(preview.textContent).toBe("x".repeat(Math.min(length, 800)));
 	});
 
 	it("cuts source before parsing rather than reading definitions beyond the boundary", async () => {
 		const prefix = "[Label][target]";
-		const preview = await render(`${prefix}${" ".repeat(500 - prefix.length)}\n\n[target]: https://remote.example`);
+		const preview = await render(`${prefix}${" ".repeat(800 - prefix.length)}\n\n[target]: https://remote.example`);
 
 		expect(preview.textContent?.trim()).toBe(prefix);
 		expect(preview.querySelector("span")).toBeNull();
 	});
 
 	it.each([
-		["emphasis", `**${"x".repeat(498)}** hidden`],
-		["link", `[Label](https://remote.example/${"x".repeat(500)}) hidden`],
-	])("handles the 500-character cut inside %s as parser-supported partial syntax", async (_syntax, source) => {
+		["emphasis", `**${"x".repeat(798)}** hidden`],
+		["link", `[Label](https://remote.example/${"x".repeat(800)}) hidden`],
+	])("handles the 800-character cut inside %s as parser-supported partial syntax", async (_syntax, source) => {
 		const preview = await render(source);
 
-		expect(preview.textContent).toBe(source.slice(0, 500));
+		expect(preview.textContent).toBe(source.slice(0, 800));
 		expect(preview.textContent).not.toContain("hidden");
 		expect(preview.querySelector("strong, a")).toBeNull();
 	});
 
 	it("handles a source cutoff inside an unclosed code fence", async () => {
-		const preview = await render(`\`\`\`ts\n${"x".repeat(500)}\n\`\`\`\nhidden`);
+		const preview = await render(`\`\`\`ts\n${"x".repeat(800)}\n\`\`\`\nhidden`);
 
-		expect(preview.querySelector("pre code")?.textContent).toBe(`${"x".repeat(494)}\n`);
+		expect(preview.querySelector("pre code")?.textContent).toBe(`${"x".repeat(794)}\n`);
 		expect(preview.textContent).not.toContain("hidden");
 	});
 
