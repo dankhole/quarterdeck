@@ -64,7 +64,7 @@ Avoid "workspace" for the parent concept: Quarterdeck already uses "task workspa
 ### Where it lives
 
 - **One Work entry in the sidebar toolbar**, alongside the existing main views. Work is a home-level view: it is not tied to a selected task. Selecting it follows the same navigation rules as Home (see [UI layout](conventions/ui-layout.md#adding-a-main-view)).
-- **All tasks** stays the place for Quarterdeck tasks that need attention. Work is for things that are not tasks yet, or never will be. The two stay visually and conceptually separate.
+- **Activity** stays the place for Quarterdeck tasks that need attention. Work is for things that are not tasks yet, or never will be. The two stay visually and conceptually separate.
 - Inside Work: a profile switcher, tabs, and a list-detail layout (compact list on the left, the selected item's details beside it).
 
 Proposed tabs:

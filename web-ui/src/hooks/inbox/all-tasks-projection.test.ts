@@ -69,7 +69,7 @@ function project(summaries: RuntimeTaskSessionSummary[], input: Partial<AllTasks
 	});
 }
 
-describe("All tasks projection", () => {
+describe("Activity projection", () => {
 	it("orders Review by shared status, then by waiting time across projects", () => {
 		const result = project([
 			waiting("question", 5),

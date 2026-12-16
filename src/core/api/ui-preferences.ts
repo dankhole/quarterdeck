@@ -63,7 +63,7 @@ export const runtimeGitViewsSchema = z
 export const MAX_INBOX_SEEN_REVIEWS = 200;
 
 /**
- * One task review the user opened in All tasks. Keyed by the collision-safe
+ * One task review the user opened in Activity. Keyed by the collision-safe
  * `JSON.stringify([projectId, taskId])`. `taskCreatedAt` fences a later card that reuses the
  * task ID; `marker` identifies the reviewed agent turn, so a later turn is unread again.
  * Seen is presentation only: it never approves, completes, or moves a task.

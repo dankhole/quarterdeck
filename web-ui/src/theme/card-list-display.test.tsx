@@ -17,6 +17,7 @@ const defaults = {
 	twoLineTitles: false,
 	showProjectLocation: false,
 	codeFontForNames: true,
+	showNavigationLabels: true,
 	showDiagnosticsButton: true,
 	showUsageButton: true,
 	projectActivityPlacement: "beside",

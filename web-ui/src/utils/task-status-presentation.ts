@@ -3,7 +3,7 @@ import type { RuntimeTaskSessionSummary } from "@/runtime/types";
 
 /**
  * The five task states every surface shows the same way: board cards, the
- * Tasks and All tasks side panels, and project activity counts. Permission
+ * Tasks and Activity side panels, and project activity counts. Permission
  * requests and questions are one "needs input" state; the detail lives in the
  * agent chat.
  */

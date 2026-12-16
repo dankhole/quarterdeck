@@ -1,6 +1,5 @@
 import type { MutableRefObject, MouseEvent as ReactMouseEvent } from "react";
 import { useCallback, useRef } from "react";
-import { TOOLBAR_WIDTH } from "@/components/terminal";
 import { useResizeDrag } from "@/resize/use-resize-drag";
 
 interface UseHomeSidePanelResizeInput {
@@ -25,7 +24,8 @@ export function useHomeSidePanelResize({
 		(event: ReactMouseEvent<HTMLDivElement>) => {
 			const container = sidebarAreaRef.current;
 			if (!container) return;
-			const containerWidth = Math.max(container.offsetWidth - TOOLBAR_WIDTH, 1);
+			const railWidth = container.querySelector<HTMLElement>(".kb-sidebar-rail")?.offsetWidth ?? 0;
+			const containerWidth = Math.max(container.offsetWidth - railWidth, 1);
 			const startX = event.clientX;
 			const startRatio = sidePanelRatio;
 			startHomeSidePanelResize(event, {

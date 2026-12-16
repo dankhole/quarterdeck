@@ -5,7 +5,7 @@ import { UiPreferencesBoundary } from "@/providers/ui-preferences-boundary";
 
 import { CONFIG_DEFAULTS } from "@runtime-config-defaults";
 import type { WorkNotificationTarget } from "@runtime-contract";
-import type { CSSProperties, ReactElement, SetStateAction } from "react";
+import type { ReactElement, SetStateAction } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AllTasksPanel } from "@/components/all-tasks/all-tasks-panel";
 import { AppDialogs, ConnectedTopBar, HomeView, ProjectNavigationPanel } from "@/components/app";
@@ -17,7 +17,7 @@ import { CommitPanel } from "@/components/git/panels";
 import { FileFinderOverlay } from "@/components/search/file-finder-overlay";
 import { TextSearchOverlay } from "@/components/search/text-search-overlay";
 import { CardDetailView, TaskInlineCreateCard } from "@/components/task";
-import { DetailToolbar, TOOLBAR_WIDTH } from "@/components/terminal";
+import { DetailToolbar } from "@/components/terminal";
 import { WorkView } from "@/components/work/work-view";
 import { createInitialBoardData } from "@/data/board-data";
 import { updateBrowserSnapshotContext } from "@/diagnostics";
@@ -481,7 +481,6 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 					ref={sidebarAreaRef}
 					aria-busy={isDesktopTransitionFrozen}
 					className="kb-workspace flex h-[100svh] min-w-0 overflow-hidden"
-					style={{ "--workspace-rail-width": `${TOOLBAR_WIDTH}px` } as CSSProperties}
 				>
 					{isDesktopTransitionFrozen ? (
 						<div

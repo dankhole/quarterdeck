@@ -35,7 +35,7 @@ export interface CompactTaskCardProps {
 	onDoubleClick?: MouseEventHandler<HTMLButtonElement>;
 }
 
-/** The compact task button shared by the Tasks and All tasks side panels. */
+/** The compact task button shared by the Tasks and Activity side panels. */
 export function CompactTaskCard({
 	title,
 	status,

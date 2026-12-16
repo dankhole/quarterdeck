@@ -19,7 +19,7 @@ const TASK_TITLE = "Cross-project approval check";
 export function createDesktopAllTasksBoard(createdAt: number) {
 	const board = createEmptyBoard();
 	const review = board.columns.find(({ id }) => id === "review");
-	assert(review, "The All tasks fixture requires a Review column so the task can be started.");
+	assert(review, "The Activity fixture requires a Review column so the task can be started.");
 	review.cards.push({
 		id: TASK_ID,
 		title: TASK_TITLE,
@@ -78,8 +78,8 @@ async function selectProject(page: Page, projectId: string): Promise<void> {
 
 async function exerciseAllTasks(page: Page, driver: DesktopLabDriver, primaryId: string, secondaryId: string) {
 	const rail = page.getByRole("navigation", { name: "Views", exact: true });
-	const panel = page.getByRole("region", { name: "All tasks", exact: true });
-	const allTasks = rail.getByRole("button", { name: "All tasks", exact: true });
+	const panel = page.getByRole("region", { name: "Activity", exact: true });
+	const allTasks = rail.getByRole("button", { name: "Activity", exact: true });
 	const terminal = page.getByRole("region", { name: "Task terminal", exact: true });
 	const input = agentTerminalInput(page);
 	const rowKey = JSON.stringify([secondaryId, TASK_ID]);
@@ -104,12 +104,12 @@ async function exerciseAllTasks(page: Page, driver: DesktopLabDriver, primaryId:
 	await card.click();
 	await page.waitForURL((url) => selectedProjectId(url) === secondaryId && url.searchParams.get("task") === TASK_ID);
 	await rail.getByRole("button", { name: "Terminal", exact: true, pressed: true }).waitFor();
-	await rail.getByRole("button", { name: "All tasks", exact: true, pressed: true }).waitFor();
+	await rail.getByRole("button", { name: "Activity", exact: true, pressed: true }).waitFor();
 	await input.waitFor();
-	assert(await originalPanel.evaluate((node) => node.isConnected), "All tasks remounted during the project switch.");
+	assert(await originalPanel.evaluate((node) => node.isConnected), "Activity remounted during the project switch.");
 	assert(
 		await card.evaluate((node) => node === node.ownerDocument.activeElement),
-		"Opening the terminal moved focus off its All tasks card.",
+		"Opening the terminal moved focus off its Activity card.",
 	);
 	await originalPanel.dispose();
 
@@ -157,7 +157,7 @@ export async function runDesktopAllTasks(appPath: string) {
 		});
 	};
 	const signals = (["SIGINT", "SIGTERM", "SIGHUP"] as const).map((signal) => {
-		const handler = () => interrupt(new Error(`All tasks Agent Lab interrupted by ${signal}.`));
+		const handler = () => interrupt(new Error(`Activity Agent Lab interrupted by ${signal}.`));
 		process.once(signal, handler);
 		return { signal, handler };
 	});
@@ -174,7 +174,7 @@ export async function runDesktopAllTasks(appPath: string) {
 		await driver.inspect("completed");
 	} catch (error) {
 		failure ??= error;
-		await withDesktopDeadline(driver.inspect("failed"), "All tasks failure inspection", 5_000).catch(() => undefined);
+		await withDesktopDeadline(driver.inspect("failed"), "Activity failure inspection", 5_000).catch(() => undefined);
 	} finally {
 		try {
 			await driver.stop(failure);
@@ -186,7 +186,7 @@ export async function runDesktopAllTasks(appPath: string) {
 		}
 	}
 	if (failure || cleanupFailure) {
-		throw new Error([failure, cleanupFailure, `All tasks evidence: ${manifestPath}`].filter(Boolean).join("\n"));
+		throw new Error([failure, cleanupFailure, `Activity evidence: ${manifestPath}`].filter(Boolean).join("\n"));
 	}
 	return { runId: manifest.runId, manifestPath, artifactDir: manifest.artifactDir };
 }

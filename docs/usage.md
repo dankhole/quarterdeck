@@ -131,7 +131,7 @@ Open **Settings → This desktop → Appearance** to choose a dark theme:
 
 The choice applies immediately to the workspace and open Compare windows, and is remembered on this desktop. A saved Quarterdeck Grey preference becomes Quarterdeck. **Save changes** is not required, and **Cancel** does not undo it. Terminal colors and the standalone Markdown editor are unchanged.
 
-Turn on **Classic style** next to the theme choices to bring back larger, bordered sidebar cards, project badges below the name and path, Board cards with actions along the top, and lighter dialogs. It starts off and keeps your theme and current workflows, including All tasks. On macOS, quit and reopen Quarterdeck to switch between the standard title bar and the merged header. With the standard title bar, **Create task** sits above the sidebar content.
+Turn on **Classic style** next to the theme choices to bring back larger, bordered sidebar cards, project badges below the name and path, Board cards with actions along the top, and lighter dialogs. It starts off and keeps your theme and current workflows, including Activity. On macOS, quit and reopen Quarterdeck to switch between the standard title bar and the merged header. With the standard title bar, **Create task** sits above the sidebar content.
 
 Classic defaults to showing agents, lines changed, project paths, and recessed Board previews where no choice has been saved. You can still turn each of these off and control card tints. **Show status icons** also controls Classic status chips and project counts. The eye options still control new or viewed results on task cards; Classic’s **R** project badge counts tasks ready for review, not just unseen results. Classic keeps titles on one line and project badges below the name. Your two-line and placement choices return when you switch back.
 
@@ -139,32 +139,34 @@ In the default style, **Appearance → Cards and lists → Show agent** and **Sh
 
 The green eye marks a new result until you view the agent chat in a visible, focused window. A later result brings back the green eye. In **Appearance → Cards and lists**, choose separately where to show a grey eye after viewing:
 
-- **Keep a grey eye on task cards** is off by default. Turn it on to keep the grey eye on the Board and in Tasks and All tasks.
+- **Keep a grey eye on task cards** is off by default. Turn it on to keep the grey eye on the Board and in Tasks and Activity.
 - **Keep a grey eye on project cards** is on by default. In the default style, project cards and collapsed groups show the number of new results in green or, when none are new, the number ready for review in grey. If you previously turned off grey eyes, they stay off on project cards.
 
 Both switches leave green eyes on for new results.
 
-**Show status icons**, **Show new-result notifications**, and **Tint cards by task** are on by default. Turning off either icon setting hides the eyes without removing accessible task status text. The separate notification setting leaves the other status icons on. The tint applies on the Board and in the Tasks and All tasks sidebars. **Recessed card text** changes the background behind Board card previews without changing their layout. Failed tasks show Restart on the same line as the other actions or metadata. In All tasks, restarting a task from another project opens that project and task first.
+**Show status icons**, **Show new-result notifications**, and **Tint cards by task** are on by default. Turning off either icon setting hides the eyes without removing accessible task status text. The separate notification setting leaves the other status icons on. The tint applies on the Board and in the Tasks and Activity sidebars. **Recessed card text** changes the background behind Board card previews without changing their layout. Failed tasks show Restart on the same line as the other actions or metadata. In Activity, restarting a task from another project opens that project and task first.
 
-**Show lines changed** adds file and line counts on the Board and in Tasks. Without it, cards show only the red uncommitted-changes icon; Git, the top bar, and Commit are unaffected. All tasks does not show line counts. Titles in Tasks and All tasks use one line by default. **Two-line titles** lets long titles wrap when needed. If the bottom line has no branch or other details, the title can share it with the buttons. Display changes apply immediately on this desktop.
+**Show lines changed** adds file and line counts on the Board and in Tasks. Without it, cards show only the red uncommitted-changes icon; Git, the top bar, and Commit are unaffected. Activity does not show line counts. Titles in Tasks and Activity use one line by default. **Two-line titles** lets long titles wrap when needed. If the bottom line has no branch or other details, the title can share it with the buttons. Display changes apply immediately on this desktop.
 
 **Project activity placement** defaults to **Beside the name**. Choose **Below the name** to give long project names more space. Activity appears below the folder path, or directly below the name if the path is hidden. The same placement applies to collapsed groups. Projects and groups without activity do not gain an extra line.
 
-**Appearance → Toolbar and file tabs** controls the code font for open file tabs and the **Diagnostics** and **Usage** entries in **More toolbar actions (…)**. Usage is available when a task is selected. Both entries are on by default. **Help → Diagnostics…** opens the panel even if its menu entry is hidden. File trees and lists always use sans-serif text.
+Under **Appearance → Toolbar and file tabs**, turn off **Show navigation labels** for a slimmer left rail. The **Panels** and **Views** headings stay visible, and hovering an icon shows its name. Classic always uses its original icon-only rail.
+
+**Appearance → Toolbar and file tabs** also controls the code font for open file tabs and the **Diagnostics** and **Usage** entries in **More toolbar actions (…)**. Usage is available when a task is selected. Both entries are on by default. **Help → Diagnostics…** opens the panel even if its menu entry is hidden. File trees and lists always use sans-serif text.
 
 Enable **Settings → All projects → Git branches → Group branches by folder**, then **Save changes**, to display slash-separated branch names in expandable folders across branch pickers. It is off by default and applies to all projects. Search still matches full branch names and shows flat results. Pinned sections stay flat. Grouping changes only presentation, never branch names or Git actions.
 
 ## Everyday Workflow
 
-Quarterdeck opens to the current project’s **Board** with **All tasks** beside it. All tasks lists agents across projects: expand **In progress** to see active work, or look under **Review** for tasks that need input, failed, or are ready to review. Tasks without an agent session and tasks in Trash stay on their project’s Board. The project name on each card tells you where it lives.
+Quarterdeck opens to the current project’s **Board** with **Activity** beside it. Activity shows agent sessions across projects: expand **In progress** to see active work, or look under **Review** for tasks that need input, failed, or are ready to review. Tasks without an agent session and tasks in Trash stay on their project’s Board. The project name on each card tells you where it lives.
 
-Use the project name at the top of an open side panel to search for and switch projects. **Create task** below it targets that project. Switching changes the active workspace without filtering the cross-project **All tasks** list.
+Use the project name at the top of an open side panel to search for and switch projects. **Create task** below it targets that project. Switching changes the active workspace without filtering the cross-project **Activity** list.
 
-To rename a task on the Board or in either task sidebar, choose the text-cursor icon (**Rename task**). Press **Enter** to save or **Escape** to cancel. In **All tasks**, renaming a task updates its own project without switching projects. The pencil edits a saved prompt instead. Task cards follow their status automatically; use **Pin to top** rather than dragging to keep one at the top.
+To rename a task on the Board or in either task sidebar, choose the text-cursor icon (**Rename task**). Press **Enter** to save or **Escape** to cancel. In **Activity**, renaming a task updates its own project without switching projects. The pencil edits a saved prompt instead. Task cards follow their status automatically; use **Pin to top** rather than dragging to keep one at the top.
 
-Click a card or press **Enter** to open its agent terminal. Quarterdeck switches projects if needed and keeps All tasks open. Choose **Git** to inspect changes. Choose **Projects** to switch projects directly, or **Tasks** for the current project’s compact list beside an open task.
+Click a card or press **Enter** to open its agent terminal. Quarterdeck switches projects if needed and keeps Activity open. Choose **Git** to inspect changes. Choose **Projects** to switch projects directly, or **Tasks** for the current project’s compact list beside an open task.
 
-The All tasks rail badge is orange for input requests or failures, blue when only unread reviews remain, and hidden otherwise. Unread reviews carry a small accent dot in All tasks. Viewing a ready-for-review task's agent chat, from All tasks, the Board, the Tasks panel, a notification or Next Waiting Agent, marks that turn seen without approving, completing, merging, or moving the card. A later agent turn can make it unread again.
+The Activity rail badge is orange for input requests or failures, blue when only unread reviews remain, and hidden otherwise. Unread reviews carry a small accent dot in Activity. Viewing a ready-for-review task's agent chat, from Activity, the Board, the Tasks panel, a notification or Next Waiting Agent, marks that turn seen without approving, completing, merging, or moving the card. A later agent turn can make it unread again.
 
 Press **Cmd+Shift+J** on macOS or **Ctrl+Shift+J** on Windows to jump to the longest-waiting agent that needs input, even while a terminal has focus. You can also choose **View → Next Waiting Agent**. The shortcut skips the selected task and any unavailable projects. If no other task is available, Quarterdeck tells you without moving to another view.
 
@@ -231,6 +233,8 @@ Existing saved tasks appear in the same Review list after upgrading; there’s n
 ## Task terminals, commands, and previews
 
 When you open a task, its coding agent fills the **Terminal** view. To use a shell or run a saved command, choose **Open terminal** in the top bar. The bottom panel holds the **Shell** tab, any named shells you add (for example, **Dev server** and **Tests**), and **Run** and **Test** command tabs. Opening the panel starts the legacy **Shell** if that tab is selected and its shell is not running. Selecting a tab alone does not start it. Use **Start** for a named shell, or choose a command from **Run** or **Test**. Task terminals use the task’s checkout; the project home shell is separate.
+
+When the agent and a task terminal are visible together, the keyboard indicator in the tab bar points up to **Agent chat** or down to the focused terminal’s name. **No input** means neither terminal has keyboard focus. Selecting a tab is not the same as focusing its terminal.
 
 Use **Hide shell** to close the panel without stopping its processes. Switching tabs, tasks, or projects also leaves them running. Use the stop control to end a process, or select an exited tab to inspect its retained output. Quarterdeck remembers named tabs but does not keep processes running after a full quit.
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createDesktopAllTasksBoard } from "../../../scripts/agent-lab/desktop-all-tasks";
 import { applyProjectBoardCommand } from "../../../src/core/project-board-command";
 
-describe("All tasks Agent Lab fixture", () => {
+describe("Activity Agent Lab fixture", () => {
 	it("creates a complete board and allows Start's Review-to-In-Progress move", () => {
 		const board = createDesktopAllTasksBoard(100);
 		expect(board.columns.map(({ id }) => id)).toEqual(["in_progress", "review", "trash"]);

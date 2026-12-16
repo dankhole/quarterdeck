@@ -14,8 +14,7 @@ import { cn } from "@/components/ui/cn";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { MainViewId, SidebarId } from "@/resize/use-card-detail-layout";
 import { useCardListDisplay } from "@/theme/card-list-display";
-
-export const TOOLBAR_WIDTH = 40;
+import { useClassicStyle } from "@/theme/classic-style";
 
 type BadgeColor = "red" | "blue" | "orange";
 const BADGE_COLOR_CLASS: Record<BadgeColor, string> = {
@@ -51,6 +50,7 @@ function RailButton({
 	badgeColor,
 	badgeDescription,
 	disabled,
+	showLabel,
 	panel = false,
 }: {
 	onClick: () => void;
@@ -60,6 +60,7 @@ function RailButton({
 	badgeColor?: BadgeColor;
 	badgeDescription?: string;
 	disabled?: boolean;
+	showLabel: boolean;
 	panel?: boolean;
 }): ReactElement {
 	const isActive = !disabled && active;
@@ -72,12 +73,18 @@ function RailButton({
 					onClick={onClick}
 					disabled={disabled}
 					className={cn(
-						"relative grid size-8 shrink-0 place-items-center rounded-[7px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus",
+						"relative shrink-0 rounded-[7px] focus-visible:outline-2 focus-visible:outline-border-focus",
+						showLabel
+							? "flex h-11 w-full flex-col items-center justify-center gap-0.5 focus-visible:-outline-offset-2"
+							: "grid size-8 place-items-center focus-visible:outline-offset-2",
 						panel && "kb-sidebar-rail-panel",
 						disabled && "cursor-default text-text-tertiary opacity-35",
 						!disabled &&
 							(isActive
-								? "cursor-pointer text-accent before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full before:bg-accent"
+								? cn(
+										"cursor-pointer text-accent before:absolute before:w-0.5 before:rounded-full before:bg-accent",
+										showLabel ? "before:inset-y-[3px] before:left-px" : "before:inset-y-1.5 before:left-0",
+									)
 								: "cursor-pointer text-text-secondary hover:bg-surface-3 hover:text-text-primary"),
 					)}
 					aria-label={label}
@@ -89,10 +96,19 @@ function RailButton({
 						<span
 							aria-hidden="true"
 							className={cn(
-								"absolute top-[5px] right-[5px] size-1.5 rounded-full ring-1 ring-surface-1",
+								"absolute size-1.5 rounded-full ring-1 ring-surface-1",
+								showLabel ? "top-[3px] left-[calc(50%+5px)]" : "top-[5px] right-[5px]",
 								BADGE_COLOR_CLASS[badgeColor],
 							)}
 						/>
+					)}
+					{showLabel && (
+						<span
+							aria-hidden="true"
+							className={cn("text-[11px] leading-[14px]", isActive ? "text-accent-hover" : "kb-meta-text")}
+						>
+							{label}
+						</span>
 					)}
 				</button>
 			</Tooltip>
@@ -124,108 +140,136 @@ export function DetailToolbar({
 }: DetailToolbarProps): ReactElement {
 	const taskUnavailable = !hasSelectedTask || projectUnavailable;
 	const repoUnavailable = folderOnly || projectUnavailable;
-	const { showNewResultNotifications } = useCardListDisplay();
+	const classic = useClassicStyle();
+	const { showNewResultNotifications, showNavigationLabels } = useCardListDisplay();
+	const showLabels = !classic && showNavigationLabels;
+	const groupClass = cn("flex w-full shrink-0 flex-col items-center", showLabels ? "gap-px" : "gap-1");
 	const visibleAttentionCount = allTasksAttentionCount - (showNewResultNotifications ? 0 : allTasksUnreadReviewCount);
 	const allTasksBadgeColor = visibleAttentionCount > 0 ? (allTasksHasUrgent ? "orange" : "blue") : undefined;
 
 	return (
 		<nav
 			aria-label="Views"
-			className="kb-sidebar-rail flex shrink-0 flex-col items-center gap-1 border-r border-divider bg-chrome py-2"
-			style={{ width: TOOLBAR_WIDTH }}
+			data-labels={showLabels}
+			className="kb-sidebar-rail flex w-(--workspace-rail-width) shrink-0 flex-col border-r border-divider bg-chrome py-2"
 		>
-			<RailButton
-				onClick={() => onSidebarChange("all_tasks")}
-				active={activeSidebar === "all_tasks"}
-				icon={<Layers size={18} aria-hidden="true" />}
-				label="All tasks"
-				panel
-				badgeColor={allTasksBadgeColor}
-				badgeDescription={
-					allTasksBadgeColor
-						? `${visibleAttentionCount} needing attention${allTasksHasUrgent ? ", including input requests or failures" : ""}`
-						: undefined
-				}
-			/>
-			<RailButton
-				onClick={() => onSidebarChange("projects")}
-				active={activeSidebar === "projects"}
-				icon={<FolderKanban size={18} aria-hidden="true" />}
-				label="Projects"
-				panel
-				badgeColor={projectsBadgeColor}
-				badgeDescription={projectsBadgeColor ? "Other projects need input" : undefined}
-			/>
-			<RailButton
-				onClick={() => onSidebarChange("task_column")}
-				active={activeSidebar === "task_column"}
-				icon={<PanelLeft size={18} aria-hidden="true" />}
-				label="Tasks"
-				panel
-				badgeColor={tasksBadgeColor}
-				badgeDescription={tasksBadgeColor ? "This project needs input" : undefined}
-				disabled={taskUnavailable}
-			/>
-			<RailButton
-				onClick={() => onSidebarChange("commit")}
-				active={activeSidebar === "commit"}
-				icon={<GitCommitHorizontal size={18} aria-hidden="true" />}
-				label="Commit"
-				panel
-				disabled={repoUnavailable}
-			/>
-			<hr className="my-1.5 w-5 shrink-0 border-border" />
-			<RailButton
-				onClick={() => onMainViewChange("board")}
-				active={activeMainView === "board"}
-				icon={<LayoutGrid size={18} aria-hidden="true" />}
-				label="Board"
-			/>
-			<RailButton
-				onClick={() => onMainViewChange("terminal")}
-				active={activeMainView === "terminal"}
-				icon={<SquareTerminal size={18} aria-hidden="true" />}
-				label="Terminal"
-				disabled={taskUnavailable}
-			/>
-			<RailButton
-				onClick={() => onMainViewChange("files")}
-				active={activeMainView === "files"}
-				icon={<Folder size={18} aria-hidden="true" />}
-				label="Files"
-				disabled={projectUnavailable}
-				badgeColor={hasSelectedTask && isBehindBase ? "blue" : undefined}
-				badgeDescription={hasSelectedTask && isBehindBase ? "Task branch is behind its base" : undefined}
-			/>
-			<RailButton
-				onClick={() => onMainViewChange("git")}
-				active={activeMainView === "git"}
-				icon={<GitCompareArrows size={18} aria-hidden="true" />}
-				label="Git"
-				disabled={repoUnavailable}
-				badgeColor={gitBadgeColor}
-				badgeDescription={
-					gitBadgeColor === "red"
-						? "Uncommitted changes"
-						: gitBadgeColor === "blue"
-							? "Unmerged changes"
-							: undefined
-				}
-			/>
-			{workNeedsYouCount !== undefined && (
-				<RailButton
-					onClick={() => onMainViewChange("work")}
-					active={activeMainView === "work"}
-					icon={<BriefcaseBusiness size={18} aria-hidden="true" />}
-					label="Work"
-					badgeColor={workNeedsYouCount > 0 ? "orange" : undefined}
-					badgeDescription={
-						workNeedsYouCount > 0
-							? `${workNeedsYouCount} work ${workNeedsYouCount === 1 ? "item needs" : "items need"} you`
-							: undefined
-					}
-				/>
-			)}
+			<div className="flex min-h-0 flex-col items-center overflow-y-auto overscroll-contain [scrollbar-width:none]">
+				<div role="group" aria-label="Panels" className={groupClass}>
+					{!classic && (
+						<span aria-hidden="true" className="kb-meta-text mb-1 text-xs font-semibold">
+							Panels
+						</span>
+					)}
+					<RailButton
+						onClick={() => onSidebarChange("all_tasks")}
+						showLabel={showLabels}
+						active={activeSidebar === "all_tasks"}
+						icon={<Layers size={18} aria-hidden="true" />}
+						label="Activity"
+						panel
+						badgeColor={allTasksBadgeColor}
+						badgeDescription={
+							allTasksBadgeColor
+								? `${visibleAttentionCount} needing attention${allTasksHasUrgent ? ", including input requests or failures" : ""}`
+								: undefined
+						}
+					/>
+					<RailButton
+						onClick={() => onSidebarChange("projects")}
+						showLabel={showLabels}
+						active={activeSidebar === "projects"}
+						icon={<FolderKanban size={18} aria-hidden="true" />}
+						label="Projects"
+						panel
+						badgeColor={projectsBadgeColor}
+						badgeDescription={projectsBadgeColor ? "Other projects need input" : undefined}
+					/>
+					<RailButton
+						onClick={() => onSidebarChange("task_column")}
+						showLabel={showLabels}
+						active={activeSidebar === "task_column"}
+						icon={<PanelLeft size={18} aria-hidden="true" />}
+						label="Tasks"
+						panel
+						badgeColor={tasksBadgeColor}
+						badgeDescription={tasksBadgeColor ? "This project needs input" : undefined}
+						disabled={taskUnavailable}
+					/>
+					<RailButton
+						onClick={() => onSidebarChange("commit")}
+						showLabel={showLabels}
+						active={activeSidebar === "commit"}
+						icon={<GitCommitHorizontal size={18} aria-hidden="true" />}
+						label="Commit"
+						panel
+						disabled={repoUnavailable}
+					/>
+				</div>
+				<hr className={cn("my-2.5 shrink-0", classic ? "w-5 border-border" : "w-7 border-border-bright")} />
+				<div role="group" aria-label="Views" className={groupClass}>
+					{!classic && (
+						<span aria-hidden="true" className="kb-meta-text mb-1 text-xs font-semibold">
+							Views
+						</span>
+					)}
+					<RailButton
+						onClick={() => onMainViewChange("board")}
+						showLabel={showLabels}
+						active={activeMainView === "board"}
+						icon={<LayoutGrid size={18} aria-hidden="true" />}
+						label="Board"
+					/>
+					<RailButton
+						onClick={() => onMainViewChange("terminal")}
+						showLabel={showLabels}
+						active={activeMainView === "terminal"}
+						icon={<SquareTerminal size={18} aria-hidden="true" />}
+						label="Terminal"
+						disabled={taskUnavailable}
+					/>
+					<RailButton
+						onClick={() => onMainViewChange("files")}
+						showLabel={showLabels}
+						active={activeMainView === "files"}
+						icon={<Folder size={18} aria-hidden="true" />}
+						label="Files"
+						disabled={projectUnavailable}
+						badgeColor={hasSelectedTask && isBehindBase ? "blue" : undefined}
+						badgeDescription={hasSelectedTask && isBehindBase ? "Task branch is behind its base" : undefined}
+					/>
+					<RailButton
+						onClick={() => onMainViewChange("git")}
+						showLabel={showLabels}
+						active={activeMainView === "git"}
+						icon={<GitCompareArrows size={18} aria-hidden="true" />}
+						label="Git"
+						disabled={repoUnavailable}
+						badgeColor={gitBadgeColor}
+						badgeDescription={
+							gitBadgeColor === "red"
+								? "Uncommitted changes"
+								: gitBadgeColor === "blue"
+									? "Unmerged changes"
+									: undefined
+						}
+					/>
+					{workNeedsYouCount !== undefined && (
+						<RailButton
+							onClick={() => onMainViewChange("work")}
+							showLabel={showLabels}
+							active={activeMainView === "work"}
+							icon={<BriefcaseBusiness size={18} aria-hidden="true" />}
+							label="Work"
+							badgeColor={workNeedsYouCount > 0 ? "orange" : undefined}
+							badgeDescription={
+								workNeedsYouCount > 0
+									? `${workNeedsYouCount} work ${workNeedsYouCount === 1 ? "item needs" : "items need"} you`
+									: undefined
+							}
+						/>
+					)}
+				</div>
+			</div>
 		</nav>
 	);
 }

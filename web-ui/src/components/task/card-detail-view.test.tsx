@@ -478,7 +478,7 @@ describe("CardDetailView", () => {
 		expect(requireSidePanel(container).style.flex).toBe("0 0 max(clamp(14rem, 17vw, 15.5rem), 30%)");
 	});
 
-	it("leaves All tasks to App and renders only the agent terminal in task detail", async () => {
+	it("leaves Activity to App and renders only the agent terminal in task detail", async () => {
 		await act(async () =>
 			renderWithProviders(
 				root,

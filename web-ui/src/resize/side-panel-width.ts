@@ -1,5 +1,5 @@
 /**
- * Flex basis for the resizable side panel (All tasks, Projects, Tasks, Commit).
+ * Flex basis for the resizable side panel (Activity, Projects, Tasks, Commit).
  * Keep the panel readable independently of the main-window design targets.
  * Even at 1280px, the default 15% alone would leave only 192px.
  */

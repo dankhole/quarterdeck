@@ -138,7 +138,7 @@ export function useAppTaskNavigation({
 	});
 
 	// Viewing a ready review's agent chat marks that turn seen, whichever route
-	// opened it (All tasks, Board, Tasks, a notification or Next Waiting Agent).
+	// opened it (Activity, Board, Tasks, a notification or Next Waiting Agent).
 	const chatCovered = terminal.isDetailTerminalOpen && terminal.isDetailTerminalExpanded;
 	const viewedTaskId = surface.mainView === "terminal" && !chatCovered ? (selectedCard?.card.id ?? null) : null;
 	const viewedTaskCreatedAt = selectedCard?.card.createdAt ?? null;

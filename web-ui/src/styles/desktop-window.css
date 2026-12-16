@@ -2,6 +2,15 @@
 	--workspace-header-height: 46px;
 }
 
+/* The rail and native header inset must use the same width as labels change. */
+.kb-workspace {
+	--workspace-rail-width: 44px;
+
+	&:has(> .kb-sidebar-rail[data-labels="true"]) {
+		--workspace-rail-width: 56px;
+	}
+}
+
 /* Only the admitted macOS workspace preload sets this attribute. */
 [data-mac-window-chrome] {
 	--mac-traffic-light-space: 0px;

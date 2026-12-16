@@ -22,6 +22,7 @@
 	}
 
 	.kb-workspace {
+		--workspace-rail-width: 40px;
 		--classic-row-stripe: rgb(255 255 255 / 0.025);
 	}
 

@@ -33,7 +33,7 @@ export function toNotificationTaskPromptPreview(prompt: string): string {
 
 /**
  * Minimal board-card identity attached to cross-project notification summaries,
- * so clients can label a task (for example in All tasks) without loading that
+ * so clients can label a task (for example in Activity) without loading that
  * project's board. Derived from the board read that already prunes the summaries.
  */
 export const runtimeNotificationTaskCardSchema = z.object({

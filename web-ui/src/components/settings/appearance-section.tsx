@@ -26,7 +26,7 @@ const CARD_LIST_OPTIONS = [
 	{
 		id: "keepSeenTaskReviewIcon",
 		label: "Keep a grey eye on task cards",
-		description: "After you view a result, keep a grey eye on its task card in Board, Tasks, and All tasks.",
+		description: "After you view a result, keep a grey eye on its task card in Board, Tasks, and Activity.",
 	},
 	{
 		id: "keepSeenProjectReviewIcon",
@@ -37,7 +37,7 @@ const CARD_LIST_OPTIONS = [
 	{
 		id: "twoLineTitles",
 		label: "Two-line titles",
-		description: "Let long titles wrap to a second line in Tasks and All tasks. Short titles stay on one line.",
+		description: "Let long titles wrap to a second line in Tasks and Activity. Short titles stay on one line.",
 	},
 	{
 		id: "showProjectLocation",
@@ -52,7 +52,7 @@ const CARD_LIST_OPTIONS = [
 	{
 		id: "tintSidebarCards",
 		label: "Tint sidebar cards",
-		description: "Give task cards in the Tasks and All tasks sidebars the same tint as their Board card.",
+		description: "Give task cards in the Tasks and Activity sidebars the same tint as their Board card.",
 	},
 	{
 		id: "recessedCardText",
@@ -62,6 +62,11 @@ const CARD_LIST_OPTIONS = [
 ] as const;
 
 const TOOLBAR_AND_TAB_OPTIONS = [
+	{
+		id: "showNavigationLabels",
+		label: "Show navigation labels",
+		description: "Show names below the icons in the left rail. Panels and Views stay visible when off.",
+	},
 	{
 		id: "showDiagnosticsButton",
 		label: "Show Diagnostics in toolbar menu",
@@ -94,21 +99,25 @@ export function AppearanceSection(): ReactElement {
 	const placementId = `${id}-project-activity-placement`;
 	const placementHelpId = `${placementId}-help`;
 	const renderSwitches = (options: typeof CARD_LIST_OPTIONS | typeof TOOLBAR_AND_TAB_OPTIONS) =>
-		options.map(({ id: option, label, description }) => (
-			<SettingsSwitch
-				key={option}
-				label={label}
-				description={
-					classicStyle && option === "twoLineTitles" ? "Classic style uses one-line titles." : description
-				}
-				checked={!(classicStyle && option === "twoLineTitles") && cardListDisplay[option]}
-				onCheckedChange={(checked) => setDisplaySaveFailed(!setCardListDisplay(option, checked))}
-				disabled={
-					(option === "tintSidebarCards" && !cardListDisplay.tintCardsByTask) ||
-					(classicStyle && option === "twoLineTitles")
-				}
-			/>
-		));
+		options.map(({ id: option, label, description }) => {
+			const classicOverride = classicStyle && (option === "twoLineTitles" || option === "showNavigationLabels");
+			return (
+				<SettingsSwitch
+					key={option}
+					label={label}
+					description={
+						classicOverride
+							? option === "twoLineTitles"
+								? "Classic style uses one-line titles."
+								: "Classic style uses an icon-only rail."
+							: description
+					}
+					checked={!classicOverride && cardListDisplay[option]}
+					onCheckedChange={(checked) => setDisplaySaveFailed(!setCardListDisplay(option, checked))}
+					disabled={(option === "tintSidebarCards" && !cardListDisplay.tintCardsByTask) || classicOverride}
+				/>
+			);
+		});
 
 	return (
 		<>

@@ -33,7 +33,7 @@ export interface TaskDetailRepositoryProps {
 }
 
 export interface TaskDetailTerminalProps {
-	/** Keep focus in the persistent All tasks side panel when opening an agent. */
+	/** Keep focus in the persistent Activity side panel when opening an agent. */
 	autoFocusAgent?: boolean;
 	workspace: Omit<UseTaskWorkspaceTabsResult, "lastAuxiliaryTab">;
 	bottomTerminalOpen: boolean;

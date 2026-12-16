@@ -49,7 +49,7 @@ function AllTasksCard({
 }): ReactElement {
 	const classic = useClassicStyle();
 	const [editingTitle, setEditingTitle] = useState(false);
-	// All tasks may show identical task IDs from different projects. Edit the row's project, not the open one.
+	// Activity may show identical task IDs from different projects. Edit the row's project, not the open one.
 	const { handleUpdateTaskTitle } = useTitleActions({ currentProjectId: entry.projectId });
 	const activeCard = card?.createdAt === entry.taskCreatedAt ? card : undefined;
 	const snapshot = useTaskWorktreeSnapshotValue(activeCard?.id, activeCard?.baseRef);
@@ -123,7 +123,7 @@ export function AllTasksPanel({ onOpenEntry, onRestartEntry, onCreateTask }: All
 	const { board, isInitialRuntimeLoad, selectedCard } = useBoardContext();
 	const { currentProjectId } = useProjectNavigationContext();
 	const { authoritativeBoardProjectId } = useProjectSyncContext();
-	// All tasks can reuse live worktree metadata only for the currently loaded project.
+	// Activity can reuse live worktree metadata only for the currently loaded project.
 	const activeCards = useMemo(() => {
 		const cards = new Map<string, BoardCard>();
 		if (currentProjectId && currentProjectId === authoritativeBoardProjectId) {
@@ -137,7 +137,7 @@ export function AllTasksPanel({ onOpenEntry, onRestartEntry, onCreateTask }: All
 
 	return (
 		<section
-			aria-label="All tasks"
+			aria-label="Activity"
 			className="@container/all-tasks flex min-h-0 min-w-0 flex-1 flex-col bg-all-tasks-panel"
 		>
 			<div className="bg-panel @max-[10rem]/all-tasks:[&_kbd]:hidden">

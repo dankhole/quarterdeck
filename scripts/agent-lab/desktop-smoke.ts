@@ -171,7 +171,7 @@ export async function exerciseFakeAgent(
 	await page.locator(`[data-task-id="${taskId}"]`).first().click();
 	const input = agentTerminalInput(page);
 	await input.waitFor({ state: "visible" });
-	// All tasks can stay open after opening the card and hide In progress by default.
+	// Activity can stay open after opening the card and hide In progress by default.
 	const tasks = page.getByRole("button", { name: "Tasks", exact: true, pressed: false });
 	if (await tasks.isVisible()) await tasks.click();
 	try {

@@ -104,7 +104,7 @@ describe("shared task navigation", () => {
 		);
 	});
 
-	it("marks an All tasks review seen only once its exact task terminal opens after hydration", async () => {
+	it("marks an Activity review seen only once its exact task terminal opens after hydration", async () => {
 		await render({ currentProjectId: "first", navigationProjectId: "first", boardProjectId: "first" });
 		const onOpened = vi.fn();
 		expect(await request(onOpened)).toBe(true);
@@ -114,7 +114,7 @@ describe("shared task navigation", () => {
 		expect(onOpened).toHaveBeenCalledOnce();
 	});
 
-	it("lets a newer native notification supersede an All tasks request during hydration", async () => {
+	it("lets a newer native notification supersede an Activity request during hydration", async () => {
 		await render({ currentProjectId: "first", navigationProjectId: "first", boardProjectId: "first" });
 		await request();
 		await render({ currentProjectId: "second", navigationProjectId: "second", boardProjectId: null });
@@ -171,7 +171,7 @@ describe("shared task navigation", () => {
 		},
 	);
 
-	it("rejects an already-stale All tasks row synchronously", async () => {
+	it("rejects an already-stale Activity row synchronously", async () => {
 		await render({ board: { columns: [] } });
 		act(() => {
 			expect(actions.requestTaskNavigation(target, "all-tasks")).toBe(false);

@@ -324,6 +324,11 @@ describe("TaskDetailTerminalSurface", () => {
 		expect(container.querySelector('[role="tab"]')?.getAttribute("aria-label")).toBe("Shell — Running");
 		const shell = container.querySelector('[data-testid="shell-terminal-panel"]');
 		expect(shell).not.toBeNull();
+		expect(agent?.closest('[data-terminal-input-pane="agent"]')).not.toBeNull();
+		expect(shell?.closest('[data-terminal-input-pane="auxiliary"]')).not.toBeNull();
+		expect(container.querySelector('[data-input-target="agent"]')?.textContent?.trim()).toBe("Agent chat");
+		expect(container.querySelector('[data-input-target="auxiliary"]')?.textContent).toBe("Shell");
+		expect(container.querySelector('[data-input-target="none"]')?.textContent).toBe("No input");
 		const separator = container.querySelector('[role="separator"]');
 		const availableArea = separator?.parentElement?.parentElement;
 		if (!availableArea || !separator) throw new Error("Expected the resizable bottom pane.");
@@ -339,6 +344,7 @@ describe("TaskDetailTerminalSurface", () => {
 			container.querySelector('section[aria-label="Task terminals"]')?.parentElement?.classList.contains("absolute"),
 		).toBe(true);
 		expect(agent?.parentElement?.hasAttribute("inert")).toBe(true);
+		expect(container.querySelector(".kb-terminal-input-target")).toBeNull();
 		expect(container.querySelector('[data-testid="agent-terminal-panel"]')).toBe(agent);
 		await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Hide shell"]')?.click());
 		expect(terminalProps.onBottomTerminalClose).toHaveBeenCalledOnce();
@@ -418,7 +424,7 @@ describe("TaskDetailTerminalSurface", () => {
 		},
 	);
 
-	it("leaves focus with All tasks when mounting the agent terminal from a panel row", async () => {
+	it("leaves focus with Activity when mounting the agent terminal from a panel row", async () => {
 		await act(async () =>
 			root.render(
 				<TaskDetailTerminalSurface
@@ -576,6 +582,44 @@ describe("TaskDetailTerminalSurface", () => {
 		expect(startTab).not.toHaveBeenCalled();
 	});
 
+	it("uses the selected terminal name and excludes retained output from keyboard targets", async () => {
+		const terminalId = getRuntimeTaskWorkspaceTerminalId("task-1", "shell", "logs");
+		const render = (pid: number | null) =>
+			act(async () => {
+				const terminalProps = createTerminalProps(true);
+				terminalProps.workspace = createTestTaskWorkspaceTabs({
+					activeTab: "shell:logs",
+					tabs: [
+						{
+							id: "logs",
+							terminalId,
+							kind: "shell",
+							label: "Service logs",
+							summary: createTestTaskSessionSummary({ taskId: terminalId, sessionInstanceId: "logs", pid }),
+							pending: null,
+							error: null,
+						},
+					],
+				});
+				root.render(
+					<TaskDetailTerminalSurface
+						selection={createSelection()}
+						currentProjectId="project-1"
+						layoutState={createLayoutState()}
+						terminalState={createTerminalState()}
+						sessionSummary={createTestTaskSessionSummary({ taskId: "task-1", pid: 1234 })}
+						terminalProps={terminalProps}
+					/>,
+				);
+			});
+		await render(2345);
+		expect(container.querySelector('[data-input-target="auxiliary"]')?.textContent).toBe("Service logs");
+		expect(container.querySelector('[data-terminal-input-pane="auxiliary"]')).not.toBeNull();
+		await render(null);
+		expect(container.querySelector('[data-terminal-input-pane="auxiliary"]')).toBeNull();
+		expect(container.querySelector('[data-terminal-input-pane="agent"]')).not.toBeNull();
+	});
+
 	it("keeps the new-shell and rename dialog available without starting a shell", async () => {
 		const startTab = vi.fn();
 		const terminalProps = createTerminalProps(true);
@@ -671,6 +715,7 @@ describe("TaskDetailTerminalSurface", () => {
 		await render("main", running);
 		expect(container.querySelector('[data-testid="shell-terminal-panel"]')).toBe(viewer);
 		await render("git", running);
+		expect(container.querySelector(".kb-terminal-input-target")).toBeNull();
 		expect(container.querySelector('[data-testid="agent-terminal-panel"]')).toBeNull();
 		expect(container.querySelector('[data-testid="shell-terminal-panel"]')).toBe(viewer);
 		await act(async () => button("Terminate shell")?.click());

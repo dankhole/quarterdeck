@@ -128,7 +128,7 @@ export function projectAllTasks({
 				candidate && sessionSummaryMatchesTask({ id: card.taskId, createdAt: card.createdAt }, candidate)
 					? candidate
 					: null;
-			// All tasks currently shows agents only. Keep the card as the projection root so the
+			// Activity shows only tasks with an agent session. Keep the card as the projection root so the
 			// inclusion rule can expand independently if session-less card data becomes available.
 			if (!summary) continue;
 

@@ -320,8 +320,8 @@ async function exerciseIntegrations(page: Page, driver: DesktopLabDriver) {
 		await stale.getByTitle(/PR #208.*Stale.*Checks pending/).waitFor();
 		await capture("board-stale-card", stale);
 
-		const allTasks = page.getByRole("region", { name: "All tasks", exact: true });
-		if (!(await allTasks.isVisible())) await page.getByRole("button", { name: "All tasks", exact: true }).click();
+		const allTasks = page.getByRole("region", { name: "Activity", exact: true });
+		if (!(await allTasks.isVisible())) await page.getByRole("button", { name: "Activity", exact: true }).click();
 		await allTasks.getByRole("button", { name: /Validate retry messaging/ }).click();
 		await page.getByRole("button", { name: "Terminal", exact: true, pressed: true }).waitFor();
 		await capture("all-tasks-linked-task");

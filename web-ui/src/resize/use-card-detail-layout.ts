@@ -62,7 +62,7 @@ export function useCardDetailLayout({
 	setSidePanelRatio: (ratio: number) => void;
 	resetToDefaults: () => void;
 } {
-	// Navigation is transient: start on Board + All tasks.
+	// Navigation is transient: start on Board + Activity.
 	const [mainView, setMainViewState] = useState<MainViewId>("board");
 	const [sidebar, setSidebarState] = useState<SidebarId | null>("all_tasks");
 	const [narrowWorkSidebar, setNarrowWorkSidebar] = useState<SidebarId | null>(null);
@@ -98,7 +98,7 @@ export function useCardDetailLayout({
 
 	/**
 	 * Set the main view. Auto-coupling rules:
-	 * - "board" → deselects the task; opens Projects unless All tasks is open.
+	 * - "board" → deselects the task; opens Projects unless Activity is open.
 	 * - "work" → same default on wide windows; starts with the side panel collapsed on narrow windows.
 	 * - "files" / "git" → collapse non-Commit sidebars (integrated tree replaces them).
 	 *   Remembers the collapsed sidebar for restoration.
@@ -195,7 +195,7 @@ export function useCardDetailLayout({
 		}
 	}, [selectedTaskId, setMainViewPersist, setSidebarPersist, showProjectSidebar, showTasks]);
 
-	// Only a switch initiated by an All tasks row keeps the All tasks panel mounted.
+	// Only a switch initiated by an Activity row keeps the Activity panel mounted.
 	const previousSwitch = useRef(projectSwitchCount);
 	useEffect(() => {
 		if (previousSwitch.current === projectSwitchCount) return;

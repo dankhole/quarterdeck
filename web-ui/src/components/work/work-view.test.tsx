@@ -984,7 +984,7 @@ describe("optional Work toolbar", () => {
 		await render(<WorkRail enabled />);
 		const description = findButton("Work")?.getAttribute("aria-describedby");
 		expect(document.getElementById(description ?? "")?.textContent).toBe("2 work items need you");
-		expect(findButton("Work")?.textContent).toBe("");
+		expect(findButton("Work")?.textContent).toBe("Work");
 		expect(findButton("Work")?.querySelector("span.bg-status-orange")).not.toBeNull();
 		await render(<WorkRail enabled={false} />);
 		expect(findButton("Work")).toBeUndefined();
@@ -995,7 +995,7 @@ describe("optional Work toolbar", () => {
 		await render(<WorkRail enabled />);
 		expect(findButton("Work")).toBeDefined();
 		expect(findButton("Work")?.hasAttribute("aria-describedby")).toBe(false);
-		expect(findButton("Work")?.querySelector("span")).toBeNull();
+		expect(findButton("Work")?.querySelector(".bg-status-orange")).toBeNull();
 	});
 
 	it("stays hidden on a runtime without the Work router and stops polling", async () => {

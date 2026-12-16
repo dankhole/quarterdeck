@@ -22,8 +22,8 @@ These are review widths, not required CSS breakpoints. Adapt to the space a comp
 Use these names consistently in specs, code comments, and conversation:
 
 - **Top Bar**: horizontal bar with the task title, separate branch, base and sync controls, shortcuts, terminal toggle and Settings. The open side panel owns the project switcher, so the Top Bar does not repeat its name. **More toolbar actions** includes Copy folder path, Diagnostics and task Usage when available.
-- **Sidebar Toolbar**: 40px vertical icon strip rendered by `DetailToolbar`; side panels are above the divider, main views below it.
-- **Side Panel**: resizable panel next to the toolbar. It can show All tasks, Projects, Tasks, or Commit.
+- **Sidebar Toolbar**: vertical navigation rail rendered by `DetailToolbar`. **Panels** controls the sidebar and **Views** controls the main area. The default 56px rail shows names under the icons, with one accent line spanning the selected icon and label in each group. Hiding the names keeps the headings on a 44px rail. Classic retains its 40px icon-only rail. Use the actual rail width for sidebar resizing and the macOS header inset.
+- **Side Panel**: resizable panel next to the toolbar. It can show Activity, Projects, Tasks, or Commit.
 - **Main View**: large content area to the right of the side panel.
 - **Home Terminal**: optional shell terminal at the bottom of the home layout.
 - **Agent Terminal**: task-scoped agent chat that fills the Terminal main view, above the optional task terminal panel. It is not a tab.
@@ -38,7 +38,7 @@ For example, Compare keeps the revision range on the left. The source selector (
 
 ### Project switcher
 
-Every open side panel starts with the same searchable project switcher. It shows the current display name and delegates selection to project navigation by ID. Selecting a project sets the workspace, not a filter on All tasks. All tasks, Projects and Tasks place the full-width 44px **Create task** button below it, outside the scroll area. Commit has the switcher but no create button.
+Every open side panel starts with the same searchable project switcher. It shows the current display name and delegates selection to project navigation by ID. Selecting a project sets the workspace, not a filter on Activity. Activity, Projects and Tasks place the full-width 44px **Create task** button below it, outside the scroll area. Commit has the switcher but no create button.
 
 ### macOS workspace header
 
@@ -59,7 +59,7 @@ Hiding or collapsing the panel, changing tasks or projects, and switching betwee
 The toolbar exposes two independent selections:
 
 ```text
-All tasks \
+Activity  \
 Projects   \
 Tasks       > SidebarId: controls the side panel
 Commit     /
@@ -95,7 +95,7 @@ type GitViewTab = "uncommitted" | "compare";
 
 `App.tsx` consumes `useSurfaceNavigationContext()` and renders the toolbar and app-level side panel alongside the home view or task detail view. It should stay a composition surface, not the owner of new layout policy.
 
-`AllTasksProvider` projects the cross-project list and attention badge from notification summaries, using the current project’s board when authoritatively loaded. The panel itself owns its expanded groups and stays mounted while a card opens. A window-local store holds one outstanding request, which `useTaskNavigation` advances from an All tasks card, Next Waiting Agent, or a desktop notification. It waits for fresh runtime state to be applied to the owning project’s board; preloads and restored caches may display but cannot resolve a target. It checks that the task still exists and that its creation time matches when provided. Explicit surface, project, or task navigation, a newer request, and runtime disconnect or freeze cancel the pending request.
+`AllTasksProvider` projects the cross-project list and attention badge from notification summaries, using the current project’s board when authoritatively loaded. The panel itself owns its expanded groups and stays mounted while a card opens. A window-local store holds one outstanding request, which `useTaskNavigation` advances from an Activity card, Next Waiting Agent, or a desktop notification. It waits for fresh runtime state to be applied to the owning project’s board; preloads and restored caches may display but cannot resolve a target. It checks that the task still exists and that its creation time matches when provided. Explicit surface, project, or task navigation, a newer request, and runtime disconnect or freeze cancel the pending request.
 
 Important files:
 
@@ -136,7 +136,7 @@ App.tsx
 
 Key split:
 
-- `App.tsx` mounts All tasks and Projects independently of task selection. Keeping All tasks mounted preserves its scroll, disclosures, and focus when a card opens.
+- `App.tsx` mounts Activity and Projects independently of task selection. Keeping Activity mounted preserves its scroll, disclosures, and focus when a card opens.
 - No task selected: `App.tsx` also owns the repository Commit panel; `HomeView` owns main content.
 - Task selected: `CardDetailView` owns the task-scoped Tasks and Commit panels and main content.
 
@@ -147,21 +147,22 @@ Do not route task-scoped panels through the home side-panel path; task panels us
 ### Board
 
 - No-task layout: renders `QuarterdeckBoard` for the current project.
-- Selecting Board deselects the current task and keeps All tasks open, or opens Projects if another panel is selected.
+- Selecting Board deselects the current task and keeps Activity open, or opens Projects if another panel is selected.
 
 The Board stacks In Progress and Review sections with responsive card grids. Trash is a visible, collapsed row that mounts its compact cards only when expanded. The Board has no separate header row. All Review cards share one list and open task detail; editing a saved prompt and starting an agent are explicit actions.
 
 Rich cards show safe, compact Markdown previews from the existing session projection, bounded to 800 source characters. In the default style, spare columns give cards up to 448px each on sparse boards. Previews show up to 8–11 lines at normal widths, six below 340px and four below 300px. Classic keeps its five-line preview. Cards show a single preview without an expandable previous response; links are non-navigable text, images reduce to alt text without loading, embedded HTML is omitted, and previews add no interactive controls. Running progress takes precedence over the current final response, then the latest retained response, then the saved prompt. Preview rendering does not mount terminals or fetch transcripts. Inline replies use the existing task-input API with an exact session-instance fence; only a live, review-ready native agent can receive them. Approvals and busy agents keep drafts without sending. `BoardReplyDrafts` owns window-local drafts keyed by project, task, and creation time, surviving navigation and column changes without writing board state.
 
-In the default style, rich card footers place agent, branch, and worktree details beside the primary action. Hover, keyboard focus, or selection reveals the card controls and leaves less space for the metadata; its full text remains available in a tooltip. The Tasks and All tasks side panels use compact cards with a 6px gap. Titles normally use one line. In two-line mode, only long titles wrap; when there is no metadata, the second line flows beside the controls. Linked tasks can add a link line below. Their tints match the Board by default; **Tint sidebar cards** in Appearance turns off only the sidebar tints. In Tasks, hover or keyboard focus reveals actions on the bottom line next to the status indicators. The metadata gives up space without rewrapping the title. All tasks does not show file-change counts. Its current-project dirty indicator uses existing worktree metadata; inactive projects do not trigger additional Git reads.
+In the default style, rich card footers place agent, branch, and worktree details beside the primary action. Hover, keyboard focus, or selection reveals the card controls and leaves less space for the metadata; its full text remains available in a tooltip. The Tasks and Activity side panels use compact cards with a 6px gap. Titles normally use one line. In two-line mode, only long titles wrap; when there is no metadata, the second line flows beside the controls. Linked tasks can add a link line below. Their tints match the Board by default; **Tint sidebar cards** in Appearance turns off only the sidebar tints. In Tasks, hover or keyboard focus reveals actions on the bottom line next to the status indicators. The metadata gives up space without rewrapping the title. Activity does not show file-change counts. Its current-project dirty indicator uses existing worktree metadata; inactive projects do not trigger additional Git reads.
 
-Classic uses the same cards and callbacks with a different layout: the Board puts actions in the header above metadata and the preview, with status chips and links below. Tasks and All tasks use bordered cards in rounded column groups. All tasks keeps its project label and only uses links or checkout details when its existing current-project snapshot supplies them; the layout does not add cross-project reads or management actions.
+Classic uses the same cards and callbacks with a different layout: the Board puts actions in the header above metadata and the preview, with status chips and links below. Tasks and Activity use bordered cards in rounded column groups. Activity keeps its project label and only uses links or checkout details when its existing current-project snapshot supplies them; the layout does not add cross-project reads or management actions.
 
-Task cards are not draggable. Pinning and task state determine their placement. Use the explicit Trash and Restore actions for lifecycle changes. On the Board, Trash titles wrap above the controls so the full title stays readable. The Board, Tasks, and All tasks share the inline title editor. All tasks targets the entry’s project, not the open project.
+Task cards are not draggable. Pinning and task state determine their placement. Use the explicit Trash and Restore actions for lifecycle changes. On the Board, Trash titles wrap above the controls so the full title stays readable. The Board, Tasks, and Activity share the inline title editor. Activity targets the entry’s project, not the open project.
 
 ### Terminal
 
 - Task-detail layout: the Agent Terminal fills the main view. If there’s no agent chat, this area shows the saved prompt and **Start task** instead. An established stopped session offers **Resume chat**.
+- The split terminal tab bar identifies the focused xterm input, not just the selected tab. Keep this cue presentation-only: it must not move focus, send input, infer lifecycle state or add a row. Omit it when the shell is expanded or pinned in Git.
 - The optional task terminal panel opens below it. In Git, **Pin terminal in Git** keeps a Terminal pane beside the diff; if the task terminals are hidden there, choose **Show task terminals**.
 - Disabled in the toolbar when no task is selected.
 - Deselecting a task while on Terminal returns to Board.
@@ -189,7 +190,9 @@ Inline diff comments are window-local review drafts, not terminal input or durab
 
 ## Side Panels
 
-### All tasks
+### Activity
+
+The UI calls this panel **Activity**. Its internal sidebar ID remains `all_tasks`, and the native menu still dispatches `inbox`.
 
 - Available with or without a selected task, including when the current project is unavailable. Create task targets the current project when it is available.
 - Shows non-Trash cards with matching session summaries across projects, grouped by the work column from the current session, falling back to the card’s board column. In progress starts collapsed; Review starts expanded and orders input requests, failures, and ready reviews before other states, oldest first within each status.
@@ -227,18 +230,18 @@ These are defaults, not locks. The user can override them unless the target surf
 
 | Trigger | Main view result | Sidebar result |
 | --- | --- | --- |
-| `setMainView("board")` | Board; deselects task | Keeps All tasks if open; otherwise Projects |
-| `setMainView("work")` | Work; deselects task | Starts collapsed below 740px without saving a layout preference; otherwise keeps All tasks if open or opens Projects |
+| `setMainView("board")` | Board; deselects task | Keeps Activity if open; otherwise Projects |
+| `setMainView("work")` | Work; deselects task | Starts collapsed below 740px without saving a layout preference; otherwise keeps Activity if open or opens Projects |
 | `setMainView("files")` or `"git"` | Files/Git; folder-only projects show Board instead of Git | Collapses sidebar unless it is Commit |
 | `setMainView("terminal")` | Terminal | Restores sidebar that Files/Git auto-collapsed, when still applicable |
-| Task opened from All tasks | Terminal; switches projects if needed | Keeps the same All tasks panel and its focus |
+| Task opened from Activity | Terminal; switches projects if needed | Keeps the same Activity panel and its focus |
 | Task selected from Board | Terminal | Tasks |
 | Task selected from Tasks | Unchanged; double-click opens Terminal | Tasks |
 | Next Waiting Agent or a desktop notification opens a task | Terminal | Tasks |
-| Task deselected while on Terminal | Board | Keeps All tasks if open; otherwise Projects |
+| Task deselected while on Terminal | Board | Keeps Activity if open; otherwise Projects |
 | Task deselected with Tasks open | Unchanged, except Terminal returns to Board | Projects |
-| An explicit project switch starts | Board; Git history closes | Projects unless the switch originated from an All tasks card |
-| Current project becomes unavailable | Board; deselects task | Keeps All tasks if open; otherwise Projects |
+| An explicit project switch starts | Board; Git history closes | Projects unless the switch originated from an Activity card |
+| Current project becomes unavailable | Board; deselects task | Keeps Activity if open; otherwise Projects |
 
 Toolbar highlights are literal:
 
@@ -249,7 +252,7 @@ There is no hidden override layer. If the sidebar auto-collapses, the sidebar hi
 
 ## Persistence
 
-Layout state starts fresh at Board + All tasks on mount. An existing task selection restored from the startup URL opens Terminal, because the task detail renders its agent chat, but keeps the startup sidebar instead of switching to Tasks. `DetailMainView` is not read, so old `inbox` values need no migration. Persistent panel sizes and other remembered preferences use the runtime-owned UI preference store shared by desktop windows. Current navigation remains local. Legacy localStorage values seed missing shared preferences once a client connects; they never replace existing shared values or explicit resets.
+Layout state starts fresh at Board + Activity on mount. An existing task selection restored from the startup URL opens Terminal, because the task detail renders its agent chat, but keeps the startup sidebar instead of switching to Tasks. `DetailMainView` is not read, so old `inbox` values need no migration. Persistent panel sizes and other remembered preferences use the runtime-owned UI preference store shared by desktop windows. Current navigation remains local. Legacy localStorage values seed missing shared preferences once a client connects; they never replace existing shared values or explicit resets.
 
 The storage adapter maps remembered preference keys to the shared store; the enum name does not imply browser-local ownership. Relevant `LocalStorageKey` values:
 
@@ -257,7 +260,7 @@ The storage adapter maps remembered preference keys to the shared store; the enu
 | --- | --- |
 | `DetailMainView` | Last written main view |
 | `DetailSidebar` | Last written sidebar; empty string means collapsed |
-| `DetailLastSidebarTab` | Last task-tied sidebar; never stores All tasks |
+| `DetailLastSidebarTab` | Last task-tied sidebar; never stores Activity |
 | `DetailSidePanelRatio` | Home/task side-panel width (about 248px at a 1440px window and never narrower than 14rem; see `resize/side-panel-width.ts`) |
 | `GitViewFileTreeRatio` | Git changed-file tree width |
 | `DetailFileBrowserTreePanelRatio` | FilesView tree width |
@@ -296,7 +299,7 @@ Main-view and sidebar keys, including `DetailLastSidebarTab`, are still written 
 | Projects side panel | `ProjectNavigationPanel` |
 | Tasks side panel | `ColumnContextPanel` |
 | Commit side panel | `CommitPanel` |
-| All tasks side panel | `AllTasksPanel` |
+| Activity side panel | `AllTasksPanel` |
 | Board main view | `QuarterdeckBoard` |
 | Task card | `BoardCard` |
 | Files main view | `FilesView` |

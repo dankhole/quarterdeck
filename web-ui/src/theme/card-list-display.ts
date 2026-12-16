@@ -19,6 +19,7 @@ interface CardListDisplay {
 	readonly twoLineTitles: boolean;
 	readonly showProjectLocation: boolean;
 	readonly codeFontForNames: boolean;
+	readonly showNavigationLabels: boolean;
 	readonly showDiagnosticsButton: boolean;
 	readonly showUsageButton: boolean;
 	readonly projectActivityPlacement: ProjectActivityPlacement;
@@ -37,6 +38,7 @@ const DEFAULT_DISPLAY: StoredDisplay = {
 	tintSidebarCards: true,
 	twoLineTitles: false,
 	codeFontForNames: true,
+	showNavigationLabels: true,
 	showDiagnosticsButton: true,
 	showUsageButton: true,
 	projectActivityPlacement: "beside",
@@ -70,6 +72,7 @@ function readStoredDisplay(storage: Storage): StoredDisplay {
 			twoLineTitles: value?.twoLineTitles === true,
 			showProjectLocation: optionalBoolean(value?.showProjectLocation),
 			codeFontForNames: value?.codeFontForNames !== false,
+			showNavigationLabels: value?.showNavigationLabels !== false,
 			showDiagnosticsButton: value?.showDiagnosticsButton !== false,
 			showUsageButton: value?.showUsageButton !== false,
 			projectActivityPlacement: value?.projectActivityPlacement === "below" ? "below" : "beside",
@@ -94,6 +97,7 @@ function applyDisplay(display: StoredDisplay): void {
 		currentDisplay.twoLineTitles === display.twoLineTitles &&
 		currentDisplay.showProjectLocation === display.showProjectLocation &&
 		currentDisplay.codeFontForNames === display.codeFontForNames &&
+		currentDisplay.showNavigationLabels === display.showNavigationLabels &&
 		currentDisplay.showDiagnosticsButton === display.showDiagnosticsButton &&
 		currentDisplay.showUsageButton === display.showUsageButton &&
 		currentDisplay.projectActivityPlacement === display.projectActivityPlacement

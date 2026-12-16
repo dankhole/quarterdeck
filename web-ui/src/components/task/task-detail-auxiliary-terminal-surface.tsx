@@ -1,5 +1,5 @@
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { ChevronDown, Maximize2, Minimize2, Plus } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, Keyboard, Maximize2, Minimize2, Plus } from "lucide-react";
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { notifyError } from "@/components/app-toaster";
 import type { TaskDetailTerminalProps } from "@/components/task/task-detail-screen";
@@ -31,6 +31,7 @@ interface TaskDetailAuxiliaryTerminalSurfaceProps {
 	taskCreatedAt: number;
 	terminalProps: TaskDetailTerminalProps;
 	isLegacyShellStarting: boolean;
+	showInputTarget: boolean;
 	focusLegacyShell: boolean;
 	onSummary: (projectId: string, summary: RuntimeTaskSessionSummary) => void;
 	onHide: () => void;
@@ -44,6 +45,7 @@ export function TaskDetailAuxiliaryTerminalSurface({
 	taskCreatedAt,
 	terminalProps,
 	isLegacyShellStarting,
+	showInputTarget,
 	focusLegacyShell,
 	onSummary,
 	onHide,
@@ -60,6 +62,7 @@ export function TaskDetailAuxiliaryTerminalSurface({
 	const activeKey = active ? workspace.activeTab : LEGACY_SHELL_TAB;
 	const legacySummary =
 		terminalProps.bottomTerminalSummary?.taskCreatedAt === taskCreatedAt ? terminalProps.bottomTerminalSummary : null;
+	const activeSummary = active ? active.summary : legacySummary;
 	const legacyStatus = getWorkspaceTerminalStatus(legacySummary, isLegacyShellStarting ? "starting" : null);
 	const tabs = [
 		{ key: LEGACY_SHELL_TAB, name: "Shell", status: legacyStatus, summary: legacySummary },
@@ -174,6 +177,9 @@ export function TaskDetailAuxiliaryTerminalSurface({
 					</Tooltip>
 				</div>
 				<div className="ml-auto flex items-center gap-1 @max-[28rem]/workspace-terminals:gap-0.5 @max-[24rem]/workspace-terminals:min-h-8">
+					{showInputTarget && activeSummary?.sessionInstanceId && (
+						<TerminalInputTarget tabName={active?.label ?? "Shell"} />
+					)}
 					{(["run", "test"] as const).map((kind) => (
 						<WorkspaceCommandMenu key={kind} kind={kind} workspace={workspace} />
 					))}
@@ -206,6 +212,7 @@ export function TaskDetailAuxiliaryTerminalSurface({
 			</div>
 			<div
 				id={activePanelId}
+				data-terminal-input-pane={activeSummary?.pid != null ? "auxiliary" : undefined}
 				role="tabpanel"
 				aria-labelledby={`${tabsId}-${activeKey}`}
 				className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
@@ -291,6 +298,27 @@ export function TaskDetailAuxiliaryTerminalSurface({
 				</form>
 			</Dialog>
 		</section>
+	);
+}
+
+function TerminalInputTarget({ tabName }: { tabName: string }): React.ReactElement {
+	return (
+		<span
+			className="kb-terminal-input-target mr-1.5 inline-flex w-32 shrink-0 items-center justify-end gap-1.5 border-r border-border-bright pr-3 text-xs font-medium"
+			aria-live="polite"
+			aria-atomic="true"
+		>
+			<Keyboard size={15} className="shrink-0" aria-hidden />
+			<span className="sr-only">Keyboard input: </span>
+			<span data-input-target="none">No input</span>
+			<span data-input-target="agent" className="items-center gap-1">
+				Agent chat <ArrowUp size={14} aria-hidden />
+			</span>
+			<span data-input-target="auxiliary" className="min-w-0 items-center gap-1" title={tabName}>
+				<span className="truncate">{tabName}</span>
+				<ArrowDown size={14} className="shrink-0" aria-hidden />
+			</span>
+		</span>
 	);
 }
 

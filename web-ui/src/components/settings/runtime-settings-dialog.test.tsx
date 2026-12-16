@@ -282,6 +282,7 @@ describe("RuntimeSettingsDialog", () => {
 			expect(taskTint?.parentElement?.nextElementSibling).toBe(sidebarTint?.parentElement);
 			expect(sidebarTint?.matches(":disabled")).toBe(true);
 			for (const [label, description] of [
+				["Show navigation labels", "Show names below the icons"],
 				["Show Diagnostics in toolbar menu", "Add Diagnostics to More toolbar actions"],
 				["Show Usage in toolbar menu", "Add Usage to More toolbar actions"],
 				["Code font for file tabs", "Use a fixed-width font for open file tabs"],
@@ -316,6 +317,7 @@ describe("RuntimeSettingsDialog", () => {
 				twoLineTitles: true,
 				showProjectLocation: true,
 				codeFontForNames: false,
+				showNavigationLabels: false,
 				showDiagnosticsButton: false,
 				showUsageButton: false,
 				projectActivityPlacement: "below",

@@ -199,6 +199,31 @@
 	font-size: 12.5px;
 }
 
+/* Follow the actual xterm input, never a selected tab or a toolbar button. A parked
+   viewer is outside this stack, and retained output has no input-pane marker. */
+.kb-terminal-input-target {
+	color: var(--color-card-icon);
+
+	[data-input-target]:not([data-input-target="none"]) {
+		display: none;
+	}
+}
+
+.kb-task-terminal-stack:has([data-terminal-input-pane] .kb-terminal-container textarea.xterm-helper-textarea:focus) {
+	.kb-terminal-input-target {
+		color: var(--color-readable-status-blue);
+
+		[data-input-target="none"] {
+			display: none;
+		}
+	}
+}
+
+.kb-task-terminal-stack:has([data-terminal-input-pane="agent"] .kb-terminal-container textarea.xterm-helper-textarea:focus) [data-input-target="agent"],
+.kb-task-terminal-stack:has([data-terminal-input-pane="auxiliary"] .kb-terminal-container textarea.xterm-helper-textarea:focus) [data-input-target="auxiliary"] {
+	display: inline-flex;
+}
+
 /* -- Terminal scrollbar -- */
 
 .kb-terminal-container .xterm .xterm-scrollable-element > .scrollbar.vertical {

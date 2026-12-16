@@ -92,7 +92,10 @@ export function TaskDetailTerminalSurface({
 	}, [showAuxiliary]);
 
 	return (
-		<div ref={layoutState.mainRowRef} className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+		<div
+			ref={layoutState.mainRowRef}
+			className="kb-task-terminal-stack relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+		>
 			{pinned && !showAuxiliary ? (
 				<div className="flex h-9 shrink-0 items-center justify-end border-b border-border bg-chrome px-1.5">
 					<Button
@@ -116,6 +119,7 @@ export function TaskDetailTerminalSurface({
 					ref={agentRef}
 					role="region"
 					aria-label="Agent terminal"
+					data-terminal-input-pane={currentSummary?.pid != null ? "agent" : undefined}
 					inert={overlayAgent}
 					tabIndex={-1}
 					className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
@@ -198,6 +202,7 @@ export function TaskDetailTerminalSurface({
 						taskCreatedAt={card.createdAt}
 						terminalProps={terminalProps}
 						isLegacyShellStarting={terminal.isDetailTerminalStarting}
+						showInputTarget={showAgentTerminal && !pinned && !overlayAgent}
 						focusLegacyShell={focusLegacyShell}
 						onSummary={terminalState.onSessionSummary}
 						onHide={() => {

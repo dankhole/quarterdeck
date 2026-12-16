@@ -9,7 +9,7 @@ vi.mock("@/hooks/board", () => ({ useTitleActions: () => ({}) }));
 vi.mock("@/terminal/terminal-controller-registry", () => ({ getTerminalController: vi.fn() }));
 vi.mock("@/terminal/terminal-prewarm-policy", () => ({ getTerminalPrewarmPolicy: () => ({}) }));
 
-it("focuses the agent when opening a linked task from Work, while All tasks keeps sidebar focus", async () => {
+it("focuses the agent when opening a linked task from Work, while Activity keeps sidebar focus", async () => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	const animationFrame = vi.fn<typeof requestAnimationFrame>().mockImplementation((callback) => {
 		callback(0);

@@ -219,7 +219,8 @@ describe("AllTasksPanel", () => {
 
 	it("starts with Review open and preserves a deliberately expanded In progress group across layout changes", () => {
 		render();
-		expect(findButton(container, "Create task")).toBe(container.querySelector("button"));
+		const panel = container.querySelector('section[aria-label="Activity"]');
+		expect(findButton(container, "Create task")).toBe(panel?.querySelector("button"));
 		expect(findButton(container, "In progress").getAttribute("aria-expanded")).toBe("false");
 		expect(findButton(container, "Review").getAttribute("aria-expanded")).toBe("true");
 		expect(container.textContent).not.toMatch(/Catalog progress|Trash|Private prompt excerpt/);
@@ -227,7 +228,7 @@ describe("AllTasksPanel", () => {
 		expect(container.textContent).toContain("Catalog progress");
 		const row = findButton(container, "Catalog progress");
 		const scrollArea = row.closest(".overflow-y-auto");
-		if (!scrollArea) throw new Error("Missing All tasks scroll area");
+		if (!scrollArea) throw new Error("Missing Activity scroll area");
 		scrollArea.scrollTop = 40;
 		row.focus();
 		fixture.selectedCard = { card };

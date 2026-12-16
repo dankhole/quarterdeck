@@ -96,7 +96,7 @@ describe("SurfaceNavigationProvider", () => {
 		});
 	}
 
-	it("starts on Board and All tasks despite legacy persisted Inbox navigation", () => {
+	it("starts on Board and Activity despite legacy persisted Inbox navigation", () => {
 		window.localStorage.setItem(LocalStorageKey.DetailMainView, "inbox");
 		renderProvider({
 			project: { currentProjectId: null, navigationCurrentProjectId: "first", isProjectSwitching: true },
@@ -140,7 +140,7 @@ describe("SurfaceNavigationProvider", () => {
 		expect(latestValue.mainView).toBe("git");
 	});
 
-	it("keeps All tasks open across a project switch started by one of its cards", () => {
+	it("keeps Activity open across a project switch started by one of its cards", () => {
 		renderProvider({ project: { currentProjectId: "first" } });
 		act(() => taskNavigation.setPending({ target: { projectId: "second", taskId: "one" }, source: "all-tasks" }));
 		renderProvider({
@@ -174,7 +174,7 @@ describe("SurfaceNavigationProvider", () => {
 		expect(window.localStorage.getItem(LocalStorageKey.DetailLastSidebarTab)).toBe("task_column");
 	});
 
-	it("returns to Projects on a project switch not initiated by All tasks", () => {
+	it("returns to Projects on a project switch not initiated by Activity", () => {
 		renderProvider({ project: { currentProjectId: "first" } });
 		renderProvider({
 			project: {
@@ -188,7 +188,7 @@ describe("SurfaceNavigationProvider", () => {
 		expect(latestValue.sidebar).toBe("projects");
 	});
 
-	it("opens All tasks idempotently without changing the selected task or main view", () => {
+	it("opens Activity idempotently without changing the selected task or main view", () => {
 		renderProvider();
 		act(() => latestValue.toggleSidebar("projects"));
 		const setSelectedTaskId = vi.fn();
@@ -202,7 +202,7 @@ describe("SurfaceNavigationProvider", () => {
 		expect(setSelectedTaskId).not.toHaveBeenCalled();
 	});
 
-	it("deselects an unavailable task without hiding All tasks", () => {
+	it("deselects an unavailable task without hiding Activity", () => {
 		renderProvider();
 		const setSelectedTaskId = vi.fn();
 		const board = { selectedTaskId: "one", setSelectedTaskId };

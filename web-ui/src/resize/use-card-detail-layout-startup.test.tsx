@@ -31,7 +31,7 @@ afterEach(() => {
 });
 
 describe("useCardDetailLayout startup", () => {
-	it("starts on Board with All tasks when no task is restored", () => {
+	it("starts on Board with Activity when no task is restored", () => {
 		act(() => root.render(<Probe selectedTaskId={null} />));
 		expect(latest?.mainView).toBe("board");
 		expect(latest?.sidebar).toBe("all_tasks");
