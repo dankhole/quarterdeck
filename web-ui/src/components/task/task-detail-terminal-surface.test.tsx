@@ -1,3 +1,4 @@
+import { RECOMMENDED_PI_VERSION } from "@runtime-agent-catalog";
 import { getRuntimeTaskWorkspaceTerminalId } from "@runtime-contract";
 import { act, type ReactNode, useEffect, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -12,6 +13,7 @@ import { AGENT_TAB, LEGACY_SHELL_TAB } from "@/hooks/terminal/task-workspace-tab
 import { getDetailTerminalTaskId } from "@/terminal/terminal-constants";
 import { registerTerminalController } from "@/terminal/terminal-controller-registry";
 import { TERMINAL_THEME_COLORS } from "@/terminal/theme-colors";
+import { createTestAgentDef } from "@/test-utils/runtime-config-factory";
 import { createTestTaskSessionSummary } from "@/test-utils/task-session-factory";
 import { createTestTaskWorkspaceTabs } from "@/test-utils/task-workspace-tabs-factory";
 import type { BoardCard, BoardColumn, CardSelection } from "@/types";
@@ -32,8 +34,11 @@ const terminalContext = vi.hoisted(() => ({
 	handleToggleExpandDetailTerminal: vi.fn(),
 }));
 vi.mock("@/providers/terminal-provider", () => ({ useTerminalContext: () => terminalContext }));
+const copyToClipboard = vi.hoisted(() => vi.fn());
+vi.mock("@/components/git/panels/context-menu-utils", () => ({ copyToClipboard }));
+const config = { selectedAgentId: "pi", agents: [createTestAgentDef("pi")] };
 vi.mock("@/providers/project-runtime-provider", () => ({
-	useProjectRuntimeContext: () => ({ runtimeProjectConfig: { selectedAgentId: "pi" } }),
+	useProjectRuntimeContext: () => ({ runtimeProjectConfig: config }),
 }));
 
 vi.mock("@/components/terminal", () => ({
@@ -128,6 +133,8 @@ describe("TaskDetailTerminalSurface", () => {
 		mockShellTerminalPanel.mockClear();
 		agentMount.mockClear();
 		agentUnmount.mockClear();
+		config.agents = [createTestAgentDef("pi")];
+		copyToClipboard.mockClear();
 		terminalContext.isDetailTerminalExpanded = false;
 		terminalContext.isDetailTerminalStarting = false;
 		terminalContext.handleToggleDetailTerminal.mockClear();
@@ -263,6 +270,50 @@ describe("TaskDetailTerminalSurface", () => {
 		} finally {
 			unregister();
 		}
+	});
+
+	it("explains a stopped Pi chat's version mismatch without blocking a fresh resume check", async () => {
+		const terminalState = { ...createTerminalState(), isSessionProcessless: true };
+		const render = async (agentId: "pi" | "codex") =>
+			act(async () =>
+				root.render(
+					<TaskDetailTerminalSurface
+						selection={createSelection()}
+						currentProjectId="project-1"
+						layoutState={createLayoutState()}
+						terminalState={terminalState}
+						sessionSummary={createTestTaskSessionSummary({
+							taskId: "task-1",
+							agentId,
+							pid: null,
+							resumeSessionId: "saved",
+						})}
+						terminalProps={createTerminalProps()}
+					/>,
+				),
+			);
+		config.agents = [
+			createTestAgentDef("pi", { status: "upgrade_required", installed: false, detectedVersion: "99.0.0" }),
+		];
+		await render("codex");
+		expect(container.textContent).not.toContain("99.0.0");
+		await render("pi");
+		const status = container.querySelector('[role="status"]');
+		expect(status?.textContent).toContain("doesn’t support Pi 99.0.0");
+		const command = `npm install -g --ignore-scripts @earendil-works/pi-coding-agent@${RECOMMENDED_PI_VERSION}`;
+		expect(status?.querySelector("code")?.textContent).toBe(command);
+		await act(async () => status?.querySelector("button")?.click());
+		expect(copyToClipboard).toHaveBeenCalledExactlyOnceWith(command, "Install command");
+		expect(terminalState.onResumeSession).not.toHaveBeenCalled();
+		await act(async () =>
+			[...container.querySelectorAll("button")].find((button) => button.textContent === "Resume chat")?.click(),
+		);
+		expect(terminalState.onResumeSession).toHaveBeenCalledOnce();
+		config.agents = [createTestAgentDef("pi")];
+		await render("pi");
+		expect(container.textContent).toContain("Chat is not running");
+		expect(container.textContent).not.toContain("Copy command");
+		expect(agentMount).toHaveBeenCalledOnce();
 	});
 
 	it.each([false, true])(

@@ -14,6 +14,7 @@ import {
 	setCachedFileEditorTabs,
 } from "@/hooks/git/file-editor-cache";
 import { createFileEditorTab } from "@/hooks/git/file-editor-workspace";
+import { subscribeRuntimeConfigInvalidation } from "@/runtime/runtime-config-invalidation";
 import type { RuntimeTaskLifecycleResult } from "@/runtime/types";
 import { createTestProjectStateResponse } from "@/test-utils/task-session-factory";
 import { AUTHORITATIVE_REVISION_WAIT_TIMEOUT_MS } from "./task-lifecycle-operations";
@@ -400,6 +401,36 @@ describe("useTaskLifecycleOperations", () => {
 		expect(getTaskLifecycleOperationQueryMock).toHaveBeenCalledWith({ operationId });
 		expect(applyLifecycleProjectState).toHaveBeenCalledWith(recovered.state);
 		expect(notifyErrorMock).not.toHaveBeenCalled();
+	});
+
+	it("refreshes displayed agent availability after a failed resume", async () => {
+		const refresh = vi.fn();
+		const unsubscribe = subscribeRuntimeConfigInvalidation(refresh);
+		try {
+			const failed = createResult({
+				ok: false,
+				error: "Unsupported Pi version",
+				operation: {
+					...createResult().operation,
+					kind: "restart",
+					status: "failed",
+					outcomeCode: "session_start_failed",
+				},
+			});
+			executeTaskLifecycleMutateMock.mockResolvedValue(failed);
+			await act(async () => {
+				await requireSnapshot(latestSnapshot).executeTaskLifecycle({
+					kind: "restart",
+					taskId: "task-1",
+					taskCreatedAt: 1,
+					sessionInstanceId: "stopped",
+				});
+			});
+			expect(refresh).toHaveBeenCalledOnce();
+			expect(notifyErrorMock).toHaveBeenCalledWith(failed.error, undefined);
+		} finally {
+			unsubscribe();
+		}
 	});
 
 	it("hydrates authoritative failure state and shows one typed error", async () => {

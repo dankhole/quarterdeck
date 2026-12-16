@@ -912,7 +912,7 @@ describe("agent-registry", () => {
 		},
 	);
 
-	it.each(["1.6.1", "1.7.1", "1.8.1", "1.9.1", "1.9.0-rc.1", "1.9.0+custom"])(
+	it.each(["1.6.1", "1.7.1", "1.8.1", "1.9.1", "1.10.1", "1.10.0-rc.1", "1.10.0+custom"])(
 		"rejects untested Pi release %s",
 		async (version) => {
 			commandDiscoveryMocks.isBinaryAvailableOnPath.mockImplementation((binary: string) => binary === "pi");
@@ -933,7 +933,10 @@ describe("agent-registry", () => {
 			expect(resolved).toBeNull();
 			expect(pi?.status).toBe("upgrade_required");
 			expect(pi?.detectedVersion).toBe(version);
-			expect(pi?.statusMessage).toContain(`Detected Pi ${version}`);
+			const firstLine = pi?.statusMessage?.split("\n")[0];
+			expect(firstLine).toContain(`Detected Pi ${version}`);
+			expect(firstLine).toContain(`Use Pi ${RECOMMENDED_PI_VERSION}`);
+			expect(firstLine?.length).toBeLessThanOrEqual(150);
 			expect(pi?.statusMessage).toContain(`Supported Pi releases: ${SUPPORTED_PI_VERSIONS.join(", ")}.`);
 		},
 	);

@@ -3,6 +3,7 @@ import { notifyError, showAppToast } from "@/components/app-toaster";
 import { resolveTaskStartGeometry } from "@/hooks/board/task-session-geometry";
 import { guardFileEditorScopes, retireFileEditorScopes } from "@/hooks/git/file-editor-cache";
 import type { FlushProjectBoardCommandsResult } from "@/hooks/project/use-project-sync";
+import { invalidateRuntimeConfig } from "@/runtime/runtime-config-invalidation";
 import { getRuntimeTrpcClient } from "@/runtime/trpc-client";
 import type {
 	RuntimeProjectStateResponse,
@@ -269,6 +270,8 @@ export function useTaskLifecycleOperations({
 					if (result.ok && removesScope) retireFileEditorScopes(editorTarget);
 					applyLifecycleProjectState(result.state);
 					if (!result.ok) {
+						// Launch admission may have found a different agent version than the UI last saw.
+						if (result.operation.outcomeCode === "session_start_failed") invalidateRuntimeConfig();
 						notifyError(
 							getTaskLifecycleFailureMessage(result.operation.outcomeCode, result.error),
 							errorToastOptions(),

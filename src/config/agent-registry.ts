@@ -508,14 +508,14 @@ async function resolveClaudeAvailability(binary: string, timeoutMs?: number): Pr
 }
 
 async function resolvePiAvailability(binary: string, timeoutMs?: number): Promise<AgentAvailability> {
-	const installHint = `Supported Pi releases: ${SUPPORTED_PI_VERSIONS.join(", ")}. Install @earendil-works/pi-coding-agent@${RECOMMENDED_PI_VERSION}.`;
+	const installHint = `Use Pi ${RECOMMENDED_PI_VERSION} or check for a Quarterdeck update.\nSupported Pi releases: ${SUPPORTED_PI_VERSIONS.join(", ")}. Install @earendil-works/pi-coding-agent@${RECOMMENDED_PI_VERSION}.`;
 	const versionResult = await detectAgentVersion("pi", "Pi", binary, timeoutMs);
 	if (!versionResult.ok) {
 		if (versionResult.reason === "unsupported_version") {
 			return {
 				installed: false,
 				status: "upgrade_required",
-				statusMessage: `Detected Pi on PATH, but Quarterdeck could not determine its version. ${installHint}`,
+				statusMessage: `Quarterdeck could not determine the installed Pi version. ${installHint}`,
 				reason: "unsupported_version",
 				transient: false,
 				detectedVersion: null,
@@ -537,7 +537,7 @@ async function resolvePiAvailability(binary: string, timeoutMs?: number): Promis
 		return {
 			installed: false,
 			status: "upgrade_required",
-			statusMessage: `Detected Pi ${versionResult.version}, which this Quarterdeck release has not validated. ${installHint}`,
+			statusMessage: `Detected Pi ${versionResult.version}, which this Quarterdeck release does not support. ${installHint}`,
 			reason: "unsupported_version",
 			transient: false,
 			detectedVersion: versionResult.version,
