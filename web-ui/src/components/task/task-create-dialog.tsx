@@ -133,7 +133,7 @@ export function TaskCreateDialog({
 	requireExplicitBaseRef?: boolean;
 }): ReactElement {
 	const classic = useClassicStyle();
-	const groupClass = classic ? CLASSIC_GROUP : "kb-task-options grid min-w-0 shrink-0 gap-2";
+	const groupClass = classic ? CLASSIC_GROUP : "kb-task-options grid min-w-0 shrink-0 gap-x-2 gap-y-3";
 	const headingClass = classic
 		? "kb-meta-text text-[11.5px] font-medium uppercase tracking-[0.04em]"
 		: "col-span-full text-sm font-semibold text-text-primary";
@@ -205,16 +205,16 @@ export function TaskCreateDialog({
 				title={dialogTitle}
 				icon={<PencilLine size={14} />}
 				variant={classic ? "divided" : "plain"}
-				className={classic ? undefined : "px-3 pt-3 sm:px-[18px]"}
+				className={classic ? undefined : "px-3 pt-4 sm:px-[18px]"}
 			/>
 			<DialogBody
 				className={cn(
 					"flex flex-col px-3 sm:px-[18px]",
-					classic ? "gap-3 pt-4 pb-1.5" : "@container/task-create gap-5 pt-1 pb-5",
+					classic ? "gap-3 pt-4 pb-1.5" : "@container/task-create gap-6 pt-2 pb-6",
 				)}
 			>
 				{mode === "single" ? (
-					<div className="flex flex-1 flex-col">
+					<div className="flex flex-auto flex-col min-[1000px]:basis-[290px]">
 						<TaskPromptComposer
 							key={composerResetKey}
 							value={prompt}
@@ -423,7 +423,7 @@ export function TaskCreateDialog({
 				</section>
 			</DialogBody>
 			<div ref={setDropdownPortalContainer} />
-			<DialogFooter className="px-3 sm:px-[18px]">
+			<DialogFooter className={cn("px-3 sm:px-[18px]", !classic && "py-4")}>
 				<label
 					htmlFor={createMoreId}
 					className="mr-auto flex items-center gap-2.5 text-[13.5px] text-text-primary cursor-pointer select-none max-[419px]:basis-full"

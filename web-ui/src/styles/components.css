@@ -173,6 +173,10 @@
 .kb-task-options {
 	--color-field: color-mix(in srgb, var(--color-surface-3) 55%, var(--color-dialog));
 	--color-border-bright: color-mix(in srgb, var(--color-border) 45%, var(--color-field));
+
+	button[aria-haspopup] {
+		min-height: 36px;
+	}
 }
 
 :root:not([data-ui-style="classic"]) .kb-prompt-composer {

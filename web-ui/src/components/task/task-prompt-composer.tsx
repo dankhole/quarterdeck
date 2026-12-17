@@ -378,7 +378,8 @@ export function TaskPromptComposer({
 				className={cn(
 					"relative",
 					fillHeight && "flex flex-1 flex-col",
-					fillHeight && (hasToolbar ? "min-h-[156px] min-[1000px]:min-h-[248px]" : "min-h-48"),
+					// The dialog sets the preferred composer size. Keep a usable editor when space is tight.
+					fillHeight && (hasToolbar ? "min-h-[156px]" : "min-h-48"),
 				)}
 				onDrop={handleDrop}
 				onDragOver={handleDragOver}
