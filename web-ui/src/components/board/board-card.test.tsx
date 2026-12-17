@@ -582,6 +582,61 @@ describe("BoardCard", () => {
 		expect(onMoveToTrash).toHaveBeenCalledWith("task-1");
 	});
 
+	it.each([
+		{ name: "saved prompt", summary: undefined, label: "Start task", starts: true },
+		{
+			name: "failed first launch",
+			summary: createTestTaskSessionSummary({ state: "awaiting_review", reviewReason: "error" }),
+			label: "Restart",
+			starts: true,
+		},
+		{
+			name: "stopped chat",
+			summary: createSummary("idle", { pid: null, resumeSessionId: "saved-chat" }),
+			label: "Restart agent session",
+			starts: false,
+		},
+	])(
+		"offers one keyboard-accessible sidebar action for a $name without opening the card",
+		async ({ summary, label, starts }) => {
+			vi.useFakeTimers();
+			try {
+				const onStart = vi.fn();
+				const onRestartSession = vi.fn();
+				const onClick = vi.fn();
+				await act(async () => {
+					root.render(
+						<Providers>
+							<BoardCard
+								card={createCard()}
+								columnId="review"
+								layout="sidebar"
+								sessionSummary={summary}
+								onStart={onStart}
+								onRestartSession={onRestartSession}
+								onClick={onClick}
+							/>
+						</Providers>,
+					);
+				});
+				await act(async () => vi.advanceTimersByTimeAsync(1_000));
+				const buttons = container.querySelectorAll<HTMLButtonElement>("[data-board-card-footer] button");
+				expect(buttons).toHaveLength(1);
+				const action = buttons[0]!;
+				expect(action.getAttribute("aria-label")).toBe(label);
+				expect(action.textContent).toBe("");
+				await act(async () => action.focus());
+				expect(document.activeElement).toBe(action);
+				await act(async () => action.click());
+				expect(starts ? onStart : onRestartSession).toHaveBeenCalledExactlyOnceWith("task-1");
+				expect(starts ? onRestartSession : onStart).not.toHaveBeenCalled();
+				expect(onClick).not.toHaveBeenCalled();
+			} finally {
+				vi.useRealTimers();
+			}
+		},
+	);
+
 	it.each([true, false])("keeps editing first and Trash last in the footer (rich=%s)", async (rich) => {
 		const onRestartSession = vi.fn();
 		await act(async () => {
@@ -603,11 +658,12 @@ describe("BoardCard", () => {
 		const rail = container.querySelector("[data-board-card-footer] [data-board-card-action-rail]")!;
 		expect(rail.closest("[data-board-card-header], button")).toBeNull();
 		const labels = Array.from(rail.querySelectorAll("button"), (action) => action.getAttribute("aria-label"));
-		expect(labels).toEqual(
-			rich
-				? ["Edit title", "Pin task to top", "Force restart agent session", "Force move task to trash"]
-				: ["Edit title", "Pin task to top", "Force move task to trash"],
-		);
+		expect(labels).toEqual([
+			"Edit title",
+			"Pin task to top",
+			"Force restart agent session",
+			"Force move task to trash",
+		]);
 		for (const label of labels) {
 			const action = rail.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
 			expect(action.tabIndex).toBe(0);
@@ -617,8 +673,7 @@ describe("BoardCard", () => {
 		await act(async () =>
 			rail.querySelector<HTMLButtonElement>('button[aria-label="Force restart agent session"]')?.click(),
 		);
-		if (rich) expect(onRestartSession).toHaveBeenCalledExactlyOnceWith("task-1");
-		else expect(onRestartSession).not.toHaveBeenCalled();
+		expect(onRestartSession).toHaveBeenCalledExactlyOnceWith("task-1");
 	});
 
 	it("keeps the full compact title width when the footer actions receive focus", async () => {

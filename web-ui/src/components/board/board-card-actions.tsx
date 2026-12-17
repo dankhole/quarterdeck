@@ -194,7 +194,7 @@ export function BoardCardActions({
 					onClick={() => onTogglePin(id)}
 				/>
 			)}
-			{!compact && restartAction}
+			{restartAction}
 			{startAction}
 			{!isTrash && (onMoveToTrash || isMoveToTrashLoading) && (
 				<TaskAction

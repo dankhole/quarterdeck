@@ -192,6 +192,8 @@ Press **Cmd+Shift+J** on macOS or **Ctrl+Shift+J** on Windows to jump to the lon
 
    Cards show task state, latest agent activity, review readiness, permission/input needs, and Git change indicators. Opening a card shows the saved prompt or its agent terminal. **Resume chat** continues an existing session without sending the original prompt again.
 
+   In **Tasks**, hover over a card or focus it with the keyboard. Use **Start task** for a saved prompt or **Restart session** for an existing chat. **Force restart session** interrupts the current run before reopening the chat. Failed tasks keep their retry arrow visible even when you move away.
+
    The Board saves up to 800 characters of each new completed reply for previews, with a total budget of 2,000 characters per task. Narrow cards show fewer lines. Older previews stay as saved. Restart existing Pi sessions after upgrading to use the longer previews.
 
    With the terminal focused, **Ctrl+A** on Windows or **Command+A** on macOS selects the terminal buffer, not just the agent’s draft. **Ctrl+Shift+A** on Windows sends the terminal’s original Ctrl+A input, which moves the cursor to the start of the line in Pi.

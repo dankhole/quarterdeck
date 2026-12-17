@@ -223,7 +223,7 @@ export const BoardCard = memo(function BoardCard({
 	};
 	const failed = status.visual === "failed";
 	const startAction = !readOnly && !failed && canStart && actions.onStart && (
-		<StartTaskAction cardId={card.id} onStart={actions.onStart} iconOnly={classic} />
+		<StartTaskAction cardId={card.id} onStart={actions.onStart} iconOnly={classic || compactActions} />
 	);
 	const canRestart = isSessionRestartable || !isSessionDead;
 	// Retry a failed first launch through Start; never ask Restart to resume a chat that did not exist.
@@ -253,7 +253,7 @@ export const BoardCard = memo(function BoardCard({
 			onEditTitle={onUpdateTitle && openTitleEditor}
 			onEditPrompt={canStart ? actions.onEdit : undefined}
 			restartAction={restartAction}
-			startAction={classic && !isTrashCard && startAction}
+			startAction={(classic || compactActions) && startAction}
 		/>
 	);
 	const integrationSummary = (card.pullRequestLink || card.jiraLink) && (
