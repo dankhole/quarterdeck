@@ -32,7 +32,7 @@ describe("InlineTitleEditor", () => {
 		}
 	});
 
-	function renderEditor(props: { onRegenerate?: (taskId: string) => void }): void {
+	function renderEditor(props: Partial<React.ComponentProps<typeof InlineTitleEditor>>): void {
 		act(() => {
 			root.render(
 				<TooltipProvider>
@@ -79,5 +79,39 @@ describe("InlineTitleEditor", () => {
 			button.click();
 		});
 		expect(onRegenerate).toHaveBeenCalledWith("task-1");
+	});
+
+	it("keeps the editor open when focus moves to the generate button", () => {
+		const onRegenerate = vi.fn();
+		const onClose = vi.fn();
+		const onSave = vi.fn();
+		renderEditor({ onRegenerate, onClose, onSave });
+		const input = container.querySelector<HTMLInputElement>("input")!;
+		const button = container.querySelector<HTMLButtonElement>("button[aria-label='Auto-generate title']")!;
+		act(() => {
+			input.focus();
+			button.focus();
+		});
+		expect(document.activeElement).toBe(button);
+		expect(onClose).not.toHaveBeenCalled();
+		act(() => button.click());
+		expect(onRegenerate).toHaveBeenCalledExactlyOnceWith("task-1");
+		expect(onClose).toHaveBeenCalledTimes(1);
+		expect(onSave).not.toHaveBeenCalled();
+	});
+
+	it("still handles leaving the editor after an abandoned generate click", () => {
+		const onRegenerate = vi.fn();
+		const onClose = vi.fn();
+		renderEditor({ onRegenerate, onClose });
+		const input = container.querySelector<HTMLInputElement>("input")!;
+		const button = container.querySelector<HTMLButtonElement>("button[aria-label='Auto-generate title']")!;
+		act(() => {
+			input.focus();
+			button.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+			input.blur();
+		});
+		expect(onClose).toHaveBeenCalledTimes(1);
+		expect(onRegenerate).not.toHaveBeenCalled();
 	});
 });

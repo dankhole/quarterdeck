@@ -320,7 +320,14 @@ export const projectRouter = t.router({
 		}),
 	regenerateTaskTitle: projectProcedure
 		.input(z.object({ taskId: z.string() }))
-		.output(z.object({ ok: z.boolean(), title: z.string().nullable(), error: z.string().optional() }))
+		.output(
+			z.object({
+				ok: z.boolean(),
+				title: z.string().nullable(),
+				error: z.string().optional(),
+				unchanged: z.literal(true).optional(),
+			}),
+		)
 		.mutation(async ({ ctx, input }) => await ctx.projectApi.regenerateTaskTitle(ctx.projectScope, input.taskId)),
 	updateTaskTitle: projectProcedure
 		.input(z.object({ taskId: z.string(), title: z.string().min(1).max(200) }))

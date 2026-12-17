@@ -24,22 +24,17 @@ export function InlineTitleEditor({
 }: InlineTitleEditorProps): React.ReactElement {
 	const [value, setValue] = useState(currentTitle || "");
 	const inputRef = useRef<HTMLInputElement | null>(null);
-	const isClickingGenerateRef = useRef(false);
 
 	// Auto-focus and select on mount.
 	useEffect(() => {
-		requestAnimationFrame(() => {
+		const frame = requestAnimationFrame(() => {
 			inputRef.current?.focus();
 			inputRef.current?.select();
 		});
+		return () => cancelAnimationFrame(frame);
 	}, []);
 
 	const submit = useCallback(() => {
-		// Skip save when the user is clicking the auto-generate button — that mouseDown
-		// sets the ref so blur doesn't race with the generate action.
-		if (isClickingGenerateRef.current) {
-			return;
-		}
 		const trimmed = value.trim();
 		if (trimmed && trimmed !== (currentTitle || "")) {
 			onSave(cardId, trimmed);
@@ -48,8 +43,8 @@ export function InlineTitleEditor({
 	}, [cardId, currentTitle, value, onSave, onClose]);
 
 	const handleKeyDown = useCallback(
-		(event: ReactKeyboardEvent<HTMLInputElement>) => {
-			if (event.key === "Enter") {
+		(event: ReactKeyboardEvent<HTMLDivElement>) => {
+			if (event.key === "Enter" && event.target === inputRef.current) {
 				event.preventDefault();
 				submit();
 			} else if (event.key === "Escape") {
@@ -73,6 +68,11 @@ export function InlineTitleEditor({
 				}
 			}}
 			onClick={stopEvent}
+			onKeyDown={handleKeyDown}
+			onBlur={(event) => {
+				// Moving focus to the generate button is still editing, not a manual save.
+				if (!event.currentTarget.contains(event.relatedTarget)) submit();
+			}}
 		>
 			<input
 				ref={inputRef}
@@ -80,8 +80,6 @@ export function InlineTitleEditor({
 				type="text"
 				value={value}
 				onChange={(event) => setValue(event.target.value)}
-				onKeyDown={handleKeyDown}
-				onBlur={submit}
 				className="flex-1 min-w-0 rounded border border-border-focus bg-surface-0 px-1.5 py-0.5 text-sm text-text-primary outline-none"
 				placeholder="Task title…"
 			/>
@@ -92,14 +90,8 @@ export function InlineTitleEditor({
 						variant="ghost"
 						size="sm"
 						aria-label="Auto-generate title"
-						onMouseDown={(event) => {
-							stopEvent(event);
-							// Flag so the input's onBlur skips the save — we're about to regenerate.
-							isClickingGenerateRef.current = true;
-						}}
 						onClick={(event) => {
 							stopEvent(event);
-							isClickingGenerateRef.current = false;
 							onClose();
 							onRegenerate(cardId);
 						}}
