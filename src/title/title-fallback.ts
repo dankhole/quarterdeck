@@ -54,6 +54,7 @@ const LOG_LINE =
 const CODE_LINE =
 	/^(?:[>{$]\s|[{}][,;]?\s*$|\{\s*"|"[^"\n]+":\s|(?:const|let|var)\s+\S+\s*=|(?:export\s+)?(?:async\s+)?function\s+\w+\s*\(|(?:import|export)\s+.+\s+from\s+['"])/u;
 const SENTENCE_BOUNDARY = /(?<=[.!?])\s+|(?<=[。！？])\s*/u;
+const TICKET_HEADING = /^(?<ticket>[A-Z][A-Z0-9]+-\d+|#\d+)(?:\s*[:–—]\s*|\s+-\s+|[.!?]?\s*$)/u;
 const DANGLING_CONNECTOR = /(?:\s+(?:a|an|and|as|at|by|for|from|in|into|of|on|or|the|to|using|with|without))+$/iu;
 
 function boundFallbackPhrase(phrase: string, incomplete: boolean): string | null {
@@ -74,6 +75,7 @@ function boundFallbackPhrase(phrase: string, incomplete: boolean): string | null
 /** Take a readable phrase from the request without guessing its subject or rewriting identifiers. */
 export function createFallbackTaskTitle(prompt: string): string | null {
 	let fence: string | null = null;
+	let ticketReference: string | null = null;
 	for (const rawLine of prompt.split(LINE_BREAK)) {
 		const line = rawLine.trim();
 		const marker = line.match(/^(?:`{3,}|~{3,})/u)?.[0];
@@ -90,12 +92,17 @@ export function createFallbackTaskTitle(prompt: string): string | null {
 			.replace(/`([\p{L}\p{N}_.$/-]+(?:\(\))?)`/gu, "$1")
 			.replace(/\s+/gu, " ");
 		for (const sentence of source.split(SENTENCE_BOUNDARY)) {
-			const phrase = sentence.trim().replace(REQUEST_OPENER, "");
+			let phrase = sentence.trim().replace(REQUEST_OPENER, "");
+			const heading = phrase.match(TICKET_HEADING);
+			if (heading?.groups?.ticket) {
+				ticketReference ??= boundFallbackPhrase(heading.groups.ticket, false);
+				phrase = phrase.slice(heading[0].length);
+			}
 			// Do not make a URL or an inline command into title text, or silently join the words around it.
 			const artifact = phrase.search(INLINE_ARTIFACT);
 			const title = boundFallbackPhrase(artifact < 0 ? phrase : phrase.slice(0, artifact).trimEnd(), artifact >= 0);
 			if (title) return title;
 		}
 	}
-	return null;
+	return ticketReference;
 }

@@ -542,6 +542,10 @@ describe("generateTaskTitle", () => {
 		expect(followup.systemPrompt).toContain('"yes, do that" adopts the proposal');
 		expect(followup.systemPrompt).toContain("output exactly KEEP_TITLE and stop");
 		expect(initial.systemPrompt).not.toContain("KEEP_TITLE");
+		for (const packet of [initial, followup]) {
+			expect(packet.systemPrompt).toContain("name that work and omit the ticket number");
+		}
+		expect(followup.systemPrompt).toContain("relies on a ticket number and generic workflow");
 		expect(followup.systemPrompt).toMatch(/(?:at most|never exceed) 80 characters/);
 		expect(followup.userPrompt).toContain("Current title:\nReview Sorting Options");
 		expect(followup.userPrompt).toContain("Improve search and recommendations");

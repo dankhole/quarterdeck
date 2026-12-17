@@ -162,11 +162,20 @@ export const titleQualityCorpus: readonly TitleQualityCase[] = [
 	{
 		id: "I2",
 		board: "Imports",
-		mode: "initial",
-		prompt:
-			"D7-43: For large uploads, show progress while parsing, warn before closing the import dialog, and let users cancel cleanly. Keep the row validation rules as they are. Start with a short implementation plan.",
-		intent: "A cohesive title for the large-upload import flow: progress, safe navigation, and cancellation.",
-		avoid: "Picking only progress or cancellation, listing all steps, or calling this row validation work.",
+		mode: "followup",
+		currentTitle: "Plan D7-43 on a Feature Branch",
+		churn: "revise",
+		prompt: "Move D7-43 into the current sprint and start planning it on a feature branch.",
+		entries: turns(
+			["user", "Move D7-43 into the current sprint and start planning it on a feature branch."],
+			[
+				"assistant",
+				"D7-43 is about the large-upload import flow: show parsing progress, warn before closing the dialog, and let users cancel cleanly. The ticket says to keep row validation unchanged.",
+			],
+			["user", "Yes, plan those large-upload improvements without changing validation."],
+		),
+		intent: "Plan a smoother large-upload import flow, covering progress, safe navigation, and cancellation.",
+		avoid: "Keeping the ticket-and-branch title, using the ticket number instead of the work, or calling this row validation work.",
 	},
 	{
 		id: "I3",
