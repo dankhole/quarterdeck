@@ -12,6 +12,10 @@ import {
 
 const FIELD_LABEL = cn(DIALOG_FIELD_LABEL_CLASS, "mb-1 font-medium");
 
+// Reserve room for provider-qualified names. Stack only when the model and level no longer fit together.
+export const TASK_OPTION_GRID =
+	"grid grid-cols-2 gap-2 @max-[480px]/task-create:grid-cols-1 @[480px]/task-create:grid-cols-[minmax(21rem,2fr)_minmax(0,1fr)]";
+
 export interface TaskOptionChoice {
 	value: string;
 	label: string;
@@ -52,6 +56,7 @@ export function TaskOptionSelector({
 					disabled={disabled}
 					portalContainer={portalContainer}
 					placeholder="Search models…"
+					dropdownClassName="min-w-[min(24rem,var(--radix-popover-content-available-width))]"
 					buttonClassName={cn(DIALOG_SELECT_BUTTON_CLASS, "font-medium")}
 					iconSize={12}
 					showSelectedIndicator

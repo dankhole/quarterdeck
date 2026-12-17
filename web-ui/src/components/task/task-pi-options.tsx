@@ -1,7 +1,7 @@
 import { PI_THINKING_LEVELS, runtimePiOptionsSchema } from "@runtime-contract";
 import { type ReactElement, useEffect, useState } from "react";
 
-import { TaskOptionSelector } from "@/components/task/task-option-selector";
+import { TASK_OPTION_GRID, TaskOptionSelector } from "@/components/task/task-option-selector";
 import { getRuntimeTrpcClient } from "@/runtime/trpc-client";
 import type { RuntimePiOptions } from "@/runtime/types";
 
@@ -75,7 +75,7 @@ export function TaskPiOptions({ projectId, value, onValueChange, portalContainer
 	const resolvedPortalContainer = portalContainer ?? localPortalContainer;
 	return (
 		<div ref={setLocalPortalContainer} className="space-y-2">
-			<div className="grid grid-cols-2 gap-2">
+			<div className={TASK_OPTION_GRID}>
 				<TaskOptionSelector
 					label="Starting model"
 					searchable

@@ -1,6 +1,6 @@
 import { type ReactElement, useCallback, useState } from "react";
 
-import { TaskOptionSelector } from "@/components/task/task-option-selector";
+import { TASK_OPTION_GRID, TaskOptionSelector } from "@/components/task/task-option-selector";
 import { getRuntimeTrpcClient } from "@/runtime/trpc-client";
 import type { RuntimeCodexOptions } from "@/runtime/types";
 import { useTrpcQuery } from "@/runtime/use-trpc-query";
@@ -28,7 +28,7 @@ export function TaskCodexOptions({
 
 	return (
 		<div ref={setLocalPortalContainer} className="space-y-2">
-			<div className="grid grid-cols-2 gap-2">
+			<div className={TASK_OPTION_GRID}>
 				<TaskOptionSelector
 					label="Starting model"
 					value={value?.model ?? ""}

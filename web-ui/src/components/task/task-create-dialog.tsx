@@ -265,7 +265,7 @@ export function TaskCreateDialog({
 
 				<section
 					aria-labelledby={agentHeadingId}
-					className={cn(groupClass, !classic && "@[640px]/task-create:grid-cols-[1fr_2fr]")}
+					className={cn(groupClass, !classic && "@[640px]/task-create:grid-cols-[1fr_3fr]")}
 				>
 					<h3 id={agentHeadingId} className={headingClass}>
 						Agent
