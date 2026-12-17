@@ -1,16 +1,12 @@
-import { type Comment, invalid, type Read, sameLogin } from "./model.js";
+import { type Comment, type Discussion, invalid, type Read, sameLogin } from "./model.js";
 
 const ACKNOWLEDGMENT = /^(?:(?:thanks|thank you|lgtm|resolved)[.!\s]*$|not in this pr\b)/i;
 
 export function analyzeDiscussion(
 	comments: readonly Comment[],
 	username: string,
-): Read<{
-	awaitingYou: number;
-	awaitingOthers: number;
-	actionableReplies: Comment[];
-	visible: Comment[];
-}> {
+	{ includeIncomingAcknowledgments = false } = {},
+): Read<Discussion> {
 	const nodes = new Map(comments.map((comment) => [comment.id, comment]));
 	if (nodes.size !== comments.length) return invalid("Discussion returned repeated comments.");
 	const children = new Map<string, Comment[]>();
@@ -54,12 +50,11 @@ export function analyzeDiscussion(
 			if (entry.closed || entry.deleted || comment.threaded === false) continue;
 			const mine = sameLogin(comment.author, username);
 			const below = descendants.get(comment.id);
-			if (!ACKNOWLEDGMENT.test(comment.text.trim())) {
-				if (mine && !below?.other) needsOthers = true;
-				if (!mine && mineAbove && !below?.mine) {
-					needsYou = true;
-					actionableReplies.push(comment);
-				}
+			const acknowledgment = ACKNOWLEDGMENT.test(comment.text.trim());
+			if (mine && !below?.other && !acknowledgment) needsOthers = true;
+			if (!mine && mineAbove && !below?.mine && (!acknowledgment || includeIncomingAcknowledgments)) {
+				needsYou = true;
+				actionableReplies.push(comment);
 			}
 			if (comment.parentId) {
 				const parent = descendants.get(comment.parentId) ?? { mine: false, other: false };

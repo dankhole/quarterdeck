@@ -74,8 +74,10 @@ export function TextArea({
 	placeholder,
 	readOnly,
 	maxLength,
-}: Omit<TextProps, "type" | "disabled" | "description"> & { readOnly?: boolean }) {
+	description,
+}: Omit<TextProps, "type" | "disabled"> & { readOnly?: boolean }) {
 	const id = useId();
+	const descriptionId = description ? `${id}-description` : undefined;
 	return (
 		<Field id={id} label={label}>
 			<textarea
@@ -86,9 +88,15 @@ export function TextArea({
 				readOnly={readOnly}
 				maxLength={maxLength}
 				spellCheck={false}
+				aria-describedby={descriptionId}
 				className={cn(DIALOG_INPUT_CLASS, "h-auto min-h-20 py-2")}
 				onChange={(e) => onChange(e.target.value)}
 			/>
+			{description && (
+				<p id={descriptionId} className={helpText}>
+					{description}
+				</p>
+			)}
 		</Field>
 	);
 }

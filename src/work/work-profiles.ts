@@ -105,6 +105,23 @@ export function normalizeWorkProfile(value: WorkProfileSettings, prior?: WorkPro
 	}
 	for (const repository of profile.watch.pullRequests.repositories)
 		repository.hostId = newIds.get(repository.hostId) ?? repository.hostId;
+	const policyHosts = new Set<string>();
+	for (const policy of profile.watch.pullRequests.reviewPolicies ?? []) {
+		policy.hostId = newIds.get(policy.hostId) ?? policy.hostId;
+		const host = profile.connections.gitHosts.find((entry) => entry.id === policy.hostId);
+		if (host?.provider !== "bitbucket_server")
+			throw new WorkError("BAD_REQUEST", "Choose a configured Bitbucket host for each review policy.");
+		if (policyHosts.has(policy.hostId))
+			throw new WorkError("BAD_REQUEST", "Set at most one review policy per Bitbucket host.");
+		const previousHost = prior?.connections.gitHosts.find((entry) => entry.id === policy.hostId);
+		if (
+			!policy.codeOwnersBot ||
+			!policy.codeOwnersRepositories.length ||
+			(previousHost && (host.baseUrl !== previousHost.baseUrl || host.username !== previousHost.username))
+		)
+			delete policy.trustCodeOwnersFallback;
+		policyHosts.add(policy.hostId);
+	}
 	if (profile.connections.jira) profile.connections.jira.baseUrl = base(profile.connections.jira.baseUrl);
 	if (profile.connections.slack) profile.connections.slack.workspaceUrl = base(profile.connections.slack.workspaceUrl);
 	const jenkinsIds = new Set<string>();
@@ -131,6 +148,28 @@ export function normalizeWorkProfile(value: WorkProfileSettings, prior?: WorkPro
 		else delete profile.connections.outlook.verifiedAccountId;
 	}
 	return profile;
+}
+
+/** Project routing and automatic review settings do not affect the source's scan or decisions. */
+export function pullRequestWatchChanges(old: WorkProfileSettings, profile: WorkProfileSettings) {
+	const before = old.watch.pullRequests;
+	const after = profile.watch.pullRequests;
+	const reviewChanged = new Set(
+		profile.connections.gitHosts
+			.filter(({ id }) => {
+				const prior = before.reviewPolicies?.find((entry) => entry.hostId === id);
+				const next = after.reviewPolicies?.find((entry) => entry.hostId === id);
+				return JSON.stringify(prior) !== JSON.stringify(next);
+			})
+			.map(({ id }) => id),
+	);
+	const scope = (watch: typeof before) =>
+		watch.repositories.map(({ hostId, namespace, repo }) => [hostId, namespace, repo]);
+	const resetPulls =
+		reviewChanged.size > 0 ||
+		before.includeDrafts !== after.includeDrafts ||
+		JSON.stringify(scope(before)) !== JSON.stringify(scope(after));
+	return { reviewChanged, resetPulls };
 }
 
 export function exportWorkProfile(profile: WorkProfileSettings): WorkProfileTemplate {
@@ -162,5 +201,10 @@ export function exportWorkProfile(profile: WorkProfileSettings): WorkProfileTemp
 	for (const template of settings.templates) template.projectId = null;
 	settings.rules = settings.rules.filter((rule) => !["mute_person", "author", "sender"].includes(rule.kind));
 	settings.watch.pullRequests.autoReviewAuthors = [];
+	for (const policy of settings.watch.pullRequests.reviewPolicies ?? []) {
+		policy.deploymentAuthors = [];
+		policy.codeOwnersBot = "";
+		delete policy.trustCodeOwnersFallback;
+	}
 	return { format: "quarterdeck-work-profile-template", version: 1, name: profile.name, settings };
 }

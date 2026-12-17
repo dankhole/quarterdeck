@@ -1,6 +1,7 @@
 import {
 	type WorkConnections,
 	type WorkCredentialSlot,
+	type WorkGitHostConnection,
 	type WorkProfileSettings,
 	workProfileSettingsSchema,
 } from "@runtime-contract";
@@ -8,6 +9,7 @@ import {
 	isIntegrationAuthUrlAllowed,
 	normalizeIntegrationBaseUrl,
 } from "../../../../src/integrations/host-normalization.js";
+import { validateReviewPolicyDraft } from "./review-policy-form";
 
 const cleanList = (values: string[]) => [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 
@@ -87,9 +89,25 @@ export function validateWorkProfile(draft: WorkProfileSettings): { profile: Work
 		if (!pagerduty.email) return { error: "Connections: enter your PagerDuty login email." };
 	}
 	for (const host of jenkins) host.commitAuthors = cleanList(host.commitAuthors);
-	for (const repository of input.watch.pullRequests.repositories) {
+	const { pullRequests } = input.watch;
+	for (const repository of pullRequests.repositories) {
 		if (!gitHosts.some((host) => host.id === repository.hostId))
 			return { error: "What to watch: choose a configured Git host for every tracked repository." };
+	}
+	const policies = pullRequests.reviewPolicies ?? [];
+	const policyHosts = new Set<string>();
+	for (const [index, draftPolicy] of policies.entries()) {
+		const hostIndex = gitHosts.findIndex(
+			(host) => host.id === draftPolicy.hostId && host.provider === "bitbucket_server",
+		);
+		if (hostIndex === -1)
+			return { error: "What to watch: each review policy must belong to a configured Bitbucket host." };
+		if (policyHosts.has(draftPolicy.hostId))
+			return { error: "What to watch: use only one review policy per Bitbucket host." };
+		policyHosts.add(draftPolicy.hostId);
+		const result = validateReviewPolicyDraft(draftPolicy);
+		if ("error" in result) return { error: `Review policy for Git host ${hostIndex + 1} — ${result.error}` };
+		policies[index] = result.policy;
 	}
 	for (const board of input.watch.jira.boards) {
 		if (board.kind === "board" && board.boardId === null)
@@ -99,7 +117,7 @@ export function validateWorkProfile(draft: WorkProfileSettings): { profile: Work
 	}
 	for (const route of input.watch.jira.routes) route.jiraProjectKey = route.jiraProjectKey.trim().toUpperCase();
 	for (const group of input.watch.slack.channelGroups) group.channelIds = cleanList(group.channelIds);
-	input.watch.pullRequests.autoReviewAuthors = cleanList(input.watch.pullRequests.autoReviewAuthors);
+	pullRequests.autoReviewAuthors = cleanList(pullRequests.autoReviewAuthors);
 	const {
 		jenkins: jenkinsWatch,
 		pagerduty: pagerdutyWatch,
@@ -139,6 +157,11 @@ export function validateWorkProfile(draft: WorkProfileSettings): { profile: Work
 	return {
 		error: `Check ${fieldLabels[field] ?? "the profile fields"}. ${issue?.message ?? "Some values are invalid."}`,
 	};
+}
+
+export function gitHostSettingsLabel(host: WorkGitHostConnection, index: number): string {
+	const url = normalizeIntegrationBaseUrl(host.baseUrl)?.baseUrl;
+	return `Git host ${index + 1}${url ? ` · ${url}` : ""}`;
 }
 
 const normalizedBaseUrl = (value: string) => normalizeIntegrationBaseUrl(value)?.baseUrl ?? value;

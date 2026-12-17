@@ -83,7 +83,11 @@ export class HostReader {
 
 	async request(
 		path: string,
-		options: { graphql?: { query: string; variables: Record<string, unknown> }; repositoryList?: boolean } = {},
+		options: {
+			graphql?: { query: string; variables: Record<string, unknown> };
+			repositoryList?: boolean;
+			accept?: string;
+		} = {},
 	): Promise<Read<Response> & { status?: number }> {
 		const { graphql } = options;
 		if (this.#stopped) return { ok: false, failure: this.#stopped };
@@ -93,7 +97,9 @@ export class HostReader {
 			url: `${graphql ? this.bases.graphql : this.bases.rest}${path}`,
 			headers: {
 				Authorization: `Bearer ${this.secret}`,
-				Accept: this.connection.provider === "github" ? "application/vnd.github+json" : "application/json",
+				Accept:
+					options.accept ??
+					(this.connection.provider === "github" ? "application/vnd.github+json" : "application/json"),
 			},
 			body: graphql,
 			signal: this.context.signal,

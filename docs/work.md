@@ -44,7 +44,7 @@ The first item can appear as a preview without being marked read. Opening the qu
 | --- | --- |
 | **Needs you** | Direct questions, review requests, and things blocking your PRs. |
 | **Messages** | Slack conversations and Outlook mail that matches your rules or is flagged. |
-| **Pull requests** | Needs my review, My pull requests, Waiting for replies, Needs verification, Tracked, Recently closed. |
+| **Pull requests** | Needs my review, My pull requests, Waiting for replies, Needs verification, Tracked, Excluded, Recently closed. Filter by repository without changing what Work watches. |
 | **Jira** | Your boards and filters, in board column order. |
 | **Builds** | Watched Jenkins builds, with failed stages or tests and a console tail when available. |
 | **Alerts** | PagerDuty incidents and on-call shifts, plus Datadog monitor alerts. |
@@ -55,6 +55,32 @@ The first item can appear as a preview without being marked read. Opening the qu
 Source tabs only appear when the profile has a corresponding connection and, for Outlook, that feed is enabled. Select an item to see why it is here, its content, AI notes, proposed actions, and linked tasks. Each source shows when it was last checked and what to do if a check failed, for example "connect to the VPN" or "credentials rejected". An unreachable source never looks like an empty inbox.
 
 Keyboard: `j`/`k` move through the list; in an open item, `e` marks it done, `s` snoozes, `t` starts a task, `o` opens it in the source app.
+
+## Find Bitbucket pull requests you can help review
+
+By default, **Needs my review** shows PRs where you're a reviewer and haven't approved the current commit. To include PRs where you weren't assigned, open **Settings → Work → What to watch → Pull requests**, select the Bitbucket host, enable its review policy and choose **My approval could help**. Save the profile and refresh Work. GitHub and hosts without a policy keep their existing behavior.
+
+Work checks each watched repository. An unrestricted missing approval or a requirement naming you can put a PR in **Needs my review** even if builds or tasks still block the merge. A requirement naming only somebody else, an ambiguous group rule or incomplete evidence goes to **Needs verification**. **Waiting for replies** shows discussions where you're waiting on someone else, even if you weren't assigned as a reviewer. A reply to you takes priority over another unanswered thread. With a policy enabled, the main PR list puts waiting items last.
+
+- **Excluded** explains why a PR is outside your review queue. The default policy excludes your own PRs, drafts, approvals you've already given on this commit, satisfied requirements and do-not-merge titles. Your own PRs can still appear in **My pull requests** with their blockers. This is separate from hiding an item with a noise rule.
+- **Automatic first-pass reviews** still require the repository and AI opt-ins. On hosts with a policy, only PRs in **Needs my review** qualify. Excluded and unverified PRs don't trigger automatic suggestions. Automatic reviews of drafts also require **Include drafts**.
+- **Excluded terms** match the title or repository name. Description-only matches need verification. Choose substring matching for compound names or whole words for standalone terms. Add repository exceptions per term.
+- **Deployment repositories** require both a listed author and allowed paths for every file, including both sides of a move or copy. Use concrete, case-sensitive files or directories relative to the repository root. Empty lists, incomplete changes or an outside path require verification.
+- **CODEOWNERS fallback** is optional. When conflicts obscure all merge requirements, Work can compare the target branch's global group rule and overall minimum with a trusted bot's Code Owners report and current approvals. It supports a narrow rule format, not arbitrary CODEOWNERS files. Ambiguous reports and applicable path-specific rules need verification. Counts are advisory by default. Only enable **Use Code Owners counts to decide review eligibility** if your approval counts in every listed repository and the global minimum covers all required approvals. Otherwise even a known count goes to **Needs verification**. A queue decision is not permission to merge.
+
+### Import a local dashboard
+
+1. Under **Bitbucket review policy**, choose the destination host and open **Import dashboard settings**. Select a Markdown repository list with rows like ``- [x] `TEAM/service` `` and optionally a dashboard settings JSON file. Only checked rows are included. Work doesn't read dashboard code, credentials or cached scans.
+2. Select **Preview import**. Review removals carefully: this replaces the selected host's repository list and, if you supply JSON, its policy. Other hosts are unchanged. Matching repositories keep their project and automatic review settings. New repositories have automatic first-pass review off. The account comes from the Work connection.
+3. Select **Apply to draft** and inspect the rules. **Go to Save profile** takes you to the profile's save button without saving. Choose **Save profile**, then refresh Work. Import is a one-time copy; Work doesn't update either file.
+
+Without JSON, Work keeps the existing policy for that host or uses neutral defaults if it has none. Review any filters or ownership rules your dashboard supplies in code rather than in its settings.
+
+The JSON can supply `excludedTerms`, `singlesRepos`, `deploymentRepos`, `mmAuthors`, `servicePaths` and exclusion switches. Omitted lists start empty. In the preview, **Match inside words** selects which terms also match compound names and use the `singlesRepos` exceptions.
+
+For repeat imports, use a **separate copy** of the JSON. The dashboard rejects extra fields in its live settings. In the copy, `compoundTerms` lists the subset of `excludedTerms` to match inside words. `codeOwnersRepositories` and `codeOwnersBot` configure the optional conflict fallback.
+
+Work profile templates omit deployment authors and the bot username. Restore those after importing a template. Neither a template nor a dashboard file can confirm that Code Owners counts are sufficient for your account.
 
 ## Turn an item into a task
 

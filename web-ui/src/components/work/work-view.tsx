@@ -28,17 +28,16 @@ import type { WorkTaskTarget } from "@/hooks/work/work-task-handoff";
 import type { LinkedWorkTaskLabel } from "@/hooks/work/work-task-label";
 import { useResizeDrag } from "@/resize/use-resize-drag";
 import { WorkItemDetail } from "./work-item-detail";
-import { TAB_LABEL, WorkItemList, WorkJiraBoard, WorkSourceHealthList } from "./work-item-list";
+import {
+	sourceHealthMayHaveGaps,
+	TAB_LABEL,
+	WorkItemList,
+	WorkJiraBoard,
+	WorkSourceHealthList,
+} from "./work-item-list";
 import { NewWaitingDialog, WorkActionHistory, WorkCostFooter, WorkDailySummary } from "./work-profile-tools";
+import { getWorkRepositoryOptions, PR_QUEUES } from "./work-pull-request";
 
-const PR_QUEUES: ReadonlyArray<{ value: WorkPullRequestQueue; label: string }> = [
-	{ value: "needs_my_review", label: "Needs my review" },
-	{ value: "mine", label: "My pull requests" },
-	{ value: "waiting_for_replies", label: "Waiting for replies" },
-	{ value: "needs_verification", label: "Needs verification" },
-	{ value: "tracked", label: "Tracked" },
-	{ value: "recently_closed", label: "Recently closed" },
-];
 const TOOLBAR_SELECT = cn(DIALOG_INPUT_CLASS, "w-auto! max-w-[min(16rem,100%)] truncate");
 
 export interface WorkViewProps {
@@ -161,6 +160,7 @@ function WorkInbox({
 }) {
 	const [tab, setTab] = useState<WorkListTab>("needs_you");
 	const [queue, setQueue] = useState<WorkPullRequestQueue>();
+	const [repositoryKey, setRepositoryKey] = useState("");
 	const [board, setBoard] = useState("");
 	const [search, setSearch] = useState("");
 	const [query, setQuery] = useState("");
@@ -189,6 +189,9 @@ function WorkInbox({
 	const profileQuery = useWorkProfile(profileId);
 	const profile = profileQuery.data;
 	const { tabs, activeTab, refreshSources, sourceScope } = getWorkSourceTabs(profile?.profile, tab);
+	const prTab = activeTab === "pull_requests";
+	const repositoryOptions = prTab ? getWorkRepositoryOptions(profile?.profile) : [];
+	const selectedRepository = repositoryOptions.find(({ key }) => key === repositoryKey);
 	const queueNav = useRef<HTMLElement>(null);
 	// Keep the active queue visible in the single scrolling tab row on narrow windows.
 	useEffect(() => {
@@ -201,7 +204,8 @@ function WorkInbox({
 			profileId,
 			tab: activeTab,
 			query: query || undefined,
-			prQueue: activeTab === "pull_requests" ? queue : undefined,
+			prQueue: prTab ? queue : undefined,
+			prRepository: selectedRepository?.repository,
 			jiraBoardId: activeTab === "jira" ? board || undefined : undefined,
 			includeSnoozed,
 		},
@@ -558,27 +562,53 @@ function WorkInbox({
 							</button>
 						))}
 					</nav>
-					{(activeTab === "pull_requests" || activeTab === "jira") && (
+					{(prTab || activeTab === "jira") && (
 						<div
-							className={cn(REPOSITORY_PANEL_HEADER_CLASS, narrowDetail && selectedId && "@max-[739px]:hidden")}
+							className={cn(
+								REPOSITORY_PANEL_HEADER_CLASS,
+								"flex-wrap py-1",
+								narrowDetail && selectedId && "@max-[739px]:hidden",
+							)}
 						>
-							{activeTab === "pull_requests" && (
-								<select
-									aria-label="Pull request queue"
-									className={TOOLBAR_SELECT}
-									value={queue ?? ""}
-									onChange={(event) => {
-										setQueue(PR_QUEUES.find(({ value }) => value === event.target.value)?.value);
-										resetSelection();
-									}}
-								>
-									<option value="">All pull requests</option>
-									{PR_QUEUES.map(({ value, label }) => (
-										<option key={value} value={value}>
-											{label}
-										</option>
-									))}
-								</select>
+							{prTab && (
+								<>
+									<select
+										aria-label="Pull request queue"
+										title="The main queue hides excluded pull requests unless they are yours."
+										className={TOOLBAR_SELECT}
+										value={queue ?? ""}
+										onChange={(event) => {
+											setQueue(PR_QUEUES.find(({ value }) => value === event.target.value)?.value);
+											resetSelection();
+										}}
+									>
+										<option value="">Main queue</option>
+										{PR_QUEUES.map(({ value, label }) => (
+											<option key={value} value={value}>
+												{label}
+											</option>
+										))}
+									</select>
+									{repositoryOptions.length > 0 && (
+										<select
+											aria-label="Pull request repository"
+											className={TOOLBAR_SELECT}
+											title={selectedRepository?.label}
+											value={selectedRepository?.key ?? ""}
+											onChange={(event) => {
+												setRepositoryKey(event.target.value);
+												resetSelection();
+											}}
+										>
+											<option value="">All repositories</option>
+											{repositoryOptions.map(({ key, label }) => (
+												<option key={key} value={key}>
+													{label}
+												</option>
+											))}
+										</select>
+									)}
+								</>
 							)}
 							{activeTab === "jira" && (
 								<select
@@ -619,7 +649,9 @@ function WorkInbox({
 							)}
 							style={{ "--work-list-width": `${width}px` } as React.CSSProperties}
 						>
-							{list.data && <WorkSourceHealthList health={list.data.health} sources={sourceScope} />}
+							{list.data && (
+								<WorkSourceHealthList health={list.data.health} sources={sourceScope} showPrCoverage={prTab} />
+							)}
 							{list.isError && (
 								<p role="alert" className="px-4 py-2 text-sm text-readable-status-orange">
 									Could not refresh work items. {list.data ? "Showing the last loaded results. " : ""}
@@ -643,15 +675,15 @@ function WorkInbox({
 								: items.length === 0 &&
 									!list.isError && (
 										<p className="p-4 text-sm text-text-secondary">
-											{query
-												? "No items match your search."
-												: list.data.health.some(
-															(entry) =>
-																sourceScope.has(entry.source) &&
-																!["ok", "paused"].includes(entry.status),
-														)
-													? "No items loaded for this queue. Check source health above for gaps."
-													: "No items in this queue."}
+											{list.data.health.some(
+												(entry) => sourceScope.has(entry.source) && sourceHealthMayHaveGaps(entry),
+											)
+												? "No matching items loaded. Some source results may be missing."
+												: query
+													? "No items match your search."
+													: prTab && (selectedRepository || queue)
+														? "No pull requests match these filters."
+														: "No items in this queue."}
 										</p>
 									)}
 							{activeTab === "jira" ? (
@@ -663,7 +695,12 @@ function WorkInbox({
 									onStart={(id) => select(id, true)}
 								/>
 							) : (
-								<WorkItemList items={items} selectedId={selectedId} onSelect={select} />
+								<WorkItemList
+									items={items}
+									selectedId={selectedId}
+									onSelect={select}
+									prioritizeOwnBlockers={activeTab === "needs_you"}
+								/>
 							)}
 						</div>
 						{(activeTab !== "jira" || selectedId) && (
@@ -743,6 +780,7 @@ function WorkInbox({
 											key={detailData.item.id}
 											detail={detailData}
 											profile={profile}
+											prioritizeOwnBlocker={activeTab === "needs_you"}
 											projects={projects}
 											currentProjectId={currentProjectId}
 											changed={changed}

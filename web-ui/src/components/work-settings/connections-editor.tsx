@@ -102,6 +102,11 @@ export function ConnectionsEditor({ value, onChange, saved, dirty, run, onCreden
 							/>
 						</div>
 						{credentials(slot, "Git host token")}
+						{host.provider === "bitbucket_server" && (
+							<p className={helpText}>
+								Removing this host or changing its provider also removes its Bitbucket review policy.
+							</p>
+						)}
 					</WorkGroup>
 				);
 			})}

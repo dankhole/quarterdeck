@@ -28,6 +28,7 @@ it("resumes PR position across bounded scans, gives later repositories a turn, a
 		if (round === 0) {
 			expect(result.result).toMatchObject({
 				complete: false,
+				prCoverage: { checked: 0, total: 2, open: 3 },
 				cursor: {
 					repositories: {
 						"pr:host:ACME/widgets": { resumeAfter: 1, lastFullCheckAt: null },
@@ -66,11 +67,19 @@ it("gives the next repository the first request when the budget was spent before
 	});
 	const before = await source.sync(context);
 	if (!before.ok) throw new Error(before.failure.message);
-	expect(before.result).toMatchObject({ complete: false, cursor: { nextRepository: "pr:host:ACME/examples" } });
+	expect(before.result).toMatchObject({
+		complete: false,
+		cursor: { nextRepository: "pr:host:ACME/examples" },
+		prCoverage: { checked: 2, total: 3, open: 0 },
+	});
 	requests = 0;
 	expect(await source.sync({ ...context, cursor: before.result.cursor })).toMatchObject({
 		ok: true,
-		result: { complete: true, cursor: { repositories: { "pr:host:ACME/examples": { lastFullCheckAt: now } } } },
+		result: {
+			complete: true,
+			cursor: { repositories: { "pr:host:ACME/examples": { lastFullCheckAt: now } } },
+			prCoverage: { checked: 3, total: 3, open: 0 },
+		},
 	});
 	expect(requests).toBe(1);
 });

@@ -12,6 +12,15 @@ const bitbucketPage = z.object({
 	start: z.number().int().nonnegative().optional(),
 	nextPageStart: z.unknown().optional(),
 });
+const completeBitbucketPage = bitbucketPage
+	.extend({
+		size: z.number().int().nonnegative().optional(),
+		truncated: z.boolean().optional(),
+		isTruncated: z.boolean().optional(),
+	})
+	.refine(({ values, size, truncated, isTruncated }) => {
+		return !truncated && !isTruncated && (size === undefined || size === values.length);
+	});
 
 function incomplete(values: unknown[], started: boolean, message: string): Coverage<unknown> {
 	return { values, started, failure: invalid(message).failure };
@@ -21,9 +30,10 @@ export async function bitbucketPages(
 	host: HostReader,
 	path: string,
 	query: Record<string, string> = {},
-	options: { legacyPath?: string; repositoryList?: boolean } = {},
+	options: { legacyPath?: string; repositoryList?: boolean; requireComplete?: boolean } = {},
 ): Promise<Coverage<unknown>> {
-	const { legacyPath, repositoryList } = options;
+	const { legacyPath, repositoryList, requireComplete } = options;
+	const pageSchema = requireComplete ? completeBitbucketPage : bitbucketPage;
 	const values: unknown[] = [];
 	let start = 0;
 	for (let i = 0; i < (repositoryList ? MAX_REPOSITORY_PAGES : MAX_DETAIL_PAGES); i++) {
@@ -39,7 +49,7 @@ export async function bitbucketPages(
 			response = await host.request(`${path}?${pageQuery}`);
 		}
 		if (!response.ok) return { values, started: i > 0, failure: response.failure };
-		const page = bitbucketPage.safeParse(response.value.body);
+		const page = pageSchema.safeParse(response.value.body);
 		if (!page.success || (page.data.start !== undefined && start !== page.data.start)) {
 			return incomplete(values, i > 0, "Bitbucket returned an invalid collection page.");
 		}

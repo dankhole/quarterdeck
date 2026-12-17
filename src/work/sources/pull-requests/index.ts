@@ -65,7 +65,8 @@ function observeKnown(
 
 async function sync(context: WorkSourceContext): ReturnType<WorkSourceConnector["sync"]> {
 	const { profile } = context;
-	const { includeDrafts } = profile.watch.pullRequests;
+	const { includeDrafts, reviewPolicies } = profile.watch.pullRequests;
+	const policies = new Map(reviewPolicies?.map((policy) => [policy.hostId, policy]));
 	const rotation = new RepositoryRotation(watchedRepositories(profile), context.cursor);
 	const budget = trackRequestBudget(context.http);
 	const connections = new Map<string, ReturnType<typeof connectHost>>();
@@ -74,6 +75,7 @@ async function sync(context: WorkSourceContext): ReturnType<WorkSourceConnector[
 	const warnings: string[] = [];
 	const failureKinds = new Map<WorkSourceFailure["kind"], WorkSourceFailure>();
 	let repositoriesStarted = 0;
+	let openSeen = 0;
 	for (const [index, repository] of rotation.ordered.entries()) {
 		if (context.signal.aborted) return invalid("Pull request check was cancelled.");
 		const progress = rotation.forRepository(repository);
@@ -110,8 +112,12 @@ async function sync(context: WorkSourceContext): ReturnType<WorkSourceConnector[
 			continue;
 		}
 		const host = opened.value;
+		const policy = settings.provider === "bitbucket_server" ? policies.get(settings.id) : undefined;
+		const ignoreDrafts = !policy && !includeDrafts;
 		const reader =
-			settings.provider === "github" ? githubRepository(host, repository) : bitbucketRepository(host, repository);
+			settings.provider === "github"
+				? githubRepository(host, repository)
+				: bitbucketRepository(host, repository, policy);
 		const prior = priorNumbers(context.openSourceKeys, repository);
 		const listed = await reader.list();
 		if (listed.started) repositoriesStarted++;
@@ -123,13 +129,14 @@ async function sync(context: WorkSourceContext): ReturnType<WorkSourceConnector[
 				report(invalid("The repository returned invalid or repeated open pull requests.").failure);
 			else open.set(pr.number, pr);
 		}
+		openSeen += open.size;
 		let lastFinished = resumeAfter;
 		const numbers = [...new Set([...open.keys(), ...prior.keys()])].sort((a, b) => a - b);
 		for (const number of numbers) {
 			if (context.signal.aborted) return invalid("Pull request check was cancelled.");
 			if (budget.exhausted || host.blockingFailure) break;
 			if (number <= resumeAfter) continue;
-			const pr = open.get(number);
+			let pr = open.get(number);
 			const keys = prior.get(number) ?? [];
 			if (!pr) {
 				// A missing row (even on a complete list) is not evidence of closure.
@@ -139,18 +146,28 @@ async function sync(context: WorkSourceContext): ReturnType<WorkSourceConnector[
 				else if (result.value.state !== "open") {
 					for (const key of keys) closed.add(key);
 					observeKnown(host, repository, keys, result.value.evidence, false, observations);
-				} else if (!includeDrafts && result.value.evidence?.pr.draft) {
-					observeKnown(host, repository, keys, result.value.evidence, true, observations);
+				} else {
+					openSeen++;
+					if (policy) {
+						pr = result.value.evidence?.pr;
+						if (!pr)
+							report(
+								invalid("Bitbucket could not verify the details of a previously seen pull request.").failure,
+							);
+					} else if (ignoreDrafts && result.value.evidence?.pr.draft) {
+						observeKnown(host, repository, keys, result.value.evidence, true, observations);
+					}
 				}
-			} else if (pr.draft && !includeDrafts) {
+			}
+			if (pr?.draft && ignoreDrafts) {
 				observeKnown(host, repository, keys, pullRequestEvidence(pr), true, observations);
-			} else {
+			} else if (pr) {
 				const evidence = await reader.read(pr);
 				if (budget.exhausted || host.blockingFailure) break;
 				if (evidence.pr.state !== "open") {
 					for (const key of keys) closed.add(key);
 					observeKnown(host, repository, keys, evidence, false, observations);
-				} else if (evidence.pr.draft && !includeDrafts) {
+				} else if (evidence.pr.draft && ignoreDrafts) {
 					observeKnown(
 						host,
 						repository,
@@ -159,7 +176,8 @@ async function sync(context: WorkSourceContext): ReturnType<WorkSourceConnector[
 						true,
 						observations,
 					);
-				} else observations.push(buildObservation(host, repository, evidence));
+				} else if (keys.length) observeKnown(host, repository, keys, evidence, false, observations);
+				else observations.push(buildObservation(host, repository, evidence));
 				for (const failure of evidence.failures) report(failure);
 			}
 			lastFinished = number;
@@ -189,6 +207,11 @@ async function sync(context: WorkSourceContext): ReturnType<WorkSourceConnector[
 		complete,
 		closedKeys: [...closed],
 		cursor: rotation.cursor(complete),
+		prCoverage: {
+			checked: rotation.ordered.filter((repository) => rotation.forRepository(repository).covered).length,
+			total: rotation.ordered.length,
+			open: openSeen,
+		},
 		warning: budget.exhausted
 			? WORK_REQUEST_BUDGET_MESSAGE
 			: warnings.join(" ").slice(0, 1000) ||

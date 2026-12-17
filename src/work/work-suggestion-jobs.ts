@@ -97,6 +97,18 @@ function newRun(
 	};
 }
 
+/** A manual suggestion is still available, but an excluded or unverified review is not an automation trigger. */
+function suppressAutomaticReviewWork(profile: WorkProfileSettings, item: WorkItem) {
+	const { facet } = item;
+	if (facet.source !== "pull_request") return false;
+	return (
+		facet.queues.includes("excluded") ||
+		!trackedRepository(item, profile) ||
+		(facet.queues.includes("needs_verification") &&
+			profile.watch.pullRequests.reviewPolicies?.some(({ hostId }) => hostId === facet.hostId) === true)
+	);
+}
+
 function canAutoReview(
 	profile: WorkProfileSettings,
 	item: WorkItem,
@@ -108,6 +120,8 @@ function canAutoReview(
 		return false;
 	const rules = profile.watch.pullRequests;
 	const host = profile.connections.gitHosts.find((entry) => entry.id === pr.hostId);
+	const policy = rules.reviewPolicies?.find(({ hostId }) => hostId === pr.hostId);
+	if (policy && !pr.queues.includes("needs_my_review")) return false;
 	if (pr.draft && !rules.includeDrafts) return false;
 	if (rules.skipOwnForReview && host?.username.toLowerCase() === pr.author.toLowerCase()) return false;
 	if (
@@ -122,9 +136,13 @@ function canAutoReview(
 	)
 		return false;
 	const old = previous?.facet.source === "pull_request" ? previous.facet : null;
-	if (!old || (old.draft && !pr.draft)) return true;
+	// A claim rechecks the current filters above, not the trigger or its own queued review.
+	if (!old) return true;
+	const published = old.draft && !pr.draft;
+	if (published && !policy) return true;
+	const newlyEligible = !!policy && (published || !old.queues.includes("needs_my_review"));
 	return (
-		pr.headCommit !== old.headCommit &&
+		(pr.headCommit !== old.headCommit || newlyEligible) &&
 		(profile.ai.rerunReviewOnNewCommit ||
 			!data.suggestions.some(
 				(entry) =>
@@ -241,7 +259,7 @@ export class WorkSuggestionJobs {
 	onObservations(data: WorkProfileFiles, profile: WorkProfileSettings, changes: WorkObservationChange[]) {
 		if (!this.deps.allowed(profile.id) || profile.paused) return;
 		for (const { item, previous } of changes) {
-			if (item.sourceClosed || inactive(item.state)) continue;
+			if (item.sourceClosed || inactive(item.state) || suppressAutomaticReviewWork(profile, item)) continue;
 			const features: WorkSuggestionFeature[] = [];
 			if (item.kind === "meeting") {
 				if (item.state === "needs_you") this.queueAutomatic(data, profile, item, "meeting_prep");
@@ -414,11 +432,18 @@ export class WorkSuggestionJobs {
 							)
 						: undefined);
 				if (!suggestion) return null;
-				const item = data.items.records.find((record) => record.item.id === suggestion.itemId)?.item ?? null;
+				const record = data.items.records.find((record) => record.item.id === suggestion.itemId);
+				const item = record?.item ?? null;
 				const feature = profile.ai.features[suggestion.feature];
+				const automaticBlocked =
+					suggestion.trigger === "automatic" &&
+					(feature.mode !== "automatic" ||
+						record?.reviewPending ||
+						(item && suppressAutomaticReviewWork(profile, item)) ||
+						(suggestion.feature === "pr_review" && (!item || !canAutoReview(profile, item, null, data))));
 				if (
 					feature.mode === "off" ||
-					(suggestion.trigger === "automatic" && feature.mode !== "automatic") ||
+					automaticBlocked ||
 					(suggestion.itemId &&
 						(!item ||
 							suggestionVersion(item, suggestion.feature) !== suggestion.basedOnVersion ||
@@ -461,7 +486,10 @@ export class WorkSuggestionJobs {
 				const digest =
 					suggestion.feature === "daily_summary"
 						? data.items.records
-								.filter(({ item }) => !inactive(item.state))
+								.filter(
+									({ item, reviewPending }) =>
+										!reviewPending && !inactive(item.state) && !suppressAutomaticReviewWork(profile, item),
+								)
 								.sort((a, b) => b.item.updatedAt - a.item.updatedAt)
 								.slice(0, 100)
 								.map(({ item }) => `[${item.state}] ${item.title.slice(0, 240)} — ${item.reason.slice(0, 240)}`)
@@ -603,7 +631,14 @@ export class WorkSuggestionJobs {
 					(entry) =>
 						entry.item.id === item?.id && suggestionVersion(entry.item, stored.feature) === stored.basedOnVersion,
 				);
-				if (!current || current.item.sourceClosed) return;
+				if (
+					!current ||
+					current.item.sourceClosed ||
+					current.reviewPending ||
+					(current.item.source === "pull_request" && current.outOfScope) ||
+					suppressAutomaticReviewWork(currentProfile, current.item)
+				)
+					return;
 				if (stored.feature === "pr_review")
 					return recordWorkNotification(
 						data,

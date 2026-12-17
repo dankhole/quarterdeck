@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { workListItemsResponseSchema } from "../../../../src/core/api/work.js";
+import { createWorkReviewPolicy, workListItemsResponseSchema } from "../../../../src/core/api/work.js";
 import { lockedFileSystem } from "../../../../src/fs/locked-file-system.js";
 import type { IntegrationCredentialBackend } from "../../../../src/integrations/credential-store.js";
 import { WorkReviewCleanupError } from "../../../../src/work/suggestions/review-cleanup-error.js";
@@ -220,7 +220,7 @@ async function environment(
 				result: {
 					...feed[source],
 					observations: feed[source].observations.map((observation) =>
-						observation.facet.source === "pull_request"
+						observation.facet.source === "pull_request" && observation.facet.hostId === "public"
 							? {
 									...observation,
 									facet: { ...observation.facet, hostId: profile.connections.gitHosts[0]?.id ?? "public" },
@@ -333,6 +333,246 @@ async function environment(
 }
 
 describe("Work runtime core", () => {
+	it("rechecks saved policies from the start without presenting stale review queues or losing the item", async () => {
+		const { service, profileId, refresh, item, feed, hostId, store, list } = await environment();
+		const { profile } = await service.getProfile(profileId);
+		const host = profile.connections.gitHosts[0];
+		if (!host) throw new Error("Missing host");
+		host.provider = "bitbucket_server";
+		const { profile: saved } = await service.saveProfile({ profile, expectedUpdatedAt: profile.updatedAt });
+		const observation = pr("same");
+		if (observation.facet.source !== "pull_request") throw new Error("Missing PR");
+		observation.facet.provider = host.provider;
+		feed.pull_request.observations = [observation];
+		feed.pull_request.prCoverage = { checked: 0, total: 1, open: 1 };
+		feed.pull_request.complete = false;
+		service.setEnabled(true);
+		await refresh();
+		const first = await item();
+		expect((await list()).health).toContainEqual(
+			expect.objectContaining({ source: "pull_request", prCoverage: feed.pull_request.prCoverage }),
+		);
+		saved.watch.pullRequests.reviewPolicies = [createWorkReviewPolicy(hostId)];
+		const { profile: changed } = await service.saveProfile({ profile: saved, expectedUpdatedAt: saved.updatedAt });
+		const cursor = (await store.read(profileId)).cursors.sources.pull_request;
+		expect(cursor?.cursor).toBeNull();
+		expect(cursor?.health.prCoverage).toBeUndefined();
+		expect(cursor?.health.status).toBe("stale");
+		const request = { profileId, tab: "pull_requests", prQueue: "needs_my_review" } as const;
+		expect((await service.listItems(request)).items).toEqual([]);
+		expect(await item()).toMatchObject({ id: first.id, facet: { queues: ["needs_verification"] } });
+		await refresh();
+		const prRepository = { hostId, namespace: "acme", repo: "EXAMPLE" };
+		const waiting = secondPr(BASE + 2000);
+		if (waiting.facet.source !== "pull_request") throw new Error("Missing PR");
+		waiting.facet.provider = host.provider;
+		waiting.facet.queues = ["mine", "waiting_for_replies"];
+		waiting.facet.author = host.username;
+		waiting.kind = "pr_waiting_for_replies";
+		waiting.suggestedState = "waiting";
+		feed.pull_request.observations = [waiting, observation];
+		await refresh();
+		expect((await list()).items.map((row) => row.kind)).toEqual(["pr_review_requested", "pr_waiting_for_replies"]);
+		expect((await service.listItems({ ...request, prRepository })).items[0]?.id).toBe(first.id);
+		expect(
+			(await service.listItems({ ...request, prRepository: { ...prRepository, hostId: "other" } })).items,
+		).toEqual([]);
+		changed.watch.pullRequests.repositories = [];
+		await service.saveProfile({ profile: changed, expectedUpdatedAt: changed.updatedAt });
+		expect((await service.listItems(request)).items).toEqual([]);
+		expect((await service.getItem(first.id)).item.sourceClosed).toBe(false);
+	});
+
+	it("keeps other hosts fresh without automating settings-only reclassification on a later page", async () => {
+		const { service, profileId, refresh, clock, feed, store, publishNotification, run, list } = await environment({
+			autoReview: true,
+		});
+		const { profile } = await service.getProfile(profileId);
+		profile.notifications = { desktop: true, kinds: ["review_requested"] };
+		profile.connections.gitHosts.push({
+			id: "other",
+			provider: "bitbucket_server",
+			baseUrl: "https://code.example.org",
+			username: "bob",
+		});
+		profile.watch.pullRequests.repositories.push({
+			hostId: "other",
+			namespace: "ACME",
+			repo: "example",
+			projectId: null,
+			autoReview: true,
+		});
+		const { profile: saved } = await service.saveProfile({ profile, expectedUpdatedAt: profile.updatedAt });
+		const host = saved.connections.gitHosts[1];
+		if (!host) throw new Error("Missing host");
+		const old = pr("same");
+		if (old.facet.source !== "pull_request") throw new Error("Missing PR");
+		old.facet.hostId = host.id;
+		old.facet.provider = host.provider;
+		old.sourceKey = `pr:${host.id}:ACME/example#12`;
+		old.attentionVersion = "before-policy";
+		feed.pull_request.observations = [old];
+		service.setEnabled(true);
+		await refresh();
+		const first = (await list()).items[0];
+		if (!first) throw new Error("Missing original PR");
+		await store.update(profileId, (data) => {
+			const record = data.items.records[0];
+			if (record) {
+				record.item.stateSource = "ai";
+				record.item.unread = false;
+			}
+		});
+		await service.updateItemState({
+			itemId: first.id,
+			state: "snoozed",
+			expectedUpdatedAt: first.updatedAt,
+			snoozedUntil: clock.now + 1000,
+		});
+		saved.watch.pullRequests.reviewPolicies = [createWorkReviewPolicy(host.id)];
+		await service.saveProfile({ profile: saved, expectedUpdatedAt: saved.updatedAt });
+		clock.now += 100;
+		feed.pull_request.complete = false;
+		feed.pull_request.observations = [secondPr(clock.now)];
+		await refresh();
+		await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+		expect(publishNotification).toHaveBeenCalledTimes(1);
+		expect(run.mock.calls[0]?.[0].item?.sourceKey).toContain("#13");
+		feed.pull_request.observations = [{ ...old, attentionVersion: "after-policy" }];
+		feed.pull_request.complete = true;
+		clock.now += 1100;
+		await refresh();
+		expect((await service.getItem(first.id)).item).toMatchObject({
+			state: "needs_you",
+			stateSource: "rule",
+			unread: false,
+			changeNote: null,
+		});
+		expect((await service.getItem(first.id)).suggestions).toEqual([]);
+		expect(publishNotification).toHaveBeenCalledTimes(1);
+	});
+
+	it("groups a blocked own PR with related messages and keeps its notification independent of review eligibility", async () => {
+		const { service, profileId, hostId, refresh, feed, publishNotification } = await environment();
+		const { profile } = await service.getProfile(profileId);
+		const host = profile.connections.gitHosts[0];
+		if (!host) throw new Error("Missing host");
+		host.provider = "bitbucket_server";
+		profile.notifications = { desktop: true, kinds: ["pr_blocked", "review_requested"] };
+		profile.connections.slack = { workspaceUrl: "https://example.com", userId: "U123", userGroupIds: [] };
+		profile.watch.pullRequests.reviewPolicies = [{ ...createWorkReviewPolicy(hostId), excludeOwn: false }];
+		await service.saveProfile({ profile, expectedUpdatedAt: profile.updatedAt });
+		feed.pull_request.observations = [];
+		service.setEnabled(true);
+		await refresh();
+		const own = pr("one");
+		if (own.facet.source !== "pull_request") throw new Error("Missing PR");
+		own.facet.provider = host.provider;
+		own.facet.author = host.username;
+		own.facet.queues = ["mine", "needs_my_review"];
+		own.facet.blockers = [{ kind: "failed_checks", summary: "Failed check" }];
+		own.kind = "pr_mine";
+		feed.pull_request.observations = [own];
+		await refresh();
+		expect(publishNotification).toHaveBeenCalledWith(expect.objectContaining({ kind: "pr_blocked" }));
+		own.facet.queues = ["mine", "excluded"];
+		own.facet.exclusionReason = "Your own PR";
+		await refresh();
+		feed.slack.observations = [slack()];
+		await service.refresh({ profileId, source: "slack" });
+		expect((await service.listItems({ profileId, tab: "needs_you" })).items.map((row) => row.kind)).toEqual([
+			"pr_mine",
+		]);
+	});
+
+	it("keeps excluded replies out of automatic jobs, the default feed and expired snoozes on the same commit", async () => {
+		const { service, profileId, refresh, feed, clock, list, item, run } = await environment({ autoReview: true });
+		const { profile } = await service.getProfile(profileId);
+		profile.ai.features.triage.mode = "automatic";
+		await service.saveProfile({ profile, expectedUpdatedAt: profile.updatedAt });
+		service.setEnabled(true);
+		await refresh();
+		const first = await item();
+		await service.updateItemState({
+			itemId: first.id,
+			state: "snoozed",
+			expectedUpdatedAt: first.updatedAt,
+			snoozedUntil: clock.now + 1000,
+		});
+		const excluded = pr("one");
+		if (excluded.facet.source !== "pull_request") throw new Error("Missing PR");
+		excluded.attentionVersion = "excluded";
+		excluded.kind = "pr_tracked";
+		excluded.suggestedState = "watching";
+		excluded.facet.queues = ["excluded"];
+		excluded.facet.exclusionReason = "Approvals satisfied";
+		excluded.facet.threadsAwaitingYou = 1;
+		feed.pull_request.observations = [
+			excluded,
+			{ ...excluded, sourceKey: `${PR_KEY}3`, facet: { ...excluded.facet, number: 123 } },
+		];
+		await refresh();
+		clock.now += 1100;
+		await refresh();
+		expect((await list()).items).toEqual([]);
+		expect((await service.listItems({ profileId, tab: "needs_you" })).items).toEqual([]);
+		const rows = await service.listItems({ profileId, tab: "pull_requests", prQueue: "excluded" });
+		expect(rows.items).toHaveLength(2);
+		expect((await service.getItem(first.id)).item).toMatchObject({
+			state: "watching",
+			kind: "pr_tracked",
+			facet: { exclusionReason: "Approvals satisfied" },
+		});
+		expect((await service.listSuggestions({ profileId, limit: 10 })).suggestions).toEqual([]);
+		expect(run).not.toHaveBeenCalled();
+	});
+
+	it("does not start queued reviews or notify for in-flight reviews after same-head exclusion", async () => {
+		const settle: ((result: Awaited<ReturnType<WorkServiceDependencies["runner"]["run"]>>) => void)[] = [];
+		const run = vi.fn<WorkServiceDependencies["runner"]["run"]>(() => new Promise((resolve) => settle.push(resolve)));
+		const { service, profileId, refresh, feed, publishNotification } = await environment({
+			autoReview: true,
+			limits: { maxConcurrentRuns: 1 },
+			runner: { isAvailable: () => true, run },
+		});
+		const { profile } = await service.getProfile(profileId);
+		profile.notifications = { desktop: true, kinds: ["review_ready"] };
+		await service.saveProfile({ profile, expectedUpdatedAt: profile.updatedAt });
+		feed.pull_request.observations = [];
+		service.setEnabled(true);
+		await refresh();
+		feed.pull_request.observations = [pr("one"), secondPr(BASE)];
+		await refresh();
+		try {
+			await vi.waitFor(() => expect(settle).toHaveLength(1));
+			for (const candidate of feed.pull_request.observations) {
+				if (candidate.facet.source !== "pull_request") throw new Error("Missing PR");
+				candidate.facet.queues = ["excluded"];
+				candidate.facet.exclusionReason = "Required approvals satisfied";
+				candidate.kind = "pr_tracked";
+				candidate.suggestedState = "watching";
+				candidate.attentionVersion = "no-longer-needed";
+			}
+			await refresh();
+			settle[0]?.({
+				ok: true,
+				costUsd: 0,
+				output: { feature: "pr_review", summary: "Ready", risks: [], findings: [], verdict: null },
+			});
+			await vi.waitFor(async () =>
+				expect(
+					(await service.listSuggestions({ profileId, feature: "pr_review", limit: 10 })).suggestions
+						.map(({ status }) => status)
+						.sort(),
+				).toEqual(["cancelled", "succeeded"]),
+			);
+			expect(run).toHaveBeenCalledTimes(1);
+			expect(publishNotification).not.toHaveBeenCalled();
+		} finally {
+			for (const finish of settle) finish({ ok: false, error: "fixture ended", costUsd: null });
+		}
+	});
+
 	it("resets every source's auth stop when its configured identity changes", async () => {
 		const { service, profileId, deps } = await environment();
 		const { profile } = await service.getProfile(profileId);
@@ -584,7 +824,12 @@ describe("Work runtime core", () => {
 		});
 		feed.pull_request.closedKeys = [PR_KEY];
 		await refresh();
-		expect((await service.getItem(first.id)).item).toMatchObject({ sourceClosed: true, state: "watching" });
+		expect((await service.getItem(first.id)).item).toMatchObject({
+			sourceClosed: true,
+			state: "watching",
+			kind: "pr_tracked",
+			facet: { queues: ["recently_closed"], blockers: [], threadsAwaitingYou: 0, threadsAwaitingOthers: 0 },
+		});
 		expect((await service.listItems({ profileId, tab: "needs_you" })).counts.needs_you).toBe(0);
 	});
 

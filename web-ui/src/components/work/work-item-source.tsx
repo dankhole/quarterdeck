@@ -5,6 +5,12 @@ import { Button } from "@/components/ui/button";
 import { workSourceRequiresHttps } from "@/hooks/work/safe-work-url";
 import { WorkHttpsLink } from "./work-https-link";
 import { WorkProviderFacts } from "./work-provider-facts";
+import {
+	getWorkPullRequestDecision,
+	hasOwnPullRequestBlocker,
+	isClosedPullRequest,
+	pullRequestReference,
+} from "./work-pull-request";
 import { formatWorkDateTime } from "./work-suggestions";
 
 export const WORK_SOURCE_LABEL = {
@@ -44,9 +50,10 @@ export function WorkItemSourceLink({ item }: { item: WorkItem }) {
 }
 
 /** Text from outside Quarterdeck is rendered literally in both detail and approval. */
-export function WorkSourceText({ item }: { item: WorkItem }) {
+export function WorkSourceText({ item, showHeadings = false }: { item: WorkItem; showHeadings?: boolean }) {
 	return (
 		<>
+			{showHeadings && item.body && <h3 className="font-semibold">Description</h3>}
 			{item.body &&
 				(item.source === "jenkins" ? (
 					<details className="min-w-0 space-y-2">
@@ -65,6 +72,7 @@ export function WorkSourceText({ item }: { item: WorkItem }) {
 				) : (
 					<p className={TEXT_CLASS}>{item.body}</p>
 				))}
+			{showHeadings && item.messages.length > 0 && <h3 className="font-semibold">Discussion</h3>}
 			{item.messages.map((message) => (
 				<div className="space-y-1 border-l border-border pl-3" key={message.id}>
 					<p className="text-xs text-text-secondary">
@@ -83,26 +91,59 @@ export function WorkItemSource({
 	sourceAnchor,
 	onOpenItem,
 	controls,
+	prioritizeOwnBlocker,
 }: {
 	detail: WorkItemDetailResponse;
 	profile: WorkProfileResponse | null;
 	sourceAnchor: RefObject<HTMLDivElement | null>;
 	onOpenItem: (id: string) => void;
 	controls?: ReactNode;
+	prioritizeOwnBlocker?: boolean;
 }) {
 	const { item, children, why } = detail;
+	const pr = item.facet.source === "pull_request" ? item.facet : null;
+	const closedPr = isClosedPullRequest(item);
+	const showBlocker = prioritizeOwnBlocker && hasOwnPullRequestBlocker(item);
+	const decision = getWorkPullRequestDecision(item);
+	const displayedReasons = new Set([item.reason, pr?.exclusionReason, pr?.verificationNote]);
+	const additionalReasons = closedPr ? [] : why.filter((reason) => !displayedReasons.has(reason));
 	return (
 		<>
 			<header className="space-y-2">
 				<div className="flex flex-wrap items-center gap-x-3 text-xs text-text-secondary">
 					<span>
-						{WORK_SOURCE_LABEL[item.source]} · {STATE_LABEL[item.state]}
+						{WORK_SOURCE_LABEL[item.source]}
+						{!closedPr && ` · ${STATE_LABEL[item.state]}`}
 					</span>
-					{item.sourceClosed && <span className="text-readable-status-orange">Closed at source</span>}
+					{item.sourceClosed && !closedPr && <span className="text-readable-status-orange">Closed at source</span>}
 				</div>
 				<h2 className="text-xl leading-snug font-semibold wrap-anywhere">{item.title}</h2>
-				<p className="text-text-secondary wrap-anywhere">{item.reason}</p>
-				{item.changeNote && <p className="text-readable-status-orange wrap-anywhere">{item.changeNote}</p>}
+				{pr && (
+					<p className="text-xs text-text-secondary wrap-anywhere">
+						{pullRequestReference(pr)} · {pr.authorDisplayName || pr.author || "Unknown author"}
+						{pr.commentedByMe && " · You commented"}
+					</p>
+				)}
+				{showBlocker ? (
+					<p className="font-semibold text-readable-status-orange wrap-anywhere">{item.reason}</p>
+				) : (
+					decision && <p className="font-semibold">{decision}</p>
+				)}
+				{!closedPr && !showBlocker && item.reason !== decision && (
+					<p className="text-text-secondary wrap-anywhere">{item.reason}</p>
+				)}
+				{!closedPr && pr?.exclusionReason && pr.exclusionReason !== item.reason && (
+					<p className="text-text-secondary wrap-anywhere">
+						{showBlocker && "Excluded from review · "}
+						{pr.exclusionReason}
+					</p>
+				)}
+				{!closedPr && pr?.verificationNote && pr.verificationNote !== item.reason && (
+					<p className="text-readable-status-orange wrap-anywhere">{pr.verificationNote}</p>
+				)}
+				{item.changeNote && item.changeNote !== decision && (
+					<p className="text-readable-status-orange wrap-anywhere">{item.changeNote}</p>
+				)}
 				{item.hiddenByRuleId && (
 					<p className="text-text-secondary">
 						Hidden by{" "}
@@ -115,11 +156,11 @@ export function WorkItemSource({
 				{item.snoozedUntil !== null && item.state === "snoozed" && (
 					<p className="text-text-secondary">Snoozed until {formatWorkDateTime(item.snoozedUntil)}</p>
 				)}
-				{why.some((reason) => reason !== item.reason) && (
+				{additionalReasons.length > 0 && (
 					<details className="text-text-secondary">
 						<summary className="cursor-pointer">Why is this here?</summary>
 						<ul className="list-disc pl-5">
-							{why.map((reason, index) => (
+							{additionalReasons.map((reason, index) => (
 								<li key={`${index}:${reason}`}>{reason}</li>
 							))}
 						</ul>
@@ -133,22 +174,14 @@ export function WorkItemSource({
 			</header>
 			{controls}
 			<section aria-label="Source content" className="space-y-3">
-				{item.facet.source === "pull_request" && (
-					<div className="space-y-1 text-text-secondary">
-						<p className="wrap-anywhere">
-							{item.facet.namespace}/{item.facet.repo} #{item.facet.number} ·{" "}
-							{item.facet.authorDisplayName ?? item.facet.author}
-						</p>
-						{item.facet.blockers.length > 0 && (
-							<ul className="list-disc pl-5 text-readable-status-orange">
-								{item.facet.blockers.map((blocker, index) => (
-									<li key={`${index}:${blocker.kind}`}>{blocker.summary}</li>
-								))}
-							</ul>
-						)}
-						{item.facet.verificationNote && (
-							<p className="text-readable-status-orange">{item.facet.verificationNote}</p>
-						)}
+				{pr && !closedPr && pr.blockers.length > 0 && (
+					<div className="space-y-1.5">
+						<h3 className="font-semibold">Blockers and discussion</h3>
+						<ul className="list-disc space-y-1 pl-5 text-text-secondary wrap-anywhere">
+							{pr.blockers.map((blocker, index) => (
+								<li key={`${index}:${blocker.kind}`}>{blocker.summary}</li>
+							))}
+						</ul>
 					</div>
 				)}
 				{item.facet.source === "jira" && (
@@ -164,7 +197,7 @@ export function WorkItemSource({
 					</p>
 				)}
 				<WorkProviderFacts facet={item.facet} />
-				<WorkSourceText item={item} />
+				<WorkSourceText item={item} showHeadings={pr !== null} />
 				{children.length > 0 && (
 					<div>
 						<h3 className="font-semibold">Related items</h3>

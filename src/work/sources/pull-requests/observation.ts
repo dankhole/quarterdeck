@@ -46,29 +46,40 @@ export function buildObservation(
 	const mine = sameLogin(pr.author, username);
 	const ownReviewStatus =
 		evidence.reviewers.find((reviewer) => sameLogin(reviewer.username, username))?.status ?? null;
+	const { reviewPolicy } = evidence;
+	const exclusionReason = changeNote ? undefined : reviewPolicy?.exclusionReason?.slice(0, 1000);
 	const reviewRequested =
-		!pr.draft && !changeNote && !mine && ownReviewStatus !== null && ownReviewStatus !== "approved";
-	const discussion = analyzeDiscussion(evidence.comments, username);
-	if (!discussion.ok) {
+		!changeNote &&
+		!exclusionReason &&
+		(reviewPolicy
+			? !!reviewPolicy.reviewReason
+			: !pr.draft && !mine && ownReviewStatus !== null && ownReviewStatus !== "approved");
+	const discussion = evidence.discussion ?? analyzeDiscussion(evidence.comments, username);
+	if (!discussion.ok && !evidence.discussion) {
 		evidence.verification ??= "Could not verify discussion threads.";
 		evidence.failures.push(discussion.failure);
 	}
 	const { awaitingYou, awaitingOthers, actionableReplies, visible } = discussion.ok
-		? discussion.value
+		? {
+				...discussion.value,
+				awaitingYou: exclusionReason ? 0 : discussion.value.awaitingYou,
+				awaitingOthers: exclusionReason ? 0 : discussion.value.awaitingOthers,
+			}
 		: { awaitingYou: 0, awaitingOthers: 0, actionableReplies: [], visible: [] };
-	const verification = options.excludedDraft || changeNote ? null : (evidence.verification?.slice(0, 1000) ?? null);
+	const quiet = options.excludedDraft || changeNote || exclusionReason;
+	const verification = quiet ? null : (evidence.verification?.slice(0, 1000) ?? null);
 	const blockers =
-		options.excludedDraft || changeNote
+		quiet && !(exclusionReason && mine)
 			? []
 			: [...new Map(evidence.blockers.map((entry) => [`${entry.kind}:${entry.summary}`, entry])).values()];
-	if (awaitingYou && !options.excludedDraft && !changeNote)
+	if (awaitingYou && !quiet)
 		blockers.push(
 			blocker(
 				"unanswered_comments",
 				`${awaitingYou} ${awaitingYou === 1 ? "thread needs" : "threads need"} your reply`,
 			),
 		);
-	if (awaitingOthers && !options.excludedDraft && !changeNote)
+	if (awaitingOthers && !quiet)
 		blockers.push(
 			blocker(
 				"unanswered_comments",
@@ -81,8 +92,9 @@ export function buildObservation(
 	if (changeNote) queues.push("recently_closed");
 	else if (!options.excludedDraft) {
 		if (mine) queues.push("mine");
+		if (exclusionReason) queues.push("excluded");
 		if (verification) queues.push("needs_verification");
-		if (awaitingOthers && !awaitingYou) queues.push("waiting_for_replies");
+		if (awaitingOthers && !awaitingYou && !(reviewPolicy && verification)) queues.push("waiting_for_replies");
 		if (reviewRequested && !verification && (!awaitingOthers || awaitingYou)) queues.push("needs_my_review");
 	}
 	if (!queues.length) queues.push("tracked");
@@ -95,6 +107,15 @@ export function buildObservation(
 		kind = "pr_tracked";
 		suggestedState = "watching";
 		reason = changeNote ?? "Converted to draft";
+	} else if (exclusionReason) {
+		const blocked = mine && activeBlocker && !pr.draft;
+		kind = mine ? "pr_mine" : "pr_tracked";
+		suggestedState = blocked ? "needs_you" : "watching";
+		reason = blocked ? `Your pull request is blocked: ${activeBlocker.summary}` : exclusionReason;
+	} else if (reviewPolicy && verification) {
+		kind = "pr_needs_verification";
+		suggestedState = "for_review";
+		reason = verification;
 	} else if (awaitingYou) {
 		kind = "pr_reply_needed";
 		suggestedState = "needs_you";
@@ -114,27 +135,30 @@ export function buildObservation(
 	} else if (reviewRequested) {
 		kind = "pr_review_requested";
 		suggestedState = "needs_you";
-		reason = "You're a reviewer and haven't approved the current commit.";
+		reason = reviewPolicy?.reviewReason ?? "You're a reviewer and haven't approved the current commit.";
 	} else {
 		kind = mine ? "pr_mine" : "pr_tracked";
-		suggestedState = mine || pr.draft ? "watching" : "for_review";
+		suggestedState = reviewPolicy || mine || pr.draft ? "watching" : "for_review";
 		reason = mine ? "You opened this pull request." : "Open pull request in a repository you track.";
 	}
 
 	const sourceKey = options.sourceKey ?? `${repositoryKey(tracked)}#${pr.number}`;
-	const recent = visible.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)).slice(-200);
+	const recent = [...visible].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)).slice(-200);
 	const attentionVersion = createHash("sha256")
 		.update(
 			JSON.stringify({
 				head: pr.head,
 				reviewRequested,
-				directReviewRequest: !pr.draft && !changeNote && evidence.directReviewRequest,
-				ownReviewStatus,
+				directReviewRequest: !pr.draft && !changeNote && !exclusionReason && evidence.directReviewRequest,
+				ownReviewStatus: exclusionReason ? null : ownReviewStatus,
 				replies:
-					changeNote || options.excludedDraft
+					quiet || (reviewPolicy && verification)
 						? []
-						: actionableReplies.sort((a, b) => a.id.localeCompare(b.id)).map((reply) => [reply.id, reply.text]),
+						: [...actionableReplies]
+								.sort((a, b) => a.id.localeCompare(b.id))
+								.map((reply) => [reply.id, reply.text]),
 				blockers: blockers.map((entry) => `${entry.kind}:${entry.summary}`).sort(),
+				...(reviewPolicy && { decision: { kind, suggestedState, queues, exclusionReason, verification, reason } }),
 			}),
 		)
 		.digest("hex");
@@ -187,6 +211,10 @@ export function buildObservation(
 			threadsAwaitingYou: awaitingYou,
 			threadsAwaitingOthers: awaitingOthers,
 			verificationNote: verification,
+			...(exclusionReason && { exclusionReason }),
+			...(evidence.discussion?.ok && {
+				commentedByMe: visible.some((comment) => sameLogin(comment.author, username)),
+			}),
 		},
 		ruleSubjects: {
 			repository: `${tracked.namespace}/${tracked.repo}`,

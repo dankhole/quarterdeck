@@ -19,6 +19,7 @@ import type { LinkedWorkTaskLabel } from "@/hooks/work/work-task-label";
 import { canEditWorkAction, WorkActionApproval, WorkActionEditor, WorkActionSummary } from "./work-actions";
 import { WorkItemControlDialog, type WorkItemPanel, type WorkMuteOption } from "./work-item-control-dialog";
 import { WorkItemSource } from "./work-item-source";
+import { isClosedPullRequest } from "./work-pull-request";
 import { hasProviderActions, WorkSourceActions } from "./work-source-actions";
 import { SUGGESTION_LABEL, WorkSuggestionCard } from "./work-suggestions";
 import { WorkLinkTaskDialog, WorkStartTaskDialog } from "./work-task-dialogs";
@@ -81,6 +82,7 @@ type Panel = WorkItemPanel | "link";
 export function WorkItemDetail({
 	detail,
 	profile,
+	prioritizeOwnBlocker,
 	projects,
 	currentProjectId,
 	changed,
@@ -96,6 +98,7 @@ export function WorkItemDetail({
 }: {
 	detail: WorkItemDetailResponse;
 	profile: WorkProfileResponse | null;
+	prioritizeOwnBlocker?: boolean;
 	projects: readonly RuntimeProjectSummary[];
 	currentProjectId: string | null;
 	changed: () => void;
@@ -129,6 +132,7 @@ export function WorkItemDetail({
 	const sourceAnchor = useRef<HTMLDivElement>(null);
 	const busyRef = useRef(false);
 	const comment = defaultComment(item);
+	const closedPr = isClosedPullRequest(item);
 	const options = muteOptions(item);
 	const paused = profile?.profile.paused === true;
 	const enabled = (feature: WorkSuggestionFeature) => profile?.profile.ai.features[feature]?.mode !== "off" && !paused;
@@ -245,6 +249,7 @@ export function WorkItemDetail({
 			<WorkItemSource
 				detail={detail}
 				profile={profile}
+				prioritizeOwnBlocker={prioritizeOwnBlocker}
 				sourceAnchor={sourceAnchor}
 				onOpenItem={onOpenItem}
 				controls={
@@ -284,7 +289,7 @@ export function WorkItemDetail({
 							"summary",
 							"suggested_task",
 							...(meeting && !item.sourceClosed ? ["meeting_prep"] : []),
-							...(item.source === "pull_request"
+							...(item.source === "pull_request" && !closedPr
 								? ["pr_review", "reply_draft"]
 								: item.source === "slack"
 									? [
@@ -330,7 +335,7 @@ export function WorkItemDetail({
 						suggestion={suggestion}
 						item={item}
 						onDraftReply={
-							comment && !paused
+							comment && !paused && !closedPr
 								? (text, suggestionId) => {
 										const payload = defaultComment(item, text);
 										if (payload) setEdit({ payload, suggestionId });
@@ -341,7 +346,8 @@ export function WorkItemDetail({
 							comment?.kind === "pr_comment" &&
 							item.facet.source === "pull_request" &&
 							item.facet.headCommit &&
-							!paused
+							!paused &&
+							!closedPr
 								? (finding, suggestionId) => {
 										if (item.facet.source !== "pull_request") return;
 										setEdit({

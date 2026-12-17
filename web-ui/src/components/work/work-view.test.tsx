@@ -2,6 +2,7 @@ import {
 	type WorkAction,
 	type WorkItem,
 	type WorkNotificationTarget,
+	type WorkSourceHealth,
 	workItemDetailResponseSchema,
 	workItemSummarySchema,
 	workProfileSettingsSchema,
@@ -118,6 +119,61 @@ const other = workItemDetailResponseSchema.parse({
 
 const zeroCost = { estimatedUsd: 0, totalRuns: 0, byFeature: {}, automaticStoppedReason: null };
 
+const exampleHosts = [
+	{ id: "host-a", provider: "bitbucket_server", baseUrl: "https://git-a.example.com", username: "reviewer" },
+	{ id: "host-b", provider: "github", baseUrl: "https://git-b.example.com", username: "reviewer" },
+];
+const exampleRepositories = [
+	{ hostId: "host-a", namespace: "EX", repo: "engine" },
+	{ hostId: "host-b", namespace: "ex", repo: "engine" },
+	{ hostId: "host-a", namespace: "EX", repo: "tools" },
+];
+const examplePrFacet = {
+	source: "pull_request" as const,
+	provider: "bitbucket_server" as const,
+	...exampleRepositories[0],
+	number: 42,
+	author: "author",
+	authorDisplayName: "Example Author",
+	sourceBranch: "feature",
+	targetBranch: "main",
+	headCommit: "abcdef",
+	draft: false,
+	state: "open" as const,
+	queues: ["excluded"],
+	reviewers: [],
+	blockers: [],
+	changedLines: 12,
+	threadsAwaitingYou: 0,
+	threadsAwaitingOthers: 0,
+	verificationNote: null,
+	exclusionReason: "The title matches an excluded term: housekeeping.",
+};
+
+function mockPullRequestProfile() {
+	api.getProfile.query.mockResolvedValue({
+		profile: workProfileSettingsSchema.parse({
+			id: "profile",
+			name: "Example",
+			createdAt: 1,
+			updatedAt: 1,
+			connections: { gitHosts: exampleHosts },
+			watch: { pullRequests: { repositories: exampleRepositories } },
+		}),
+		credentials: [],
+		health: [],
+	});
+}
+
+async function selectOption(label: string, value: string) {
+	const select = container.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`);
+	if (!select) throw new Error(`No select named ${label}`);
+	await act(async () => {
+		select.value = value;
+		select.dispatchEvent(new Event("change", { bubbles: true }));
+	});
+}
+
 function workList(...items: WorkItem[]) {
 	return {
 		items: items.map((entry) =>
@@ -194,6 +250,247 @@ afterEach(async () => {
 });
 
 describe("Work queues", () => {
+	it("filters the server queue by saved repository and host, even when that repository has no main-queue rows", async () => {
+		mockPullRequestProfile();
+		const excluded = workItemDetailResponseSchema.parse({
+			...detail,
+			item: {
+				...item,
+				id: "excluded-pr",
+				source: "pull_request",
+				kind: "pr_tracked",
+				state: "watching",
+				title: "Housekeeping: update the reference",
+				reason: examplePrFacet.exclusionReason,
+				body: "Refreshes the documentation reference.",
+				facet: { ...examplePrFacet, ...exampleRepositories[2] },
+			},
+			suggestions: [],
+			actions: [],
+		});
+		api.listItems.query.mockImplementation(async ({ tab, prQueue, prRepository }) => {
+			if (tab !== "pull_requests") return workList(detail.item);
+			return prQueue === "excluded" && prRepository?.repo === "tools" ? workList(excluded.item) : workList();
+		});
+		api.getItem.query.mockImplementation(async ({ itemId }) => (itemId === excluded.item.id ? excluded : detail));
+		await renderWork();
+		await act(async () => findButton("Pull requests")?.click());
+		expect(api.listItems.query).toHaveBeenLastCalledWith(expect.objectContaining({ tab: "pull_requests" }));
+		const options = [
+			...container.querySelectorAll<HTMLOptionElement>('[aria-label="Pull request repository"] option'),
+		];
+		const secondaryHost = options.find((option) => option.textContent?.includes("git-b.example.com"));
+		const tools = options.find((option) => option.textContent === "EX/tools");
+		expect(options).toHaveLength(4);
+		if (!secondaryHost || !tools) throw new Error("Missing configured repository options");
+		await selectOption("Pull request repository", secondaryHost.value);
+		expect(api.listItems.query).toHaveBeenLastCalledWith(
+			expect.objectContaining({ prRepository: exampleRepositories[1] }),
+		);
+		await selectOption("Pull request repository", tools.value);
+		await selectOption("Pull request queue", "excluded");
+		expect(api.listItems.query).toHaveBeenLastCalledWith(
+			expect.objectContaining({ tab: "pull_requests", prQueue: "excluded", prRepository: exampleRepositories[2] }),
+		);
+		const row = container.querySelector('[data-work-item-row="excluded-pr"]');
+		expect(row?.textContent).toContain("Excluded from review");
+		expect(row?.textContent).toContain(examplePrFacet.exclusionReason);
+		const article = container.querySelector('[aria-label="Work item detail"]');
+		expect(article?.textContent).toContain(examplePrFacet.exclusionReason);
+		expect(article?.querySelector('[aria-label="Source content"] h3')?.textContent).toBe("Description");
+		expect(article?.textContent).toContain("Refreshes the documentation reference.");
+		expect(api.markSeen.mutate).not.toHaveBeenCalled();
+		await act(async () => findButton("Waiting")?.click());
+		const lastRequest = api.listItems.query.mock.lastCall?.[0];
+		expect(lastRequest.tab).toBe("waiting");
+		expect(lastRequest.prQueue).toBeUndefined();
+		expect(lastRequest.prRepository).toBeUndefined();
+	});
+
+	it("keeps mixed replies actionable and distinguishes waiting, comments, and open pull request tasks", async () => {
+		mockPullRequestProfile();
+		const mixed = workItemDetailResponseSchema.parse({
+			...detail,
+			item: {
+				...item,
+				id: "mixed-pr",
+				source: "pull_request",
+				kind: "pr_reply_needed",
+				title: "Improve validation",
+				reason: "A reply is waiting for you.",
+				facet: {
+					...examplePrFacet,
+					queues: ["needs_my_review"],
+					exclusionReason: undefined,
+					threadsAwaitingYou: 1,
+					threadsAwaitingOthers: 2,
+					commentedByMe: true,
+					blockers: [{ kind: "open_tasks", summary: "3 open tasks (1 you created)" }],
+				},
+			},
+		});
+		const waiting = workItemDetailResponseSchema.parse({
+			...mixed,
+			item: {
+				...mixed.item,
+				id: "waiting-pr",
+				kind: "pr_waiting_for_replies",
+				title: "Clarify the output",
+				state: "waiting",
+				facet: {
+					...mixed.item.facet,
+					queues: ["mine", "waiting_for_replies"],
+					threadsAwaitingYou: 0,
+					blockers: [],
+				},
+			},
+		});
+		api.listItems.query.mockResolvedValue(workList(mixed.item, waiting.item));
+		api.getItem.query.mockImplementation(async ({ itemId }) => (itemId === waiting.item.id ? waiting : mixed));
+		await renderWork();
+		await act(async () => findButton("Pull requests")?.click());
+		const actionableRow = container.querySelector('[data-work-item-row="mixed-pr"]');
+		expect(actionableRow?.textContent).toContain("Reply needed");
+		expect(
+			[...(actionableRow?.querySelectorAll('[role="img"]') ?? [])].map((icon) => icon.getAttribute("aria-label")),
+		).toEqual([
+			"3 open tasks (1 you created)",
+			"You commented",
+			"1 thread needs your reply",
+			"2 threads waiting on others",
+		]);
+		const waitingRow = container.querySelector('[data-work-item-row="waiting-pr"]');
+		expect(waitingRow?.textContent).toContain("Waiting for replies");
+		expect(waitingRow?.querySelector('[aria-label="1 thread needs your reply"]')).toBeNull();
+		const article = container.querySelector('[aria-label="Work item detail"]');
+		expect(article?.textContent).toContain("Blockers and discussion");
+		expect(article?.textContent).toContain("3 open tasks (1 you created)");
+		await act(async () => (waitingRow as HTMLButtonElement | null)?.click());
+		expect(container.querySelector('[aria-label="Work item detail"] header')?.textContent).toContain(
+			"Waiting for replies",
+		);
+	});
+
+	it.each([
+		["open", "Closed at source"],
+		["merged", "Merged"],
+		["declined", "Declined"],
+	])("ignores old reply and blocker data when the PR is closed with facet state %s", async (facetState, decision) => {
+		mockPullRequestProfile();
+		const staleReason = "A reply in a discussion you joined is waiting for you.";
+		const closed = workItemDetailResponseSchema.parse({
+			...detail,
+			why: [staleReason, "You’re a reviewer"],
+			item: {
+				...item,
+				id: "closed-pr",
+				source: "pull_request",
+				kind: "pr_reply_needed",
+				title: "Ingest recent events",
+				reason: staleReason,
+				sourceClosed: true,
+				body: "Original description.",
+				facet: {
+					...examplePrFacet,
+					state: facetState,
+					queues: ["recently_closed"],
+					exclusionReason: undefined,
+					threadsAwaitingYou: 1,
+					threadsAwaitingOthers: 2,
+					blockers: [{ kind: "open_tasks", summary: "3 open tasks" }],
+				},
+			},
+		});
+		api.listItems.query.mockImplementation(async ({ prQueue }) =>
+			prQueue === "recently_closed" ? workList(closed.item) : workList(),
+		);
+		api.getItem.query.mockResolvedValue(closed);
+		await renderWork();
+		await act(async () => findButton("Pull requests")?.click());
+		await selectOption("Pull request queue", "recently_closed");
+		const row = container.querySelector('[data-work-item-row="closed-pr"]');
+		expect(row?.textContent).toContain(decision);
+		expect(row?.closest("li")?.hasAttribute("data-attention")).toBe(false);
+		expect([...(row?.querySelectorAll('[role="img"]') ?? [])].map((icon) => icon.getAttribute("aria-label"))).toEqual(
+			["Closed at source"],
+		);
+		const article = container.querySelector('[aria-label="Work item detail"]');
+		expect(article?.querySelector("header")?.textContent).toContain(decision);
+		expect(article?.textContent).toContain("Original description.");
+		for (const stale of [staleReason, "You’re a reviewer", "Needs you", "Reply needed", "3 open tasks"]) {
+			expect(row?.textContent).not.toContain(stale);
+			expect(article?.textContent).not.toContain(stale);
+		}
+		expect(findButton("Propose review decision")).toBeUndefined();
+		expect(findButton("Draft reply")).toBeUndefined();
+	});
+
+	it("leads with a failed check in Needs you but keeps the review exclusion in the Excluded queue", async () => {
+		mockPullRequestProfile();
+		const reason = "Your pull request is blocked: Required checks failed.";
+		const blocked = workItemDetailResponseSchema.parse({
+			...detail,
+			item: {
+				...item,
+				id: "blocked-pr",
+				source: "pull_request",
+				kind: "pr_mine",
+				title: "Add missing validation",
+				reason,
+				facet: {
+					...examplePrFacet,
+					queues: ["mine", "excluded"],
+					blockers: [{ kind: "failed_checks", summary: "Required checks failed." }],
+				},
+			},
+		});
+		api.listItems.query.mockResolvedValue(workList(blocked.item));
+		api.getItem.query.mockResolvedValue(blocked);
+		await renderWork();
+		const currentRow = () => container.querySelector('[data-work-item-row="blocked-pr"]');
+		const needsYouRow = currentRow();
+		expect(needsYouRow?.querySelector(".line-clamp-2")?.textContent).toBe(reason);
+		expect(needsYouRow?.textContent?.indexOf(reason)).toBeLessThan(
+			needsYouRow?.textContent?.indexOf("Excluded from review") ?? -1,
+		);
+		expect(needsYouRow?.textContent).toContain(examplePrFacet.exclusionReason);
+		const header = container.querySelector('[aria-label="Work item detail"] header');
+		expect(header?.querySelector("p.font-semibold")?.textContent).toBe(reason);
+		await act(async () => findButton("Pull requests")?.click());
+		await selectOption("Pull request queue", "excluded");
+		expect(currentRow()?.querySelector(".line-clamp-2")).toBeNull();
+		expect(currentRow()?.textContent).toContain("Excluded from review");
+		expect(currentRow()?.textContent).toContain(examplePrFacet.exclusionReason);
+	});
+
+	it("reports incomplete repository coverage separately from a failed queue load", async () => {
+		mockPullRequestProfile();
+		const health: WorkSourceHealth[] = [
+			{
+				source: "pull_request",
+				status: "incomplete",
+				lastSuccessAt: 1,
+				lastAttemptAt: 2,
+				nextCheckAt: null,
+				message: "Two repositories remain in the current scan.",
+				prCoverage: { checked: 1, total: 3, open: 4 },
+			},
+		];
+		api.listItems.query.mockResolvedValue({ ...workList(), health });
+		api.refresh.mutate.mockResolvedValue({ ok: true });
+		await renderWork();
+		await act(async () => findButton("Pull requests")?.click());
+		const list = container.querySelector('[aria-label="Work list"]');
+		const coverage = "1 of 3 repositories covered · 4 open PRs seen this check";
+		expect(list?.textContent).toContain(coverage);
+		expect(list?.textContent).toContain("No matching items loaded. Some source results may be missing.");
+		expect(list?.textContent).toContain("Two repositories remain in the current scan.");
+		api.listItems.query.mockRejectedValueOnce(new Error("Disconnected"));
+		await act(async () => findButton("Refresh")?.click());
+		expect(list?.querySelector('[role="alert"]')?.textContent).toContain("Showing the last loaded results.");
+		expect(list?.textContent).toContain(coverage);
+	});
+
 	it("keeps unread, pending approval, and closed at source available together on a row", async () => {
 		const summary = workItemSummarySchema.parse({
 			...item,

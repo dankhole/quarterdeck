@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { createWorkReviewPolicy } from "@runtime-contract";
 import { describe, expect, it } from "vitest";
 import { readWorkProfileTemplate } from "./profile-template-file";
 
@@ -48,6 +49,9 @@ const fixture = {
 		},
 		watch: {
 			pullRequests: {
+				reviewPolicies: [
+					{ ...createWorkReviewPolicy("git"), deploymentAuthors: ["alice"], codeOwnersBot: "alice" },
+				],
 				repositories: [{ hostId: "git", namespace: "ACME", repo: "demo", projectId: "private-project" }],
 			},
 			jira: { routes: [{ jiraProjectKey: "ACME", projectId: "private-project" }] },
@@ -69,6 +73,10 @@ describe("Work profile template import", () => {
 		expect(result.settings.rules).toEqual([]);
 		expect(result.settings.watch.jira.routes).toEqual([]);
 		expect(result.settings.watch.pullRequests.repositories[0]).toMatchObject({ projectId: null, repo: "demo" });
+		expect(result.settings.watch.pullRequests.reviewPolicies?.[0]).toMatchObject({
+			deploymentAuthors: [],
+			codeOwnersBot: "",
+		});
 		expect(result.settings.templates[0]).toMatchObject({ projectId: null, promptTemplate: "Review {title}." });
 		expect(result.settings.connections.slack).toMatchObject({ userId: "", userGroupIds: [] });
 		expect(result.settings.connections.jenkins[0]?.commitAuthors).toEqual([]);

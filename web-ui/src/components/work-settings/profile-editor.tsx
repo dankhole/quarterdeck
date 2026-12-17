@@ -1,7 +1,14 @@
-import type { WorkProfileResponse, WorkProfileSettings } from "@runtime-contract";
-import { useCallback, useLayoutEffect, useState } from "react";
+import {
+	createWorkReviewPolicy,
+	type WorkConnections,
+	type WorkProfileResponse,
+	type WorkProfileSettings,
+	type WorkReviewPolicy,
+} from "@runtime-contract";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { SettingsProject } from "@/components/settings/settings-navigation";
 import { Button } from "@/components/ui/button";
+import { pruneReviewPolicies, setReviewPolicy } from "@/hooks/work-settings/review-policy-form";
 import type { RunWorkOperation } from "@/hooks/work-settings/use-work-operation";
 import { validateWorkProfile } from "@/hooks/work-settings/work-profile-form";
 import { workSettingsErrorCode, workSettingsQueries } from "@/hooks/work-settings/work-settings-queries";
@@ -34,35 +41,87 @@ interface ProfileEditorProps {
 	onDelete: (profile: WorkProfileSettings) => void;
 }
 
+interface ProfileDraft {
+	profile: WorkProfileSettings;
+	/** Restore these on opt-in within this edit, but never send them to the runtime. */
+	disabledReviewPolicies: ReadonlyMap<string, WorkReviewPolicy>;
+}
+
 export function ProfileEditor(props: ProfileEditorProps) {
 	const { profileId, projects, agentContext, disabled, active, run, onDirtyChange, onSetActive, onExport, onDelete } =
 		props;
 	const queryFn = useCallback(() => workSettingsQueries.profile(profileId), [profileId]);
 	const query = useTrpcQuery({ enabled: true, queryFn, retainDataOnError: true });
-	const [draft, setDraft] = useState<WorkProfileSettings | null>(null);
+	const [edit, setEdit] = useState<ProfileDraft | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [conflict, setConflict] = useState(false);
 	const [announcement, setAnnouncement] = useState<string | null>(null);
 	const [aiOpen, setAiOpen] = useState(false);
 	const [editorRevision, setEditorRevision] = useState(0);
+	const saveButton = useRef<HTMLButtonElement>(null);
 	const saved = query.data;
+	const draft = edit?.profile;
 	const profile = draft ?? saved?.profile;
 	const dirty = !!draft;
 	useLayoutEffect(() => {
 		onDirtyChange(dirty);
 	}, [dirty, onDirtyChange]);
 
-	const update = (patch: Partial<WorkProfileSettings>) => {
+	const update = (
+		patch: Partial<WorkProfileSettings>,
+		disabledReviewPolicies = edit?.disabledReviewPolicies ?? new Map<string, WorkReviewPolicy>(),
+	) => {
 		if (!profile || disabled) return;
-		setDraft({ ...profile, ...patch });
+		const next = { ...profile, ...patch };
+		// Returning to the saved review policy shouldn't prompt a save. Keep any disabled
+		// draft available for restoration, and never clear unrelated or conflicting edits.
+		const revertedPolicy =
+			!conflict &&
+			disabledReviewPolicies.size === 0 &&
+			patch.watch &&
+			patch.watch.pullRequests.reviewPolicies !== profile.watch.pullRequests.reviewPolicies &&
+			JSON.stringify(next, (_, value: unknown) => (Number.isNaN(value) ? "invalid number" : value)) ===
+				JSON.stringify(saved?.profile);
+		setEdit(revertedPolicy ? null : { profile: next, disabledReviewPolicies });
 		if (!conflict) setError(null);
 		setAnnouncement(null);
+	};
+	const changeReviewPolicyEnabled = (hostId: string, enabled: boolean) => {
+		if (!profile) return;
+		const { watch } = profile;
+		const disabledPolicies = new Map(edit?.disabledReviewPolicies);
+		const current = watch.pullRequests.reviewPolicies?.find((policy) => policy.hostId === hostId);
+		const restored = enabled ? (disabledPolicies.get(hostId) ?? createWorkReviewPolicy(hostId)) : undefined;
+		if (enabled) disabledPolicies.delete(hostId);
+		else if (current) disabledPolicies.set(hostId, current);
+		update(
+			{ watch: { ...watch, pullRequests: setReviewPolicy(watch.pullRequests, hostId, restored) } },
+			disabledPolicies,
+		);
+	};
+	const updateConnections = (connections: WorkConnections) => {
+		if (!profile) return;
+		const bitbucketIds = new Set(
+			connections.gitHosts.filter((host) => host.provider === "bitbucket_server").map((host) => host.id),
+		);
+		const disabledPolicies = new Map(edit?.disabledReviewPolicies);
+		for (const id of disabledPolicies.keys()) if (!bitbucketIds.has(id)) disabledPolicies.delete(id);
+		update(
+			{
+				connections,
+				watch: {
+					...profile.watch,
+					pullRequests: pruneReviewPolicies(profile.watch.pullRequests, connections.gitHosts),
+				},
+			},
+			disabledPolicies,
+		);
 	};
 	const accept = (response: WorkProfileResponse) => {
 		query.setData(response);
 	};
 	const clearDraft = () => {
-		setDraft(null);
+		setEdit(null);
 		setConflict(false);
 		setError(null);
 		setEditorRevision((value) => value + 1);
@@ -87,7 +146,7 @@ export function ProfileEditor(props: ProfileEditorProps) {
 		void run(async () => {
 			try {
 				accept(await workSettingsQueries.save(validated.profile, draft.updatedAt));
-				setDraft(null);
+				setEdit(null);
 				setError(null);
 				setAnnouncement("Work profile saved.");
 			} catch (error) {
@@ -177,7 +236,7 @@ export function ProfileEditor(props: ProfileEditorProps) {
 				<SettingsDisclosure title="Connections">
 					<ConnectionsEditor
 						value={profile.connections}
-						onChange={(connections) => update({ connections })}
+						onChange={updateConnections}
 						saved={saved}
 						dirty={dirty}
 						run={run}
@@ -190,6 +249,11 @@ export function ProfileEditor(props: ProfileEditorProps) {
 						hosts={profile.connections.gitHosts}
 						projects={projects}
 						onChange={(pullRequests) => update({ watch: { ...profile.watch, pullRequests } })}
+						onPolicyEnabledChange={changeReviewPolicyEnabled}
+						onShowProfileSave={() => {
+							saveButton.current?.scrollIntoView?.({ block: "center" });
+							saveButton.current?.focus({ preventScroll: true });
+						}}
 					/>
 					<JiraWatch
 						value={profile.watch.jira}
@@ -277,7 +341,13 @@ export function ProfileEditor(props: ProfileEditorProps) {
 					<p className={helpText}>These edits apply only to this Work profile.</p>
 					{error ? <WorkError>{error}</WorkError> : null}
 					<div className={rowActions}>
-						<Button size="dialog" variant="primary" disabled={disabled || conflict} onClick={saveProfile}>
+						<Button
+							ref={saveButton}
+							size="dialog"
+							variant="primary"
+							disabled={disabled || conflict}
+							onClick={saveProfile}
+						>
 							Save profile
 						</Button>
 						<Button size="dialog" disabled={disabled} onClick={conflict ? reload : clearDraft}>

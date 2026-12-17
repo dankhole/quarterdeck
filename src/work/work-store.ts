@@ -44,6 +44,8 @@ export type WorkCatalog = z.infer<typeof catalogSchema>;
 const itemRecordSchema = z.object({
 	item: workItemSchema,
 	outOfScope: z.boolean().optional(),
+	/** Reclassify on the next successful read, without automating settings-only changes. */
+	reviewPending: z.boolean().optional(),
 	ruleState: workItemStateSchema,
 	resumeState: workItemStateSchema.nullable().default(null),
 	resumeStateSource: workItemSchema.shape.stateSource.nullable().default(null),

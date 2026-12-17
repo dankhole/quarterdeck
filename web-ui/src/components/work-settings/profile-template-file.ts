@@ -32,6 +32,11 @@ export async function readWorkProfileTemplate(file: File): Promise<WorkProfileTe
 	for (const taskTemplate of settings.templates) taskTemplate.projectId = null;
 	settings.watch.jira.routes = [];
 	settings.watch.pullRequests.autoReviewAuthors = [];
+	for (const policy of settings.watch.pullRequests.reviewPolicies ?? []) {
+		policy.deploymentAuthors = [];
+		policy.codeOwnersBot = "";
+		delete policy.trustCodeOwnersFallback;
+	}
 	settings.rules = settings.rules.filter(({ kind }) => !["mute_person", "author", "sender"].includes(kind));
 	return template;
 }

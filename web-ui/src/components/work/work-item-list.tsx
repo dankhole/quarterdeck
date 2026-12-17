@@ -1,9 +1,26 @@
 import type { WorkItemSummary, WorkListTab, WorkSourceHealth, WorkSourceKind } from "@runtime-contract";
-import { BellDot, CircleCheck, ClipboardCheck, type LucideIcon, Play } from "lucide-react";
+import {
+	BellDot,
+	CircleCheck,
+	ClipboardCheck,
+	Clock3,
+	ListTodo,
+	type LucideIcon,
+	MessageCircle,
+	MessageCircleReply,
+	Play,
+} from "lucide-react";
 import { useId } from "react";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { WORK_SOURCE_LABEL } from "./work-item-source";
+import {
+	getWorkPullRequestDecision,
+	hasOwnPullRequestBlocker,
+	isClosedPullRequest,
+	pullRequestReference,
+	workPullRequestReplyLabels,
+} from "./work-pull-request";
 import { formatWorkDateTime } from "./work-suggestions";
 
 export const TAB_LABEL: Record<WorkListTab, string> = {
@@ -31,25 +48,33 @@ const HEALTH_STATUS: Record<WorkSourceHealth["status"], string> = {
 	paused: "Paused",
 };
 
+export function sourceHealthMayHaveGaps({ status, prCoverage }: WorkSourceHealth) {
+	return !["ok", "paused"].includes(status) || (prCoverage !== undefined && prCoverage.checked < prCoverage.total);
+}
+
 export function WorkSourceHealthList({
 	health,
 	sources,
+	showPrCoverage,
 }: {
 	health: WorkSourceHealth[];
 	sources: ReadonlySet<WorkSourceKind>;
+	showPrCoverage?: boolean;
 }) {
 	const visible = health.filter((entry) => sources.has(entry.source));
 	if (!visible.length) return null;
+	const warning = visible.some((entry) => entry.status !== "checking" && sourceHealthMayHaveGaps(entry));
+	const coverage = showPrCoverage ? visible.find(({ source }) => source === "pull_request")?.prCoverage : null;
 	return (
-		<details
-			className="mx-4 my-2 text-xs text-text-secondary"
-			open={visible.some(({ status }) => !["ok", "checking", "paused"].includes(status)) || undefined}
-		>
+		<details className="mx-4 my-2 text-xs text-text-secondary" open={warning || undefined}>
 			<summary className="cursor-pointer">
-				Source health
-				{visible.some(({ status }) => !["ok", "checking", "paused"].includes(status))
-					? " · Some results may be missing"
-					: ""}
+				Source health{warning ? " · Some results may be missing" : ""}
+				{coverage && (
+					<span className="mt-0.5 block tabular-nums">
+						{coverage.checked} of {coverage.total} {coverage.total === 1 ? "repository" : "repositories"} covered
+						· {coverage.open} open {coverage.open === 1 ? "PR" : "PRs"} seen this check
+					</span>
+				)}
 			</summary>
 			<ul className="mt-2 space-y-2 border-l border-border pl-3">
 				{visible.map((entry) => (
@@ -84,33 +109,59 @@ function ItemRow({
 	selected,
 	onSelect,
 	onStart,
+	prioritizeOwnBlocker,
 }: {
 	item: WorkItemSummary;
 	selected: boolean;
 	onSelect: () => void;
 	onStart?: () => void;
+	prioritizeOwnBlocker?: boolean;
 }) {
 	const id = useId();
 	const facet = item.facet;
-	const label =
-		facet.source === "jira"
+	const pr = facet.source === "pull_request" ? facet : null;
+	const closedPr = isClosedPullRequest(item);
+	const showBlocker = prioritizeOwnBlocker && hasOwnPullRequestBlocker(item);
+	const decision = getWorkPullRequestDecision(item);
+	const reference = pr
+		? pullRequestReference(pr)
+		: facet.source === "jira"
 			? facet.key
-			: facet.source === "pull_request"
-				? `PR #${facet.number}`
-				: WORK_SOURCE_LABEL[item.source];
-	const approval = item.pendingActionCount > 0 ? `${item.pendingActionCount} to approve` : null;
-	const status = [item.unread && "Unread", approval, item.sourceClosed && "Closed at source"].filter(Boolean);
+			: WORK_SOURCE_LABEL[item.source];
+	const exclusionReason = closedPr ? undefined : pr?.exclusionReason;
+	const approval = !closedPr && item.pendingActionCount > 0 ? `${item.pendingActionCount} to approve` : null;
+	const indicators: { Icon: LucideIcon; label: string; tone: string }[] = [];
+	if (item.unread) indicators.push({ Icon: BellDot, label: "Unread", tone: "text-status-blue" });
+	if (approval) indicators.push({ Icon: ClipboardCheck, label: approval, tone: "text-status-orange" });
+	if (item.sourceClosed || closedPr) {
+		indicators.push({ Icon: CircleCheck, label: "Closed at source", tone: "kb-meta-text" });
+	}
+	if (pr && !closedPr) {
+		const openTasks = pr.blockers.find(({ kind }) => kind === "open_tasks");
+		const { awaitingYou, awaitingOthers } = workPullRequestReplyLabels(pr);
+		if (openTasks) indicators.push({ Icon: ListTodo, label: openTasks.summary, tone: "text-readable-status-orange" });
+		if (pr.commentedByMe) indicators.push({ Icon: MessageCircle, label: "You commented", tone: "kb-meta-text" });
+		if (item.kind === "pr_reply_needed" && awaitingYou && !pr.queues.includes("excluded")) {
+			indicators.push({ Icon: MessageCircleReply, label: awaitingYou, tone: "text-readable-status-orange" });
+		}
+		if (awaitingOthers && (item.kind === "pr_reply_needed" || pr.queues.includes("waiting_for_replies"))) {
+			indicators.push({ Icon: Clock3, label: awaitingOthers, tone: "kb-meta-text" });
+		}
+	}
+	const descriptions = [`${id}-meta`];
+	if (indicators.length) descriptions.push(`${id}-status`);
+	if (exclusionReason) descriptions.push(`${id}-exclusion`);
 	return (
 		<li
 			className="kb-compact-task-card task-card-attention group/work-card relative flex min-w-0 items-center rounded-[7px] border border-border"
 			data-selected={selected || undefined}
-			data-attention={item.state === "needs_you" || approval ? "needs_input" : undefined}
+			data-attention={!closedPr && (item.state === "needs_you" || approval) ? "needs_input" : undefined}
 		>
 			<button
 				type="button"
 				aria-current={selected || undefined}
 				aria-labelledby={`${id}-title`}
-				aria-describedby={`${id}-meta${status.length ? ` ${id}-status` : ""}`}
+				aria-describedby={descriptions.join(" ")}
 				data-work-item-row={item.id}
 				onClick={onSelect}
 				className="grid min-w-0 flex-1 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 self-stretch rounded-[inherit] py-1.5 pr-2.5 pl-[11px] text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus"
@@ -118,19 +169,42 @@ function ItemRow({
 				<span id={`${id}-title`} className="col-span-2 truncate text-[13px] font-semibold" title={item.title}>
 					{item.title}
 				</span>
-				<span id={`${id}-meta`} className="kb-meta-text truncate text-xs" title={item.reason}>
-					{label} · {item.reason}
+				<span
+					id={`${id}-meta`}
+					className="kb-meta-text min-w-0 text-xs"
+					title={closedPr ? reference : `${reference} · ${item.reason}`}
+				>
+					{showBlocker && (
+						<span className="line-clamp-2 font-medium text-readable-status-orange wrap-anywhere">
+							{item.reason}
+						</span>
+					)}
+					<span className="flex min-w-0 items-baseline gap-1">
+						{decision && !showBlocker && <span className="shrink-0 font-medium">{decision} · </span>}
+						<span className="truncate">{pr ? reference : `${reference} · ${item.reason}`}</span>
+						{pr && !closedPr && !showBlocker && item.reason !== exclusionReason && (
+							<span className="sr-only"> · {item.reason}</span>
+						)}
+					</span>
 				</span>
-				{status.length > 0 && (
+				{indicators.length > 0 && (
 					<span className="flex items-center gap-1.5">
 						<span id={`${id}-status`} className="sr-only">
-							{status.join(" · ")}
+							{indicators.map(({ label }) => label).join(" · ")}
 						</span>
-						{item.unread && <WorkStatusIcon Icon={BellDot} label="Unread" tone="text-status-blue" />}
-						{approval && <WorkStatusIcon Icon={ClipboardCheck} label={approval} tone="text-status-orange" />}
-						{item.sourceClosed && (
-							<WorkStatusIcon Icon={CircleCheck} label="Closed at source" tone="kb-meta-text" />
-						)}
+						{indicators.map(({ Icon, label, tone }) => (
+							<WorkStatusIcon key={label} Icon={Icon} label={label} tone={tone} />
+						))}
+					</span>
+				)}
+				{exclusionReason && (
+					<span
+						id={`${id}-exclusion`}
+						className="kb-meta-text col-span-2 truncate text-xs"
+						title={exclusionReason}
+					>
+						{showBlocker && "Excluded from review · "}
+						{exclusionReason}
 					</span>
 				)}
 			</button>
@@ -154,15 +228,23 @@ export function WorkItemList({
 	items,
 	selectedId,
 	onSelect,
+	prioritizeOwnBlockers,
 }: {
 	items: WorkItemSummary[];
 	selectedId: string | null;
 	onSelect: (id: string) => void;
+	prioritizeOwnBlockers?: boolean;
 }) {
 	return (
 		<ul aria-label="Work items" className="space-y-1.5 px-2.5 py-2">
 			{items.map((item) => (
-				<ItemRow key={item.id} item={item} selected={selectedId === item.id} onSelect={() => onSelect(item.id)} />
+				<ItemRow
+					key={item.id}
+					item={item}
+					selected={selectedId === item.id}
+					onSelect={() => onSelect(item.id)}
+					prioritizeOwnBlocker={prioritizeOwnBlockers}
+				/>
 			))}
 		</ul>
 	);

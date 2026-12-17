@@ -1,7 +1,8 @@
 // @vitest-environment node
 
-import { workProfileSettingsSchema } from "@runtime-contract";
+import { createWorkReviewPolicy, workProfileSettingsSchema } from "@runtime-contract";
 import { describe, expect, it } from "vitest";
+import { pruneReviewPolicies } from "./review-policy-form";
 import { getConnectionKey, getCredentialScope, validateWorkProfile } from "./work-profile-form";
 
 const profile = workProfileSettingsSchema.parse({
@@ -79,6 +80,93 @@ describe("Work profile form", () => {
 				},
 			},
 		});
+	});
+
+	it("round-trips all review policy fields for an unsaved Bitbucket host", () => {
+		const draft = structuredClone(profile);
+		draft.connections.gitHosts.push({
+			id: "draft-bitbucket",
+			provider: "bitbucket_server",
+			baseUrl: "https://code.example.com",
+			username: "alice",
+		});
+		const policy = {
+			...createWorkReviewPolicy("draft-bitbucket"),
+			mode: "assigned" as const,
+			excludeDrafts: false,
+			terms: [{ term: " sample ", match: "word" as const, exceptRepositories: [" Test/demo ", ""] }],
+			deploymentRepositories: [{ repository: " Test/ops ", paths: ["", " Services/API/ ", "Services/Foo,Bar"] }],
+			deploymentAuthors: [" release-bot ", ""],
+			codeOwnersRepositories: [" Test/demo ", ""],
+			codeOwnersBot: " group-bot ",
+		};
+		draft.watch.pullRequests.reviewPolicies = [policy];
+		expect(validateWorkProfile(draft)).toMatchObject({
+			profile: {
+				watch: {
+					pullRequests: {
+						reviewPolicies: [
+							{
+								...policy,
+								terms: [{ term: "sample", match: "word", exceptRepositories: ["Test/demo"] }],
+								deploymentRepositories: [
+									{ repository: "Test/ops", paths: ["Services/API/", "Services/Foo,Bar"] },
+								],
+								deploymentAuthors: ["release-bot"],
+								codeOwnersRepositories: ["Test/demo"],
+								codeOwnersBot: "group-bot",
+							},
+						],
+					},
+				},
+			},
+		});
+		expect(draft.watch.pullRequests.reviewPolicies[0]).toEqual(policy);
+	});
+
+	it("requires distinct review policies attached to configured Bitbucket hosts", () => {
+		const draft = structuredClone(profile);
+		const policy = createWorkReviewPolicy("git");
+		draft.watch.pullRequests.reviewPolicies = [policy];
+		expect(validateWorkProfile(draft)).toEqual({ error: expect.stringContaining("configured Bitbucket host") });
+		draft.connections.gitHosts[0]!.provider = "bitbucket_server";
+		draft.watch.pullRequests.reviewPolicies.push(policy);
+		expect(validateWorkProfile(draft)).toEqual({ error: expect.stringContaining("only one review policy") });
+	});
+
+	it("keeps policies on same-ID host edits but drops them when the host disappears or switches providers", () => {
+		const draft = structuredClone(profile);
+		const host = draft.connections.gitHosts[0]!;
+		host.provider = "bitbucket_server";
+		const other = { ...host, id: "other-host", baseUrl: "https://other.example.com" };
+		draft.connections.gitHosts.push(other);
+		const pullRequests = draft.watch.pullRequests;
+		pullRequests.reviewPolicies = [createWorkReviewPolicy(host.id), createWorkReviewPolicy(other.id)];
+		host.baseUrl = "https://code.example.com";
+		host.username = "bob";
+		expect(pruneReviewPolicies(pullRequests, draft.connections.gitHosts)).toBe(pullRequests);
+		const retained = [createWorkReviewPolicy(other.id)];
+		expect(pruneReviewPolicies(pullRequests, [other]).reviewPolicies).toEqual(retained);
+		expect(pruneReviewPolicies(pullRequests, [{ ...host, provider: "github" }, other]).reviewPolicies).toEqual(
+			retained,
+		);
+		expect(pruneReviewPolicies(pullRequests, []).reviewPolicies).toBeUndefined();
+		expect(pullRequests.reviewPolicies).toHaveLength(2);
+	});
+
+	it("gives actionable errors for invalid PR policy fields", () => {
+		const draft = structuredClone(profile);
+		draft.connections.gitHosts[0]!.provider = "bitbucket_server";
+		const policy = createWorkReviewPolicy("git");
+		draft.watch.pullRequests.reviewPolicies = [policy];
+		policy.terms = [{ term: "example", match: "word", exceptRepositories: ["https://example.com/Test/demo"] }];
+		expect(validateWorkProfile(draft)).toEqual({ error: expect.stringContaining("Term 1: repository exceptions") });
+		policy.terms = [];
+		policy.deploymentRepositories = [{ repository: "Test/ops", paths: ["services/*"] }];
+		expect(validateWorkProfile(draft)).toEqual({ error: expect.stringContaining("Deployment repository 1: paths") });
+		policy.deploymentRepositories = [];
+		policy.deploymentAuthors = Array.from({ length: 201 }, (_entry, index) => `user-${index}`);
+		expect(validateWorkProfile(draft)).toEqual({ error: expect.stringContaining("Deployment authors") });
 	});
 
 	it("requires configured hosts for tracked repositories and actionable Jira board settings", () => {

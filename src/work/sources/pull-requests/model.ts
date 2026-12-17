@@ -22,6 +22,9 @@ export interface PullRequest {
 	head: string;
 	sourceBranch: string;
 	targetBranch: string;
+	/** Provider-supplied refs, not names reconstructed from display fields. */
+	sourceRef?: string;
+	targetRef?: string;
 	updatedAt: number;
 	changedLines: number | null;
 }
@@ -41,16 +44,29 @@ export interface Comment {
 	threaded?: false;
 }
 
+export interface Discussion {
+	awaitingYou: number;
+	awaitingOthers: number;
+	actionableReplies: Comment[];
+	visible: Comment[];
+}
+
 export interface PullRequestEvidence {
 	pr: PullRequest;
 	reviewers: Reviewer[];
+	/** Users marked approved by Bitbucket without proof of which commit they reviewed. */
+	unverifiedApprovals?: string[];
 	/** A current review request, distinct from a previously submitted review. */
 	directReviewRequest: boolean;
 	comments: Comment[];
+	/** Policy scans validate activity hierarchy before using it as ownership evidence. */
+	discussion?: Read<Discussion>;
 	blockers: Blocker[];
 	latestActivity: number;
 	/** An ambiguity in available evidence; distinct from an incomplete read. */
 	verification: string | null;
+	/** Present only when the host opted into a review policy. */
+	reviewPolicy?: { exclusionReason?: string; reviewReason?: string };
 	failures: WorkSourceFailure[];
 }
 

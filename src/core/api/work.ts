@@ -14,8 +14,10 @@ import { runtimeCodexOptionsSchema, runtimePersistedClaudeOptionsSchema, runtime
 import { runtimeTaskJiraLinkSchema, runtimeTaskPullRequestLinkSchema } from "./integrations.js";
 import { runtimeMaintainedAgentIdSchema } from "./shared.js";
 import { workNotificationKindSchema } from "./work-notification.js";
+import { workReviewPolicySchema } from "./work-review-policy.js";
 
 export * from "./work-notification.js";
+export * from "./work-review-policy.js";
 
 const idSchema = z.string().trim().min(1).max(128);
 const timestampSchema = z.number().finite().nonnegative();
@@ -312,6 +314,7 @@ export const workWatchSchema = z.object({
 	pullRequests: z
 		.object({
 			repositories: z.array(workTrackedRepositorySchema).max(200).default([]),
+			reviewPolicies: z.array(workReviewPolicySchema).max(10).optional(),
 			includeDrafts: z.boolean().default(false),
 			/** Skip your own PRs for automatic review. */
 			skipOwnForReview: z.boolean().default(true),
@@ -586,6 +589,14 @@ export const workSourceHealthStatusSchema = z.enum([
 export const workSourceHealthSchema = z.object({
 	source: workSourceKindSchema,
 	status: workSourceHealthStatusSchema,
+	/** Repository coverage spans the current rotation; open is this check's listing count. */
+	prCoverage: z
+		.object({
+			checked: z.number().int().nonnegative(),
+			total: z.number().int().nonnegative(),
+			open: z.number().int().nonnegative(),
+		})
+		.optional(),
 	lastSuccessAt: timestampSchema.nullable(),
 	lastAttemptAt: timestampSchema.nullable(),
 	nextCheckAt: timestampSchema.nullable(),
@@ -656,6 +667,7 @@ export const workPullRequestQueueSchema = z.enum([
 	"waiting_for_replies",
 	"needs_verification",
 	"tracked",
+	"excluded",
 	"recently_closed",
 ]);
 export type WorkPullRequestQueue = z.infer<typeof workPullRequestQueueSchema>;
@@ -704,6 +716,8 @@ export const workPullRequestFacetSchema = z.object({
 	threadsAwaitingOthers: z.number().int().nonnegative(),
 	/** Why a PR is in Needs verification, if it is. */
 	verificationNote: z.string().max(1000).nullable(),
+	exclusionReason: z.string().max(1000).optional(),
+	commentedByMe: z.boolean().optional(),
 });
 export type WorkPullRequestFacet = z.infer<typeof workPullRequestFacetSchema>;
 
@@ -1289,6 +1303,7 @@ export const workListItemsRequestSchema = z.object({
 	/** Deprecated free-form filter; prefer prQueue / jiraBoardId. */
 	filter: z.string().max(200).optional(),
 	prQueue: workPullRequestQueueSchema.optional(),
+	prRepository: workTrackedRepositorySchema.pick({ hostId: true, namespace: true, repo: true }).optional(),
 	jiraBoardId: idSchema.optional(),
 	/** Include snoozed items whose snooze is active (default false). */
 	includeSnoozed: z.boolean().optional(),

@@ -33,9 +33,11 @@ import {
 	describeItem,
 	itemMaintenanceDue,
 	maintainWorkItems,
+	markReviewPending,
 	nextTimestamp,
 	reconcileWorkItems,
 	reevaluateWorkScope,
+	resetPullRequestCoverage,
 	setItemState,
 	summarize,
 	tabRows,
@@ -59,6 +61,7 @@ import {
 	credentialScope,
 	exportWorkProfile,
 	normalizeWorkProfile,
+	pullRequestWatchChanges,
 	slotSource,
 } from "./work-profiles.js";
 import { createReadOnlyWorkHttpClient } from "./work-read-http.js";
@@ -397,6 +400,7 @@ export class WorkService {
 						(slot) => connectionIdentity(old, slot) !== connectionIdentity(profile, slot),
 					),
 				);
+				const { reviewChanged, resetPulls } = pullRequestWatchChanges(old, profile);
 				const jenkinsWatchChanged =
 					watchedJenkinsControllerIds(old).sort().join(":") !==
 					watchedJenkinsControllerIds(profile).sort().join(":");
@@ -420,6 +424,12 @@ export class WorkService {
 								"The connection changed. This item remains linked to its previous destination.";
 							record.item.updatedAt = nextTimestamp(this.now(), record.item.updatedAt);
 						}
+						const facet = record.item.facet;
+						if (
+							facet.source === "pull_request" &&
+							(reviewChanged.has(facet.hostId) || changedIdentities.has(`git_host:${facet.hostId}`))
+						)
+							markReviewPending(record, this.now());
 						reevaluateWorkScope(record, profile, this.now());
 						applyNoise(record, profile, this.now());
 					}
@@ -437,6 +447,7 @@ export class WorkService {
 					data.cursors.credentialSlots = data.cursors.credentialSlots.filter((slot) => !removed.includes(slot));
 					for (const slot of changedIdentities) this.resetSourceHistory(data, slot);
 					if (jenkinsWatchChanged) this.resetJenkinsHistory(data);
+					if (resetPulls) resetPullRequestCoverage(data);
 					maintainWorkItems(data, profile, this.now());
 					if (profile.paused)
 						for (const entry of data.suggestions)
@@ -808,6 +819,7 @@ export class WorkService {
 					complete: false,
 					warning: WORK_REQUEST_BUDGET_MESSAGE,
 					controllerFailures: progress?.controllerFailures,
+					prCoverage: progress?.prCoverage,
 				},
 			};
 		}
@@ -871,6 +883,7 @@ export class WorkService {
 				source,
 				status,
 				lastAttemptAt: started,
+				prCoverage: observationResult?.prCoverage,
 				lastSuccessAt: status === "ok" ? now : (prior?.health.lastSuccessAt ?? null),
 				nextCheckAt:
 					!reply.ok && reply.failure.kind === "rate_limited" ? now + (reply.failure.retryAfterMs ?? MINUTE) : null,
@@ -1094,7 +1107,17 @@ export class WorkService {
 			const facet = item.facet;
 			const prQueue = input.prQueue ?? input.filter;
 			const jiraBoardId = input.jiraBoardId ?? input.filter;
-			if (facet.source === "pull_request" && prQueue) return facet.queues.some((queue) => queue === prQueue);
+			if (facet.source === "pull_request") {
+				const repo = input.prRepository;
+				if (
+					repo &&
+					(repo.hostId !== facet.hostId ||
+						repo.namespace.toLowerCase() !== facet.namespace.toLowerCase() ||
+						repo.repo.toLowerCase() !== facet.repo.toLowerCase())
+				)
+					return false;
+				if (prQueue) return facet.queues.some((queue) => queue === prQueue);
+			}
 			if (facet.source === "jira" && jiraBoardId) return facet.boardIds.includes(jiraBoardId);
 			return true;
 		};
@@ -1103,14 +1126,30 @@ export class WorkService {
 			[item.title, item.reason, item.body, ...item.messages.map((message) => message.text)].some((text) =>
 				text?.toLowerCase().includes(query),
 			);
-		const items = tabRows(data, input.tab, input.includeSnoozed, profile, now)
+		const orderByReview =
+			input.tab === "pull_requests" &&
+			!!profile.watch.pullRequests.reviewPolicies?.length &&
+			!input.prQueue &&
+			!input.filter;
+		const waiting = (item: wire.WorkItem) => Number(orderByReview && item.kind === "pr_waiting_for_replies");
+		const items = tabRows(
+			data,
+			input.tab,
+			input.includeSnoozed,
+			profile,
+			now,
+			(input.prQueue ?? input.filter) === "excluded",
+		)
 			.filter(
 				(item) =>
 					matchesFilter(item) &&
 					(matchesQuery(item) ||
 						data.items.records.some(({ item: child }) => child.parentItemId === item.id && matchesQuery(child))),
 			)
-			.sort((a, b) => Number(b.unread) - Number(a.unread) || b.sourceUpdatedAt - a.sourceUpdatedAt)
+			.sort(
+				(a, b) =>
+					waiting(a) - waiting(b) || Number(b.unread) - Number(a.unread) || b.sourceUpdatedAt - a.sourceUpdatedAt,
+			)
 			.map((item) => summarize(item, data));
 		const counts = Object.fromEntries(
 			workListTabSchema.options.map((tab) => [tab, tabRows(data, tab, false, profile, now).length]),

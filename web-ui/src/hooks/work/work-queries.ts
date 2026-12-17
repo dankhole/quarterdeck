@@ -48,17 +48,26 @@ export function useWorkVisibility(visible: boolean) {
 type ListInput = z.input<typeof workListItemsRequestSchema>;
 
 export function useWorkItems(
-	{ profileId, tab, query, prQueue, jiraBoardId, includeSnoozed }: ListInput,
+	{ profileId, tab, query, prQueue, prRepository, jiraBoardId, includeSnoozed }: ListInput,
 	enabled: boolean,
 	visible: boolean,
 ) {
-	const key = JSON.stringify([profileId, tab, query, prQueue, jiraBoardId, includeSnoozed]);
+	const { hostId, namespace, repo } = prRepository ?? {};
+	const key = JSON.stringify([profileId, tab, query, prQueue, hostId, namespace, repo, jiraBoardId, includeSnoozed]);
 	const queryFn = useCallback(
 		async (): Promise<{ key: string; list: WorkListItemsResponse }> => ({
 			key,
-			list: await getWorkApi().listItems.query({ profileId, tab, query, prQueue, jiraBoardId, includeSnoozed }),
+			list: await getWorkApi().listItems.query({
+				profileId,
+				tab,
+				query,
+				prQueue,
+				...(hostId && namespace && repo ? { prRepository: { hostId, namespace, repo } } : {}),
+				jiraBoardId,
+				includeSnoozed,
+			}),
 		}),
-		[key, profileId, tab, query, prQueue, jiraBoardId, includeSnoozed],
+		[key, profileId, tab, query, prQueue, hostId, namespace, repo, jiraBoardId, includeSnoozed],
 	);
 	const result = useTrpcQuery({ enabled, queryFn, retainDataOnError: true });
 	useInterval(result.refetch, enabled && visible ? CONTENT_POLL_MS : null);

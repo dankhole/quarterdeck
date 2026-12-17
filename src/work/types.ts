@@ -15,6 +15,7 @@ import type {
 	WorkItemSource,
 	WorkItemState,
 	WorkProfileSettings,
+	WorkSourceHealth,
 	WorkSourceKind,
 	WorkSuggestionFeature,
 	WorkSuggestionOutput,
@@ -127,6 +128,7 @@ export type WorkSourceFailure =
 	| { kind: "error"; message: string };
 
 export interface WorkSourceSyncResult {
+	prCoverage?: WorkSourceHealth["prCoverage"];
 	observations: WorkSourceObservation[];
 	/** False when pagination limits, failures, or partial reads mean the list may be missing things. */
 	complete: boolean;

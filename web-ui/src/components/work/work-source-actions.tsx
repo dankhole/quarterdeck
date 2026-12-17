@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { getWorkApi } from "@/hooks/work/work-queries";
 import { useTrpcQuery } from "@/runtime/use-trpc-query";
+import { isClosedPullRequest } from "./work-pull-request";
 
 export function hasProviderActions(item: WorkItem): boolean {
 	const facet = item.facet;
@@ -126,7 +127,7 @@ export function WorkSourceActions({
 				)}
 			</>
 		);
-	if (facet.source === "pull_request" && !item.sourceClosed && facet.headCommit)
+	if (facet.source === "pull_request" && !isClosedPullRequest(item) && facet.headCommit)
 		return (
 			<Button
 				size="sm"

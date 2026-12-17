@@ -135,9 +135,15 @@ function observationState(observation: WorkSourceObservation) {
 	return observation.sourceClosed && needsYou(observation.suggestedState) ? "watching" : observation.suggestedState;
 }
 
-function observedKind(observation: WorkSourceObservation): WorkItem["kind"] {
+function observedKind(observation: WorkSourceObservation, profile: WorkProfileSettings): WorkItem["kind"] {
 	const { facet, kind } = observation;
 	if (facet.source !== "pull_request" || observation.sourceClosed) return kind;
+	// A policy resolves competing signals (e.g. mine + waiting, or verification + reply) at the source.
+	if (
+		facet.queues.includes("excluded") ||
+		profile.watch.pullRequests.reviewPolicies?.some(({ hostId }) => hostId === facet.hostId)
+	)
+		return kind;
 	if (facet.threadsAwaitingYou || kind === "pr_reply_needed") return "pr_reply_needed";
 	if (facet.queues.includes("needs_my_review")) return "pr_review_requested";
 	if (facet.queues.includes("mine")) return "pr_mine";
@@ -150,12 +156,14 @@ function observedRecord(
 	observation: WorkSourceObservation,
 	old: WorkStoredItem | undefined,
 	now: number,
+	settingsOnly: boolean,
 ): WorkStoredItem {
 	const previous = old?.item;
 	const ruleState = observationState(observation);
 	const sourceClosed = observation.sourceClosed;
 	const attentionVersion = (observation.attentionVersion ?? observation.sourceVersion).slice(0, 128);
-	const versionChanged = !!previous && (previous.attentionVersion ?? previous.sourceVersion) !== attentionVersion;
+	const versionChanged =
+		!settingsOnly && !!previous && (previous.attentionVersion ?? previous.sourceVersion) !== attentionVersion;
 	const closedNow = !!previous && !previous.sourceClosed && sourceClosed;
 	const current = workItemSchema.parse({
 		...previous,
@@ -163,7 +171,7 @@ function observedRecord(
 		profileId: profile.id,
 		source: observation.source,
 		sourceKey: observation.sourceKey,
-		kind: observedKind(observation),
+		kind: observedKind(observation, profile),
 		title: observation.title.slice(0, 1000),
 		reason: observation.reason.slice(0, 1000),
 		url: observation.url,
@@ -206,9 +214,17 @@ function observedRecord(
 		inactiveSince: old?.inactiveSince ?? (inactive(current.state) ? now : null),
 		waitingOnMessageId: null,
 	};
+	const excluded = current.facet.source === "pull_request" && current.facet.queues.includes("excluded");
+	if (
+		current.source === "pull_request" &&
+		(record.resumeStateSource === "rule" || (excluded && record.resumeStateSource === "ai"))
+	) {
+		record.resumeState = ruleState;
+		record.resumeStateSource = "rule";
+	}
 	const snoozeChanged = current.state === "snoozed" && versionChanged && record.snoozeUntilChange;
 	const ruleChanged =
-		current.stateSource === "rule" &&
+		(current.stateSource === "rule" || (excluded && current.stateSource === "ai")) &&
 		!current.hiddenByRuleId &&
 		current.state !== "snoozed" &&
 		current.state !== record.ruleState;
@@ -277,7 +293,12 @@ export function reconcileWorkItems(
 		const prChanged =
 			oldFacet?.source === "pull_request" &&
 			facet.source === "pull_request" &&
-			(oldFacet.state !== facet.state || oldFacet.draft !== facet.draft || oldFacet.headCommit !== facet.headCommit);
+			(oldFacet.state !== facet.state ||
+				oldFacet.draft !== facet.draft ||
+				oldFacet.headCommit !== facet.headCommit ||
+				(old?.item.attentionVersion ?? old?.item.sourceVersion) !==
+					(observation.attentionVersion ?? observation.sourceVersion) ||
+				oldFacet.queues.join() !== facet.queues.join());
 		const ruleState = observationState(observation);
 		// A newer CI timestamp is not evidence against a changed head, draft conversion, or close event.
 		if (
@@ -305,7 +326,13 @@ export function reconcileWorkItems(
 			data.items.dispositions = data.items.dispositions.filter((entry) => entry !== priorDisposition);
 			dispositions.delete(observation.sourceKey);
 		}
-		const record = observedRecord(profile, observation, old, now);
+		const settingsOnly =
+			old?.reviewPending === true &&
+			oldFacet?.source === "pull_request" &&
+			facet.source === "pull_request" &&
+			oldFacet.headCommit === facet.headCommit &&
+			observation.sourceUpdatedAt <= Math.max(old.item.sourceUpdatedAt, old.item.updatedAt);
+		const record = observedRecord(profile, observation, old, now, settingsOnly);
 		if (priorDisposition) {
 			record.item.id = priorDisposition.id;
 			record.item.taskLinks = priorDisposition.taskLinks;
@@ -315,16 +342,13 @@ export function reconcileWorkItems(
 			data.items.records[index] = record;
 		} else data.items.records.push(record);
 		byKey.delete(observation.sourceKey);
+		if (settingsOnly) continue;
 		if (
 			!old ||
 			old.item.sourceVersion !== record.item.sourceVersion ||
 			prChanged ||
 			old.item.sourceClosed !== record.item.sourceClosed ||
-			(record.item.kind === "meeting" && old.item.state !== record.item.state) ||
-			(old.item.facet.source === "pull_request" &&
-				old.item.facet.draft &&
-				record.item.facet.source === "pull_request" &&
-				!record.item.facet.draft)
+			(record.item.kind === "meeting" && old.item.state !== record.item.state)
 		) {
 			changes.push({ item: record.item, previous: old?.item ?? null });
 		}
@@ -351,7 +375,21 @@ export function reconcileWorkItems(
 		record.inactiveSince ??= now;
 		record.item.unread = true;
 		record.item.updatedAt = nextTimestamp(now, record.item.updatedAt);
-		if (record.item.facet.source === "pull_request") record.item.facet.queues = ["recently_closed"];
+		if (record.item.facet.source === "pull_request") {
+			delete record.reviewPending;
+			record.item.kind = "pr_tracked";
+			record.item.reason = "Closed at the source.";
+			record.item.facet.queues = ["recently_closed"];
+			record.item.facet.threadsAwaitingYou = 0;
+			record.item.facet.threadsAwaitingOthers = 0;
+			record.item.facet.blockers = [];
+			if (record.ruleState === "waiting") record.ruleState = "watching";
+			if (record.resumeStateSource === "rule") record.resumeState = "watching";
+			if (record.item.stateSource === "rule" && record.item.state === "waiting")
+				setItemState(record, "watching", "rule", now);
+			delete record.item.facet.exclusionReason;
+			record.item.facet.verificationNote = null;
+		}
 	}
 	// Jenkins reports only completed job partitions here, even when other controllers failed.
 	if (sync.complete || source === "jenkins")
@@ -385,8 +423,48 @@ function markOutOfScope(record: WorkStoredItem, now: number) {
 	record.item.changeNote = note;
 }
 
+export function resetPullRequestCoverage(data: WorkProfileFiles) {
+	const pulls = data.cursors.sources.pull_request;
+	if (pulls) {
+		// Never carry a partial rotation across changed rules, or reset a host's rate limit.
+		pulls.cursor = null;
+		// Other hosts still need their notification watermark. Pending rows suppress settings-only work.
+		pulls.lastReadAt ??= pulls.health.lastSuccessAt ?? undefined;
+		delete pulls.health.prCoverage;
+		pulls.health.lastSuccessAt = null;
+		if (!["auth_required", "rate_limited"].includes(pulls.health.status)) {
+			pulls.health.status = "stale";
+			pulls.health.message = "Pull request settings changed. Refresh to check the new scope.";
+		}
+	}
+}
+
+/** Keep the snapshot and task links, but never present a superseded review decision as current. */
+export function markReviewPending(record: WorkStoredItem, now: number) {
+	const { item } = record;
+	const { facet } = item;
+	if (facet.source !== "pull_request" || item.sourceClosed) return;
+	record.reviewPending = true;
+	facet.queues = ["needs_verification"];
+	delete facet.exclusionReason;
+	facet.verificationNote = "Review settings changed. Refresh pull requests to check eligibility.";
+	item.reason = facet.verificationNote;
+	item.kind = "pr_needs_verification";
+	record.ruleState = "watching";
+	if (record.resumeStateSource && record.resumeStateSource !== "user") {
+		record.resumeState = "watching";
+		record.resumeStateSource = "rule";
+	}
+	if (item.stateSource !== "user" && !inactive(item.state) && item.state !== "snoozed")
+		setItemState(record, "watching", "rule", now);
+	else item.updatedAt = nextTimestamp(now, item.updatedAt);
+}
+
 export function reevaluateWorkScope(record: WorkStoredItem, profile: WorkProfileSettings, now: number) {
-	if (!workItemInWatch(record.item, profile, now)) markOutOfScope(record, now);
+	if (!workItemInWatch(record.item, profile, now)) {
+		if (record.item.source === "pull_request" && !record.item.sourceClosed) record.outOfScope = true;
+		markOutOfScope(record, now);
+	}
 }
 
 function mailMatchesWatch(item: WorkItem, profile: WorkProfileSettings) {
@@ -454,7 +532,9 @@ function workItemInWatch(item: WorkItem, profile: WorkProfileSettings, now: numb
 	let stillWatched = true;
 	if (facet.source === "pull_request")
 		stillWatched =
-			(profile.watch.pullRequests.includeDrafts || !facet.draft) &&
+			(profile.watch.pullRequests.includeDrafts ||
+				!facet.draft ||
+				profile.watch.pullRequests.reviewPolicies?.some((policy) => policy.hostId === facet.hostId) === true) &&
 			profile.watch.pullRequests.repositories.some(
 				(repo) =>
 					repo.hostId === facet.hostId &&
@@ -812,11 +892,22 @@ export function tabRows(
 	includeSnoozed = false,
 	profile?: WorkProfileSettings,
 	now = Date.now(),
+	includeExcluded = false,
 ): WorkItem[] {
-	const items = data.items.records.map(({ item }) => item);
 	const liveTab =
 		tab === "messages" || tab === "builds" || tab === "alerts" || tab === "calendar" || tab === "needs_you";
 	const eligible = data.items.records.flatMap(({ item, outOfScope }) => {
+		if (item.facet.source === "pull_request") {
+			if (outOfScope && !item.sourceClosed && (tab === "pull_requests" || tab === "needs_you" || tab === "waiting"))
+				return [];
+			if (
+				tab === "pull_requests" &&
+				!includeExcluded &&
+				item.facet.queues.length === 1 &&
+				item.facet.queues[0] === "excluded"
+			)
+				return [];
+		}
 		const newFeed =
 			item.source === "jenkins" ||
 			item.source === "pagerduty" ||
@@ -829,7 +920,17 @@ export function tabRows(
 			: [];
 	});
 	if (tab !== "needs_you") return eligible;
-	const byId = new Map(items.map((item) => [item.id, item]));
+	// An actionable build or message must not reintroduce its excluded or removed PR as a review.
+	const byId = new Map(
+		data.items.records.flatMap(({ item, outOfScope }) => {
+			if (
+				item.facet.source === "pull_request" &&
+				(outOfScope || (item.facet.queues.includes("excluded") && !needsYou(item.state)))
+			)
+				return [];
+			return [[item.id, item] as const];
+		}),
+	);
 	return [
 		...new Map(
 			eligible.map((item) => {
