@@ -24,7 +24,7 @@
 	cursor: default;
 }
 
-/* Group actions overlay the first line without reserving room at rest. */
+/* The header reserves its action slots so counts stay put when controls appear. */
 .kb-project-section-actions {
 	opacity: 0;
 	pointer-events: none;
@@ -34,16 +34,6 @@
 	.kb-project-section-actions {
 		opacity: 1;
 		pointer-events: auto;
-	}
-
-	&:has(.kb-project-section-actions) {
-		.kb-project-section-activity-beside {
-			margin-inline-end: 48px;
-		}
-
-		.kb-project-section-disclosure:not(:has(+ .kb-project-section-activity-beside:not([hidden], .sr-only))) {
-			padding-inline-end: 48px;
-		}
 	}
 }
 

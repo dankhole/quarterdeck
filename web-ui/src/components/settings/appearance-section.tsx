@@ -132,21 +132,31 @@ export function AppearanceSection(): ReactElement {
 								key={choice}
 								className="settings-theme-option flex min-w-0 cursor-pointer flex-col gap-2 rounded-[9px] border border-border bg-surface-2 p-2.5 leading-[18px] hover:border-border-bright has-checked:border-accent has-checked:shadow-[inset_0_0_0_1px_var(--color-accent)] has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-border-focus"
 							>
-								<span aria-hidden="true" data-theme-preview={choice} className="flex h-[26px] gap-1.5">
-									<span className="grid min-w-0 flex-1 grid-cols-5 overflow-hidden rounded-[5px] border border-border-bright/70">
-										<span className="bg-(--palette-surface)" />
-										<span className="bg-(--palette-raised)" />
-										<span className="bg-(--palette-action)" />
-										<span className="bg-(--palette-green)" />
-										<span className="bg-(--palette-orange)" />
+								<span
+									aria-hidden="true"
+									data-theme-preview={choice}
+									className="grid h-16 grid-cols-[29%_1fr] grid-rows-[13px_1fr] overflow-hidden rounded-[5px] border border-border-bright/70"
+								>
+									<span className="col-span-2 flex items-center justify-between border-b border-black/20 bg-(--layout-chrome) px-2">
+										<span className="h-0.5 w-1/4 rounded-full bg-white/35" />
+										<span className="h-1 w-4 rounded-sm bg-(--palette-action)" />
 									</span>
-									<span
-										className="grid w-12 shrink-0 grid-cols-[12px_1fr] grid-rows-[8px_1fr] overflow-hidden rounded-[5px] border border-border-bright/70"
-										title="Toolbar, navigation and content"
-									>
-										<span className="col-span-2 border-b border-black/30 bg-(--layout-chrome)" />
-										<span className="border-r border-black/30 bg-(--layout-panel)" />
-										<span className="bg-(--layout-editor)" />
+									<span className="space-y-1.5 border-r border-black/20 bg-(--layout-panel) px-1 py-1.5">
+										<span className="block h-2 rounded-[2px] border-l-2 border-(--palette-accent) bg-(--palette-accent)/20" />
+										<span className="mx-1 block h-0.5 w-2/3 rounded-full bg-white/25" />
+										<span className="mx-1 block h-0.5 w-1/2 rounded-full bg-white/25" />
+									</span>
+									<span className="grid grid-cols-2 gap-1.5 bg-(--palette-surface) p-1.5">
+										{["bg-(--palette-green)", "bg-(--palette-orange)"].map((status) => (
+											<span
+												key={status}
+												className="flex flex-col gap-1 rounded-[3px] bg-(--palette-raised) p-1.5"
+											>
+												<span className="h-[3px] w-4/5 rounded-full bg-white/65" />
+												<span className="h-0.5 w-3/5 rounded-full bg-white/30" />
+												<span className={`mt-auto size-1 self-end rounded-full ${status}`} />
+											</span>
+										))}
 									</span>
 								</span>
 								<span className="flex items-center gap-1.5">

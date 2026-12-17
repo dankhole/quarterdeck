@@ -86,7 +86,7 @@ function AllTasksCard({
 				projectLabel={entry.projectName}
 				tintIdentity={{ id: entry.taskId, colorIndex: entry.colorIndex }}
 				agentLabel={entry.agentId ? getTaskAgentShortLabel(entry.agentId) : ""}
-				sharedLabel={shared ? "Running in shared checkout (not isolated)" : undefined}
+				sharedLabel={shared ? "Shared project folder (not isolated)" : undefined}
 				selected={selected}
 				actions={!entry.projectUnavailable && <EditTaskTitleAction onClick={() => setEditingTitle(true)} />}
 				pinned={classic && activeCard?.pinned}

@@ -38,11 +38,13 @@ export function textMatchSnippet(content: string, ranges: readonly TextMatchRang
 	let end = Math.min(content.length, columns - 1); // trailing ellipsis
 	if (first.end > end) {
 		const before = Math.max(0, Math.floor((columns - 2 - (first.end - first.start)) / 2));
-		start = Math.max(0, first.start - before);
+		// A match near the end needs only a leading ellipsis. Reuse the unused right-hand context on the left.
+		start = Math.max(0, Math.min(first.start - before, content.length - columns + 1));
 		while (start < first.start && !isWordBoundary(content, start)) start++;
 		// If the query hits inside a single enormous identifier, omit the preceding fragment.
 		while (start < first.start && /\s/u.test(content[start]!)) start++;
-		end = Math.min(content.length, Math.max(first.end, start + columns - (start > 0 ? 2 : 1)));
+		const availableEnd = start + columns - (start > 0 ? 1 : 0);
+		end = availableEnd >= content.length ? content.length : Math.max(first.end, availableEnd - 1);
 	}
 	while (end > first.end && (!isWordBoundary(content, end) || /\s/u.test(content[end - 1]!))) end--;
 	// Keep the first occurrence, even if the CSS viewport must clip an unusually long match.

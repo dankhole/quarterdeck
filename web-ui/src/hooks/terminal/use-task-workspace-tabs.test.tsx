@@ -1,3 +1,4 @@
+import { createHash, webcrypto } from "node:crypto";
 import { getRuntimeTaskWorkspaceTerminalId } from "@runtime-contract";
 import { act, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -21,7 +22,10 @@ vi.mock("@/runtime/trpc-client", () => ({
 }));
 vi.mock("@/components/app-toaster", () => ({ notifyError: vi.fn() }));
 
-const shortcut = { id: "dev", label: "Dev", command: "server --local" };
+const shortcut = { id: "dev", label: "Dev", command: "server --local\nprintf 'λ'" };
+const expectedCommandDigest = createHash("sha256")
+	.update(JSON.stringify([shortcut.label, shortcut.command, "run", null]))
+	.digest("hex");
 const commandTerminalId = getRuntimeTaskWorkspaceTerminalId("task-1", "command", shortcut.id);
 const commandTabKey = taskWorkspaceTabKey("command", shortcut.id);
 const noSessions: Record<string, RuntimeTaskSessionSummary> = {};
@@ -85,6 +89,7 @@ describe("task workspace terminals", () => {
 		previousAct = environment.IS_REACT_ACT_ENVIRONMENT;
 		environment.IS_REACT_ACT_ENVIRONMENT = true;
 		window.localStorage.clear();
+		vi.stubGlobal("crypto", webcrypto);
 		start.mockReset();
 		stop.mockReset();
 		onSummary.mockReset();
@@ -94,6 +99,7 @@ describe("task workspace terminals", () => {
 	});
 	afterEach(() => {
 		act(() => root.unmount());
+		vi.unstubAllGlobals();
 		window.localStorage.clear();
 		environment.IS_REACT_ACT_ENVIRONMENT = previousAct;
 	});
@@ -134,7 +140,7 @@ describe("task workspace terminals", () => {
 		expect(stop).not.toHaveBeenCalled();
 	});
 
-	it("uses only the saved command ID, selects a live command, and stops one exact launch", async () => {
+	it("selects a live command, stops one exact launch, and starts by ID and digest without raw command text", async () => {
 		const running = createTestTaskSessionSummary({
 			taskId: commandTerminalId,
 			taskCreatedAt: 1,
@@ -161,24 +167,58 @@ describe("task workspace terminals", () => {
 		act(() => state.selectTab(commandTabKey));
 		expect(start).not.toHaveBeenCalled();
 		start.mockResolvedValue({ ok: true, summary: running });
-		await act(async () => state.startTab(commandTabKey));
+		await act(async () => {
+			state.startTab(commandTabKey);
+			await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
+		});
 		expect(start).toHaveBeenCalledExactlyOnceWith({
 			taskId: commandTerminalId,
 			projectTaskId: "task-1",
-			workspace: { kind: "command", tabId: "dev", taskCreatedAt: 1 },
+			workspace: { kind: "command", tabId: "dev", taskCreatedAt: 1, expectedCommandDigest },
 			cols: expect.any(Number),
 			rows: expect.any(Number),
 		});
 	});
 
-	it("keeps launch errors in the existing tab without retrying during tab switches or task rollback", async () => {
+	it("does not launch a command if the task changes while the digest is pending", async () => {
 		await render();
-		start.mockResolvedValue({ ok: false, error: "The preview port is already in use." });
+		let finishDigest!: (bytes: ArrayBuffer) => void;
+		const pendingDigest = new Promise<ArrayBuffer>((resolve) => {
+			finishDigest = resolve;
+		});
+		const digest = vi.spyOn(webcrypto.subtle, "digest").mockReturnValueOnce(pendingDigest);
+		try {
+			let run!: Promise<void>;
+			act(() => {
+				run = state.runShortcut(shortcut.id);
+			});
+			expect(digest).toHaveBeenCalledOnce();
+			expect(start).not.toHaveBeenCalled();
+			await render(2);
+			await act(async () => {
+				finishDigest(new ArrayBuffer(32));
+				await run;
+			});
+			expect(start).not.toHaveBeenCalled();
+			expect(state.activeTab).toBe(AGENT_TAB);
+		} finally {
+			digest.mockRestore();
+		}
+	});
+
+	it("keeps stale-command errors in the existing tab without retrying during tab switches or task rollback", async () => {
+		await render();
+		start.mockResolvedValue({ ok: false, error: "This saved command changed. Reopen the Run or Test menu." });
 		await act(async () => state.runShortcut(shortcut.id));
-		expect(state.tabs[0]?.error).toContain("preview port");
+		expect(start).toHaveBeenCalledWith(
+			expect.objectContaining({
+				workspace: { kind: "command", tabId: "dev", taskCreatedAt: 1, expectedCommandDigest },
+			}),
+		);
+		expect(state.tabs[0]?.error).toContain("saved command changed");
 		act(() => state.selectTab(AGENT_TAB));
 		act(() => state.selectTab(commandTabKey));
-		expect(state.tabs[0]?.error).toContain("preview port");
+		expect(state.tabs[0]?.error).toContain("saved command changed");
 		const oldRun = state.runShortcut;
 		await render(2);
 		await expect(oldRun(shortcut.id)).rejects.toThrow("no longer available");

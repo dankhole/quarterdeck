@@ -17,10 +17,10 @@ import { useTaskEditorContext } from "@/providers/task-editor-provider";
 export interface DialogContextValue {
 	// Settings dialog
 	isSettingsOpen: boolean;
-	setIsSettingsOpen: (open: boolean) => void;
+	closeSettings: () => void;
 	settingsInitialSection: RuntimeSettingsSection | null;
-	setSettingsInitialSection: (section: RuntimeSettingsSection | null) => void;
-	handleOpenSettings: (section?: RuntimeSettingsSection) => void;
+	settingsInitialWorkProfileId: string | undefined;
+	handleOpenSettings: (section?: RuntimeSettingsSection, workProfileId?: string) => void;
 
 	// Clear trash dialog
 	isClearTrashDialogOpen: boolean;
@@ -75,9 +75,9 @@ export function DialogProvider({ children }: DialogProviderProps): ReactNode {
 
 	const {
 		isSettingsOpen,
-		setIsSettingsOpen,
+		closeSettings,
 		settingsInitialSection,
-		setSettingsInitialSection,
+		settingsInitialWorkProfileId,
 		promptShortcutEditorOpen,
 		setPromptShortcutEditorOpen,
 		handleOpenSettings,
@@ -101,9 +101,9 @@ export function DialogProvider({ children }: DialogProviderProps): ReactNode {
 	const value = useMemo<DialogContextValue>(
 		() => ({
 			isSettingsOpen,
-			setIsSettingsOpen,
+			closeSettings,
 			settingsInitialSection,
-			setSettingsInitialSection,
+			settingsInitialWorkProfileId,
 			handleOpenSettings,
 			isClearTrashDialogOpen,
 			setIsClearTrashDialogOpen,
@@ -119,9 +119,9 @@ export function DialogProvider({ children }: DialogProviderProps): ReactNode {
 		}),
 		[
 			isSettingsOpen,
-			setIsSettingsOpen,
+			closeSettings,
 			settingsInitialSection,
-			setSettingsInitialSection,
+			settingsInitialWorkProfileId,
 			handleOpenSettings,
 			isClearTrashDialogOpen,
 			setIsClearTrashDialogOpen,

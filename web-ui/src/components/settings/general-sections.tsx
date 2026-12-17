@@ -8,17 +8,28 @@ import {
 } from "@/hooks/git/file-editor-workspace";
 import type { SettingsSectionProps } from "./settings-section-props";
 
-export function DiagnosticsSection(): React.ReactElement {
+export function DiagnosticsSection({
+	onOpenDiagnostics,
+	disabled,
+}: {
+	disabled: boolean;
+	onOpenDiagnostics?: (opener: HTMLButtonElement) => void;
+}): React.ReactElement {
 	return (
-		<section aria-labelledby="settings-diagnostics-heading" className="space-y-2">
-			<h3 id="settings-diagnostics-heading" className="m-0 kb-meta-text text-[13px] font-semibold">
-				Diagnostics
-			</h3>
+		<section aria-label="Diagnostics" className="space-y-3">
 			<p className="m-0 text-sm leading-6 text-text-secondary">
-				Open the Diagnostics panel from Help → Diagnostics… or choose Diagnostics under More toolbar actions when
-				enabled in Appearance. Change console verbosity from the Timeline tab without changing flight-recorder
-				capture. These tools do not change settings in this form.
+				Inspect recent activity and runtime health, or export a diagnostic bundle.
 			</p>
+			{onOpenDiagnostics && (
+				<Button
+					size="dialog"
+					variant="primary"
+					disabled={disabled}
+					onClick={(event) => onOpenDiagnostics(event.currentTarget)}
+				>
+					Open Diagnostics
+				</Button>
+			)}
 		</section>
 	);
 }

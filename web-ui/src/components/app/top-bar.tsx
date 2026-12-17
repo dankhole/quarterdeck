@@ -1,6 +1,7 @@
 import * as Popover from "@radix-ui/react-popover";
 import { Activity, ClipboardCopy, Command, Copy, Settings, Terminal, Wrench } from "lucide-react";
 import { DesktopUpdateControl } from "@/components/app/desktop-update-control";
+import type { TaskUsageControlProps } from "@/components/app/task-usage-control";
 import { topBarIconClass, topBarMoreActionClass } from "@/components/app/top-bar-control-styles";
 import { TopBarMoreActions } from "@/components/app/top-bar-more-actions";
 import { TopBarOpenProjectControl } from "@/components/app/top-bar-open-project-control";
@@ -12,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip } from "@/components/ui/tooltip";
+import type { ProjectShortcutSelection, ProjectShortcutTarget } from "@/hooks/settings/shortcut-actions";
 import type { PromptShortcut, RuntimeProjectShortcut } from "@/runtime/types";
 import { useCardListDisplay } from "@/theme/card-list-display";
 import type { OpenTargetId, OpenTargetOption } from "@/utils/open-targets";
@@ -46,14 +48,16 @@ export function TopBar({
 	isTerminalLoading,
 	onCopyConversation,
 	isCopyingConversation,
-	taskUsageSlot,
+	taskUsage,
 	onOpenSettings,
 	onOpenDiagnostics,
 	showDebugButton,
 	onOpenDebugDialog,
+	shortcutProjectId,
+	shortcutTaskCreatedAt,
 	shortcuts,
-	selectedShortcutLabel,
-	onSelectShortcutLabel,
+	shortcutSelection,
+	onSelectShortcut,
 	runningShortcutLabel,
 	onRunShortcut,
 	onCreateFirstShortcut,
@@ -85,16 +89,18 @@ export function TopBar({
 	isTerminalLoading?: boolean;
 	onCopyConversation?: () => void;
 	isCopyingConversation?: boolean;
-	taskUsageSlot?: React.ReactNode;
+	taskUsage?: TaskUsageControlProps;
 	onOpenSettings?: (section?: SettingsSection) => void;
 	onOpenDiagnostics?: () => void;
 	showDebugButton?: boolean;
 	onOpenDebugDialog?: () => void;
+	shortcutProjectId?: string | null;
+	shortcutTaskCreatedAt?: number | null;
 	shortcuts?: RuntimeProjectShortcut[];
-	selectedShortcutLabel?: string | null;
-	onSelectShortcutLabel?: (shortcutLabel: string) => void;
+	shortcutSelection?: ProjectShortcutSelection;
+	onSelectShortcut?: (id: string) => void;
 	runningShortcutLabel?: string | null;
-	onRunShortcut?: (shortcutLabel: string) => void;
+	onRunShortcut?: (target: ProjectShortcutTarget) => void;
 	onCreateFirstShortcut?: (shortcut: RuntimeProjectShortcut) => Promise<CreateShortcutResult>;
 	promptShortcuts?: PromptShortcut[];
 	activePromptShortcut?: PromptShortcut | null;
@@ -150,9 +156,11 @@ export function TopBar({
 		) : null;
 	const runShortcutAction = !hideProjectDependentActions ? (
 		<TopBarProjectShortcutControl
+			key={JSON.stringify([shortcutProjectId, selectedTaskId, shortcutTaskCreatedAt])}
 			shortcuts={shortcuts}
-			selectedShortcutLabel={selectedShortcutLabel}
-			onSelectShortcutLabel={onSelectShortcutLabel}
+			selection={shortcutSelection}
+			inOverflow={minimal}
+			onSelectShortcut={onSelectShortcut}
 			runningShortcutLabel={runningShortcutLabel}
 			onRunShortcut={onRunShortcut}
 			onCreateFirstShortcut={onCreateFirstShortcut}
@@ -254,7 +262,7 @@ export function TopBar({
 			{minimal && "Settings"}
 		</Button>
 	);
-	const usageAction = showUsageButton && !hideProjectDependentActions && selectedTaskId ? taskUsageSlot : null;
+	const usageAction = showUsageButton && !hideProjectDependentActions && selectedTaskId ? taskUsage : null;
 
 	return (
 		<nav
@@ -275,9 +283,9 @@ export function TopBar({
 				onOpenSettings={onOpenSettings ? () => onOpenSettings() : undefined}
 				repositorySlot={repositoryInMoreActions ? null : repositoryControls}
 			/>
+			{!minimal && openProjectAction}
+			{!minimal && runShortcutAction}
 			<div className="flex shrink-0 items-center gap-0.5">
-				{!minimal && openProjectAction}
-				{!minimal && runShortcutAction}
 				{!compact && promptShortcutAction}
 				{!compact && (openProjectAction || runShortcutAction || promptShortcutAction) ? (
 					<span aria-hidden="true" className="h-[18px] w-px shrink-0 bg-border" />
@@ -320,7 +328,7 @@ export function TopBar({
 					usageAction ||
 					diagnosticsAction ||
 					(compact && (promptShortcutAction || copyConversationAction || (debugInMenu && debugAction))) ? (
-						<TopBarMoreActions>
+						<TopBarMoreActions usage={usageAction}>
 							{minimal && !hideProjectDependentActions ? (
 								<>
 									{projectHint ? (
@@ -335,7 +343,6 @@ export function TopBar({
 							{compact && promptShortcutAction}
 							{compact && copyConversationAction}
 							{copyPathAction}
-							{usageAction}
 							{diagnosticsAction}
 							{debugInMenu && debugAction}
 							{minimal && desktopUpdateAction}

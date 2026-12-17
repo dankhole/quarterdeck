@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useShortcutActions } from "@/hooks/settings/use-shortcut-actions";
+import { sharedUiPreferences } from "@/storage/shared-ui-preferences";
 import { registerTerminalController } from "@/terminal/terminal-controller-registry";
 
 const saveRuntimeConfigMock = vi.hoisted(() => vi.fn());
@@ -13,6 +14,7 @@ vi.mock("@/components/app-toaster", () => ({ showAppToast: showAppToastMock }));
 type ShortcutActions = ReturnType<typeof useShortcutActions>;
 type ShortcutInput = Parameters<typeof useShortcutActions>[0];
 const HOME_TASK_ID = "__home_terminal__";
+const SHIP_SHORTCUT = { id: "ship", label: "Ship", command: "npm run ship" };
 
 function deferred<T>() {
 	let resolve!: (value: T) => void;
@@ -26,10 +28,12 @@ function HookHarness({
 	onSnapshot,
 	prepareTerminalForShortcut,
 	currentProjectId = "project-1",
+	shortcuts = [SHIP_SHORTCUT],
 }: {
 	onSnapshot: (snapshot: ShortcutActions) => void;
 	prepareTerminalForShortcut: ShortcutInput["prepareTerminalForShortcut"];
 	currentProjectId?: string | null;
+	shortcuts?: ShortcutInput["shortcuts"];
 }): null {
 	const actions = useShortcutActions({
 		currentProjectId,
@@ -37,8 +41,8 @@ function HookHarness({
 		selectedTaskCreatedAt: null,
 		setMainView: () => {},
 		runTaskShortcut: async () => {},
-		selectedShortcutLabel: "Ship",
-		shortcuts: [{ label: "Ship", command: "npm run ship" }],
+		legacyShortcutLabel: "Ship",
+		shortcuts,
 		refreshRuntimeProjectConfig: () => {},
 		prepareTerminalForShortcut,
 	});
@@ -60,10 +64,14 @@ describe("useShortcutActions", () => {
 	async function render(
 		prepareTerminalForShortcut: ShortcutInput["prepareTerminalForShortcut"],
 		projectId = "project-1",
+		shortcuts?: ShortcutInput["shortcuts"],
+		key?: string,
 	) {
 		await act(async () => {
 			root.render(
 				<HookHarness
+					key={key}
+					shortcuts={shortcuts}
 					currentProjectId={projectId}
 					prepareTerminalForShortcut={prepareTerminalForShortcut}
 					onSnapshot={(value) => {
@@ -89,6 +97,7 @@ describe("useShortcutActions", () => {
 	}
 
 	beforeEach(() => {
+		localStorage.clear();
 		saveRuntimeConfigMock.mockReset();
 		showAppToastMock.mockReset();
 		previousActEnvironment = (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean })
@@ -116,7 +125,7 @@ describe("useShortcutActions", () => {
 	it("interrupts an existing hidden shell before sending a shortcut, regardless of panel visibility", async () => {
 		await render(async () => prepared(true));
 		await act(async () => {
-			await snapshot.handleRunShortcut("Ship");
+			await snapshot.handleRunShortcut({ id: "ship" });
 		});
 		expect(waitForPrompt).toHaveBeenCalledWith(3000);
 		expect(input.mock.calls.map(([text]) => text)).toEqual(["\u0003", "npm run ship", "\r"]);
@@ -127,7 +136,7 @@ describe("useShortcutActions", () => {
 	it("does not interrupt a fresh shell", async () => {
 		await render(async () => prepared(false));
 		await act(async () => {
-			await snapshot.handleRunShortcut("Ship");
+			await snapshot.handleRunShortcut({ id: "ship" });
 		});
 		expect(input.mock.calls.map(([text]) => text)).toEqual(["npm run ship", "\r"]);
 	});
@@ -139,7 +148,7 @@ describe("useShortcutActions", () => {
 		await render(prepare);
 		let pending!: Promise<void>;
 		act(() => {
-			pending = snapshot.handleRunShortcut("Ship");
+			pending = snapshot.handleRunShortcut({ id: "ship" });
 		});
 		current = false;
 		if (scope === "project") {
@@ -163,7 +172,7 @@ describe("useShortcutActions", () => {
 		await render(prepare);
 		let pending!: Promise<void>;
 		await act(async () => {
-			pending = snapshot.handleRunShortcut("Ship");
+			pending = snapshot.handleRunShortcut({ id: "ship" });
 		});
 		expect(input).toHaveBeenCalledExactlyOnceWith("\u0003");
 		let replacement: ReturnType<typeof attach> | undefined;
@@ -191,7 +200,7 @@ describe("useShortcutActions", () => {
 		await render(() => connection.promise);
 		let pending!: Promise<void>;
 		act(() => {
-			pending = snapshot.handleRunShortcut("Ship");
+			pending = snapshot.handleRunShortcut({ id: "ship" });
 		});
 		const replacement = attach("project-1", "launch-2");
 		await act(async () => {
@@ -209,7 +218,7 @@ describe("useShortcutActions", () => {
 		await render(prepare, "project-2");
 		await render(prepare, "project-1");
 		await act(async () => {
-			await oldRun("Ship");
+			await oldRun({ id: "ship" });
 		});
 		expect(prepare).not.toHaveBeenCalled();
 		expect(input).not.toHaveBeenCalled();
@@ -219,7 +228,7 @@ describe("useShortcutActions", () => {
 		const otherProject = attach("project-2", "launch-2");
 		await render(async () => prepared());
 		await act(async () => {
-			await snapshot.handleRunShortcut("Ship");
+			await snapshot.handleRunShortcut({ id: "ship" });
 		});
 		expect(otherProject.input).not.toHaveBeenCalled();
 		expect(showAppToastMock).toHaveBeenCalledOnce();
@@ -229,24 +238,59 @@ describe("useShortcutActions", () => {
 		input.mockReturnValue(false);
 		await render(async () => prepared());
 		await act(async () => {
-			await snapshot.handleRunShortcut("Ship");
+			await snapshot.handleRunShortcut({ id: "ship" });
 		});
 		expect(input).toHaveBeenCalledExactlyOnceWith("\u0003");
 		expect(showAppToastMock).toHaveBeenCalledOnce();
 	});
 
-	it("saves a created shortcut and selects it", async () => {
+	it("remembers a shared ID per project and retains the current window's explicit choice", async () => {
+		const empty = { revision: 0, values: {}, collapsedProjectGroups: {} };
+		const stored = { ...empty, revision: 2, projectShortcutIds: { "project-1": "ship" } };
+		const patch = vi.fn(async () => stored);
+		await sharedUiPreferences.initialize({ read: async () => empty, patch }, { mode: "seed", values: {} }, vi.fn());
+		try {
+			const prepare = async () => prepared();
+			await render(prepare);
+			expect(snapshot.shortcutSelection).toEqual({ kind: "legacy", label: "Ship" });
+			const selectInFirstProject = snapshot.handleSelectShortcut;
+			act(() => selectInFirstProject("ship"));
+			expect(snapshot.shortcutSelection).toEqual({ kind: "saved", id: "ship" });
+			await act(async () => sharedUiPreferences.flush());
+			expect(patch).toHaveBeenCalledExactlyOnceWith({
+				mode: "patch",
+				values: {},
+				projectShortcutIds: { "project-1": "ship" },
+			});
+			await render(prepare, "project-2");
+			act(() => selectInFirstProject("ship"));
+			expect(snapshot.shortcutSelection).toEqual({ kind: "legacy", label: "Ship" });
+			act(() => snapshot.handleSelectShortcut("missing"));
+			expect(snapshot.shortcutSelection.kind).toBe("legacy");
+			await render(prepare, "project-1", [{ ...SHIP_SHORTCUT, id: "replacement" }], "remount");
+			expect(snapshot.shortcutSelection).toEqual({ kind: "saved", id: "ship" });
+			act(() => snapshot.handleSelectShortcut("replacement"));
+			await act(async () => sharedUiPreferences.flush());
+			expect(snapshot.shortcutSelection).toEqual({ kind: "saved", id: "replacement" });
+			expect(saveRuntimeConfigMock).not.toHaveBeenCalled();
+		} finally {
+			await act(async () =>
+				sharedUiPreferences.initializeReadOnly({ read: async () => ({ ...empty, revision: 3 }) }),
+			);
+		}
+	});
+
+	it("saves a created shortcut and selects its new project-local ID", async () => {
 		saveRuntimeConfigMock.mockResolvedValue({});
 		await render(async () => prepared());
 		await act(async () => {
 			await snapshot.handleCreateShortcut({ label: "Run", command: "npm run dev", icon: "play" });
 		});
+		const selection = snapshot.shortcutSelection;
+		expect(selection.kind).toBe("saved");
+		if (selection.kind !== "saved") throw new Error("Expected a saved command ID");
 		expect(saveRuntimeConfigMock).toHaveBeenCalledWith("project-1", {
-			shortcuts: [
-				{ label: "Ship", command: "npm run ship" },
-				{ label: "Run", command: "npm run dev", icon: "play" },
-			],
-			selectedShortcutLabel: "Run",
+			shortcuts: [SHIP_SHORTCUT, { id: selection.id, label: "Run", command: "npm run dev", icon: "play" }],
 		});
 		expect(showAppToastMock).not.toHaveBeenCalled();
 	});

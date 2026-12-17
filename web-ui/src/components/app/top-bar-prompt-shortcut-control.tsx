@@ -41,7 +41,7 @@ export function TopBarPromptShortcutControl({
 				icon={isPromptShortcutRunning ? <Spinner size={12} /> : <ClipboardPaste size={14} />}
 				disabled={isPromptShortcutRunning}
 				aria-label={`Paste prompt shortcut: ${activePromptShortcut.label}`}
-				title="Paste into the agent terminal. Review or edit the draft, then press Enter to send."
+				title={`Paste “${activePromptShortcut.label}” into the agent terminal. Review or edit the draft, then press Enter to send.`}
 				onMouseDown={(event) => {
 					if (event.button === 0) event.preventDefault();
 				}}
@@ -57,9 +57,9 @@ export function TopBarPromptShortcutControl({
 				onClick={(event) => {
 					if (event.detail <= 1) onRunPromptShortcut(selectedTaskId, activePromptShortcut.label);
 				}}
-				className={cn(topBarSplitActionClass, "max-w-40")}
+				className={cn(topBarSplitActionClass, "max-w-48")}
 			>
-				<span className={topBarActionLabelClass}>{activePromptShortcut.label}</span>
+				<span className={topBarActionLabelClass}>Paste: {activePromptShortcut.label}</span>
 			</Button>
 			<RadixPopover.Root>
 				<RadixPopover.Trigger asChild>

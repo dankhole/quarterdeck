@@ -29,6 +29,7 @@ import { useFileEditorDirtyUnloadGuard } from "@/hooks/git";
 import { useProjectUiState } from "@/hooks/project";
 import type { ProjectBoardSessionsState } from "@/hooks/project/project-sync";
 import { searchWorkspaceLabel } from "@/hooks/search/search-scope";
+import { useSearchOverlay } from "@/hooks/search/use-search-overlay";
 import { useShortcutActions } from "@/hooks/settings";
 import { useTerminalConfigSync } from "@/hooks/terminal";
 import { useWorkState, useWorkTaskLinks } from "@/hooks/work/work-queries";
@@ -242,13 +243,26 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 
 	// --- Search overlay state ---
 
-	const [isFileFinderOpen, setIsFileFinderOpen] = useState(false);
-	const [isTextSearchOpen, setIsTextSearchOpen] = useState(false);
-
-	const searchProject =
-		isFileFinderOpen || isTextSearchOpen
-			? projectNavigation.projects.find((project) => project.id === projectNavigation.currentProjectId)
-			: undefined;
+	const {
+		overlay: searchOverlay,
+		toggleFileFinder: handleToggleFileFinder,
+		toggleTextSearch: handleToggleTextSearch,
+		openFileFinderFromTree,
+		dismissSearch,
+		selectSearchResult: handleSearchFileSelect,
+	} = useSearchOverlay({
+		projectId: projectNavigation.currentProjectId,
+		selectedTaskId,
+		taskCreatedAt: selectedCard?.card.createdAt,
+		searchScope: navigation.activeFileSearchScope,
+		isProjectUnavailable,
+		isFilesViewActive: navigation.mainView === "files",
+		navigateToFile: navigation.navigateToFile,
+	});
+	const searchProject = searchOverlay
+		? projectNavigation.projects.find((project) => project.id === projectNavigation.currentProjectId)
+		: undefined;
+	const treeSearch = searchOverlay && "query" in searchOverlay ? searchOverlay : null;
 	const searchProps = {
 		projectId: projectNavigation.currentProjectId,
 		searchScope: navigation.activeFileSearchScope,
@@ -259,39 +273,9 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 		),
 	};
 
-	const handleToggleFileFinder = useCallback(() => {
-		if (isProjectUnavailable) return;
-		setIsTextSearchOpen(false);
-		setIsFileFinderOpen((prev) => !prev);
-	}, [isProjectUnavailable]);
-
-	const handleToggleTextSearch = useCallback(() => {
-		if (isProjectUnavailable) return;
-		setIsFileFinderOpen(false);
-		setIsTextSearchOpen((prev) => !prev);
-	}, [isProjectUnavailable]);
-
 	useEffect(() => {
-		if (!isProjectUnavailable) return;
-		setIsFileFinderOpen(false);
-		setIsTextSearchOpen(false);
-	}, [isProjectUnavailable]);
-
-	const handleSearchFileSelect = useCallback(
-		(filePath: string, lineNumber?: number) => {
-			setIsFileFinderOpen(false);
-			setIsTextSearchOpen(false);
-			navigation.navigateToFile({ targetView: "files", filePath, lineNumber });
-		},
-		[navigation.navigateToFile],
-	);
-
-	useEffect(() => {
-		searchOverlayResetRef.current = () => {
-			setIsFileFinderOpen(false);
-			setIsTextSearchOpen(false);
-		};
-	}, [searchOverlayResetRef]);
+		searchOverlayResetRef.current = dismissSearch;
+	}, [dismissSearch, searchOverlayResetRef]);
 
 	// --- Side-effect hooks ---
 
@@ -309,13 +293,13 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 		dialog,
 	});
 
-	const { runningShortcutLabel, handleSelectShortcutLabel, handleRunShortcut, handleCreateShortcut } =
+	const { shortcutSelection, runningShortcutLabel, handleSelectShortcut, handleRunShortcut, handleCreateShortcut } =
 		useShortcutActions({
 			currentProjectId: isProjectUnavailable ? null : projectNavigation.currentProjectId,
 			selectedTaskId,
 			selectedTaskCreatedAt: selectedCard?.card.createdAt ?? null,
 			setMainView: navigation.setMainView,
-			selectedShortcutLabel: projectRuntime.runtimeProjectConfig?.selectedShortcutLabel,
+			legacyShortcutLabel: projectRuntime.runtimeProjectConfig?.selectedShortcutLabel,
 			shortcuts: projectRuntime.shortcuts,
 			refreshRuntimeProjectConfig: projectRuntime.refreshRuntimeProjectConfig,
 			prepareTerminalForShortcut: terminal.prepareTerminalForShortcut,
@@ -452,8 +436,9 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 	const topBar = (
 		<ConnectedTopBar
 			onBack={!isProjectUnavailable && selectedCard ? handleBack : undefined}
+			shortcutSelection={shortcutSelection}
 			runningShortcutLabel={runningShortcutLabel}
-			handleSelectShortcutLabel={handleSelectShortcutLabel}
+			handleSelectShortcut={handleSelectShortcut}
 			handleRunShortcut={handleRunShortcut}
 			handleCreateShortcut={handleCreateShortcut}
 			activePromptShortcut={activePromptShortcut}
@@ -620,6 +605,7 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 								},
 							}}
 							repositoryProps={{
+								openFileFinderFromTree,
 								gitHistoryPanel: navigation.isGitHistoryOpen ? (
 									<GitHistoryView
 										groupBranchesByFolder={
@@ -662,6 +648,7 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 					) : (
 						<HomeView
 							topBar={topBar}
+							openFileFinderFromTree={openFileFinderFromTree}
 							onSelectTask={handleCardSelectWithFocus}
 							shouldShowProjectLoadingState={shouldShowProjectLoadingState}
 							editingTaskId={editingTaskId}
@@ -676,7 +663,7 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 										initialTarget={workNotification?.target}
 										state={work.state}
 										onState={work.setData}
-										onOpenSettings={() => dialog.handleOpenSettings("work")}
+										onOpenSettings={(profileId) => dialog.handleOpenSettings("work", profileId)}
 										currentProjectId={projectNavigation.currentProjectId}
 										projects={projectNavigation.projects}
 										onSelectProject={projectNavigation.handleSelectProject}
@@ -693,19 +680,17 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 						/>
 					)}
 					<AppDialogs savePromptShortcuts={savePromptShortcuts} />
-					{!isProjectUnavailable && isFileFinderOpen && (
+					{searchOverlay?.kind === "file" && (
 						<FileFinderOverlay
 							{...searchProps}
+							initialQuery={treeSearch?.query}
+							opener={treeSearch?.opener}
 							onSelect={handleSearchFileSelect}
-							onDismiss={() => setIsFileFinderOpen(false)}
+							onDismiss={dismissSearch}
 						/>
 					)}
-					{!isProjectUnavailable && isTextSearchOpen && (
-						<TextSearchOverlay
-							{...searchProps}
-							onSelect={handleSearchFileSelect}
-							onDismiss={() => setIsTextSearchOpen(false)}
-						/>
+					{searchOverlay?.kind === "text" && (
+						<TextSearchOverlay {...searchProps} onSelect={handleSearchFileSelect} onDismiss={dismissSearch} />
 					)}
 				</div>
 			</LayoutCustomizationsProvider>

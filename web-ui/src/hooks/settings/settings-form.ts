@@ -7,7 +7,7 @@
 
 import { CONFIG_DEFAULTS } from "@runtime-config-defaults";
 import { runtimeProjectShortcutPreviewSchema } from "@runtime-contract";
-import { areRuntimeProjectShortcutsEqual } from "@runtime-shortcuts";
+import { areRuntimeProjectShortcutsEqual, getChangedProjectShortcutLabelError } from "@runtime-shortcuts";
 import type { RuntimeConfigResponse, RuntimeConfigSaveRequest, RuntimeProjectShortcut } from "@/runtime/types";
 
 // ---------------------------------------------------------------------------
@@ -82,10 +82,14 @@ export function getChangedSettingsScopes(
 	return (["global", "project"] as const).filter((scope) => changed.has(scope));
 }
 
-export function getProjectShortcutSaveError(shortcuts: RuntimeProjectShortcut[]): string | null {
+export function getProjectShortcutSaveError(
+	shortcuts: RuntimeProjectShortcut[],
+	previous: RuntimeProjectShortcut[] = [],
+): string | null {
+	const labelError = getChangedProjectShortcutLabelError(shortcuts, previous);
+	if (labelError) return labelError;
 	for (const [index, shortcut] of shortcuts.entries()) {
-		const name = shortcut.label.trim();
-		if (!name) return `Command shortcut ${index + 1}: enter a button label.`;
+		const name = shortcut.label.trim() || `Command shortcut ${index + 1}`;
 		if (!shortcut.command.trim()) return `${name}: enter a shell command.`;
 		if (shortcut.preview) {
 			const preview = runtimeProjectShortcutPreviewSchema.safeParse(shortcut.preview);

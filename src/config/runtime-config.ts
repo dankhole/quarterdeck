@@ -33,7 +33,7 @@ import {
 	writeRuntimeGlobalConfigFile,
 	writeRuntimeProjectConfigFile,
 } from "./runtime-config-persistence";
-import { areRuntimeProjectShortcutsEqual } from "./shortcut-utils";
+import { areRuntimeProjectShortcutsEqual, getChangedProjectShortcutLabelError } from "./shortcut-utils";
 
 // --- Re-exports (preserves existing public API surface) ---
 
@@ -345,6 +345,15 @@ export async function updateRuntimeConfig(
 		const current = await loadRuntimeConfigLocked(projectId);
 		if (projectConfigPath === null && shortcuts?.length) {
 			throw new Error("Cannot save project shortcuts without a selected project.");
+		}
+		if (shortcuts && updates.shortcuts) {
+			// Reject empty rows before they can be silently removed by normalization.
+			for (const [index, shortcut] of updates.shortcuts.entries()) {
+				if (!shortcut.label.trim()) throw new Error(`Command shortcut ${index + 1}: enter a button label.`);
+				if (!shortcut.command.trim()) throw new Error(`Command shortcut ${index + 1}: enter a shell command.`);
+			}
+			const labelError = getChangedProjectShortcutLabelError(shortcuts, current.shortcuts);
+			if (labelError) throw new Error(labelError);
 		}
 		if (projectConfigPath === null && updates.defaultUseWorktree === false) {
 			throw new Error("Cannot save a worktree default without a selected project.");

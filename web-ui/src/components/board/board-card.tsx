@@ -1,5 +1,5 @@
 import { resolveTaskCardColor, sessionSummaryMatchesTask } from "@runtime-contract";
-import { AlertCircle, GitBranch, GitCommitHorizontal } from "lucide-react";
+import { AlertCircle, Folder, GitBranch, GitCommitHorizontal } from "lucide-react";
 import { type CSSProperties, type MouseEvent, memo, useId } from "react";
 import {
 	type BoardCardActionCallbacks,
@@ -107,7 +107,11 @@ export const BoardCard = memo(function BoardCard({
 	const status = presentTaskStatus(currentSummary);
 	const attention = status.visual === "needs_input" || status.visual === "failed" ? status.visual : undefined;
 	const agent = showAgent ? agentBadge : null;
-	const sharedLabel = isSharedCheckout ? "Running in shared checkout (not isolated)" : null;
+	const sharedLabel = isSharedCheckout
+		? canStart
+			? "Will use project folder (not isolated)"
+			: "Shared project folder (not isolated)"
+		: null;
 	const branchLabel = (showProjectStatus && reviewBranchLabel) || (card.baseRef ? `from ${card.baseRef}` : null);
 	const branchIcon = showDetachedWorktreeHint ? (
 		<span
@@ -170,9 +174,10 @@ export const BoardCard = memo(function BoardCard({
 			{!classic && sharedLabel && (
 				<span className={metaItemClass}>
 					<span
-						className="kb-card-shared rounded px-1 py-px font-sans text-xs leading-tight font-medium"
+						className="kb-card-shared inline-flex items-center gap-1 font-sans text-xs leading-tight"
 						title={sharedLabel}
 					>
+						<Folder size={12} aria-hidden="true" />
 						Shared
 					</span>
 				</span>

@@ -27,6 +27,7 @@ export function ProjectNavigationItem({
 				{...props}
 				dragDisabled={disabled}
 				dragHandleProps={{ ...drag.attributes, ...drag.listeners }}
+				dragHandleRef={drag.setActivatorNodeRef}
 				isDragging={drag.isDragging}
 			/>
 		</div>

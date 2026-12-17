@@ -100,7 +100,7 @@ function CommitFileRow({
 				<div
 					className={cn(
 						REPOSITORY_FILE_ROW_CLASS,
-						"grid min-h-[26px] cursor-default grid-cols-[auto_auto_minmax(0,1fr)_auto] hover:bg-surface-3 @max-[160px]/commit-panel:grid-cols-[auto_auto_minmax(0,1fr)]",
+						"grid min-h-[26px] cursor-default grid-cols-[auto_auto_minmax(0,1fr)_auto] hover:bg-surface-3 @max-[240px]/commit-panel:gap-x-1 @max-[240px]/commit-panel:px-1 @max-[160px]/commit-panel:grid-cols-[auto_auto_minmax(0,1fr)]",
 					)}
 				>
 					<Checkbox.Root
@@ -141,7 +141,7 @@ function CommitFileRow({
 						) : null}
 					</FileLabel>
 					{file.additions > 0 || file.deletions > 0 ? (
-						<span className="flex shrink-0 gap-1 font-mono text-[11px] @max-[160px]/commit-panel:col-start-3">
+						<span className="flex shrink-0 gap-1 font-mono text-[11px] @max-[240px]/commit-panel:text-xs @max-[160px]/commit-panel:col-start-3">
 							{file.additions > 0 ? <span className="text-readable-status-green">+{file.additions}</span> : null}
 							{file.deletions > 0 ? <span className="kb-git-removal-text">−{file.deletions}</span> : null}
 						</span>
@@ -276,7 +276,7 @@ export function CommitPanel({ projectId, taskId, baseRef, navigateToFile }: Comm
 						No uncommitted changes
 					</div>
 				) : (
-					<div className="px-1.5 py-1">
+					<div className="px-1.5 py-1 @max-[240px]/commit-panel:px-0.5">
 						{files?.map((file) => (
 							<CommitFileRow
 								key={file.path}

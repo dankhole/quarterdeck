@@ -28,7 +28,11 @@ vi.mock("@/runtime/trpc-client", () => ({
 	getRuntimeTrpcClient: (id: string) => ({ project: { getGitRefs: { query: () => mocks.refs(id) } } }),
 }));
 vi.mock("@/hooks/work/use-work-task-handoff", () => ({ useWorkTaskHandoff: () => mocks }));
-vi.mock("@/components/task/task-prompt-composer", () => ({ TaskPromptComposer: () => null }));
+vi.mock("@/components/task/task-prompt-composer", () => ({
+	TaskPromptComposer: ({ value, onValueChange }: { value: string; onValueChange: (value: string) => void }) => (
+		<textarea aria-label="Draft prompt" value={value} onChange={(event) => onValueChange(event.target.value)} />
+	),
+}));
 
 const SHA = "abcd1234".repeat(5);
 const draft = workTaskDraftSchema.parse({
@@ -73,11 +77,12 @@ const refs: RuntimeGitRefsResponse = {
 	],
 };
 const onSelectProject = vi.fn();
+const onOpenProfileSettings = vi.fn();
 const onCreated = vi.fn();
 let root: Root;
 let container: HTMLDivElement;
 
-function renderDraft(value: WorkTaskDraft, currentProjectId: string, isPullRequest = true) {
+function renderDraft(value: WorkTaskDraft, currentProjectId: string, isPullRequest = true, paused = false) {
 	return act(async () => {
 		root.render(
 			<TooltipProvider>
@@ -86,6 +91,8 @@ function renderDraft(value: WorkTaskDraft, currentProjectId: string, isPullReque
 					projects={[project]}
 					currentProjectId={currentProjectId}
 					isPullRequest={isPullRequest}
+					paused={paused}
+					onOpenProfileSettings={onOpenProfileSettings}
 					onSelectProject={onSelectProject}
 					onClose={() => {}}
 					onCreated={onCreated}
@@ -122,6 +129,7 @@ beforeEach(() => {
 		board: applyProjectBoardCommands(state.board, batch.commands).board,
 	}));
 	mocks.link.mockResolvedValue(undefined);
+	mocks.start.mockResolvedValue({ revision: 1 });
 });
 
 afterEach(async () => {
@@ -130,6 +138,49 @@ afterEach(async () => {
 });
 
 describe("Work PR task editor", () => {
+	it("blocks an already-open editor from creating or starting a task while paused, and preserves the draft", async () => {
+		const routed = { ...draft, projectId: project.id, baseRef: SHA, fetchRequired: false };
+		await renderDraft(routed, project.id);
+		const prompt = document.querySelector<HTMLTextAreaElement>('[aria-label="Draft prompt"]')!;
+		await act(async () => {
+			Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(prompt, "My edited task");
+			prompt.dispatchEvent(new Event("input", { bubbles: true }));
+		});
+		const start = [...document.querySelectorAll("button")].find((node) =>
+			node.textContent?.trim().startsWith("Start task"),
+		)!;
+		expect(start.disabled).toBe(false);
+
+		await renderDraft(routed, project.id, true, true);
+		const settings = button("Open profile settings");
+		expect(settings.closest('[role="dialog"]')?.textContent).toContain("Your task draft is still here.");
+		expect(start.closest('[aria-hidden="true"]')).not.toBeNull();
+		await act(async () => {
+			// Calling the background handler must still be safe if a shortcut reaches it.
+			start.click();
+			settings.click();
+		});
+		expect(mocks.save).not.toHaveBeenCalled();
+		expect(mocks.start).not.toHaveBeenCalled();
+		expect(onOpenProfileSettings).toHaveBeenCalledOnce();
+
+		await renderDraft(routed, project.id);
+		expect(document.querySelector('[aria-label="Draft prompt"]')).toBe(prompt);
+		expect(prompt.value).toBe("My edited task");
+		expect(mocks.save).not.toHaveBeenCalled();
+		await act(async () => start.click());
+		expect(mocks.save).toHaveBeenCalledOnce();
+		expect(mocks.start).toHaveBeenCalledOnce();
+	});
+
+	it("does not auto-submit a template when a pause interrupts it before the editor opens", async () => {
+		const routed = { ...draft, projectId: project.id, baseRef: SHA, fetchRequired: false, openEditor: false };
+		await renderDraft(routed, project.id, true, true);
+		expect(mocks.save).not.toHaveBeenCalled();
+		await renderDraft(routed, project.id);
+		expect(mocks.save).not.toHaveBeenCalled();
+		expect(document.querySelector<HTMLTextAreaElement>('[aria-label="Draft prompt"]')?.value).toBe(routed.prompt);
+	});
 	it("loads refs for the chosen project and saves the PR link after manual branch selection", async () => {
 		await renderDraft(draft, "project-a");
 		expect(document.body.textContent).toContain(draft.projectNote);

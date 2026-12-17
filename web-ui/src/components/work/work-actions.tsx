@@ -87,6 +87,7 @@ export function WorkActionApproval({
 	reviewed,
 	current,
 	item,
+	blockedReason,
 	onClose,
 	onApprove,
 	onRefreshItem,
@@ -94,6 +95,7 @@ export function WorkActionApproval({
 	reviewed: WorkAction;
 	current: WorkAction | undefined;
 	item: WorkItem;
+	blockedReason?: string;
 	onClose: () => void;
 	onApprove: (input: z.input<typeof workApproveActionRequestSchema>) => Promise<unknown>;
 	onRefreshItem: () => Promise<WorkItemDetailResponse | null>;
@@ -108,7 +110,11 @@ export function WorkActionApproval({
 	const changed = !sameProposal(reviewed, current);
 	const sourceChanged = hasSourceChange(reviewed, item);
 	const canConfirm =
-		!pending && !changed && !error && (conflict === null || (conflict === "source_changed" && sourceChanged));
+		!blockedReason &&
+		!pending &&
+		!changed &&
+		!error &&
+		(conflict === null || (conflict === "source_changed" && sourceChanged));
 
 	useLayoutEffect(() => {
 		if (showLatest && sourceChanged) {
@@ -155,6 +161,11 @@ export function WorkActionApproval({
 		>
 			<DialogHeader title="Review and approve" />
 			<DialogBody className="space-y-4 text-sm">
+				{blockedReason && (
+					<p role="status" className="text-text-secondary">
+						{blockedReason}
+					</p>
+				)}
 				{sourceChanged && (
 					<div className="space-y-2 rounded-md border border-status-orange/50 bg-status-orange/10 p-3">
 						<p role="alert" className="font-semibold text-readable-status-orange">
@@ -259,10 +270,12 @@ export function WorkActionApproval({
 
 export function WorkActionEditor({
 	payload,
+	blockedReason,
 	onClose,
 	onSave,
 }: {
 	payload: WorkActionPayload;
+	blockedReason?: string;
 	onClose: () => void;
 	onSave: (payload: WorkActionPayload) => Promise<unknown>;
 }) {
@@ -286,7 +299,13 @@ export function WorkActionEditor({
 		>
 			<DialogHeader title={ACTION_KIND[payload.kind]} />
 			<DialogBody className="space-y-3">
-				<p className="text-sm text-text-secondary">Saving the proposal does not send it.</p>
+				{blockedReason ? (
+					<p role="status" className="text-sm text-text-secondary">
+						{blockedReason}
+					</p>
+				) : (
+					<p className="text-sm text-text-secondary">Saving the proposal does not send it.</p>
+				)}
 				{"text" in draft && (
 					<label className="block space-y-1 text-sm">
 						{draft.kind === "pagerduty_note" ? "Incident note" : "Message"}
@@ -342,8 +361,9 @@ export function WorkActionEditor({
 				<Button
 					size="dialog"
 					variant="primary"
-					disabled={busy || !valid}
+					disabled={busy || !valid || !!blockedReason}
 					onClick={() => {
+						if (blockedReason) return;
 						setBusy(true);
 						setError(null);
 						void onSave(draft)

@@ -109,12 +109,14 @@ function ItemRow({
 	selected,
 	onSelect,
 	onStart,
+	wrapReason = false,
 	prioritizeOwnBlocker,
 }: {
 	item: WorkItemSummary;
 	selected: boolean;
 	onSelect: () => void;
 	onStart?: () => void;
+	wrapReason?: boolean;
 	prioritizeOwnBlocker?: boolean;
 }) {
 	const id = useId();
@@ -181,14 +183,16 @@ function ItemRow({
 					)}
 					<span className="flex min-w-0 items-baseline gap-1">
 						{decision && !showBlocker && <span className="shrink-0 font-medium">{decision} · </span>}
-						<span className="truncate">{pr ? reference : `${reference} · ${item.reason}`}</span>
+						<span className={wrapReason && !pr ? "line-clamp-2 wrap-anywhere" : "truncate"}>
+							{pr ? reference : `${reference} · ${item.reason}`}
+						</span>
 						{pr && !closedPr && !showBlocker && item.reason !== exclusionReason && (
 							<span className="sr-only"> · {item.reason}</span>
 						)}
 					</span>
 				</span>
 				{indicators.length > 0 && (
-					<span className="flex items-center gap-1.5">
+					<span className="flex items-center gap-1.5 self-start pt-px">
 						<span id={`${id}-status`} className="sr-only">
 							{indicators.map(({ label }) => label).join(" · ")}
 						</span>
@@ -243,6 +247,7 @@ export function WorkItemList({
 					item={item}
 					selected={selectedId === item.id}
 					onSelect={() => onSelect(item.id)}
+					wrapReason
 					prioritizeOwnBlocker={prioritizeOwnBlockers}
 				/>
 			))}
@@ -261,7 +266,7 @@ export function WorkJiraBoard({
 	orderedColumns: readonly string[];
 	selectedId: string | null;
 	onSelect: (id: string) => void;
-	onStart: (id: string) => void;
+	onStart?: (id: string) => void;
 }) {
 	const columns = new Map(orderedColumns.map((name) => [name, [] as WorkItemSummary[]]));
 	for (const item of items) {
@@ -288,7 +293,7 @@ export function WorkJiraBoard({
 								item={item}
 								selected={selectedId === item.id}
 								onSelect={() => onSelect(item.id)}
-								onStart={() => onStart(item.id)}
+								onStart={onStart ? () => onStart(item.id) : undefined}
 							/>
 						))}
 					</ul>

@@ -142,7 +142,7 @@ function Credentials({
 				>
 					{connected ? <Check aria-hidden size={12} className="shrink-0" /> : null}
 					<span>
-						{waitingForSave ? "Save settings before changing the token." : credentialLabels[state]}
+						{waitingForSave ? "Save integrations before changing the token." : credentialLabels[state]}
 						{connectionResult && !waitingForSave ? ` · ${connectionResult}` : null}
 					</span>
 				</span>
@@ -203,29 +203,60 @@ function baseUrlError(value: string): string | null {
 	}
 }
 
+export interface IntegrationFormState {
+	dirty: boolean;
+	canSave: boolean;
+	feedback: { error: boolean; message: string } | null;
+}
+
+type FieldErrors = Partial<Record<"repo-url" | "jira-url" | "jira-username", string | null>>;
+
 export function IntegrationSettingsSection({
 	projectId,
 	disabled,
-	onDirtyChange,
+	footerFormId,
+	onFormStateChange,
 }: {
 	projectId: string;
 	disabled: boolean;
-	onDirtyChange?: (dirty: boolean) => void;
+	footerFormId?: string;
+	onFormStateChange?: (state: IntegrationFormState) => void;
 }) {
 	const id = useId();
 	const api = useProjectIntegrationSettings(projectId, true);
 	const [draft, setDraft] = useState<RuntimeProjectIntegrationSettings | null>(null);
 	const [formError, setFormError] = useState<string | null>(null);
-	const [urlErrors, setUrlErrors] = useState<{ repoHost?: string | null; jira?: string | null }>({});
+	const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+	const invalidInputRef = useRef<HTMLElement | null>(null);
 	const [announcement, setAnnouncement] = useState<string | null>(null);
 	const saved = api.data?.settings;
 	const current = draft ?? saved;
 	const repoChanged = JSON.stringify(current?.repoHost) !== JSON.stringify(saved?.repoHost);
 	const jiraChanged = JSON.stringify(current?.jira) !== JSON.stringify(saved?.jira);
 	const dirty = repoChanged || jiraChanged;
+	const inactive = disabled || api.isLoading || api.busy;
+	const canSave = !!saved && dirty && !inactive;
+	const errorTarget = api.mutationError?.target;
+	const errorShownByToken =
+		errorTarget === "repo_host"
+			? current?.repoHost && !repoChanged
+			: errorTarget === "jira" && current?.jira && !jiraChanged;
+	const feedbackError = formError ?? (errorShownByToken ? null : api.mutationError?.message);
 	useLayoutEffect(() => {
-		onDirtyChange?.(dirty);
-	}, [dirty, onDirtyChange]);
+		onFormStateChange?.({
+			dirty,
+			canSave,
+			feedback: feedbackError
+				? { error: true, message: feedbackError }
+				: announcement
+					? { error: false, message: announcement }
+					: null,
+		});
+	}, [dirty, canSave, feedbackError, announcement, onFormStateChange]);
+	useLayoutEffect(() => {
+		invalidInputRef.current?.focus();
+		invalidInputRef.current = null;
+	}, [fieldErrors]);
 	if (!saved || !api.data) {
 		return api.loadFailed ? (
 			<div className="space-y-2">
@@ -241,22 +272,17 @@ export function IntegrationSettingsSection({
 		);
 	}
 	const { repoHost, jira } = current ?? saved;
-	const errorTarget = api.mutationError?.target;
-	const errorShownByToken =
-		errorTarget === "repo_host" ? repoHost && !repoChanged : errorTarget === "jira" && jira && !jiraChanged;
-	const settingsError = errorShownByToken ? null : api.mutationError?.message;
-	const inactive = disabled || api.isLoading || api.busy;
 	const update = (patch: Partial<RuntimeProjectIntegrationSettings>) => {
 		setFormError(null);
 		setAnnouncement(null);
-		setUrlErrors((errors) => ({
+		setFieldErrors((errors) => ({
 			...errors,
-			...("repoHost" in patch ? { repoHost: null } : {}),
-			...("jira" in patch ? { jira: null } : {}),
+			...("repoHost" in patch ? { "repo-url": null } : {}),
+			...("jira" in patch ? { "jira-url": null, "jira-username": null } : {}),
 		}));
 		setDraft({ ...(current ?? saved), ...patch });
 	};
-	const submit = async () => {
+	const submit = async (form: HTMLFormElement) => {
 		if (!dirty || inactive) return;
 		setFormError(null);
 		setAnnouncement(null);
@@ -270,14 +296,20 @@ export function IntegrationSettingsSection({
 					}
 				: null,
 		};
-		const errors = {
-			repoHost: normalized.repoHost ? baseUrlError(normalized.repoHost.baseUrl) : null,
-			jira: normalized.jira ? baseUrlError(normalized.jira.baseUrl) : null,
+		const errors: FieldErrors = {
+			"repo-url": normalized.repoHost ? baseUrlError(normalized.repoHost.baseUrl) : null,
+			"jira-url": normalized.jira ? baseUrlError(normalized.jira.baseUrl) : null,
+			"jira-username":
+				normalized.jira?.authMode === "basic" && !normalized.jira.username
+					? "Enter the Jira account email or username for basic authentication."
+					: null,
 		};
-		setUrlErrors(errors);
-		if (errors.repoHost || errors.jira) return;
-		if (normalized.jira?.authMode === "basic" && !normalized.jira.username) {
-			setFormError("Enter the Jira account email or username for basic authentication.");
+		setFieldErrors(errors);
+		const firstInvalid = Object.entries(errors).find(([, error]) => error)?.[0];
+		if (firstInvalid) {
+			const input = form.elements.namedItem(`${id}-${firstInvalid}`);
+			invalidInputRef.current = input instanceof HTMLElement ? input : null;
+			setFormError("Check the highlighted integration fields.");
 			return;
 		}
 		const result = runtimeProjectIntegrationSettingsSchema.safeParse(normalized);
@@ -293,11 +325,12 @@ export function IntegrationSettingsSection({
 
 	return (
 		<form
+			id={footerFormId}
 			className="flex min-w-0 flex-col gap-3.5"
 			noValidate
 			onSubmit={(event) => {
 				event.preventDefault();
-				void submit();
+				void submit(event.currentTarget);
 			}}
 		>
 			<fieldset disabled={inactive} className={HOST_FIELDSET}>
@@ -339,14 +372,14 @@ export function IntegrationSettingsSection({
 								required
 								maxLength={512}
 								value={repoHost.baseUrl}
-								aria-invalid={!!urlErrors.repoHost}
-								aria-describedby={urlErrors.repoHost ? `${id}-repo-url-error` : undefined}
+								aria-invalid={!!fieldErrors["repo-url"]}
+								aria-describedby={fieldErrors["repo-url"] ? `${id}-repo-url-error` : undefined}
 								className={DIALOG_INPUT_CLASS}
 								onChange={(event) => update({ repoHost: { ...repoHost, baseUrl: event.target.value } })}
 							/>
-							{urlErrors.repoHost && (
-								<p id={`${id}-repo-url-error`} role="alert" className="m-0 text-xs text-readable-status-red">
-									{urlErrors.repoHost}
+							{fieldErrors["repo-url"] && (
+								<p id={`${id}-repo-url-error`} className="m-0 text-xs text-readable-status-red">
+									{fieldErrors["repo-url"]}
 								</p>
 							)}
 						</Field>
@@ -398,14 +431,14 @@ export function IntegrationSettingsSection({
 									required
 									maxLength={512}
 									value={jira.baseUrl}
-									aria-invalid={!!urlErrors.jira}
-									aria-describedby={urlErrors.jira ? `${id}-jira-url-error` : undefined}
+									aria-invalid={!!fieldErrors["jira-url"]}
+									aria-describedby={fieldErrors["jira-url"] ? `${id}-jira-url-error` : undefined}
 									className={DIALOG_INPUT_CLASS}
 									onChange={(event) => update({ jira: { ...jira, baseUrl: event.target.value } })}
 								/>
-								{urlErrors.jira && (
-									<p id={`${id}-jira-url-error`} role="alert" className="m-0 text-xs text-readable-status-red">
-										{urlErrors.jira}
+								{fieldErrors["jira-url"] && (
+									<p id={`${id}-jira-url-error`} className="m-0 text-xs text-readable-status-red">
+										{fieldErrors["jira-url"]}
 									</p>
 								)}
 							</Field>
@@ -417,9 +450,16 @@ export function IntegrationSettingsSection({
 										required
 										maxLength={320}
 										value={jira.username ?? ""}
+										aria-invalid={!!fieldErrors["jira-username"]}
+										aria-describedby={fieldErrors["jira-username"] ? `${id}-jira-username-error` : undefined}
 										className={DIALOG_INPUT_CLASS}
 										onChange={(event) => update({ jira: { ...jira, username: event.target.value } })}
 									/>
+									{fieldErrors["jira-username"] && (
+										<p id={`${id}-jira-username-error`} className="m-0 text-xs text-readable-status-red">
+											{fieldErrors["jira-username"]}
+										</p>
+									)}
 								</Field>
 							)}
 						</>
@@ -438,21 +478,24 @@ export function IntegrationSettingsSection({
 					/>
 				)}
 			</fieldset>
-			<div className="space-y-2 border-t border-border pt-3">
-				{(formError || settingsError) && (
-					<p role="alert" className="m-0 text-sm text-readable-status-red">
-						{formError ?? settingsError}
-					</p>
-				)}
-				{announcement && (
-					<p role="status" className="m-0 text-sm text-text-secondary">
-						{announcement}
-					</p>
-				)}
-				<Button type="submit" size="dialog" variant="primary" disabled={inactive || !dirty}>
-					Save integrations
-				</Button>
-			</div>
+			{!footerFormId && (
+				<div className="space-y-2 border-t border-border pt-3">
+					{feedbackError ? (
+						<p role="alert" className="m-0 text-sm text-readable-status-red">
+							{feedbackError}
+						</p>
+					) : (
+						announcement && (
+							<p role="status" className="m-0 text-sm text-text-secondary">
+								{announcement}
+							</p>
+						)
+					)}
+					<Button type="submit" size="dialog" variant="primary" disabled={!canSave}>
+						Save integrations
+					</Button>
+				</div>
+			)}
 		</form>
 	);
 }

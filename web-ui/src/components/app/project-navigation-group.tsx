@@ -71,8 +71,9 @@ export function ProjectNavigationGroup({
 			<div
 				ref={drop.setNodeRef}
 				className={cn(
-					"kb-project-section relative flex min-h-[30px] items-center gap-1.5 rounded-md pr-1 hover:bg-surface-3 focus-within:bg-surface-3",
-					activityBelow && "flex-col items-stretch gap-0",
+					"kb-project-section relative flex min-h-[30px] rounded-md hover:bg-surface-3 focus-within:bg-surface-3",
+					activityBelow ? "flex-col items-stretch" : "items-center gap-1.5",
+					ungrouped || activityBelow ? "pr-1" : "pr-[52px]",
 					drop.isOver && dragging && "bg-accent/10 ring-1 ring-accent",
 					current &&
 						"before:absolute before:top-2 before:bottom-2 before:left-0.5 before:w-[3px] before:rounded-sm before:bg-accent",
@@ -85,7 +86,11 @@ export function ProjectNavigationGroup({
 					aria-label={`${collapsed ? "Expand" : "Collapse"} ${section.name}${current ? ", contains current project" : ""}`}
 					aria-describedby={collapsed ? activityId : undefined}
 					onClick={onToggle}
-					className="kb-project-section-disclosure flex min-h-[30px] min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md pl-1.5 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus"
+					className={cn(
+						"kb-project-section-disclosure flex min-h-[30px] min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md pl-1.5 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus",
+						// Reserve the actions on the header line, not around below-name activity.
+						!ungrouped && activityBelow && "pr-12",
+					)}
 				>
 					<ChevronRight
 						size={16}

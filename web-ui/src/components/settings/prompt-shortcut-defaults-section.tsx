@@ -12,33 +12,55 @@ import {
 	AlertDialogHeader,
 	AlertDialogTitle,
 } from "@/components/ui/dialog";
-import { saveRuntimeConfig } from "@/runtime/runtime-config-query";
-import type { RuntimeConfigResponse } from "@/runtime/types";
+import { fetchRuntimeConfig, saveRuntimeConfig } from "@/runtime/runtime-config-query";
+import type { PromptShortcut, RuntimeConfigResponse } from "@/runtime/types";
+import { useTrpcQuery } from "@/runtime/use-trpc-query";
 import { toErrorMessage } from "@/utils/to-error-message";
+import { PromptShortcutEditorDialog } from "./prompt-shortcut-editor-dialog";
 
 const normalizeShortcutLabel = (label: string) => label.trim().toLowerCase();
 const defaultLabels = new Set(DEFAULT_PROMPT_SHORTCUTS.map((shortcut) => normalizeShortcutLabel(shortcut.label)));
 const defaultNames = DEFAULT_PROMPT_SHORTCUTS.map((shortcut) => shortcut.label).join(", ");
 
-/** Global immediate action: deliberately independent of the main form's project and drafts. */
+function readPromptFields(config: RuntimeConfigResponse) {
+	return {
+		shortcuts: config.promptShortcuts ?? [],
+		hiddenDefaults: config.hiddenDefaultPromptShortcuts ?? [],
+	};
+}
+
+async function loadPromptFields() {
+	return readPromptFields(await fetchRuntimeConfig(null));
+}
+
+/** Uses a fresh global baseline per Settings session, independent of its opening project. */
 export function PromptShortcutDefaultsSection({
-	config,
 	disabled,
-	onRestored,
+	onSaved,
 }: {
-	config: RuntimeConfigResponse | null;
 	disabled: boolean;
-	onRestored: () => void;
+	onSaved: () => void;
 }): React.ReactElement {
+	const {
+		data: promptFields,
+		setData: setPromptFields,
+		isError,
+		refetch,
+	} = useTrpcQuery({
+		enabled: true,
+		queryFn: loadPromptFields,
+	});
+	const [editorOpen, setEditorOpen] = useState(false);
 	const [confirmOpen, setConfirmOpen] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	const editorOpenerRef = useRef<HTMLButtonElement | null>(null);
 	const restoreButtonRef = useRef<HTMLButtonElement | null>(null);
 	const headingRef = useRef<HTMLHeadingElement | null>(null);
 	const wasConfirmationOpenRef = useRef(false);
-	const shortcuts = config?.promptShortcuts ?? [];
+	const shortcuts = promptFields?.shortcuts ?? [];
 	const needsRestore =
-		config?.hiddenDefaultPromptShortcuts?.some((label) => defaultLabels.has(normalizeShortcutLabel(label))) ||
+		promptFields?.hiddenDefaults.some((label) => defaultLabels.has(normalizeShortcutLabel(label))) ||
 		DEFAULT_PROMPT_SHORTCUTS.some((defaultShortcut) => {
 			const match = shortcuts.find(
 				(shortcut) => normalizeShortcutLabel(shortcut.label) === normalizeShortcutLabel(defaultShortcut.label),
@@ -47,7 +69,7 @@ export function PromptShortcutDefaultsSection({
 		});
 
 	// This confirmation has no Radix Trigger. Restore focus explicitly to a
-	// stable element even when refreshing makes the restoration button disabled.
+	// stable element even when the saved response makes the restore button disabled.
 	useEffect(() => {
 		if (wasConfirmationOpenRef.current && !confirmOpen) {
 			const button = restoreButtonRef.current;
@@ -57,18 +79,36 @@ export function PromptShortcutDefaultsSection({
 		wasConfirmationOpenRef.current = confirmOpen;
 	}, [confirmOpen]);
 
+	const savePromptFields = async (nextShortcuts: PromptShortcut[], hiddenDefaults: string[]) => {
+		const saved = await saveRuntimeConfig(null, {
+			promptShortcuts: nextShortcuts,
+			hiddenDefaultPromptShortcuts: hiddenDefaults,
+		});
+		// Apply the server's merged defaults and custom shortcuts before another editor can open.
+		setPromptFields(readPromptFields(saved));
+		onSaved();
+	};
+
+	const saveEditor = async (nextShortcuts: PromptShortcut[], hiddenDefaults: string[]) => {
+		try {
+			await savePromptFields(nextShortcuts, hiddenDefaults);
+			return true;
+		} catch (cause) {
+			showAppToast({ intent: "danger", message: `Could not save prompt shortcuts: ${toErrorMessage(cause)}` });
+			return false;
+		}
+	};
+
 	const restoreDefaults = async () => {
-		if (busy || disabled || !config) return;
+		if (busy || disabled || !promptFields) return;
 		setBusy(true);
 		setError(null);
 		try {
-			// null is the supported global API path, including when no projects exist.
-			await saveRuntimeConfig(null, {
-				promptShortcuts: shortcuts.filter((shortcut) => !defaultLabels.has(normalizeShortcutLabel(shortcut.label))),
-				hiddenDefaultPromptShortcuts: [],
-			});
+			await savePromptFields(
+				shortcuts.filter((shortcut) => !defaultLabels.has(normalizeShortcutLabel(shortcut.label))),
+				[],
+			);
 			setConfirmOpen(false);
-			onRestored();
 			showAppToast({ intent: "success", message: "Default prompt shortcuts restored.", timeout: 3000 });
 		} catch (cause) {
 			setError(`Could not restore default prompt shortcuts: ${toErrorMessage(cause)}`);
@@ -79,23 +119,47 @@ export function PromptShortcutDefaultsSection({
 
 	return (
 		<section className="space-y-4 text-sm leading-6">
-			<div>
+			<div className="space-y-3">
+				<p className="m-0 text-text-secondary">
+					Prompt shortcuts paste reusable prompts into the task's agent terminal. Review or edit the draft, then
+					press Enter to send.
+				</p>
+				<Button
+					size="dialog"
+					variant="primary"
+					ref={editorOpenerRef}
+					disabled={disabled || busy || !promptFields}
+					onClick={() => setEditorOpen(true)}
+				>
+					Manage prompt shortcuts
+				</Button>
+				{!promptFields &&
+					(isError ? (
+						<div className="space-y-2">
+							<p role="alert" className="m-0 text-readable-status-red">
+								Could not load prompt shortcuts.
+							</p>
+							<Button size="dialog" onClick={() => void refetch()}>
+								Retry loading prompt shortcuts
+							</Button>
+						</div>
+					) : (
+						<p role="status" className="m-0 text-text-secondary">
+							Loading prompt shortcuts…
+						</p>
+					))}
+			</div>
+			<div className="space-y-2 border-t border-border pt-4">
 				<h3
 					ref={headingRef}
 					tabIndex={-1}
-					className="text-base font-semibold text-text-primary m-0 focus-visible:outline-2 focus-visible:outline-border-focus"
+					className="m-0 text-[13px] font-semibold text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus"
 				>
 					Built-in prompt shortcuts
 				</h3>
-				<p className="text-text-secondary mt-1 mb-0">
-					Prompt shortcuts paste reusable prompts into the task's agent terminal. Review or edit the draft, then
-					press Enter to send. To edit a saved shortcut, choose Manage shortcuts from the prompt shortcut menu in
-					the top bar.
-				</p>
-			</div>
-			<div className="border-t border-border pt-4">
 				<Button
 					ref={restoreButtonRef}
+					size="dialog"
 					disabled={disabled || busy || !needsRestore}
 					onClick={() => {
 						setError(null);
@@ -104,14 +168,25 @@ export function PromptShortcutDefaultsSection({
 				>
 					Restore defaults now…
 				</Button>
-				<p className="text-text-secondary mt-2 mb-0">
-					Restores the built-in prompt shortcuts for all projects and saves immediately. Custom prompts with other
-					names are preserved. Cancel in Settings does not undo this action.
+				<p className="m-0 text-text-secondary">
+					{!needsRestore && promptFields
+						? "You're already using the built-in defaults."
+						: "Restores the built-in shortcuts for all projects immediately. Custom shortcuts with other names are preserved."}
 				</p>
-				{!needsRestore && config ? (
-					<p className="text-text-secondary mt-2 mb-0">The built-in defaults are already restored.</p>
-				) : null}
 			</div>
+			{editorOpen && promptFields && (
+				<PromptShortcutEditorDialog
+					open
+					onOpenChange={setEditorOpen}
+					shortcuts={promptFields.shortcuts}
+					hiddenDefaultPromptShortcuts={promptFields.hiddenDefaults}
+					onSave={saveEditor}
+					onCloseAutoFocus={(event) => {
+						event.preventDefault();
+						editorOpenerRef.current?.focus({ preventScroll: true });
+					}}
+				/>
+			)}
 			<AlertDialog open={confirmOpen} onOpenChange={(next) => !busy && setConfirmOpen(next)}>
 				<AlertDialogHeader>
 					<AlertDialogTitle>Restore default prompt shortcuts?</AlertDialogTitle>

@@ -252,6 +252,7 @@ function CompareReview({
 					onSelectedPathChange={setSelectedPath}
 					onVisiblePathsChange={setVisibleDiffPaths}
 					fileLoadingState={data.fileLoadingState}
+					onRetryFile={data.retryFile}
 					comments={emptyComments}
 					onCommentsChange={ignoreComments}
 					readOnlyReview

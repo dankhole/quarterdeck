@@ -109,8 +109,8 @@ export function ProjectNavigationActivity({
 			role="group"
 			aria-label={items.map(({ label }) => label).join(", ") || undefined}
 			className={cn(
-				"flex flex-wrap items-center gap-x-[7px] gap-y-0.5 font-mono text-[11.5px] tabular-nums",
-				below ? "mt-0.5" : "max-w-[48%] shrink-0 justify-end",
+				"flex flex-wrap items-center gap-y-0.5 font-mono text-[11.5px] tabular-nums",
+				below ? "mt-0.5 gap-x-[7px]" : "max-w-[54%] shrink-0 justify-end gap-x-1",
 				classic && "kb-classic-project-activity",
 				!showStatusIcons && "sr-only",
 				className,

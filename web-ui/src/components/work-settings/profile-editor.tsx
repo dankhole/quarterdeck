@@ -48,13 +48,13 @@ interface ProfileDraft {
 }
 
 export function ProfileEditor(props: ProfileEditorProps) {
-	const { profileId, projects, agentContext, disabled, active, run, onDirtyChange, onSetActive, onExport, onDelete } =
-		props;
+	const { profileId, projects, agentContext, active, run, onDirtyChange, onSetActive, onExport, onDelete } = props;
 	const queryFn = useCallback(() => workSettingsQueries.profile(profileId), [profileId]);
 	const query = useTrpcQuery({ enabled: true, queryFn, retainDataOnError: true });
 	const [edit, setEdit] = useState<ProfileDraft | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [conflict, setConflict] = useState(false);
+	const [deleted, setDeleted] = useState(false);
 	const [announcement, setAnnouncement] = useState<string | null>(null);
 	const [aiOpen, setAiOpen] = useState(false);
 	const [editorRevision, setEditorRevision] = useState(0);
@@ -63,6 +63,9 @@ export function ProfileEditor(props: ProfileEditorProps) {
 	const draft = edit?.profile;
 	const profile = draft ?? saved?.profile;
 	const dirty = !!draft;
+	const profileMissing = deleted || workSettingsErrorCode(query.error) === "NOT_FOUND";
+	const disabled = props.disabled || profileMissing;
+	const discardRequiresReload = conflict && !profileMissing;
 	useLayoutEffect(() => {
 		onDirtyChange(dirty);
 	}, [dirty, onDirtyChange]);
@@ -137,7 +140,7 @@ export function ProfileEditor(props: ProfileEditorProps) {
 			clearDraft();
 		});
 	const saveProfile = () => {
-		if (!draft || conflict) return;
+		if (!draft || conflict || profileMissing) return;
 		const validated = validateWorkProfile(draft);
 		if ("error" in validated) {
 			setError(validated.error);
@@ -156,6 +159,9 @@ export function ProfileEditor(props: ProfileEditorProps) {
 					setError(
 						"This Work profile changed elsewhere. Your edits weren’t saved. Reload to discard them and use the latest profile.",
 					);
+				} else if (code === "NOT_FOUND") {
+					setDeleted(true);
+					setError("This Work profile no longer exists. Your edits weren’t saved.");
 				} else if (code === "PRECONDITION_FAILED") {
 					setError(
 						"Could not save the profile because a saved token couldn’t be removed. Unlock your system credential store and try again.",
@@ -168,6 +174,7 @@ export function ProfileEditor(props: ProfileEditorProps) {
 		});
 	};
 
+	if (profileMissing && !dirty) return <WorkError>This Work profile no longer exists.</WorkError>;
 	if (!saved || !profile) {
 		return query.isError ? (
 			<div className="space-y-2">
@@ -350,8 +357,8 @@ export function ProfileEditor(props: ProfileEditorProps) {
 						>
 							Save profile
 						</Button>
-						<Button size="dialog" disabled={disabled} onClick={conflict ? reload : clearDraft}>
-							{conflict ? "Discard edits and reload profile" : "Discard profile edits"}
+						<Button size="dialog" disabled={props.disabled} onClick={discardRequiresReload ? reload : clearDraft}>
+							{discardRequiresReload ? "Discard edits and reload profile" : "Discard profile edits"}
 						</Button>
 					</div>
 				</section>

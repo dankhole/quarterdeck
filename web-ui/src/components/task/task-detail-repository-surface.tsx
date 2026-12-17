@@ -214,6 +214,7 @@ export function TaskDetailRepositorySurface({
 			) : (
 				<FilesView
 					projectId={currentProjectId}
+					openFileFinderFromTree={repositoryProps.openFileFinderFromTree}
 					codeNavigationConfig={runtimeProjectConfig}
 					key={`${selection.card.id}-${repositoryState.taskScopeMode}`}
 					showScopeBar={!repositoryState.folderOnly && repositoryState.taskScopeMode !== "contextual"}

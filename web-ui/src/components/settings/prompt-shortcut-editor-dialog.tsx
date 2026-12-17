@@ -1,7 +1,7 @@
 import { DragDropContext, Draggable, Droppable, type DropResult } from "@hello-pangea/dnd";
 import { DEFAULT_PROMPT_SHORTCUTS } from "@runtime-config-defaults";
 import { GripVertical, Plus, RotateCcw, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { type ComponentProps, useCallback, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
 	AlertDialog,
@@ -23,6 +23,7 @@ interface PromptShortcutEditorDialogProps {
 	shortcuts: PromptShortcut[];
 	hiddenDefaultPromptShortcuts: string[];
 	onSave: (shortcuts: PromptShortcut[], hiddenDefaults: string[]) => Promise<boolean>;
+	onCloseAutoFocus?: ComponentProps<typeof Dialog>["onCloseAutoFocus"];
 }
 
 /** Case-insensitive, trimmed label comparison. */
@@ -49,32 +50,28 @@ function isOverriddenDefault(shortcut: PromptShortcut): boolean {
 
 type DeleteAction = { index: number; label: string; isOverride: boolean };
 
-export function PromptShortcutEditorDialog({
-	open,
+export function PromptShortcutEditorDialog(props: PromptShortcutEditorDialogProps): React.ReactElement | null {
+	return props.open ? <PromptShortcutEditorSession {...props} /> : null;
+}
+
+function PromptShortcutEditorSession({
 	onOpenChange,
 	shortcuts,
 	hiddenDefaultPromptShortcuts,
 	onSave,
+	onCloseAutoFocus,
 }: PromptShortcutEditorDialogProps): React.ReactElement {
-	const [editedShortcuts, setEditedShortcuts] = useState<PromptShortcut[]>([]);
-	const [hiddenDefaults, setHiddenDefaults] = useState<string[]>([]);
+	const [initial] = useState(() => ({ shortcuts, hiddenDefaults: hiddenDefaultPromptShortcuts }));
+	const [editedShortcuts, setEditedShortcuts] = useState(initial.shortcuts);
+	const [hiddenDefaults, setHiddenDefaults] = useState(initial.hiddenDefaults);
 	const [isSaving, setIsSaving] = useState(false);
 	const [pendingDelete, setPendingDelete] = useState<DeleteAction | null>(null);
 	useDesktopDraftProtection(
 		"prompt shortcuts",
-		open &&
-			(isSaving ||
-				JSON.stringify(editedShortcuts) !== JSON.stringify(shortcuts) ||
-				JSON.stringify(hiddenDefaults) !== JSON.stringify(hiddenDefaultPromptShortcuts)),
+		isSaving ||
+			JSON.stringify(editedShortcuts) !== JSON.stringify(initial.shortcuts) ||
+			JSON.stringify(hiddenDefaults) !== JSON.stringify(initial.hiddenDefaults),
 	);
-
-	useEffect(() => {
-		if (open) {
-			setEditedShortcuts(shortcuts.map((s) => ({ ...s })));
-			setHiddenDefaults([...hiddenDefaultPromptShortcuts]);
-			setPendingDelete(null);
-		}
-	}, [open, shortcuts, hiddenDefaultPromptShortcuts]);
 
 	const updateShortcut = useCallback((index: number, field: "label" | "prompt", value: string) => {
 		setEditedShortcuts((prev) => prev.map((s, i) => (i === index ? { ...s, [field]: value } : s)));
@@ -174,8 +171,9 @@ export function PromptShortcutEditorDialog({
 	return (
 		<>
 			<Dialog
-				open={open}
-				onOpenChange={onOpenChange}
+				open
+				onOpenChange={(next) => !isSaving && onOpenChange(next)}
+				onCloseAutoFocus={onCloseAutoFocus}
 				contentStyle={{ maxWidth: "47rem" }}
 				contentAriaDescribedBy="prompt-shortcut-editor-description"
 			>
@@ -198,7 +196,12 @@ export function PromptShortcutEditorDialog({
 										const isDefault = findDefault(shortcut.label) !== undefined;
 										const isUnmodified = isUnmodifiedDefault(shortcut);
 										return (
-											<Draggable key={index} draggableId={`shortcut-${index}`} index={index}>
+											<Draggable
+												key={index}
+												draggableId={`shortcut-${index}`}
+												index={index}
+												isDragDisabled={isSaving}
+											>
 												{(provided, snapshot) => (
 													<div
 														ref={provided.innerRef}
@@ -216,12 +219,14 @@ export function PromptShortcutEditorDialog({
 														<div className="flex flex-col gap-1">
 															<input
 																name={`prompt-shortcut-label-${index}`}
+																disabled={isSaving}
 																type="text"
 																value={shortcut.label}
 																onChange={(e) => updateShortcut(index, "label", e.target.value)}
+																aria-label={`Prompt shortcut ${index + 1} name`}
 																placeholder="Name"
 																maxLength={30}
-																className="h-8 w-24 rounded-md border border-border bg-surface-2 px-2 text-[13px] text-text-primary placeholder:text-text-secondary focus:border-border-focus focus:outline-none"
+																className="h-8 w-40 max-w-full rounded-md border border-border bg-surface-2 px-2 text-[13px] text-text-primary placeholder:text-text-secondary focus:border-border-focus focus:outline-none"
 															/>
 															{isDuplicate ? (
 																<span className="text-readable-status-red text-[11px]">
@@ -235,11 +240,13 @@ export function PromptShortcutEditorDialog({
 														</div>
 														<textarea
 															name={`prompt-shortcut-prompt-${index}`}
+															disabled={isSaving}
 															value={shortcut.prompt}
 															onChange={(e) => updateShortcut(index, "prompt", e.target.value)}
+															aria-label={`Prompt shortcut ${index + 1} text`}
 															placeholder="Prompt text..."
 															rows={5}
-															className="flex-1 rounded-md border border-border bg-field kb-search-code font-mono px-2 py-1.5 text-[13px] text-text-primary kb-meta-placeholder resize-y focus:border-border-focus focus:outline-none"
+															className="min-w-0 flex-1 rounded-md border border-border bg-field kb-search-code font-mono px-2 py-1.5 text-[13px] text-text-primary kb-meta-placeholder resize-y focus:border-border-focus focus:outline-none"
 														/>
 														<div className="flex flex-col gap-1 shrink-0 mt-1">
 															<Button
@@ -248,6 +255,7 @@ export function PromptShortcutEditorDialog({
 																icon={<Trash2 size={14} />}
 																className="text-text-tertiary hover:text-status-red"
 																aria-label={`Delete shortcut "${shortcut.label}"`}
+																disabled={isSaving}
 																onClick={() => handleDeleteClick(index)}
 															/>
 															{isOverriddenDefault(shortcut) ? (
@@ -257,6 +265,7 @@ export function PromptShortcutEditorDialog({
 																	icon={<RotateCcw size={14} />}
 																	className="text-text-tertiary hover:text-text-primary"
 																	aria-label={`Revert "${shortcut.label}" to default`}
+																	disabled={isSaving}
 																	onClick={() => {
 																		const def = findDefault(shortcut.label);
 																		if (def) {
@@ -282,12 +291,19 @@ export function PromptShortcutEditorDialog({
 							)}
 						</Droppable>
 					</DragDropContext>
-					<Button variant="ghost" size="sm" icon={<Plus size={14} />} className="mt-2" onClick={addShortcut}>
+					<Button
+						variant="ghost"
+						size="sm"
+						icon={<Plus size={14} />}
+						className="mt-2"
+						onClick={addShortcut}
+						disabled={isSaving}
+					>
 						Add shortcut
 					</Button>
 				</DialogBody>
 				<DialogFooter>
-					<Button variant="default" size="sm" onClick={() => onOpenChange(false)}>
+					<Button variant="default" size="sm" disabled={isSaving} onClick={() => onOpenChange(false)}>
 						Cancel
 					</Button>
 					<Button variant="primary" size="sm" disabled={isSaveDisabled} onClick={() => void handleSave()}>

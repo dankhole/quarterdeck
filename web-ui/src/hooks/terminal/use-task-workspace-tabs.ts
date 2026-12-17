@@ -5,10 +5,13 @@ import {
 	AGENT_TAB,
 	editTaskShellTabs,
 	getTaskShellTabsSnapshot,
+	getTaskWorkspaceCommandDigest,
+	getTaskWorkspaceCommands,
 	LEGACY_SHELL_TAB,
 	MAX_TASK_SHELL_TABS,
 	readTaskShellTabs,
 	subscribeTaskShellTabs,
+	type TaskWorkspaceCommand,
 	type TaskWorkspaceTab,
 	taskWorkspaceScopeKey,
 	taskWorkspaceTabKey,
@@ -38,7 +41,7 @@ export interface UseTaskWorkspaceTabsResult {
 	activeTab: string;
 	lastAuxiliaryTab: string;
 	tabs: TaskWorkspaceTab[];
-	configuredCommands: ReadonlyArray<{ id: string; label: string; kind: "run" | "test" }>;
+	configuredCommands: readonly TaskWorkspaceCommand[];
 	canAddShell: boolean;
 	selectTab: (tab: string) => void;
 	saveShell: (name: string, id?: string) => string | null;
@@ -149,7 +152,10 @@ export function useTaskWorkspaceTabs({
 	const activeTab = isWorkspaceOpen ? lastAuxiliaryTab : AGENT_TAB;
 
 	const runAction = useCallback(
-		async (tab: Pick<TaskWorkspaceTab, "id" | "kind" | "terminalId">, stopInstanceId?: string): Promise<void> => {
+		async (
+			tab: Pick<TaskWorkspaceTab, "id" | "kind" | "terminalId" | "shortcut">,
+			stopInstanceId?: string,
+		): Promise<void> => {
 			if (!scope || scope !== currentScope.current) return;
 			const key = `${scope.key}:${tab.terminalId}`;
 			if (actions.current.has(key)) return;
@@ -174,13 +180,24 @@ export function useTaskWorkspaceTabs({
 					}
 					if (result.summary) onSummary(scope.projectId, result.summary);
 				} else {
+					let expectedCommandDigest: string | undefined;
+					if (tab.kind === "command") {
+						if (!tab.shortcut) throw new Error("This saved command is no longer available.");
+						expectedCommandDigest = await getTaskWorkspaceCommandDigest(tab.shortcut);
+						if (scope !== currentScope.current) return;
+					}
 					const geometry = getTerminalGeometry(tab.terminalId);
 					const result = await runtime.startShellSession.mutate({
 						taskId: tab.terminalId,
 						projectTaskId: scope.taskId,
 						cols: geometry?.cols ?? estimateShellTerminalCols(),
 						rows: geometry?.rows ?? HOME_TERMINAL_ROWS,
-						workspace: { kind: tab.kind, tabId: tab.id, taskCreatedAt: scope.taskCreatedAt },
+						workspace: {
+							kind: tab.kind,
+							tabId: tab.id,
+							taskCreatedAt: scope.taskCreatedAt,
+							...(expectedCommandDigest === undefined ? {} : { expectedCommandDigest }),
+						},
 					});
 					if (!result.ok || !result.summary) throw new Error(result.error ?? "Could not start the terminal.");
 					onSummary(scope.projectId, result.summary);
@@ -268,7 +285,8 @@ export function useTaskWorkspaceTabs({
 	);
 	const runShortcut = useCallback(
 		async (shortcutId: string) => {
-			if (!scope || scope !== currentScope.current || !shortcuts.some((shortcut) => shortcut.id === shortcutId)) {
+			const shortcut = shortcuts.find((shortcut) => shortcut.id === shortcutId);
+			if (!scope || scope !== currentScope.current || !shortcut) {
 				throw new Error("This task or saved command is no longer available.");
 			}
 			setView((previous) => ({
@@ -282,16 +300,13 @@ export function useTaskWorkspaceTabs({
 			const terminalId = getRuntimeTaskWorkspaceTerminalId(scope.taskId, "command", shortcutId);
 			const summary = sessions[terminalId];
 			if (summary?.taskCreatedAt === scope.taskCreatedAt && summary.pid !== null) return;
-			await runAction({ id: shortcutId, kind: "command", terminalId });
+			await runAction({ id: shortcutId, kind: "command", terminalId, shortcut });
 		},
 		[runAction, scope, sessions, shortcuts, showWorkspace],
 	);
 
 	const canAddShell = scope !== null && definitions.length < MAX_TASK_SHELL_TABS;
-	const configuredCommands = useMemo(
-		() => (scope ? shortcuts.flatMap(({ id, label, kind }) => (id ? [{ id, label, kind: kind ?? "run" }] : [])) : []),
-		[scope, shortcuts],
-	);
+	const configuredCommands = useMemo(() => (scope ? getTaskWorkspaceCommands(shortcuts) : []), [scope, shortcuts]);
 	return useMemo(
 		() => ({
 			activeTab,

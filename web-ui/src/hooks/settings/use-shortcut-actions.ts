@@ -1,9 +1,16 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { showAppToast } from "@/components/app-toaster";
-import { validateNewShortcut } from "@/hooks/settings/shortcut-actions";
+import {
+	getProjectShortcutSelection,
+	type ProjectShortcutSelection,
+	type ProjectShortcutTarget,
+	resolveProjectShortcutTarget,
+	validateNewShortcut,
+} from "@/hooks/settings/shortcut-actions";
 import { saveRuntimeConfig } from "@/runtime/runtime-config-query";
 import type { RuntimeProjectShortcut } from "@/runtime/types";
+import { sharedUiPreferences } from "@/storage/shared-ui-preferences";
 import { getTerminalController } from "@/terminal/terminal-controller-registry";
 import { toErrorMessage } from "@/utils/to-error-message";
 
@@ -15,7 +22,7 @@ interface UseShortcutActionsInput {
 	selectedTaskId: string | null;
 	selectedTaskCreatedAt: number | null;
 	setMainView: (view: "terminal") => void;
-	selectedShortcutLabel: string | null | undefined;
+	legacyShortcutLabel: string | null | undefined;
 	shortcuts: RuntimeProjectShortcut[];
 	refreshRuntimeProjectConfig: () => void;
 	runTaskShortcut: (shortcutId: string) => Promise<void>;
@@ -30,9 +37,10 @@ interface UseShortcutActionsInput {
 }
 
 interface UseShortcutActionsResult {
+	shortcutSelection: ProjectShortcutSelection;
 	runningShortcutLabel: string | null;
-	handleSelectShortcutLabel: (shortcutLabel: string) => void;
-	handleRunShortcut: (shortcutLabel: string) => Promise<void>;
+	handleSelectShortcut: (id: string) => void;
+	handleRunShortcut: (target: ProjectShortcutTarget) => Promise<void>;
 	handleCreateShortcut: (shortcut: RuntimeProjectShortcut) => Promise<{ ok: boolean; message?: string }>;
 }
 
@@ -41,19 +49,29 @@ export function useShortcutActions({
 	selectedTaskId,
 	selectedTaskCreatedAt,
 	setMainView,
-	selectedShortcutLabel,
+	legacyShortcutLabel,
 	shortcuts,
 	refreshRuntimeProjectConfig,
 	runTaskShortcut,
 	prepareTerminalForShortcut,
 }: UseShortcutActionsInput): UseShortcutActionsResult {
 	const [runningShortcutLabel, setRunningShortcutLabel] = useState<string | null>(null);
+	const [rememberedIds, setRememberedIds] = useState(() => new Map<string, string>());
+	const sharedId = useSyncExternalStore(sharedUiPreferences.subscribe, () =>
+		currentProjectId ? sharedUiPreferences.readProjectShortcutId(currentProjectId) : null,
+	);
+	const savedId = currentProjectId ? (rememberedIds.get(currentProjectId) ?? sharedId) : null;
+	const shortcutSelection = getProjectShortcutSelection(savedId, legacyShortcutLabel);
 	const projectScope = useMemo(
 		() => ({ projectId: currentProjectId, taskId: selectedTaskId, taskCreatedAt: selectedTaskCreatedAt }),
 		[currentProjectId, selectedTaskId, selectedTaskCreatedAt],
 	);
 	const projectScopeRef = useRef<typeof projectScope | null>(projectScope);
+	const shortcutsRef = useRef(shortcuts);
 	const activeRunRef = useRef<object | null>(null);
+	useLayoutEffect(() => {
+		shortcutsRef.current = shortcuts;
+	}, [shortcuts]);
 	useLayoutEffect(() => {
 		projectScopeRef.current = projectScope;
 		activeRunRef.current = null;
@@ -64,49 +82,25 @@ export function useShortcutActions({
 		};
 	}, [projectScope]);
 
-	const existingLabels = useMemo(() => shortcuts.map((s) => s.label), [shortcuts]);
+	const rememberShortcut = useCallback((projectId: string, id: string) => {
+		sharedUiPreferences.writeProjectShortcutId(projectId, id);
+		// An explicit choice in this window remains current even if saving it fails.
+		setRememberedIds((previous) =>
+			previous.get(projectId) === id ? previous : new Map(previous).set(projectId, id),
+		);
+	}, []);
 
-	const saveSelectedShortcutPreference = useCallback(
-		async (nextShortcutLabel: string | null): Promise<boolean> => {
-			if (!currentProjectId) {
-				return false;
-			}
-			try {
-				await saveRuntimeConfig(currentProjectId, {
-					selectedShortcutLabel: nextShortcutLabel,
-				});
-				refreshRuntimeProjectConfig();
-				return true;
-			} catch (error) {
-				const message = toErrorMessage(error);
-				showAppToast(
-					{
-						intent: "danger",
-						icon: "error",
-						message: `Could not save shortcut selection: ${message}`,
-						timeout: 5000,
-					},
-					"shortcut-selection-save-failed",
-				);
-				return false;
-			}
+	const handleSelectShortcut = useCallback(
+		(id: string) => {
+			if (!currentProjectId || projectScopeRef.current !== projectScope) return;
+			if (resolveProjectShortcutTarget(shortcutsRef.current, { id })) rememberShortcut(currentProjectId, id);
 		},
-		[currentProjectId, refreshRuntimeProjectConfig],
-	);
-
-	const handleSelectShortcutLabel = useCallback(
-		(shortcutLabel: string) => {
-			if (shortcutLabel === selectedShortcutLabel) {
-				return;
-			}
-			void saveSelectedShortcutPreference(shortcutLabel);
-		},
-		[saveSelectedShortcutPreference, selectedShortcutLabel],
+		[currentProjectId, projectScope, rememberShortcut],
 	);
 
 	const handleRunShortcut = useCallback(
-		async (shortcutLabel: string) => {
-			const shortcut = shortcuts.find((item) => item.label === shortcutLabel);
+		async (target: ProjectShortcutTarget) => {
+			const shortcut = resolveProjectShortcutTarget(shortcutsRef.current, target);
 			if (!shortcut || !currentProjectId) {
 				return;
 			}
@@ -114,9 +108,15 @@ export function useShortcutActions({
 			if (projectScopeRef.current !== projectScope) return;
 			const run = {};
 			activeRunRef.current = run;
-			const isCurrentRun = () => projectScopeRef.current === projectScope && activeRunRef.current === run;
+			const isCurrentRun = () => {
+				if (projectScopeRef.current !== projectScope || activeRunRef.current !== run) return false;
+				const current = resolveProjectShortcutTarget(shortcutsRef.current, target);
+				return (
+					current?.id === shortcut.id && current?.label === shortcut.label && current?.command === shortcut.command
+				);
+			};
 			let isCurrent = isCurrentRun;
-			setRunningShortcutLabel(shortcutLabel);
+			setRunningShortcutLabel(shortcut.label);
 			try {
 				if (selectedTaskId) {
 					if (!shortcut.id)
@@ -178,38 +178,32 @@ export function useShortcutActions({
 				}
 			}
 		},
-		[
-			currentProjectId,
-			prepareTerminalForShortcut,
-			projectScope,
-			runTaskShortcut,
-			selectedTaskId,
-			setMainView,
-			shortcuts,
-		],
+		[currentProjectId, prepareTerminalForShortcut, projectScope, runTaskShortcut, selectedTaskId, setMainView],
 	);
 
 	const handleCreateShortcut = useCallback(
 		async (shortcut: RuntimeProjectShortcut): Promise<{ ok: boolean; message?: string }> => {
-			if (!currentProjectId) {
+			if (!currentProjectId || projectScopeRef.current !== projectScope) {
 				return { ok: false, message: "Select a project first." };
 			}
-			const validated = validateNewShortcut(shortcut.command, shortcut.label, existingLabels);
+			const currentShortcuts = shortcutsRef.current;
+			const validated = validateNewShortcut(
+				shortcut.command,
+				shortcut.label,
+				currentShortcuts.map(({ label }) => label),
+			);
 			if (!validated.ok) {
 				return validated;
 			}
 			try {
+				const id = crypto.randomUUID();
 				await saveRuntimeConfig(currentProjectId, {
 					shortcuts: [
-						...shortcuts,
-						{
-							...shortcut,
-							label: validated.label,
-							command: validated.command,
-						},
+						...currentShortcuts,
+						{ ...shortcut, id, label: validated.label, command: validated.command },
 					],
-					selectedShortcutLabel: validated.label,
 				});
+				rememberShortcut(currentProjectId, id);
 				refreshRuntimeProjectConfig();
 				return { ok: true };
 			} catch (error) {
@@ -226,12 +220,13 @@ export function useShortcutActions({
 				return { ok: false, message: `Could not save shortcut: ${message}` };
 			}
 		},
-		[currentProjectId, existingLabels, refreshRuntimeProjectConfig, shortcuts],
+		[currentProjectId, projectScope, refreshRuntimeProjectConfig, rememberShortcut],
 	);
 
 	return {
+		shortcutSelection,
 		runningShortcutLabel,
-		handleSelectShortcutLabel,
+		handleSelectShortcut,
 		handleRunShortcut,
 		handleCreateShortcut,
 	};

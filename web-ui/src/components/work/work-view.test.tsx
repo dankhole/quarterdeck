@@ -20,6 +20,8 @@ import { WorkView } from "./work-view";
 const api = vi.hoisted(() => ({
 	getState: { query: vi.fn() },
 	getProfile: { query: vi.fn() },
+	setActiveProfile: { mutate: vi.fn() },
+	setProfilePaused: { mutate: vi.fn() },
 	listItems: { query: vi.fn() },
 	getItem: { query: vi.fn() },
 	markSeen: { mutate: vi.fn() },
@@ -28,6 +30,8 @@ const api = vi.hoisted(() => ({
 	updateAction: { mutate: vi.fn() },
 	proposeAction: { mutate: vi.fn() },
 	requestSuggestion: { mutate: vi.fn() },
+	buildTaskDraft: { mutate: vi.fn() },
+	feedback: { mutate: vi.fn() },
 	refresh: { mutate: vi.fn() },
 	actionHistory: { query: vi.fn() },
 }));
@@ -205,14 +209,14 @@ function findButton(label: string | RegExp, host: ParentNode = container) {
 	});
 }
 
-function renderWork(initialTarget?: WorkNotificationTarget, workState = state) {
+function renderWork(initialTarget?: WorkNotificationTarget, workState = state, onOpenSettings = vi.fn()) {
 	return render(
 		<WorkView
 			state={workState}
 			initialTarget={initialTarget}
 			onState={vi.fn()}
 			onChanged={vi.fn()}
-			onOpenSettings={vi.fn()}
+			onOpenSettings={onOpenSettings}
 			currentProjectId={null}
 			projects={[]}
 			onOpenTask={vi.fn()}
@@ -247,6 +251,194 @@ afterEach(async () => {
 	await act(async () => root.unmount());
 	container.remove();
 	vi.unstubAllGlobals();
+});
+
+describe("Work item controls", () => {
+	it("routes to the displayed paused profile without starting work or changing the active profile", async () => {
+		const secondary = { id: "secondary", name: "Second profile", paused: true, needsYouCount: 1 };
+		const pausedItem = { ...other, item: { ...other.item, profileId: secondary.id } };
+		api.getProfile.query.mockResolvedValue({
+			profile: workProfileSettingsSchema.parse({ ...secondary, createdAt: 1, updatedAt: 1 }),
+			credentials: [],
+			health: [],
+		});
+		api.listItems.query.mockResolvedValue(workList(pausedItem.item));
+		api.getItem.query.mockResolvedValue(pausedItem);
+		const onOpenSettings = vi.fn();
+		const target = { profileId: secondary.id, itemId: pausedItem.item.id };
+		await renderWork(target, { ...state, profiles: [...state.profiles, secondary] }, onOpenSettings);
+
+		expect(container.querySelector('select[aria-label="Work profile"] option:checked')?.textContent).toBe(
+			secondary.name,
+		);
+		expect(container.querySelector('[role="status"]')?.textContent).toContain("Profile paused.");
+		expect(container.querySelector('[role="status"]')?.textContent).toContain(
+			"You can still organize items and link tasks.",
+		);
+		expect(findButton("Refresh")).toBeUndefined();
+		expect(container.querySelector('[aria-label="AI notes"]')).toBeNull();
+		expect(findButton("Start task")?.disabled).toBe(true);
+		for (const label of ["Link to task", "Snooze", "Done", "Mute…"]) expect(findButton(label)?.disabled).toBe(false);
+
+		const settingsButton = findButton("Open profile settings")!;
+		await act(async () => {
+			findButton("Start task")?.click();
+			findButton("Link to task")?.dispatchEvent(new KeyboardEvent("keydown", { key: "t", bubbles: true }));
+			settingsButton.click();
+		});
+		expect(onOpenSettings).toHaveBeenCalledExactlyOnceWith(secondary.id);
+		expect(api.setActiveProfile.mutate).not.toHaveBeenCalled();
+		expect(api.setProfilePaused.mutate).not.toHaveBeenCalled();
+		expect(api.buildTaskDraft.mutate).not.toHaveBeenCalled();
+		expect(api.markSeen.mutate).not.toHaveBeenCalled();
+
+		api.getProfile.query.mockResolvedValue({
+			profile: workProfileSettingsSchema.parse({ ...secondary, paused: false, createdAt: 1, updatedAt: 2 }),
+			credentials: [],
+			health: [],
+		});
+		await renderWork(
+			target,
+			{ ...state, profiles: [...state.profiles, { ...secondary, paused: false }] },
+			onOpenSettings,
+		);
+		expect(findButton("Work settings")).toBe(settingsButton);
+		expect(findButton("Start task")?.disabled).toBe(false);
+		expect(api.buildTaskDraft.mutate).not.toHaveBeenCalled();
+	});
+
+	it("keeps actions paused if either the profile list or the selected profile reports a pause", async () => {
+		const profileRead = (paused: boolean) => ({
+			profile: workProfileSettingsSchema.parse({
+				id: "profile",
+				name: "Example",
+				createdAt: 1,
+				updatedAt: 1,
+				paused,
+			}),
+			credentials: [],
+			health: [],
+		});
+		api.getProfile.query.mockResolvedValue(profileRead(true));
+		await renderWork();
+		const expectPaused = () => {
+			expect(container.querySelector('header [role="status"]')?.textContent).toContain("Profile paused.");
+			expect(findButton("Refresh")).toBeUndefined();
+			expect(findButton("Summarize")).toBeUndefined();
+			expect(findButton("Ask a follow-up")).toBeUndefined();
+			expect(findButton("Start task")?.disabled).toBe(true);
+			expect(findButton("Review and approve")?.disabled).toBe(true);
+		};
+		expectPaused();
+		api.getProfile.query.mockResolvedValue(profileRead(false));
+		await renderWork(undefined, { ...state, profiles: [{ ...state.profiles[0]!, paused: true }] });
+		expectPaused();
+		await renderWork();
+		expect(container.querySelector('header [role="status"]')).toBeNull();
+		expect(findButton("Refresh")?.disabled).toBe(false);
+		expect(findButton("Summarize")?.disabled).toBe(false);
+		expect(findButton("Start task")?.disabled).toBe(false);
+
+		await act(async () => findButton("Ask a follow-up")?.click());
+		const dialog = document.querySelector('[role="dialog"]')!;
+		const textarea = dialog.querySelector("textarea")!;
+		await act(async () => {
+			Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(textarea, "What changed?");
+			textarea.dispatchEvent(new Event("input", { bubbles: true }));
+		});
+		expect(findButton("Ask", dialog)?.disabled).toBe(false);
+		await renderWork(undefined, { ...state, profiles: [{ ...state.profiles[0]!, paused: true }] });
+		expect(findButton("Ask", dialog)?.disabled).toBe(true);
+		expect(findButton("Cancel", dialog)?.disabled).toBe(false);
+		expect(textarea.value).toBe("What changed?");
+		expect(dialog.textContent).toContain("Resume this profile in Work settings before continuing.");
+		await act(async () => findButton("Ask", dialog)?.click());
+		expect(api.requestSuggestion.mutate).not.toHaveBeenCalled();
+	});
+
+	it("omits AI notes when the profile has no notes or enabled item suggestions", async () => {
+		api.getProfile.query.mockResolvedValue({
+			profile: workProfileSettingsSchema.parse({
+				id: "profile",
+				name: "Example",
+				createdAt: 1,
+				updatedAt: 1,
+				ai: {
+					features: {
+						summary: { mode: "off" },
+						suggested_task: { mode: "off" },
+						follow_up: { mode: "off" },
+					},
+				},
+			}),
+			credentials: [],
+			health: [],
+		});
+		api.getItem.query.mockResolvedValue({ ...detail, suggestions: [] });
+		await renderWork();
+		expect(container.querySelector('[aria-label="AI notes"]')).toBeNull();
+		expect(findButton("Start task")?.disabled).toBe(false);
+	});
+
+	it("shows retained notes while paused and separately exposes item and note feedback by keyboard", async () => {
+		const unread = { ...detail, item: { ...detail.item, unread: true } };
+		api.listItems.query.mockResolvedValue(workList(unread.item));
+		api.getItem.query.mockResolvedValue(unread);
+		api.feedback.mutate.mockResolvedValue({ proposedRule: null, message: "Nothing was changed." });
+		await renderWork(undefined, { ...state, profiles: [{ ...state.profiles[0]!, paused: true }] });
+		expect(container.querySelector('[aria-label="AI notes"]')?.textContent).toContain("Earlier notes");
+		expect(findButton("Summarize")).toBeUndefined();
+		expect(findButton("Not useful")).toBeUndefined();
+		expect(findButton("Should have shown")).toBeUndefined();
+		const trigger = findButton("Feedback")!;
+		const key = (target: EventTarget, value: string) =>
+			target.dispatchEvent(new KeyboardEvent("keydown", { key: value, bubbles: true }));
+		const items = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+		await act(async () => {
+			trigger.focus();
+			key(trigger, "Enter");
+		});
+		expect(items().map((entry) => entry.textContent)).toEqual(["Not useful", "Should have shown"]);
+		await act(async () => key(document.activeElement!, "Escape"));
+		expect(items()).toHaveLength(0);
+		await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
+		expect(api.markSeen.mutate).not.toHaveBeenCalled();
+
+		await act(async () => key(trigger, "Enter"));
+		await act(async () => key(items()[1]!, "Enter"));
+		expect(api.feedback.mutate).toHaveBeenCalledExactlyOnceWith({
+			itemId: item.id,
+			kind: "should_have_shown",
+			suggestionId: null,
+			note: null,
+		});
+		expect(api.markSeen.mutate).toHaveBeenCalledExactlyOnceWith({ itemId: item.id, attentionVersion: "v2" });
+		expect(container.querySelector('[aria-label="Item controls"] [role="status"]')?.textContent).toBe(
+			"Nothing was changed.",
+		);
+
+		api.feedback.mutate.mockResolvedValueOnce({ proposedRule: null, message: "Summary feedback recorded." });
+		const noteFeedback = findButton("Feedback on Summary")!;
+		const note = noteFeedback.closest("article")!;
+		await act(async () => key(noteFeedback, "Enter"));
+		expect(items().map((entry) => entry.textContent)).toEqual(["Not useful"]);
+		await act(async () => key(items()[0]!, "Enter"));
+		expect(api.feedback.mutate).toHaveBeenLastCalledWith({
+			itemId: item.id,
+			kind: "not_useful",
+			suggestionId: "summary-1",
+			note: null,
+		});
+		expect(api.markSeen.mutate).toHaveBeenCalledTimes(1);
+		expect(note.querySelector('[role="status"]')?.textContent).toBe("Summary feedback recorded.");
+		expect(container.querySelector('[aria-label="Item controls"] [role="status"]')).toBeNull();
+
+		api.feedback.mutate.mockRejectedValueOnce(new Error("Could not record summary feedback."));
+		await act(async () => key(noteFeedback, "Enter"));
+		await act(async () => key(items()[0]!, "Enter"));
+		expect(note.querySelector('[role="alert"]')?.textContent).toBe("Could not record summary feedback.");
+		expect(note.querySelector('[role="status"]')).toBeNull();
+	});
 });
 
 describe("Work queues", () => {
@@ -380,6 +572,37 @@ describe("Work queues", () => {
 		const staleReason = "A reply in a discussion you joined is waiting for you.";
 		const closed = workItemDetailResponseSchema.parse({
 			...detail,
+			actions: [
+				{
+					...action,
+					itemId: "closed-pr",
+					preview: "Previously proposed PR comment",
+					payload: {
+						kind: "pr_comment",
+						hostId: "host-a",
+						namespace: "EX",
+						repo: "engine",
+						number: 42,
+						text: "A comment drafted before this pull request closed.",
+						path: null,
+						line: null,
+						commit: null,
+					},
+				},
+			],
+			suggestions: [
+				{ ...detail.suggestions[0], itemId: "closed-pr" },
+				{
+					...detail.suggestions[0],
+					id: "review-failed",
+					itemId: "closed-pr",
+					feature: "pr_review",
+					status: "failed",
+					basedOnVersion: item.sourceVersion,
+					error: "Earlier review failed.",
+					output: null,
+				},
+			],
 			why: [staleReason, "You’re a reviewer"],
 			item: {
 				...item,
@@ -390,6 +613,7 @@ describe("Work queues", () => {
 				reason: staleReason,
 				sourceClosed: true,
 				body: "Original description.",
+				taskLinks: [{ projectId: "project", taskId: "task", taskCreatedAt: 1, linkedAt: 2 }],
 				facet: {
 					...examplePrFacet,
 					state: facetState,
@@ -421,8 +645,24 @@ describe("Work queues", () => {
 			expect(row?.textContent).not.toContain(stale);
 			expect(article?.textContent).not.toContain(stale);
 		}
-		expect(findButton("Propose review decision")).toBeUndefined();
-		expect(findButton("Draft reply")).toBeUndefined();
+		for (const label of [
+			"Propose review decision",
+			"Propose comment",
+			"Review and approve",
+			"Edit",
+			"Draft reply",
+			"Summarize",
+			"Ask a follow-up",
+			"Retry",
+		]) {
+			expect(findButton(label)).toBeUndefined();
+		}
+		expect(article?.textContent).toContain("Previously proposed PR comment");
+		expect(article?.textContent).toContain("Earlier notes");
+		expect(article?.textContent).toContain("Earlier review failed.");
+		for (const label of ["Feedback on Summary", "Discard", "Start task", "Link to task", "Open task"]) {
+			expect(findButton(label)?.disabled).toBe(false);
+		}
 	});
 
 	it("leads with a failed check in Needs you but keeps the review exclusion in the Excluded queue", async () => {
@@ -491,14 +731,16 @@ describe("Work queues", () => {
 		expect(list?.textContent).toContain(coverage);
 	});
 
-	it("keeps unread, pending approval, and closed at source available together on a row", async () => {
+	it("allows a long queue reason to wrap without replacing the title or status icons", async () => {
+		const reason = "Needs a decision from Alice before the project can be closed and sent to the reviewers.";
 		const summary = workItemSummarySchema.parse({
 			...item,
+			reason,
 			unread: true,
 			pendingActionCount: 2,
 			sourceClosed: true,
 			latestSuggestionFeatures: [],
-			preview: item.reason,
+			preview: reason,
 		});
 		api.listItems.query.mockResolvedValue({ items: [summary], health: [], counts: { needs_you: 1 }, cost: zeroCost });
 		await renderWork();
@@ -509,8 +751,27 @@ describe("Work queues", () => {
 		expect([...(row?.querySelectorAll('[role="img"]') ?? [])].map((icon) => icon.getAttribute("aria-label"))).toEqual(
 			["Unread", "2 to approve", "Closed at source"],
 		);
-		const statusId = row?.getAttribute("aria-describedby")?.split(" ").at(-1);
+		const [metaId, statusId] = row?.getAttribute("aria-describedby")?.split(" ") ?? [];
+		const meta = document.getElementById(metaId ?? "");
+		expect(meta?.getAttribute("title")).toContain(reason);
+		expect(meta?.textContent).toContain(reason);
+		expect(meta?.querySelector(".line-clamp-2")?.textContent).toContain(reason);
+		expect(meta?.classList.contains("truncate")).toBe(false);
+		expect(document.getElementById(row?.getAttribute("aria-labelledby") ?? "")?.textContent).toBe(item.title);
 		expect(document.getElementById(statusId ?? "")?.textContent).toBe("Unread · 2 to approve · Closed at source");
+	});
+
+	it("keeps a user-resized queue pane when opening another queue", async () => {
+		await renderWork();
+		const divider = container.querySelector('[role="separator"][aria-label="Resize work list"]')!;
+		const widthBefore = Number(divider.getAttribute("aria-valuenow"));
+		await act(async () => divider.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })));
+		expect(Number(divider.getAttribute("aria-valuenow"))).toBeGreaterThan(widthBefore);
+		const resized = divider.getAttribute("aria-valuenow");
+		await act(async () => findButton("Waiting")?.click());
+		expect(
+			container.querySelector('[role="separator"][aria-label="Resize work list"]')?.getAttribute("aria-valuenow"),
+		).toBe(resized);
 	});
 	it("previews snoozed work items from the queue filter without marking them seen", async () => {
 		api.listItems.query.mockImplementation(async ({ includeSnoozed }) =>

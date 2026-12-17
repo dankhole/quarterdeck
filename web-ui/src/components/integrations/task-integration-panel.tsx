@@ -50,6 +50,45 @@ function StatusMeta({ problem, stale }: { problem?: string | null; stale: boolea
 	return text ? <p className="m-0 text-xs leading-5 text-text-secondary">{text}</p> : null;
 }
 
+function LinkHeading({
+	id,
+	title,
+	url,
+	openLabel,
+	state,
+	inline,
+}: {
+	id: string;
+	title: string;
+	url: string | undefined;
+	openLabel: string;
+	state?: string | null;
+	inline: boolean;
+}) {
+	return (
+		<>
+			<h3 id={id} className="m-0 min-w-0 wrap-anywhere text-[13.5px] font-semibold">
+				{inline && url ? (
+					<IntegrationExternalLink
+						url={url}
+						className="min-h-6 items-center font-semibold hover:text-accent-hover"
+					>
+						{title}
+					</IntegrationExternalLink>
+				) : (
+					title
+				)}
+				{state && <span className="ml-2 font-mono text-[11.5px] font-normal text-text-secondary">{state}</span>}
+			</h3>
+			{!inline && url && (
+				<IntegrationExternalLink url={url} className={OPEN_LINK_CLASS}>
+					{openLabel}
+				</IntegrationExternalLink>
+			)}
+		</>
+	);
+}
+
 function LinkControls({
 	kind,
 	linkLabel,
@@ -195,8 +234,28 @@ export function TaskIntegrationPanel({
 					.filter(Boolean)
 					.join(" · ");
 	const failedChecks = pr?.checks === "Checks failed";
+	const inline = !!renderLayout;
+	const compact =
+		inline &&
+		!(
+			lastChecked ||
+			pr?.state ||
+			pr?.title ||
+			pr?.checks ||
+			pr?.review ||
+			pr?.reviewerCounts ||
+			pr?.checkItems.length ||
+			pr?.divergence ||
+			pr?.problem ||
+			pr?.stale ||
+			jira?.title ||
+			jira?.status ||
+			jira?.problem ||
+			jira?.stale
+		);
 
 	const panelClass = "@container/task-links shrink-0 border-b border-border bg-surface-1";
+	const linkRowClass = cn("flex flex-wrap items-center gap-y-1", inline ? "gap-x-1" : "gap-x-2.5");
 	const legacySummary = (
 		<summary className="group/links-summary flex h-9 min-w-0 cursor-pointer list-none items-center gap-2 px-3.5 text-[12.5px] text-text-primary hover:bg-surface-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-focus [&::-webkit-details-marker]:hidden">
 			<ChevronRight
@@ -224,23 +283,31 @@ export function TaskIntegrationPanel({
 	);
 	const details = (
 		<>
-			<div className="max-h-[min(45dvh,280px)] overflow-y-auto pt-1 pr-3.5 pb-3 pl-9 @max-[956px]/task-links:pl-3.5">
-				<div className="grid grid-cols-2 gap-x-7 @max-[956px]/task-links:grid-cols-1">
+			<div
+				className={cn(
+					"max-h-[min(45dvh,280px)] overflow-y-auto",
+					compact
+						? "flex flex-wrap items-center gap-x-4 gap-y-1 px-3.5 py-1.5"
+						: "pt-1 pr-3.5 pb-3 pl-9 @max-[956px]/task-links:pl-3.5",
+				)}
+			>
+				<div
+					className={
+						compact
+							? "flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1"
+							: "grid grid-cols-2 gap-x-7 @max-[956px]/task-links:grid-cols-1"
+					}
+				>
 					<section aria-labelledby={`${id}-pr`} className="min-w-0">
-						<div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-							<h3 id={`${id}-pr`} className="m-0 text-[13.5px] font-semibold">
-								{pullRequestLink ? `PR #${pullRequestLink.number}` : "Pull request"}
-								{pr?.state && (
-									<span className="ml-2 font-mono text-[11.5px] font-normal text-text-secondary">
-										{pr.state}
-									</span>
-								)}
-							</h3>
-							{pullRequestLink && (
-								<IntegrationExternalLink url={pullRequestLink.url} className={OPEN_LINK_CLASS}>
-									Open PR
-								</IntegrationExternalLink>
-							)}
+						<div className={linkRowClass}>
+							<LinkHeading
+								id={`${id}-pr`}
+								title={pullRequestLink ? `PR #${pullRequestLink.number}` : "Pull request"}
+								url={pullRequestLink?.url}
+								openLabel="Open PR"
+								state={pr?.state}
+								inline={inline}
+							/>
 							<LinkControls
 								kind="pull_request"
 								linkLabel={pullRequestLink ? `PR #${pullRequestLink.number}` : undefined}
@@ -277,17 +344,20 @@ export function TaskIntegrationPanel({
 					</section>
 					<section
 						aria-labelledby={`${id}-jira`}
-						className="min-w-0 @max-[956px]/task-links:mt-3 @max-[956px]/task-links:border-t @max-[956px]/task-links:border-border @max-[956px]/task-links:pt-2.5"
+						className={cn(
+							"min-w-0",
+							!compact &&
+								"@max-[956px]/task-links:mt-3 @max-[956px]/task-links:border-t @max-[956px]/task-links:border-border @max-[956px]/task-links:pt-2.5",
+						)}
 					>
-						<div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-							<h3 id={`${id}-jira`} className="m-0 text-[13.5px] font-semibold">
-								{jiraLink?.key ?? "Jira issue"}
-							</h3>
-							{jiraLink && (
-								<IntegrationExternalLink url={jiraLink.url} className={OPEN_LINK_CLASS}>
-									Open Jira issue
-								</IntegrationExternalLink>
-							)}
+						<div className={linkRowClass}>
+							<LinkHeading
+								id={`${id}-jira`}
+								title={jiraLink?.key ?? "Jira issue"}
+								url={jiraLink?.url}
+								openLabel="Open Jira issue"
+								inline={inline}
+							/>
 							<LinkControls kind="jira" linkLabel={jiraLink?.key} onLink={openLink} onUnlink={unlink} />
 						</div>
 						{jira && jiraLink ? (
@@ -302,13 +372,22 @@ export function TaskIntegrationPanel({
 					</section>
 				</div>
 				{(lastChecked || mayRefresh) && (
-					<div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 border-t border-border pt-2">
+					<div
+						className={cn(
+							"flex flex-wrap items-center gap-x-2.5",
+							compact ? "ml-auto shrink-0" : "mt-2.5 border-t border-border pt-2",
+						)}
+					>
 						{lastChecked && <span className="font-mono text-[11.5px] text-text-secondary">{lastChecked}</span>}
 						{mayRefresh && (
 							<Button
 								size="sm"
 								variant="ghost"
-								className={LINK_ACTION_CLASS}
+								className={cn(
+									LINK_ACTION_CLASS,
+									inline && "whitespace-nowrap",
+									inline && !compact && "ml-auto",
+								)}
 								icon={<RefreshCw size={13} aria-hidden />}
 								disabled={refreshing}
 								onClick={() => void refresh()}
@@ -342,13 +421,13 @@ export function TaskIntegrationPanel({
 	}
 
 	const failedChecksLabel = failedChecks ? (pr.stale ? "Checks failed (stale)" : "Checks failed") : null;
-	const triggerDescription = ["Task links", linkLabels, failedChecksLabel].filter(Boolean).join(" — ");
+	const triggerDescription = [!expanded && linkLabels, failedChecksLabel].filter(Boolean).join(" — ");
 	return renderLayout(
-		<Tooltip content={triggerDescription}>
+		<Tooltip content={triggerDescription ? `Task links — ${triggerDescription}` : "Task links"}>
 			<button
 				type="button"
 				aria-label="Task links"
-				aria-description={[linkLabels, failedChecksLabel].filter(Boolean).join(" — ") || undefined}
+				aria-description={triggerDescription || undefined}
 				aria-controls={`${id}-details`}
 				aria-expanded={expanded}
 				onClick={() => setExpanded((previous) => !previous)}
@@ -368,9 +447,11 @@ export function TaskIntegrationPanel({
 				</span>
 				{linkCount > 0 && (
 					<>
-						<span className="kb-meta-text min-w-0 truncate text-xs @max-[1020px]/git-view:hidden" aria-hidden>
-							{linkLabels}
-						</span>
+						{!expanded && (
+							<span className="kb-meta-text min-w-0 truncate text-xs @max-[1020px]/git-view:hidden" aria-hidden>
+								{linkLabels}
+							</span>
+						)}
 						<span
 							className="kb-meta-text hidden text-xs @min-[651px]/git-view:@max-[1020px]/git-view:inline"
 							aria-hidden

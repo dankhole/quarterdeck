@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { runtimeOpenTargetIdSchema } from "./host-integrations.js";
-import { runtimeAgentIdSchema } from "./shared.js";
+import { runtimeAgentIdSchema, runtimeProjectShortcutIdSchema } from "./shared.js";
 
 export const MAX_UI_PREFERENCES_BYTES = 64 * 1_024;
 
@@ -59,6 +59,10 @@ export const runtimeGitViewsSchema = z
 	.record(z.string().min(1).max(1_024), runtimeGitViewPreferenceSchema)
 	.refine((views) => Object.keys(views).length <= 256, "Too many Git view preferences.");
 
+// IDs only. Deleting the corresponding shortcut does not clear the preference:
+// a stale explicit choice must not silently fall back to the first command.
+const runtimeProjectShortcutIdsSchema = z.record(z.string().min(1).max(256), runtimeProjectShortcutIdSchema);
+
 /** Bound on remembered review Seen marks; the store evicts the oldest `seenAt`. */
 export const MAX_INBOX_SEEN_REVIEWS = 200;
 
@@ -92,6 +96,7 @@ export const runtimeUiPreferencesSchema = z
 		values: runtimeUiPreferenceValuesSchema,
 		collapsedProjectGroups: runtimeCollapsedProjectGroupsSchema,
 		gitViews: runtimeGitViewsSchema.optional(),
+		projectShortcutIds: runtimeProjectShortcutIdsSchema.optional(),
 		inboxSeenReviews: runtimeInboxSeenReviewsSchema.optional(),
 	})
 	.refine(
@@ -106,6 +111,7 @@ export const runtimeUiPreferencesPatchSchema = z
 		values: runtimeUiPreferenceValuesSchema,
 		collapsedProjectGroups: runtimeCollapsedProjectGroupsSchema.optional(),
 		gitViews: runtimeGitViewsSchema.optional(),
+		projectShortcutIds: runtimeProjectShortcutIdsSchema.optional(),
 		inboxSeenReviews: runtimeInboxSeenReviewsPatchSchema.optional(),
 	})
 	.refine(

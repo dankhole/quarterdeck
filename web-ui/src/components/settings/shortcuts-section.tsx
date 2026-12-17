@@ -1,8 +1,9 @@
 // Settings section: project-scoped shell command shortcuts.
 import * as RadixPopover from "@radix-ui/react-popover";
 import { runtimeProjectShortcutKindSchema, runtimeProjectShortcutPreviewSchema } from "@runtime-contract";
+import { getProjectShortcutLabelError } from "@runtime-shortcuts";
 import { ArrowDown, ArrowUp, ChevronDown, Plus, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
 	getRuntimeShortcutIconComponent,
 	getRuntimeShortcutPickerOption,
@@ -11,28 +12,13 @@ import {
 } from "@/components/shared/runtime-shortcut-icons";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
+import { getNextShortcutLabel, PROJECT_SHORTCUT_LABEL_GUIDANCE } from "@/hooks/settings/shortcut-actions";
 import type { RuntimeProjectShortcut } from "@/runtime/types";
 import type { SettingsSectionProps } from "./settings-section-props";
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-function getNextShortcutLabel(shortcuts: RuntimeProjectShortcut[], baseLabel: string): string {
-	const normalizedTakenLabels = new Set(
-		shortcuts.map((shortcut) => shortcut.label.trim().toLowerCase()).filter((label) => label.length > 0),
-	);
-	const normalizedBaseLabel = baseLabel.trim().toLowerCase();
-	if (!normalizedTakenLabels.has(normalizedBaseLabel)) {
-		return baseLabel;
-	}
-
-	let suffix = 2;
-	while (normalizedTakenLabels.has(`${normalizedBaseLabel} ${suffix}`)) {
-		suffix += 1;
-	}
-	return `${baseLabel} ${suffix}`;
-}
 
 function ShortcutIconComponent({ icon, size = 14 }: { icon: string | undefined; size?: number }): React.ReactElement {
 	const Component = getRuntimeShortcutIconComponent(icon);
@@ -201,6 +187,8 @@ function ShortcutPreviewFields({
 
 export function ShortcutsSection({ fields, setField, disabled }: SettingsSectionProps): React.ReactElement {
 	const { shortcuts } = fields;
+	const hintId = useId();
+	const allLabels = shortcuts.map(({ label }) => label);
 	const [pendingFocusId, setPendingFocusId] = useState<string | null>(null);
 	const rowRefs = useRef(new Map<string, HTMLDivElement>());
 
@@ -248,7 +236,7 @@ export function ShortcutsSection({ fields, setField, disabled }: SettingsSection
 						setPendingFocusId(id);
 						setField("shortcuts", [
 							...shortcuts,
-							{ id, label: getNextShortcutLabel(shortcuts, "Run"), command: "", icon: "play", kind: "run" },
+							{ id, label: getNextShortcutLabel("Run", allLabels), command: "", icon: "play", kind: "run" },
 						]);
 					}}
 					disabled={disabled}
@@ -260,10 +248,20 @@ export function ShortcutsSection({ fields, setField, disabled }: SettingsSection
 				Run these commands from the project's top bar. They are separate from global prompt shortcuts and do not run
 				when a worktree is created. Command changes take effect after Save changes.
 			</p>
+			{shortcuts.length > 0 ? (
+				<p id={hintId} className="m-0 text-xs kb-meta-text">
+					{PROJECT_SHORTCUT_LABEL_GUIDANCE}
+				</p>
+			) : null}
 
 			{shortcuts.map((shortcut, index) => {
 				const rowKey = shortcut.id ?? `index:${index}`;
 				const name = shortcut.label.trim() || `shortcut ${index + 1}`;
+				const labelError = getProjectShortcutLabelError(
+					shortcut.label,
+					allLabels.filter((_, i) => i !== index),
+				);
+				const labelErrorId = `${hintId}-error-${index}`;
 				return (
 					<div
 						key={rowKey}
@@ -287,6 +285,8 @@ export function ShortcutsSection({ fields, setField, disabled }: SettingsSection
 									name={`project-shortcut-label-${index}`}
 									disabled={disabled}
 									value={shortcut.label}
+									aria-invalid={Boolean(labelError)}
+									aria-describedby={labelError ? `${hintId} ${labelErrorId}` : hintId}
 									onChange={(event) => updateShortcut(index, { label: event.target.value })}
 									className={controlClass}
 								/>
@@ -342,6 +342,11 @@ export function ShortcutsSection({ fields, setField, disabled }: SettingsSection
 								/>
 							</div>
 						</div>
+						{labelError ? (
+							<p id={labelErrorId} className="m-0 text-xs text-readable-status-red">
+								{labelError}
+							</p>
+						) : null}
 						<label className={cn(labelClass, "block")}>
 							Shell command
 							<input

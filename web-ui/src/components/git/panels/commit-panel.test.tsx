@@ -130,19 +130,29 @@ describe("CommitPanel", () => {
 	}
 
 	it("opens the working diff from the filename without toggling the file checkbox", () => {
+		const path = "docs/replay-runbook.md";
 		const toggleFile = vi.fn();
 		const navigateToFile = vi.fn();
-		useCommitPanelMock.mockReturnValue(createCommitPanelResult({ toggleFile }));
+		useCommitPanelMock.mockReturnValue(
+			createCommitPanelResult({
+				files: [{ ...files[0]!, path, deletions: 2 }],
+				selectedPaths: [path],
+				toggleFile,
+			}),
+		);
 		render(navigateToFile);
 
-		const filename = requireElement(container, 'button[aria-label="Review changes to src/a.ts"]');
-		const checkbox = requireElement(container, '[role="checkbox"][aria-label="src/a.ts"]');
+		const filename = requireElement(container, `button[aria-label="Review changes to ${path}"]`);
+		const checkbox = requireElement(container, `[role="checkbox"][aria-label="${path}"]`);
+		expect(filename.classList.contains("min-h-6")).toBe(true);
+		expect(checkbox.classList.contains("size-6")).toBe(true);
+		expect(filename.nextElementSibling?.textContent).toBe("+2−2");
 		act(() => filename.click());
-		expect(navigateToFile).toHaveBeenCalledWith({ targetView: "git", filePath: "src/a.ts" });
+		expect(navigateToFile).toHaveBeenCalledWith({ targetView: "git", filePath: path });
 		expect(toggleFile).not.toHaveBeenCalled();
 
 		act(() => checkbox.click());
-		expect(toggleFile).toHaveBeenCalledExactlyOnceWith("src/a.ts");
+		expect(toggleFile).toHaveBeenCalledExactlyOnceWith(path);
 		expect(navigateToFile).toHaveBeenCalledOnce();
 	});
 

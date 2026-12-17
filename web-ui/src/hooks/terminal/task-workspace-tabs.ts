@@ -1,3 +1,5 @@
+import { getTaskWorkspaceCommandDigestInput } from "@runtime-contract";
+import { normalizeProjectShortcutLabel } from "@runtime-shortcuts";
 import { z } from "zod";
 import type { RuntimeProjectShortcut, RuntimeTaskSessionSummary } from "@/runtime/types";
 import {
@@ -36,6 +38,35 @@ export interface TaskWorkspaceTab {
 	summary: RuntimeTaskSessionSummary | null;
 	pending: WorkspaceTerminalPending | null;
 	error: string | null;
+}
+
+export interface TaskWorkspaceCommand {
+	id: string;
+	label: string;
+	kind: "run" | "test";
+	commandPreview?: string;
+}
+
+export function getTaskWorkspaceCommands(shortcuts: readonly RuntimeProjectShortcut[]): TaskWorkspaceCommand[] {
+	const counts = new Map<string, number>();
+	const commands = shortcuts.flatMap(({ id, label, kind = "run", command }) => {
+		if (!id) return [];
+		const key = `${kind}:${normalizeProjectShortcutLabel(label)}`;
+		counts.set(key, (counts.get(key) ?? 0) + 1);
+		return [{ id, label, kind, command, key }];
+	});
+	return commands.map(({ id, label, kind, command, key }) => ({
+		id,
+		label,
+		kind,
+		...((counts.get(key) ?? 0) > 1 ? { commandPreview: command } : {}),
+	}));
+}
+
+export async function getTaskWorkspaceCommandDigest(shortcut: RuntimeProjectShortcut): Promise<string> {
+	const input = new TextEncoder().encode(getTaskWorkspaceCommandDigestInput(shortcut));
+	const bytes = new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", input));
+	return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 export function taskWorkspaceScopeKey(projectId: string, taskId: string, taskCreatedAt: number): string {

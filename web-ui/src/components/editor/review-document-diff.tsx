@@ -16,6 +16,7 @@ export interface ReviewInteractions extends DiffCommentCallbacks {
 	/** Focused presentation hints; they do not grant editing capabilities. */
 	currentHunkRows?: ReadonlySet<string>;
 	fullContext?: boolean;
+	splitHunkActionInHeader?: boolean;
 }
 
 const readOnlyInteractions: ReviewInteractions = {
@@ -65,6 +66,8 @@ export function ReviewDocumentDiff({
 					oldText={content.oldText}
 					newText={content.newText}
 					{...interactions}
+					wholeFileChange={document.oldPath === null ? "added" : document.newPath === null ? "deleted" : undefined}
+					hunkActionInHeader={interactions.splitHunkActionInHeader}
 				/>
 			) : (
 				<UnifiedDiff

@@ -9,7 +9,7 @@ import type { ShellTerminalPanelProps } from "@/components/terminal/shell-termin
 import { TaskTerminalStatusRow } from "@/components/terminal/task-terminal-tab-chrome";
 import type { CardDetailViewLayoutState, CardDetailViewTerminalState } from "@/hooks/board/use-card-detail-view";
 import { useTaskTerminalControl } from "@/hooks/terminal/task-terminal-control";
-import { AGENT_TAB, LEGACY_SHELL_TAB } from "@/hooks/terminal/task-workspace-tabs";
+import { AGENT_TAB, getTaskWorkspaceCommands, LEGACY_SHELL_TAB } from "@/hooks/terminal/task-workspace-tabs";
 import { getDetailTerminalTaskId } from "@/terminal/terminal-constants";
 import { registerTerminalController } from "@/terminal/terminal-controller-registry";
 import { TERMINAL_THEME_COLORS } from "@/terminal/theme-colors";
@@ -554,6 +554,56 @@ describe("TaskDetailTerminalSurface", () => {
 		expect(container.textContent).toContain(`Running · ${label}`);
 		expect(container.querySelector('[role="status"]')?.classList.contains("text-readable-status-green")).toBe(true);
 		expect(container.textContent).not.toContain(workspacePath);
+	});
+
+	it("shows the command only for duplicate labels within a Run or Test menu and selects by ID", async () => {
+		const runShortcut = vi.fn(async () => {});
+		const terminalProps = createTerminalProps(true);
+		terminalProps.workspace = createTestTaskWorkspaceTabs({
+			runShortcut,
+			configuredCommands: getTaskWorkspaceCommands([
+				{ id: "app", label: "Server", command: "npm run app" },
+				{ id: "api", label: "server", kind: "run", command: "npm run api" },
+				{ id: "server-test", label: "Server", kind: "test", command: "npm test" },
+			]),
+		});
+		await act(async () =>
+			root.render(
+				<TaskDetailTerminalSurface
+					selection={createSelection()}
+					currentProjectId="project-1"
+					layoutState={createLayoutState()}
+					terminalState={createTerminalState()}
+					sessionSummary={null}
+					terminalProps={terminalProps}
+					placement="git"
+				/>,
+			),
+		);
+		const openMenu = async (label: string) => {
+			const trigger = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+				(button) => button.textContent === label,
+			);
+			await act(async () => trigger?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+			return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+		};
+		const runs = await openMenu("Run");
+		expect(runs.map((item) => item.querySelector("code")?.textContent)).toEqual(["npm run app", "npm run api"]);
+		expect(runs.map((item) => item.title)).toEqual(["Server\nnpm run app", "server\nnpm run api"]);
+		for (const key of ["Enter", " "]) {
+			const heldKey = new KeyboardEvent("keydown", { key, repeat: true, bubbles: true, cancelable: true });
+			await act(async () => runs[0]?.dispatchEvent(heldKey));
+			expect(heldKey.defaultPrevented).toBe(true);
+		}
+		expect(runShortcut).not.toHaveBeenCalled();
+		await act(async () => runs[1]?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+		expect(runShortcut).toHaveBeenCalledExactlyOnceWith("api");
+
+		const tests = await openMenu("Test");
+		expect(tests.map((item) => item.textContent)).toEqual(["Server"]);
+		expect(tests[0]?.querySelector("code")).toBeNull();
+		await act(async () => tests[0]?.click());
+		expect(runShortcut.mock.calls).toEqual([["api"], ["server-test"]]);
 	});
 
 	it("shows a visible exit label and attaches the retained command viewer only when selected", async () => {

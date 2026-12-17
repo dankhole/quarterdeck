@@ -157,6 +157,54 @@ describe("FileBrowserTreePanel", () => {
 		expect(query.mock.calls.map(([request]) => request.directory)).toEqual(["", "src", "src/nested"]);
 		expect(query).not.toHaveBeenCalledWith(expect.objectContaining({ directory: "src/nested/nested" }));
 	});
+	it("offers Find in project for a settled filter miss, even with more root results available", async () => {
+		vi.useFakeTimers();
+		const openFinder = vi.fn();
+		const selectPath = vi.fn();
+		const load = vi.fn();
+		await act(async () =>
+			root.render(
+				<TooltipProvider>
+					<FileBrowserTreePanel
+						files={["src/loaded.ts"]}
+						selectedPath="src/loaded.ts"
+						onSelectPath={selectPath}
+						onFindInProject={openFinder}
+						expandedDirs={new Set()}
+						onExpandedDirsChange={() => {}}
+						directoryPages={{ "": { data: fileTreePage({ nextCursor: "more" }), loading: false, error: null } }}
+						onLoadDirectory={load}
+					/>
+				</TooltipProvider>,
+			),
+		);
+		const input = container.querySelector<HTMLInputElement>('input[aria-label="Filter loaded files"]')!;
+		const findAction = () => container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]');
+		expect(findAction()).toBeNull();
+		const filter = async (value: string) => {
+			await act(async () => {
+				Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+				input.dispatchEvent(new Event("input", { bubbles: true }));
+			});
+			await act(async () => vi.advanceTimersByTimeAsync(200));
+		};
+		await filter("Another.ts");
+		expect(container.textContent).toContain("No matching loaded files");
+		expect(button("Load more root")).toBeDefined();
+		const action = findAction()!;
+		expect(action.textContent).toBe("Find in project");
+		action.focus();
+		expect(document.activeElement).toBe(action);
+		await act(async () => action.click());
+		expect(openFinder).toHaveBeenCalledWith("Another.ts", action);
+		expect(input.value).toBe("Another.ts");
+		expect(selectPath).not.toHaveBeenCalled();
+		expect(load).not.toHaveBeenCalled();
+		await filter("loaded.ts");
+		expect(findAction()).toBeNull();
+		expect(container.querySelector('[aria-current="true"]')?.textContent).toContain("loaded.ts");
+	});
+
 	it("does not add or replace directory status rows during background refresh", async () => {
 		const render = async (loading: boolean, nextCursor: string | null = null) =>
 			act(async () =>

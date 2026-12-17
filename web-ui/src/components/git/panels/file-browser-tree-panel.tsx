@@ -138,6 +138,7 @@ export function FileBrowserTreePanel({
 	directories,
 	selectedPath,
 	onSelectPath,
+	onFindInProject,
 	panelFlex,
 	expandedDirs,
 	onExpandedDirsChange,
@@ -155,6 +156,7 @@ export function FileBrowserTreePanel({
 	directories?: string[] | null;
 	selectedPath: string | null;
 	onSelectPath: (path: string | null) => void;
+	onFindInProject?: (query: string, opener: HTMLButtonElement) => void;
 	panelFlex?: string;
 	expandedDirs: Set<string>;
 	onExpandedDirsChange: (value: SetStateAction<Set<string>>) => void;
@@ -386,6 +388,9 @@ export function FileBrowserTreePanel({
 
 	// FilesView wires entry mutation callbacks as an all-or-none capability for mutable worktree scopes.
 	const canMutateEntries = Boolean(onCreateEntry || onRenameEntry || onDeleteEntry);
+	const isFilterSettled = searchQuery === debouncedQuery;
+	const hasFilter = searchQuery.trim().length > 0;
+	const showNoMatches = files !== null && isFilterSettled && hasFilter && tree.length === 0;
 
 	const virtualizer = useVirtualizer({
 		count: visibleItems.length,
@@ -541,14 +546,31 @@ export function FileBrowserTreePanel({
 				) : null}
 			</div>
 			<div ref={scrollContainerRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-1.5 pt-1.5 pb-2">
-				{visibleItems.length === 0 ? (
+				{showNoMatches ? (
+					<div className="flex flex-col items-start gap-2 px-2 py-3">
+						<p role="status" className="text-sm text-text-secondary">
+							No matching loaded files
+						</p>
+						{onFindInProject ? (
+							<Button
+								size="sm"
+								aria-haspopup="dialog"
+								onClick={(event) => onFindInProject(searchQuery, event.currentTarget)}
+							>
+								Find in project
+							</Button>
+						) : null}
+					</div>
+				) : null}
+				{visibleItems.length === 0 && isFilterSettled && !hasFilter ? (
 					<div className="kb-empty-state-center">
 						<div className="flex flex-col items-center justify-center gap-3 py-12 text-text-secondary">
-							<FolderOpen size={40} />
-							<span className="text-sm">{searchQuery ? "No matching loaded files" : "No files"}</span>
+							<FolderOpen size={40} aria-hidden />
+							<span className="text-sm">No files</span>
 						</div>
 					</div>
-				) : (
+				) : null}
+				{visibleItems.length > 0 ? (
 					<div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
 						{virtualizer.getVirtualItems().map((virtualItem) => {
 							const item = visibleItems[virtualItem.index]!;
@@ -736,7 +758,7 @@ export function FileBrowserTreePanel({
 							);
 						})}
 					</div>
-				)}
+				) : null}
 			</div>
 		</div>
 	);

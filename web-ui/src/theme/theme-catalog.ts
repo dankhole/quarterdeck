@@ -8,7 +8,7 @@ export const APP_THEMES = [
 	{
 		id: "slate",
 		label: "Slate",
-		description: "Grey-green surfaces with the mockup's deeper shading.",
+		description: "Deeper grey-green panels and a cool backdrop.",
 	},
 	{ id: "blue-gray", label: "Blue Gray", description: "Darker blue-gray surfaces with softer blue accents." },
 	{ id: "catppuccin-mocha", label: "Catppuccin Mocha", description: "Blue-purple surfaces with lavender accents." },

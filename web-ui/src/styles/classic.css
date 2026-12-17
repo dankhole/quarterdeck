@@ -312,7 +312,6 @@
 		margin-bottom: 4px;
 		background-color: var(--classic-row-stripe);
 		.kb-project-section-disclosure > span:first-of-type { font-size: 14px; }
-		&:has(.kb-project-section-actions) .kb-project-section-disclosure { padding-inline-end: 26px; }
 		.kb-project-section-actions { opacity: 1; pointer-events: auto; }
 		.kb-project-section-grip { visibility: hidden; }
 		&:is(:hover, :focus-within) .kb-project-section-grip { visibility: visible; }
@@ -328,14 +327,13 @@
 
 		> [data-project-id] {
 			min-height: 66px;
-			padding: 6px 26px 6px 18px;
+			padding: 6px 8px 6px 18px;
 		}
 
 		.kb-project-row-name { font-size: 14px; font-weight: 600; }
 		.kb-project-row-path { font-size: 11.5px; }
 		.kb-project-row-menu { opacity: 1; pointer-events: auto; }
 		:is(.kb-project-row-menu, .kb-project-row-grip) { top: 5px; translate: none; }
-		&:is(:hover, :focus-within) > [data-project-id] { padding-inline-end: 50px; }
 	}
 
 	.kb-classic-project-activity:not(.sr-only, [hidden]) { column-gap: 4px; }

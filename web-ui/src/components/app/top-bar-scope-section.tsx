@@ -23,7 +23,7 @@ export function TopBarScopeSection({
 	return (
 		<div
 			className={cn(
-				"relative flex min-w-0 flex-1 items-center gap-1.5 @max-[62.5rem]/top-bar:gap-0.5",
+				"relative mr-auto flex min-w-0 items-center gap-1.5 @max-[62.5rem]/top-bar:gap-0.5",
 				scopeType !== "home" &&
 					"before:pointer-events-none before:absolute before:inset-y-1 before:-left-1.5 before:w-0.5 before:rounded-full",
 				scopeType === "task" && "before:bg-accent",

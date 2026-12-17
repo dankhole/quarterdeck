@@ -2,6 +2,7 @@ import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { ArrowDown, ArrowUp, ChevronDown, Keyboard, Maximize2, Minimize2, Plus } from "lucide-react";
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { notifyError } from "@/components/app-toaster";
+import { preventRepeatedActivation } from "@/components/shared/command-activation";
 import type { TaskDetailTerminalProps } from "@/components/task/task-detail-screen";
 import { TaskWorkspacePreviewAction } from "@/components/task/task-workspace-preview-action";
 import { ShellTerminalPanel } from "@/components/terminal";
@@ -135,7 +136,7 @@ export function TaskDetailAuxiliaryTerminalSurface({
 									tabIndex={key === keyboardTab ? 0 : -1}
 									title={label}
 									className={cn(
-										"flex max-w-52 shrink-0 cursor-pointer items-center gap-[7px] border-b-2 px-2.5 text-[13px] hover:bg-surface-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent @max-[28rem]/workspace-terminals:max-w-40",
+										"flex min-w-0 max-w-max grow shrink-0 basis-52 cursor-pointer items-center gap-[7px] border-b-2 px-2.5 text-[13px] hover:bg-surface-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent @max-[28rem]/workspace-terminals:basis-40",
 										selected
 											? "border-accent font-medium text-text-primary"
 											: "border-transparent text-text-secondary hover:text-text-primary",
@@ -333,7 +334,7 @@ function WorkspaceCommandMenu({
 	if (!commands.length) return null;
 	return (
 		<DropdownMenu.Root>
-			<DropdownMenu.Trigger asChild>
+			<DropdownMenu.Trigger asChild onKeyDownCapture={preventRepeatedActivation}>
 				<Button
 					size="sm"
 					variant="ghost"
@@ -345,20 +346,29 @@ function WorkspaceCommandMenu({
 			</DropdownMenu.Trigger>
 			<DropdownMenu.Portal>
 				<DropdownMenu.Content
+					onKeyDownCapture={preventRepeatedActivation}
 					align="end"
 					sideOffset={4}
-					className="z-20 max-h-64 min-w-36 max-w-72 overflow-y-auto rounded-md border border-border-bright bg-surface-2 p-1 text-[13px] shadow-lg"
+					className="z-20 max-h-[min(16rem,var(--radix-dropdown-menu-content-available-height))] min-w-36 max-w-[min(24rem,var(--radix-dropdown-menu-content-available-width))] overflow-y-auto rounded-md border border-border-bright bg-surface-2 p-1 text-[13px] shadow-lg"
 				>
-					{commands.map(({ id, label }) => (
+					{commands.map(({ id, label, commandPreview }) => (
 						<DropdownMenu.Item
 							key={id}
-							className="cursor-pointer truncate rounded-sm px-2 py-1.5 outline-none focus:bg-surface-3"
-							title={label}
+							className="cursor-pointer rounded-sm px-2 py-1.5 outline-none focus:bg-surface-3"
+							textValue={label}
+							title={commandPreview === undefined ? label : `${label}\n${commandPreview}`}
 							onSelect={() => {
 								void workspace.runShortcut(id).catch((error: unknown) => notifyError(toErrorMessage(error)));
 							}}
 						>
-							{label}
+							<bdi className={cn("block", commandPreview === undefined ? "truncate" : "wrap-anywhere")}>
+								{label}
+							</bdi>
+							{commandPreview !== undefined ? (
+								<code dir="ltr" className="block wrap-anywhere whitespace-pre-wrap text-xs kb-meta-text">
+									{commandPreview}
+								</code>
+							) : null}
 						</DropdownMenu.Item>
 					))}
 				</DropdownMenu.Content>

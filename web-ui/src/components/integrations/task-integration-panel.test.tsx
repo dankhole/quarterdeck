@@ -79,6 +79,12 @@ const jiraEntry = {
 } satisfies NonNullable<NonNullable<ReturnType<typeof useTaskIntegrationStatus>["jira"]>["entry"]>;
 
 const refreshTask = vi.fn(async () => true);
+const inlineLayout: TaskLinksLayout = (trigger, details) => (
+	<>
+		<div data-toolbar>{trigger}</div>
+		{details}
+	</>
+);
 
 describe("TaskIntegrationPanel", () => {
 	let container: HTMLDivElement;
@@ -141,12 +147,7 @@ describe("TaskIntegrationPanel", () => {
 	});
 
 	it("keeps the compact toolbar trigger labeled and expands details in the separate region", async () => {
-		await render(card, (trigger, details) => (
-			<>
-				<div data-toolbar>{trigger}</div>
-				{details}
-			</>
-		));
+		await render(card, inlineLayout);
 		const trigger = container.querySelector<HTMLButtonElement>('[data-toolbar] button[aria-label="Task links"]')!;
 		const details = container.querySelector<HTMLElement>('[role="region"][aria-label="Task link details"]')!;
 		expect(trigger.getAttribute("aria-controls")).toBe(details.id);
@@ -159,7 +160,13 @@ describe("TaskIntegrationPanel", () => {
 			trigger.click();
 		});
 		expect(trigger.getAttribute("aria-expanded")).toBe("true");
+		expect(trigger.getAttribute("aria-description")).toBe("Checks failed");
+		expect(trigger.textContent).not.toContain("PR #482");
+		expect(trigger.textContent).not.toContain("SDP-5455");
 		expect(details.hidden).toBe(false);
+		expect(details.querySelector('ul[aria-label="Checks"]')?.textContent).toContain("TestFailed");
+		expect(details.textContent).toContain("In Review");
+		expect(details.textContent).toContain("Last checked just now");
 		expect(document.activeElement).toBe(trigger);
 		const refresh = Array.from(details.querySelectorAll("button")).find(
 			(button) => button.textContent === "Refresh statuses",
@@ -168,6 +175,45 @@ describe("TaskIntegrationPanel", () => {
 		expect(refreshTask).toHaveBeenCalledWith(card.id);
 		await act(async () => trigger.click());
 		expect(details.hidden).toBe(true);
+		expect(trigger.getAttribute("aria-description")).toBe("PR #482 · SDP-5455 — Checks failed");
+	});
+
+	it("groups plain links with Refresh on the same row and expands for a transport failure without losing focus", async () => {
+		const simple = {
+			projectId: "project",
+			pullRequest: { entry: { ...prEntry, tracked: false, lastSuccess: null }, now },
+			jira: { entry: { ...jiraEntry, tracked: false, lastSuccess: null }, now },
+			refreshTask,
+		};
+		useStatus.mockReturnValue(simple);
+		await render(card, inlineLayout);
+		const trigger = container.querySelector<HTMLButtonElement>('[data-toolbar] button[aria-label="Task links"]')!;
+		await act(async () => trigger.click());
+		const details = container.querySelector<HTMLElement>('[role="region"][aria-label="Task link details"]')!;
+		const [pr, jira] = details.querySelectorAll("section");
+		const group = pr?.parentElement;
+		const refresh = Array.from(details.querySelectorAll("button")).find(
+			(button) => button.textContent === "Refresh statuses",
+		);
+		expect(group).toBe(jira?.parentElement);
+		expect(group?.classList.contains("flex-wrap")).toBe(true);
+		expect(group?.parentElement?.classList.contains("flex-wrap")).toBe(true);
+		expect(group?.nextElementSibling).toBe(refresh?.parentElement);
+		expect(refresh?.parentElement?.classList.contains("ml-auto")).toBe(true);
+		expect(pr?.querySelector("a")?.textContent).toBe("PR #482");
+		expect(pr?.querySelector("a")?.getAttribute("href")).toBe(card.pullRequestLink.url);
+		const jiraLink = jira?.querySelector("a");
+		expect(jiraLink?.textContent).toBe("SDP-5455");
+		expect(jiraLink?.getAttribute("href")).toBe(card.jiraLink.url);
+		await act(async () => jiraLink?.focus());
+
+		useStatus.mockReturnValue({ ...simple, pullRequest: { now, transportFailed: true } });
+		await render(card, inlineLayout);
+		expect(details.hidden).toBe(false);
+		expect(pr?.textContent).toContain("Unavailable");
+		expect(details.textContent).not.toContain("Last checked");
+		expect(group?.classList.contains("grid")).toBe(true);
+		expect(document.activeElement).toBe(jiraLink);
 	});
 
 	it("uses the same narrow-width action row for the PR and Jira sections", async () => {

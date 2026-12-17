@@ -144,6 +144,7 @@ export function WorkSuggestionCard({
 	suggestion,
 	item,
 	controls,
+	controlResult,
 	onDraftReply,
 	onProposeFinding,
 }: {
@@ -151,6 +152,7 @@ export function WorkSuggestionCard({
 	/** The item the suggestion belongs to; omitted for item-less suggestions such as daily summaries. */
 	item?: Pick<WorkItem, "facet" | "sourceVersion">;
 	controls?: ReactNode;
+	controlResult?: ReactNode;
 	onDraftReply?: (text: string, suggestionId: string) => void;
 	onProposeFinding?: (finding: WorkReviewFinding, suggestionId: string) => void;
 }) {
@@ -196,6 +198,7 @@ export function WorkSuggestionCard({
 					{controls}
 				</div>
 			)}
+			{controlResult}
 		</article>
 	);
 }

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { CODEX_SESSION_START_SOURCES } from "../codex-session-start-sources.js";
-import { runtimeAgentIdSchema, runtimeTaskImageSchema } from "./shared.js";
+import { type RuntimeProjectShortcut, runtimeAgentIdSchema, runtimeTaskImageSchema } from "./shared.js";
 
 export const RUNTIME_HOME_TERMINAL_TASK_ID = "__home_terminal__";
 export const RUNTIME_DETAIL_TERMINAL_TASK_PREFIX = "__detail_terminal__:";
@@ -582,6 +582,16 @@ export const runtimeTaskSessionInputResponseSchema = z.object({
 });
 export type RuntimeTaskSessionInputResponse = z.infer<typeof runtimeTaskSessionInputResponseSchema>;
 
+/** Canonical SHA-256 input for a saved command launch. The shortcut ID is checked separately. */
+export function getTaskWorkspaceCommandDigestInput({ label, command, kind, preview }: RuntimeProjectShortcut): string {
+	return JSON.stringify([
+		label,
+		command,
+		kind ?? "run",
+		preview ? [preview.port, preview.path ?? "/", preview.taskPort ?? false] : null,
+	]);
+}
+
 export const runtimeShellSessionStartRequestSchema = z
 	.object({
 		taskId: z.string(),
@@ -597,8 +607,17 @@ export const runtimeShellSessionStartRequestSchema = z
 				kind: workspaceTerminalKindSchema,
 				tabId: workspaceTabIdSchema,
 				taskCreatedAt: z.number().finite().nonnegative(),
+				/** Optional for legacy callers. Keep inside the strict object so old runtimes cannot silently ignore it. */
+				expectedCommandDigest: z
+					.string()
+					.regex(/^[a-f0-9]{64}$/u)
+					.optional(),
 			})
 			.strict()
+			.refine((workspace) => workspace.kind === "command" || workspace.expectedCommandDigest === undefined, {
+				path: ["expectedCommandDigest"],
+				message: "Only saved commands carry a command digest.",
+			})
 			.optional(),
 	})
 	.refine((request) => request.workspace !== undefined || request.baseRef !== undefined, {

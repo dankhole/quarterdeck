@@ -8,7 +8,7 @@ import { getDetailTerminalTaskId } from "@/terminal/terminal-constants";
 import { registerTerminalController } from "@/terminal/terminal-controller-registry";
 
 const taskNavigation = createTaskNavigationStore();
-const scope = vi.hoisted(() => ({ projectId: "project-1", taskId: "task-1", createdAt: 1 }));
+const scope = vi.hoisted(() => ({ projectId: "project-1", taskId: "task-1", createdAt: 1, duplicate: false }));
 const setSelectedTaskId = vi.hoisted(() => vi.fn());
 const showAppToast = vi.hoisted(() => vi.fn());
 vi.mock("@/providers/board-provider", () => ({
@@ -46,10 +46,11 @@ function Caller({
 			events.push(`activate:${view}`);
 			navigation.setMainView(view);
 		},
-		selectedShortcutLabel: "Run",
+		legacyShortcutLabel: "Run",
 		shortcuts: [
 			{ id: "dev", label: "Run", command: "npm run dev" },
 			{ label: "No ID", command: "not sent" },
+			...(scope.duplicate ? [{ id: "duplicate", label: " RUN ", command: "npm test" }] : []),
 		],
 		refreshRuntimeProjectConfig: () => {},
 		prepareTerminalForShortcut,
@@ -83,7 +84,7 @@ describe("task shortcut navigation", () => {
 		});
 
 	beforeEach(() => {
-		Object.assign(scope, { projectId: "project-1", taskId: "task-1", createdAt: 1 });
+		Object.assign(scope, { projectId: "project-1", taskId: "task-1", createdAt: 1, duplicate: false });
 		vi.clearAllMocks();
 		events = [];
 		previousActEnvironment = actEnvironment.IS_REACT_ACT_ENVIRONMENT;
@@ -113,7 +114,7 @@ describe("task shortcut navigation", () => {
 				},
 			);
 			try {
-				await act(async () => actions.handleRunShortcut("Run"));
+				await act(async () => actions.handleRunShortcut({ id: "dev" }));
 				expect(navigation.mainView).toBe("terminal");
 				expect(events).toEqual(["activate:terminal"]);
 				expect(runTaskShortcut).toHaveBeenCalledExactlyOnceWith("dev");
@@ -126,16 +127,34 @@ describe("task shortcut navigation", () => {
 		},
 	);
 
+	it("runs only the explicit ID for duplicates and never falls back from a stale or removed ID", async () => {
+		scope.duplicate = true;
+		await render();
+		const oldRun = actions.handleRunShortcut;
+		await act(async () => oldRun({ id: "Run" }));
+		await act(async () => oldRun({ id: "missing" }));
+		expect(runTaskShortcut).not.toHaveBeenCalled();
+		await act(async () => oldRun({ id: "duplicate" }));
+		expect(runTaskShortcut).toHaveBeenCalledExactlyOnceWith("duplicate");
+		scope.duplicate = false;
+		await render();
+		await act(async () => oldRun({ id: "duplicate" }));
+		scope.projectId = "other-project";
+		await render();
+		await act(async () => oldRun({ id: "dev" }));
+		expect(runTaskShortcut).toHaveBeenCalledTimes(1);
+	});
+
 	it("does not execute a task shortcut with no ID or use a retained callback for a recreated task", async () => {
 		await render();
 		act(() => navigation.setMainView("git"));
 		const oldRun = actions.handleRunShortcut;
-		await act(async () => oldRun("No ID"));
+		await act(async () => oldRun({ id: "No ID" }));
 		expect(runTaskShortcut).not.toHaveBeenCalled();
-		expect(showAppToast).toHaveBeenCalledOnce();
+		expect(showAppToast).not.toHaveBeenCalled();
 		scope.createdAt++;
 		await render();
-		await act(async () => oldRun("Run"));
+		await act(async () => oldRun({ id: "dev" }));
 		expect(navigation.mainView).toBe("git");
 		expect(runTaskShortcut).not.toHaveBeenCalled();
 		expect(prepareTerminalForShortcut).not.toHaveBeenCalled();

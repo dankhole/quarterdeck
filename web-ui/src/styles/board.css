@@ -202,8 +202,7 @@
 }
 
 .kb-card-shared {
-	color: color-mix(in srgb, var(--color-status-red) 24%, var(--color-text-primary));
-	background: color-mix(in srgb, var(--color-status-red) 8%, transparent);
+	color: var(--color-card-icon);
 }
 
 .kb-board-card-actions:empty {
@@ -315,6 +314,12 @@
 		)
 		.kb-board-card-action-reveal:not(:where(.kb-classic-card-actions *), :has([data-state="open"])) {
 		inline-size: 0;
+		opacity: 0;
+		pointer-events: none;
+	}
+
+	/* Only a filled, persistent pin means the task is pinned. Keep Restore and Delete stationary. */
+	.kb-board-card-shell:not(:hover, :focus-within) .kb-task-pin-action {
 		opacity: 0;
 		pointer-events: none;
 	}

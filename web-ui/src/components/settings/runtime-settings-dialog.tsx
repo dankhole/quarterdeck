@@ -1,8 +1,12 @@
 // Settings navigation and one draft/save session, pinned to its opening project.
+import { areRuntimeProjectShortcutsEqual } from "@runtime-shortcuts";
 import { ExternalLink, Settings } from "lucide-react";
-import { type ReactElement, type ReactNode, useCallback, useRef, useState } from "react";
+import { type ReactElement, type ReactNode, useCallback, useId, useRef, useState } from "react";
 import { showAppToast } from "@/components/app-toaster";
-import { IntegrationSettingsSection } from "@/components/integrations/integration-settings-section";
+import {
+	type IntegrationFormState,
+	IntegrationSettingsSection,
+} from "@/components/integrations/integration-settings-section";
 import { HarnessSection } from "@/components/settings/agent-section";
 import { AppearanceSection } from "@/components/settings/appearance-section";
 import { CodeNavigationSection } from "@/components/settings/code-navigation-section";
@@ -43,9 +47,6 @@ import { toErrorMessage } from "@/utils/to-error-message";
 
 export type RuntimeSettingsSection = "shortcuts" | "integrations" | "work";
 
-const SAVE_INTEGRATIONS_FIRST = "Use Save integrations before saving changes in other settings categories.";
-const SAVE_WORK_PROFILE_FIRST = "Save or discard your Work profile changes before saving other settings.";
-
 interface RuntimeSettingsDialogProps {
 	open: boolean;
 	projectId: string | null;
@@ -54,7 +55,9 @@ interface RuntimeSettingsDialogProps {
 	initialConfig?: RuntimeConfigResponse | null;
 	onOpenChange: (open: boolean) => void;
 	onSaved?: () => void;
+	onOpenDiagnostics?: (opener: HTMLButtonElement) => void;
 	initialSection?: RuntimeSettingsSection | null;
+	initialWorkProfileId?: string;
 }
 
 /** Closing ends the draft session; reopening mounts a fresh identity and selection. */
@@ -68,13 +71,16 @@ function SettingsDialogSession({
 	initialConfig: incomingConfig = null,
 	onOpenChange,
 	onSaved,
+	onOpenDiagnostics,
 	initialSection,
+	initialWorkProfileId,
 }: RuntimeSettingsDialogProps): ReactElement {
 	// Never retarget an open form. useRuntimeConfig can retain data during a project
 	// change, and edited project fields must not reconcile into another destination.
 	const [target] = useState(() => ({
 		projectId: incomingProjectId,
 		initialConfig: incomingConfig,
+		workProfileId: initialSection === "work" ? initialWorkProfileId : undefined,
 	}));
 	const projectId = target.projectId;
 	const scopeChanged = incomingProjectId !== projectId;
@@ -89,20 +95,27 @@ function SettingsDialogSession({
 	const [saveError, setSaveError] = useState<string | null>(null);
 	const [selectedCategory, setSelectedCategory] = useState<SettingsCategoryId>(initialSection ?? "agents");
 	const [visitedIntegrations, setVisitedIntegrations] = useState(initialSection === "integrations");
-	const [integrationDraftDirty, setIntegrationDraftDirty] = useState(false);
+	const [integrationForm, setIntegrationForm] = useState<IntegrationFormState>({
+		dirty: false,
+		canSave: false,
+		feedback: null,
+	});
+	const integrationsFormId = useId();
 	const [visitedWork, setVisitedWork] = useState(initialSection === "work");
 	const [workDraftDirty, setWorkDraftDirty] = useState(false);
+	const [visitedPromptShortcuts, setVisitedPromptShortcuts] = useState(false);
 	const pageRef = useRef<HTMLDivElement | null>(null);
 	const openerRef = useRef<HTMLElement | null>(null);
 	const groups = getSettingsNavigationGroups(projectName);
 	const category = getSettingsCategory(selectedCategory);
 	const isAppearance = selectedCategory === "appearance";
+	const isIntegrations = selectedCategory === "integrations";
 	const categoryDescription =
 		category.description ??
 		(category.scope === "project" && !projectId
 			? "Select a project to edit its settings. All-project settings remain available."
-			: selectedCategory === "integrations"
-				? `Show pull request, CI and Jira status on task cards in ${projectName}. Nothing is posted to the hosts. Use Save integrations on this page to apply edits.`
+			: isIntegrations
+				? `Show pull request, CI and Jira status on task cards in ${projectName}. Nothing is posted to the hosts.`
 				: getSettingsScopeDescription(category.scope, projectName));
 	const usesMainSave =
 		(category.scope === "global" && selectedCategory !== "prompt-shortcuts" && selectedCategory !== "work") ||
@@ -110,51 +123,32 @@ function SettingsDialogSession({
 	const destinationError = !projectId
 		? null
 		: !project
-			? "This settings project is not registered. All-project settings are also disabled in this project-bound session. Cancel and reopen Settings for an available project. Your drafts have not been transferred or saved."
+			? "This settings project is not registered. Save changes is disabled in this project-bound session. Cancel and reopen Settings for an available project. Your drafts have not been transferred or saved."
 			: project.availability?.status === "unavailable"
-				? "This project folder is unavailable. All-project settings are also disabled in this project-bound session. Locate the folder or check its availability outside Settings before saving. Your drafts are preserved."
+				? "This project folder is unavailable. Save changes is disabled in this project-bound session. Locate the folder or check its availability outside Settings before saving. Your drafts are preserved."
 				: null;
 	const loadFailed = config === null && !isLoading;
 	const blockingError =
 		destinationError ??
-		(loadFailed
-			? "Could not load runtime settings. No form changes can be saved until settings are available."
-			: null);
+		(loadFailed ? "Could not load runtime settings. Save changes is unavailable until these settings load." : null);
 	const controlsDisabled = isLoading || isSaving || config === null || destinationError !== null;
 	const canEditProject = Boolean(project && config?.projectConfigPath && destinationError === null);
-	const { fields, setField, hasUnsavedChanges, changedScopes } = useSettingsForm(config, true);
+	const { fields, setField, acceptSavedValues, hasUnsavedChanges, changedScopes } = useSettingsForm(config, true);
 	const showRuntimeStatus = !isAppearance || hasUnsavedChanges;
-	const canFinishAppearance =
-		isAppearance && !hasUnsavedChanges && !integrationDraftDirty && !workDraftDirty && !isSaving;
-	useDesktopDraftProtection("Settings", hasUnsavedChanges || integrationDraftDirty || workDraftDirty || isSaving);
-	const trackWorkDraft = useCallback((dirty: boolean) => {
-		setWorkDraftDirty(dirty);
-		if (!dirty) setSaveError((error) => (error === SAVE_WORK_PROFILE_FIRST ? null : error));
-	}, []);
-	const trackIntegrationDraft = useCallback((dirty: boolean) => {
-		setIntegrationDraftDirty(dirty);
-		if (!dirty) setSaveError((error) => (error === SAVE_INTEGRATIONS_FIRST ? null : error));
-	}, []);
+	const hasSeparateDraft = integrationForm.dirty || workDraftDirty;
+	const canFinishAppearance = isAppearance && !hasUnsavedChanges && !hasSeparateDraft && !isSaving;
+	useDesktopDraftProtection("Settings", hasUnsavedChanges || hasSeparateDraft || isSaving);
 
 	const selectCategory = (next: SettingsCategoryId) => {
 		setSelectedCategory(next);
 		if (next === "integrations") setVisitedIntegrations(true);
+		if (next === "prompt-shortcuts") setVisitedPromptShortcuts(true);
 		if (next === "work") setVisitedWork(true);
 		if (pageRef.current) pageRef.current.scrollTop = 0;
 	};
 
 	const handleSave = async () => {
 		setSaveError(null);
-		if (integrationDraftDirty) {
-			selectCategory("integrations");
-			setSaveError(SAVE_INTEGRATIONS_FIRST);
-			return;
-		}
-		if (workDraftDirty) {
-			selectCategory("work");
-			setSaveError(SAVE_WORK_PROFILE_FIRST);
-			return;
-		}
 		if (!config || isSaving || destinationError) {
 			setSaveError(blockingError ?? "Runtime settings are still loading. Try again in a moment.");
 			return;
@@ -163,8 +157,10 @@ function SettingsDialogSession({
 			setSaveError("Project changes need an available project destination. Your changes have not been saved.");
 			return;
 		}
-		if (canEditProject) {
-			const shortcutError = getProjectShortcutSaveError(fields.shortcuts);
+		const savedShortcuts = config.shortcuts ?? [];
+		const shortcutsChanged = canEditProject && !areRuntimeProjectShortcutsEqual(fields.shortcuts, savedShortcuts);
+		if (shortcutsChanged) {
+			const shortcutError = getProjectShortcutSaveError(fields.shortcuts, savedShortcuts);
 			if (shortcutError) {
 				if (selectedCategory !== "shortcuts") selectCategory("shortcuts");
 				setSaveError(shortcutError);
@@ -172,8 +168,9 @@ function SettingsDialogSession({
 			}
 		}
 		const workChanged = fields.workEnabled !== (config.workEnabled ?? false);
-		const payload = buildSettingsSaveRequest(fields, canEditProject);
+		const payload = { ...buildSettingsSaveRequest(fields, canEditProject) };
 		if (!workChanged) delete payload.workEnabled;
+		if (!shortcutsChanged) delete payload.shortcuts;
 		const saved = await save(payload);
 		if (!saved) {
 			setSaveError("Could not save runtime settings. Check runtime logs and try again.");
@@ -181,7 +178,8 @@ function SettingsDialogSession({
 		}
 		if (workChanged) invalidateWorkSettings();
 		onSaved?.();
-		onOpenChange(false);
+		if (hasSeparateDraft || isIntegrations) acceptSavedValues(saved);
+		else onOpenChange(false);
 	};
 
 	const handleOpenFilePath = useCallback(
@@ -215,11 +213,10 @@ function SettingsDialogSession({
 			</>
 		),
 		"code-navigation": <CodeNavigationSection {...sectionProps} projectId={projectId} />,
-		"prompt-shortcuts": (
+		"prompt-shortcuts": visitedPromptShortcuts && (
 			<PromptShortcutDefaultsSection
-				config={config}
-				disabled={controlsDisabled}
-				onRestored={() => {
+				disabled={isSaving}
+				onSaved={() => {
 					refresh();
 					onSaved?.();
 				}}
@@ -237,13 +234,14 @@ function SettingsDialogSession({
 		),
 		appearance: <AppearanceSection />,
 		integrations:
-			projectId && project ? (
+			projectId && (project || integrationForm.dirty) ? (
 				visitedIntegrations && (
 					<IntegrationSettingsSection
 						key={projectId}
 						projectId={projectId}
 						disabled={isSaving || !!destinationError}
-						onDirtyChange={trackIntegrationDraft}
+						footerFormId={integrationsFormId}
+						onFormStateChange={setIntegrationForm}
 					/>
 				)
 			) : (
@@ -252,15 +250,17 @@ function SettingsDialogSession({
 		work: visitedWork && (
 			<WorkSettingsSection
 				{...sectionProps}
+				initialProfileId={target.workProfileId}
+				profileControlsDisabled={isSaving}
 				projects={projects}
 				agents={config?.agents ?? []}
-				onDirtyChange={trackWorkDraft}
+				onDirtyChange={setWorkDraftDirty}
 			/>
 		),
 		"runtime-environment": <DesktopEnvironmentSection open />,
 		diagnostics: (
 			<>
-				<DiagnosticsSection />
+				<DiagnosticsSection onOpenDiagnostics={onOpenDiagnostics} disabled={isSaving} />
 				<AiFeaturesSection llmConfigured={config?.llmConfigured ?? false} />
 			</>
 		),
@@ -275,8 +275,9 @@ function SettingsDialogSession({
 	const changedScopeLabels = changedScopes.map((scope) =>
 		scope === "global" ? "All projects" : `Project: ${projectName}`,
 	);
-	if (integrationDraftDirty) changedScopeLabels.push("Integrations");
+	if (integrationForm.dirty) changedScopeLabels.push("Integrations");
 	if (workDraftDirty) changedScopeLabels.push("Work profile");
+	const integrationFeedback = isIntegrations ? integrationForm.feedback : null;
 
 	return (
 		<Dialog
@@ -427,7 +428,8 @@ function SettingsDialogSession({
 			<div
 				className={cn(
 					"shrink-0 text-sm leading-5",
-					(saveError || changedScopeLabels.length > 0) && "border-t border-border px-4 py-2",
+					(saveError || integrationFeedback || changedScopeLabels.length > 0) &&
+						"border-t border-border px-4 py-2",
 				)}
 			>
 				{saveError ? (
@@ -435,6 +437,14 @@ function SettingsDialogSession({
 						{saveError}
 					</p>
 				) : null}
+				{integrationFeedback && (
+					<p
+						role={integrationFeedback.error ? "alert" : "status"}
+						className={cn("m-0", integrationFeedback.error ? "text-readable-status-red" : "text-text-secondary")}
+					>
+						{integrationFeedback.message}
+					</p>
+				)}
 				<p id="settings-unsaved-changes" className="m-0 text-text-secondary" aria-live="polite" aria-atomic="true">
 					{changedScopeLabels.length > 0
 						? `Unsaved changes: ${changedScopeLabels.join("; ")} (all categories).`
@@ -442,8 +452,11 @@ function SettingsDialogSession({
 				</p>
 			</div>
 			<p id="settings-form-save-description" className="sr-only">
-				Save changes applies edits in the main form, including Enable Work. Use Save integrations and Save profile
-				on their own pages. Cancel discards unsaved edits but does not undo saved changes or immediate actions.
+				This saves edits in the main form, including Enable Work. It does not save integration or Work profile
+				drafts.
+			</p>
+			<p id="settings-cancel-description" className="sr-only">
+				Cancel discards unsaved edits but does not undo actions that already took effect.
 			</p>
 			<DialogFooter>
 				<div className="mr-auto flex min-w-0 flex-wrap items-center gap-1">
@@ -475,24 +488,37 @@ function SettingsDialogSession({
 						Done
 					</Button>
 				) : (
-					<div className="flex shrink-0 items-center gap-2">
+					<div className="flex flex-wrap items-center justify-end gap-2">
 						<Button
 							size="dialog"
 							onClick={() => onOpenChange(false)}
 							disabled={isSaving}
-							aria-describedby="settings-form-save-description"
+							aria-describedby="settings-cancel-description"
 						>
 							Cancel
 						</Button>
-						<Button
-							size="dialog"
-							variant="primary"
-							onClick={() => void handleSave()}
-							disabled={controlsDisabled || !hasUnsavedChanges}
-							aria-describedby="settings-form-save-description"
-						>
-							Save changes
-						</Button>
+						{(!isIntegrations || hasUnsavedChanges) && (
+							<Button
+								size="dialog"
+								variant={isIntegrations ? "default" : "primary"}
+								onClick={() => void handleSave()}
+								disabled={controlsDisabled || !hasUnsavedChanges}
+								aria-describedby="settings-form-save-description"
+							>
+								{isIntegrations ? "Save other settings" : "Save changes"}
+							</Button>
+						)}
+						{isIntegrations && (
+							<Button
+								type="submit"
+								form={integrationsFormId}
+								size="dialog"
+								variant="primary"
+								disabled={!integrationForm.canSave || !!destinationError || isSaving}
+							>
+								Save integrations
+							</Button>
+						)}
 					</div>
 				)}
 			</DialogFooter>

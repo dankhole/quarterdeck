@@ -1,3 +1,4 @@
+import { DEFAULT_PROMPT_SHORTCUTS } from "@runtime-config-defaults";
 import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,7 +14,8 @@ const resetLayoutCustomizationsMock = vi.hoisted(() => vi.fn());
 const saveMock = vi.hoisted(() => vi.fn(async (_request: RuntimeConfigSaveRequest): Promise<boolean> => true));
 const refreshMock = vi.hoisted(() => vi.fn());
 const configTargetsMock = vi.hoisted(() => vi.fn());
-const restoreDefaultsMock = vi.hoisted(() => vi.fn(async (): Promise<unknown> => ({})));
+const fetchPromptConfigMock = vi.hoisted(() => vi.fn());
+const restoreDefaultsMock = vi.hoisted(() => vi.fn());
 const configHookState = vi.hoisted(() => ({
 	isLoading: false,
 	isSaving: false,
@@ -69,6 +71,7 @@ vi.mock("@/runtime/use-runtime-config", () => ({
 
 vi.mock("@/runtime/runtime-config-query", () => ({
 	openFileOnHost: vi.fn(async () => ({ outcome: "native" })),
+	fetchRuntimeConfig: fetchPromptConfigMock,
 	saveRuntimeConfig: restoreDefaultsMock,
 }));
 
@@ -131,8 +134,16 @@ describe("RuntimeSettingsDialog", () => {
 		resetLayoutCustomizationsMock.mockReset();
 		refreshMock.mockReset();
 		configTargetsMock.mockClear();
-		restoreDefaultsMock.mockReset();
-		restoreDefaultsMock.mockResolvedValue({});
+		fetchPromptConfigMock.mockReset().mockResolvedValue(savedConfig);
+		restoreDefaultsMock
+			.mockReset()
+			.mockImplementation(async (id: string | null, updates: RuntimeConfigSaveRequest) => {
+				if (id !== null) throw new Error("Expected global prompt shortcuts save");
+				return createSavedConfig({
+					promptShortcuts: updates.promptShortcuts,
+					hiddenDefaultPromptShortcuts: updates.hiddenDefaultPromptShortcuts,
+				});
+			});
 		configHookState.isLoading = false;
 		configHookState.isSaving = false;
 		configHookState.configOverride = undefined;
@@ -234,7 +245,9 @@ describe("RuntimeSettingsDialog", () => {
 		);
 		const description = () => document.getElementById("settings-category-heading")?.parentElement?.textContent;
 		await navigateTo("Integrations");
-		expect(description()).toContain("Use Save integrations on this page to apply edits.");
+		expect(description()).toContain("Nothing is posted to the hosts.");
+		expect(findButtonByText(document.body, "Save integrations")).not.toBeNull();
+		expect(findButtonByText(document.body, "Save changes")).toBeNull();
 		await navigateTo("Work");
 		expect(description()).toContain("Use Save profile for profile edits.");
 		expect(findButtonByText(document.body, "Save changes")?.disabled).toBe(true);
@@ -357,12 +370,12 @@ describe("RuntimeSettingsDialog", () => {
 			const palette = radio.closest("label")?.querySelector<HTMLElement>("[data-theme-preview]");
 			expect(palette?.dataset.themePreview).toBe(id);
 			expect(palette?.getAttribute("aria-hidden")).toBe("true");
-			expect(palette?.firstElementChild?.children).toHaveLength(5);
 			expect(
-				Array.from(palette?.lastElementChild?.children ?? [], (child) =>
-					[...child.classList].find((className) => className.startsWith("bg-(--layout-")),
+				Array.from(palette?.children ?? [], (child) =>
+					[...child.classList].find((className) => className.startsWith("bg-(--")),
 				),
-			).toEqual(["bg-(--layout-chrome)", "bg-(--layout-panel)", "bg-(--layout-editor)"]);
+			).toEqual(["bg-(--layout-chrome)", "bg-(--layout-panel)", "bg-(--palette-surface)"]);
+			expect(palette?.lastElementChild?.children).toHaveLength(2);
 			await act(async () => {
 				radio.focus();
 				radio.click();
@@ -477,7 +490,8 @@ describe("RuntimeSettingsDialog", () => {
 
 	it("blocks closing and repeated submission while the main save is pending", async () => {
 		const onOpenChange = vi.fn();
-		const props = { open: true, projectId: "project-1", initialConfig: savedConfig, onOpenChange };
+		const onOpenDiagnostics = vi.fn();
+		const props = { open: true, projectId: "project-1", initialConfig: savedConfig, onOpenChange, onOpenDiagnostics };
 		await act(async () => root.render(<RuntimeSettingsDialog {...props} />));
 		await navigateTo("Terminal & editor");
 		await act(async () => findSwitchByLabel(document.body, "Show generated worktrees")?.click());
@@ -491,8 +505,14 @@ describe("RuntimeSettingsDialog", () => {
 			document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 		});
 		expect(onOpenChange).not.toHaveBeenCalled();
+		await navigateTo("Diagnostics & AI setup");
+		const diagnosticsOpener = findButtonByText(document.body, "Open Diagnostics");
+		expect(diagnosticsOpener?.disabled).toBe(true);
+		await act(async () => diagnosticsOpener?.click());
+		expect(onOpenDiagnostics).not.toHaveBeenCalled();
 		configHookState.isSaving = false;
 		await act(async () => root.render(<RuntimeSettingsDialog {...props} />));
+		expect(diagnosticsOpener?.disabled).toBe(false);
 		expect(findSwitchByLabel(document.body, "Show generated worktrees")?.getAttribute("aria-checked")).toBe("true");
 		await act(async () => findButtonByText(document.body, "Cancel")?.click());
 		expect(onOpenChange).toHaveBeenCalledWith(false);
@@ -603,7 +623,7 @@ describe("RuntimeSettingsDialog", () => {
 			),
 		);
 		expect(document.body.querySelector('[role="alert"]')?.textContent).toContain(
-			"All-project settings are also disabled in this project-bound session",
+			"Save changes is disabled in this project-bound session",
 		);
 		expect(findButtonByText(document.body, "Save changes")?.disabled).toBe(true);
 		await navigateTo("Notifications");
@@ -648,6 +668,30 @@ describe("RuntimeSettingsDialog", () => {
 			expect.objectContaining({ defaultUseWorktree: false, showGeneratedWorktrees: true }),
 		);
 		expect(getAppTheme()).toBe("blue-gray");
+	});
+
+	it("saves an unrelated setting without writing or validating untouched legacy shortcut labels", async () => {
+		await act(async () =>
+			root.render(
+				<RuntimeSettingsDialog
+					open
+					projectId="project-1"
+					initialConfig={createSavedConfig({
+						projectConfigPath: "/tmp/project/config.json",
+						shortcuts: [
+							{ id: "run", kind: "run", label: "Legacy duplicate", command: "fake-run" },
+							{ id: "test", kind: "test", label: "LEGACY DUPLICATE", command: "fake-test" },
+						],
+					})}
+					onOpenChange={() => {}}
+				/>,
+			),
+		);
+		await navigateTo("Git branches");
+		await act(async () => findSwitchByLabel(document.body, "Group branches by folder")?.click());
+		await act(async () => findButtonByText(document.body, "Save changes")?.click());
+		expect(saveMock).toHaveBeenCalledWith(expect.objectContaining({ groupBranchesByFolder: true }));
+		expect(saveMock.mock.calls[0]?.[0]).not.toHaveProperty("shortcuts");
 	});
 
 	it("rejects an external preview path and saves the corrected preview under the same command ID", async () => {
@@ -849,7 +893,7 @@ describe("RuntimeSettingsDialog", () => {
 		expect(configTargetsMock.mock.calls.every(([id]) => id === "alpha")).toBe(true);
 	});
 
-	it("uses refresh rather than the global restore response for a project form, retaining drafts and focus", async () => {
+	it("applies restored prompt shortcuts without replacing the pinned project or its draft", async () => {
 		const project = { id: "alpha", name: "Alpha", path: "/alpha" };
 		const config = createSavedConfig({
 			projectConfigPath: "/alpha/config.json",
@@ -858,12 +902,16 @@ describe("RuntimeSettingsDialog", () => {
 			promptShortcuts: [{ label: "Custom", prompt: "Keep custom" }],
 		});
 		const props = { open: true, projectId: "alpha", projects: [project], onOpenChange: vi.fn() };
-		const refreshed = { ...config, hiddenDefaultPromptShortcuts: [] };
-		// A global save response may describe the runtime's active project, not Alpha.
+		fetchPromptConfigMock.mockResolvedValue(config);
+		const restored = DEFAULT_PROMPT_SHORTCUTS.find((shortcut) => shortcut.label === "Implement")!;
+		// The main form still has its old snapshot when the editor is reopened.
 		restoreDefaultsMock.mockResolvedValueOnce(
-			createSavedConfig({ projectConfigPath: "/beta/config.json", worktreeSetupScript: "DO NOT ADOPT BETA" }),
+			createSavedConfig({
+				projectConfigPath: "/beta/config.json",
+				worktreeSetupScript: "DO NOT ADOPT BETA",
+				promptShortcuts: [restored],
+			}),
 		);
-		refreshMock.mockImplementation(() => root.render(<RuntimeSettingsDialog {...props} initialConfig={refreshed} />));
 		await act(async () => root.render(<RuntimeSettingsDialog {...props} initialConfig={config} />));
 		await navigateTo("Task creation");
 		await act(async () =>
@@ -881,6 +929,16 @@ describe("RuntimeSettingsDialog", () => {
 		expect(document.activeElement?.textContent).toBe("Built-in prompt shortcuts");
 		expect(document.activeElement?.closest('[role="dialog"]')).not.toBeNull();
 		expect(document.body.querySelector('[role="alertdialog"]')).toBeNull();
+		await act(async () => findButtonByText(document.body, "Manage prompt shortcuts")?.click());
+		expect(document.querySelector<HTMLTextAreaElement>('textarea[name="prompt-shortcut-prompt-0"]')?.value).toBe(
+			restored.prompt,
+		);
+		await act(async () =>
+			findButtonByText(document.body, "Save")
+				?.closest('[role="dialog"]')
+				?.querySelector<HTMLButtonElement>('[aria-label="Close dialog"]')
+				?.click(),
+		);
 		await navigateTo("Task creation");
 		expect(document.body.querySelector<HTMLTextAreaElement>("#runtime-settings-worktree-setup")?.value).toBe(
 			"alpha setup",
@@ -892,21 +950,139 @@ describe("RuntimeSettingsDialog", () => {
 		);
 	});
 
-	it("restores global prompt defaults without a project only after confirmation and preserves custom prompts", async () => {
+	it.each([null, "removed"])("manages global prompt shortcuts from Settings with project %s", async (projectId) => {
+		const onOpenChange = vi.fn();
 		const onSaved = vi.fn();
+		fetchPromptConfigMock.mockResolvedValue(
+			createSavedConfig({ promptShortcuts: [{ label: "Docs", prompt: "Write docs" }] }),
+		);
+		await act(async () =>
+			root.render(
+				<RuntimeSettingsDialog
+					open
+					projectId={projectId}
+					projects={[]}
+					initialConfig={savedConfig}
+					onOpenChange={onOpenChange}
+					onSaved={onSaved}
+				/>,
+			),
+		);
+		await navigateTo("Terminal & editor");
+		await act(async () => findSwitchByLabel(document.body, "Show generated worktrees")?.click());
+		await navigateTo("Prompt shortcuts");
+		const manage = findButtonByText(document.body, "Manage prompt shortcuts");
+		expect(manage?.disabled).toBe(false);
+		await act(async () => manage?.click());
+		const prompt = document.querySelector<HTMLTextAreaElement>('textarea[name="prompt-shortcut-prompt-0"]');
+		expect(prompt?.value).toBe("Write docs");
+		await act(async () => {
+			Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(prompt, "Review docs");
+			prompt?.dispatchEvent(new Event("input", { bubbles: true }));
+		});
+		const savePrompt = findButtonByText(document.body, "Save");
+		expect(fetchPromptConfigMock).toHaveBeenCalledWith(null);
+		restoreDefaultsMock.mockRejectedValueOnce(new Error("Save failed"));
+		await act(async () => savePrompt?.click());
+		expect(prompt?.value).toBe("Review docs");
+		expect(savePrompt?.disabled).toBe(false);
+		expect(onSaved).not.toHaveBeenCalled();
+		await act(async () => savePrompt?.click());
+		await vi.waitFor(() => expect(document.activeElement).toBe(manage));
+		await act(async () => manage?.click());
+		expect(document.querySelector<HTMLTextAreaElement>('textarea[name="prompt-shortcut-prompt-0"]')?.value).toBe(
+			"Review docs",
+		);
+		expect(restoreDefaultsMock).toHaveBeenCalledTimes(2);
+		expect(restoreDefaultsMock).toHaveBeenCalledWith(null, {
+			promptShortcuts: [{ label: "Docs", prompt: "Review docs" }],
+			hiddenDefaultPromptShortcuts: [],
+		});
+		expect(onSaved).toHaveBeenCalledOnce();
+		expect(onOpenChange).not.toHaveBeenCalled();
+		expect(saveMock).not.toHaveBeenCalled();
+		if (projectId === null) expect(document.body.textContent).toContain("Unsaved changes: All projects");
+	});
+
+	it("does not reopen prompt editing against stale project config when the global config fails to load", async () => {
+		const initialConfig = createSavedConfig({
+			promptShortcuts: [{ label: "Docs", prompt: "Older project snapshot" }],
+		});
+		const latestConfig = createSavedConfig({ promptShortcuts: [{ label: "Docs", prompt: "Latest saved draft" }] });
+		fetchPromptConfigMock.mockResolvedValueOnce(initialConfig).mockRejectedValueOnce(new Error("Read failed"));
+		fetchPromptConfigMock.mockResolvedValue(latestConfig);
+		const draw = (open: boolean) =>
+			act(async () =>
+				root.render(
+					<RuntimeSettingsDialog
+						open={open}
+						projectId="project-1"
+						initialConfig={initialConfig}
+						onOpenChange={() => {}}
+					/>,
+				),
+			);
+		await draw(true);
+		await navigateTo("Prompt shortcuts");
+		expect(findButtonByText(document.body, "Manage prompt shortcuts")?.disabled).toBe(false);
+		await draw(false);
+		await draw(true);
+		await navigateTo("Prompt shortcuts");
+		const manage = findButtonByText(document.body, "Manage prompt shortcuts");
+		expect(manage?.disabled).toBe(true);
+		expect(document.getElementById("settings-page-prompt-shortcuts")?.textContent).toContain(
+			"Could not load prompt shortcuts.",
+		);
+		await act(async () => findButtonByText(document.body, "Retry loading prompt shortcuts")?.click());
+		await act(async () => manage?.click());
+		expect(document.querySelector<HTMLTextAreaElement>('textarea[name="prompt-shortcut-prompt-0"]')?.value).toBe(
+			"Latest saved draft",
+		);
+	});
+
+	it("opens Diagnostics from Settings without saving or closing the Settings draft", async () => {
+		const onOpenDiagnostics = vi.fn();
+		const onOpenChange = vi.fn();
 		await act(async () =>
 			root.render(
 				<RuntimeSettingsDialog
 					open
 					projectId={null}
-					initialConfig={createSavedConfig({
-						promptShortcuts: [
-							{ label: "Implement", prompt: "Customized built-in" },
-							{ label: "Commit", prompt: "Preserve my commit prompt" },
-							{ label: "My custom prompt", prompt: "Preserve me" },
-						],
-						hiddenDefaultPromptShortcuts: ["Squash Merge"],
-					})}
+					initialConfig={savedConfig}
+					onOpenChange={onOpenChange}
+					onOpenDiagnostics={onOpenDiagnostics}
+				/>,
+			),
+		);
+		await navigateTo("Terminal & editor");
+		await act(async () => findSwitchByLabel(document.body, "Show generated worktrees")?.click());
+		await navigateTo("Diagnostics & AI setup");
+		const opener = findButtonByText(document.body, "Open Diagnostics");
+		await act(async () => opener?.click());
+		expect(onOpenDiagnostics).toHaveBeenCalledWith(opener);
+		expect(onOpenChange).not.toHaveBeenCalled();
+		expect(saveMock).not.toHaveBeenCalled();
+		expect(document.body.textContent).toContain("Unsaved changes: All projects");
+	});
+
+	it("restores global prompt defaults without a project only after confirmation and preserves custom prompts", async () => {
+		const onSaved = vi.fn();
+		fetchPromptConfigMock.mockResolvedValue(
+			createSavedConfig({
+				promptShortcuts: [
+					{ label: "Implement", prompt: "Customized built-in" },
+					{ label: "Commit", prompt: "Preserve my commit prompt" },
+					{ label: "My custom prompt", prompt: "Preserve me" },
+				],
+				hiddenDefaultPromptShortcuts: ["Squash Merge"],
+			}),
+		);
+		await act(async () =>
+			root.render(
+				<RuntimeSettingsDialog
+					open
+					projectId={null}
+					initialConfig={savedConfig}
 					onOpenChange={() => {}}
 					onSaved={onSaved}
 				/>,
@@ -942,17 +1118,15 @@ describe("RuntimeSettingsDialog", () => {
 	});
 
 	it("does not offer restoration for a retired built-in or a custom shortcut named Commit", async () => {
+		fetchPromptConfigMock.mockResolvedValue(
+			createSavedConfig({
+				hiddenDefaultPromptShortcuts: ["Commit"],
+				promptShortcuts: [{ label: "Commit", prompt: "My custom commit prompt" }],
+			}),
+		);
 		await act(async () =>
 			root.render(
-				<RuntimeSettingsDialog
-					open
-					projectId={null}
-					initialConfig={createSavedConfig({
-						hiddenDefaultPromptShortcuts: ["Commit"],
-						promptShortcuts: [{ label: "Commit", prompt: "My custom commit prompt" }],
-					})}
-					onOpenChange={() => {}}
-				/>,
+				<RuntimeSettingsDialog open projectId={null} initialConfig={savedConfig} onOpenChange={() => {}} />,
 			),
 		);
 		await navigateTo("Prompt shortcuts");
@@ -961,15 +1135,11 @@ describe("RuntimeSettingsDialog", () => {
 	});
 
 	it("keeps restoration errors actionable without closing the confirmation", async () => {
+		fetchPromptConfigMock.mockResolvedValue(createSavedConfig({ hiddenDefaultPromptShortcuts: ["Implement"] }));
 		restoreDefaultsMock.mockRejectedValueOnce(new Error("Disk is read-only"));
 		await act(async () =>
 			root.render(
-				<RuntimeSettingsDialog
-					open
-					projectId={null}
-					initialConfig={createSavedConfig({ hiddenDefaultPromptShortcuts: ["Implement"] })}
-					onOpenChange={() => {}}
-				/>,
+				<RuntimeSettingsDialog open projectId={null} initialConfig={savedConfig} onOpenChange={() => {}} />,
 			),
 		);
 		await navigateTo("Prompt shortcuts");
@@ -1317,6 +1487,11 @@ describe("RuntimeSettingsDialog", () => {
 		});
 
 		await navigateTo("Notifications");
+		expect(document.body.textContent).toContain("Only when Quarterdeck is in the background");
+		const eventLabel = document.querySelector('label[for="audible-notification-permission"]');
+		expect(eventLabel?.compareDocumentPosition(document.getElementById("audible-notification-permission")!)).toBe(
+			Node.DOCUMENT_POSITION_FOLLOWING,
+		);
 		// Master toggle — look for the "Notifications" heading and the switch.
 		expect(document.body.textContent).toContain("Notifications");
 		expect(document.body.textContent).toContain("Play sounds when tasks need attention");

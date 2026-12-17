@@ -413,6 +413,10 @@ describe("BoardCard", () => {
 			expect(controls?.querySelector('[aria-label="Restore task from trash"]')).toBeInstanceOf(HTMLButtonElement);
 			expect(Boolean(pin?.closest('[data-task-card-indicator="pin"]'))).toBe(pinned);
 			expect(Boolean(pin?.closest("[data-board-card-action-rail]"))).toBe(!pinned);
+			expect(pin?.classList.contains("kb-task-pin-action")).toBe(!pinned);
+			expect(pin?.querySelector(".lucide-pin")?.getAttribute("fill")).toBe(pinned ? "currentColor" : "none");
+			await act(async () => pin?.focus());
+			expect(document.activeElement).toBe(pin);
 			await act(async () => {
 				pin?.click();
 			});
@@ -1203,7 +1207,7 @@ describe("BoardCard", () => {
 			expect(onClick).not.toHaveBeenCalled();
 			expect(onDoubleClick).not.toHaveBeenCalled();
 			expect(footer?.getAttribute("title")).toContain("3 files +11 −4");
-			expect(footer?.getAttribute("title")).toContain("Running in shared checkout");
+			expect(footer?.getAttribute("title")).toContain("Will use project folder");
 			const status = footer?.querySelector("[data-task-status]");
 			expect(status?.querySelector("svg")).not.toBeNull();
 			await act(async () => {

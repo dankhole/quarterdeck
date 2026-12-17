@@ -24,15 +24,16 @@ export interface UseFileFinderResult {
 export function useFileFinder(options: {
 	projectId: string | null;
 	searchScope: WorkdirSearchScope;
+	initialQuery?: string;
 	onSelect: (filePath: string) => void;
 }): UseFileFinderResult {
-	const { projectId, searchScope, onSelect } = options;
+	const { projectId, searchScope, initialQuery = "", onSelect } = options;
 
 	const [truncated, setTruncated] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	const [query, setQuery] = useState("");
+	const [query, setQuery] = useState(initialQuery);
 	const [results, setResults] = useState<RuntimeWorkdirFileSearchMatch[]>([]);
-	const [isLoading, setIsLoading] = useState(false);
+	const [isLoading, setIsLoading] = useState(Boolean(initialQuery.trim() && projectId));
 	const [selectedIndex, setSelectedIndex] = useState(0);
 	const requestIdRef = useRef(0);
 	const trimmedQuery = query.trim();

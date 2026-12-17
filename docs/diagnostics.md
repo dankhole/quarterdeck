@@ -21,6 +21,8 @@ For commands and operator workflow, see [Unified diagnostics](../DEVELOPMENT.md#
 
 ## Operator entry points
 
+In the desktop app, open **Help → Diagnostics…** or **Settings → Diagnostics & AI setup → Open Diagnostics**. The Settings view returns to the same draft when closed. In the workspace, Diagnostics opens below a visible terminal to preserve columns. **Expand** gives the timeline more height. **Dock right** is available when there is enough width; it narrows the terminal, and some agents cannot redraw earlier output to fit.
+
 Start an investigation with the CLI:
 
 ```text

@@ -49,8 +49,8 @@ vi.mock("@/components/git/history/git-commit-list-panel", () => ({
 }));
 
 vi.mock("@/components/git/history/git-commit-diff-panel", () => ({
-	GitCommitDiffPanel: ({ headerContent }: { headerContent?: ReactNode }) => (
-		<div data-testid="git-commit-diff-panel">{headerContent}</div>
+	GitCommitDiffPanel: ({ renderHeader }: { renderHeader?: (fileTreeToggle: ReactNode) => ReactNode }) => (
+		<div data-testid="git-commit-diff-panel">{renderHeader?.(<span>Changed files control</span>)}</div>
 	),
 }));
 
@@ -211,6 +211,7 @@ describe("GitHistoryView", () => {
 		const panes = container.querySelector('[data-testid="git-history-commit-panes"]');
 		expect(list?.parentElement).toBe(panes);
 		expect(diff?.parentElement).toBe(panes);
+		expect(diff?.textContent).toBe("Working Copy ChangesChanged files control");
 		expect(panes?.classList.contains("@max-[881px]/git-history:flex-col")).toBe(true);
 		expect(list?.nextElementSibling?.classList.contains("@max-[881px]/git-history:hidden")).toBe(true);
 	});
@@ -239,9 +240,9 @@ describe("GitHistoryView", () => {
 				/>,
 			),
 		);
-		expect(container.querySelector("button[data-group-folders]")?.getAttribute("data-group-folders")).toBe(
-			String(groupBranchesByFolder),
-		);
+		const landingPicker = container.querySelector("button[data-group-folders]");
+		expect(landingPicker?.getAttribute("data-group-folders")).toBe(String(groupBranchesByFolder));
+		expect(landingPicker?.parentElement?.nextElementSibling?.textContent).toBe("Changed files control");
 	});
 
 	it.each([null, { taskId: "task-a", baseRef: "main" }])(

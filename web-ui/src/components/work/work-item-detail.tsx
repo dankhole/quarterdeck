@@ -17,6 +17,7 @@ import { addWorkNoiseRule, getWorkApi, isWorkConflict } from "@/hooks/work/work-
 import type { WorkTaskTarget } from "@/hooks/work/work-task-handoff";
 import type { LinkedWorkTaskLabel } from "@/hooks/work/work-task-label";
 import { canEditWorkAction, WorkActionApproval, WorkActionEditor, WorkActionSummary } from "./work-actions";
+import { WorkFeedbackMenu } from "./work-feedback-menu";
 import { WorkItemControlDialog, type WorkItemPanel, type WorkMuteOption } from "./work-item-control-dialog";
 import { WorkItemSource } from "./work-item-source";
 import { isClosedPullRequest } from "./work-pull-request";
@@ -82,6 +83,7 @@ type Panel = WorkItemPanel | "link";
 export function WorkItemDetail({
 	detail,
 	profile,
+	paused,
 	prioritizeOwnBlocker,
 	projects,
 	currentProjectId,
@@ -90,6 +92,7 @@ export function WorkItemDetail({
 	onOpenTask,
 	onOpenItem,
 	onSelectProject,
+	onOpenProfileSettings,
 	taskLabel,
 	registerKeys,
 	onInteract,
@@ -98,6 +101,7 @@ export function WorkItemDetail({
 }: {
 	detail: WorkItemDetailResponse;
 	profile: WorkProfileResponse | null;
+	paused: boolean;
 	prioritizeOwnBlocker?: boolean;
 	projects: readonly RuntimeProjectSummary[];
 	currentProjectId: string | null;
@@ -106,6 +110,7 @@ export function WorkItemDetail({
 	onOpenTask: (target: WorkTaskTarget) => void;
 	onOpenItem: (itemId: string) => void;
 	onSelectProject: (projectId: string) => void;
+	onOpenProfileSettings: () => void;
 	startRequested?: boolean;
 	onStartRequestConsumed?: () => void;
 	taskLabel: (target: WorkTaskTarget) => LinkedWorkTaskLabel | null;
@@ -128,18 +133,41 @@ export function WorkItemDetail({
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [notice, setNotice] = useState<string | null>(null);
+	const [noteFeedback, setNoteFeedback] = useState<{ suggestionId: string; message: string; failed: boolean } | null>(
+		null,
+	);
 	const [created, setCreated] = useState<WorkTaskTarget | null>(null);
 	const sourceAnchor = useRef<HTMLDivElement>(null);
 	const busyRef = useRef(false);
 	const comment = defaultComment(item);
 	const closedPr = isClosedPullRequest(item);
 	const options = muteOptions(item);
-	const paused = profile?.profile.paused === true;
-	const enabled = (feature: WorkSuggestionFeature) => profile?.profile.ai.features[feature]?.mode !== "off" && !paused;
-	const hasActionControls = !!comment || hasProviderActions(item);
-	const meeting = item.facet.source === "outlook" && item.facet.entity === "event";
+	const enabled = (feature: WorkSuggestionFeature) =>
+		!paused && !closedPr && !!profile && profile.profile.ai.features[feature].mode !== "off";
+	const canPropose = !paused && !closedPr && (!!comment || hasProviderActions(item));
+	const approveBlockedReason = closedPr
+		? "This pull request is closed. Its proposals can’t be approved."
+		: paused
+			? "Resume this profile in Work settings before approving."
+			: undefined;
+	const itemFeatures: WorkSuggestionFeature[] = ["summary", "suggested_task"];
+	const facet = item.facet;
+	if (facet.source === "outlook" && facet.entity === "event" && !item.sourceClosed) itemFeatures.push("meeting_prep");
+	if (facet.source === "pull_request" && !closedPr) itemFeatures.push("pr_review", "reply_draft");
+	if (facet.source === "slack") {
+		itemFeatures.push("reply_draft");
+		if (facet.latestFromMe) itemFeatures.push("waiting_detection");
+	}
+	const availableFeatures = itemFeatures.filter(enabled);
+	const canAskFollowUp = enabled("follow_up");
+	const panelBlockedReason =
+		closedPr && panel === "ask"
+			? "This pull request is closed. New AI notes are unavailable."
+			: paused && (panel === "ask" || panel === "task")
+				? "Resume this profile in Work settings before continuing."
+				: undefined;
 
-	async function run(action: () => Promise<unknown>, success?: string) {
+	async function run(action: () => Promise<unknown>, reportError: (message: string) => void = setError) {
 		if (busyRef.current) return;
 		busyRef.current = true;
 		setBusy(true);
@@ -147,9 +175,8 @@ export function WorkItemDetail({
 		setNotice(null);
 		try {
 			await action();
-			if (success) setNotice(success);
 		} catch (cause) {
-			setError(
+			reportError(
 				isWorkConflict(cause)
 					? "This item or profile changed. Reloading it now; review the latest version and try again."
 					: cause instanceof Error
@@ -171,6 +198,7 @@ export function WorkItemDetail({
 	const updateState = (state: WorkItemState) =>
 		run(() => getWorkApi().updateItemState.mutate({ itemId: item.id, state, expectedUpdatedAt: item.updatedAt }));
 	const startTask = () => {
+		if (paused) return;
 		const routedTemplate =
 			item.facet.source === "jira"
 				? profile?.profile.watch.jira.routes.find(
@@ -204,6 +232,7 @@ export function WorkItemDetail({
 					snooze();
 					return true;
 				case "t":
+					if (paused) return false;
 					startTask();
 					return true;
 				case "o": {
@@ -226,16 +255,99 @@ export function WorkItemDetail({
 			feature,
 			question: questionText,
 		});
-	const feedback = (kind: "not_useful" | "should_have_shown", suggestionId: string | null = null) =>
-		run(async () => {
-			const response = await getWorkApi().feedback.mutate({ itemId: item.id, kind, suggestionId, note: null });
-			const rule = response.proposedRule;
-			setNotice(
-				rule
+	const feedback = (kind: "not_useful" | "should_have_shown", suggestionId: string | null = null) => {
+		// Feedback is selected in a portal, outside the detail's click-to-acknowledge boundary.
+		onInteract();
+		void run(
+			async () => {
+				setNoteFeedback(null);
+				const response = await getWorkApi().feedback.mutate({ itemId: item.id, kind, suggestionId, note: null });
+				const rule = response.proposedRule;
+				const message = rule
 					? `${response.message} Suggested rule: ${rule.note ?? rule.value}. No rule was applied.`
-					: response.message,
-			);
-		});
+					: response.message;
+				if (suggestionId) setNoteFeedback({ suggestionId, message, failed: false });
+				else setNotice(message);
+			},
+			suggestionId ? (message) => setNoteFeedback({ suggestionId, message, failed: true }) : undefined,
+		);
+	};
+
+	const itemControls = (
+		<section aria-label="Item controls" className="space-y-2">
+			<div className="flex flex-wrap items-center gap-2">
+				<Button variant="primary" size="sm" disabled={paused || busy} onClick={startTask}>
+					Start task
+				</Button>
+				<Button size="sm" className={topBarControlFillClass} onClick={() => open("link")}>
+					Link to task
+				</Button>
+				{canPropose && (
+					<>
+						{comment && (
+							<Button size="sm" className={topBarControlFillClass} onClick={() => setEdit({ payload: comment })}>
+								{item.source === "slack" ? "Propose reply" : "Propose comment"}
+							</Button>
+						)}
+						<WorkSourceActions
+							item={item}
+							onEdit={(payload) => setEdit({ payload })}
+							onPropose={async (payload) => {
+								await getWorkApi().proposeAction.mutate({ itemId: item.id, payload, suggestionId: null });
+								changed();
+							}}
+						/>
+					</>
+				)}
+				{item.state !== "done" && (
+					<Button size="sm" variant="ghost" disabled={busy} onClick={snooze}>
+						Snooze
+					</Button>
+				)}
+				<Button
+					size="sm"
+					variant="ghost"
+					disabled={busy}
+					onClick={() => {
+						void updateState(["done", "hidden", "snoozed"].includes(item.state) ? "needs_you" : "done");
+					}}
+				>
+					{item.state === "hidden"
+						? "Show item"
+						: item.state === "snoozed"
+							? "Unsnooze"
+							: item.state === "done"
+								? "Reopen"
+								: "Done"}
+				</Button>
+				<Button size="sm" variant="ghost" disabled={busy} onClick={() => open("mute", "item")}>
+					Mute…
+				</Button>
+				<WorkFeedbackMenu
+					label="Feedback"
+					busy={busy}
+					onNotUseful={() => feedback("not_useful")}
+					onShouldHaveShown={() => feedback("should_have_shown")}
+				/>
+			</div>
+			{(error || notice || created) && (
+				<p
+					role={error ? "alert" : "status"}
+					className={error ? "text-readable-status-orange" : "text-text-secondary"}
+				>
+					{error ?? notice ?? "Task created."}
+					{created && (
+						<>
+							{" "}
+							<Button size="sm" variant="ghost" onClick={() => onOpenTask(created)}>
+								Open created task
+							</Button>
+						</>
+					)}
+				</p>
+			)}
+		</section>
+	);
 
 	return (
 		<article
@@ -252,120 +364,92 @@ export function WorkItemDetail({
 				prioritizeOwnBlocker={prioritizeOwnBlocker}
 				sourceAnchor={sourceAnchor}
 				onOpenItem={onOpenItem}
-				controls={
-					<div className="flex flex-wrap gap-2">
-						<Button variant="primary" size="sm" disabled={busy} onClick={startTask}>
-							Start task
-						</Button>
-						{hasActionControls && !paused && (
-							<>
-								{comment && (
-									<Button
-										size="sm"
-										className={topBarControlFillClass}
-										onClick={() => setEdit({ payload: comment })}
-									>
-										{item.source === "slack" ? "Propose reply" : "Propose comment"}
-									</Button>
-								)}
-								<WorkSourceActions
-									item={item}
-									onEdit={(payload) => setEdit({ payload })}
-									onPropose={async (payload) => {
-										await getWorkApi().proposeAction.mutate({ itemId: item.id, payload, suggestionId: null });
-										changed();
-									}}
-								/>
-							</>
-						)}
-					</div>
-				}
+				controls={itemControls}
 			/>
-			<section aria-label="AI notes" className="space-y-2">
-				<h3 className="font-semibold">AI notes</h3>
-				<div className="flex flex-wrap gap-2">
-					{(
-						[
-							"summary",
-							"suggested_task",
-							...(meeting && !item.sourceClosed ? ["meeting_prep"] : []),
-							...(item.source === "pull_request" && !closedPr
-								? ["pr_review", "reply_draft"]
-								: item.source === "slack"
-									? [
-											"reply_draft",
-											...(item.facet.source === "slack" && item.facet.latestFromMe
-												? ["waiting_detection"]
-												: []),
-										]
-									: []),
-						] as WorkSuggestionFeature[]
-					)
-						.filter(enabled)
-						.map((feature) => (
-							<Button
-								key={feature}
-								size="sm"
-								variant="ghost"
-								disabled={
-									busy ||
-									suggestions.some(
-										(suggestion) =>
-											suggestion.feature === feature &&
-											(suggestion.status === "queued" || suggestion.status === "running"),
-									)
-								}
-								onClick={() => {
-									void run(() => requestSuggestion(feature));
-								}}
-							>
-								{feature === "summary"
-									? "Summarize"
-									: feature === "reply_draft"
-										? "Draft reply"
-										: feature === "meeting_prep"
-											? "Prepare for meeting"
-											: SUGGESTION_LABEL[feature]}
-							</Button>
-						))}
-				</div>
-				{suggestions.map((suggestion) => (
-					<WorkSuggestionCard
-						key={suggestion.id}
-						suggestion={suggestion}
-						item={item}
-						onDraftReply={
-							comment && !paused && !closedPr
-								? (text, suggestionId) => {
-										const payload = defaultComment(item, text);
-										if (payload) setEdit({ payload, suggestionId });
+			{(availableFeatures.length > 0 || canAskFollowUp || suggestions.length > 0) && (
+				<section aria-label="AI notes" className="space-y-2">
+					<h3 className="font-semibold">AI notes</h3>
+					{(availableFeatures.length > 0 || canAskFollowUp) && (
+						<div className="flex flex-wrap gap-2">
+							{availableFeatures.map((feature) => (
+								<Button
+									key={feature}
+									size="sm"
+									variant="ghost"
+									disabled={
+										busy ||
+										suggestions.some(
+											(suggestion) =>
+												suggestion.feature === feature &&
+												(suggestion.status === "queued" || suggestion.status === "running"),
+										)
 									}
-								: undefined
-						}
-						onProposeFinding={
-							comment?.kind === "pr_comment" &&
-							item.facet.source === "pull_request" &&
-							item.facet.headCommit &&
-							!paused &&
-							!closedPr
-								? (finding, suggestionId) => {
-										if (item.facet.source !== "pull_request") return;
-										setEdit({
-											suggestionId,
-											payload: {
-												...comment,
-												text: `${finding.title}\n\n${finding.body}`,
-												path: finding.path && finding.line ? finding.path : null,
-												line: finding.path && finding.line ? finding.line : null,
-												commit: finding.path && finding.line ? item.facet.headCommit : null,
-											},
-										});
-									}
-								: undefined
-						}
-						controls={
-							<>
-								{(suggestion.status === "queued" || suggestion.status === "running") && (
+									onClick={() => {
+										void run(() => requestSuggestion(feature));
+									}}
+								>
+									{feature === "summary"
+										? "Summarize"
+										: feature === "reply_draft"
+											? "Draft reply"
+											: feature === "meeting_prep"
+												? "Prepare for meeting"
+												: SUGGESTION_LABEL[feature]}
+								</Button>
+							))}
+							{canAskFollowUp && (
+								<Button size="sm" variant="ghost" disabled={busy} onClick={() => open("ask")}>
+									Ask a follow-up
+								</Button>
+							)}
+						</div>
+					)}
+					{suggestions.map((suggestion) => (
+						<WorkSuggestionCard
+							key={suggestion.id}
+							suggestion={suggestion}
+							item={item}
+							controlResult={
+								noteFeedback?.suggestionId === suggestion.id ? (
+									<p
+										role={noteFeedback.failed ? "alert" : "status"}
+										className={noteFeedback.failed ? "text-readable-status-orange" : "text-text-secondary"}
+									>
+										{noteFeedback.message}
+									</p>
+								) : undefined
+							}
+							onDraftReply={
+								comment && !paused && !closedPr
+									? (text, suggestionId) => {
+											const payload = defaultComment(item, text);
+											if (payload) setEdit({ payload, suggestionId });
+										}
+									: undefined
+							}
+							onProposeFinding={
+								comment?.kind === "pr_comment" &&
+								item.facet.source === "pull_request" &&
+								item.facet.headCommit &&
+								!closedPr &&
+								!paused
+									? (finding, suggestionId) => {
+											if (item.facet.source !== "pull_request") return;
+											setEdit({
+												suggestionId,
+												payload: {
+													...comment,
+													text: `${finding.title}\n\n${finding.body}`,
+													path: finding.path && finding.line ? finding.path : null,
+													line: finding.path && finding.line ? finding.line : null,
+													commit: finding.path && finding.line ? item.facet.headCommit : null,
+												},
+											});
+										}
+									: undefined
+							}
+							controls={
+								suggestion.status === "queued" || suggestion.status === "running" ? (
 									<Button
 										size="sm"
 										disabled={busy}
@@ -375,8 +459,7 @@ export function WorkItemDetail({
 									>
 										Cancel run
 									</Button>
-								)}
-								{suggestion.status === "failed" && enabled(suggestion.feature) && (
+								) : suggestion.status === "failed" && enabled(suggestion.feature) ? (
 									<Button
 										size="sm"
 										disabled={busy}
@@ -388,24 +471,18 @@ export function WorkItemDetail({
 									>
 										Retry
 									</Button>
-								)}
-								{suggestion.status === "succeeded" && (
-									<Button
-										variant="ghost"
-										size="sm"
-										disabled={busy}
-										onClick={() => {
-											void feedback("not_useful", suggestion.id);
-										}}
-									>
-										Not useful
-									</Button>
-								)}
-							</>
-						}
-					/>
-				))}
-			</section>
+								) : suggestion.status === "succeeded" ? (
+									<WorkFeedbackMenu
+										label={`Feedback on ${SUGGESTION_LABEL[suggestion.feature]}`}
+										busy={busy}
+										onNotUseful={() => feedback("not_useful", suggestion.id)}
+									/>
+								) : undefined
+							}
+						/>
+					))}
+				</section>
+			)}
 			{actions.length > 0 && (
 				<section aria-label="Proposed actions" className="space-y-2">
 					<h3 className="font-semibold">Actions</h3>
@@ -414,10 +491,12 @@ export function WorkItemDetail({
 							<WorkActionSummary action={action} />
 							{action.status === "proposed" && (
 								<div className="flex flex-wrap gap-2">
-									<Button size="sm" disabled={paused || busy} onClick={() => setReview(action)}>
-										Review and approve
-									</Button>
-									{canEditWorkAction(action.payload) && (
+									{!closedPr && (
+										<Button size="sm" disabled={paused || busy} onClick={() => setReview(action)}>
+											Review and approve
+										</Button>
+									)}
+									{!closedPr && canEditWorkAction(action.payload) && (
 										<Button
 											size="sm"
 											variant="ghost"
@@ -514,92 +593,12 @@ export function WorkItemDetail({
 					})}
 				</section>
 			)}
-			<section aria-label="Item controls" className="space-y-3 border-t border-border pt-3">
-				<div className="flex flex-wrap gap-2">
-					<Button size="sm" className={topBarControlFillClass} onClick={() => open("link")}>
-						Link to task
-					</Button>
-					{enabled("follow_up") && (
-						<Button size="sm" className={topBarControlFillClass} onClick={() => open("ask")}>
-							Ask a follow-up
-						</Button>
-					)}
-					{item.state !== "done" && (
-						<Button size="sm" className={topBarControlFillClass} disabled={busy} onClick={snooze}>
-							Snooze
-						</Button>
-					)}
-					{item.state === "done" || item.state === "hidden" || item.state === "snoozed" ? (
-						<Button
-							size="sm"
-							className={topBarControlFillClass}
-							disabled={busy}
-							onClick={() => {
-								void updateState("needs_you");
-							}}
-						>
-							{item.state === "hidden" ? "Show item" : item.state === "snoozed" ? "Unsnooze" : "Reopen"}
-						</Button>
-					) : (
-						<Button
-							size="sm"
-							className={topBarControlFillClass}
-							disabled={busy}
-							onClick={() => {
-								void updateState("done");
-							}}
-						>
-							Done
-						</Button>
-					)}
-					<Button size="sm" variant="ghost" disabled={busy} onClick={() => open("mute", "item")}>
-						Mute…
-					</Button>
-				</div>
-				<div className="flex flex-wrap gap-2">
-					<Button
-						size="sm"
-						variant="ghost"
-						disabled={busy}
-						onClick={() => {
-							void feedback("not_useful");
-						}}
-					>
-						Not useful
-					</Button>
-					<Button
-						size="sm"
-						variant="ghost"
-						disabled={busy}
-						onClick={() => {
-							void feedback("should_have_shown");
-						}}
-					>
-						Should have shown
-					</Button>
-				</div>
-				{(error || notice || created) && (
-					<p
-						role={error ? "alert" : "status"}
-						className={error ? "text-readable-status-orange" : "text-text-secondary"}
-					>
-						{error ?? notice ?? "Task created."}
-						{created && (
-							<>
-								{" "}
-								<Button size="sm" variant="ghost" onClick={() => onOpenTask(created)}>
-									Open created task
-								</Button>
-							</>
-						)}
-					</p>
-				)}
-			</section>
 			{review && (
 				<WorkActionApproval
 					reviewed={review}
 					current={actions.find(({ id }) => id === review.id)}
 					item={item}
+					blockedReason={approveBlockedReason}
 					onClose={() => setReview(null)}
 					onRefreshItem={refreshItem}
 					onApprove={async (input) => {
@@ -611,6 +610,13 @@ export function WorkItemDetail({
 			{edit && (
 				<WorkActionEditor
 					payload={edit.payload}
+					blockedReason={
+						closedPr
+							? "This pull request is closed. Its proposals can’t be saved."
+							: paused && edit.actionId === undefined
+								? "Resume this profile in Work settings before saving a new proposal."
+								: undefined
+					}
 					onClose={() => setEdit(null)}
 					onSave={async (payload) => {
 						if (edit.actionId !== undefined) {
@@ -641,6 +647,8 @@ export function WorkItemDetail({
 				<WorkStartTaskDialog
 					draft={draft}
 					isPullRequest={item.source === "pull_request"}
+					paused={paused}
+					onOpenProfileSettings={onOpenProfileSettings}
 					projects={projects}
 					currentProjectId={currentProjectId}
 					onSelectProject={onSelectProject}
@@ -674,8 +682,10 @@ export function WorkItemDetail({
 					setQuestion={setQuestion}
 					options={profile ? options : []}
 					error={error}
+					blockedReason={panelBlockedReason}
 					onClose={() => setPanel(null)}
 					onConfirm={() => {
+						if (panelBlockedReason) return;
 						if (panel === "task") {
 							void buildDraft(option || null);
 							return;

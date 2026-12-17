@@ -14,6 +14,7 @@ import { TypedConfirmation } from "./typed-confirmation";
 interface ProfileSettingsPanelProps {
 	state: WorkStateResponse;
 	setState: (state: WorkStateResponse) => void;
+	initialProfileId?: string;
 	projects: readonly SettingsProject[];
 	agentContext: AgentPickerContext;
 	disabled: boolean;
@@ -25,15 +26,22 @@ type DialogState =
 	| { kind: "delete_profile"; id: string; name: string }
 	| { kind: "delete_all" };
 
+function defaultProfileId(state: WorkStateResponse): string | null {
+	return state.profiles.find(({ id }) => id === state.activeProfileId)?.id ?? state.profiles[0]?.id ?? null;
+}
+
 export function ProfileSettingsPanel({
 	state,
 	setState,
+	initialProfileId,
 	projects,
 	agentContext,
 	disabled,
 	onDirtyChange,
 }: ProfileSettingsPanelProps) {
-	const [editingId, setEditingId] = useState<string | null>(null);
+	// A notification can open a profile that isn't active. Pin the editor to the
+	// requested ID even if the profile list changes or the profile read fails.
+	const [profileId, setProfileId] = useState(() => initialProfileId ?? defaultProfileId(state));
 	const [dialog, setDialog] = useState<DialogState | null>(null);
 	const [dirty, setDirty] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -47,11 +55,17 @@ export function ProfileSettingsPanel({
 		},
 		[onDirtyChange],
 	);
-	const current =
-		state.profiles.find((profile) => profile.id === editingId) ??
-		state.profiles.find((profile) => profile.id === state.activeProfileId) ??
-		state.profiles[0];
-	const profileId = current?.id ?? null;
+	// An unscoped open can see an empty cached list while the current list loads.
+	// Once a profile is selected, don't follow later changes to the active profile.
+	const loadedDefaultId = profileId === null ? defaultProfileId(state) : null;
+	if (loadedDefaultId !== null) setProfileId(loadedDefaultId);
+
+	const profileInList = state.profiles.some(({ id }) => id === profileId);
+	const profileChoices = state.profiles.map(({ id, name }) => ({ value: id, label: name }));
+	if (!profileInList) {
+		profileChoices.unshift({ value: profileId ?? "", label: profileId ? "Selected profile" : "Choose a profile" });
+	}
+	const showProfilePicker = state.profiles.length > 1 || (!profileInList && state.profiles.length > 0);
 	const unavailable = disabled || busy;
 	const closeDialog = () => setDialog(null);
 	const create = async (name: string, template: WorkProfileTemplate | null) => {
@@ -61,7 +75,7 @@ export function ProfileSettingsPanel({
 			setNotice(null);
 			try {
 				const { profile } = await workSettingsQueries.create(name, template);
-				setEditingId(profile.id);
+				setProfileId(profile.id);
 				closeDialog();
 				created = true;
 			} catch {
@@ -89,12 +103,14 @@ export function ProfileSettingsPanel({
 				if (dialog?.kind === "delete_all" && confirmation === "DELETE") {
 					await workSettingsQueries.deleteAll();
 					setState({ ...state, profiles: [], activeProfileId: null });
+					setProfileId(null);
 					setNotice("All Work data was deleted.");
 				} else if (dialog?.kind === "delete_profile" && confirmation === dialog.name) {
-					setState(await workSettingsQueries.deleteProfile(dialog.id, confirmation));
+					const next = await workSettingsQueries.deleteProfile(dialog.id, confirmation);
+					setState(next);
+					setProfileId(defaultProfileId(next));
 					setNotice("Work profile deleted.");
 				} else return;
-				setEditingId(null);
 				removed = true;
 			} catch {
 				// Keep the dialog and typed phrase so the user can retry.
@@ -109,17 +125,17 @@ export function ProfileSettingsPanel({
 				<h3 id="work-profiles-heading" className="m-0 text-sm font-semibold text-text-primary">
 					Profiles
 				</h3>
-				{!profileId ? (
+				{state.profiles.length === 0 ? (
 					<p className={helpText}>Create or import a profile to connect your accounts and choose what to watch.</p>
 				) : null}
-				{profileId && state.profiles.length > 1 ? (
+				{showProfilePicker ? (
 					<SelectField
 						label="Profile to edit"
 						disabled={unavailable || dirty}
-						value={profileId}
-						choices={state.profiles.map(({ id, name }) => ({ value: id, label: name }))}
+						value={profileId ?? ""}
+						choices={profileChoices}
 						onChange={(id) => {
-							setEditingId(id);
+							setProfileId(id || null);
 							setError(null);
 							setNotice(null);
 						}}

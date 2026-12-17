@@ -16,7 +16,7 @@ On macOS, by default the main window puts its red, yellow, and green buttons in 
 
 ### Task usage
 
-Open a task and choose **More toolbar actions (…) → Usage**. Usage is informational: opening the panel or refreshing it does not change the task or its agent status.
+Open a task and choose **More toolbar actions (…) → Usage**. Usage replaces the menu until you go back or press Escape. Opening it or refreshing it does not change the task or its agent status.
 
 - **Pi context** shows tokens in the current model's context window, not lifetime token consumption. After compaction or a model change, the number can be unknown until Pi has a current reading. **Pi session tokens** are partial input and output totals from saved foreground assistant messages. Worker, cache, compaction, and summary tokens are excluded. If a Pi task was already running before the update, restart its chat to load the new usage integration.
 - **Codex CLI account quota** is account-wide, not a task allowance. Select **Show and refresh account quota** to check the signed-in Codex CLI profile used by this launch. Closing the panel turns refresh off. Quarterdeck only shows windows returned by Codex; unsupported sign-in, missing readings, or an unverifiable launch profile do not count as zero usage.
@@ -78,6 +78,8 @@ Installation and launch policy:
 
 Before upgrading a browser installation, save unsaved files and drafts in the old browser profile and stop the old runtime. Remove `QUARTERDECK_INSTALL_MODE=browser` from shell configuration and install commands, then run `npm install -g quarterdeck@latest`. Old `.quarterdeck-install-mode.json` files are left untouched but ignored; they no longer opt out of desktop. A legacy `QUARTERDECK_INSTALL_MODE=browser` value warns and is ignored rather than selecting an alternative mode. Projects, tasks, settings and provider resume identities remain in the canonical state home; do not remove that directory. Browser-profile-only unsaved data is not automatically transferred into Electron. Close old Quarterdeck tabs after saving; if a cached offline page keeps refreshing, clear that site's data to unregister the retired service worker. Linux and standalone headless users must move to a supported graphical host to use the product.
 
+Before upgrading, back up `ui-preferences.json` in the state home if you may need to roll back. To downgrade to a runtime before protocol 19, quit Quarterdeck and stop the runtime first. Restore a compatible backup of that file or, after making a copy, remove only its top-level `projectShortcutIds` field. Older versions reject that field even when both the app and runtime have been downgraded. Removing it clears remembered command choices, not the commands themselves.
+
 Before downgrading to a runtime that predates saved review Seen marks, quit Quarterdeck and stop the runtime. Remove only the `inboxSeenReviews` field from `ui-preferences.json` in the state home, or restore a pre-upgrade backup of that file. Older runtimes reject the field; removing it clears Seen marks without changing tasks or sessions.
 
 If lifecycle scripts are disabled, the hook cannot install the app. `quarterdeck desktop status` is read-only; `quarterdeck desktop install` explicitly installs or repairs the pair. A missing/mismatched app blocks launch until repaired.
@@ -111,7 +113,7 @@ Update details show the installed and available versions, the owning prefix, and
 
 ## Shared settings and preferences
 
-Desktop windows using the same canonical state home share global settings, project settings, project organization, boards, and session history. Shared UI preferences also belong to that runtime: onboarding and tips, saved panel sizes, editor wrap/preview, Git comparison options, preferred application, and remembered task/prompt choices are stored in `ui-preferences.json`. Settings changes notify connected clients; reconnecting or returning to a window refreshes its settings.
+Desktop windows using the same canonical state home share global settings, project settings, project organization, boards, and session history. Shared UI preferences also belong to that runtime: onboarding and tips, saved panel sizes, editor wrap/preview, Git comparison options, preferred application, per-project default command IDs, and remembered task/prompt choices are stored in `ui-preferences.json`. Settings changes notify connected clients; reconnecting or returning to a window refreshes its settings.
 
 On the first upgraded visit, valid preferences already present in the desktop profile seed only missing shared values. Existing runtime-owned shared values and explicit resets win. Browser-profile-only values are not automatically imported into Electron; save or synchronize desired preferences through the old version before upgrading, then adjust remaining choices normally. A fresh profile does not publish defaults during startup. Preference loading and save failures are visible rather than silently replacing shared values.
 

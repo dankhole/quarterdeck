@@ -1,6 +1,6 @@
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Ellipsis, GripVertical } from "lucide-react";
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import type { ButtonHTMLAttributes, ReactNode, Ref } from "react";
 import { useEffect, useId, useRef, useState } from "react";
 import { ProjectModeDialog } from "@/components/app/project-mode-dialog";
 import { ProjectNavigationActivity } from "@/components/app/project-navigation-activity";
@@ -16,6 +16,8 @@ import { useClassicStyle } from "@/theme/classic-style";
 import { formatPathForDisplay } from "@/utils/path-display";
 
 const PRELOAD_HOVER_DELAY_MS = 150;
+const PROJECT_ACTION_REVEAL =
+	"pointer-events-none opacity-0 group-hover/project-row:pointer-events-auto group-hover/project-row:opacity-100 group-focus-within/project-row:pointer-events-auto group-focus-within/project-row:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100";
 
 export function ProjectRow({
 	project,
@@ -26,6 +28,7 @@ export function ProjectRow({
 	unreadReviewCount = 0,
 	dragDisabled = false,
 	dragHandleProps,
+	dragHandleRef,
 	isDragging = false,
 	onSelect,
 	onPreload,
@@ -42,6 +45,7 @@ export function ProjectRow({
 	unreadReviewCount?: number;
 	dragDisabled?: boolean;
 	dragHandleProps?: ButtonHTMLAttributes<HTMLButtonElement> | null;
+	dragHandleRef?: Ref<HTMLButtonElement>;
 	groupActions?: ReactNode;
 	management?: ProjectManagementMenuActions | null;
 	actionsDisabled?: boolean;
@@ -107,22 +111,6 @@ export function ProjectRow({
 				)}
 			>
 				<button
-					type="button"
-					aria-label={`Drag ${project.name}`}
-					title={`Drag ${project.name}`}
-					{...dragHandleProps}
-					disabled={dragDisabled}
-					className={cn(
-						"kb-project-row-grip absolute top-1/2 right-[27px] z-10 grid size-6 -translate-y-1/2 cursor-grab touch-none place-items-center rounded-md opacity-0 transition-opacity focus-visible:outline-2 focus-visible:outline-current disabled:cursor-default motion-reduce:transition-none",
-						"pointer-events-none group-hover/project-row:pointer-events-auto group-hover/project-row:opacity-100 group-focus-within/project-row:pointer-events-auto group-focus-within/project-row:opacity-100",
-						"text-text-secondary hover:text-text-primary",
-						isDragging && "cursor-grabbing opacity-100",
-					)}
-					onClick={(event) => event.stopPropagation()}
-				>
-					<GripVertical size={14} />
-				</button>
-				<button
 					title={`${project.name} — ${project.path}`}
 					type="button"
 					onClick={() => onSelect(project.id)}
@@ -131,13 +119,18 @@ export function ProjectRow({
 					aria-label={`Open ${project.name}`}
 					aria-describedby={`${isUnavailable ? `${availabilityId} ` : ""}${activityId} ${locationId}`}
 					className={cn(
-						"flex min-h-9 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-[inherit] py-1.5 pr-2 pl-3 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-(--project-row-focus)",
-						"group-hover/project-row:pr-14 group-focus-within/project-row:pr-14 group-hover/project-row:[&>[role=group]]:sr-only group-focus-within/project-row:[&>[role=group]]:sr-only",
-						isMenuOpen && "pr-14 [&>[role=group]]:sr-only",
+						"flex min-h-9 min-w-0 flex-1 cursor-pointer items-center gap-1 rounded-[inherit] py-1.5 pl-2 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-(--project-row-focus)",
+						// Classic pins the controls up top, so its lower badges can use the whole row.
+						!classic && "pr-[51px]",
 					)}
 				>
 					<span className="min-w-0 flex-1">
-						<span className="kb-project-row-name block truncate text-[13.5px] leading-[20px] font-medium text-text-primary">
+						<span
+							className={cn(
+								"kb-project-row-name block truncate text-[13.5px] leading-[20px] font-medium text-text-primary",
+								classic && "mr-[45px]",
+							)}
+						>
 							{classic && showStatusIcons && needsInputCount > 0 && (
 								<span className="kb-classic-project-input-dot" aria-hidden="true" />
 							)}
@@ -147,7 +140,12 @@ export function ProjectRow({
 							) : null}
 						</span>
 						{showProjectLocation && (
-							<span className="kb-project-row-path kb-meta-text block truncate font-mono text-[11px] leading-[16px]">
+							<span
+								className={cn(
+									"kb-project-row-path kb-meta-text block truncate font-mono text-[11px] leading-[16px]",
+									classic && "mr-[45px]",
+								)}
+							>
 								{formatPathForDisplay(project.path)}
 							</span>
 						)}
@@ -163,12 +161,25 @@ export function ProjectRow({
 					</span>
 					{!activityBelow && activity}
 				</button>
+				<button
+					ref={dragHandleRef}
+					type="button"
+					aria-label={`Drag ${project.name}`}
+					title={`Drag ${project.name}`}
+					{...dragHandleProps}
+					disabled={dragDisabled}
+					className={cn(
+						"kb-project-row-grip absolute top-1/2 right-[27px] z-10 grid size-6 -translate-y-1/2 cursor-grab touch-none place-items-center rounded-md text-text-secondary transition-opacity hover:text-text-primary focus-visible:outline-2 focus-visible:outline-current disabled:cursor-default motion-reduce:transition-none",
+						isDragging ? "cursor-grabbing opacity-100" : PROJECT_ACTION_REVEAL,
+					)}
+					onClick={(event) => event.stopPropagation()}
+				>
+					<GripVertical size={14} aria-hidden="true" />
+				</button>
 				<div
 					className={cn(
 						"kb-project-row-menu absolute top-1/2 right-[3px] z-10 -translate-y-1/2",
-						isMenuOpen
-							? "opacity-100"
-							: "pointer-events-none opacity-0 group-hover/project-row:pointer-events-auto group-hover/project-row:opacity-100 group-focus-within/project-row:pointer-events-auto group-focus-within/project-row:opacity-100",
+						isMenuOpen ? "opacity-100" : PROJECT_ACTION_REVEAL,
 					)}
 				>
 					<DropdownMenu.Root open={isMenuOpen} onOpenChange={setIsMenuOpen}>

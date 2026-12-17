@@ -21,6 +21,7 @@ function TaskCardPin({ inTrash, onUnpin }: { inTrash?: boolean; onUnpin?: () => 
 						<>
 							<Pin
 								size={14}
+								fill="currentColor"
 								aria-hidden="true"
 								className="group-hover/pin:hidden group-focus-visible/pin:hidden"
 							/>
@@ -48,7 +49,7 @@ function TaskCardPin({ inTrash, onUnpin }: { inTrash?: boolean; onUnpin?: () => 
 			title={inTrash ? "Pinned in Trash" : "Pinned"}
 			className="inline-flex shrink-0 text-card-icon"
 		>
-			<Pin size={14} aria-hidden="true" />
+			<Pin size={14} fill="currentColor" aria-hidden="true" />
 		</span>
 	);
 }

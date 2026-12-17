@@ -19,20 +19,26 @@ export function AiFeaturesSection({ llmConfigured }: { llmConfigured: boolean })
 				AI features
 			</h3>
 			{!llmConfigured ? (
-				<div className="rounded-md border border-border bg-surface-2 p-3 text-sm leading-6 text-text-secondary break-words">
-					AI text generation tries your saved Codex/ChatGPT login first, then your saved Claude Code login. To
-					configure an optional fallback gateway, set <code>QUARTERDECK_LLM_BASE_URL</code> and{" "}
-					<code>QUARTERDECK_LLM_API_KEY</code>, and explicitly choose <code>QUARTERDECK_LLM_MODEL</code>. An
-					existing team gateway, local{" "}
-					<a
-						href="https://docs.litellm.ai/"
-						target="_blank"
-						rel="noreferrer"
-						className="text-accent hover:underline"
-					>
-						LiteLLM proxy
-					</a>
-					, or another OpenAI-compatible endpoint works. Restart Quarterdeck after changing its environment.
+				<div className="space-y-2 text-sm leading-6 text-text-secondary break-words">
+					<p>AI text generation tries your saved Codex/ChatGPT login first, then your saved Claude Code login.</p>
+					<details>
+						<summary className="w-fit cursor-pointer rounded-sm font-medium text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus">
+							Configure an optional fallback gateway
+						</summary>
+						<p className="mt-2">
+							Set <code>QUARTERDECK_LLM_BASE_URL</code> and <code>QUARTERDECK_LLM_API_KEY</code>, and explicitly
+							choose <code>QUARTERDECK_LLM_MODEL</code>. An existing team gateway, local{" "}
+							<a
+								href="https://docs.litellm.ai/"
+								target="_blank"
+								rel="noreferrer"
+								className="text-accent hover:underline"
+							>
+								LiteLLM proxy
+							</a>
+							, or another OpenAI-compatible endpoint works. Restart Quarterdeck after changing its environment.
+						</p>
+					</details>
 				</div>
 			) : (
 				<p className="m-0 text-sm leading-6 text-text-secondary">
@@ -78,8 +84,10 @@ export function NotificationsSection({ fields, setField, disabled }: SettingsSec
 					className="mt-1"
 				/>
 				<label htmlFor="audible-notification-only-when-hidden" className="cursor-pointer">
-					<span className="block font-medium text-text-primary">Only when tab is hidden</span>
-					<span className="block text-text-secondary">Skip sounds while you're looking at the board.</span>
+					<span className="block font-medium text-text-primary">Only when Quarterdeck is in the background</span>
+					<span className="block text-text-secondary">
+						When this is on, all projects stay silent while the main window has focus.
+					</span>
 				</label>
 			</div>
 			<div className="settings-row">
@@ -114,10 +122,13 @@ export function NotificationsSection({ fields, setField, disabled }: SettingsSec
 				)}
 			>
 				<legend className="text-sm font-medium text-text-primary pr-2">Sounds by event</legend>
-				<div className="grid grid-cols-[auto_minmax(0,7rem)_minmax(0,1fr)] gap-x-3 gap-y-4 items-start text-sm leading-6">
-					<span className="font-medium text-text-secondary">Enabled</span>
-					<span className="text-center font-medium text-text-secondary">Mute while viewing project</span>
+				<p className="mb-3 text-xs leading-5 text-text-secondary">
+					Mute while viewing applies only to the current project while the main window has focus.
+				</p>
+				<div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,7rem)] gap-x-3 gap-y-4 items-start text-sm leading-6">
 					<span className="font-medium text-text-secondary">Event</span>
+					<span className="text-center font-medium text-text-secondary">Enabled</span>
+					<span className="text-center font-medium text-text-secondary">Mute while viewing</span>
 					{NOTIFICATION_EVENTS.map(([key, label, description]) => (
 						<NotificationEventRow
 							key={key}
@@ -199,13 +210,21 @@ function NotificationEventRow({
 	const rowOff = disabled || !enabled;
 	return (
 		<>
-			<SettingsCheckbox
-				id={`audible-notification-${eventKey}`}
-				checked={enabled}
-				onCheckedChange={onEnabledChange}
-				disabled={disabled}
-				className="mt-1"
-			/>
+			<label
+				htmlFor={`audible-notification-${eventKey}`}
+				className={cn("settings-available-copy cursor-pointer", rowOff && "opacity-40")}
+			>
+				<span className="block font-medium text-text-primary">{label}</span>
+				<span className="block text-text-secondary">{description}</span>
+			</label>
+			<div className="flex justify-center pt-1">
+				<SettingsCheckbox
+					id={`audible-notification-${eventKey}`}
+					checked={enabled}
+					onCheckedChange={onEnabledChange}
+					disabled={disabled}
+				/>
+			</div>
 			<div className="flex justify-center pt-1">
 				<SettingsCheckbox
 					id={`audible-notification-suppress-${eventKey}`}
@@ -217,13 +236,6 @@ function NotificationEventRow({
 					Mute {label.toLowerCase()} sounds while viewing the project
 				</label>
 			</div>
-			<label
-				htmlFor={`audible-notification-${eventKey}`}
-				className={cn("settings-available-copy cursor-pointer", rowOff && "opacity-40")}
-			>
-				<span className="block font-medium text-text-primary">{label}</span>
-				<span className="block text-text-secondary">{description}</span>
-			</label>
 		</>
 	);
 }

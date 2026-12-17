@@ -17,6 +17,8 @@ export interface FileFinderOverlayProps {
 	projectId: string | null;
 	searchScope: WorkdirSearchScope;
 	workspaceLabel: string;
+	initialQuery?: string;
+	opener?: HTMLButtonElement;
 	onSelect: (filePath: string) => void;
 	onDismiss: () => void;
 }
@@ -39,11 +41,13 @@ function FileFinderOverlayContent({
 	projectId,
 	searchScope,
 	workspaceLabel,
+	initialQuery,
+	opener,
 	onSelect,
 	onDismiss,
 }: FileFinderOverlayProps): ReactElement {
 	const { query, setQuery, results, isLoading, truncated, error, selectedIndex, setSelectedIndex, handleKeyDown } =
-		useFileFinder({ projectId, searchScope, onSelect });
+		useFileFinder({ projectId, searchScope, initialQuery, onSelect });
 	const resultsId = useId();
 	const selectedRowRef = useRef<HTMLButtonElement>(null);
 
@@ -57,6 +61,7 @@ function FileFinderOverlayContent({
 		<SearchOverlayShell
 			title="Find files by name"
 			workspaceLabel={workspaceLabel}
+			opener={opener}
 			onDismiss={onDismiss}
 			summary={results.length > 0 ? `${results.length} ${results.length === 1 ? "file" : "files"}` : null}
 			query={

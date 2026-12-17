@@ -1,5 +1,5 @@
 import { type RuntimeProjectSummary, toRuntimeClaudeOptions, type WorkTaskDraft } from "@runtime-contract";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { TaskCreateDialog } from "@/components/task/task-create-dialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogFooter, DialogHeader } from "@/components/ui/dialog";
@@ -72,6 +72,8 @@ export function WorkStartTaskDialog({
 	projects,
 	currentProjectId,
 	isPullRequest,
+	paused,
+	onOpenProfileSettings,
 	onSelectProject,
 	onClose,
 	onCreated,
@@ -79,6 +81,8 @@ export function WorkStartTaskDialog({
 	draft: WorkTaskDraft;
 	projects: Projects;
 	isPullRequest: boolean;
+	paused: boolean;
+	onOpenProfileSettings: () => void;
 	currentProjectId: string | null;
 	onSelectProject: (projectId: string) => void;
 	onClose: () => void;
@@ -191,6 +195,8 @@ export function WorkStartTaskDialog({
 					(draft.containsUntrustedContent !== false && draft.startAgent),
 			}}
 			project={project.data}
+			paused={paused}
+			onOpenProfileSettings={onOpenProfileSettings}
 			onClose={onClose}
 			onCreated={onCreated}
 		/>
@@ -202,6 +208,8 @@ function WorkTaskEditor({
 	project,
 	isPullRequest,
 	requireFallback,
+	paused,
+	onOpenProfileSettings,
 	onClose,
 	onCreated,
 }: {
@@ -209,6 +217,8 @@ function WorkTaskEditor({
 	project: TaskProject;
 	isPullRequest: boolean;
 	requireFallback: boolean;
+	paused: boolean;
+	onOpenProfileSettings: () => void;
 	onClose: () => void;
 	onCreated: (result: WorkTaskHandoffResult) => void;
 }) {
@@ -241,6 +251,10 @@ function WorkTaskEditor({
 	const [forceEditor, setForceEditor] = useState(false);
 	const inFlight = useRef(false);
 	const attempted = useRef(false);
+	const pausedRef = useRef(paused);
+	useLayoutEffect(() => {
+		pausedRef.current = paused;
+	}, [paused]);
 	const draftBaseRef = draft.baseRef;
 	const branchOptions =
 		draftBaseRef && (isPullRequest || !createTaskBranchOptions.some(({ value }) => value === draftBaseRef))
@@ -256,7 +270,7 @@ function WorkTaskEditor({
 				]
 			: createTaskBranchOptions;
 	const sendPrepared = (pending: PreparedWorkTaskHandoff, keepOpen: boolean) => {
-		if (inFlight.current) return;
+		if (pausedRef.current || inFlight.current) return;
 		inFlight.current = true;
 		setBusy(true);
 		setError(null);
@@ -278,7 +292,7 @@ function WorkTaskEditor({
 			});
 	};
 	const submit = (start: boolean, prompts: string[], keepOpen = false, sourceContentReviewed = false) => {
-		if (inFlight.current || getWorkTaskAttempt(draft.itemId)) return;
+		if (pausedRef.current || inFlight.current || getWorkTaskAttempt(draft.itemId)) return;
 		if (requireExplicitBaseRef && !branchRef) return;
 		try {
 			const pending = prepareWorkTaskHandoff(
@@ -311,7 +325,10 @@ function WorkTaskEditor({
 	useEffect(() => {
 		if (draft.openEditor || attempted.current || forceEditor || error) return;
 		attempted.current = true;
-		submit(draft.startAgent, [prompt]);
+		// A pause that interrupts a template's automatic save turns it into a draft.
+		// Resuming must not submit or launch it without a fresh user action.
+		if (paused) setForceEditor(true);
+		else submit(draft.startAgent, [prompt]);
 	});
 	// Keep the task editor mounted behind errors so draft text and local inputs survive.
 	return (
@@ -370,7 +387,7 @@ function WorkTaskEditor({
 				}
 				requireExplicitBaseRef={requireExplicitBaseRef}
 			/>
-			{(busy || error) && (
+			{(busy || error) && !paused && (
 				<Dialog open onOpenChange={() => {}}>
 					<DialogHeader title={error ? "Task could not be confirmed" : "Creating task"} />
 					<DialogBody>
@@ -398,6 +415,26 @@ function WorkTaskEditor({
 							</Button>
 						</DialogFooter>
 					)}
+				</Dialog>
+			)}
+			{paused && (
+				// Leave the editor mounted and open behind this modal. Closing it would
+				// reset its split-task drafts; the submit guard also fences editor hotkeys.
+				<Dialog open onOpenChange={() => {}}>
+					<DialogHeader title="Work profile paused" />
+					<DialogBody>
+						<p className="text-sm text-text-secondary">
+							Resume this profile in Work settings before submitting. Your task draft is still here.
+						</p>
+					</DialogBody>
+					<DialogFooter>
+						<Button size="dialog" disabled={busy} onClick={onClose}>
+							Close draft
+						</Button>
+						<Button size="dialog" variant="primary" onClick={onOpenProfileSettings}>
+							Open profile settings
+						</Button>
+					</DialogFooter>
 				</Dialog>
 			)}
 		</>

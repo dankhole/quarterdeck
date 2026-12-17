@@ -92,12 +92,18 @@ export class UiPreferencesStore {
 				}
 				if (Object.keys(preference).length) gitViews = { ...gitViews, [scope]: preference };
 			}
+			const shortcutIds = new Map(Object.entries(previous.projectShortcutIds ?? {}));
+			for (const [projectId, id] of Object.entries(patch.projectShortcutIds ?? {})) {
+				if (patch.mode !== "seed" || !shortcutIds.has(projectId)) shortcutIds.set(projectId, id);
+			}
+			const projectShortcutIds = shortcutIds.size ? Object.fromEntries(shortcutIds) : previous.projectShortcutIds;
 			const inboxSeenReviews = mergeInboxSeenReviews(previous.inboxSeenReviews, patch);
 			const next: RuntimeUiPreferences = {
 				revision: previous.revision,
 				values,
 				collapsedProjectGroups,
 				...(gitViews === undefined ? {} : { gitViews }),
+				...(projectShortcutIds === undefined ? {} : { projectShortcutIds }),
 				...(inboxSeenReviews === undefined ? {} : { inboxSeenReviews }),
 			};
 			const previousJson = JSON.stringify(previous);

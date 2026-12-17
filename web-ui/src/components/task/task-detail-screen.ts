@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { OpenFileFinderFromTree } from "@/hooks/search/use-search-overlay";
 import type { UseTaskWorkspaceTabsResult } from "@/hooks/terminal/use-task-workspace-tabs";
 import type { MainViewId, SidebarId } from "@/resize/use-card-detail-layout";
 import type { RuntimeConfigResponse, RuntimeTaskSessionSummary } from "@/runtime/types";
@@ -25,6 +26,7 @@ export interface TaskDetailSidePanelProps {
 }
 
 export interface TaskDetailRepositoryProps {
+	openFileFinderFromTree?: OpenFileFinderFromTree;
 	gitHistoryPanel?: ReactNode;
 	pinnedBranches?: string[];
 	onTogglePinBranch?: (branchName: string) => void;

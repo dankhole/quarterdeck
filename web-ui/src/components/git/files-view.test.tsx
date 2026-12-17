@@ -2,17 +2,21 @@ import { act, type ReactNode, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SourceEditorProps } from "@/components/editor/source-editor";
+import { FileFinderOverlay } from "@/components/search/file-finder-overlay";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { createFileBrowserContentScopeKey } from "@/hooks/git/file-browser-scope";
 import { setLastSelectedFileBrowserPath } from "@/hooks/git/file-browser-selection-cache";
 import { clearCachedFileEditorTabs } from "@/hooks/git/file-editor-cache";
 import { useFileBrowserData } from "@/hooks/git/use-file-browser-data";
-import type { FileNavigation } from "@/hooks/git/use-git-navigation";
+import { type FileNavigation, useGitNavigation } from "@/hooks/git/use-git-navigation";
+import { type OpenFileFinderFromTree, useSearchOverlay } from "@/hooks/search/use-search-overlay";
 import type { RuntimeFileContentRequest, RuntimeFileContentResponse, RuntimeListFilesResponse } from "@/runtime/types";
 import { fileTreePage } from "@/test-utils/file-tree";
 import { FilesView } from "./files-view";
 
 const rpc = vi.hoisted(() => ({
+	forProject: vi.fn(),
+	searchFiles: vi.fn(),
 	listFiles: vi.fn(),
 	getFileContent: vi.fn(),
 	saveFileContent: vi.fn(),
@@ -20,29 +24,41 @@ const rpc = vi.hoisted(() => ({
 }));
 
 vi.mock("@/runtime/trpc-client", () => ({
-	getRuntimeTrpcClient: () => ({
-		project: {
-			listFiles: { query: rpc.listFiles },
-			getFileContent: { query: rpc.getFileContent },
-			saveFileContent: { mutate: rpc.saveFileContent },
-			codeNavigation: { definition: { mutate: rpc.definition } },
-		},
-	}),
+	getRuntimeTrpcClient: (projectId: string) => {
+		rpc.forProject(projectId);
+		return {
+			project: {
+				searchFiles: { query: rpc.searchFiles },
+				listFiles: { query: rpc.listFiles },
+				getFileContent: { query: rpc.getFileContent },
+				saveFileContent: { mutate: rpc.saveFileContent },
+				codeNavigation: { definition: { mutate: rpc.definition } },
+			},
+		};
+	},
 }));
 vi.mock("@/hooks/git/use-agent-editor-actions", () => ({ useAgentEditorActions: () => [] }));
 vi.mock("@/components/app-toaster", () => ({ showAppToast: vi.fn() }));
+vi.mock("@/components/search/search-result-preview", () => ({ SearchResultPreview: () => null }));
 vi.mock("@/components/git/panels/file-browser-tree-panel", () => ({
 	FileBrowserTreePanel: ({
 		files,
 		onSelectPath,
+		onFindInProject,
 		treeToggle,
 	}: {
 		files: string[] | null;
 		onSelectPath: (path: string) => void;
+		onFindInProject?: (query: string, opener: HTMLButtonElement) => void;
 		treeToggle?: ReactNode;
 	}) => (
 		<nav aria-label="File tree">
 			{treeToggle}
+			{onFindInProject ? (
+				<button type="button" onClick={(event) => onFindInProject("missing.ts", event.currentTarget)}>
+					Find in project
+				</button>
+			) : null}
 			{files?.length === 0 ? "No files" : null}
 			{files?.map((path) => (
 				<button type="button" key={path} onClick={() => onSelectPath(path)}>
@@ -117,24 +133,29 @@ function contentResponse(content: string, editable: boolean): RuntimeFileContent
 function Harness({
 	taskId = null,
 	browseRef,
+	baseRef,
 	navigation,
 	onConsumed,
+	openFileFinderFromTree,
 }: {
 	taskId?: string | null;
 	browseRef?: string;
+	baseRef?: string;
 	navigation?: FileNavigation;
 	onConsumed?: () => void;
+	openFileFinderFromTree?: OpenFileFinderFromTree;
 }) {
-	const browser = useFileBrowserData({ projectId, taskId, rootPath: "/project", ref: browseRef });
-	const [consumed, setConsumed] = useState(false);
+	const browser = useFileBrowserData({ projectId, taskId, rootPath: "/project", baseRef, ref: browseRef });
+	const [consumed, setConsumed] = useState<FileNavigation>();
 	return (
 		<FilesView
 			projectId={projectId}
 			fileBrowserData={browser}
+			openFileFinderFromTree={openFileFinderFromTree}
 			fileEditorAutosaveMode="focus"
-			pendingFileNavigation={consumed ? null : navigation}
+			pendingFileNavigation={consumed === navigation ? null : navigation}
 			onFileNavigationConsumed={() => {
-				setConsumed(true);
+				setConsumed(navigation);
 				onConsumed?.();
 			}}
 			scopeBar={null}
@@ -153,6 +174,51 @@ function Harness({
 				],
 			}}
 		/>
+	);
+}
+
+function FindFileHarness({ browseRef, setMainView }: { browseRef?: string; setMainView: () => void }) {
+	const { pendingFileNavigation, clearPendingFileNavigation, navigateToFile } = useGitNavigation({
+		isGitHistoryOpen: false,
+		setMainView,
+		setSelectedTaskId: () => {},
+	});
+	const searchScope = { taskId: "finder-task", baseRef: "main", ref: browseRef };
+	const { overlay, openFileFinderFromTree, dismissSearch, toggleFileFinder, selectSearchResult } = useSearchOverlay({
+		projectId,
+		selectedTaskId: searchScope.taskId,
+		taskCreatedAt: 123,
+		searchScope,
+		isProjectUnavailable: false,
+		isFilesViewActive: true,
+		navigateToFile,
+	});
+	const treeSearch = overlay && "query" in overlay ? overlay : null;
+	return (
+		<>
+			<button type="button" onClick={toggleFileFinder}>
+				Open Find file
+			</button>
+			<Harness
+				taskId={searchScope.taskId}
+				baseRef={searchScope.baseRef}
+				browseRef={browseRef}
+				openFileFinderFromTree={openFileFinderFromTree}
+				navigation={pendingFileNavigation ?? undefined}
+				onConsumed={clearPendingFileNavigation}
+			/>
+			{overlay?.kind === "file" ? (
+				<FileFinderOverlay
+					projectId={projectId}
+					searchScope={searchScope}
+					workspaceLabel={browseRef ? `Revision: ${browseRef}` : "Task workspace"}
+					initialQuery={treeSearch?.query}
+					opener={treeSearch?.opener}
+					onSelect={selectSearchResult}
+					onDismiss={dismissSearch}
+				/>
+			) : null}
+		</>
 	);
 }
 
@@ -215,6 +281,96 @@ describe("FilesView", () => {
 		expect(restored).not.toBeNull();
 		expect(document.activeElement).toBe(restored);
 	});
+
+	it.each([
+		{ workspace: "task worktree", ref: undefined, moveFocusWhileLoading: false },
+		{ workspace: "read-only task revision", ref: "release", moveFocusWhileLoading: false },
+		{ workspace: "slow revision", ref: "slow-release", moveFocusWhileLoading: true },
+	])(
+		"opens a result in place in the $workspace and keeps shortcut behavior",
+		async ({ ref, moveFocusWhileLoading }) => {
+			vi.useFakeTimers();
+			const path = "deep/unloaded/missing.ts";
+			const setMainView = vi.fn();
+			let resolveFile!: (content: RuntimeFileContentResponse) => void;
+			const content = new Promise<RuntimeFileContentResponse>((resolve) => {
+				resolveFile = resolve;
+			});
+			rpc.getFileContent.mockReturnValue(content);
+			rpc.searchFiles.mockResolvedValue({ files: [{ path, name: "missing.ts", changed: false }] });
+			const previousScroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
+			Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { value: vi.fn(), configurable: true });
+			try {
+				const render = async (browseRef?: string) =>
+					act(async () =>
+						root.render(
+							<TooltipProvider>
+								<FindFileHarness browseRef={browseRef} setMainView={setMainView} />
+							</TooltipProvider>,
+						),
+					);
+				const searchInput = () => container.querySelector<HTMLInputElement>('input[name="file-finder-query"]');
+				const expectedScope = { taskId: "finder-task", baseRef: "main", ...(ref ? { ref } : {}) };
+				await render("old-release");
+				const opener = button("Find in project");
+				await act(async () => opener.click());
+				expect(searchInput()?.value).toBe("missing.ts");
+				await render(ref);
+				expect(searchInput()).toBeNull();
+				await act(async () => opener.click());
+				const input = searchInput()!;
+				expect(input.value).toBe("missing.ts");
+				expect(document.activeElement).toBe(input);
+				await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+				await act(async () => vi.advanceTimersByTimeAsync(200));
+				expect(searchInput()).toBeNull();
+				expect(document.activeElement).toBe(opener);
+				expect(rpc.searchFiles).not.toHaveBeenCalled();
+				await act(async () => opener.click());
+				await act(async () => vi.advanceTimersByTimeAsync(200));
+				expect(rpc.searchFiles).toHaveBeenCalledWith({ ...expectedScope, query: "missing.ts", limit: 50 });
+				expect(rpc.forProject).toHaveBeenLastCalledWith(projectId);
+				await act(async () =>
+					searchInput()?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })),
+				);
+				expect(rpc.getFileContent).toHaveBeenCalledWith({ ...expectedScope, path });
+				expect(setMainView).not.toHaveBeenCalled();
+				await act(async () => vi.advanceTimersByTimeAsync(0));
+				expect(document.activeElement).toBe(container.querySelector('[aria-label="File code navigation"]'));
+				const manualOpen = button("Open Find file");
+				if (moveFocusWhileLoading) manualOpen.focus();
+				await act(async () => resolveFile(contentResponse("export const found = true;", true)));
+				const editor = container.querySelector(".cm-content");
+				expect(editor?.getAttribute("data-editor-path")).toBe(path);
+				expect(editor?.getAttribute("data-read-only")).toBe(String(Boolean(ref)));
+				expect(document.activeElement).toBe(moveFocusWhileLoading ? manualOpen : editor);
+
+				manualOpen.focus();
+				await act(async () => manualOpen.click());
+				const manualInput = searchInput()!;
+				expect(manualInput.value).toBe("");
+				await act(async () => vi.advanceTimersByTimeAsync(200));
+				expect(rpc.searchFiles).toHaveBeenCalledTimes(1);
+				await act(async () => {
+					Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+						manualInput,
+						"missing.ts",
+					);
+					manualInput.dispatchEvent(new Event("input", { bubbles: true }));
+				});
+				await act(async () => vi.advanceTimersByTimeAsync(200));
+				await act(async () =>
+					manualInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })),
+				);
+				await act(async () => vi.advanceTimersByTimeAsync(0));
+				expect(setMainView).toHaveBeenCalledExactlyOnceWith("files", expect.any(Object));
+				expect(document.activeElement).toBe(manualOpen);
+			} finally {
+				if (previousScroll) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", previousScroll);
+				else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+			}
+		},
+	);
 
 	it("shows the listing error instead of No files and drops the error when switching scope", async () => {
 		vi.useFakeTimers();

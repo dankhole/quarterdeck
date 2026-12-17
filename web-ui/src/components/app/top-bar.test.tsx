@@ -2,12 +2,21 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { TaskUsageControl } from "@/components/app/task-usage-control";
+import type { TaskUsageControlProps } from "@/components/app/task-usage-control";
 import { TopBar } from "@/components/app/top-bar";
 import { DiagnosticsSection } from "@/components/settings/general-sections";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { CARD_LIST_DISPLAY_STORAGE_KEY, setCardListDisplay } from "@/theme/card-list-display";
 import type { OpenTargetOption } from "@/utils/open-targets";
+
+const taskUsage: TaskUsageControlProps = {
+	projectId: "project",
+	taskId: "task-1",
+	taskCreatedAt: 1,
+	sessionInstanceId: null,
+	agent: "claude",
+	mainView: "terminal",
+};
 
 const { barMeasurement, copyToClipboard } = vi.hoisted(() => ({
 	barMeasurement: { width: 1400 },
@@ -111,6 +120,13 @@ describe("TopBar", () => {
 			setInputValue(commandInput, "pnpm dev");
 		});
 		expect(saveButton?.disabled).toBe(false);
+		const labelInput = document.querySelector<HTMLInputElement>('input[name="first-shortcut-label"]');
+		if (!labelInput) throw new Error("Missing shortcut label");
+		expect(document.body.textContent).toContain("Aim for 12–20 characters");
+		await act(async () => setInputValue(labelInput, "x".repeat(31)));
+		expect(saveButton?.disabled).toBe(true);
+		expect(document.body.textContent).toContain("Use 30 characters or fewer.");
+		await act(async () => setInputValue(labelInput, "Run"));
 
 		await act(async () => {
 			saveButton?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
@@ -139,7 +155,7 @@ describe("TopBar", () => {
 					onOpenProject={onOpenProject}
 					canOpenProject
 					isOpeningProject={false}
-					shortcuts={[{ label: "Run", command: "npm run dev", icon: "play" }]}
+					shortcuts={[{ id: "dev", label: "Run", command: "npm run dev", icon: "play" }]}
 					onRunShortcut={onRunShortcut}
 				/>,
 			);
@@ -179,7 +195,7 @@ describe("TopBar", () => {
 					onSelectOpenTarget={() => {}}
 					onOpenProject={() => {}}
 					canOpenProject
-					shortcuts={[{ label: shortcutLabel, command: "npm test" }]}
+					shortcuts={[{ id: "tests", label: shortcutLabel, command: "npm test" }]}
 					onRunShortcut={onRunShortcut}
 					selectedTaskId="task-1"
 					activePromptShortcut={prompt}
@@ -204,7 +220,243 @@ describe("TopBar", () => {
 			expect(button?.disabled, label).toBe(false);
 		}
 		await act(async () => findButtonByText(container, shortcutLabel)?.click());
-		expect(onRunShortcut).toHaveBeenCalledWith(shortcutLabel);
+		expect(onRunShortcut).toHaveBeenCalledWith({ id: "tests" });
+	});
+
+	it("shows duplicate labels as an explicit picker and runs the chosen ID", async () => {
+		const onRunShortcut = vi.fn();
+		await act(async () => {
+			root.render(
+				<TopBar
+					shortcuts={[
+						{ id: "build", label: "Build", command: "npm run build" },
+						{ id: "unit", label: "Tests", command: "npm test" },
+						{ id: "integration", label: " tests ", command: "npm run integration", kind: "test" },
+					]}
+					shortcutSelection={{ kind: "legacy", label: "TESTS" }}
+					onRunShortcut={onRunShortcut}
+				/>,
+			);
+		});
+		await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Run a command"]')?.click());
+		expect(onRunShortcut).not.toHaveBeenCalled();
+		const picker = document.querySelector('[role="dialog"][aria-label="Run a command"]');
+		expect(picker?.textContent).toContain("npm test");
+		const integration = Array.from(picker?.querySelectorAll("button") ?? []).find((button) =>
+			button.textContent?.includes("npm run integration"),
+		);
+		await act(async () => integration?.click());
+		expect(onRunShortcut).toHaveBeenCalledExactlyOnceWith({ id: "integration" });
+	});
+
+	it("sets a duplicate choice by ID without running it", async () => {
+		const onRunShortcut = vi.fn();
+		const onSelectShortcut = vi.fn();
+		await act(async () => {
+			root.render(
+				<TopBar
+					shortcuts={[
+						{ id: "dev", label: "Dev server", command: "npm run dev" },
+						{ id: "unit", label: "Tests", command: "npm test" },
+						{ id: "integration", label: "Tests", command: "npm run integration" },
+					]}
+					onRunShortcut={onRunShortcut}
+					onSelectShortcut={onSelectShortcut}
+				/>,
+			);
+		});
+		await act(async () =>
+			container.querySelector<HTMLButtonElement>('button[aria-label="Select shortcut"]')?.click(),
+		);
+		const option = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find((button) =>
+			button.textContent?.includes("npm run integration"),
+		);
+		await act(async () => option?.click());
+		expect(onRunShortcut).not.toHaveBeenCalled();
+		expect(onSelectShortcut).toHaveBeenCalledExactlyOnceWith("integration");
+	});
+
+	it.each([
+		{ kind: "saved", id: "removed" },
+		{ kind: "legacy", label: "Different project's command" },
+	] as const)("recovers from a $kind choice without running a replacement", async (shortcutSelection) => {
+		const onRunShortcut = vi.fn();
+		const onSelectShortcut = vi.fn();
+		const replacement = { id: "replacement", label: "Tests", command: "npm run new-tests" };
+		await act(async () => {
+			root.render(
+				<TopBar
+					shortcuts={[{ id: "first", label: "Start", command: "npm start" }, replacement]}
+					shortcutSelection={shortcutSelection}
+					onRunShortcut={onRunShortcut}
+					onSelectShortcut={onSelectShortcut}
+				/>,
+			);
+		});
+		expect(findButtonByText(container, "Start")).toBeNull();
+		await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Run a command"]')?.click());
+		await act(async () => findButtonByText(document.body, "Set default command")?.click());
+		const option = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find((button) =>
+			button.textContent?.includes(replacement.command),
+		);
+		await act(async () => option?.click());
+		expect(onRunShortcut).not.toHaveBeenCalled();
+		expect(onSelectShortcut).toHaveBeenCalledExactlyOnceWith(replacement.id);
+	});
+
+	it.each([
+		{ projectId: "second", taskId: "task", createdAt: 1 },
+		{ projectId: "first", taskId: "other-task", createdAt: 1 },
+		{ projectId: "first", taskId: "task", createdAt: 2 },
+	])("closes the command picker when the scope changes to $projectId / $taskId / $createdAt", async (next) => {
+		const onRunShortcut = vi.fn();
+		const renderScope = async ({ projectId, taskId, createdAt }: typeof next) => {
+			await act(async () => {
+				root.render(
+					<TopBar
+						shortcutProjectId={projectId}
+						selectedTaskId={taskId}
+						shortcutTaskCreatedAt={createdAt}
+						shortcuts={[{ id: "dev", label: "Dev", command: "npm run dev" }]}
+						shortcutSelection={{ kind: "legacy", label: "Dev" }}
+						onRunShortcut={onRunShortcut}
+					/>,
+				);
+			});
+		};
+		await renderScope({ projectId: "first", taskId: "task", createdAt: 1 });
+		await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Run a command"]')?.click());
+		expect(document.querySelector('[role="dialog"][aria-label="Run a command"]')?.textContent).toContain(
+			"Previous label",
+		);
+		await renderScope(next);
+		expect(document.querySelector('[role="dialog"][aria-label="Run a command"]')).toBeNull();
+		expect(onRunShortcut).not.toHaveBeenCalled();
+	});
+
+	it("focuses a non-actionable heading and cancels repeated activation in the command picker", async () => {
+		const onRunShortcut = vi.fn();
+		await act(async () => {
+			root.render(
+				<TopBar
+					shortcuts={[{ id: "dev", label: "Dev", command: "npm run dev" }]}
+					shortcutSelection={{ kind: "legacy", label: "Dev" }}
+					onRunShortcut={onRunShortcut}
+				/>,
+			);
+		});
+		const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="Run a command"]');
+		if (!trigger) throw new Error("Missing Run picker trigger");
+		const repeatedEnter = new KeyboardEvent("keydown", {
+			key: "Enter",
+			repeat: true,
+			bubbles: true,
+			cancelable: true,
+		});
+		expect(trigger.dispatchEvent(repeatedEnter)).toBe(false);
+		await act(async () => {
+			trigger.focus();
+			trigger.click();
+		});
+		const picker = document.querySelector('[role="dialog"][aria-label="Run a command"]');
+		const heading = picker?.querySelector("h3");
+		const option = picker?.querySelector("button");
+		expect(heading).not.toBeNull();
+		expect(document.activeElement).toBe(heading);
+		option?.focus();
+		for (const key of ["Enter", " "]) {
+			const repeat = new KeyboardEvent("keydown", { key, repeat: true, bubbles: true, cancelable: true });
+			expect(option?.dispatchEvent(repeat)).toBe(false);
+		}
+		expect(onRunShortcut).not.toHaveBeenCalled();
+		await act(async () => option?.click());
+		expect(onRunShortcut).toHaveBeenCalledExactlyOnceWith({ id: "dev" });
+	});
+
+	it("shows a natural-width shortcut when the toolbar has room and uses a compact picker when it doesn't", async () => {
+		const label = "Verify delivery integration";
+		const onRunShortcut = vi.fn();
+		let toolbarWidth = 1_280;
+		let resize: (() => void) | undefined;
+		vi.stubGlobal(
+			"ResizeObserver",
+			class {
+				constructor(callback: () => void) {
+					resize = callback;
+				}
+				observe() {}
+				disconnect() {}
+			},
+		);
+		const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (
+			this: HTMLElement,
+		) {
+			return this.classList.contains("kb-top-bar") ? toolbarWidth : 0;
+		});
+		const bounds = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+			this: HTMLElement,
+		) {
+			if (this.getAttribute("aria-label") === label) return new DOMRect(0, 0, 218, 30);
+			if (this.parentElement?.classList.contains("kb-top-bar")) {
+				return new DOMRect(0, 0, this === this.parentElement.firstElementChild ? 675 : 105, 30);
+			}
+			return new DOMRect();
+		});
+		try {
+			await act(async () => {
+				root.render(
+					<TopBar shortcuts={[{ id: "delivery", label, command: "npm test" }]} onRunShortcut={onRunShortcut} />,
+				);
+			});
+			const direct = container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+			expect(direct?.classList.contains("max-w-none")).toBe(true);
+			expect(direct?.getAttribute("aria-hidden")).toBeNull();
+			toolbarWidth = 900;
+			act(() => resize?.());
+			expect(direct?.getAttribute("aria-hidden")).toBe("true");
+			expect(direct?.classList.contains("absolute")).toBe(true);
+			expect(container.querySelector('[aria-label="Run a command"]')).not.toBeNull();
+			act(() => resize?.());
+			expect(direct?.getAttribute("aria-hidden")).toBe("true");
+			toolbarWidth = 1_280;
+			act(() => resize?.());
+			expect(direct?.getAttribute("aria-hidden")).toBeNull();
+			await act(async () => direct?.click());
+			expect(onRunShortcut).toHaveBeenCalledExactlyOnceWith({ id: "delivery" });
+		} finally {
+			width.mockRestore();
+			bounds.mockRestore();
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("opens the picker instead of executing from a clipped label", async () => {
+		const label = "Tests for the delivery service";
+		const onRunShortcut = vi.fn();
+		const scrollWidth = vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (
+			this: HTMLElement,
+		) {
+			return this.tagName === "SPAN" && this.textContent === label ? 162 : 0;
+		});
+		try {
+			await act(async () => {
+				root.render(
+					<TopBar shortcuts={[{ id: "delivery", label, command: "npm test" }]} onRunShortcut={onRunShortcut} />,
+				);
+			});
+			const run = container.querySelector<HTMLButtonElement>('button[aria-label="Run a command"]');
+			expect(run?.classList.contains("w-full")).toBe(false);
+			expect(container.querySelector(`button[aria-label="${label}"]`)?.classList.contains("absolute")).toBe(true);
+			await act(async () => run?.click());
+			expect(onRunShortcut).not.toHaveBeenCalled();
+			const option = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(
+				(button) => button.textContent?.includes(label),
+			);
+			await act(async () => option?.click());
+			expect(onRunShortcut).toHaveBeenCalledExactlyOnceWith({ id: "delivery" });
+		} finally {
+			scrollWidth.mockRestore();
+		}
 	});
 
 	it("moves secondary task actions into the overflow while keeping the terminal toggle visible", async () => {
@@ -231,7 +483,7 @@ describe("TopBar", () => {
 							onToggleTerminal={onToggleTerminal}
 							onOpenDebugDialog={onOpenDebugDialog}
 							showDebugButton
-							taskUsageSlot={<button type="button" aria-label="Usage" />}
+							taskUsage={taskUsage}
 						/>
 					</TooltipProvider>,
 				);
@@ -391,23 +643,7 @@ describe("TopBar", () => {
 	});
 
 	it("opens Usage from overflow for a selected task and returns focus on Escape", async () => {
-		await act(async () =>
-			root.render(
-				<TopBar
-					selectedTaskId="task-1"
-					taskUsageSlot={
-						<TaskUsageControl
-							projectId="project"
-							taskId="task-1"
-							taskCreatedAt={1}
-							sessionInstanceId={null}
-							agent="claude"
-							mainView="terminal"
-						/>
-					}
-				/>,
-			),
-		);
+		await act(async () => root.render(<TopBar selectedTaskId="task-1" taskUsage={taskUsage} />));
 		expect(container.querySelector('[aria-label="Usage"]')).toBeNull();
 		const more = container.querySelector<HTMLButtonElement>('[aria-label="More toolbar actions"]');
 		await act(async () => more?.click());
@@ -415,10 +651,13 @@ describe("TopBar", () => {
 		expect(usage).not.toBeNull();
 		await act(async () => usage?.click());
 		expect(document.querySelector('[aria-label="Close usage"]')).not.toBeNull();
-		expect(usage?.getAttribute("aria-expanded")).toBe("true");
-		await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+		expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+		expect(document.querySelector('[aria-label="Close usage"]')).toBe(document.activeElement);
+		await act(async () =>
+			document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })),
+		);
 		expect(document.querySelector('[aria-label="Close usage"]')).toBeNull();
-		await vi.waitFor(() => expect(document.activeElement).toBe(usage));
+		await vi.waitFor(() => expect(document.activeElement).toBe(findButtonByText(document.body, "Usage")));
 		await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
 		await vi.waitFor(() => expect(document.activeElement).toBe(more));
 	});
@@ -434,7 +673,7 @@ describe("TopBar", () => {
 					<TopBar
 						selectedTaskId={selectedTaskId}
 						hideProjectDependentActions={hideProjectDependentActions}
-						taskUsageSlot={<button type="button">Usage</button>}
+						taskUsage={taskUsage}
 						onOpenDiagnostics={() => {}}
 					/>,
 				),
@@ -460,7 +699,7 @@ describe("TopBar", () => {
 			);
 		});
 
-		const approveButton = findButtonByText(container, "Approve");
+		const approveButton = findButtonByText(container, "Paste: Approve");
 		expect(approveButton?.getAttribute("aria-label")).toBe("Paste prompt shortcut: Approve");
 		expect(approveButton?.title).toContain("Review or edit the draft, then press Enter to send.");
 		const mouseDown = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 });
@@ -487,7 +726,7 @@ describe("TopBar", () => {
 				/>,
 			);
 		});
-		const button = findButtonByText(container, "Implement");
+		const button = findButtonByText(container, "Paste: Implement");
 		const keyDown = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
 		const repeat = new KeyboardEvent("keydown", { key: "Enter", repeat: true, bubbles: true, cancelable: true });
 		button?.dispatchEvent(keyDown);
@@ -514,7 +753,7 @@ describe("TopBar", () => {
 				/>,
 			);
 		});
-		const primaryButton = findButtonByText(container, "Implement");
+		const primaryButton = findButtonByText(container, "Paste: Implement");
 		const selector = container.querySelector<HTMLButtonElement>('[aria-label="Select prompt shortcut"]');
 		expect(primaryButton?.disabled).toBe(true);
 		expect(selector?.disabled).toBe(true);
@@ -529,7 +768,7 @@ describe("TopBar", () => {
 			);
 		});
 
-		const approveButton = findButtonByText(container, "Approve");
+		const approveButton = findButtonByText(container, "Paste: Approve");
 		expect(approveButton).toBeNull();
 	});
 
@@ -580,13 +819,13 @@ describe("TopBar", () => {
 		expect(onToggleTerminal).toHaveBeenCalledTimes(1);
 	});
 
-	it("opens Diagnostics from overflow without changing the Help route", async () => {
+	it("keeps the Settings Diagnostics action available when toolbar access is hidden", async () => {
 		const onOpenDiagnostics = vi.fn();
 		await act(async () => {
 			root.render(
 				<>
 					<TopBar onOpenDiagnostics={onOpenDiagnostics} />
-					<DiagnosticsSection />
+					<DiagnosticsSection onOpenDiagnostics={onOpenDiagnostics} disabled={false} />
 				</>,
 			);
 		});
@@ -599,18 +838,13 @@ describe("TopBar", () => {
 		expect(findButtonByText(document.body, "Diagnostics")).toBeNull();
 		await act(async () => setCardListDisplay("showDiagnosticsButton", false));
 		expect(container.querySelector('[aria-label="More toolbar actions"]')).toBeNull();
-		expect(container.textContent).toContain("Help → Diagnostics…");
+		await act(async () => findButtonByText(container, "Open Diagnostics")?.click());
+		expect(onOpenDiagnostics).toHaveBeenCalledTimes(2);
 	});
 
 	it("hides the task Usage entry when its preference is off", async () => {
 		await act(async () =>
-			root.render(
-				<TopBar
-					selectedTaskId="task-1"
-					onOpenDiagnostics={() => {}}
-					taskUsageSlot={<button type="button">Usage</button>}
-				/>,
-			),
+			root.render(<TopBar selectedTaskId="task-1" onOpenDiagnostics={() => {}} taskUsage={taskUsage} />),
 		);
 		await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="More toolbar actions"]')?.click());
 		expect(findButtonByText(document.body, "Usage")).not.toBeNull();

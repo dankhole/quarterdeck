@@ -7,8 +7,8 @@ import type {
 	WorkPullRequestQueue,
 	WorkStateResponse,
 } from "@runtime-contract";
-import { ArrowLeft, Check, Ellipsis, ListFilter, RefreshCw, Search, Settings } from "lucide-react";
-import { type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ArrowLeft, Check, Ellipsis, ListFilter, Pause, RefreshCw, Search, Settings } from "lucide-react";
+import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { topBarControlFillClass } from "@/components/app/top-bar-control-styles";
 import {
 	REPOSITORY_ICON_BUTTON_CLASS,
@@ -45,7 +45,7 @@ export interface WorkViewProps {
 	initialTarget?: WorkNotificationTarget;
 	onState: (state: WorkStateResponse) => void;
 	onChanged: () => void;
-	onOpenSettings: () => void;
+	onOpenSettings: (profileId?: string) => void;
 	currentProjectId: string | null;
 	projects: readonly RuntimeProjectSummary[];
 	onOpenTask: (target: WorkTaskTarget) => void;
@@ -64,13 +64,13 @@ export function WorkView({ state, initialTarget, onState, onOpenSettings, ...pro
 		state.profiles[0];
 	const [switching, setSwitching] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	return (
+	const renderView = (paused: boolean, profileQuery: ReturnType<typeof useWorkProfile> | null) => (
 		<main
 			aria-label="Work"
 			className="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface-0 text-text-primary"
 		>
-			<header className={REPOSITORY_PANEL_HEADER_CLASS}>
-				<div className="flex min-w-0 flex-1 items-center gap-2">
+			<header className={cn(REPOSITORY_PANEL_HEADER_CLASS, paused && "flex-wrap gap-y-1 py-1.5")}>
+				<div className={cn("flex min-w-0 flex-1 items-center gap-2", paused && "basis-full")}>
 					<h1 className="shrink-0 text-sm font-semibold">Work</h1>
 					{current && (
 						<select
@@ -94,22 +94,30 @@ export function WorkView({ state, initialTarget, onState, onOpenSettings, ...pro
 							{state.profiles.map((profile) => (
 								<option key={profile.id} value={profile.id}>
 									{profile.name}
-									{profile.paused ? " (paused)" : ""}
 								</option>
 							))}
 						</select>
 					)}
 				</div>
+				{paused && (
+					<p role="status" className="flex min-w-0 items-start gap-2 text-xs leading-relaxed text-text-secondary">
+						<Pause size={14} aria-hidden="true" className="mt-0.5 shrink-0 text-readable-status-orange" />
+						<span>
+							<strong className="font-semibold text-readable-status-orange">Profile paused.</strong> Resume to
+							check sources, run AI, start tasks, or send actions. You can still organize items and link tasks.
+						</span>
+					</p>
+				)}
 				<Button
 					size="sm"
-					variant="ghost"
-					className="shrink-0 @max-[480px]:w-7 @max-[480px]:px-0"
+					variant={paused ? "default" : "ghost"}
+					className={cn("ml-auto shrink-0", !paused && "@max-[480px]:w-7 @max-[480px]:px-0")}
 					icon={<Settings size={14} aria-hidden="true" />}
-					aria-label="Work settings"
-					title="Work settings"
-					onClick={onOpenSettings}
+					aria-label={paused ? "Open profile settings" : "Work settings"}
+					title={paused ? "Open profile settings" : "Work settings"}
+					onClick={() => onOpenSettings(current?.id)}
 				>
-					<span className="@max-[480px]:sr-only">Work settings</span>
+					{paused ? "Open profile settings" : <span className="@max-[480px]:sr-only">Work settings</span>}
 				</Button>
 			</header>
 			{error && (
@@ -117,13 +125,15 @@ export function WorkView({ state, initialTarget, onState, onOpenSettings, ...pro
 					{error}
 				</p>
 			)}
-			{current ? (
+			{current && profileQuery ? (
 				<WorkInbox
 					key={current.id}
 					profileId={current.id}
+					profileQuery={profileQuery}
 					initialItemId={current.id === target?.profileId ? target.itemId : undefined}
-					paused={current.paused}
+					paused={paused}
 					visible={visible}
+					onOpenProfileSettings={() => onOpenSettings(current.id)}
 					{...props}
 				/>
 			) : (
@@ -132,17 +142,47 @@ export function WorkView({ state, initialTarget, onState, onOpenSettings, ...pro
 					<p className="text-sm text-text-secondary">
 						Connect a source in Work settings to see the items you want to track.
 					</p>
-					<Button variant="primary" size="sm" onClick={onOpenSettings}>
+					<Button variant="primary" size="sm" onClick={() => onOpenSettings()}>
 						Set up Work
 					</Button>
 				</div>
 			)}
 		</main>
 	);
+	return current ? (
+		<WorkProfileScope profileId={current.id} summaryPaused={current.paused} renderView={renderView} />
+	) : (
+		renderView(false, null)
+	);
+}
+
+function WorkProfileScope({
+	profileId,
+	summaryPaused,
+	renderView,
+}: {
+	profileId: string;
+	summaryPaused: boolean;
+	renderView: (paused: boolean, profileQuery: ReturnType<typeof useWorkProfile>) => ReactNode;
+}) {
+	const query = useWorkProfile(profileId);
+	const { refetch } = query;
+	const profile = query.data?.profile.id === profileId ? query.data : null;
+	const previous = useRef({ profileId, summaryPaused });
+	useEffect(() => {
+		const last = previous.current;
+		previous.current = { profileId, summaryPaused };
+		// A cross-window change can reach the list without a profile invalidation in this window.
+		if (last.profileId === profileId && last.summaryPaused !== summaryPaused) void refetch();
+	}, [profileId, summaryPaused, refetch]);
+	// The list and profile reads can finish in either order. Do not re-enable operations
+	// while either current response still reports a pause.
+	return renderView(summaryPaused || profile?.profile.paused === true, { ...query, data: profile });
 }
 
 function WorkInbox({
 	profileId,
+	profileQuery,
 	initialItemId,
 	paused,
 	visible,
@@ -151,12 +191,15 @@ function WorkInbox({
 	projects,
 	onOpenTask,
 	onSelectProject,
+	onOpenProfileSettings,
 	taskLabel,
 }: Omit<WorkViewProps, "state" | "initialTarget" | "onState" | "onOpenSettings"> & {
 	profileId: string;
+	profileQuery: ReturnType<typeof useWorkProfile>;
 	initialItemId?: string;
 	paused: boolean;
 	visible: boolean;
+	onOpenProfileSettings: () => void;
 }) {
 	const [tab, setTab] = useState<WorkListTab>("needs_you");
 	const [queue, setQueue] = useState<WorkPullRequestQueue>();
@@ -186,7 +229,6 @@ function WorkInbox({
 	const registerKeys = useCallback((controls: ((key: string) => boolean) | null) => {
 		keyHandler.current = controls;
 	}, []);
-	const profileQuery = useWorkProfile(profileId);
 	const profile = profileQuery.data;
 	const { tabs, activeTab, refreshSources, sourceScope } = getWorkSourceTabs(profile?.profile, tab);
 	const prTab = activeTab === "pull_requests";
@@ -381,28 +423,30 @@ function WorkInbox({
 								className={DIALOG_INPUT_CLASS}
 							/>
 						</label>
-						<Button
-							size="sm"
-							variant="ghost"
-							icon={<RefreshCw size={14} aria-hidden />}
-							aria-label="Refresh"
-							title="Refresh"
-							className="shrink-0 @max-[600px]:w-7 @max-[600px]:px-0"
-							disabled={refreshing || paused}
-							onClick={() => {
-								void perform(async () => {
-									const api = getWorkApi();
-									if (!refreshSources) return api.refresh.mutate({ profileId });
-									const results = await Promise.allSettled(
-										refreshSources.map((source) => api.refresh.mutate({ profileId, source })),
-									);
-									const failed = results.find((result) => result.status === "rejected");
-									if (failed) throw failed.reason;
-								});
-							}}
-						>
-							<span className="@max-[600px]:sr-only">Refresh</span>
-						</Button>
+						{!paused && (
+							<Button
+								size="sm"
+								variant="ghost"
+								icon={<RefreshCw size={14} aria-hidden />}
+								aria-label="Refresh"
+								title="Refresh"
+								className="shrink-0 @max-[600px]:w-7 @max-[600px]:px-0"
+								disabled={refreshing}
+								onClick={() => {
+									void perform(async () => {
+										const api = getWorkApi();
+										if (!refreshSources) return api.refresh.mutate({ profileId });
+										const results = await Promise.allSettled(
+											refreshSources.map((source) => api.refresh.mutate({ profileId, source })),
+										);
+										const failed = results.find((result) => result.status === "rejected");
+										if (failed) throw failed.reason;
+									});
+								}}
+							>
+								<span className="@max-[600px]:sr-only">Refresh</span>
+							</Button>
+						)}
 						{activeTab === "needs_you" && (
 							<DropdownMenu.Root>
 								<DropdownMenu.Trigger
@@ -495,11 +539,6 @@ function WorkInbox({
 			{error && (
 				<p role="alert" className="px-4 py-2 text-sm text-readable-status-orange">
 					{error}
-				</p>
-			)}
-			{paused && (
-				<p className="px-4 py-2 text-sm text-readable-status-orange">
-					This profile is paused. Background checks and AI runs are stopped.
 				</p>
 			)}
 			{profileQuery.isError && (
@@ -692,7 +731,7 @@ function WorkInbox({
 									items={items}
 									selectedId={selectedId}
 									onSelect={select}
-									onStart={(id) => select(id, true)}
+									onStart={paused ? undefined : (id) => select(id, true)}
 								/>
 							) : (
 								<WorkItemList
@@ -780,6 +819,7 @@ function WorkInbox({
 											key={detailData.item.id}
 											detail={detailData}
 											profile={profile}
+											paused={paused}
 											prioritizeOwnBlocker={activeTab === "needs_you"}
 											projects={projects}
 											currentProjectId={currentProjectId}
@@ -788,6 +828,7 @@ function WorkInbox({
 											onOpenTask={onOpenTask}
 											onOpenItem={select}
 											onSelectProject={onSelectProject}
+											onOpenProfileSettings={onOpenProfileSettings}
 											taskLabel={taskLabel}
 											registerKeys={registerKeys}
 											onInteract={acknowledgeDetail}

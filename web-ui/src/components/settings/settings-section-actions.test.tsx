@@ -111,6 +111,25 @@ describe("settings section action scope and save behavior", () => {
 		expect(groups[1]?.querySelector('input[name="project-shortcut-command-1"]')).not.toBeNull();
 	});
 
+	it("flags legacy duplicate and long labels without changing the draft", () => {
+		const fields = {
+			...resolveInitialValues(null),
+			shortcuts: [
+				{ id: "run", label: "Verify", command: "npm run verify" },
+				{ id: "test", label: " verify ", command: "npm test" },
+				{ id: "long", label: "a".repeat(31), command: "npm run something" },
+			],
+		};
+		const setField = vi.fn();
+		act(() => root.render(<ShortcutsSection fields={fields} setField={setField} disabled={false} />));
+		const invalid = container.querySelectorAll<HTMLInputElement>('input[aria-invalid="true"]');
+		expect(Array.from(invalid, (input) => input.value)).toEqual(fields.shortcuts.map(({ label }) => label));
+		expect(container.textContent).toContain("Aim for 12–20 characters");
+		expect(container.textContent).toContain("not already used by a Run or Test command");
+		expect(container.textContent).toContain("Use 30 characters or fewer");
+		expect(setField).not.toHaveBeenCalled();
+	});
+
 	it("keeps project command drafts distinct from global prompts and focuses a newly added row", () => {
 		const frames: FrameRequestCallback[] = [];
 		vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {

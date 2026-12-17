@@ -98,6 +98,8 @@ The heading remains a stable documentation anchor; this is now the **renderer/ru
 
 `QUARTERDECK_RUNTIME_PROTOCOL_VERSION` in [`src/core/api/runtime-protocol.ts`](src/core/api/runtime-protocol.ts) declares the shared renderer/runtime contract. Increment it when compatibility breaks in either direction: removed/changed APIs, WebSocket shapes or meaning, or newly required fields/endpoints without a fallback. Optional compatible additions do not require a bump. Do not derive this version from package semver or generate it during builds.
 
+Protocol 19 adds per-project command shortcut IDs to shared preferences. Task command launches also carry a digest of the saved definition the user chose. Older runtimes reject those requests, and older clients cannot read the new preference shape. Use a matching desktop pair. Commands still come from the runtime’s project settings, never the launch request.
+
 Protocol 18 adds Bitbucket review policies and the Excluded queue. Use a matching desktop pair: an older renderer can drop policies when saving a profile, and an older runtime can discard items with the new queue value. Back up Work data before downgrading. Existing profiles require no changes.
 
 Protocol 17 adds the optional Work area (profiles with Jenkins, PagerDuty, Datadog, and Outlook connections). Renderers and runtimes must match: an older renderer saving a Work profile would drop the newer connection fields, and the runtime would treat those connections as removed and delete their saved tokens.

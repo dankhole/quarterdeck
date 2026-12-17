@@ -450,6 +450,35 @@ describe("runtime-config persistence", { concurrent: false }, () => {
 		}
 	});
 
+	it("preserves legacy invalid command labels but rejects new or renamed collisions", async () => {
+		const { path: tempHome, cleanup } = createTempDir("quarterdeck-home-shortcut-labels-");
+		try {
+			const configDir = join(tempHome, ".quarterdeck");
+			const projectDir = join(configDir, "projects", "project-a");
+			const run = { id: "run", label: "Verify", command: "npm run verify", kind: "run" } as const;
+			const test = { id: "test", label: "verify", command: "npm test", kind: "test" } as const;
+			const long = { id: "long", label: "a".repeat(31), command: "npm run something" };
+			mkdirSync(projectDir, { recursive: true });
+			writeFileSync(join(configDir, "config.json"), "{}");
+			writeFileSync(join(projectDir, "config.json"), JSON.stringify({ shortcuts: [run, test, long] }));
+			await withTemporaryEnv({ home: tempHome }, async () => {
+				await updateRuntimeConfig("project-a", { defaultUseWorktree: false });
+				expect((await loadRuntimeConfig("project-a")).shortcuts).toEqual([run, test, long]);
+				await expect(
+					updateRuntimeConfig("project-a", { shortcuts: [run, { ...test, label: " VERIFY " }, long] }),
+				).rejects.toThrow("not already used");
+				await expect(
+					updateRuntimeConfig("project-a", { shortcuts: [run, test, { ...long, label: "b".repeat(31) }] }),
+				).rejects.toThrow("30 characters or fewer");
+				const fixed = [run, { ...test, label: "Verify tests" }, long];
+				await updateRuntimeConfig("project-a", { shortcuts: fixed });
+				expect((await loadRuntimeConfig("project-a")).shortcuts).toEqual(fixed);
+			});
+		} finally {
+			cleanup();
+		}
+	});
+
 	it("ignores invalid preview settings on legacy reads but rejects them on saves", async () => {
 		const { path: tempHome, cleanup } = createTempDir("quarterdeck-home-invalid-preview-");
 		try {

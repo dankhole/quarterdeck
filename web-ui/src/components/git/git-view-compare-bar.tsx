@@ -10,7 +10,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import type { RuntimeGitRef } from "@/runtime/types";
 import { useClassicStyle } from "@/theme/classic-style";
 
-const COMPARE_REF_PILL_CLASS = `${topBarControlFillClass} h-6! max-w-[min(32vw,18rem)] gap-[5px]! rounded-md! border-border! px-2! font-medium text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus`;
+const COMPARE_REF_PILL_CLASS = `${topBarControlFillClass} h-6! min-w-16 max-w-max grow basis-36 gap-[5px]! rounded-md! border-border! px-2! font-medium text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus`;
 
 export interface CompareBarProps {
 	sourceRef: string | null;
@@ -175,7 +175,7 @@ export function CompareBar({
 					{targetPicker}
 				</>
 			) : (
-				<div className="flex min-w-0 max-w-full items-center gap-2">
+				<div className="flex min-w-0 max-w-max grow basis-80 items-center gap-2">
 					{threeDotDiff && <span className="kb-meta-text shrink-0 text-xs">Merge base with</span>}
 					{targetPicker}
 					<ArrowRight size={16} aria-hidden className="shrink-0 text-top-bar-icon" />
@@ -206,9 +206,14 @@ export function CompareBar({
 				</Tooltip>
 			)}
 
-			<div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
+			<div
+				className={cn(
+					"ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1",
+					!classic && includeUncommitted && "max-w-max grow basis-[36rem]",
+				)}
+			>
 				{!classic && includeUncommitted && (
-					<div className="flex min-w-0 max-w-full items-center gap-1.5">
+					<div className="flex min-w-0 max-w-max grow basis-52 items-center gap-1.5">
 						<span className="kb-meta-text shrink-0 text-xs">Source branch</span>
 						{sourcePicker}
 						{browsing}

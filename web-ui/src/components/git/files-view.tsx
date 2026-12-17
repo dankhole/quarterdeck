@@ -14,6 +14,7 @@ import { useAgentEditorActions } from "@/hooks/git/use-agent-editor-actions";
 import { useCodeNavigation } from "@/hooks/git/use-code-navigation";
 import type { UseFileBrowserDataResult } from "@/hooks/git/use-file-browser-data";
 import type { FileNavigation } from "@/hooks/git/use-git-navigation";
+import type { OpenFileFinderFromTree } from "@/hooks/search/use-search-overlay";
 import { usePreferenceStorageEffect } from "@/hooks/settings/use-preference-storage-effect";
 import { ResizeHandle } from "@/resize/resize-handle";
 import { clampBetween } from "@/resize/resize-persistence";
@@ -52,6 +53,7 @@ export interface FilesViewProps {
 	/** File browser data from useFileBrowserData — file list, selection, content. */
 	fileBrowserData: UseFileBrowserDataResult;
 	fileEditorAutosaveMode: FileEditorAutosaveMode;
+	openFileFinderFromTree?: OpenFileFinderFromTree;
 	/** Absolute path to the worktree/project root, used for "Copy path" context menu action. */
 	rootPath?: string | null;
 	/** External file navigation from commit panel — selects a file when arriving from another view. */
@@ -69,6 +71,7 @@ export function FilesView({
 	showScopeBar = true,
 	fileBrowserData,
 	fileEditorAutosaveMode,
+	openFileFinderFromTree,
 	rootPath,
 	pendingFileNavigation,
 	onFileNavigationConsumed,
@@ -115,6 +118,7 @@ export function FilesView({
 		location: CodeNavigationLocation;
 	} | null>(null);
 	const [pendingScrollLine, setPendingScrollLine] = useState<number | null>(null);
+	const [pendingEditorFocus, setPendingEditorFocus] = useState<{ scopeKey: string; path: string } | null>(null);
 	const contentRowRef = useRef<HTMLDivElement | null>(null);
 	const editorSurfaceRef = useRef<HTMLDivElement | null>(null);
 	const navigationFocusTransferredRef = useRef(false);
@@ -202,6 +206,7 @@ export function FilesView({
 		return () => fileBrowserData.setExpandedDirectories(new Set());
 	}, [expandedDirs, fileTreeVisible, fileBrowserData.setExpandedDirectories]);
 
+	const activeEditorPath = editorWorkspace.activeTab?.path;
 	const editorScopeGeneration = getFileEditorScopeGeneration(fileBrowserData.contentScopeKey);
 	// Navigate only after workspace registration has provided this render's admission generation.
 	useEffect(() => {
@@ -215,13 +220,41 @@ export function FilesView({
 					return;
 				handleCodeNavigate(pendingFileNavigation.codeLocation);
 			} else {
-				fileBrowserData.onSelectPath(pendingFileNavigation.filePath);
+				const path = pendingFileNavigation.filePath;
+				fileBrowserData.onSelectPath(path);
 				setPendingCodeLocation(null);
 				setPendingScrollLine(pendingFileNavigation.lineNumber ?? null);
+				if (pendingFileNavigation.openInPlace) {
+					editorSurfaceRef.current?.focus({ preventScroll: true });
+					setPendingEditorFocus({ scopeKey: fileBrowserData.contentScopeKey, path });
+				}
 			}
 			onFileNavigationConsumed?.();
 		}
 	}, [pendingFileNavigation, onFileNavigationConsumed, fileBrowserData, handleCodeNavigate, editorScopeGeneration]);
+
+	useEffect(() => {
+		if (!pendingEditorFocus) return;
+		const surface = editorSurfaceRef.current;
+		// Stay in the editor pane while the file loads. Don't pull focus back if the user moved on.
+		if (
+			pendingEditorFocus.scopeKey !== fileBrowserData.contentScopeKey ||
+			pendingEditorFocus.path !== fileBrowserData.selectedPath ||
+			document.activeElement !== surface ||
+			fileBrowserData.isContentError
+		) {
+			setPendingEditorFocus(null);
+		} else if (activeEditorPath === pendingEditorFocus.path) {
+			surface?.querySelector<HTMLElement>(".cm-content")?.focus({ preventScroll: true });
+			setPendingEditorFocus(null);
+		}
+	}, [
+		activeEditorPath,
+		fileBrowserData.contentScopeKey,
+		fileBrowserData.isContentError,
+		fileBrowserData.selectedPath,
+		pendingEditorFocus,
+	]);
 
 	// --- Resize ---
 
@@ -390,6 +423,17 @@ export function FilesView({
 									directories={fileBrowserData.directories}
 									selectedPath={fileBrowserData.selectedPath}
 									onSelectPath={fileBrowserData.onSelectPath}
+									onFindInProject={
+										projectId && openFileFinderFromTree
+											? (query, opener) =>
+													openFileFinderFromTree({
+														projectId,
+														searchScope: fileBrowserData.searchScope,
+														query,
+														opener,
+													})
+											: undefined
+									}
 									panelFlex="1 1 0"
 									expandedDirs={expandedDirs}
 									onExpandedDirsChange={setExpandedDirs}

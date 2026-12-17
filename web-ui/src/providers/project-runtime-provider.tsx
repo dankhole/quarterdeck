@@ -28,7 +28,6 @@ export interface ProjectRuntimeContextValue {
 	llmConfigured: boolean;
 	isLlmGenerationDisabled: boolean;
 	shortcuts: RuntimeProjectShortcut[];
-	selectedShortcutLabel: string | null;
 	pinnedBranches: string[];
 	audibleNotificationsEnabled: boolean;
 	audibleNotificationVolume: number;
@@ -96,16 +95,6 @@ export function ProjectRuntimeProvider({
 	const llmConfigured = runtimeProjectConfig?.llmConfigured ?? false;
 	const isLlmGenerationDisabled = !(runtimeProjectConfig?.textGenerationAvailable ?? false);
 	const shortcuts = runtimeProjectConfig?.shortcuts ?? [];
-	const selectedShortcutLabel = useMemo(() => {
-		if (shortcuts.length === 0) {
-			return null;
-		}
-		const configured = runtimeProjectConfig?.selectedShortcutLabel ?? null;
-		if (configured && shortcuts.some((shortcut) => shortcut.label === configured)) {
-			return configured;
-		}
-		return shortcuts[0]?.label ?? null;
-	}, [runtimeProjectConfig?.selectedShortcutLabel, shortcuts]);
 	const pinnedBranches = runtimeProjectConfig?.pinnedBranches ?? [];
 	const audibleNotificationsEnabled =
 		runtimeProjectConfig?.audibleNotificationsEnabled ?? CONFIG_DEFAULTS.audibleNotificationsEnabled;
@@ -174,7 +163,6 @@ export function ProjectRuntimeProvider({
 			llmConfigured,
 			isLlmGenerationDisabled,
 			shortcuts,
-			selectedShortcutLabel,
 			pinnedBranches,
 			audibleNotificationsEnabled,
 			audibleNotificationVolume,
@@ -203,7 +191,6 @@ export function ProjectRuntimeProvider({
 			llmConfigured,
 			isLlmGenerationDisabled,
 			shortcuts,
-			selectedShortcutLabel,
 			pinnedBranches,
 			audibleNotificationsEnabled,
 			audibleNotificationVolume,

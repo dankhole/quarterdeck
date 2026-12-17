@@ -430,9 +430,11 @@ describe("board task links menu", () => {
 });
 
 describe("project integration settings", () => {
-	it("protects an integration draft from reload and blocks the dialog's main Save changes action", async () => {
+	it("reports failed and successful integration saves by the footer without closing or losing the draft", async () => {
 		mock.getSettings.mockResolvedValue(configured);
-		mock.saveSettings.mockImplementation(async ({ settings }) => ({ ...configured, settings }));
+		mock.saveSettings
+			.mockRejectedValueOnce(new Error("Integration write failed"))
+			.mockImplementation(async ({ settings }) => ({ ...configured, settings }));
 		const onOpenChange = vi.fn();
 		await render(
 			<RuntimeSettingsDialog
@@ -447,14 +449,70 @@ describe("project integration settings", () => {
 		expect(getDesktopProtectedDraftLabels()).toEqual([]);
 		await setValue("Repository base URL", "https://ghe.example");
 		expect(getDesktopProtectedDraftLabels()).toEqual(["Settings"]);
-		expect(button("Save changes").disabled).toBe(true);
-		expect(button("Save integrations").disabled).toBe(false);
+		expect(text()).not.toContain("Save other settings");
+		const save = button("Save integrations");
+		expect(save.form?.closest("#settings-page-integrations")).not.toBeNull();
+		expect(save.form?.contains(save)).toBe(false);
+		expect(save.disabled).toBe(false);
 		expect(mock.saveRuntime).not.toHaveBeenCalled();
 		expect(onOpenChange).not.toHaveBeenCalled();
+		const feedback = document.getElementById("settings-unsaved-changes")?.parentElement;
+		await click("Save integrations");
+		expect(feedback?.querySelector('[role="alert"]')?.textContent).toContain("Could not save integration settings");
+		expect(save.form?.textContent).not.toContain("Could not save integration settings");
+		expect(input("Repository base URL").value).toBe("https://ghe.example");
+		expect(getDesktopProtectedDraftLabels()).toEqual(["Settings"]);
+		expect(save.disabled).toBe(false);
+		await click("Save integrations");
+		expect(mock.saveSettings).toHaveBeenCalledTimes(2);
+		expect(feedback?.querySelector('[role="alert"]')).toBeNull();
+		expect(feedback?.querySelector('[role="status"]')?.textContent).toBe("Integration settings saved.");
+		expect(getDesktopProtectedDraftLabels()).toEqual([]);
+		expect(save.disabled).toBe(true);
+		expect(onOpenChange).not.toHaveBeenCalled();
+	});
+
+	it("saves main settings independently of an invalid integration draft without changing projects", async () => {
+		mock.getSettings.mockResolvedValue(configured);
+		mock.saveSettings.mockImplementation(async ({ settings }) => ({ ...configured, settings }));
+		const onOpenChange = vi.fn();
+		const config = createTestRuntimeConfigResponse();
+		mock.saveRuntime.mockResolvedValue({ ...config, groupBranchesByFolder: true });
+		const draw = (projectId: string) =>
+			render(
+				<RuntimeSettingsDialog
+					open
+					projectId={projectId}
+					projects={[
+						{ id: "project", path: "/test", name: "Test project" },
+						{ id: "other", path: "/other", name: "Other project" },
+					]}
+					initialSection="integrations"
+					initialConfig={config}
+					onOpenChange={onOpenChange}
+				/>,
+			);
+		await draw("project");
+		await setValue("Repository base URL", "invalid");
+		await click("Save integrations");
+		expect(text()).toContain("Enter a valid base URL");
+		expect(document.activeElement).toBe(input("Repository base URL"));
+		expect(mock.saveSettings).not.toHaveBeenCalled();
+		await click("Git branches");
+		await act(async () =>
+			document.querySelector<HTMLButtonElement>('#settings-page-branches [role="switch"]')?.click(),
+		);
+		await click("Integrations");
+		await draw("other");
+		await click("Save other settings");
+		expect(mock.saveRuntime).toHaveBeenCalledWith(expect.objectContaining({ groupBranchesByFolder: true }));
+		expect(input("Repository base URL").value).toBe("invalid");
+		expect(onOpenChange).not.toHaveBeenCalled();
+		await setValue("Repository base URL", "https://ghe.example");
 		await click("Save integrations");
 		expect(mock.saveSettings).toHaveBeenCalledOnce();
-		expect(getDesktopProtectedDraftLabels()).toEqual([]);
-		expect(button("Save integrations").disabled).toBe(true);
+		expect(mock.client.mock.lastCall).toEqual(["project"]);
+		expect(mock.saveRuntime).toHaveBeenCalledOnce();
 	});
 
 	it("writes tokens only on explicit action and shows credentials and test failure without requiring a test to save", async () => {
@@ -503,7 +561,7 @@ describe("project integration settings", () => {
 		await setValue("Jira authentication", "basic");
 		await setValue("Jira username or email", "test@example.com");
 		expect(button("Save token").disabled).toBe(true);
-		expect(text()).toContain("Save settings before changing the token.");
+		expect(text()).toContain("Save integrations before changing the token.");
 		await click("Save integrations");
 		expect(mock.saveSettings).toHaveBeenCalledWith({
 			settings: {
@@ -568,6 +626,12 @@ describe("project integration settings", () => {
 		expect(jiraError?.classList.contains("text-readable-status-red")).toBe(true);
 		await setValue("Repository base URL", "http://127.6.7.8:9000");
 		await setValue("Jira base URL", "http://[::1]:9001/jira");
+		await setValue("Jira authentication", "basic");
+		await click("Save integrations");
+		expect(mock.saveSettings).not.toHaveBeenCalled();
+		expect(document.activeElement).toBe(input("Jira username or email"));
+		expect(errorFor("Jira username or email")?.textContent).toContain("Enter the Jira account email or username");
+		await setValue("Jira username or email", "synthetic@example.com");
 		await click("Save integrations");
 		expect(mock.saveSettings).toHaveBeenCalledOnce();
 		expect(errorFor("Repository base URL")).toBeNull();

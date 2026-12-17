@@ -1,6 +1,6 @@
-import type { ReactElement } from "react";
+import { type ReactElement, useRef, useState } from "react";
 import { ProjectDialogs } from "@/components/app/project-dialogs";
-import { DiagnosticsShelf } from "@/components/diagnostics";
+import { DiagnosticsPanel, DiagnosticsShelf } from "@/components/diagnostics";
 import { GitActionErrorDialog } from "@/components/git";
 import {
 	CheckoutConfirmationDialog,
@@ -13,6 +13,7 @@ import {
 } from "@/components/git/panels";
 import { PromptShortcutEditorDialog, RuntimeSettingsDialog } from "@/components/settings";
 import { ClearTrashDialog, HardDeleteTaskDialog, TaskCreateDialog, TaskTrashWarningDialog } from "@/components/task";
+import { Dialog, DialogHeader } from "@/components/ui/dialog";
 import { useDialogContext } from "@/providers/dialog-provider";
 import { useGitContext } from "@/providers/git-provider";
 import { useInteractionsContext } from "@/providers/interactions-provider";
@@ -34,6 +35,14 @@ export function AppDialogs({ savePromptShortcuts }: AppDialogsProps): ReactEleme
 	const git = useGitContext();
 	const interactions = useInteractionsContext();
 	const dialog = useDialogContext();
+	const [settingsDiagnostics, setSettingsDiagnostics] = useState<{ wasPanelOpen: boolean } | null>(null);
+	const diagnosticsOpener = useRef<HTMLButtonElement | null>(null);
+	const settingsDiagnosticsOpen = dialog.isSettingsOpen && dialog.diagnostics.isPanelOpen && !!settingsDiagnostics;
+	const closeSettingsDiagnostics = () => {
+		if (!settingsDiagnostics) return;
+		setSettingsDiagnostics(null);
+		if (!settingsDiagnostics.wasPanelOpen) dialog.diagnostics.closePanel();
+	};
 
 	const {
 		isInlineTaskCreateOpen,
@@ -65,22 +74,43 @@ export function AppDialogs({ savePromptShortcuts }: AppDialogsProps): ReactEleme
 
 	return (
 		<>
-			<DiagnosticsShelf />
+			<DiagnosticsShelf hidePanel={settingsDiagnosticsOpen} />
 			<RuntimeSettingsDialog
 				open={dialog.isSettingsOpen}
 				projectId={projectRuntime.settingsProjectId}
 				projects={projects}
 				initialConfig={projectRuntime.settingsRuntimeProjectConfig}
 				initialSection={dialog.settingsInitialSection}
+				initialWorkProfileId={dialog.settingsInitialWorkProfileId}
 				onOpenChange={(nextOpen) => {
-					dialog.setIsSettingsOpen(nextOpen);
-					if (!nextOpen) dialog.setSettingsInitialSection(null);
+					if (!nextOpen) {
+						closeSettingsDiagnostics();
+						dialog.closeSettings();
+					}
+				}}
+				onOpenDiagnostics={(opener) => {
+					diagnosticsOpener.current = opener;
+					setSettingsDiagnostics({ wasPanelOpen: dialog.diagnostics.isPanelOpen });
+					if (!dialog.diagnostics.isPanelOpen) dialog.diagnostics.openPanel();
 				}}
 				onSaved={() => {
 					projectRuntime.refreshRuntimeProjectConfig();
 					projectRuntime.refreshSettingsRuntimeProjectConfig();
 				}}
 			/>
+			<Dialog
+				open={settingsDiagnosticsOpen}
+				onOpenChange={(open) => !open && closeSettingsDiagnostics()}
+				onCloseAutoFocus={(event) => {
+					event.preventDefault();
+					diagnosticsOpener.current?.focus({ preventScroll: true });
+				}}
+				contentClassName="overflow-hidden"
+				contentStyle={{ maxWidth: 980, height: "min(700px, calc(100dvh - 64px))" }}
+			>
+				<DialogHeader title="Diagnostics" />
+				<DiagnosticsPanel diagnostics={dialog.diagnostics} sidebar={null} embedded />
+			</Dialog>
 			<PromptShortcutEditorDialog
 				open={dialog.promptShortcutEditorOpen}
 				onOpenChange={dialog.setPromptShortcutEditorOpen}

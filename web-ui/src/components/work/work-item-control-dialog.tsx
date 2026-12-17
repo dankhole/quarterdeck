@@ -21,6 +21,7 @@ export function WorkItemControlDialog({
 	setQuestion,
 	options,
 	error,
+	blockedReason,
 	onClose,
 	onConfirm,
 }: {
@@ -33,6 +34,7 @@ export function WorkItemControlDialog({
 	setQuestion: (value: string) => void;
 	options: WorkMuteOption[];
 	error: string | null;
+	blockedReason?: string;
 	onClose: () => void;
 	onConfirm: () => void;
 }) {
@@ -117,6 +119,11 @@ export function WorkItemControlDialog({
 						</select>
 					</label>
 				)}
+				{blockedReason && (
+					<p role="status" className="text-text-secondary">
+						{blockedReason}
+					</p>
+				)}
 				{error && (
 					<p role="alert" className="text-readable-status-orange">
 						{error}
@@ -130,7 +137,7 @@ export function WorkItemControlDialog({
 				<Button
 					size="dialog"
 					variant="primary"
-					disabled={busy || (panel === "ask" && !question.trim())}
+					disabled={busy || !!blockedReason || (panel === "ask" && !question.trim())}
 					onClick={onConfirm}
 				>
 					{panel === "task" ? "Continue" : panel === "ask" ? "Ask" : panel === "snooze" ? "Snooze" : "Mute"}

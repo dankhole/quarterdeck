@@ -80,6 +80,28 @@ describe("PromptShortcutEditorDialog", () => {
 		expect(promptTextareas[1]?.value).toBe("Write tests");
 	});
 
+	it("keeps an open draft through config refreshes and seeds the next open from current config", async () => {
+		const draw = (open: boolean, prompt: string) =>
+			act(async () => {
+				root.render(
+					<PromptShortcutEditorDialog
+						open={open}
+						onOpenChange={() => {}}
+						shortcuts={[{ label: "Docs", prompt }]}
+						hiddenDefaultPromptShortcuts={[]}
+						onSave={async () => true}
+					/>,
+				);
+			});
+		await draw(true, "Saved text");
+		await act(async () => setInputValue(document.querySelector("textarea")!, "My draft"));
+		await draw(true, "Refreshed text");
+		expect(document.querySelector("textarea")?.value).toBe("My draft");
+		await draw(false, "Refreshed text");
+		await draw(true, "Refreshed text");
+		expect(document.querySelector("textarea")?.value).toBe("Refreshed text");
+	});
+
 	it("adds a new shortcut row", async () => {
 		const shortcuts: PromptShortcut[] = [{ label: "Existing", prompt: "Existing prompt" }];
 

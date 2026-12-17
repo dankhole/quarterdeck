@@ -30,6 +30,8 @@ export interface UseSettingsFormResult {
 	fields: SettingsFormValues;
 	/** Type-safe setter for individual fields. */
 	setField: <K extends keyof SettingsFormValues>(key: K, value: SettingsFormValues[K]) => void;
+	/** Apply the authoritative response for a successful save without closing Settings. */
+	acceptSavedValues: (saved: RuntimeConfigResponse) => void;
 	/** Whether any field has been changed from its initial (server) value. */
 	hasUnsavedChanges: boolean;
 	/** Persistence destinations changed anywhere in the form, including hidden pages. */
@@ -62,10 +64,16 @@ export function useSettingsForm(config: RuntimeConfigResponse | null, open: bool
 		);
 	}, [open, initialValues]);
 
+	const acceptSavedValues = useCallback((saved: RuntimeConfigResponse) => {
+		const savedValues = resolveInitialValues(saved);
+		previousInitialValuesRef.current = savedValues;
+		setFields(savedValues);
+	}, []);
+
 	const changedScopes = useMemo(
 		() => (config ? getChangedSettingsScopes(fields, initialValues) : []),
 		[config, fields, initialValues],
 	);
 
-	return { fields, setField, hasUnsavedChanges: changedScopes.length > 0, changedScopes };
+	return { fields, setField, acceptSavedValues, hasUnsavedChanges: changedScopes.length > 0, changedScopes };
 }

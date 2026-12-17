@@ -1,5 +1,5 @@
-import { ExternalLink, History, Info, PanelLeft, PanelLeftClose, PanelLeftOpen, X } from "lucide-react";
-import { type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
+import { ExternalLink, History, Info, PanelLeft, PanelLeftClose, PanelLeftOpen, RefreshCw, X } from "lucide-react";
+import { type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { showAppToast } from "@/components/app-toaster";
 import { openCompareWindow } from "@/components/compare-window/open-compare-window";
 
@@ -42,7 +42,7 @@ export interface GitViewProps extends UseGitViewOptions {
 	commitPanelOpen?: boolean;
 	onOpenHistory?: () => void;
 	detachedCheckout?: { label: string; tooltip?: string } | null;
-	/** Change counts associated with the branch, displayed beside the review tabs. */
+	/** Working-copy change counts, displayed only when the Uncommitted tab is active. */
 	changeSummarySlot?: React.ReactNode;
 	onCloseHistory?: () => void;
 	/** Task-only workspace control, not part of the Git review's state. */
@@ -117,8 +117,22 @@ export function GitView({
 		isRuntimeAvailable,
 		isChangesPending,
 		hasNoChanges,
+		isRefreshing,
+		changesError,
+		refresh,
+		retryFile,
 		handleRollbackFile,
 	} = useGitView({ ...hookOptions, reviewVisible });
+	const compareTotals = useMemo(() => {
+		if (activeTab !== "compare" || !hasCompareRefs || isChangesPending || activeFiles === null) return null;
+		let additions = 0;
+		let deletions = 0;
+		for (const file of activeFiles) {
+			additions += file.additions;
+			deletions += file.deletions;
+		}
+		return { files: activeFiles.length, additions, deletions };
+	}, [activeTab, hasCompareRefs, isChangesPending, activeFiles]);
 
 	const navigateToUncommitted = hookOptions.pendingFileNavigation?.targetView === "git";
 	useLayoutEffect(() => {
@@ -247,6 +261,10 @@ export function GitView({
 		compare.targetRef,
 	);
 
+	const compareError = activeTab === "compare" ? changesError : null;
+	const showFiles = isRuntimeAvailable || (compareError !== null && activeFiles !== null);
+	const refreshBusy = isRefreshing || isChangesPending;
+	const hasDrafts = diffComments.size > 0;
 	const fileTreeVisible = useCommitTreeOverride ? commitTree.active && commitTree.visible : normalTreeVisible;
 	const treeToggleLabel = fileTreeVisible ? "Hide file tree" : "Show file tree";
 	const TreeToggleIcon = classic ? PanelLeft : fileTreeVisible ? PanelLeftClose : PanelLeftOpen;
@@ -331,7 +349,21 @@ export function GitView({
 					</button>
 				))}
 			</div>
-			{changeSummarySlot && (
+			{compareTotals ? (
+				<div
+					role="group"
+					aria-label="Comparison totals"
+					className="kb-meta-text ml-1 shrink-0 whitespace-nowrap font-mono text-xs tabular-nums"
+				>
+					{compareTotals.files} {compareTotals.files === 1 ? "file" : "files"}
+					{compareTotals.additions > 0 && (
+						<span className="text-readable-status-green"> +{compareTotals.additions}</span>
+					)}
+					{compareTotals.deletions > 0 && (
+						<span className="text-readable-status-red"> −{compareTotals.deletions}</span>
+					)}
+				</div>
+			) : activeTab === "uncommitted" && changeSummarySlot ? (
 				<div
 					className={cn(
 						"ml-1 min-w-0",
@@ -340,7 +372,7 @@ export function GitView({
 				>
 					{changeSummarySlot}
 				</div>
-			)}
+			) : null}
 			{linksTrigger && (
 				<div className="ml-1 flex shrink-0 items-center border-l border-border-bright pl-1 @max-[650px]/git-view:ml-0 @max-[650px]/git-view:border-0 @max-[650px]/git-view:pl-0">
 					{linksTrigger}
@@ -418,24 +450,48 @@ export function GitView({
 			)}
 
 			{activeTab === "compare" && (
-				<CompareBar
-					sourceRef={compare.sourceRef}
-					targetRef={compare.targetRef}
-					isBrowsing={compare.isBrowsing}
-					hasOverride={compare.hasOverride}
-					branches={compare.branches}
-					worktreeBranches={compare.worktreeBranches}
-					includeUncommitted={compare.includeUncommitted}
-					threeDotDiff={compare.threeDotDiff}
-					onSourceRefChange={compare.setSourceRef}
-					onTargetRefChange={compare.setTargetRef}
-					onResetToDefaults={compare.resetToDefaults}
-					onIncludeUncommittedChange={compare.setIncludeUncommitted}
-					onThreeDotDiffChange={compare.setThreeDotDiff}
-					pinnedBranches={pinnedBranches}
-					groupBranchesByFolder={groupBranchesByFolder}
-					onTogglePinBranch={onTogglePinBranch}
-				/>
+				<div className={cn("shrink-0 border-b border-border bg-chrome px-3", classic && "py-1")}>
+					<CompareBar
+						sourceRef={compare.sourceRef}
+						targetRef={compare.targetRef}
+						isBrowsing={compare.isBrowsing}
+						hasOverride={compare.hasOverride}
+						branches={compare.branches}
+						worktreeBranches={compare.worktreeBranches}
+						includeUncommitted={compare.includeUncommitted}
+						threeDotDiff={compare.threeDotDiff}
+						onSourceRefChange={compare.setSourceRef}
+						onTargetRefChange={compare.setTargetRef}
+						onResetToDefaults={compare.resetToDefaults}
+						onIncludeUncommittedChange={compare.setIncludeUncommitted}
+						onThreeDotDiffChange={compare.setThreeDotDiff}
+						pinnedBranches={pinnedBranches}
+						groupBranchesByFolder={groupBranchesByFolder}
+						onTogglePinBranch={onTogglePinBranch}
+						trailingControls={
+							<Tooltip content="Refresh review">
+								<button
+									type="button"
+									className={REPOSITORY_ICON_BUTTON_CLASS}
+									aria-label="Refresh review"
+									aria-busy={refreshBusy}
+									disabled={!hasCompareRefs || !hookOptions.currentProjectId || refreshBusy}
+									onClick={() => void refresh()}
+								>
+									<RefreshCw size={14} aria-hidden />
+								</button>
+							</Tooltip>
+						}
+					/>
+				</div>
+			)}
+			{compareError && (
+				<p role="alert" className="border-b border-border px-3 py-2 text-xs text-readable-status-red">
+					{activeFiles === null
+						? "Could not load comparison."
+						: "Could not refresh comparison. Showing the last loaded review."}{" "}
+					{compareError}
+				</p>
 			)}
 
 			<div
@@ -446,11 +502,11 @@ export function GitView({
 				ref={contentRowRef}
 				className="flex min-h-0 flex-1 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-focus"
 			>
-				{activeTab === "compare" && !hasCompareRefs && diffComments.size === 0 ? (
+				{activeTab === "compare" && !hasCompareRefs && !hasDrafts ? (
 					<GitViewEmptyPanel title="Select a branch to compare against." />
-				) : isChangesPending && diffComments.size === 0 ? (
+				) : isChangesPending && !hasDrafts ? (
 					<GitViewLoadingPanel />
-				) : hasNoChanges && diffComments.size === 0 ? (
+				) : compareError && !activeFiles?.length && !hasDrafts ? null : hasNoChanges && !hasDrafts ? (
 					<GitViewEmptyPanel title={emptyTitle} />
 				) : (
 					<>
@@ -468,7 +524,7 @@ export function GitView({
 									<FileTreePanel
 										collapsedDirectories={collapsedDirectories}
 										onCollapsedDirectoriesChange={setCollapsedDirectories}
-										projectFiles={isRuntimeAvailable ? activeFiles : null}
+										projectFiles={showFiles ? activeFiles : null}
 										selectedPath={selectedPath}
 										onSelectPath={setSelectedPath}
 										panelFlex="1 1 0"
@@ -518,7 +574,7 @@ export function GitView({
 										: `Compare: ${compare.targetRef} → ${compare.includeUncommitted ? "working copy" : compare.sourceRef}${compare.threeDotDiff ? " (merge-base comparison)" : ""}`
 								}
 								projectFiles={
-									isRuntimeAvailable && !isChangesPending && (activeTab !== "compare" || hasCompareRefs)
+									showFiles && !isChangesPending && (activeTab !== "compare" || hasCompareRefs)
 										? enrichedFiles
 										: null
 								}
@@ -533,6 +589,7 @@ export function GitView({
 								onSendToTerminal={onSendToTerminal}
 								navigateToFile={navigateToFile}
 								fileLoadingState={fileLoadingState}
+								onRetryFile={activeTab === "compare" ? retryFile : undefined}
 							/>
 						</div>
 					</>

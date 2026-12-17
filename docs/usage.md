@@ -118,7 +118,9 @@ Settings groups categories by where changes apply:
 
 An open Settings dialog stays tied to its original project even if the selected project changes. If that project is removed or its folder becomes unavailable, the dialog blocks form saves—including all-project preferences—rather than transferring drafts to another project. Restore the folder's availability, or cancel and reopen Settings for an available project.
 
-Moving between categories keeps your unsaved edits. **Save changes** saves the form's edits across categories; **Cancel** discards those drafts. Actions labelled **now** or described as saving immediately are separate and are not undone by Cancel. Configuration-file links are secondary actions, not the indication of which project you are editing.
+Moving between categories keeps your unsaved edits. **Save changes** applies the main form across categories. **Save integrations** and **Save profile** apply just those sections. If you have other edits on the Integrations page, **Save other settings** saves only the main form. **Cancel** discards unsaved drafts. Actions labelled **now** or described as saving immediately are separate and are not undone by Cancel. Configuration-file links are secondary actions, not the indication of which project you are editing.
+
+Use **Settings → Prompt shortcuts → Manage prompt shortcuts** to edit reusable prompts. **Settings → Diagnostics & AI setup → Open Diagnostics** lets you inspect the runtime without leaving Settings.
 
 Open **Settings → This desktop → Appearance** to choose a dark theme:
 
@@ -152,7 +154,7 @@ Both switches leave green eyes on for new results.
 
 Under **Appearance → Toolbar and file tabs**, turn off **Show navigation labels** for a slimmer left rail. The **Panels** and **Views** headings stay visible, and hovering an icon shows its name. Classic always uses its original icon-only rail.
 
-**Appearance → Toolbar and file tabs** also controls the code font for open file tabs and the **Diagnostics** and **Usage** entries in **More toolbar actions (…)**. Usage is available when a task is selected. Both entries are on by default. **Help → Diagnostics…** opens the panel even if its menu entry is hidden. File trees and lists always use sans-serif text.
+**Appearance → Toolbar and file tabs** also controls the code font for open file tabs and the **Diagnostics** and **Usage** entries in **More toolbar actions (…)**. Usage is available when a task is selected. Use the back arrow or Escape to return to the toolbar menu. Codex account quota is checked only when you opt in for that visit. Both entries are on by default. **Help → Diagnostics…** opens the panel even if its menu entry is hidden. File trees and lists always use sans-serif text.
 
 Enable **Settings → All projects → Git branches → Group branches by folder**, then **Save changes**, to display slash-separated branch names in expandable folders across branch pickers. It is off by default and applies to all projects. Search still matches full branch names and shows flat results. Pinned sections stay flat. Grouping changes only presentation, never branch names or Git actions.
 
@@ -162,7 +164,7 @@ Quarterdeck opens to the current project’s **Board** with **Activity** beside 
 
 Use the project name at the top of an open side panel to search for and switch projects. **Create task** below it targets that project. Switching changes the active workspace without filtering the cross-project **Activity** list.
 
-To rename a task on the Board or in either task sidebar, choose the text-cursor icon (**Rename task**). Press **Enter** to save or **Escape** to cancel. In **Activity**, renaming a task updates its own project without switching projects. The pencil edits a saved prompt instead. Task cards follow their status automatically; use **Pin to top** rather than dragging to keep one at the top.
+To rename a task on the Board or in either task sidebar, choose the text-cursor icon (**Rename task**). Press **Enter** to save or **Escape** to cancel. In **Activity**, renaming a task updates its own project without switching projects. The pencil edits a saved prompt instead. Task cards follow their status automatically. Hover over a card or focus it with the keyboard to reveal **Pin to top**. A filled pin stays visible on pinned tasks. In Trash, pinning protects a task from permanent deletion.
 
 Click a card or press **Enter** to open its agent terminal. Quarterdeck switches projects if needed and keeps Activity open. Choose **Git** to inspect changes. Choose **Projects** to switch projects directly, or **Tasks** for the current project’s compact list beside an open task.
 
@@ -180,7 +182,7 @@ Press **Cmd+Shift+J** on macOS or **Ctrl+Shift+J** on Windows to jump to the lon
 
 2. Create task cards.
 
-   Add cards manually or paste prompts into the sidebar. You can split a list into multiple cards. Saving puts them in Review without starting an agent. Open any Review card to view its task. Use **Edit prompt** to update the saved prompt and attachments, or choose **Start** when you’re ready. **Save & Start** launches the accepted edit. Closing the editor with **Cancel** or Escape discards the draft.
+   Add cards manually or paste prompts into the sidebar. You can split a list into multiple cards. Saving puts them in Review without starting an agent. Open any Review card to view its task. Use **Edit prompt** to update the saved prompt and attachments, or choose **Start** when you’re ready. Click an attachment to preview it. Escape closes the preview; the × next to its filename removes it. **Save & Start** launches the accepted edit. Closing the editor with **Cancel** or Escape discards the draft.
 
    In **Settings → Project: _name_ → Task creation**, choose **Default task workspace**: **Shared project checkout** or **Isolated worktree**, then **Save changes**. Git projects start with isolated worktrees selected. This seeds new tasks only; override **Use isolated worktree** on an individual task without changing the project default. Existing tasks are unchanged, and folder projects always run directly in their folder. Without isolation, concurrent tasks share the main checkout and may cause file conflicts.
 
@@ -208,9 +210,11 @@ Press **Cmd+Shift+J** on macOS or **Ctrl+Shift+J** on Windows to jump to the lon
 
    Use **Uncommitted** to compare your working copy with the local branch's latest commit (`HEAD`), including staged, unstaged, and untracked changes. Use **Compare** to review against another branch. Both offer **View → Split**, **Unified**, and **Resulting file**, including in the separate review window. A pane narrower than 720 pixels starts in Unified; wider panes start in Split. Resizing doesn’t change the layout, and your choice stays in effect while that Git view or review window is open. Resulting file shows the new code with green addition markers, blue modification markers, and red deletion markers. Click a marker to reveal its old/new block; click again to hide it. Deleted blocks remain discoverable even when no new lines replace them. Changing the layout preserves your comparison and comment drafts.
 
-   In the default style, **History** opens the commit list. **Task links** expands the linked pull request and Jira issue below the Git toolbar. In **Compare**, the arrow points from the comparison base to the revision or working copy you’re reviewing.
+   In **History**, use **Hide changed files** to give the diff more room. **Show changed files** restores the list at its previous width. **Task links** expands the linked pull request and Jira issue below the Git toolbar.
 
-   Click a diff line to write a comment, then choose **Add comment** (⌘/Ctrl+Enter) to keep it inline as an **Unsent** draft. Use **Edit** or **Delete** while reviewing other lines and files. **Send all comments** (⌘/Ctrl+Shift+Enter) submits the latest non-empty comments together to the task's review-ready agent; nothing is sent when adding or editing an individual comment. Drafts clear only after confirmed delivery. If delivery cannot be confirmed, check the agent before resending.
+   In **Compare**, the arrow points from the comparison base to the revision or working copy you’re reviewing. Use **Refresh review** to check for new changes without switching branches. If one file fails to load, **Retry diff** reloads just that file.
+
+   Click a diff line to write a comment, then choose **Add comment** (⌘/Ctrl+Enter) to keep it inline as an **Unsent** draft. Use **Edit** or **Delete** while reviewing other lines and files. **Send to agent** (⌘/Ctrl+Shift+Enter) submits the latest non-empty comments together to the task's review-ready agent; nothing is sent when adding or editing an individual comment. Drafts clear only after confirmed delivery. If delivery cannot be confirmed, check the agent before resending.
 
    Drafts survive navigation between Files, Git, Terminal, tasks, and comparisons in the same window. They belong to their original project/task/comparison and are not shared between windows or retained after a window reload or close. If a line changes or disappears, its draft remains available separately with its original code context rather than moving silently to another line.
 
@@ -244,7 +248,11 @@ In **Git**, **Open terminal** shows the task terminal panel alongside the curren
 
 ### Save commands for a project
 
-In project **Settings → Command shortcuts**, add a named Run or Test command. Launch it from a task to run it in its own terminal. If that command is already running for the task, Quarterdeck shows its existing tab instead of sending the command to another shell. The last exit time and status describe that run, not whether the current changes pass. Saved commands run only on request; they are not worktree setup scripts. Use the syntax of your platform’s shell. On macOS, saved commands run non-interactively, so use an executable or script rather than an alias defined only in your interactive shell.
+In project **Settings → Command shortcuts**, give each Run or Test command a unique label. Aim for 12–20 characters; new and renamed labels can use up to 30. The same label with different case or surrounding spaces counts as a duplicate. The limit applies to the button label, not the command. Existing labels are preserved.
+
+If the label would be cut off or the default is ambiguous, **Run** opens a picker with command previews. **Set default command** selects a shortcut without running it. If you used an older version, choose a default for each project rather than relying on the old shared label. **Paste:** shortcuts only put text into the agent’s input.
+
+Launch a saved command from a task to run it in its own terminal. If that command is already running for the task, Quarterdeck shows its existing tab instead of sending the command to another shell. The last exit time and status describe that run, not whether the current changes pass. Saved commands run only on request; they are not worktree setup scripts. Use the syntax of your platform’s shell. On macOS, saved commands run non-interactively, so use an executable or script rather than an alias defined only in your interactive shell.
 
 ### Open the right task’s local preview
 
@@ -254,7 +262,7 @@ Enable a preview on a saved server command and choose a fixed port or a task-spe
 
 ## File browser discovery
 
-Files loads immediate children of the project root, then loads folders as you expand them. Wide folders offer **Load more**; there is no whole-project entry cap. Each request returns at most 500 visible entries and examines at most 4,096 entries. A filtered page can be empty while more entries remain. The tree filter searches loaded entries only; use the file finder to search unopened folders.
+Files loads immediate children of the project root, then loads folders as you expand them. Wide folders offer **Load more**; there is no whole-project entry cap. Each request returns at most 500 visible entries and examines at most 4,096 entries. A filtered page can be empty while more entries remain. The tree filter searches loaded entries only. If nothing matches, choose **Find in project** to search unopened folders with the same text in the current workspace or revision.
 
 VCS metadata directories and `node_modules` remain hidden. Git projects also prune ignored directories while preserving tracked content and individually ignored files such as `.env.local`. Folder projects do not consult Git. Generated agent worktrees under `.claude/worktrees` are hidden at any depth; **Show generated worktrees** reveals them without hiding other `.claude` files or changing Git rules and mutation permissions. Symlinked directories are leaves, not browsable subtrees.
 

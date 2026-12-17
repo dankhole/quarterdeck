@@ -20,6 +20,7 @@ export function SearchOverlayShell({
 	filters,
 	summary,
 	children,
+	opener,
 	onDismiss,
 }: {
 	title: string;
@@ -28,6 +29,7 @@ export function SearchOverlayShell({
 	filters?: ReactNode;
 	summary?: ReactNode;
 	children: ReactNode;
+	opener?: HTMLElement;
 	onDismiss: () => void;
 }): React.ReactElement {
 	const openerRef = useRef<HTMLElement | null>(null);
@@ -38,7 +40,8 @@ export function SearchOverlayShell({
 			<RadixDialog.Content
 				onOpenAutoFocus={() => {
 					const active = document.activeElement;
-					openerRef.current = active instanceof HTMLElement && active !== document.body ? active : null;
+					openerRef.current =
+						opener ?? (active instanceof HTMLElement && active !== document.body ? active : null);
 				}}
 				onCloseAutoFocus={(event) => {
 					if (document.activeElement === document.body) openerRef.current?.focus({ preventScroll: true });

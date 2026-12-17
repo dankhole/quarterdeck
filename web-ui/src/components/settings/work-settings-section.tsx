@@ -11,10 +11,14 @@ export function WorkSettingsSection({
 	fields,
 	setField,
 	disabled,
+	profileControlsDisabled = disabled,
+	initialProfileId,
 	projects,
 	agents,
 	onDirtyChange,
 }: SettingsSectionProps & {
+	initialProfileId?: string;
+	profileControlsDisabled?: boolean;
 	projects: readonly SettingsProject[];
 	agents: readonly TaskAgentDisplayOption[];
 	onDirtyChange: (dirty: boolean) => void;
@@ -58,12 +62,13 @@ export function WorkSettingsSection({
 			<ProfileSettingsPanel
 				state={work.data}
 				setState={work.setData}
+				initialProfileId={initialProfileId}
 				projects={projects}
 				agentContext={{
 					agents,
 					projectId: projects.find((project) => project.availability?.status !== "unavailable")?.id ?? null,
 				}}
-				disabled={disabled}
+				disabled={profileControlsDisabled}
 				onDirtyChange={onDirtyChange}
 			/>
 		</div>

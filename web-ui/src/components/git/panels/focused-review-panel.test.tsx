@@ -246,8 +246,12 @@ describe("focused review presentation", () => {
 	it.each(["inline", "focused"] as const)(
 		"shows initial and stale fetch errors in %s without endless skeletons",
 		async (presentation) => {
+			const onRetryFile = vi.fn();
+			const retryButton = () =>
+				Array.from(container.querySelectorAll("button")).find((item) => item.textContent === "Retry diff");
 			await render({
 				presentation,
+				onRetryFile,
 				projectFiles: [{ ...modified("a.ts"), oldText: null, newText: null }],
 				fileLoadingState: { loaded: new Set(), loading: new Set(), errors: new Map([["a.ts", "Request failed"]]) },
 			});
@@ -256,18 +260,23 @@ describe("focused review presentation", () => {
 			expect(container.querySelector(".kb-skeleton")).toBeNull();
 			expect(container.querySelector(".kb-diff-row")).toBeNull();
 			if (presentation === "focused") expect(container.textContent).toContain("Differences unavailable");
+			expect(retryButton()?.closest("[data-diff-path]")?.getAttribute("data-diff-path")).toBe("a.ts");
+			await act(async () => retryButton()?.click());
+			expect(onRetryFile).toHaveBeenCalledExactlyOnceWith("a.ts");
 			await render({
 				projectFiles: [modified("a.ts")],
 				fileLoadingState: {
 					loaded: new Set(["a.ts"]),
-					loading: new Set(),
+					loading: new Set(["a.ts"]),
 					errors: new Map([["a.ts", "Request failed"]]),
 				},
 			});
+			expect(retryButton()?.disabled).toBe(true);
 			expect(container.textContent).toContain("Showing previously loaded content");
 			expect(container.querySelector(".kb-diff-row-added")?.textContent).toContain("new");
 			await render({ fileLoadingState: { loaded: new Set(["a.ts"]), loading: new Set() } });
 			expect(container.textContent).not.toContain("Request failed");
+			expect(retryButton()).toBeUndefined();
 		},
 	);
 
@@ -295,7 +304,7 @@ describe("focused review presentation", () => {
 		});
 		await setLayout("resulting");
 		expect(container.textContent).not.toContain("Draft must survive");
-		expect(container.textContent).not.toContain("Send all comments");
+		expect(container.textContent).not.toContain("Send to agent");
 		expect(container.querySelector(".kb-diff-comment-gutter")).toBeNull();
 		await act(async () => {
 			container.querySelector(".kb-diff-line-number")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));

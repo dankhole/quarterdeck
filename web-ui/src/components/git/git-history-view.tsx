@@ -31,9 +31,11 @@ function CommitDiffHeader({
 	groupBranchesByFolder,
 	onLandOnBranch,
 	revertAction,
+	fileTreeToggle,
 }: {
 	commit: RuntimeGitCommit;
 	revertAction?: React.ReactNode;
+	fileTreeToggle: React.ReactNode;
 	branches: BranchSelectOption[];
 	groupBranchesByFolder: boolean;
 	onLandOnBranch?: (commit: RuntimeGitCommit, targetBranch: string) => void;
@@ -58,20 +60,23 @@ function CommitDiffHeader({
 				</time>
 			</div>
 			<div className="flex flex-wrap items-center gap-1.5">
-				{onLandOnBranch && branches.length > 0 && !isMergeCommit ? (
-					<BranchSelectDropdown
-						options={branches}
-						groupBranchesByFolder={groupBranchesByFolder}
-						onSelect={(branch) => onLandOnBranch(commit, branch)}
-						size="sm"
-						buttonText="Land on..."
-						buttonClassName="shrink-0"
-						iconSize={12}
-						emptyText="No branches"
-						noResultsText="No matching branches"
-					/>
-				) : null}
-				{revertAction}
+				<div className="flex min-w-0 flex-wrap items-center gap-1.5">
+					{onLandOnBranch && branches.length > 0 && !isMergeCommit ? (
+						<BranchSelectDropdown
+							options={branches}
+							groupBranchesByFolder={groupBranchesByFolder}
+							onSelect={(branch) => onLandOnBranch(commit, branch)}
+							size="sm"
+							buttonText="Land on..."
+							buttonClassName="shrink-0"
+							iconSize={12}
+							emptyText="No branches"
+							noResultsText="No matching branches"
+						/>
+					) : null}
+					{revertAction}
+				</div>
+				{fileTreeToggle}
 			</div>
 		</div>
 	);
@@ -368,13 +373,14 @@ export function GitHistoryView({
 						errorMessage={gitHistory.diffErrorMessage}
 						selectedPath={gitHistory.selectedDiffPath}
 						onSelectPath={gitHistory.selectDiffPath}
-						headerContent={
+						renderHeader={(fileTreeToggle) =>
 							gitHistory.viewMode === "commit" && gitHistory.selectedCommit ? (
 								<CommitDiffHeader
 									commit={gitHistory.selectedCommit}
 									branches={branchOptions}
 									groupBranchesByFolder={groupBranchesByFolder}
 									onLandOnBranch={handleLandOnBranch}
+									fileTreeToggle={fileTreeToggle}
 									revertAction={
 										<RevertCommitAction
 											key={`${projectId}:${taskScope?.taskId ?? "home"}:${gitHistory.selectedCommit.hash}`}
@@ -387,18 +393,9 @@ export function GitHistoryView({
 									}
 								/>
 							) : gitHistory.viewMode === "working-copy" ? (
-								<div
-									className="kb-git-working-copy-header"
-									style={{
-										display: "flex",
-										alignItems: "center",
-										padding: "10px 12px",
-										borderBottom: "1px solid var(--color-border)",
-										fontSize: 14,
-										color: "var(--color-text-primary)",
-									}}
-								>
-									<span style={{ flex: 1 }}>Working Copy Changes</span>
+								<div className="kb-git-working-copy-header flex shrink-0 flex-wrap items-center gap-x-2 border-b border-border px-3 py-2.5 text-sm text-text-primary">
+									<span>Working Copy Changes</span>
+									{fileTreeToggle}
 								</div>
 							) : null
 						}

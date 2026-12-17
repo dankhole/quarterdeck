@@ -11,6 +11,7 @@ import {
 } from "@runtime-contract";
 
 const INBOX_SEEN_PREFIX = "inboxSeen:";
+const PROJECT_SHORTCUT_PREFIX = "projectShortcut:";
 
 export interface UiPreferencesTransport {
 	read: () => Promise<RuntimeUiPreferences>;
@@ -149,6 +150,26 @@ export class SharedUiPreferencesStore {
 	readCollapsedGroups(scope: string): string[] {
 		const value = this.pending.get(`groups:${scope}`)?.value ?? this.snapshot?.collapsedProjectGroups[scope];
 		return Array.isArray(value) ? (value as string[]) : [];
+	}
+
+	readProjectShortcutId(projectId: string): string | null {
+		const pending = this.pending.get(`${PROJECT_SHORTCUT_PREFIX}${projectId}`)?.value;
+		if (typeof pending === "string") return pending;
+		const ids = this.snapshot?.projectShortcutIds;
+		return ids && Object.hasOwn(ids, projectId) ? (ids[projectId] ?? null) : null;
+	}
+
+	writeProjectShortcutId(projectId: string, id: string): void {
+		const result = runtimeUiPreferencesPatchSchema.safeParse({
+			mode: "patch",
+			values: {},
+			projectShortcutIds: { [projectId]: id },
+		});
+		if (!result.success) {
+			this.onSaveError(new Error("The project command shortcut ID is invalid."));
+			return;
+		}
+		this.enqueue(result.data, [[`${PROJECT_SHORTCUT_PREFIX}${projectId}`, id]]);
 	}
 
 	readGitView(scope: string): RuntimeGitViewPreference {

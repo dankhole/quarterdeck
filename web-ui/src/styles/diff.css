@@ -125,6 +125,10 @@
 	background-image: repeating-linear-gradient(135deg, var(--diff-stripe) 0 6px, transparent 6px 12px);
 }
 
+.kb-diff-split-grid-background-column-empty {
+	background-image: none;
+}
+
 .kb-diff-split-grid-background-column-right {
 	border-left: 1px solid var(--color-border);
 }

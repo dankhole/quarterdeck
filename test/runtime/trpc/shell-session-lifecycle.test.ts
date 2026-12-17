@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	getRuntimeDetailTerminalTaskId,
@@ -76,6 +77,14 @@ const commandRequest = {
 	taskId: commandTaskId,
 	projectTaskId: "task-1",
 	workspace: { kind: "command", tabId: "server", taskCreatedAt: 1 },
+};
+const savedCommand = { id: "server", label: "Serve", command: "serve --port 7000" };
+const expectedCommandDigest = createHash("sha256")
+	.update(JSON.stringify([savedCommand.label, savedCommand.command, "run", null]))
+	.digest("hex");
+const guardedCommandRequest = {
+	...commandRequest,
+	workspace: { ...commandRequest.workspace, expectedCommandDigest },
 };
 
 function board(columnId: "review" | "trash" | null = "review", card: Partial<RuntimeBoardCard> = {}): RuntimeBoardData {
@@ -366,42 +375,79 @@ describe("manual shell resource admission", () => {
 		expect(parseRuntimeTaskWorkspaceTerminalId(terminalId.slice(0, -1))).toBeNull();
 	});
 
-	it("prepares a task worktree from the card and launches only the current saved command", async () => {
-		const deps = dependencies();
-		mocks.readProjectBoardUnderLock.mockResolvedValue(board("review", { baseRef: "release", branch: "work" }));
-		deps.config.loadScopedRuntimeConfig.mockResolvedValue(
-			createTestRuntimeConfigState({
-				shortcuts: [{ id: "server", label: "Serve", command: "serve --port 7000" }],
-			}),
-		);
-		await expect(
-			handleStartShellSession(scope, { ...commandRequest, baseRef: "client-choice", command: "do not run" }, deps),
-		).resolves.toMatchObject({ ok: true, hadExistingSession: false });
-		expect(deps.config.loadScopedRuntimeConfig).toHaveBeenCalledWith(scope);
-		expect(mocks.ensureTaskWorktreeIfDoesntExist).toHaveBeenCalledWith({
-			cwd: scope.projectPath,
-			taskId: "task-1",
-			baseRef: "release",
-			branch: "work",
-		});
-		expect(deps.assignPreparedTaskWorktree).toHaveBeenCalledWith(scope, {
-			taskId: "task-1",
-			taskCreatedAt: 1,
-			baseRef: "release",
-			branch: "work",
-			observedBranch: null,
-			path: "/tmp/task-workspace",
-		});
-		expect(deps.manager.startShellSession).toHaveBeenCalledWith(
-			expect.objectContaining({
-				taskId: commandTaskId,
+	it.each([commandRequest, guardedCommandRequest])(
+		"prepares the card's worktree and launches the saved command: %j",
+		async (request) => {
+			const deps = dependencies();
+			mocks.readProjectBoardUnderLock.mockResolvedValue(board("review", { baseRef: "release", branch: "work" }));
+			deps.config.loadScopedRuntimeConfig.mockResolvedValue(
+				createTestRuntimeConfigState({ shortcuts: [savedCommand] }),
+			);
+			await expect(
+				handleStartShellSession(scope, { ...request, baseRef: "client-choice", command: "do not run" }, deps),
+			).resolves.toMatchObject({ ok: true, hadExistingSession: false });
+			expect(deps.config.loadScopedRuntimeConfig).toHaveBeenCalledWith(scope);
+			expect(mocks.ensureTaskWorktreeIfDoesntExist).toHaveBeenCalledWith({
+				cwd: scope.projectPath,
+				taskId: "task-1",
+				baseRef: "release",
+				branch: "work",
+			});
+			expect(deps.assignPreparedTaskWorktree).toHaveBeenCalledWith(scope, {
+				taskId: "task-1",
 				taskCreatedAt: 1,
-				cwd: "/tmp/task-workspace",
-				...(process.platform === "win32"
-					? { windowsCommandLine: '/d /s /c "serve --port 7000"' }
-					: { args: ["-c", "serve --port 7000"] }),
-			}),
-		);
+				baseRef: "release",
+				branch: "work",
+				observedBranch: null,
+				path: "/tmp/task-workspace",
+			});
+			expect(deps.manager.startShellSession).toHaveBeenCalledWith(
+				expect.objectContaining({
+					taskId: commandTaskId,
+					taskCreatedAt: 1,
+					cwd: "/tmp/task-workspace",
+					...(process.platform === "win32"
+						? { windowsCommandLine: '/d /s /c "serve --port 7000"' }
+						: { args: ["-c", "serve --port 7000"] }),
+				}),
+			);
+		},
+	);
+
+	it.each([{ command: "serve --port 7001" }, { kind: "test" as const }, { preview: { port: 7000 } }])(
+		"rejects a changed saved command before any checkout or launch work: %j",
+		async (changed) => {
+			const deps = dependencies();
+			deps.config.loadScopedRuntimeConfig.mockResolvedValue(
+				createTestRuntimeConfigState({ shortcuts: [{ ...savedCommand, ...changed }] }),
+			);
+			await expect(handleStartShellSession(scope, guardedCommandRequest, deps)).resolves.toMatchObject({
+				ok: false,
+				error: expect.stringContaining("This saved command changed"),
+			});
+			expect(mocks.ensureTaskWorktreeIfDoesntExist).not.toHaveBeenCalled();
+			expect(deps.assignPreparedTaskWorktree).not.toHaveBeenCalled();
+			expect(deps.manager.startShellSession).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each([
+		["command", "not-a-digest"],
+		["shell", expectedCommandDigest],
+	] as const)("rejects an invalid or non-command digest: %s", async (kind, expectedCommandDigest) => {
+		const deps = dependencies();
+		await expect(
+			handleStartShellSession(
+				scope,
+				{
+					...guardedCommandRequest,
+					taskId: getRuntimeTaskWorkspaceTerminalId("task-1", kind, "server"),
+					workspace: { ...guardedCommandRequest.workspace, kind, expectedCommandDigest },
+				},
+				deps,
+			),
+		).resolves.toMatchObject({ ok: false });
+		expect(deps.getScopedTerminalManager).not.toHaveBeenCalled();
 	});
 
 	it("launches when Git discovery assigns the same freshly prepared worktree using its physical spelling", async () => {
@@ -521,11 +567,12 @@ describe("manual shell resource admission", () => {
 			sessionInstanceId: "exact",
 		});
 		deps.manager.store.getSummary.mockReturnValue(live);
-		await expect(handleStartShellSession(scope, commandRequest, deps)).resolves.toMatchObject({
+		await expect(handleStartShellSession(scope, guardedCommandRequest, deps)).resolves.toMatchObject({
 			ok: true,
 			hadExistingSession: true,
 			summary: live,
 		});
+		expect(deps.config.loadScopedRuntimeConfig).not.toHaveBeenCalled();
 		for (const taskCreatedAt of [undefined, 2]) {
 			await expect(
 				handleStartShellSession(

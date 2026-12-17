@@ -8,12 +8,12 @@ interface UseAppDialogsInput {
 
 export interface UseAppDialogsResult {
 	isSettingsOpen: boolean;
-	setIsSettingsOpen: Dispatch<SetStateAction<boolean>>;
+	closeSettings: () => void;
 	settingsInitialSection: RuntimeSettingsSection | null;
-	setSettingsInitialSection: Dispatch<SetStateAction<RuntimeSettingsSection | null>>;
+	settingsInitialWorkProfileId: string | undefined;
 	promptShortcutEditorOpen: boolean;
 	setPromptShortcutEditorOpen: Dispatch<SetStateAction<boolean>>;
-	handleOpenSettings: (section?: RuntimeSettingsSection) => void;
+	handleOpenSettings: (section?: RuntimeSettingsSection, workProfileId?: string) => void;
 	handleCreateDialogOpenChange: (open: boolean) => void;
 }
 
@@ -22,14 +22,19 @@ export interface UseAppDialogsResult {
  * specific feature hook (settings, prompt shortcut editor, task create dialog).
  */
 export function useAppDialogs({ handleCancelCreateTask }: UseAppDialogsInput): UseAppDialogsResult {
-	const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-	const [settingsInitialSection, setSettingsInitialSection] = useState<RuntimeSettingsSection | null>(null);
+	const [settingsOpening, setSettingsOpening] = useState<{
+		section?: RuntimeSettingsSection;
+		workProfileId?: string;
+	} | null>(null);
 	const [promptShortcutEditorOpen, setPromptShortcutEditorOpen] = useState(false);
 
-	const handleOpenSettings = useCallback((section?: RuntimeSettingsSection) => {
-		setSettingsInitialSection(section ?? null);
-		setIsSettingsOpen(true);
+	const handleOpenSettings = useCallback((section?: RuntimeSettingsSection, workProfileId?: string) => {
+		// Opening another destination must not retarget the current Settings draft.
+		setSettingsOpening(
+			(current) => current ?? { section, workProfileId: section === "work" ? workProfileId : undefined },
+		);
 	}, []);
+	const closeSettings = useCallback(() => setSettingsOpening(null), []);
 
 	const handleCreateDialogOpenChange = useCallback(
 		(open: boolean) => {
@@ -41,10 +46,10 @@ export function useAppDialogs({ handleCancelCreateTask }: UseAppDialogsInput): U
 	);
 
 	return {
-		isSettingsOpen,
-		setIsSettingsOpen,
-		settingsInitialSection,
-		setSettingsInitialSection,
+		isSettingsOpen: settingsOpening !== null,
+		closeSettings,
+		settingsInitialSection: settingsOpening?.section ?? null,
+		settingsInitialWorkProfileId: settingsOpening?.workProfileId,
 		promptShortcutEditorOpen,
 		setPromptShortcutEditorOpen,
 		handleOpenSettings,

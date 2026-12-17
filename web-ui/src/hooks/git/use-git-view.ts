@@ -209,6 +209,10 @@ export function useGitView({
 		isRuntimeAvailable,
 		isChangesPending,
 		hasNoChanges,
+		isRefreshing,
+		changesError,
+		refresh,
+		retryFile,
 		uncommittedChanges,
 	} = useGitDiffData({
 		activeTab,
@@ -309,6 +313,10 @@ export function useGitView({
 		isRuntimeAvailable,
 		isChangesPending,
 		hasNoChanges,
+		isRefreshing,
+		changesError,
+		refresh,
+		retryFile,
 		handleRollbackFile,
 	};
 }
@@ -339,5 +347,9 @@ export interface UseGitViewResult {
 	isRuntimeAvailable: boolean;
 	isChangesPending: boolean;
 	hasNoChanges: boolean;
+	isRefreshing: boolean;
+	changesError: string | null;
+	refresh: () => Promise<void>;
+	retryFile: (path: string) => void;
 	handleRollbackFile: (path: string) => Promise<void>;
 }

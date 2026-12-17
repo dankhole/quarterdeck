@@ -94,6 +94,18 @@ function pairRowsForSplit(rows: UnifiedDiffRow[]): SplitDiffRowPair[] {
 	return pairs;
 }
 
+/** A header action must capture the same visible group as its in-diff counterpart. */
+export function getSingleSplitHunkRows(rows: readonly UnifiedDiffRow[]): UnifiedDiffRow[] | undefined {
+	const groups = buildDiffDisplayGroups(rows);
+	let hunkRows: UnifiedDiffRow[] | undefined;
+	for (const group of groups) {
+		if (group.type !== "rows" || !group.rows.some((row) => row.variant !== "context")) continue;
+		if (hunkRows) return undefined;
+		hunkRows = group.rows;
+	}
+	return hunkRows;
+}
+
 function isCommentableOnSplitSide(row: UnifiedDiffRow, side: "left" | "right"): boolean {
 	if (row.variant === "removed") {
 		return side === "left";
@@ -120,12 +132,16 @@ export const SplitDiff = memo(function SplitDiff({
 	readOnlyReview = false,
 	currentHunkRows,
 	fullContext = false,
+	wholeFileChange,
+	hunkActionInHeader = false,
 }: {
 	path: string;
 	agentContextSource?: string;
 	readOnlyReview?: boolean;
 	currentHunkRows?: ReadonlySet<string>;
 	fullContext?: boolean;
+	wholeFileChange?: "added" | "deleted";
+	hunkActionInHeader?: boolean;
 	oldText: string | null | undefined;
 	newText: string;
 	comments: Map<string, DiffLineComment>;
@@ -237,19 +253,35 @@ export const SplitDiff = memo(function SplitDiff({
 	);
 
 	return (
-		<DiffSymbolScope className="kb-diff-split-grid-shell" identity={rows} path={path}>
+		<DiffSymbolScope
+			className={`kb-diff-split-grid-shell${wholeFileChange && rows.length === 0 ? " min-h-6" : ""}`}
+			identity={rows}
+			path={path}
+		>
 			<style href="quarterdeck-editor-highlights" precedence="editor">
 				{quarterdeckHighlightStyle.module?.getRules()}
 			</style>
-			<div className="kb-diff-split-grid-backgrounds" aria-hidden>
-				<div className="kb-diff-split-grid-background-column" />
-				<div className="kb-diff-split-grid-background-column kb-diff-split-grid-background-column-right" />
+			<div className="kb-diff-split-grid-backgrounds">
+				<div
+					className={`kb-diff-split-grid-background-column${wholeFileChange === "added" ? " kb-diff-split-grid-background-column-empty" : ""}`}
+				>
+					{wholeFileChange === "added" && (
+						<p className="kb-meta-text truncate px-2.5 text-xs leading-[22px]">New file</p>
+					)}
+				</div>
+				<div
+					className={`kb-diff-split-grid-background-column kb-diff-split-grid-background-column-right${wholeFileChange === "deleted" ? " kb-diff-split-grid-background-column-empty" : ""}`}
+				>
+					{wholeFileChange === "deleted" && (
+						<p className="kb-meta-text truncate px-2.5 text-xs leading-[22px]">Deleted file</p>
+					)}
+				</div>
 			</div>
 			<div className="kb-diff-split-grid-content">
 				{displayItems.map((item) =>
 					item.type === "rows" ? (
 						<div key={item.pairs[0]!.key}>
-							{!readOnlyReview ? (
+							{!readOnlyReview && !hunkActionInHeader ? (
 								<AgentDiffHunkAction path={path} rows={item.rows} source={agentContextSource} />
 							) : null}
 							<DeferredDiffRows

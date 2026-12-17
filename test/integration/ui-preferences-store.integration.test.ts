@@ -73,6 +73,30 @@ describe("shared UI preference persistence", () => {
 		}
 	});
 
+	it("merges project command IDs without clobbering other projects and keeps them after reopening", async () => {
+		const temp = createTempDir();
+		try {
+			const path = join(temp.path, "ui-preferences.json");
+			const desktop = new UiPreferencesStore(path);
+			await Promise.all([
+				desktop.patch({ mode: "patch", values: {}, projectShortcutIds: { first: "ship-1" } }),
+				new UiPreferencesStore(path).patch({ mode: "patch", values: {}, projectShortcutIds: { second: "ship-2" } }),
+			]);
+			const reopened = new UiPreferencesStore(path);
+			await reopened.patch({ mode: "seed", values: {}, projectShortcutIds: { first: "stale", third: "ship-3" } });
+			expect((await reopened.read()).projectShortcutIds).toEqual({
+				first: "ship-1",
+				second: "ship-2",
+				third: "ship-3",
+			});
+			await expect(
+				reopened.patch({ mode: "patch", values: {}, projectShortcutIds: { first: "npm run deploy" } }),
+			).rejects.toThrow();
+		} finally {
+			await temp.cleanupAsync();
+		}
+	});
+
 	it("merges Git view fields and scopes across concurrent clients and a fresh disk store", async () => {
 		const temp = createTempDir();
 		try {

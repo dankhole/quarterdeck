@@ -1,11 +1,13 @@
 import { act, type ComponentProps, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { CompareBarProps } from "@/components/git/git-view-compare-bar";
 import type { DiffViewerPanel } from "@/components/git/panels/diff-viewer-panel";
 import type { DiffLineComment } from "@/components/git/panels/diff-viewer-utils";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { diffCodeNavigationUnavailableReason } from "@/hooks/git/diff-code-navigation";
 import { createReviewDocument } from "@/hooks/git/review-document";
+import type { RuntimeWorkdirFileChange } from "@/runtime/types";
 import { installTestClassicStyle } from "@/test-utils/classic-style";
 import { GitView } from "./git-view";
 
@@ -24,13 +26,22 @@ const mocks = vi.hoisted(() => ({
 	comments: new Map<string, DiffLineComment>(),
 	hasNoChanges: false,
 	isChangesPending: false,
+	isRefreshing: false,
+	refresh: vi.fn(),
+	retryFile: vi.fn(),
+	activeFiles: [] as RuntimeWorkdirFileChange[] | null,
+	changesError: null as string | null,
 }));
 vi.mock("@/components/compare-window/open-compare-window", () => ({ openCompareWindow: mocks.open }));
 vi.mock("@/components/app-toaster", () => ({ showAppToast: mocks.toast }));
 vi.mock("@/components/git/git-view-compare-bar", () => ({
-	CompareBar: (props: unknown) => {
+	CompareBar: ({ trailingControls, ...props }: CompareBarProps) => {
 		mocks.compareBar(props);
-		return null;
+		return (
+			<div role="group" aria-label="Comparison controls">
+				{trailingControls}
+			</div>
+		);
 	},
 }));
 vi.mock("@/components/git/panels/diff-viewer-panel", () => ({
@@ -66,8 +77,13 @@ vi.mock("@/hooks/git/use-git-view", () => ({
 			diffComments: mocks.comments,
 			setDiffComments: mocks.setComments,
 			reviewDraftKey: "window-scoped-review",
-			enrichedFiles: [],
-			isRuntimeAvailable: true,
+			activeFiles: mocks.activeFiles,
+			enrichedFiles: mocks.activeFiles,
+			isRuntimeAvailable: mocks.changesError === null,
+			changesError: mocks.changesError,
+			isRefreshing: mocks.isRefreshing,
+			refresh: mocks.refresh,
+			retryFile: mocks.retryFile,
 		};
 	},
 }));
@@ -94,6 +110,9 @@ describe("GitView Compare pop-out", () => {
 		mocks.comments = new Map();
 		mocks.hasNoChanges = false;
 		mocks.isChangesPending = false;
+		mocks.isRefreshing = false;
+		mocks.activeFiles = [];
+		mocks.changesError = null;
 		mocks.open.mockResolvedValue(undefined);
 	});
 	afterEach(() => {
@@ -131,6 +150,108 @@ describe("GitView Compare pop-out", () => {
 		expect(Boolean(tree())).toBe(normalVisible);
 		await render({ commitPanelOpen: true });
 		expect(tree()).toBeNull();
+	});
+
+	it("refreshes inline Compare from its toolbar without resetting the selected file or draft", async () => {
+		mocks.comments.set("draft", {
+			filePath: "src/app.ts",
+			lineNumber: 1,
+			lineText: "new line",
+			variant: "added",
+			comment: "Keep editing",
+			editing: true,
+		});
+		const button = () => container.querySelector<HTMLButtonElement>('button[aria-label="Refresh review"]');
+		await render();
+		expect(button()?.closest('[role="group"][aria-label="Comparison controls"]')).not.toBeNull();
+		await act(async () => button()?.click());
+		expect(mocks.refresh).toHaveBeenCalledOnce();
+		expect(mocks.viewer).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				selectedPath: "src/app.ts",
+				comments: mocks.comments,
+				onRetryFile: mocks.retryFile,
+			}),
+		);
+		expect(mocks.setComments).not.toHaveBeenCalled();
+		mocks.isRefreshing = true;
+		await render();
+		expect(button()?.disabled).toBe(true);
+		mocks.isRefreshing = false;
+		mocks.targetRef = "";
+		await render();
+		expect(button()?.disabled).toBe(true);
+		mocks.tab = "uncommitted";
+		await render();
+		expect(button()).toBeNull();
+	});
+
+	it.each(["home", "task"] as const)("only shows totals from the loaded comparison in %s Git", async (scope) => {
+		const card = {
+			id: "task",
+			title: "Task",
+			prompt: "Review task",
+			baseRef: "main",
+			createdAt: 123,
+			updatedAt: 123,
+		};
+		const column = { id: "review" as const, title: "Review", cards: [card] };
+		const props = {
+			selectedCard: scope === "home" ? null : { card, column, allColumns: [column] },
+			changeSummarySlot: <span>3 files +11 −4</span>,
+		};
+		const totals = () => container.querySelector('[aria-label="Comparison totals"]');
+
+		mocks.activeFiles = [
+			{ path: "example.ts", status: "modified", oldText: null, newText: null, additions: 3, deletions: 1 },
+			{ path: "other.ts", status: "modified", oldText: null, newText: null, additions: 4, deletions: 2 },
+		];
+		await render(props);
+		expect(totals()?.textContent).toBe("2 files +7 −3");
+		expect(container.textContent).not.toContain("3 files +11 −4");
+
+		mocks.includeUncommitted = false;
+		mocks.activeFiles = null;
+		mocks.isChangesPending = true;
+		await render(props);
+		expect(totals()).toBeNull();
+		expect(container.textContent).not.toContain("3 files +11 −4");
+
+		mocks.isChangesPending = false;
+		mocks.changesError = "Unknown ref";
+		await render(props);
+		expect(container.querySelector('[role="alert"]')?.textContent).toContain("Could not load comparison");
+		expect(totals()).toBeNull();
+
+		mocks.changesError = null;
+		mocks.activeFiles = [];
+		mocks.hasNoChanges = true;
+		await render(props);
+		expect(totals()?.textContent).toBe("0 files");
+
+		mocks.isRefreshing = true;
+		await render(props);
+		expect(totals()?.textContent).toBe("0 files");
+
+		mocks.tab = "uncommitted";
+		await render(props);
+		expect(totals()).toBeNull();
+		expect(container.textContent).toContain("3 files +11 −4");
+	});
+
+	it("shows a refresh failure without hiding the last loaded comparison or disabling another try", async () => {
+		mocks.activeFiles = [
+			{ path: "src/app.ts", status: "modified", oldText: "old", newText: "new", additions: 1, deletions: 1 },
+		];
+		await render();
+		mocks.changesError = "Git could not resolve the target ref";
+		await render();
+		expect(container.querySelector('[role="alert"]')?.textContent).toContain("Showing the last loaded review");
+		expect(container.querySelector('[aria-label="Comparison totals"]')?.textContent).toBe("1 file +1 −1");
+		expect(mocks.viewer).toHaveBeenLastCalledWith(
+			expect.objectContaining({ selectedPath: "src/app.ts", projectFiles: mocks.activeFiles }),
+		);
+		expect(container.querySelector<HTMLButtonElement>('button[aria-label="Refresh review"]')?.disabled).toBe(false);
 	});
 
 	it("keeps the History action and detached context without repeating the branch control", async () => {

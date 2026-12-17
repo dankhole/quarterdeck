@@ -2,7 +2,6 @@ import { isRuntimeTaskBaseRefResolved, sessionSummaryMatchesTask } from "@runtim
 import { ArrowDown, ArrowUp, CircleArrowDown } from "lucide-react";
 import { type ReactElement, useCallback } from "react";
 import { BaseRefLabel } from "@/components/app/base-ref-label";
-import { TaskUsageControl } from "@/components/app/task-usage-control";
 import { TopBar } from "@/components/app/top-bar";
 import { topBarControlFillClass, topBarSyncClass } from "@/components/app/top-bar-control-styles";
 import { BranchPillTrigger, BranchSelectorPopover } from "@/components/git/panels/branch-selector-popover";
@@ -16,6 +15,7 @@ import {
 	shouldShowHomeBranchTracking,
 } from "@/hooks/git/git-actions";
 import { useOpenProject } from "@/hooks/project";
+import type { ProjectShortcutSelection, ProjectShortcutTarget } from "@/hooks/settings/shortcut-actions";
 import { useTaskTerminalControl } from "@/hooks/terminal/task-terminal-control";
 import { canCopyFullConversation, useCopyConversation } from "@/hooks/terminal/use-copy-conversation";
 import { useBoardContext } from "@/providers/board-provider";
@@ -35,9 +35,10 @@ import type { ReviewTaskWorktreeSnapshot } from "@/types";
 
 interface ConnectedTopBarProps {
 	onBack: (() => void) | undefined;
+	shortcutSelection: ProjectShortcutSelection;
 	runningShortcutLabel: string | null;
-	handleSelectShortcutLabel: (shortcutLabel: string) => void;
-	handleRunShortcut: (shortcutLabel: string) => Promise<void>;
+	handleSelectShortcut: (id: string) => void;
+	handleRunShortcut: (target: ProjectShortcutTarget) => Promise<void>;
 	handleCreateShortcut: (shortcut: RuntimeProjectShortcut) => Promise<{ ok: boolean; message?: string }>;
 	activePromptShortcut: PromptShortcut | null;
 	isPromptShortcutRunning: boolean;
@@ -55,8 +56,9 @@ interface ConnectedTopBarProps {
 
 export function ConnectedTopBar({
 	onBack,
+	shortcutSelection,
 	runningShortcutLabel,
-	handleSelectShortcutLabel,
+	handleSelectShortcut,
 	handleRunShortcut,
 	handleCreateShortcut,
 	activePromptShortcut,
@@ -175,29 +177,32 @@ export function ConnectedTopBar({
 					: undefined
 			}
 			isCopyingConversation={copyConversation.isCopying}
-			taskUsageSlot={
-				task && projectNavigation.currentProjectId && !isProjectUnavailable ? (
-					<TaskUsageControl
-						projectId={projectNavigation.currentProjectId}
-						taskId={task.id}
-						taskCreatedAt={task.createdAt}
-						sessionInstanceId={
-							usageSession && usageSession.pid !== null ? (usageSession.sessionInstanceId ?? null) : null
+			taskUsage={
+				task && projectNavigation.currentProjectId && !isProjectUnavailable
+					? {
+							projectId: projectNavigation.currentProjectId,
+							taskId: task.id,
+							taskCreatedAt: task.createdAt,
+							sessionInstanceId:
+								usageSession && usageSession.pid !== null ? (usageSession.sessionInstanceId ?? null) : null,
+							agent: usageSession ? usageSession.agentId : (task.agentId ?? null),
+							mainView: navigation.mainView,
 						}
-						agent={usageSession ? usageSession.agentId : (task.agentId ?? null)}
-						mainView={navigation.mainView}
-					/>
-				) : undefined
+					: undefined
 			}
 			onOpenDiagnostics={dialog.diagnostics.openPanel}
 			showDebugButton={dialog.debugModeEnabled}
 			onOpenDebugDialog={dialog.debugModeEnabled ? dialog.handleOpenDebugDialog : undefined}
+			shortcutProjectId={projectNavigation.currentProjectId}
+			shortcutTaskCreatedAt={task?.createdAt}
 			shortcuts={projectRuntime.shortcuts}
-			selectedShortcutLabel={projectRuntime.selectedShortcutLabel}
-			onSelectShortcutLabel={handleSelectShortcutLabel}
+			shortcutSelection={shortcutSelection}
+			onSelectShortcut={handleSelectShortcut}
 			runningShortcutLabel={runningShortcutLabel}
-			onRunShortcut={handleRunShortcut}
-			onCreateFirstShortcut={projectNavigation.currentProjectId ? handleCreateShortcut : undefined}
+			onRunShortcut={projectRuntime.runtimeProjectConfig ? handleRunShortcut : undefined}
+			onCreateFirstShortcut={
+				projectRuntime.runtimeProjectConfig?.projectConfigPath ? handleCreateShortcut : undefined
+			}
 			promptShortcuts={projectRuntime.runtimeProjectConfig?.promptShortcuts ?? []}
 			activePromptShortcut={activePromptShortcut}
 			onSelectPromptShortcutLabel={selectPromptShortcutLabel}
@@ -244,9 +249,10 @@ export function ConnectedTopBar({
 									detachedWorktreeBaseRef={git.topbarDetachedWorktree?.baseRef}
 									detachedWorktreeHeadCommit={git.topbarDetachedWorktree?.headCommit}
 									trigger={
+										// Reserve the compact branch width before sizing the title, then use spare space up to the full name.
 										<BranchPillTrigger
 											label={git.topbarBranchLabel}
-											className={`${topBarControlFillClass} h-6 min-w-16 max-w-40 shrink-0 gap-[5px] rounded-md border-border! px-2 font-medium text-text-primary focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus [&>svg]:size-[13px] [&>svg]:text-top-bar-icon @max-[1000px]/top-bar:max-w-26 @max-[1000px]/top-bar:gap-1 @max-[1000px]/top-bar:px-[3px] @max-[1000px]/top-bar:[&>svg:last-child]:hidden`}
+											className={`${topBarControlFillClass} h-6 min-w-16 max-w-max grow shrink-0 basis-40 gap-[5px] rounded-md border-border! px-2 font-medium text-text-primary focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus [&>svg]:size-[13px] [&>svg]:text-top-bar-icon @max-[1000px]/top-bar:basis-26 @max-[1000px]/top-bar:gap-1 @max-[1000px]/top-bar:px-[3px] @max-[1000px]/top-bar:[&>svg:last-child]:hidden`}
 											aheadCount={showHomeBranchTracking ? homeGitSummary?.aheadCount : undefined}
 											behindCount={showHomeBranchTracking ? homeGitSummary?.behindCount : undefined}
 											detachedWorktreeBaseRef={git.topbarDetachedWorktree?.baseRef}

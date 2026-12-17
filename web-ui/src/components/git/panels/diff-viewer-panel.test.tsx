@@ -624,7 +624,7 @@ describe("DiffViewerPanel", () => {
 			expect(container.querySelector('[aria-label="Unanchored review drafts"]')).toBeNull();
 		}
 		expect(send).not.toHaveBeenCalled();
-		await click("Send all comments");
+		await click("Send to agent");
 		expect(send).toHaveBeenCalledTimes(1);
 		expect(send.mock.calls[0]?.[0]).toContain("Old-side draft");
 		expect(send.mock.calls[0]?.[0]).toContain("Latest unsent edit");
@@ -660,7 +660,7 @@ describe("DiffViewerPanel", () => {
 		expect(container.textContent).toContain("2 comments across 2 files");
 		expect(container.querySelector('[role="group"][aria-label="Review comments"]')?.textContent).not.toContain("Add");
 		await type("Latest editor text");
-		await click("Send all comments");
+		await click("Send to agent");
 		expect(send).toHaveBeenCalledTimes(1);
 		expect(send.mock.calls[0]?.[0]).toContain("> Latest editor text");
 		expect(send.mock.calls[0]?.[0]).toContain("a.ts:1 | new a");
@@ -685,7 +685,9 @@ describe("DiffViewerPanel", () => {
 			await act(async () => otherEditor.dispatchEvent(unrelated));
 			expect(unrelated.defaultPrevented).toBe(false);
 			expect(send).not.toHaveBeenCalled();
-			button("Send all comments")?.focus();
+			const sendButton = button("Send to agent");
+			expect(sendButton?.getAttribute("aria-keyshortcuts")).toBe("Meta+Shift+Enter Control+Shift+Enter");
+			sendButton?.focus();
 			const saveOnly = new KeyboardEvent("keydown", {
 				key: "Enter",
 				code: "Enter",
@@ -693,7 +695,7 @@ describe("DiffViewerPanel", () => {
 				bubbles: true,
 				cancelable: true,
 			});
-			await act(async () => button("Send all comments")?.dispatchEvent(saveOnly));
+			await act(async () => sendButton?.dispatchEvent(saveOnly));
 			expect(send).not.toHaveBeenCalled();
 			const key = new KeyboardEvent("keydown", {
 				key: "Enter",
@@ -703,7 +705,7 @@ describe("DiffViewerPanel", () => {
 				bubbles: true,
 				cancelable: true,
 			});
-			await act(async () => button("Send all comments")?.dispatchEvent(key));
+			await act(async () => sendButton?.dispatchEvent(key));
 			expect(key.defaultPrevented).toBe(true);
 			expect(send).toHaveBeenCalledTimes(1);
 		} finally {
@@ -851,8 +853,8 @@ describe("DiffViewerPanel", () => {
 		);
 		expect(container.textContent).toContain("8,000 characters");
 		expect(container.textContent).toContain("Nothing will be truncated or split");
-		expect(button("Send all comments")?.disabled).toBe(true);
-		await click("Send all comments");
+		expect(button("Send to agent")?.disabled).toBe(true);
+		await click("Send to agent");
 		expect(send).not.toHaveBeenCalled();
 	});
 
@@ -865,7 +867,7 @@ describe("DiffViewerPanel", () => {
 				}),
 		);
 		await act(async () => root.render(<ReviewHarness initialComments={commentMap(makeComment())} onSend={send} />));
-		await click("Send all comments");
+		await click("Send to agent");
 		expect(button("Sending…")?.disabled).toBe(true);
 		expect(button("Clear all")?.disabled).toBe(true);
 		await act(async () => finish({ ok: false, message: "Agent is unavailable" }));
@@ -951,7 +953,7 @@ describe("DiffViewerPanel", () => {
 			await type("New repeated line");
 			await click("Add comment");
 			expect(container.querySelector(".kb-diff-row-commented")).not.toBeNull();
-			await click("Send all comments");
+			await click("Send to agent");
 			expect(send.mock.calls[0]?.[0]).toContain("> Original repeated line");
 			expect(send.mock.calls[0]?.[0]).toContain("> New repeated line");
 			const detachedButton = (label: string) =>
@@ -1002,7 +1004,7 @@ describe("DiffViewerPanel", () => {
 				/>,
 			),
 		);
-		await click("Send all comments");
+		await click("Send to agent");
 		expect(container.querySelector('[role="alert"]')?.textContent).toContain("Check the agent before resending");
 		expect(container.textContent).toContain("Review this");
 	});
@@ -1025,7 +1027,7 @@ describe("DiffViewerPanel", () => {
 			root.render(<ReviewHarness initialComments={commentMap(makeComment())} projectFiles={[]} />),
 		);
 		expect(container.textContent).toContain("file no longer in this diff");
-		expect(button("Send all comments")).toBeDefined();
+		expect(button("Send to agent")).toBeDefined();
 		await click("Edit");
 		await type("Still editable");
 		await click("Update comment");

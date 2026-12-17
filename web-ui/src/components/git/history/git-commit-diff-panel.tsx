@@ -1,8 +1,26 @@
-import { AlertCircle, ChevronDown, ChevronRight, GitCommit, GitCompare } from "lucide-react";
-import { type MouseEvent as ReactMouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+	AlertCircle,
+	ChevronDown,
+	ChevronRight,
+	GitCommit,
+	GitCompare,
+	PanelRightClose,
+	PanelRightOpen,
+} from "lucide-react";
+import {
+	type MouseEvent as ReactMouseEvent,
+	type ReactNode,
+	useCallback,
+	useEffect,
+	useId,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { ReviewDocumentDiff } from "@/components/editor/review-document-diff";
 import { FileTreePanel } from "@/components/git/panels/file-tree-panel";
 import { truncatePathMiddle } from "@/components/shared/diff-renderer";
+import { Button } from "@/components/ui/button";
 import { createReviewDocument, type ReviewScope } from "@/hooks/git/review-document";
 import { ResizeHandle } from "@/resize/resize-handle";
 import { useGitCommitDiffLayout } from "@/resize/use-git-commit-diff-layout";
@@ -42,7 +60,7 @@ export function GitCommitDiffPanel({
 	errorMessage,
 	selectedPath,
 	onSelectPath,
-	headerContent,
+	renderHeader,
 }: {
 	diffSource: GitCommitDiffSource | null;
 	reviewScope: ReviewScope;
@@ -50,9 +68,11 @@ export function GitCommitDiffPanel({
 	errorMessage?: string | null;
 	selectedPath: string | null;
 	onSelectPath: (path: string | null) => void;
-	headerContent?: React.ReactNode;
+	renderHeader?: (fileTreeToggle: ReactNode) => ReactNode;
 }): React.ReactElement {
 	const [expandedPaths, setExpandedPaths] = useState<Record<string, boolean>>({});
+	const [fileTreeVisible, setFileTreeVisible] = useState(true);
+	const fileTreeId = useId();
 	const { fileTreePanelRatio, setFileTreePanelRatio } = useGitCommitDiffLayout();
 	const scrollContainerRef = useRef<HTMLDivElement>(null);
 	const sectionElementsRef = useRef<Record<string, HTMLElement | null>>({});
@@ -91,7 +111,7 @@ export function GitCommitDiffPanel({
 				cursor: "ew-resize",
 				onMove: (pointerX) => {
 					const deltaRatio = (pointerX - startX) / containerWidth;
-					// Subtract: file tree is on the left, so dragging right (positive delta) should shrink it
+					// The file tree is on the right, so dragging right makes it narrower.
 					setFileTreePanelRatio(startRatio - deltaRatio);
 				},
 				onEnd: (pointerX) => {
@@ -276,24 +296,31 @@ export function GitCommitDiffPanel({
 		);
 	}
 
-	const fileTreePanelPercent = `${(fileTreePanelRatio * 100).toFixed(1)}%`;
-	const diffContentPanelPercent = `${((1 - fileTreePanelRatio) * 100).toFixed(1)}%`;
+	const fileTreeToggle = (
+		<Button
+			variant="ghost"
+			size="sm"
+			className="ml-auto shrink-0"
+			aria-controls={fileTreeId}
+			aria-expanded={fileTreeVisible}
+			icon={fileTreeVisible ? <PanelRightClose size={14} aria-hidden /> : <PanelRightOpen size={14} aria-hidden />}
+			onClick={() => {
+				// Reflowing the code can move the scrollbar; don't treat that as navigation.
+				suppressScrollSyncUntilRef.current = Date.now() + 250;
+				setFileTreeVisible((visible) => !visible);
+			}}
+		>
+			{fileTreeVisible ? "Hide changed files" : "Show changed files"}
+		</Button>
+	);
 
 	return (
 		<div
 			ref={diffLayoutRef}
 			style={{ display: "flex", flex: "1.6 1 0", minWidth: 0, minHeight: 0, background: "var(--color-surface-0)" }}
 		>
-			<div
-				style={{
-					display: "flex",
-					flex: `0 0 ${diffContentPanelPercent}`,
-					minWidth: 0,
-					minHeight: 0,
-					flexDirection: "column",
-				}}
-			>
-				{headerContent ? headerContent : null}
+			<div className="flex min-h-0 min-w-0 flex-1 flex-col">
+				{renderHeader?.(fileTreeToggle) ?? <div className="flex shrink-0 px-3 pt-2">{fileTreeToggle}</div>}
 				<div
 					ref={scrollContainerRef}
 					data-diff-scroll-container
@@ -384,19 +411,19 @@ export function GitCommitDiffPanel({
 					})}
 				</div>
 			</div>
-			<ResizeHandle
-				orientation="vertical"
-				ariaLabel="Resize git diff panels"
-				onMouseDown={handleDiffSplitSeparatorMouseDown}
-				className="z-10"
-			/>
+			{fileTreeVisible ? (
+				<ResizeHandle
+					orientation="vertical"
+					ariaLabel="Resize git diff panels"
+					onMouseDown={handleDiffSplitSeparatorMouseDown}
+					className="z-10"
+				/>
+			) : null}
 			<div
-				style={{
-					display: "flex",
-					flex: `0 0 ${fileTreePanelPercent}`,
-					minWidth: 0,
-					minHeight: 0,
-				}}
+				id={fileTreeId}
+				hidden={!fileTreeVisible}
+				className={fileTreeVisible ? "flex min-h-0 min-w-0" : undefined}
+				style={{ flex: `0 0 ${(fileTreePanelRatio * 100).toFixed(1)}%` }}
 			>
 				<FileTreePanel
 					projectFiles={projectFilesForTree}

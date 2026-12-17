@@ -1,7 +1,8 @@
 import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { TaskUsageControl } from "@/components/app/task-usage-control";
+import type { TaskUsageControl } from "@/components/app/task-usage-control";
+import { TopBarMoreActions } from "@/components/app/top-bar-more-actions";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { RuntimeTaskUsageResponse } from "../../../../src/core/api/task-usage";
 
@@ -44,7 +45,7 @@ function pendingRead() {
 }
 
 function panel() {
-	return document.body.querySelector<HTMLElement>('[role="dialog"]');
+	return document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="Usage"]');
 }
 
 function trigger() {
@@ -52,7 +53,7 @@ function trigger() {
 }
 
 function optIn() {
-	return panel()?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+	return panel()?.querySelector<HTMLButtonElement>('[role="checkbox"]');
 }
 
 async function click(element: HTMLElement | null | undefined) {
@@ -77,10 +78,14 @@ describe("task usage", () => {
 		await act(async () =>
 			root.render(
 				<TooltipProvider>
-					<TaskUsageControl {...target} {...overrides} />
+					<TopBarMoreActions usage={{ ...target, ...overrides }}>
+						<button type="button">Other action</button>
+					</TopBarMoreActions>
 				</TooltipProvider>,
 			),
 		);
+		if (!document.querySelector('[role="dialog"]'))
+			await click(container.querySelector<HTMLButtonElement>('[aria-label="More toolbar actions"]'));
 	}
 
 	beforeEach(() => {
@@ -110,7 +115,9 @@ describe("task usage", () => {
 		await render({ agent: "pi" });
 		expect(query).not.toHaveBeenCalled();
 		await click(trigger());
-		expect(trigger()?.getAttribute("aria-expanded")).toBe("true");
+		expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+		expect(document.body.textContent).not.toContain("Other action");
+		expect(document.activeElement?.getAttribute("aria-label")).toBe("Close usage");
 		expect(panel()?.textContent).toContain("Pi contextUnknown");
 		expect(panel()?.textContent).toContain("Pi session tokens Partial");
 		expect(panel()?.textContent).toContain(
@@ -156,7 +163,7 @@ describe("task usage", () => {
 			.mockReturnValueOnce(reopening.promise);
 		await render();
 		await click(trigger());
-		expect(optIn()?.checked).toBe(false);
+		expect(optIn()?.getAttribute("aria-checked")).toBe("false");
 		expect(panel()?.textContent).toContain("Codex CLI account quota");
 		await advance(60_000);
 		expect(query).not.toHaveBeenCalled();
@@ -189,7 +196,7 @@ describe("task usage", () => {
 		expect(document.activeElement).toBe(trigger());
 		expect(signalFor(2).aborted).toBe(true);
 		await click(trigger());
-		expect(optIn()?.checked).toBe(false);
+		expect(optIn()?.getAttribute("aria-checked")).toBe("false");
 		await act(async () => reopening.resolve(codexQuota(89)));
 		await advance(30_000);
 		expect(query).toHaveBeenCalledTimes(3);
@@ -213,7 +220,7 @@ describe("task usage", () => {
 		expect(panel()).toBeNull();
 
 		await click(trigger());
-		expect(optIn()?.checked).toBe(false);
+		expect(optIn()?.getAttribute("aria-checked")).toBe("false");
 		expect(query).toHaveBeenCalledOnce();
 		await click(optIn());
 		const next = { ...target, ...changed };
@@ -254,6 +261,22 @@ describe("task usage", () => {
 		expect(panel()?.querySelectorAll("li")).toHaveLength(1);
 		expect(panel()?.querySelector("li time")).toBeNull();
 		expect(panel()?.textContent).not.toContain("5 hours");
+	});
+
+	it("returns focus to a remaining toolbar action if the task disappears", async () => {
+		await render();
+		await click(trigger());
+		await act(async () =>
+			root.render(
+				<TooltipProvider>
+					<TopBarMoreActions>
+						<button type="button">Other action</button>
+					</TopBarMoreActions>
+				</TooltipProvider>,
+			),
+		);
+		expect(panel()).toBeNull();
+		expect(document.activeElement?.textContent).toBe("Other action");
 	});
 
 	it("shows Claude as unavailable without touching the runtime", async () => {

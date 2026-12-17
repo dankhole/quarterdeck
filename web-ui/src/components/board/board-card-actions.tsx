@@ -186,11 +186,7 @@ export function BoardCardActions({
 					label={isTrash ? "Pin task in trash" : "Pin task to top"}
 					tooltip={isTrash ? "Keep in Trash" : "Pin to top"}
 					icon={<Pin size={14} aria-hidden="true" />}
-					className={
-						classicSidebar
-							? "kb-classic-sidebar-secondary text-card-icon! [@media(hover:none)]:inline-flex!"
-							: undefined
-					}
+					className="kb-task-pin-action text-card-icon!"
 					onClick={() => onTogglePin(id)}
 				/>
 			)}

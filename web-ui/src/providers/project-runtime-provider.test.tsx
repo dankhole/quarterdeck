@@ -108,7 +108,7 @@ describe("ProjectRuntimeProvider", () => {
 		});
 	}
 
-	it("uses the navigation project for settings scope and falls back to the first shortcut label", () => {
+	it("uses the navigation project for settings scope without rewriting the legacy command hint", () => {
 		mockUseRuntimeProjectConfig.mockImplementation((projectId: string | null) => {
 			if (projectId === "project-2") {
 				return {
@@ -138,7 +138,8 @@ describe("ProjectRuntimeProvider", () => {
 
 		expect(latestValue.settingsProjectId).toBe("project-2");
 		expect(latestValue.settingsRuntimeProjectConfig?.selectedAgentId).toBe("agent-2");
-		expect(latestValue.selectedShortcutLabel).toBe("First");
+		expect(latestValue.runtimeProjectConfig?.selectedShortcutLabel).toBe("Missing");
+		expect(latestValue.shortcuts.map(({ label }) => label)).toEqual(["First", "Second"]);
 		expect(latestValue.isLlmGenerationDisabled).toBe(false);
 	});
 
@@ -154,7 +155,6 @@ describe("ProjectRuntimeProvider", () => {
 
 		expect(latestValue.settingsProjectId).toBeNull();
 		expect(latestValue.shortcuts).toEqual([]);
-		expect(latestValue.selectedShortcutLabel).toBeNull();
 		expect(latestValue.isTaskAgentReady).toBeNull();
 		expect(latestValue.audibleNotificationsEnabled).toBe(CONFIG_DEFAULTS.audibleNotificationsEnabled);
 	});

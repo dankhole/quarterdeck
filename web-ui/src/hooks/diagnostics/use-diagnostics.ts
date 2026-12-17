@@ -22,10 +22,13 @@ import { setLogLevel as setLogLevelOnServer } from "@/runtime/runtime-config-que
 import { setClientLogLevel } from "@/utils/client-logger";
 
 export type DiagnosticConsoleLevel = BrowserDiagnosticsState["consoleLogLevel"];
+export type DiagnosticsTab = "timeline" | "health" | "system" | "capture";
 
 export interface UseDiagnosticsResult {
 	state: BrowserDiagnosticsState;
 	isPanelOpen: boolean;
+	activeTab: DiagnosticsTab;
+	setActiveTab: (tab: DiagnosticsTab) => void;
 	filteredEntries: BrowserDiagnosticsState["timeline"];
 	entryCount: number;
 	availableNames: string[];
@@ -63,6 +66,7 @@ export function useDiagnostics(currentProjectId: string | null): UseDiagnosticsR
 		getBrowserDiagnosticsSnapshot,
 	);
 	const [isPanelOpen, setIsPanelOpen] = useState(false);
+	const [activeTab, setActiveTab] = useState<DiagnosticsTab>("timeline");
 	const [levelFilter, setLevelFilter] = useState<DiagnosticLevelFilter>("all");
 	const [sourceFilter, setSourceFilter] = useState<DiagnosticSourceFilter>("all");
 	const [nameFilter, setNameFilter] = useState("");
@@ -202,9 +206,16 @@ export function useDiagnostics(currentProjectId: string | null): UseDiagnosticsR
 		if (!state.remoteData && state.connected) void refresh();
 	}, [refresh, state.connected, state.remoteData]);
 
+	const closePanel = () => {
+		setIsPanelOpen(false);
+		setActiveTab("timeline");
+	};
+
 	return {
 		state: { ...state, consoleLogLevel: effectiveConsoleLevel },
 		isPanelOpen,
+		activeTab,
+		setActiveTab,
 		filteredEntries,
 		entryCount: state.timeline.length,
 		availableNames,
@@ -216,8 +227,8 @@ export function useDiagnostics(currentProjectId: string | null): UseDiagnosticsR
 		isExporting,
 		isChangingRecording,
 		openPanel,
-		closePanel: () => setIsPanelOpen(false),
-		togglePanel: () => setIsPanelOpen((open) => !open),
+		closePanel,
+		togglePanel: () => (isPanelOpen ? closePanel() : setIsPanelOpen(true)),
 		clearView: clearBrowserDiagnosticView,
 		setLevelFilter,
 		setSourceFilter,

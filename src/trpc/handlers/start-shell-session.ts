@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import {
 	areFileSystemPathsEqual,
 	getRuntimeDetailTerminalTaskId,
 	getRuntimeTaskWorkspaceTerminalId,
 	getRuntimeTerminalResourceTaskId,
+	getTaskWorkspaceCommandDigestInput,
 	type IRuntimeConfigProvider,
 	isRuntimeManualTerminalTaskId,
 	parseShellSessionStartRequest,
@@ -57,6 +59,13 @@ async function startWorkspaceTerminal(
 		const config = await deps.config?.loadScopedRuntimeConfig(projectScope);
 		shortcut = config?.shortcuts.find((candidate) => candidate.id === workspace.tabId);
 		if (!shortcut?.command.trim()) throw new Error("This saved command is no longer configured for the project.");
+		if (
+			workspace.expectedCommandDigest !== undefined &&
+			workspace.expectedCommandDigest !==
+				createHash("sha256").update(getTaskWorkspaceCommandDigestInput(shortcut)).digest("hex")
+		) {
+			throw new Error("This saved command changed. Reopen the Run or Test menu and choose it again.");
+		}
 	}
 	const cwd = await resolveTaskWorkspaceLaunchPath(projectScope.projectPath, checkout);
 	const preview = shortcut?.preview ? await prepareTaskWorkspacePreview(shortcut.preview) : undefined;

@@ -11,6 +11,7 @@ import { ShellTerminalPanel } from "@/components/terminal";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { WorkTaskLinksContext } from "@/components/work/work-task-indicator";
+import type { OpenFileFinderFromTree } from "@/hooks/search/use-search-overlay";
 import { useBoardContext } from "@/providers/board-provider";
 import { useGitContext } from "@/providers/git-provider";
 import { useInteractionsContext } from "@/providers/interactions-provider";
@@ -26,6 +27,7 @@ import type { BoardCard } from "@/types";
 
 interface HomeViewProps {
 	topBar: ReactNode;
+	openFileFinderFromTree?: OpenFileFinderFromTree;
 	onSelectTask: (taskId: string) => void;
 	shouldShowProjectLoadingState: boolean;
 	editingTaskId: string | null;
@@ -38,6 +40,7 @@ interface HomeViewProps {
 
 export function HomeView({
 	topBar,
+	openFileFinderFromTree,
 	onSelectTask,
 	shouldShowProjectLoadingState,
 	editingTaskId,
@@ -218,6 +221,7 @@ export function HomeView({
 								/>
 							) : !isProjectUnavailable && navigation.mainView === "files" ? (
 								<FilesView
+									openFileFinderFromTree={openFileFinderFromTree}
 									projectId={projectNavigation.currentProjectId}
 									codeNavigationConfig={projectRuntime.runtimeProjectConfig}
 									key={projectNavigation.currentProjectId ?? "no-project"}

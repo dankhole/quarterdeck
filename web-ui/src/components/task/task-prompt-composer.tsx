@@ -435,13 +435,12 @@ export function TaskPromptComposer({
 				) : null}
 			</div>
 
-			{images.length > 0 ? (
-				<TaskImageStrip
-					images={images}
-					onRemoveImage={handleRemoveImage}
-					className={hasToolbar ? "shrink-0 px-3 pb-2" : "mt-1.5"}
-				/>
-			) : null}
+			<TaskImageStrip
+				images={images}
+				onRemoveImage={onImagesChange ? handleRemoveImage : undefined}
+				focusAfterLastRemoveRef={textareaRef}
+				className={hasToolbar ? "shrink-0 px-3 pb-2" : "mt-1.5"}
+			/>
 
 			{hasToolbar || (onImagesChange && showAttachImageButton) ? (
 				<div

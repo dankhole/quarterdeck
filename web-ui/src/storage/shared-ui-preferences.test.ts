@@ -8,6 +8,27 @@ const key = "quarterdeck.file-browser-word-wrap";
 describe("browser shared UI preferences", () => {
 	beforeEach(() => localStorage.clear());
 
+	it("keeps pending command choices scoped by project", async () => {
+		const store = new SharedUiPreferencesStore();
+		const patch = vi
+			.fn()
+			.mockResolvedValue({ ...empty, revision: 3, projectShortcutIds: { first: "ship-2", second: "check" } });
+		await store.initialize(
+			{ read: async () => ({ ...empty, revision: 1, projectShortcutIds: { first: "ship-1" } }), patch },
+			{ mode: "seed", values: {} },
+			vi.fn(),
+		);
+		expect(store.readProjectShortcutId("first")).toBe("ship-1");
+		store.writeProjectShortcutId("first", "ship-2");
+		store.apply({ ...empty, revision: 2, projectShortcutIds: { first: "ship-1", second: "check" } });
+		expect(store.readProjectShortcutId("first")).toBe("ship-2");
+		expect(store.readProjectShortcutId("second")).toBe("check");
+		await store.flush();
+		store.apply({ ...empty, revision: 2, projectShortcutIds: { first: "ship-1" } });
+		expect(store.readProjectShortcutId("first")).toBe("ship-2");
+		expect(patch).toHaveBeenLastCalledWith({ mode: "patch", values: {}, projectShortcutIds: { first: "ship-2" } });
+	});
+
 	it("does not upload defaults for a fresh browser or disabled storage", async () => {
 		const patch = vi.fn();
 		for (const storage of [localStorage, null]) {

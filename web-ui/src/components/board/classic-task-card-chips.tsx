@@ -28,9 +28,7 @@ export function ClassicTaskCardChips({
 		<div data-board-card-status-row className="kb-classic-task-chips flex min-w-0 flex-wrap items-center gap-1">
 			{sharedLabel && (
 				<Tooltip content={sharedLabel}>
-					<span className="kb-classic-task-chip" data-tone="red">
-						Shared
-					</span>
+					<span className="kb-classic-task-chip">Shared</span>
 				</Tooltip>
 			)}
 			{chip && (

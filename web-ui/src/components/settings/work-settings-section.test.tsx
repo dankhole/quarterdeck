@@ -5,17 +5,21 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getSettingsCategory } from "@/components/settings/settings-navigation";
+import { useAppDialogs } from "@/hooks/app/use-app-dialogs";
 import {
 	buildSettingsSaveRequest,
 	getChangedSettingsScopes,
 	resolveInitialValues,
 } from "@/hooks/settings/settings-form";
 import { useWorkProfile, useWorkState } from "@/hooks/work/work-queries";
+import { refreshWorkState } from "@/hooks/work/work-state";
 import { WorkSettingsSection } from "./work-settings-section";
 
 const rpc = vi.hoisted(() => ({
 	getState: vi.fn(),
 	getProfile: vi.fn(),
+	setActiveProfile: vi.fn(),
+	setProfilePaused: vi.fn(),
 	saveProfile: vi.fn(),
 	setCredential: vi.fn(),
 	testConnection: vi.fn(),
@@ -27,6 +31,8 @@ vi.mock("@/runtime/trpc-client", () => ({
 		work: {
 			getState: { query: rpc.getState },
 			getProfile: { query: rpc.getProfile },
+			setActiveProfile: { mutate: rpc.setActiveProfile },
+			setProfilePaused: { mutate: rpc.setProfilePaused },
 			saveProfile: { mutate: rpc.saveProfile },
 			setCredential: { mutate: rpc.setCredential },
 			testConnection: { mutate: rpc.testConnection },
@@ -76,9 +82,11 @@ function InboxProbe() {
 function Harness({
 	onSave = () => {},
 	monitorInbox = false,
+	initialProfileId,
 }: {
 	onSave?: (value: ReturnType<typeof buildSettingsSaveRequest>) => void;
 	monitorInbox?: boolean;
+	initialProfileId?: string;
 }) {
 	const [fields, setFields] = useState(initial);
 	return (
@@ -86,6 +94,7 @@ function Harness({
 			{monitorInbox && <InboxProbe />}
 			<WorkSettingsSection
 				fields={fields}
+				initialProfileId={initialProfileId}
 				setField={(key, value) => setFields((previous) => ({ ...previous, [key]: value }))}
 				disabled={false}
 				agents={[]}
@@ -99,6 +108,24 @@ function Harness({
 			>
 				Save changes
 			</button>
+		</>
+	);
+}
+
+function SettingsSessionHarness() {
+	const dialog = useAppDialogs({ handleCancelCreateTask: () => {} });
+	return (
+		<>
+			<button type="button" onClick={() => dialog.handleOpenSettings("work", "secondary")}>
+				Open settings for Secondary
+			</button>
+			<button type="button" onClick={() => dialog.handleOpenSettings("work")}>
+				Open general Work settings
+			</button>
+			<button type="button" onClick={dialog.closeSettings}>
+				Close Settings
+			</button>
+			{dialog.isSettingsOpen && <Harness initialProfileId={dialog.settingsInitialWorkProfileId} />}
 		</>
 	);
 }
@@ -148,6 +175,87 @@ async function renderSettings() {
 }
 
 describe("Work settings", () => {
+	it("keeps independent profile actions available while the project-bound form is locked", async () => {
+		rpc.getProfile.mockResolvedValue({ ...response, profile: { ...response.profile, paused: true } });
+		await act(async () =>
+			root.render(
+				<WorkSettingsSection
+					fields={initial}
+					setField={vi.fn()}
+					disabled
+					profileControlsDisabled={false}
+					agents={[]}
+					projects={[]}
+					onDirtyChange={vi.fn()}
+				/>,
+			),
+		);
+		expect(container.querySelector('button[role="switch"]:disabled')).not.toBeNull();
+		expect(button("Resume profile").disabled).toBe(false);
+	});
+	it("opens the requested non-active profile and pins the Settings session until closed", async () => {
+		rpc.getState.mockResolvedValue({
+			...state,
+			profiles: [...state.profiles, { id: "secondary", name: "Secondary", paused: true, needsYouCount: 1 }],
+		});
+		rpc.getProfile.mockImplementation(async ({ profileId }) =>
+			profileId === "secondary"
+				? { ...response, profile: { ...response.profile, id: "secondary", name: "Secondary", paused: true } }
+				: response,
+		);
+		await act(async () => root.render(<SettingsSessionHarness />));
+		await act(async () => button("Open settings for Secondary").click());
+		expect(rpc.getProfile).toHaveBeenCalledExactlyOnceWith({ profileId: "secondary" });
+		expect(input("Profile name").value).toBe("Secondary");
+		expect(button("Resume profile")).toBeDefined();
+		expect(button("Set active in Work")).toBeDefined();
+		await enter(input("Profile name"), "Unsaved Secondary name");
+		await act(async () => button("Open general Work settings").click());
+		expect(input("Profile name").value).toBe("Unsaved Secondary name");
+		expect(rpc.getProfile).toHaveBeenCalledTimes(1);
+		expect(rpc.saveProfile).not.toHaveBeenCalled();
+
+		rpc.getState.mockResolvedValue(state);
+		rpc.saveProfile.mockRejectedValue(mockError("NOT_FOUND", 404));
+		await act(async () => refreshWorkState());
+		await act(async () => button("Save profile").click());
+		expect(rpc.saveProfile).toHaveBeenCalledExactlyOnceWith({
+			profile: expect.objectContaining({ id: "secondary", name: "Unsaved Secondary name" }),
+			expectedUpdatedAt: 2,
+		});
+		expect(container.textContent).toContain("This Work profile no longer exists. Your edits weren’t saved.");
+		expect(input("Profile name").value).toBe("Unsaved Secondary name");
+
+		await act(async () => button("Close Settings").click());
+		await act(async () => button("Open general Work settings").click());
+		expect(input("Profile name").value).toBe("ACME");
+		expect(rpc.getProfile).toHaveBeenLastCalledWith({ profileId: "acme" });
+		expect(rpc.setActiveProfile).not.toHaveBeenCalled();
+		expect(rpc.setProfilePaused).not.toHaveBeenCalled();
+	});
+
+	it("reports a missing requested profile and waits for an explicit selection rather than editing the active one", async () => {
+		rpc.getProfile.mockImplementation(async ({ profileId }) => {
+			if (profileId === "secondary") throw mockError("NOT_FOUND", 404);
+			return response;
+		});
+		await act(async () => root.render(<Harness initialProfileId="secondary" />));
+		expect(container.textContent).toContain("This Work profile no longer exists.");
+		expect(rpc.getProfile).toHaveBeenCalledExactlyOnceWith({ profileId: "secondary" });
+		expect(container.querySelector('input[maxlength="80"]')).toBeNull();
+		const picker = [...container.querySelectorAll("label")].find(
+			(node) => node.textContent === "Profile to edit",
+		)?.control;
+		if (!(picker instanceof HTMLSelectElement)) throw new Error("Missing profile picker");
+		await act(async () => {
+			picker.value = "acme";
+			picker.dispatchEvent(new Event("change", { bubbles: true }));
+		});
+		expect(input("Profile name").value).toBe("ACME");
+		expect(rpc.getProfile).toHaveBeenLastCalledWith({ profileId: "acme" });
+		expect(rpc.setActiveProfile).not.toHaveBeenCalled();
+		expect(rpc.setProfilePaused).not.toHaveBeenCalled();
+	});
 	it("uses a normal global config field when Work is supported but disabled", async () => {
 		const save = vi.fn();
 		await act(async () => root.render(<Harness onSave={save} />));

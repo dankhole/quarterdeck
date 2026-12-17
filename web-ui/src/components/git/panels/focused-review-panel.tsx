@@ -9,6 +9,7 @@ import { useInitialDiffLayout } from "@/hooks/git/use-initial-diff-layout";
 import { createWorkdirSearchScope } from "@/hooks/search/search-scope";
 import { isBinaryFilePath } from "@/utils/is-binary-file-path";
 import type { DiffViewerPanelProps } from "./diff-viewer-panel";
+import { FileDiffLoadError } from "./file-diff-load-error";
 import { FocusedReviewToolbar } from "./focused-review-toolbar";
 
 const READ_ONLY_INTERACTIONS: ReviewInteractions = {
@@ -28,6 +29,7 @@ export function FocusedReviewPanel({
 	onVisiblePathsChange,
 	viewMode,
 	fileLoadingState,
+	onRetryFile,
 	codeNavigationConfig,
 	navigateToFile,
 	focusedLayout,
@@ -46,7 +48,7 @@ export function FocusedReviewPanel({
 			if (file.oldText != null || file.newText != null)
 				return { kind: "text", oldText: file.oldText, newText: file.newText ?? "" };
 			if (fileLoadingState?.errors?.has(path) || fileLoadingState?.loaded.has(path))
-				return { kind: "unavailable", message: "Diff content is unavailable. Refresh to try again." };
+				return { kind: "unavailable", message: "Diff content is unavailable." };
 			return { kind: "loading" };
 		},
 		[files, fileLoadingState],
@@ -196,12 +198,12 @@ export function FocusedReviewPanel({
 										</span>
 									</div>
 									{loadError ? (
-										<p role="status" className="mb-2 text-xs text-status-orange">
-											{content.kind === "text"
-												? "Could not refresh diff. Showing previously loaded content."
-												: "Could not load diff."}{" "}
-											{loadError}
-										</p>
+										<FileDiffLoadError
+											error={loadError}
+											hasContent={content.kind === "text"}
+											isRetrying={fileLoadingState?.loading.has(file.path)}
+											onRetry={onRetryFile && (() => onRetryFile(file.path))}
+										/>
 									) : null}
 									{content.kind === "text" && review.hunks?.length === 0 ? (
 										<p className="kb-meta-text mb-2 text-xs">No textual differences in this file.</p>

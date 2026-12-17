@@ -207,6 +207,35 @@ describe("ProjectNavigationPanel", () => {
 		expect(getActivity()?.previousElementSibling).toBe(label);
 	});
 
+	it("keeps compact row counts in place when the project controls receive focus or open a menu", () => {
+		const project = { ...PROJECTS[0]!, taskCounts: { in_progress: 3, review: 4, trash: 0 } };
+		renderPanel({
+			projects: [project],
+			needsInputByProject: { [project.id]: 1 },
+			errorByProject: { [project.id]: 1 },
+		});
+		const select = container.querySelector<HTMLButtonElement>('[aria-label="Open Quarterdeck"]')!;
+		const grip = container.querySelector<HTMLButtonElement>('[aria-label="Drag Quarterdeck"]')!;
+		const actions = container.querySelector<HTMLButtonElement>('[aria-label="Actions for Quarterdeck"]')!;
+		const activity = select.querySelector('[role="group"]')!;
+		const restingLayout = select.className;
+		expect(restingLayout).not.toContain("sr-only");
+		expect(activity.getAttribute("aria-label")).toBe(
+			"3 in progress, 1 needs input, 1 failed, 2 ready for review, already viewed",
+		);
+		act(() => grip.focus());
+		expect(document.activeElement).toBe(grip);
+		act(() => {
+			actions.focus();
+			actions.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+		});
+		expect(actions.getAttribute("aria-expanded")).toBe("true");
+		expect(document.querySelector('[role="menu"]')).not.toBeNull();
+		expect(select.className).toBe(restingLayout);
+		expect(select.querySelector('[role="group"]')).toBe(activity);
+		expect(activity.hasAttribute("hidden")).toBe(false);
+	});
+
 	it("preserves the drag handle and row structure while organization is disabled", () => {
 		const onSelectProject = vi.fn();
 		renderPanel({ onSelectProject });
