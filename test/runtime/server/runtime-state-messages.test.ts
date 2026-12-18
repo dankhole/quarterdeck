@@ -85,6 +85,7 @@ describe("notification task cards", () => {
 		if (!reviewCard || !trashCard) throw new Error("Expected the fixture's Review and Trash cards");
 		reviewCard.title = "Named task";
 		reviewCard.colorIndex = 65;
+		reviewCard.pinned = true;
 		const summaries = [summary, trashedSummary, orphanSummary];
 		const cards = collectNotificationTaskCards(board, summaries);
 		const notification = buildTaskNotificationMessage(projectId, 7, summaries, {
@@ -100,6 +101,7 @@ describe("notification task cards", () => {
 					createdAt: reviewCard.createdAt,
 					title: "Named task",
 					colorIndex: 65,
+					pinned: true,
 					promptPreview: `${prefix}${excerptTail}`,
 					columnId: "review",
 				},

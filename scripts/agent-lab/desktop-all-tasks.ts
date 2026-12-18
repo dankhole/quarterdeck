@@ -107,14 +107,13 @@ async function exerciseAllTasks(page: Page, driver: DesktopLabDriver, primaryId:
 	await rail.getByRole("button", { name: "Activity", exact: true, pressed: true }).waitFor();
 	await input.waitFor();
 	assert(await originalPanel.evaluate((node) => node.isConnected), "Activity remounted during the project switch.");
-	assert(
-		await card.evaluate((node) => node === node.ownerDocument.activeElement),
-		"Opening the terminal moved focus off its Activity card.",
-	);
+	await page.waitForFunction((node) => node === node.ownerDocument.activeElement, await input.elementHandle(), {
+		timeout: 5000,
+	});
 	await originalPanel.dispose();
 
 	// The synthetic answer completes the tool and returns the task to Running.
-	await input.press("y");
+	await page.keyboard.press("y");
 	await badge("orange").waitFor({ state: "hidden" });
 	// A review arriving in the currently viewed chat is marked seen immediately.
 	// Schedule the fake Stop so it arrives after we have switched back to the other project.
@@ -133,12 +132,19 @@ async function exerciseAllTasks(page: Page, driver: DesktopLabDriver, primaryId:
 	await unread.waitFor({ state: "hidden" });
 	await badge("blue").waitFor({ state: "hidden" });
 	assert.equal(await allTasks.getAttribute("aria-describedby"), null, "No review should remain unread.");
+	await row.hover();
+	await row.getByRole("button", { name: "Show in Tasks", exact: true }).click();
+	await rail.getByRole("button", { name: "Tasks", exact: true, pressed: true }).waitFor();
+	await page.waitForFunction((node) => node === node.ownerDocument.activeElement, await input.elementHandle(), {
+		timeout: 5000,
+	});
 	await writeJsonAtomic(join(driver.fixture.manifest.artifactDir, "all-tasks-proof.json"), {
 		primaryId,
 		secondaryId,
 		taskId: TASK_ID,
 		crossProjectAttention: true,
-		panelAndFocusRetained: true,
+		panelRetainedAndAgentFocused: true,
+		showInTasks: true,
 		reviewBadgeCleared: true,
 	});
 }

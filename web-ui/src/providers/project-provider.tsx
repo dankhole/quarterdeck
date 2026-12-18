@@ -88,7 +88,7 @@ export interface ProjectSyncContextValue {
 	setBoard: Dispatch<SetStateAction<BoardData>>;
 	submitTaskPromptEdit: SubmitTaskPromptEdit;
 	presentLifecycleBoard: Dispatch<SetStateAction<BoardData>>;
-	flushBoardCommands: () => Promise<{ ok: boolean; message?: string }>;
+	flushBoardCommands: (projectId?: string) => Promise<{ ok: boolean; message?: string }>;
 	getAuthoritativeRevision: () => number | null;
 	applyLifecycleProjectState: (state: RuntimeProjectStateResponse) => void;
 }

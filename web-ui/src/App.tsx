@@ -326,7 +326,6 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 		handleCardSelectWithFocus,
 		handleCardDoubleClick,
 		handleOpenTaskTerminal,
-		autoFocusAgent,
 		handleBack,
 		projectsBadgeColor,
 		tasksBadgeColor,
@@ -631,7 +630,6 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 								onDeselectTask: handleBack,
 							}}
 							terminalProps={{
-								autoFocusAgent,
 								workspace: terminal.taskWorkspace,
 								bottomTerminalOpen: terminal.isDetailTerminalOpen,
 								bottomTerminalTaskId: terminal.detailTerminalTaskId,

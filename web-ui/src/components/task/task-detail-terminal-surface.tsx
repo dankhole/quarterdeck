@@ -160,13 +160,7 @@ export function TaskDetailTerminalSurface({
 								terminalEnabled={terminalState.isTaskTerminalEnabled}
 								summary={currentSummary}
 								onSummary={terminalState.onSessionSummary}
-								autoFocus={
-									!pinned &&
-									!overlayAgent &&
-									!focusLegacyShell &&
-									!activation.suppressAgentFocus &&
-									terminalProps.autoFocusAgent !== false
-								}
+								autoFocus={!pinned && !overlayAgent && !focusLegacyShell && !activation.suppressAgentFocus}
 								panelBackgroundColor="var(--color-surface-0)"
 								terminalBackgroundColor={TERMINAL_THEME_COLORS.surfacePrimary}
 								taskColumnId={column.id}

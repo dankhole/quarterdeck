@@ -34,6 +34,7 @@ export interface AllTasksEntry {
 	taskId: string;
 	taskCreatedAt: number;
 	colorIndex?: number;
+	pinned?: boolean;
 	title: string;
 	agentId: RuntimeAgentId | null;
 	visual: TaskStatusVisual;
@@ -94,6 +95,10 @@ function entryTiming(
 	return { waitingSince: visual === "failed" ? (summary?.updatedAt ?? createdAt) : createdAt, reviewMarker: null };
 }
 
+function comparePinnedFirst(a: AllTasksEntry, b: AllTasksEntry): number {
+	return Number(b.pinned === true) - Number(a.pinned === true);
+}
+
 function compareByWait(a: AllTasksEntry, b: AllTasksEntry): number {
 	return (
 		a.waitingSince - b.waitingSince ||
@@ -146,6 +151,7 @@ export function projectAllTasks({
 				taskId: card.taskId,
 				taskCreatedAt: card.createdAt,
 				colorIndex: card.colorIndex,
+				pinned: card.pinned,
 				title: card.title?.trim() || truncateTaskPromptLabel(card.promptPreview) || "Untitled task",
 				agentId: summary?.agentId ?? null,
 				visual,
@@ -171,9 +177,12 @@ export function projectAllTasks({
 	}
 
 	waitingEntries.sort(compareByWait);
-	columns.in_progress.sort(compareByWait);
+	columns.in_progress.sort((a, b) => comparePinnedFirst(a, b) || compareByWait(a, b));
 	columns.review.sort(
-		(a, b) => TASK_STATUS_ATTENTION_ORDER[a.visual] - TASK_STATUS_ATTENTION_ORDER[b.visual] || compareByWait(a, b),
+		(a, b) =>
+			comparePinnedFirst(a, b) ||
+			TASK_STATUS_ATTENTION_ORDER[a.visual] - TASK_STATUS_ATTENTION_ORDER[b.visual] ||
+			compareByWait(a, b),
 	);
 	return {
 		columns,

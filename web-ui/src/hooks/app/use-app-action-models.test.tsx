@@ -9,7 +9,7 @@ vi.mock("@/hooks/board", () => ({ useTitleActions: () => ({}) }));
 vi.mock("@/terminal/terminal-controller-registry", () => ({ getTerminalController: vi.fn() }));
 vi.mock("@/terminal/terminal-prewarm-policy", () => ({ getTerminalPrewarmPolicy: () => ({}) }));
 
-it("focuses the agent when opening a linked task from Work, while Activity keeps sidebar focus", async () => {
+it("focuses the agent for both Activity routes and Work, switching sidebars only when requested", async () => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	const animationFrame = vi.fn<typeof requestAnimationFrame>().mockImplementation((callback) => {
 		callback(0);
@@ -47,14 +47,16 @@ it("focuses the agent when opening a linked task from Work, while Activity keeps
 		await act(async () => root.render(<Harness />));
 		await act(async () => actions.handleOpenTaskTerminal("linked-task", "all-tasks"));
 		expect(setMainView).toHaveBeenLastCalledWith("terminal", { showTasks: false });
-		expect(actions.autoFocusAgent).toBe(false);
-		expect(focus).not.toHaveBeenCalled();
+		expect(getTerminalController).toHaveBeenCalledWith("linked-task", { projectId: "example" });
+		expect(focus).toHaveBeenCalledOnce();
+
+		await act(async () => actions.handleOpenTaskTerminal("linked-task", "activity-show-tasks"));
+		expect(setMainView).toHaveBeenLastCalledWith("terminal", { showTasks: true });
+		expect(focus).toHaveBeenCalledTimes(2);
 
 		await act(async () => actions.handleOpenTaskTerminal("linked-task", "work"));
 		expect(setMainView).toHaveBeenLastCalledWith("terminal", { showTasks: true });
-		expect(actions.autoFocusAgent).toBe(true);
-		expect(getTerminalController).toHaveBeenCalledWith("linked-task");
-		expect(focus).toHaveBeenCalledOnce();
+		expect(focus).toHaveBeenCalledTimes(3);
 	} finally {
 		await act(async () => root.unmount());
 		vi.unstubAllGlobals();

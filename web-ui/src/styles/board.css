@@ -312,14 +312,14 @@
 			:hover,
 			:focus-within
 		)
-		.kb-board-card-action-reveal:not(:where(.kb-classic-card-actions *), :has([data-state="open"])) {
+		.kb-board-card-action-reveal:not(:where(.kb-board-card-shell .kb-classic-card-actions *), :has([data-state="open"])) {
 		inline-size: 0;
 		opacity: 0;
 		pointer-events: none;
 	}
 
 	/* Only a filled, persistent pin means the task is pinned. Keep Restore and Delete stationary. */
-	.kb-board-card-shell:not(:hover, :focus-within) .kb-task-pin-action {
+	:is(.kb-board-card-shell, .kb-compact-task-card):not(:hover, :focus-within) .kb-task-pin-action {
 		opacity: 0;
 		pointer-events: none;
 	}

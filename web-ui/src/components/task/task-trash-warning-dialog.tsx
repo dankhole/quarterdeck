@@ -7,6 +7,7 @@ import { formatPathForDisplay } from "@/utils/path-display";
 
 export interface TaskTrashWarningViewModel {
 	taskTitle: string;
+	projectName?: string;
 	fileCount: number;
 	worktreeInfo: RuntimeTaskRepositoryInfoResponse | null;
 	isNonIsolated: boolean;
@@ -24,16 +25,12 @@ export function TaskTrashWarningDialog({
 	onConfirm: () => void;
 }): ReactElement {
 	const hasChanges = (warning?.fileCount ?? 0) > 0;
-	const title = warning?.isNonIsolated
-		? "Trash task?"
-		: hasChanges
-			? "Trash task with uncommitted changes?"
-			: "Trash task?";
+	const title = hasChanges && !warning?.isNonIsolated ? "Trash task with uncommitted changes" : "Trash task";
 
 	return (
 		<ConfirmationDialog
 			open={open}
-			title={title}
+			title={warning?.projectName ? `${title} in ${warning.projectName}?` : `${title}?`}
 			warning
 			confirmLabel="Move to Trash"
 			confirmIcon={<Trash2 size={13} aria-hidden />}

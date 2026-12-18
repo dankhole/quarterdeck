@@ -475,7 +475,7 @@ describe("TaskDetailTerminalSurface", () => {
 		},
 	);
 
-	it("leaves focus with Activity when mounting the agent terminal from a panel row", async () => {
+	it("requests focus when mounting a live chat without an auxiliary focus request", async () => {
 		await act(async () =>
 			root.render(
 				<TaskDetailTerminalSurface
@@ -484,11 +484,11 @@ describe("TaskDetailTerminalSurface", () => {
 					layoutState={createLayoutState()}
 					terminalState={createTerminalState()}
 					sessionSummary={createTestTaskSessionSummary({ taskId: "task-1", pid: 1234 })}
-					terminalProps={{ ...createTerminalProps(), autoFocusAgent: false }}
+					terminalProps={createTerminalProps()}
 				/>,
 			),
 		);
-		expect(mockAgentTerminalPanel).toHaveBeenCalledWith(expect.objectContaining({ autoFocus: false }));
+		expect(mockAgentTerminalPanel).toHaveBeenCalledWith(expect.objectContaining({ autoFocus: true }));
 	});
 
 	it("preserves the same terminal and its output across process exit and resume", async () => {

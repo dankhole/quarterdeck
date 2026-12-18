@@ -63,10 +63,10 @@ export function SurfaceNavigationProvider({ children, taskNavigation }: SurfaceN
 	const [isGitHistoryOpen, setIsGitHistoryOpen] = useState(false);
 	const [activeFileSearchScope, setActiveFileSearchScope] = useState<WorkdirSearchScope>(DEFAULT_WORKDIR_SEARCH_SCOPE);
 
-	const isAllTasksSwitchPending = useCallback(
-		() => taskNavigation.getPending()?.source === "all-tasks",
-		[taskNavigation],
-	);
+	const isAllTasksSwitchPending = useCallback(() => {
+		const source = taskNavigation.getPending()?.source;
+		return source === "all-tasks" || source === "activity-show-tasks";
+	}, [taskNavigation]);
 
 	const {
 		mainView,

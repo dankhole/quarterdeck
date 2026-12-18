@@ -144,7 +144,7 @@ interface UseProjectSyncResult {
 	setBoard: Dispatch<SetStateAction<BoardData>>;
 	submitTaskPromptEdit: SubmitTaskPromptEdit;
 	presentLifecycleBoard: Dispatch<SetStateAction<BoardData>>;
-	flushBoardCommands: () => Promise<FlushProjectBoardCommandsResult>;
+	flushBoardCommands: (projectId?: string) => Promise<FlushProjectBoardCommandsResult>;
 	getAuthoritativeRevision: () => number | null;
 	applyLifecycleProjectState: (state: RuntimeProjectStateResponse) => void;
 }
@@ -639,19 +639,22 @@ export function useProjectSync({
 		[currentProjectId, projectBoardSessionsRef, setProjectBoardSessions],
 	);
 
-	const flushBoardCommands = useCallback(async (): Promise<FlushProjectBoardCommandsResult> => {
-		if (!currentProjectId) {
-			return { ok: false, message: "No project selected." };
-		}
-		const queue = commandQueuesRef.current.get(currentProjectId);
-		if (!queue || (!queue.running && queue.pending.length === 0)) {
-			return { ok: true };
-		}
-		return await new Promise<FlushProjectBoardCommandsResult>((resolve) => {
-			queue.waiters.push(resolve);
-			pumpProjectBoardCommandQueue(currentProjectId);
-		});
-	}, [currentProjectId, pumpProjectBoardCommandQueue]);
+	const flushBoardCommands = useCallback(
+		async (projectId = currentProjectId): Promise<FlushProjectBoardCommandsResult> => {
+			if (!projectId) {
+				return { ok: false, message: "No project selected." };
+			}
+			const queue = commandQueuesRef.current.get(projectId);
+			if (!queue || (!queue.running && queue.pending.length === 0)) {
+				return { ok: true };
+			}
+			return await new Promise<FlushProjectBoardCommandsResult>((resolve) => {
+				queue.waiters.push(resolve);
+				pumpProjectBoardCommandQueue(projectId);
+			});
+		},
+		[currentProjectId, pumpProjectBoardCommandQueue],
+	);
 
 	const getAuthoritativeRevision = useCallback((): number | null => {
 		const version = authoritativeProjectVersionRef.current;

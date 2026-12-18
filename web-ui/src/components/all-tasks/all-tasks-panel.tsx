@@ -1,15 +1,24 @@
 import * as Collapsible from "@radix-ui/react-collapsible";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, PanelLeft } from "lucide-react";
 import { type ReactElement, useMemo, useState } from "react";
-import { EditTaskTitleAction, RestartSessionAction, stopCardActionEvent } from "@/components/board/board-card-actions";
+import {
+	EditTaskTitleAction,
+	MoveToTrashAction,
+	PinTaskAction,
+	RestartSessionAction,
+	stopCardActionEvent,
+	TaskAction,
+} from "@/components/board/board-card-actions";
 import { CompactTaskCard } from "@/components/board/compact-task-card";
 import { UncommittedChangesIndicator } from "@/components/board/uncommitted-changes-indicator";
 import { TaskIntegrationSummary } from "@/components/integrations/task-integration-summary";
 import { CreateTaskButton } from "@/components/task/create-task-button";
 import { InlineTitleEditor } from "@/components/task/inline-title-editor";
+import { TaskTrashWarningDialog } from "@/components/task/task-trash-warning-dialog";
 import { ColumnIndicator } from "@/components/ui/column-indicator";
 import { useTitleActions } from "@/hooks/board/use-title-actions";
 import type { AllTasksColumnId, AllTasksEntry } from "@/hooks/inbox/all-tasks-projection";
+import { useActivityTaskActions } from "@/hooks/inbox/use-activity-task-actions";
 import { useAllTasksContext } from "@/providers/all-tasks-provider";
 import { useBoardContext } from "@/providers/board-provider";
 import { useProjectNavigationContext, useProjectSyncContext } from "@/providers/project-provider";
@@ -29,7 +38,7 @@ const COLUMNS = [
 ] as const satisfies readonly { id: AllTasksColumnId; label: string }[];
 
 interface AllTasksPanelProps {
-	onOpenEntry: (entry: AllTasksEntry) => void;
+	onOpenEntry: (entry: AllTasksEntry, destination?: "tasks") => void;
 	onRestartEntry?: (entry: AllTasksEntry) => void;
 	onCreateTask?: () => void;
 }
@@ -37,12 +46,16 @@ interface AllTasksPanelProps {
 function AllTasksCard({
 	entry,
 	card,
+	actions,
+	canManage,
 	selected,
 	onOpenEntry,
 	onRestartEntry,
 }: {
 	entry: AllTasksEntry;
 	card?: BoardCard;
+	actions: ReturnType<typeof useActivityTaskActions>;
+	canManage: boolean;
 	selected: boolean;
 	onOpenEntry: AllTasksPanelProps["onOpenEntry"];
 	onRestartEntry?: AllTasksPanelProps["onRestartEntry"];
@@ -88,8 +101,28 @@ function AllTasksCard({
 				agentLabel={entry.agentId ? getTaskAgentShortLabel(entry.agentId) : ""}
 				sharedLabel={shared ? "Shared project folder (not isolated)" : undefined}
 				selected={selected}
-				actions={!entry.projectUnavailable && <EditTaskTitleAction onClick={() => setEditingTitle(true)} />}
-				pinned={classic && activeCard?.pinned}
+				actions={
+					!entry.projectUnavailable && (
+						<div className="kb-board-card-actions ml-auto flex items-center" data-board-card-action-rail>
+							<TaskAction
+								label="Show in Tasks"
+								icon={<PanelLeft size={14} aria-hidden="true" />}
+								onClick={() => onOpenEntry(entry, "tasks")}
+							/>
+							<EditTaskTitleAction onClick={() => setEditingTitle(true)} />
+							{canManage && !entry.pinned && <PinTaskAction onClick={() => void actions.togglePin(entry)} />}
+							{canManage && (
+								<MoveToTrashAction
+									force={entry.visual === "running"}
+									loading={actions.loadingKey === entry.key}
+									onClick={() => actions.moveToTrash(entry)}
+								/>
+							)}
+						</div>
+					)
+				}
+				pinned={entry.pinned}
+				onUnpin={canManage ? () => void actions.togglePin(entry) : undefined}
 				links={
 					classic &&
 					activeCard &&
@@ -120,6 +153,7 @@ function AllTasksCard({
 
 export function AllTasksPanel({ onOpenEntry, onRestartEntry, onCreateTask }: AllTasksPanelProps): ReactElement {
 	const { columns } = useAllTasksContext();
+	const actions = useActivityTaskActions();
 	const { board, isInitialRuntimeLoad, selectedCard } = useBoardContext();
 	const { currentProjectId } = useProjectNavigationContext();
 	const { authoritativeBoardProjectId } = useProjectSyncContext();
@@ -176,6 +210,12 @@ export function AllTasksPanel({ onOpenEntry, onRestartEntry, onCreateTask }: All
 												<AllTasksCard
 													entry={entry}
 													card={activeCard}
+													actions={actions}
+													canManage={
+														!entry.projectUnavailable &&
+														(entry.projectId !== currentProjectId ||
+															activeCard?.createdAt === entry.taskCreatedAt)
+													}
 													selected={selected}
 													onOpenEntry={onOpenEntry}
 													onRestartEntry={onRestartEntry}
@@ -194,6 +234,14 @@ export function AllTasksPanel({ onOpenEntry, onRestartEntry, onCreateTask }: All
 					</p>
 				)}
 			</div>
+			{actions.warning && (
+				<TaskTrashWarningDialog
+					open
+					warning={actions.warning}
+					onCancel={actions.cancel}
+					onConfirm={actions.confirm}
+				/>
+			)}
 		</section>
 	);
 }

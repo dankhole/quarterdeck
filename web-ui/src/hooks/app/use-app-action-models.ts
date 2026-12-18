@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo } from "react";
 import { useTitleActions } from "@/hooks/board";
 import type { BoardContextValue } from "@/providers/board-provider";
 import type { InteractionsContextValue } from "@/providers/interactions-provider";
@@ -31,7 +31,6 @@ export interface UseAppActionModelsResult {
 	handleCardSelectWithFocus: (taskId: string, source?: "task-navigation") => void;
 	handleCardDoubleClick: (taskId: string) => void;
 	handleOpenTaskTerminal: (taskId: string, source?: TaskNavigationSource) => void;
-	autoFocusAgent: boolean;
 	handleBack: () => void;
 	projectsBadgeColor: "orange" | undefined;
 	tasksBadgeColor: "orange" | undefined;
@@ -49,9 +48,6 @@ export function useAppActionModels({
 }: UseAppActionModelsInput): UseAppActionModelsResult {
 	const isProjectUnavailable = projectNavigation.currentProjectAvailability?.status === "unavailable";
 	const currentProjectId = projectNavigation.currentProjectId;
-	const [keepSidebarFocusFor, setKeepSidebarFocusFor] = useState<{ projectId: string | null; taskId: string } | null>(
-		null,
-	);
 	const terminalPrewarmPolicy = getTerminalPrewarmPolicy();
 	const handleTerminalWarmup = useCallback(
 		(taskId: string) => {
@@ -85,7 +81,6 @@ export function useAppActionModels({
 	const handleMainViewChange = useCallback(
 		(view: MainViewId) => {
 			if (isProjectUnavailable && view !== "board") return;
-			setKeepSidebarFocusFor(null);
 			navigation.setMainView(view, { setSelectedTaskId: board.setSelectedTaskId });
 		},
 		[board.setSelectedTaskId, isProjectUnavailable, navigation.setMainView],
@@ -97,19 +92,17 @@ export function useAppActionModels({
 			if (isProjectUnavailable) return;
 			navigation.closeGitHistory();
 			const fromAllTasks = source === "all-tasks";
-			setKeepSidebarFocusFor(fromAllTasks ? { projectId: currentProjectId, taskId } : null);
 			navigation.setMainView("terminal", { showTasks: !fromAllTasks && (opensTasks || source !== undefined) });
-			if (!fromAllTasks) requestAnimationFrame(() => getTerminalController(taskId)?.focus?.());
+			// New viewers focus on attachment. A reselected chat already has a mounted viewer.
+			if (currentProjectId)
+				requestAnimationFrame(() => getTerminalController(taskId, { projectId: currentProjectId })?.focus?.());
 		},
 		[currentProjectId, isProjectUnavailable, navigation.closeGitHistory, navigation.setMainView, opensTasks],
 	);
 
 	const handleCardSelectWithFocus = useCallback(
 		(taskId: string, source?: "task-navigation") => {
-			if (source !== "task-navigation") {
-				taskNavigation.cancel();
-				setKeepSidebarFocusFor(null);
-			}
+			if (source !== "task-navigation") taskNavigation.cancel();
 			if (isProjectUnavailable) return;
 			interactions.handleCardSelect(taskId);
 			if (source === "task-navigation") return;
@@ -191,7 +184,6 @@ export function useAppActionModels({
 
 	const handleBack = useCallback(() => {
 		taskNavigation.cancel();
-		setKeepSidebarFocusFor(null);
 		board.setSelectedTaskId(null);
 		navigation.closeGitHistory();
 	}, [taskNavigation, board.setSelectedTaskId, navigation.closeGitHistory]);
@@ -207,11 +199,6 @@ export function useAppActionModels({
 		handleCardSelectWithFocus,
 		handleCardDoubleClick,
 		handleOpenTaskTerminal,
-		autoFocusAgent: !(
-			navigation.sidebar === "all_tasks" &&
-			keepSidebarFocusFor?.projectId === currentProjectId &&
-			keepSidebarFocusFor.taskId === board.selectedTaskId
-		),
 		handleBack,
 		projectsBadgeColor,
 		tasksBadgeColor,

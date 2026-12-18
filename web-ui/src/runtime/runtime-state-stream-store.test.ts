@@ -184,7 +184,7 @@ describe("Inbox notification cards", () => {
 		expect(runtimeStateStreamReducer(removed, openHoverPreload).notificationMemory.projects.a).toBeUndefined();
 	});
 
-	it("applies cards-only changes in revision order and drops tombstoned cards even when included in the payload", () => {
+	it("applies inactive-project pin changes in revision order and drops tombstoned cards even when included in the payload", () => {
 		const state = runtimeStateStreamReducer(createInitialRuntimeStateStreamStore("other-project"), {
 			type: "task_notification",
 			projectId: "a",
@@ -197,23 +197,24 @@ describe("Inbox notification cards", () => {
 			projectId: "a",
 			notificationRevision: 3,
 			summaries: [],
-			cards: [card("shared", "Renamed"), card("new", "New")],
+			cards: [{ ...card("shared", "Renamed"), pinned: true }, card("new", "New")],
 		};
-		const renamed = runtimeStateStreamReducer(state, update);
-		expect(renamed.notificationMemory.projects.a?.cards).toEqual({
-			shared: card("shared", "Renamed"),
+		const pinned = runtimeStateStreamReducer(state, update);
+		expect(pinned.notificationMemory.projects.a?.cards).toEqual({
+			shared: { ...card("shared", "Renamed"), pinned: true },
 			old: card("old", "Old"),
 			new: card("new", "New"),
 		});
-		expect(renamed.notificationMemory.projects.a?.sessions).toBe(state.notificationMemory.projects.a?.sessions);
-		expect(renamed.notificationMemory.revisionsByProject.a).toBe(3);
+		expect(pinned.notificationMemory.projects.a?.sessions).toBe(state.notificationMemory.projects.a?.sessions);
+		expect(pinned.notificationMemory.revisionsByProject.a).toBe(3);
 		expect(
-			runtimeStateStreamReducer(renamed, { ...update, notificationRevision: 2, cards: [card("shared", "Stale")] }),
-		).toBe(renamed);
-		const replaced = runtimeStateStreamReducer(renamed, {
+			runtimeStateStreamReducer(pinned, { ...update, notificationRevision: 2, cards: [card("shared", "Stale")] }),
+		).toBe(pinned);
+		const replaced = runtimeStateStreamReducer(pinned, {
 			...update,
 			notificationRevision: 4,
 			summaries: [summary],
+			cards: [card("shared", "Renamed"), card("new", "New")],
 			replace: true,
 			removedTaskIds: ["new"],
 		});
@@ -235,6 +236,7 @@ describe("Inbox notification cards", () => {
 				cards: column.cards.map((item) => ({
 					...item,
 					title: "Renamed",
+					pinned: true,
 					prompt: `  Multiline\n  prompt ${"x".repeat(210)}`,
 				})),
 			})),
@@ -245,6 +247,7 @@ describe("Inbox notification cards", () => {
 		const cards = result.notificationMemory.projects.a?.cards;
 		expect(cards?.shared).toMatchObject({
 			title: "Renamed",
+			pinned: true,
 			promptPreview: expect.stringMatching(/^Multiline prompt /),
 		});
 		expect(cards?.shared?.promptPreview).toHaveLength(200);

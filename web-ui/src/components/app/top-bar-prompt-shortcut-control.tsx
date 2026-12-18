@@ -59,7 +59,7 @@ export function TopBarPromptShortcutControl({
 				}}
 				className={cn(topBarSplitActionClass, "max-w-48")}
 			>
-				<span className={topBarActionLabelClass}>Paste: {activePromptShortcut.label}</span>
+				<span className={topBarActionLabelClass}>{activePromptShortcut.label}</span>
 			</Button>
 			<RadixPopover.Root>
 				<RadixPopover.Trigger asChild>

@@ -11,6 +11,7 @@ import {
 	createTestTaskOutstandingInteraction,
 	createTestTaskSessionSummary,
 } from "@/test-utils/task-session-factory";
+import type { BoardCard } from "@/types";
 import { truncateTaskPromptLabel } from "@/utils/task-prompt";
 
 const projects: AllTasksProjectionInput["projects"] = [{ id: "a", name: "Alpha" }];
@@ -104,6 +105,56 @@ describe("Activity projection", () => {
 		]);
 		expect(result).toMatchObject({ attentionCount: 9, hasUrgent: true, nextWaitingEntry: { taskId: "question" } });
 		expect(project([review("exit", { reviewReason: "exit", exitCode: 1 })]).hasUrgent).toBe(false);
+	});
+
+	it("puts pinned Review cards first without changing waiting shortcuts or Seen marks", () => {
+		const notificationProjects = {
+			a: bucket([waiting("oldest-wait", 10), review("unseen", { lastHookAt: 15 })], {
+				"oldest-wait": { pinned: false },
+			}),
+			b: bucket([review("seen", { lastHookAt: 20 }), waiting("newer-wait", 30)], {
+				seen: { pinned: true },
+				"newer-wait": { pinned: true },
+			}),
+		};
+		const result = project([], {
+			projects: [...projects, { id: "b", name: "Beta" }],
+			notificationProjects,
+			seenReviews: {
+				[createProjectTaskNotificationKey("b", "seen")]: { taskCreatedAt: 1, marker: "hook:", seenAt: 40 },
+			},
+		});
+		expect(result.columns.review.map(({ taskId, pinned, unread }) => [taskId, pinned, unread])).toEqual([
+			["newer-wait", true, false],
+			["seen", true, false],
+			["oldest-wait", false, false],
+			["unseen", undefined, true],
+		]);
+		expect(result.waitingEntries.map(({ taskId }) => taskId)).toEqual(["oldest-wait", "newer-wait"]);
+		expect(result.nextWaitingEntry?.taskId).toBe("oldest-wait");
+		expect(result.unreadReviewsByProject).toEqual(new Map([["a", new Map([["unseen", 1]])]]));
+		expect(result.attentionCount).toBe(3);
+	});
+
+	it("orders In Progress by the existing timing within each pin group", () => {
+		const task = (id: string, createdAt: number) => review(id, { taskCreatedAt: createdAt, state: "idle" });
+		const notificationProjects = {
+			a: bucket(
+				[task("pinned-later", 4), task("unpinned-later", 3), task("unpinned-first", 1), task("pinned-first", 2)],
+				{
+					"pinned-later": { columnId: "in_progress", createdAt: 4, pinned: true },
+					"unpinned-later": { columnId: "in_progress", createdAt: 3 },
+					"unpinned-first": { columnId: "in_progress", createdAt: 1 },
+					"pinned-first": { columnId: "in_progress", createdAt: 2, pinned: true },
+				},
+			),
+		};
+		expect(project([], { notificationProjects }).columns.in_progress.map(({ taskId }) => taskId)).toEqual([
+			"pinned-first",
+			"pinned-later",
+			"unpinned-first",
+			"unpinned-later",
+		]);
 	});
 
 	it("includes running and idle sessions but excludes Trash, stale matches, removed projects and cards without sessions", () => {
@@ -321,12 +372,25 @@ describe("Activity projection", () => {
 			createdAt: 1,
 			updatedAt: 2,
 			baseRef: "main",
+			pinned: true,
 		};
-		const active = (cards = [card], id: "review" | "trash" = "review"): AllTasksProjectionInput["currentBoard"] => ({
+		const active = (
+			cards: BoardCard[] = [card],
+			id: "review" | "trash" = "review",
+		): AllTasksProjectionInput["currentBoard"] => ({
 			projectId: "a",
 			board: { columns: [{ id, title: "Column", cards }] },
 		});
-		expect(project([task], { currentBoard: active() }).columns.review[0]?.title).toBe("Live board prompt");
+		expect(project([task], { currentBoard: active() }).columns.review[0]).toMatchObject({
+			title: "Live board prompt",
+			pinned: true,
+		});
+		const notificationProjects = { a: bucket([task], { task: { pinned: true } }) };
+		const liveUnpinned = project([], {
+			notificationProjects,
+			currentBoard: active([{ ...card, pinned: undefined }]),
+		});
+		expect(liveUnpinned.columns.review[0]?.pinned).toBeUndefined();
 		expect(project([task], { currentBoard: active([], "review") }).attentionCount).toBe(0);
 		expect(project([task], { currentBoard: active([card], "trash") }).attentionCount).toBe(0);
 		expect(project([task], { currentBoard: active([{ ...card, createdAt: 2 }]) }).attentionCount).toBe(0);

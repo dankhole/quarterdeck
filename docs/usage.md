@@ -166,7 +166,7 @@ Use the project name at the top of an open side panel to search for and switch p
 
 To rename a task on the Board or in either task sidebar, choose the text-cursor icon (**Rename task**). Press **Enter** to save or **Escape** to cancel. In **Activity**, renaming a task updates its own project without switching projects. The pencil edits a saved prompt instead. Task cards follow their status automatically. Hover over a card or focus it with the keyboard to reveal **Pin to top**. A filled pin stays visible on pinned tasks. In Trash, pinning protects a task from permanent deletion.
 
-Click a card or press **Enter** to open its agent terminal. Quarterdeck switches projects if needed and keeps Activity open. Choose **Git** to inspect changes. Choose **Projects** to switch projects directly, or **Tasks** for the current project’s compact list beside an open task.
+Click an Activity card or press **Enter** to focus its agent terminal. Quarterdeck switches projects if needed and keeps Activity open. To open the same terminal with the Tasks sidebar instead, hover over the card or focus it with the keyboard and choose **Show in Tasks**. Choose **Git** to inspect changes. Choose **Projects** to switch projects directly, or **Tasks** for the current project’s compact list beside an open task.
 
 The Activity rail badge is orange for input requests or failures, blue when only unread reviews remain, and hidden otherwise. Unread reviews carry a small accent dot in Activity. Viewing a ready-for-review task's agent chat, from Activity, the Board, the Tasks panel, a notification or Next Waiting Agent, marks that turn seen without approving, completing, merging, or moving the card. A later agent turn can make it unread again.
 
@@ -250,7 +250,7 @@ In **Git**, **Open terminal** shows the task terminal panel alongside the curren
 
 In project **Settings → Command shortcuts**, give each Run or Test command a unique label. Aim for 12–20 characters; new and renamed labels can use up to 30. The same label with different case or surrounding spaces counts as a duplicate. The limit applies to the button label, not the command. Existing labels are preserved.
 
-If the label would be cut off or the default is ambiguous, **Run** opens a picker with command previews. **Set default command** selects a shortcut without running it. If you used an older version, choose a default for each project rather than relying on the old shared label. **Paste:** shortcuts only put text into the agent’s input.
+If the label would be cut off or the default is ambiguous, **Run** opens a picker with command previews. **Set default command** selects a shortcut without running it. If you used an older version, choose a default for each project rather than relying on the old shared label. Prompt shortcuts show a clipboard icon and the prompt name. They paste text into the agent’s input without sending it.
 
 Launch a saved command from a task to run it in its own terminal. If that command is already running for the task, Quarterdeck shows its existing tab instead of sending the command to another shell. The last exit time and status describe that run, not whether the current changes pass. Saved commands run only on request; they are not worktree setup scripts. Use the syntax of your platform’s shell. On macOS, saved commands run non-interactively, so use an executable or script rather than an alias defined only in your interactive shell.
 

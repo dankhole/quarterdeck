@@ -22,7 +22,7 @@ export interface BoardCardActionCallbacks {
 	onTogglePin?: (taskId: string) => void;
 }
 
-function TaskAction({
+export function TaskAction({
 	label,
 	tooltip = label,
 	icon,
@@ -76,6 +76,45 @@ export function EditTaskTitleAction({ onClick }: { onClick: () => void }): React
 			label="Edit title"
 			tooltip="Rename task"
 			icon={<TextCursorInput size={14} aria-hidden="true" />}
+			onClick={onClick}
+		/>
+	);
+}
+
+export function PinTaskAction({
+	inTrash = false,
+	onClick,
+}: {
+	inTrash?: boolean;
+	onClick: () => void;
+}): React.ReactElement {
+	return (
+		<TaskAction
+			label={inTrash ? "Pin task in trash" : "Pin task to top"}
+			tooltip={inTrash ? "Keep in Trash" : "Pin to top"}
+			icon={<Pin size={14} aria-hidden="true" />}
+			className="kb-task-pin-action text-card-icon!"
+			onClick={onClick}
+		/>
+	);
+}
+
+export function MoveToTrashAction({
+	force,
+	loading,
+	onClick,
+}: {
+	force: boolean;
+	loading: boolean;
+	onClick: () => void;
+}): React.ReactElement {
+	return (
+		<TaskAction
+			label={force ? "Force move task to trash" : "Move task to trash"}
+			tooltip={force ? "Force trash task" : "Move to Trash"}
+			icon={loading ? <Spinner size={14} /> : <Trash2 size={14} aria-hidden="true" />}
+			disabled={loading}
+			className="not-first:ml-1 text-card-error-icon! hover:text-text-primary!"
 			onClick={onClick}
 		/>
 	);
@@ -182,25 +221,12 @@ export function BoardCardActions({
 			)}
 			{(!compact || classicSidebar) && !isEditingTitle && !isTrash && <BoardTaskLinksMenu card={card} />}
 			{!isEditingTitle && !pinned && onTogglePin && (
-				<TaskAction
-					label={isTrash ? "Pin task in trash" : "Pin task to top"}
-					tooltip={isTrash ? "Keep in Trash" : "Pin to top"}
-					icon={<Pin size={14} aria-hidden="true" />}
-					className="kb-task-pin-action text-card-icon!"
-					onClick={() => onTogglePin(id)}
-				/>
+				<PinTaskAction inTrash={isTrash} onClick={() => onTogglePin(id)} />
 			)}
 			{restartAction}
 			{startAction}
 			{!isTrash && (onMoveToTrash || isMoveToTrashLoading) && (
-				<TaskAction
-					label={force ? "Force move task to trash" : "Move task to trash"}
-					tooltip={force ? "Force trash task" : "Move to Trash"}
-					icon={isMoveToTrashLoading ? <Spinner size={14} /> : <Trash2 size={14} aria-hidden="true" />}
-					disabled={isMoveToTrashLoading}
-					className="not-first:ml-1 text-card-error-icon! hover:text-text-primary!"
-					onClick={() => onMoveToTrash?.(id)}
-				/>
+				<MoveToTrashAction force={force} loading={isMoveToTrashLoading} onClick={() => onMoveToTrash?.(id)} />
 			)}
 			{isTrash && onRestoreFromTrash && (
 				<TaskAction

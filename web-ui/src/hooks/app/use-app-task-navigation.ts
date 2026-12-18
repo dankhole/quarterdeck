@@ -48,7 +48,7 @@ export function useAppTaskNavigation({
 	onOpenWorkItem,
 }: UseAppTaskNavigationInput): {
 	isDesktopTransitionFrozen: boolean;
-	handleOpenAllTasksEntry: (entry: AllTasksEntry) => void;
+	handleOpenAllTasksEntry: (entry: AllTasksEntry, destination?: "tasks") => void;
 	handleRestartAllTasksEntry: (entry: AllTasksEntry) => void;
 } {
 	const projectNavigation = useProjectNavigationContext();
@@ -134,7 +134,16 @@ export function useAppTaskNavigation({
 		selectProject: (projectId) => projectNavigation.handleSelectProject(projectId, "task-navigation"),
 		selectTask: (taskId) => handleCardSelectWithFocus(taskId, "task-navigation"),
 		openBoard: () => handleMainViewChange("board"),
-		openTerminal: handleOpenTaskTerminal,
+		openTerminal: (taskId, source) => {
+			if (
+				(source === "all-tasks" || source === "activity-show-tasks") &&
+				selectedCard?.card.id === taskId &&
+				terminal.isDetailTerminalExpanded
+			) {
+				terminal.handleToggleExpandDetailTerminal();
+			}
+			handleOpenTaskTerminal(taskId, source);
+		},
 	});
 
 	// Viewing a ready review's agent chat marks that turn seen, whichever route
@@ -154,9 +163,12 @@ export function useAppTaskNavigation({
 	useMarkViewedReview(viewedUnreadReview, markSeen);
 
 	const handleOpenAllTasksEntry = useCallback(
-		(entry: AllTasksEntry) => {
+		(entry: AllTasksEntry, destination?: "tasks") => {
 			const { projectId, taskId, taskCreatedAt } = entry;
-			requestTaskNavigation({ projectId, taskId, taskCreatedAt }, "all-tasks");
+			requestTaskNavigation(
+				{ projectId, taskId, taskCreatedAt },
+				destination === "tasks" ? "activity-show-tasks" : "all-tasks",
+			);
 		},
 		[requestTaskNavigation],
 	);

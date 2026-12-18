@@ -541,15 +541,15 @@ describe("RuntimeStateHub", () => {
 		}
 	});
 
-	it("replaces background notifications on restore, rename, and deletion using the board at send time", async () => {
+	it("replaces background notifications on restore, rename, pin changes, and deletion using the board at send time", async () => {
 		const projectId = "project-1";
 		const initial = createProjectStateResponse();
 		const card = initial.board.columns.find((column) => column.id === "review")?.cards[0];
 		if (!card) throw new Error("Expected a Review card in the fixture");
-		const boardWith = (columnId: "review" | "trash" | null, title: string | null = null) => ({
+		const boardWith = (columnId: "review" | "trash" | null, title: string | null = null, pinned?: boolean) => ({
 			columns: initial.board.columns.map((column) => ({
 				...column,
-				cards: column.id === columnId ? [{ ...card, title }] : [],
+				cards: column.id === columnId ? [{ ...card, title, pinned }] : [],
 			})),
 		});
 		const store = new InMemorySessionSummaryStore();
@@ -605,23 +605,31 @@ describe("RuntimeStateHub", () => {
 			expect(notifications()[2]).toMatchObject({ replace: true, cards: [{ title: "Generated title" }] });
 			expect(cachedBoardRead).not.toHaveBeenCalled();
 
-			// A live delta can carry an intervening title before the board reverts to the last replacement's title.
+			// A live delta can expose an intervening pin before the board reverts to the last replacement.
+			const pinned = boardWith("review", "Generated title", true);
 			hub.trackTerminalManager(projectId, terminalManager);
-			cachedBoardRead.mockResolvedValueOnce(boardWith("review", "Intervening title"));
+			cachedBoardRead.mockResolvedValueOnce(boardWith("review", "Intervening title", true));
 			store.update(card.id, { warningMessage: "An unrelated warning" });
 			await vi.waitFor(() => expect(notifications()).toHaveLength(4));
-			expect(notifications()[3]).toMatchObject({ cards: [{ title: "Intervening title" }] });
+			expect(notifications()[3]).toMatchObject({ cards: [{ title: "Intervening title", pinned: true }] });
 			expect(notifications()[3]).not.toHaveProperty("replace");
 			hub.broadcastRuntimeProjectStateSnapshot(projectId, { ...initial, board: renamed, revision: 6 });
 			await flush();
 			expect(notifications()[4]).toMatchObject({ replace: true, cards: [{ title: "Generated title" }] });
+			expect(notifications()[4]).not.toHaveProperty("cards.0.pinned");
+
+			// A pin-only board publication must reach inactive clients even without a session change.
+			lockedBoardRead.mockResolvedValue(pinned);
+			hub.broadcastRuntimeProjectStateSnapshot(projectId, { ...initial, board: pinned, revision: 7 });
+			await flush();
+			expect(notifications()[5]).toMatchObject({ replace: true, cards: [{ pinned: true }] });
 
 			const deleted = boardWith(null);
 			lockedBoardRead.mockResolvedValue(deleted);
-			hub.broadcastRuntimeProjectStateSnapshot(projectId, { ...initial, board: deleted, revision: 7 });
+			hub.broadcastRuntimeProjectStateSnapshot(projectId, { ...initial, board: deleted, revision: 8 });
 			await flush();
-			expect(notifications()).toHaveLength(6);
-			expect(notifications()[5]).toMatchObject({ replace: true, summaries: [], cards: [] });
+			expect(notifications()).toHaveLength(7);
+			expect(notifications()[6]).toMatchObject({ replace: true, summaries: [], cards: [] });
 			const revisions = notifications().map((message) => message.notificationRevision);
 			expect(revisions).toEqual([...new Set(revisions)].sort((left, right) => left - right));
 			expect(otherProject.messages.filter((message) => message.type === "task_notification")).toEqual(

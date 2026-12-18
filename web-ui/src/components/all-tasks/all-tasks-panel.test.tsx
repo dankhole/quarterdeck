@@ -8,7 +8,11 @@ import type { RuntimeProjectNotificationStateMap } from "@/runtime/runtime-notif
 import { collectLegacyUiPreferences, sharedUiPreferences } from "@/storage/shared-ui-preferences";
 import { resetProjectMetadataStore, setTaskWorktreeSnapshot } from "@/stores/project-metadata-store";
 import { installTestClassicStyle } from "@/test-utils/classic-style";
-import { createTestTaskOutstandingInteraction, createTestTaskSessionSummary } from "@/test-utils/task-session-factory";
+import {
+	createTestProjectStateResponse,
+	createTestTaskOutstandingInteraction,
+	createTestTaskSessionSummary,
+} from "@/test-utils/task-session-factory";
 import { CARD_LIST_DISPLAY_STORAGE_KEY, setCardListDisplay } from "@/theme/card-list-display";
 import type { BoardCard, BoardData } from "@/types";
 import { AllTasksPanel } from "./all-tasks-panel";
@@ -19,6 +23,21 @@ const fixture = vi.hoisted(() => ({
 	authoritativeBoardProjectId: null as string | null,
 }));
 const rename = vi.hoisted(() => vi.fn());
+const actions = vi.hoisted(() => ({
+	onTogglePinTask: vi.fn(),
+	onMoveToTrashTask: vi.fn(),
+	executeTaskLifecycle: vi.fn(),
+	fetchProjectState: vi.fn(),
+	applyProjectBoardCommands: vi.fn(),
+	notifyError: vi.fn(),
+	flushBoardCommands: vi.fn(async () => ({ ok: true })),
+}));
+vi.mock("@/state/card-actions-context", () => ({ useStableCardActions: () => actions }));
+vi.mock("@/runtime/project-state-query", () => ({
+	fetchProjectState: actions.fetchProjectState,
+	applyProjectBoardCommands: actions.applyProjectBoardCommands,
+}));
+vi.mock("@/components/app-toaster", () => ({ notifyError: actions.notifyError, showAppToast: vi.fn() }));
 vi.mock("@/runtime/trpc-client", () => ({
 	getRuntimeTrpcClient: (id: string) => ({
 		project: {
@@ -113,11 +132,19 @@ let notificationProjects: RuntimeProjectNotificationStateMap = {
 };
 
 vi.mock("@/providers/board-provider", () => ({
-	useBoardContext: () => ({ isInitialRuntimeLoad: false, selectedCard: fixture.selectedCard, board: fixture.board }),
+	useBoardContext: () => ({
+		taskLifecycle: actions,
+		isInitialRuntimeLoad: false,
+		selectedCard: fixture.selectedCard,
+		board: fixture.board,
+	}),
 }));
 vi.mock("@/providers/project-provider", () => ({
 	useProjectNavigationContext: () => ({ currentProjectId: projectId, projects }),
-	useProjectSyncContext: () => ({ authoritativeBoardProjectId: fixture.authoritativeBoardProjectId }),
+	useProjectSyncContext: () => ({
+		flushBoardCommands: actions.flushBoardCommands,
+		authoritativeBoardProjectId: fixture.authoritativeBoardProjectId,
+	}),
 	useProjectNotificationContext: () => ({ notificationProjects }),
 }));
 vi.mock("@/components/ui/tooltip", () => ({ Tooltip: ({ children }: { children: ReactElement }) => children }));
@@ -131,7 +158,7 @@ function findButton(container: HTMLElement, label: string): HTMLButtonElement {
 describe("AllTasksPanel", () => {
 	let container: HTMLDivElement;
 	let root: Root;
-	const onOpenEntry = vi.fn<(entry: AllTasksEntry) => void>();
+	const onOpenEntry = vi.fn<(entry: AllTasksEntry, destination?: "tasks") => void>();
 	const onRestartEntry = vi.fn<(entry: AllTasksEntry) => void>();
 	const onCreateTask = vi.fn();
 	function render(canCreateTask = true) {
@@ -187,6 +214,24 @@ describe("AllTasksPanel", () => {
 		},
 	);
 
+	it.for([true, false])(
+		"offers a separate Show in Tasks action for the exact Activity row (Classic=%s)",
+		(classic, { onTestFinished }) => {
+			onTestFinished(installTestClassicStyle(classic).dispose);
+			render();
+			const row = findButton(container, "Answer question").closest("li")!;
+			const show = row.querySelector<HTMLButtonElement>('[aria-label="Show in Tasks"]')!;
+			expect(
+				findButton(container, "Offline task").closest("li")?.querySelector('[aria-label="Show in Tasks"]'),
+			).toBeNull();
+			act(() => show.click());
+			expect(onOpenEntry).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ projectId: otherProjectId, taskId: card.id, taskCreatedAt: card.createdAt }),
+				"tasks",
+			);
+		},
+	);
+
 	it("keeps cross-project navigation and moves status and project into Classic card rows", ({ onTestFinished }) => {
 		const style = installTestClassicStyle();
 		onTestFinished(style.dispose);
@@ -203,18 +248,103 @@ describe("AllTasksPanel", () => {
 		expect(row.querySelector(".kb-card-meta")?.textContent).toContain("Other");
 	});
 
-	it("keeps the Classic pin indicator read-only for the current authoritative task", ({ onTestFinished }) => {
-		onTestFinished(installTestClassicStyle().dispose);
-		fixture.board = { columns: [{ id: "review", title: "Review", cards: [{ ...card, pinned: true }] }] };
-		fixture.authoritativeBoardProjectId = projectId;
+	it.for([true, false])(
+		"uses the board actions for a local task without opening it (Classic=%s)",
+		(classic, { onTestFinished }) => {
+			onTestFinished(installTestClassicStyle(classic).dispose);
+			fixture.board = { columns: [{ id: "review", title: "Review", cards: [{ ...card, pinned: true }] }] };
+			fixture.authoritativeBoardProjectId = projectId;
+			render();
+			const local = findButton(container, "Review checkout").closest("li")!;
+			const remote = findButton(container, "Answer question").closest("li")!;
+			expect(local.querySelector('[aria-label="Pin task to top"]')).toBeNull();
+			expect(remote.querySelector('[data-task-card-indicator="pin"]')).toBeNull();
+			act(() => local.querySelector<HTMLButtonElement>('[aria-label="Unpin task"]')!.click());
+			act(() => local.querySelector<HTMLButtonElement>('[aria-label="Move task to trash"]')!.click());
+			expect(actions.onTogglePinTask).toHaveBeenCalledExactlyOnceWith(card.id);
+			expect(actions.onMoveToTrashTask).toHaveBeenCalledExactlyOnceWith(card.id);
+			expect(actions.fetchProjectState).not.toHaveBeenCalled();
+			expect(onOpenEntry).not.toHaveBeenCalled();
+		},
+	);
+
+	function backgroundState(createdAt = card.createdAt) {
+		return createTestProjectStateResponse({
+			revision: 27,
+			board: {
+				columns: [
+					{
+						id: "in_progress",
+						title: "In progress",
+						cards: [{ ...card, title: "Answer question", createdAt, useWorktree: false }],
+					},
+				],
+			},
+		});
+	}
+	it("patches only the other project’s pin and confirms soft Trash against its actual column", async () => {
+		actions.fetchProjectState.mockResolvedValue(backgroundState());
 		render();
-		const local = findButton(container, "Review checkout").closest("li");
-		const remote = findButton(container, "Answer question").closest("li");
-		expect(local?.querySelector('[data-task-card-indicator="pin"] [role="img"]')?.getAttribute("aria-label")).toBe(
-			"Pinned to top",
+		const row = findButton(container, "Answer question").closest("li")!;
+		const trash = row.querySelector<HTMLButtonElement>('[aria-label="Move task to trash"]')!;
+		await act(async () => row.querySelector<HTMLButtonElement>('[aria-label="Pin task to top"]')!.click());
+		expect(actions.fetchProjectState).toHaveBeenCalledWith(otherProjectId);
+		expect(actions.applyProjectBoardCommands).toHaveBeenCalledExactlyOnceWith(otherProjectId, {
+			commandId: expect.any(String),
+			expectedRevision: 27,
+			commands: [{ kind: "patch_task", taskId: card.id, pinned: true, updatedAt: expect.any(Number) }],
+		});
+		await act(async () => trash.click());
+		expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("Trash task in Other?");
+		await act(async () => findButton(document.body, "Cancel").click());
+		expect(actions.executeTaskLifecycle).not.toHaveBeenCalled();
+		await act(async () => trash.click());
+		await act(async () => findButton(document.body, "Move to Trash").click());
+		expect(actions.executeTaskLifecycle).toHaveBeenCalledExactlyOnceWith(
+			{ kind: "trash", taskId: card.id, taskCreatedAt: card.createdAt, sourceColumnId: "in_progress" },
+			{ backgroundTrash: { projectId: otherProjectId, revision: 27 } },
 		);
-		expect(local?.querySelector('[data-task-card-indicator="pin"] button')).toBeNull();
-		expect(remote?.querySelector('[data-task-card-indicator="pin"]')).toBeNull();
+		expect(actions.onTogglePinTask).not.toHaveBeenCalled();
+		expect(actions.onMoveToTrashTask).not.toHaveBeenCalled();
+		expect(onOpenEntry).not.toHaveBeenCalled();
+	});
+
+	it("drops a delayed Trash check if the task disappears from Activity", async ({ onTestFinished }) => {
+		const original = notificationProjects;
+		onTestFinished(() => {
+			notificationProjects = original;
+		});
+		let resolve!: (state: ReturnType<typeof backgroundState>) => void;
+		const promise = new Promise<ReturnType<typeof backgroundState>>((done) => {
+			resolve = done;
+		});
+		actions.fetchProjectState.mockReturnValueOnce(promise);
+		render();
+		const row = findButton(container, "Answer question").closest("li")!;
+		await act(async () => row.querySelector<HTMLButtonElement>('[aria-label="Move task to trash"]')!.click());
+		expect(actions.fetchProjectState).toHaveBeenCalledWith(otherProjectId);
+		notificationProjects = { ...original, [otherProjectId]: { sessions: {}, cards: {} } };
+		render();
+		await act(async () => resolve(backgroundState()));
+		expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+		expect(actions.executeTaskLifecycle).not.toHaveBeenCalled();
+	});
+
+	it("prevents changes to unavailable, unhydrated or replaced tasks", async () => {
+		actions.fetchProjectState.mockResolvedValue(backgroundState(99));
+		render();
+		for (const title of ["Offline task", "Review checkout"]) {
+			const row = findButton(container, title).closest("li")!;
+			expect(row.querySelector('[aria-label="Pin task to top"], [aria-label="Move task to trash"]')).toBeNull();
+		}
+		const remote = findButton(container, "Answer question").closest("li")!;
+		for (const label of ["Pin task to top", "Move task to trash"]) {
+			await act(async () => remote.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click());
+		}
+		expect(actions.notifyError).toHaveBeenCalledTimes(2);
+		expect(actions.applyProjectBoardCommands).not.toHaveBeenCalled();
+		expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+		expect(actions.executeTaskLifecycle).not.toHaveBeenCalled();
 	});
 
 	it("starts with Review open and preserves a deliberately expanded In progress group across layout changes", () => {

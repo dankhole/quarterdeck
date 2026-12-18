@@ -699,7 +699,8 @@ describe("TopBar", () => {
 			);
 		});
 
-		const approveButton = findButtonByText(container, "Paste: Approve");
+		const approveButton = findButtonByText(container, "Approve");
+		expect(approveButton?.textContent).toBe("Approve");
 		expect(approveButton?.getAttribute("aria-label")).toBe("Paste prompt shortcut: Approve");
 		expect(approveButton?.title).toContain("Review or edit the draft, then press Enter to send.");
 		const mouseDown = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 });
@@ -726,7 +727,7 @@ describe("TopBar", () => {
 				/>,
 			);
 		});
-		const button = findButtonByText(container, "Paste: Implement");
+		const button = findButtonByText(container, "Implement");
 		const keyDown = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
 		const repeat = new KeyboardEvent("keydown", { key: "Enter", repeat: true, bubbles: true, cancelable: true });
 		button?.dispatchEvent(keyDown);
@@ -753,7 +754,7 @@ describe("TopBar", () => {
 				/>,
 			);
 		});
-		const primaryButton = findButtonByText(container, "Paste: Implement");
+		const primaryButton = findButtonByText(container, "Implement");
 		const selector = container.querySelector<HTMLButtonElement>('[aria-label="Select prompt shortcut"]');
 		expect(primaryButton?.disabled).toBe(true);
 		expect(selector?.disabled).toBe(true);
@@ -768,7 +769,7 @@ describe("TopBar", () => {
 			);
 		});
 
-		const approveButton = findButtonByText(container, "Paste: Approve");
+		const approveButton = findButtonByText(container, "Approve");
 		expect(approveButton).toBeNull();
 	});
 

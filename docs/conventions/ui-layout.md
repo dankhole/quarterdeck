@@ -136,7 +136,7 @@ App.tsx
 
 Key split:
 
-- `App.tsx` mounts Activity and Projects independently of task selection. Keeping Activity mounted preserves its scroll, disclosures, and focus when a card opens.
+- `App.tsx` mounts Activity and Projects independently of task selection. Keeping Activity mounted preserves its scroll and disclosures while keyboard focus moves to the agent terminal.
 - No task selected: `App.tsx` also owns the repository Commit panel; `HomeView` owns main content.
 - Task selected: `CardDetailView` owns the task-scoped Tasks and Commit panels and main content.
 
@@ -153,9 +153,9 @@ The Board stacks In Progress and Review sections with responsive card grids. Tra
 
 Rich cards show safe, compact Markdown previews from the existing session projection, bounded to 800 source characters. In the default style, spare columns give cards up to 448px each on sparse boards. Previews show up to 8–11 lines at normal widths, six below 340px and four below 300px. Classic keeps its five-line preview. Cards show a single preview without an expandable previous response; links are non-navigable text, images reduce to alt text without loading, embedded HTML is omitted, and previews add no interactive controls. Running progress takes precedence over the current final response, then the latest retained response, then the saved prompt. Preview rendering does not mount terminals or fetch transcripts. Inline replies use the existing task-input API with an exact session-instance fence; only a live, review-ready native agent can receive them. Approvals and busy agents keep drafts without sending. `BoardReplyDrafts` owns window-local drafts keyed by project, task, and creation time, surviving navigation and column changes without writing board state.
 
-In the default style, rich card footers place agent, branch, and worktree details beside the primary action. Hover, keyboard focus, or selection reveals the card controls and leaves less space for the metadata; its full text remains available in a tooltip. The Tasks and Activity side panels use compact cards with a 6px gap. Titles normally use one line. In two-line mode, only long titles wrap; when there is no metadata, the second line flows beside the controls. Linked tasks can add a link line below. Their tints match the Board by default; **Tint sidebar cards** in Appearance turns off only the sidebar tints. In Tasks, hover or keyboard focus reveals actions on the bottom line next to the status indicators. The metadata gives up space without rewrapping the title. Activity does not show file-change counts. Its current-project dirty indicator uses existing worktree metadata; inactive projects do not trigger additional Git reads.
+In the default style, rich card footers place agent, branch, and worktree details beside the primary action. Hover, keyboard focus, or selection reveals the card controls and leaves less space for the metadata; its full text remains available in a tooltip. The Tasks and Activity side panels use compact cards with a 6px gap. Titles normally use one line. In two-line mode, only long titles wrap; when there is no metadata, the second line flows beside the controls. Linked tasks can add a link line below. Their tints match the Board by default; **Tint sidebar cards** in Appearance turns off only the sidebar tints. In Tasks and Activity, hover or keyboard focus reveals actions on the bottom line next to the status indicators. The metadata gives up space without rewrapping the title. Activity does not show file-change counts. Its current-project dirty indicator uses existing worktree metadata; rendering inactive rows does not trigger Git reads.
 
-Classic uses the same cards and callbacks with a different layout: the Board puts actions in the header above metadata and the preview, with status chips and links below. Tasks and Activity use bordered cards in rounded column groups. Activity keeps its project label and only uses links or checkout details when its existing current-project snapshot supplies them; the layout does not add cross-project reads or management actions.
+Classic uses the same cards and callbacks with a different layout: the Board puts actions in the header above metadata and the preview, with status chips and links below. Tasks and Activity use bordered cards in rounded column groups. Activity keeps its project label and only uses links or checkout details when its existing current-project snapshot supplies them; both styles support the same task actions.
 
 Task cards are not draggable. Pinning and task state determine their placement. Use the explicit Trash and Restore actions for lifecycle changes. On the Board, Trash titles wrap above the controls so the full title stays readable. The Board, Tasks, and Activity share the inline title editor. Activity targets the entry’s project, not the open project.
 
@@ -195,8 +195,9 @@ Inline diff comments are window-local review drafts, not terminal input or durab
 The UI calls this panel **Activity**. Its internal sidebar ID remains `all_tasks`, and the native menu still dispatches `inbox`.
 
 - Available with or without a selected task, including when the current project is unavailable. Create task targets the current project when it is available.
-- Shows non-Trash cards with matching session summaries across projects, grouped by the work column from the current session, falling back to the card’s board column. In progress starts collapsed; Review starts expanded and orders input requests, failures, and ready reviews before other states, oldest first within each status.
-- Clicking a card or pressing Enter opens its agent terminal, switches project if needed, and keeps the panel open. Cards from unavailable projects cannot be opened.
+- Shows non-Trash cards with matching session summaries across projects, grouped by the work column from the current session, falling back to the card’s board column. In progress starts collapsed; Review starts expanded. Pinned tasks come first in each group. Within each pin group, Review orders input requests, failures, and ready reviews before other states, oldest first within each status. Pinning does not change Next Waiting Agent.
+- Rename, Pin/Unpin, and Move to Trash act on the card’s project without opening the task. Pins are shared with the Board and Tasks. For another project, Trash checks the task and any isolated worktree changes on demand, then names the project in the confirmation. Restore remains on that project’s Board.
+- Clicking a card or pressing Enter focuses its agent terminal, switches project if needed, and keeps Activity open. The **Show in Tasks** button on hover or keyboard focus opens the same terminal with the Tasks sidebar. Cards from unavailable projects cannot be opened.
 - The badge is orange for input requests or failures, blue when only unread reviews need attention, and hidden otherwise. Opening a review clears the unread mark for that turn, not the task or its column. Seen marks remain in the shared `inboxSeenReviews` preference; a new turn can make the task unread again.
 
 ### Projects
@@ -234,7 +235,7 @@ These are defaults, not locks. The user can override them unless the target surf
 | `setMainView("work")` | Work; deselects task | Starts collapsed below 740px without saving a layout preference; otherwise keeps Activity if open or opens Projects |
 | `setMainView("files")` or `"git"` | Files/Git; folder-only projects show Board instead of Git | Collapses sidebar unless it is Commit |
 | `setMainView("terminal")` | Terminal | Restores sidebar that Files/Git auto-collapsed, when still applicable |
-| Task opened from Activity | Terminal; switches projects if needed | Keeps the same Activity panel and its focus |
+| Task opened from Activity | Terminal; switches projects if needed | Keeps Activity open unless **Show in Tasks** was chosen; focus moves to the agent |
 | Task selected from Board | Terminal | Tasks |
 | Task selected from Tasks | Unchanged; double-click opens Terminal | Tasks |
 | Next Waiting Agent or a desktop notification opens a task | Terminal | Tasks |

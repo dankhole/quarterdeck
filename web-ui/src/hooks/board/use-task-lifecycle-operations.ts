@@ -40,7 +40,7 @@ interface UseTaskLifecycleOperationsInput {
 	currentProjectId: string | null;
 	/** Display name of the current project, for the Clear Trash aggregate toast. */
 	projectName?: string | null;
-	flushBoardCommands: () => Promise<FlushProjectBoardCommandsResult>;
+	flushBoardCommands: (projectId?: string) => Promise<FlushProjectBoardCommandsResult>;
 	getAuthoritativeRevision: () => number | null;
 	applyLifecycleProjectState: (state: RuntimeProjectStateResponse) => void;
 	refreshProjectState: (options?: { restoreLifecyclePresentation?: boolean }) => Promise<void>;
@@ -50,7 +50,9 @@ export interface UseTaskLifecycleOperationsResult {
 	clearTrash: ClearTrash;
 	executeTaskLifecycle: (
 		draft: TaskLifecycleCommandDraft,
-		options?: { startAtRevision: { projectId: string; revision: number } },
+		options?:
+			| { startAtRevision: { projectId: string; revision: number }; backgroundTrash?: never }
+			| { backgroundTrash: { projectId: string; revision: number }; startAtRevision?: never },
 	) => Promise<RuntimeTaskLifecycleResult | null>;
 	pendingTaskLifecycleById: Record<string, PendingTaskLifecycleOperation>;
 }
@@ -169,7 +171,11 @@ export function useTaskLifecycleOperations({
 
 	const executeTaskLifecycle = useCallback<UseTaskLifecycleOperationsResult["executeTaskLifecycle"]>(
 		async (draft, options): Promise<RuntimeTaskLifecycleResult | null> => {
-			const projectId = currentProjectId;
+			// Only Activity's confirmed soft Trash can target an inactive project. Its state
+			// arrives via notifications, never through the displayed board's apply path.
+			const background = options?.backgroundTrash;
+			if (background && (draft.kind !== "trash" || background.projectId === currentProjectId)) return null;
+			const projectId = background?.projectId ?? currentProjectId;
 			if (!projectId) {
 				notifyError("No project selected.");
 				return null;
@@ -185,7 +191,7 @@ export function useTaskLifecycleOperations({
 			const editorTarget = { projectId, tasks: [{ taskId, taskCreatedAt }] };
 			const removesScope = draft.kind === "trash" || draft.kind === "delete";
 			if (removesScope && !guardFileEditorScopes(editorTarget)) {
-				await refreshProjectState({ restoreLifecyclePresentation: true });
+				if (!background) await refreshProjectState({ restoreLifecyclePresentation: true });
 				return null;
 			}
 			const scopeKey = createTaskLifecycleScopeKey(projectId, taskId);
@@ -222,7 +228,7 @@ export function useTaskLifecycleOperations({
 					},
 				}));
 				try {
-					const flushed = await flushBoardCommands();
+					const flushed = await flushBoardCommands(projectId);
 					if (!flushed.ok) {
 						notifyError(flushed.message ?? "Could not save pending board changes.", errorToastOptions());
 						return null;
@@ -230,7 +236,9 @@ export function useTaskLifecycleOperations({
 					// Wait (bounded) for the project's first authoritative revision instead
 					// of failing instantly if this action races hydration.
 					const expectedRevision =
-						startAtRevision?.revision ?? (await waitForAuthoritativeRevision(getAuthoritativeRevision));
+						background?.revision ??
+						startAtRevision?.revision ??
+						(await waitForAuthoritativeRevision(getAuthoritativeRevision));
 					if (startAtRevision && getAuthoritativeRevision() !== expectedRevision) {
 						notifyError("The board changed after saving. Review the saved task and use Start to try again.");
 						return null;
@@ -248,7 +256,7 @@ export function useTaskLifecycleOperations({
 								})
 							: null;
 					if (removesScope && !guardFileEditorScopes(editorTarget)) {
-						await refreshProjectState({ restoreLifecyclePresentation: true });
+						if (!background) await refreshProjectState({ restoreLifecyclePresentation: true });
 						if (deleteToastKey)
 							showAppToast(
 								{ intent: "warning", message: "Resolve unsaved files before deleting the task." },
@@ -268,7 +276,7 @@ export function useTaskLifecycleOperations({
 					} as RuntimeTaskLifecycleCommand;
 					const result = await sendLifecycleCommand(projectId, command);
 					if (result.ok && removesScope) retireFileEditorScopes(editorTarget);
-					applyLifecycleProjectState(result.state);
+					if (!background) applyLifecycleProjectState(result.state);
 					if (!result.ok) {
 						// Launch admission may have found a different agent version than the UI last saw.
 						if (result.operation.outcomeCode === "session_start_failed") invalidateRuntimeConfig();
@@ -312,7 +320,7 @@ export function useTaskLifecycleOperations({
 					// response and status lookup were lost. Replace the optimistic board
 					// with a fresh authoritative snapshot instead of leaving a card in a
 					// locally invented lifecycle state.
-					await refreshProjectState({ restoreLifecyclePresentation: true });
+					if (!background) await refreshProjectState({ restoreLifecyclePresentation: true });
 					return null;
 				} finally {
 					setupToastsRef.current.delete(operationId);
