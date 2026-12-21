@@ -23,6 +23,8 @@ export const runtimeUiPreferenceValuesSchema = z.strictObject({
 	"quarterdeck.commit-panel-controls-height": pixels.nullable().optional(),
 	"quarterdeck.onboarding.dialog.shown": z.boolean().nullable().optional(),
 	"quarterdeck.onboarding.tips.dismissed": z.boolean().nullable().optional(),
+	"quarterdeck.activity-in-progress-expanded": z.boolean().nullable().optional(),
+	"quarterdeck.activity-review-expanded": z.boolean().nullable().optional(),
 	"quarterdeck.sidebar-help-expanded": z.boolean().nullable().optional(),
 	"quarterdeck.preferred-open-target": runtimeOpenTargetIdSchema.nullable().optional(),
 	"quarterdeck.prompt-shortcut-last-label": z.string().max(500).nullable().optional(),

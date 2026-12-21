@@ -22,6 +22,7 @@ import { useActivityTaskActions } from "@/hooks/inbox/use-activity-task-actions"
 import { useAllTasksContext } from "@/providers/all-tasks-provider";
 import { useBoardContext } from "@/providers/board-provider";
 import { useProjectNavigationContext, useProjectSyncContext } from "@/providers/project-provider";
+import { LocalStorageKey } from "@/storage/local-storage-store";
 import {
 	getProjectMetadataProjectId,
 	getProjectPath,
@@ -29,6 +30,7 @@ import {
 } from "@/stores/project-metadata-store";
 import { useClassicStyle } from "@/theme/classic-style";
 import type { BoardCard } from "@/types";
+import { useBooleanLocalStorageValue } from "@/utils/react-use";
 import { getTaskAgentShortLabel } from "@/utils/task-agent-display";
 import { resolveTaskIdentity } from "@/utils/task-identity";
 
@@ -153,6 +155,10 @@ function AllTasksCard({
 
 export function AllTasksPanel({ onOpenEntry, onRestartEntry, onCreateTask }: AllTasksPanelProps): ReactElement {
 	const { columns } = useAllTasksContext();
+	const expanded = {
+		in_progress: useBooleanLocalStorageValue(LocalStorageKey.ActivityInProgressExpanded, true),
+		review: useBooleanLocalStorageValue(LocalStorageKey.ActivityReviewExpanded, true),
+	};
 	const actions = useActivityTaskActions();
 	const { board, isInitialRuntimeLoad, selectedCard } = useBoardContext();
 	const { currentProjectId } = useProjectNavigationContext();
@@ -179,7 +185,12 @@ export function AllTasksPanel({ onOpenEntry, onRestartEntry, onCreateTask }: All
 			</div>
 			<div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 pt-1.5 pb-2">
 				{COLUMNS.map(({ id, label }) => (
-					<Collapsible.Root key={id} className="kb-task-sidebar-section" defaultOpen={id === "review"}>
+					<Collapsible.Root
+						key={id}
+						className="kb-task-sidebar-section"
+						open={expanded[id][0]}
+						onOpenChange={expanded[id][1]}
+					>
 						<Collapsible.Trigger className="kb-task-sidebar-column-header group flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-1.5 text-left text-[13px] font-semibold text-text-primary hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus">
 							<ChevronRight
 								size={16}

@@ -71,7 +71,7 @@ function project(summaries: RuntimeTaskSessionSummary[], input: Partial<AllTasks
 }
 
 describe("Activity projection", () => {
-	it("orders Review by shared status, then by waiting time across projects", () => {
+	it("orders Review by status, newest event first without changing the waiting shortcut", () => {
 		const result = project([
 			waiting("question", 5),
 			review("permission", {
@@ -93,18 +93,44 @@ describe("Activity projection", () => {
 			review("stalled", { reviewReason: "stalled", updatedAt: 72 }),
 		]);
 		expect(result.columns.review.map(({ taskId, visual, waitingSince }) => [taskId, visual, waitingSince])).toEqual([
-			["question", "needs_input", 5],
 			["permission", "needs_input", 10],
-			["unknown", "failed", 20],
+			["question", "needs_input", 5],
 			["error", "failed", 30],
-			["exit-failed", "review", 40],
-			["turn", "review", 45],
-			["exit-unknown", "review", 50],
-			["exit-clean", "review", 65],
+			["unknown", "failed", 20],
 			["stalled", "review", 72],
+			["exit-clean", "review", 65],
+			["exit-unknown", "review", 50],
+			["turn", "review", 45],
+			["exit-failed", "review", 40],
 		]);
 		expect(result).toMatchObject({ attentionCount: 9, hasUrgent: true, nextWaitingEntry: { taskId: "question" } });
 		expect(project([review("exit", { reviewReason: "exit", exitCode: 1 })]).hasUrgent).toBe(false);
+	});
+
+	it("sorts unread and viewed results separately, newest activity first across projects", () => {
+		const reply = (id: string, capturedAt: number) =>
+			review(id, { completedResponses: [{ text: "Ready", sessionIndex: 1, capturedAt }] });
+		const result = project([], {
+			projects: [...projects, { id: "b", name: "Beta" }],
+			notificationProjects: {
+				a: bucket([reply("new-seen", 90), reply("old-unread", 10)]),
+				b: bucket([reply("old-seen", 60), reply("new-unread", 40)]),
+			},
+			seenReviews: {
+				[createProjectTaskNotificationKey("a", "new-seen")]: { taskCreatedAt: 1, marker: "hook::1:90", seenAt: 91 },
+				[createProjectTaskNotificationKey("b", "old-seen")]: {
+					taskCreatedAt: 1,
+					marker: "hook::1:60",
+					seenAt: 101,
+				},
+			},
+		});
+		expect(result.columns.review.map((entry) => entry.taskId)).toEqual([
+			"new-unread",
+			"old-unread",
+			"new-seen",
+			"old-seen",
+		]);
 	});
 
 	it("puts pinned Review cards first without changing waiting shortcuts or Seen marks", () => {
@@ -136,7 +162,7 @@ describe("Activity projection", () => {
 		expect(result.attentionCount).toBe(3);
 	});
 
-	it("orders In Progress by the existing timing within each pin group", () => {
+	it("orders In progress by newest creation within each pin group", () => {
 		const task = (id: string, createdAt: number) => review(id, { taskCreatedAt: createdAt, state: "idle" });
 		const notificationProjects = {
 			a: bucket(
@@ -150,10 +176,10 @@ describe("Activity projection", () => {
 			),
 		};
 		expect(project([], { notificationProjects }).columns.in_progress.map(({ taskId }) => taskId)).toEqual([
-			"pinned-first",
 			"pinned-later",
-			"unpinned-first",
+			"pinned-first",
 			"unpinned-later",
+			"unpinned-first",
 		]);
 	});
 
@@ -239,8 +265,8 @@ describe("Activity projection", () => {
 			review("foreground", { outstandingInteraction: foreground, subagentInteractions: [olderWait] }),
 		]);
 		expect(columns.review.map(({ taskId, waitingSince }) => [taskId, waitingSince])).toEqual([
-			["background", 20],
 			["foreground", 60],
+			["background", 20],
 		]);
 	});
 
@@ -267,6 +293,7 @@ describe("Activity projection", () => {
 		});
 		const activity = { ...task, lastHookAt: 112, updatedAt: 113 };
 		expect(project([activity], { seenReviews: marks }).columns.review[0]).toMatchObject({
+			waitingSince: 112,
 			reviewMarker: mark.marker,
 			unread: false,
 		});
@@ -333,10 +360,10 @@ describe("Activity projection", () => {
 				projectUnavailable,
 			]),
 		).toEqual([
-			["Alpha", "oldest", '["a","oldest"]', false],
 			["Alpha", "Before same title", '["a","second"]', false],
 			["Alpha", "Same title", '["a","same"]', false],
 			["Beta", "Same title", '["b","same"]', true],
+			["Alpha", "oldest", '["a","oldest"]', false],
 		]);
 		expect(result.nextWaitingEntry?.taskId).toBe("oldest");
 	});
@@ -349,7 +376,7 @@ describe("Activity projection", () => {
 		} as const;
 		const notificationProjects = { a: bucket([waiting("can-open", 40)]), b: bucket([waiting("cannot-open", 5)]) };
 		const result = project([], { projects: [...projects, unavailable], notificationProjects });
-		expect(result.columns.review.map(({ taskId }) => taskId)).toEqual(["cannot-open", "can-open"]);
+		expect(result.columns.review.map(({ taskId }) => taskId)).toEqual(["can-open", "cannot-open"]);
 		expect(result.nextWaitingEntry?.taskId).toBe("can-open");
 		expect(project([], { projects: [unavailable], notificationProjects }).nextWaitingEntry).toBeNull();
 	});

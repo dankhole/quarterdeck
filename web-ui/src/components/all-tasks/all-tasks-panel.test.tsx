@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AllTasksEntry } from "@/hooks/inbox/all-tasks-projection";
 import { AllTasksProvider, useAllTasksContext } from "@/providers/all-tasks-provider";
 import type { RuntimeProjectNotificationStateMap } from "@/runtime/runtime-notification-projects";
+import { LocalStorageKey } from "@/storage/local-storage-store";
 import { collectLegacyUiPreferences, sharedUiPreferences } from "@/storage/shared-ui-preferences";
 import { resetProjectMetadataStore, setTaskWorktreeSnapshot } from "@/stores/project-metadata-store";
 import { installTestClassicStyle } from "@/test-utils/classic-style";
@@ -348,13 +349,27 @@ describe("AllTasksPanel", () => {
 		expect(actions.executeTaskLifecycle).not.toHaveBeenCalled();
 	});
 
-	it("starts with Review open and preserves a deliberately expanded In progress group across layout changes", () => {
+	it("defaults both groups open and remembers each choice across Activity remounts", ({ onTestFinished }) => {
+		onTestFinished(() => {
+			window.localStorage.removeItem(LocalStorageKey.ActivityInProgressExpanded);
+			window.localStorage.removeItem(LocalStorageKey.ActivityReviewExpanded);
+		});
 		render();
 		const panel = container.querySelector('section[aria-label="Activity"]');
 		expect(findButton(container, "Create task")).toBe(panel?.querySelector("button"));
+		expect(findButton(container, "In progress").getAttribute("aria-expanded")).toBe("true");
+		expect(findButton(container, "Review").getAttribute("aria-expanded")).toBe("true");
+		expect(container.textContent).not.toMatch(/Trash|Private prompt excerpt/);
+		act(() => findButton(container, "In progress").click());
+		act(() => root.render(null));
+		render();
 		expect(findButton(container, "In progress").getAttribute("aria-expanded")).toBe("false");
 		expect(findButton(container, "Review").getAttribute("aria-expanded")).toBe("true");
-		expect(container.textContent).not.toMatch(/Catalog progress|Trash|Private prompt excerpt/);
+		expect(container.textContent).not.toContain("Catalog progress");
+		act(() => findButton(container, "Review").click());
+		act(() => root.render(null));
+		render();
+		expect(findButton(container, "Review").getAttribute("aria-expanded")).toBe("false");
 		act(() => findButton(container, "In progress").click());
 		expect(container.textContent).toContain("Catalog progress");
 		const row = findButton(container, "Catalog progress");

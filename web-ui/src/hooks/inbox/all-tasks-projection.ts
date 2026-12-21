@@ -81,7 +81,11 @@ function entryTiming(
 		);
 		const marker = `${summary.reviewReason}:${summary.exitCode ?? ""}`;
 		return {
-			waitingSince: response?.capturedAt ?? summary.lastHookAt ?? summary.updatedAt,
+			// A newer hook can finish a turn without capturing a reply. A redraw or restore
+			// alone should not move an earlier result ahead of fresh work.
+			waitingSince: response
+				? Math.max(response.capturedAt, summary.lastHookAt ?? 0)
+				: (summary.lastHookAt ?? summary.updatedAt),
 			// Activity and recovery can change timestamps without producing a new review.
 			reviewMarker: response ? `${marker}:${response.sessionIndex}:${response.capturedAt}` : marker,
 		};
@@ -100,13 +104,8 @@ function comparePinnedFirst(a: AllTasksEntry, b: AllTasksEntry): number {
 	return Number(b.pinned === true) - Number(a.pinned === true);
 }
 
-function compareByWait(a: AllTasksEntry, b: AllTasksEntry): number {
-	return (
-		a.waitingSince - b.waitingSince ||
-		a.projectName.localeCompare(b.projectName) ||
-		a.title.localeCompare(b.title) ||
-		a.key.localeCompare(b.key)
-	);
+function compareIdentity(a: AllTasksEntry, b: AllTasksEntry): number {
+	return a.projectName.localeCompare(b.projectName) || a.title.localeCompare(b.title) || a.key.localeCompare(b.key);
 }
 
 export function projectAllTasks({
@@ -178,13 +177,18 @@ export function projectAllTasks({
 		}
 	}
 
-	waitingEntries.sort(compareByWait);
-	columns.in_progress.sort((a, b) => comparePinnedFirst(a, b) || compareByWait(a, b));
+	// Next Waiting Agent serves the oldest outstanding request, regardless of display order.
+	waitingEntries.sort((a, b) => a.waitingSince - b.waitingSince || compareIdentity(a, b));
+	columns.in_progress.sort(
+		(a, b) => comparePinnedFirst(a, b) || b.taskCreatedAt - a.taskCreatedAt || compareIdentity(a, b),
+	);
 	columns.review.sort(
 		(a, b) =>
 			comparePinnedFirst(a, b) ||
 			TASK_STATUS_ATTENTION_ORDER[a.visual] - TASK_STATUS_ATTENTION_ORDER[b.visual] ||
-			compareByWait(a, b),
+			Number(b.unread) - Number(a.unread) ||
+			b.waitingSince - a.waitingSince ||
+			compareIdentity(a, b),
 	);
 	return {
 		columns,

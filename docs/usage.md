@@ -160,7 +160,7 @@ Enable **Settings → All projects → Git branches → Group branches by folder
 
 ## Everyday Workflow
 
-Quarterdeck opens to the current project’s **Board** with **Activity** beside it. Activity shows agent sessions across projects: expand **In progress** to see active work, or look under **Review** for tasks that need input, failed, or are ready to review. Tasks without an agent session and tasks in Trash stay on their project’s Board. The project name on each card tells you where it lives.
+Quarterdeck opens to the current project’s **Board** with **Activity** beside it. Activity shows agent sessions across projects. Both sections start expanded and remember your choices. Pins come first. **In progress** shows the newest tasks first. **Review** groups tasks by priority: needs input, failed, unread results, then viewed results. Within each group the most recent activity comes first. Tasks without an agent session and tasks in Trash stay on their project’s Board. The project name on each card tells you where it lives.
 
 Use the project name at the top of an open side panel to search for and switch projects. Switching changes the active workspace without filtering the cross-project **Activity** list.
 

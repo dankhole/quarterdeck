@@ -18,6 +18,22 @@ function reviewMark(seenAt: number, marker = `turn:${seenAt}`) {
 }
 
 describe("shared UI preference persistence", () => {
+	it("persists each Activity section independently across restarts", async () => {
+		const temp = createTempDir();
+		try {
+			const path = join(temp.path, "ui-preferences.json");
+			const store = new UiPreferencesStore(path);
+			await store.patch({ mode: "patch", values: { "quarterdeck.activity-in-progress-expanded": false } });
+			await store.patch({ mode: "patch", values: { "quarterdeck.activity-review-expanded": true } });
+			expect((await new UiPreferencesStore(path).read()).values).toEqual({
+				"quarterdeck.activity-in-progress-expanded": false,
+				"quarterdeck.activity-review-expanded": true,
+			});
+		} finally {
+			await temp.cleanupAsync();
+		}
+	});
+
 	it("can read a near-limit accepted file after saving it", async () => {
 		const temp = createTempDir();
 		try {

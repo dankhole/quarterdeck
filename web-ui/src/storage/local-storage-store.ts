@@ -19,6 +19,8 @@ export enum LocalStorageKey {
 	CommitPanelControlsHeight = "quarterdeck.commit-panel-controls-height",
 	OnboardingDialogShown = "quarterdeck.onboarding.dialog.shown",
 	OnboardingTipsDismissed = "quarterdeck.onboarding.tips.dismissed",
+	ActivityInProgressExpanded = "quarterdeck.activity-in-progress-expanded",
+	ActivityReviewExpanded = "quarterdeck.activity-review-expanded",
 	SidebarHelpExpanded = "quarterdeck.sidebar-help-expanded",
 	PreferredOpenTarget = "quarterdeck.preferred-open-target",
 	PromptShortcutLastLabel = "quarterdeck.prompt-shortcut-last-label",
