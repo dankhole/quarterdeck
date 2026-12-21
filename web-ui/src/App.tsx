@@ -677,7 +677,10 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 							}
 						/>
 					)}
-					<AppDialogs savePromptShortcuts={savePromptShortcuts} />
+					<AppDialogs
+						savePromptShortcuts={savePromptShortcuts}
+						onOpenCreatedTask={(target) => taskNavigation.setPending({ target, source: "created-task" })}
+					/>
 					{searchOverlay?.kind === "file" && (
 						<FileFinderOverlay
 							{...searchProps}

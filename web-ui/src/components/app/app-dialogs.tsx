@@ -14,6 +14,7 @@ import {
 import { PromptShortcutEditorDialog, RuntimeSettingsDialog } from "@/components/settings";
 import { ClearTrashDialog, HardDeleteTaskDialog, TaskCreateDialog, TaskTrashWarningDialog } from "@/components/task";
 import { Dialog, DialogHeader } from "@/components/ui/dialog";
+import { type OpenCreatedTask, useTaskCreationDestination } from "@/hooks/board/use-task-creation-destination";
 import { useDialogContext } from "@/providers/dialog-provider";
 import { useGitContext } from "@/providers/git-provider";
 import { useInteractionsContext } from "@/providers/interactions-provider";
@@ -23,10 +24,12 @@ import { useTaskEditorContext } from "@/providers/task-editor-provider";
 import type { PromptShortcut } from "@/runtime/types";
 
 interface AppDialogsProps {
+	onOpenCreatedTask: OpenCreatedTask;
 	savePromptShortcuts: (shortcuts: PromptShortcut[], hiddenDefaults: string[]) => Promise<boolean>;
 }
 
-export function AppDialogs({ savePromptShortcuts }: AppDialogsProps): ReactElement {
+export function AppDialogs({ savePromptShortcuts, onOpenCreatedTask }: AppDialogsProps): ReactElement {
+	const destination = useTaskCreationDestination(onOpenCreatedTask);
 	const { currentProjectId, currentProjectAvailability, projects } = useProjectNavigationContext();
 	const isProjectUnavailable = currentProjectAvailability?.status === "unavailable";
 	const { projectGit } = useProjectSyncContext();
@@ -158,6 +161,7 @@ export function AppDialogs({ savePromptShortcuts }: AppDialogsProps): ReactEleme
 						onBranchRefChange={setNewTaskBranchRef}
 						defaultBaseRef={projectRuntime.configDefaultBaseRef}
 						onSetDefaultBaseRef={projectRuntime.handleSetDefaultBaseRef}
+						{...destination}
 					/>
 					<ClearTrashDialog
 						open={dialog.isClearTrashDialogOpen}

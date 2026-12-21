@@ -86,8 +86,14 @@ export function useAppTaskNavigation({
 		handlers: {
 			settings: dialog.handleOpenSettings,
 			diagnostics: dialog.diagnostics.openPanel,
-			newTask: taskEditor.handleOpenCreateTask,
+			newTask: () => {
+				if (!taskEditor.isInlineTaskCreateOpen) taskEditor.handleOpenCreateTask();
+			},
 			openProject: () => {
+				if (taskEditor.isInlineTaskCreateOpen) {
+					showAppToast({ intent: "warning", message: "Finish or cancel New task before opening a project." });
+					return;
+				}
 				void projectNavigation.handleAddProject();
 			},
 			navigate: handleMainViewChange,

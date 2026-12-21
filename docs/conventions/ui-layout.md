@@ -194,7 +194,7 @@ Inline diff comments are window-local review drafts, not terminal input or durab
 
 The UI calls this panel **Activity**. Its internal sidebar ID remains `all_tasks`, and the native menu still dispatches `inbox`.
 
-- Available with or without a selected task, including when the current project is unavailable. Create task targets the current project when it is available.
+- Available with or without a selected task, including when the current project is unavailable. Create task defaults to the current project when it is available. The New task project picker selects a destination for the draft, not the workspace. Only Start and open navigates to a newly created task, and not while Create more is enabled.
 - Shows non-Trash cards with matching session summaries across projects, grouped by the work column from the current session, falling back to the card’s board column. In progress starts collapsed; Review starts expanded. Pinned tasks come first in each group. Within each pin group, Review orders input requests, failures, and ready reviews before other states, oldest first within each status. Pinning does not change Next Waiting Agent.
 - Rename, Pin/Unpin, and Move to Trash act on the card’s project without opening the task. Pins are shared with the Board and Tasks. For another project, Trash checks the task and any isolated worktree changes on demand, then names the project in the confirmation. Restore remains on that project’s Board.
 - Clicking a card or pressing Enter focuses its agent terminal, switches project if needed, and keeps Activity open. The **Show in Tasks** button on hover or keyboard focus opens the same terminal with the Tasks sidebar. Cards from unavailable projects cannot be opened.

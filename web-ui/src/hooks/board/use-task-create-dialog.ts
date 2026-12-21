@@ -29,10 +29,10 @@ interface UseTaskCreateDialogInput {
 	prompt: string;
 	onPromptChange: (value: string) => void;
 	onImagesChange: Dispatch<SetStateAction<TaskImage[]>>;
-	onCreate: (options?: CreateTaskOptions) => string | null;
-	onCreateAndStart?: (options?: CreateTaskOptions) => string | null;
-	onCreateMultiple: (prompts: string[], options?: CreateTaskOptions) => string[];
-	onCreateStartAndOpen?: (options?: CreateTaskOptions) => string | null;
+	onCreate: (options?: CreateTaskOptions) => string | null | Promise<string | null>;
+	onCreateAndStart?: (options?: CreateTaskOptions) => string | null | Promise<string | null>;
+	onCreateMultiple: (prompts: string[], options?: CreateTaskOptions) => string[] | Promise<string[]>;
+	onCreateStartAndOpen?: (options?: CreateTaskOptions) => string | null | Promise<string | null>;
 }
 
 interface UseTaskCreateDialogResult {
@@ -129,41 +129,34 @@ export function useTaskCreateDialog({
 		setTaskPrompts([]);
 	}, [onPromptChange, taskPrompts]);
 
-	const handleCreateSingle = useCallback(() => {
+	const handleCreateSingle = useCallback(async () => {
 		if (!canSubmit) return;
-		const createdTaskId = onCreate({ keepDialogOpen: createMore });
-		resetAfterSuccessfulCreate(createdTaskId ? 1 : 0);
+		const created = await onCreate({ keepDialogOpen: createMore });
+		resetAfterSuccessfulCreate(created ? 1 : 0);
 	}, [canSubmit, createMore, onCreate, resetAfterSuccessfulCreate]);
 
-	const handleCreateAndStartSingle = useCallback(() => {
-		const createdTaskId = onCreateAndStart?.({ keepDialogOpen: createMore });
-		resetAfterSuccessfulCreate(createdTaskId ? 1 : 0);
-	}, [createMore, onCreateAndStart, resetAfterSuccessfulCreate]);
-
-	const handleCreateStartAndOpenSingle = useCallback(() => {
-		const createdTaskId = onCreateStartAndOpen?.({ keepDialogOpen: createMore });
-		resetAfterSuccessfulCreate(createdTaskId ? 1 : 0);
-	}, [createMore, onCreateStartAndOpen, resetAfterSuccessfulCreate]);
-
 	const handleRunSingleStartAction = useCallback(
-		(action: TaskCreateStartAction) => {
+		async (action: TaskCreateStartAction) => {
 			if (!canSubmit) return;
 			setStoredPrimaryStartAction(action);
-			if (action === "start_and_open") {
-				handleCreateStartAndOpenSingle();
-				return;
-			}
-			handleCreateAndStartSingle();
+			const start = action === "start_and_open" ? onCreateStartAndOpen : onCreateAndStart;
+			const created = await start?.({ keepDialogOpen: createMore });
+			resetAfterSuccessfulCreate(created ? 1 : 0);
 		},
-		[canSubmit, handleCreateAndStartSingle, handleCreateStartAndOpenSingle, setStoredPrimaryStartAction],
+		[
+			canSubmit,
+			createMore,
+			onCreateStartAndOpen,
+			onCreateAndStart,
+			resetAfterSuccessfulCreate,
+			setStoredPrimaryStartAction,
+		],
 	);
 
-	const handleCreateAll = useCallback(() => {
-		if (!canSubmit || validTaskPrompts.length === 0) {
-			return;
-		}
-		const createdTaskIds = onCreateMultiple(validTaskPrompts, { keepDialogOpen: createMore });
-		resetAfterSuccessfulCreate(createdTaskIds.length);
+	const handleCreateAll = useCallback(async () => {
+		if (!canSubmit || validTaskPrompts.length === 0) return;
+		const created = await onCreateMultiple(validTaskPrompts, { keepDialogOpen: createMore });
+		resetAfterSuccessfulCreate(created.length);
 	}, [canSubmit, createMore, onCreateMultiple, resetAfterSuccessfulCreate, validTaskPrompts]);
 
 	useHotkeys(

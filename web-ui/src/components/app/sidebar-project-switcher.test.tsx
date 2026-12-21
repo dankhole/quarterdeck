@@ -8,7 +8,8 @@ const projects = [
 	{ id: "p1", name: "client", displayName: "Store", path: "/west/client" },
 	{ id: "p2", name: "Store", path: "/east/Store" },
 	{ id: "p3", name: "Billing", path: "/west/billing" },
-];
+	{ id: "p4", name: "Legacy", path: "/west/legacy", availability: { status: "unavailable", reason: "missing" } },
+] as const;
 
 describe("SidebarProjectSwitcher", () => {
 	let root: Root;
@@ -48,6 +49,7 @@ describe("SidebarProjectSwitcher", () => {
 	it("disambiguates duplicate names by path and follows navigation, not a second selection state", async () => {
 		const trigger = await render("p1");
 		expect(trigger.getAttribute("aria-label")).toBe("Switch project: Store");
+		expect(trigger.querySelector("svg.lucide-folder-kanban")).not.toBeNull();
 		await act(async () => trigger.click());
 		const menu = document.querySelector('[role="dialog"]')!;
 		const choices = Array.from(menu.querySelectorAll("button"));
@@ -55,6 +57,7 @@ describe("SidebarProjectSwitcher", () => {
 			"Store — /west/client",
 			"Store — /east/Store",
 			"Billing",
+			"Legacy (folder unavailable)",
 		]);
 		await act(async () => choices[1]?.click());
 		expect(select).toHaveBeenCalledExactlyOnceWith("p2");

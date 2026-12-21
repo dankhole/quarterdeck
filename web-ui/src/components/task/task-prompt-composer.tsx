@@ -97,14 +97,13 @@ export function TaskPromptComposer({
 		return token;
 	}, [cursorIndex, value]);
 
+	// Keep the prompt, but never offer matches (including late replies) from a previous destination.
 	useEffect(() => {
-		if (!enabled || !activeToken) {
-			mentionSearchRequestIdRef.current += 1;
-			setMentionItems([]);
-			setMentionInsertTextMap(new Map());
-			setIsMentionSearchLoading(false);
-		}
-	}, [activeToken, enabled, projectId]);
+		mentionSearchRequestIdRef.current += 1;
+		setMentionItems([]);
+		setMentionInsertTextMap(new Map());
+		setIsMentionSearchLoading(false);
+	}, [enabled, projectId, Boolean(activeToken)]);
 
 	useDebouncedEffect(
 		() => {
