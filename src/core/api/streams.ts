@@ -43,6 +43,7 @@ export const runtimeNotificationTaskCardSchema = z.object({
 	promptPreview: z.string().max(RUNTIME_NOTIFICATION_TASK_PROMPT_PREVIEW_MAX),
 	colorIndex: runtimeBoardCardSchema.shape.colorIndex,
 	pinned: runtimeBoardCardSchema.shape.pinned,
+	useWorktree: runtimeBoardCardSchema.shape.useWorktree,
 	columnId: runtimeBoardColumnIdSchema,
 });
 export type RuntimeNotificationTaskCard = z.infer<typeof runtimeNotificationTaskCardSchema>;

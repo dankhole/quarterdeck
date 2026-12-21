@@ -680,6 +680,26 @@ describe("BoardCard", () => {
 		expect(onRestartSession).toHaveBeenCalledExactlyOnceWith("task-1");
 	});
 
+	it("shows Shared beside sidebar branch metadata only for a shared checkout", async () => {
+		for (const shared of [true, false]) {
+			await act(async () =>
+				root.render(
+					<Providers>
+						<BoardCard card={createCard({ useWorktree: !shared })} columnId="review" layout="sidebar" />
+					</Providers>,
+				),
+			);
+			const label = container.querySelector(
+				".kb-compact-task-trigger .kb-card-shared, .kb-board-card-shell-compact .kb-card-shared",
+			);
+			expect(label?.textContent).toBe(shared ? "Shared" : undefined);
+			if (shared) {
+				expect(label?.getAttribute("title")).toBe("Will use project folder (not isolated)");
+				expect(label?.querySelector("svg")).toBeNull();
+			}
+		}
+	});
+
 	it("keeps the full compact title width when the footer actions receive focus", async () => {
 		const style = document.createElement("style");
 		const moduleUrl = import.meta.url;

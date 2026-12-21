@@ -432,10 +432,7 @@ export const BoardCard = memo(function BoardCard({
 								classic
 									? cardMeta
 									: (changeCounts || branchLabel) && (
-											<span
-												className="kb-card-meta flex min-w-0 flex-1 items-center gap-2 font-mono"
-												title={sharedLabel ?? undefined}
-											>
+											<span className="kb-card-meta flex min-w-0 flex-1 items-center gap-2 font-mono">
 												{changeCounts ? (
 													<span
 														className="min-w-0 flex-1 truncate tabular-nums"

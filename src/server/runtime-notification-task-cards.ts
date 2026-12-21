@@ -20,6 +20,7 @@ export function collectNotificationTaskCards(
 				promptPreview: toNotificationTaskPromptPreview(card.prompt),
 				colorIndex: card.colorIndex,
 				pinned: card.pinned,
+				useWorktree: card.useWorktree,
 				columnId: column.id,
 			});
 			if (remainingTaskIds.size === 0) return cards;

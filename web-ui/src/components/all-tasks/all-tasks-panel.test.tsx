@@ -117,6 +117,7 @@ let notificationProjects: RuntimeProjectNotificationStateMap = {
 				createdAt: card.createdAt,
 				title: "Answer question",
 				colorIndex: 65,
+				useWorktree: false,
 				columnId: "review",
 				promptPreview: "",
 			},
@@ -367,6 +368,19 @@ describe("AllTasksPanel", () => {
 		expect(document.activeElement).toBe(row);
 		expect(scrollArea.scrollTop).toBe(40);
 	});
+
+	it.for([true, false])(
+		"shows Shared only on the owning project's non-isolated Activity row (Classic=%s)",
+		(classic, { onTestFinished }) => {
+			onTestFinished(installTestClassicStyle(classic).dispose);
+			fixture.board = { columns: [{ id: "review", title: "Review", cards: [{ ...card, useWorktree: true }] }] };
+			fixture.authoritativeBoardProjectId = projectId;
+			render();
+			expect(findButton(container, "Answer question").closest("li")?.textContent).toContain("Shared");
+			expect(findButton(container, "Review checkout").closest("li")?.textContent).not.toContain("Shared");
+			expect(actions.fetchProjectState).not.toHaveBeenCalled();
+		},
+	);
 
 	it("uses each project’s saved card tint without loading the other project’s board", () => {
 		fixture.board = { columns: [{ id: "review", title: "Review", cards: [{ ...card, colorIndex: 48 }] }] };

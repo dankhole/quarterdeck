@@ -28,6 +28,7 @@ export function indexNotificationCardsFromBoard(board: BoardData): Record<string
 					promptPreview: toNotificationTaskPromptPreview(card.prompt),
 					colorIndex: card.colorIndex,
 					pinned: card.pinned,
+					useWorktree: card.useWorktree,
 					columnId: column.id,
 				},
 			]),

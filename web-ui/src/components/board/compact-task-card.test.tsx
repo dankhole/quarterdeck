@@ -48,7 +48,11 @@ describe("CompactTaskCard", () => {
 			expect(open).not.toHaveBeenCalled();
 			act(() => trigger?.click());
 			expect(open).toHaveBeenCalledOnce();
-			for (const details of [{ meta: <span>main</span> }, { projectLabel: "Project" }]) {
+			for (const details of [
+				{ meta: <span>main</span> },
+				{ projectLabel: "Project" },
+				{ sharedLabel: "Shared project folder" },
+			]) {
 				act(() =>
 					root.render(
 						<CompactTaskCard title={title} status="idle" agentLabel="Pi" onClick={vi.fn()} {...details} />,

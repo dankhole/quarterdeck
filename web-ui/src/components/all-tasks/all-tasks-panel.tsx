@@ -69,14 +69,14 @@ function AllTasksCard({
 	const hasProjectMetadata = !entry.projectUnavailable && getProjectMetadataProjectId() === entry.projectId;
 	const changedFiles = hasProjectMetadata ? snapshot?.changedFiles : undefined;
 	const shared =
-		classic &&
-		activeCard &&
-		resolveTaskIdentity({
-			card: activeCard,
-			projectRootPath: hasProjectMetadata ? getProjectPath() : null,
-			worktreeSnapshot: hasProjectMetadata ? (snapshot ?? null) : null,
-			sessionSummary: null,
-		}).isAssignedShared;
+		entry.useWorktree === false ||
+		(activeCard &&
+			resolveTaskIdentity({
+				card: activeCard,
+				projectRootPath: hasProjectMetadata ? getProjectPath() : null,
+				worktreeSnapshot: hasProjectMetadata ? (snapshot ?? null) : null,
+				sessionSummary: null,
+			}).isAssignedShared);
 	if (editingTitle && !entry.projectUnavailable) {
 		return (
 			<div className="flex min-h-15 items-center rounded-lg border border-border bg-panel px-3">

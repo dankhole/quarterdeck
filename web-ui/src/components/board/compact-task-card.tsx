@@ -192,8 +192,19 @@ export function CompactTaskCard({
 				</span>
 				{titleAccessory}
 			</span>
-			<span className="kb-meta-text mt-1 flex min-h-5 min-w-0 items-center gap-2 text-xs">
+			<span className="kb-meta-text @container/task-meta mt-1 flex min-h-5 min-w-0 items-center gap-2 overflow-hidden text-xs">
 				{project}
+				{sharedLabel && (
+					<span
+						className={cn(
+							"kb-card-shared hidden shrink-0 items-center rounded-sm border border-current/20 px-1 leading-4",
+							projectLabel ? "@[112px]/task-meta:inline-flex" : "@[76px]/task-meta:inline-flex",
+						)}
+						title={sharedLabel}
+					>
+						Shared
+					</span>
+				)}
 				{meta}
 				{visibleAgent && (
 					<span className="kb-card-meta ml-auto min-w-0 max-w-[40%] truncate" title={agentLabel}>
@@ -227,7 +238,7 @@ export function CompactTaskCard({
 			{indicators}
 		</>
 	);
-	if (twoLineTitles && !projectLabel && !meta && !visibleAgent && !titleAccessory) {
+	if (twoLineTitles && !projectLabel && !sharedLabel && !meta && !visibleAgent && !titleAccessory) {
 		// Keep the controls outside the open button. Only line two flows around their actual width.
 		return (
 			<div

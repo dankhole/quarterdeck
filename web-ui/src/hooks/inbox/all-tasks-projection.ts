@@ -35,6 +35,7 @@ export interface AllTasksEntry {
 	taskCreatedAt: number;
 	colorIndex?: number;
 	pinned?: boolean;
+	useWorktree?: boolean;
 	title: string;
 	agentId: RuntimeAgentId | null;
 	visual: TaskStatusVisual;
@@ -152,6 +153,7 @@ export function projectAllTasks({
 				taskCreatedAt: card.createdAt,
 				colorIndex: card.colorIndex,
 				pinned: card.pinned,
+				useWorktree: card.useWorktree,
 				title: card.title?.trim() || truncateTaskPromptLabel(card.promptPreview) || "Untitled task",
 				agentId: summary?.agentId ?? null,
 				visual,
