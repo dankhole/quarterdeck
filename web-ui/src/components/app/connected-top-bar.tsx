@@ -149,6 +149,24 @@ export function ConnectedTopBar({
 		[git.runGitAction, isGitSyncDisabled, selectedTaskUsesSharedCheckout, topbarGitSyncTaskScope],
 	);
 
+	const sameBranch =
+		selectedTaskHasBaseRef &&
+		git.topbarBranchActions.currentBranch !== null &&
+		git.topbarBranchActions.currentBranch === task?.baseRef;
+	const baseSelector = task ? (
+		<BaseRefLabel
+			groupBranchesByFolder={projectRuntime.runtimeProjectConfig?.groupBranchesByFolder ?? false}
+			card={task}
+			{...baseRefTracking}
+			branches={git.topbarBranchActions.branches}
+			isLoadingBranches={git.topbarBranchActions.isLoadingBranches}
+			requestBranches={git.topbarBranchActions.requestBranches}
+			onBranchMenuSelect={sameBranch ? () => git.topbarBranchActions.setBranchPopoverOpen(false) : undefined}
+			onUpdateBaseRef={handleUpdateBaseRef}
+			pinnedBranches={projectRuntime.pinnedBranches}
+		/>
+	) : undefined;
+
 	return (
 		<TopBar
 			onBack={onBack}
@@ -225,6 +243,7 @@ export function ConnectedTopBar({
 								<BranchSelectorPopover
 									groupBranchesByFolder={projectRuntime.runtimeProjectConfig?.groupBranchesByFolder ?? false}
 									isOpen={git.topbarBranchActions.isBranchPopoverOpen}
+									footer={sameBranch ? baseSelector : undefined}
 									onOpenChange={git.topbarBranchActions.setBranchPopoverOpen}
 									branches={git.topbarBranchActions.branches}
 									currentBranch={git.topbarBranchActions.currentBranch}
@@ -261,18 +280,7 @@ export function ConnectedTopBar({
 									}
 								/>
 							),
-							baseRef: task ? (
-								<BaseRefLabel
-									groupBranchesByFolder={projectRuntime.runtimeProjectConfig?.groupBranchesByFolder ?? false}
-									card={task}
-									{...baseRefTracking}
-									branches={git.topbarBranchActions.branches}
-									isLoadingBranches={git.topbarBranchActions.isLoadingBranches}
-									requestBranches={git.topbarBranchActions.requestBranches}
-									onUpdateBaseRef={handleUpdateBaseRef}
-									pinnedBranches={projectRuntime.pinnedBranches}
-								/>
-							) : undefined,
+							baseRef: sameBranch ? undefined : baseSelector,
 							sync: (
 								<div className="flex shrink-0 items-center gap-0.5">
 									<Tooltip side="bottom" content="Fetch latest refs from upstream">

@@ -36,6 +36,8 @@ Anchor tabs, context and navigation on the left. Keep related actions together o
 
 For example, Compare keeps the revision range on the left. The source selector (when comparing the working copy), options, layout picker and Refresh share the right group. Let the parent position that group; a second auto margin on the layout picker would leave the options floating in the middle.
 
+When the current branch exactly matches the task base, the top bar shows the branch once. Open the branch dropdown and choose **Base branch** to inspect tracking, pin the base, or change it. A distinct or unresolved base keeps its own control.
+
 ### Project switcher
 
 Every open side panel starts with the same searchable project switcher. It shows the current display name and delegates selection to project navigation by ID. Selecting a project in the switcher or Projects list opens its Board with Projects alongside, even when reselecting the active project. This does not filter Activity or change task-specific navigation. Activity, Projects and Tasks place the full-width 44px **Create task** button below it, outside the scroll area. Commit has the switcher but no create button.

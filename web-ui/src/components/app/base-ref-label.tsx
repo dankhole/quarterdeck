@@ -1,5 +1,5 @@
 import * as RadixPopover from "@radix-ui/react-popover";
-import { Check, Lock, LockOpen, Search } from "lucide-react";
+import { Check, ChevronRight, Lock, LockOpen, Search } from "lucide-react";
 import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { topBarControlFillClass } from "@/components/app/top-bar-control-styles";
 import {
@@ -23,6 +23,7 @@ function formatTaskBaseRefTitle({ triggerLabel, behindLabel }: TaskBaseRefDispla
 }
 
 interface BaseRefLabelProps {
+	onBranchMenuSelect?: () => void;
 	card: BoardCard;
 	behindBaseCount: number | null | undefined;
 	behindRemoteBaseCount: number | null | undefined;
@@ -87,6 +88,7 @@ function BaseRefSection({
 }
 
 export function BaseRefLabel({
+	onBranchMenuSelect,
 	card,
 	behindBaseCount,
 	behindRemoteBaseCount,
@@ -97,6 +99,7 @@ export function BaseRefLabel({
 	pinnedBranches,
 	groupBranchesByFolder = false,
 }: BaseRefLabelProps): ReactElement {
+	const inBranchMenu = !!onBranchMenuSelect;
 	const [isOpen, setIsOpen] = useState(false);
 	const [filter, setFilter] = useState("");
 	const baseRefDisplay = resolveTaskBaseRefDisplayState({
@@ -132,8 +135,9 @@ export function BaseRefLabel({
 				onUpdateBaseRef(card.id, refName, isBaseRefPinned);
 			}
 			setIsOpen(false);
+			onBranchMenuSelect?.();
 		},
-		[isBaseRefPinned, baseRefState.baseRef, baseRefState.isPinned, card.id, onUpdateBaseRef],
+		[isBaseRefPinned, baseRefState.baseRef, baseRefState.isPinned, card.id, onUpdateBaseRef, onBranchMenuSelect],
 	);
 
 	const { pinnedLocal, unpinnedLocal, filteredRemote } = useMemo(
@@ -172,57 +176,72 @@ export function BaseRefLabel({
 	return (
 		<RadixPopover.Root open={isOpen} onOpenChange={handleOpen}>
 			<RadixPopover.Trigger asChild>
-				<button
-					type="button"
-					title={tracking}
-					aria-description={baseRefDisplay.behindLabel ?? undefined}
-					className={cn(
-						"flex h-6 min-w-9 max-w-96 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 kb-meta-text text-left text-[12.5px] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus @max-[1500px]/top-bar:max-w-56 @max-[1000px]/top-bar:max-w-32 @max-[640px]/top-bar:max-w-28",
-						topBarControlFillClass,
-						"aria-expanded:bg-top-bar-control-hover!",
-					)}
-				>
-					{baseRefState.isPinned ? <Lock size={10} className="shrink-0" aria-label="Pinned base ref" /> : null}
-					<span className="min-w-0 truncate">
-						{baseRefState.isResolved ? (
-							<>
-								from{" "}
-								<Tooltip
-									content={
-										<span className={cn(BRANCH_TOOLTIP_CLASS_NAME, "font-mono")}>{baseRefState.baseRef}</span>
-									}
-									delayDuration={150}
-								>
-									<span className="font-mono font-medium text-text-primary">{baseRefState.baseRef}</span>
-								</Tooltip>
-								{baseRefDisplay.behindLabel ? (
-									<span
-										aria-hidden
-										className={cn(
-											"ml-1 @max-[1500px]/top-bar:hidden",
-											baseRefDisplay.isBehind && "text-readable-status-blue",
-										)}
-									>
-										({baseRefDisplay.behindLabel})
-									</span>
-								) : null}
-							</>
-						) : (
-							<span className="text-readable-status-orange">{baseRefDisplay.triggerLabel}</span>
+				{inBranchMenu ? (
+					<button
+						type="button"
+						title={tracking}
+						className="flex w-full min-w-0 items-center gap-2 rounded-sm px-2 py-1.5 text-xs text-text-primary hover:bg-surface-3 focus-visible:bg-surface-3 focus-visible:outline-none"
+					>
+						Base branch
+						{baseRefState.isPinned && <Lock size={12} aria-label="Pinned base ref" />}
+						<span className="ml-auto min-w-0 truncate font-mono text-text-secondary">{baseRefState.baseRef}</span>
+						<ChevronRight size={13} className="shrink-0" aria-hidden />
+					</button>
+				) : (
+					<button
+						type="button"
+						title={tracking}
+						aria-description={baseRefDisplay.behindLabel ?? undefined}
+						className={cn(
+							"flex h-6 min-w-9 max-w-96 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 kb-meta-text text-left text-[12.5px] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus @max-[1500px]/top-bar:max-w-56 @max-[1000px]/top-bar:max-w-32 @max-[640px]/top-bar:max-w-28",
+							topBarControlFillClass,
+							"aria-expanded:bg-top-bar-control-hover!",
 						)}
-					</span>
-					{baseRefDisplay.isBehind && (
-						<span className="shrink-0 text-readable-status-blue @min-[1500px]/top-bar:hidden" aria-hidden>
-							<span className="@min-[1000px]/top-bar:hidden">behind</span>
-							<span className="@max-[1000px]/top-bar:hidden">behind: {behindSources.join(" · ")}</span>
+					>
+						{baseRefState.isPinned ? <Lock size={10} className="shrink-0" aria-label="Pinned base ref" /> : null}
+						<span className="min-w-0 truncate">
+							{baseRefState.isResolved ? (
+								<>
+									from{" "}
+									<Tooltip
+										content={
+											<span className={cn(BRANCH_TOOLTIP_CLASS_NAME, "font-mono")}>
+												{baseRefState.baseRef}
+											</span>
+										}
+										delayDuration={150}
+									>
+										<span className="font-mono font-medium text-text-primary">{baseRefState.baseRef}</span>
+									</Tooltip>
+									{baseRefDisplay.behindLabel ? (
+										<span
+											aria-hidden
+											className={cn(
+												"ml-1 @max-[1500px]/top-bar:hidden",
+												baseRefDisplay.isBehind && "text-readable-status-blue",
+											)}
+										>
+											({baseRefDisplay.behindLabel})
+										</span>
+									) : null}
+								</>
+							) : (
+								<span className="text-readable-status-orange">{baseRefDisplay.triggerLabel}</span>
+							)}
 						</span>
-					)}
-				</button>
+						{baseRefDisplay.isBehind && (
+							<span className="shrink-0 text-readable-status-blue @min-[1500px]/top-bar:hidden" aria-hidden>
+								<span className="@min-[1000px]/top-bar:hidden">behind</span>
+								<span className="@max-[1000px]/top-bar:hidden">behind: {behindSources.join(" · ")}</span>
+							</span>
+						)}
+					</button>
+				)}
 			</RadixPopover.Trigger>
 			<RadixPopover.Portal>
 				<RadixPopover.Content
-					side="bottom"
-					align="start"
+					side={inBranchMenu ? "right" : "bottom"}
+					align={inBranchMenu ? "end" : "start"}
 					sideOffset={6}
 					collisionPadding={8}
 					className={cn("z-50 rounded-md border border-border bg-surface-1 shadow-lg", BRANCH_DROPDOWN_CLASS_NAME)}

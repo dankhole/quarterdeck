@@ -86,6 +86,7 @@ interface BranchSelectorPopoverProps {
 	disableContextMenu?: boolean;
 	groupBranchesByFolder?: boolean;
 	trigger: React.ReactNode;
+	footer?: React.ReactNode;
 }
 
 const getBranchKey = (gitRef: RuntimeGitRef): string => gitRef.name;
@@ -115,6 +116,7 @@ export function BranchSelectorPopover({
 	disableContextMenu,
 	groupBranchesByFolder = false,
 	trigger,
+	footer,
 }: BranchSelectorPopoverProps): React.ReactElement {
 	const {
 		query,
@@ -401,6 +403,7 @@ export function BranchSelectorPopover({
 							</div>
 						) : null}
 					</div>
+					{footer && <div className="border-t border-border p-1">{footer}</div>}
 				</RadixPopover.Content>
 			</RadixPopover.Portal>
 		</RadixPopover.Root>
