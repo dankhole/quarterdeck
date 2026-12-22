@@ -68,8 +68,13 @@ export class SettingsManager {
     for (const scope of ["global", "project"]) storage.withLock(scope, content => {
       snapshots[scope] = content ? JSON.parse(content.replace(/^\\uFEFF/, "")) : {};
     });
+    const settings = { ...snapshots.global, ...snapshots.project };
     return {
-      getEnabledModels: () => ({ ...snapshots.global, ...snapshots.project }).enabledModels,
+      getEnabledModels: () => settings.enabledModels,
+      getDefaultProvider: () => settings.defaultProvider,
+      getDefaultModel: () => settings.defaultModel,
+      getDefaultThinkingLevel: () => settings.defaultThinkingLevel,
+      getModelThinkingLevel: (provider, id) => settings.modelThinkingLevels?.[provider + '/' + id],
       drainErrors: () => [],
     };
   }
@@ -105,8 +110,11 @@ export class ModelRuntime {
     });
     const models = custom?.models ?? cached?.models ?? ${JSON.stringify(available)};
     options.signal.throwIfAborted();
+    const available = models.filter(model => !model.requires || model.requires === options.credentials.data.token);
     return {
-      getAvailableSnapshot: () => models.filter(model => !model.requires || model.requires === options.credentials.data.token),
+      getAvailableSnapshot: () => available,
+      getModel: (provider, id) => models.find(model => model.provider === provider && model.id === id),
+      hasConfiguredAuth: provider => available.some(model => model.provider === provider),
       getError: () => process.env.TEST_PI_RUNTIME_ERROR,
     };
   }
@@ -121,9 +129,17 @@ export class ModelRuntime {
 export function resolveModelScopeFromModels(patterns, available) {
   if (JSON.stringify(patterns) !== ${JSON.stringify(JSON.stringify(patterns))}) throw new Error("Patterns changed");
   return {
-    scopedModels: ${JSON.stringify(indices)}.map(i => ({ model: available[i], thinkingLevel: "high" })),
+    scopedModels: ${JSON.stringify(indices)}.map((i, n) => ({ model: available[i], thinkingLevel: patterns[n]?.split(':').at(-1) === 'high' ? 'high' : undefined })),
     diagnostics: [{ message: "private-pattern", pattern: "private-pattern" }],
   };
+}
+export async function findInitialModel({ scopedModels, isContinuing, defaultProvider, defaultModelId, modelRuntime }) {
+  if (scopedModels.length || isContinuing) throw new Error("Wrong lookup path");
+  const saved = modelRuntime.getModel(defaultProvider, defaultModelId);
+  const available = modelRuntime.getAvailableSnapshot();
+  const model = saved && modelRuntime.hasConfiguredAuth(saved.provider)
+    ? saved : available.find(model => model.provider === 'alpha' && model.id === 'second') ?? available[0];
+  return { model, thinkingLevel: 'minimal', fallbackMessage: 'private-fallback-detail' };
 }
 `,
 		);
@@ -146,6 +162,22 @@ async function managedFixture(version: string = RECOMMENDED_PI_VERSION) {
 }
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
+
+async function enableThinkingSdk(f: Fixture) {
+	const sdk = join(f.packageDir, "node_modules/@earendil-works/pi-ai");
+	await f.put(join(sdk, "package.json"), JSON.stringify({ type: "module" }));
+	await f.put(join(f.packageDir, "dist/core/defaults.js"), "export const DEFAULT_THINKING_LEVEL = 'medium';");
+	await f.put(
+		join(sdk, "dist/models.js"),
+		`const ordered = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+export const modelsAreEqual = (a, b) => a.provider === b.provider && a.id === b.id;
+export const getSupportedThinkingLevels = model => ({ first: ['off', 'low', 'medium'], second: ['low', 'medium', 'high'] })[model.id] ?? ['off'];
+export function clampThinkingLevel(model, requested) {
+  const levels = getSupportedThinkingLevels(model);
+  return levels.find(level => ordered.indexOf(level) >= ordered.indexOf(requested)) ?? levels.at(-1);
+}`,
+	);
+}
 
 function fixtureEnv(f: Fixture, extraEnv: NodeJS.ProcessEnv = {}) {
 	return {
@@ -222,7 +254,10 @@ describe("installed Pi metadata discovery", () => {
 		try {
 			await expectLine({ ready: true });
 			child.stdin.write("refresh\n");
-			await expectLine({ models: available.map(({ provider, id }) => ({ provider, id })) });
+			await expectLine({
+				models: available.map(({ provider, id }) => ({ provider, id })),
+				defaultModel: { provider: "alpha", id: "second" },
+			});
 			await f.put(projectSettings, "private-invalid-json");
 			child.stdin.write("refresh\n");
 			await expectLine({ error: "settings" });
@@ -232,11 +267,13 @@ describe("installed Pi metadata discovery", () => {
 				JSON.stringify({ models: [{ provider: "alpha", id: "new", requires: "new-auth" }, ...available] }),
 			);
 			child.stdin.write("refresh\n");
-			await expectLine({ models: [{ provider: "alpha", id: "first" }] });
+			const first = { provider: "alpha", id: "first" };
+			await expectLine({ models: [first], defaultModel: first });
 			await f.put(join(f.agentDir, "auth.json"), '{"secret":"private-credential","token":"new-auth"}');
 			child.stdin.end("refresh\nrefresh\n");
-			await expectLine({ models: [{ provider: "alpha", id: "new" }] });
-			await expectLine({ models: [{ provider: "alpha", id: "new" }] });
+			const next = { provider: "alpha", id: "new" };
+			await expectLine({ models: [next], defaultModel: next });
+			await expectLine({ models: [next], defaultModel: next });
 			expect(await finished).toEqual([0, null]);
 			expect(stderr).toBe("");
 		} finally {
@@ -288,7 +325,10 @@ describe("installed Pi metadata discovery", () => {
 		const result = await run(f);
 		expect(result).toEqual({
 			code: 0,
-			stdout: JSON.stringify({ models: available.map(({ provider, id }) => ({ provider, id })) }),
+			stdout: JSON.stringify({
+				models: available.map(({ provider, id }) => ({ provider, id })),
+				defaultModel: { provider: "alpha", id: "second" },
+			}),
 			stderr: "",
 		});
 		expect(await snapshot(f.root)).toEqual(before);
@@ -319,9 +359,121 @@ describe("installed Pi metadata discovery", () => {
 					{ provider: "alpha", id: "second" },
 					{ provider: "local", id: "qwen:7b" },
 				],
+				defaultModel: { provider: "alpha", id: "second" },
 			}),
 			stderr: "",
 		});
+	});
+
+	it.each([
+		["alpha", "first", "first", "medium"],
+		["local", "qwen:7b", "second", "high"],
+	])(
+		"uses fresh scoped defaults with saved model %s/%s",
+		async (savedProvider, savedId, expectedId, expectedThinking) => {
+			const f = await fixture();
+			await enableThinkingSdk(f);
+			const enabledModels = ["alpha/second:high", "alpha/first:high"];
+			await f.scope(enabledModels);
+			await f.put(
+				join(f.agentDir, "settings.json"),
+				JSON.stringify({
+					enabledModels,
+					defaultProvider: savedProvider,
+					defaultModel: savedId,
+					defaultThinkingLevel: "low",
+					modelThinkingLevels: { "alpha/first": "off" },
+				}),
+			);
+			expect(JSON.parse((await run(f)).stdout)).toEqual({
+				models: [
+					{
+						provider: "alpha",
+						id: "second",
+						thinkingLevels: ["low", "medium", "high"],
+						defaultThinkingLevel: "low",
+					},
+					{
+						provider: "alpha",
+						id: "first",
+						thinkingLevels: ["off", "low", "medium"],
+						defaultThinkingLevel: "off",
+					},
+				],
+				defaultModel: { provider: "alpha", id: expectedId },
+				defaultThinkingLevel: expectedThinking,
+			});
+		},
+	);
+
+	it("uses explicit-model thinking rules for an inherited model with no scope suffix", async () => {
+		const f = await fixture();
+		await enableThinkingSdk(f);
+		await f.scope(["alpha/first"], [0]);
+		await f.put(
+			join(f.agentDir, "settings.json"),
+			JSON.stringify({ enabledModels: ["alpha/first"], modelThinkingLevels: { "alpha/first": "off" } }),
+		);
+		expect(JSON.parse((await run(f)).stdout)).toEqual({
+			models: [
+				{ provider: "alpha", id: "first", thinkingLevels: ["off", "low", "medium"], defaultThinkingLevel: "off" },
+			],
+			defaultModel: { provider: "alpha", id: "first" },
+			defaultThinkingLevel: "off",
+		});
+	});
+
+	it("uses native unscoped model fallback, but resolves thinking from the selected model and project settings", async () => {
+		const f = await fixture();
+		await enableThinkingSdk(f);
+		await f.put(
+			join(f.agentDir, "models.json"),
+			JSON.stringify({ models: [...available, { provider: "locked", id: "unavailable", requires: "missing" }] }),
+		);
+		await f.put(
+			join(f.agentDir, "settings.json"),
+			JSON.stringify({ defaultProvider: "locked", defaultModel: "unavailable", defaultThinkingLevel: "low" }),
+		);
+		await f.put(join(f.cwd, ".pi/settings.json"), JSON.stringify({ defaultThinkingLevel: "max" }));
+		expect(JSON.parse((await run(f)).stdout)).toEqual({
+			models: [
+				{
+					provider: "alpha",
+					id: "first",
+					thinkingLevels: ["off", "low", "medium"],
+					defaultThinkingLevel: "medium",
+				},
+				{
+					provider: "alpha",
+					id: "second",
+					thinkingLevels: ["low", "medium", "high"],
+					defaultThinkingLevel: "high",
+				},
+				{ provider: "local", id: "qwen:7b", thinkingLevels: ["off"], defaultThinkingLevel: "off" },
+			],
+			defaultModel: { provider: "alpha", id: "second" },
+			defaultThinkingLevel: "high",
+		});
+	});
+
+	it("honors an available saved unscoped model and the Pi SDK built-in thinking default", async () => {
+		const f = await fixture();
+		await enableThinkingSdk(f);
+		await f.put(
+			join(f.agentDir, "settings.json"),
+			JSON.stringify({ defaultProvider: "alpha", defaultModel: "first" }),
+		);
+		expect(JSON.parse((await run(f)).stdout)).toMatchObject({
+			defaultModel: { provider: "alpha", id: "first" },
+			defaultThinkingLevel: "medium",
+		});
+	});
+
+	it("omits defaults when Pi finds no available model", async () => {
+		const f = await fixture();
+		await enableThinkingSdk(f);
+		await f.put(join(f.agentDir, "models.json"), '{"models":[]}');
+		expect(JSON.parse((await run(f)).stdout)).toEqual({ models: [] });
 	});
 
 	it("forwards glob, suffix, literal-colon, bracket and fuzzy-name patterns unchanged, preserving native order", async () => {
@@ -336,6 +488,7 @@ describe("installed Pi metadata discovery", () => {
 				{ provider: "alpha", id: "second" },
 				{ provider: "alpha", id: "first" },
 			],
+			defaultModel: { provider: "alpha", id: "second" },
 		});
 		expect(result.stderr).toBe("");
 	});
@@ -345,7 +498,8 @@ describe("installed Pi metadata discovery", () => {
 		await f.put(join(f.agentDir, "settings.json"), JSON.stringify({ enabledModels: ["global"] }));
 		await f.put(join(f.cwd, ".pi/settings.json"), JSON.stringify({ enabledModels: ["project"] }));
 		await f.scope(["project"], [2]);
-		expect(JSON.parse((await run(f)).stdout)).toEqual({ models: [{ provider: "local", id: "qwen:7b" }] });
+		const model = { provider: "local", id: "qwen:7b" };
+		expect(JSON.parse((await run(f)).stdout)).toEqual({ models: [model], defaultModel: model });
 	});
 
 	it.each([undefined, "", "{}", '{"enabledModels":[]}'])(
@@ -370,7 +524,10 @@ describe("installed Pi metadata discovery", () => {
 		const f = await fixture();
 		await f.put(join(f.agentDir, "settings.json"), '{"enabledModels":["absent"]}');
 		await f.scope(["absent"], []);
-		expect(await run(f)).toEqual({ code: 0, stdout: '{"models":[]}', stderr: "" });
+		expect(JSON.parse((await run(f)).stdout)).toEqual({
+			models: [],
+			defaultModel: { provider: "alpha", id: "second" },
+		});
 	});
 
 	it("restores cached catalogs through a BOM-tolerant read-only store", async () => {
@@ -380,7 +537,8 @@ describe("installed Pi metadata discovery", () => {
 			`\uFEFF${JSON.stringify({ alpha: { models: [available[2]] } })}`,
 		);
 		const before = await snapshot(f.root);
-		expect(JSON.parse((await run(f)).stdout)).toEqual({ models: [{ provider: "local", id: "qwen:7b" }] });
+		const model = { provider: "local", id: "qwen:7b" };
+		expect(JSON.parse((await run(f)).stdout)).toEqual({ models: [model], defaultModel: model });
 		expect(await snapshot(f.root)).toEqual(before);
 	});
 
@@ -427,7 +585,10 @@ describe("installed Pi metadata discovery", () => {
 			vi.stubEnv("PATH", `${pathDir}${delimiter}${process.env.PATH ?? ""}`);
 			expect(await run(f, "pi")).toEqual({
 				code: 0,
-				stdout: JSON.stringify({ models: available.map(({ provider, id }) => ({ provider, id })) }),
+				stdout: JSON.stringify({
+					models: available.map(({ provider, id }) => ({ provider, id })),
+					defaultModel: { provider: "alpha", id: "second" },
+				}),
 				stderr: "",
 			});
 		});

@@ -1,11 +1,11 @@
-import type { RuntimePiModel, RuntimePiModelsResponse } from "../core/api/pi-models.js";
+import type { RuntimePiCatalogModel, RuntimePiModelsResponse } from "../core/api/pi-models.js";
 import { PiModelDiscoveryError } from "./pi-model-discovery-error.js";
 
 const MAX_CACHED_PROJECTS = 16;
 
 /** Runtime-local fallback only. Every normal request refreshes or joins an in-flight refresh. */
 export class PiModelCatalogCache {
-	private readonly lastSuccessful = new Map<string, RuntimePiModel[]>();
+	private readonly lastSuccessful = new Map<string, RuntimePiCatalogModel[]>();
 	private readonly pending = new Map<string, Promise<RuntimePiModelsResponse>>();
 
 	read(key: string): RuntimePiModelsResponse {
@@ -31,7 +31,11 @@ export class PiModelCatalogCache {
 			.then(load)
 			.then((catalog) => {
 				this.lastSuccessful.delete(key);
-				this.lastSuccessful.set(key, catalog.models);
+				// Settings-derived defaults are only valid for the successful, fresh lookup.
+				this.lastSuccessful.set(
+					key,
+					catalog.models.map(({ defaultThinkingLevel: _defaultThinkingLevel, ...model }) => model),
+				);
 				if (this.lastSuccessful.size > MAX_CACHED_PROJECTS) {
 					const oldest = this.lastSuccessful.keys().next();
 					if (!oldest.done) this.lastSuccessful.delete(oldest.value);

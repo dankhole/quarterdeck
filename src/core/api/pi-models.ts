@@ -23,11 +23,16 @@ export type RuntimePiThinkingLevel = z.infer<typeof runtimePiThinkingLevelSchema
 export const runtimePiCatalogModelSchema = runtimePiModelSchema.extend({
 	// Missing or unrecognized metadata must not make an otherwise usable catalog unavailable.
 	thinkingLevels: z.array(runtimePiThinkingLevelSchema).max(PI_THINKING_LEVELS.length).optional().catch(undefined),
+	// Effective Pi thinking when this model is picked explicitly, without a scope suffix.
+	defaultThinkingLevel: runtimePiThinkingLevelSchema.optional().catch(undefined),
 });
 export type RuntimePiCatalogModel = z.infer<typeof runtimePiCatalogModelSchema>;
 
 export const runtimePiModelsResponseSchema = z.object({
 	models: z.array(runtimePiCatalogModelSchema),
+	// Fresh discovery only: effective Pi defaults with neither model nor thinking explicitly picked.
+	defaultModel: runtimePiModelSchema.optional().catch(undefined),
+	defaultThinkingLevel: runtimePiThinkingLevelSchema.optional().catch(undefined),
 	unavailableReason: z.string().optional(),
 	usingCachedModels: z.literal(true).optional(),
 });

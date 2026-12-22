@@ -423,11 +423,21 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 			/>
 		) : undefined;
 
+	// Selecting a workspace is also a request for its Board, even without a project switch.
+	const handleOpenProjectBoard = useCallback(
+		(projectId: string) => {
+			projectNavigation.handleSelectProject(projectId);
+			navigation.closeGitHistory();
+			handleMainViewChange("board");
+		},
+		[projectNavigation.handleSelectProject, navigation.closeGitHistory, handleMainViewChange],
+	);
+
 	const sidebarHeader = (
 		<SidebarProjectSwitcher
 			projects={displayedProjects}
 			currentProjectId={projectNavigation.navigationCurrentProjectId}
-			onSelectProject={projectNavigation.handleSelectProject}
+			onSelectProject={handleOpenProjectBoard}
 			loading={isProjectListLoading || projectNavigation.isProjectSwitching}
 		/>
 	);
@@ -551,7 +561,7 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 											isLoadingProjects={isProjectListLoading}
 											currentProjectId={projectNavigation.navigationCurrentProjectId}
 											removingProjectId={projectNavigation.removingProjectId}
-											onSelectProject={projectNavigation.handleSelectProject}
+											onSelectProject={handleOpenProjectBoard}
 											onPreloadProject={projectNavigation.handlePreloadProject}
 											onRemoveProject={projectNavigation.handleRemoveProject}
 											organization={projectNavigation.organization}

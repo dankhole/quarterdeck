@@ -63,7 +63,13 @@ export function TaskPiOptions({ projectId, value, onValueChange, portalContainer
 	const models = catalog?.models ?? [];
 	const findModel = (key: string) => models.find(({ provider, id }) => `${provider}/${id}` === key);
 	const modelKey = value?.model ? `${value.model.provider}/${value.model.id}` : "";
-	const modelThinkingLevels = findModel(modelKey)?.thinkingLevels;
+	const selectedModel = findModel(modelKey);
+	// Display inherited values only after this project's refresh. Never save the preview as an override.
+	const defaults = fresh && fresh !== "error" && !fresh.usingCachedModels && !fresh.unavailableReason ? fresh : null;
+	const defaultModel = defaults?.defaultModel;
+	const defaultThinking =
+		defaults && value?.model ? selectedModel?.defaultThinkingLevel : defaults?.defaultThinkingLevel;
+	const modelThinkingLevels = selectedModel?.thinkingLevels;
 	const thinkingLevels = modelThinkingLevels ?? PI_THINKING_LEVELS;
 	const savedThinkingUnsupported =
 		value?.thinkingLevel !== undefined && modelThinkingLevels?.includes(value.thinkingLevel) === false;
@@ -81,7 +87,10 @@ export function TaskPiOptions({ projectId, value, onValueChange, portalContainer
 					searchable
 					value={modelKey}
 					options={[
-						{ value: "", label: "Pi default" },
+						{
+							value: "",
+							label: defaultModel ? `Default · ${defaultModel.provider}/${defaultModel.id}` : "Pi default",
+						},
 						...models.map((model) => ({
 							value: `${model.provider}/${model.id}`,
 							label: `${model.provider}/${model.id}`,
@@ -104,7 +113,7 @@ export function TaskPiOptions({ projectId, value, onValueChange, portalContainer
 					label="Thinking level"
 					value={value?.thinkingLevel ?? ""}
 					options={[
-						{ value: "", label: "Pi default" },
+						{ value: "", label: defaultThinking ? `Default · ${defaultThinking}` : "Pi default" },
 						...thinkingLevels.map((level) => ({ value: level, label: level })),
 					]}
 					onSelect={(thinkingLevel) => {

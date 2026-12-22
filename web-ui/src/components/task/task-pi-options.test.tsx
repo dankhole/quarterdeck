@@ -132,6 +132,51 @@ describe("TaskPiOptions", () => {
 		await choose("Pi default");
 		expect(onChange).toHaveBeenLastCalledWith(undefined);
 	});
+	it("previews inherited settings without turning them into launch overrides", async () => {
+		query.mockResolvedValue({
+			models: [{ ...models[0], defaultThinkingLevel: "low" }, models[1]],
+			defaultModel: models[0],
+			defaultThinkingLevel: "high",
+		});
+		const onChange = vi.fn();
+		await act(async () => root.render(<Harness onChange={onChange} />));
+		const model = () => document.querySelector('[aria-label="Starting model"]')?.textContent;
+		const level = () => document.querySelector('[aria-label="Thinking level"]')?.textContent;
+		expect(model()).toBe("Default · alpha/shared-model");
+		expect(level()).toBe("Default · high");
+		expect(onChange).not.toHaveBeenCalled();
+		await openMenu("Starting model");
+		await choose("alpha/shared-model");
+		expect(onChange).toHaveBeenLastCalledWith({ model: models[0] });
+		expect(level()).toBe("Default · low");
+		await openMenu("Starting model");
+		await choose("beta/shared-model");
+		expect(level()).toBe("Pi default");
+		await openMenu("Starting model");
+		await choose("Default · alpha/shared-model");
+		expect(onChange).toHaveBeenLastCalledWith(undefined);
+		expect(level()).toBe("Default · high");
+		await openMenu("Thinking level");
+		await choose("low");
+		expect(onChange).toHaveBeenLastCalledWith({ thinkingLevel: "low" });
+		await openMenu("Thinking level");
+		await choose("Default · high");
+		expect(onChange).toHaveBeenLastCalledWith(undefined);
+	});
+	it("does not advertise cached Pi settings as current defaults", async () => {
+		query.mockResolvedValue({
+			models: [{ ...models[0], defaultThinkingLevel: "low" }],
+			defaultModel: models[0],
+			defaultThinkingLevel: "high",
+			usingCachedModels: true,
+		});
+		const onChange = vi.fn();
+		await act(async () => root.render(<Harness onChange={onChange} />));
+		expect(document.body.textContent).not.toContain("Default ·");
+		await openMenu("Starting model");
+		await choose("alpha/shared-model");
+		expect(document.querySelector('[aria-label="Thinking level"]')?.textContent).toBe("Pi default");
+	});
 	it("places model and thinking selectors in the same two-column row", async () => {
 		await act(async () => root.render(<Harness onChange={vi.fn()} />));
 		const row = document.querySelector('[role="dialog"] .grid.grid-cols-2');

@@ -135,34 +135,69 @@ import { CONFIG_DIR_NAME, getAgentDir } from ${moduleUrl("config.js")};
 import { SettingsManager } from ${moduleUrl("core/settings-manager.js")};
 import { ReadOnlyAuthStorage } from ${moduleUrl("core/auth-storage.js")};
 import { ModelRuntime } from ${modelRuntimeUrl};
-import { resolveModelScopeFromModels } from ${moduleUrl("core/model-resolver.js")};
+import * as modelResolver from ${moduleUrl("core/model-resolver.js")};
 
 // No CLI main, session, resource loader, extensions, or credential resolution requests.
 process.env.PI_OFFLINE = "1";
 const knownThinkingLevels = new Set(${JSON.stringify(PI_THINKING_LEVELS)});
-const getSupportedThinkingLevels = (() => {
- try {
-  // Resolve from Pi’s model runtime, not the checkout or task directory. Pi AI exports
-  // this synchronous ESM module as ./models with an import-only condition.
-  const packageJson = findPackageJSON("@earendil-works/pi-ai", ${modelRuntimeUrl});
-  if (!packageJson) return undefined;
-  const ai = createRequire(${modelRuntimeUrl})(join(dirname(packageJson), "dist/models.js"));
-  return typeof ai.getSupportedThinkingLevels === "function" ? ai.getSupportedThinkingLevels : undefined;
- } catch {
-  // Capability metadata is optional even when the rest of the SDK is usable.
+const requireSdk = createRequire(${modelRuntimeUrl});
+function optionalMetadata(read) {
+ try { return read(); } catch {
+  // Missing SDK metadata or private native errors must not hide usable catalog rows.
  }
-})();
-function catalogModel(model) {
- const { provider, id } = model;
- try {
-  const levels = getSupportedThinkingLevels?.(model);
-  if (Array.isArray(levels) && levels.length <= knownThinkingLevels.size && levels.every(level => knownThinkingLevels.has(level))) {
-   return { provider, id, thinkingLevels: levels };
-  }
- } catch {
-  // Do not emit native errors or lose the model if its capability lookup fails.
- }
+}
+const ai = optionalMetadata(() => {
+ // Resolve from Pi’s model runtime, not the checkout or task directory. Pi AI exports
+ // this synchronous ESM module as ./models with an import-only condition.
+ const packageJson = findPackageJSON("@earendil-works/pi-ai", ${modelRuntimeUrl});
+ if (packageJson) return requireSdk(join(dirname(packageJson), "dist/models.js"));
+});
+const nativeDefaultThinking = optionalMetadata(() => requireSdk(${JSON.stringify(join(packageDir, "dist/core/defaults.js"))}).DEFAULT_THINKING_LEVEL);
+function modelIdentity({ provider, id }) {
  return { provider, id };
+}
+function inheritedThinkingLevel(settings, model, scopeThinkingLevel) {
+ return optionalMetadata(() => {
+  // CLI scope suffix (inherited model only), then Pi SDK's per-model, global and built-in defaults.
+  const perModel = () => settings.getModelThinkingLevel(model.provider, model.id) || undefined;
+  const requested = scopeThinkingLevel ?? perModel() ?? settings.getDefaultThinkingLevel() ?? nativeDefaultThinking;
+  if (requested === undefined) return undefined;
+  const clamped = ai?.clampThinkingLevel?.(model, requested);
+  if (knownThinkingLevels.has(clamped)) return clamped;
+ });
+}
+function catalogModel(model, settings) {
+ const thinkingLevels = optionalMetadata(() => {
+  const levels = ai?.getSupportedThinkingLevels?.(model);
+  if (Array.isArray(levels) && levels.length <= knownThinkingLevels.size && levels.every(level => knownThinkingLevels.has(level))) {
+   return levels;
+  }
+ });
+ return { ...modelIdentity(model), thinkingLevels, defaultThinkingLevel: inheritedThinkingLevel(settings, model) };
+}
+async function inheritedDefaults(settings, modelRuntime, scopedModels) {
+ try {
+  const defaultProvider = settings.getDefaultProvider();
+  const defaultModelId = settings.getDefaultModel();
+  let model, scopeThinkingLevel;
+  if (scopedModels.length > 0) {
+   // Pi main keeps a saved model in scope ahead of the first entry. The SDK alone
+   // would pick the first scoped entry, so only use its resolver for the unscoped path.
+   const savedModel = defaultProvider && defaultModelId ? modelRuntime.getModel(defaultProvider, defaultModelId) : undefined;
+   const savedInScope = savedModel && scopedModels.find(entry => ai.modelsAreEqual(entry.model, savedModel));
+   ({ model, thinkingLevel: scopeThinkingLevel } = savedInScope ?? scopedModels[0]);
+  } else {
+   const selection = await modelResolver.findInitialModel?.({ scopedModels, isContinuing: false, defaultProvider, defaultModelId, modelRuntime });
+   // createAgentSession uses the resolver's model but resolves thinking separately.
+   model = selection?.model;
+  }
+  if (model) return {
+   defaultModel: modelIdentity(model),
+   defaultThinkingLevel: inheritedThinkingLevel(settings, model, scopeThinkingLevel),
+  };
+ } catch {
+  // No claim about defaults when the installed SDK cannot resolve them safely.
+ }
 }
 async function discover() {
  const signal = AbortSignal.timeout(4_000);
@@ -203,11 +238,11 @@ async function discover() {
   });
   const available = runtime.getAvailableSnapshot();
   if (runtime.getError()) readonly();
-  const models = patterns?.length
-    ? resolveModelScopeFromModels(patterns, available).scopedModels.map(entry => entry.model)
-    : available;
+  const scopedModels = patterns?.length ? modelResolver.resolveModelScopeFromModels(patterns, available).scopedModels : [];
+  const models = patterns?.length ? scopedModels.map(entry => entry.model) : available;
+  const defaults = await inheritedDefaults(settings, runtime, scopedModels);
   signal.throwIfAborted();
-  return { models: models.map(catalogModel) };
+  return { models: models.map(model => catalogModel(model, settings)), ...defaults };
  } catch {
   // Native errors can contain private settings, endpoints, or credentials. Emit none of them.
   return { error: signal.aborted ? "timeout" : failure };

@@ -38,7 +38,7 @@ For example, Compare keeps the revision range on the left. The source selector (
 
 ### Project switcher
 
-Every open side panel starts with the same searchable project switcher. It shows the current display name and delegates selection to project navigation by ID. Selecting a project sets the workspace, not a filter on Activity. Activity, Projects and Tasks place the full-width 44px **Create task** button below it, outside the scroll area. Commit has the switcher but no create button.
+Every open side panel starts with the same searchable project switcher. It shows the current display name and delegates selection to project navigation by ID. Selecting a project in the switcher or Projects list opens its Board with Projects alongside, even when reselecting the active project. This does not filter Activity or change task-specific navigation. Activity, Projects and Tasks place the full-width 44px **Create task** button below it, outside the scroll area. Commit has the switcher but no create button.
 
 ### macOS workspace header
 

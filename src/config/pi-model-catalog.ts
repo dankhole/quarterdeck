@@ -13,10 +13,13 @@ export function parsePiModelCatalog(stdout: string): RuntimePiModelsResponse {
 	} catch {
 		throw new PiModelDiscoveryError("format", "lookup");
 	}
-	const parsed = runtimePiModelsResponseSchema.pick({ models: true }).safeParse(value);
+	const parsed = runtimePiModelsResponseSchema
+		.pick({ models: true, defaultModel: true, defaultThinkingLevel: true })
+		.safeParse(value);
 	if (!parsed.success) throw new PiModelDiscoveryError("format", "lookup");
 	const seen = new Set<string>();
 	return {
+		...parsed.data,
 		models: parsed.data.models.filter((model) => {
 			const key = JSON.stringify([model.provider, model.id]);
 			if (seen.has(key)) return false;

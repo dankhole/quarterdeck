@@ -147,6 +147,21 @@ async function exerciseAllTasks(page: Page, driver: DesktopLabDriver, primaryId:
 	await page.waitForFunction((node) => node === node.ownerDocument.activeElement, await input.elementHandle(), {
 		timeout: 5000,
 	});
+	// Re-selecting the active workspace from a terminal should not require switching away first.
+	await selectProject(page, secondaryId);
+	await page.waitForURL((url) => selectedProjectId(url) === secondaryId && !url.searchParams.has("task"));
+	await page.locator(`section.kb-board [data-task-id="${TASK_ID}"]`).waitFor();
+	await rail.getByRole("button", { name: "Projects", exact: true, pressed: true }).waitFor();
+	// The sidebar picker should behave like the row, including from the same task.
+	await allTasks.click();
+	await card.click();
+	await rail.getByRole("button", { name: "Terminal", exact: true, pressed: true }).waitFor();
+	const switcher = page.getByRole("button", { name: /^Switch project:/ });
+	const projectName = await switcher.innerText();
+	await switcher.click();
+	await page.getByRole("dialog").getByRole("button", { name: projectName, exact: true }).click();
+	await rail.getByRole("button", { name: "Projects", exact: true, pressed: true }).waitFor();
+	await page.locator(`section.kb-board [data-task-id="${TASK_ID}"]`).waitFor();
 	await writeJsonAtomic(join(driver.fixture.manifest.artifactDir, "all-tasks-proof.json"), {
 		primaryId,
 		secondaryId,

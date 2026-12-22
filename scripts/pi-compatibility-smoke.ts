@@ -489,6 +489,9 @@ try {
 	// Native SDK discovery must not initialize resources, sessions, or auth writes.
 	const discoverySettings = object(JSON.parse(await readFile(join(agentDir, "settings.json"), "utf8")));
 	discoverySettings.enabledModels = ["quarterdeck-discovery/second", "quarterdeck-discovery/first"];
+	discoverySettings.defaultProvider = "quarterdeck-discovery";
+	discoverySettings.defaultModel = "first";
+	discoverySettings.defaultThinkingLevel = "high";
 	discoverySettings.extensions = [join(root, "must-not-load.mjs")];
 	await writeFile(join(root, "must-not-load.mjs"), "throw new Error('Discovery executed an extension');\n");
 	await writeFile(join(agentDir, "settings.json"), JSON.stringify(discoverySettings));
@@ -532,9 +535,16 @@ try {
 	assert.equal(discovered.code, 0, discovered.stderr);
 	const reply = {
 		models: [
-			{ provider: "quarterdeck-discovery", id: "second", thinkingLevels: ["low", "medium", "high", "xhigh"] },
-			{ provider: "quarterdeck-discovery", id: "first", thinkingLevels: ["off"] },
+			{
+				provider: "quarterdeck-discovery",
+				id: "second",
+				thinkingLevels: ["low", "medium", "high", "xhigh"],
+				defaultThinkingLevel: "high",
+			},
+			{ provider: "quarterdeck-discovery", id: "first", thinkingLevels: ["off"], defaultThinkingLevel: "off" },
 		],
+		defaultModel: { provider: "quarterdeck-discovery", id: "first" },
+		defaultThinkingLevel: "off",
 	};
 	assert.deepEqual(discovered.stdout.split("\n"), [
 		JSON.stringify({ ready: true }),
