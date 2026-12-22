@@ -81,7 +81,7 @@ export function useAppActionModels({
 	const handleMainViewChange = useCallback(
 		(view: MainViewId) => {
 			if (isProjectUnavailable && view !== "board") return;
-			navigation.setMainView(view, { setSelectedTaskId: board.setSelectedTaskId });
+			navigation.setMainView(view, { setSelectedTaskId: board.setSelectedTaskId, showProjects: view === "board" });
 		},
 		[board.setSelectedTaskId, isProjectUnavailable, navigation.setMainView],
 	);

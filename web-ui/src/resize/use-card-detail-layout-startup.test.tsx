@@ -37,6 +37,18 @@ describe("useCardDetailLayout startup", () => {
 		expect(latest?.sidebar).toBe("all_tasks");
 	});
 
+	it.each([null, "task-1"])(
+		"opens Projects on explicit Board selection from Activity (task: %s)",
+		(selectedTaskId) => {
+			act(() => root.render(<Probe selectedTaskId={selectedTaskId} />));
+			const setSelectedTaskId = vi.fn();
+			act(() => latest?.setMainView("board", { showProjects: true, setSelectedTaskId }));
+			expect(setSelectedTaskId).toHaveBeenCalledWith(null);
+			expect(latest?.mainView).toBe("board");
+			expect(latest?.sidebar).toBe("projects");
+		},
+	);
+
 	it("shows Terminal for a task restored at mount and keeps the startup sidebar", () => {
 		act(() => root.render(<Probe selectedTaskId="task-1" />));
 		expect(latest?.mainView).toBe("terminal");

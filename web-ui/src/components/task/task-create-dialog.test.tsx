@@ -568,7 +568,7 @@ describe("TaskCreateDialog", () => {
 		const groups = [...container.querySelectorAll("section[aria-labelledby]")];
 		const headings = groups.map((group) => document.getElementById(group.getAttribute("aria-labelledby")!));
 		expect(headings.map((heading) => heading?.textContent)).toEqual(["Agent", "Workspace"]);
-		expect(headings.every((heading) => heading?.classList.contains("text-text-primary"))).toBe(true);
+		expect(headings.every((heading) => heading?.classList.contains("sr-only"))).toBe(true);
 		expect(groups.every((group) => !group.classList.contains("border"))).toBe(true);
 		expect(groups[0]?.querySelector('[aria-label="Task harness"]')).not.toBeNull();
 		expect(groups[1]?.querySelector('select[name="base-ref"]')).not.toBeNull();

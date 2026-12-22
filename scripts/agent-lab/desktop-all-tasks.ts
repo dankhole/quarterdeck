@@ -132,6 +132,15 @@ async function exerciseAllTasks(page: Page, driver: DesktopLabDriver, primaryId:
 	await unread.waitFor({ state: "hidden" });
 	await badge("blue").waitFor({ state: "hidden" });
 	assert.equal(await allTasks.getAttribute("aria-describedby"), null, "No review should remain unread.");
+	await rail.getByRole("button", { name: "Board", exact: true }).click();
+	await rail.getByRole("button", { name: "Projects", exact: true, pressed: true }).waitFor();
+	await page.locator("section.kb-board").waitFor();
+	await allTasks.click();
+	await card.click();
+	await input.waitFor();
+	await page.waitForFunction((node) => node === node.ownerDocument.activeElement, await input.elementHandle(), {
+		timeout: 5000,
+	});
 	await row.hover();
 	await row.getByRole("button", { name: "Show in Tasks", exact: true }).click();
 	await rail.getByRole("button", { name: "Tasks", exact: true, pressed: true }).waitFor();

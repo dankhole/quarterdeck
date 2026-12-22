@@ -18,7 +18,7 @@ export type SidebarId = "all_tasks" | "projects" | "task_column" | "commit";
 
 export type SetMainView = (
 	view: MainViewId,
-	options?: { setSelectedTaskId?: (id: string | null) => void; showTasks?: boolean },
+	options?: { setSelectedTaskId?: (id: string | null) => void; showTasks?: boolean; showProjects?: boolean },
 ) => void;
 
 const SIDE_PANEL_RATIO_PREFERENCE: ResizeNumberPreference = {
@@ -98,7 +98,7 @@ export function useCardDetailLayout({
 
 	/**
 	 * Set the main view. Auto-coupling rules:
-	 * - "board" → deselects the task; opens Projects unless Activity is open.
+	 * - "board" → deselects the task; explicit navigation opens Projects, automatic fallback may keep Activity.
 	 * - "work" → same default on wide windows; starts with the side panel collapsed on narrow windows.
 	 * - "files" / "git" → collapse non-Commit sidebars (integrated tree replaces them).
 	 *   Remembers the collapsed sidebar for restoration.
@@ -112,7 +112,10 @@ export function useCardDetailLayout({
 				if (sidebarRef.current !== "all_tasks") setSidebarState("projects");
 			} else setMainViewPersist(view);
 			if (view === "board" || view === "work") {
-				if (view === "board") showProjectSidebar();
+				if (view === "board") {
+					if (options?.showProjects) setSidebarPersist("projects");
+					else showProjectSidebar();
+				}
 				sidebarBeforeAutoCollapseRef.current = null;
 				options?.setSelectedTaskId?.(null);
 			} else if ((view === "files" || view === "git") && sidebarRef.current !== "commit") {

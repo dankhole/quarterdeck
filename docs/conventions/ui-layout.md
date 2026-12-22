@@ -147,7 +147,7 @@ Do not route task-scoped panels through the home side-panel path; task panels us
 ### Board
 
 - No-task layout: renders `QuarterdeckBoard` for the current project.
-- Selecting Board deselects the current task and keeps Activity open, or opens Projects if another panel is selected.
+- Selecting Board opens Projects and deselects the current task, even if Board is already visible. Startup still pairs Board with Activity.
 
 The Board stacks In Progress and Review sections with responsive card grids. Trash is a visible, collapsed row that mounts its compact cards only when expanded. The Board has no separate header row. All Review cards share one list and open task detail; editing a saved prompt and starting an agent are explicit actions.
 
@@ -231,7 +231,7 @@ These are defaults, not locks. The user can override them unless the target surf
 
 | Trigger | Main view result | Sidebar result |
 | --- | --- | --- |
-| `setMainView("board")` | Board; deselects task | Keeps Activity if open; otherwise Projects |
+| Explicit Board selection (`showProjects: true`) | Board; deselects task | Projects |
 | `setMainView("work")` | Work; deselects task | Starts collapsed below 740px without saving a layout preference; otherwise keeps Activity if open or opens Projects |
 | `setMainView("files")` or `"git"` | Files/Git; folder-only projects show Board instead of Git | Collapses sidebar unless it is Commit |
 | `setMainView("terminal")` | Terminal | Restores sidebar that Files/Git auto-collapsed, when still applicable |
