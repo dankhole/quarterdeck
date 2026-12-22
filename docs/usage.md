@@ -10,7 +10,7 @@ The commands below are the shortest macOS/Linux setup path. Follow the linked of
 | --- | --- | --- | --- | --- |
 | [Claude Code](https://code.claude.com/docs/en/getting-started) | `curl -fsSL https://claude.ai/install.sh \| bash` | Run `claude` and follow the browser prompt | `claude auth status` | 2.1.198+ |
 | [OpenAI Codex](https://developers.openai.com/codex/cli) | `curl -fsSL https://chatgpt.com/codex/install.sh \| sh` | `codex login` | `codex login status` | 0.157.0+ with native hooks and auto-review support |
-| [Pi 1.10.0](https://www.npmjs.com/package/@earendil-works/pi-coding-agent/v/1.10.0) | `npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.10.0` | Run `pi`, then enter `/login` | Start `pi` successfully | 1.10.0, 1.9.0, 1.8.0, 1.7.0, or 1.6.0 on macOS |
+| [Pi 1.11.0](https://www.npmjs.com/package/@earendil-works/pi-coding-agent/v/1.11.0) | `npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.11.0` | Run `pi`, then enter `/login` | Start `pi` successfully | 1.11.0, 1.10.0, 1.9.0, 1.8.0, 1.7.0, or 1.6.0 on macOS |
 
 On native Windows, run the installer from PowerShell:
 
@@ -18,7 +18,7 @@ On native Windows, run the installer from PowerShell:
 | --- | --- |
 | Claude Code | `irm https://claude.ai/install.ps1 \| iex` |
 | OpenAI Codex | `powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 \| iex"` |
-| Pi 1.10.0 (not validated on Windows) | `npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.10.0` |
+| Pi 1.11.0 (not validated on Windows) | `npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.11.0` |
 
 Codex supports ChatGPT sign-in with `codex login`. For API-key authentication, set `OPENAI_API_KEY`, then run `printenv OPENAI_API_KEY | codex login --with-api-key` on macOS/Linux or `$env:OPENAI_API_KEY | codex login --with-api-key` in PowerShell. Claude Code requires an account or provider-backed authentication supported by Claude Code. Pi lets you choose a provider during `/login`.
 
@@ -276,7 +276,7 @@ The search dialog shows whether you’re finding files by name or searching thei
 
 If `quarterdeck` is not found after `npm install --global quarterdeck`, make sure your npm global bin directory is on `PATH`. Contributors using a source checkout can run `npm run link` instead.
 
-If no agent is available, install Claude Code, OpenAI Codex, or Pi and confirm the matching binary (`claude`, `codex`, or `pi`) is available on `PATH`. Quarterdeck requires Claude Code 2.1.198+, Codex 0.157.0+, or an allowlisted Pi release (1.10.0, 1.9.0, 1.8.0, 1.7.0, or 1.6.0) for supported task-agent launches.
+If no agent is available, install Claude Code, OpenAI Codex, or Pi and confirm the matching binary (`claude`, `codex`, or `pi`) is available on `PATH`. Quarterdeck requires Claude Code 2.1.198+, Codex 0.157.0+, or an allowlisted Pi release (1.11.0, 1.10.0, 1.9.0, 1.8.0, 1.7.0, or 1.6.0) for supported task-agent launches.
 
 If terminal symbols look wrong, install [JetBrainsMono Nerd Font](https://www.nerdfonts.com/), which Quarterdeck prefers when available, then reopen the app.
 
