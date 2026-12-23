@@ -1,6 +1,7 @@
 import { resolveTaskCardColor } from "@runtime-contract";
 import { Folder } from "lucide-react";
 import { type CSSProperties, type MouseEventHandler, type ReactNode, useId } from "react";
+import { CardActionReveal } from "@/components/board/board-card-actions";
 import { ClassicTaskCardChips } from "@/components/board/classic-task-card-chips";
 import { TaskCardIndicators } from "@/components/board/task-card-status";
 import { cn } from "@/components/ui/cn";
@@ -154,7 +155,7 @@ export function CompactTaskCard({
 					{titleAccessory}
 					{actions && (
 						<div className="kb-classic-card-actions" data-board-card-footer>
-							<div className="kb-board-card-action-reveal">{actions}</div>
+							<CardActionReveal>{actions}</CardActionReveal>
 						</div>
 					)}
 				</div>
@@ -234,7 +235,7 @@ export function CompactTaskCard({
 	);
 	const footerControls = (
 		<>
-			{hasActions && <div className="kb-board-card-action-reveal">{actions}</div>}
+			{hasActions && <CardActionReveal>{actions}</CardActionReveal>}
 			{indicators}
 		</>
 	);

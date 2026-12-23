@@ -180,6 +180,49 @@ describe("CompactTaskCard", () => {
 		expect(container.querySelector(".kb-compact-task-title-row")?.textContent).toBe("Pending reply");
 	});
 
+	it("scrolls the action rail just enough to show a focused action that is clipped", () => {
+		vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+		const container = document.createElement("div");
+		document.body.append(container);
+		const root = createRoot(container);
+		try {
+			act(() =>
+				root.render(
+					<TooltipProvider>
+						<CompactTaskCard
+							title="Retry checkout"
+							status="idle"
+							agentLabel="Pi"
+							meta={<span>main</span>}
+							actions={["First", "Second", "Third"].map((name) => (
+								<button key={name} type="button">
+									{name}
+								</button>
+							))}
+						/>
+					</TooltipProvider>,
+				),
+			);
+			const rail = container.querySelector<HTMLElement>(".kb-board-card-action-reveal");
+			if (!rail) throw new Error("Expected an action rail");
+			const buttons = Array.from(rail.querySelectorAll("button"));
+			// A 40px rail at x=100 holding three 24px actions.
+			rail.getBoundingClientRect = () => new DOMRect(100, 0, 40, 24);
+			buttons.forEach((button, index) => {
+				button.getBoundingClientRect = () => new DOMRect(100 + index * 24 - rail.scrollLeft, 0, 24, 24);
+			});
+			const scrollAfterFocus = [0, 1, 2, 1, 0].map((index) => {
+				act(() => buttons[index]?.focus());
+				return rail.scrollLeft;
+			});
+			expect(scrollAfterFocus).toEqual([0, 8, 32, 24, 0]);
+		} finally {
+			act(() => root.unmount());
+			container.remove();
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it("keeps full status available for keyboard focus on the task button without a second tab stop", () => {
 		const container = document.createElement("div");
 		container.innerHTML = renderToStaticMarkup(

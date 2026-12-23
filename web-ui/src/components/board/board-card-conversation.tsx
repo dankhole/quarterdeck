@@ -15,6 +15,7 @@ import {
 	useState,
 	useSyncExternalStore,
 } from "react";
+import { CardActionReveal } from "@/components/board/board-card-actions";
 import { BoardResponsePreview } from "@/components/board/board-response-preview";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
@@ -274,7 +275,7 @@ export function BoardCardConversation({
 				{!classic && (cardMeta || cardActions || cardStatus) && (
 					<div className="flex min-w-0 flex-1 items-center justify-end">
 						{cardMeta}
-						{cardActions && <div className="kb-board-card-action-reveal">{cardActions}</div>}
+						{cardActions && <CardActionReveal>{cardActions}</CardActionReveal>}
 						{cardStatus}
 					</div>
 				)}

@@ -1,5 +1,5 @@
 import { Pencil, Pin, Play, RotateCcw, RotateCw, TextCursorInput, Trash2 } from "lucide-react";
-import type { MouseEvent, ReactNode } from "react";
+import type { FocusEvent, MouseEvent, ReactNode } from "react";
 import { BoardTaskLinksMenu } from "@/components/integrations/task-links-menu";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
@@ -10,6 +10,25 @@ import type { BoardCard, BoardColumnId } from "@/types";
 export function stopCardActionEvent(event: MouseEvent<HTMLElement>): void {
 	event.preventDefault();
 	event.stopPropagation();
+}
+
+/** Browsers do not scroll a focused control that is already partly visible, which leaves it clipped. */
+function revealFocusedAction({ currentTarget: rail, target }: FocusEvent<HTMLElement>): void {
+	// Focus inside a portalled menu or dialog also bubbles here through React.
+	if (!rail.contains(target)) return;
+	const visible = rail.getBoundingClientRect();
+	const action = target.getBoundingClientRect();
+	if (action.left < visible.left) rail.scrollLeft += action.left - visible.left;
+	else if (action.right > visible.right) rail.scrollLeft += action.right - visible.right;
+}
+
+/** Hover/focus action row. Narrow cards scroll it instead of wrapping or dropping actions. */
+export function CardActionReveal({ children }: { children: ReactNode }): React.ReactElement {
+	return (
+		<div className="kb-board-card-action-reveal" onFocus={revealFocusedAction}>
+			{children}
+		</div>
+	);
 }
 
 export interface BoardCardActionCallbacks {
