@@ -198,6 +198,8 @@ Press **Cmd+Shift+J** on macOS or **Ctrl+Shift+J** on Windows to jump to the lon
 
    In **Tasks**, hover over a card or focus it with the keyboard. Use **Start task** for a saved prompt or **Restart session** for an existing chat. **Force restart session** interrupts the current run before reopening the chat. Failed tasks keep their retry arrow visible even when you move away.
 
+   With Pi Dankhole’s stall warnings enabled, a running Pi card shows **No model output since** and the local time when output stopped. The warning names the worker when available. The model may still be thinking; Quarterdeck doesn’t stop or retry it. When output resumes or monitoring ends, the warning clears and any remaining background work is shown. Restart existing Pi tasks after upgrading Quarterdeck to load the updated integration.
+
    The Board saves up to 800 characters of each new completed reply for previews, with a total budget of 2,000 characters per task. Narrow cards show fewer lines. Older previews stay as saved. Restart existing Pi sessions after upgrading to use the longer previews.
 
    With the terminal focused, **Ctrl+A** on Windows or **Command+A** on macOS selects the terminal buffer, not just the agent’s draft. **Ctrl+Shift+A** on Windows sends the terminal’s original Ctrl+A input, which moves the cursor to the start of the line in Pi.

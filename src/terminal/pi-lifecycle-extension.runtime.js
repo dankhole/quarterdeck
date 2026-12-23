@@ -120,6 +120,8 @@ let lastCtx = null;
 // Provider-prefixed IDs keep the optional integrations independent. Nico
 // workflow coordinators are tracked but excluded from the displayed count.
 const backgroundRuns = new Map();
+const modelStalls = new Map();
+let foregroundActivity = "Pi is working";
 // Registry lookups require a locally observed ID; prior-session IDs remain
 // fenced even though Tintinweb's native bus payloads have no session identity.
 const observedTintinwebIds = new Set();
@@ -809,6 +811,63 @@ function describeBackgroundPendingActivity(finalMessage, count) {
 	return finalMessage ? runningPhrase + " · Final: " + finalMessage : runningPhrase;
 }
 
+function isModelStallEvent(value) {
+	if (!isRecord(value) || Array.isArray(value) || value.version !== 1) return false;
+	const validId = (id) => typeof id === "string" && id.length <= 512 && !!id && normalizeText(id) === id;
+	return validId(value.stallId) &&
+		(value.scope === "main" ? value.agentId === undefined : value.scope === "worker" && validId(value.agentId)) &&
+		["stalled", "recovered", "ended"].includes(value.state) &&
+		["first_output", "streaming"].includes(value.phase) &&
+		Number.isSafeInteger(value.silentSince) && value.silentSince >= 0 && value.silentSince <= Date.now() &&
+		Number.isSafeInteger(value.thresholdMs) && value.thresholdMs > 0 &&
+		(value.thinking === undefined || typeof value.thinking === "boolean") &&
+		(value.provider === undefined || typeof value.provider === "string") &&
+		(value.model === undefined || typeof value.model === "string");
+}
+
+function modelStallText() {
+	const first = modelStalls.values().next().value;
+	if (!first) return null;
+	const others = modelStalls.size > 1 ? ` (+${modelStalls.size - 1} more)` : "";
+	return first.text + others + (first.thinking ? " · may still be thinking" : "");
+}
+
+function observeModelStall(payload) {
+	// A deferred settlement still owns a Running turn. Never send an unscoped
+	// activity after Review, or use a worker event as evidence of new work.
+	const turnId = activeRunId ?? deferredSettlement?.runId;
+	if (!turnId || !isModelStallEvent(payload)) return;
+	const { stallId, scope, agentId, state, thinking, silentSince } = payload;
+	const existing = modelStalls.get(stallId);
+	if (state === "stalled") {
+		if (existing || (scope === "main" && !activeRunId)) return;
+		let worker = "";
+		if (scope === "worker") {
+			if (retiredTintinwebIds.has(agentId) || (!activeRunId && !backgroundRuns.has(tintinwebKey(agentId)))) return;
+			const record = readTintinwebRecord(agentId, true);
+			if (record && (!record.pending || record.owned)) return;
+			worker = ` (worker: ${record?.description ?? truncate(agentId, 48)})`;
+		}
+		const since = new Date(silentSince).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+		modelStalls.set(stallId, { agentId, thinking, text: `No model output since ${since}${worker}` });
+	} else {
+		if (!existing || existing.agentId !== agentId) return;
+		modelStalls.delete(stallId);
+	}
+	// Serialize with AgentEnd and background settlement. Independent notify
+	// requests can arrive backwards and leave an already recovered stall visible.
+	const warning = modelStallText();
+	void enqueueDurableHook("activity", {
+		hookEventName: warning ? "ModelStalled" : "ModelResumed",
+		activityText: warning ?? (deferredSettlement
+			? describeBackgroundPendingActivity(deferredSettlement.finalMessage, countDisplayableBackgroundRuns())
+			: foregroundActivity),
+		turnId,
+		sessionId: deferredSettlement?.sessionId ?? currentSessionId,
+		transcriptPath: deferredSettlement?.transcriptPath ?? null,
+	});
+}
+
 function clearBackgroundWakeGraceTimer() {
 	if (backgroundWakeGraceTimer) {
 		clearTimeout(backgroundWakeGraceTimer);
@@ -860,6 +919,7 @@ function flushDeferredSettlement(shutdownSettlement = false) {
 		return;
 	}
 	deferredSettlement = null;
+	modelStalls.clear();
 	clearBackgroundWakeGraceTimer();
 	clearBackgroundHoldTimer();
 	return enqueueDurableHook(
@@ -885,6 +945,7 @@ function clearTintinwebReconcileTimer() {
 }
 
 function clearBackgroundTracking() {
+	modelStalls.clear();
 	backgroundRuns.clear();
 	for (const id of observedTintinwebIds) {
 		retiredTintinwebIds.add(id);
@@ -931,7 +992,7 @@ function hasTintinwebQueuedRuns() {
 // This is the documented read-only registry surface, not a global running
 // probe. Never scan records or read result/session/prompt/credential content.
 // Missing or broken lookup is unknown, NOT evidence of completion.
-function readTintinwebRecord(id) {
+function readTintinwebRecord(id, includeDescription = false) {
 	if (!observedTintinwebIds.has(id)) {
 		return null;
 	}
@@ -950,6 +1011,7 @@ function readTintinwebRecord(id) {
 			return null;
 		}
 		return {
+			description: includeDescription ? truncate(record.description, 64) : null,
 			status: record.status,
 			pending: TINTINWEB_PENDING_STATUSES.has(record.status),
 			// `isBackground: false` may still be detached RPC work. Only
@@ -1124,6 +1186,7 @@ function subscribeToBackgroundSubagentEvents(pi) {
 	on("subagents:started", (payload) => observeTintinwebEvent("started", payload));
 	on("subagents:completed", (payload) => observeTintinwebEvent("terminal", payload));
 	on("subagents:failed", (payload) => observeTintinwebEvent("terminal", payload));
+	on("pi-dankhole:model-stall", observeModelStall);
 	return () => {
 		active = false;
 		for (const unsubscribe of unsubscribers) {
@@ -1252,6 +1315,7 @@ export default function quarterdeckLifecycle(pi) {
 		if (shuttingDown) return;
 		lastCtx = ctx;
 		activeRunId = randomUUID();
+		foregroundActivity = "Pi is working";
 		lastAssistantSummary = null;
 		lastAssistantFailed = false;
 		currentSessionId = getSessionId(ctx);
@@ -1265,7 +1329,7 @@ export default function quarterdeckLifecycle(pi) {
 			"to_in_progress",
 			{
 				hookEventName: "AgentStart",
-				activityText: "Pi is working",
+				activityText: modelStallText() ?? foregroundActivity,
 			},
 			ctx,
 		);
@@ -1274,6 +1338,7 @@ export default function quarterdeckLifecycle(pi) {
 	pi.on("agent_end", (event, ctx) => {
 		if (shuttingDown) return;
 		lastCtx = ctx;
+		foregroundActivity = "Pi agent loop ended; waiting for settlement";
 		const assistantMessage = lastAssistantMessage(event.messages);
 		lastAssistantFailed = assistantMessage?.stopReason === "error";
 		lastAssistantSummary = lastAssistantFailed
@@ -1283,7 +1348,7 @@ export default function quarterdeckLifecycle(pi) {
 			"activity",
 			{
 				hookEventName: "AgentEnd",
-				activityText: "Pi agent loop ended; waiting for settlement",
+				activityText: modelStallText() ?? foregroundActivity,
 			},
 			ctx,
 		);
@@ -1305,6 +1370,9 @@ export default function quarterdeckLifecycle(pi) {
 		// Interruption/failure must surface immediately even with background
 		// work pending; only a clean settle can be deferred.
 		if (!aborted && !failed && backgroundRuns.size > 0) {
+			for (const [id, stall] of modelStalls) {
+				if (!stall.agentId || !backgroundRuns.has(tintinwebKey(stall.agentId))) modelStalls.delete(id);
+			}
 			const pendingCount = countDisplayableBackgroundRuns();
 			deferredSettlement = { runId: settledRunId, finalMessage, sessionId: currentSessionId,
 				transcriptPath: getSessionFilePath(ctx) };
@@ -1317,7 +1385,7 @@ export default function quarterdeckLifecycle(pi) {
 				"activity",
 				{
 					hookEventName: "AgentSettledBackgroundPending",
-					activityText: describeBackgroundPendingActivity(finalMessage, pendingCount),
+					activityText: modelStallText() ?? describeBackgroundPendingActivity(finalMessage, pendingCount),
 					finalMessage,
 					turnId: settledRunId,
 				},
@@ -1326,6 +1394,7 @@ export default function quarterdeckLifecycle(pi) {
 		}
 		// An abort before the next run's agent_start settles with no active run;
 		// it then ends the run still awaiting a deferred Review.
+		modelStalls.clear();
 		const reviewRunId = settledRunId ?? deferredSettlement?.runId ?? null;
 		deferredSettlement = null;
 		clearBackgroundWakeGraceTimer();
@@ -1371,12 +1440,13 @@ export default function quarterdeckLifecycle(pi) {
 		if (shuttingDown) return;
 		lastCtx = ctx;
 		const toolInput = rememberToolInput(event);
+		foregroundActivity = formatToolActivity("Using", event.toolName, toolInput);
 		const toolInputSummary = summarizeToolInput(event.toolName, toolInput);
 		void emitQuarterdeckHook(
 			"activity",
 			{
 				hookEventName: "ToolExecutionStart",
-				activityText: formatToolActivity("Using", event.toolName, toolInput),
+				activityText: foregroundActivity,
 				toolName: event.toolName,
 				toolInputSummary,
 				toolUseId: getToolCallId(event),
@@ -1394,12 +1464,13 @@ export default function quarterdeckLifecycle(pi) {
 		if (shuttingDown) return;
 		lastCtx = ctx;
 		const toolInput = resolveToolInput(event);
+		foregroundActivity = formatToolActivity(event.isError ? "Failed" : "Completed", event.toolName, toolInput);
 		const toolInputSummary = summarizeToolInput(event.toolName, toolInput);
 		void emitQuarterdeckHook(
 			"activity",
 			{
 				hookEventName: event.isError ? "ToolExecutionFailure" : "ToolExecutionEnd",
-				activityText: formatToolActivity(event.isError ? "Failed" : "Completed", event.toolName, toolInput),
+				activityText: foregroundActivity,
 				toolName: event.toolName,
 				toolInputSummary,
 				toolUseId: getToolCallId(event),

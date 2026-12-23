@@ -160,6 +160,41 @@ async function harness(cursor?: ConversationProgressCursor) {
 }
 
 describe("Pi hook-to-card progress integration", () => {
+	it("keeps model warnings presentation-only through deferred work and rejects them after Review", async () => {
+		const f = await harness();
+		const summary = () => f.store.getSummary("task-1");
+		const warning = { hookEventName: "ModelStalled", activityText: "No model output since 10:00 (worker: Trace)" };
+		const pending = "1 background subagent running";
+		try {
+			await f.hook();
+			await f.hook(warning, "activity");
+			await f.hook(
+				{ hookEventName: "ToolExecutionStart", toolUseId: "other", activityText: "Using bash" },
+				"activity",
+			);
+			expect(summary()).toMatchObject({ state: "running", latestHookActivity: warning });
+			await f.hook({ hookEventName: "session_meta" }, "activity");
+			expect(summary()?.latestHookActivity).toBeNull();
+			await f.hook(
+				{ hookEventName: "AgentSettledBackgroundPending", activityText: pending, finalMessage: "Done" },
+				"activity",
+			);
+			await f.hook(warning, "activity");
+			expect(summary()).toMatchObject({ state: "running", latestHookActivity: warning });
+			await f.hook({ hookEventName: "ModelResumed", activityText: pending }, "activity");
+			expect(summary()).toMatchObject({ state: "running", latestHookActivity: { activityText: pending } });
+			expect(summary()?.completedResponses.at(-1)?.text).toBe("Done");
+			await f.hook({}, "to_review");
+			await f.hook(warning, "activity");
+			expect(summary()).toMatchObject({
+				state: "awaiting_review",
+				latestHookActivity: { hookEventName: "AgentSettled" },
+			});
+		} finally {
+			await f.close();
+		}
+	});
+
 	it("delivers appended assistant text through presentation-only updates while retaining completion history", async () => {
 		const f = await harness();
 		try {

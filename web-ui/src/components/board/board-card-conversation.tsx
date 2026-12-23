@@ -1,6 +1,7 @@
 import {
 	canSendTaskQuickReply,
 	deriveTaskIndicatorState,
+	getRunningPiTaskActivityText,
 	hasTaskSessionEvidence,
 	sessionSummaryMatchesTask,
 	TASK_QUICK_REPLY_MAX_LENGTH,
@@ -211,6 +212,7 @@ export function BoardCardConversation({
 	const indicator = currentSummary && deriveTaskIndicatorState(currentSummary);
 	const progressMessage = indicator?.publicStatus === "running" ? currentSummary?.progressMessage?.trim() : undefined;
 	const response = progressMessage || finalMessage || latest?.text;
+	const activityText = columnId === "in_progress" ? getRunningPiTaskActivityText(currentSummary) : null;
 	const savedPrompt = !currentSummary && Boolean(card.prompt);
 	const reply = !readOnly && replyScope && currentSummary && columnId !== "trash";
 	const inputAction = !readOnly && onOpenTask && indicator?.publicStatus === "needs_input" && (
@@ -241,6 +243,9 @@ export function BoardCardConversation({
 					recessedCardText && "kb-board-card-text-well",
 				)}
 			>
+				{activityText && (
+					<p className="kb-meta-text mt-0 mb-1 wrap-anywhere text-[13px] leading-[1.55]">{activityText}</p>
+				)}
 				{!classic && savedPrompt && <span className="kb-card-meta mb-0.5 block text-[11.5px]">Saved prompt</span>}
 				<BoardResponsePreview
 					text={response || card.prompt || "No response yet. Open the agent to follow its progress."}

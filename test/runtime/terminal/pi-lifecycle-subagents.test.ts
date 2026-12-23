@@ -83,6 +83,121 @@ afterEach(async () => {
 	for (const harness of harnesses.splice(0)) await harness.dispose();
 });
 
+describe("Pi Dankhole model stalls", () => {
+	const channel = "pi-dankhole:model-stall";
+	const main = {
+		version: 1,
+		stallId: "episode-1",
+		scope: "main",
+		state: "stalled",
+		phase: "first_output",
+		silentSince: 880_000,
+		thresholdMs: 120_000,
+	};
+	const worker = {
+		...main,
+		stallId: "episode-2",
+		scope: "worker",
+		agentId: "trace",
+		phase: "streaming",
+		thinking: true,
+	};
+
+	it.each(["recovered", "ended"])("restores foreground activity when a stall is %s", async (state) => {
+		const h = await setup();
+		h.fire("agent_start");
+		h.bus.emit(channel, main);
+		h.bus.emit(channel, { ...main, state });
+		h.bus.emit(channel, { ...main, state });
+		await h.drain();
+		expect(h.hooks()).toEqual(["AgentStart", "ModelStalled", "ModelResumed"]);
+		expect(h.deliveries[1]).toMatchObject({
+			event: "activity",
+			metadata: { turnId: "turn-1", activityText: expect.stringMatching(/^No model output since /) },
+		});
+		expect(h.deliveries[2]?.metadata?.activityText).toBe("Pi is working");
+	});
+
+	it("keeps a worker warning through overlapping stalls and foreground settlement", async () => {
+		const h = await setup();
+		h.fire("agent_start");
+		h.records.set("trace", record("trace", { description: "Trace\n delay" }));
+		started(h, "trace");
+		h.bus.emit(channel, main);
+		h.bus.emit(channel, worker);
+		h.bus.emit(channel, { ...main, state: "recovered" });
+		rootEnd(h);
+		await h.drain();
+		expect(h.deliveries[2]?.metadata?.activityText).toContain("+1 more");
+		for (const request of h.deliveries.slice(3)) {
+			expect(request.metadata?.activityText).toContain("(worker: Trace delay) · may still be thinking");
+		}
+		expect(h.hooks()).not.toContain("ModelResumed");
+		expect(h.deliveries.at(-1)?.metadata?.finalMessage).toBe("Root final answer");
+		h.bus.emit(channel, { ...worker, state: "ended" });
+		await h.drain();
+		expect(h.deliveries.at(-1)?.metadata).toMatchObject({
+			hookEventName: "ModelResumed",
+			activityText: "1 background subagent running · Final: Root final answer",
+		});
+	});
+
+	it("uses the deferred run after settlement, tolerates registry loss and ignores late events in Review", async () => {
+		const h = await setup();
+		h.fire("agent_start");
+		created(h, "trace");
+		rootEnd(h);
+		h.records.delete("trace");
+		h.bus.emit(channel, worker);
+		h.bus.emit(channel, { ...worker, state: "recovered" });
+		await h.drain();
+		expect(h.deliveries.at(-2)?.metadata?.activityText).toContain("worker: trace");
+		expect(h.deliveries.slice(-2).map((d) => d.metadata?.turnId)).toEqual(["turn-1", "turn-1"]);
+		finish(h, "trace");
+		await expectGraceReview(h);
+		h.bus.emit(channel, { ...worker, stallId: "late" });
+		await h.drain();
+		expect(h.hooks().at(-1)).toBe("AgentSettled");
+	});
+
+	it("discards open episodes and fences the old listener on session replacement", async () => {
+		const h = await setup();
+		const stale = h.bus.on.mock.calls.find(([name]) => name === channel)?.[1];
+		h.fire("agent_start");
+		h.bus.emit(channel, main);
+		h.fire("session_start");
+		h.fire("agent_start");
+		stale?.(worker);
+		h.bus.emit(channel, { ...main, state: "ended" });
+		await h.drain();
+		expect(h.hooks()).toEqual(["AgentStart", "ModelStalled", "session_meta", "AgentStart"]);
+		expect(h.deliveries.at(-1)?.metadata?.activityText).toBe("Pi is working");
+	});
+
+	it("rejects malformed payloads and mismatched closures", async () => {
+		const h = await setup();
+		h.fire("agent_start");
+		for (const patch of [
+			{ version: 2 },
+			{ stallId: "" },
+			{ scope: "worker" },
+			{ scope: "other" },
+			{ agentId: "bad" },
+			{ phase: "other" },
+			{ state: "other" },
+			{ thresholdMs: -1 },
+			{ silentSince: NaN },
+			{ thinking: "yes" },
+		])
+			h.bus.emit(channel, { ...main, ...patch });
+		h.bus.emit(channel, null);
+		h.bus.emit(channel, main);
+		h.bus.emit(channel, { ...worker, stallId: main.stallId, state: "ended" });
+		await h.drain();
+		expect(h.hooks()).toEqual(["AgentStart", "ModelStalled"]);
+	});
+});
+
 describe("Pi optional integrations: emitted asset with isolated clock and transport", () => {
 	describe.each([true, false])("plain Pi with bus=%s", (bus) => {
 		it.each([

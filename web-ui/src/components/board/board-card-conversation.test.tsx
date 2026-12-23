@@ -95,6 +95,52 @@ describe("board card conversation", () => {
 		},
 	);
 
+	it.each([false, true])("shows Running Pi status beside the response (classic: %s)", async (classic) => {
+		const pi = createTestTaskSessionSummary({
+			taskId: card.id,
+			agentId: "pi",
+			state: "running",
+			pid: 42,
+			sessionInstanceId: "launch-1",
+			nativeWorkEvidence: createTestTaskNativeWorkEvidence({ provider: "pi", sessionInstanceId: "launch-1" }),
+			progressMessage: "**Current progress**",
+			latestHookActivity: {
+				source: "pi",
+				hookEventName: "ModelStalled",
+				activityText: "No model output since **10:00**.",
+			},
+		});
+		const render = (summary: RuntimeTaskSessionSummary, columnId: "in_progress" | "review" = "in_progress") =>
+			act(async () =>
+				root.render(<BoardCardConversation card={card} columnId={columnId} summary={summary} classic={classic} />),
+			);
+		await render(pi);
+		const warning = preview().previousElementSibling;
+		expect(warning?.tagName).toBe("P");
+		expect(warning?.textContent).toBe("No model output since **10:00**.");
+		expect(warning?.childElementCount).toBe(0);
+		expect(preview().querySelector("strong")?.textContent).toBe("Current progress");
+
+		const backgroundPending = createTestTaskSessionSummary({
+			...pi,
+			progressMessage: null,
+			latestHookActivity: {
+				source: "pi",
+				hookEventName: "ModelResumed",
+				activityText: "2 background subagents running · Final: **Current final**",
+				finalMessage: "**Current final**",
+			},
+		});
+		await render(backgroundPending);
+		expect(preview().previousElementSibling?.textContent).toBe("2 background subagents running");
+		expect(preview().querySelector("strong")?.textContent).toBe("Current final");
+		expect(container.textContent).not.toContain("· Final:");
+
+		await render({ ...backgroundPending, state: "awaiting_review", reviewReason: "hook" }, "review");
+		expect(preview().previousElementSibling).toBeNull();
+		expect(preview().querySelector("strong")?.textContent).toBe("Current final");
+	});
+
 	it.each([undefined, null, "", "   "])(
 		"shows the previous final response directly when running progress is %s",
 		async (progressMessage) => {

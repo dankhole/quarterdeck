@@ -260,6 +260,32 @@ export function deriveTaskIndicatorState(summary: RuntimeTaskSessionSummary): Ru
 	});
 }
 
+/** A Pi hook can carry the same warning until the model produces output again. */
+export function isPiModelStallActivity(activity: RuntimeTaskHookActivity | null): boolean {
+	return activity?.source === "pi" && activity.activityText?.startsWith("No model output since ") === true;
+}
+
+/** Selects display-only Pi status text without using it as evidence of Running. */
+export function getRunningPiTaskActivityText(summary: RuntimeTaskSessionSummary | null | undefined): string | null {
+	if (summary?.agentId !== "pi") return null;
+
+	const activity = summary.latestHookActivity;
+	if (activity?.source !== "pi") return null;
+	const text = activity.activityText?.split(" · Final: ", 1)[0]?.trim();
+	if (!text) return null;
+
+	const hook = activity.hookEventName;
+	const isStall = hook === "ModelStalled" || isPiModelStallActivity(activity);
+	const isBackgroundPending =
+		(hook === "AgentSettledBackgroundPending" || hook === "ModelResumed") &&
+		/^(?:1 background subagent running|\d+ background subagents running|Background subagent work running)\b/u.test(
+			text,
+		);
+	return (isStall || isBackgroundPending) && deriveTaskIndicatorState(summary).publicStatus === "running"
+		? text
+		: null;
+}
+
 /**
  * Returns whether one authoritative mutation newly entered an ordinary
  * review-ready result. Notifications must use this same

@@ -4,8 +4,10 @@ import type { RuntimeTaskSessionSummary } from "../../../src/core";
 import {
 	deriveTaskIndicatorState,
 	didEnterTaskReviewReady,
+	getRunningPiTaskActivityText,
 	getRuntimeSessionWorkColumn,
 	isPermissionActivity,
+	isPiModelStallActivity,
 } from "../../../src/core";
 import {
 	createTestTaskHookActivity,
@@ -48,6 +50,95 @@ describe("isPermissionActivity", () => {
 				source: "codex",
 			}),
 		).toBe(true);
+	});
+});
+
+describe("isPiModelStallActivity", () => {
+	it("recognizes a warning carried by another Pi hook without accepting other sources or embedded text", () => {
+		const activity = createTestTaskHookActivity({
+			source: "pi",
+			hookEventName: "ToolEnd",
+			activityText: "No model output since 10:00. Still waiting for Pi.",
+		});
+		expect(isPiModelStallActivity(activity)).toBe(true);
+		expect(isPiModelStallActivity({ ...activity, source: "claude" })).toBe(false);
+		expect(isPiModelStallActivity({ ...activity, activityText: `Tool result: ${activity.activityText}` })).toBe(
+			false,
+		);
+		expect(isPiModelStallActivity(null)).toBe(false);
+	});
+});
+
+describe("getRunningPiTaskActivityText", () => {
+	const runningPi = makeSummary({
+		state: "running",
+		agentId: "pi",
+		sessionInstanceId: "process-1",
+		pid: 123,
+		nativeWorkEvidence: createTestTaskNativeWorkEvidence({ provider: "pi" }),
+	});
+	const stallText = "No model output since 10:00. Still waiting for Pi.";
+
+	it.each(["ModelStalled", "AgentSettledBackgroundPending", "ToolEnd"])(
+		"shows the stall warning carried by %s",
+		(hookEventName) => {
+			const latestHookActivity = createTestTaskHookActivity({
+				source: "pi",
+				hookEventName,
+				activityText: stallText,
+			});
+			expect(getRunningPiTaskActivityText({ ...runningPi, latestHookActivity })).toBe(stallText);
+		},
+	);
+
+	it.each(["AgentSettledBackgroundPending", "ModelResumed"])(
+		"shows background status, but not duplicated final output, on %s",
+		(hookEventName) => {
+			for (const activityText of [
+				"1 background subagent running",
+				"12 background subagents running",
+				"Background subagent work running",
+			]) {
+				const latestHookActivity = createTestTaskHookActivity({
+					source: "pi",
+					hookEventName,
+					activityText: `${activityText} · Final: Ready for review.`,
+				});
+				expect(getRunningPiTaskActivityText({ ...runningPi, latestHookActivity })).toBe(activityText);
+			}
+		},
+	);
+
+	it.each([
+		["ToolEnd", "1 background subagent running"],
+		["ToolEnd", `Tool message: ${stallText}`],
+		["ModelResumed", "Pi is working"],
+		["AgentSettledBackgroundPending", "Final: 1 background subagent running"],
+		["ModelStalled", ""],
+	])("does not show unrelated or empty text on %s", (hookEventName, activityText) => {
+		const latestHookActivity = createTestTaskHookActivity({ source: "pi", hookEventName, activityText });
+		expect(getRunningPiTaskActivityText({ ...runningPi, latestHookActivity })).toBeNull();
+	});
+
+	it("leaves non-Pi, Review, and unconfirmed Running summaries unchanged", () => {
+		const summary = {
+			...runningPi,
+			latestHookActivity: createTestTaskHookActivity({
+				source: "pi",
+				hookEventName: "ModelStalled",
+				activityText: stallText,
+			}),
+		};
+		expect(getRunningPiTaskActivityText(summary)).toBe(stallText);
+		expect(getRunningPiTaskActivityText({ ...summary, state: "awaiting_review" })).toBeNull();
+		expect(getRunningPiTaskActivityText({ ...summary, nativeWorkEvidence: null })).toBeNull();
+		expect(getRunningPiTaskActivityText({ ...summary, agentId: null })).toBeNull();
+		expect(
+			getRunningPiTaskActivityText({
+				...summary,
+				latestHookActivity: { ...summary.latestHookActivity, source: "claude" },
+			}),
+		).toBeNull();
 	});
 });
 

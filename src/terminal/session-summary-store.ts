@@ -16,7 +16,7 @@ import {
 	type RuntimeTaskProviderHookOrderObservation,
 	type RuntimeTaskSessionSummary,
 } from "../core";
-import { sessionSummaryMatchesTask } from "../core/api/task-indicators";
+import { isPiModelStallActivity, sessionSummaryMatchesTask } from "../core/api/task-indicators";
 import { boundCompletedReply } from "../core/foreground-completion.js";
 import { advanceLocalForegroundInterrupt, compactProviderHookOrderObservations } from "./hook-event-order";
 import { deriveStartupRecoveryPolicy } from "./session-startup-recovery-policy";
@@ -207,6 +207,12 @@ function buildNextHookActivity(
 		typeof activity.toolInputSummary !== "string" &&
 		typeof activity.finalMessage !== "string" &&
 		typeof activity.notificationType !== "string";
+	if (activity.source === "pi" && isPiModelStallActivity(previous)) {
+		// A replaced Pi extension no longer owns its old stall monitor. Tool
+		// notifications, however, can race a worker warning on another channel.
+		if (isSessionIdentityOnly) return null;
+		if (normalizedHookEvent.startsWith("toolexecution")) return previous;
+	}
 	if (isSessionIdentityOnly) {
 		return previous;
 	}
