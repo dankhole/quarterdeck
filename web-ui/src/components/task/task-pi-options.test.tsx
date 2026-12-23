@@ -134,7 +134,7 @@ describe("TaskPiOptions", () => {
 	});
 	it("previews inherited settings without turning them into launch overrides", async () => {
 		query.mockResolvedValue({
-			models: [{ ...models[0], defaultThinkingLevel: "low" }, models[1]],
+			models: [models[0], { ...models[1], defaultThinkingLevel: "low" }, astraCatalogEntry],
 			defaultModel: models[0],
 			defaultThinkingLevel: "high",
 		});
@@ -146,11 +146,11 @@ describe("TaskPiOptions", () => {
 		expect(level()).toBe("Default · high");
 		expect(onChange).not.toHaveBeenCalled();
 		await openMenu("Starting model");
-		await choose("alpha/shared-model");
-		expect(onChange).toHaveBeenLastCalledWith({ model: models[0] });
+		await choose("beta/shared-model");
+		expect(onChange).toHaveBeenLastCalledWith({ model: models[1] });
 		expect(level()).toBe("Default · low");
 		await openMenu("Starting model");
-		await choose("beta/shared-model");
+		await choose("openai/gpt-6.3-astra");
 		expect(level()).toBe("Pi default");
 		await openMenu("Starting model");
 		await choose("Default · alpha/shared-model");
@@ -162,6 +162,33 @@ describe("TaskPiOptions", () => {
 		await openMenu("Thinking level");
 		await choose("Default · high");
 		expect(onChange).toHaveBeenLastCalledWith(undefined);
+	});
+	it("lists each inherited value once unless it is also the explicit choice", async () => {
+		query.mockResolvedValue({
+			models: models.map((model) => ({ ...model, defaultThinkingLevel: "high" })),
+			defaultModel: models[0],
+			defaultThinkingLevel: "high",
+		});
+		const choices = () =>
+			Array.from(
+				document.querySelectorAll('[role="menuitem"], [data-radix-popper-content-wrapper] button'),
+				(item) => item.textContent,
+			);
+		await act(async () => root.render(<Harness key="inherited" onChange={vi.fn()} />));
+		await openMenu("Starting model");
+		expect(choices()).toEqual(["Default · alpha/shared-model", "beta/shared-model"]);
+		await choose("Default");
+		await openMenu("Thinking level");
+		expect(choices()).toContain("Default · high");
+		expect(choices()).not.toContain("high");
+		await choose("Default");
+		await act(async () =>
+			root.render(
+				<Harness key="explicit" onChange={vi.fn()} initial={{ model: models[0], thinkingLevel: "high" }} />,
+			),
+		);
+		expect(document.querySelector('[aria-label="Starting model"]')?.textContent).toBe("alpha/shared-model");
+		expect(document.querySelector('[aria-label="Thinking level"]')?.textContent).toBe("high");
 	});
 	it("does not advertise cached Pi settings as current defaults", async () => {
 		query.mockResolvedValue({

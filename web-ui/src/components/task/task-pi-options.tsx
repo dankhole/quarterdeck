@@ -67,10 +67,18 @@ export function TaskPiOptions({ projectId, value, onValueChange, portalContainer
 	// Display inherited values only after this project's refresh. Never save the preview as an override.
 	const defaults = fresh && fresh !== "error" && !fresh.usingCachedModels && !fresh.unavailableReason ? fresh : null;
 	const defaultModel = defaults?.defaultModel;
+	const defaultModelKey = defaultModel ? `${defaultModel.provider}/${defaultModel.id}` : null;
 	const defaultThinking =
 		defaults && value?.model ? selectedModel?.defaultThinkingLevel : defaults?.defaultThinkingLevel;
 	const modelThinkingLevels = selectedModel?.thinkingLevels;
 	const thinkingLevels = modelThinkingLevels ?? PI_THINKING_LEVELS;
+	// The Default entry already names the inherited value. List it again only when it is the explicit choice.
+	const modelChoices = models
+		.map((model) => `${model.provider}/${model.id}`)
+		.filter((key) => key !== defaultModelKey || key === modelKey);
+	const thinkingChoices = thinkingLevels.filter(
+		(level) => level !== defaultThinking || level === value?.thinkingLevel,
+	);
 	const savedThinkingUnsupported =
 		value?.thinkingLevel !== undefined && modelThinkingLevels?.includes(value.thinkingLevel) === false;
 	const failure =
@@ -89,12 +97,9 @@ export function TaskPiOptions({ projectId, value, onValueChange, portalContainer
 					options={[
 						{
 							value: "",
-							label: defaultModel ? `Default · ${defaultModel.provider}/${defaultModel.id}` : "Pi default",
+							label: defaultModelKey ? `Default · ${defaultModelKey}` : "Pi default",
 						},
-						...models.map((model) => ({
-							value: `${model.provider}/${model.id}`,
-							label: `${model.provider}/${model.id}`,
-						})),
+						...modelChoices.map((key) => ({ value: key, label: key })),
 					]}
 					onSelect={(selected) => {
 						const model = findModel(selected);
@@ -114,7 +119,7 @@ export function TaskPiOptions({ projectId, value, onValueChange, portalContainer
 					value={value?.thinkingLevel ?? ""}
 					options={[
 						{ value: "", label: defaultThinking ? `Default · ${defaultThinking}` : "Pi default" },
-						...thinkingLevels.map((level) => ({ value: level, label: level })),
+						...thinkingChoices.map((level) => ({ value: level, label: level })),
 					]}
 					onSelect={(thinkingLevel) => {
 						const next = runtimePiOptionsSchema.parse({
