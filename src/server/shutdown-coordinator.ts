@@ -38,8 +38,6 @@ export interface RuntimeShutdownCoordinatorDependencies {
 	/** State writers must also enforce this fence at their own mutation boundary. */
 	persistenceAllowed?: () => boolean;
 	skipSessionCleanup?: boolean;
-	/** @deprecated Shutdown never scans unrelated host processes. */
-	skipOrphanProcessCleanup?: boolean;
 	cleanupTimeoutMs?: number;
 }
 

@@ -77,6 +77,6 @@ export async function assertStandaloneBuildIsSafe(checkoutRoot, options = {}) {
 	}
 	if (!affectsOwner) return;
 	throw new Error(
-		`This checkout or npm package slot owns the installed Quarterdeck desktop app. A standalone build, clean, or browser-only link would invalidate its CLI/app pair. Quit Quarterdeck and run npm run link -- --desktop in the intended checkout to rebuild and reinstall both parts, or build in an unrelated worktree. Installed owner: ${owner.packageRoot}.`,
+		`This checkout or npm package slot owns the installed Quarterdeck desktop app. A standalone build or clean would invalidate its CLI/app pair. Quit Quarterdeck and run npm run link in the intended checkout to rebuild and reinstall both parts, or build in an unrelated worktree. Installed owner: ${owner.packageRoot}.`,
 	);
 }

@@ -78,7 +78,7 @@ describe("managed installation source-build guard", () => {
 	it("blocks the recorded owner even when its npm prefix is no longer current", async () => {
 		await writeReceipt();
 		vi.stubEnv("npm_config_prefix", join(root, "different-prefix"));
-		await expect(assertStandaloneBuildIsSafe(checkoutRoot, guardOptions)).rejects.toThrow(/npm run (link|desktop:install)/u);
+		await expect(assertStandaloneBuildIsSafe(checkoutRoot, guardOptions)).rejects.toThrow("npm run link");
 	});
 
 	it("also protects a recorded npm owner", async () => {
@@ -91,10 +91,10 @@ describe("managed installation source-build guard", () => {
 		const alias = join(root, "checkout-alias");
 		await symlink(checkoutRoot, alias, "junction");
 		await writeReceipt();
-		await expect(assertStandaloneBuildIsSafe(alias, guardOptions)).rejects.toThrow(/npm run (link|desktop:install)/u);
+		await expect(assertStandaloneBuildIsSafe(alias, guardOptions)).rejects.toThrow("npm run link");
 		const receipt = JSON.parse(await readFile(receiptPath, "utf8"));
 		await writeReceipt({ owner: { ...receipt.owner, packageRoot: alias } });
-		await expect(assertStandaloneBuildIsSafe(checkoutRoot, guardOptions)).rejects.toThrow(/npm run (link|desktop:install)/u);
+		await expect(assertStandaloneBuildIsSafe(checkoutRoot, guardOptions)).rejects.toThrow("npm run link");
 	});
 
 	it("blocks a recorded package slot that now resolves to this checkout", async () => {
@@ -104,7 +104,7 @@ describe("managed installation source-build guard", () => {
 		await mkdir(dirname(receipt.owner.packageSlot), { recursive: true });
 		await symlink(checkoutRoot, receipt.owner.packageSlot, "junction");
 		await writeReceipt({ owner: { ...receipt.owner, packageRoot: previousCheckout } });
-		await expect(assertStandaloneBuildIsSafe(checkoutRoot, guardOptions)).rejects.toThrow(/npm run (link|desktop:install)/u);
+		await expect(assertStandaloneBuildIsSafe(checkoutRoot, guardOptions)).rejects.toThrow("npm run link");
 	});
 
 	it("recognizes an aliased owner slot even when its package directories are missing", async () => {
@@ -160,7 +160,7 @@ describe("managed installation source-build guard", () => {
 		await writeFile(receiptPath, "{broken");
 		const calls = [];
 		await expect(linkCheckout(checkoutRoot, {
-			desktop: true, platform: "darwin", arch: "arm64", osRelease: "25.0.0",
+			platform: "darwin", arch: "arm64", osRelease: "25.0.0",
 			managedInstallation: guardOptions,
 			runtime: { activeRuntimePids: [], linkedCheckout: null },
 			resolveGlobalPackageLocation: () => ({ packageSlot: join(root, "prefix/lib/node_modules/quarterdeck"), prefix: join(root, "prefix") }),
@@ -179,7 +179,7 @@ describe("managed installation source-build guard", () => {
 		await expect(buildCheckout(checkoutRoot, {
 			managedInstallation: guardOptions,
 			execute: (command, args) => calls.push([command, args]),
-		})).rejects.toThrow(/npm run (link|desktop:install)/u);
+		})).rejects.toThrow("npm run link");
 		expect(calls).toEqual([]);
 		expect(await readFile(join(checkoutRoot, "dist/cli.js"), "utf8")).toBe("installed runtime");
 	});
@@ -257,7 +257,7 @@ describe("managed installation source-build guard", () => {
 			executeNpm: (args) => calls.push(args),
 			buildCheckout: () => calls.push("build"),
 			runtime: { activeRuntimePids: [], linkedCheckout: null },
-		})).rejects.toThrow(/npm run (link|desktop:install)/u);
+		})).rejects.toThrow("npm run link");
 		expect(calls).toEqual([]);
 	});
 
@@ -303,32 +303,4 @@ describe("managed installation source-build guard", () => {
 			expect(await readFile(receiptPath, "utf8")).toBe(originalReceipt);
 		},
 	);
-
-	it("blocks browser relinking before dependency installation or build commands", async () => {
-		await writeReceipt();
-		const calls = [];
-		await expect(linkCheckout(checkoutRoot, {
-			browser: true,
-			managedInstallation: guardOptions,
-			resolveGlobalPackageLocation: () => ({ packageSlot: join(root, "browser-prefix/lib/node_modules/quarterdeck"), prefix: join(root, "browser-prefix") }),
-			executeNpm: (args) => calls.push(args),
-			runtime: { activeRuntimePids: [], linkedCheckout: null },
-		})).rejects.toThrow(/npm run (link|desktop:install)/u);
-		expect(calls).toEqual([]);
-	});
-
-	it("blocks another checkout from browser-only replacement of the installed owner's package slot", async () => {
-		const receipt = await writeReceipt();
-		const otherCheckout = join(root, "other-worktree");
-		await mkdir(otherCheckout);
-		const calls = [];
-		await expect(linkCheckout(otherCheckout, {
-			browser: true,
-			managedInstallation: guardOptions,
-			resolveGlobalPackageLocation: () => ({ packageSlot: receipt.owner.packageSlot, prefix: receipt.owner.prefix }),
-			executeNpm: (args) => calls.push(args),
-			runtime: { activeRuntimePids: [], linkedCheckout: null },
-		})).rejects.toThrow();
-		expect(calls).toEqual([]);
-	});
 });

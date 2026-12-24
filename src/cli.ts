@@ -258,7 +258,7 @@ function createProgram(): Command {
 		.addOption(new Option("--host <ip>", "Internal runtime bind address.").hideHelp())
 		.addOption(new Option("--port <number|auto>", "Internal runtime port.").argParser(parseCliPortValue).hideHelp())
 		.addOption(new Option("--no-native-ui", "Disable host-native UI effects.").hideHelp())
-		.option("--no-update-notifier", "Compatibility option; background update notifications are no longer used.")
+		.addOption(new Option("--no-update-notifier", "Compatibility no-op.").hideHelp())
 		.addOption(new Option("--skip-shutdown-cleanup", "Skip internal runtime shutdown cleanup.").hideHelp())
 		.showHelpAfterError();
 

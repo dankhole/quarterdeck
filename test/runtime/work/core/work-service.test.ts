@@ -2,7 +2,11 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createWorkReviewPolicy, workListItemsResponseSchema } from "../../../../src/core/api/work.js";
+import {
+	createWorkReviewPolicy,
+	workListItemsRequestSchema,
+	workListItemsResponseSchema,
+} from "../../../../src/core/api/work.js";
 import { lockedFileSystem } from "../../../../src/fs/locked-file-system.js";
 import type { IntegrationCredentialBackend } from "../../../../src/integrations/credential-store.js";
 import { WorkReviewCleanupError } from "../../../../src/work/suggestions/review-cleanup-error.js";
@@ -373,7 +377,11 @@ describe("Work runtime core", () => {
 		feed.pull_request.observations = [waiting, observation];
 		await refresh();
 		expect((await list()).items.map((row) => row.kind)).toEqual(["pr_review_requested", "pr_waiting_for_replies"]);
-		expect((await service.listItems({ ...request, prRepository })).items[0]?.id).toBe(first.id);
+		expect(
+			workListItemsRequestSchema.safeParse({ profileId, tab: "pull_requests", filter: "needs_my_review" }).success,
+		).toBe(false);
+		const queueRequest = workListItemsRequestSchema.parse({ ...request, prRepository });
+		expect((await service.listItems(queueRequest)).items.map(({ id }) => id)).toEqual([first.id]);
 		expect(
 			(await service.listItems({ ...request, prRepository: { ...prRepository, hostId: "other" } })).items,
 		).toEqual([]);
@@ -1666,10 +1674,18 @@ describe("Work runtime core", () => {
 			pullRequestLink: { url: "https://git.example.com/bitbucket/projects/TEAM/repos/widgets/pull-requests/12" },
 		});
 		await service.refresh({ profileId, source: "jira" });
-		expect(await service.listItems({ profileId, tab: "jira", jiraBoardId: "team" })).toMatchObject({
+		const jiraRequest = workListItemsRequestSchema.parse({
+			profileId,
+			tab: "jira",
+			jiraBoardId: "team",
+			query: "ABC",
+		});
+		expect((await service.listItems(jiraRequest)).items).toEqual([]);
+		expect(await service.listItems({ ...jiraRequest, query: undefined })).toMatchObject({
 			items: [{ facet: { key: "TEAM-12", boardIds: ["team"], column: "To do" } }],
 			jiraColumns: [{ boardId: "team", columns: ["To do"] }],
 		});
+		expect((await service.listItems({ ...jiraRequest, query: undefined, jiraBoardId: "other" })).items).toEqual([]);
 	});
 
 	it("routes task drafts, sanitizes branches, stores links outside boards, prunes old items, and deletes all credentials/data", async () => {

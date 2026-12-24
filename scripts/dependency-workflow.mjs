@@ -110,14 +110,12 @@ async function runBootstrap() {
 }
 
 /** Linking always installs the paired desktop app; source checks need no global link. */
-export function shouldLinkDesktop(options = {}) {
-	if (options.browser === true || options.desktop === false) throw new Error("Browser-only linking is no longer supported. Run npm run link to install the paired desktop app, or use source development without a global link.");
+export function assertDesktopLinkSupported(options = {}) {
 	const platform = options.platform ?? process.platform;
 	const arch = options.arch ?? process.arch;
 	const osRelease = options.osRelease ?? release();
 	const supported = ["arm64", "x64"].includes(arch) && ((platform === "darwin" && Number.parseInt(osRelease,10)>=22) || (platform === "win32" && Number.parseInt(osRelease,10)>=10));
 	if (!supported) throw new Error("Desktop linking requires macOS 13+ or Windows 10+ on arm64 or x64. Shared source checks remain available without linking.");
-	return true;
 }
 
 export function resolveGlobalPackageLocation() {
@@ -197,12 +195,12 @@ function readLinkedDesktopStatus(checkoutRoot) {
 		if (result.status !== 0) throw new Error(status.message ?? "Desktop status exited unsuccessfully.");
 		return status;
 	} catch (error) {
-		throw new Error("The linked CLI could not verify the completed desktop installation. Rerun npm run link -- --desktop to repair the pair.", { cause: error });
+		throw new Error("The linked CLI could not verify the completed desktop installation. Rerun npm run link to repair the pair.", { cause: error });
 	}
 }
 
 export async function linkCheckout(checkoutRoot, options = {}) {
-	shouldLinkDesktop(options);
+	assertDesktopLinkSupported(options);
 	const executeNpm = options.executeNpm ?? ((args) => runNpm(args, checkoutRoot));
 	// This must precede even the packaging command: dependencies and dist can be in use.
 	await assertLinkedRuntimeIsStopped(checkoutRoot, options.runtime);
@@ -241,29 +239,19 @@ export async function linkCheckout(checkoutRoot, options = {}) {
 		installation?.buildId !== expectedIdentity.buildId || owner?.kind !== "link" ||
 		owner.packageRoot !== resolvedCheckout || owner.packageSlot !== location.packageSlot || owner.prefix !== location.prefix
 	) {
-		throw new Error("The CLI was linked, but its exact desktop pair is not ready or cleanup remains pending. Quit Quarterdeck and rerun npm run link -- --desktop in this checkout to repair the installation.");
+		throw new Error("The CLI was linked, but its exact desktop pair is not ready or cleanup remains pending. Quit Quarterdeck and rerun npm run link in this checkout to repair the installation.");
 	}
 	completed("Installed pair verification");
 	console.log("Linked CLI and desktop app installation completed for this checkout.");
 }
 
 async function main() {
-	const command = process.argv[2];
-	const flags = process.argv.slice(3);
-	if (flags.length > 0 && !(command === "link" && flags.length === 1 && flags[0] === "--desktop")) {
-		throw new Error("Usage: npm run bootstrap | npm run link [-- --desktop]");
+	const [command, ...args] = process.argv.slice(2);
+	if (args.length === 0) {
+		if (command === "bootstrap") return runBootstrap();
+		if (command === "link") return linkCheckout(repoRoot);
 	}
-	if (command === "bootstrap") {
-		await runBootstrap();
-		return;
-	}
-	if (command === "link") {
-		await linkCheckout(repoRoot, {
-			...(flags.includes("--desktop") ? { desktop: true } : {}),
-		});
-		return;
-	}
-	throw new Error("Usage: node scripts/dependency-workflow.mjs <bootstrap|link>");
+	throw new Error("Usage: npm run bootstrap | npm run link (no extra arguments)");
 }
 
 if (resolve(process.argv[1] ?? "") === scriptPath) {

@@ -1296,12 +1296,10 @@ export const workListTabSchema = z.enum([
 ]);
 export type WorkListTab = z.infer<typeof workListTabSchema>;
 
-export const workListItemsRequestSchema = z.object({
+export const workListItemsRequestSchema = z.strictObject({
 	profileId: idSchema,
 	tab: workListTabSchema,
 	query: z.string().max(500).optional(),
-	/** Deprecated free-form filter; prefer prQueue / jiraBoardId. */
-	filter: z.string().max(200).optional(),
 	prQueue: workPullRequestQueueSchema.optional(),
 	prRepository: workTrackedRepositorySchema.pick({ hostId: true, namespace: true, repo: true }).optional(),
 	jiraBoardId: idSchema.optional(),
