@@ -1,5 +1,5 @@
 import type { Dispatch, MutableRefObject, ReactNode, SetStateAction } from "react";
-import { createContext, useContext, useEffect, useMemo } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef } from "react";
 import { updateBrowserSnapshotContext } from "@/diagnostics";
 import { useDocumentVisibility } from "@/hooks/notifications";
 import { buildProjectNotificationProjection } from "@/hooks/notifications/project-notifications";
@@ -33,8 +33,11 @@ export interface ProjectNavigationContextValue {
 	removingProjectId: UseProjectNavigationResult["removingProjectId"];
 	hasNoProjects: UseProjectNavigationResult["hasNoProjects"];
 	isProjectSwitching: UseProjectNavigationResult["isProjectSwitching"];
-	projectSwitchCount: UseProjectNavigationResult["projectSwitchCount"];
+	isReturningToTaskSource: boolean;
+	projectSwitch: UseProjectNavigationResult["projectSwitch"];
 	handleSelectProject: UseProjectNavigationResult["handleSelectProject"];
+	loadTaskDestinationProject: UseProjectNavigationResult["loadTaskDestinationProject"];
+	returnFromTaskDestinationProject: UseProjectNavigationResult["returnFromTaskDestinationProject"];
 	handlePreloadProject: UseProjectNavigationResult["handlePreloadProject"];
 	handleAddProject: UseProjectNavigationResult["handleAddProject"];
 	handleOpenProjectByPath: UseProjectNavigationResult["handleOpenProjectByPath"];
@@ -164,6 +167,16 @@ export function ProjectProvider({
 	setProjectBoardSessions,
 	children,
 }: ProjectProviderProps): ReactNode {
+	// Retarget the sync fence at request time, before a later effect can
+	// mistake an earlier visit to this project for the new switch's state.
+	const resetSyncAtSwitch = useRef<(target: string) => void>(() => {});
+	const startProjectSwitch = useCallback(
+		(target: string | null) => {
+			onProjectSwitchStart();
+			if (target !== null) resetSyncAtSwitch.current(target);
+		},
+		[onProjectSwitchStart],
+	);
 	const {
 		currentProjectId,
 		projects,
@@ -182,8 +195,10 @@ export function ProjectProvider({
 		removingProjectId,
 		hasNoProjects,
 		isProjectSwitching,
-		projectSwitchCount,
+		projectSwitch,
 		handleSelectProject,
+		loadTaskDestinationProject,
+		returnFromTaskDestinationProject,
 		handlePreloadProject,
 		handleAddProject,
 		handleOpenProjectByPath,
@@ -201,7 +216,7 @@ export function ProjectProvider({
 		isAddingManualProject,
 		resetProjectNavigationState,
 	} = useProjectNavigation({
-		onProjectSwitchStart,
+		onProjectSwitchStart: startProjectSwitch,
 		cancelTaskNavigation,
 	});
 
@@ -237,6 +252,12 @@ export function ProjectProvider({
 		projectBoardSessionsRef,
 		setProjectBoardSessions,
 	});
+	resetSyncAtSwitch.current = resetProjectSyncState;
+	const isReturningToTaskSource =
+		!isRuntimeDisconnected &&
+		projectSwitch?.kind === "task-return" &&
+		projectSwitch.projectId === navigationCurrentProjectId &&
+		(projectSwitch.projectId !== currentProjectId || boardProjectId !== currentProjectId);
 	const projectRevision = getAuthoritativeRevision();
 	const currentProject = projects.find((project) => project.id === currentProjectId);
 	const navigationProjectName = projects.find((project) => project.id === navigationCurrentProjectId)?.name;
@@ -261,6 +282,9 @@ export function ProjectProvider({
 
 	const navigationValue = useMemo<ProjectNavigationContextValue>(
 		() => ({
+			loadTaskDestinationProject,
+			returnFromTaskDestinationProject,
+			isReturningToTaskSource,
 			currentProjectId,
 			navigationProjectName,
 			currentProjectAvailability,
@@ -286,10 +310,13 @@ export function ProjectProvider({
 			isManualProjectPathDialogOpen,
 			isAddingManualProject,
 			resetProjectNavigationState,
-			projectSwitchCount,
+			projectSwitch,
 		}),
 		[
-			projectSwitchCount,
+			projectSwitch,
+			loadTaskDestinationProject,
+			returnFromTaskDestinationProject,
+			isReturningToTaskSource,
 			currentProjectId,
 			navigationProjectName,
 			currentProjectAvailability,

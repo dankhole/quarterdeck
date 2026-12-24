@@ -65,6 +65,8 @@ Lifecycle `create_and_start` tolerates bounded bursts of unrelated revision adva
 
 This makes task creation resilient without weakening identity protection or adding browser retries.
 
+The submitting window can show an Activity **Starting…** row after a lifecycle receipt and its authoritative board state confirm the exact created card. A submitted command, an operation reservation, or a browser-optimistic card alone cannot admit that row. A matching session projection takes precedence; a failed or unconfirmed start does not leave a durable placeholder or change session indicators.
+
 ### Trash
 
 Trash affects only the selected task. Legacy board dependencies and pending linked-task plans are ignored on load; Trash never starts another task. Restore returns the card and retained workspace to Review before reopening an exact saved chat. The restore operation’s launch receipt prevents duplicate launches after a lost response. An agent launch failure does not undo a successful workspace restore.

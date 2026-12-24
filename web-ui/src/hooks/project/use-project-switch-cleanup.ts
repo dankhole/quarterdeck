@@ -8,6 +8,7 @@ interface UseProjectSwitchCleanupInput {
 	isProjectUnavailable?: boolean;
 	navigationCurrentProjectId: string | null;
 	isProjectSwitching: boolean;
+	requestedSwitchProjectId?: string | null;
 	resetTaskEditorWorkflow: () => void;
 	setIsClearTrashDialogOpen: (open: boolean) => void;
 	resetGitActionState: () => void;
@@ -26,6 +27,7 @@ export function useProjectSwitchCleanup({
 	isProjectUnavailable = false,
 	navigationCurrentProjectId,
 	isProjectSwitching,
+	requestedSwitchProjectId,
 	resetTaskEditorWorkflow,
 	setIsClearTrashDialogOpen,
 	resetGitActionState,
@@ -65,14 +67,12 @@ export function useProjectSwitchCleanup({
 		setProjectMetadataScope(navigationCurrentProjectId);
 	}, [navigationCurrentProjectId]);
 
-	// Reset project sync state when switching projects — pass the target project
-	// so the board cache can restore its data immediately (stale-while-revalidate).
+	// The project-selection action already retargeted sync. Handle only a
+	// runtime redirect (for example, the requested project was removed).
 	useEffect(() => {
-		if (!isProjectSwitching) {
-			return;
-		}
+		if (!isProjectSwitching || navigationCurrentProjectId === requestedSwitchProjectId) return;
 		resetProjectSyncState(navigationCurrentProjectId);
-	}, [isProjectSwitching, navigationCurrentProjectId, resetProjectSyncState]);
+	}, [isProjectSwitching, navigationCurrentProjectId, requestedSwitchProjectId, resetProjectSyncState]);
 
 	// Reset task editor state when switching projects.
 	const previousSwitchingRef = useRef({ active: false, target: navigationCurrentProjectId });

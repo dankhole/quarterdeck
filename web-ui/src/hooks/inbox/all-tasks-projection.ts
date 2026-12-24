@@ -3,6 +3,7 @@ import {
 	getWaitingSubagentInteraction,
 	sessionSummaryMatchesTask,
 } from "@runtime-contract";
+import type { StartingActivityTask } from "@/hooks/inbox/starting-activity-store";
 import { createProjectTaskNotificationKey } from "@/hooks/notifications/project-notifications";
 import {
 	indexNotificationCardsFromBoard,
@@ -26,7 +27,7 @@ import {
 
 export type AllTasksColumnId = Exclude<RuntimeNotificationTaskCard["columnId"], "trash">;
 
-export interface AllTasksEntry {
+interface AllTasksEntryIdentity {
 	key: string;
 	projectId: string;
 	projectName: string;
@@ -38,26 +39,43 @@ export interface AllTasksEntry {
 	useWorktree?: boolean;
 	title: string;
 	agentId: RuntimeAgentId | null;
-	visual: TaskStatusVisual;
 	statusLabel: string;
 	waitingSince: number;
+}
+
+export interface AllTasksSessionEntry extends AllTasksEntryIdentity {
+	visual: TaskStatusVisual;
 	/** Identity of the agent turn; null for statuses other than Ready for review. */
 	reviewMarker: string | null;
 	unread: boolean;
 }
 
+export interface AllTasksStartingEntry extends AllTasksEntryIdentity {
+	visual: "starting";
+	reviewMarker: null;
+	unread: false;
+}
+
+export type AllTasksEntry = AllTasksSessionEntry | AllTasksStartingEntry;
+
 export interface AllTasksProjectionInput {
 	notificationProjects: RuntimeProjectNotificationStateMap;
 	projects: readonly Pick<RuntimeProjectSummary, "id" | "name" | "displayName" | "availability">[];
 	/** Present only when the displayed board belongs to this exact project. */
-	currentBoard: { projectId: string; board: BoardData } | null;
+	currentBoard: {
+		projectId: string;
+		board: BoardData;
+		revision: number | null;
+		sessions?: Readonly<Record<string, RuntimeTaskSessionSummary>>;
+	} | null;
+	startingTasks?: readonly StartingActivityTask[];
 	seenReviews: Readonly<Record<string, RuntimeInboxSeenReview>>;
 }
 
 export type UnreadReviewsByProject = ReadonlyMap<string, ReadonlyMap<string, number>>;
 
 export interface AllTasksProjection {
-	columns: Readonly<Record<AllTasksColumnId, readonly AllTasksEntry[]>>;
+	columns: { readonly in_progress: readonly AllTasksEntry[]; readonly review: readonly AllTasksSessionEntry[] };
 	/** Latest unseen review, keyed by project and task ID with its creation identity. */
 	unreadReviewsByProject: UnreadReviewsByProject;
 	/** Needs input + Failed + unread Ready for review. */
@@ -65,8 +83,8 @@ export interface AllTasksProjection {
 	unreadReviewCount: number;
 	hasUrgent: boolean;
 	/** Oldest input request first, independently of board column. */
-	waitingEntries: readonly AllTasksEntry[];
-	nextWaitingEntry: AllTasksEntry | null;
+	waitingEntries: readonly AllTasksSessionEntry[];
+	nextWaitingEntry: AllTasksSessionEntry | null;
 }
 
 function entryTiming(
@@ -112,11 +130,16 @@ export function projectAllTasks({
 	notificationProjects,
 	projects,
 	currentBoard,
+	startingTasks = [],
 	seenReviews,
 }: AllTasksProjectionInput): AllTasksProjection {
-	const columns: Record<AllTasksColumnId, AllTasksEntry[]> = { in_progress: [], review: [] };
+	const columns: { in_progress: AllTasksEntry[]; review: AllTasksSessionEntry[] } = { in_progress: [], review: [] };
 	const liveCards = currentBoard ? indexNotificationCardsFromBoard(currentBoard.board) : null;
-	const waitingEntries: AllTasksEntry[] = [];
+	const waitingEntries: AllTasksSessionEntry[] = [];
+	const includedKeys = new Set<string>();
+	const startingByKey = new Map(
+		startingTasks.map((task) => [createProjectTaskNotificationKey(task.projectId, task.taskId), task]),
+	);
 	const unreadReviewsByProject = new Map<string, Map<string, number>>();
 	let urgentCount = 0;
 	let unreadReviewCount = 0;
@@ -128,22 +151,20 @@ export function projectAllTasks({
 		for (const card of Object.values(cards)) {
 			if (card.columnId === "trash") continue;
 			const sessions = bucket?.sessions;
-			const candidate = sessions && Object.hasOwn(sessions, card.taskId) ? sessions[card.taskId] : undefined;
-			const summary =
-				candidate && sessionSummaryMatchesTask({ id: card.taskId, createdAt: card.createdAt }, candidate)
-					? candidate
-					: null;
-			// Activity shows only tasks with an agent session. Keep the card as the projection root so the
-			// inclusion rule can expand independently if session-less card data becomes available.
-			if (!summary) continue;
+			const summary = sessions && Object.hasOwn(sessions, card.taskId) ? sessions[card.taskId] : undefined;
+			// Ordinary Activity requires a matching agent session. For a newly accepted launch,
+			// only explicit creation identity can prove a canonical handoff, not legacy timing.
+			if (!summary || !sessionSummaryMatchesTask({ id: card.taskId, createdAt: card.createdAt }, summary)) continue;
+			const key = createProjectTaskNotificationKey(project.id, card.taskId);
+			const starting = startingByKey.get(key);
+			if (starting?.taskCreatedAt === card.createdAt && summary.taskCreatedAt !== card.createdAt) continue;
 
 			const { visual, label: statusLabel } = presentTaskStatus(summary);
 			const { waitingSince, reviewMarker } = entryTiming(visual, summary, card.createdAt);
-			const key = createProjectTaskNotificationKey(project.id, card.taskId);
 			const seen = seenReviews[key];
 			const unread =
 				reviewMarker !== null && (seen?.taskCreatedAt !== card.createdAt || seen.marker !== reviewMarker);
-			const entry: AllTasksEntry = {
+			const entry: AllTasksSessionEntry = {
 				key,
 				projectId: project.id,
 				projectName: project.displayName ?? project.name,
@@ -154,7 +175,7 @@ export function projectAllTasks({
 				pinned: card.pinned,
 				useWorktree: card.useWorktree,
 				title: card.title?.trim() || truncateTaskPromptLabel(card.promptPreview) || "Untitled task",
-				agentId: summary?.agentId ?? null,
+				agentId: summary.agentId ?? null,
 				visual,
 				statusLabel,
 				waitingSince,
@@ -163,6 +184,7 @@ export function projectAllTasks({
 			};
 			const column = getRuntimeSessionWorkColumn(summary) ?? card.columnId;
 			columns[column].push(entry);
+			includedKeys.add(key);
 			if (visual === "needs_input") waitingEntries.push(entry);
 			if (visual === "needs_input" || visual === "failed") urgentCount++;
 			if (unread) {
@@ -175,6 +197,48 @@ export function projectAllTasks({
 				unreadReviewCount++;
 			}
 		}
+	}
+
+	for (const [key, task] of startingByKey) {
+		const { projectId, taskId, taskCreatedAt } = task;
+		const project = projects.find((candidate) => candidate.id === projectId);
+		if (!project || project.availability?.status === "unavailable" || includedKeys.has(key)) continue;
+
+		const current = currentBoard?.projectId === projectId ? currentBoard : null;
+		const bucket = Object.hasOwn(notificationProjects, projectId) ? notificationProjects[projectId] : undefined;
+		const cards = current ? liveCards : bucket?.cards;
+		const card = cards && Object.hasOwn(cards, taskId) ? cards[taskId] : undefined;
+		if (card && (card.taskId !== taskId || card.createdAt !== taskCreatedAt || card.columnId === "trash")) continue;
+		// Board state can show a session-backed Review move before Activity receives its
+		// own notification. Bridge that gap without treating a real withdrawal as pending.
+		if (
+			current?.revision != null &&
+			current.revision >= task.acceptedBoardRevision &&
+			card?.columnId !== "in_progress"
+		) {
+			const session = current.sessions?.[taskId];
+			if (!card || session?.taskId !== taskId || session.taskCreatedAt !== taskCreatedAt) continue;
+		}
+
+		columns.in_progress.push({
+			key,
+			projectId,
+			projectName: project.displayName ?? project.name,
+			projectUnavailable: false,
+			taskId,
+			taskCreatedAt,
+			colorIndex: card?.colorIndex,
+			pinned: card?.pinned,
+			useWorktree: card?.useWorktree ?? task.useWorktree,
+			title: card?.title?.trim() || task.title,
+			agentId: task.agentId,
+			visual: "starting",
+			statusLabel: "Starting…",
+			waitingSince: taskCreatedAt,
+			reviewMarker: null,
+			unread: false,
+		});
+		includedKeys.add(key);
 	}
 
 	// Next Waiting Agent serves the oldest outstanding request, regardless of display order.

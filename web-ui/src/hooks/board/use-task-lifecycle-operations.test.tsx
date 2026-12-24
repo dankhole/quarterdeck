@@ -1,3 +1,4 @@
+import { applyProjectBoardCommands as reduceBoardCommands } from "@runtime-board-commands";
 import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
@@ -14,10 +15,16 @@ import {
 	setCachedFileEditorTabs,
 } from "@/hooks/git/file-editor-cache";
 import { createFileEditorTab } from "@/hooks/git/file-editor-workspace";
+import {
+	reconcileStartingActivityTasks,
+	type StartingActivityTask,
+	useStartingActivityTasks,
+} from "@/hooks/inbox/starting-activity-store";
 import { subscribeRuntimeConfigInvalidation } from "@/runtime/runtime-config-invalidation";
+import { indexNotificationCardsFromBoard } from "@/runtime/runtime-notification-projects";
 import type { RuntimeTaskLifecycleResult } from "@/runtime/types";
-import { createTestProjectStateResponse } from "@/test-utils/task-session-factory";
-import { AUTHORITATIVE_REVISION_WAIT_TIMEOUT_MS } from "./task-lifecycle-operations";
+import { createTestProjectStateResponse, createTestTaskSessionSummary } from "@/test-utils/task-session-factory";
+import { AUTHORITATIVE_REVISION_WAIT_TIMEOUT_MS, type TaskLifecycleCommandDraft } from "./task-lifecycle-operations";
 
 const executeTaskLifecycleMutateMock = vi.hoisted(() => vi.fn());
 const getTaskLifecycleOperationQueryMock = vi.hoisted(() => vi.fn());
@@ -25,6 +32,11 @@ const getRuntimeTrpcClientProjectMock = vi.hoisted(() => vi.fn());
 const notifyErrorMock = vi.hoisted(() => vi.fn());
 const showAppToastMock = vi.hoisted(() => vi.fn());
 const resolveTaskStartGeometryMock = vi.hoisted(() => vi.fn());
+const runtimeConnection = vi.hoisted(() => ({ isRuntimeDisconnected: false }));
+
+vi.mock("@/providers/project-provider", () => ({
+	useProjectNavigationContext: () => runtimeConnection,
+}));
 
 vi.mock("@/runtime/trpc-client", () => ({
 	getRuntimeTrpcClient: (projectId: string) => {
@@ -50,6 +62,7 @@ vi.mock("@/hooks/board/task-session-geometry", () => ({
 interface HookSnapshot {
 	executeTaskLifecycle: ReturnType<typeof useTaskLifecycleOperations>["executeTaskLifecycle"];
 	pendingTaskLifecycleById: Record<string, PendingTaskLifecycleOperation>;
+	startingTasks: readonly StartingActivityTask[];
 }
 
 function HookHarness({
@@ -74,7 +87,8 @@ function HookHarness({
 		applyLifecycleProjectState,
 		refreshProjectState,
 	});
-	useEffect(() => onSnapshot(result), [onSnapshot, result]);
+	const startingTasks = useStartingActivityTasks();
+	useEffect(() => onSnapshot({ ...result, startingTasks }), [onSnapshot, result, startingTasks]);
 	return null;
 }
 
@@ -122,6 +136,65 @@ function createDeferred<T>(): {
 	return { promise, resolve: resolvePromise, reject: rejectPromise };
 }
 
+const createDraft = {
+	kind: "create_and_start",
+	startedAt: 1,
+	task: { taskId: "task-1", createdAt: 1, prompt: "Fix the tests", baseRef: "main", agentId: "pi", useWorktree: true },
+} satisfies TaskLifecycleCommandDraft;
+
+function acceptedStartReceipt(operationId: string): RuntimeTaskLifecycleResult {
+	const result = createResult();
+	return {
+		ok: false,
+		operation: {
+			...result.operation,
+			kind: "create_and_start",
+			operationId,
+			launchOperationId: operationId,
+			status: "pending",
+			phase: "ensuring_worktree",
+			acceptedBoardRevision: 9,
+			outcomeCode: null,
+			completedAt: null,
+		},
+		state: {
+			...result.state,
+			revision: 9,
+			board: reduceBoardCommands(result.state.board, [
+				{ ...createDraft.task, kind: "create_task", columnId: "in_progress" },
+			]).board,
+		},
+		summary: null,
+	};
+}
+
+function completedStartReceipt(accepted: RuntimeTaskLifecycleResult): RuntimeTaskLifecycleResult {
+	return {
+		...accepted,
+		ok: true,
+		operation: {
+			...accepted.operation,
+			status: "completed",
+			phase: "finished",
+			outcomeCode: "completed",
+			completedAt: 11,
+		},
+		summary: createTestTaskSessionSummary({
+			taskCreatedAt: createDraft.task.createdAt,
+			launchOperationId: accepted.operation.operationId,
+			agentId: "pi",
+			startedAt: 10,
+		}),
+	};
+}
+
+const activityProjection = {
+	projects: [{ id: "project-1" }],
+	isRuntimeDisconnected: false,
+	notificationProjects: {},
+	hasVisibleSession: () => false,
+};
+
 describe("useTaskLifecycleOperations", () => {
 	let container: HTMLDivElement;
 	let root: Root;
@@ -133,6 +206,8 @@ describe("useTaskLifecycleOperations", () => {
 	let refreshProjectState: Mock<() => Promise<void>>;
 
 	beforeEach(async () => {
+		runtimeConnection.isRuntimeDisconnected = false;
+		reconcileStartingActivityTasks(activityProjection);
 		clearCachedFileEditorTabs();
 		executeTaskLifecycleMutateMock.mockReset();
 		getTaskLifecycleOperationQueryMock.mockReset();
@@ -170,6 +245,7 @@ describe("useTaskLifecycleOperations", () => {
 	afterEach(() => {
 		clearCachedFileEditorTabs();
 		act(() => root.unmount());
+		reconcileStartingActivityTasks({ ...activityProjection, isRuntimeDisconnected: true });
 		container.remove();
 		if (previousActEnvironment === undefined) {
 			delete (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
@@ -345,6 +421,161 @@ describe("useTaskLifecycleOperations", () => {
 		expect(notifyErrorMock).not.toHaveBeenCalled();
 	});
 
+	async function beginCreateAndStart() {
+		const deferred = createDeferred<RuntimeTaskLifecycleResult>();
+		executeTaskLifecycleMutateMock.mockReturnValue(deferred.promise);
+		let pending: Promise<RuntimeTaskLifecycleResult | null> | undefined;
+		await act(async () => {
+			pending = requireSnapshot(latestSnapshot).executeTaskLifecycle(createDraft);
+		});
+		const operationId =
+			requireSnapshot(latestSnapshot).pendingTaskLifecycleById[createDraft.task.taskId]?.operationId;
+		if (!operationId) throw new Error("Expected a pending Create and Start operation.");
+		return { deferred, pending, accepted: acceptedStartReceipt(operationId) };
+	}
+
+	it("shows Starting only from the exact accepted board move and preserves it until the matching projection", async () => {
+		vi.useFakeTimers();
+		try {
+			const { deferred, pending, accepted } = await beginCreateAndStart();
+			const empty = requireSnapshot(latestSnapshot).startingTasks;
+			expect(empty).toEqual([]);
+			getTaskLifecycleOperationQueryMock
+				.mockResolvedValueOnce({
+					...accepted,
+					operation: { ...accepted.operation, phase: "board_transition", acceptedBoardRevision: null },
+				})
+				.mockResolvedValueOnce({
+					...accepted,
+					operation: { ...accepted.operation, projectId: "another-project" },
+				})
+				.mockResolvedValueOnce({ ...accepted, state: { ...accepted.state, revision: 8 } })
+				.mockResolvedValue(accepted);
+			await act(async () => vi.advanceTimersByTimeAsync(4000));
+			expect(getTaskLifecycleOperationQueryMock).toHaveBeenCalledTimes(3);
+			expect(requireSnapshot(latestSnapshot).startingTasks).toBe(empty);
+			await act(async () => vi.advanceTimersByTimeAsync(1000));
+			expect(getTaskLifecycleOperationQueryMock).toHaveBeenCalledTimes(4);
+			expect(getTaskLifecycleOperationQueryMock).toHaveBeenLastCalledWith(
+				{ operationId: accepted.operation.operationId },
+				{ signal: expect.any(AbortSignal) },
+			);
+			const starting = requireSnapshot(latestSnapshot).startingTasks;
+			expect(starting).toEqual([
+				{
+					projectId: "project-1",
+					taskId: "task-1",
+					taskCreatedAt: 1,
+					operationId: accepted.operation.operationId,
+					acceptedBoardRevision: 9,
+					title: "Fix the tests",
+					agentId: "pi",
+					useWorktree: true,
+				},
+			]);
+			const completed = completedStartReceipt(accepted);
+			await act(async () => {
+				deferred.resolve(completed);
+				await pending;
+			});
+			expect(requireSnapshot(latestSnapshot).startingTasks).toBe(starting);
+			if (!completed.summary) throw new Error("Expected a launched session.");
+			const sessions = { "task-1": completed.summary };
+			const cards = indexNotificationCardsFromBoard(accepted.state.board);
+			act(() => {
+				reconcileStartingActivityTasks({
+					...activityProjection,
+					notificationProjects: { "project-1": { cards, sessions } },
+					hasVisibleSession: () => true,
+				});
+			});
+			expect(requireSnapshot(latestSnapshot).startingTasks).toBe(empty);
+			expect(applyLifecycleProjectState).toHaveBeenCalledExactlyOnceWith(completed.state);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it.each(["compensation", "disconnect", "session before receipt"] as const)(
+		"does not resurrect Starting after %s",
+		async (scenario) => {
+			vi.useFakeTimers();
+			try {
+				const { deferred, pending, accepted } = await beginCreateAndStart();
+				const completed = completedStartReceipt(accepted);
+				if (!completed.summary) throw new Error("Expected a launched session.");
+				if (scenario === "session before receipt") {
+					act(() => {
+						reconcileStartingActivityTasks({
+							...activityProjection,
+							notificationProjects: { "project-1": { sessions: { "task-1": completed.summary! } } },
+							hasVisibleSession: () => true,
+						});
+					});
+				}
+				getTaskLifecycleOperationQueryMock.mockResolvedValue(accepted);
+				await act(async () => vi.advanceTimersByTimeAsync(1000));
+				expect(requireSnapshot(latestSnapshot).startingTasks).toHaveLength(
+					scenario === "session before receipt" ? 0 : 1,
+				);
+				if (scenario === "disconnect") {
+					act(() => {
+						reconcileStartingActivityTasks({ ...activityProjection, isRuntimeDisconnected: true });
+						reconcileStartingActivityTasks(activityProjection);
+					});
+				} else if (scenario === "compensation") {
+					getTaskLifecycleOperationQueryMock.mockResolvedValueOnce({
+						...accepted,
+						operation: { ...accepted.operation, phase: "compensating" },
+					});
+					await act(async () => vi.advanceTimersByTimeAsync(1000));
+				}
+				// A delayed receipt or completion from the retired action cannot bring the row back.
+				await act(async () => vi.advanceTimersByTimeAsync(1000));
+				expect(requireSnapshot(latestSnapshot).startingTasks).toEqual([]);
+				await act(async () => {
+					deferred.resolve(completed);
+					await pending;
+				});
+				expect(requireSnapshot(latestSnapshot).startingTasks).toEqual([]);
+			} finally {
+				vi.useRealTimers();
+			}
+		},
+	);
+
+	it("expires a verified launch if its notification never arrives", async () => {
+		vi.useFakeTimers();
+		try {
+			const { deferred, pending, accepted } = await beginCreateAndStart();
+			await act(async () => {
+				deferred.resolve(completedStartReceipt(accepted));
+				await pending;
+			});
+			expect(requireSnapshot(latestSnapshot).startingTasks).toHaveLength(1);
+			await act(async () => vi.advanceTimersByTimeAsync(5000));
+			expect(requireSnapshot(latestSnapshot).startingTasks).toEqual([]);
+			expect(getTaskLifecycleOperationQueryMock).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("treats a recovered pending Create and Start receipt as unconfirmed after lost responses", async () => {
+		executeTaskLifecycleMutateMock.mockRejectedValue(new Error("connection closed"));
+		getTaskLifecycleOperationQueryMock.mockImplementation(async ({ operationId }) =>
+			acceptedStartReceipt(operationId),
+		);
+		await act(async () => {
+			await requireSnapshot(latestSnapshot).executeTaskLifecycle(createDraft);
+		});
+		expect(requireSnapshot(latestSnapshot).startingTasks).toEqual([]);
+		expect(executeTaskLifecycleMutateMock).toHaveBeenCalledTimes(2);
+		expect(refreshProjectState).toHaveBeenCalledOnce();
+		expect(applyLifecycleProjectState).not.toHaveBeenCalled();
+		expect(notifyErrorMock).toHaveBeenCalledWith("Could not confirm the task action: connection closed", undefined);
+	});
+
 	it.each([
 		["start", "Worktree ready. Agent started."],
 		["restore", "Worktree ready. Task restored to Review."],
@@ -385,6 +616,133 @@ describe("useTaskLifecycleOperations", () => {
 			});
 			expect(showAppToastMock).toHaveBeenLastCalledWith({ intent: "success", message }, operationId);
 			expect(requireSnapshot(latestSnapshot).pendingTaskLifecycleById).toEqual({});
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it.each(["handoff", "disconnect", "unmount", "expiry"] as const)(
+		"aborts an in-flight advisory read on %s without aborting the mutation",
+		async (reason) => {
+			vi.useFakeTimers();
+			try {
+				const lookup = createDeferred<RuntimeTaskLifecycleResult>();
+				getTaskLifecycleOperationQueryMock.mockReturnValue(lookup.promise);
+				const { deferred, pending, accepted } = await beginCreateAndStart();
+				const completed = completedStartReceipt(accepted);
+				if (!completed.summary) throw new Error("Expected a launched session.");
+				const sessions = { "task-1": completed.summary };
+				await act(async () => vi.advanceTimersByTimeAsync(50_000));
+				expect(getTaskLifecycleOperationQueryMock).toHaveBeenCalledTimes(1);
+				const signal = getTaskLifecycleOperationQueryMock.mock.calls[0]?.[1]?.signal;
+				expect(signal?.aborted).toBe(false);
+				if (reason === "disconnect") {
+					runtimeConnection.isRuntimeDisconnected = true;
+					await act(async () => {
+						root.render(
+							<HookHarness
+								flushBoardCommands={flushBoardCommands}
+								getAuthoritativeRevision={getAuthoritativeRevision}
+								applyLifecycleProjectState={applyLifecycleProjectState}
+								refreshProjectState={refreshProjectState}
+								onSnapshot={(value) => {
+									latestSnapshot = value;
+								}}
+							/>,
+						);
+					});
+				} else if (reason === "handoff") {
+					act(() =>
+						reconcileStartingActivityTasks({
+							...activityProjection,
+							notificationProjects: { "project-1": { sessions } },
+							hasVisibleSession: () => true,
+						}),
+					);
+				} else if (reason === "unmount") {
+					act(() => root.render(null));
+				} else {
+					await act(async () => vi.advanceTimersByTimeAsync(15 * 60_000));
+				}
+				expect(signal?.aborted).toBe(true);
+				await act(async () => {
+					lookup.resolve({ ...accepted, operation: { ...accepted.operation, phase: "running_setup" } });
+					await vi.advanceTimersByTimeAsync(60_000);
+				});
+				expect(getTaskLifecycleOperationQueryMock).toHaveBeenCalledTimes(1);
+				expect(showAppToastMock).not.toHaveBeenCalled();
+				expect(applyLifecycleProjectState).not.toHaveBeenCalled();
+				await act(async () => {
+					deferred.resolve(completed);
+					await pending;
+				});
+				expect(executeTaskLifecycleMutateMock).toHaveBeenCalledTimes(1);
+				expect(applyLifecycleProjectState).toHaveBeenCalledExactlyOnceWith(completed.state);
+			} finally {
+				vi.useRealTimers();
+			}
+		},
+	);
+
+	it("aborts advisory Start progress before the existing recovery lookup", async () => {
+		vi.useFakeTimers();
+		try {
+			const mutation = createDeferred<RuntimeTaskLifecycleResult>();
+			const advisory = createDeferred<RuntimeTaskLifecycleResult>();
+			executeTaskLifecycleMutateMock
+				.mockReturnValueOnce(mutation.promise)
+				.mockRejectedValueOnce(new Error("Still offline"));
+			getTaskLifecycleOperationQueryMock.mockReturnValueOnce(advisory.promise).mockResolvedValueOnce(createResult());
+			let pending: Promise<RuntimeTaskLifecycleResult | null> | undefined;
+			await act(async () => {
+				pending = requireSnapshot(latestSnapshot).executeTaskLifecycle({
+					kind: "start",
+					taskId: "task-1",
+					taskCreatedAt: 1,
+				});
+			});
+			await act(async () => vi.advanceTimersByTimeAsync(1000));
+			const first = getTaskLifecycleOperationQueryMock.mock.calls[0];
+			const signal = first?.[1]?.signal;
+			expect(signal?.aborted).toBe(false);
+			await act(async () => {
+				mutation.reject(new Error("Lost response"));
+				await pending;
+			});
+			expect(signal?.aborted).toBe(true);
+			expect(getTaskLifecycleOperationQueryMock).toHaveBeenLastCalledWith(first?.[0]);
+			expect(getTaskLifecycleOperationQueryMock).toHaveBeenCalledTimes(2);
+			expect(executeTaskLifecycleMutateMock).toHaveBeenCalledTimes(2);
+			expect(applyLifecycleProjectState).toHaveBeenCalledExactlyOnceWith(createResult().state);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("backs off repeated setup reads while retaining progress and terminal feedback", async () => {
+		vi.useFakeTimers();
+		try {
+			const { deferred, pending, accepted } = await beginCreateAndStart();
+			getTaskLifecycleOperationQueryMock.mockResolvedValue({
+				...accepted,
+				operation: { ...accepted.operation, phase: "running_setup" },
+			});
+			await act(async () => vi.advanceTimersByTimeAsync(30_000));
+			expect(getTaskLifecycleOperationQueryMock).toHaveBeenCalledTimes(6);
+			expect(requireSnapshot(latestSnapshot).pendingTaskLifecycleById["task-1"]?.label).toBe(
+				"Running worktree setup script",
+			);
+			const completed = completedStartReceipt(accepted);
+			await act(async () => {
+				deferred.resolve(completed);
+				await pending;
+				await vi.advanceTimersByTimeAsync(60_000);
+			});
+			expect(getTaskLifecycleOperationQueryMock).toHaveBeenCalledTimes(6);
+			expect(showAppToastMock).toHaveBeenLastCalledWith(
+				{ intent: "success", message: "Worktree ready. Agent started." },
+				accepted.operation.operationId,
+			);
 		} finally {
 			vi.useRealTimers();
 		}

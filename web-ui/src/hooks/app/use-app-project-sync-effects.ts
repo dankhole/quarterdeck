@@ -11,6 +11,7 @@ interface UseAppProjectSyncEffectsInput {
 	navigationCurrentProjectId: string | null;
 	hasNoProjects: boolean;
 	isProjectSwitching: boolean;
+	requestedSwitchProjectId?: string | null;
 	projectMetadata: ProjectRuntimeStreamContextValue["projectMetadata"];
 	selectedCard: CardSelection | null;
 	isHomeTerminalOpen: boolean;
@@ -30,6 +31,7 @@ export function useAppProjectSyncEffects({
 	navigationCurrentProjectId,
 	hasNoProjects,
 	isProjectSwitching,
+	requestedSwitchProjectId,
 	projectMetadata,
 	selectedCard,
 	isHomeTerminalOpen,
@@ -49,6 +51,7 @@ export function useAppProjectSyncEffects({
 		isProjectUnavailable,
 		navigationCurrentProjectId,
 		isProjectSwitching,
+		requestedSwitchProjectId,
 		resetTaskEditorWorkflow,
 		setIsClearTrashDialogOpen,
 		resetGitActionState,

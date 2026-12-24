@@ -18,9 +18,10 @@ import { useSurfaceNavigationContext } from "@/providers/surface-navigation-prov
 import { useTaskEditorContext } from "@/providers/task-editor-provider";
 import { useTerminalContext } from "@/providers/terminal-provider";
 import { findCardSelection } from "@/state/board-state";
+import { getTerminalController } from "@/terminal/terminal-controller-registry";
 import { presentTaskStatus } from "@/utils/task-status-presentation";
 import type { DesktopAppHandlers } from "./desktop-app";
-import { pickNextWaitingAgent, type TaskNavigationSource } from "./task-navigation";
+import { pickNextWaitingAgent, type TaskNavigationTarget } from "./task-navigation";
 import type { TaskNavigationStore } from "./task-navigation-store";
 import { useAppHotkeys } from "./use-app-hotkeys";
 import { useDesktopApp } from "./use-desktop-app";
@@ -31,8 +32,6 @@ import { useTaskNavigation } from "./use-task-navigation";
 interface UseAppTaskNavigationInput {
 	taskNavigation: TaskNavigationStore;
 	handleMainViewChange: DesktopAppHandlers["navigate"];
-	handleCardSelectWithFocus: (taskId: string, source?: "task-navigation") => void;
-	handleOpenTaskTerminal: (taskId: string, source: TaskNavigationSource) => void;
 	handleToggleFileFinder: () => void;
 	handleToggleTextSearch: () => void;
 	onOpenWorkItem: (target: WorkNotificationTarget) => void;
@@ -41,13 +40,13 @@ interface UseAppTaskNavigationInput {
 export function useAppTaskNavigation({
 	taskNavigation,
 	handleMainViewChange,
-	handleCardSelectWithFocus,
-	handleOpenTaskTerminal,
 	handleToggleFileFinder,
 	handleToggleTextSearch,
 	onOpenWorkItem,
 }: UseAppTaskNavigationInput): {
 	isDesktopTransitionFrozen: boolean;
+	handleOpenCreatedTask: (target: TaskNavigationTarget) => void;
+	handleOpenWorkTask: (target: TaskNavigationTarget) => void;
 	handleOpenAllTasksEntry: (entry: AllTasksEntry, destination?: "tasks") => void;
 	handleRestartAllTasksEntry: (entry: AllTasksEntry) => void;
 } {
@@ -56,7 +55,7 @@ export function useAppTaskNavigation({
 	const projectSync = useProjectSyncContext();
 	const projectRuntime = useProjectRuntimeContext();
 	const { notificationProjects } = useProjectNotificationContext();
-	const { board, selectedCard, setSelectedTaskId, sessions } = useBoardContext();
+	const { board, pendingTaskDestination, selectedCard, setSelectedTaskId, sessions } = useBoardContext();
 	const { handleRestartTaskSession, handleStartTask } = useInteractionsContext();
 	const { taskEditor } = useTaskEditorContext();
 	const surface = useSurfaceNavigationContext();
@@ -81,13 +80,18 @@ export function useAppTaskNavigation({
 				(taskEditor.newTaskPrompt.length > 0 || taskEditor.newTaskImages.length > 0),
 		);
 
+	const openTaskDraft = useCallback(() => {
+		taskNavigation.cancel();
+		taskEditor.handleOpenCreateTask();
+	}, [taskEditor.handleOpenCreateTask, taskNavigation]);
+
 	const isDesktopTransitionFrozen = useDesktopApp({
 		openProjectByPath: projectNavigation.handleOpenProjectByPath,
 		handlers: {
 			settings: dialog.handleOpenSettings,
 			diagnostics: dialog.diagnostics.openPanel,
 			newTask: () => {
-				if (!taskEditor.isInlineTaskCreateOpen) taskEditor.handleOpenCreateTask();
+				if (!taskEditor.isInlineTaskCreateOpen) openTaskDraft();
 			},
 			openProject: () => {
 				if (taskEditor.isInlineTaskCreateOpen) {
@@ -120,7 +124,7 @@ export function useAppTaskNavigation({
 		onNotificationTarget: (target) => {
 			if ("work" in target) {
 				if (taskDraftCount === 0) onOpenWorkItem(target.work);
-			} else requestTaskNavigation(target, "notification");
+			} else requestTaskNavigation({ target, source: "notification", sidebar: "task_column" });
 		},
 		onTransitionSealed: taskNavigation.cancel,
 		runtimeConnected,
@@ -128,34 +132,49 @@ export function useAppTaskNavigation({
 		taskDraftCount,
 	});
 
-	const { requestTaskNavigation } = useTaskNavigation(taskNavigation, {
+	const requestTaskNavigation = useTaskNavigation(taskNavigation, pendingTaskDestination, {
 		enabled: runtimeConnected && !onboarding && !isDesktopTransitionFrozen,
 		taskDraftCount,
+		isCreateDraftOpen: taskEditor.isInlineTaskCreateOpen,
 		projects: projectNavigation.projects,
 		currentProjectId,
 		navigationProjectId: projectNavigation.navigationCurrentProjectId,
 		boardProjectId: projectSync.authoritativeBoardProjectId,
+		isCurrentProjectUnavailable: projectNavigation.currentProjectAvailability?.status === "unavailable",
 		isProjectSwitching: projectNavigation.isProjectSwitching,
 		board,
-		selectProject: (projectId) => projectNavigation.handleSelectProject(projectId, "task-navigation"),
-		selectTask: (taskId) => handleCardSelectWithFocus(taskId, "task-navigation"),
+		loadTaskProject: projectNavigation.loadTaskDestinationProject,
 		openBoard: () => handleMainViewChange("board"),
-		openTerminal: (taskId, source) => {
+		commitTaskDestination: (destination, request) => {
+			const { taskId, taskCreatedAt } = destination;
 			if (
-				(source === "all-tasks" || source === "activity-show-tasks") &&
+				(request.source === "all-tasks" || request.source === "activity-show-tasks") &&
 				selectedCard?.card.id === taskId &&
+				selectedCard.card.createdAt === taskCreatedAt &&
 				terminal.isDetailTerminalExpanded
 			) {
 				terminal.handleToggleExpandDetailTerminal();
 			}
-			handleOpenTaskTerminal(taskId, source);
+			surface.commitTaskDestination(destination);
+		},
+		focusTaskDestination: ({ projectId, taskId, taskCreatedAt }) => {
+			if (
+				projectId === currentProjectId &&
+				surface.mainView === "terminal" &&
+				selectedCard?.card.id === taskId &&
+				selectedCard.card.createdAt === taskCreatedAt
+			)
+				getTerminalController(taskId, { projectId })?.focus?.();
 		},
 	});
 
 	// Viewing a ready review's agent chat marks that turn seen, whichever route
 	// opened it (Activity, Board, Tasks, a notification or Next Waiting Agent).
 	const chatCovered = terminal.isDetailTerminalOpen && terminal.isDetailTerminalExpanded;
-	const viewedTaskId = surface.mainView === "terminal" && !chatCovered ? (selectedCard?.card.id ?? null) : null;
+	const viewedTaskId =
+		!pendingTaskDestination && surface.mainView === "terminal" && !chatCovered
+			? (selectedCard?.card.id ?? null)
+			: null;
 	const viewedTaskCreatedAt = selectedCard?.card.createdAt ?? null;
 	const viewedUnreadReview = viewedTaskId
 		? columns.review.find(
@@ -171,10 +190,11 @@ export function useAppTaskNavigation({
 	const handleOpenAllTasksEntry = useCallback(
 		(entry: AllTasksEntry, destination?: "tasks") => {
 			const { projectId, taskId, taskCreatedAt } = entry;
-			requestTaskNavigation(
-				{ projectId, taskId, taskCreatedAt },
-				destination === "tasks" ? "activity-show-tasks" : "all-tasks",
-			);
+			requestTaskNavigation({
+				target: { projectId, taskId, taskCreatedAt },
+				source: destination === "tasks" ? "activity-show-tasks" : "all-tasks",
+				sidebar: destination === "tasks" ? "task_column" : "all_tasks",
+			});
 		},
 		[requestTaskNavigation],
 	);
@@ -199,9 +219,12 @@ export function useAppTaskNavigation({
 	const handleRestartAllTasksEntry = useCallback(
 		(entry: AllTasksEntry) => {
 			const { projectId, taskId, taskCreatedAt } = entry;
-			requestTaskNavigation({ projectId, taskId, taskCreatedAt }, "all-tasks", () =>
-				retryCurrentTask.current(entry),
-			);
+			requestTaskNavigation({
+				target: { projectId, taskId, taskCreatedAt },
+				source: "all-tasks",
+				sidebar: "all_tasks",
+				onOpened: () => retryCurrentTask.current(entry),
+			});
 		},
 		[requestTaskNavigation],
 	);
@@ -214,7 +237,11 @@ export function useAppTaskNavigation({
 		const next = selected ? pickNextWaitingAgent(waitingEntries, selected) : nextWaitingEntry;
 		if (next) {
 			const { projectId, taskId, taskCreatedAt } = next;
-			requestTaskNavigation({ projectId, taskId, taskCreatedAt }, "next-waiting-agent");
+			requestTaskNavigation({
+				target: { projectId, taskId, taskCreatedAt },
+				source: "next-waiting-agent",
+				sidebar: "task_column",
+			});
 		} else {
 			taskNavigation.cancel();
 			showAppToast({
@@ -226,6 +253,19 @@ export function useAppTaskNavigation({
 		}
 	}, [currentProjectId, nextWaitingEntry, requestTaskNavigation, selectedCard, taskNavigation, waitingEntries]);
 
+	const handleOpenCreatedTask = useCallback(
+		(target: TaskNavigationTarget) => {
+			requestTaskNavigation({ target, source: "created-task", sidebar: "task_column" });
+		},
+		[requestTaskNavigation],
+	);
+	const handleOpenWorkTask = useCallback(
+		(target: TaskNavigationTarget) => {
+			requestTaskNavigation({ target, source: "work", sidebar: "task_column" });
+		},
+		[requestTaskNavigation],
+	);
+
 	useAppHotkeys({
 		selectedCard,
 		runtimeConnected,
@@ -234,18 +274,32 @@ export function useAppTaskNavigation({
 		canUseProjectActions: projectActionsEnabled,
 		canUseCreateTaskShortcut: projectActionsEnabled,
 		currentProjectId,
-		handleOpenCreateTask: taskEditor.handleOpenCreateTask,
+		handleOpenCreateTask: openTaskDraft,
 		handleToggleFileFinder,
 		handleToggleTextSearch,
 		handleNextWaitingAgent,
 	});
+	const cancelPendingTaskDestination = useCallback(() => {
+		const pending = taskNavigation.getPending();
+		if (!pending) return false;
+		projectNavigation.returnFromTaskDestinationProject(pending, taskNavigation.getPendingSourceProjectId());
+		taskNavigation.cancel();
+		return true;
+	}, [projectNavigation.returnFromTaskDestinationProject, taskNavigation]);
 	useEscapeHandler({
 		isGitHistoryOpen: surface.isGitHistoryOpen,
 		closeGitHistory: surface.closeGitHistory,
 		selectedCard,
+		cancelTaskDestination: cancelPendingTaskDestination,
 		setSelectedTaskId,
 		onNavigate: taskNavigation.cancel,
 	});
 
-	return { isDesktopTransitionFrozen, handleOpenAllTasksEntry, handleRestartAllTasksEntry };
+	return {
+		isDesktopTransitionFrozen,
+		handleOpenAllTasksEntry,
+		handleRestartAllTasksEntry,
+		handleOpenCreatedTask,
+		handleOpenWorkTask,
+	};
 }

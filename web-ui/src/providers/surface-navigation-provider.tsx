@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { ResolvedTaskDestination } from "@/hooks/app/task-navigation";
 import type { TaskNavigationStore } from "@/hooks/app/task-navigation-store";
 import { type FileNavigation, useGitNavigation } from "@/hooks/git/use-git-navigation";
 import type { GitViewCompareNavigation } from "@/hooks/git/use-git-view-compare";
@@ -28,8 +29,10 @@ export interface SurfaceNavigationContextValue {
 	activeFileSearchScope: WorkdirSearchScope;
 	setActiveFileSearchScope: (scope: WorkdirSearchScope) => void;
 	mainView: MainViewId;
+	isTaskDestinationPending: boolean;
 	sidebar: SidebarId | null;
 	setMainView: SetMainView;
+	commitTaskDestination: (destination: ResolvedTaskDestination) => void;
 	toggleSidebar: (id: SidebarId) => void;
 	openAllTasks: () => void;
 	visualMainView: MainViewId;
@@ -55,30 +58,33 @@ interface SurfaceNavigationProviderProps {
 }
 
 export function SurfaceNavigationProvider({ children, taskNavigation }: SurfaceNavigationProviderProps): ReactNode {
-	const { hasNoProjects, projectSwitchCount, projects, currentProjectId, currentProjectAvailability } =
-		useProjectNavigationContext();
+	const {
+		hasNoProjects,
+		projectSwitch,
+		projects,
+		currentProjectId,
+		currentProjectAvailability,
+		isReturningToTaskSource,
+	} = useProjectNavigationContext();
 	const unavailable = currentProjectAvailability?.status === "unavailable";
 	const folderOnly = Boolean(projects?.find((project) => project.id === currentProjectId)?.folderOnly);
-	const { selectedTaskId, setSelectedTaskId } = useBoardContext();
+	const { pendingTaskDestination, selectedTaskId, setSelectedTaskId } = useBoardContext();
+	const isTaskDestinationPending = pendingTaskDestination != null || isReturningToTaskSource;
 	const [isGitHistoryOpen, setIsGitHistoryOpen] = useState(false);
 	const [activeFileSearchScope, setActiveFileSearchScope] = useState<WorkdirSearchScope>(DEFAULT_WORKDIR_SEARCH_SCOPE);
-
-	const isAllTasksSwitchPending = useCallback(() => {
-		const source = taskNavigation.getPending()?.source;
-		return source === "all-tasks" || source === "activity-show-tasks";
-	}, [taskNavigation]);
 
 	const {
 		mainView,
 		sidebar,
 		setMainView: setLayoutMainView,
+		showTaskDestination,
 		toggleSidebar: toggleLayoutSidebar,
 		visualMainView,
 		visualSidebar,
 		sidePanelRatio,
 		setSidePanelRatio,
 		resetToDefaults: resetSurfaceNavigationToDefaults,
-	} = useCardDetailLayout({ selectedTaskId, projectSwitchCount, isAllTasksSwitchPending });
+	} = useCardDetailLayout({ selectedTaskId, projectSwitch, isTaskDestinationPending });
 
 	const setMainView = useCallback<SetMainView>(
 		(view, options) => {
@@ -96,8 +102,9 @@ export function SurfaceNavigationProvider({ children, taskNavigation }: SurfaceN
 	);
 
 	const openAllTasks = useCallback(() => {
-		if (sidebar !== "all_tasks") toggleSidebar("all_tasks");
-	}, [sidebar, toggleSidebar]);
+		taskNavigation.cancel();
+		if (sidebar !== "all_tasks") toggleLayoutSidebar("all_tasks");
+	}, [sidebar, taskNavigation, toggleLayoutSidebar]);
 
 	const {
 		pendingCompareNavigation,
@@ -107,7 +114,22 @@ export function SurfaceNavigationProvider({ children, taskNavigation }: SurfaceN
 		navigateToFile,
 		clearPendingFileNavigation,
 		navigateToGitView,
-	} = useGitNavigation({ isGitHistoryOpen, setMainView, setSelectedTaskId });
+	} = useGitNavigation({
+		isGitHistoryOpen: isGitHistoryOpen && !isTaskDestinationPending,
+		setMainView,
+		setSelectedTaskId,
+	});
+
+	const commitTaskDestination = useCallback(
+		(destination: ResolvedTaskDestination) => {
+			setIsGitHistoryOpen(false);
+			clearPendingCompareNavigation();
+			clearPendingFileNavigation();
+			setSelectedTaskId(destination.taskId);
+			showTaskDestination(destination.sidebar);
+		},
+		[clearPendingCompareNavigation, clearPendingFileNavigation, setSelectedTaskId, showTaskDestination],
+	);
 
 	const handleToggleGitHistory = useCallback(() => {
 		if (hasNoProjects || folderOnly || unavailable) return;
@@ -126,14 +148,15 @@ export function SurfaceNavigationProvider({ children, taskNavigation }: SurfaceN
 	}, []);
 
 	useLayoutEffect(() => {
-		if (folderOnly && mainView === "git") setLayoutMainView("board", { setSelectedTaskId });
-	}, [folderOnly, mainView, setLayoutMainView, setSelectedTaskId]);
+		if (!isTaskDestinationPending && folderOnly && mainView === "git")
+			setLayoutMainView("board", { setSelectedTaskId });
+	}, [folderOnly, isTaskDestinationPending, mainView, setLayoutMainView, setSelectedTaskId]);
 
 	const previousUnavailableProject = useRef<string | null>(null);
 	useLayoutEffect(() => {
 		const becameUnavailable = unavailable && previousUnavailableProject.current !== currentProjectId;
 		previousUnavailableProject.current = unavailable ? currentProjectId : null;
-		if (!unavailable) return;
+		if (!unavailable || isTaskDestinationPending) return;
 		setIsGitHistoryOpen(false);
 		// Work is not project-scoped; it stays usable while the current project is unavailable.
 		if (mainView === "work") return;
@@ -145,6 +168,7 @@ export function SurfaceNavigationProvider({ children, taskNavigation }: SurfaceN
 		if (becameUnavailable && sidebar !== "projects" && sidebar !== "all_tasks") toggleLayoutSidebar("projects");
 	}, [
 		unavailable,
+		isTaskDestinationPending,
 		currentProjectId,
 		mainView,
 		sidebar,
@@ -155,13 +179,17 @@ export function SurfaceNavigationProvider({ children, taskNavigation }: SurfaceN
 	]);
 
 	useLayoutEffect(() => {
-		if (projectSwitchCount === 0) return;
+		if (!projectSwitch) return;
 		setIsGitHistoryOpen(false);
-	}, [projectSwitchCount]);
+		clearPendingCompareNavigation();
+		clearPendingFileNavigation();
+		setActiveFileSearchScope(DEFAULT_WORKDIR_SEARCH_SCOPE);
+	}, [clearPendingCompareNavigation, clearPendingFileNavigation, projectSwitch]);
 
 	const value = useMemo<SurfaceNavigationContextValue>(
 		() => ({
-			isGitHistoryOpen: !folderOnly && isGitHistoryOpen,
+			isTaskDestinationPending,
+			isGitHistoryOpen: !folderOnly && isGitHistoryOpen && !isTaskDestinationPending,
 			handleToggleGitHistory,
 			openGitHistory,
 			closeGitHistory,
@@ -177,6 +205,7 @@ export function SurfaceNavigationProvider({ children, taskNavigation }: SurfaceN
 			mainView: folderOnly && mainView === "git" ? "board" : mainView,
 			sidebar: folderOnly && sidebar === "commit" ? null : sidebar,
 			setMainView,
+			commitTaskDestination,
 			toggleSidebar,
 			openAllTasks,
 			visualMainView: folderOnly && visualMainView === "git" ? "board" : visualMainView,
@@ -187,6 +216,7 @@ export function SurfaceNavigationProvider({ children, taskNavigation }: SurfaceN
 		}),
 		[
 			folderOnly,
+			isTaskDestinationPending,
 			isGitHistoryOpen,
 			handleToggleGitHistory,
 			openGitHistory,
@@ -203,6 +233,7 @@ export function SurfaceNavigationProvider({ children, taskNavigation }: SurfaceN
 			mainView,
 			sidebar,
 			setMainView,
+			commitTaskDestination,
 			toggleSidebar,
 			openAllTasks,
 			visualMainView,

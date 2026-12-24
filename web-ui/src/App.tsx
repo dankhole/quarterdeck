@@ -6,7 +6,7 @@ import { UiPreferencesBoundary } from "@/providers/ui-preferences-boundary";
 import { CONFIG_DEFAULTS } from "@runtime-config-defaults";
 import type { WorkNotificationTarget } from "@runtime-contract";
 import type { ReactElement, SetStateAction } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AllTasksPanel } from "@/components/all-tasks/all-tasks-panel";
 import { AppDialogs, ConnectedTopBar, HomeView, ProjectNavigationPanel } from "@/components/app";
 import { AppRuntimeBoundary } from "@/components/app/app-runtime-boundary";
@@ -18,10 +18,12 @@ import { FileFinderOverlay } from "@/components/search/file-finder-overlay";
 import { TextSearchOverlay } from "@/components/search/text-search-overlay";
 import { CardDetailView, TaskInlineCreateCard } from "@/components/task";
 import { DetailToolbar } from "@/components/terminal";
+import { Spinner } from "@/components/ui/spinner";
 import { WorkView } from "@/components/work/work-view";
 import { createInitialBoardData } from "@/data/board-data";
 import { updateBrowserSnapshotContext } from "@/diagnostics";
 import { useAppActionModels, useAppSideEffects, useHomeSidePanelResize, useNavbarState } from "@/hooks/app";
+import { isTaskDestinationLoading } from "@/hooks/app/task-navigation";
 import { createTaskNavigationStore, type TaskNavigationStore } from "@/hooks/app/task-navigation-store";
 import { useAppTaskNavigation } from "@/hooks/app/use-app-task-navigation";
 import { usePromptShortcuts } from "@/hooks/board";
@@ -134,7 +136,7 @@ function AppInner(): ReactElement {
 		>
 			<FileEditorDraftsDialog />
 			<AppRuntimeBoundary>
-				<BoardProvider board={board} sessions={sessions} setSessions={setSessions}>
+				<BoardProvider board={board} sessions={sessions} setSessions={setSessions} taskNavigation={taskNavigation}>
 					<TaskEditorProvider>
 						<SurfaceNavigationProvider taskNavigation={taskNavigation}>
 							<GitProvider>
@@ -173,10 +175,20 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 	const projectRuntime = useProjectRuntimeContext();
 	const boardContext = useBoardContext();
 	const taskEditorContext = useTaskEditorContext();
-	const { selectedTaskId, selectedCard, sendTaskSessionInput, isAwaitingProjectSnapshot } = boardContext;
+	const { selectedTaskId, selectedCard, pendingTaskDestination, sendTaskSessionInput, isAwaitingProjectSnapshot } =
+		boardContext;
 	const { taskEditor, createTaskBranchOptions, canStartEditedTask, canChangeEditedTaskBaseRef } = taskEditorContext;
 	const git = useGitContext();
 	const navigation = useSurfaceNavigationContext();
+	const isLoadingTaskDestination =
+		projectNavigation.isReturningToTaskSource ||
+		isTaskDestinationLoading(pendingTaskDestination, {
+			mainView: navigation.mainView,
+			currentProjectId: projectNavigation.currentProjectId,
+			authoritativeBoardProjectId: projectSync.authoritativeBoardProjectId,
+			isProjectSwitching: projectNavigation.isProjectSwitching,
+			selectedTask: selectedCard?.card ?? null,
+		});
 	const terminal = useTerminalContext();
 	const interactions = useInteractionsContext();
 	const dialog = useDialogContext();
@@ -194,6 +206,7 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 	const workTaskLinks = useWorkTaskLinks(
 		projectNavigation.currentProjectId,
 		work.state !== null &&
+			!navigation.isTaskDestinationPending &&
 			navigation.mainView === "board" &&
 			selectedCard === null &&
 			projectSync.isDocumentVisible &&
@@ -202,11 +215,22 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 			boardContext.board.columns.some((column) => column.id !== "trash" && column.cards.length > 0),
 	);
 	useEffect(() => {
-		if (navigation.mainView === "work" && !work.state && projectRuntime.runtimeProjectConfig) {
+		if (
+			navigation.mainView === "work" &&
+			!navigation.isTaskDestinationPending &&
+			!work.state &&
+			projectRuntime.runtimeProjectConfig
+		) {
 			navigation.setMainView("board");
 		}
 		if (navigation.mainView !== "work") setWorkNotification(null);
-	}, [navigation.mainView, navigation.setMainView, work.state, projectRuntime.runtimeProjectConfig]);
+	}, [
+		navigation.mainView,
+		navigation.isTaskDestinationPending,
+		navigation.setMainView,
+		work.state,
+		projectRuntime.runtimeProjectConfig,
+	]);
 
 	useEffect(() => {
 		updateBrowserSnapshotContext({ activeTaskId: selectedTaskId });
@@ -221,7 +245,7 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 	const {
 		displayedProjects,
 		navigationProjectPath,
-		shouldShowProjectLoadingState,
+		shouldShowProjectLoadingState: shouldShowProjectUiLoadingState,
 		isProjectListLoading,
 		shouldUseNavigationPath,
 	} = useProjectUiState({
@@ -241,12 +265,16 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 		hasReceivedSnapshot: projectStream.hasReceivedSnapshot,
 	});
 
+	const shouldShowProjectLoadingState =
+		shouldShowProjectUiLoadingState ||
+		(projectNavigation.isProjectSwitching && projectSync.boardProjectId !== projectNavigation.currentProjectId);
+
 	// --- Search overlay state ---
 
 	const {
 		overlay: searchOverlay,
-		toggleFileFinder: handleToggleFileFinder,
-		toggleTextSearch: handleToggleTextSearch,
+		toggleFileFinder,
+		toggleTextSearch,
 		openFileFinderFromTree,
 		dismissSearch,
 		selectSearchResult: handleSearchFileSelect,
@@ -256,9 +284,18 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 		taskCreatedAt: selectedCard?.card.createdAt,
 		searchScope: navigation.activeFileSearchScope,
 		isProjectUnavailable,
-		isFilesViewActive: navigation.mainView === "files",
+		isFilesViewActive: !navigation.isTaskDestinationPending && navigation.mainView === "files",
 		navigateToFile: navigation.navigateToFile,
 	});
+	const handleToggleFileFinder = useCallback(() => {
+		if (!navigation.isTaskDestinationPending && !taskNavigation.getPending()) toggleFileFinder();
+	}, [navigation.isTaskDestinationPending, taskNavigation, toggleFileFinder]);
+	const handleToggleTextSearch = useCallback(() => {
+		if (!navigation.isTaskDestinationPending && !taskNavigation.getPending()) toggleTextSearch();
+	}, [navigation.isTaskDestinationPending, taskNavigation, toggleTextSearch]);
+	useLayoutEffect(() => {
+		if (navigation.isTaskDestinationPending) dismissSearch();
+	}, [dismissSearch, navigation.isTaskDestinationPending]);
 	const searchProject = searchOverlay
 		? projectNavigation.projects.find((project) => project.id === projectNavigation.currentProjectId)
 		: undefined;
@@ -325,7 +362,6 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 		handleMainViewChange,
 		handleCardSelectWithFocus,
 		handleCardDoubleClick,
-		handleOpenTaskTerminal,
 		handleBack,
 		projectsBadgeColor,
 		tasksBadgeColor,
@@ -340,11 +376,15 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 		interactions,
 	});
 
-	const { isDesktopTransitionFrozen, handleOpenAllTasksEntry, handleRestartAllTasksEntry } = useAppTaskNavigation({
+	const {
+		isDesktopTransitionFrozen,
+		handleOpenAllTasksEntry,
+		handleRestartAllTasksEntry,
+		handleOpenCreatedTask,
+		handleOpenWorkTask,
+	} = useAppTaskNavigation({
 		taskNavigation,
 		handleMainViewChange,
-		handleCardSelectWithFocus,
-		handleOpenTaskTerminal,
 		handleToggleFileFinder,
 		handleToggleTextSearch,
 		onOpenWorkItem: (target) => {
@@ -388,12 +428,17 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 		setEditTaskImages,
 		editTaskBaseRef,
 		setEditTaskBaseRef,
-		handleOpenCreateTask,
+		handleOpenCreateTask: openCreateTask,
 		handleCancelEditTask,
 		handleSaveEditedTask,
 		handleSaveAndStartEditedTask,
 		handleOpenEditTask,
 	} = taskEditor;
+
+	const handleOpenCreateTask = useCallback(() => {
+		taskNavigation.cancel();
+		openCreateTask();
+	}, [openCreateTask, taskNavigation]);
 
 	const canCreateTaskFromAllTasks =
 		projectStream.hasReceivedSnapshot &&
@@ -458,8 +503,10 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 			openProjectPath={openProjectPath}
 			navbarProjectHint={navbarProjectHint}
 			navbarRuntimeHint={navbarRuntimeHint}
-			shouldHideProjectDependentTopBarActions={shouldHideProjectDependentTopBarActions || isProjectUnavailable}
-			shouldShowProjectLoadingState={shouldShowProjectLoadingState}
+			shouldHideProjectDependentTopBarActions={
+				shouldHideProjectDependentTopBarActions || isProjectUnavailable || isLoadingTaskDestination
+			}
+			shouldShowProjectLoadingState={shouldShowProjectLoadingState || isLoadingTaskDestination}
 			homeGitSummary={homeGitSummary}
 			selectedTaskWorktreeSnapshot={selectedTaskWorktreeSnapshot}
 		/>
@@ -534,7 +581,7 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 
 						{navigation.sidebar === "all_tasks" ||
 						navigation.sidebar === "projects" ||
-						(navigation.sidebar !== null && !selectedCard) ? (
+						(!isLoadingTaskDestination && navigation.sidebar !== null && !selectedCard) ? (
 							<>
 								<div
 									className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-panel"
@@ -586,8 +633,19 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 						) : null}
 					</>
 
-					{/* Main area */}
-					{!isProjectUnavailable && selectedCard && detailSession ? (
+					{/* Both project home and task detail are scoped; neither owns the pending route. */}
+					{isLoadingTaskDestination ? (
+						<div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+							{topBar}
+							<div
+								role="status"
+								aria-label={pendingTaskDestination?.target.taskId ? "Opening task" : "Loading project"}
+								className="flex min-h-0 flex-1 items-center justify-center bg-surface-0"
+							>
+								<Spinner size={30} />
+							</div>
+						</div>
+					) : !isProjectUnavailable && selectedCard && detailSession ? (
 						<CardDetailView
 							selection={selectedCard}
 							currentProjectId={projectNavigation.currentProjectId}
@@ -675,7 +733,7 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 										currentProjectId={projectNavigation.currentProjectId}
 										projects={projectNavigation.projects}
 										onSelectProject={projectNavigation.handleSelectProject}
-										onOpenTask={(target) => taskNavigation.setPending({ target, source: "work" })}
+										onOpenTask={handleOpenWorkTask}
 										taskLabel={(target) =>
 											describeLinkedWorkTask(projectNotifications.notificationProjects, target)
 										}
@@ -687,11 +745,8 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 							}
 						/>
 					)}
-					<AppDialogs
-						savePromptShortcuts={savePromptShortcuts}
-						onOpenCreatedTask={(target) => taskNavigation.setPending({ target, source: "created-task" })}
-					/>
-					{searchOverlay?.kind === "file" && (
+					<AppDialogs savePromptShortcuts={savePromptShortcuts} onOpenCreatedTask={handleOpenCreatedTask} />
+					{!isLoadingTaskDestination && searchOverlay?.kind === "file" && (
 						<FileFinderOverlay
 							{...searchProps}
 							initialQuery={treeSearch?.query}
@@ -700,7 +755,7 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 							onDismiss={dismissSearch}
 						/>
 					)}
-					{searchOverlay?.kind === "text" && (
+					{!isLoadingTaskDestination && searchOverlay?.kind === "text" && (
 						<TextSearchOverlay {...searchProps} onSelect={handleSearchFileSelect} onDismiss={dismissSearch} />
 					)}
 				</div>

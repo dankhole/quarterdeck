@@ -59,7 +59,7 @@ describe("resolveTaskNavigationTarget", () => {
 			resolveTaskNavigationTarget(target, { ...other, navigationProjectId: "second", isProjectSwitching: true }),
 		).toEqual({ kind: "wait" });
 		expect(resolveTaskNavigationTarget(target, { ...context, boardProjectId: "first" })).toEqual({ kind: "wait" });
-		expect(resolveTaskNavigationTarget(target, context)).toEqual({ kind: "task", card });
+		expect(resolveTaskNavigationTarget(target, context)).toEqual({ kind: "task", projectId: "second", card });
 	});
 
 	it("rejects missing, replaced, and trashed tasks on the hydrated board", () => {

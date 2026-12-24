@@ -16,6 +16,7 @@ export interface TaskNavigationContext {
 	currentProjectId: string | null;
 	navigationProjectId: string | null;
 	boardProjectId: string | null;
+	isCurrentProjectUnavailable?: boolean;
 	isProjectSwitching: boolean;
 	board: BoardData;
 }
@@ -28,11 +29,27 @@ export type TaskNavigationSource =
 	| "notification"
 	| "work";
 
+export type TaskDestinationSidebar = "all_tasks" | "task_column";
+
+export interface TaskNavigationAction {
+	readonly target: TaskNavigationTarget;
+	readonly source: TaskNavigationSource;
+	readonly sidebar: TaskDestinationSidebar;
+	readonly onOpened?: () => void;
+}
+
+export interface ResolvedTaskDestination {
+	readonly projectId: string;
+	readonly taskId: string;
+	readonly taskCreatedAt: number;
+	readonly sidebar: TaskDestinationSidebar;
+}
+
 export type TaskNavigationDecision =
 	| { kind: "refuse"; message?: string }
 	| { kind: "wait" | "board" }
 	| { kind: "project"; projectId: string }
-	| { kind: "task"; card: BoardCard };
+	| { kind: "task"; projectId: string; card: BoardCard };
 
 export function resolveTaskNavigationTarget(
 	target: TaskNavigationTarget,
@@ -49,16 +66,19 @@ export function resolveTaskNavigationTarget(
 	// Native notifications can open a project or the main window without targeting a task.
 	if (target.projectId === null) return { kind: "board" };
 	const project = context.projects.find(({ id }) => id === target.projectId);
-	if (!project || project.availability?.status === "unavailable") {
+	if (
+		!project ||
+		project.availability?.status === "unavailable" ||
+		(context.currentProjectId === target.projectId && context.isCurrentProjectUnavailable)
+	) {
 		return source === "notification"
 			? { kind: "board" }
 			: { kind: "refuse", message: "That project is no longer available" };
 	}
-	if (
-		context.isProjectSwitching &&
-		(context.navigationProjectId === project.id || context.currentProjectId === project.id)
-	) {
-		return { kind: "wait" };
+	if (context.isProjectSwitching) {
+		// A new task action can supersede a requested project even while the
+		// previous project is still the runtime's current one.
+		return context.navigationProjectId === project.id ? { kind: "wait" } : { kind: "project", projectId: project.id };
 	}
 	if (context.currentProjectId !== project.id) return { kind: "project", projectId: project.id };
 	if (target.taskId === null) return { kind: "board" };
@@ -73,7 +93,32 @@ export function resolveTaskNavigationTarget(
 			? { kind: "board" }
 			: { kind: "refuse", message: "That task is no longer available" };
 	}
-	return { kind: "task", card: selection.card };
+	return { kind: "task", projectId: project.id, card: selection.card };
+}
+
+/** The only scoped main content safe to retain during a task action is the exact chat being reselected. */
+export function isTaskDestinationLoading(
+	action: TaskNavigationAction | null,
+	context: {
+		currentProjectId: string | null;
+		authoritativeBoardProjectId: string | null;
+		isProjectSwitching: boolean;
+		mainView: string;
+		selectedTask: Pick<BoardCard, "id" | "createdAt"> | null;
+	},
+): boolean {
+	if (!action) return false;
+	const { target } = action;
+	const { selectedTask } = context;
+	return !(
+		selectedTask &&
+		context.mainView === "terminal" &&
+		!context.isProjectSwitching &&
+		target.projectId === context.currentProjectId &&
+		target.projectId === context.authoritativeBoardProjectId &&
+		target.taskId === selectedTask.id &&
+		(target.taskCreatedAt === undefined || target.taskCreatedAt === selectedTask.createdAt)
+	);
 }
 
 type WaitingTaskIdentity = Pick<AllTasksEntry, "projectId" | "taskId" | "taskCreatedAt">;
