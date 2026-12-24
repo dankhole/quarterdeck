@@ -61,7 +61,7 @@ A UI rebuild does not stop tasks, restart the gateway, or require a new pairing.
 
 ## Verify your installation
 
-For the relay, use a disposable project and a phone on cellular data with no VPN. Open the bare phone origin: it must not reveal tasks. Pair, check the project, try Start and Stop on a harmless task, and observe the result on desktop. Revoke and verify the phone clears its view; reloading the old URL must not restore control. Also check that switching projects or restarting the runtime requires new authorization.
+For the relay, use a disposable project and a phone on cellular data or genuinely separate Wi-Fi, with no VPN or direct access to the desktop's LAN. Open the bare phone origin in a signed-out browser: it must load without a hosting login and reveal no tasks. Pair, check the project, try Start and Stop on a harmless task, and observe the result on desktop. Revoke and verify the phone clears its view; rescanning the old QR must not restore control. Also check that switching projects or restarting the runtime requires new authorization.
 
 **For Serve:**
 
@@ -69,9 +69,26 @@ Use a disposable project and harmless existing task for the first check. On the 
 
 ## Development status
 
-The relay path is implemented and opt-in. Tailscale Serve is an explicit alternative, not an automatic fallback. The repo does not configure a public Quarterdeck service. The relay and phone page have not been provisioned for the first real-phone test, and reconnecting after a dropped relay session currently requires a fresh scan on the desktop.
+The opt-in relay implementation is on `feature/mobile-companion`. Tailscale Serve is an explicit alternative, not an automatic fallback. There is no permanent Quarterdeck relay or hosted default.
 
-**Next milestone:** Provision a disposable relay and a separate trusted phone site using the instructions above. Configure a desktop feature build for both origins and follow [Verify your installation](#verify-your-installation) on a real phone with Wi-Fi and VPN off. Use a disposable project and confirm pairing, Start/Stop, revocation, and that the old pairing URL cannot restore access. Local loopback coverage is not a substitute for this test. Before broader rollout, review relay admission and abuse limits, hosting log privacy, and what users experience when the service restarts or updates. A managed default and packaged self-host option are not implemented.
+**Resume here:** Use the Windows helper, [`scripts/start-companion-test.ps1`](../scripts/start-companion-test.ps1). The local relay and Cloudflare Quick Tunnel were verified reachable, and the helper built the phone assets and reached the manual upload prompt. That run was stopped before verification of the new upload. A disposable Netlify phone site exists and the operator reported a successful Netlify CLI login and obtained its Project ID. Do not assume the automatic deploy, public site headers, Windows user variable update, desktop feature build, or real-phone pairing have been verified. The next run should complete the deploy and then follow [Verify your installation](#verify-your-installation). Do not substitute another loopback run for the cross-network phone test.
+
+### Repeat the Windows test
+
+1. Use the primary checkout of the feature branch. Stop only any relay and tunnel you started for an earlier test. With Node 22+, Cloudflared, and the signed-in Netlify CLI available, run the helper against the **existing disposable** Netlify project (the Project ID can be found in Netlify's Project details):
+
+   ```powershell
+   .\scripts\start-companion-test.ps1 `
+     -PhoneOrigin 'https://your-test-site.netlify.app' `
+     -Deploy -NetlifySiteId '<existing-project-id>'
+   ```
+
+   Without `-Deploy`, the helper pauses for a manual upload to the same site. Netlify's signed-in preview is not enough: the plain site must be public, serve the generated files unchanged, and apply `_headers`. Only publish `hosted-companion/dist/`, not the repo or the desktop runtime.
+2. The helper starts the loopback relay and obtains the tunnel URL, builds the phone page for that URL, checks the public responses, and only then updates the Windows **user** environment. A bare relay URL returning `404` is expected; `502` usually means Cloudflared cannot reach `127.0.0.1:8080`. A Quick Tunnel restart can change the URL: rebuild and redeploy the phone page and update `QUARTERDECK_RELAY_ORIGIN` together. The relay's `PHONE_ORIGIN` is the static site's URL and stays the same unless that site changes.
+3. When the helper reports `Verified`, keep it running and fully quit and reopen the installed **feature build** from the normal Windows shortcut. Shell-only `$env:` settings do not reach a Start-menu launch. If installing the feature build is necessary, confirm first: [the paired link workflow](../DEVELOPMENT.md#development-and-internal-runtimes) replaces the linked CLI and installed desktop. Use a disposable project and the phone verification steps above. Do not share QR codes, pairing URLs, tunnel tokens, or CLI credentials in logs or handoffs.
+4. On completion, revoke the phone grant and press **Ctrl+C** in the helper to stop the processes it started. The Windows user variables persist; remove them when retiring the test setup. Use a named tunnel or a managed single-instance relay if a stable URL is needed. The temporary public tunnel is for disposable data, not a production recommendation.
+
+**Before broader rollout:** Review relay admission and abuse limits, hosting log privacy, and restart/update behavior. Always-on hosting does not keep Quarterdeck or its agents running when the desktop is off. It also does not preserve pairing across a phone disconnect; reconnecting without a new QR is separate work. Keep the phone site on a distinct trusted HTTPS origin. A managed default and packaged self-host option are not implemented.
 
 **Where to start in the code:**
 
