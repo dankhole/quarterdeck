@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
+	MOBILE_MAX_CONVERSATION_BYTES,
 	MOBILE_MAX_OUTPUT_BYTES,
 	MOBILE_MAX_SNAPSHOT_BYTES,
 	mobileRequestSchema,
@@ -44,6 +45,52 @@ describe("mobile relay protocol", () => {
 			mobileResponseSchema.safeParse({ kind: "projects", projects: [{ ...project, name: "X", path: "private" }] })
 				.success,
 		).toBe(false);
+	});
+
+	it("scopes read-only conversations to an exact card without a launch or operation ID", () => {
+		const request = { kind: "conversation", ...project, ...task };
+		expect(parseMobileRequest(request)).toEqual(request);
+		for (const field of ["taskCreatedAt", "projectToken", "taskId"] as const) {
+			expect(mobileRequestSchema.safeParse({ ...request, [field]: undefined }).success).toBe(false);
+		}
+		expect(mobileRequestSchema.safeParse({ ...request, operationId }).success).toBe(false);
+		const response = {
+			...request,
+			generation: "opaque-generation",
+			liveness: "historical",
+			entries: [
+				{ id: "one", role: "user", text: "Hello" },
+				{ id: "two", role: "assistant", text: "Reply", recordedAt: 123 },
+				{ id: "three", role: "boundary", text: "", boundaryKind: "history_gap" },
+			],
+			availability: "degraded",
+			partial: true,
+			fallback: [],
+		};
+		expect(parseMobileResponse(response)).toEqual(response);
+		expect(mobileResponseSchema.safeParse({ ...response, liveness: "live_stream" }).success).toBe(false);
+		for (const extra of [{ sourcePath: "/private/history" }, { thinking: "secret" }, { toolResult: "secret" }]) {
+			expect(
+				mobileResponseSchema.safeParse({ ...response, entries: [{ ...response.entries[1], ...extra }] }).success,
+			).toBe(false);
+		}
+		expect(
+			mobileResponseSchema.safeParse({ ...response, entries: [{ id: "x", role: "tool", text: "secret" }] }).success,
+		).toBe(false);
+		expect(
+			mobileResponseSchema.safeParse({
+				...response,
+				entries: [{ id: "x", role: "assistant", text: "x".repeat(32 * 1024 + 1) }],
+			}).success,
+		).toBe(false);
+		const oversized = {
+			...response,
+			entries: Array.from({ length: 28 }, (_, i) => ({ id: `${i}`, role: "assistant", text: "€".repeat(4000) })),
+		};
+		expect(new TextEncoder().encode(JSON.stringify(oversized)).byteLength).toBeGreaterThan(
+			MOBILE_MAX_CONVERSATION_BYTES,
+		);
+		expect(mobileResponseSchema.safeParse(oversized).success).toBe(false);
 	});
 
 	it("create only saves; separate start and exact-session stop require stable identities", () => {

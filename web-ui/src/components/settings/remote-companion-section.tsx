@@ -25,7 +25,7 @@ export function RemoteCompanionSection(props: ProjectScope) {
 	return <CompanionSettings {...props} />;
 }
 
-function CompanionSettings({ projectId, projectName }: ProjectScope) {
+function CompanionSettings({ projectId }: ProjectScope) {
 	const { data: status, refetch, isError, isLoading } = useTrpcQuery({ enabled: true, queryFn: queryStatus });
 	const [originDraft, setOrigin] = useState<string | null>(null);
 	const [portDraft, setPort] = useState<string | null>(null);
@@ -181,7 +181,7 @@ function CompanionSettings({ projectId, projectName }: ProjectScope) {
 			>
 				<div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
 					<h3 id="companion-access-heading" className="font-medium">
-						Mobile access for this desktop
+						Mobile companion
 					</h3>
 					{status && (
 						<span className="text-text-secondary" role="status">
@@ -190,14 +190,11 @@ function CompanionSettings({ projectId, projectName }: ProjectScope) {
 					)}
 				</div>
 				{useRelay ? (
-					<p>
-						Pair this desktop through the configured relay. Keep it awake and online: the desktop remains the
-						authority for every available project, task, and command.
-					</p>
+					<p className="text-text-secondary">All projects · Chats and controls</p>
 				) : (
 					status && (
-						<p>
-							Connect your computer and phone to the same private Tailscale network. Use{" "}
+						<p className="text-text-secondary">
+							Selected project ·{" "}
 							<a
 								href="https://tailscale.com/kb/1312/serve"
 								target="_blank"
@@ -206,65 +203,19 @@ function CompanionSettings({ projectId, projectName }: ProjectScope) {
 							>
 								Tailscale Serve
 							</a>{" "}
-							to forward HTTPS to the companion at{" "}
-							<code>http://127.0.0.1:{status?.port ?? (port || "43921")}</code>, never to the desktop runtime.
-							Use Serve, not Funnel, which exposes the address publicly. Keep Tailscale connected on your phone;
-							there’s no separate browser sign-in.
+							→ <code>127.0.0.1:{status?.port ?? (port || "43921")}</code>
 						</p>
 					)
 				)}
-				<p className="text-text-secondary">
-					The relay is the recommended route. Tailscale Serve remains an explicit private alternative while durable
-					relay pairing is being validated on real phones.
-				</p>
 			</section>
 			{relayOffline && <p role="status">Computer is offline. Reconnect to pair a phone.</p>}
-			<section
-				aria-labelledby="companion-authority-heading"
-				className="space-y-2 rounded-lg border border-status-orange/50 bg-surface-2 p-4"
-			>
-				<h3 id="companion-authority-heading" className="font-medium">
-					Authority and access
-				</h3>
-				{useRelay ? (
-					<>
-						<p>
-							A paired phone can browse <strong>all available saved projects</strong>, including projects added
-							later. It can create tasks, view task titles, response previews and live output, start eligible
-							agents, send agent input, and stop current sessions. No project selection is required to pair.
-						</p>
-						<p>
-							Phone input, Stop, and agent launches act with your local account permissions. Agents may run
-							tools, setup scripts and other actions indirectly on your computer and connected services. Review
-							sensitive projects, prompts and agent permissions before pairing. The phone cannot directly open a
-							shell, browse files, approve permissions or edit desktop settings.
-						</p>
-					</>
-				) : (
-					<>
-						<p>
-							Serve shares only {projectId ? projectName : "a selected project"}. A paired phone can view task
-							summaries and start or stop eligible agents in that project; it cannot switch projects, create
-							tasks, send input, or view live output. It cannot directly open a shell, browse files, approve
-							permissions or edit settings.
-						</p>
-						<p>
-							Starting an agent may run tools and setup scripts with your local account permissions. Task titles
-							and up to 500 characters of progress or assistant reply text can be visible. Review the selected
-							project and agent permissions before pairing.
-						</p>
-					</>
-				)}
-			</section>
-			{!projectId && !useRelay && (
-				<p>Select an available saved project, then reopen Settings to enable or pair through Serve.</p>
-			)}
+			{!projectId && !useRelay && <p>Select a saved project to use Tailscale Serve.</p>}
 			{isError && <p role="alert">Could not read companion status.</p>}
 			{status && (
 				<>
 					<p role="status">
 						{status.enabled
-							? `${relayEnabled ? "Relay access is enabled for this desktop" : `Serve access is enabled for ${current ? projectName : `project ${status.projectId}`}`}. ${status.paired ? "A phone is paired." : "No phone is paired."}`
+							? `${relayEnabled ? "Relay enabled" : "Tailscale Serve enabled"}. ${status.paired ? "Phone paired." : "Ready to pair."}`
 							: "Mobile access is off."}
 					</p>
 					{useRelay ? null : status.enabled ? (
@@ -343,17 +294,13 @@ function CompanionSettings({ projectId, projectName }: ProjectScope) {
 				</Button>
 			</div>
 			{status?.enabled && (
-				<p className="rounded-md border border-border bg-surface-2 p-3 text-text-secondary">
-					{status.paired
-						? relayEnabled
-							? "Phone access is temporary. A paired phone can reconnect until access expires, you revoke it, or the runtime restarts. The desktop stays authoritative; revoke access here to end it. Disabling ends the relay connection. Neither action stops a task that is already running."
-							: "Phone access is temporary. The desktop stays authoritative; revoke access here to end it. Disabling also closes the companion listener. Neither action stops a task that is already running."
-						: "A pairing code works once and expires after two minutes. A runtime restart ends phone access and requires a new pairing."}
+				<p className="text-text-secondary">
+					{status.paired ? "Phone paired · Revoke or disable to end access" : "Pairing link expires in 2 minutes"}
 				</p>
 			)}
 			{showTicket && (
 				<div className="space-y-2">
-					<p>Scan with your phone within two minutes. Anyone with this link can pair; keep it private.</p>
+					<p>Scan within 2 minutes.</p>
 					<QRCodeSVG title="Phone pairing QR code" value={ticket.url} marginSize={4} size={224} level="M" />
 					<div className="flex flex-wrap items-center gap-3">
 						<Button

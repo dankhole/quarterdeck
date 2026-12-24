@@ -1,7 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import { basename } from "node:path";
+import type { ConversationReadResult } from "../conversation/contracts.js";
+import type { ConversationReadService } from "../conversation/conversation-read-service.js";
 import type { RuntimeProjectBoardCommand } from "../core";
 import {
+	canSendTaskQuickReply,
 	deriveTaskIndicatorState,
 	type RuntimeProjectStateResponse,
 	type RuntimeTaskLifecycleCommand,
@@ -12,6 +15,7 @@ import { hasTaskSessionEvidence } from "../core/task-session-capabilities";
 import type { ProjectBoardCommandService } from "../state";
 import type { TerminalSessionManager } from "../terminal";
 import type { RuntimeTrpcProjectScope } from "../trpc/app-router-context";
+import { conversationGeneration, projectMobileConversation } from "./mobile-conversation-projection.js";
 import type { MobileOperation, MobileProject, MobileRequest, MobileResponse, MobileTask } from "./mobile-protocol.js";
 
 interface Project {
@@ -25,6 +29,8 @@ export interface MobileRuntimeDomainDependencies {
 	loadProject(id: string): Promise<Project | null>;
 	runProjectOperation<T>(scope: RuntimeTrpcProjectScope, operation: () => Promise<T>): Promise<T>;
 	loadState(id: string): Promise<RuntimeProjectStateResponse>;
+	/** Validated, bounded provider history. No terminal output is used as a message source. */
+	conversationReads?: Pick<ConversationReadService, "readRecent">;
 	boardCommands: Pick<ProjectBoardCommandService, "execute">;
 	/** Read an exact committed board receipt without replaying the command. */
 	findBoardReceipt(
@@ -89,6 +95,16 @@ interface OutputState {
 const OUTPUT_MAX_BYTES = 32 * 1024;
 const OUTPUT_MAX_CHUNKS = 32;
 const OUTPUT_IDLE_MS = 30_000;
+// Freshness policy, not authorization: scope/identity/grant are checked on every request.
+// Periodic UI refreshes do not rescan full provider files on each active-thread poll.
+const CONVERSATION_CACHE_MS = 30_000;
+
+interface CachedConversationRead {
+	generation: string;
+	read: Promise<ConversationReadResult | null>;
+	until: number;
+	pending: boolean;
+}
 
 function digest(parts: unknown[]): string {
 	return createHash("sha256").update(JSON.stringify(parts)).digest("base64url");
@@ -206,7 +222,7 @@ function taskView(grant: MobileGrant, project: Project, state: RuntimeProjectSta
 						: null,
 				canStart: column.id === "review" && !hasTaskSessionEvidence(summary) && summary?.pid == null,
 				canStop: launched,
-				canInput: launched,
+				canInput: canSendTaskQuickReply(summary),
 			});
 		}
 	}
@@ -221,6 +237,8 @@ export class MobileRuntimeDomain {
 	private readonly grants = new Map<string, GrantState>();
 	private readonly output = new Map<string, OutputState>();
 	private readonly outputByTask = new Map<string, string>();
+	/** One recent read per grant; repeated polls coalesce without retaining a transcript archive. */
+	private readonly conversationReads = new Map<string, CachedConversationRead>();
 	private closed = false;
 
 	constructor(private readonly deps: MobileRuntimeDomainDependencies) {}
@@ -237,6 +255,7 @@ export class MobileRuntimeDomain {
 		if (!state) return;
 		state.active = false;
 		this.grants.delete(grant.id);
+		this.conversationReads.delete(grant.id);
 		for (const key of this.output.keys()) {
 			if (!key.startsWith(`${grant.id}:`)) continue;
 			this.discardOutput(key);
@@ -253,6 +272,8 @@ export class MobileRuntimeDomain {
 					return await this.projects(grant);
 				case "snapshot":
 					return await this.snapshot(grant, request);
+				case "conversation":
+					return await this.conversation(grant, request);
 				case "create":
 					return await this.create(grant, request);
 				case "start":
@@ -277,6 +298,7 @@ export class MobileRuntimeDomain {
 		for (const key of this.output.keys()) this.discardOutput(key);
 		this.output.clear();
 		this.outputByTask.clear();
+		this.conversationReads.clear();
 		// Restart deliberately invalidates all grants and their no-replay operation receipts.
 		this.grants.clear();
 	}
@@ -318,6 +340,96 @@ export class MobileRuntimeDomain {
 				revision: state.revision,
 				tasks: taskView(grant, project, state),
 			};
+		});
+	}
+
+	private async conversation(
+		grant: MobileGrant,
+		request: Extract<MobileRequest, { kind: "conversation" }>,
+	): Promise<MobileResponse> {
+		return await this.withProject(grant, request, async (project) => {
+			const state = await this.readAvailable(project);
+			this.assertGrant(grant);
+			const task = getCurrentTask(state, request.taskId, request.taskCreatedAt);
+			if (!task) return { kind: "error", code: "task_changed" };
+			const generation = conversationGeneration({
+				grantId: grant.id,
+				projectId: project.projectId,
+				projectPath: project.repoPath,
+				taskId: task.card.id,
+				taskCreatedAt: task.card.createdAt,
+				agentId: task.summary?.agentId ?? null,
+				providerSessionId: task.summary?.resumeSessionId ?? null,
+				sessionInstanceId: task.summary?.sessionInstanceId ?? null,
+				pid: task.summary?.pid ?? null,
+			});
+			let read: ConversationReadResult | null = null;
+			if (task.summary?.resumeSessionId && this.deps.conversationReads) {
+				const cached = this.conversationReads.get(grant.id);
+				if (
+					cached?.generation === generation &&
+					(cached.pending || (!request.refresh && cached.until > Date.now()))
+				) {
+					read = await cached.read;
+				} else {
+					const next: CachedConversationRead = {
+						generation,
+						read: Promise.resolve(null),
+						until: Date.now() + CONVERSATION_CACHE_MS,
+						pending: true,
+					};
+					const pending = this.deps.conversationReads
+						.readRecent({ projectId: project.projectId, taskId: task.card.id, maxMessages: 24 })
+						.catch(() => null)
+						.then((result) => {
+							next.pending = false;
+							return result;
+						});
+					next.read = pending;
+					this.conversationReads.set(grant.id, next);
+					read = await pending;
+				}
+			}
+			this.assertGrant(grant);
+			// A read can outlive replacement or removal. Recheck both card incarnation and
+			// provider/launch identity before publishing ANY history or fallback text.
+			const latest = await this.readAvailable(project);
+			this.assertGrant(grant);
+			const latestProject = await this.deps.loadProject(project.projectId);
+			this.assertGrant(grant);
+			if (!latestProject || latestProject.repoPath !== project.repoPath)
+				return { kind: "error", code: "project_changed" };
+			const current = getCurrentTask(latest, request.taskId, request.taskCreatedAt);
+			if (!current) return { kind: "error", code: "task_changed" };
+			if (
+				generation !==
+				conversationGeneration({
+					grantId: grant.id,
+					projectId: project.projectId,
+					projectPath: project.repoPath,
+					taskId: current.card.id,
+					taskCreatedAt: current.card.createdAt,
+					agentId: current.summary?.agentId ?? null,
+					providerSessionId: current.summary?.resumeSessionId ?? null,
+					sessionInstanceId: current.summary?.sessionInstanceId ?? null,
+					pid: current.summary?.pid ?? null,
+				})
+			)
+				return { kind: "error", code: "stale_session" };
+			return projectMobileConversation({
+				projectId: project.projectId,
+				projectToken: request.projectToken,
+				taskId: request.taskId,
+				taskCreatedAt: request.taskCreatedAt,
+				generation,
+				liveness:
+					current.summary?.sessionInstanceId && current.summary.pid != null
+						? "current_launch_persisted"
+						: "historical",
+				prompt: current.card.prompt,
+				savedReply: current.summary?.completedResponses.at(-1)?.text ?? null,
+				read,
+			});
 		});
 	}
 
@@ -446,6 +558,19 @@ export class MobileRuntimeDomain {
 			this.assertGrant(grant);
 			if (manager.getTaskSessionProcessIdentity(task.card.id)?.sessionInstanceId !== request.sessionInstanceId)
 				return { operationId: request.operationId, status: "failed", outcomeCode: "invalid_transition" };
+			// The snapshot can lag provider hooks. Use the live session store before
+			// admission and again at the synchronous native-write boundary below.
+			const canReplyToCurrentLaunch = () => {
+				const current = manager.store.getSummary(task.card.id);
+				return (
+					canSendTaskQuickReply(current) &&
+					current?.taskCreatedAt === task.card.createdAt &&
+					current.sessionInstanceId === request.sessionInstanceId &&
+					manager.getTaskSessionProcessIdentity(task.card.id)?.sessionInstanceId === request.sessionInstanceId
+				);
+			};
+			if (!canReplyToCurrentLaunch())
+				return { operationId: request.operationId, status: "failed", outcomeCode: "invalid_transition" };
 			attempt(); // Input has no durable receipt; a thrown writer may already have delivered bytes.
 			const result = await this.deps.sendInput(
 				scope,
@@ -456,7 +581,10 @@ export class MobileRuntimeDomain {
 					intent: request.intent,
 					sessionInstanceId: request.sessionInstanceId,
 				},
-				() => this.assertGrant(grant),
+				() => {
+					this.assertGrant(grant);
+					if (!canReplyToCurrentLaunch()) throw new Error("The agent is no longer ready for this reply.");
+				},
 			);
 			return result.ok
 				? { operationId: request.operationId, status: "completed", outcomeCode: "completed" }

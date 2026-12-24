@@ -216,7 +216,7 @@ export function createPhoneTransport(origin: string, onClose: () => void) {
 				const read =
 					path === "/tasks" ||
 					(path === "/mobile" &&
-						["projects", "snapshot", "output", "operation"].includes(
+						["projects", "snapshot", "conversation", "output", "operation"].includes(
 							(payload as MobileRequest | undefined)?.kind ?? "",
 						));
 				if (!read) throw ended();

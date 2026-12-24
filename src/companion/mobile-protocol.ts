@@ -6,6 +6,7 @@ export const MOBILE_PROTOCOL_VERSION = 1;
 export const MOBILE_MAX_REQUEST_BYTES = 6 * 1024;
 export const MOBILE_MAX_SNAPSHOT_BYTES = 180 * 1024;
 export const MOBILE_MAX_OUTPUT_BYTES = 32 * 1024;
+export const MOBILE_MAX_CONVERSATION_BYTES = 128 * 1024;
 
 const id = z.string().min(1).max(128);
 const operationId = z.uuid();
@@ -61,6 +62,8 @@ export const mobileRequestSchema = z
 	.discriminatedUnion("kind", [
 		z.strictObject({ kind: z.literal("projects") }),
 		z.strictObject({ kind: z.literal("snapshot"), ...project }),
+		/** Read-only: exact card incarnation; unlike Start, inactive conversations need no revision or operation ID. */
+		z.strictObject({ kind: z.literal("conversation"), ...project, ...task, refresh: z.boolean().optional() }),
 		z.strictObject({
 			kind: z.literal("create"),
 			...project,
@@ -186,6 +189,56 @@ const output = z
 		message: "Mobile output page exceeds budget",
 	});
 
+/** A conversation is a bounded replacement snapshot, not a terminal stream or an input authority.
+ * Generation is opaque and changes with task/session identity; entry IDs are stable within it.
+ * Fallbacks are separately labeled authoritative card/summary text, NEVER transcript turns.
+ */
+const conversationEntry = z.discriminatedUnion("role", [
+	z.strictObject({
+		id,
+		role: z.literal("user"),
+		text: z
+			.string()
+			.min(1)
+			.max(32 * 1024),
+		recordedAt: z.number().finite().optional(),
+	}),
+	z.strictObject({
+		id,
+		role: z.literal("assistant"),
+		text: z
+			.string()
+			.min(1)
+			.max(32 * 1024),
+		recordedAt: z.number().finite().optional(),
+	}),
+	z.strictObject({
+		id,
+		role: z.literal("boundary"),
+		text: z.literal(""),
+		boundaryKind: z.enum(["started", "resumed", "restarted", "compacted", "interrupted", "history_gap"]),
+	}),
+]);
+const conversation = z
+	.strictObject({
+		kind: z.literal("conversation"),
+		...project,
+		...task,
+		generation: id,
+		/** Persisted history is not proof of active provider work or input authority. */
+		liveness: z.enum(["historical", "current_launch_persisted"]),
+		entries: z.array(conversationEntry).max(28),
+		availability: z.enum(["available", "degraded", "unavailable"]),
+		partial: z.boolean(),
+		fallback: z
+			.array(z.strictObject({ label: z.enum(["task_prompt", "saved_reply"]), text: z.string().min(1).max(4096) }))
+			.max(2),
+	})
+	.refine((value) => new TextEncoder().encode(JSON.stringify(value)).byteLength <= MOBILE_MAX_CONVERSATION_BYTES, {
+		message: "Mobile conversation exceeds the relay projection budget",
+	});
+export type MobileConversation = z.infer<typeof conversation>;
+
 /** All responses are explicit allowlisted projections; never return board, session, PTY or receipt objects. */
 export const mobileResponseSchema = z.union([
 	boundedSnapshot(z.strictObject({ kind: z.literal("projects"), projects: z.array(mobileProjectSchema).max(256) })),
@@ -201,6 +254,7 @@ export const mobileResponseSchema = z.union([
 	z.strictObject({ kind: z.literal("mutation"), ...project, operation: mobileOperationSchema }),
 	z.strictObject({ kind: z.literal("operation"), ...project, operation: mobileOperationSchema }),
 	output,
+	conversation,
 	z.strictObject({ kind: z.literal("error"), code: failureCode }),
 ]);
 export type MobileResponse = z.infer<typeof mobileResponseSchema>;

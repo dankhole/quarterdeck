@@ -237,7 +237,7 @@ function finalizeAvailableResult(input: {
 }
 
 function isSupportedProvider(agentId: string): agentId is ConversationProviderId {
-	return agentId === "claude" || agentId === "codex";
+	return agentId === "claude" || agentId === "codex" || agentId === "pi";
 }
 
 export function createConversationReadService(input: CreateConversationReadServiceInput): ConversationReadService {
@@ -328,6 +328,19 @@ export function createConversationReadService(input: CreateConversationReadServi
 					limits,
 				});
 			}
+			if (
+				taskSession.agentId === "pi" &&
+				(!taskSession.sessionInstanceId?.trim() || !taskSession.sessionLaunchPath?.trim())
+			) {
+				return createEmptyResult({
+					status: "unavailable",
+					reason: "session_identity_unavailable",
+					requestedMessages: request.maxMessages,
+					accounting: emptyAccounting(),
+					durationMs: Date.now() - startedAt,
+					limits,
+				});
+			}
 			const adapter = adapters[taskSession.agentId];
 			if (!adapter) {
 				return createEmptyResult({
@@ -349,6 +362,9 @@ export function createConversationReadService(input: CreateConversationReadServi
 					providerSessionId,
 					deadlineAt,
 					hint,
+					sessionInstanceId: taskSession.sessionInstanceId,
+					sessionLaunchPath: taskSession.sessionLaunchPath,
+					trustedHistoryRoots: taskSession.trustedHistoryRoots,
 				});
 			} catch {
 				return createEmptyResult({

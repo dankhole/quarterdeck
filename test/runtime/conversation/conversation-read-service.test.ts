@@ -974,7 +974,54 @@ describe("ConversationReadService", () => {
 		expect(result.diagnostics.issues).toContain("invalid_unicode");
 	});
 
-	it("rejects caller-supplied source identity and excludes Pi from supported adapters", async () => {
+	it("uses launch-trusted Claude/Codex roots without falling back to a different profile", async () => {
+		for (const providerId of ["claude", "codex"] as const) {
+			const harness = await createHarness({
+				providerId,
+				history:
+					providerId === "claude"
+						? `${claudeMessage(1, "user", "trusted profile")}\n`
+						: `${codexSessionMeta()}\n${codexMessage(1, "user", "trusted profile")}\n`,
+			});
+			const actualRoot =
+				providerId === "claude"
+					? dirname(dirname(harness.sourcePath))
+					: dirname(dirname(dirname(dirname(harness.sourcePath))));
+			const service = createConversationReadService({
+				sessions: {
+					resolveTaskSession: async (projectId, taskId) => ({
+						projectId,
+						taskId,
+						agentId: providerId,
+						providerSessionId: providerId === "claude" ? CLAUDE_SESSION_ID : CODEX_SESSION_ID,
+						trustedHistoryRoots: [actualRoot],
+					}),
+				},
+				roots: { claude: ["/another-account/claude"], codex: ["/another-account/codex"] },
+			});
+			const read = () => service.readRecent({ projectId: "project-1", taskId: "task-1" });
+			expect(meaningfulEntries(await read())).toHaveLength(1);
+			const denied = createConversationReadService({
+				sessions: {
+					resolveTaskSession: async (projectId, taskId) => ({
+						projectId,
+						taskId,
+						agentId: providerId,
+						providerSessionId: providerId === "claude" ? CLAUDE_SESSION_ID : CODEX_SESSION_ID,
+						trustedHistoryRoots: [],
+					}),
+				},
+				roots: { claude: [actualRoot], codex: [actualRoot] },
+			});
+			expect(await denied.readRecent({ projectId: "project-1", taskId: "task-1" })).toMatchObject({
+				status: "unavailable",
+				reason: "source_root_unavailable",
+				entries: [],
+			});
+		}
+	});
+
+	it("rejects caller-supplied source identity and requires exact Pi launch identity", async () => {
 		const harness = await createHarness({ providerId: "claude", history: "" });
 		const injected = await harness.service.readRecent({
 			projectId: "project-1",
@@ -991,8 +1038,8 @@ describe("ConversationReadService", () => {
 			},
 		});
 		await expect(pi.readRecent({ projectId: "project-1", taskId: "task-1" })).resolves.toMatchObject({
-			status: "unsupported",
-			reason: "provider_not_supported",
+			status: "unavailable",
+			reason: "session_identity_unavailable",
 		});
 	});
 

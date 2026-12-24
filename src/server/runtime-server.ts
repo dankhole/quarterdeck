@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage } from "node:http";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import { TRPCError } from "@trpc/server";
 import { createHTTPHandler } from "@trpc/server/adapters/standalone";
 import { createCompanionRuntime } from "../companion/runtime";
@@ -10,6 +11,7 @@ import {
 	ConversationSourceHintStore,
 	type ConversationTaskSessionResolver,
 	createConversationReadService,
+	resolveDefaultConversationHistoryRoots,
 } from "../conversation/index.js";
 import type { IRuntimeHostIntegrations, RuntimeProjectStateResponse } from "../core";
 import {
@@ -168,19 +170,63 @@ export interface RuntimeServer {
 }
 
 export function createRuntimeConversationTaskSessionResolver(
-	projectRegistry: Pick<ProjectRegistry, "resolveTaskSessionSummary">,
+	projectRegistry: Pick<ProjectRegistry, "resolveTaskSessionSummary" | "getTerminalManagerForProject">,
+	options: { requireTrustedLaunch?: boolean } = {},
 ): ConversationTaskSessionResolver {
 	return {
 		resolveTaskSession: async (projectId, taskId) => {
 			const summary = await projectRegistry.resolveTaskSessionSummary(projectId, taskId);
-			return summary
-				? {
-						projectId,
-						taskId,
-						agentId: summary.agentId,
-						providerSessionId: summary.resumeSessionId ?? null,
-					}
-				: null;
+			if (!summary) return null;
+			// The shared title reader needs Pi's exact current native launch to validate
+			// its hook-reported file. Historical Claude/Codex reads retain their existing
+			// resolver contract; mobile separately requires launch-trusted profile roots.
+			const active =
+				summary.agentId === "pi" || options.requireTrustedLaunch
+					? projectRegistry.getTerminalManagerForProject(projectId)?.getTaskSessionProcessIdentity(taskId)
+					: null;
+			const matching =
+				active?.sessionInstanceId === summary.sessionInstanceId &&
+				active?.pid === summary.pid &&
+				active?.agentId === summary.agentId &&
+				summary.pid != null;
+			const launchPath = summary.sessionLaunchPath;
+			if (!options.requireTrustedLaunch)
+				return {
+					projectId,
+					taskId,
+					agentId: summary.agentId,
+					providerSessionId: summary.resumeSessionId ?? null,
+					...(summary.agentId === "pi"
+						? {
+								sessionInstanceId: matching ? active.sessionInstanceId : null,
+								sessionLaunchPath: matching ? launchPath : null,
+							}
+						: {}),
+				};
+			let trustedHistoryRoots: readonly string[] = [];
+			if (matching && launchPath && (summary.agentId === "claude" || summary.agentId === "codex")) {
+				// The current native launch owns these profile values. Never fall back to
+				// runtime-wide defaults if an inactive task's profile cannot be proven.
+				const roots = resolveDefaultConversationHistoryRoots({
+					homeDirectory: active.profileEnvironment.HOME
+						? resolve(launchPath, active.profileEnvironment.HOME)
+						: homedir(),
+					environment: { ...process.env, ...active.profileEnvironment },
+				});
+				trustedHistoryRoots = (summary.agentId === "claude" ? roots.claude : roots.codex).map((root) =>
+					resolve(launchPath, root),
+				);
+			}
+			return {
+				projectId,
+				taskId,
+				agentId: summary.agentId,
+				providerSessionId: summary.resumeSessionId ?? null,
+				// Pi additionally checks this identity against its exact authenticated hook hint.
+				sessionInstanceId: matching ? active.sessionInstanceId : null,
+				sessionLaunchPath: matching ? launchPath : null,
+				trustedHistoryRoots,
+			};
 		},
 	};
 }
@@ -202,6 +248,25 @@ function readProjectIdFromRequest(request: IncomingMessage, requestUrl: URL): st
 		}
 	}
 	return null;
+}
+
+// Shared production composition for task titles, authenticated hook hints, and
+// the launch-trusted mobile reader. Keep the mobile path on this same owner.
+export function createRuntimeConversationReaders(
+	projectRegistry: Pick<ProjectRegistry, "resolveTaskSessionSummary" | "getTerminalManagerForProject">,
+) {
+	const hints = new ConversationSourceHintStore();
+	return {
+		hints,
+		conversationReads: createConversationReadService({
+			sessions: createRuntimeConversationTaskSessionResolver(projectRegistry),
+			hints,
+		}),
+		mobileConversationReads: createConversationReadService({
+			sessions: createRuntimeConversationTaskSessionResolver(projectRegistry, { requireTrustedLaunch: true }),
+			hints,
+		}),
+	};
 }
 
 export async function createRuntimeServer(deps: CreateRuntimeServerDependencies): Promise<RuntimeServer> {
@@ -274,11 +339,11 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 		const automaticTitleGeneration = new AutomaticTitleGenerationCoordinator();
 		startupCleanup.push(() => automaticTitleGeneration.close());
 		startupPreparation.push(() => automaticTitleGeneration.close());
-		const conversationSourceHints = new ConversationSourceHintStore();
-		const conversationReads = createConversationReadService({
-			sessions: createRuntimeConversationTaskSessionResolver(deps.projectRegistry),
+		const {
 			hints: conversationSourceHints,
-		});
+			conversationReads,
+			mobileConversationReads,
+		} = createRuntimeConversationReaders(deps.projectRegistry);
 		const progressPreviews = createTaskProgressPreview({
 			hints: conversationSourceHints,
 			isCurrentStore: (projectId, store) =>
@@ -830,6 +895,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			listProjects: listProjectIndexEntries,
 			runProjectOperation,
 			loadState: deps.projectRegistry.buildProjectStateSnapshot,
+			conversationReads: mobileConversationReads,
 			boardCommands: deps.boardCommands,
 			lifecycle: taskLifecycle,
 			operationStore,

@@ -1,4 +1,5 @@
 import type { RuntimeTaskIndicatorKind } from "../core/api/task-indicators.js";
+import { buildMobileMessageRendererJs } from "./mobile-message-renderer.js";
 import { buildMobileUiJs } from "./mobile-ui.js";
 
 export { mobileCss, mobileHtml } from "./mobile-shell.js";
@@ -18,6 +19,7 @@ function buildRelayMobileJs(): string {
     mode: 'relay', state: 'connecting',
     request(path, payload, signal) { return relay.request(path, payload, signal); },
   };
+  ${buildMobileMessageRendererJs()}
   ${buildMobileUiJs()}
   relay = createPhoneTransport(RELAY_ORIGIN, () => {
     // The transport deliberately drops a broken socket. The UI retries safe reads with

@@ -83,14 +83,13 @@ describe("remote companion settings", () => {
 			field.dispatchEvent(new Event("input", { bubbles: true }));
 		});
 	}
-	it("makes desktop authority, project scope, risks, and the explicit Serve alternative clear", async () => {
+	it("keeps the settings surface focused on the selected route", async () => {
 		await render();
-		expect(container.querySelector("h3")?.textContent).toBe("Mobile access for this desktop");
+		expect(container.querySelector("h3")?.textContent).toBe("Mobile companion");
 		expect(container.querySelector("a")?.textContent).toBe("Tailscale Serve");
-		expect(container.textContent).toContain("Use Serve, not Funnel");
-		expect(container.textContent).toContain("relay is the recommended route");
-		expect(container.textContent).toContain("Serve shares only Atlas");
-		expect(container.textContent).toContain("local account permissions");
+		expect(container.textContent).toContain("Selected project");
+		expect(container.textContent).toContain("127.0.0.1:43921");
+		expect(container.textContent).not.toContain("local account permissions");
 		expect(container.querySelector("input")?.placeholder).toBe("https://your-pc.your-tailnet.ts.net");
 	});
 	it("pairs this desktop through the relay without a selected project or Serve address", async () => {
@@ -102,11 +101,8 @@ describe("remote companion settings", () => {
 			return { url, generation: invited.generation };
 		});
 		await render(null);
-		expect(container.textContent).toContain("all available saved projects");
-		expect(container.textContent).toContain("create tasks");
-		expect(container.textContent).toContain("live output");
-		expect(container.textContent).toContain("send agent input");
-		expect(container.textContent).toContain("local account permissions");
+		expect(container.textContent).toContain("All projects · Chats and controls");
+		expect(container.textContent).not.toContain("local account permissions");
 		expect(container.querySelector("input")).toBeNull();
 		await click("Advanced: use Tailscale Serve");
 		await input(0, "https://ignored.example");
@@ -230,15 +226,13 @@ describe("remote companion settings", () => {
 		const relay = { ...enabled, transport: "relay", relayAvailable: true, projectId: null, port: null };
 		methods.status.mockResolvedValue({ ...relay, paired: true });
 		await render();
-		expect(container.textContent).toContain(
-			"can reconnect until access expires, you revoke it, or the runtime restarts",
-		);
+		expect(container.textContent).toContain("Phone paired · Revoke or disable to end access");
 		expect(button("Pair Phone").disabled).toBe(true);
 		await act(async () => vi.advanceTimersByTime(3000));
 		methods.status.mockResolvedValue({ ...relay, generation: "disconnected" });
 		await act(async () => vi.advanceTimersByTime(3000));
 		expect(button("Pair Phone").disabled).toBe(false);
-		expect(container.textContent).toContain("No phone is paired.");
+		expect(container.textContent).toContain("Ready to pair.");
 		expect(methods.pair).not.toHaveBeenCalled();
 		await click("Pair Phone");
 		expect(methods.pair).toHaveBeenCalledExactlyOnceWith({ generation: "disconnected" });
@@ -266,8 +260,8 @@ describe("remote companion settings", () => {
 		await click("Generate pairing link");
 		methods.status.mockResolvedValue({ ...enabled, paired: true, generation: "redeemed" });
 		await act(async () => vi.advanceTimersByTime(3000));
-		expect(container.textContent).toContain("A phone is paired.");
-		expect(container.textContent).toContain("revoke access here to end it");
+		expect(container.textContent).toContain("Phone paired.");
+		expect(container.textContent).toContain("Phone paired · Revoke or disable to end access");
 		expect(container.querySelector("svg title")).toBeNull();
 		methods.status.mockResolvedValue({ ...enabled, generation: "revoked" });
 		await click("Revoke access");

@@ -1,10 +1,22 @@
 import { describe, expect, it, vi } from "vitest";
 import { parseMobileRequest } from "../../../src/companion/mobile-protocol";
-import { MobileRuntimeDomain } from "../../../src/companion/mobile-runtime-domain";
-import { type RuntimeTaskLifecycleResult, runtimeProjectStateResponseSchema } from "../../../src/core";
+import {
+	MobileRuntimeDomain,
+	type MobileRuntimeDomainDependencies,
+} from "../../../src/companion/mobile-runtime-domain";
+import type { ConversationReadResult } from "../../../src/conversation/contracts";
+import {
+	type RuntimeTaskLifecycleResult,
+	runtimeProjectStateResponseSchema,
+	TaskResourceOperationCoordinator,
+} from "../../../src/core";
 import type { ProjectBoardCommandService } from "../../../src/state";
 import type { TerminalSessionManager } from "../../../src/terminal";
-import { createTestTaskSessionSummary } from "../../utilities/task-session-factory";
+import { handleSendTaskSessionInput } from "../../../src/trpc/handlers/send-task-session-input";
+import {
+	createTestTaskOutstandingInteraction,
+	createTestTaskSessionSummary,
+} from "../../utilities/task-session-factory";
 
 function fixture() {
 	const project = { projectId: "project-a", repoPath: "/private/a", displayName: "Project A" };
@@ -49,19 +61,45 @@ function fixture() {
 		},
 	);
 	const loadState = vi.fn(async () => state);
+	const readRecent = vi.fn(
+		async (): Promise<ConversationReadResult> => ({
+			status: "source_missing",
+			reason: "source_not_found",
+			entries: [],
+			hasOlder: false,
+			incomplete: true,
+			requestedMessages: 24,
+			diagnostics: {
+				sourceBytesExamined: 0,
+				recordsExamined: 0,
+				lookupEntriesExamined: 0,
+				returnedMessages: 0,
+				returnedBoundaries: 0,
+				durationMs: 0,
+				issues: [],
+			},
+		}),
+	);
 	const loadProject = vi.fn(async (id: string) => (id === project.projectId ? project : null));
 	const getOperation = vi.fn(async () => null as RuntimeTaskLifecycleResult | null);
 	const findBoardReceipt = vi.fn(async () => null as { acceptedChange: boolean } | null);
-	const sendInput = vi.fn(async () => ({ ok: true }));
+	const sendInput = vi.fn(async (..._args: Parameters<MobileRuntimeDomainDependencies["sendInput"]>) => ({
+		ok: true,
+	}));
 	const identity = vi.fn((_taskId: string) => null as { sessionInstanceId: string } | null);
 	const attach = vi.fn((_taskId: string, _listener: { onOutput: (chunk: Buffer) => void }) => () => {});
-	const manager = { getTaskSessionProcessIdentity: identity, attach } as unknown as TerminalSessionManager;
+	const manager = {
+		getTaskSessionProcessIdentity: identity,
+		store: { getSummary: (taskId: string) => state.sessions[taskId] ?? null },
+		attach,
+	} as unknown as TerminalSessionManager;
 	const getTerminalManager = vi.fn(async () => manager);
 	const domain = new MobileRuntimeDomain({
 		listProjects: async () => [project],
 		loadProject,
 		runProjectOperation: async (_scope, work) => await work(),
 		loadState,
+		conversationReads: { readRecent },
 		boardCommands: { execute: boardExecute } as unknown as Pick<ProjectBoardCommandService, "execute">,
 		findBoardReceipt,
 		lifecycle: { execute, getOperation },
@@ -76,6 +114,7 @@ function fixture() {
 		execute,
 		boardExecute,
 		loadState,
+		readRecent,
 		loadProject,
 		getOperation,
 		findBoardReceipt,
@@ -83,6 +122,7 @@ function fixture() {
 		identity,
 		attach,
 		getTerminalManager,
+		manager,
 	};
 }
 
@@ -113,12 +153,188 @@ function activeTask(
 		taskCreatedAt: createdAt,
 		sessionInstanceId,
 		pid: 42,
-		state: "running",
+		agentId: "claude",
+		state: "awaiting_review",
+		reviewReason: "hook",
 	});
 	f.identity.mockImplementation(() => ({ sessionInstanceId }));
 }
 
 describe("mobile runtime domain", () => {
+	it("reads validated history for an inactive exact task, reuses a recent read, and keeps fallback separate", async () => {
+		const f = fixture();
+		activeTask(f);
+		const saved = f.state.sessions["active-task"];
+		if (!saved) throw new Error("Expected summary");
+		saved.pid = null;
+		saved.resumeSessionId = "provider-session";
+		saved.completedResponses = [{ text: "Saved answer", capturedAt: 3, sessionIndex: 0 }];
+		const grant = f.domain.createGrant();
+		const project = await listedProject(f, grant);
+		const request = parseMobileRequest({ kind: "conversation", ...project, taskId: "active-task", taskCreatedAt: 4 });
+		const fallback = await f.domain.dispatch(grant, request);
+		expect(fallback).toMatchObject({
+			kind: "conversation",
+			availability: "unavailable",
+			fallback: [
+				{ label: "task_prompt", text: "Prompt" },
+				{ label: "saved_reply", text: "Saved answer" },
+			],
+		});
+		f.readRecent.mockResolvedValueOnce({
+			status: "available",
+			reason: null,
+			hasOlder: true,
+			incomplete: false,
+			requestedMessages: 24,
+			entries: [
+				{ type: "message", id: "native-user", role: "user", text: "Hi" },
+				{ type: "message", id: "native-assistant", role: "assistant", text: "Reply" },
+			],
+			diagnostics: {
+				sourceBytesExamined: 2,
+				recordsExamined: 2,
+				lookupEntriesExamined: 0,
+				returnedMessages: 2,
+				returnedBoundaries: 0,
+				durationMs: 1,
+				issues: [],
+			},
+		});
+		// Session identity changes to invalidate the bounded per-grant read cache.
+		saved.sessionInstanceId = "another-instance";
+		const history = await f.domain.dispatch(grant, request);
+		expect(history).toMatchObject({
+			kind: "conversation",
+			availability: "available",
+			partial: true,
+			fallback: [],
+			entries: [
+				{ role: "user", text: "Hi" },
+				{ role: "assistant", text: "Reply" },
+			],
+		});
+		if (history.kind !== "conversation") throw new Error("Expected conversation");
+		expect(history.generation).not.toBe((fallback as { generation: string }).generation);
+		expect(await f.domain.dispatch(grant, request)).toEqual(history);
+		expect(f.readRecent).toHaveBeenCalledTimes(2);
+		await f.domain.dispatch(
+			grant,
+			parseMobileRequest({
+				kind: "conversation",
+				...project,
+				taskId: "active-task",
+				taskCreatedAt: 4,
+				refresh: true,
+			}),
+		);
+		expect(f.readRecent).toHaveBeenCalledTimes(3);
+		expect(f.attach).not.toHaveBeenCalled();
+	});
+
+	it("rejects stale card identity and fences delayed history across revocation and session replacement", async () => {
+		const f = fixture();
+		activeTask(f);
+		const saved = f.state.sessions["active-task"];
+		if (!saved) throw new Error("Expected summary");
+		saved.resumeSessionId = "provider-session";
+		const grant = f.domain.createGrant();
+		const project = await listedProject(f, grant);
+		const stale = parseMobileRequest({ kind: "conversation", ...project, taskId: "active-task", taskCreatedAt: 5 });
+		expect(await f.domain.dispatch(grant, stale)).toEqual({ kind: "error", code: "task_changed" });
+		const request = parseMobileRequest({ ...stale, taskCreatedAt: 4 });
+		let release: (() => void) | undefined;
+		f.readRecent.mockImplementationOnce(
+			async () =>
+				await new Promise<ConversationReadResult>((resolve) => {
+					release = () =>
+						resolve({
+							status: "available",
+							reason: null,
+							hasOlder: false,
+							incomplete: false,
+							requestedMessages: 24,
+							entries: [{ type: "message", id: "secret", role: "assistant", text: "Old session" }],
+							diagnostics: {
+								sourceBytesExamined: 1,
+								recordsExamined: 1,
+								lookupEntriesExamined: 0,
+								returnedMessages: 1,
+								returnedBoundaries: 0,
+								durationMs: 1,
+								issues: [],
+							},
+						});
+				}),
+		);
+		const pending = f.domain.dispatch(grant, request);
+		await vi.waitFor(() => expect(f.readRecent).toHaveBeenCalledOnce());
+		saved.resumeSessionId = "new-provider-session";
+		release?.();
+		expect(await pending).toEqual({ kind: "error", code: "stale_session" });
+		f.domain.revokeGrant(grant);
+		expect(await f.domain.dispatch(grant, request)).toEqual({ kind: "error", code: "not_paired" });
+	});
+	it("fences a delayed history read against project relocation and grant revocation", async () => {
+		const f = fixture();
+		activeTask(f);
+		const summary = f.state.sessions["active-task"];
+		if (!summary) throw new Error("Expected summary");
+		summary.resumeSessionId = "provider-session";
+		const grant = f.domain.createGrant();
+		const project = await listedProject(f, grant);
+		const request = parseMobileRequest({ kind: "conversation", ...project, taskId: "active-task", taskCreatedAt: 4 });
+		let release: (() => void) | undefined;
+		const missing: ConversationReadResult = {
+			status: "source_missing",
+			reason: "source_not_found",
+			entries: [],
+			hasOlder: false,
+			incomplete: true,
+			requestedMessages: 24,
+			diagnostics: {
+				sourceBytesExamined: 0,
+				recordsExamined: 0,
+				lookupEntriesExamined: 0,
+				returnedMessages: 0,
+				returnedBoundaries: 0,
+				durationMs: 0,
+				issues: [],
+			},
+		};
+		f.readRecent.mockImplementationOnce(
+			async () =>
+				await new Promise<ConversationReadResult>((resolve) => {
+					release = () => resolve(missing);
+				}),
+		);
+		const pending = f.domain.dispatch(grant, request);
+		await vi.waitFor(() => expect(f.readRecent).toHaveBeenCalledOnce());
+		f.loadProject.mockResolvedValueOnce({ ...f.project, repoPath: "/private/relocated" });
+		release?.();
+		expect(await pending).toEqual({ kind: "error", code: "project_changed" });
+		f.readRecent.mockImplementationOnce(
+			async () =>
+				await new Promise<ConversationReadResult>((resolve) => {
+					release = () => resolve(missing);
+				}),
+		);
+		const revoked = f.domain.dispatch(
+			grant,
+			parseMobileRequest({
+				kind: "conversation",
+				...project,
+				taskId: "active-task",
+				taskCreatedAt: 4,
+				refresh: true,
+			}),
+		);
+		await vi.waitFor(() => expect(f.readRecent).toHaveBeenCalledTimes(2));
+		f.domain.revokeGrant(grant);
+		release?.();
+		expect(await revoked).toEqual({ kind: "error", code: "not_paired" });
+	});
+
 	it("lists only current available projects and saves Create to Review without starting an agent", async () => {
 		const f = fixture();
 		const grant = f.domain.createGrant();
@@ -415,6 +631,126 @@ describe("mobile runtime domain", () => {
 		});
 		expect(f.sendInput).toHaveBeenCalledOnce();
 	});
+
+	it("offers plain chat only for an authoritative ready launch while Stop remains available", async () => {
+		const f = fixture();
+		activeTask(f);
+		const grant = f.domain.createGrant();
+		const project = await listedProject(f, grant);
+		const snapshot = async () => {
+			const response = await f.domain.dispatch(grant, parseMobileRequest({ kind: "snapshot", ...project }));
+			if (response.kind !== "snapshot") throw new Error("Expected snapshot");
+			return response.tasks[0];
+		};
+		const ready = await snapshot();
+		expect(ready).toMatchObject({ canInput: true, canStop: true, indicator: "review_ready" });
+		if (!ready?.launchId || !ready.sessionInstanceId) throw new Error("Expected live launch");
+		const reply = (intent: "write" | "submit") =>
+			parseMobileRequest({
+				kind: "input",
+				...project,
+				taskId: ready.taskId,
+				taskCreatedAt: ready.taskCreatedAt,
+				sessionInstanceId: ready.sessionInstanceId,
+				launchId: ready.launchId,
+				operationId: crypto.randomUUID(),
+				text: "ordinary chat",
+				intent,
+			});
+		expect(await f.domain.dispatch(grant, reply("submit"))).toMatchObject({
+			kind: "mutation",
+			operation: { status: "completed" },
+		});
+		expect(await f.domain.dispatch(grant, reply("write"))).toMatchObject({
+			kind: "mutation",
+			operation: { status: "completed" },
+		});
+		expect(f.sendInput).toHaveBeenCalledTimes(2);
+		const summary = f.state.sessions[ready.taskId];
+		if (!summary) throw new Error("Expected summary");
+		for (const interaction of [
+			createTestTaskOutstandingInteraction({ kind: "permission", status: "waiting" }),
+			createTestTaskOutstandingInteraction({ kind: "question", status: "waiting" }),
+			createTestTaskOutstandingInteraction({ kind: "permission", status: "response_submitted" }),
+		]) {
+			summary.outstandingInteraction = interaction;
+			expect(await snapshot()).toMatchObject({ canInput: false, canStop: true });
+			expect(await f.domain.dispatch(grant, reply("submit"))).toMatchObject({
+				kind: "mutation",
+				operation: { status: "failed", outcomeCode: "invalid_transition" },
+			});
+		}
+		summary.outstandingInteraction = null;
+		summary.state = "running";
+		expect(await snapshot()).toMatchObject({ canInput: false, canStop: true });
+		expect(await f.domain.dispatch(grant, reply("write"))).toMatchObject({
+			operation: { status: "failed", outcomeCode: "invalid_transition" },
+		});
+		expect(f.sendInput).toHaveBeenCalledTimes(2);
+		summary.state = "awaiting_review";
+		expect(await snapshot()).toMatchObject({ canInput: true, canStop: true });
+	});
+
+	it.each(["approval", "replacement"])(
+		"blocks %s transitions at the final native write even when admission saw a ready launch",
+		async (transition) => {
+			const f = fixture();
+			activeTask(f);
+			const grant = f.domain.createGrant();
+			const project = await listedProject(f, grant);
+			const snapshot = await f.domain.dispatch(grant, parseMobileRequest({ kind: "snapshot", ...project }));
+			if (snapshot.kind !== "snapshot") throw new Error("Expected snapshot");
+			const ready = snapshot.tasks[0];
+			if (!ready?.launchId || !ready.sessionInstanceId) throw new Error("Expected live launch");
+			const writeInput = vi.fn(() => f.state.sessions[ready.taskId] ?? null);
+			f.manager.writeInput = writeInput;
+			let release: (() => void) | undefined;
+			const blocked = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			let entered: (() => void) | undefined;
+			const reached = new Promise<void>((resolve) => {
+				entered = resolve;
+			});
+			f.sendInput.mockImplementation(
+				async (scope, input, beforeWrite) =>
+					await handleSendTaskSessionInput(scope, input, {
+						getScopedTerminalManager: f.getTerminalManager,
+						taskResourceOperations: new TaskResourceOperationCoordinator(),
+						assertNativeInputAllowed: async () => {
+							entered?.();
+							await blocked;
+						},
+						beforeWrite,
+					}),
+			);
+			const pending = f.domain.dispatch(
+				grant,
+				parseMobileRequest({
+					kind: "input",
+					...project,
+					taskId: ready.taskId,
+					taskCreatedAt: ready.taskCreatedAt,
+					sessionInstanceId: ready.sessionInstanceId,
+					launchId: ready.launchId,
+					operationId: crypto.randomUUID(),
+					text: "must not approve",
+					intent: "submit",
+				}),
+			);
+			await reached;
+			const summary = f.state.sessions[ready.taskId];
+			if (!summary) throw new Error("Expected summary");
+			if (transition === "approval") {
+				summary.outstandingInteraction = createTestTaskOutstandingInteraction({ kind: "permission" });
+			} else {
+				activeTask(f, ready.taskId, ready.taskCreatedAt, "replacement");
+			}
+			release?.();
+			expect(await pending).toMatchObject({ kind: "mutation", operation: { status: "unknown" } });
+			expect(writeInput).not.toHaveBeenCalled();
+		},
+	);
 
 	it("stops release the active output subscription", async () => {
 		const f = fixture();

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { basename } from "node:path";
+import type { ConversationReadService } from "../conversation/conversation-read-service.js";
 import {
 	deriveTaskIndicatorState,
 	KeyedOperationCoordinator,
@@ -33,6 +34,7 @@ interface Dependencies {
 	loadProject(id: string): Promise<Project | null>;
 	runProjectOperation: RuntimeTrpcContext["runProjectOperation"];
 	loadState(id: string): Promise<RuntimeProjectStateResponse>;
+	conversationReads?: Pick<ConversationReadService, "readRecent">;
 	lifecycle: {
 		execute(...args: Parameters<ProjectTaskLifecycleService["execute"]>): Promise<{ ok: boolean }>;
 		getOperation?(
@@ -118,6 +120,7 @@ export function createCompanionRuntime(deps: Dependencies) {
 					loadProject: deps.loadProject,
 					runProjectOperation: deps.runProjectOperation,
 					loadState: deps.loadState,
+					conversationReads: deps.conversationReads,
 					boardCommands: deps.boardCommands,
 					findBoardReceipt: async (scope, commandId, command) => {
 						const state = await deps.loadState(scope.projectId);

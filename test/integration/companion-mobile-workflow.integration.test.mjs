@@ -17,7 +17,7 @@ import {
 	ProjectBoardCommandService,
 	ProjectTaskLifecycleOperationStore,
 } from "../../src/state/index.ts";
-import { createTestTaskSessionSummary } from "../utilities/task-session-factory.ts";
+import { createTestTaskOutstandingInteraction, createTestTaskSessionSummary } from "../utilities/task-session-factory.ts";
 import { createTempDir, withTemporaryHome } from "../utilities/temp-dir.ts";
 
 const phoneOrigin = "https://phone.invalid";
@@ -124,12 +124,12 @@ it("runs desktop-wide relay pairing and a two-project phone workflow through run
 					taskCreatedAt: createdAt,
 					sessionInstanceId: randomUUID(),
 					launchOperationId: input.launchOperationId,
-					state: "running",
+					state: "awaiting_review", // settled chat with an exact live native session
+					reviewReason: "hook",
+					agentId: "claude",
 					pid: 12345, // synthetic owner, never launched
 					startedAt: Date.now(),
-					initialWorkConfirmation: { sessionInstanceId: "unused", deadlineAt: Date.now() + 45_000 },
 				});
-				summary.initialWorkConfirmation.sessionInstanceId = summary.sessionInstanceId;
 				sessions.get(scope.projectId)[input.taskId] = summary;
 				return { ok: true, summary };
 			});
@@ -162,6 +162,7 @@ it("runs desktop-wide relay pairing and a two-project phone workflow through run
 					return { ...state, sessions: { ...sessions.get(id) }, availability: { status: "available" } };
 				},
 				getTerminalManager: async (scope) => ({
+					store: { getSummary: (taskId) => sessions.get(scope.projectId)[taskId] ?? null },
 					getTaskSessionProcessIdentity: (taskId) => {
 						const session = sessions.get(scope.projectId)[taskId];
 						return session ? { sessionInstanceId: session.sessionInstanceId } : null;
@@ -285,6 +286,19 @@ it("runs desktop-wide relay pairing and a two-project phone workflow through run
 			phones.push(reloaded);
 			expect(await response(reloaded, { kind: "projects" })).toMatchObject({ kind: "projects", projects: [...currentProjects.projects, gitListed] });
 			expect((await response(reloaded, projectRequest(beacon, "output", { ...exact, cursor: null }))).chunks).toContain("synthetic output\n");
+			expect(sendInput).toHaveBeenCalledTimes(1);
+			// An approval can arrive after the phone observed a ready chat. Keep Stop,
+			// but neither advertise nor accept input for the same live PTY.
+			sessions.get(beacon.projectId)[createdId].outstandingInteraction = createTestTaskOutstandingInteraction({
+				kind: "permission",
+				sessionInstanceId: exact.sessionInstanceId,
+			});
+			expect((await response(reloaded, projectRequest(beacon, "snapshot"))).tasks[0]).toMatchObject({
+				canInput: false, canStop: true, indicator: "approval_required",
+			});
+			expect(await response(reloaded, projectRequest(beacon, "input", {
+				...exact, operationId: randomUUID(), text: "not approval", intent: "submit",
+			}))).toMatchObject({ kind: "mutation", operation: { status: "failed", outcomeCode: "invalid_transition" } });
 			expect(sendInput).toHaveBeenCalledTimes(1);
 			const stop = projectRequest(beacon, "stop", { ...exact, operationId: randomUUID() });
 			expect(await response(reloaded, stop)).toMatchObject({ kind: "mutation", operation: { status: "completed" } });
