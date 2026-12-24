@@ -240,6 +240,8 @@ The desktop maintainer owns Electron, bundled Node, Forge, signing/notarization 
 
 The ASAR-scoped `glob` and `minimatch` overrides in `desktop/package.json` bridge upstream ranges that exclude the security-fixed majors (GHSA-3g3m-2fjr-6pw4 and GHSA-g3hv-75wg-m249). ASAR uses the retained async `glob()` and `minimatch()` APIs. Keep these overrides scoped to ASAR; remove them only when upstream accepts patched versions and both the desktop audit and fresh packaging checks pass. Do not use `npm audit fix --force` to downgrade Forge as a substitute.
 
+The `@electron/rebuild`-scoped `node-gyp` override shares the desktop's direct `node-gyp` pin so Forge resolves a version that supports patched `tar` 8. Remove the override once `@electron/rebuild` accepts a patched dependency chain and the desktop audit and fresh packaging checks pass. Do not force `tar` 8 into `node-gyp` 12.
+
 For an upgrade, read upstream migration and security notes, rebuild each supported native architecture, verify helper Node/native ABI and paired runtime/renderer identity, and repeat the affected protocol, clipboard, launch, shutdown, and packaged-provider checks. Changes to Electron, signing tools, entitlements, fuses, or update behavior also require the applicable ad-hoc or signed-install and npm replacement evidence before promotion. Record the candidate and any unsupported host combinations in the validation ledger. Do not relax fuses or provider compatibility gates to make an upgrade pass.
 
 ## Isolated validation
