@@ -8,14 +8,21 @@ import {
 } from "../core";
 import { hasTaskSessionEvidence } from "../core/task-session-capabilities";
 import type { ProjectTaskLifecycleService } from "../server/project-task-lifecycle-service";
-import type { ProjectTaskLifecycleOperationStore } from "../state";
-import type { RuntimeTrpcContext } from "../trpc/app-router-context";
+import type { ProjectBoardCommandService, ProjectTaskLifecycleOperationStore } from "../state";
+import { fingerprintBoardCommandPayload } from "../state/legacy-backlog-command-receipts";
+import { replayProjectBoardCommand } from "../state/project-state";
+import type { TerminalSessionManager } from "../terminal";
+import type { RuntimeTrpcContext, RuntimeTrpcProjectScope } from "../trpc/app-router-context";
 import { CompanionGateway } from "./gateway";
 import type { CompanionCommand } from "./gateway-http";
+import { type MobileGrant, MobileRuntimeDomain } from "./mobile-runtime-domain.js";
 import { RelayGateway } from "./relay-gateway.js";
 import { RelayProjectionBudget } from "./relay-projection-budget.js";
 
 type Transport = "serve" | "relay";
+type ManagementEnableInput =
+	| { generation: string; transport?: "serve" | "relay"; origin: string; port: number; projectId: string }
+	| { generation: string; transport: "relay" };
 
 interface Project {
 	projectId: string;
@@ -26,7 +33,12 @@ interface Dependencies {
 	loadProject(id: string): Promise<Project | null>;
 	runProjectOperation: RuntimeTrpcContext["runProjectOperation"];
 	loadState(id: string): Promise<RuntimeProjectStateResponse>;
-	lifecycle: { execute(...args: Parameters<ProjectTaskLifecycleService["execute"]>): Promise<{ ok: boolean }> };
+	lifecycle: {
+		execute(...args: Parameters<ProjectTaskLifecycleService["execute"]>): Promise<{ ok: boolean }>;
+		getOperation?(
+			...args: Parameters<ProjectTaskLifecycleService["getOperation"]>
+		): ReturnType<ProjectTaskLifecycleService["getOperation"]>;
+	};
 	operationStore: {
 		get(
 			...args: Parameters<ProjectTaskLifecycleOperationStore["get"]>
@@ -36,6 +48,21 @@ interface Dependencies {
 		> | null>;
 	};
 	isClosing(): boolean;
+	/** Full relay workflow dependencies. Omitted only by legacy Serve-focused unit fixtures. */
+	listProjects?(): Promise<readonly Project[]>;
+	boardCommands?: Pick<ProjectBoardCommandService, "execute">;
+	getTerminalManager?(scope: RuntimeTrpcProjectScope): Promise<TerminalSessionManager>;
+	sendInput?(
+		scope: RuntimeTrpcProjectScope,
+		input: {
+			taskId: string;
+			text: string;
+			appendNewline: boolean;
+			intent: "write" | "submit";
+			sessionInstanceId: string;
+		},
+		assertGrant: () => void,
+	): Promise<{ ok: boolean }>;
 }
 
 function digest(parts: unknown[]) {
@@ -84,6 +111,34 @@ function visibleTasks(project: Project, state: RuntimeProjectStateResponse, budg
 
 export function createCompanionRuntime(deps: Dependencies) {
 	let epoch = 0;
+	const mobile =
+		deps.listProjects && deps.boardCommands && deps.getTerminalManager && deps.sendInput
+			? new MobileRuntimeDomain({
+					listProjects: deps.listProjects,
+					loadProject: deps.loadProject,
+					runProjectOperation: deps.runProjectOperation,
+					loadState: deps.loadState,
+					boardCommands: deps.boardCommands,
+					findBoardReceipt: async (scope, commandId, command) => {
+						const state = await deps.loadState(scope.projectId);
+						const receipt = await replayProjectBoardCommand(scope.projectPath, state.sessions, {
+							commandId,
+							fingerprint: fingerprintBoardCommandPayload([command]),
+						});
+						return receipt ? { acceptedChange: receipt.acceptedChange } : null;
+					},
+					lifecycle: {
+						execute: async (...args) =>
+							(await deps.lifecycle.execute(...args)) as Awaited<
+								ReturnType<ProjectTaskLifecycleService["execute"]>
+							>,
+						getOperation: deps.lifecycle.getOperation?.bind(deps.lifecycle),
+					},
+					getTerminalManager: deps.getTerminalManager,
+					sendInput: deps.sendInput,
+					isClosing: deps.isClosing,
+				})
+			: null;
 	let closing = false;
 	const coordinator = new KeyedOperationCoordinator();
 	const serialize = <T>(operation: () => Promise<T>) => coordinator.run("companion", operation);
@@ -205,7 +260,27 @@ export function createCompanionRuntime(deps: Dependencies) {
 		action: (id, request, assertPhone) => adapter.action(id, request, assertPhone, sharedProject, transport),
 	});
 	const serve = new CompanionGateway(boundAdapter("serve"));
-	const relay = new RelayGateway(boundAdapter("relay"));
+	const mobileGrants = new Map<string, MobileGrant>();
+	const relay = new RelayGateway({
+		...boundAdapter("relay"),
+		request: async (request, assertPhone, relayGrantId) => {
+			assertPhone();
+			if (!mobile) throw new Error("Mobile relay domain unavailable.");
+			let grant = mobileGrants.get(relayGrantId);
+			if (!grant) {
+				grant = mobile.createGrant();
+				mobileGrants.set(relayGrantId, grant);
+			}
+			const response = await mobile.dispatch({ ...grant, assertAdmission: assertPhone }, request);
+			assertPhone();
+			return response;
+		},
+		onGrantInvalidated: (relayGrantId) => {
+			const grant = mobileGrants.get(relayGrantId);
+			if (grant) mobile?.revokeGrant(grant);
+			mobileGrants.delete(relayGrantId);
+		},
+	});
 	let gateway: CompanionGateway | RelayGateway = serve;
 	const status = () => {
 		const value = gateway.status();
@@ -220,9 +295,23 @@ export function createCompanionRuntime(deps: Dependencies) {
 	};
 	const management = {
 		status,
-		enable: (input: Parameters<CompanionGateway["enable"]>[0] & { transport?: Transport }) =>
+		enable: (input: ManagementEnableInput) =>
 			serialize(async () => {
 				fenceManagement(input);
+				if (input.transport === "relay" && !("projectId" in input)) {
+					if (!relay.available) throw new Error("Relay origins are not configured.");
+					if (!mobile) throw new Error("Mobile relay domain unavailable.");
+					if (gateway !== relay) {
+						await gateway.disable(input);
+						assertCurrent(epoch);
+						sharedProject = null;
+						await relay.enable({ generation: relay.status().generation });
+						gateway = relay;
+					} else {
+						await relay.enable(input);
+					}
+					return status();
+				}
 				return withProject(input.projectId, async (project, check) => {
 					const next = input.transport === "relay" ? relay : serve;
 					if (next === relay && !relay.available) throw new Error("Relay origins are not configured.");
@@ -241,6 +330,10 @@ export function createCompanionRuntime(deps: Dependencies) {
 		pair: (input: { generation: string }) =>
 			serialize(async () => {
 				fenceManagement(input);
+				if (gateway === relay) {
+					if (!mobile) throw new Error("Mobile relay domain unavailable.");
+					return await relay.pair(input);
+				}
 				if (!sharedProject) throw new Error("Companion disabled.");
 				return withProject(
 					sharedProject.projectId,
@@ -269,6 +362,8 @@ export function createCompanionRuntime(deps: Dependencies) {
 	const shutdown = async () => {
 		closing = true;
 		epoch++;
+		mobile?.close();
+		mobileGrants.clear();
 		await serialize(async () => {
 			sharedProject = null;
 			await gateway.shutdown();
@@ -286,5 +381,5 @@ export function createCompanionRuntime(deps: Dependencies) {
 			return work();
 		});
 	}
-	return { adapter, management, shutdown, withProjectChange };
+	return { adapter, management, mobile, shutdown, withProjectChange };
 }

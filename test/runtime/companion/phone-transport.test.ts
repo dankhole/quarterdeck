@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { createPhoneTransport } from "../../../src/companion/phone-transport.js";
+import { createPhoneTransport, PhonePairingEndedError } from "../../../src/companion/phone-transport.js";
 import { openRelay, sealRelay } from "../../../src/companion/relay-crypto.js";
 
 const room = "f".repeat(32);
@@ -32,6 +32,7 @@ function setup() {
 it("pairs once without disclosing the invite, rotates the key, and never retries an uncertain action", async () => {
 	const { transport, close } = setup();
 	const pair = transport.request("/pair", { token });
+	await vi.waitFor(() => expect(Socket.all).toHaveLength(1));
 	const [socket] = Socket.all;
 	expect(socket.url).toBe(`wss://relay.example/v1/phone/${room}`);
 	expect(socket.binaryType).toBe("arraybuffer");
@@ -43,7 +44,7 @@ it("pairs once without disclosing the invite, rotates the key, and never retries
 	const bytes = await sealRelay(invite, room, "response", {
 		id: request.id,
 		status: 200,
-		body: { ok: true, key: sessionKey },
+		body: { ok: true, key: sessionKey, expires: Date.now() + 24 * 3600_000 },
 	});
 	socket.onmessage?.({ data: new Uint8Array(bytes).buffer });
 	expect(await (await pair).json()).toEqual({ ok: true });
@@ -58,7 +59,7 @@ it("pairs once without disclosing the invite, rotates the key, and never retries
 	socket.onclose?.();
 	await expect(action).rejects.toThrow();
 	expect(close).toHaveBeenCalledTimes(1);
-	await expect(transport.request("/tasks")).rejects.toThrow();
+	await expect(transport.request("/action", { kind: "start" })).rejects.toThrow();
 	expect(Socket.all).toHaveLength(1);
 	expect(socket.send).toHaveBeenCalledTimes(2);
 });
@@ -66,6 +67,7 @@ it("pairs once without disclosing the invite, rotates the key, and never retries
 it.each(["hello", new ArrayBuffer(256 * 1024 + 1)])("closes on nonbinary or oversized frames", async (data) => {
 	const { transport, close } = setup();
 	const pair = transport.request("/pair", { token });
+	await vi.waitFor(() => expect(Socket.all).toHaveLength(1));
 	Socket.all[0].onmessage?.({ data });
 	await expect(pair).rejects.toThrow();
 	expect(close).toHaveBeenCalledOnce();
@@ -74,6 +76,7 @@ it.each(["hello", new ArrayBuffer(256 * 1024 + 1)])("closes on nonbinary or over
 it.each(["wrong request id", "unauthenticated", "unrotated key"])("terminates pairing on %s", async (fault) => {
 	const { transport, close } = setup();
 	const pair = transport.request("/pair", { token });
+	await vi.waitFor(() => expect(Socket.all).toHaveLength(1));
 	const [socket] = Socket.all;
 	socket.readyState = 1;
 	socket.onopen?.();
@@ -82,12 +85,52 @@ it.each(["wrong request id", "unauthenticated", "unrotated key"])("terminates pa
 	const bytes = await sealRelay(fault === "unauthenticated" ? sessionKey : invite, room, "response", {
 		id: fault === "wrong request id" ? crypto.randomUUID() : request.id,
 		status: 200,
-		body: { ok: true, key: fault === "unrotated key" ? invite : sessionKey },
+		body: { ok: true, key: fault === "unrotated key" ? invite : sessionKey, expires: Date.now() + 24 * 3600_000 },
 	});
 	socket.onmessage?.({ data: new Uint8Array(bytes).buffer });
 	await expect(pair).rejects.toThrow();
 	expect(close).toHaveBeenCalledOnce();
 	expect(socket.close).toHaveBeenCalledOnce();
+});
+
+it("reports a missing grant as terminal without dialing or retrying", async () => {
+	const { transport } = setup();
+	await expect(transport.request("/tasks")).rejects.toBeInstanceOf(PhonePairingEndedError);
+	expect(Socket.all).toHaveLength(0);
+});
+
+it.each([401, 403])("reports authenticated %i denial as terminal and closes the socket", async (status) => {
+	const { transport } = setup();
+	const pair = transport.request("/pair", { token });
+	await vi.waitFor(() => expect(Socket.all).toHaveLength(1));
+	const [socket] = Socket.all;
+	socket.readyState = 1;
+	socket.onopen?.();
+	await vi.waitFor(() => expect(socket.send).toHaveBeenCalledOnce());
+	const request = (await openRelay(invite, room, "request", socket.send.mock.calls[0][0])) as { id: string };
+	const bytes = await sealRelay(invite, room, "response", { id: request.id, status, body: { ok: false } });
+	socket.onmessage?.({ data: new Uint8Array(bytes).buffer });
+	await expect(pair).rejects.toBeInstanceOf(PhonePairingEndedError);
+	expect(socket.close).toHaveBeenCalledOnce();
+});
+
+it("keeps an opaque room loss transient rather than declaring the grant revoked", async () => {
+	const { transport } = setup();
+	const pair = transport.request("/pair", { token });
+	await vi.waitFor(() => expect(Socket.all).toHaveLength(1));
+	const socket = Socket.all[0];
+	socket.readyState = 1;
+	socket.onopen?.();
+	await vi.waitFor(() => expect(socket.send).toHaveBeenCalledOnce());
+	const request = (await openRelay(invite, room, "request", socket.send.mock.calls[0][0])) as { id: string };
+	const bytes = await sealRelay(invite, room, "response", { id: request.id, status: 200, body: { ok: true, key: sessionKey, expires: Date.now() + 3600_000 } });
+	socket.onmessage?.({ data: new Uint8Array(bytes).buffer });
+	await pair;
+	socket.onclose?.();
+	const read = transport.request("/tasks", undefined, AbortSignal.timeout(250));
+	await vi.waitFor(() => expect(Socket.all.length).toBeGreaterThan(1));
+	Socket.all[1].onclose?.();
+	await expect(read).rejects.not.toBeInstanceOf(PhonePairingEndedError);
 });
 
 it("never dials from an invalid QR fragment or without a QR", async () => {

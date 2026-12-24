@@ -16,6 +16,8 @@ export interface SendTaskSessionInputDeps {
 	getScopedTerminalManager: (scope: RuntimeTrpcProjectScope) => Promise<TerminalSessionManager>;
 	taskResourceOperations: TaskResourceOperationRunner;
 	assertNativeInputAllowed?: (scope: RuntimeTrpcProjectScope, taskId: string) => Promise<void>;
+	/** Optional caller admission fence, checked synchronously at the final PTY write. */
+	beforeWrite?: () => void;
 }
 
 function getTerminalSubmitTerminator(): "\r" | "\n" {
@@ -60,6 +62,7 @@ export async function handleSendTaskSessionInput(
 						if (current?.sessionInstanceId !== identity.sessionInstanceId || current.pid !== identity.pid) {
 							throw new Error("Task session changed during image paste.");
 						}
+						deps.beforeWrite?.();
 						const result = terminalManager.writeInput(body.taskId, prepared.data, {
 							explicitUserSubmission: false,
 						});
@@ -98,6 +101,7 @@ export async function handleSendTaskSessionInput(
 					// Native TUIs accept bracketed paste; multiline text must never become separate submissions.
 					payloadText = `\x1b[200~${replyText}\x1b[201~\r`;
 				}
+				deps.beforeWrite?.();
 				return terminalManager.writeInput(body.taskId, Buffer.from(payloadText, "utf8"), {
 					explicitUserSubmission: body.intent === "submit",
 				});

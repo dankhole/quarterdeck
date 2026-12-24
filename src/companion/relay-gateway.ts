@@ -3,7 +3,13 @@ import { type ClientOptions, WebSocket } from "ws";
 import { z } from "zod";
 import type { CompanionGateway } from "./gateway.js";
 import { actionResponse, commandSchema, MinuteBudget, snapshotResponse } from "./gateway-http.js";
-import { openRelay, sealRelay } from "./relay-crypto.js";
+import {
+	type MobileRequest,
+	type MobileResponse,
+	mobileRequestSchema,
+	mobileResponseSchema,
+} from "./mobile-protocol.js";
+import { deriveRelayChallengeKey, deriveRelaySessionKey, openRelay, sealRelay } from "./relay-crypto.js";
 import { RelayProjectionTooLarge } from "./relay-projection-budget.js";
 
 function httpsOrigin(input?: string) {
@@ -20,25 +26,41 @@ export function operatorRelayConfig() {
 const requestSchema = z.strictObject({
 	id: z.uuid(),
 	at: z.number().int(),
-	path: z.enum(["/pair", "/tasks", "/action"]),
+	path: z.enum(["/pair", "/resume", "/tasks", "/action", "/mobile"]),
 	payload: z.unknown().optional(),
 });
+const resumeSchema = z.strictObject({ type: z.literal("resume"), nonce: z.string().regex(/^[A-Za-z0-9_-]{22}$/) });
 const freshKey = () => randomBytes(32).toString("base64url");
+const freshNonce = () => randomBytes(16).toString("base64url");
 const maxClockSkew = 60_000;
-const maxRequest = 8192;
+// A 6 KiB mobile JSON payload grows under the request envelope and base64url JWE.
+// Keep the inbound frame bounded, but above the largest valid mobile request and
+// well below the relay's 256 KiB WebSocket payload limit.
+const maxRequest = 12 * 1024;
 const maxResponse = 256 * 1024;
 const maxRemembered = 1024;
 const inviteLifetime = 120_000;
 const sessionLifetime = 24 * 3600_000;
 const connect = (url: string, options: ClientOptions) => new WebSocket(url, options);
+type Adapter = ConstructorParameters<typeof CompanionGateway>[0] & {
+	/** Optional mobile protocol dispatcher. The grant ID is stable across socket reconnects. */
+	request?: (request: MobileRequest, assertCurrent: () => void, grantId: string) => Promise<MobileResponse>;
+	/** Releases runtime-memory grant receipts when the relay room is no longer authorized. */
+	onGrantInvalidated?: (grantId: string) => void;
+};
 interface Room {
 	id: string;
-	projectId: string;
-	socket: WebSocket;
+	projectId: string | null;
+	grantId: string;
+	socket: WebSocket | null;
+	grantKey: string;
 	key: string;
+	ready: boolean;
 	phase: "invite" | "confirm" | "paired";
 	expires: number;
 	timer: NodeJS.Timeout;
+	retry: NodeJS.Timeout | null;
+	attempt: number;
 	seen: Map<string, number>;
 	lastAdmission: number;
 	budget: MinuteBudget;
@@ -47,10 +69,11 @@ interface Room {
 
 export class RelayGateway {
 	private generation = randomUUID();
+	private enabled = false;
 	private projectId: string | null = null;
 	private room: Room | null = null;
 	constructor(
-		private readonly adapter: ConstructorParameters<typeof CompanionGateway>[0],
+		private readonly adapter: Adapter,
 		private readonly config = operatorRelayConfig(),
 		private readonly dial = connect,
 	) {}
@@ -61,9 +84,9 @@ export class RelayGateway {
 		if (this.room && Date.now() >= this.room.expires) this.invalidate();
 		return {
 			generation: this.generation,
-			enabled: this.projectId !== null,
+			enabled: this.enabled,
 			projectId: this.projectId,
-			origin: this.projectId ? (this.config?.phone ?? null) : null,
+			origin: this.enabled ? (this.config?.phone ?? null) : null,
 			port: null,
 			paired: this.room?.phase === "paired",
 		};
@@ -72,11 +95,12 @@ export class RelayGateway {
 		if (this.status().generation !== input.generation)
 			throw new Error("Companion settings changed. Refresh and try again.");
 	}
-	enable(input: { projectId: string; generation: string }) {
+	enable(input: { projectId?: string; generation: string }) {
 		this.guard(input);
 		if (!this.config) throw new Error("Relay origins are not configured.");
 		this.invalidate();
-		this.projectId = input.projectId;
+		this.enabled = true;
+		this.projectId = input.projectId ?? null;
 	}
 	revoke(input: { generation: string }) {
 		this.guard(input);
@@ -88,6 +112,7 @@ export class RelayGateway {
 	}
 	shutdown() {
 		this.invalidate();
+		this.enabled = false;
 		this.projectId = null;
 	}
 	private invalidate() {
@@ -96,21 +121,35 @@ export class RelayGateway {
 		this.generation = randomUUID();
 		if (prior) {
 			clearTimeout(prior.timer);
-			prior.socket.terminate();
+			if (prior.retry) clearTimeout(prior.retry);
+			prior.socket?.terminate();
+			prior.key = prior.grantKey = "";
+			this.adapter.onGrantInvalidated?.(prior.grantId);
 		}
 	}
-	private expiry(socket: WebSocket, lifetime: number) {
+	private expiry(room: Room, lifetime: number) {
 		return setTimeout(() => {
-			if (this.room?.socket === socket) this.invalidate();
+			if (this.room === room) this.invalidate();
 		}, lifetime).unref();
 	}
-	async pair(input: { generation: string }) {
-		this.guard(input);
-		if (!this.projectId || !this.config) throw new Error("Companion disabled.");
-		this.invalidate();
-		const id = randomBytes(16).toString("hex");
-		const key = freshKey();
-		const url = new URL(`/v1/desktop/${id}`, this.config.relay);
+	private reconnect(room: Room) {
+		if (this.room !== room || room.phase !== "paired" || Date.now() >= room.expires || room.retry) return;
+		room.retry = setTimeout(
+			() => {
+				room.retry = null;
+				if (this.room !== room || Date.now() >= room.expires) return;
+				try {
+					void this.open(room).catch(() => this.reconnect(room));
+				} catch {
+					this.reconnect(room);
+				}
+			},
+			Math.min(5000, 100 * 2 ** Math.min(room.attempt++, 6)),
+		).unref();
+	}
+	private open(room: Room): Promise<void> {
+		if (!this.config) throw new Error("Relay origins are not configured.");
+		const url = new URL(`/v1/desktop/${room.id}`, this.config.relay);
 		url.protocol = "wss:";
 		const socket = this.dial(url.href, {
 			autoPong: false,
@@ -119,40 +158,43 @@ export class RelayGateway {
 			handshakeTimeout: 8000,
 			maxPayload: maxRequest,
 		});
-		const room: Room = {
-			id,
-			projectId: this.projectId,
-			socket,
-			key,
-			phase: "invite",
-			expires: Date.now() + inviteLifetime,
-			timer: this.expiry(socket, inviteLifetime),
-			seen: new Map(),
-			lastAdmission: 0,
-			budget: new MinuteBudget(240),
-			inFlight: 0,
-		};
-		this.room = room;
-		const invalidate = () => {
-			if (this.room === room) this.invalidate();
+		room.socket = socket;
+		// A grant survives loss of a relay room, but no previous connection's traffic key does.
+		if (room.phase === "paired") {
+			room.key = "";
+			room.ready = false;
+		}
+		const gone = () => {
+			if (this.room !== room || room.socket !== socket) return;
+			room.socket = null;
+			if (socket.readyState !== WebSocket.CLOSED) socket.terminate();
+			if (room.phase === "paired") {
+				room.key = "";
+				room.ready = false;
+				this.reconnect(room);
+			} else this.invalidate();
 		};
 		const controlBudget = new MinuteBudget(32);
-		const allowControl = () => this.room === room && socket.readyState === WebSocket.OPEN && controlBudget.take();
+		const allowControl = () =>
+			this.room === room && room.socket === socket && socket.readyState === WebSocket.OPEN && controlBudget.take();
 		socket.on("pong", () => {
-			if (!allowControl()) invalidate();
+			if (!allowControl()) gone();
 		});
 		socket.on("ping", (bytes: Buffer) => {
-			// Client control frames carry a 2-byte header and a 4-byte mask in addition to payload.
 			if (!allowControl() || socket.bufferedAmount + 6 + bytes.byteLength > maxResponse) {
-				invalidate();
+				gone();
+				socket.terminate();
 				return;
 			}
 			socket.pong(bytes, true, (error) => {
-				if (error) invalidate();
+				if (error) {
+					gone();
+					socket.terminate();
+				}
 			});
 		});
-		socket.on("error", invalidate);
-		socket.on("close", invalidate);
+		socket.on("error", gone);
+		socket.on("close", gone);
 		socket.on("message", (bytes, binary) => {
 			if (
 				!binary ||
@@ -161,30 +203,99 @@ export class RelayGateway {
 				!room.budget.take() ||
 				room.inFlight >= 4
 			) {
-				invalidate();
+				gone();
+				socket.terminate();
 				return;
 			}
 			room.inFlight++;
-			void this.handle(room, bytes)
-				.catch(invalidate)
+			void this.handle(room, socket, bytes)
+				.catch(() => {
+					gone();
+					socket.terminate();
+				})
 				.finally(() => {
 					room.inFlight--;
 				});
 		});
-		await new Promise<void>((resolve, reject) => {
+		return new Promise<void>((resolve, reject) => {
 			const failed = () => reject(new Error("Relay connection unavailable."));
 			socket.once("close", failed);
 			socket.once("error", failed);
 			socket.once("open", () => {
 				socket.off("close", failed);
 				socket.off("error", failed);
+				room.attempt = 0;
 				resolve();
 			});
 		});
+	}
+	async pair(input: { generation: string }) {
+		this.guard(input);
+		if (!this.enabled || !this.config) throw new Error("Companion disabled.");
+		this.invalidate();
+		const id = randomBytes(16).toString("hex");
+		const key = freshKey();
+		const room: Room = {
+			id,
+			projectId: this.projectId,
+			grantId: randomUUID(),
+			socket: null,
+			grantKey: "",
+			key,
+			ready: false,
+			phase: "invite",
+			expires: Date.now() + inviteLifetime,
+			timer: undefined as unknown as NodeJS.Timeout,
+			retry: null,
+			attempt: 0,
+			seen: new Map(),
+			lastAdmission: 0,
+			budget: new MinuteBudget(240),
+			inFlight: 0,
+		};
+		room.timer = this.expiry(room, inviteLifetime);
+		this.room = room;
+		await this.open(room);
 		if (this.room !== room) throw new Error("Relay connection unavailable.");
 		return { url: `${this.config.phone}/#room=${id}&key=${key}`, generation: this.generation };
 	}
-	private async handle(room: Room, bytes: Uint8Array) {
+	private async send(room: Room, socket: WebSocket, key: string, body: unknown) {
+		const encoded = await sealRelay(key, room.id, "response", body);
+		if (
+			this.room !== room ||
+			room.socket !== socket ||
+			socket.readyState !== WebSocket.OPEN ||
+			Date.now() >= room.expires
+		)
+			return;
+		if (socket.bufferedAmount + encoded.byteLength > maxResponse) throw new Error("Relay transport limit.");
+		await new Promise<void>((resolve, reject) =>
+			socket.send(encoded, (error) => (error ? reject(error) : resolve())),
+		);
+	}
+	private async handle(room: Room, socket: WebSocket, bytes: Uint8Array) {
+		if (this.room !== room || room.socket !== socket || Date.now() >= room.expires) return;
+		if (room.phase === "paired" && !room.key) {
+			let hello: unknown;
+			try {
+				hello = JSON.parse(Buffer.from(bytes).toString("utf8"));
+			} catch {
+				return;
+			}
+			const parsed = resumeSchema.safeParse(hello);
+			if (!parsed.success) return;
+			const desktopNonce = freshNonce();
+			const key = await deriveRelaySessionKey(room.grantKey, room.id, parsed.data.nonce, desktopNonce);
+			// The challenge is authenticated with the desktop-held grant key. Only a device
+			// holding the nonextractable grant can derive the fresh session traffic key.
+			await this.send(room, socket, await deriveRelayChallengeKey(room.grantKey, room.id), {
+				type: "challenge",
+				phoneNonce: parsed.data.nonce,
+				desktopNonce,
+			});
+			if (this.room === room && room.socket === socket) room.key = key;
+			return;
+		}
 		const key = room.key;
 		let decrypted: unknown;
 		try {
@@ -197,10 +308,16 @@ export class RelayGateway {
 		const { id, at, path, payload } = parsed.data;
 		const now = Date.now();
 		const current = () =>
-			this.room === room && room.socket.readyState === WebSocket.OPEN && Date.now() < room.expires;
-		const admitted = () => current() && room.key === key && Math.abs(Date.now() - at) <= maxClockSkew;
+			this.room === room &&
+			room.socket === socket &&
+			socket.readyState === WebSocket.OPEN &&
+			Date.now() < room.expires &&
+			room.key === key;
+		const admitted = () => current() && Math.abs(Date.now() - at) <= maxClockSkew;
+		const assertAdmission = () => {
+			if (!admitted()) throw new Error("Companion request expired.");
+		};
 		if (!admitted()) return;
-		// Do not reopen a pruned replay window after the desktop clock moves backwards.
 		if (now < room.lastAdmission) {
 			this.invalidate();
 			return;
@@ -216,58 +333,95 @@ export class RelayGateway {
 		let status = 200;
 		let body: unknown;
 		if (path === "/pair" && room.phase === "invite" && payload === undefined) {
-			room.key = freshKey();
+			room.grantKey = freshKey();
+			room.key = room.grantKey;
 			room.phase = "confirm";
-			body = { ok: true, key: room.key };
-		} else if (room.phase === "invite" || path === "/pair" || (room.phase === "confirm" && path !== "/tasks")) {
+			body = { ok: true, key: room.grantKey, grantId: room.grantId, expires: now + sessionLifetime };
+		} else if (
+			room.phase === "invite" ||
+			path === "/pair" ||
+			(room.phase === "confirm" && path !== "/tasks" && path !== "/mobile") ||
+			(room.phase === "paired" && path !== "/resume" && !room.key)
+		) {
 			status = 403;
-		} else if (path === "/tasks" && payload === undefined) {
-			if (room.phase === "confirm") {
-				room.phase = "paired";
-				room.expires = now + sessionLifetime;
-				clearTimeout(room.timer);
-				room.timer = this.expiry(room.socket, sessionLifetime);
-				this.generation = randomUUID();
+		} else if (path === "/resume") {
+			if (room.phase !== "paired" || payload !== undefined || key === room.grantKey) status = 403;
+			else {
+				room.ready = true;
+				body = { ok: true, grantId: room.grantId, expires: room.expires };
 			}
+		} else if (room.phase === "confirm" && path === "/tasks" && payload === undefined && room.projectId) {
+			this.confirm(room, now);
 			try {
 				body = snapshotResponse.parse(await this.adapter.snapshot(room.projectId));
 			} catch (error) {
 				status = error instanceof RelayProjectionTooLarge ? 413 : 409;
 			}
-		} else if (path === "/action") {
-			const cmd = commandSchema.safeParse(payload);
-			if (!cmd.success) status = 400;
+		} else if (
+			room.phase === "confirm" &&
+			path === "/mobile" &&
+			this.adapter.request &&
+			mobileRequestSchema.safeParse(payload).data?.kind === "projects"
+		) {
+			this.confirm(room, now);
+			try {
+				body = mobileResponseSchema.parse(
+					await this.adapter.request({ kind: "projects" }, assertAdmission, room.grantId),
+				);
+			} catch (error) {
+				status = error instanceof RelayProjectionTooLarge ? 413 : 409;
+			}
+		} else if (room.phase === "confirm") {
+			status = 403;
+		} else if (!room.ready) {
+			status = 403;
+		} else if (path === "/mobile") {
+			const request = mobileRequestSchema.safeParse(payload);
+			if (!request.success) status = 400;
+			else if (!this.adapter.request) status = 404;
 			else
 				try {
-					body = actionResponse.parse(
-						await this.adapter.action(room.projectId, cmd.data, () => {
-							if (!admitted()) throw new Error("Request expired.");
-						}),
+					body = mobileResponseSchema.parse(
+						await this.adapter.request(request.data, assertAdmission, room.grantId),
 					);
 				} catch (error) {
 					status = error instanceof RelayProjectionTooLarge ? 413 : 409;
 				}
+		} else if (path === "/action" && room.projectId) {
+			const cmd = commandSchema.safeParse(payload);
+			if (!cmd.success) status = 400;
+			else
+				try {
+					body = actionResponse.parse(await this.adapter.action(room.projectId, cmd.data, assertAdmission));
+				} catch (error) {
+					status = error instanceof RelayProjectionTooLarge ? 413 : 409;
+				}
+		} else if (path === "/tasks" && payload === undefined && room.projectId) {
+			try {
+				body = snapshotResponse.parse(await this.adapter.snapshot(room.projectId));
+			} catch (error) {
+				status = error instanceof RelayProjectionTooLarge ? 413 : 409;
+			}
 		} else status = 400;
-		if (!current()) return;
-		let encoded: Uint8Array;
+		if (!current() && !(path === "/pair" && room.phase === "confirm" && this.room === room && room.socket === socket))
+			return;
 		try {
-			encoded = await sealRelay(key, room.id, "response", {
+			await this.send(room, socket, key, {
 				id,
 				status,
 				body: body ?? { error: status === 413 ? "Response too large" : "Request rejected" },
 			});
 		} catch (error) {
 			if (!(error instanceof RangeError)) throw error;
-			encoded = await sealRelay(key, room.id, "response", {
-				id,
-				status: 413,
-				body: { error: "Response too large" },
-			});
+			await this.send(room, socket, key, { id, status: 413, body: { error: "Response too large" } });
 		}
-		if (!current()) return;
-		if (room.socket.bufferedAmount + encoded.byteLength > maxResponse) throw new Error("Relay transport limit.");
-		await new Promise<void>((resolve, reject) =>
-			room.socket.send(encoded, (error) => (error ? reject(error) : resolve())),
-		);
+	}
+	private confirm(room: Room, now: number) {
+		room.phase = "paired";
+		room.ready = true;
+		room.expires = now + sessionLifetime;
+		clearTimeout(room.timer);
+		room.timer = this.expiry(room, sessionLifetime);
+		this.generation = randomUUID();
 	}
 }

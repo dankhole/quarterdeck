@@ -74,6 +74,7 @@ import {
 	runtimeAppRouter,
 } from "../trpc";
 import { createCodeNavigationApi } from "../trpc/code-navigation-api";
+import { handleSendTaskSessionInput } from "../trpc/handlers/send-task-session-input";
 import { applyRuntimeMutationEffects, createTaskTitleUpdatedEffects } from "../trpc/runtime-mutation-effects";
 import { CodexAccountQuotaService } from "../usage/codex-account-quota";
 import { PiUsageStore } from "../usage/pi-usage-store";
@@ -826,10 +827,21 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			withProjectChange,
 		} = createCompanionRuntime({
 			loadProject: loadProjectScopeById,
+			listProjects: listProjectIndexEntries,
 			runProjectOperation,
 			loadState: deps.projectRegistry.buildProjectStateSnapshot,
+			boardCommands: deps.boardCommands,
 			lifecycle: taskLifecycle,
 			operationStore,
+			getTerminalManager: getScopedTerminalManager,
+			sendInput: async (scope, input, assertGrant) =>
+				await handleSendTaskSessionInput(scope, input, {
+					getScopedTerminalManager,
+					taskResourceOperations,
+					beforeWrite: assertGrant,
+					assertNativeInputAllowed: async (inputScope, taskId) =>
+						await executionOwnership.assertNativeStartAllowed(inputScope, taskId),
+				}),
 			isClosing: () => shuttingDown,
 		});
 		guardProjectChange = withProjectChange;

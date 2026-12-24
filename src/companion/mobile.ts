@@ -1,6 +1,44 @@
 import type { RuntimeTaskIndicatorKind } from "../core/api/task-indicators.js";
+import { buildMobileUiJs } from "./mobile-ui.js";
 
 export { mobileCss, mobileHtml } from "./mobile-shell.js";
+
+function buildRelayMobileJs(): string {
+	return `(() => {
+  'use strict';
+  function consumeFragment() {
+    const value = location.hash.slice(1);
+    if (value) history.replaceState(null, '', location.pathname + location.search);
+    return value || null;
+  }
+  const token = consumeFragment();
+  if (document.body) document.body.dataset.companionMode = 'relay';
+  let relay;
+  const connection = window.__quarterdeckPhoneConnection = {
+    mode: 'relay', state: 'connecting',
+    request(path, payload, signal) { return relay.request(path, payload, signal); },
+  };
+  ${buildMobileUiJs()}
+  relay = createPhoneTransport(RELAY_ORIGIN, () => {
+    // The transport deliberately drops a broken socket. The UI retries safe reads with
+    // bounded backoff; retained mutation IDs are observed, never replayed here.
+    connection.state = 'reconnecting';
+    ui.disconnected('Connection interrupted. Reconnecting to Quarterdeck…', 'reconnecting');
+  });
+  window.addEventListener('pagehide', () => relay.close());
+  async function pairOrResume() {
+    try {
+      if (token) await relay.request('/pair', { token });
+      connection.state = 'connected';
+      ui.connected();
+    } catch {
+      connection.state = 'ended';
+      ui.disconnected('Could not verify pairing. Scan a fresh pairing code from Quarterdeck; check any pending action on the desktop.', 'ended');
+    }
+  }
+  pairOrResume();
+})();`;
+}
 
 // Presentation only: the runtime owns classification and action eligibility.
 const badges = {
@@ -18,11 +56,13 @@ const badges = {
 	interrupted: ["Interrupted", "neutral", "■"],
 } satisfies Record<RuntimeTaskIndicatorKind, [string, string, string]>;
 
-// Both builds share the same board UI. Only the Serve build includes HTTP transport.
+// Serve retains the established project-bound HTTP companion while relay builds use the desktop-paired workflow.
 export function buildMobileJs(mode: "serve" | "relay"): string {
-	const hosted = mode === "relay";
+	if (mode === "relay") return buildRelayMobileJs();
+	const hosted = false;
 	return `(() => {
   'use strict';
+  if (document.body) document.body.dataset.companionMode = 'serve';
   function consumeFragment() {
     const fragment = location.hash.slice(1);
     if (fragment) history.replaceState(null, '', location.pathname + location.search);
@@ -31,7 +71,7 @@ export function buildMobileJs(mode: "serve" | "relay"): string {
   let initialToken = consumeFragment();
   const pendingPairs = [];
   const project = document.getElementById('project');
-  const status = document.getElementById('status');
+  const status = document.getElementById('connection-status');
   const refresh = document.getElementById('refresh');
   let busy = false;
 

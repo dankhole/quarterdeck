@@ -76,8 +76,24 @@ it("requires session-key confirmation, filters responses and rejects replay and 
 	expect(f.action).toHaveBeenCalledTimes(1);
 	const prior = f.gateway.status();
 	f.peer.terminate();
-	await vi.waitFor(() => expect(f.gateway.status().paired).toBe(false));
-	expect(() => f.gateway.revoke(prior)).toThrow();
+	await vi.waitFor(() => expect(f.socket.readyState).toBe(WebSocket.CLOSED));
+	// A socket is not a grant: the desktop redials the same opaque room without a new QR.
+	expect(f.gateway.status()).toMatchObject({ paired: true, generation: prior.generation });
+	await vi.waitFor(() => expect(f.gateway.status().paired).toBe(true));
+	f.gateway.revoke(prior);
+	expect(f.gateway.status().paired).toBe(false);
+});
+
+it("closes an inbound frame beyond the bounded request cap before dispatch", async () => {
+	const f = await fixture();
+	await f.exchange(await f.seal("/tasks"));
+	const oversized = await f.seal("/action", { ...cmd, text: "界".repeat(4096) });
+	expect(oversized.byteLength).toBeGreaterThan(12 * 1024);
+	const closed = once(f.peer, "close");
+	f.peer.send(oversized);
+	const [code] = await closed;
+	expect(code).toBe(1009);
+	expect(f.action).not.toHaveBeenCalled();
 });
 
 it("rechecks the room in the lifecycle admission callback after revoke", async () => {

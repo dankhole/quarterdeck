@@ -1,0 +1,735 @@
+import { createHash, randomUUID } from "node:crypto";
+import { basename } from "node:path";
+import type { RuntimeProjectBoardCommand } from "../core";
+import {
+	deriveTaskIndicatorState,
+	type RuntimeProjectStateResponse,
+	type RuntimeTaskLifecycleCommand,
+	type RuntimeTaskLifecycleResult,
+	sessionSummaryMatchesTask,
+} from "../core";
+import { hasTaskSessionEvidence } from "../core/task-session-capabilities";
+import type { ProjectBoardCommandService } from "../state";
+import type { TerminalSessionManager } from "../terminal";
+import type { RuntimeTrpcProjectScope } from "../trpc/app-router-context";
+import type { MobileOperation, MobileProject, MobileRequest, MobileResponse, MobileTask } from "./mobile-protocol.js";
+
+interface Project {
+	projectId: string;
+	repoPath: string;
+	displayName?: string;
+}
+
+export interface MobileRuntimeDomainDependencies {
+	listProjects(): Promise<readonly Project[]>;
+	loadProject(id: string): Promise<Project | null>;
+	runProjectOperation<T>(scope: RuntimeTrpcProjectScope, operation: () => Promise<T>): Promise<T>;
+	loadState(id: string): Promise<RuntimeProjectStateResponse>;
+	boardCommands: Pick<ProjectBoardCommandService, "execute">;
+	/** Read an exact committed board receipt without replaying the command. */
+	findBoardReceipt(
+		scope: RuntimeTrpcProjectScope,
+		commandId: string,
+		command: RuntimeProjectBoardCommand,
+	): Promise<{ acceptedChange: boolean } | null>;
+	lifecycle: {
+		execute(
+			scope: RuntimeTrpcProjectScope,
+			command: RuntimeTaskLifecycleCommand,
+		): Promise<RuntimeTaskLifecycleResult>;
+		getOperation?(scope: RuntimeTrpcProjectScope, operationId: string): Promise<RuntimeTaskLifecycleResult | null>;
+	};
+	getTerminalManager(scope: RuntimeTrpcProjectScope): Promise<TerminalSessionManager>;
+	sendInput(
+		scope: RuntimeTrpcProjectScope,
+		input: {
+			taskId: string;
+			text: string;
+			appendNewline: boolean;
+			intent: "write" | "submit";
+			sessionInstanceId: string;
+		},
+		assertGrant: () => void,
+	): Promise<{ ok: boolean }>;
+	isClosing(): boolean;
+}
+
+export interface MobileGrant {
+	/** Random, runtime-memory-only grant identity. It is never sent to the phone. */
+	id: string;
+	/** Per-request relay admission: checks expiry and transport after every prerequisite await. */
+	assertAdmission?: () => void;
+}
+
+interface GrantState {
+	active: boolean;
+	/** No TTL/LRU: evicting a receipt could turn a retry into a duplicate mutation. */
+	operations: Map<string, StoredOperation>;
+}
+
+interface StoredOperation {
+	fingerprint: string;
+	projectId: string;
+	operation: MobileOperation;
+}
+
+interface OutputState {
+	dispose: (() => void) | null;
+	idleTimer: NodeJS.Timeout | null;
+	projectId: string;
+	taskId: string;
+	taskCreatedAt: number;
+	sessionInstanceId: string;
+	launchId: string;
+	sequence: number;
+	chunks: string[];
+	bytes: number;
+}
+
+const OUTPUT_MAX_BYTES = 32 * 1024;
+const OUTPUT_MAX_CHUNKS = 32;
+const OUTPUT_IDLE_MS = 30_000;
+
+function digest(parts: unknown[]): string {
+	return createHash("sha256").update(JSON.stringify(parts)).digest("base64url");
+}
+
+function opaqueProjectToken(grant: MobileGrant, project: Project): string {
+	return digest(["mobile-project", grant.id, project.projectId, project.repoPath]);
+}
+
+function opaqueLaunchId(
+	grant: MobileGrant,
+	project: Project,
+	taskId: string,
+	taskCreatedAt: number,
+	session: string,
+): string {
+	return digest(["mobile-launch", grant.id, project.projectId, project.repoPath, taskId, taskCreatedAt, session]);
+}
+
+function cursorFor(state: OutputState): string | null {
+	return state.sequence > 0 ? digest(["mobile-output", state.launchId, state.sequence]) : null;
+}
+
+function operationKey(projectId: string, operationId: string): string {
+	return JSON.stringify([projectId, operationId]);
+}
+
+function lifecycleOperationId(grant: MobileGrant, operationId: string): string {
+	return `mobile:${digest([grant.id, operationId])}`;
+}
+
+function boardOperationId(grant: MobileGrant, operationId: string): string {
+	return `mobile-create:${digest([grant.id, operationId])}`;
+}
+
+function mobileOperation(operationId: string, result: RuntimeTaskLifecycleResult): MobileOperation {
+	return {
+		operationId,
+		status: result.operation.status,
+		outcomeCode: result.operation.outcomeCode,
+	};
+}
+
+function unknownOperation(operationId: string): MobileOperation {
+	return { operationId, status: "unknown", outcomeCode: null };
+}
+
+/** Retain the newest text up to the byte limit without splitting Unicode code points. */
+function outputTail(text: string, maxBytes: number): string {
+	let bytes = 0;
+	let start = text.length;
+	while (start > 0) {
+		const unit = text.charCodeAt(start - 1);
+		const prior = start > 1 ? text.charCodeAt(start - 2) : 0;
+		const characterStart =
+			unit >= 0xdc00 && unit <= 0xdfff && prior >= 0xd800 && prior <= 0xdbff ? start - 2 : start - 1;
+		const size = Buffer.byteLength(text.slice(characterStart, start), "utf8");
+		if (bytes + size > maxBytes) break;
+		bytes += size;
+		start = characterStart;
+	}
+	return text.slice(start);
+}
+
+function safeOutput(text: string): string {
+	// Mobile output is presentation only. Never give a phone raw terminal escapes or control protocols.
+	return (
+		text
+			// biome-ignore lint/suspicious/noControlCharactersInRegex: Strip terminal escape protocols before phone presentation.
+			.replace(/\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-?]*[ -/]*[@-~]|[()][0-2AB])/g, "")
+			.replace(/[\p{Cc}\p{Cf}]/gu, (value) => (value === "\n" || value === "\t" ? value : ""))
+	);
+}
+
+function getCurrentTask(state: RuntimeProjectStateResponse, taskId: string, taskCreatedAt: number) {
+	for (const column of state.board.columns) {
+		if (column.id !== "review" && column.id !== "in_progress") continue;
+		for (const card of column.cards) {
+			if (card.id !== taskId || card.createdAt !== taskCreatedAt) continue;
+			const saved = state.sessions[card.id];
+			return {
+				card,
+				column,
+				summary: saved && sessionSummaryMatchesTask(card, saved) ? saved : undefined,
+			};
+		}
+	}
+	return null;
+}
+
+function taskView(grant: MobileGrant, project: Project, state: RuntimeProjectStateResponse): MobileTask[] {
+	const tasks: MobileTask[] = [];
+	for (const column of state.board.columns) {
+		if (column.id !== "review" && column.id !== "in_progress") continue;
+		for (const card of column.cards) {
+			const stored = state.sessions[card.id];
+			const summary = stored && sessionSummaryMatchesTask(card, stored) ? stored : undefined;
+			const indicator = summary ? deriveTaskIndicatorState(summary) : null;
+			const sessionInstanceId = summary?.sessionInstanceId ?? null;
+			const launched = Boolean(sessionInstanceId && summary?.pid != null);
+			const progress = indicator?.publicStatus === "running" ? summary?.progressMessage?.trim() : null;
+			const completed = summary?.latestHookActivity?.finalMessage || summary?.completedResponses.at(-1)?.text;
+			tasks.push({
+				taskId: card.id,
+				taskCreatedAt: card.createdAt,
+				title: card.title?.trim().slice(0, 200) || "Untitled task",
+				columnId: column.id,
+				indicator: indicator?.kind ?? null,
+				state: indicator?.publicStatus ?? "review",
+				preview: (progress || completed)?.slice(0, 500) || null,
+				sessionInstanceId,
+				launchId:
+					launched && sessionInstanceId
+						? opaqueLaunchId(grant, project, card.id, card.createdAt, sessionInstanceId)
+						: null,
+				canStart: column.id === "review" && !hasTaskSessionEvidence(summary) && summary?.pid == null,
+				canStop: launched,
+				canInput: launched,
+			});
+		}
+	}
+	return tasks;
+}
+
+/**
+ * Runtime-owned domain for the relay-only mobile workflow. Pairing/crypto remains
+ * transport-owned; every request here is admitted through a live in-memory grant.
+ */
+export class MobileRuntimeDomain {
+	private readonly grants = new Map<string, GrantState>();
+	private readonly output = new Map<string, OutputState>();
+	private readonly outputByTask = new Map<string, string>();
+	private closed = false;
+
+	constructor(private readonly deps: MobileRuntimeDomainDependencies) {}
+
+	createGrant(): MobileGrant {
+		this.assertOpen();
+		const grant = { id: randomUUID() };
+		this.grants.set(grant.id, { active: true, operations: new Map() });
+		return grant;
+	}
+
+	revokeGrant(grant: MobileGrant): void {
+		const state = this.grants.get(grant.id);
+		if (!state) return;
+		state.active = false;
+		this.grants.delete(grant.id);
+		for (const key of this.output.keys()) {
+			if (!key.startsWith(`${grant.id}:`)) continue;
+			this.discardOutput(key);
+		}
+		for (const key of this.outputByTask.keys()) {
+			if (key.startsWith(`${grant.id}:`)) this.outputByTask.delete(key);
+		}
+	}
+
+	async dispatch(grant: MobileGrant, request: MobileRequest): Promise<MobileResponse> {
+		try {
+			switch (request.kind) {
+				case "projects":
+					return await this.projects(grant);
+				case "snapshot":
+					return await this.snapshot(grant, request);
+				case "create":
+					return await this.create(grant, request);
+				case "start":
+					return await this.start(grant, request);
+				case "stop":
+					return await this.stop(grant, request);
+				case "input":
+					return await this.input(grant, request);
+				case "operation":
+					return await this.operation(grant, request);
+				case "output":
+					return await this.outputPoll(grant, request);
+			}
+		} catch (error) {
+			return { kind: "error", code: this.errorCode(error) };
+		}
+	}
+
+	close(): void {
+		if (this.closed) return;
+		this.closed = true;
+		for (const key of this.output.keys()) this.discardOutput(key);
+		this.output.clear();
+		this.outputByTask.clear();
+		// Restart deliberately invalidates all grants and their no-replay operation receipts.
+		this.grants.clear();
+	}
+
+	private async projects(grant: MobileGrant): Promise<MobileResponse> {
+		this.assertGrant(grant);
+		const entries = await this.deps.listProjects();
+		const projects: MobileProject[] = [];
+		for (const entry of entries) {
+			const project = await this.deps.loadProject(entry.projectId);
+			if (!project || project.repoPath !== entry.repoPath) continue;
+			try {
+				const state = await this.deps.loadState(project.projectId);
+				if (state.availability?.status !== "available" || state.repoPath !== project.repoPath) continue;
+				projects.push({
+					projectId: project.projectId,
+					projectToken: opaqueProjectToken(grant, project),
+					name: (project.displayName || basename(project.repoPath) || "Project").slice(0, 120),
+				});
+			} catch {
+				// An unavailable project is never listed and cannot be addressed by a stale token.
+			}
+		}
+		this.assertGrant(grant);
+		return { kind: "projects", projects };
+	}
+
+	private async snapshot(
+		grant: MobileGrant,
+		request: Extract<MobileRequest, { kind: "snapshot" }>,
+	): Promise<MobileResponse> {
+		return await this.withProject(grant, request, async (project) => {
+			const state = await this.readAvailable(project);
+			return {
+				kind: "snapshot",
+				projectId: project.projectId,
+				projectToken: request.projectToken,
+				projectName: (project.displayName || basename(project.repoPath) || "Project").slice(0, 120),
+				revision: state.revision,
+				tasks: taskView(grant, project, state),
+			};
+		});
+	}
+
+	private async create(
+		grant: MobileGrant,
+		request: Extract<MobileRequest, { kind: "create" }>,
+	): Promise<MobileResponse> {
+		return await this.mutate(grant, request, async (project, scope, attempt) => {
+			const state = await this.readAvailable(project);
+			this.assertGrant(grant);
+			if (state.revision !== request.expectedRevision)
+				return { operationId: request.operationId, status: "failed", outcomeCode: "revision_conflict" };
+			const command: RuntimeProjectBoardCommand = {
+				kind: "create_task",
+				columnId: "review",
+				taskId: request.taskId,
+				title: request.title,
+				prompt: request.prompt,
+				// Phone Create has no branch/worktree selector. Save a shared-checkout task
+				// deliberately rather than assuming a base ref that may not exist (folder-only
+				// projects have neither a current nor a default Git branch).
+				baseRef: state.git.currentBranch ?? state.git.defaultBranch ?? "",
+				useWorktree: false,
+				createdAt: request.taskCreatedAt,
+			};
+			const commandId = boardOperationId(grant, request.operationId);
+			attempt(async () => {
+				const receipt = await this.deps.findBoardReceipt(scope, commandId, command);
+				return receipt
+					? {
+							operationId: request.operationId,
+							status: receipt.acceptedChange ? "completed" : "failed",
+							outcomeCode: receipt.acceptedChange ? "completed" : "invalid_transition",
+						}
+					: null;
+			});
+			const result = await this.deps.boardCommands.execute(scope, {
+				commandId,
+				expectedRevision: request.expectedRevision,
+				command,
+			});
+			return {
+				operationId: request.operationId,
+				status: result.acceptedChange || result.replayed ? "completed" : "failed",
+				outcomeCode: result.acceptedChange || result.replayed ? "completed" : "invalid_transition",
+			};
+		});
+	}
+
+	private async start(
+		grant: MobileGrant,
+		request: Extract<MobileRequest, { kind: "start" }>,
+	): Promise<MobileResponse> {
+		return await this.mutate(grant, request, async (project, scope, attempt) => {
+			const state = await this.readAvailable(project);
+			this.assertGrant(grant);
+			const task = getCurrentTask(state, request.taskId, request.taskCreatedAt);
+			if (!task) return { operationId: request.operationId, status: "failed", outcomeCode: "stale_task" };
+			if (state.revision !== request.expectedRevision)
+				return { operationId: request.operationId, status: "failed", outcomeCode: "revision_conflict" };
+			if (task.column.id !== "review" || hasTaskSessionEvidence(task.summary) || task.summary?.pid != null)
+				return { operationId: request.operationId, status: "failed", outcomeCode: "invalid_transition" };
+			const operationId = lifecycleOperationId(grant, request.operationId);
+			attempt(async () => {
+				const receipt = await this.deps.lifecycle.getOperation?.(scope, operationId);
+				return receipt ? mobileOperation(request.operationId, receipt) : null;
+			});
+			return mobileOperation(
+				request.operationId,
+				await this.deps.lifecycle.execute(scope, {
+					kind: "start",
+					operationId,
+					taskId: task.card.id,
+					taskCreatedAt: task.card.createdAt,
+					expectedRevision: state.revision,
+					requireExactRevision: true,
+				}),
+			);
+		});
+	}
+
+	private async stop(grant: MobileGrant, request: Extract<MobileRequest, { kind: "stop" }>): Promise<MobileResponse> {
+		return await this.mutate(grant, request, async (project, scope, attempt) => {
+			const state = await this.readAvailable(project);
+			this.assertGrant(grant);
+			const task = getCurrentTask(state, request.taskId, request.taskCreatedAt);
+			if (!task) return { operationId: request.operationId, status: "failed", outcomeCode: "stale_task" };
+			if (!this.matchesLaunch(grant, project, task.card, task.summary, request.sessionInstanceId, request.launchId))
+				return { operationId: request.operationId, status: "failed", outcomeCode: "invalid_transition" };
+			const manager = await this.deps.getTerminalManager(scope);
+			this.assertGrant(grant);
+			if (manager.getTaskSessionProcessIdentity(task.card.id)?.sessionInstanceId !== request.sessionInstanceId)
+				return { operationId: request.operationId, status: "failed", outcomeCode: "invalid_transition" };
+			const operationId = lifecycleOperationId(grant, request.operationId);
+			attempt(async () => {
+				const receipt = await this.deps.lifecycle.getOperation?.(scope, operationId);
+				return receipt ? mobileOperation(request.operationId, receipt) : null;
+			});
+			const result = await this.deps.lifecycle.execute(scope, {
+				kind: "stop",
+				operationId,
+				taskId: task.card.id,
+				taskCreatedAt: task.card.createdAt,
+				expectedRevision: state.revision,
+				sessionInstanceId: request.sessionInstanceId,
+			});
+			this.discardOutput(
+				`${grant.id}:${project.projectId}:${task.card.id}:${task.card.createdAt}:${request.sessionInstanceId}`,
+			);
+			return mobileOperation(request.operationId, result);
+		});
+	}
+
+	private async input(
+		grant: MobileGrant,
+		request: Extract<MobileRequest, { kind: "input" }>,
+	): Promise<MobileResponse> {
+		return await this.mutate(grant, request, async (project, scope, attempt) => {
+			const state = await this.readAvailable(project);
+			this.assertGrant(grant);
+			const task = getCurrentTask(state, request.taskId, request.taskCreatedAt);
+			if (!task) return { operationId: request.operationId, status: "failed", outcomeCode: "stale_task" };
+			if (!this.matchesLaunch(grant, project, task.card, task.summary, request.sessionInstanceId, request.launchId))
+				return { operationId: request.operationId, status: "failed", outcomeCode: "invalid_transition" };
+			const manager = await this.deps.getTerminalManager(scope);
+			this.assertGrant(grant);
+			if (manager.getTaskSessionProcessIdentity(task.card.id)?.sessionInstanceId !== request.sessionInstanceId)
+				return { operationId: request.operationId, status: "failed", outcomeCode: "invalid_transition" };
+			attempt(); // Input has no durable receipt; a thrown writer may already have delivered bytes.
+			const result = await this.deps.sendInput(
+				scope,
+				{
+					taskId: task.card.id,
+					text: request.text,
+					appendNewline: request.intent === "submit",
+					intent: request.intent,
+					sessionInstanceId: request.sessionInstanceId,
+				},
+				() => this.assertGrant(grant),
+			);
+			return result.ok
+				? { operationId: request.operationId, status: "completed", outcomeCode: "completed" }
+				: unknownOperation(request.operationId);
+		});
+	}
+
+	private async operation(
+		grant: MobileGrant,
+		request: Extract<MobileRequest, { kind: "operation" }>,
+	): Promise<MobileResponse> {
+		await this.resolveProject(grant, request);
+		const stored = this.assertGrant(grant).operations.get(operationKey(request.projectId, request.operationId));
+		return {
+			kind: "operation",
+			projectId: request.projectId,
+			projectToken: request.projectToken,
+			operation: stored?.operation ?? { operationId: request.operationId, status: "unknown", outcomeCode: null },
+		};
+	}
+
+	private async outputPoll(
+		grant: MobileGrant,
+		request: Extract<MobileRequest, { kind: "output" }>,
+	): Promise<MobileResponse> {
+		return await this.withProject(grant, request, async (project, scope) => {
+			const state = await this.readAvailable(project);
+			const task = getCurrentTask(state, request.taskId, request.taskCreatedAt);
+			const taskKey = `${grant.id}:${project.projectId}:${request.taskId}:${request.taskCreatedAt}`;
+			const previousKey = this.outputByTask.get(taskKey);
+			if (
+				!task ||
+				!this.matchesLaunch(grant, project, task.card, task.summary, request.sessionInstanceId, request.launchId)
+			) {
+				// A stale poll cannot dispose a newer launch's subscription.
+				if (previousKey && (!task || !previousKey.endsWith(`:${task.summary?.sessionInstanceId}`)))
+					this.discardOutput(previousKey);
+				return this.unavailableOutput(request);
+			}
+			const key = `${taskKey}:${request.sessionInstanceId}`;
+			if (previousKey && previousKey !== key) this.discardOutput(previousKey);
+			let output = this.output.get(key);
+			if (!output) {
+				const manager = await this.deps.getTerminalManager(scope);
+				this.assertGrant(grant);
+				if (manager.getTaskSessionProcessIdentity(task.card.id)?.sessionInstanceId !== request.sessionInstanceId)
+					return this.unavailableOutput(request);
+				output = {
+					dispose: null,
+					idleTimer: null,
+					projectId: project.projectId,
+					taskId: task.card.id,
+					taskCreatedAt: task.card.createdAt,
+					sessionInstanceId: request.sessionInstanceId,
+					launchId: request.launchId,
+					sequence: 0,
+					chunks: [],
+					bytes: 0,
+				};
+				// Output is one selected task per grant, not a background transcript collector.
+				for (const entry of this.output.keys()) {
+					if (entry.startsWith(`${grant.id}:`)) this.discardOutput(entry);
+				}
+				const retained = output;
+				retained.dispose = manager.attach(task.card.id, {
+					onOutput: (chunk) => {
+						const text = safeOutput(chunk.toString("utf8"));
+						if (!text) return;
+						retained.sequence++;
+						const tail = outputTail(text, 4096);
+						retained.chunks.push(tail);
+						retained.bytes += Buffer.byteLength(tail, "utf8");
+						while (retained.chunks.length > OUTPUT_MAX_CHUNKS || retained.bytes > OUTPUT_MAX_BYTES) {
+							const removed = retained.chunks.shift();
+							if (!removed) break;
+							retained.bytes -= Buffer.byteLength(removed, "utf8");
+						}
+					},
+				});
+				try {
+					this.assertGrant(grant);
+				} catch (error) {
+					retained.dispose?.();
+					throw error;
+				}
+				this.output.set(key, output);
+				this.outputByTask.set(taskKey, key);
+			}
+			// TerminalOutputCursor is not a transcript. A caller only receives a bounded
+			// replacement tail; any cursor mismatch is an explicit resync, never replay.
+			if (output.idleTimer) clearTimeout(output.idleTimer);
+			output.idleTimer = setTimeout(() => this.discardOutput(key), OUTPUT_IDLE_MS).unref();
+			const expectedCursor = cursorFor(output);
+			const reset = request.cursor !== expectedCursor;
+			return {
+				kind: "output",
+				projectId: request.projectId,
+				projectToken: request.projectToken,
+				taskId: request.taskId,
+				taskCreatedAt: request.taskCreatedAt,
+				sessionInstanceId: request.sessionInstanceId,
+				launchId: request.launchId,
+				status: reset ? "reset" : "ok",
+				cursor: expectedCursor,
+				chunks: reset ? output.chunks : [],
+				hasMore: false,
+			};
+		});
+	}
+
+	private discardOutput(key: string): void {
+		const current = this.output.get(key);
+		if (!current) return;
+		if (current.idleTimer) clearTimeout(current.idleTimer);
+		current.dispose?.();
+		this.output.delete(key);
+		const taskKey = key.slice(0, -current.sessionInstanceId.length - 1);
+		if (this.outputByTask.get(taskKey) === key) this.outputByTask.delete(taskKey);
+	}
+
+	private unavailableOutput(request: Extract<MobileRequest, { kind: "output" }>): MobileResponse {
+		return {
+			kind: "output",
+			projectId: request.projectId,
+			projectToken: request.projectToken,
+			taskId: request.taskId,
+			taskCreatedAt: request.taskCreatedAt,
+			sessionInstanceId: request.sessionInstanceId,
+			launchId: request.launchId,
+			status: "unavailable",
+			cursor: null,
+			chunks: [],
+			hasMore: false,
+		};
+	}
+
+	private async mutate(
+		grant: MobileGrant,
+		request: Extract<MobileRequest, { operationId: string; projectId: string; projectToken: string }>,
+		work: (
+			project: Project,
+			scope: RuntimeTrpcProjectScope,
+			attempt: (reconcile?: () => Promise<MobileOperation | null>) => void,
+		) => Promise<MobileOperation>,
+	): Promise<MobileResponse> {
+		const key = operationKey(request.projectId, request.operationId);
+		const fingerprint = digest([request]);
+		const prior = this.assertGrant(grant).operations.get(key);
+		if (prior) {
+			if (prior.fingerprint !== fingerprint) return { kind: "error", code: "operation_conflict" };
+			return {
+				kind: "mutation",
+				projectId: request.projectId,
+				projectToken: request.projectToken,
+				operation: prior.operation,
+			};
+		}
+		// Insert the pending receipt before the first await. A concurrent duplicate observes
+		// it as pending instead of starting another board/lifecycle/input operation.
+		const stored: StoredOperation = {
+			fingerprint,
+			projectId: request.projectId,
+			operation: { operationId: request.operationId, status: "pending", outcomeCode: null },
+		};
+		this.assertGrant(grant).operations.set(key, stored);
+		let attempted = false;
+		let reconcile: (() => Promise<MobileOperation | null>) | undefined;
+		try {
+			stored.operation = await this.withProject(grant, request, (project, scope) =>
+				work(project, scope, (receipt) => {
+					this.assertGrant(grant);
+					attempted = true;
+					reconcile = receipt;
+				}),
+			);
+		} catch {
+			// Absence of a receipt is not proof that an attempted effect did not commit.
+			stored.operation = unknownOperation(request.operationId);
+			if (attempted && reconcile) {
+				try {
+					stored.operation = (await reconcile()) ?? stored.operation;
+				} catch {
+					// An unavailable receipt reader leaves the effect indeterminate.
+				}
+			}
+		}
+		if (
+			request.kind === "stop" &&
+			(stored.operation.status === "completed" || stored.operation.status === "completed_with_warning")
+		) {
+			this.discardOutput(
+				`${grant.id}:${request.projectId}:${request.taskId}:${request.taskCreatedAt}:${request.sessionInstanceId}`,
+			);
+		}
+		this.assertGrant(grant);
+		return {
+			kind: "mutation",
+			projectId: request.projectId,
+			projectToken: request.projectToken,
+			operation: stored.operation,
+		};
+	}
+
+	private async withProject<T>(
+		grant: MobileGrant,
+		request: { projectId: string; projectToken: string },
+		work: (project: Project, scope: RuntimeTrpcProjectScope) => Promise<T>,
+	): Promise<T> {
+		const project = await this.resolveProject(grant, request);
+		const scope = { projectId: project.projectId, projectPath: project.repoPath };
+		const result = await this.deps.runProjectOperation(scope, async () => {
+			this.assertGrant(grant);
+			const current = await this.deps.loadProject(project.projectId);
+			this.assertGrant(grant);
+			if (!current || current.repoPath !== project.repoPath) throw new Error("project_changed");
+			return await work(current, scope);
+		});
+		this.assertGrant(grant);
+		return result;
+	}
+
+	private async resolveProject(grant: MobileGrant, request: { projectId: string; projectToken: string }) {
+		this.assertGrant(grant);
+		const project = await this.deps.loadProject(request.projectId);
+		this.assertGrant(grant);
+		if (!project) throw new Error("project_unavailable");
+		if (opaqueProjectToken(grant, project) !== request.projectToken) throw new Error("project_changed");
+		const state = await this.deps.loadState(project.projectId);
+		this.assertGrant(grant);
+		if (state.availability?.status !== "available" || state.repoPath !== project.repoPath)
+			throw new Error("project_unavailable");
+		return project;
+	}
+
+	private async readAvailable(project: Project): Promise<RuntimeProjectStateResponse> {
+		const state = await this.deps.loadState(project.projectId);
+		if (state.availability?.status !== "available" || state.repoPath !== project.repoPath)
+			throw new Error("project_unavailable");
+		return state;
+	}
+
+	private matchesLaunch(
+		grant: MobileGrant,
+		project: Project,
+		card: { id: string; createdAt: number },
+		summary: { sessionInstanceId?: string | null; pid?: number | null } | undefined,
+		sessionInstanceId: string,
+		launchId: string,
+	): boolean {
+		return (
+			summary?.pid != null &&
+			summary.sessionInstanceId === sessionInstanceId &&
+			opaqueLaunchId(grant, project, card.id, card.createdAt, sessionInstanceId) === launchId
+		);
+	}
+
+	private assertOpen(): void {
+		if (this.closed || this.deps.isClosing()) throw new Error("not_paired");
+	}
+
+	private assertGrant(grant: MobileGrant): GrantState {
+		this.assertOpen();
+		grant.assertAdmission?.();
+		const state = this.grants.get(grant.id);
+		if (!state?.active) throw new Error("not_paired");
+		return state;
+	}
+
+	private errorCode(error: unknown): Extract<MobileResponse, { kind: "error" }>["code"] {
+		const message = error instanceof Error ? error.message : "";
+		if (message.includes("project_changed")) return "project_changed";
+		if (message.includes("project_unavailable")) return "project_unavailable";
+		if (message.includes("not_paired")) return "not_paired";
+		return "unavailable";
+	}
+}

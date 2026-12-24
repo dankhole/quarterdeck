@@ -1,8 +1,15 @@
+import { MOBILE_MAX_SNAPSHOT_BYTES } from "./mobile-protocol.js";
+
 // Leave room for the response envelope and JWE expansion below the 256 KiB wire limit.
-const maxViewBytes = 180 * 1024;
+const maxViewBytes = MOBILE_MAX_SNAPSHOT_BYTES;
 const maxTasks = 512;
 
 export class RelayProjectionTooLarge extends Error {}
+
+/** Reject, rather than trim, a relay projection. A partial board can turn a stale UI into an unsafe action surface. */
+export function assertRelayProjectionBytes(projection: unknown, maximumBytes = MOBILE_MAX_SNAPSHOT_BYTES): void {
+	if (Buffer.byteLength(JSON.stringify(projection), "utf8") > maximumBytes) throw new RelayProjectionTooLarge();
+}
 
 export class RelayProjectionBudget {
 	private bytes = 0;

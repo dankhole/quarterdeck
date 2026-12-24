@@ -61,6 +61,42 @@ describe("handleSendTaskSessionInput", () => {
 	});
 });
 
+describe("mobile admission at the final native write", () => {
+	it("does not write when a grant is revoked during an asynchronous ownership check", async () => {
+		const writeInput = vi.fn(() => createTestTaskSessionSummary({ taskId: "task-1" }));
+		const terminalManager = { writeInput } as unknown as TerminalSessionManager;
+		let release: (() => void) | undefined;
+		const blocked = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let entered: (() => void) | undefined;
+		const reached = new Promise<void>((resolve) => {
+			entered = resolve;
+		});
+		let active = true;
+		const request = handleSendTaskSessionInput(
+			scope,
+			{ taskId: "task-1", text: "do not send", appendNewline: true, intent: "submit" },
+			{
+				getScopedTerminalManager: async () => terminalManager,
+				taskResourceOperations,
+				assertNativeInputAllowed: async () => {
+					entered?.();
+					await blocked;
+				},
+				beforeWrite: () => {
+					if (!active) throw new Error("not_paired");
+				},
+			},
+		);
+		await reached;
+		active = false;
+		release?.();
+		expect(await request).toMatchObject({ ok: false });
+		expect(writeInput).not.toHaveBeenCalled();
+	});
+});
+
 describe("board quick replies", () => {
 	const ready = createTestTaskSessionSummary({
 		taskId: "task-1",

@@ -1,6 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { openRelay, sealRelay } from "../../../src/companion/relay-crypto";
+import {
+	deriveRelayChallengeKey,
+	deriveRelaySessionKey,
+	importRelayGrant,
+	openRelay,
+	sealRelay,
+} from "../../../src/companion/relay-crypto";
 
 const key = randomBytes(32).toString("base64url");
 const room = randomBytes(16).toString("hex");
@@ -15,6 +21,20 @@ describe("companion relay envelope", () => {
 		await expect(openRelay(randomBytes(32).toString("base64url"), room, "request", wire)).rejects.toThrow();
 		wire[wire.length - 5] ^= 1;
 		await expect(openRelay(key, room, "request", wire)).rejects.toThrow();
+	});
+	it("derives matching fresh session keys from a nonextractable stored grant", async () => {
+		const grant = await importRelayGrant(key);
+		expect(grant.extractable).toBe(false);
+		const phoneNonce = randomBytes(16).toString("base64url");
+		const desktopNonce = randomBytes(16).toString("base64url");
+		expect(await deriveRelayChallengeKey(grant, room)).toBe(await deriveRelayChallengeKey(key, room));
+		const session = await deriveRelaySessionKey(grant, room, phoneNonce, desktopNonce);
+		expect(session).toBe(await deriveRelaySessionKey(key, room, phoneNonce, desktopNonce));
+		expect(session).not.toBe(key);
+		expect(session).not.toBe(await deriveRelaySessionKey(key, room, desktopNonce, phoneNonce));
+		await expect(
+			openRelay(key, room, "request", await sealRelay(session, room, "request", { ok: true })),
+		).rejects.toThrow();
 	});
 	it("rejects over-budget payloads before accepting or delivering them", async () => {
 		await expect(sealRelay(key, room, "response", "x".repeat(262144))).rejects.toThrow(RangeError);

@@ -1,0 +1,142 @@
+import { randomUUID } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import {
+	MOBILE_MAX_OUTPUT_BYTES,
+	MOBILE_MAX_SNAPSHOT_BYTES,
+	mobileRequestSchema,
+	mobileResponseSchema,
+	parseMobileRequest,
+	parseMobileResponse,
+} from "../../../src/companion/mobile-protocol";
+
+const project = { projectId: "project-1", projectToken: "grant-location-token" };
+const task = { taskId: "task-1", taskCreatedAt: 1234 };
+const launch = { sessionInstanceId: "session-1", launchId: "launch-1" };
+const operationId = randomUUID();
+const card = {
+	...task,
+	title: "Saved",
+	columnId: "review",
+	indicator: null,
+	state: "review",
+	preview: null,
+	sessionInstanceId: null,
+	launchId: null,
+	canStart: true,
+	canStop: false,
+	canInput: false,
+};
+
+describe("mobile relay protocol", () => {
+	it("accepts the bounded project list and snapshot but does not leak paths, board or session fields", () => {
+		expect(parseMobileRequest({ kind: "projects" })).toEqual({ kind: "projects" });
+		expect(parseMobileRequest({ kind: "snapshot", ...project })).toMatchObject(project);
+		expect(parseMobileResponse({ kind: "projects", projects: [{ ...project, name: "Project" }] }).kind).toBe(
+			"projects",
+		);
+		const snapshot = { kind: "snapshot", ...project, projectName: "Project", revision: 2, tasks: [card] };
+		expect(parseMobileResponse(snapshot)).toEqual(snapshot);
+		expect(mobileResponseSchema.safeParse({ ...snapshot, repoPath: "secret" }).success).toBe(false);
+		expect(mobileResponseSchema.safeParse({ ...snapshot, tasks: [{ ...card, prompt: "secret" }] }).success).toBe(
+			false,
+		);
+		expect(
+			mobileResponseSchema.safeParse({ kind: "projects", projects: [{ ...project, name: "X", path: "private" }] })
+				.success,
+		).toBe(false);
+	});
+
+	it("create only saves; separate start and exact-session stop require stable identities", () => {
+		const create = {
+			kind: "create",
+			...project,
+			operationId,
+			taskId: randomUUID(),
+			taskCreatedAt: 1234,
+			expectedRevision: 4,
+			prompt: "Implement mobile workflow",
+			title: null,
+		};
+		expect(parseMobileRequest(create)).toEqual(create);
+		expect(mobileRequestSchema.safeParse({ ...create, start: true }).success).toBe(false);
+		expect(mobileRequestSchema.safeParse({ ...create, prompt: "x".repeat(4097) }).success).toBe(false);
+		expect(mobileRequestSchema.safeParse({ ...create, prompt: "€".repeat(4096) }).success).toBe(false);
+		expect(parseMobileRequest({ kind: "start", ...project, ...task, operationId, expectedRevision: 4 }).kind).toBe(
+			"start",
+		);
+		const stop = { kind: "stop", ...project, ...task, ...launch, operationId };
+		expect(parseMobileRequest(stop)).toEqual(stop);
+		expect(mobileRequestSchema.safeParse({ ...stop, launchId: undefined }).success).toBe(false);
+		expect(mobileRequestSchema.safeParse({ ...stop, sessionInstanceId: null }).success).toBe(false);
+		expect(mobileRequestSchema.safeParse({ ...stop, projectToken: undefined }).success).toBe(false);
+	});
+
+	it("only permits intentional text or submit on the exact launch; no raw terminal control input", () => {
+		const input = { kind: "input", ...project, ...task, ...launch, operationId, text: "hello 🌱", intent: "submit" };
+		expect(parseMobileRequest(input)).toEqual(input);
+		for (const text of ["\u001b[31m", "hello\n", "\u0003", "\r", "\u007f", "\u200b", "x".repeat(4097)]) {
+			expect(mobileRequestSchema.safeParse({ ...input, text }).success).toBe(false);
+		}
+		expect(mobileRequestSchema.safeParse({ ...input, intent: "raw" }).success).toBe(false);
+		expect(mobileRequestSchema.safeParse({ ...input, launchId: undefined }).success).toBe(false);
+	});
+
+	it("models bounded output pages and an explicit replacement after a cursor gap", () => {
+		const read = { kind: "output", ...project, ...task, ...launch, cursor: "opaque-cursor" };
+		expect(parseMobileRequest(read)).toEqual(read);
+		expect(mobileRequestSchema.safeParse({ ...read, cursor: "c".repeat(513) }).success).toBe(false);
+		const page = { ...read, status: "reset", cursor: "new-cursor", chunks: ["new screen\n"], hasMore: false };
+		expect(parseMobileResponse(page)).toEqual(page);
+		expect(mobileResponseSchema.safeParse({ ...page, chunks: ["\u001b[2J"] }).success).toBe(false);
+		expect(
+			mobileResponseSchema.safeParse({ ...page, chunks: ["€".repeat(MOBILE_MAX_OUTPUT_BYTES / 2)] }).success,
+		).toBe(false);
+		expect(mobileResponseSchema.safeParse({ ...page, status: "unavailable", chunks: [] }).success).toBe(false);
+		expect(
+			mobileResponseSchema.safeParse({ ...page, status: "unavailable", cursor: null, chunks: [], hasMore: false })
+				.success,
+		).toBe(true);
+	});
+
+	it("looks up operations in the project scope and represents unknown separately from failure", () => {
+		const lookup = { kind: "operation", ...project, operationId };
+		expect(parseMobileRequest(lookup)).toEqual(lookup);
+		const unknown = { operationId, status: "unknown", outcomeCode: null };
+		expect(parseMobileResponse({ kind: "operation", ...project, operation: unknown })).toMatchObject({
+			operation: unknown,
+		});
+		expect(parseMobileResponse({ kind: "mutation", ...project, operation: unknown }).kind).toBe("mutation");
+		expect(
+			mobileResponseSchema.safeParse({ kind: "operation", projectId: project.projectId, operation: unknown })
+				.success,
+		).toBe(false);
+		expect(
+			mobileResponseSchema.safeParse({ kind: "operation", ...project, operation: { ...unknown, error: "secret" } })
+				.success,
+		).toBe(false);
+		expect(parseMobileResponse({ kind: "error", code: "stale_session" })).toEqual({
+			kind: "error",
+			code: "stale_session",
+		});
+	});
+
+	it("rejects oversized UTF-8 payloads, too many projects and too many cards", () => {
+		const base = { kind: "snapshot", ...project, projectName: "Project", revision: 1 };
+		expect(mobileResponseSchema.safeParse({ ...base, tasks: Array.from({ length: 513 }, () => card) }).success).toBe(
+			false,
+		);
+		expect(
+			mobileResponseSchema.safeParse({
+				kind: "projects",
+				projects: Array.from({ length: 257 }, (_, index) => ({ ...project, projectId: `${index}`, name: "X" })),
+			}).success,
+		).toBe(false);
+		const largeCard = { ...card, preview: "€".repeat(500) };
+		const oversized = {
+			...base,
+			tasks: Array.from({ length: 140 }, (_, index) => ({ ...largeCard, taskId: `${index}` })),
+		};
+		expect(new TextEncoder().encode(JSON.stringify(oversized)).byteLength).toBeGreaterThan(MOBILE_MAX_SNAPSHOT_BYTES);
+		expect(mobileResponseSchema.safeParse(oversized).success).toBe(false);
+	});
+});

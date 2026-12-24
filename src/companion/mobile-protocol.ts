@@ -1,0 +1,213 @@
+import { z } from "zod";
+import type { RuntimeTaskIndicatorKind } from "../core/api/task-indicators.js";
+
+/** Relay-only mobile workflow v1. Serve keeps its existing project-bound HTTP contract. */
+export const MOBILE_PROTOCOL_VERSION = 1;
+export const MOBILE_MAX_REQUEST_BYTES = 6 * 1024;
+export const MOBILE_MAX_SNAPSHOT_BYTES = 180 * 1024;
+export const MOBILE_MAX_OUTPUT_BYTES = 32 * 1024;
+
+const id = z.string().min(1).max(128);
+const operationId = z.uuid();
+const project = { projectId: id, projectToken: id };
+const task = { taskId: id, taskCreatedAt: z.number().int().nonnegative() };
+const sessionInstanceId = id;
+const revision = z.number().int().nonnegative();
+const cursor = z.string().min(1).max(512);
+const boundedSnapshot = <T extends z.ZodType>(schema: T) =>
+	schema.refine((value) => new TextEncoder().encode(JSON.stringify(value)).byteLength <= MOBILE_MAX_SNAPSHOT_BYTES, {
+		message: "Mobile snapshot exceeds the relay projection budget",
+	});
+
+/** Project tokens are grant-scoped opaque location fences, not filesystem paths or authorization by themselves. */
+export const mobileProjectSchema = z.strictObject({
+	...project,
+	name: z.string().min(1).max(120),
+});
+export const mobileTaskSchema = z.strictObject({
+	...task,
+	title: z.string().max(200),
+	columnId: z.enum(["in_progress", "review"]),
+	indicator: z
+		.enum([
+			"idle",
+			"running",
+			"unconfirmed",
+			"approval_required",
+			"response_pending",
+			"interaction_unknown",
+			"review_ready",
+			"needs_input",
+			"completed",
+			"error",
+			"stalled",
+			"interrupted",
+		] as const satisfies readonly RuntimeTaskIndicatorKind[])
+		.nullable(),
+	state: z.enum(["none", "running", "review", "needs_input", "error"]),
+	preview: z.string().max(500).nullable(),
+	sessionInstanceId: sessionInstanceId.nullable(),
+	// Opaque launch/owner identity, minted only for the exact PTY-backed agent session.
+	launchId: id.nullable(),
+	canStart: z.boolean(),
+	canStop: z.boolean(),
+	canInput: z.boolean(),
+});
+export type MobileProject = z.infer<typeof mobileProjectSchema>;
+export type MobileTask = z.infer<typeof mobileTaskSchema>;
+
+/** Reuse operationId and the exact payload after a lost acknowledgement; never generate a second ID to retry. */
+export const mobileRequestSchema = z
+	.discriminatedUnion("kind", [
+		z.strictObject({ kind: z.literal("projects") }),
+		z.strictObject({ kind: z.literal("snapshot"), ...project }),
+		z.strictObject({
+			kind: z.literal("create"),
+			...project,
+			operationId,
+			// Client-generated identity makes a saved create receipt retry unambiguous. Create NEVER starts an agent.
+			taskId: z.uuid(),
+			taskCreatedAt: task.taskCreatedAt,
+			expectedRevision: revision,
+			prompt: z.string().min(1).max(4096),
+			title: z.string().max(200).nullable(),
+		}),
+		z.strictObject({ kind: z.literal("start"), ...project, operationId, ...task, expectedRevision: revision }),
+		z.strictObject({
+			kind: z.literal("stop"),
+			...project,
+			operationId,
+			...task,
+			sessionInstanceId,
+			launchId: id,
+		}),
+		z.strictObject({
+			kind: z.literal("output"),
+			...project,
+			...task,
+			sessionInstanceId,
+			launchId: id,
+			cursor: cursor.nullable(),
+		}),
+		z.strictObject({
+			kind: z.literal("input"),
+			...project,
+			operationId,
+			...task,
+			sessionInstanceId,
+			launchId: id,
+			// Text only: no Escape, Enter, Ctrl-C, DEL, or encoded terminal protocol commands.
+			text: z
+				.string()
+				.min(1)
+				.max(4096)
+				.refine((text) => !/[\p{Cc}\p{Cf}]/u.test(text)),
+			intent: z.enum(["write", "submit"]),
+		}),
+		z.strictObject({ kind: z.literal("operation"), ...project, operationId }),
+	])
+	.refine((value) => new TextEncoder().encode(JSON.stringify(value)).byteLength <= MOBILE_MAX_REQUEST_BYTES, {
+		message: "Mobile request exceeds the relay frame budget",
+	});
+export type MobileRequest = z.infer<typeof mobileRequestSchema>;
+
+/** Unknown is not failure: lost acknowledgements and missing/pruned receipts require desktop reconciliation. */
+export const mobileOperationSchema = z.strictObject({
+	operationId,
+	status: z.enum(["pending", "completed", "completed_with_warning", "failed", "superseded", "unknown"]),
+	// A missing/pruned input receipt is unknown, not proof that bytes were not delivered. Never auto-retry input.
+	// The same outcome codes apply to saved-create receipts and lifecycle operations where meaningful.
+	outcomeCode: z
+		.enum([
+			"completed",
+			"completed_with_warning",
+			"already_applied",
+			"busy",
+			"identity_conflict",
+			"stale_task",
+			"invalid_transition",
+			"revision_conflict",
+			"stop_timed_out",
+			"stop_failed",
+			"worktree_failed",
+			"session_start_failed",
+			"compensation_failed",
+			"superseded",
+			"internal_error",
+		])
+		.nullable(),
+});
+export type MobileOperation = z.infer<typeof mobileOperationSchema>;
+
+const failureCode = z.enum([
+	"invalid_request",
+	"not_paired",
+	"project_unavailable",
+	"project_changed",
+	"task_changed",
+	"stale_session",
+	"revision_conflict",
+	"operation_conflict",
+	"not_supported",
+	"too_large",
+	"unavailable",
+]);
+const output = z
+	.strictObject({
+		kind: z.literal("output"),
+		...project,
+		...task,
+		sessionInstanceId,
+		launchId: id,
+		// reset is a bounded replacement snapshot: discard previously displayed output before these chunks.
+		// unavailable is not an empty or successful stream; it carries no replacement output.
+		status: z.enum(["ok", "reset", "unavailable"]),
+		// Cursor is opaque and scoped to the project, task incarnation and exact launch. A reset never splices sessions.
+		cursor: cursor.nullable(),
+		// Plain rendered text, never a raw PTY control stream or provider lifecycle evidence.
+		chunks: z
+			.array(
+				z
+					.string()
+					.max(4096)
+					.refine((text) => !/[\p{Cc}\p{Cf}]/u.test(text.replaceAll("\n", "").replaceAll("\t", ""))),
+			)
+			.max(32),
+		hasMore: z.boolean(),
+	})
+	.refine(
+		(value) =>
+			value.status !== "unavailable" || (value.cursor === null && value.chunks.length === 0 && !value.hasMore),
+		{
+			message: "Unavailable output cannot claim stream progress",
+		},
+	)
+	.refine((value) => new TextEncoder().encode(value.chunks.join("")).byteLength <= MOBILE_MAX_OUTPUT_BYTES, {
+		message: "Mobile output page exceeds budget",
+	});
+
+/** All responses are explicit allowlisted projections; never return board, session, PTY or receipt objects. */
+export const mobileResponseSchema = z.union([
+	boundedSnapshot(z.strictObject({ kind: z.literal("projects"), projects: z.array(mobileProjectSchema).max(256) })),
+	boundedSnapshot(
+		z.strictObject({
+			kind: z.literal("snapshot"),
+			...project,
+			projectName: z.string().min(1).max(120),
+			revision,
+			tasks: z.array(mobileTaskSchema).max(512),
+		}),
+	),
+	z.strictObject({ kind: z.literal("mutation"), ...project, operation: mobileOperationSchema }),
+	z.strictObject({ kind: z.literal("operation"), ...project, operation: mobileOperationSchema }),
+	output,
+	z.strictObject({ kind: z.literal("error"), code: failureCode }),
+]);
+export type MobileResponse = z.infer<typeof mobileResponseSchema>;
+
+export function parseMobileRequest(value: unknown): MobileRequest {
+	return mobileRequestSchema.parse(value);
+}
+export function parseMobileResponse(value: unknown): MobileResponse {
+	return mobileResponseSchema.parse(value);
+}
