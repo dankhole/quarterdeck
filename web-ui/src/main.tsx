@@ -29,6 +29,17 @@ if (!root) {
 }
 
 const surface = resolveBrowserSurface(new URL(window.location.href));
+if (surface.kind === "app") {
+	// Electron reports the actual overlay, independent of pending Classic style changes.
+	const overlay = (navigator as Navigator & { windowControlsOverlay?: EventTarget & { visible: boolean } })
+		.windowControlsOverlay;
+	if (overlay) {
+		const syncOverlay = () =>
+			document.documentElement.toggleAttribute("data-window-controls-overlay", overlay.visible);
+		overlay.addEventListener("geometrychange", syncOverlay);
+		syncOverlay();
+	}
+}
 
 ReactDOM.createRoot(root).render(
 	<AppErrorBoundary>

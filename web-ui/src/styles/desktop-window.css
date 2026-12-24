@@ -62,8 +62,15 @@
 	}
 }
 
+[data-window-controls-overlay] .kb-top-bar {
+	/* Electron supplies the safe area's right edge in CSS pixels, including after scaling. */
+	padding-right: calc(4px + max(0px, 100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)));
+	-webkit-app-region: drag;
+	app-region: drag;
+}
+
 /* Portal content can overlap a drag region even though it is not a child of the header. */
-[data-mac-window-chrome] :is(
+:is([data-mac-window-chrome], [data-window-controls-overlay]) :is(
 	[data-window-no-drag],
 	[data-radix-popper-content-wrapper],
 	[role="dialog"],
