@@ -158,7 +158,8 @@ int quarterdeck_safe_ancestors(const wchar_t *path, int protected_parent) {
     return 1;
 }
 
-static HANDLE open_lock(const wchar_t *path, int exclusive) {
+static HANDLE open_lock(const wchar_t *path, int exclusive, int *busy) {
+    if (busy) *busy = 0;
     if (!quarterdeck_safe_ancestors(path, 1)) return INVALID_HANDLE_VALUE;
     SECURITY_ATTRIBUTES attributes = { sizeof(SECURITY_ATTRIBUTES), NULL, TRUE };
     HANDLE file = CreateFileW(path, GENERIC_READ | READ_CONTROL,
@@ -166,7 +167,8 @@ static HANDLE open_lock(const wchar_t *path, int exclusive) {
         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
     if (file == INVALID_HANDLE_VALUE) {
         DWORD error = GetLastError();
-        report_failure("installation lock", error == ERROR_SHARING_VIOLATION ?
+        if (busy && error == ERROR_SHARING_VIOLATION) *busy = 1;
+        else report_failure("installation lock", error == ERROR_SHARING_VIOLATION ?
             "installation is in use" : "could not open lock", error);
         return file;
     }
@@ -214,12 +216,37 @@ static HANDLE invoking_parent(ULONGLONG *birth) {
 
 /* Duplicate into the installer process: helper death cannot release its mutation admission. */
 static int acquire_mutation(const wchar_t *path) {
-    HANDLE file = open_lock(path, 1);
-    if (file == INVALID_HANDLE_VALUE) return 73;
-    if (!quarterdeck_launches_drained(path)) {
+    /* Bridge the gap between the Electron window closing and native job drain.
+     * A deadline is never evidence: only exclusive admission and validated
+     * markers authorize mutation. Keep one budget for both kinds of contention. */
+    ULONGLONG deadline = GetTickCount64() + 2000;
+    HANDLE file;
+    for (;;) {
+        int busy;
+        file = open_lock(path, 1, &busy);
+        if (file != INVALID_HANDLE_VALUE) break;
+        if (!busy) return 73;
+        if (GetTickCount64() >= deadline) {
+            refuse("the app or a managed process still holds installation admission. Quit Quarterdeck and retry.");
+            return 76;
+        }
+        Sleep(100);
+    }
+    QuarterdeckLaunchDrain drain;
+    while ((drain = quarterdeck_launches_drained(path)) == QUARTERDECK_LAUNCHES_DRAINING &&
+        GetTickCount64() < deadline) Sleep(100);
+    if (drain != QUARTERDECK_LAUNCHES_DRAINED) {
         CloseHandle(file);
-        refuse("a native launch did not confirm all descendants exited. Restart Windows before installing or updating Quarterdeck.");
-        return 74;
+        if (drain == QUARTERDECK_LAUNCHES_DRAINING) {
+            refuse("native launch evidence is still in use or inaccessible. Wait for managed commands to exit and retry.");
+            return 77;
+        }
+        if (drain == QUARTERDECK_LAUNCHES_UNCONFIRMED) {
+            refuse("a native launch did not confirm all descendants exited. Restart Windows before retrying.");
+            return 74;
+        }
+        refuse("native launch evidence could not be validated. Preserve the metadata for inspection.");
+        return 75;
     }
     ULONGLONG birth = 0;
     HANDLE parent = invoking_parent(&birth), duplicate = NULL;
@@ -281,7 +308,7 @@ static wchar_t *quote_argument(const wchar_t *value) {
 }
 
 static int launch_admitted(const wchar_t *lock, const wchar_t *host, const wchar_t *const *args) {
-    HANDLE file = open_lock(lock, 0);
+    HANDLE file = open_lock(lock, 0, NULL);
     if (file == INVALID_HANDLE_VALUE) return 73;
     if (!quarterdeck_safe_ancestors(host, 0)) { CloseHandle(file); return 73; }
     int descriptor = _open_osfhandle((intptr_t)file, _O_RDONLY | _O_BINARY);
@@ -313,11 +340,13 @@ static int launch_admitted(const wchar_t *lock, const wchar_t *host, const wchar
     free(quoted);
     int drained = quarterdeck_end_launch(&custody);
     _close(ADMISSION_FD);
-    if (!drained) return refuse("native descendant custody could not be released. Restart Windows before updating.");
+    if (!drained) return refuse("the launcher could not release native descendant custody. Retry installation after managed commands exit.");
     return result < 0 ? refuse("could not launch the admitted host.") : (int)result;
 }
 
 int wmain(int argc, wchar_t **argv) {
+    if (argc >= 2 && !wcscmp(argv[1], L"--quarterdeck-watch-launch"))
+        return argc == 5 ? quarterdeck_watch_launch(argv[2], argv[3], argv[4]) : 73;
 #ifdef QUARTERDECK_ADMISSION_TEST
     if (argc == 2 && !wcscmp(argv[1], L"--quarterdeck-test-explorer")) return quarterdeck_test_explorer();
 #endif

@@ -1,17 +1,19 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { notifyError, showAppToast } from "@/components/app-toaster";
 import { resolveTaskStartGeometry } from "@/hooks/board/task-session-geometry";
 import { guardFileEditorScopes, retireFileEditorScopes } from "@/hooks/git/file-editor-cache";
+import { observeCreateAndStartActivity, type StartingActivityObservation } from "@/hooks/inbox/starting-activity-store";
 import type { FlushProjectBoardCommandsResult } from "@/hooks/project/use-project-sync";
+import { useProjectNavigationContext } from "@/providers/project-provider";
 import { invalidateRuntimeConfig } from "@/runtime/runtime-config-invalidation";
 import { getRuntimeTrpcClient } from "@/runtime/trpc-client";
 import type {
 	RuntimeProjectStateResponse,
 	RuntimeTaskLifecycleCommand,
+	RuntimeTaskLifecycleOperationPhase,
 	RuntimeTaskLifecycleResult,
 } from "@/runtime/types";
 import { createClientLogger } from "@/utils/client-logger";
-import { useInterval } from "@/utils/react-use";
 import { toErrorMessage } from "@/utils/to-error-message";
 import {
 	createTaskLifecycleOperationId,
@@ -60,6 +62,7 @@ export interface UseTaskLifecycleOperationsResult {
 async function sendLifecycleCommand(
 	projectId: string,
 	command: RuntimeTaskLifecycleCommand,
+	stopProgress: () => void,
 ): Promise<RuntimeTaskLifecycleResult> {
 	const client = getRuntimeTrpcClient(projectId);
 	try {
@@ -75,15 +78,85 @@ async function sendLifecycleCommand(
 		try {
 			return await client.runtime.executeTaskLifecycle.mutate(command);
 		} catch (retryError) {
+			stopProgress();
 			const recovered = await client.runtime.getTaskLifecycleOperation.query({
 				operationId: command.operationId,
 			});
-			if (recovered) {
+			// A pending Create and Start receipt confirms neither launch nor failure.
+			if (recovered && (command.kind !== "create_and_start" || recovered.operation.status !== "pending")) {
 				return recovered;
 			}
 			throw retryError;
 		}
 	}
+}
+
+const PROGRESS_INTERVAL_MS = 1000;
+const PROGRESS_MAX_INTERVAL_MS = 8000;
+// Setup scripts alone can run for ten minutes. This limits advisory reads, not lifecycle work.
+const PROGRESS_BUDGET_MS = 15 * 60_000;
+
+function watchLifecycleProgress({
+	projectId,
+	command,
+	handoffSignal,
+	onReceipt,
+}: {
+	projectId: string;
+	command: RuntimeTaskLifecycleCommand;
+	handoffSignal?: AbortSignal;
+	onReceipt: (receipt: RuntimeTaskLifecycleResult, nextDelay: number) => void;
+}): () => void {
+	if (handoffSignal?.aborted) return () => {};
+	const { operationId, kind } = command;
+	const taskId = kind === "create_and_start" ? command.task.taskId : command.taskId;
+	const taskCreatedAt = kind === "create_and_start" ? command.task.createdAt : command.taskCreatedAt;
+	const controller = new AbortController();
+	let delay = PROGRESS_INTERVAL_MS;
+	let phase: RuntimeTaskLifecycleOperationPhase | undefined;
+	let timer: ReturnType<typeof setTimeout>;
+	const deadline = setTimeout(stop, PROGRESS_BUDGET_MS);
+
+	function stop() {
+		clearTimeout(timer);
+		clearTimeout(deadline);
+		controller.abort();
+		handoffSignal?.removeEventListener("abort", stop);
+	}
+
+	function schedule() {
+		timer = setTimeout(async () => {
+			const receipt = await getRuntimeTrpcClient(projectId)
+				.runtime.getTaskLifecycleOperation.query({ operationId }, { signal: controller.signal })
+				.catch(() => null);
+			if (controller.signal.aborted) return;
+			const operation = receipt?.operation;
+			if (
+				receipt &&
+				operation?.operationId === operationId &&
+				operation.projectId === projectId &&
+				operation.taskId === taskId &&
+				operation.taskCreatedAt === taskCreatedAt &&
+				operation.kind === kind
+			) {
+				if (operation.status !== "pending") {
+					onReceipt(receipt, 0);
+					stop();
+					return;
+				}
+				delay = phase !== operation.phase ? PROGRESS_INTERVAL_MS : Math.min(delay * 2, PROGRESS_MAX_INTERVAL_MS);
+				phase = operation.phase;
+				onReceipt(receipt, delay);
+			} else {
+				delay = Math.min(delay * 2, PROGRESS_MAX_INTERVAL_MS);
+			}
+			if (!controller.signal.aborted) schedule();
+		}, delay);
+	}
+
+	handoffSignal?.addEventListener("abort", stop, { once: true });
+	schedule();
+	return stop;
 }
 
 export function useTaskLifecycleOperations({
@@ -94,6 +167,7 @@ export function useTaskLifecycleOperations({
 	applyLifecycleProjectState,
 	refreshProjectState,
 }: UseTaskLifecycleOperationsInput): UseTaskLifecycleOperationsResult {
+	const { isRuntimeDisconnected } = useProjectNavigationContext();
 	const clearTrash = useClearTrashOperation({
 		currentProjectId,
 		projectName,
@@ -113,44 +187,25 @@ export function useTaskLifecycleOperations({
 			}
 		>(),
 	);
-	const pendingScopesRef = useRef(pendingTaskLifecycleByScope);
-	pendingScopesRef.current = pendingTaskLifecycleByScope;
-	const progressQueriesRef = useRef(new Set<string>());
 	const setupToastsRef = useRef(new Set<string>());
-	useInterval(
-		() => {
-			for (const [scopeKey, pending] of Object.entries(pendingTaskLifecycleByScope)) {
-				if (progressQueriesRef.current.has(pending.operationId)) continue;
-				progressQueriesRef.current.add(pending.operationId);
-				void getRuntimeTrpcClient(pending.projectId)
-					.runtime.getTaskLifecycleOperation.query({
-						operationId: pending.operationId,
-					})
-					.then((result) => {
-						if (
-							result?.operation.status !== "pending" ||
-							pendingScopesRef.current[scopeKey]?.operationId !== pending.operationId
-						)
-							return;
-						const label = getTaskLifecyclePendingLabel(pending.kind, result.operation.phase);
-						setPendingTaskLifecycleByScope((current) => {
-							if (current[scopeKey]?.operationId !== pending.operationId || current[scopeKey]?.label === label)
-								return current;
-							return { ...current, [scopeKey]: { ...pending, label } };
-						});
-						if (result.operation.phase === "running_setup") {
-							setupToastsRef.current.add(pending.operationId);
-							showAppToast({ message: "Running worktree setup script…", timeout: 2500 }, pending.operationId);
-						}
-					})
-					.catch(() => {
-						// Progress is advisory; the command response remains authoritative.
-					})
-					.finally(() => progressQueriesRef.current.delete(pending.operationId));
-			}
-		},
-		Object.keys(pendingTaskLifecycleByScope).length > 0 ? 1000 : null,
-	);
+	const cancelProgressRef = useRef(new Set<() => void>());
+	const isMountedRef = useRef(true);
+	const isDisconnectedRef = useRef(isRuntimeDisconnected);
+	useLayoutEffect(() => {
+		isMountedRef.current = true;
+		const cancellations = cancelProgressRef.current;
+		return () => {
+			isMountedRef.current = false;
+			for (const cancel of cancellations) cancel();
+			cancellations.clear();
+		};
+	}, []);
+	useLayoutEffect(() => {
+		isDisconnectedRef.current = isRuntimeDisconnected;
+		if (!isRuntimeDisconnected) return;
+		for (const cancel of cancelProgressRef.current) cancel();
+		cancelProgressRef.current.clear();
+	}, [isRuntimeDisconnected]);
 
 	const pendingTaskLifecycleById = useMemo(() => {
 		if (!currentProjectId) {
@@ -213,6 +268,15 @@ export function useTaskLifecycleOperations({
 			const deleteToastKey = draft.kind === "delete" ? operationId : undefined;
 			const errorToastOptions = () =>
 				deleteToastKey || setupToastsRef.current.has(operationId) ? { key: operationId } : undefined;
+			let activity: StartingActivityObservation | undefined;
+			let stopWatching = () => {};
+			const finishProgress = (result?: RuntimeTaskLifecycleResult) => {
+				stopWatching();
+				cancelProgressRef.current.delete(cancelProgress);
+				activity?.finish(result);
+				activity = undefined;
+			};
+			const cancelProgress = () => finishProgress();
 			const promise = (async (): Promise<RuntimeTaskLifecycleResult | null> => {
 				if (deleteToastKey) {
 					showAppToast({ message: "Deleting task permanently…", timeout: Infinity }, deleteToastKey);
@@ -274,9 +338,37 @@ export function useTaskLifecycleOperations({
 						operationId,
 						expectedRevision,
 					} as RuntimeTaskLifecycleCommand;
-					const result = await sendLifecycleCommand(projectId, command);
+					if (isMountedRef.current && !isDisconnectedRef.current) {
+						if (command.kind === "create_and_start") activity = observeCreateAndStartActivity(projectId, command);
+						stopWatching = watchLifecycleProgress({
+							projectId,
+							command,
+							handoffSignal: activity?.signal,
+							onReceipt(receipt, nextDelay) {
+								activity?.observe(receipt);
+								const { status, phase } = receipt.operation;
+								if (activity?.signal.aborted || status !== "pending") return;
+								const label = getTaskLifecyclePendingLabel(command.kind, phase);
+								setPendingTaskLifecycleByScope((current) => {
+									const pending = current[scopeKey];
+									if (pending?.operationId !== operationId || pending.label === label) return current;
+									return { ...current, [scopeKey]: { ...pending, label } };
+								});
+								if (phase === "running_setup") {
+									setupToastsRef.current.add(operationId);
+									showAppToast(
+										{ message: "Running worktree setup script…", timeout: Math.max(2500, nextDelay + 500) },
+										operationId,
+									);
+								}
+							},
+						});
+						cancelProgressRef.current.add(cancelProgress);
+					}
+					const result = await sendLifecycleCommand(projectId, command, stopWatching);
 					if (result.ok && removesScope) retireFileEditorScopes(editorTarget);
 					if (!background) applyLifecycleProjectState(result.state);
+					finishProgress(result);
 					if (!result.ok) {
 						// Launch admission may have found a different agent version than the UI last saw.
 						if (result.operation.outcomeCode === "session_start_failed") invalidateRuntimeConfig();
@@ -307,6 +399,7 @@ export function useTaskLifecycleOperations({
 					}
 					return result;
 				} catch (error) {
+					finishProgress();
 					const message = toErrorMessage(error);
 					log.warn("task lifecycle request failed without a recoverable outcome", {
 						projectId,

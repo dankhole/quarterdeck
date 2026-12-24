@@ -9,7 +9,7 @@ vi.mock("@/hooks/board", () => ({ useTitleActions: () => ({}) }));
 vi.mock("@/terminal/terminal-controller-registry", () => ({ getTerminalController: vi.fn() }));
 vi.mock("@/terminal/terminal-prewarm-policy", () => ({ getTerminalPrewarmPolicy: () => ({}) }));
 
-it("focuses the agent for both Activity routes and Work, switching sidebars only when requested", async () => {
+it("opens the chat from Board on double-click, with Tasks open and the terminal focused", async () => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	const animationFrame = vi.fn<typeof requestAnimationFrame>().mockImplementation((callback) => {
 		callback(0);
@@ -24,7 +24,7 @@ it("focuses the agent for both Activity routes and Work, switching sidebars only
 	const closeGitHistory = vi.fn<Input["navigation"]["closeGitHistory"]>();
 	const navigation: Pick<Input["navigation"], "sidebar" | "mainView" | "setMainView" | "closeGitHistory"> = {
 		sidebar: "all_tasks",
-		mainView: "work",
+		mainView: "board",
 		setMainView,
 		closeGitHistory,
 	};
@@ -35,7 +35,7 @@ it("focuses the agent for both Activity routes and Work, switching sidebars only
 		projectRuntime: {} as Input["projectRuntime"],
 		board: { selectedTaskId: "linked-task" } as Input["board"],
 		navigation: navigation as Input["navigation"],
-		interactions: {} as Input["interactions"],
+		interactions: { handleCardSelect: vi.fn() } as unknown as Input["interactions"],
 	} satisfies Input;
 	let actions!: ReturnType<typeof useAppActionModels>;
 	function Harness() {
@@ -45,18 +45,11 @@ it("focuses the agent for both Activity routes and Work, switching sidebars only
 
 	try {
 		await act(async () => root.render(<Harness />));
-		await act(async () => actions.handleOpenTaskTerminal("linked-task", "all-tasks"));
-		expect(setMainView).toHaveBeenLastCalledWith("terminal", { showTasks: false });
+		await act(async () => actions.handleCardDoubleClick("linked-task"));
+		expect(setMainView).toHaveBeenLastCalledWith("terminal", { showTasks: true });
+		expect(input.interactions.handleCardSelect).toHaveBeenCalledWith("linked-task");
 		expect(getTerminalController).toHaveBeenCalledWith("linked-task", { projectId: "example" });
 		expect(focus).toHaveBeenCalledOnce();
-
-		await act(async () => actions.handleOpenTaskTerminal("linked-task", "activity-show-tasks"));
-		expect(setMainView).toHaveBeenLastCalledWith("terminal", { showTasks: true });
-		expect(focus).toHaveBeenCalledTimes(2);
-
-		await act(async () => actions.handleOpenTaskTerminal("linked-task", "work"));
-		expect(setMainView).toHaveBeenLastCalledWith("terminal", { showTasks: true });
-		expect(focus).toHaveBeenCalledTimes(3);
 	} finally {
 		await act(async () => root.unmount());
 		vi.unstubAllGlobals();

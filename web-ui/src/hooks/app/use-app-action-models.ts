@@ -11,7 +11,6 @@ import type { ReactiveCardState, StableCardActions } from "@/state/card-actions-
 import { getTerminalController } from "@/terminal/terminal-controller-registry";
 import { getTerminalPrewarmPolicy } from "@/terminal/terminal-prewarm-policy";
 import { createIdleTaskSession } from "@/utils/app-utils";
-import type { TaskNavigationSource } from "./task-navigation";
 import type { TaskNavigationStore } from "./task-navigation-store";
 
 interface UseAppActionModelsInput {
@@ -28,9 +27,8 @@ export interface UseAppActionModelsResult {
 	stableCardActions: StableCardActions;
 	reactiveCardState: ReactiveCardState;
 	handleMainViewChange: (view: MainViewId) => void;
-	handleCardSelectWithFocus: (taskId: string, source?: "task-navigation") => void;
+	handleCardSelectWithFocus: (taskId: string) => void;
 	handleCardDoubleClick: (taskId: string) => void;
-	handleOpenTaskTerminal: (taskId: string, source?: TaskNavigationSource) => void;
 	handleBack: () => void;
 	projectsBadgeColor: "orange" | undefined;
 	tasksBadgeColor: "orange" | undefined;
@@ -88,11 +86,10 @@ export function useAppActionModels({
 
 	const opensTasks = navigation.mainView === "board";
 	const handleOpenTaskTerminal = useCallback(
-		(taskId: string, source?: TaskNavigationSource) => {
+		(taskId: string) => {
 			if (isProjectUnavailable) return;
 			navigation.closeGitHistory();
-			const fromAllTasks = source === "all-tasks";
-			navigation.setMainView("terminal", { showTasks: !fromAllTasks && (opensTasks || source !== undefined) });
+			navigation.setMainView("terminal", { showTasks: opensTasks });
 			// New viewers focus on attachment. A reselected chat already has a mounted viewer.
 			if (currentProjectId)
 				requestAnimationFrame(() => getTerminalController(taskId, { projectId: currentProjectId })?.focus?.());
@@ -101,11 +98,10 @@ export function useAppActionModels({
 	);
 
 	const handleCardSelectWithFocus = useCallback(
-		(taskId: string, source?: "task-navigation") => {
-			if (source !== "task-navigation") taskNavigation.cancel();
+		(taskId: string) => {
+			taskNavigation.cancel();
 			if (isProjectUnavailable) return;
 			interactions.handleCardSelect(taskId);
-			if (source === "task-navigation") return;
 			// A new selection auto-couples in the layout hook; reselecting the same task does not.
 			if (opensTasks && board.selectedTaskId === taskId) handleOpenTaskTerminal(taskId);
 			else if (opensTasks || navigation.mainView === "terminal") {
@@ -198,7 +194,6 @@ export function useAppActionModels({
 		handleMainViewChange,
 		handleCardSelectWithFocus,
 		handleCardDoubleClick,
-		handleOpenTaskTerminal,
 		handleBack,
 		projectsBadgeColor,
 		tasksBadgeColor,

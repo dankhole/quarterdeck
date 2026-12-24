@@ -136,6 +136,111 @@ describe("New task destination", () => {
 		expect(f.editor.handleCancelCreateTask).toHaveBeenCalledOnce();
 	});
 
+	it.each(["success", "unconfirmed"] as const)(
+		"dismisses ordinary Start on acceptance and reports its %s outcome outside the dialog",
+		async (outcome) => {
+			await select("there");
+			let accept!: () => void;
+			let finish!: () => void;
+			submit.mockImplementationOnce((_prepared, options) => {
+				if (!options?.onAccepted) throw new Error("Expected an acceptance callback.");
+				accept = options.onAccepted;
+				return new Promise((resolve, reject) => {
+					finish = () =>
+						outcome === "success"
+							? resolve({ taskIds: ["saved"] })
+							: reject(new importService.BackgroundTaskCreationUnconfirmedError("Not confirmed"));
+				});
+			});
+			let result!: ReturnType<NonNullable<typeof props.onCreateAndStart>>;
+			await act(async () => {
+				result = props.onCreateAndStart!();
+			});
+			expect(props.submitting).toBe(true);
+			expect(f.editor.handleCancelCreateTask).not.toHaveBeenCalled();
+			act(() => {
+				accept();
+				accept();
+			});
+			expect(f.editor.handleCancelCreateTask).toHaveBeenCalledTimes(1);
+			expect(f.toast).not.toHaveBeenCalled();
+			await act(async () => {
+				finish();
+				await result;
+			});
+			expect(f.editor.handleCancelCreateTask).toHaveBeenCalledTimes(1);
+			expect(f.openTask).not.toHaveBeenCalled();
+			if (outcome === "success") {
+				expect(f.toast).toHaveBeenCalledWith(expect.objectContaining({ message: "Started task in There." }));
+			} else {
+				expect(props.projectPicker?.error).toBeUndefined();
+				expect(f.failure).toHaveBeenCalledWith("There: Not confirmed");
+				f.editor.isInlineTaskCreateOpen = false;
+				await render();
+				f.editor.isInlineTaskCreateOpen = true;
+				await render();
+				await select("there");
+				await act(async () => {
+					await props.onCreateAndStart!();
+				});
+				expect(submit.mock.calls[1]![0]).toBe(submit.mock.calls[0]![0]);
+			}
+		},
+	);
+
+	it.each(["open", "create more"] as const)("does not dismiss %s on an in-flight Start", async (mode) => {
+		await select("there");
+		let finish!: () => void;
+		submit.mockImplementationOnce(
+			() =>
+				new Promise((resolve) => {
+					finish = () => resolve({ taskIds: ["saved"] });
+				}),
+		);
+		let result!: ReturnType<NonNullable<typeof props.onCreateAndStart>>;
+		await act(async () => {
+			result = mode === "open" ? props.onCreateStartAndOpen!() : props.onCreateAndStart!({ keepDialogOpen: true });
+		});
+		expect(submit.mock.calls[0]).toHaveLength(1);
+		expect(f.editor.handleCancelCreateTask).not.toHaveBeenCalled();
+		expect(f.openTask).not.toHaveBeenCalled();
+		await act(async () => {
+			finish();
+			await result;
+		});
+		expect(f.editor.handleCancelCreateTask).toHaveBeenCalledTimes(mode === "open" ? 1 : 0);
+		expect(f.openTask).toHaveBeenCalledTimes(mode === "open" ? 1 : 0);
+	});
+
+	it("does not dismiss a newer modal when an earlier Start is accepted late", async () => {
+		await select("there");
+		let accept!: () => void;
+		let finish!: () => void;
+		submit.mockImplementationOnce((_prepared, options) => {
+			if (!options?.onAccepted) throw new Error("Expected an acceptance callback.");
+			accept = options.onAccepted;
+			return new Promise((resolve) => {
+				finish = () => resolve({ taskIds: ["saved"], warning: "Task saved, but Start failed." });
+			});
+		});
+		let result!: ReturnType<NonNullable<typeof props.onCreateAndStart>>;
+		await act(async () => {
+			result = props.onCreateAndStart!();
+		});
+		f.editor.isInlineTaskCreateOpen = false;
+		await render();
+		f.editor.isInlineTaskCreateOpen = true;
+		await render();
+		act(accept);
+		expect(f.editor.handleCancelCreateTask).not.toHaveBeenCalled();
+		await act(async () => {
+			finish();
+			await result;
+		});
+		expect(f.editor.handleCancelCreateTask).not.toHaveBeenCalled();
+		expect(f.toast).toHaveBeenCalledWith({ intent: "warning", message: "There: Task saved, but Start failed." });
+	});
+
 	it("blocks duplicate submits and retries only the same failed intent", async () => {
 		await select("there");
 		submit.mockRejectedValueOnce(new importService.BackgroundTaskCreationUnconfirmedError("Not confirmed"));

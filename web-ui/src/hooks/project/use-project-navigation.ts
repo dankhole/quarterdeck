@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { notifyError, showAppToast } from "@/components/app-toaster";
+import type { TaskNavigationAction } from "@/hooks/app/task-navigation";
 import {
 	guardFileEditorScopes,
 	reconcileFileEditorProjects,
@@ -19,18 +20,23 @@ import type {
 } from "@/runtime/types";
 import type { TaskBaseRefUpdate, TaskTitleUpdate } from "@/runtime/use-runtime-state-stream";
 import { useRuntimeStateStream } from "@/runtime/use-runtime-state-stream";
-import { buildProjectPathname, parseProjectIdFromPathname } from "@/utils/app-utils";
+import { parseProjectIdFromPathname } from "@/utils/app-utils";
 import { useLoadingGuard, useWindowEvent } from "@/utils/react-use";
 import { toErrorMessage } from "@/utils/to-error-message";
 
 export { parseRemovedProjectPathFromStreamError } from "@/hooks/project/project-navigation";
 
 interface UseProjectNavigationInput {
-	onProjectSwitchStart: () => void;
+	onProjectSwitchStart: (projectId: string | null) => void;
 	cancelTaskNavigation?: () => void;
 }
 
 type ManualProjectPathPhase = "closed" | "editing";
+
+export interface ProjectSwitch {
+	readonly projectId: string | null;
+	readonly kind: "workspace" | "task-destination" | "task-return";
+}
 
 export interface UseProjectNavigationResult {
 	requestedProjectId: string | null;
@@ -59,8 +65,10 @@ export interface UseProjectNavigationResult {
 	hasNoProjects: boolean;
 	isProjectSwitching: boolean;
 	/** Only actual project navigation, not the initial URL's resolution. */
-	projectSwitchCount: number;
-	handleSelectProject: (projectId: string, source?: "task-navigation") => void;
+	projectSwitch: ProjectSwitch | null;
+	handleSelectProject: (projectId: string) => void;
+	loadTaskDestinationProject: (request: TaskNavigationAction, projectId: string) => void;
+	returnFromTaskDestinationProject: (request: TaskNavigationAction, sourceProjectId: string | null) => void;
 	handlePreloadProject: (projectId: string) => void;
 	handleAddProject: (groupId?: string) => Promise<void>;
 	handleOpenProjectByPath: (path: string, canNavigate: () => boolean) => Promise<void>;
@@ -83,7 +91,7 @@ export function useProjectNavigation({
 		}
 		return parseProjectIdFromPathname(window.location.pathname);
 	});
-	const [projectSwitchCount, setProjectSwitchCount] = useState(0);
+	const [projectSwitch, setProjectSwitch] = useState<ProjectSwitch | null>(null);
 	const [pendingAddedProjectId, setPendingAddedProjectId] = useState<string | null>(null);
 	const [removingProjectId, setRemovingProjectId] = useState<string | null>(null);
 	const [pendingGitInitializationPath, setPendingGitInitializationPath] = useState<string | null>(null);
@@ -132,20 +140,56 @@ export function useProjectNavigation({
 		: (requestedProjectId ?? currentProjectId);
 
 	const startProjectSwitch = useCallback(
-		(projectId: string | null) => {
-			onProjectSwitchStart();
-			setProjectSwitchCount((count) => count + 1);
+		(projectId: string | null, kind: ProjectSwitch["kind"] = "workspace") => {
+			onProjectSwitchStart(projectId);
+			setProjectSwitch({ projectId, kind });
 			setRequestedProjectId(projectId);
 		},
 		[onProjectSwitchStart],
 	);
 
 	const handleSelectProject = useCallback(
-		(projectId: string, source?: "task-navigation") => {
-			if (source !== "task-navigation") cancelTaskNavigation?.();
+		(projectId: string) => {
+			// Reselecting the requested project is still an explicit cancellation.
+			cancelTaskNavigation?.();
 			if (projectId && projectId !== navigationCurrentProjectId) startProjectSwitch(projectId);
+			else if (
+				isProjectSwitching &&
+				projectSwitch &&
+				projectSwitch.kind !== "workspace" &&
+				projectSwitch.projectId === projectId
+			) {
+				// Reuse the load but relinquish its task ownership. A later Escape
+				// must not undo an explicit selection of this workspace.
+				setProjectSwitch({ projectId, kind: "workspace" });
+			}
 		},
-		[cancelTaskNavigation, navigationCurrentProjectId, startProjectSwitch],
+		[cancelTaskNavigation, isProjectSwitching, navigationCurrentProjectId, projectSwitch, startProjectSwitch],
+	);
+
+	const loadTaskDestinationProject = useCallback(
+		(request: TaskNavigationAction, projectId: string) => {
+			if (request.target.projectId !== projectId || projectId === navigationCurrentProjectId) return;
+			startProjectSwitch(projectId, "task-destination");
+		},
+		[navigationCurrentProjectId, startProjectSwitch],
+	);
+
+	const returnFromTaskDestinationProject = useCallback(
+		(request: TaskNavigationAction, sourceProjectId: string | null) => {
+			if (
+				!sourceProjectId ||
+				sourceProjectId === requestedProjectId ||
+				projectSwitch?.kind !== "task-destination" ||
+				projectSwitch.projectId !== requestedProjectId ||
+				request.target.projectId !== requestedProjectId ||
+				!projects.some(({ id }) => id === sourceProjectId)
+			)
+				return;
+			// Restore the workspace without interpreting Escape as an explicit Board action.
+			startProjectSwitch(sourceProjectId, "task-return");
+		},
+		[projectSwitch, projects, requestedProjectId, startProjectSwitch],
 	);
 
 	const handlePreloadProject = useCallback(
@@ -327,39 +371,14 @@ export function useProjectNavigation({
 		if (typeof window === "undefined") {
 			return;
 		}
-		cancelTaskNavigation?.();
 		const nextProjectId = parseProjectIdFromPathname(window.location.pathname) ?? currentProjectId;
-		if (nextProjectId !== navigationCurrentProjectId) startProjectSwitch(nextProjectId);
-	}, [cancelTaskNavigation, currentProjectId, navigationCurrentProjectId, startProjectSwitch]);
+		if (nextProjectId) handleSelectProject(nextProjectId);
+		else cancelTaskNavigation?.();
+	}, [cancelTaskNavigation, currentProjectId, handleSelectProject]);
 	useWindowEvent("popstate", handlePopState);
 
 	useEffect(() => {
-		if (typeof window === "undefined") {
-			return;
-		}
-		if (!currentProjectId) {
-			return;
-		}
-		const nextUrl = new URL(window.location.href);
-		const nextPathname = buildProjectPathname(currentProjectId);
-		if (nextUrl.pathname === nextPathname) {
-			return;
-		}
-		window.history.replaceState({}, "", `${nextPathname}${nextUrl.search}${nextUrl.hash}`);
-	}, [currentProjectId]);
-
-	useEffect(() => {
-		if (typeof window === "undefined") {
-			return;
-		}
-		if (!hasNoProjects || !requestedProjectId) {
-			return;
-		}
-		const nextUrl = new URL(window.location.href);
-		if (nextUrl.pathname !== "/") {
-			window.history.replaceState({}, "", `/${nextUrl.search}${nextUrl.hash}`);
-		}
-		setRequestedProjectId(null);
+		if (hasNoProjects && requestedProjectId) setRequestedProjectId(null);
 	}, [hasNoProjects, requestedProjectId]);
 
 	useEffect(() => {
@@ -420,8 +439,10 @@ export function useProjectNavigation({
 		hasLiveProjectState,
 		hasNoProjects,
 		isProjectSwitching,
-		projectSwitchCount,
+		projectSwitch,
 		handleSelectProject,
+		loadTaskDestinationProject,
+		returnFromTaskDestinationProject,
 		handlePreloadProject,
 		handleAddProject,
 		handleOpenProjectByPath,

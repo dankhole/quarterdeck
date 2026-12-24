@@ -3,6 +3,7 @@ import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AllTasksEntry } from "@/hooks/inbox/all-tasks-projection";
+import type { StartingActivityTask } from "@/hooks/inbox/starting-activity-store";
 import { AllTasksProvider, useAllTasksContext } from "@/providers/all-tasks-provider";
 import type { RuntimeProjectNotificationStateMap } from "@/runtime/runtime-notification-projects";
 import { LocalStorageKey } from "@/storage/local-storage-store";
@@ -22,6 +23,7 @@ const fixture = vi.hoisted(() => ({
 	selectedCard: null as { card: BoardCard } | null,
 	board: { columns: [] } as BoardData,
 	authoritativeBoardProjectId: null as string | null,
+	startingTasks: [] as StartingActivityTask[],
 }));
 const rename = vi.hoisted(() => vi.fn());
 const actions = vi.hoisted(() => ({
@@ -146,10 +148,16 @@ vi.mock("@/providers/project-provider", () => ({
 	useProjectSyncContext: () => ({
 		flushBoardCommands: actions.flushBoardCommands,
 		authoritativeBoardProjectId: fixture.authoritativeBoardProjectId,
+		getAuthoritativeRevision: () => 1,
 	}),
 	useProjectNotificationContext: () => ({ notificationProjects }),
+	useProjectRuntimeStreamContext: () => ({ streamedProjectState: null }),
 }));
 vi.mock("@/components/ui/tooltip", () => ({ Tooltip: ({ children }: { children: ReactElement }) => children }));
+vi.mock("@/hooks/inbox/starting-activity-store", () => ({
+	reconcileStartingActivityTasks: vi.fn(),
+	useStartingActivityTasks: () => fixture.startingTasks,
+}));
 
 function findButton(container: HTMLElement, label: string): HTMLButtonElement {
 	const button = [...container.querySelectorAll("button")].find((node) => node.textContent?.includes(label));
@@ -181,6 +189,7 @@ describe("AllTasksPanel", () => {
 		fixture.selectedCard = null;
 		fixture.board = { columns: [] };
 		fixture.authoritativeBoardProjectId = null;
+		fixture.startingTasks = [];
 		window.localStorage.removeItem(CARD_LIST_DISPLAY_STORAGE_KEY);
 		container = document.createElement("div");
 		document.body.appendChild(container);
@@ -193,6 +202,74 @@ describe("AllTasksPanel", () => {
 		vi.unstubAllGlobals();
 		vi.clearAllMocks();
 	});
+
+	it.for([true, false])(
+		"shows Starting… visibly without any task actions (Classic=%s)",
+		(classic, { onTestFinished }) => {
+			onTestFinished(installTestClassicStyle(classic).dispose);
+			fixture.startingTasks = [
+				{
+					projectId: otherProjectId,
+					taskId: "launching",
+					taskCreatedAt: 2,
+					acceptedBoardRevision: 9,
+					operationId: "operation",
+					title: "Launch this new task",
+					agentId: "pi",
+				},
+			];
+			act(() => {
+				setCardListDisplay("showStatusIcons", false);
+			});
+			render();
+			const row = container.querySelector<HTMLElement>('[data-task-status="starting"]')!;
+			expect(row.getAttribute("data-all-tasks-key")).toBe('["other","launching"]');
+			expect(row.closest("ul")?.getAttribute("aria-label")).toBe("In progress tasks");
+			expect(row.textContent).toContain("Launch this new task");
+			expect(row.querySelector('[role="status"]')?.textContent).toBe("Starting…");
+			expect(row.querySelector('button, a, input, [role="button"], [tabindex], [data-attention]')).toBeNull();
+			act(() => {
+				row.click();
+				row.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+			});
+			expect(onOpenEntry).not.toHaveBeenCalled();
+			expect(onRestartEntry).not.toHaveBeenCalled();
+
+			const previousNotifications = notificationProjects;
+			onTestFinished(() => {
+				notificationProjects = previousNotifications;
+			});
+			const remote = notificationProjects[otherProjectId]!;
+			notificationProjects = {
+				...notificationProjects,
+				[otherProjectId]: {
+					sessions: {
+						...remote.sessions,
+						launching: createTestTaskSessionSummary({ taskId: "launching", taskCreatedAt: 2, agentId: "pi" }),
+					},
+					cards: {
+						...remote.cards,
+						launching: {
+							taskId: "launching",
+							createdAt: 2,
+							title: "Launch this new task",
+							promptPreview: "",
+							columnId: "in_progress",
+						},
+					},
+				},
+			};
+			render();
+			const canonical = findButton(container, "Launch this new task");
+			expect(canonical.closest("li")).toBe(row);
+			expect(row.hasAttribute("data-task-status")).toBe(false);
+			expect(row.textContent).not.toContain("Starting…");
+			act(() => canonical.click());
+			expect(onOpenEntry).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ projectId: otherProjectId, taskId: "launching", taskCreatedAt: 2 }),
+			);
+		},
+	);
 
 	it.for([true, false])(
 		"renames the task in its own project without switching projects (Classic=%s)",

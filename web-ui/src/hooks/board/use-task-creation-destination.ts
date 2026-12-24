@@ -134,6 +134,12 @@ export function useTaskCreationDestination(onOpenCreatedTask: OpenCreatedTask) {
 		pending.current = true;
 		setSubmitting(true);
 		setError(undefined);
+		let dismissedOnAcceptance = false;
+		const onAccepted = () => {
+			if (scope !== generation.current || dismissedOnAcceptance) return;
+			dismissedOnAcceptance = true;
+			editor.handleCancelCreateTask();
+		};
 		try {
 			let prepared = uncertain.current?.key === key ? uncertain.current.prepared : undefined;
 			if (!prepared) {
@@ -146,9 +152,15 @@ export function useTaskCreationDestination(onOpenCreatedTask: OpenCreatedTask) {
 				prepared = prepareBackgroundTaskCreation({ ...input, state });
 			}
 			uncertain.current = { key, prepared, scope };
-			const { taskIds, warning } = await submitBackgroundTaskCreation(prepared);
+			// Ordinary Start can release the dialog once the runtime owns the task.
+			// Keep the immutable submission until its result, including on ambiguity.
+			const submission =
+				mode === "start" && !keepOpen
+					? submitBackgroundTaskCreation(prepared, { onAccepted })
+					: submitBackgroundTaskCreation(prepared);
+			const { taskIds, warning } = await submission;
 			uncertain.current = null;
-			const stillOpen = scope === generation.current;
+			const stillOpen = !dismissedOnAcceptance && scope === generation.current;
 			if (stillOpen) {
 				if (keepOpen)
 					setDraft({
@@ -169,12 +181,12 @@ export function useTaskCreationDestination(onOpenCreatedTask: OpenCreatedTask) {
 						: "Started task";
 				showAppToast({ intent: "success", message: `${action} in ${projectName(project)}.` });
 			}
-			return stillOpen ? taskIds : [];
+			return stillOpen || dismissedOnAcceptance ? taskIds : [];
 		} catch (cause) {
 			if (uncertain.current?.key === key && !(cause instanceof BackgroundTaskCreationUnconfirmedError))
 				uncertain.current = null;
 			const message = cause instanceof Error ? cause.message : "Could not create the task. Try again.";
-			if (scope === generation.current) setError(message);
+			if (!dismissedOnAcceptance && scope === generation.current) setError(message);
 			else notifyError(`${projectName(project)}: ${message}`);
 			return [];
 		} finally {

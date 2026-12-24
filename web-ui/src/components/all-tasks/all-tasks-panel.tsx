@@ -17,7 +17,7 @@ import { InlineTitleEditor } from "@/components/task/inline-title-editor";
 import { TaskTrashWarningDialog } from "@/components/task/task-trash-warning-dialog";
 import { ColumnIndicator } from "@/components/ui/column-indicator";
 import { useTitleActions } from "@/hooks/board/use-title-actions";
-import type { AllTasksColumnId, AllTasksEntry } from "@/hooks/inbox/all-tasks-projection";
+import type { AllTasksColumnId, AllTasksEntry, AllTasksSessionEntry } from "@/hooks/inbox/all-tasks-projection";
 import { useActivityTaskActions } from "@/hooks/inbox/use-activity-task-actions";
 import { useAllTasksContext } from "@/providers/all-tasks-provider";
 import { useBoardContext } from "@/providers/board-provider";
@@ -54,7 +54,7 @@ function AllTasksCard({
 	onOpenEntry,
 	onRestartEntry,
 }: {
-	entry: AllTasksEntry;
+	entry: AllTasksSessionEntry;
 	card?: BoardCard;
 	actions: ReturnType<typeof useActivityTaskActions>;
 	canManage: boolean;
@@ -207,6 +207,26 @@ export function AllTasksPanel({ onOpenEntry, onRestartEntry, onCreateTask }: All
 							{columns[id].length > 0 && (
 								<ul aria-label={`${label} tasks`} className="kb-task-sidebar-cards space-y-1.5 pt-0.5 pb-2.5">
 									{columns[id].map((entry) => {
+										const rowKey = JSON.stringify([entry.key, entry.taskCreatedAt]);
+										if (entry.visual === "starting") {
+											return (
+												<li key={rowKey} data-all-tasks-key={entry.key} data-task-status="starting">
+													<CompactTaskCard
+														title={entry.title}
+														status={entry.visual}
+														statusLabel={entry.statusLabel}
+														projectLabel={entry.projectName}
+														tintIdentity={{ id: entry.taskId, colorIndex: entry.colorIndex }}
+														agentLabel={entry.agentId ? getTaskAgentShortLabel(entry.agentId) : ""}
+														sharedLabel={
+															entry.useWorktree === false
+																? "Shared project folder (not isolated)"
+																: undefined
+														}
+													/>
+												</li>
+											);
+										}
 										const activeCard =
 											entry.projectId === currentProjectId ? activeCards.get(entry.taskId) : undefined;
 										const selected =
@@ -214,10 +234,7 @@ export function AllTasksPanel({ onOpenEntry, onRestartEntry, onCreateTask }: All
 											entry.taskId === selectedCard?.card.id &&
 											entry.taskCreatedAt === selectedCard.card.createdAt;
 										return (
-											<li
-												key={JSON.stringify([entry.key, entry.taskCreatedAt])}
-												data-all-tasks-key={entry.key}
-											>
+											<li key={rowKey} data-all-tasks-key={entry.key}>
 												<AllTasksCard
 													entry={entry}
 													card={activeCard}

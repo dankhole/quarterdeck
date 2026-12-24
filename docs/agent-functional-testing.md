@@ -42,6 +42,8 @@ Use `npm run agent:desktop -- smoke --help` for the exact current combinations. 
 | `--session-recovery --no-agent` | Blocked unclean startup, cancellation, explicit acknowledgement and ordinary startup retry |
 | `--windows-terminal-focus` | Windows-only, hidden, non-crash check: return to agent chat and dismiss New Task and Settings with Escape, then deliver input (including plain `c`) to the same task PTY each time without refocusing. Invokes the native menu commands, not physical accelerators. Also part of the default Windows smoke. |
 
+`npm run agent:desktop -- desktop-all-tasks --app <absolute-packaged-app-path> --json` runs the hidden Activity scenario. It checks direct cross-project chat navigation and holds a synthetic worktree setup open to verify that an accepted task appears as **Starting…** before launch and is replaced by its real session afterward.
+
 The separate [`windows-native-paste` command](windows-native-smoke.md#manual-physical-ctrlv-acceptance) requires an explicitly chosen disposable Windows desktop and physical keyboard input. The hidden CI smoke does not touch the OS clipboard.
 
 Add `--show-window` only when visibility/focus is part of the claim; it can take focus. Do not infer physical Dock, taskbar, folder-picker, display, accessibility, sleep/wake or notification experience from hidden/simulated runs. Performance observations remain bounded samples, not proof of sustained use.

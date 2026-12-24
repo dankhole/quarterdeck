@@ -10,7 +10,7 @@ import { type TaskStatusVisual, taskStatusLabel } from "@/utils/task-status-pres
 
 export interface CompactTaskCardProps {
 	title: string;
-	status: TaskStatusVisual;
+	status: TaskStatusVisual | "starting";
 	statusLabel?: string;
 	agentLabel: string;
 	agentTooltip?: string;
@@ -39,7 +39,7 @@ export interface CompactTaskCardProps {
 export function CompactTaskCard({
 	title,
 	status,
-	statusLabel = taskStatusLabel(status),
+	statusLabel = status === "starting" ? "Starting…" : taskStatusLabel(status),
 	agentLabel,
 	agentTooltip,
 	sharedLabel,
@@ -83,13 +83,14 @@ export function CompactTaskCard({
 		: undefined;
 	const visibleAgent = showAgent && agentLabel;
 	const visibleStatus =
+		status !== "starting" &&
 		showStatusIcons &&
 		(status !== "review" || (showNewResultNotifications && (keepSeenTaskReviewIcon || unreadReview)));
 	const visibleIndicators = Boolean(visibleStatus || pinned || restart || dirtyIndicator);
 	const hasActions = Boolean(actions);
 	// Keep all interactive footer controls outside the task button.
 	const separateCluster = hasActions || Boolean(onClick && (restart || dirtyIndicator || (pinned && onUnpin)));
-	const indicators = (
+	const indicators = status !== "starting" && (
 		<TaskCardIndicators
 			visual={status}
 			unreadReview={unreadReview}
@@ -114,6 +115,11 @@ export function CompactTaskCard({
 		</span>
 	);
 	const attention = status === "needs_input" || status === "failed" ? status : undefined;
+	const startingStatus = status === "starting" && (
+		<span role="status" className="shrink-0">
+			{statusLabel}
+		</span>
+	);
 	if (classic) {
 		const caption = (
 			<span className="min-w-0 flex-1 truncate" title={title}>
@@ -159,15 +165,16 @@ export function CompactTaskCard({
 					)}
 				</div>
 				<ClassicTaskCardChips
-					status={status}
+					status={status === "starting" ? null : status}
 					statusLabel={statusLabel}
 					showStatus={showStatusIcons}
 					agent={visibleAgent ? { label: visibleAgent, tooltip: agentTooltip } : null}
 					sharedLabel={sharedLabel}
 				/>
-				{(project || meta) && (
+				{(project || meta || startingStatus) && (
 					<div id={metadataId} className="kb-classic-sidebar-meta flex min-w-0 items-center gap-2">
 						{project}
+						{startingStatus}
 						{meta}
 					</div>
 				)}
@@ -206,6 +213,7 @@ export function CompactTaskCard({
 					</span>
 				)}
 				{meta}
+				{startingStatus}
 				{visibleAgent && (
 					<span className="kb-card-meta ml-auto min-w-0 max-w-[40%] truncate" title={agentLabel}>
 						{agentLabel}
@@ -238,7 +246,7 @@ export function CompactTaskCard({
 			{indicators}
 		</>
 	);
-	if (twoLineTitles && !projectLabel && !sharedLabel && !meta && !visibleAgent && !titleAccessory) {
+	if (twoLineTitles && !projectLabel && !sharedLabel && !meta && !visibleAgent && !titleAccessory && !startingStatus) {
 		// Keep the controls outside the open button. Only line two flows around their actual width.
 		return (
 			<div

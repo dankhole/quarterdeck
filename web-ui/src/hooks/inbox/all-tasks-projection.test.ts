@@ -3,6 +3,7 @@
 import { RUNTIME_DETAIL_TERMINAL_TASK_PREFIX } from "@runtime-contract";
 import { describe, expect, it } from "vitest";
 import { type AllTasksProjectionInput, projectAllTasks } from "@/hooks/inbox/all-tasks-projection";
+import type { StartingActivityTask } from "@/hooks/inbox/starting-activity-store";
 import { createProjectTaskNotificationKey } from "@/hooks/notifications/project-notifications";
 import type { RuntimeProjectNotificationState } from "@/runtime/runtime-notification-projects";
 import type { RuntimeNotificationTaskCard, RuntimeTaskSessionSummary } from "@/runtime/types";
@@ -15,6 +16,16 @@ import type { BoardCard } from "@/types";
 import { truncateTaskPromptLabel } from "@/utils/task-prompt";
 
 const projects: AllTasksProjectionInput["projects"] = [{ id: "a", name: "Alpha" }];
+const startingTask: StartingActivityTask = {
+	projectId: "a",
+	taskId: "task",
+	taskCreatedAt: 1,
+	title: "Accepted task",
+	agentId: "pi",
+	useWorktree: false,
+	acceptedBoardRevision: 4,
+	operationId: "operation",
+};
 
 function waiting(taskId: string, openedAt: number): RuntimeTaskSessionSummary {
 	return createTestTaskSessionSummary({
@@ -71,6 +82,107 @@ function project(summaries: RuntimeTaskSessionSummary[], input: Partial<AllTasks
 }
 
 describe("Activity projection", () => {
+	it("puts accepted launches in progress without manufacturing attention or a review", () => {
+		const result = project([], {
+			startingTasks: [startingTask, startingTask],
+			currentBoard: { projectId: "a", revision: 3, board: { columns: [] } },
+		});
+		expect(result.columns.in_progress).toEqual([
+			expect.objectContaining({
+				key: '["a","task"]',
+				taskCreatedAt: 1,
+				title: "Accepted task",
+				agentId: "pi",
+				useWorktree: false,
+				visual: "starting",
+				statusLabel: "Starting…",
+				reviewMarker: null,
+				unread: false,
+			}),
+		]);
+		expect(result.columns.review).toEqual([]);
+		expect(result.waitingEntries).toEqual([]);
+		expect(result.nextWaitingEntry).toBeNull();
+		expect(result.unreadReviewsByProject.size).toBe(0);
+		expect(result).toMatchObject({ attentionCount: 0, unreadReviewCount: 0, hasUrgent: false });
+	});
+
+	it("prefers an exact canonical session even when observed before the receipt", () => {
+		const summary = waiting("task", 3);
+		const beforeReceipt = project([summary]);
+		const afterReceipt = project([summary], { startingTasks: [startingTask] });
+		expect(afterReceipt).toEqual(beforeReceipt);
+		expect(afterReceipt.columns.review[0]).toMatchObject({ visual: "needs_input", key: '["a","task"]' });
+	});
+
+	it("bridges a session-backed Review move until Activity receives the notification", () => {
+		const summary = waiting("task", 3);
+		const currentBoard = {
+			projectId: "a",
+			revision: 5,
+			board: {
+				columns: [
+					{
+						id: "review" as const,
+						title: "Review",
+						cards: [{ id: "task", createdAt: 1, updatedAt: 2, title: "Task", prompt: "Prompt", baseRef: "main" }],
+					},
+				],
+			},
+			sessions: { task: summary },
+		};
+		const input = { currentBoard, startingTasks: [startingTask] };
+		const pending = project([], input);
+		expect(pending.columns.in_progress).toMatchObject([{ key: '["a","task"]', visual: "starting" }]);
+		expect(pending.attentionCount).toBe(0);
+		const launched = project([summary], input);
+		expect(launched.columns.in_progress).toEqual([]);
+		expect(launched.columns.review).toMatchObject([{ key: '["a","task"]', visual: "needs_input" }]);
+	});
+
+	it("distinguishes projects and generations with the same task ID", () => {
+		const alert = waiting("task", 3);
+		const result = project([], {
+			projects: [...projects, { id: "b", name: "Beta" }],
+			startingTasks: [startingTask],
+			notificationProjects: {
+				a: bucket([{ ...alert, taskCreatedAt: 0 }]),
+				b: bucket([alert]),
+			},
+		});
+		expect(result.columns.in_progress[0]).toMatchObject({ visual: "starting", key: '["a","task"]' });
+		expect(result.waitingEntries.map(({ key }) => key)).toEqual(['["b","task"]']);
+	});
+
+	it("suppresses accepted placeholders contradicted by the current board or project availability", () => {
+		const card: BoardCard = {
+			id: "task",
+			createdAt: 1,
+			updatedAt: 1,
+			title: "Live title",
+			prompt: "Prompt",
+			baseRef: "main",
+		};
+		const withBoard = (revision: number, id: "in_progress" | "review" | "trash", cards: BoardCard[]) =>
+			project([], {
+				startingTasks: [startingTask],
+				currentBoard: { projectId: "a", revision, board: { columns: [{ id, title: id, cards }] } },
+			}).columns.in_progress;
+		expect(withBoard(3, "review", [card])).toHaveLength(1);
+		expect(withBoard(4, "in_progress", [card])).toMatchObject([{ title: "Live title", visual: "starting" }]);
+		expect(withBoard(4, "review", [])).toEqual([]);
+		expect(withBoard(4, "review", [card])).toEqual([]);
+		expect(withBoard(4, "trash", [card])).toEqual([]);
+		expect(withBoard(4, "in_progress", [{ ...card, createdAt: 2 }])).toEqual([]);
+		expect(project([], { startingTasks: [startingTask], projects: [] }).columns.in_progress).toEqual([]);
+		expect(
+			project([], {
+				startingTasks: [startingTask],
+				projects: [{ id: "a", name: "Alpha", availability: { status: "unavailable", reason: "missing" } }],
+			}).columns.in_progress,
+		).toEqual([]);
+	});
+
 	it("orders Review by status, newest event first without changing the waiting shortcut", () => {
 		const result = project([
 			waiting("question", 5),
@@ -406,6 +518,7 @@ describe("Activity projection", () => {
 			id: "review" | "trash" = "review",
 		): AllTasksProjectionInput["currentBoard"] => ({
 			projectId: "a",
+			revision: 2,
 			board: { columns: [{ id, title: "Column", cards }] },
 		});
 		expect(project([task], { currentBoard: active() }).columns.review[0]).toMatchObject({

@@ -101,7 +101,9 @@ type GitViewTab = "uncommitted" | "compare";
 
 `App.tsx` consumes `useSurfaceNavigationContext()` and renders the toolbar and app-level side panel alongside the home view or task detail view. It should stay a composition surface, not the owner of new layout policy.
 
-`AllTasksProvider` projects the cross-project list and attention badge from notification summaries, using the current project’s board when authoritatively loaded. The panel itself owns its expanded groups and stays mounted while a card opens. A window-local store holds one outstanding request, which `useTaskNavigation` advances from an Activity card, Next Waiting Agent, or a desktop notification. It waits for fresh runtime state to be applied to the owning project’s board; preloads and restored caches may display but cannot resolve a target. It checks that the task still exists and that its creation time matches when provided. Explicit surface, project, or task navigation, a newer request, and runtime disconnect or freeze cancel the pending request.
+`AllTasksProvider` projects the cross-project list and attention badge from notification summaries, using the current project’s board when authoritatively loaded. The panel itself owns its expanded groups and stays mounted while a card opens.
+
+`useTaskNavigation` advances one window-local task destination at a time. The action carries the target project and task, the requested sidebar, and the source. Loading the target project for that action is distinct from selecting a workspace: it does not open Board. The main area shows a pending surface until the owning project’s fresh runtime state confirms the exact task. Preloaded and restored boards cannot resolve a task destination. On success, selection, chat, and sidebar are committed together. Explicit surface, project, or task navigation, a newer request, and runtime disconnect or freeze cancel the pending action.
 
 Important files:
 
@@ -201,9 +203,9 @@ Inline diff comments are window-local review drafts, not terminal input or durab
 The UI calls this panel **Activity**. Its internal sidebar ID remains `all_tasks`, and the native menu still dispatches `inbox`.
 
 - Available with or without a selected task, including when the current project is unavailable. Create task defaults to the current project when it is available. The New task project picker selects a destination for the draft, not the workspace. Only Start and open navigates to a newly created task, and not while Create more is enabled.
-- Shows non-Trash cards with matching session summaries across projects, grouped by the work column from the current session, falling back to the card’s board column. Both sections start expanded and remember their disclosure states independently in shared UI preferences. Pinned tasks come first in each section. Within each pin group, In progress shows newest tasks first. Review orders input requests, failures, unread reviews, then viewed reviews, newest event first within each status. Next Waiting Agent still chooses the oldest eligible request.
+- Shows non-Trash cards with matching session summaries across projects, grouped by the work column from the current session, falling back to the card’s board column. In the window that submitted a start, an exact runtime-accepted task can appear in In progress as **Starting…** before a matching session arrives. This is a presentation-only row, not a lifecycle state, and does not count toward attention. Both sections start expanded and remember their disclosure states independently in shared UI preferences. Pinned tasks come first in each section. Within each pin group, In progress shows newest tasks first. Review orders input requests, failures, unread reviews, then viewed reviews, newest event first within each status. Next Waiting Agent still chooses the oldest eligible request.
 - Rename, Pin/Unpin, and Move to Trash act on the card’s project without opening the task. Pins are shared with the Board and Tasks. For another project, Trash checks the task and any isolated worktree changes on demand, then names the project in the confirmation. Restore remains on that project’s Board.
-- Clicking a card or pressing Enter focuses its agent terminal, switches project if needed, and keeps Activity open. The **Show in Tasks** button on hover or keyboard focus opens the same terminal with the Tasks sidebar. Cards from unavailable projects cannot be opened.
+- Clicking a card or pressing Enter focuses its agent terminal, switches project if needed, and keeps Activity open. While waiting for the destination task to open, the main area shows a loading indicator instead of the destination Board. The **Show in Tasks** button on hover or keyboard focus opens the same terminal with the Tasks sidebar. Cards from unavailable projects cannot be opened.
 - The badge is orange for input requests or failures, blue when only unread reviews need attention, and hidden otherwise. Opening a review clears the unread mark for that turn, not the task or its column. Seen marks remain in the shared `inboxSeenReviews` preference; a new turn can make the task unread again.
 
 ### Projects
@@ -247,7 +249,7 @@ These are defaults, not locks. The user can override them unless the target surf
 | Next Waiting Agent or a desktop notification opens a task | Terminal | Tasks |
 | Task deselected while on Terminal | Board | Keeps Activity if open; otherwise Projects |
 | Task deselected with Tasks open | Unchanged, except Terminal returns to Board | Projects |
-| An explicit project switch starts | Board; Git history closes | Projects unless the switch originated from an Activity card |
+| An explicit workspace switch starts | Board; Git history closes | Projects |
 | Current project becomes unavailable | Board; deselects task | Keeps Activity if open; otherwise Projects |
 
 Toolbar highlights are literal:

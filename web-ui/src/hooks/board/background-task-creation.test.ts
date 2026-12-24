@@ -80,6 +80,14 @@ function startResult(
 	};
 }
 
+function deferred<T>() {
+	let resolve!: (value: T) => void;
+	const promise = new Promise<T>((complete) => {
+		resolve = complete;
+	});
+	return { promise, resolve };
+}
+
 beforeEach(() => {
 	vi.resetAllMocks();
 	projectClient.mockReturnValue({
@@ -230,6 +238,138 @@ describe("background task creation", () => {
 		expect(getTaskLifecycleOperation).toHaveBeenCalledExactlyOnceWith({ operationId: command.operationId });
 		expect(save).not.toHaveBeenCalled();
 	});
+
+	it("stops destination-scoped progress lookups once an exact accepted card is verified", async () => {
+		vi.useFakeTimers();
+		try {
+			const prepared = prepare({ start: true });
+			if (prepared.kind !== "start") throw new Error("Expected start");
+			const { command } = prepared;
+			const mutation = deferred<RuntimeTaskLifecycleResult>();
+			executeTaskLifecycle.mockReturnValue(mutation.promise);
+			const completed = startResult(command);
+			const accepted = {
+				ok: false,
+				operation: { ...completed.operation, status: "pending", phase: "running_setup", outcomeCode: null },
+				state: {
+					...state(),
+					revision: revision + 2,
+					board: reduceBoardCommands(state().board, [
+						{ ...command.task, kind: "create_task", columnId: "in_progress" },
+					]).board,
+				},
+				summary: null,
+			} satisfies RuntimeTaskLifecycleResult;
+			getTaskLifecycleOperation
+				.mockResolvedValueOnce({ ...accepted, operation: { ...accepted.operation, taskCreatedAt: 0 } })
+				.mockResolvedValueOnce(accepted);
+			const onAccepted = vi.fn();
+			const submitted = submitBackgroundTaskCreation(prepared, { onAccepted });
+			expect(getTaskLifecycleOperation).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(1000);
+			expect(onAccepted).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(2000);
+			expect(onAccepted).toHaveBeenCalledTimes(1);
+			expect(getTaskLifecycleOperation).toHaveBeenCalledTimes(2);
+			expect(getTaskLifecycleOperation).toHaveBeenLastCalledWith(
+				{ operationId: command.operationId },
+				{ signal: expect.any(AbortSignal) },
+			);
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(getTaskLifecycleOperation).toHaveBeenCalledTimes(2);
+			mutation.resolve(completed);
+			await expect(submitted).resolves.toEqual({ taskIds: [command.task.taskId] });
+			expect(onAccepted).toHaveBeenCalledTimes(1);
+			expect(executeTaskLifecycle).toHaveBeenCalledExactlyOnceWith(command);
+			expect(projectClient).toHaveBeenCalledExactlyOnceWith(destination);
+			expect(fetchState).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("does not report acceptance when a matching pending receipt is already compensating", async () => {
+		vi.useFakeTimers();
+		try {
+			const prepared = prepare({ start: true });
+			if (prepared.kind !== "start") throw new Error("Expected start");
+			const { command } = prepared;
+			const mutation = deferred<RuntimeTaskLifecycleResult>();
+			const failed = startResult(command);
+			executeTaskLifecycle.mockReturnValueOnce(mutation.promise);
+			getTaskLifecycleOperation.mockResolvedValueOnce({
+				...failed,
+				ok: false,
+				operation: { ...failed.operation, status: "pending", phase: "compensating", outcomeCode: null },
+			});
+			const onAccepted = vi.fn();
+			const submitted = submitBackgroundTaskCreation(prepared, { onAccepted });
+			await vi.advanceTimersByTimeAsync(8000);
+			expect(onAccepted).not.toHaveBeenCalled();
+			expect(getTaskLifecycleOperation).toHaveBeenCalledTimes(1);
+			mutation.resolve({
+				...failed,
+				ok: false,
+				operation: { ...failed.operation, status: "failed", outcomeCode: "session_start_failed" },
+			});
+			await expect(submitted).resolves.toMatchObject({ warning: expect.stringContaining("Start failed") });
+			expect(onAccepted).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("does not report early acceptance when the mutation settles before the first progress read", async () => {
+		vi.useFakeTimers();
+		try {
+			const prepared = prepare({ start: true });
+			if (prepared.kind !== "start") throw new Error("Expected start");
+			executeTaskLifecycle.mockResolvedValueOnce(startResult(prepared.command));
+			const onAccepted = vi.fn();
+			await expect(submitBackgroundTaskCreation(prepared, { onAccepted })).resolves.toEqual({
+				taskIds: [prepared.command.task.taskId],
+			});
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(onAccepted).not.toHaveBeenCalled();
+			expect(getTaskLifecycleOperation).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it.each(["settled mutation", "status budget"] as const)(
+		"cancels an outstanding advisory status lookup at the %s without repeating it",
+		async (reason) => {
+			vi.useFakeTimers();
+			try {
+				const prepared = prepare({ start: true });
+				if (prepared.kind !== "start") throw new Error("Expected start");
+				const { command } = prepared;
+				const mutation = deferred<RuntimeTaskLifecycleResult>();
+				const status = deferred<RuntimeTaskLifecycleResult | null>();
+				executeTaskLifecycle.mockReturnValue(mutation.promise);
+				getTaskLifecycleOperation.mockReturnValue(status.promise);
+				const submitted = submitBackgroundTaskCreation(prepared);
+				await vi.advanceTimersByTimeAsync(1000);
+				const signal = getTaskLifecycleOperation.mock.calls[0]?.[1]?.signal;
+				expect(signal?.aborted).toBe(false);
+				await vi.advanceTimersByTimeAsync(10_000);
+				expect(getTaskLifecycleOperation).toHaveBeenCalledTimes(1);
+				if (reason === "status budget") {
+					await vi.advanceTimersByTimeAsync(60_000);
+					expect(signal?.aborted).toBe(true);
+				}
+				mutation.resolve(startResult(command));
+				await expect(submitted).resolves.toEqual({ taskIds: [command.task.taskId] });
+				expect(signal?.aborted).toBe(true);
+				status.resolve(null);
+				await vi.advanceTimersByTimeAsync(10_000);
+				expect(getTaskLifecycleOperation).toHaveBeenCalledTimes(1);
+			} finally {
+				vi.useRealTimers();
+			}
+		},
+	);
 
 	it.each(["session_start_failed", "revision_conflict"] as const)(
 		"reports %s after saving and does not create again",

@@ -1,6 +1,6 @@
 import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createInitialBoardData } from "@/data/board-data";
 import {
@@ -8,6 +8,7 @@ import {
 	useDetailTaskNavigation,
 } from "@/hooks/project/use-detail-task-navigation";
 import type { BoardData } from "@/types";
+import { buildProjectPathname } from "@/utils/app-utils";
 
 interface HookInput {
 	board: BoardData;
@@ -15,6 +16,8 @@ interface HookInput {
 	boardProjectId: string | null;
 	hasReceivedSnapshot: boolean;
 	isProjectMetadataPending: boolean;
+	isTaskDestinationPending?: boolean;
+	navigationProjectId?: string | null;
 }
 
 function createBoardWithTask(taskId: string): BoardData {
@@ -73,6 +76,7 @@ describe("useDetailTaskNavigation", () => {
 			root.unmount();
 		});
 		container.remove();
+		vi.restoreAllMocks();
 		window.history.replaceState(null, "", "/");
 		if (previousActEnvironment === undefined) {
 			delete (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
@@ -156,6 +160,92 @@ describe("useDetailTaskNavigation", () => {
 		});
 
 		expect(latestResult?.selectedTaskId).toBeNull();
+		expect(latestResult?.selectedCard).toBeNull();
 		expect(window.location.search).toBe("");
+	});
+
+	it("keeps a source chat selected on return without exposing it in the hydrated destination scope", () => {
+		window.history.replaceState(null, "", "/first?task=source-task");
+		const board = createBoardWithTask("source-task");
+		const ready = { board, hasReceivedSnapshot: true, isProjectMetadataPending: false };
+		render({ ...ready, currentProjectId: "first", boardProjectId: "first" });
+		expect(latestResult?.selectedCard?.card.id).toBe("source-task");
+		// The destination's same ID must not impersonate the source selection.
+		render({ ...ready, currentProjectId: "second", boardProjectId: "second", isTaskDestinationPending: true });
+		expect(latestResult?.selectedTaskId).toBeNull();
+		expect(latestResult?.selectedCard).toBeNull();
+		expect(window.location.pathname).toBe("/first");
+		render({
+			...ready,
+			currentProjectId: "second",
+			navigationProjectId: "first",
+			boardProjectId: "first",
+			isTaskDestinationPending: true,
+		});
+		expect(latestResult?.selectedCard).toBeNull();
+		render({ ...ready, currentProjectId: "first", boardProjectId: "first" });
+		expect(latestResult?.selectedCard?.card.id).toBe("source-task");
+		expect(window.location.search).toBe("?task=source-task");
+	});
+
+	it("ignores a task-selection setter captured in the previous project", () => {
+		const board = createBoardWithTask("same-local-id");
+		const nav = { board, hasReceivedSnapshot: true, isProjectMetadataPending: false };
+		render({ ...nav, currentProjectId: "first", boardProjectId: "first" });
+		act(() => latestResult?.setSelectedTaskId("same-local-id"));
+		const staleSetter = latestResult?.setSelectedTaskId;
+		render({ ...nav, currentProjectId: "second", boardProjectId: "second" });
+		act(() => latestResult?.setSelectedTaskId("same-local-id"));
+		act(() => staleSetter?.((previous) => (previous === "same-local-id" ? null : previous)));
+		expect(latestResult?.selectedCard?.card.id).toBe("same-local-id");
+		expect(window.location.pathname).toBe(buildProjectPathname("second"));
+	});
+
+	it.each(["board", "chat"])("pushes one destination URL and Back restores the source %s", async (sourceView) => {
+		const source = buildProjectPathname("first");
+		const targetPath = buildProjectPathname("second");
+		const sourceHasTask = sourceView === "chat";
+		const sourceUrl = `${source}?filter=mine${sourceHasTask ? "&task=task-1" : ""}#workspace`;
+		window.history.replaceState(null, "", sourceUrl);
+		const nav = { board: createBoardWithTask("task-1"), hasReceivedSnapshot: true, isProjectMetadataPending: false };
+		render({ ...nav, currentProjectId: "first", boardProjectId: "first" });
+		const pushState = vi.spyOn(window.history, "pushState");
+		render({ ...nav, currentProjectId: "second", boardProjectId: "second", isTaskDestinationPending: true });
+		act(() => latestResult?.setSelectedTaskId("task-1"));
+		expect(window.location.pathname).toBe(source);
+		render({ ...nav, currentProjectId: "second", boardProjectId: "second" });
+		expect(pushState).toHaveBeenCalledExactlyOnceWith(null, "", `${targetPath}?filter=mine&task=task-1#workspace`);
+		expect(window.location.href).toContain(`${targetPath}?filter=mine&task=task-1#workspace`);
+
+		await act(async () => {
+			await new Promise<void>((resolve) => {
+				window.addEventListener("popstate", () => resolve(), { once: true });
+				window.history.back();
+			});
+			root.render(
+				<HookHarness onResult={onResult} input={{ ...nav, currentProjectId: "first", boardProjectId: "first" }} />,
+			);
+		});
+		expect(window.location.href).toContain(sourceUrl);
+		expect(latestResult?.selectedCard?.card.id ?? null).toBe(sourceHasTask ? "task-1" : null);
+	});
+
+	it("replaces the current task URL when opening a different task in the same project", () => {
+		window.history.replaceState(null, "", "/project?task=first-task");
+		const board = createBoardWithTask("first-task");
+		const review = board.columns.find((column) => column.id === "review");
+		if (!review?.cards[0]) throw new Error("Expected a review task");
+		review.cards.push({ ...review.cards[0], id: "second-task" });
+		render({
+			board,
+			currentProjectId: "project",
+			boardProjectId: "project",
+			hasReceivedSnapshot: true,
+			isProjectMetadataPending: false,
+		});
+		const historyLength = window.history.length;
+		act(() => latestResult?.setSelectedTaskId("second-task"));
+		expect(window.history.length).toBe(historyLength);
+		expect(window.location.search).toBe("?task=second-task");
 	});
 });
