@@ -98,6 +98,8 @@ The heading remains a stable documentation anchor; this is now the **renderer/ru
 
 `QUARTERDECK_RUNTIME_PROTOCOL_VERSION` in [`src/core/api/runtime-protocol.ts`](src/core/api/runtime-protocol.ts) declares the shared renderer/runtime contract. Increment it when compatibility breaks in either direction: removed/changed APIs, WebSocket shapes or meaning, or newly required fields/endpoints without a fallback. Optional compatible additions do not require a bump. Do not derive this version from package semver or generate it during builds.
 
+Protocol 21 removes the free-form `filter` from the Work `listItems` request. Update development callers to use `prQueue` for pull request queues and `jiraBoardId` for Jira boards; `query` remains free-text search. Use a matching renderer and runtime. Work did not ship in 0.12.16, so this removal needs no migration from that release and changes no saved Work data.
+
 Protocol 20 remembers the expanded state of each Activity section. Older renderers and runtimes reject these new keys in the strict UI preferences schema. Use a matching pair and follow the [desktop rollback instructions](docs/desktop.md) before downgrading.
 
 Protocol 19 adds per-project command shortcut IDs to shared preferences. Task command launches also carry a digest of the saved definition the user chose. Older runtimes reject those requests, and older clients cannot read the new preference shape. Use a matching desktop pair. Commands still come from the runtime’s project settings, never the launch request.
@@ -193,7 +195,7 @@ After cloning, prepare dependencies and create/update the global CLI link from t
 npm run link
 ```
 
-`npm run link` checks dependency trees against their lockfiles, prepares the required independent trees, builds once, and updates the global CLI link. On supported macOS and Windows hosts it packages and installs the same desktop build. Use the `[desktop timing]` lines to see which steps took longest. Desktop builds omit the main web asset table; run `npm run web:build` for per-file sizes. `-- --desktop` remains a redundant compatibility option; browser-only linking is removed. Shared dependency symlinks are rejected. Stop a linked runtime before rebuilding its checkout and quit the installed app before replacement. If either global linking or app installation fails, resolve the reported incomplete pairing before launching the app.
+`npm run link` checks dependency trees against their lockfiles, prepares the required independent trees, builds once, and updates the global CLI link. On supported macOS and Windows hosts it packages and installs the same desktop build. Use the `[desktop timing]` lines to see which steps took longest. Desktop builds omit the main web asset table; run `npm run web:build` for per-file sizes. Replace `npm run desktop:install` or `npm run link -- --desktop` in older scripts with `npm run link`; it takes no arguments. Shared dependency symlinks are rejected. Stop a linked runtime before rebuilding its checkout and quit the installed app before replacement. If either global linking or app installation fails, resolve the reported incomplete pairing before launching the app.
 
 Verify:
 
@@ -209,9 +211,9 @@ cd /path/to/your/project
 quarterdeck
 ```
 
-After local code changes, run `npm run link -- --desktop` again to update both the linked command and installed app. Standalone build and clean commands refuse to replace output in the checkout that owns the installed desktop app. This includes `npm run build`, `npm run desktop:build`, and paired desktop builds. Use another worktree for build-only validation.
+After local code changes, run `npm run link` again to update both the linked command and installed app. Standalone build and clean commands refuse to replace output in the checkout that owns the installed desktop app. This includes `npm run build`, `npm run desktop:build`, and paired desktop builds. Use another worktree for build-only validation.
 
-The paired workflow reports success only after verifying that the installed app and linked CLI match the new build and have no pending installation work. A failed paired build or install may still require rerunning `npm run link -- --desktop`; rebuilding and replacing the app are not one atomic operation. Dock startup continues to reject mismatched installations.
+The paired workflow reports success only after verifying that the installed app and linked CLI match the new build and have no pending installation work. A failed paired build or install may still require rerunning `npm run link`; rebuilding and replacing the app are not one atomic operation. Dock startup continues to reject mismatched installations.
 
 When switching between worktrees, re-run `npm run link` from the worktree you want to test so the global `quarterdeck` binary points at the right `dist/cli.js`.
 

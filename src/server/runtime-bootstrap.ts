@@ -1,7 +1,6 @@
 import {
 	loadGlobalRuntimeConfig,
 	loadRuntimeConfig,
-	migrateLegacyProjectConfig,
 	setAgentAvailabilityDiagnosticSink,
 	waitForPendingAgentAvailabilityProbes,
 } from "../config";
@@ -131,12 +130,6 @@ async function runRuntimeStartupCleanup(warn: (message: string) => void): Promis
 		const projectPaths = indexEntries.map((entry) => entry.repoPath);
 		if (projectPaths.length > 0) {
 			await cleanupProjectStaleLockArtifacts(projectPaths, warn);
-		}
-		if (indexEntries.length > 0) {
-			const migrated = await migrateLegacyProjectConfig(indexEntries);
-			if (migrated > 0) {
-				warn(`Migrated project config for ${migrated} project(s) from repo .quarterdeck/ to state home.`);
-			}
 		}
 		for (const entry of indexEntries) {
 			try {
@@ -512,7 +505,6 @@ async function createRuntimeServerHandle(
 				beforeProcessSnapshot: hostLaunch.beforeProcessSnapshot,
 				persistenceAllowed,
 				skipSessionCleanup: options?.skipSessionCleanup ?? false,
-				skipOrphanProcessCleanup: process.env.QUARTERDECK_AGENT_LAB === "1",
 			});
 		})().then(
 			(result) => {

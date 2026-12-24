@@ -1,17 +1,19 @@
+import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+	assertDesktopLinkSupported,
 	assertLinkedRuntimeIsStopped,
 	bootstrapDependencies,
 	ensureDependencies,
 	inspectDependencyTrees,
 	linkCheckout,
 	normalizeCheckoutPathForComparison,
-	shouldLinkDesktop,
 } from "../../scripts/dependency-workflow.mjs";
 
 describe("dependency workflow preflight", () => {
@@ -128,34 +130,27 @@ describe("dependency workflow preflight", () => {
 		]);
 	});
 
-	it("rejects browser-only linking before building or changing a global link", async () => {
-		await installFixture("", {});
-		await installFixture("web-ui", {});
-		const calls = [];
-		await expect(linkCheckout(checkoutRoot, {
-			browser: true,
-			managedInstallation: { platform: "linux" },
-			runtime: { activeRuntimePids: [], linkedCheckout: null },
-			executeNpm: (args) => calls.push(args),
-			resolveGlobalPackageLocation: () => ({ packageSlot: join(checkoutRoot, "prefix/lib/node_modules/quarterdeck"), prefix: join(checkoutRoot, "prefix") }),
-		})).rejects.toThrow("Browser-only linking is no longer supported");
-		expect(calls).toEqual([]);
+	it.each(["--desktop", "--browser"])("rejects the retired link flag %s at the script entrypoint", (flag) => {
+		const script = fileURLToPath(new URL("../../scripts/dependency-workflow.mjs", import.meta.url));
+		const result = spawnSync(process.execPath, [script, "link", flag], {
+			encoding: "utf8",
+			timeout: 5_000,
+		});
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain("Usage: npm run bootstrap | npm run link (no extra arguments)");
 	});
 
-	it("requires desktop support and ignores legacy installation preferences", () => {
-		const supported = { platform: "darwin", arch: "arm64", osRelease: "25.0.0", installMode: "" };
-		expect(shouldLinkDesktop(supported)).toBe(true);
-		expect(shouldLinkDesktop({ ...supported, desktop: true })).toBe(true);
-		expect(() => shouldLinkDesktop({ ...supported, browser: true })).toThrow("no longer supported");
-		expect(shouldLinkDesktop({ ...supported, installMode: "browser" })).toBe(true);
-		expect(() => shouldLinkDesktop({ ...supported, platform: "linux" })).toThrow("requires macOS");
-		expect(() => shouldLinkDesktop({ ...supported, osRelease: "21.0" })).toThrow("requires macOS");
+	it("requires a supported desktop host before linking", () => {
+		const supported = { platform: "darwin", arch: "arm64", osRelease: "25.0.0" };
+		expect(() => assertDesktopLinkSupported(supported)).not.toThrow();
+		expect(() => assertDesktopLinkSupported({ ...supported, platform: "linux" })).toThrow("requires macOS");
+		expect(() => assertDesktopLinkSupported({ ...supported, osRelease: "21.0" })).toThrow("requires macOS");
 	});
 
 	function desktopLinkOptions(calls, overrides = {}) {
 		const buildId = "11111111-1111-4111-8111-111111111111";
 		return {
-			desktop: true, platform: "darwin", arch: "arm64", osRelease: "25.0.0",
+			platform: "darwin", arch: "arm64", osRelease: "25.0.0",
 			managedInstallation: { platform: "darwin", userHome: join(checkoutRoot, "synthetic-home") },
 			runtime: { activeRuntimePids: [], linkedCheckout: null },
 			executeNpm: (args) => calls.push(args),
