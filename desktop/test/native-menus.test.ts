@@ -7,6 +7,43 @@ function items(template: MenuItemConstructorOptions[]): MenuItemConstructorOptio
 }
 
 describe("native menus", () => {
+	it("routes Markdown commands independently of project readiness and only enables Save for a document", () => {
+		const markdown = {
+			focused: true,
+			newDocument: vi.fn(),
+			openDocument: vi.fn(),
+			dispatch: vi.fn(),
+			showBoard: vi.fn(),
+		};
+		const actions = {
+			platform: "darwin" as const,
+			appName: "Quarterdeck",
+			productReady: false,
+			updateGuidanceAvailable: false,
+			dispatch: vi.fn(),
+			showUpdateGuidance: vi.fn(),
+			reloadWindow: vi.fn(),
+			markdown,
+		};
+		const get = (id: string) => items(desktopMenuTemplate(actions)).find((item) => item.id === id);
+		expect(get("desktop.markdownNew")).toMatchObject({ accelerator: "Cmd+N" });
+		expect(get("desktop.markdownOpen")).toMatchObject({ accelerator: "Cmd+Shift+O" });
+		const save = get("desktop.markdownSave");
+		expect(save).toMatchObject({ accelerator: "Cmd+S", enabled: true });
+		save?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
+		expect(markdown.dispatch).toHaveBeenCalledExactlyOnceWith("save");
+		const saveAs = get("desktop.markdownSaveAs");
+		expect(saveAs).toMatchObject({ accelerator: "Cmd+Shift+S", enabled: true });
+		saveAs?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
+		expect(markdown.dispatch).toHaveBeenLastCalledWith("save-as");
+		expect(get("desktop.showBoard")?.click).toBe(markdown.showBoard);
+		markdown.focused = false;
+		expect(get("desktop.markdownSave")?.enabled).toBe(false);
+		expect(
+			items(desktopMenuTemplate({ ...actions, platform: "win32" })).some((item) => item.id?.includes("markdown")),
+		).toBe(false);
+	});
+
 	it("keeps Select All in the Windows menu but leaves Ctrl+A to the focused renderer", () => {
 		const actions = {
 			appName: "Quarterdeck",
@@ -103,6 +140,40 @@ describe("native menus", () => {
 		if (platform === "win32") expect(flattened.some((item) => /&c/iu.test(item.label ?? ""))).toBe(false);
 		matches[0]?.click?.({} as Electron.MenuItem, {} as Electron.BrowserWindow, {} as Electron.KeyboardEvent);
 		expect(dispatch).toHaveBeenCalledExactlyOnceWith("new-task");
+	});
+	it.each([
+		["darwin", "Cmd+Shift+J"],
+		["win32", "Ctrl+Shift+J"],
+	] as const)("routes Activity, Board, and Next Waiting Agent from View on %s", (platform, accelerator) => {
+		const dispatch = vi.fn();
+		const template = desktopMenuTemplate({
+			platform,
+			appName: "Quarterdeck",
+			productReady: true,
+			availableCommands: ["inbox", "home", "next-waiting-agent"],
+			updateGuidanceAvailable: false,
+			dispatch,
+			showUpdateGuidance: vi.fn(),
+			reloadWindow: vi.fn(),
+		});
+		const view = template.find(({ label }) => label === "View");
+		const buttons = Array.isArray(view?.submenu) ? view.submenu : [];
+		expect(buttons.slice(0, 5).map(({ label }) => label)).toEqual([
+			"Activity",
+			"Board",
+			"Files",
+			"Git",
+			"Agent Terminal",
+		]);
+		expect(items(template).filter((item) => item.accelerator === accelerator)).toEqual([
+			expect.objectContaining({ label: "Next Waiting Agent", enabled: true }),
+		]);
+		for (const label of ["Activity", "Board", "Next Waiting Agent"]) {
+			const item = buttons.find((button) => button.label === label);
+			expect(item?.enabled).toBe(true);
+			item?.click?.({} as Electron.MenuItem, {} as Electron.BrowserWindow, {} as Electron.KeyboardEvent);
+		}
+		expect(dispatch.mock.calls).toEqual([["inbox"], ["home"], ["next-waiting-agent"]]);
 	});
 	it("routes Settings once without synthesizing a renderer keyboard event", () => {
 		const dispatch = vi.fn();

@@ -172,6 +172,11 @@ describe("terminal-pool — dedicated terminals", () => {
 			expect(isDedicatedTerminalTaskId("__detail_terminal__:some-task")).toBe(true);
 		});
 
+		it("uses the dedicated viewer for both named workspace terminal kinds", () => {
+			expect(isDedicatedTerminalTaskId('__task_workspace_terminal__:["task-a","shell","logs"]')).toBe(true);
+			expect(isDedicatedTerminalTaskId('__task_workspace_terminal__:["task-a","command","dev"]')).toBe(true);
+		});
+
 		it("returns false for regular taskId", () => {
 			expect(isDedicatedTerminalTaskId("task-123")).toBe(false);
 			expect(isDedicatedTerminalTaskId("regular-task")).toBe(false);

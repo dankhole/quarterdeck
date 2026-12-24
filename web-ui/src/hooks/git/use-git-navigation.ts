@@ -13,6 +13,8 @@ export interface FileNavigation {
 	targetView: "git" | "files";
 	filePath: string;
 	lineNumber?: number;
+	/** Select and focus a file in the already-active Files view without changing the sidebar. */
+	openInPlace?: boolean;
 	/** LSP result in the live worktree, including files excluded from the tree. */
 	codeLocation?: CodeNavigationLocation;
 	codeTaskId?: string | null;
@@ -55,11 +57,11 @@ export function useGitNavigation({
 	);
 	const clearPendingCompareNavigation = useCallback(() => setPendingCompareNavigation(null), []);
 
-	/** Navigate to a specific file in the git diff viewer or file browser from the commit panel. */
+	/** Select a file in the Git diff viewer or file browser, switching views unless it is already in place. */
 	const navigateToFile = useCallback(
 		(nav: FileNavigation) => {
 			setPendingFileNavigation(nav);
-			setMainView(nav.targetView, { setSelectedTaskId });
+			if (nav.targetView !== "files" || !nav.openInPlace) setMainView(nav.targetView, { setSelectedTaskId });
 		},
 		[setMainView, setSelectedTaskId],
 	);

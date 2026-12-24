@@ -4,8 +4,12 @@
 @import "./base.css";
 @import "./board.css";
 @import "./diff.css";
+@import "./syntax-highlighting.css";
 @import "./markdown.css";
 @import "./components.css";
+@import "./settings.css";
 @import "./animations.css";
 @import "./pwa.css";
+@import "./desktop-window.css";
 @import "./utilities.css";
+@import "./classic.css";

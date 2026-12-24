@@ -33,6 +33,14 @@ This document owns test selection. [`DEVELOPMENT.md`](../DEVELOPMENT.md) lists d
 | Documentation only | Formatting, `check:agent-instructions` when its bridge changed, and validation of links added or changed | Run code tests only when documentation tooling or executable examples changed. |
 | Broad final integration or release readiness | CI on the final reconciled, pushed tree | Run a local umbrella command only to reproduce a CI failure or when CI cannot cover the surface. Add web, E2E, or provider lanes only when those surfaces changed or the release gate requires them. |
 
+### Desktop layout checks
+
+Use the [main-window width priorities](conventions/ui-layout.md#desktop-width-priorities). For a broad layout change or review packet, lead with **1920 × 1080**, check **1440 × 900** for full support, and verify the affected workflows at **1280 × 720**. Heights are representative, not minimums. For a local fix, capture the affected view at the widths that exercise it; do not repeat an entire tour for one control.
+
+Share design options or visual results as a small, self-contained HTML review packet outside the checkout. Open the local file in the user’s browser instead of posting images or links to images in chat. Show the affected screens first, keep original 1× captures available, and compare the same width and state when possible. Distinguish mockups from packaged captures. A review packet does not require a dev server or access to the running app.
+
+A sub-1280px window is optional stress evidence, not a substitute for desktop coverage. Keep focused regression checks for narrow panes, resizing, scaling, focus and accessible controls. A failure that blocks an action or prevents recovery still matters; a different arrangement at 880px alone is not a reason to redesign the full-width view.
+
 ## Command scopes
 
 | Command | Actual scope | Not included |
@@ -108,6 +116,8 @@ Use the repo-owned `quarterdeck-functional-testing` skill and packaged Agent Lab
 For a packaged macOS or Windows boundary, the same skill routes to `agent:desktop`. Keep routine tests hidden; `--show-window` is reserved for native visibility/focus checks. Its lab-only mock keychain avoids modifying the user's macOS keychain. Record the actual app manifest and build identity, and inspect cleanup evidence even when the scenario fails. On Windows, run `npm run --silent agent:desktop -- smoke --app <absolute-path-to-Quarterdeck-win32-x64-or-arm64> --json`; the harness imports into a disposable native profile and tests actual locks, Chromium/crashpad job membership, shortcuts, ConPTY work, replacement, and uninstall. It never installs into the user's Start menu. See [scenario selection](./agent-functional-testing.md#scenario-selection) for platform support. Use an inspection-enabled local candidate: public production fuses disable the driver's inspector. See the [desktop ledger](./desktop-validation.md) for public installation and OS gates that a synthetic run cannot establish.
 
 Packaged runs require native application, local socket, and process-inspection permission from the task runner. A restricted host sandbox can abort macOS application registration before Quarterdeck starts, displaying a system crash alert even for a hidden window. The driver checks process inspection before spawning Electron; if denied, use scoped permission for the isolated test rather than retrying the restricted launch. Hidden windows do not suppress macOS crash dialogs. The full fake smoke deliberately crashes the renderer to test recovery; use `--manual-shells --no-agent` or `--performance` for their separate checks without deliberate crashes. Explain possible system alerts before running an intentional crash scenario, and never change global crash-reporting settings to hide test effects.
+
+For task terminals, saved commands, previews, and the terminal beside Git, use the crash-free `smoke --app <candidate> --task-workspace --json` scenario. Run it on both native macOS and Windows to verify process cleanup and port conflicts; a pass on one platform does not establish those behaviors on the other. The external-browser check records the simulated URL’s scheme, host, port, and path without launching a browser. The simulator intentionally redacts queries and fragments; preview unit tests cover handing the complete URL through the host boundary.
 
 Within Agent Lab:
 

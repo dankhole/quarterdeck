@@ -40,6 +40,7 @@ describe("content-safe macOS installer command failures", () => {
 		["/usr/bin/plutil", "-convert", "app metadata inspection"],
 		["/usr/bin/lipo", "-archs", "native architecture inspection"],
 		["/usr/bin/ditto", "/private/SYNTHETIC_PRIVATE_SOURCE", "app copy"],
+		["/bin/cp", "-cRp", "app copy"],
 		["/usr/bin/hdiutil", "attach", "DMG mount"],
 		["/usr/bin/hdiutil", "detach", "DMG unmount"],
 		["/private/SYNTHETIC_PRIVATE_COMMAND", "SYNTHETIC_PRIVATE_ARGUMENT", "desktop artifact operation"],

@@ -54,6 +54,7 @@ describe.each<RuntimeAgentId>(["codex", "pi"])("%s terminal link gestures", (ses
 		terminal.dispose();
 		host.remove();
 		vi.restoreAllMocks();
+		vi.unstubAllGlobals();
 		vi.clearAllMocks();
 	});
 
@@ -215,25 +216,51 @@ describe.each<RuntimeAgentId>(["codex", "pi"])("%s terminal link gestures", (ses
 		expect(downstreamUp).not.toHaveBeenCalled();
 	});
 
+	async function renderLinkRow(text: string, { fullscreen = true, tracking = true } = {}) {
+		// jsdom does not lay out fonts. Give xterm 10px cells and exercise its real OSC linkifier.
+		vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+			return this.classList.contains("xterm-char-measure-element") ? 320 : 800;
+		});
+		vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(10);
+		vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 800, 240));
+		vi.stubGlobal(
+			"matchMedia",
+			vi.fn(() => ({ matches: false, addListener: vi.fn(), removeListener: vi.fn() })),
+		);
+		terminal.open(host);
+		const screen = host.querySelector(".xterm-screen")!;
+		const send = vi.fn();
+		terminal.onData(send);
+		await write(`${fullscreen ? "" : "\x1b[?1049l"}${tracking ? "" : "\x1b[?1002l"}\x1b[?1006h\x1b[2J\x1b[H${text}`);
+		function dispatch(type: string, clientX: number, buttons = 0): void {
+			screen.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY: 5, buttons }));
+		}
+		return {
+			send,
+			move: (x: number) => dispatch("mousemove", x),
+			click: () => {
+				dispatch("mousedown", 5, 1);
+				dispatch("mouseup", 5);
+			},
+			hasLinkCursor: () => screen.classList.contains("xterm-cursor-pointer"),
+		};
+	}
+
+	function oscLink(destination: string, label: string): string {
+		return `\x1b]8;;${destination}\x07${label}\x1b]8;;\x07`;
+	}
+
 	it.each([
 		{ fullscreen: false, accepted: true },
 		{ fullscreen: false, accepted: false },
 		{ fullscreen: true, accepted: true },
 		{ fullscreen: true, accepted: false },
-	])("opens a labeled OSC 8 target only after confirmation: %j", async ({ fullscreen, accepted }) => {
-		const label = "Provider documentation";
-		await write(
-			`${fullscreen ? "" : "\u001b[?1002l\u001b[?1049l"}\u001b[2J\u001b[H\u001b]8;;${uri}\u0007${label}\u001b]8;;\u0007`,
-		);
-		expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toBe(label);
-		const detected = await new Promise<ILink[] | undefined>((resolve) => provider.provideLinks(1, resolve));
-		expect(detected ?? []).toHaveLength(0);
-		// xterm's OscLinkProvider passes the OSC target URI, not the displayed label,
-		// to this public handler. Pointer-to-OSC resolution needs browser functional coverage.
-		await hover("osc", label);
+	])("confirms the OSC 8 target, not the URL shown in its label: %j", async ({ fullscreen, accepted }) => {
+		const row = await renderLinkRow(oscLink(uri, "http://example.org/label"), { fullscreen, tracking: fullscreen });
+		row.move(5);
+		expect(row.hasLinkCursor()).toBe(true);
 		confirm.mockReturnValueOnce(accepted);
-		pointer("mousedown");
-		pointer("mouseup");
+		row.click();
 		expect(confirm).toHaveBeenCalledExactlyOnceWith(
 			`Do you want to navigate to ${uri}?\n\nWARNING: This link could potentially be dangerous`,
 		);
@@ -242,8 +269,47 @@ describe.each<RuntimeAgentId>(["codex", "pi"])("%s terminal link gestures", (ses
 		} else {
 			expect(open).not.toHaveBeenCalled();
 		}
-		expect(downstreamDown).toHaveBeenCalledTimes(fullscreen ? 0 : 1);
-		expect(downstreamUp).toHaveBeenCalledTimes(fullscreen ? 0 : 1);
+		expect(row.send).not.toHaveBeenCalled();
+	});
+
+	it("opens a detected plain-text HTTP link once without sending a fullscreen mouse click", async () => {
+		const url = "http://example.org/plain";
+		const row = await renderLinkRow(url);
+		row.move(5);
+		expect(row.hasLinkCursor()).toBe(true);
+		row.click();
+		expect(confirm).not.toHaveBeenCalled();
+		expect(open).toHaveBeenCalledExactlyOnceWith(url, "_blank", "noopener,noreferrer");
+		expect(row.send).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{ destination: "file:///tmp/mockup.html", fullscreen: true, tracking: true },
+		{ destination: "file:///tmp/mockup.html", fullscreen: false, tracking: false },
+		{ destination: "file:///tmp/mockup.html", fullscreen: true, tracking: false },
+		{ destination: "mailto:example@example.org", fullscreen: true, tracking: true },
+		{ destination: "javascript:void(0)", fullscreen: true, tracking: true },
+		{ destination: "not a URL", fullscreen: true, tracking: true },
+	])("never opens non-web OSC targets in Quarterdeck: %j", async ({ destination, fullscreen, tracking }) => {
+		const row = await renderLinkRow(oscLink(destination, "Open this link"), { fullscreen, tracking });
+		row.move(5);
+		expect(row.hasLinkCursor()).toBe(sessionAgentId === "pi" && fullscreen && tracking);
+		row.click();
+		expect(row.send.mock.calls).toEqual(tracking ? [["\x1b[<0;1;1M"], ["\x1b[<0;1;1m"]] : []);
+		expect(open).not.toHaveBeenCalled();
+		expect(confirm).not.toHaveBeenCalled();
+		row.move(305);
+		expect(row.hasLinkCursor()).toBe(false);
+	});
+
+	it.runIf(sessionAgentId === "pi")("does not open a web-looking label on a Pi-owned file link", async () => {
+		const row = await renderLinkRow(oscLink("file:///tmp/mockup.html", "https://example.org/label"));
+		row.move(5);
+		expect(row.hasLinkCursor()).toBe(true);
+		row.click();
+		expect(row.send.mock.calls).toEqual([["\x1b[<0;1;1M"], ["\x1b[<0;1;1m"]]);
+		expect(confirm).not.toHaveBeenCalled();
+		expect(open).not.toHaveBeenCalled();
 	});
 
 	it("leaves non-link input with fullscreen mouse tracking to xterm", () => {

@@ -156,7 +156,7 @@ export function FileEditorDraftsDialog(): React.ReactElement | null {
 					{drafts.map((draft) => (
 						<div key={draft.id} className="space-y-2 rounded-md border border-border p-3">
 							<p className="break-all text-sm text-text-primary">{draft.tab.path}</p>
-							<p className="break-all text-xs text-text-tertiary">
+							<p className="break-all text-xs text-text-secondary">
 								{draft.scope.rootPath ?? draft.scope.projectId}
 								{draft.scope.taskId ? ` · ${draft.scope.taskId}` : ""}
 							</p>
@@ -202,7 +202,7 @@ export function FileEditorDraftsDialog(): React.ReactElement | null {
 											});
 									}}
 								>
-									Save draft…
+									Save a copy…
 								</Button>
 								<Button
 									size="sm"

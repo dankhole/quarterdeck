@@ -1,4 +1,4 @@
-import { act, useState } from "react";
+import { Activity, act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -529,6 +529,11 @@ describe("DiffViewerPanel", () => {
 		expect(target, label).toBeDefined();
 		await act(async () => target?.click());
 	}
+	async function openLineComment() {
+		const gutter = container.querySelector<HTMLElement>('[data-diff-side="current"] .kb-diff-comment-gutter');
+		expect(gutter).not.toBeNull();
+		await act(async () => gutter?.click());
+	}
 	async function type(text: string) {
 		const textarea = container.querySelector("textarea");
 		expect(textarea).not.toBeNull();
@@ -538,18 +543,15 @@ describe("DiffViewerPanel", () => {
 		});
 	}
 
-	it.each(["unified", "split"] as const)(
-		"saves locally, edits saved cards, preserves Cancel text, and deletes explicitly in %s",
+	it.each(["unified", "split", "resulting"] as const)(
+		"focuses newly opened editors, saves locally, preserves Cancel text, and deletes explicitly in %s",
 		async (viewMode) => {
 			const send = vi.fn(async () => ({ ok: true }));
 			await act(async () => root.render(<ReviewHarness onSend={send} viewMode={viewMode} />));
-			await act(async () =>
-				container
-					.querySelector(".kb-diff-row-added .kb-diff-comment-gutter")
-					?.dispatchEvent(new MouseEvent("click", { bubbles: true })),
-			);
+			await openLineComment();
 			expect(button("Add comment")?.disabled).toBe(true);
 			const editor = container.querySelector("textarea")!;
+			expect(document.activeElement).toBe(editor);
 			expect(editor.rows).toBeGreaterThanOrEqual(3);
 			Object.defineProperty(editor, "scrollHeight", { configurable: true, value: 164 });
 			await type("First line\nSecond line");
@@ -560,6 +562,7 @@ describe("DiffViewerPanel", () => {
 			expect(container.textContent).toContain("Unsent");
 			expect(container.textContent).toContain("First line\nSecond line");
 			await click("Edit");
+			expect(document.activeElement).toBe(container.querySelector("textarea"));
 			expect(button("Update comment")).toBeDefined();
 			await type("Retained edit");
 			await click("Cancel");
@@ -574,9 +577,8 @@ describe("DiffViewerPanel", () => {
 		"saves with %s Enter without pasting and Escape only removes empty editors",
 		async (modifier) => {
 			const send = vi.fn(async () => ({ ok: true }));
-			await act(async () =>
-				root.render(<ReviewHarness initialComments={commentMap(makeComment("a.ts", "", true))} onSend={send} />),
-			);
+			await act(async () => root.render(<ReviewHarness onSend={send} />));
+			await openLineComment();
 			await type("Keyboard draft");
 			const key = new KeyboardEvent("keydown", { key: "Enter", [modifier]: true, bubbles: true, cancelable: true });
 			await act(async () => container.querySelector("textarea")?.dispatchEvent(key));
@@ -622,7 +624,7 @@ describe("DiffViewerPanel", () => {
 			expect(container.querySelector('[aria-label="Unanchored review drafts"]')).toBeNull();
 		}
 		expect(send).not.toHaveBeenCalled();
-		await click("Send all comments");
+		await click("Send to agent");
 		expect(send).toHaveBeenCalledTimes(1);
 		expect(send.mock.calls[0]?.[0]).toContain("Old-side draft");
 		expect(send.mock.calls[0]?.[0]).toContain("Latest unsent edit");
@@ -656,9 +658,9 @@ describe("DiffViewerPanel", () => {
 			),
 		);
 		expect(container.textContent).toContain("2 comments across 2 files");
-		expect(container.querySelector(".kb-diff-comments-footer")?.textContent).not.toContain("Add");
+		expect(container.querySelector('[role="group"][aria-label="Review comments"]')?.textContent).not.toContain("Add");
 		await type("Latest editor text");
-		await click("Send all comments");
+		await click("Send to agent");
 		expect(send).toHaveBeenCalledTimes(1);
 		expect(send.mock.calls[0]?.[0]).toContain("> Latest editor text");
 		expect(send.mock.calls[0]?.[0]).toContain("a.ts:1 | new a");
@@ -683,7 +685,9 @@ describe("DiffViewerPanel", () => {
 			await act(async () => otherEditor.dispatchEvent(unrelated));
 			expect(unrelated.defaultPrevented).toBe(false);
 			expect(send).not.toHaveBeenCalled();
-			button("Send all comments")?.focus();
+			const sendButton = button("Send to agent");
+			expect(sendButton?.getAttribute("aria-keyshortcuts")).toBe("Meta+Shift+Enter Control+Shift+Enter");
+			sendButton?.focus();
 			const saveOnly = new KeyboardEvent("keydown", {
 				key: "Enter",
 				code: "Enter",
@@ -691,7 +695,7 @@ describe("DiffViewerPanel", () => {
 				bubbles: true,
 				cancelable: true,
 			});
-			await act(async () => button("Send all comments")?.dispatchEvent(saveOnly));
+			await act(async () => sendButton?.dispatchEvent(saveOnly));
 			expect(send).not.toHaveBeenCalled();
 			const key = new KeyboardEvent("keydown", {
 				key: "Enter",
@@ -701,7 +705,7 @@ describe("DiffViewerPanel", () => {
 				bubbles: true,
 				cancelable: true,
 			});
-			await act(async () => button("Send all comments")?.dispatchEvent(key));
+			await act(async () => sendButton?.dispatchEvent(key));
 			expect(key.defaultPrevented).toBe(true);
 			expect(send).toHaveBeenCalledTimes(1);
 		} finally {
@@ -713,9 +717,8 @@ describe("DiffViewerPanel", () => {
 		"keeps focus after %s Enter so shifted Enter sends without refocusing",
 		async (modifier) => {
 			const send = vi.fn(async () => ({ ok: true }));
-			await act(async () =>
-				root.render(<ReviewHarness initialComments={commentMap(makeComment("a.ts", "", true))} onSend={send} />),
-			);
+			await act(async () => root.render(<ReviewHarness onSend={send} />));
+			await openLineComment();
 			await type("Keyboard sequence");
 			await act(async () =>
 				container.querySelector("textarea")?.dispatchEvent(
@@ -745,23 +748,53 @@ describe("DiffViewerPanel", () => {
 		},
 	);
 
-	it("does not steal focus when an already-saved draft mounts", async () => {
+	it.each([false, true])("does not steal focus when a draft mounts with editing=%s", async (editing) => {
 		const otherEditor = document.createElement("textarea");
 		document.body.append(otherEditor);
 		try {
 			otherEditor.focus();
-			await act(async () => root.render(<ReviewHarness initialComments={commentMap(makeComment())} />));
+			await act(async () =>
+				root.render(<ReviewHarness initialComments={commentMap(makeComment("a.ts", "Draft", editing))} />),
+			);
 			expect(document.activeElement).toBe(otherEditor);
 		} finally {
 			otherEditor.remove();
 		}
 	});
 
+	it("reveals an open draft without taking focus back from Terminal", async () => {
+		const render = (mode: "visible" | "hidden") =>
+			act(async () =>
+				root.render(
+					<>
+						<button type="button">Terminal</button>
+						<Activity mode={mode}>
+							<ReviewHarness />
+						</Activity>
+					</>,
+				),
+			);
+		await render("visible");
+		await openLineComment();
+		const editor = container.querySelector("textarea")!;
+		expect(document.activeElement).toBe(editor);
+		await type("Keep this unsent draft");
+		const focus = vi.spyOn(editor, "focus");
+		await render("hidden");
+		const terminal = button("Terminal");
+		terminal?.focus();
+		await render("visible");
+		expect(container.querySelector("textarea")).toBe(editor);
+		expect(editor.value).toBe("Keep this unsent draft");
+		expect(focus).not.toHaveBeenCalled();
+		expect(document.activeElement).toBe(terminal);
+	});
+
 	it("ignores composing and already-handled shortcut events, and never sends from clear confirmation", async () => {
 		const send = vi.fn(async () => ({ ok: true }));
-		await act(async () =>
-			root.render(<ReviewHarness initialComments={commentMap(makeComment("a.ts", "Draft", true))} onSend={send} />),
-		);
+		await act(async () => root.render(<ReviewHarness onSend={send} />));
+		await openLineComment();
+		await type("Draft");
 		const textarea = container.querySelector("textarea")!;
 		for (const shiftKey of [false, true]) {
 			const composing = new KeyboardEvent("keydown", {
@@ -820,8 +853,8 @@ describe("DiffViewerPanel", () => {
 		);
 		expect(container.textContent).toContain("8,000 characters");
 		expect(container.textContent).toContain("Nothing will be truncated or split");
-		expect(button("Send all comments")?.disabled).toBe(true);
-		await click("Send all comments");
+		expect(button("Send to agent")?.disabled).toBe(true);
+		await click("Send to agent");
 		expect(send).not.toHaveBeenCalled();
 	});
 
@@ -834,7 +867,7 @@ describe("DiffViewerPanel", () => {
 				}),
 		);
 		await act(async () => root.render(<ReviewHarness initialComments={commentMap(makeComment())} onSend={send} />));
-		await click("Send all comments");
+		await click("Send to agent");
 		expect(button("Sending…")?.disabled).toBe(true);
 		expect(button("Clear all")?.disabled).toBe(true);
 		await act(async () => finish({ ok: false, message: "Agent is unavailable" }));
@@ -920,7 +953,7 @@ describe("DiffViewerPanel", () => {
 			await type("New repeated line");
 			await click("Add comment");
 			expect(container.querySelector(".kb-diff-row-commented")).not.toBeNull();
-			await click("Send all comments");
+			await click("Send to agent");
 			expect(send.mock.calls[0]?.[0]).toContain("> Original repeated line");
 			expect(send.mock.calls[0]?.[0]).toContain("> New repeated line");
 			const detachedButton = (label: string) =>
@@ -971,7 +1004,7 @@ describe("DiffViewerPanel", () => {
 				/>,
 			),
 		);
-		await click("Send all comments");
+		await click("Send to agent");
 		expect(container.querySelector('[role="alert"]')?.textContent).toContain("Check the agent before resending");
 		expect(container.textContent).toContain("Review this");
 	});
@@ -994,7 +1027,7 @@ describe("DiffViewerPanel", () => {
 			root.render(<ReviewHarness initialComments={commentMap(makeComment())} projectFiles={[]} />),
 		);
 		expect(container.textContent).toContain("file no longer in this diff");
-		expect(button("Send all comments")).toBeDefined();
+		expect(button("Send to agent")).toBeDefined();
 		await click("Edit");
 		await type("Still editable");
 		await click("Update comment");

@@ -1,9 +1,15 @@
 import { sessionSummaryMatchesTask } from "./api/task-indicators";
+import {
+	getRuntimeTerminalResourceTaskId,
+	isRuntimeManualTerminalTaskId,
+	RUNTIME_HOME_TERMINAL_TASK_ID,
+} from "./api/task-session";
 import type {
 	RuntimeAgentId,
 	RuntimeBoardCard,
 	RuntimeBoardColumnId,
 	RuntimeBoardData,
+	RuntimeProjectBoardCommand,
 	RuntimeTaskImageInput,
 	RuntimeTaskSessionSummary,
 } from "./api-contract";
@@ -101,6 +107,7 @@ function findTaskLocation(
 	columnIndex: number;
 	taskIndex: number;
 	columnId: RuntimeBoardColumnId;
+	column: RuntimeBoardData["columns"][number];
 	task: RuntimeBoardCard;
 } | null {
 	for (const [columnIndex, column] of board.columns.entries()) {
@@ -116,6 +123,7 @@ function findTaskLocation(
 			columnIndex,
 			taskIndex,
 			columnId: column.id,
+			column,
 			task,
 		};
 	}
@@ -547,6 +555,53 @@ export function patchTask(
 	};
 }
 
+type TaskLinkChange<T> = { expectedLinkId: string | null; value: T | null };
+
+function shouldChangeTaskLink<T extends { linkId: string }>(
+	current: T | null | undefined,
+	change: TaskLinkChange<T> | undefined,
+): change is TaskLinkChange<T> {
+	const currentLinkId = current?.linkId ?? null;
+	// Metadata is immutable for a link ID; replacements must use a new ID.
+	return (
+		change !== undefined &&
+		change.expectedLinkId === currentLinkId &&
+		(change.value?.linkId ?? null) !== currentLinkId
+	);
+}
+
+export function setTaskLinks(
+	board: RuntimeBoardData,
+	{
+		taskId,
+		expectedTaskCreatedAt,
+		pullRequestLink,
+		jiraLink,
+		updatedAt,
+	}: Extract<RuntimeProjectBoardCommand, { kind: "set_task_links" }>,
+): RuntimeUpdateTaskResult {
+	const found = findTaskLocation(board, taskId.trim());
+	if (!found || (expectedTaskCreatedAt !== undefined && found.task.createdAt !== expectedTaskCreatedAt)) {
+		return { board, task: null, updated: false };
+	}
+	const { task, column, columnIndex, taskIndex } = found;
+	const links: Pick<RuntimeBoardCard, "pullRequestLink" | "jiraLink"> = {};
+	if (shouldChangeTaskLink(task.pullRequestLink, pullRequestLink)) {
+		links.pullRequestLink = pullRequestLink.value && { ...pullRequestLink.value };
+	}
+	if (shouldChangeTaskLink(task.jiraLink, jiraLink)) {
+		links.jiraLink = jiraLink.value && { ...jiraLink.value };
+	}
+	if (links.pullRequestLink === undefined && links.jiraLink === undefined) return { board, task, updated: false };
+
+	const updatedTask = { ...task, ...links, updatedAt };
+	const columns = [...board.columns];
+	const cards = [...column.cards];
+	cards[taskIndex] = updatedTask;
+	columns[columnIndex] = { ...column, cards };
+	return { board: { ...board, columns }, task: updatedTask, updated: true };
+}
+
 function collectBoardTaskIds(board: RuntimeBoardData): Set<string> {
 	const taskIds = new Set<string>();
 	for (const column of board.columns) {
@@ -564,10 +619,18 @@ function isLiveSessionSummary(summary: RuntimeTaskSessionSummary): boolean {
 function pruneUnlinkedBroadcastSessions(
 	sessions: Record<string, RuntimeTaskSessionSummary>,
 	board: RuntimeBoardData,
+	includeTaskWorkspaceTerminals = false,
 ): Record<string, RuntimeTaskSessionSummary> {
 	const boardTasks = new Map(board.columns.flatMap((column) => column.cards.map((card) => [card.id, card] as const)));
 	const pruned: Record<string, RuntimeTaskSessionSummary> = {};
 	for (const [taskId, summary] of Object.entries(sessions)) {
+		if (isRuntimeManualTerminalTaskId(taskId) && taskId !== RUNTIME_HOME_TERMINAL_TASK_ID) {
+			const parent = boardTasks.get(getRuntimeTerminalResourceTaskId(taskId));
+			if (includeTaskWorkspaceTerminals && parent && summary.taskCreatedAt === parent.createdAt) {
+				pruned[taskId] = summary;
+			}
+			continue;
+		}
 		const card = boardTasks.get(taskId);
 		if (card ? sessionSummaryMatchesTask(card, summary) : isLiveSessionSummary(summary)) pruned[taskId] = summary;
 	}
@@ -585,7 +648,7 @@ export function pruneOrphanSessionsForBroadcast(
 	sessions: Record<string, RuntimeTaskSessionSummary>,
 	board: RuntimeBoardData,
 ): Record<string, RuntimeTaskSessionSummary> {
-	return pruneUnlinkedBroadcastSessions(sessions, board);
+	return pruneUnlinkedBroadcastSessions(sessions, board, true);
 }
 
 /**
@@ -636,7 +699,7 @@ export function pruneOrphanSessionsForPersist(
 	const boardTaskIds = collectBoardTaskIds(board);
 	const pruned: Record<string, RuntimeTaskSessionSummary> = {};
 	for (const [taskId, summary] of Object.entries(sessions)) {
-		if (boardTaskIds.has(taskId)) {
+		if (!isRuntimeManualTerminalTaskId(taskId) && boardTaskIds.has(taskId)) {
 			pruned[taskId] = summary;
 		}
 	}

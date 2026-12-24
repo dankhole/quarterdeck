@@ -13,6 +13,7 @@ export interface TerminalWebSocketConnectionContext {
 	taskId: string;
 	projectId: string;
 	clientId: string;
+	taskCreatedAt?: number;
 	terminalManager: TerminalSessionService;
 }
 

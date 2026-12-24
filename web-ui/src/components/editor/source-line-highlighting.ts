@@ -9,7 +9,8 @@ import {
 	resolvePrismGrammar,
 	resolvePrismLanguage,
 } from "@/components/shared/syntax-highlighting";
-import { languageExtension, quarterdeckHighlightStyle } from "./source-presentation";
+import { languageExtension } from "./source-language-registry";
+import { quarterdeckHighlightStyle } from "./source-presentation";
 
 function escapeHtml(text: string): string {
 	return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");

@@ -1,7 +1,7 @@
 import { CLAUDE_EFFORT_LEVELS, CLAUDE_MODEL_CHOICES } from "@runtime-contract";
 import { type ReactElement, useState } from "react";
 
-import { type TaskOptionChoice, TaskOptionSelector } from "@/components/task/task-option-selector";
+import { TASK_OPTION_GRID, type TaskOptionChoice, TaskOptionSelector } from "@/components/task/task-option-selector";
 import type { RuntimeClaudeEffort, RuntimeClaudeOptions } from "@/runtime/types";
 
 interface TaskClaudeOptionsProps {
@@ -35,7 +35,7 @@ export function TaskClaudeOptions({ value, onValueChange, portalContainer }: Tas
 	const resolvedPortalContainer = portalContainer ?? localPortalContainer;
 
 	return (
-		<div ref={setLocalPortalContainer} className="grid grid-cols-2 gap-2">
+		<div ref={setLocalPortalContainer} className={TASK_OPTION_GRID}>
 			<TaskOptionSelector
 				label="Starting model"
 				value={value?.model ?? ""}

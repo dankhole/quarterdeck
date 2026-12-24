@@ -64,6 +64,54 @@ async function assertNoLiveSessions(page: Page, projectId: string): Promise<numb
 	return live.length;
 }
 
+type DesktopReviewMode = "compare" | "uncommitted";
+
+export async function stageDesktopCompareChange(driver: DesktopLabDriver): Promise<string> {
+	const marker = "standalone-compare-packaged-proof";
+	const path = join(driver.fixture.config.projectPath, "example.ts");
+	await writeFile(path, `${await readFile(path, "utf8")}\nexport const compareWindowProof = "${marker}";\n`, "utf8");
+	return marker;
+}
+
+export async function openDesktopCompareReview(
+	page: Page,
+	reviewMode: DesktopReviewMode,
+	marker: string,
+): Promise<void> {
+	await page.getByRole("button", { name: "Git", exact: true }).click();
+	await page.getByRole("tab", { name: reviewMode === "compare" ? "Compare" : "Uncommitted", exact: true }).click();
+	if (reviewMode === "compare") {
+		const bar = page.getByRole("group", { name: "Comparison controls" });
+		for (const name of [/^Select target branch:/, /^Select source branch:/]) {
+			await bar.getByRole("button", { name }).click();
+			const picker = page.getByRole("dialog").filter({ has: page.getByPlaceholder("Filter branches...") });
+			await picker.getByPlaceholder("Filter branches...").fill("main");
+			await picker.locator('button[title="main"]').click();
+			await picker.waitFor({ state: "hidden" });
+		}
+		const uncommitted = page.getByRole("checkbox", { name: "Include uncommitted work", exact: true });
+		if ((await uncommitted.getAttribute("aria-checked")) !== "true") await uncommitted.click();
+	}
+	await page.getByText(marker, { exact: false }).first().waitFor({ state: "visible" });
+}
+
+export async function popOutDesktopCompare(
+	page: Page,
+	driver: DesktopLabDriver,
+	reviewMode: DesktopReviewMode,
+): Promise<Page> {
+	const [viewer] = await Promise.all([
+		driver.app.waitForEvent("window", { timeout: 20_000 }),
+		page
+			.getByRole("button", {
+				name: reviewMode === "compare" ? "Pop out Compare" : "Pop out Uncommitted review",
+				exact: true,
+			})
+			.click(),
+	]);
+	return viewer;
+}
+
 /** Hidden, no-provider proof: a real packaged preload and independent renderer, without crash/recovery. */
 export async function exerciseDesktopCompareWindow(page: Page, driver: DesktopLabDriver): Promise<void> {
 	const fixture = driver.fixture;
@@ -75,41 +123,13 @@ export async function exerciseDesktopCompareWindow(page: Page, driver: DesktopLa
 	const nonce = `compare-window-${fixture.manifest.runId}`;
 	await page.evaluate((value) => Reflect.set(globalThis, "__quarterdeckCompareWindowProof", value), nonce);
 	const beforeLiveSessions = await assertNoLiveSessions(page, projectId);
-	const marker = "standalone-compare-packaged-proof";
-	const path = join(fixture.config.projectPath, "example.ts");
-	await writeFile(path, `${await readFile(path, "utf8")}\nexport const compareWindowProof = "${marker}";\n`, "utf8");
+	const marker = await stageDesktopCompareChange(driver);
 	for (const reviewMode of ["compare", "uncommitted"] as const) {
-		await page.getByRole("button", { name: "Git", exact: true }).click();
-		await page
-			.getByRole("button", { name: reviewMode === "compare" ? "Compare" : "Uncommitted", exact: true })
-			.click();
-		if (reviewMode === "compare") {
-			// These labels belong to the owning Compare bar; avoid the unrelated top-bar branch picker.
-			const bar = page.locator('label[for="compare-three-dot-diff"]').locator("..");
-			for (const index of [0, 1]) {
-				await bar.getByRole("button", { name: "Switch branch", exact: true }).nth(index).click();
-				const picker = page.getByRole("dialog").filter({ has: page.getByPlaceholder("Filter branches...") });
-				await picker.getByPlaceholder("Filter branches...").fill("main");
-				await picker.getByRole("button", { name: "main", exact: true }).click();
-				await picker.waitFor({ state: "hidden" });
-			}
-			const uncommitted = page.getByRole("checkbox", { name: "Include uncommitted work", exact: true });
-			if ((await uncommitted.getAttribute("aria-checked")) !== "true") await uncommitted.click();
-		}
-		await page.getByText(marker, { exact: false }).first().waitFor({ state: "visible" });
+		await openDesktopCompareReview(page, reviewMode, marker);
 		let viewer: Page | null = null;
 		const viewerFailures: Array<{ method: string; path: string; error: string | null }> = [];
 		try {
-			const [opened] = await Promise.all([
-				driver.app.waitForEvent("window", { timeout: 20_000 }),
-				page
-					.getByRole("button", {
-						name: reviewMode === "compare" ? "Pop out Compare" : "Pop out Uncommitted review",
-						exact: true,
-					})
-					.click(),
-			]);
-			viewer = opened;
+			viewer = await popOutDesktopCompare(page, driver, reviewMode);
 			viewer.on("requestfailed", (request) => {
 				if (viewerFailures.length < 128)
 					viewerFailures.push({
@@ -154,7 +174,7 @@ export async function exerciseDesktopCompareWindow(page: Page, driver: DesktopLa
 			) {
 				throw new Error("Compare renderer exposes capabilities beyond transport bootstrap.");
 			}
-			await page.getByRole("button", { name: "Home", exact: true }).click();
+			await page.getByRole("button", { name: "Board", exact: true }).click();
 			await page.locator("section.kb-board").waitFor({ state: "visible" });
 			if (viewer.url() !== viewerUrl) throw new Error("Main navigation redirected the Compare viewer.");
 			await viewer.getByRole("main", { name: "Standalone Compare", exact: true }).waitFor({ state: "visible" });

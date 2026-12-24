@@ -103,6 +103,12 @@ afterEach(() => {
 });
 
 describe("callCodex", () => {
+	it("returns no response for blank stdout even in raw mode", async () => {
+		const executor = createExecutor({ stdout: " \n\t" });
+
+		await expect(callCodex({ ...OPTIONS, preserveRawResponse: true }, executor)).resolves.toBeNull();
+	});
+
 	it("returns the sanitized final Codex message", async () => {
 		const executor = createExecutor({ stdout: "Title: Reliable Task Titles\n" });
 

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { RuntimeBoardData, RuntimeProjectStateResponse } from "../../../src/core";
+import { ProjectBoardTaskLinkPreconditionError } from "../../../src/state/project-board-command-service";
 import { TaskImageUnavailableError } from "../../../src/state/task-image-store";
 import type { ProjectApiContext } from "../../../src/trpc/project-api-shared";
 import { createStateOps } from "../../../src/trpc/project-api-state";
@@ -121,6 +122,20 @@ describe("createStateOps runtime board ownership", () => {
 				commands: [{ kind: "delete_tasks" as const, taskIds: ["task-1"] }],
 			}),
 		).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: new TaskImageUnavailableError().message });
+		expect(applyEffects).not.toHaveBeenCalled();
+	});
+
+	it("reports a rejected task link as a client precondition failure", async () => {
+		const { applyEffects, executeBatch, stateOps } = createHarness();
+		const error = new ProjectBoardTaskLinkPreconditionError("Jira");
+		executeBatch.mockRejectedValueOnce(error);
+		await expect(
+			stateOps.applyBoardCommands(scope, {
+				commandId: "browser:link",
+				expectedRevision: 1,
+				commands: [{ kind: "set_task_links", taskId: "task-1", updatedAt: 2 }],
+			}),
+		).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: error.message });
 		expect(applyEffects).not.toHaveBeenCalled();
 	});
 

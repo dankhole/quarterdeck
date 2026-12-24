@@ -1037,7 +1037,9 @@ async function main(): Promise<void> {
 				if (preserveRenderedPromptOnce) {
 					preserveRenderedPromptOnce = false;
 				} else if (!closing && !approvalOverlayActive) {
-					terminal.prompt();
+					// A hook can finish while the next command is already being typed.
+					// Redraw without moving the cursor ahead of its buffered prefix.
+					terminal.prompt(true);
 				}
 			});
 	});

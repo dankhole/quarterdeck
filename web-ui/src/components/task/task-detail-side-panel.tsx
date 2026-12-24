@@ -3,6 +3,7 @@ import type { TaskDetailSidePanelProps } from "@/components/task/task-detail-scr
 import { ColumnContextPanel } from "@/components/terminal";
 import type { CardDetailViewLayoutState, CardDetailViewSidePanelState } from "@/hooks/board/use-card-detail-view";
 import { ResizeHandle } from "@/resize/resize-handle";
+import { sidePanelFlexBasis } from "@/resize/side-panel-width";
 import type { SidebarId } from "@/resize/use-card-detail-layout";
 import type { CardSelection } from "@/types";
 
@@ -33,12 +34,13 @@ export function TaskDetailSidePanelSurface({
 				style={{
 					display: "flex",
 					flexDirection: "column",
-					flex: `0 0 ${layoutState.sidePanelPercent}`,
+					flex: sidePanelFlexBasis(layoutState.sidePanelPercent),
 					minWidth: 0,
 					minHeight: 0,
 					overflow: "hidden",
 				}}
 			>
+				{sidePanelProps.sidebarHeader}
 				{sidebar === "commit" ? (
 					<CommitPanel
 						projectId={currentProjectId ?? ""}
@@ -51,7 +53,6 @@ export function TaskDetailSidePanelSurface({
 						selection={selection}
 						onCardSelect={sidePanelProps.onCardSelect}
 						onCardDoubleClick={sidePanelProps.onCardDoubleClick}
-						onTaskDragEnd={sidePanelProps.onTaskDragEnd}
 						taskSessions={sidePanelState.taskSessions}
 						onCreateTask={sidePanelProps.onCreateTask}
 						onClearTrash={sidePanelProps.onClearTrash}
@@ -63,7 +64,7 @@ export function TaskDetailSidePanelSurface({
 				orientation="vertical"
 				ariaLabel="Resize side panel"
 				onMouseDown={layoutState.handleSidePanelSeparatorMouseDown}
-				className="z-10"
+				className="z-10 [&>div:first-child]:bg-divider"
 			/>
 		</>
 	);

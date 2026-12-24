@@ -1,7 +1,28 @@
+import { toRuntimeClaudeOptions } from "@runtime-contract";
 import { isTaskSaveValid, resolveEffectiveBaseRef } from "@/hooks/board/task-editor";
-import type { RuntimeAgentId } from "@/runtime/types";
+import type { RuntimeAgentId, RuntimeTaskLifecycleCommand } from "@/runtime/types";
 import { addTaskToColumnWithResult } from "@/state/board-state";
 import type { BoardCard, BoardData, TaskImage } from "@/types";
+
+export function taskCommandInput(
+	task: BoardCard,
+): Extract<RuntimeTaskLifecycleCommand, { kind: "create_and_start" }>["task"] {
+	return {
+		taskId: task.id,
+		title: task.title,
+		prompt: task.prompt,
+		images: task.images,
+		baseRef: task.baseRef,
+		agentId: task.agentId,
+		codexOptions: task.codexOptions,
+		piOptions: task.piOptions,
+		claudeOptions: toRuntimeClaudeOptions(task.claudeOptions),
+		useWorktree: task.useWorktree,
+		branch: task.branch ?? undefined,
+		pinned: task.pinned,
+		createdAt: task.createdAt,
+	};
+}
 
 export interface TaskCreateDraftReset {
 	prompt: string;

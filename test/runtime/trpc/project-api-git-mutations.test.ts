@@ -14,6 +14,18 @@ const worktreeMocks = vi.hoisted(() => ({
 	archiveTaskWorktreeForTrash: vi.fn(),
 }));
 
+const workspaceCheckoutMocks = vi.hoisted(() => ({
+	resolveTaskWorkspaceLaunchPath: vi.fn(async () => "/tmp/worktree"),
+}));
+vi.mock("../../../src/server/task-workspace-checkout", () => ({
+	loadTaskWorkspaceCheckout: async () => ({
+		card: { id: "task-1", createdAt: 1, baseRef: "main" },
+		folderOnly: false,
+	}),
+	resolveTaskWorkspaceLaunchPath: workspaceCheckoutMocks.resolveTaskWorkspaceLaunchPath,
+	assertTaskWorkspaceCheckoutUnchanged: async () => {},
+}));
+
 const projectStateMocks = vi.hoisted(() => ({
 	loadProjectState: vi.fn(),
 	saveProjectState: vi.fn(),
@@ -127,6 +139,7 @@ vi.mock("../../../src/workdir/read-workdir-file.js", () => ({
 
 import {
 	getRuntimeDetailTerminalTaskId,
+	getRuntimeTaskWorkspaceTerminalId,
 	type RuntimeBoardCard,
 	type RuntimeTaskSessionSummary,
 	TaskResourceOperationCoordinator,
@@ -649,30 +662,37 @@ describe("createProjectApi deleteWorktree", () => {
 		expect(result.ok).toBe(false);
 	});
 
-	it.each(["task-1", getRuntimeDetailTerminalTaskId("task-1")])(
-		"refuses branch release while a task or detail shell has lifecycle activity: %s",
-		async (activeTaskId) => {
-			const hasTaskSessionLifecycleActivity = vi.fn((taskId: string) => taskId === activeTaskId);
-			const api = createProjectApi(
-				createProjectDeps({
-					terminals: {
-						getTerminalManagerForProject: vi.fn(() => ({ hasTaskSessionLifecycleActivity })),
-						ensureTerminalManagerForProject: vi.fn(async () => ({}) as never),
-					},
-				}),
-			);
+	it.each([
+		"task-1",
+		getRuntimeDetailTerminalTaskId("task-1"),
+		getRuntimeTaskWorkspaceTerminalId("task-1", "command", "server"),
+	])("refuses branch release while a task or workspace terminal has lifecycle activity: %s", async (activeTaskId) => {
+		const hasTaskSessionLifecycleActivity = vi.fn((taskId: string) => taskId === activeTaskId);
+		const hasTaskWorkspaceTerminalActivity = vi.fn(
+			(taskId: string) => taskId === "task-1" && activeTaskId !== taskId,
+		);
+		const api = createProjectApi(
+			createProjectDeps({
+				terminals: {
+					getTerminalManagerForProject: vi.fn(() => ({
+						hasTaskSessionLifecycleActivity,
+						hasTaskWorkspaceTerminalActivity,
+					})),
+					ensureTerminalManagerForProject: vi.fn(async () => ({}) as never),
+				},
+			}),
+		);
 
-			const result = await api.deleteWorktree(defaultScope, { taskId: "task-1" });
+		const result = await api.deleteWorktree(defaultScope, { taskId: "task-1" });
 
-			expect(result).toEqual({
-				ok: false,
-				removed: false,
-				error: "Task worktree cleanup was skipped because a task or detail-shell session is active.",
-			});
-			expect(hasTaskSessionLifecycleActivity).toHaveBeenCalledWith("task-1");
-			expect(worktreeMocks.archiveTaskWorktreeForTrash).not.toHaveBeenCalled();
-		},
-	);
+		expect(result).toEqual({
+			ok: false,
+			removed: false,
+			error: "Task worktree cleanup was skipped because a task session or workspace terminal is active.",
+		});
+		expect(hasTaskSessionLifecycleActivity).toHaveBeenCalledWith("task-1");
+		expect(worktreeMocks.archiveTaskWorktreeForTrash).not.toHaveBeenCalled();
+	});
 
 	it("waits for an earlier server-side task resource operation before deleting", async () => {
 		const taskResourceOperations = new TaskResourceOperationCoordinator();
@@ -713,16 +733,17 @@ describe("createProjectApi deleteWorktree", () => {
 				shellActive = true;
 				return createTestTaskSessionSummary({ taskId: shellTaskId });
 			}),
-			hasTaskSessionLifecycleActivity: vi.fn((taskId: string) => shellActive && taskId === shellTaskId),
+			hasTaskSessionLifecycleActivity: vi.fn(() => false),
+			hasTaskWorkspaceTerminalActivity: vi.fn((taskId: string) => shellActive && taskId === "task-1"),
 		};
-		worktreeMocks.resolveTaskWorkingDirectory.mockImplementationOnce(async () => {
+		workspaceCheckoutMocks.resolveTaskWorkspaceLaunchPath.mockImplementationOnce(async () => {
 			preparing.resolve();
 			await prepared.promise;
 			return "/tmp/worktree";
 		});
 		const starting = handleStartShellSession(
 			defaultScope,
-			{ taskId: shellTaskId, projectTaskId: "task-1", baseRef: "main" },
+			{ taskId: shellTaskId, projectTaskId: "task-1", taskCreatedAt: 1, baseRef: "main" },
 			{
 				getScopedTerminalManager: async () => manager as never,
 				resolveInteractiveShellCommand: () => ({ binary: "/bin/sh", args: [] }),
@@ -752,9 +773,9 @@ describe("createProjectApi deleteWorktree", () => {
 		await expect(starting).resolves.toMatchObject({ ok: true });
 		await expect(maintenance).resolves.toMatchObject({
 			ok: false,
-			error: expect.stringContaining("detail-shell session is active"),
+			error: expect.stringContaining("workspace terminal is active"),
 		});
-		expect(manager.hasTaskSessionLifecycleActivity).toHaveBeenCalledWith(shellTaskId);
+		expect(manager.hasTaskWorkspaceTerminalActivity).toHaveBeenCalledWith("task-1");
 		expect(worktreeMocks.archiveTaskWorktreeForTrash).not.toHaveBeenCalled();
 	});
 });

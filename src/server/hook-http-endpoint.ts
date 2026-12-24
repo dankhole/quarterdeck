@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { buildHookIngestRequest, parseJsonObject, parseMetadataFromOptions } from "../commands/hook-metadata";
 import { type RuntimeHookIngestRequest, type RuntimeHookIngestResponse, runtimeHookIngestRequestSchema } from "../core";
+import { type PiUsageObservation, piUsageObservationSchema } from "../core/api/task-usage";
 import {
 	getActiveHookHttpChannel,
 	HOOK_HTTP_NOTIFY_PATH,
@@ -13,6 +14,7 @@ import {
 	type HookRuntimeContext,
 	setActiveHookHttpChannel,
 } from "../terminal";
+import type { PiUsageIdentity } from "../usage/pi-usage-store";
 import { isLoopbackAddress } from "./runtime-client-access";
 
 /** Claude hook inputs are small JSON documents; a subagent's final message is the largest field. */
@@ -21,11 +23,19 @@ export const HOOK_HTTP_MAX_BODY_BYTES = 1024 * 1024;
 export const HOOK_HTTP_MAX_IN_FLIGHT = 64;
 const MAX_IDENTITY_LENGTH = 256;
 const MAX_SOURCE_LENGTH = 64;
+const PI_USAGE_MAX_BODY_BYTES = 1_024;
 const QUERY_KEYS = new Set(["event", "source"]);
+
+type HookQuery = { event: "activity"; source: string | undefined } | { event: "pi-usage" };
+type AdmittedHook =
+	| { event: "activity"; request: RuntimeHookIngestRequest }
+	| { event: "pi-usage"; identity: PiUsageIdentity; observation: PiUsageObservation };
 
 export interface HookHttpEndpointDependencies {
 	/** The same guarded ingest the `hooks.ingest` tRPC procedure calls for `hooks notify`. */
 	ingest: (request: RuntimeHookIngestRequest) => Promise<RuntimeHookIngestResponse>;
+	/** Replaceable Pi telemetry; never passed to lifecycle ingest. */
+	observePiUsage?: (identity: PiUsageIdentity, observation: PiUsageObservation) => void;
 	channel?: HookHttpChannel;
 	maxInFlight?: number;
 }
@@ -89,28 +99,28 @@ function readIdentity(request: IncomingMessage): HookRuntimeContext {
 	return { taskId, projectId, sessionInstanceId: readIdentityHeader(request, HOOK_HTTP_SESSION_INSTANCE_ID_HEADER) };
 }
 
-// Best-effort delivery carries only activity. State transitions (`to_review`,
-// `to_in_progress`) require the CLI's durable outbox and are refused here.
-function readQuery(url: URL): { event: "activity"; source: string | undefined } {
-	const keys = [...url.searchParams.keys()];
-	const events = url.searchParams.getAll("event");
-	const sources = url.searchParams.getAll("source");
-	const source = sources[0]?.trim();
-	if (
-		keys.some((key) => !QUERY_KEYS.has(key)) ||
-		events.length !== 1 ||
-		events[0] !== "activity" ||
-		sources.length > 1 ||
-		(source !== undefined && (source.length === 0 || source.length > MAX_SOURCE_LENGTH))
-	) {
-		throw new HookHttpRequestError(400, "Invalid hook event.");
+// State transitions (`to_review`, `to_in_progress`) require the durable outbox.
+function readQuery(url: URL): HookQuery {
+	const { searchParams } = url;
+	const events = searchParams.getAll("event");
+	const sources = searchParams.getAll("source");
+	if (events.length === 1 && [...searchParams.keys()].every((key) => QUERY_KEYS.has(key))) {
+		if (events[0] === "pi-usage" && sources.length === 0) return { event: "pi-usage" };
+		const source = sources[0]?.trim();
+		if (
+			events[0] === "activity" &&
+			sources.length <= 1 &&
+			(source === undefined || (source.length > 0 && source.length <= MAX_SOURCE_LENGTH))
+		) {
+			return { event: "activity", source };
+		}
 	}
-	return { event: "activity", source };
+	throw new HookHttpRequestError(400, "Invalid hook event.");
 }
 
-async function readBoundedBody(request: IncomingMessage): Promise<string> {
+async function readBoundedBody(request: IncomingMessage, maxBytes: number): Promise<string> {
 	const declaredLength = Number(singleHeader(request, "content-length"));
-	if (Number.isFinite(declaredLength) && declaredLength > HOOK_HTTP_MAX_BODY_BYTES) {
+	if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
 		throw new HookHttpRequestError(413, "Hook payload is too large.");
 	}
 	const chunks: Buffer[] = [];
@@ -118,7 +128,7 @@ async function readBoundedBody(request: IncomingMessage): Promise<string> {
 	for await (const chunk of request) {
 		const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
 		size += bytes.length;
-		if (size > HOOK_HTTP_MAX_BODY_BYTES) throw new HookHttpRequestError(413, "Hook payload is too large.");
+		if (size > maxBytes) throw new HookHttpRequestError(413, "Hook payload is too large.");
 		chunks.push(bytes);
 	}
 	return Buffer.concat(chunks).toString("utf8");
@@ -136,7 +146,7 @@ function reject(response: ServerResponse, status: number, message: string): void
 }
 
 /**
- * Best-effort native hook ingest over loopback HTTP, equivalent to `hooks notify`.
+ * Best-effort native activity (equivalent to `hooks notify`) and independent Pi telemetry over loopback HTTP.
  *
  * The request must come from a loopback peer without a browser Origin, carry a
  * credential minted for its exact task-session identity, and fit the payload
@@ -150,7 +160,7 @@ export function createHookHttpEndpoint(deps: HookHttpEndpointDependencies): Hook
 	const maxInFlight = deps.maxInFlight ?? HOOK_HTTP_MAX_IN_FLIGHT;
 	let inFlight = 0;
 
-	const admit = async (request: IncomingMessage, url: URL): Promise<RuntimeHookIngestRequest> => {
+	const admit = async (request: IncomingMessage, url: URL): Promise<AdmittedHook> => {
 		if (request.method !== "POST") throw new HookHttpRequestError(405, "Method not allowed.");
 		if (!isLoopbackAddress(request.socket.remoteAddress) || request.headers.origin !== undefined) {
 			throw new HookHttpRequestError(403, "Hook delivery is only available to local providers.");
@@ -163,7 +173,18 @@ export function createHookHttpEndpoint(deps: HookHttpEndpointDependencies): Hook
 		if (!channel.verifyCredential(identity, singleHeader(request, HOOK_HTTP_TOKEN_HEADER))) {
 			throw new HookHttpRequestError(401, "Hook credential is invalid.");
 		}
-		const payload = parseJsonObject((await readBoundedBody(request)).trim());
+		if (query.event === "pi-usage") {
+			if (!identity.sessionInstanceId) throw new HookHttpRequestError(401, "Hook session identity is required.");
+			const payload = parseJsonObject((await readBoundedBody(request, PI_USAGE_MAX_BODY_BYTES)).trim());
+			const observation = piUsageObservationSchema.safeParse(payload);
+			if (!observation.success) throw new HookHttpRequestError(400, "Invalid Pi usage payload.");
+			return {
+				event: "pi-usage",
+				identity: { ...identity, sessionInstanceId: identity.sessionInstanceId },
+				observation: observation.data,
+			};
+		}
+		const payload = parseJsonObject((await readBoundedBody(request, HOOK_HTTP_MAX_BODY_BYTES)).trim());
 		const ingestRequest = runtimeHookIngestRequestSchema.safeParse(
 			buildHookIngestRequest({
 				event: query.event,
@@ -173,32 +194,40 @@ export function createHookHttpEndpoint(deps: HookHttpEndpointDependencies): Hook
 			}),
 		);
 		if (!ingestRequest.success) throw new HookHttpRequestError(400, "Invalid hook payload.");
-		return ingestRequest.data;
+		return { event: "activity", request: ingestRequest.data };
 	};
 
 	return {
 		channel,
 		handle: async (request, response, url) => {
 			if (url.pathname !== HOOK_HTTP_NOTIFY_PATH) return false;
-			let ingestRequest: RuntimeHookIngestRequest;
+			let admitted: AdmittedHook;
 			try {
-				ingestRequest = await admit(request, url);
+				admitted = await admit(request, url);
 			} catch (error) {
 				if (error instanceof HookHttpRequestError) reject(response, error.status, error.message);
 				else reject(response, 400, "Invalid hook request.");
 				return true;
 			}
-			if (inFlight >= maxInFlight) {
-				reject(response, 503, "Hook delivery is saturated.");
-				return true;
+			if (admitted.event === "pi-usage") {
+				try {
+					deps.observePiUsage?.(admitted.identity, admitted.observation);
+				} catch {
+					// Usage is replaceable: the next heartbeat supplies another snapshot.
+				}
+			} else {
+				if (inFlight >= maxInFlight) {
+					reject(response, 503, "Hook delivery is saturated.");
+					return true;
+				}
+				inFlight += 1;
+				void deps
+					.ingest(admitted.request)
+					.catch(() => undefined)
+					.finally(() => {
+						inFlight -= 1;
+					});
 			}
-			inFlight += 1;
-			void deps
-				.ingest(ingestRequest)
-				.catch(() => undefined)
-				.finally(() => {
-					inFlight -= 1;
-				});
 			response.writeHead(204, { "Cache-Control": "no-store" });
 			response.end();
 			return true;

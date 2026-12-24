@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { buildHookIngestRequest } from "../../../src/commands/hook-metadata";
 import type { RuntimeHookIngestRequest, RuntimeHookIngestResponse } from "../../../src/core";
+import type { PiUsageObservation } from "../../../src/core/api/task-usage";
 import {
 	getQuarterdeckRuntimeHost,
 	getQuarterdeckRuntimePort,
@@ -25,6 +26,7 @@ import {
 	type HookHttpLaunch,
 	setActiveHookHttpChannel,
 } from "../../../src/terminal/hook-http-channel";
+import type { PiUsageIdentity } from "../../../src/usage/pi-usage-store";
 
 interface HttpResult {
 	status: number;
@@ -66,6 +68,7 @@ describe("hook HTTP endpoint", () => {
 	let endpoint: HookHttpEndpoint;
 	let ingest: ReturnType<typeof vi.fn<(request: RuntimeHookIngestRequest) => Promise<RuntimeHookIngestResponse>>>;
 	let simulatedRemoteAddress: string | null;
+	const observePiUsage = vi.fn<(identity: PiUsageIdentity, observation: PiUsageObservation) => void>();
 
 	function launchHeaders(context = identity): Record<string, string> {
 		const launch = endpoint.channel.prepareLaunch(context);
@@ -106,11 +109,14 @@ describe("hook HTTP endpoint", () => {
 	}
 
 	const notifyPath = "/api/hooks/notify?event=activity&source=claude";
+	const piUsagePath = "/api/hooks/notify?event=pi-usage";
+	const piUsage = { sequence: 3, context: { tokens: 40, window: 200 }, tokens: { input: 33, output: 7 } };
 
 	beforeEach(async () => {
 		simulatedRemoteAddress = null;
 		ingest = vi.fn(async () => ({ ok: true }));
-		endpoint = createHookHttpEndpoint({ ingest });
+		observePiUsage.mockReset();
+		endpoint = createHookHttpEndpoint({ ingest, observePiUsage });
 		server = createServer((req, res) => {
 			if (simulatedRemoteAddress) {
 				Object.defineProperty(req.socket, "remoteAddress", { value: simulatedRemoteAddress, configurable: true });
@@ -167,6 +173,66 @@ describe("hook HTTP endpoint", () => {
 			providerAgentId: "agent-7",
 		});
 		expect(received?.delivery?.id).toMatch(/^[0-9a-f-]{36}$/);
+	});
+
+	it("dispatches numeric Pi usage and explicit invalidation without invoking lifecycle ingest", async () => {
+		for (const observation of [piUsage, { sequence: 4, context: null, tokens: null }]) {
+			const response = await send(piUsagePath, { headers: launchHeaders(), body: JSON.stringify(observation) });
+			expect(response.status).toBe(204);
+			expect(response.body).toBe("");
+			expect(observePiUsage).toHaveBeenLastCalledWith(identity, observation);
+		}
+		expect(observePiUsage).toHaveBeenCalledTimes(2);
+		expect(ingest).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{ ...piUsage, text: "unexpected" },
+		{ ...piUsage, tokens: { ...piUsage.tokens, cacheRead: 100 } },
+		{ ...piUsage, context: { ...piUsage.context, tokens: "40" } },
+		{ ...piUsage, sequence: 0 },
+		{ ...piUsage, sequence: Number.MAX_SAFE_INTEGER + 1 },
+		{ ...piUsage, tokens: { input: 0, output: -1 } },
+		{ ...piUsage, context: { tokens: 3, window: 0 } },
+	])("rejects malformed Pi usage without forwarding it (%j)", async (observation) => {
+		const response = await send(piUsagePath, { headers: launchHeaders(), body: JSON.stringify(observation) });
+		expect(response.status).toBe(400);
+		expect(observePiUsage).not.toHaveBeenCalled();
+		expect(ingest).not.toHaveBeenCalled();
+	});
+
+	it("requires a credential for the exact nonempty Pi launch identity", async () => {
+		const { "x-quarterdeck-hook-session-instance-id": _launch, ...headers } = launchHeaders();
+		const body = JSON.stringify(piUsage);
+		const notLaunchScoped = await send(piUsagePath, {
+			headers: {
+				...headers,
+				"x-quarterdeck-hook-token": endpoint.channel.mintCredential({ ...identity, sessionInstanceId: null }),
+			},
+			body,
+		});
+		const wrongLaunch = await send(piUsagePath, {
+			headers: { ...launchHeaders(), "x-quarterdeck-hook-session-instance-id": "replacement" },
+			body,
+		});
+		expect(notLaunchScoped.status).toBe(401);
+		expect(wrongLaunch.status).toBe(401);
+		expect(observePiUsage).not.toHaveBeenCalled();
+		expect(ingest).not.toHaveBeenCalled();
+	});
+
+	it("rejects browser-originated or oversized Pi usage payloads", async () => {
+		const headers = launchHeaders();
+		const payload = JSON.stringify(piUsage);
+		const browser = await send(piUsagePath, { headers: { ...headers, origin }, body: payload });
+		const oversized = `${payload}${" ".repeat(1_024)}`;
+		const large = await send(piUsagePath, {
+			headers: { ...headers, "content-length": String(Buffer.byteLength(oversized)) },
+			body: oversized,
+		});
+		expect(browser.status).toBe(403);
+		expect(large.status).toBe(413);
+		expect(observePiUsage).not.toHaveBeenCalled();
 	});
 
 	it("responds without waiting for ingest to finish", async () => {

@@ -9,6 +9,15 @@ interface HoveredLink {
 	confirmNavigation: boolean;
 }
 
+function isWebUrl(uri: string): boolean {
+	try {
+		const { protocol } = new URL(uri);
+		return protocol === "http:" || protocol === "https:";
+	} catch {
+		return false;
+	}
+}
+
 /** Own recognized web-link clicks before fullscreen providers receive the same mouse gesture. */
 export function configureTerminalLinks(
 	terminal: Terminal,
@@ -22,6 +31,8 @@ export function configureTerminalLinks(
 	const document = host.ownerDocument;
 
 	function open(link: Pick<HoveredLink, "uri" | "confirmNavigation">): void {
+		// xterm can decorate Pi-owned OSC 8 links, but they must never reach the browser opener.
+		if (!isWebUrl(link.uri)) return;
 		if (
 			link.confirmNavigation &&
 			!window.confirm(`Do you want to navigate to ${link.uri}?\n\nWARNING: This link could potentially be dangerous`)
@@ -119,9 +130,18 @@ export function configureTerminalLinks(
 		}),
 	);
 	terminal.options.linkHandler = {
+		// xterm's OSC 8 decoration switch is all-or-nothing. Opt in only where
+		// Pi receives the click; Quarterdeck still opens only HTTP(S).
+		get allowNonHttpProtocols() {
+			return (
+				callbacks.getSessionAgentId() === "pi" &&
+				terminal.buffer.active.type === "alternate" &&
+				terminal.modes.mouseTrackingMode !== "none"
+			);
+		},
 		activate: (_event, uri) => activate(uri, true),
 		hover: (_event, uri, range) => {
-			hovered = { uri, range, confirmNavigation: true };
+			hovered = isWebUrl(uri) ? { uri, range, confirmNavigation: true } : null;
 		},
 		leave: () => {
 			hovered = null;

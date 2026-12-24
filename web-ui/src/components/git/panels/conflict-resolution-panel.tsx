@@ -1,6 +1,7 @@
 import { AlertTriangle, Check, CheckCircle, FileCheck, GitMerge, GitPullRequest, XCircle } from "lucide-react";
 import { useMemo } from "react";
 import { ReviewDocumentDiff } from "@/components/editor/review-document-diff";
+import { REPOSITORY_TREE_ROW_CLASS } from "@/components/git/repository-toolbar-styles";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import { Spinner } from "@/components/ui/spinner";
@@ -67,7 +68,7 @@ function ConflictDetailPane({
 	if (selectedPath === null) {
 		return (
 			<div className="flex flex-col flex-1 min-w-0 items-center justify-center">
-				<span className="text-[13px] text-text-tertiary">Select a file to view conflict details</span>
+				<span className="text-[13px] text-text-secondary">Select a file to view conflict details</span>
 			</div>
 		);
 	}
@@ -91,9 +92,9 @@ function ConflictDetailPane({
 		return (
 			<div className="flex flex-col flex-1 min-w-0 min-h-0">
 				{/* Header */}
-				<div className="flex items-center gap-2 px-3 py-1.5 border-b border-border bg-surface-1 shrink-0">
+				<div className="flex items-center gap-2 px-3 py-1.5 border-b border-border bg-chrome shrink-0">
 					<span className="text-[12px] text-text-secondary font-medium">Auto-merged changes</span>
-					<span className="text-[11px] text-text-tertiary">{selectedPath}</span>
+					<span className="text-[11px] text-text-secondary">{selectedPath}</span>
 				</div>
 				{/* Diff */}
 				<div className="flex-1 min-h-0 overflow-auto">
@@ -106,7 +107,7 @@ function ConflictDetailPane({
 					/>
 				</div>
 				{/* Accept button */}
-				<div className="flex items-center gap-2 px-3 py-2 border-t border-border bg-surface-1 shrink-0">
+				<div className="flex items-center gap-2 px-3 py-2 border-t border-border bg-chrome shrink-0">
 					{isReviewed ? (
 						<span className="flex items-center gap-1.5 text-[12px] text-status-green">
 							<CheckCircle size={14} /> Accepted
@@ -136,10 +137,10 @@ function ConflictDetailPane({
 				{isLoading ? (
 					<>
 						<Spinner size={20} />
-						<span className="text-[13px] text-text-tertiary">Loading conflict data...</span>
+						<span className="text-[13px] text-text-secondary">Loading conflict data...</span>
 					</>
 				) : (
-					<span className="text-[13px] text-text-tertiary">Conflict data unavailable for this file</span>
+					<span className="text-[13px] text-text-secondary">Conflict data unavailable for this file</span>
 				)}
 			</div>
 		);
@@ -238,7 +239,7 @@ export function ConflictResolutionPanel({
 	const autoMergedStartIndex = allFiles.findIndex((f) => f.section === "auto_merged");
 
 	return (
-		<div className="flex flex-col flex-1 min-h-0 min-w-0 bg-surface-0">
+		<div className="flex flex-col flex-1 min-h-0 min-w-0 bg-editor">
 			{/* Banner */}
 			<div className="flex items-center gap-2 px-3 py-2 bg-status-orange/10 border-l-2 border-status-orange shrink-0">
 				<OperationIcon size={16} className="text-status-orange shrink-0" />
@@ -248,25 +249,25 @@ export function ConflictResolutionPanel({
 			{/* Content area */}
 			<div className="flex flex-1 min-h-0">
 				{/* Left pane — file list */}
-				<div className="flex flex-col w-[250px] shrink-0 border-r border-border overflow-y-auto overscroll-contain">
+				<div className="flex flex-col w-[min(40%,250px)] shrink-0 border-r border-border bg-tree overflow-y-auto overscroll-contain">
 					{allFiles.map((file, index) => {
 						const isSelected = file.path === selectedPath;
 						const showAutoMergedHeader = index === autoMergedStartIndex && autoMergedStartIndex > 0;
 						return (
 							<div key={file.path}>
 								{showAutoMergedHeader && (
-									<div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-text-tertiary border-t border-border mt-1">
+									<div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-text-secondary border-t border-border mt-1">
 										Auto-merged
 									</div>
 								)}
 								<button
 									type="button"
 									className={cn(
-										"flex items-center gap-2 w-full px-3 py-1.5 text-left text-[12px] cursor-pointer border-0",
-										"hover:bg-surface-3",
-										isSelected && "bg-surface-3",
-										!isSelected && "bg-transparent",
+										REPOSITORY_TREE_ROW_CLASS,
+										"relative cursor-pointer",
+										isSelected && "kb-selection-marker",
 									)}
+									aria-current={isSelected || undefined}
 									onClick={() => setSelectedPath(file.path)}
 								>
 									{file.section === "auto_merged" ? (
@@ -280,7 +281,7 @@ export function ConflictResolutionPanel({
 									) : (
 										<AlertTriangle size={14} className="text-status-orange shrink-0" />
 									)}
-									<span className="truncate text-text-primary" title={file.path}>
+									<span className="truncate" title={file.path}>
 										{getBasename(file.path)}
 									</span>
 								</button>
@@ -307,13 +308,13 @@ export function ConflictResolutionPanel({
 			{actionError && (
 				<div
 					role="alert"
-					className="px-3 py-2 border-t border-status-red/40 bg-status-red/10 text-[12px] text-status-red whitespace-pre-wrap break-words max-h-40 overflow-y-auto shrink-0"
+					className="px-3 py-2 border-t border-status-red/40 bg-status-red/10 text-[12px] text-readable-status-red whitespace-pre-wrap break-words max-h-40 overflow-y-auto shrink-0"
 				>
 					{actionError}
 				</div>
 			)}
 			{/* Action bar */}
-			<div className="flex items-center justify-between px-3 py-2 border-t border-border bg-surface-1 shrink-0">
+			<div className="flex items-center justify-between px-3 py-2 border-t border-border bg-chrome shrink-0">
 				<div className="text-[12px] text-text-secondary">
 					<div>{progressText}</div>
 					{autoMergedCount > 0 && <div>Reviewing auto-merged files is optional.</div>}
@@ -322,7 +323,7 @@ export function ConflictResolutionPanel({
 					<Button
 						variant="danger"
 						size="sm"
-						icon={<XCircle size={14} />}
+						icon={<XCircle size={14} className="text-status-red" />}
 						disabled={isMutating}
 						onClick={() => void abortResolution()}
 					>

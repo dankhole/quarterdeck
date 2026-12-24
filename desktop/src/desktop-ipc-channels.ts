@@ -1,6 +1,14 @@
 // Private, allowlisted preload channels. No renderer-provided channel names reach IPC.
 export const DESKTOP_COMPARE_OPEN_CHANNEL = "quarterdeck:desktop-open-compare:v1";
 export const DESKTOP_BOOTSTRAP_CHANNEL = "quarterdeck:desktop-bootstrap:v1";
+export const DESKTOP_WINDOW_FULLSCREEN_CHANNEL = "quarterdeck:desktop-window-fullscreen:v1";
+export const DESKTOP_CLASSIC_STYLE_CHANNEL = "quarterdeck:desktop-classic-style:v1";
+
+export interface DesktopWindowFullscreen {
+	documentId: string;
+	fullscreen: boolean;
+}
+
 export const DESKTOP_COMMAND_CHANNEL = "quarterdeck:desktop-command:v1";
 export const DESKTOP_PROJECT_OPEN_CHANNEL = "quarterdeck:desktop-project-open:v1";
 export const DESKTOP_PREFLIGHT_CHANNEL = "quarterdeck:desktop-preflight:v1";

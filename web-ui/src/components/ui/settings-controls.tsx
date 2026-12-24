@@ -26,28 +26,32 @@ export function SettingsSwitch({
 	const descriptionId = `${id}-description`;
 
 	return (
-		<div className={cn("settings-row", className)}>
-			<label htmlFor={id} className="flex items-start gap-3 cursor-pointer has-disabled:cursor-default">
-				<RadixSwitch.Root
-					id={id}
-					aria-labelledby={labelId}
-					aria-describedby={description != null ? descriptionId : undefined}
-					checked={checked}
-					disabled={disabled}
-					onCheckedChange={onCheckedChange}
-					className="relative mt-0.5 h-5 w-9 shrink-0 rounded-full bg-surface-4 data-[state=checked]:bg-accent cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-border-focus disabled:cursor-default disabled:opacity-40"
+		<div className={cn("flex min-w-0 items-center justify-between gap-4 border-b border-border py-3", className)}>
+			<div className="min-w-0">
+				<label
+					id={labelId}
+					htmlFor={id}
+					className={cn("block text-[13.5px] leading-5 text-text-primary", !disabled && "cursor-pointer")}
 				>
-					<RadixSwitch.Thumb className="block h-4 w-4 rounded-full bg-white shadow-sm transition-transform translate-x-0.5 data-[state=checked]:translate-x-[18px]" />
-				</RadixSwitch.Root>
-				<span id={labelId} className="min-w-0 text-sm font-medium leading-6 text-text-primary">
 					{label}
-				</span>
-			</label>
-			{description != null ? (
-				<p id={descriptionId} className="text-text-secondary text-sm leading-6 mt-1 mb-0 pl-12">
-					{description}
-				</p>
-			) : null}
+				</label>
+				{description != null ? (
+					<p id={descriptionId} className="m-0 text-xs leading-[18px] text-text-secondary">
+						{description}
+					</p>
+				) : null}
+			</div>
+			<RadixSwitch.Root
+				id={id}
+				aria-labelledby={labelId}
+				aria-describedby={description != null ? descriptionId : undefined}
+				checked={checked}
+				disabled={disabled}
+				onCheckedChange={onCheckedChange}
+				className="relative h-[18px] w-8 shrink-0 cursor-pointer rounded-full bg-surface-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus disabled:cursor-default disabled:opacity-40 data-[state=checked]:bg-action-primary"
+			>
+				<RadixSwitch.Thumb className="block size-3.5 translate-x-0.5 rounded-full bg-text-secondary transition-transform data-[state=checked]:translate-x-4 data-[state=checked]:bg-accent-foreground" />
+			</RadixSwitch.Root>
 		</div>
 	);
 }
@@ -77,7 +81,7 @@ export function SettingsCheckbox({
 			)}
 		>
 			<RadixCheckbox.Indicator>
-				<Check size={12} className="text-white" />
+				<Check size={12} className="text-accent-foreground" />
 			</RadixCheckbox.Indicator>
 		</RadixCheckbox.Root>
 	);
@@ -86,6 +90,7 @@ export function SettingsCheckbox({
 export function NumericSettingsInput({
 	id,
 	label,
+	description,
 	value,
 	onChange,
 	disabled,
@@ -94,6 +99,7 @@ export function NumericSettingsInput({
 }: {
 	id: string;
 	label: string;
+	description?: string;
 	value: number;
 	onChange: (v: number) => void;
 	disabled: boolean;
@@ -120,13 +126,21 @@ export function NumericSettingsInput({
 	};
 
 	return (
-		<div className="flex flex-wrap items-center justify-between gap-3">
-			<label htmlFor={id} className="text-text-primary text-sm font-medium">
-				{label}
-			</label>
+		<div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border py-3">
+			<div className="min-w-0">
+				<label htmlFor={id} className="block text-[13.5px] leading-5 text-text-primary">
+					{label}
+				</label>
+				{description ? (
+					<p id={`${id}-description`} className="m-0 text-xs leading-[18px] text-text-secondary">
+						{description}
+					</p>
+				) : null}
+			</div>
 			<input
 				ref={inputRef}
 				id={id}
+				aria-describedby={description ? `${id}-description` : undefined}
 				type="text"
 				inputMode="numeric"
 				value={draft}
@@ -139,7 +153,7 @@ export function NumericSettingsInput({
 					}
 				}}
 				disabled={disabled}
-				className="h-7 w-14 rounded-md border border-border bg-surface-2 px-2 text-xs text-text-primary text-right tabular-nums focus:border-border-focus focus:outline-none disabled:opacity-40"
+				className="h-[30px] w-20 rounded-md border border-border-bright bg-surface-0 px-[9px] text-[13px] text-text-primary tabular-nums focus-visible:outline-2 focus-visible:outline-border-focus disabled:opacity-40"
 			/>
 		</div>
 	);

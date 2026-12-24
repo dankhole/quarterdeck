@@ -11,8 +11,11 @@ import type { ReactiveCardState, StableCardActions } from "@/state/card-actions-
 import { getTerminalController } from "@/terminal/terminal-controller-registry";
 import { getTerminalPrewarmPolicy } from "@/terminal/terminal-prewarm-policy";
 import { createIdleTaskSession } from "@/utils/app-utils";
+import type { TaskNavigationSource } from "./task-navigation";
+import type { TaskNavigationStore } from "./task-navigation-store";
 
 interface UseAppActionModelsInput {
+	taskNavigation: TaskNavigationStore;
 	projectNavigation: ProjectNavigationContextValue;
 	projectNotifications: ProjectNotificationContextValue;
 	projectRuntime: ProjectRuntimeContextValue;
@@ -25,15 +28,17 @@ export interface UseAppActionModelsResult {
 	stableCardActions: StableCardActions;
 	reactiveCardState: ReactiveCardState;
 	handleMainViewChange: (view: MainViewId) => void;
-	handleCardSelectWithFocus: (taskId: string) => void;
+	handleCardSelectWithFocus: (taskId: string, source?: "task-navigation") => void;
 	handleCardDoubleClick: (taskId: string) => void;
+	handleOpenTaskTerminal: (taskId: string, source?: TaskNavigationSource) => void;
 	handleBack: () => void;
 	projectsBadgeColor: "orange" | undefined;
-	boardBadgeColor: "orange" | undefined;
+	tasksBadgeColor: "orange" | undefined;
 	detailSession: ReturnType<typeof createIdleTaskSession> | null;
 }
 
 export function useAppActionModels({
+	taskNavigation,
 	projectNavigation,
 	projectNotifications,
 	projectRuntime,
@@ -42,6 +47,7 @@ export function useAppActionModels({
 	interactions,
 }: UseAppActionModelsInput): UseAppActionModelsResult {
 	const isProjectUnavailable = projectNavigation.currentProjectAvailability?.status === "unavailable";
+	const currentProjectId = projectNavigation.currentProjectId;
 	const terminalPrewarmPolicy = getTerminalPrewarmPolicy();
 	const handleTerminalWarmup = useCallback(
 		(taskId: string) => {
@@ -74,31 +80,57 @@ export function useAppActionModels({
 
 	const handleMainViewChange = useCallback(
 		(view: MainViewId) => {
-			if (isProjectUnavailable && view !== "home") return;
-			navigation.setMainView(view, { setSelectedTaskId: board.setSelectedTaskId });
+			if (isProjectUnavailable && view !== "board") return;
+			navigation.setMainView(view, { setSelectedTaskId: board.setSelectedTaskId, showProjects: view === "board" });
 		},
 		[board.setSelectedTaskId, isProjectUnavailable, navigation.setMainView],
 	);
 
+	const opensTasks = navigation.mainView === "board";
+	const handleOpenTaskTerminal = useCallback(
+		(taskId: string, source?: TaskNavigationSource) => {
+			if (isProjectUnavailable) return;
+			navigation.closeGitHistory();
+			const fromAllTasks = source === "all-tasks";
+			navigation.setMainView("terminal", { showTasks: !fromAllTasks && (opensTasks || source !== undefined) });
+			// New viewers focus on attachment. A reselected chat already has a mounted viewer.
+			if (currentProjectId)
+				requestAnimationFrame(() => getTerminalController(taskId, { projectId: currentProjectId })?.focus?.());
+		},
+		[currentProjectId, isProjectUnavailable, navigation.closeGitHistory, navigation.setMainView, opensTasks],
+	);
+
 	const handleCardSelectWithFocus = useCallback(
-		(taskId: string) => {
+		(taskId: string, source?: "task-navigation") => {
+			if (source !== "task-navigation") taskNavigation.cancel();
 			if (isProjectUnavailable) return;
 			interactions.handleCardSelect(taskId);
-			if (navigation.mainView === "terminal") {
+			if (source === "task-navigation") return;
+			// A new selection auto-couples in the layout hook; reselecting the same task does not.
+			if (opensTasks && board.selectedTaskId === taskId) handleOpenTaskTerminal(taskId);
+			else if (opensTasks || navigation.mainView === "terminal") {
 				requestAnimationFrame(() => getTerminalController(taskId)?.focus?.());
 			}
 		},
-		[isProjectUnavailable, navigation.mainView, interactions.handleCardSelect],
+		[
+			isProjectUnavailable,
+			navigation.mainView,
+			interactions.handleCardSelect,
+			handleOpenTaskTerminal,
+			opensTasks,
+			board.selectedTaskId,
+			taskNavigation,
+		],
 	);
 
 	const handleCardDoubleClick = useCallback(
 		(taskId: string) => {
+			taskNavigation.cancel();
 			if (isProjectUnavailable) return;
 			interactions.handleCardSelect(taskId);
-			navigation.setMainView("terminal", { setSelectedTaskId: board.setSelectedTaskId });
-			requestAnimationFrame(() => getTerminalController(taskId)?.focus?.());
+			handleOpenTaskTerminal(taskId);
 		},
-		[board.setSelectedTaskId, isProjectUnavailable, navigation.setMainView, interactions.handleCardSelect],
+		[isProjectUnavailable, interactions.handleCardSelect, handleOpenTaskTerminal, taskNavigation],
 	);
 
 	const stableCardActions = useMemo<StableCardActions>(
@@ -145,15 +177,16 @@ export function useAppActionModels({
 		[projectNotifications.otherProjectsHaveNeedsInput],
 	);
 
-	const boardBadgeColor: "orange" | undefined = useMemo(
+	const tasksBadgeColor: "orange" | undefined = useMemo(
 		() => (projectNotifications.currentProjectHasNeedsInput ? "orange" : undefined),
 		[projectNotifications.currentProjectHasNeedsInput],
 	);
 
 	const handleBack = useCallback(() => {
+		taskNavigation.cancel();
 		board.setSelectedTaskId(null);
 		navigation.closeGitHistory();
-	}, [board.setSelectedTaskId, navigation.closeGitHistory]);
+	}, [taskNavigation, board.setSelectedTaskId, navigation.closeGitHistory]);
 
 	const detailSession = board.selectedCard
 		? (board.sessions[board.selectedCard.card.id] ?? createIdleTaskSession(board.selectedCard.card.id))
@@ -165,9 +198,10 @@ export function useAppActionModels({
 		handleMainViewChange,
 		handleCardSelectWithFocus,
 		handleCardDoubleClick,
+		handleOpenTaskTerminal,
 		handleBack,
 		projectsBadgeColor,
-		boardBadgeColor,
+		tasksBadgeColor,
 		detailSession,
 	};
 }

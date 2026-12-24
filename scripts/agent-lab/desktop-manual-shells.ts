@@ -14,10 +14,12 @@ import {
 	assertDesktopManualShellPreserved,
 	type DesktopManualShellIdentity,
 	type DesktopManualShellSnapshot,
+	matchesRetiringManualShell,
 	requireDesktopManualShell,
 	waitForDesktopManualShellRetirement,
 } from "./desktop-manual-shell-evidence";
 import { listDesktopProcesses, sameDesktopProcess } from "./desktop-processes";
+import { shellTerminalRegion } from "./desktop-terminal-locators";
 import type { DesktopLabProcess } from "./desktop-types";
 import { DesktopProcessEvidenceSchema } from "./desktop-types";
 import { writeJsonAtomic } from "./paths";
@@ -182,7 +184,8 @@ async function writeShellProof(
 ) {
 	const marker = `${label}-${randomUUID()}`;
 	const path = join(driver.fixture.config.tempRoot, `${marker}.txt`);
-	const input = page.locator("textarea.xterm-helper-textarea:visible");
+	const surface = identity.taskId.startsWith(RUNTIME_DETAIL_TERMINAL_TASK_PREFIX) ? "detail" : "home";
+	const input = shellTerminalRegion(page, surface).getByRole("textbox", { name: "Terminal input", exact: true });
 	await input.waitFor({ state: "visible" });
 	await input.focus();
 	const windows = process.platform === "win32";
@@ -339,7 +342,7 @@ export async function exerciseDesktopManualShells(page: Page, driver: DesktopLab
 		}
 		let trackedProcess: DesktopLabProcess | null = null;
 		let lastObservation: DesktopManualShellSnapshot | null = null;
-		const capture = () =>
+		const capture = (retiring = false) =>
 			withDesktopDeadline(
 				(async (): Promise<DesktopManualShellSnapshot> => {
 					const currentOwner = await readOwner(page, driver, nonce);
@@ -348,9 +351,10 @@ export async function exerciseDesktopManualShells(page: Page, driver: DesktopLab
 					const processes = await listDesktopProcesses();
 					// A cleared runtime PID is not proof of process exit. Keep observing the
 					// original exact identity after the summary disappears from live state.
+					const matchesTrackedProcess = retiring ? matchesRetiringManualShell : sameDesktopProcess;
 					const process =
 						processes.find((entry) => entry.pid === shell.session?.pid) ??
-						processes.find((entry) => trackedProcess !== null && sameDesktopProcess(entry, trackedProcess)) ??
+						processes.find((entry) => trackedProcess !== null && matchesTrackedProcess(trackedProcess, entry)) ??
 						null;
 					if (process && process.parentPid !== owner.helper.pid)
 						throw new Error("Manual shell process is not the isolated helper's direct child.");
@@ -360,9 +364,12 @@ export async function exerciseDesktopManualShells(page: Page, driver: DesktopLab
 				"Manual shell observation",
 				6_000,
 			);
+		const shellTerminal = shellTerminalRegion(page, surface);
 		const open = async () => {
 			await page.getByRole("button", { name: "Open terminal", exact: true }).click();
-			await page.locator("textarea.xterm-helper-textarea:visible").waitFor({ state: "visible" });
+			await shellTerminal
+				.getByRole("textbox", { name: "Terminal input", exact: true })
+				.waitFor({ state: "visible" });
 			let live: DesktopManualShellIdentity | null = null;
 			const deadline = Date.now() + 15_000;
 			while (Date.now() < deadline) {
@@ -415,7 +422,7 @@ export async function exerciseDesktopManualShells(page: Page, driver: DesktopLab
 		// The panel header follows the top-bar toggle, which also hides the shell.
 		await page.getByRole("button", { name: "Hide shell", exact: true }).last().click();
 		await page.getByRole("button", { name: "Open terminal", exact: true }).waitFor({ state: "visible" });
-		await page.locator("textarea.xterm-helper-textarea").waitFor({ state: "detached" });
+		await shellTerminal.locator("textarea.xterm-helper-textarea").waitFor({ state: "detached" });
 		const hidden = await capture();
 		assertDesktopManualShellProcessPreserved(beforeHide, hidden);
 		if (hidden.dedicatedSlotIds.length !== 0 || hidden.helperTextareas !== 0 || hidden.parkedTextareas !== 0)
@@ -432,9 +439,19 @@ export async function exerciseDesktopManualShells(page: Page, driver: DesktopLab
 			await page.getByRole("button", { name: "Terminate shell", exact: true }).click();
 			await page.getByRole("button", { name: "Open terminal", exact: true }).waitFor({ state: "visible" });
 			const retired = await waitForDesktopManualShellRetirement(live, {
-				capture,
+				capture: () => capture(true),
 				now: Date.now,
 				wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+			}).catch(async (error: unknown) => {
+				await writeJsonAtomic(
+					join(driver.fixture.manifest.artifactDir, `manual-${surface}-retirement-failure.json`),
+					{
+						cycle: cycle + 1,
+						before: live,
+						observation: lastObservation,
+					},
+				);
+				throw error;
 			});
 			closes.push({
 				identity: publicIdentity(live),

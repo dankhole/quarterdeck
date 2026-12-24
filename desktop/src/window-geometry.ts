@@ -1,5 +1,8 @@
 import type { Rectangle } from "electron";
 
+// Native resize and restore limits, not the main-window design targets in docs/conventions/ui-layout.md.
+export const MIN_WINDOW_BOUNDS = { width: 760, height: 540 } as const;
+
 export interface DesktopWindowState {
 	version: 1;
 	bounds: Rectangle;
@@ -42,8 +45,8 @@ export function clampWindowBounds(saved: Rectangle, workAreas: readonly Rectangl
 		(best, candidate) => (intersectionArea(saved, candidate) > intersectionArea(saved, best) ? candidate : best),
 		primary,
 	);
-	const width = Math.min(display.width, Math.max(760, saved.width));
-	const height = Math.min(display.height, Math.max(540, saved.height));
+	const width = Math.min(display.width, Math.max(MIN_WINDOW_BOUNDS.width, saved.width));
+	const height = Math.min(display.height, Math.max(MIN_WINDOW_BOUNDS.height, saved.height));
 	return {
 		x: Math.max(display.x, Math.min(saved.x, display.x + display.width - width)),
 		y: Math.max(display.y, Math.min(saved.y, display.y + display.height - height)),

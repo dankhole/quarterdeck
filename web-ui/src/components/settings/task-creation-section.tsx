@@ -100,7 +100,7 @@ export function TaskCreationSection({
 			</fieldset>
 
 			<section aria-labelledby={`${id}-setup-heading`} className="settings-group">
-				<h3 id={`${id}-setup-heading`} className="mt-0 mb-1 text-base font-semibold text-text-primary">
+				<h3 id={`${id}-setup-heading`} className="mt-0 mb-1 kb-meta-text text-[13px] font-semibold">
 					Worktree setup
 				</h3>
 				{folderOnly ? (
@@ -135,7 +135,7 @@ export function TaskCreationSection({
 					rows={4}
 					spellCheck={false}
 					placeholder="npm ci"
-					className="w-full rounded-md border border-border bg-surface-2 px-3 py-2 font-mono text-sm leading-6 text-text-primary focus:border-border-focus focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-border-focus disabled:opacity-40"
+					className="w-full rounded-md border border-border bg-field kb-search-code kb-meta-placeholder px-3 py-2 font-mono text-sm leading-6 text-text-primary focus:border-border-focus focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-border-focus disabled:opacity-40"
 				/>
 				<details className="mt-3 text-sm leading-6 text-text-secondary">
 					<summary className="cursor-pointer text-text-primary">How worktree setup runs</summary>

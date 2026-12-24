@@ -15,6 +15,7 @@ function operationLabel(command: string, firstArgument: string | undefined): str
 			return "app metadata inspection";
 		case "/usr/bin/lipo":
 			return "native architecture inspection";
+		case "/bin/cp":
 		case "/usr/bin/ditto":
 			return "app copy";
 		case "/usr/bin/hdiutil":

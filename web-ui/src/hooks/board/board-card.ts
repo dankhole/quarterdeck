@@ -2,7 +2,6 @@ import { deriveTaskIndicatorState, hasTaskSessionEvidence, sessionSummaryMatches
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
 import type { BoardCard, BoardColumnId, ReviewTaskWorktreeSnapshot } from "@/types";
 import { shortenBranchName } from "@/utils/board-card-display";
-import { describeSessionState, getSessionStatusBadgeStyle, getSessionStatusTooltip } from "@/utils/session-status";
 import { getTaskAgentDisplayLabel, getTaskAgentShortLabel } from "@/utils/task-agent-display";
 import { resolveDetachedTaskWorktreeDisplay } from "@/utils/task-base-ref-display";
 import { resolveTaskIdentity } from "@/utils/task-identity";
@@ -50,10 +49,6 @@ export function resolveBoardCardViewModel({
 		(currentSummary?.state === "running" || currentSummary?.state === "awaiting_review") &&
 		taskIdentity.isSessionLaunchDiverged;
 	const displayTitle = card.title || truncateTaskPromptLabel(card.prompt);
-	const statusLabel = currentSummary ? describeSessionState(currentSummary) : null;
-	const statusTagStyle = currentSummary ? getSessionStatusBadgeStyle(currentSummary) : null;
-	const statusTooltip = currentSummary ? getSessionStatusTooltip(currentSummary) : null;
-	const showStatusBadge = Boolean(statusLabel && statusTagStyle && !isTrashCard);
 	const isSessionDead = isBoardCardSessionDead(currentSummary);
 	const isSessionRestartable =
 		!isTrashCard &&
@@ -61,7 +56,6 @@ export function resolveBoardCardViewModel({
 		isSessionDead &&
 		isRestartDelayElapsed &&
 		hasRestartSessionHandler;
-	const statusMarker = columnId === "in_progress" ? (isSessionRestartable ? "restart" : "spinner") : null;
 	const showProjectStatus = taskIdentity.assignedPath !== null || taskIdentity.displayBranchLabel !== null;
 	const detachedWorktreeDisplay = resolveDetachedTaskWorktreeDisplay({
 		isDetached: taskIdentity.assignedIsDetached,
@@ -70,19 +64,11 @@ export function resolveBoardCardViewModel({
 		headCommit: taskIdentity.assignedHeadCommit,
 	});
 	const reviewBranchLabel =
-		detachedWorktreeDisplay?.label ??
+		(detachedWorktreeDisplay ? `from ${detachedWorktreeDisplay.baseRef}` : null) ??
 		(taskIdentity.displayBranchLabel ? shortenBranchName(taskIdentity.displayBranchLabel) : null);
 	const reviewBranchTooltip = detachedWorktreeDisplay
 		? detachedWorktreeDisplay.tooltip
 		: (taskIdentity.assignedBranch ?? reviewBranchLabel);
-	const reviewChangeSummary =
-		reviewWorktreeSnapshot?.changedFiles == null
-			? null
-			: {
-					filesLabel: `${reviewWorktreeSnapshot.changedFiles} ${reviewWorktreeSnapshot.changedFiles === 1 ? "file" : "files"}`,
-					additions: reviewWorktreeSnapshot.additions ?? 0,
-					deletions: reviewWorktreeSnapshot.deletions ?? 0,
-				};
 	const showUncommittedChangesIndicator =
 		showProjectStatus && !isTrashCard && (reviewWorktreeSnapshot?.changedFiles ?? 0) > 0;
 	const effectiveAgentId = currentSummary?.agentId ?? card.agentId ?? null;
@@ -101,18 +87,12 @@ export function resolveBoardCardViewModel({
 		isSharedCheckout,
 		isSessionPathDiverged,
 		displayTitle,
-		statusLabel,
-		statusTagStyle,
-		statusTooltip,
-		showStatusBadge,
 		isSessionDead,
 		isSessionRestartable,
-		statusMarker,
 		showProjectStatus,
 		reviewBranchLabel,
 		reviewBranchTooltip,
 		showDetachedWorktreeHint: detachedWorktreeDisplay !== null,
-		reviewChangeSummary,
 		showUncommittedChangesIndicator,
 		agentBadge,
 	};

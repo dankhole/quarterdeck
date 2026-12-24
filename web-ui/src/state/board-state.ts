@@ -1,12 +1,9 @@
-import type { DropResult } from "@hello-pangea/dnd";
 import { createShortTaskId } from "@runtime-task-id";
 import * as runtimeTaskState from "@runtime-task-state";
 
 import { createInitialBoardData } from "@/data/board-data";
 import type { RuntimeAgentId } from "@/runtime/types";
 import { parsePersistedBoardCard, parsePersistedBoardPayload } from "@/state/board-state-parser";
-import { isAllowedCrossColumnCardMove, type ProgrammaticCardMoveInFlight } from "@/state/drag-rules";
-import { sortColumnCards } from "@/state/sort-column-cards";
 import type { BoardCard, BoardColumn, BoardColumnId, BoardData, CardSelection, TaskImage } from "@/types";
 import { arePathIdentitiesEqual } from "@/utils/path-identity";
 
@@ -20,28 +17,6 @@ export interface TaskDraft {
 	claudeOptions?: BoardCard["claudeOptions"];
 	useWorktree?: boolean;
 	branchName?: string;
-}
-
-export interface TaskMoveEvent {
-	taskId: string;
-	fromColumnId: BoardColumnId;
-	toColumnId: BoardColumnId;
-}
-
-function reorder<T>(list: T[], startIndex: number, endIndex: number): T[] {
-	const result = Array.from(list);
-	const [removed] = result.splice(startIndex, 1);
-	if (removed !== undefined) {
-		result.splice(endIndex, 0, removed);
-	}
-	return result;
-}
-
-function updateTaskTimestamp(task: BoardCard): BoardCard {
-	return {
-		...task,
-		updatedAt: Date.now(),
-	};
 }
 
 function withUpdatedColumns(board: BoardData, columns: BoardColumn[]): BoardData {
@@ -170,87 +145,6 @@ export function addTaskToColumnWithResult(
 	};
 }
 
-export function applyDragResult(
-	board: BoardData,
-	result: DropResult,
-	options?: { programmaticCardMoveInFlight?: ProgrammaticCardMoveInFlight | null },
-): { board: BoardData; moveEvent?: TaskMoveEvent } {
-	const { source, destination, type } = result;
-
-	if (!destination) {
-		return { board };
-	}
-
-	if (source.droppableId === destination.droppableId && source.index === destination.index) {
-		return { board };
-	}
-
-	if (type === "COLUMN") {
-		return { board };
-	}
-
-	const sourceColumnIndex = board.columns.findIndex((column) => column.id === source.droppableId);
-	const destinationColumnIndex = board.columns.findIndex((column) => column.id === destination.droppableId);
-	const sourceColumn = board.columns[sourceColumnIndex];
-	const destinationColumn = board.columns[destinationColumnIndex];
-
-	if (!sourceColumn || !destinationColumn) {
-		return { board };
-	}
-
-	if (sourceColumn.id === destinationColumn.id) {
-		if (sourceColumn.id === "trash") return { board };
-		const displayedCards = sortColumnCards(sourceColumn.cards, sourceColumn.id);
-		const from = displayedCards.findIndex((card) => card.id === result.draggableId);
-		if (from < 0 || from === destination.index) return { board };
-		const movedCards = reorder(displayedCards, from, destination.index);
-		const columns = Array.from(board.columns);
-		columns[sourceColumnIndex] = {
-			...sourceColumn,
-			cards: movedCards,
-		};
-		return { board: withUpdatedColumns(board, columns) };
-	}
-
-	if (!isAllowedCrossColumnCardMove(sourceColumn.id, destinationColumn.id)) {
-		return { board };
-	}
-
-	const sourceCards = Array.from(sourceColumn.cards);
-	const cardIndex = sourceCards.findIndex((card) => card.id === result.draggableId);
-	if (cardIndex === -1) {
-		return { board };
-	}
-	const movedCard = sourceCards.splice(cardIndex, 1)[0];
-	if (!movedCard) {
-		return { board };
-	}
-
-	const destinationCards = sortColumnCards(destinationColumn.cards, destinationColumn.id);
-	// Restore is a lifecycle transition, not ordering within Review. Match the
-	// runtime's top insertion regardless of where the card crossed the boundary.
-	const insertAtTop = sourceColumn.id === "trash" || options?.programmaticCardMoveInFlight?.insertAtTop;
-	destinationCards.splice(insertAtTop ? 0 : destination.index, 0, updateTaskTimestamp(movedCard));
-
-	const columns = Array.from(board.columns);
-	columns[sourceColumnIndex] = {
-		...sourceColumn,
-		cards: sourceCards,
-	};
-	columns[destinationColumnIndex] = {
-		...destinationColumn,
-		cards: destinationCards,
-	};
-
-	return {
-		board: withUpdatedColumns(board, columns),
-		moveEvent: {
-			taskId: movedCard.id,
-			fromColumnId: sourceColumn.id,
-			toColumnId: destinationColumn.id,
-		},
-	};
-}
 export function moveTaskToColumn(
 	board: BoardData,
 	taskId: string,
@@ -439,8 +333,4 @@ export function toggleTaskPinned(board: BoardData, taskId: string): { board: Boa
 		}),
 	);
 	return { board: updated.board, toggled: updated.updated };
-}
-
-export function getTaskColumnId(board: BoardData, taskId: string): BoardColumnId | null {
-	return runtimeTaskState.getTaskColumnId(board, taskId);
 }

@@ -601,6 +601,29 @@ describe("state streaming integration", { concurrent: false }, () => {
 				},
 			});
 
+			// Publication may coalesce pending revisions. Observe Review before Start moves the card.
+			const savedReviewStateMessage = (await stream.waitForMessage(
+				(message): message is RuntimeStateStreamProjectStateMessage =>
+					message.type === "project_state_updated" &&
+					message.projectId === projectId &&
+					message.projectState.board.columns.some(
+						(column) => column.id === "review" && column.cards.some((card) => card.id === taskId),
+					),
+				10_000,
+			)) as RuntimeStateStreamProjectStateMessage;
+			await stream.waitForMessage(
+				(message): message is RuntimeStateStreamProjectsMessage =>
+					message.type === "projects_updated" &&
+					message.projects.some(
+						(project) =>
+							project.id === projectId &&
+							project.boardRevision >= savedReviewStateMessage.projectState.revision &&
+							project.taskCounts.in_progress === 0 &&
+							project.taskCounts.review === 1,
+					),
+				10_000,
+			);
+
 			const startTaskResponse = await requestJson<RuntimeTaskLifecycleResult>({
 				baseUrl: `http://127.0.0.1:${port}`,
 				headers: server.browserHeaders,
@@ -628,27 +651,16 @@ describe("state streaming integration", { concurrent: false }, () => {
 				})
 				.toMatchObject({ taskId, sessionInstanceId, historyPresent: true });
 
-			const savedReviewStateMessage = (await stream.waitForMessage(
+			const startedBoardMessage = (await stream.waitForMessage(
 				(message): message is RuntimeStateStreamProjectStateMessage =>
 					message.type === "project_state_updated" &&
 					message.projectId === projectId &&
+					message.projectState.revision > savedReviewStateMessage.projectState.revision &&
 					message.projectState.board.columns.some(
-						(column) => column.id === "review" && column.cards.some((card) => card.id === taskId),
+						(column) => column.id === "in_progress" && column.cards.some((card) => card.id === taskId),
 					),
 				10_000,
 			)) as RuntimeStateStreamProjectStateMessage;
-			await stream.waitForMessage(
-				(message): message is RuntimeStateStreamProjectsMessage =>
-					message.type === "projects_updated" &&
-					message.projects.some(
-						(project) =>
-							project.id === projectId &&
-							project.boardRevision >= savedReviewStateMessage.projectState.revision &&
-							project.taskCounts.in_progress === 0 &&
-							project.taskCounts.review === 1,
-					),
-				10_000,
-			);
 
 			const startWorkResponse = await requestJson<RuntimeHookIngestResponse>({
 				baseUrl: `http://127.0.0.1:${port}`,
@@ -674,16 +686,19 @@ describe("state streaming integration", { concurrent: false }, () => {
 			});
 			expect(startWorkResponse.status).toBe(200);
 			expect(startWorkResponse.payload.ok).toBe(true);
-			const confirmedRunningStateMessage = (await stream.waitForMessage(
-				(message): message is RuntimeStateStreamProjectStateMessage =>
-					message.type === "project_state_updated" &&
+			// Start already moved the card. Confirming work updates the session without another board revision.
+			await stream.waitForMessage(
+				(message) =>
+					message.type === "task_sessions_updated" &&
 					message.projectId === projectId &&
-					message.projectState.sessions[taskId]?.nativeWorkEvidence?.sessionInstanceId === sessionInstanceId &&
-					message.projectState.board.columns.some(
-						(column) => column.id === "in_progress" && column.cards.some((card) => card.id === taskId),
+					message.summaries.some(
+						(summary) =>
+							summary.taskId === taskId &&
+							summary.state === "running" &&
+							summary.nativeWorkEvidence?.sessionInstanceId === sessionInstanceId,
 					),
 				10_000,
-			)) as RuntimeStateStreamProjectStateMessage;
+			);
 
 			const permissionOccurredAt = Date.now();
 			const preToolUseResponse = await requestJson<RuntimeHookIngestResponse>({
@@ -770,7 +785,7 @@ describe("state streaming integration", { concurrent: false }, () => {
 				(message): message is RuntimeStateStreamProjectStateMessage =>
 					message.type === "project_state_updated" &&
 					message.projectId === projectId &&
-					message.projectState.revision > confirmedRunningStateMessage.projectState.revision &&
+					message.projectState.revision > startedBoardMessage.projectState.revision &&
 					message.projectState.board.columns.some(
 						(column) => column.id === "review" && column.cards.some((card) => card.id === taskId),
 					),

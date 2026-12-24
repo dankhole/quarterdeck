@@ -43,6 +43,7 @@ import {
 	resolveWindowsComSpec,
 	resolveWindowsPowerShellPath,
 } from "../../src/core";
+import { ensurePrivateDirectories } from "../../src/core/private-directory";
 import { buildQuarterdeckHookCommandLine } from "../../src/core/quarterdeck-command";
 import {
 	discoverAbandonedManagedProcesses,
@@ -613,6 +614,17 @@ async function forceStopProcess(child: ChildProcess | null): Promise<void> {
 }
 
 describe.runIf(process.platform === "win32")("native Windows smoke", { concurrent: false }, () => {
+	it("protects each directory in a batch with literal shell punctuation in its paths", async () => {
+		const home = createTempDir("quarterdeck-acl-");
+		try {
+			const paths = [join(home.path, "one, two; $HOME"), join(home.path, "other ' & [folder]")];
+			await ensurePrivateDirectories(paths);
+			await assertPrivateWindowsAcls(paths);
+		} finally {
+			home.cleanup();
+		}
+	}, 30_000);
+
 	it("covers source CLI, agent probing, ConPTY task/shell sessions, worktrees, shortcuts, and host launch", async () => {
 		const { path: tempHome, cleanup: cleanupHome } = createTempDir("quarterdeck-windows-smoke-home-");
 		const { path: projectPath, cleanup: cleanupProject } = createTempDir("quarterdeck windows %NAME% ! ^ & (smoke)-");
@@ -820,6 +832,7 @@ describe.runIf(process.platform === "win32")("native Windows smoke", { concurren
 			rmSync(powerShellAgentMarkerPath, { force: true });
 
 			const shellCommand = `"${process.execPath}" -e "require('node:fs').writeFileSync(process.env.QUARTERDECK_WINDOWS_SHELL_MARKER,'ok')"`;
+			const shortcut = { id: "native-smoke", label: "Native smoke", command: shellCommand, icon: "play" };
 			const savedConfig = await requestJson<RuntimeConfigResponse>({
 				baseUrl,
 				headers: server.browserHeaders,
@@ -828,16 +841,12 @@ describe.runIf(process.platform === "win32")("native Windows smoke", { concurren
 				projectId,
 				payload: {
 					selectedAgentId: "codex",
-					selectedShortcutLabel: "Native smoke",
-					shortcuts: [{ label: "Native smoke", command: shellCommand, icon: "play" }],
+					selectedShortcutLabel: shortcut.label,
+					shortcuts: [shortcut],
 				},
 			});
 			expect(savedConfig.status).toBe(200);
-			expect(savedConfig.payload.shortcuts).toContainEqual({
-				label: "Native smoke",
-				command: shellCommand,
-				icon: "play",
-			});
+			expect(savedConfig.payload.shortcuts).toContainEqual(shortcut);
 
 			const taskId = "windows-native-task";
 			const worktreeTaskId = "windows-native-worktree";

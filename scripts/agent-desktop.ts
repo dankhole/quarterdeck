@@ -2,6 +2,8 @@
 
 import { Command } from "commander";
 
+import { runDesktopAllTasks } from "./agent-lab/desktop-all-tasks";
+import { runDesktopIntegrations } from "./agent-lab/desktop-integrations";
 import { runDesktopSmoke } from "./agent-lab/desktop-smoke";
 import { DesktopAgentModeSchema } from "./agent-lab/desktop-types";
 import { runWindowsNativePaste } from "./agent-lab/desktop-windows-native-paste";
@@ -20,11 +22,14 @@ program
 	.option("--no-agent", "Limit the smoke to startup, shortcuts, window, and renderer lifecycle")
 	.option("--npm-launch", "Check typed npm project handoff and installation identity with hidden synthetic state")
 	.option("--manual-shells", "Check Home/Detail shell panel lifetime without a task agent")
+	.option("--task-workspace", "Check isolated task commands, previews, transcripts, diff and Trash without providers")
 	.option("--compare-window", "Check an independent hidden read-only Compare window; requires --no-agent")
+	.option("--appearance", "Check appearance across Settings, reload, and Compare on hidden macOS; requires --no-agent")
+	.option("--markdown-document", "Check standalone Markdown editing on macOS; requires hidden --no-agent")
 	.option("--notifications", "Check hidden desktop tone intent, Settings volume, and muted events with a fake task")
 	.option(
 		"--review-task",
-		"Check saved Review detail, edited Start, Trash/Restore and explicit Resume with a fake task",
+		"Check saved Review detail, edited Start, and automatic chat resume from Trash with a fake task",
 	)
 	.option("--native-experience", "Check keyboard navigation, enlarged text, and visible close/reopen when requested")
 	.option("--performance", "Measure hidden packaged desktop idle CPU/RSS, task navigation and available terminal ACKs")
@@ -48,7 +53,10 @@ program
 			windowsTerminalFocus?: boolean;
 			npmLaunch?: boolean;
 			manualShells?: boolean;
+			taskWorkspace?: boolean;
 			compareWindow?: boolean;
+			appearance?: boolean;
+			markdownDocument?: boolean;
 			notifications?: boolean;
 			reviewTask?: boolean;
 			agent: boolean;
@@ -69,7 +77,10 @@ program
 				windowsTerminalFocus: options.windowsTerminalFocus,
 				npmLaunch: options.npmLaunch,
 				manualShells: options.manualShells,
+				taskWorkspace: options.taskWorkspace,
 				compareWindow: options.compareWindow,
+				appearance: options.appearance,
+				markdownDocument: options.markdownDocument,
 				notifications: options.notifications,
 				reviewTask: options.reviewTask,
 				agentMode: DesktopAgentModeSchema.parse(options.provider),
@@ -81,6 +92,26 @@ program
 			);
 		},
 	);
+
+program
+	.command("desktop-integrations")
+	.description("Capture project integration screens in hidden macOS Agent Lab with synthetic data")
+	.requiredOption("--app <path>", "Fresh local packaged Quarterdeck application")
+	.option("--json", "Print artifact references as JSON")
+	.action(async (options: { app: string; json?: boolean }) => {
+		const result = await runDesktopIntegrations(options.app);
+		process.stdout.write(options.json ? `${JSON.stringify(result, null, 2)}\n` : `${result.manifestPath}\n`);
+	});
+
+program
+	.command("desktop-all-tasks")
+	.description("Check cross-project task attention and navigation in a hidden synthetic desktop")
+	.requiredOption("--app <path>", "Fresh local packaged Quarterdeck application")
+	.option("--json", "Print artifact references as JSON")
+	.action(async (options: { app: string; json?: boolean }) => {
+		const result = await runDesktopAllTasks(options.app);
+		process.stdout.write(options.json ? `${JSON.stringify(result, null, 2)}\n` : `${result.manifestPath}\n`);
+	});
 
 program
 	.command("windows-native-paste")

@@ -215,7 +215,7 @@ function ResultingFileSnapshot({
 					: null}
 				{change.current.length === 0 ? (
 					<div
-						className="flex min-h-5 items-stretch text-xs text-text-tertiary"
+						className="flex min-h-5 items-stretch text-xs text-text-secondary"
 						data-current-difference={change.rows.some((row) => currentHunkRows?.has(row.key)) || undefined}
 					>
 						{renderMarker(change)}
@@ -255,9 +255,9 @@ function ResultingFileSnapshot({
 				{quarterdeckHighlightStyle.module?.getRules()}
 			</style>
 			{isDeleted ? (
-				<div className="px-3 py-2 text-xs text-text-tertiary">Deleted file</div>
+				<div className="px-3 py-2 text-xs text-text-secondary">Deleted file</div>
 			) : rows.length === 0 ? (
-				<div className="px-3 py-2 text-xs text-text-tertiary">Empty file</div>
+				<div className="px-3 py-2 text-xs text-text-secondary">Empty file</div>
 			) : null}
 			<DeferredDiffRows
 				rows={items}

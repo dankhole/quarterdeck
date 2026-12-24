@@ -4,6 +4,11 @@
 import { hash } from "node:crypto";
 import type { PromptShortcut, RuntimeAgentId, RuntimeProjectShortcut } from "../core";
 import { isRuntimeAgentLaunchSupported } from "../core";
+import {
+	runtimeProjectShortcutIdSchema,
+	runtimeProjectShortcutKindSchema,
+	runtimeProjectShortcutPreviewSchema,
+} from "../core/api/shared.js";
 import type { AudibleNotificationEvents, AudibleNotificationSuppressCurrentProject } from "./config-defaults";
 import {
 	DEFAULT_AGENT_ID,
@@ -142,10 +147,16 @@ export function normalizeShortcutLabel(value: unknown): string | null {
 	return normalized.length > 0 ? normalized : null;
 }
 
-export function normalizeShortcut(shortcut: RuntimeProjectShortcut): RuntimeProjectShortcut | null {
+function normalizeShortcut(
+	shortcut: RuntimeProjectShortcut,
+	rejectInvalidPreview: boolean,
+): RuntimeProjectShortcut | null {
 	if (!shortcut || typeof shortcut !== "object") {
 		return null;
 	}
+	const preview =
+		shortcut.preview === undefined ? undefined : runtimeProjectShortcutPreviewSchema.safeParse(shortcut.preview);
+	if (rejectInvalidPreview && preview && !preview.success) throw preview.error;
 
 	const label = typeof shortcut.label === "string" ? shortcut.label.trim() : "";
 	const command = typeof shortcut.command === "string" ? shortcut.command.trim() : "";
@@ -155,25 +166,50 @@ export function normalizeShortcut(shortcut: RuntimeProjectShortcut): RuntimeProj
 		return null;
 	}
 
+	const id = shortcut.id === undefined ? undefined : runtimeProjectShortcutIdSchema.safeParse(shortcut.id);
+	const kind = shortcut.kind === undefined ? undefined : runtimeProjectShortcutKindSchema.safeParse(shortcut.kind);
 	return {
 		label,
 		command,
 		icon: icon || undefined,
+		...(id?.success ? { id: id.data } : {}),
+		...(kind?.success ? { kind: kind.data } : {}),
+		...(preview?.success ? { preview: preview.data } : {}),
 	};
 }
 
-export function normalizeShortcuts(shortcuts: RuntimeProjectShortcut[] | null | undefined): RuntimeProjectShortcut[] {
+export function normalizeShortcuts(
+	shortcuts: RuntimeProjectShortcut[] | null | undefined,
+	{ rejectInvalidPreview = false }: { rejectInvalidPreview?: boolean } = {},
+): RuntimeProjectShortcut[] {
 	if (!Array.isArray(shortcuts)) {
 		return [];
 	}
-	const normalized: RuntimeProjectShortcut[] = [];
-	for (const shortcut of shortcuts) {
-		const parsed = normalizeShortcut(shortcut);
-		if (parsed) {
-			normalized.push(parsed);
+	const normalized = shortcuts.flatMap((shortcut) => {
+		const parsed = normalizeShortcut(shortcut, rejectInvalidPreview);
+		return parsed ? [parsed] : [];
+	});
+	// Reserve all explicit IDs first. Identical legacy rows and accidentally copied IDs
+	// still get unique identities; legacy rows retain the same IDs across read-only loads.
+	const reserved = new Set(normalized.flatMap(({ id }) => (id === undefined ? [] : [id])));
+	const seen = new Set<string>();
+	const nextSuffixByBase = new Map<string, number>();
+	return normalized.map((shortcut) => {
+		if (shortcut.id && !seen.has(shortcut.id)) {
+			seen.add(shortcut.id);
+			return shortcut;
 		}
-	}
-	return normalized;
+		const base = `legacy-${hash("sha256", JSON.stringify([shortcut.label, shortcut.command, shortcut.icon]))}`;
+		let suffix = nextSuffixByBase.get(base) ?? 1;
+		let id: string;
+		do {
+			id = suffix === 1 ? base : `${base}-${suffix}`;
+			suffix += 1;
+		} while (reserved.has(id));
+		nextSuffixByBase.set(base, suffix);
+		reserved.add(id);
+		return { ...shortcut, id };
+	});
 }
 
 export function normalizePinnedBranches(value: unknown): string[] {

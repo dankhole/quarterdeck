@@ -61,6 +61,42 @@ describe("focused review presentation", () => {
 		});
 	};
 
+	it("puts the file path and both steppers in the same header as the tree control", async () => {
+		await render({
+			focusedLayout: {
+				toolbarStart: <button type="button">Files</button>,
+				sidebar: <aside id="review-file-tree" />,
+			},
+		});
+		const header = container.querySelector("header");
+		expect(header?.querySelector('[title="a.ts"]')?.textContent).toBe("a.ts");
+		expect(header?.textContent).toContain("Files");
+		expect(header?.contains(button("Previous file"))).toBe(true);
+		expect(header?.contains(button("Next difference"))).toBe(true);
+		expect(header?.nextElementSibling?.querySelector("#review-file-tree")).toBeInstanceOf(HTMLElement);
+	});
+
+	it("renders the comparison error instead of an empty scroll surface when no diff has loaded", async () => {
+		await render({ projectFiles: null, focusedLayout: { notice: <p role="alert">Git unavailable</p> } });
+		expect(container.querySelector('[role="alert"]')?.textContent).toBe("Git unavailable");
+		expect(container.querySelector<HTMLElement>("[data-diff-scroll-container]")?.hidden).toBe(true);
+	});
+
+	it.each([
+		[650, "unified"],
+		[850, "split"],
+	] as const)("chooses the standalone diff layout from a %dpx pane", async (paneWidth, mode) => {
+		const width = vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(function (this: Element) {
+			return this.hasAttribute("data-diff-layout-pane") ? paneWidth : 1440;
+		});
+		try {
+			await render();
+			expect(container.querySelector<HTMLSelectElement>('select[aria-label="Diff layout"]')?.value).toBe(mode);
+		} finally {
+			width.mockRestore();
+		}
+	});
+
 	it("renders one file, bounds navigation and owns layout selection", async () => {
 		const visible = vi.fn();
 		function Controlled() {
@@ -78,11 +114,11 @@ describe("focused review presentation", () => {
 		expect(container.querySelector<HTMLSelectElement>('select[aria-label="Diff layout"]')?.value).toBe("unified");
 		expect(container.querySelectorAll("[data-diff-path]")).toHaveLength(1);
 		expect(container.textContent).toContain("File 1 of 2");
-		expect(container.textContent).toContain("Difference 1 of 2");
+		expect(container.textContent).toContain("Change 1 of 2");
 		expect(button("Previous file").disabled).toBe(true);
 		expect(button("Previous difference").disabled).toBe(true);
 		await click("Next difference");
-		expect(container.textContent).toContain("Difference 2 of 2");
+		expect(container.textContent).toContain("Change 2 of 2");
 		expect(button("Next difference").disabled).toBe(true);
 		const marked = Array.from(container.querySelectorAll('[data-current-difference="true"]'));
 		expect(marked).toHaveLength(2);
@@ -93,10 +129,10 @@ describe("focused review presentation", () => {
 			select.dispatchEvent(new Event("change", { bubbles: true }));
 		});
 		expect(container.querySelector(".kb-diff-split-grid-shell")).not.toBeNull();
-		expect(container.textContent).toContain("Difference 2 of 2");
+		expect(container.textContent).toContain("Change 2 of 2");
 		await click("Next file");
 		expect(container.querySelector("[data-diff-path]")?.getAttribute("data-diff-path")).toBe("b.ts");
-		expect(container.textContent).toContain("Difference 1 of 2");
+		expect(container.textContent).toContain("Change 1 of 2");
 		expect(button("Next file").disabled).toBe(true);
 		expect(visible.mock.calls.map(([paths]) => paths)).toEqual([["a.ts"], ["b.ts"]]);
 	});
@@ -116,11 +152,11 @@ describe("focused review presentation", () => {
 				projectFiles: [modified("a.ts", "old\nkeep\ndelete\nkeep too\nlast", "new\nkeep\nkeep too\n")],
 			});
 			await click("Next difference");
-			expect(container.textContent).toContain("Difference 2 of 3");
+			expect(container.textContent).toContain("Change 2 of 3");
 			const documentKey = container.querySelector("[data-review-document]")?.getAttribute("data-review-document");
 			await setLayout("resulting");
 			expect(container.querySelector<HTMLSelectElement>("select")?.value).toBe("resulting");
-			expect(container.textContent).toContain("Difference 2 of 3");
+			expect(container.textContent).toContain("Change 2 of 3");
 			expect(container.querySelector("[data-review-document]")?.getAttribute("data-review-document")).toBe(
 				documentKey,
 			);
@@ -128,20 +164,20 @@ describe("focused review presentation", () => {
 				container.querySelector('[data-diff-side="removed"][data-diff-line="3"][data-current-difference="true"]'),
 			).not.toBeNull();
 			await click("Next difference");
-			expect(container.textContent).toContain("Difference 3 of 3");
+			expect(container.textContent).toContain("Change 3 of 3");
 			expect(button("Next difference").disabled).toBe(true);
 			expect(
 				container.querySelector('[data-diff-side="removed"][data-diff-line="5"][data-current-difference="true"]'),
 			).not.toBeNull();
 			await click("Previous difference");
 			await click("Previous difference");
-			expect(container.textContent).toContain("Difference 1 of 3");
+			expect(container.textContent).toContain("Change 1 of 3");
 			expect(button("Previous difference").disabled).toBe(true);
 			expect(
 				container.querySelector('[data-diff-side="removed"][data-diff-line="1"][data-current-difference="true"]'),
 			).not.toBeNull();
 			await setLayout("unified");
-			expect(container.textContent).toContain("Difference 1 of 3");
+			expect(container.textContent).toContain("Change 1 of 3");
 			expect(props.onSelectedPathChange).not.toHaveBeenCalled();
 			expect(props.onCommentsChange).not.toHaveBeenCalled();
 		},
@@ -156,15 +192,15 @@ describe("focused review presentation", () => {
 			projectFiles: [modified("a.ts"), modified("b.ts")],
 			reviewScope: { ...scope, revisions: { ...scope.revisions, version: 2 } },
 		});
-		expect(container.textContent).toContain("Difference 2 of 2");
+		expect(container.textContent).toContain("Change 2 of 2");
 		expect(scroller.scrollTop).toBe(123);
 		await render({ projectFiles: [modified("a.ts", "prefix\nold\nkeep\nlast", "prefix\nnew\nkeep\nfinal")] });
-		expect(container.textContent).toContain("Difference 2 of 2");
+		expect(container.textContent).toContain("Change 2 of 2");
 		expect(container.querySelector('[data-current-difference="true"]')?.getAttribute("data-diff-line")).toBe("4");
 		await render({ reviewScope: { ...scope, revisions: { ...scope.revisions, head: "c" } } });
-		expect(container.textContent).toContain("Difference 1 of 2");
+		expect(container.textContent).toContain("Change 1 of 2");
 		await render({ projectFiles: [modified("a.ts", "prefix\nold\nkeep", "prefix\nnew\nkeep")] });
-		expect(container.textContent).toContain("Difference 1 of 1");
+		expect(container.textContent).toContain("Change 1 of 1");
 	});
 
 	it("reconciles a removed selected file to its nearest surviving slot", async () => {
@@ -177,7 +213,7 @@ describe("focused review presentation", () => {
 	it("keeps binary, empty, rename-only, loading and unavailable files navigable with honest counts", async () => {
 		await render({ selectedPath: "image.png", projectFiles: [modified("image.png")] });
 		expect(container.textContent).toContain("Binary file");
-		expect(container.textContent).toContain("Difference 0 of 0");
+		expect(container.textContent).toContain("Change 0 of 0");
 		await render({ selectedPath: "empty.ts", projectFiles: [modified("empty.ts", "", "")] });
 		expect(container.textContent).toContain("No textual differences");
 		await render({
@@ -185,7 +221,7 @@ describe("focused review presentation", () => {
 			projectFiles: [{ ...modified("renamed.ts", "same", "same"), status: "renamed", previousPath: "old.ts" }],
 		});
 		expect(container.textContent).toContain("Renamed from old.ts");
-		expect(container.textContent).toContain("Difference 0 of 0");
+		expect(container.textContent).toContain("Change 0 of 0");
 		await render({
 			selectedPath: "a.ts",
 			projectFiles: [modified("a.ts", undefined, undefined)].map((file) => ({
@@ -210,8 +246,12 @@ describe("focused review presentation", () => {
 	it.each(["inline", "focused"] as const)(
 		"shows initial and stale fetch errors in %s without endless skeletons",
 		async (presentation) => {
+			const onRetryFile = vi.fn();
+			const retryButton = () =>
+				Array.from(container.querySelectorAll("button")).find((item) => item.textContent === "Retry diff");
 			await render({
 				presentation,
+				onRetryFile,
 				projectFiles: [{ ...modified("a.ts"), oldText: null, newText: null }],
 				fileLoadingState: { loaded: new Set(), loading: new Set(), errors: new Map([["a.ts", "Request failed"]]) },
 			});
@@ -220,24 +260,29 @@ describe("focused review presentation", () => {
 			expect(container.querySelector(".kb-skeleton")).toBeNull();
 			expect(container.querySelector(".kb-diff-row")).toBeNull();
 			if (presentation === "focused") expect(container.textContent).toContain("Differences unavailable");
+			expect(retryButton()?.closest("[data-diff-path]")?.getAttribute("data-diff-path")).toBe("a.ts");
+			await act(async () => retryButton()?.click());
+			expect(onRetryFile).toHaveBeenCalledExactlyOnceWith("a.ts");
 			await render({
 				projectFiles: [modified("a.ts")],
 				fileLoadingState: {
 					loaded: new Set(["a.ts"]),
-					loading: new Set(),
+					loading: new Set(["a.ts"]),
 					errors: new Map([["a.ts", "Request failed"]]),
 				},
 			});
+			expect(retryButton()?.disabled).toBe(true);
 			expect(container.textContent).toContain("Showing previously loaded content");
 			expect(container.querySelector(".kb-diff-row-added")?.textContent).toContain("new");
 			await render({ fileLoadingState: { loaded: new Set(["a.ts"]), loading: new Set() } });
 			expect(container.textContent).not.toContain("Request failed");
+			expect(retryButton()).toBeUndefined();
 		},
 	);
 
 	it("keeps deletion-only EOF differences visible on the old side", async () => {
 		await render({ projectFiles: [modified("a.ts", "keep\ndeleted", "keep\n")] });
-		expect(container.textContent).toContain("Difference 1 of 1");
+		expect(container.textContent).toContain("Change 1 of 1");
 		expect(
 			container.querySelector('[data-current-difference="true"][data-diff-side="removed"][data-diff-line="2"]')
 				?.textContent,
@@ -259,7 +304,7 @@ describe("focused review presentation", () => {
 		});
 		await setLayout("resulting");
 		expect(container.textContent).not.toContain("Draft must survive");
-		expect(container.textContent).not.toContain("Send all comments");
+		expect(container.textContent).not.toContain("Send to agent");
 		expect(container.querySelector(".kb-diff-comment-gutter")).toBeNull();
 		await act(async () => {
 			container.querySelector(".kb-diff-line-number")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
@@ -279,13 +324,13 @@ describe("focused review presentation", () => {
 				.querySelector("[data-diff-scroll-container]")
 				?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", altKey: true, bubbles: true })),
 		);
-		expect(container.textContent).toContain("Difference 2 of 2");
+		expect(container.textContent).toContain("Change 2 of 2");
 		await act(async () =>
 			container
 				.querySelector("select")
 				?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", altKey: true, bubbles: true })),
 		);
-		expect(container.textContent).toContain("Difference 2 of 2");
+		expect(container.textContent).toContain("Change 2 of 2");
 		await act(async () =>
 			container
 				.querySelector("[data-diff-scroll-container]")
@@ -333,7 +378,7 @@ describe("focused review presentation", () => {
 			button("Next difference").click();
 			button("Next difference").click();
 		});
-		expect(container.textContent).toContain("Difference 3 of 3");
+		expect(container.textContent).toContain("Change 3 of 3");
 		expect(scroller.scrollTop).toBeGreaterThan(10000);
 		const select = container.querySelector<HTMLSelectElement>("select")!;
 		await act(async () => {
@@ -348,7 +393,7 @@ describe("focused review presentation", () => {
 		expect(
 			container.querySelector('[data-diff-side="removed"][data-diff-line="500"][data-current-difference="true"]'),
 		).not.toBeNull();
-		expect(container.textContent).toContain("Difference 3 of 3");
+		expect(container.textContent).toContain("Change 3 of 3");
 		expect(scroller.scrollTop).toBeGreaterThan(10000);
 		await click("Previous difference");
 		expect(

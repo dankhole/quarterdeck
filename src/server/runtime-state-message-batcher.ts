@@ -6,6 +6,7 @@ import {
 	getRuntimeSessionWorkColumn,
 	type RuntimeTaskSessionSummary,
 } from "../core";
+import { type CompletedAgentResponse, getWaitingSubagentInteraction } from "../core/api/task-session.js";
 import type { TerminalSessionManager } from "../terminal";
 import {
 	isHighPriorityDiagnosticRecord,
@@ -33,6 +34,46 @@ interface PendingRuntimeTaskSessionUpdate extends RuntimeTaskSessionDeliveryClas
 	summary: RuntimeTaskSessionSummary;
 }
 
+function selectedWaitingInteractionIdentity(summary: RuntimeTaskSessionSummary): string | null {
+	const foreground = summary.outstandingInteraction?.status === "waiting" ? summary.outstandingInteraction : null;
+	const interaction = foreground ?? getWaitingSubagentInteraction(summary);
+	if (!interaction) return null;
+	return JSON.stringify([
+		foreground !== null,
+		interaction.provider,
+		interaction.sessionInstanceId,
+		interaction.providerSessionId,
+		interaction.providerAgentId,
+		interaction.turnId,
+		interaction.promptId,
+		interaction.toolUseId,
+		interaction.elicitationId,
+		interaction.openedAt,
+		interaction.toolName,
+		interaction.kind,
+	]);
+}
+
+function latestCompletedResponse(summary: RuntimeTaskSessionSummary): CompletedAgentResponse | undefined {
+	return summary.completedResponses.reduce<CompletedAgentResponse | undefined>(
+		(latest, response) => (!latest || response.capturedAt >= latest.capturedAt ? response : latest),
+		undefined,
+	);
+}
+
+function hasNotificationDetailChanged(previous: RuntimeTaskSessionSummary, next: RuntimeTaskSessionSummary): boolean {
+	const previousResponse = latestCompletedResponse(previous);
+	const nextResponse = latestCompletedResponse(next);
+	return (
+		(previous.warningMessage ?? null) !== (next.warningMessage ?? null) ||
+		previous.exitCode !== next.exitCode ||
+		previous.reviewReason !== next.reviewReason ||
+		previousResponse?.sessionIndex !== nextResponse?.sessionIndex ||
+		previousResponse?.capturedAt !== nextResponse?.capturedAt ||
+		selectedWaitingInteractionIdentity(previous) !== selectedWaitingInteractionIdentity(next)
+	);
+}
+
 function classifyTaskSessionUpdate(
 	previous: RuntimeTaskSessionSummary | null,
 	next: RuntimeTaskSessionSummary,
@@ -55,7 +96,8 @@ function classifyTaskSessionUpdate(
 		previousIndicator.column !== nextIndicator.column ||
 		previousIndicator.notification !== nextIndicator.notification ||
 		previousIndicator.approvalRequired !== nextIndicator.approvalRequired ||
-		previousIndicator.hookReview !== nextIndicator.hookReview;
+		previousIndicator.hookReview !== nextIndicator.hookReview ||
+		hasNotificationDetailChanged(previous, next);
 
 	// Project pills consume the exclusive public classifier, not only board
 	// columns. Review -> Needs Input stays in the Review column but must still

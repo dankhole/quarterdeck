@@ -26,7 +26,7 @@ export function GitViewEmptyPanel({ title }: { title: string }): React.ReactElem
 	return (
 		<div className="flex flex-1 min-w-0 min-h-0 bg-surface-0">
 			<div className="flex flex-1 items-center justify-center">
-				<div className="flex flex-col items-center justify-center gap-3 py-12 text-text-tertiary">
+				<div className="flex flex-col items-center justify-center gap-3 py-12 text-text-secondary">
 					<GitCompareArrows size={40} />
 					<h3 className="font-semibold text-text-secondary">{title}</h3>
 				</div>

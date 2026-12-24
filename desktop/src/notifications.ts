@@ -1,4 +1,6 @@
 import { Notification } from "electron";
+import type { WorkNotificationKind } from "../../src/core/api/work-notification.js";
+import type { DesktopNotificationNavigation } from "../../src/shared/desktop-bridge-contract.js";
 import type { NotificationToneEventType } from "../../src/shared/notification-tones.js";
 import { DesktopNotificationAudioPlayer } from "./notification-audio.js";
 import { SimulatedNotificationTonePlayback } from "./notification-audio-playback.js";
@@ -15,9 +17,20 @@ export interface DesktopNotificationsOptions
 	synthetic: boolean;
 	nativeNotifications: boolean;
 	isCurrent: () => boolean;
-	onClick: (target: { projectId: string | null; taskId: string | null }) => void;
+	onClick: (target: DesktopNotificationNavigation) => void;
 	onAudioFailure: (eventType: NotificationToneEventType) => void;
 }
+
+const workNotificationBody: Record<WorkNotificationKind, string> = {
+	pr_blocked: "A pull request needs your attention.",
+	direct_ask: "Someone is asking for your input.",
+	review_requested: "A pull request needs your review.",
+	review_ready: "A review suggestion is ready.",
+	incident_assigned: "An incident is assigned to you.",
+	monitor_alert: "A monitor is alerting.",
+	build_failed: "A build failed.",
+	meeting_soon: "A meeting is starting soon.",
+};
 
 /** Main owns custom tones independently from renderer health and macOS banner permission. */
 export class DesktopNotifications {
@@ -32,28 +45,29 @@ export class DesktopNotifications {
 			playback: options.synthetic ? new SimulatedNotificationTonePlayback(options.runtime) : undefined,
 			onFailure: options.onAudioFailure,
 		});
+		const showBanner = (subtitle: string, body: string, target: () => DesktopNotificationNavigation) => {
+			if (options.synthetic || !options.nativeNotifications || !options.isCurrent()) return;
+			const notification = new Notification({ title: "Quarterdeck", subtitle, body, silent: true });
+			notification.once("click", () => {
+				if (options.isCurrent()) options.onClick(target());
+			});
+			notification.show();
+		};
 		this.subscription = new DesktopNotificationSubscription({
 			...options,
 			onPresentationReset: this.audio.stop,
 			onNotification: (event) => {
 				if (!options.isCurrent()) return;
 				this.audio.play(event.eventType, event.volume, event);
-				if (options.synthetic || !options.nativeNotifications) return;
-				const notification = new Notification({
-					title: "Quarterdeck",
-					subtitle: event.projectName,
-					body: {
-						permission: "A task needs your input.",
-						review: "A task is ready for review.",
-						failure: "A task needs attention.",
-					}[event.eventType],
-					silent: true,
-				});
-				notification.once("click", () => {
-					if (options.isCurrent()) options.onClick(this.subscription.resolveTarget(event));
-				});
-				notification.show();
+				const body = {
+					permission: "A task needs your input.",
+					review: "A task is ready for review.",
+					failure: "A task needs attention.",
+				}[event.eventType];
+				showBanner(event.projectName, body, () => this.subscription.resolveTarget(event));
 			},
+			onWorkNotification: (event) =>
+				showBanner("Work", workNotificationBody[event.kind], () => ({ work: event.target })),
 		});
 	}
 

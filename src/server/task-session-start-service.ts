@@ -5,7 +5,9 @@ import {
 	findCardInBoard,
 	getTaskColumnId,
 	type IRuntimeConfigProvider,
+	isRuntimeManualTerminalTaskId,
 	isRuntimeTaskBaseRefResolved,
+	type RuntimeAgentId,
 	type RuntimeBoardCard,
 	type RuntimeTaskSessionStartRequest,
 	type RuntimeTaskSessionSummary,
@@ -45,7 +47,14 @@ export interface SerializedTaskSessionStartServiceDependencies extends TaskSessi
 	taskResourceOperations: TaskResourceOperationRunner;
 }
 
+export interface ExactTaskResumeTarget {
+	agentId: RuntimeAgentId;
+	resumeSessionId: string;
+}
+
 export interface TaskSessionStartServiceOptions {
+	/** Restore may reopen the known chat, but not a different or best-effort conversation. */
+	exactResumeTarget?: ExactTaskResumeTarget;
 	/** Server-owned execution fencing checked while holding the task resource lock. */
 	assertStartAllowed?: () => Promise<void>;
 	/** Exact generation accepted by the explicit managed lifecycle operation, not wire input. */
@@ -189,6 +198,7 @@ export async function prepareTaskSessionStart(
 	deps: TaskSessionStartServiceDependencies,
 	options: TaskSessionStartServiceOptions = {},
 ): Promise<PreparedTaskSessionStart> {
+	if (isRuntimeManualTerminalTaskId(body.taskId)) throw new Error("A terminal identity cannot launch an agent.");
 	const scopedRuntimeConfig = await deps.config.loadScopedRuntimeConfig(projectScope);
 	const project = await loadProjectScopeById(projectScope.projectId);
 	const useWorktree = !project?.folderOnly && body.useWorktree !== false;
@@ -295,6 +305,15 @@ export async function prepareTaskSessionStart(
 		: failedStoredResumeSession
 			? null
 			: previousResumeSessionId;
+	if (
+		options.exactResumeTarget &&
+		(!body.resumeConversation ||
+			effectiveAgentId !== options.exactResumeTarget.agentId ||
+			resumeSessionIdForStart !== options.exactResumeTarget.resumeSessionId ||
+			!resumeSessionIdForStart?.trim())
+	) {
+		throw new Error("The exact saved conversation is no longer available to resume.");
+	}
 	if (
 		options.startupRecoveryToken &&
 		body.resumeConversation &&

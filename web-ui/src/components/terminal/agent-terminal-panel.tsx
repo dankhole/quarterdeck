@@ -14,7 +14,6 @@ export interface AgentTerminalPanelProps {
 	summary: RuntimeTaskSessionSummary | null;
 	onSummary?: (projectId: string, summary: RuntimeTaskSessionSummary) => void;
 	taskColumnId?: string;
-	showSessionToolbar?: boolean;
 	onClose?: () => void;
 	autoFocus?: boolean;
 	minimalHeaderTitle?: string;
@@ -53,9 +52,7 @@ export function AgentTerminalPanel(props: AgentTerminalPanelProps): ReactElement
 	return (
 		<PersistentTerminalPanelLayout
 			taskId={props.taskId}
-			summary={props.summary}
 			sessionControls={sessionControls}
-			showSessionToolbar={props.showSessionToolbar}
 			onClose={props.onClose}
 			headerTitle={props.minimalHeaderTitle ?? "Terminal"}
 			headerSubtitle={props.minimalHeaderSubtitle ?? null}

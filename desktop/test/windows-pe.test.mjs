@@ -49,6 +49,11 @@ describe("Windows desktop artifact admission", () => {
 		expect(windows).not.toContain("runtime/bin/node");
 		expect(mac).toContain("runtime/bin/node");
 		expect(windows).toContain("runtime/dist/hooks.js");
+		expect(windows).toContain("runtime/dist/credential-store-windows.ps1");
+		expect(mac).not.toContain("runtime/dist/credential-store-windows.ps1");
+		expect(desktopResourcePathsForPlatform("win32", { legacyWindows: true })).toEqual(
+			windows.filter((file) => file !== "runtime/dist/credential-store-windows.ps1"),
+		);
 		expect(() => desktopResourcePathsForPlatform("linux")).toThrow();
 	});
 });

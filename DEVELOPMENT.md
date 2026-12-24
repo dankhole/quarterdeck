@@ -98,6 +98,16 @@ The heading remains a stable documentation anchor; this is now the **renderer/ru
 
 `QUARTERDECK_RUNTIME_PROTOCOL_VERSION` in [`src/core/api/runtime-protocol.ts`](src/core/api/runtime-protocol.ts) declares the shared renderer/runtime contract. Increment it when compatibility breaks in either direction: removed/changed APIs, WebSocket shapes or meaning, or newly required fields/endpoints without a fallback. Optional compatible additions do not require a bump. Do not derive this version from package semver or generate it during builds.
 
+Protocol 20 remembers the expanded state of each Activity section. Older renderers and runtimes reject these new keys in the strict UI preferences schema. Use a matching pair and follow the [desktop rollback instructions](docs/desktop.md) before downgrading.
+
+Protocol 19 adds per-project command shortcut IDs to shared preferences. Task command launches also carry a digest of the saved definition the user chose. Older runtimes reject those requests, and older clients cannot read the new preference shape. Use a matching desktop pair. Commands still come from the runtime’s project settings, never the launch request.
+
+Protocol 18 adds Bitbucket review policies and the Excluded queue. Use a matching desktop pair: an older renderer can drop policies when saving a profile, and an older runtime can discard items with the new queue value. Back up Work data before downgrading. Existing profiles require no changes.
+
+Protocol 17 adds the optional Work area (profiles with Jenkins, PagerDuty, Datadog, and Outlook connections). Renderers and runtimes must match: an older renderer saving a Work profile would drop the newer connection fields, and the runtime would treat those connections as removed and delete their saved tokens.
+
+Protocol 16 adds task links and the `set_task_links` board command. Before downgrading to an older runtime, back up your project state to retain these links: the older runtime strips the link fields from `board.json` on its next write but keeps the tasks.
+
 Desktop-only admission removes browser bootstrap URLs, cookie sessions and standalone HTTP UI entrypoints. Quit the previous runtime before upgrading and install the matching desktop pair. Existing projects, settings and provider identities need no state-home migration; unsaved browser-profile data must be saved before upgrade. See [migration guidance](docs/desktop.md#desktop-installation-and-migration).
 
 Every initial snapshot retains its stable `type` and `runtimeProtocolVersion` so clients can reject incompatible state before applying it. A missing/malformed/different version blocks normal operation and provides app/runtime restart guidance. Build IDs remain diagnostic and packaged-identity evidence, not a substitute for protocol compatibility. Desktop bridge/capability admission is separate from API authentication.
@@ -169,6 +179,8 @@ Deep recording admits lower-level candidates matching the optional project/task/
 
 ### Isolated lab behavior and visual evidence
 
+For desktop UI changes, use the [main-window design priorities](docs/conventions/ui-layout.md#desktop-width-priorities) and [layout validation guide](docs/testing.md#desktop-layout-checks).
+
 `QUARTERDECK_AGENT_LAB=1` is set by isolated lab/fixture launchers. It automatically selects the richer bounded `agent-lab` admission profile for synthetic data and cannot be stopped through deep-recording controls. Packaged lab checkpoints use the same canonical bundle format and may additionally contain synthetic fixture state, Git diffs, terminal viewport text, process logs and Playwright artifacts. Cleanup evidence must distinguish a confirmed graceful stop from fallback termination or unconfirmed remaining processes.
 
 Live diagnostics can describe viewport/layout bounds, terminal buffer metrics, and application state, but they cannot recreate pixels that were never captured. For spacing, clipping, contrast, stacking, responsive, or terminal-paint failures, use the isolated lab and save explicit screenshots or a Playwright trace as described in [`docs/agent-functional-testing.md`](./docs/agent-functional-testing.md).
@@ -181,7 +193,7 @@ After cloning, prepare dependencies and create/update the global CLI link from t
 npm run link
 ```
 
-`npm run link` checks dependency trees against their lockfiles, prepares the required independent trees, builds once, and updates the global CLI link. On supported macOS and Windows hosts it packages and installs the same desktop build. `-- --desktop` remains a redundant compatibility option; browser-only linking is removed. Shared dependency symlinks are rejected. Stop a linked runtime before rebuilding its checkout and quit the installed app before replacement. If either global linking or app installation fails, resolve the reported incomplete pairing before launching the app.
+`npm run link` checks dependency trees against their lockfiles, prepares the required independent trees, builds once, and updates the global CLI link. On supported macOS and Windows hosts it packages and installs the same desktop build. Use the `[desktop timing]` lines to see which steps took longest. Desktop builds omit the main web asset table; run `npm run web:build` for per-file sizes. `-- --desktop` remains a redundant compatibility option; browser-only linking is removed. Shared dependency symlinks are rejected. Stop a linked runtime before rebuilding its checkout and quit the installed app before replacement. If either global linking or app installation fails, resolve the reported incomplete pairing before launching the app.
 
 Verify:
 

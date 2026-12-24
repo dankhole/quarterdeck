@@ -1,6 +1,6 @@
 import { ImagePlus, Paperclip } from "lucide-react";
-import type { ChangeEvent, ClipboardEvent, DragEvent, KeyboardEvent, ReactElement } from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ChangeEvent, ClipboardEvent, DragEvent, KeyboardEvent, ReactElement, ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { type InlineCompletionItem, InlineCompletionPicker } from "@/components/app/inline-completion-picker";
 import {
 	applyComposerCompletion,
@@ -40,6 +40,8 @@ interface TaskPromptComposerProps {
 	projectId?: string | null;
 	showAttachImageButton?: boolean;
 	fillHeight?: boolean;
+	/** Help content and optional secondary actions next to Attach image. */
+	toolbarContent?: ReactNode;
 }
 
 export function TaskPromptComposer({
@@ -58,7 +60,10 @@ export function TaskPromptComposer({
 	projectId = null,
 	showAttachImageButton = true,
 	fillHeight = false,
+	toolbarContent,
 }: TaskPromptComposerProps): ReactElement {
+	const toolbarId = useId();
+	const hasToolbar = Boolean(toolbarContent);
 	const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 	const fileInputRef = useRef<HTMLInputElement | null>(null);
 	const fieldName = id ?? "task-prompt";
@@ -92,14 +97,13 @@ export function TaskPromptComposer({
 		return token;
 	}, [cursorIndex, value]);
 
+	// Keep the prompt, but never offer matches (including late replies) from a previous destination.
 	useEffect(() => {
-		if (!enabled || !activeToken) {
-			mentionSearchRequestIdRef.current += 1;
-			setMentionItems([]);
-			setMentionInsertTextMap(new Map());
-			setIsMentionSearchLoading(false);
-		}
-	}, [activeToken, enabled, projectId]);
+		mentionSearchRequestIdRef.current += 1;
+		setMentionItems([]);
+		setMentionInsertTextMap(new Map());
+		setIsMentionSearchLoading(false);
+	}, [enabled, projectId, Boolean(activeToken)]);
 
 	useDebouncedEffect(
 		() => {
@@ -344,6 +348,7 @@ export function TaskPromptComposer({
 				return;
 			}
 			const files = Array.from(event.currentTarget.files);
+			event.currentTarget.value = "";
 			void (async () => {
 				const newImages: TaskImage[] = [];
 				for (const file of files) {
@@ -353,7 +358,6 @@ export function TaskPromptComposer({
 					}
 				}
 				appendImages(newImages);
-				event.currentTarget.value = "";
 			})();
 		},
 		[appendImages, onImagesChange],
@@ -362,9 +366,20 @@ export function TaskPromptComposer({
 	const showSuggestions = Boolean(enabled && isSuggestionPickerOpen && activeToken);
 
 	return (
-		<div className={fillHeight ? "flex flex-1 flex-col" : undefined}>
+		<div
+			className={cn(
+				fillHeight && "flex flex-1 flex-col",
+				hasToolbar &&
+					"kb-prompt-composer rounded-lg border border-border-bright bg-composer focus-within:border-border-focus focus-within:ring-[3px] focus-within:ring-border-focus/18",
+			)}
+		>
 			<div
-				className={cn("relative", fillHeight && "flex min-h-48 flex-1 flex-col")}
+				className={cn(
+					"relative",
+					fillHeight && "flex flex-1 flex-col",
+					// The dialog sets the preferred composer size. Keep a usable editor when space is tight.
+					fillHeight && (hasToolbar ? "min-h-[156px]" : "min-h-48"),
+				)}
 				onDrop={handleDrop}
 				onDragOver={handleDragOver}
 				onDragLeave={handleDragLeave}
@@ -397,11 +412,15 @@ export function TaskPromptComposer({
 						}
 						onPaste={handlePaste}
 						placeholder={placeholder ?? "Describe the task"}
+						aria-label="Task prompt"
+						aria-describedby={hasToolbar ? toolbarId : undefined}
 						disabled={disabled}
 						className={cn(
-							"w-full resize-none overflow-y-auto rounded-md border bg-surface-3 p-3 text-[13px] text-text-primary placeholder:text-text-tertiary focus:border-border-focus focus:outline-none",
+							"w-full resize-none overflow-y-auto rounded-md p-3 text-sm text-text-primary placeholder:text-text-secondary focus:outline-none",
 							fillHeight ? "min-h-0 flex-1" : "min-h-[125px] max-h-[200px]",
-							isDragOver ? "border-accent border-dashed" : "border-border-bright",
+							hasToolbar && "kb-meta-placeholder px-3.5 leading-[1.55]",
+							!hasToolbar && "border bg-surface-3 focus:border-border-focus",
+							!hasToolbar && (isDragOver ? "border-accent border-dashed" : "border-border-bright"),
 						)}
 					/>
 				</InlineCompletionPicker>
@@ -415,33 +434,50 @@ export function TaskPromptComposer({
 				) : null}
 			</div>
 
-			{images.length > 0 ? (
-				<TaskImageStrip images={images} onRemoveImage={handleRemoveImage} className="mt-1.5" />
-			) : null}
+			<TaskImageStrip
+				images={images}
+				onRemoveImage={onImagesChange ? handleRemoveImage : undefined}
+				focusAfterLastRemoveRef={textareaRef}
+				className={hasToolbar ? "shrink-0 px-3 pb-2" : "mt-1.5"}
+			/>
 
-			{onImagesChange && showAttachImageButton ? (
-				<>
-					<input
-						ref={fileInputRef}
-						name={`${fieldName}-images`}
-						type="file"
-						accept={ACCEPTED_TASK_IMAGE_INPUT_ACCEPT}
-						multiple
-						className="hidden"
-						onChange={handleFileInputChange}
-					/>
-					<div className={images.length > 0 ? "mt-1" : "mt-1.5"}>
-						<Button
-							variant="ghost"
-							size="sm"
-							icon={<Paperclip size={14} />}
-							onClick={handleAttachClick}
-							disabled={disabled || !enabled}
-						>
-							Attach image
-						</Button>
-					</div>
-				</>
+			{hasToolbar || (onImagesChange && showAttachImageButton) ? (
+				<div
+					className={cn(
+						hasToolbar
+							? "kb-prompt-toolbar mx-2 flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-border pt-2 pb-1.5"
+							: "mt-1.5",
+					)}
+				>
+					{onImagesChange && showAttachImageButton ? (
+						<>
+							<input
+								ref={fileInputRef}
+								name={`${fieldName}-images`}
+								type="file"
+								accept={ACCEPTED_TASK_IMAGE_INPUT_ACCEPT}
+								multiple
+								className="hidden"
+								onChange={handleFileInputChange}
+							/>
+							<Button
+								variant="ghost"
+								size="sm"
+								icon={<Paperclip size={13} />}
+								className={hasToolbar ? "h-[26px] shrink-0 text-[12.5px]" : undefined}
+								onClick={handleAttachClick}
+								disabled={disabled || !enabled}
+							>
+								Attach image
+							</Button>
+						</>
+					) : null}
+					{hasToolbar ? (
+						<div id={toolbarId} className="min-w-0 flex-[1_1_16rem]">
+							{toolbarContent}
+						</div>
+					) : null}
+				</div>
 			) : null}
 		</div>
 	);

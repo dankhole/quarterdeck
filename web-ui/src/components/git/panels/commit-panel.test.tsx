@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { UseCommitPanelResult } from "@/hooks/git/use-commit-panel";
+import type { FileNavigation } from "@/hooks/git/use-git-navigation";
 import type { RuntimeWorkdirFileChange } from "@/runtime/types";
 
 const useCommitPanelMock = vi.hoisted(() => vi.fn<() => UseCommitPanelResult>());
@@ -118,15 +119,42 @@ describe("CommitPanel", () => {
 		}
 	});
 
-	function render(): void {
+	function render(navigateToFile?: (nav: FileNavigation) => void): void {
 		act(() => {
 			root.render(
 				<TooltipProvider>
-					<CommitPanel projectId="project-1" taskId={null} baseRef="main" />
+					<CommitPanel projectId="project-1" taskId={null} baseRef="main" navigateToFile={navigateToFile} />
 				</TooltipProvider>,
 			);
 		});
 	}
+
+	it("opens the working diff from the filename without toggling the file checkbox", () => {
+		const path = "docs/replay-runbook.md";
+		const toggleFile = vi.fn();
+		const navigateToFile = vi.fn();
+		useCommitPanelMock.mockReturnValue(
+			createCommitPanelResult({
+				files: [{ ...files[0]!, path, deletions: 2 }],
+				selectedPaths: [path],
+				toggleFile,
+			}),
+		);
+		render(navigateToFile);
+
+		const filename = requireElement(container, `button[aria-label="Review changes to ${path}"]`);
+		const checkbox = requireElement(container, `[role="checkbox"][aria-label="${path}"]`);
+		expect(filename.classList.contains("min-h-6")).toBe(true);
+		expect(checkbox.classList.contains("size-6")).toBe(true);
+		expect(filename.nextElementSibling?.textContent).toBe("+2−2");
+		act(() => filename.click());
+		expect(navigateToFile).toHaveBeenCalledWith({ targetView: "git", filePath: path });
+		expect(toggleFile).not.toHaveBeenCalled();
+
+		act(() => checkbox.click());
+		expect(toggleFile).toHaveBeenCalledExactlyOnceWith(path);
+		expect(navigateToFile).toHaveBeenCalledOnce();
+	});
 
 	it("explains nested repositories, disables their checkboxes, and counts only selectable files", () => {
 		useCommitPanelMock.mockReturnValue(
@@ -155,6 +183,100 @@ describe("CommitPanel", () => {
 		);
 		render();
 		expect(requireElement(container, '[aria-label="Select all files"]').hasAttribute("disabled")).toBe(true);
+	});
+
+	it("keeps stash and discard above the message, and generates from a labeled corner control", async () => {
+		const generateMessage = vi.fn(async () => {});
+		const discardAll = vi.fn(async () => {});
+		useCommitPanelMock.mockReturnValue(
+			createCommitPanelResult({ generateMessage, discardAll, canCommit: true, canPush: true }),
+		);
+		render();
+		const message = requireElement(container, 'textarea[aria-label="Commit message"]');
+		const generate = requireElement(container, 'button[aria-label="Generate commit message from diff"]');
+		const discard = requireElement(container, 'button[aria-label="Discard all"]');
+		const stash = requireElement(container, 'button[aria-label="Stash"]');
+		expect(message.parentElement).toBe(generate.parentElement);
+		expect(message.parentElement?.previousElementSibling?.contains(stash)).toBe(true);
+		expect(message.parentElement?.previousElementSibling?.contains(discard)).toBe(true);
+		expect(discard.classList.contains("kb-git-removal-text")).toBe(true);
+		expect(discard.classList.contains("bg-transparent")).toBe(true);
+		const commit = requireElement(container, 'button[aria-label="Commit"]');
+		const commitAndPush = requireElement(container, 'button[aria-label="Commit & Push"]');
+		expect(commit.parentElement?.classList.contains("flex-wrap")).toBe(true);
+		expect(commit.classList.contains("bg-action-primary")).toBe(true);
+		expect(commitAndPush.classList.contains("bg-action-primary")).toBe(false);
+		await act(async () => generate.click());
+		expect(generateMessage).toHaveBeenCalledOnce();
+		await act(async () => discard.click());
+		expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("Discard all changes?");
+		expect(discardAll).not.toHaveBeenCalled();
+		const confirmation = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')).find(
+			(button) => button.textContent === "Discard All",
+		);
+		expect(confirmation).toBeInstanceOf(HTMLButtonElement);
+		await act(async () => confirmation?.click());
+		expect(discardAll).toHaveBeenCalledOnce();
+	});
+
+	it("keeps compact commit buttons outside the scrolling form and lets names take priority over counts", () => {
+		useCommitPanelMock.mockReturnValue(
+			createCommitPanelResult({
+				files: [{ ...files[0]!, path: "src/example.ts" }],
+				selectedPaths: ["src/example.ts"],
+				canCommit: true,
+				canPush: true,
+			}),
+		);
+		render();
+		const panel = requireElement(container, '[class~="@container/commit-panel"]');
+		const filename = requireElement(panel, '[title="src/example.ts"]');
+		expect(filename.textContent).toContain("example.ts");
+		expect(filename.nextElementSibling?.classList.contains("@max-[160px]/commit-panel:col-start-3")).toBe(true);
+		const selectAll = requireElement(panel, '[aria-label="Select all files"]');
+		expect(selectAll.nextElementSibling?.textContent).toContain("Select all");
+		const message = requireElement(panel, 'textarea[aria-label="Commit message"]');
+		const commit = requireElement(panel, 'button[aria-label="Commit"]');
+		const push = requireElement(panel, 'button[aria-label="Commit & Push"]');
+		const form = message.closest(".overflow-y-auto");
+		expect(form).not.toBeNull();
+		expect(form?.nextElementSibling).toBe(commit.parentElement);
+		expect(commit.parentElement?.classList.contains("flex-wrap")).toBe(true);
+		expect(commit.parentElement?.contains(push)).toBe(true);
+		for (const button of [commit, push]) {
+			expect(button.classList.contains("h-7")).toBe(true);
+			expect(button.classList.contains("w-full")).toBe(false);
+			expect(button.classList.contains("flex-auto")).toBe(false);
+		}
+		expect(message.classList.contains("bg-surface-0")).toBe(true);
+	});
+
+	it("lets the folder label shrink or disappear before truncating the filename and keeps the full path accessible", () => {
+		const path = "src/runtime/replay-pagination.ts";
+		useCommitPanelMock.mockReturnValue(createCommitPanelResult({ files: [{ ...files[0]!, path }] }));
+		render();
+		const label = requireElement(container, `[title="${path}"]`);
+		expect(label.classList.contains("@container/commit-file-name")).toBe(true);
+		const [filename, folder] = Array.from(label.children);
+		expect(filename?.classList).toContain("shrink-0");
+		expect(filename?.classList).toContain("max-w-full");
+		expect(Array.from(folder?.classList ?? [])).toEqual(
+			expect.arrayContaining([
+				"shrink",
+				"min-w-0",
+				"@container/commit-file-folder",
+				"@max-[7rem]/commit-file-name:hidden",
+			]),
+		);
+		expect(folder?.firstElementChild?.classList.contains("@max-[2.5rem]/commit-file-folder:hidden")).toBe(true);
+		expect(folder?.firstElementChild?.classList.contains("truncate")).toBe(true);
+		expect(folder?.textContent?.trim()).toBe("src/runtime");
+		expect(folder?.getAttribute("aria-hidden")).toBe("true");
+		expect(label.parentElement?.querySelector('[role="checkbox"]')?.getAttribute("aria-label")).toBe(path);
+		const name = requireElement(label, ".inline-flex");
+		expect(name.querySelector(".sr-only")?.textContent).toBe("replay-pagination.ts");
+		expect(name.querySelector(".truncate[aria-hidden=true]")?.textContent).toBe("replay-pagin");
+		expect(name.querySelector(".shrink-0[aria-hidden=true]")?.textContent).toBe("ation.ts");
 	});
 
 	it("uses a top divider resize handle instead of native textarea resizing", () => {

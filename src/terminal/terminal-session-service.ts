@@ -17,6 +17,7 @@ export interface TerminalInputWriter {
 }
 
 export interface TerminalSessionService {
+	getTaskCreatedAt?(taskId: string): number | undefined;
 	attach(taskId: string, listener: TerminalSessionListener): (() => void) | null;
 	getRestoreSnapshot(taskId: string): Promise<TerminalRestoreSnapshot | null>;
 	recoverStaleSession(taskId: string): RuntimeTaskSessionSummary | null;

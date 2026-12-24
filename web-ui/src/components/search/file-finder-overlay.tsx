@@ -1,13 +1,24 @@
+import { FileText } from "lucide-react";
 import type { ReactElement } from "react";
-import { useEffect, useRef } from "react";
-import { SearchOverlayShell } from "@/components/search/search-overlay-shell";
+import { useEffect, useId, useRef } from "react";
+import {
+	SEARCH_COLUMNS_CLASS,
+	SEARCH_INPUT_CLASS,
+	SEARCH_RESULT_CLASS,
+	SEARCH_RESULTS_CLASS,
+	SearchOverlayShell,
+} from "@/components/search/search-overlay-shell";
 import { SearchResultPreview } from "@/components/search/search-result-preview";
+import { cn } from "@/components/ui/cn";
 import type { WorkdirSearchScope } from "@/hooks/search/search-scope";
 import { useFileFinder } from "@/hooks/search/use-file-finder";
 
 export interface FileFinderOverlayProps {
 	projectId: string | null;
 	searchScope: WorkdirSearchScope;
+	workspaceLabel: string;
+	initialQuery?: string;
+	opener?: HTMLButtonElement;
 	onSelect: (filePath: string) => void;
 	onDismiss: () => void;
 }
@@ -29,42 +40,48 @@ export function FileFinderOverlay(props: FileFinderOverlayProps): ReactElement {
 function FileFinderOverlayContent({
 	projectId,
 	searchScope,
+	workspaceLabel,
+	initialQuery,
+	opener,
 	onSelect,
 	onDismiss,
 }: FileFinderOverlayProps): ReactElement {
 	const { query, setQuery, results, isLoading, truncated, error, selectedIndex, setSelectedIndex, handleKeyDown } =
-		useFileFinder({
-			projectId,
-			searchScope,
-			onSelect,
-		});
-
-	const inputRef = useRef<HTMLInputElement>(null);
-	const selectedRowRef = useRef<HTMLDivElement>(null);
-
-	useEffect(() => {
-		inputRef.current?.focus();
-	}, []);
+		useFileFinder({ projectId, searchScope, initialQuery, onSelect });
+	const resultsId = useId();
+	const selectedRowRef = useRef<HTMLButtonElement>(null);
 
 	useEffect(() => {
 		selectedRowRef.current?.scrollIntoView({ block: "nearest" });
-	}, [selectedIndex]);
+	}, [results, selectedIndex]);
 
 	const showEmptyState = query.trim().length > 0 && results.length === 0 && !isLoading && !error;
 
 	return (
-		<SearchOverlayShell onDismiss={onDismiss}>
-			<input
-				ref={inputRef}
-				name="file-finder-query"
-				type="text"
-				value={query}
-				onChange={(e) => setQuery(e.target.value)}
-				onKeyDown={handleKeyDown}
-				placeholder="Search files by name..."
-				className="w-full bg-zinc-800 border-b border-zinc-700 px-4 py-3 text-sm text-zinc-100 placeholder-zinc-500 outline-none"
-			/>
-
+		<SearchOverlayShell
+			title="Find files by name"
+			workspaceLabel={workspaceLabel}
+			opener={opener}
+			onDismiss={onDismiss}
+			summary={results.length > 0 ? `${results.length} ${results.length === 1 ? "file" : "files"}` : null}
+			query={
+				<input
+					name="file-finder-query"
+					type="text"
+					role="combobox"
+					aria-label="Search files by name"
+					aria-autocomplete="list"
+					aria-expanded={results.length > 0}
+					aria-controls={resultsId}
+					aria-activedescendant={results[selectedIndex] ? `${resultsId}-${selectedIndex}` : undefined}
+					value={query}
+					onChange={(e) => setQuery(e.target.value)}
+					onKeyDown={handleKeyDown}
+					placeholder="Search files by name..."
+					className={SEARCH_INPUT_CLASS}
+				/>
+			}
+		>
 			{truncated ? (
 				<div role="status" className="px-4 py-2 text-xs text-status-orange">
 					Partial results: search reached its scan or result limit. Refine your query. Generated worktrees are
@@ -72,40 +89,60 @@ function FileFinderOverlayContent({
 				</div>
 			) : null}
 			{error ? (
-				<div role="alert" className="px-4 py-2 text-sm text-status-red">
+				<div role="alert" className="px-4 py-2 text-sm text-readable-status-red">
 					Unable to search files: {error}
 				</div>
 			) : null}
-			<div className="flex min-h-0 flex-col md:flex-row">
-				<div className="min-w-0 overflow-y-auto max-h-[30vh] md:max-h-[65vh] md:w-2/5 shrink-0">
-					{results.map((file, index) => (
-						<div
-							key={file.path}
-							ref={index === selectedIndex ? selectedRowRef : undefined}
-							className={`flex items-center gap-2 px-4 py-2 cursor-pointer hover:bg-zinc-800 ${
-								index === selectedIndex ? "bg-zinc-700" : ""
-							}`}
-							onClick={() => {
-								setSelectedIndex(index);
-								onSelect(file.path);
-							}}
-							onMouseEnter={() => setSelectedIndex(index)}
-						>
-							<div className="flex flex-col min-w-0 flex-1">
-								<span className="text-sm text-zinc-100 font-medium">{file.name}</span>
-								<span className="text-xs text-zinc-400 truncate">{file.path}</span>
-							</div>
-							{file.changed ? <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" /> : null}
-						</div>
-					))}
-
+			<div className={SEARCH_COLUMNS_CLASS}>
+				<div className={SEARCH_RESULTS_CLASS}>
+					<div id={resultsId} role="listbox" aria-label="Matching files" hidden={results.length === 0}>
+						{results.map((file, index) => {
+							const selected = index === selectedIndex;
+							return (
+								<button
+									type="button"
+									role="option"
+									id={`${resultsId}-${index}`}
+									aria-selected={selected}
+									aria-label={file.changed ? `${file.path}, modified` : file.path}
+									title={file.path}
+									tabIndex={-1}
+									key={file.path}
+									ref={selected ? selectedRowRef : undefined}
+									className={cn(
+										SEARCH_RESULT_CLASS,
+										"group text-search-text-secondary",
+										selected && "kb-search-result-selected",
+									)}
+									onClick={() => onSelect(file.path)}
+									onMouseEnter={() => setSelectedIndex(index)}
+								>
+									<FileText aria-hidden size={14} className="shrink-0" />
+									<span className="flex min-w-0 flex-1 flex-col">
+										<span className="truncate text-[13px] font-medium text-search-text group-aria-selected:text-search-selected-text">
+											{file.name}
+										</span>
+										{file.path.includes("/") ? (
+											<span className="truncate font-mono text-xs">
+												{file.path.slice(0, file.path.lastIndexOf("/") + 1)}
+											</span>
+										) : null}
+									</span>
+									{file.changed ? <span className="shrink-0 text-xs">Modified</span> : null}
+								</button>
+							);
+						})}
+					</div>
 					{showEmptyState ? (
-						<div className="px-4 py-6 text-sm text-zinc-500 text-center">
+						<div className="px-4 py-6 text-center text-sm text-search-text-secondary">
 							{truncated ? "No matches in the scanned files" : "No files found"}
 						</div>
 					) : null}
-
-					{isLoading ? <div className="px-4 py-6 text-sm text-zinc-500 text-center">Searching...</div> : null}
+					{isLoading ? (
+						<div role="status" className="px-4 py-6 text-center text-sm text-search-text-secondary">
+							Searching...
+						</div>
+					) : null}
 				</div>
 				<SearchResultPreview
 					projectId={projectId}

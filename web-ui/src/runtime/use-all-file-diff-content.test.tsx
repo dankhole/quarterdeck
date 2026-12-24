@@ -179,6 +179,84 @@ describe("useAllFileDiffContent", () => {
 		expect(getFileDiffQueryMock).toHaveBeenCalledTimes(2);
 	});
 
+	it.each(["foreground", "prefetch"] as const)("does not retry another failed %s file", async (otherTier) => {
+		const retry = createDeferred<RuntimeFileDiffResponse>();
+		getFileDiffQueryMock
+			.mockResolvedValue(createDiff("old", "loaded"))
+			.mockRejectedValueOnce(new Error("a failed"))
+			.mockRejectedValueOnce(new Error("b failed"));
+		const props = {
+			files: [createFile("a.ts"), createFile("b.ts"), createFile("cached.ts")],
+			filesRevision: 1,
+			priorityPaths: otherTier === "foreground" ? ["a.ts", "b.ts"] : ["a.ts"],
+		};
+		await renderHarness(props);
+		expect(latestResult?.fileLoadingState.errors).toEqual(
+			new Map([
+				["a.ts", "a failed"],
+				["b.ts", "b failed"],
+			]),
+		);
+		expect(latestResult?.fileLoadingState.loaded.has("cached.ts")).toBe(true);
+		getFileDiffQueryMock.mockClear().mockReturnValueOnce(retry.promise);
+		await act(async () => latestResult?.retryFile("a.ts"));
+		expect(latestResult?.fileLoadingState.loading).toEqual(new Set(["a.ts"]));
+		await act(async () => retry.resolve(createDiff("old", "recovered")));
+		expect(getRequestedPaths()).toEqual(["a.ts"]);
+		expect(latestResult?.fileLoadingState.errors).toEqual(new Map([["b.ts", "b failed"]]));
+		expect(latestResult?.fileLoadingState.loading.size).toBe(0);
+		expect(latestResult?.enrichedFiles?.map((file) => file.newText)).toEqual(["recovered", null, "loaded"]);
+
+		await renderHarness({ ...props, filesRevision: 2 });
+		expect(getRequestedPaths()).toEqual(["a.ts", "b.ts"]);
+		expect(latestResult?.fileLoadingState.errors?.size).toBe(0);
+	});
+
+	it("preserves the running queue and its busy paths when a file is retried", async () => {
+		const pending = createDeferred<RuntimeFileDiffResponse>();
+		getFileDiffQueryMock
+			.mockResolvedValue(createDiff("old", "loaded"))
+			.mockRejectedValueOnce(new Error("a failed"))
+			.mockRejectedValueOnce(new Error("b failed"))
+			.mockReturnValueOnce(pending.promise);
+		await renderHarness({
+			files: [createFile("a.ts"), createFile("b.ts"), createFile("c.ts"), createFile("d.ts")],
+			filesRevision: 1,
+			priorityPaths: ["a.ts", "b.ts", "c.ts", "d.ts"],
+		});
+		expect(getRequestedPaths()).toEqual(["a.ts", "b.ts", "c.ts"]);
+		await act(async () => latestResult?.retryFile("a.ts"));
+		expect(latestResult?.fileLoadingState.loading).toEqual(new Set(["c.ts", "d.ts", "a.ts"]));
+		await act(async () => pending.resolve(createDiff("old", "still loaded")));
+		expect(getRequestedPaths()).toEqual(["a.ts", "b.ts", "c.ts", "a.ts", "d.ts"]);
+		expect(latestResult?.fileLoadingState.errors).toEqual(new Map([["b.ts", "b failed"]]));
+		expect(latestResult?.enrichedFiles?.map((file) => file.newText)).toEqual([
+			"loaded",
+			null,
+			"still loaded",
+			"loaded",
+		]);
+	});
+
+	it("ignores a pending explicit retry after the context changes", async () => {
+		const retry = createDeferred<RuntimeFileDiffResponse>();
+		getFileDiffQueryMock
+			.mockRejectedValueOnce(new Error("old context failed"))
+			.mockReturnValueOnce(retry.promise)
+			.mockResolvedValueOnce(createDiff("old", "new context"));
+		const props = { files: [createFile("a.ts")], filesRevision: 1, priorityPaths: ["a.ts"] };
+		await renderHarness(props);
+		await act(async () => latestResult?.retryFile("a.ts"));
+		expect(getRequestedPaths()).toEqual(["a.ts", "a.ts"]);
+		expect(latestResult?.fileLoadingState.loading.has("a.ts")).toBe(true);
+
+		await renderHarness({ ...props, taskId: "other-task" });
+		await act(async () => retry.resolve(createDiff("old", "stale retry")));
+		expect(latestResult?.enrichedFiles?.[0]?.newText).toBe("new context");
+		expect(latestResult?.fileLoadingState.errors?.size).toBe(0);
+		expect(latestResult?.fileLoadingState.loading.size).toBe(0);
+	});
+
 	it("clears an initial failure after a later source revision succeeds", async () => {
 		getFileDiffQueryMock
 			.mockRejectedValueOnce("transport closed")

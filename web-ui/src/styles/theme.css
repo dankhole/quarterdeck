@@ -1,10 +1,34 @@
 @theme {
 	/* Surface hierarchy */
-	--color-surface-0: #1F2428;
-	--color-surface-1: #24292E;
-	--color-surface-2: #2D3339;
+	--color-surface-0: var(--palette-surface);
+	--color-surface-1: var(--palette-panel);
+	--color-surface-2: var(--palette-raised);
 	--color-surface-3: #353C43;
 	--color-surface-4: #3E464E;
+
+	/* Layout roles. Shade values stay separate from where the shades are used. */
+	--color-chrome: var(--layout-chrome);
+	--color-top-bar-control: color-mix(in srgb, var(--color-surface-3) 45%, transparent);
+	--color-top-bar-control-hover: color-mix(in srgb, var(--color-surface-3) 70%, transparent);
+	--color-top-bar-icon: color-mix(in srgb, var(--color-text-secondary) 65%, var(--color-text-primary));
+	--color-panel: var(--layout-panel);
+	--color-all-tasks-panel: var(--color-panel);
+	--color-editor: var(--layout-editor);
+	--color-focused-review-editor: var(--color-editor);
+	--color-tree: var(--color-surface-1);
+	--color-diff-header: var(--color-tree);
+	--color-dialog: var(--color-surface-1);
+	--color-dialog-chrome: var(--color-surface-1);
+	--color-dialog-section: var(--color-surface-1);
+	--color-field: var(--color-surface-0);
+	--color-composer: var(--color-surface-0);
+	--color-card: color-mix(in srgb, var(--color-surface-3) 24%, var(--color-surface-2));
+	--color-sidebar-card: var(--color-card);
+	/* Keep saved prompts secondary without losing contrast on a tinted hover fill. */
+	--color-card-prompt: color-mix(in srgb, var(--color-text-secondary) 85%, var(--color-text-primary));
+	--color-file-row-icon: color-mix(in srgb, var(--color-text-tertiary) 79%, var(--color-text-primary));
+	--color-card-selection: color-mix(in srgb, var(--color-accent) 68%, var(--color-text-primary));
+	--color-scrim: rgb(0 0 0 / 0.6);
 
 	/* Borders */
 	--color-border: #30363D;
@@ -17,21 +41,64 @@
 	--color-text-secondary: #8B949E;
 	--color-text-tertiary: #6E7681;
 
-	/* Accent / brand */
-	--color-accent: #0084FF;
+	/* Accent ink, filled actions, and selected navigation rows */
+	--color-accent: var(--palette-accent);
 	--color-accent-hover: #339DFF;
+	--color-accent-foreground: #FFF;
+	--color-action-primary: var(--color-accent);
+	--color-action-primary-hover: var(--color-accent-hover);
+	--color-action-primary-focus: var(--color-accent);
+	--color-selection: color-mix(in srgb, var(--color-accent) 20%, var(--color-surface-1));
+	--color-selection-foreground: var(--color-text-primary);
+	--color-selection-indicator: var(--color-accent);
+
+	/* The original accent stays unchanged; compact labels need more contrast on it. */
+	--color-readable-action: color-mix(in srgb, var(--color-action-primary) 80%, var(--color-surface-1));
+	--color-readable-action-hover: color-mix(in srgb, var(--color-action-primary-hover) 67%, var(--color-surface-1));
+	--color-readable-selection: var(--color-selection);
+	/* Status glyphs use the palette directly; small labels need more contrast. */
+	--color-readable-status-blue: color-mix(in srgb, var(--color-status-blue) 60%, var(--color-text-primary));
+	--color-readable-status-green: color-mix(in srgb, var(--color-status-green) 60%, var(--color-text-primary));
+	--color-readable-status-orange: color-mix(in srgb, var(--color-status-orange) 60%, var(--color-text-primary));
+	--color-readable-status-red: color-mix(in srgb, var(--color-status-red) 34%, var(--color-text-primary));
+	--color-readable-danger: color-mix(in srgb, var(--color-status-red) 60%, var(--color-text-primary));
+	--color-card-icon: color-mix(in srgb, var(--color-text-secondary) 85%, var(--color-text-primary));
+	--color-card-error-icon: color-mix(in srgb, var(--color-status-red) 75%, var(--color-text-primary));
 
 	/* Status colors */
 	--color-status-blue: #4C9AFF;
-	--color-status-green: #3FB950;
-	--color-status-orange: #D29922;
-	--color-status-red: #F85149;
+	--color-status-green: var(--palette-green);
+	--color-status-orange: var(--palette-orange);
+	--color-status-orange-foreground: #FFF;
+	--color-status-red: var(--palette-red);
+	--color-status-red-foreground: #FFF;
 	--color-status-purple: #A371F7;
 	--color-status-gold: #D4A72C;
 	--color-status-violet: #8B5CF6;
 	--color-status-rose: #F43F5E;
 	--color-status-cyan: #06B6D4;
 	--color-status-lime: #84CC16;
+	--color-status-blue-hover: #86BEFF;
+
+	/* Search results are a raised surface; the preview uses the darkest code well. */
+	--color-search-panel: var(--color-surface-2);
+	--color-search-preview: var(--color-surface-0);
+	--color-search-input: var(--color-search-panel);
+	--color-search-border: var(--color-border-bright);
+	--color-search-border-focus: var(--color-border-focus);
+	--color-search-hover: var(--color-surface-3);
+	--color-search-selected: color-mix(in srgb, var(--color-accent) 42%, var(--color-search-panel));
+	--color-search-selected-hover: var(--color-search-selected);
+	--color-search-selected-text: var(--color-text-primary);
+	--color-search-heading: transparent;
+	--color-search-text: var(--color-text-primary);
+	--color-search-text-hover: var(--color-text-primary);
+	--color-search-text-detail: var(--color-text-primary);
+	--color-search-text-secondary: color-mix(in srgb, var(--color-text-secondary) 80%, var(--color-text-primary));
+	--color-search-text-muted: var(--color-search-text-secondary);
+	--color-search-match: rgb(245 158 11 / 30%);
+	--color-search-match-foreground: #FDE68A;
+	--color-search-changed: var(--color-readable-status-orange);
 
 	/* Typography */
 	--font-sans: "Geist", "Inter", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
@@ -42,4 +109,375 @@
 	--radius-md: 6px;
 	--radius-lg: 8px;
 	--radius-xl: 12px;
+}
+
+/* The muted foreground meets 4.5:1 on the default selection fill. */
+@theme static {
+	--color-selection-muted: color-mix(in srgb, var(--color-text-secondary) 80%, var(--color-text-primary));
+}
+
+/* Resolve these roles locally for the workspace and for each isolated Appearance preview. */
+:where(:root, [data-theme-preview]) {
+	--layout-chrome: var(--palette-panel);
+	--layout-panel: var(--palette-panel);
+	--layout-editor: var(--palette-surface);
+}
+
+:is(:root[data-theme], [data-theme-preview]):not(:where([data-theme="quarterdeck"], [data-theme="quarterdeck-deep"], [data-theme="slate"], [data-theme-preview="quarterdeck"], [data-theme-preview="quarterdeck-deep"], [data-theme-preview="slate"])) {
+	--layout-editor: var(--palette-panel);
+}
+
+:is(:root[data-theme="quarterdeck-deep"], :root[data-theme="slate"], [data-theme-preview="quarterdeck-deep"], [data-theme-preview="slate"]) {
+	--layout-chrome: var(--palette-surface);
+}
+
+/* The same palette values feed the app's semantic tokens and the isolated Appearance swatches. */
+:root,
+[data-theme-preview="quarterdeck"],
+[data-theme-preview="quarterdeck-deep"],
+[data-theme-preview="slate"] {
+	--palette-surface: #1F2428;
+	--palette-panel: #24292E;
+	--palette-raised: #2D3339;
+	--palette-accent: #0084FF;
+	--palette-action: var(--palette-accent);
+	--palette-green: #3FB950;
+	--palette-orange: #D29922;
+	--palette-red: #F85149;
+	--diff-add-tint: var(--color-status-green);
+	--diff-remove-tint: var(--color-status-red);
+	--diff-comment-ink-strength: 50%;
+	--diff-keyword-ink-strength: 58%;
+	--diff-detail-ink-strength: 85%;
+	--editor-syntax-keyword: #FF7B72;
+	--editor-syntax-string: #A5D6FF;
+	--editor-syntax-function: #D2A8FF;
+}
+
+/* Only workspace renderers set data-theme. An absent attribute also keeps the default. */
+:root[data-theme]:not(:where([data-theme="quarterdeck"], [data-theme="quarterdeck-deep"], [data-theme="slate"])) {
+	/* Preserve these presets' existing dialog and review surfaces. */
+	--color-dialog-chrome: var(--color-surface-1);
+	--color-field: var(--color-surface-0);
+	--color-composer: var(--color-surface-0);
+	--color-all-tasks-panel: var(--color-surface-0);
+	--color-focused-review-editor: var(--color-surface-0);
+	--color-tree: var(--color-surface-0);
+	--color-diff-header: var(--color-chrome);
+	--color-dialog-section: var(--color-surface-2);
+	--color-card-prompt: var(--color-text-secondary);
+	--diff-comment-ink-strength: 100%;
+	--diff-keyword-ink-strength: 100%;
+	--diff-detail-ink-strength: 100%;
+
+	--color-action-primary-focus: var(--color-accent-foreground);
+	--color-selection-muted: var(--color-text-secondary);
+	--color-selection-indicator: transparent;
+	--color-readable-action: var(--color-action-primary);
+	--color-readable-action-hover: var(--color-action-primary-hover);
+	--color-readable-selection: var(--color-selection);
+	--color-readable-danger: var(--color-status-red);
+
+	--color-search-border-focus: var(--color-border-focus);
+	--color-search-hover: var(--color-surface-3);
+	--color-search-selected: var(--color-selection);
+	--color-search-selected-hover: var(--color-selection);
+	--color-search-selected-text: var(--color-selection-foreground);
+	--color-search-heading: var(--color-surface-2);
+	--color-search-text: var(--color-text-primary);
+	--color-search-text-hover: var(--color-text-primary);
+	--color-search-text-detail: var(--color-text-primary);
+	--color-search-text-secondary: var(--color-text-secondary);
+	--color-search-text-muted: var(--color-text-tertiary);
+	--color-search-changed: var(--color-status-orange);
+
+	--editor-syntax-comment: var(--color-text-secondary);
+	--editor-syntax-invalid: var(--color-status-red);
+
+	--diff-symbol-fill: color-mix(in srgb, var(--color-accent) 4%, transparent);
+
+	/* CodeMirror draws selection behind token colors; keep those fills dark. */
+	.cm-editor.cm-focused {
+		outline: 1px solid var(--color-border-focus);
+		outline-offset: -1px;
+	}
+
+	.cm-editor .cm-selectionBackground,
+	.cm-editor.cm-focused .cm-selectionLayer .cm-selectionBackground {
+		background-color: var(--color-selection);
+	}
+
+	.cm-editor .cm-selectionMatch {
+		background-color: color-mix(in srgb, var(--color-accent) 8%, transparent);
+	}
+
+	.cm-editor .cm-selectionMatch-main {
+		background-color: color-mix(in srgb, var(--color-accent) 12%, transparent);
+		outline-color: var(--color-accent);
+	}
+
+	.cm-editor .cm-searchMatch .cm-selectionMatch {
+		background-color: transparent;
+	}
+
+	.cm-editor .cm-searchMatch {
+		background-color: color-mix(in srgb, var(--color-status-orange) 10%, transparent);
+		outline-color: var(--color-status-orange);
+	}
+
+	.cm-editor .cm-searchMatch-selected {
+		background-color: var(--color-selection);
+		outline-color: var(--color-accent);
+	}
+
+	/* Sonner uses its own palette for buttons and descriptions. */
+	[data-sonner-toaster] {
+		--normal-bg: var(--color-surface-1);
+		--normal-bg-hover: var(--color-surface-3);
+		--normal-border: var(--color-border-bright);
+		--normal-border-hover: var(--color-border-focus);
+		--normal-text: var(--color-text-primary);
+		--gray11: var(--color-text-secondary);
+
+		[data-description] {
+			color: var(--color-text-secondary);
+		}
+
+		[data-cancel] {
+			background: var(--color-surface-3);
+		}
+
+		[data-action] {
+			background: var(--color-action-primary);
+			color: var(--color-accent-foreground);
+		}
+
+		:is([data-sonner-toast], [data-button], [data-close-button]):focus-visible {
+			outline: 2px solid var(--color-border-focus);
+			outline-offset: 2px;
+		}
+	}
+}
+
+/* Alternative workspace palettes also theme native controls and text selection. */
+:root[data-theme]:not(:where([data-theme="quarterdeck"], [data-theme="quarterdeck-deep"], [data-theme="slate"])) {
+	color-scheme: dark;
+}
+
+:where(:root[data-theme]:not([data-theme="quarterdeck"], [data-theme="quarterdeck-deep"], [data-theme="slate"])) ::selection {
+	background: var(--color-selection);
+	color: var(--color-selection-foreground);
+}
+
+/* Don't inherit the app highlight into xterm's accessibility DOM. */
+:where(:root[data-theme]:not([data-theme="quarterdeck"], [data-theme="quarterdeck-deep"], [data-theme="slate"])) :where(.xterm, .xterm *)::selection {
+	background: revert;
+	color: revert;
+}
+
+/* -- Focus ring -- */
+
+@layer base {
+	:where(:root[data-theme]:not([data-theme="quarterdeck"], [data-theme="quarterdeck-deep"], [data-theme="slate"])) :where(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
+		outline: 2px solid var(--color-border-focus);
+	}
+}
+
+/* Deep and Slate use the mockup’s shade arrangement. */
+:root:is([data-theme="quarterdeck-deep"], [data-theme="slate"]) {
+	--color-scrim: rgb(5 7 10 / 0.62);
+}
+
+/* Slate changes the neutral shades and keeps the Quarterdeck accent and status inks. */
+:root[data-theme="slate"],
+[data-theme-preview="slate"] {
+	--palette-surface: #1C2529;
+	--palette-panel: #202A2E;
+	--palette-raised: #293439;
+}
+
+:root[data-theme="slate"] {
+	--color-surface-3: #303E44;
+	--color-surface-4: #38484F;
+
+	--color-border: #2B383D;
+	--color-border-bright: #3C4E56;
+	--color-divider: #111A1F;
+
+	--color-text-primary: #E3EEF2;
+	--color-text-secondary: #85979B;
+	--color-text-tertiary: #66797E;
+	--color-selection: #1A3C58;
+}
+
+/* Slate and powder blue from the task navigation and Search mockup. */
+:root[data-theme="blue-gray"],
+[data-theme-preview="blue-gray"] {
+	--palette-surface: #14171D;
+	--palette-panel: #191D24;
+	--palette-raised: #1C212A;
+	--palette-accent: #84B7FF;
+	--palette-action: #A2CBFF;
+	--palette-green: #79D9AF;
+	--palette-orange: #F2BD72;
+	--palette-red: #FA9996;
+}
+
+:root[data-theme="blue-gray"] {
+	--color-surface-3: #252C37;
+	--color-card: color-mix(in srgb, var(--color-surface-3) 75%, var(--color-surface-2));
+	--color-sidebar-card: var(--color-surface-3);
+	--color-surface-4: #303947;
+
+	--color-border: #2C333F;
+	--color-border-bright: #414B5A;
+	--color-border-focus: #84B7FF;
+	--color-divider: #101216;
+
+	--color-text-primary: #E9EEF6;
+	--color-text-secondary: #A2ADBE;
+	/* Slightly lighter than the mockup's quiet ink for hover and selected surfaces. */
+	--color-text-tertiary: #98A4B6;
+
+	--color-accent-hover: #A8CAFF;
+	--color-accent-foreground: #101C2B;
+	--color-action-primary: var(--palette-action);
+	--color-action-primary-hover: #C5DEFF;
+	--color-selection: #1D324E;
+	--color-selection-foreground: #BCDAFF;
+
+	--color-status-blue: #84B7FF;
+	--color-status-orange-foreground: #231608;
+	--color-status-red-foreground: #2B1118;
+	--color-status-purple: #C1A6F4;
+	--color-status-gold: #F0CA79;
+	--color-status-violet: #B8A1F1;
+	--color-status-rose: #F4A1BA;
+	--color-status-cyan: #8DD4E1;
+	--color-status-lime: #BBD88A;
+	--color-status-blue-hover: var(--color-accent-hover);
+
+	--color-search-panel: var(--color-surface-3);
+	--color-search-input: #11151C;
+	--color-search-hover: var(--color-surface-4);
+	--color-search-border: #435778;
+	--color-search-selected: color-mix(in srgb, var(--color-accent) 28%, var(--color-search-panel));
+	--color-search-match: #493924;
+	--color-search-match-foreground: #FFE1A5;
+
+	--diff-add-tint: #234039;
+	--diff-row-tint-strength: 55%;
+	--diff-word-tint-strength: 18%;
+	--diff-remove-tint: #492C39;
+	--editor-syntax-keyword: var(--color-status-purple);
+	--editor-syntax-string: var(--color-status-green);
+	--editor-syntax-function: var(--color-status-blue);
+}
+
+/* Adapted from the Mocha palette at https://catppuccin.com/palette/. */
+:root[data-theme="catppuccin-mocha"],
+[data-theme-preview="catppuccin-mocha"] {
+	--palette-surface: #1E1E2E;
+	--palette-panel: #242437;
+	--palette-raised: #313244;
+	--palette-accent: #B4BEFE;
+	--palette-action: var(--palette-accent);
+	--palette-green: #A6E3A1;
+	--palette-orange: #FAB387;
+	--palette-red: #FFADBF;
+}
+
+:root[data-theme="catppuccin-mocha"] {
+	--color-surface-3: #393B4F;
+	--color-surface-4: #45475A;
+
+	--color-border: #36374C;
+	--color-border-bright: #5A5D77;
+	--color-border-focus: var(--color-accent);
+	--color-divider: #181825;
+
+	--color-text-primary: #CDD6F4;
+	--color-text-secondary: #BAC2DE;
+	--color-text-tertiary: #B0B7D4;
+
+	--color-accent-hover: #CDD2FF;
+	--color-accent-foreground: #191A2A;
+	--color-selection: #353B60;
+	--color-selection-foreground: #D9DEFF;
+
+	--color-status-blue: #95BEFF;
+	--color-status-orange-foreground: #292018;
+	--color-status-red-foreground: #2D1624;
+	--color-status-purple: #D1AEFA;
+	--color-status-gold: #F9E2AF;
+	--color-status-violet: #C5B0F4;
+	--color-status-rose: #F3A8B5;
+	--color-status-cyan: #89DCEB;
+	--color-status-lime: #CEE7A8;
+	--color-status-blue-hover: #B3D1FF;
+
+	--color-search-input: #181825;
+	--color-search-border: #6C7295;
+	--color-search-match: #4B362C;
+	--color-search-match-foreground: #FFDBBE;
+
+	--editor-syntax-keyword: var(--color-status-purple);
+	--editor-syntax-string: var(--color-status-orange);
+	--diff-add-tint: #325747;
+	--diff-remove-tint: #5C394A;
+	--editor-syntax-function: var(--color-status-blue);
+}
+
+/* Medium dark, adapted from https://github.com/morhetz/gruvbox/blob/master/colors/gruvbox.vim. */
+:root[data-theme="gruvbox-dark"],
+[data-theme-preview="gruvbox-dark"] {
+	--palette-surface: #282828;
+	--palette-panel: #302D2B;
+	--palette-raised: #3C3836;
+	--palette-accent: #FABD2F;
+	--palette-action: var(--palette-accent);
+	--palette-green: #C1C44A;
+	--palette-orange: #FFAD71;
+	--palette-red: #FFBCA6;
+}
+
+:root[data-theme="gruvbox-dark"] {
+	--color-surface-3: #443D38;
+	--color-surface-4: #504945;
+
+	--color-border: #49413C;
+	--color-border-bright: #6C5F53;
+	--color-border-focus: var(--color-accent);
+	--color-divider: #1D2021;
+
+	--color-text-primary: #EBDBB2;
+	--color-text-secondary: #D5C4A1;
+	--color-text-tertiary: #C8B99E;
+
+	--color-accent-hover: #FFD57E;
+	--color-accent-foreground: #282016;
+	--color-selection: #453821;
+	--color-selection-foreground: #F9E5A5;
+
+	--color-status-blue: #A7C8BE;
+	--color-status-orange-foreground: #282016;
+	--color-status-red-foreground: #2E1614;
+	--color-status-purple: #E7ACC0;
+	--color-status-gold: #F4CC75;
+	--color-status-violet: #CBB3DC;
+	--color-status-rose: #F3ADAF;
+	--color-status-cyan: #9BCBC3;
+	--color-status-lime: #C4D078;
+	--color-status-blue-hover: #BBD9CB;
+
+	--color-search-input: #232222;
+	--color-search-border: #897861;
+	--color-search-match: #613F2D;
+	--color-search-match-foreground: #FFE3AE;
+
+	--editor-syntax-keyword: var(--color-status-purple);
+	--editor-syntax-string: var(--color-status-green);
+	--editor-syntax-function: var(--color-status-blue);
+	--diff-add-tint: #495331;
+	--diff-remove-tint: #643B32;
 }

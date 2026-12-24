@@ -1,9 +1,12 @@
+import { MAX_COMPLETED_REPLY_CHARS } from "@runtime-contract";
+import { Children } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { cn } from "@/components/ui/cn";
 
 const REMARK_PLUGINS = [remarkGfm];
-const HEADING_CLASS_NAME = "m-0 text-[12px] font-semibold leading-[18px]";
+const HEADING_CLASS_NAME = "m-0 text-[13px] font-semibold leading-[1.55] text-text-primary";
+const SENTENCES = new Intl.Segmenter(undefined, { granularity: "sentence" });
 const CELL_CLASS_NAME = "p-0 pr-2 text-left align-top";
 
 // Only parser-produced Markdown elements are admitted. URL-bearing elements and
@@ -40,6 +43,7 @@ const PREVIEW_ELEMENTS = [
 
 const PREVIEW_COMPONENTS: Components = {
 	p: ({ children }) => <p className="m-0">{children}</p>,
+	strong: ({ children }) => <strong className="font-semibold text-text-primary">{children}</strong>,
 	h1: ({ children }) => <h1 className={HEADING_CLASS_NAME}>{children}</h1>,
 	h2: ({ children }) => <h2 className={HEADING_CLASS_NAME}>{children}</h2>,
 	h3: ({ children }) => <h3 className={HEADING_CLASS_NAME}>{children}</h3>,
@@ -49,9 +53,9 @@ const PREVIEW_COMPONENTS: Components = {
 	a: ({ children }) => <span>{children}</span>,
 	img: ({ alt }) => <span>{alt}</span>,
 	input: ({ checked }) => <span>{checked ? "[x]" : "[ ]"}</span>,
-	ul: ({ children }) => <ul className="m-0 list-disc pl-4">{children}</ul>,
+	ul: ({ children }) => <ul className="mt-0.5 list-disc pl-[18px]">{children}</ul>,
 	ol: ({ children, start }) => (
-		<ol className="m-0 list-decimal pl-4" start={start}>
+		<ol className="mt-0.5 list-decimal pl-[18px]" start={start}>
 			{children}
 		</ol>
 	),
@@ -60,10 +64,10 @@ const PREVIEW_COMPONENTS: Components = {
 		<blockquote className="m-0 border-l-2 border-border-bright pl-2">{children}</blockquote>
 	),
 	pre: ({ children }) => (
-		<pre className="m-0 whitespace-pre-wrap font-mono text-[12px] leading-[18px]">{children}</pre>
+		<pre className="kb-markdown-code m-0 whitespace-pre-wrap font-mono text-[12px] leading-[18px]">{children}</pre>
 	),
 	code: ({ children }) => (
-		<code className="whitespace-pre-wrap rounded-sm bg-surface-2 font-mono text-[12px] leading-[18px]">
+		<code className="kb-markdown-code whitespace-pre-wrap rounded-sm bg-surface-2 font-mono text-[12px] leading-[18px] text-text-primary">
 			{children}
 		</code>
 	),
@@ -75,23 +79,46 @@ const PREVIEW_COMPONENTS: Components = {
 	hr: () => <hr className="m-0 border-border" />,
 };
 
-export function BoardResponsePreview({ text, className }: { text: string; className?: string }): React.ReactElement {
+// Emphasize a plain-text lead after parsing. Don't splice Markdown delimiters
+// into agent output, or reformat headings and leads with inline markup.
+const RESPONSE_COMPONENTS: Components = {
+	...PREVIEW_COMPONENTS,
+	p: ({ children, node }) => {
+		const [lead, ...rest] = Children.toArray(children);
+		if (typeof lead !== "string" || node?.position?.start.offset !== 0) return <p className="m-0">{children}</p>;
+		const sentence = SENTENCES.segment(lead).containing(0)?.segment.trimEnd();
+		if (!sentence || !/[.!?。！？]["'”’)]?$/u.test(sentence)) return <p className="m-0">{children}</p>;
+		return (
+			<p className="m-0">
+				<strong className="font-semibold text-text-primary">{sentence}</strong>
+				{lead.slice(sentence.length)}
+				{rest}
+			</p>
+		);
+	},
+};
+
+export function BoardResponsePreview({
+	text,
+	className,
+	emphasizeLead = false,
+}: {
+	text: string;
+	className?: string;
+	emphasizeLead?: boolean;
+}): React.ReactElement {
 	return (
 		<div
 			data-board-response-preview
-			className={cn(
-				// Clamp the whole preview, not each nested Markdown block independently.
-				"max-h-[108px] min-w-0 overflow-hidden text-[12px] leading-[18px] [overflow-wrap:anywhere]",
-				className,
-			)}
+			className={cn("min-w-0 wrap-anywhere text-[13px] leading-[1.55] font-normal", className)}
 		>
 			<Markdown
 				remarkPlugins={REMARK_PLUGINS}
 				allowedElements={PREVIEW_ELEMENTS}
-				components={PREVIEW_COMPONENTS}
+				components={emphasizeLead ? RESPONSE_COMPONENTS : PREVIEW_COMPONENTS}
 				skipHtml
 			>
-				{text.slice(0, 500)}
+				{text.slice(0, MAX_COMPLETED_REPLY_CHARS)}
 			</Markdown>
 		</div>
 	);

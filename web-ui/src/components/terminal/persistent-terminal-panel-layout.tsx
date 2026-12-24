@@ -1,32 +1,29 @@
 import "@xterm/xterm/css/xterm.css";
 
 import { Command, Eraser, Maximize2, MessageSquare, Minimize2, RotateCw, Square, X } from "lucide-react";
-import type { MutableRefObject, ReactElement } from "react";
+import type { MutableRefObject, ReactElement, ReactNode } from "react";
 import { useMemo } from "react";
 
 import { Button } from "@/components/ui/button";
+import { cn } from "@/components/ui/cn";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip } from "@/components/ui/tooltip";
-import type { RuntimeTaskSessionSummary } from "@/runtime/types";
+import { HOME_TERMINAL_TASK_ID } from "@/terminal/terminal-constants";
 import { getTerminalController } from "@/terminal/terminal-controller-registry";
 import { isMacPlatform } from "@/utils/platform";
-import { describeSessionState, getSessionStatusBadgeStyle, statusBadgeColors } from "@/utils/session-status";
 
 export interface PersistentTerminalSessionControls {
 	clearTerminal: () => void;
 	containerRef: MutableRefObject<HTMLDivElement | null>;
 	isLoading: boolean;
 	isContentPending?: boolean;
-	isStopping: boolean;
 	lastError: string | null;
-	stopTerminal: () => Promise<void>;
 }
 
 export interface PersistentTerminalPanelLayoutProps {
 	taskId: string;
-	summary: RuntimeTaskSessionSummary | null;
 	sessionControls: PersistentTerminalSessionControls;
-	showSessionToolbar?: boolean;
+	header?: ReactNode;
 	onClose?: () => void;
 	closeLabel?: string;
 	onTerminate?: () => void;
@@ -45,9 +42,8 @@ export interface PersistentTerminalPanelLayoutProps {
 
 export function PersistentTerminalPanelLayout({
 	taskId,
-	summary,
 	sessionControls,
-	showSessionToolbar = true,
+	header,
 	onClose,
 	closeLabel = "Close terminal",
 	onTerminate,
@@ -60,11 +56,7 @@ export function PersistentTerminalPanelLayout({
 	onToggleExpand,
 	onRestart,
 }: PersistentTerminalPanelLayoutProps): ReactElement {
-	const { containerRef, isLoading, isContentPending, lastError, isStopping, clearTerminal, stopTerminal } =
-		sessionControls;
-	const canStop = summary?.state === "running" || summary?.state === "awaiting_review";
-	const statusLabel = useMemo(() => describeSessionState(summary), [summary]);
-	const statusTagStyle = useMemo(() => getSessionStatusBadgeStyle(summary), [summary]);
+	const { containerRef, isLoading, isContentPending, lastError, clearTerminal } = sessionControls;
 	const commandLabel = useMemo(() => {
 		const normalizedCommand = commandAction?.command?.trim();
 		if (!normalizedCommand) {
@@ -73,8 +65,10 @@ export function PersistentTerminalPanelLayout({
 		return normalizedCommand.split(/\s+/)[0] ?? null;
 	}, [commandAction?.command]);
 
+	const isHomeTerminal = taskId === HOME_TERMINAL_TASK_ID;
 	return (
-		<div
+		<section
+			aria-label={isHomeTerminal ? "Home terminal" : undefined}
 			style={{
 				display: "flex",
 				flex: "1 1 0",
@@ -84,42 +78,8 @@ export function PersistentTerminalPanelLayout({
 				background: panelBackgroundColor,
 			}}
 		>
-			{showSessionToolbar ? (
-				<>
-					<div
-						style={{
-							display: "flex",
-							alignItems: "center",
-							justifyContent: "space-between",
-							gap: 8,
-							padding: "8px 12px",
-						}}
-					>
-						<div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-							<span
-								className={`inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium ${statusBadgeColors[statusTagStyle]}`}
-							>
-								{statusLabel}
-							</span>
-						</div>
-						<div style={{ display: "flex", gap: 4, flexShrink: 0 }}>
-							<Button variant="default" size="sm" onClick={clearTerminal}>
-								Clear
-							</Button>
-							<Button
-								variant="default"
-								size="sm"
-								onClick={() => {
-									void stopTerminal();
-								}}
-								disabled={!canStop || isStopping}
-							>
-								Stop
-							</Button>
-						</div>
-					</div>
-					<div className="h-px bg-border" />
-				</>
+			{header != null ? (
+				header
 			) : onClose ? (
 				<div
 					style={{
@@ -225,14 +185,11 @@ export function PersistentTerminalPanelLayout({
 				</div>
 			) : null}
 			<div
-				style={{
-					flex: "1 1 0",
-					minHeight: 0,
-					overflow: "hidden",
-					padding: "3px 1.5px 3px 3px",
-					display: "flex",
-					flexDirection: "column",
-				}}
+				className={cn(
+					"flex min-h-0 flex-1 flex-col overflow-hidden",
+					isHomeTerminal ? "py-[3px] pr-[1.5px] pl-[3px]" : "px-4 py-3",
+				)}
+				style={isHomeTerminal ? undefined : { background: terminalBackgroundColor }}
 				onClick={() => getTerminalController(taskId)?.focus?.()}
 			>
 				<div
@@ -250,6 +207,7 @@ export function PersistentTerminalPanelLayout({
 						<div
 							role="status"
 							className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 bg-surface-1 text-sm text-text-secondary"
+							style={isHomeTerminal ? undefined : { background: terminalBackgroundColor }}
 						>
 							<Spinner size={24} />
 							<span>{isContentPending ? "Starting agent…" : "Connecting terminal…"}</span>
@@ -258,10 +216,10 @@ export function PersistentTerminalPanelLayout({
 				</div>
 			</div>
 			{lastError ? (
-				<div className="flex gap-2 rounded-none border-t border-status-red/30 bg-status-red/10 p-3 text-[13px] text-status-red">
+				<div className="flex gap-2 rounded-none border-t border-status-red/30 bg-status-red/10 p-3 text-[13px] text-readable-status-red">
 					{lastError}
 				</div>
 			) : null}
-		</div>
+		</section>
 	);
 }

@@ -10,6 +10,7 @@ import { buildShellCommandLine } from "../../src/core/shell";
 import { type DesktopLabDriver, withDesktopDeadline } from "./desktop-driver";
 import { collectOwnedDesktopProcesses, listDesktopProcesses, sameDesktopProcess } from "./desktop-processes";
 import { readDesktopTaskSession } from "./desktop-session-evidence";
+import { agentTerminalInput } from "./desktop-terminal-locators";
 import type { DesktopLabProcess } from "./desktop-types";
 import { writeJsonAtomic } from "./paths";
 
@@ -613,7 +614,7 @@ async function submitDesktopCodexResumeTurn(
 	);
 	const pairAcquiredAt = await output.waitForPair();
 	output.bind();
-	await page.getByRole("textbox", { name: "Terminal input" }).focus({ timeout: 2_000 });
+	await agentTerminalInput(page).focus({ timeout: 2_000 });
 	let latest: DesktopRealSessionEvidence | null = null;
 	let hookDeliveriesBeforeSubmission: readonly string[] = [];
 	const check = async () => {
@@ -769,7 +770,7 @@ export async function exerciseDesktopRealProvider(page: Page, driver: DesktopLab
 	let resumeOutput: ReturnType<typeof observeDesktopCodexResumeOutput> | null = null;
 	try {
 		await task.click();
-		const input = page.getByRole("textbox", { name: "Terminal input" });
+		const input = agentTerminalInput(page);
 		await input.waitFor({ state: "visible" });
 		await waitForSession(
 			driver,
@@ -820,7 +821,7 @@ export async function exerciseDesktopRealProvider(page: Page, driver: DesktopLab
 		await task.hover();
 		const restart = () =>
 			task
-				.getByRole("button", { name: /^(Force restart agent session|Restart agent session)$/ })
+				.getByRole("button", { name: /^(Force restart agent session|Restart agent session|Restart)$/ })
 				.first()
 				.click();
 		if (agentId === "codex") resumeOutput = await restartDesktopCodexWithResumeObservation(page, taskId, restart);

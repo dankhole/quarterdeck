@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CodeNavigationResults } from "@/components/git/panels/code-navigation-results";
 import { FileBrowserTreePanel } from "@/components/git/panels/file-browser-tree-panel";
 import { FileEditorPanel } from "@/components/git/panels/file-editor-panel";
-import { cn } from "@/components/ui/cn";
+import { REPOSITORY_SMALL_ICON_BUTTON_CLASS } from "@/components/git/repository-toolbar-styles";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useFileEditorWorkspace } from "@/hooks/git";
 import type { CodeNavigationConfig } from "@/hooks/git/code-navigation";
@@ -14,6 +14,7 @@ import { useAgentEditorActions } from "@/hooks/git/use-agent-editor-actions";
 import { useCodeNavigation } from "@/hooks/git/use-code-navigation";
 import type { UseFileBrowserDataResult } from "@/hooks/git/use-file-browser-data";
 import type { FileNavigation } from "@/hooks/git/use-git-navigation";
+import type { OpenFileFinderFromTree } from "@/hooks/search/use-search-overlay";
 import { usePreferenceStorageEffect } from "@/hooks/settings/use-preference-storage-effect";
 import { ResizeHandle } from "@/resize/resize-handle";
 import { clampBetween } from "@/resize/resize-persistence";
@@ -52,6 +53,7 @@ export interface FilesViewProps {
 	/** File browser data from useFileBrowserData — file list, selection, content. */
 	fileBrowserData: UseFileBrowserDataResult;
 	fileEditorAutosaveMode: FileEditorAutosaveMode;
+	openFileFinderFromTree?: OpenFileFinderFromTree;
 	/** Absolute path to the worktree/project root, used for "Copy path" context menu action. */
 	rootPath?: string | null;
 	/** External file navigation from commit panel — selects a file when arriving from another view. */
@@ -69,12 +71,20 @@ export function FilesView({
 	showScopeBar = true,
 	fileBrowserData,
 	fileEditorAutosaveMode,
+	openFileFinderFromTree,
 	rootPath,
 	pendingFileNavigation,
 	onFileNavigationConsumed,
 	scopeKey,
 }: FilesViewProps): React.ReactElement {
 	const [fileTreeVisible, setFileTreeVisible] = useState(true);
+	const restoreTreeToggleFocus = useRef(false);
+	const setTreeToggleRef = useCallback((button: HTMLButtonElement | null) => {
+		if (button && restoreTreeToggleFocus.current) {
+			restoreTreeToggleFocus.current = false;
+			button.focus({ preventScroll: true });
+		}
+	}, []);
 	const [fileTreeRatio, setFileTreeRatioState] = useState(() =>
 		loadResizePreference(FILES_VIEW_FILE_TREE_RATIO_PREFERENCE),
 	);
@@ -108,6 +118,7 @@ export function FilesView({
 		location: CodeNavigationLocation;
 	} | null>(null);
 	const [pendingScrollLine, setPendingScrollLine] = useState<number | null>(null);
+	const [pendingEditorFocus, setPendingEditorFocus] = useState<{ scopeKey: string; path: string } | null>(null);
 	const contentRowRef = useRef<HTMLDivElement | null>(null);
 	const editorSurfaceRef = useRef<HTMLDivElement | null>(null);
 	const navigationFocusTransferredRef = useRef(false);
@@ -195,6 +206,7 @@ export function FilesView({
 		return () => fileBrowserData.setExpandedDirectories(new Set());
 	}, [expandedDirs, fileTreeVisible, fileBrowserData.setExpandedDirectories]);
 
+	const activeEditorPath = editorWorkspace.activeTab?.path;
 	const editorScopeGeneration = getFileEditorScopeGeneration(fileBrowserData.contentScopeKey);
 	// Navigate only after workspace registration has provided this render's admission generation.
 	useEffect(() => {
@@ -208,13 +220,41 @@ export function FilesView({
 					return;
 				handleCodeNavigate(pendingFileNavigation.codeLocation);
 			} else {
-				fileBrowserData.onSelectPath(pendingFileNavigation.filePath);
+				const path = pendingFileNavigation.filePath;
+				fileBrowserData.onSelectPath(path);
 				setPendingCodeLocation(null);
 				setPendingScrollLine(pendingFileNavigation.lineNumber ?? null);
+				if (pendingFileNavigation.openInPlace) {
+					editorSurfaceRef.current?.focus({ preventScroll: true });
+					setPendingEditorFocus({ scopeKey: fileBrowserData.contentScopeKey, path });
+				}
 			}
 			onFileNavigationConsumed?.();
 		}
 	}, [pendingFileNavigation, onFileNavigationConsumed, fileBrowserData, handleCodeNavigate, editorScopeGeneration]);
+
+	useEffect(() => {
+		if (!pendingEditorFocus) return;
+		const surface = editorSurfaceRef.current;
+		// Stay in the editor pane while the file loads. Don't pull focus back if the user moved on.
+		if (
+			pendingEditorFocus.scopeKey !== fileBrowserData.contentScopeKey ||
+			pendingEditorFocus.path !== fileBrowserData.selectedPath ||
+			document.activeElement !== surface ||
+			fileBrowserData.isContentError
+		) {
+			setPendingEditorFocus(null);
+		} else if (activeEditorPath === pendingEditorFocus.path) {
+			surface?.querySelector<HTMLElement>(".cm-content")?.focus({ preventScroll: true });
+			setPendingEditorFocus(null);
+		}
+	}, [
+		activeEditorPath,
+		fileBrowserData.contentScopeKey,
+		fileBrowserData.isContentError,
+		fileBrowserData.selectedPath,
+		pendingEditorFocus,
+	]);
 
 	// --- Resize ---
 
@@ -239,7 +279,6 @@ export function FilesView({
 	}, [fileTreeRatio, setFileTreeRatio, startFileTreeResize]);
 
 	const fileTreePercent = `${(fileTreeRatio * 100).toFixed(1)}%`;
-	const contentPercent = `${((1 - fileTreeRatio) * 100).toFixed(1)}%`;
 
 	const expandDirectoryPath = useCallback(
 		(path: string) => {
@@ -340,34 +379,32 @@ export function FilesView({
 
 	const canMutateEntries = fileBrowserData.canMutateEntries;
 	const fileListError = fileBrowserData.fileListError;
-	const showFileTree = fileTreeVisible;
+	const treeToggleLabel = fileTreeVisible ? "Hide file tree" : "Show file tree";
+	const treeToggle = (
+		<Tooltip content={treeToggleLabel}>
+			<button
+				ref={setTreeToggleRef}
+				type="button"
+				aria-label={treeToggleLabel}
+				aria-expanded={fileTreeVisible}
+				className={REPOSITORY_SMALL_ICON_BUTTON_CLASS}
+				onClick={() => {
+					restoreTreeToggleFocus.current = true;
+					setFileTreeVisible((visible) => !visible);
+				}}
+			>
+				<PanelLeft size={14} aria-hidden />
+			</button>
+		</Tooltip>
+	);
 
 	return (
 		<div className="flex flex-col flex-1 min-h-0 min-w-0">
 			{/* Scope bar slot */}
 			{showScopeBar ? scopeBar : null}
 
-			{/* Toolbar with file tree toggle */}
-			<div className="flex items-center gap-1 px-3 h-8 border-b border-border bg-surface-1 shrink-0">
-				<div className="flex-1" />
-				<Tooltip content={fileTreeVisible ? "Hide file tree" : "Show file tree"}>
-					<button
-						type="button"
-						onClick={() => setFileTreeVisible((v) => !v)}
-						className={cn(
-							"flex items-center justify-center w-6 h-6 rounded-md border-0 cursor-pointer",
-							fileTreeVisible
-								? "bg-surface-3 text-text-primary"
-								: "bg-transparent text-text-tertiary hover:text-text-secondary hover:bg-surface-2",
-						)}
-					>
-						<PanelLeft size={14} />
-					</button>
-				</Tooltip>
-			</div>
-
 			{fileListError ? (
-				<div role="alert" className="px-3 py-2 border-b border-border text-sm text-status-red break-words">
+				<div role="alert" className="px-3 py-2 border-b border-border text-sm text-readable-status-red break-words">
 					Unable to load files: {fileListError.message}
 				</div>
 			) : null}
@@ -375,23 +412,28 @@ export function FilesView({
 			{/* Content area: file tree + file viewer */}
 			<div ref={contentRowRef} className="flex flex-1 min-h-0">
 				<>
-					{showFileTree && (
+					{fileTreeVisible && (
 						<>
-							<div
-								style={{
-									display: "flex",
-									flex: `0 0 ${fileTreePercent}`,
-									minWidth: 0,
-									minHeight: 0,
-								}}
-							>
+							<div className="flex min-h-0 min-w-[min(50%,13rem)]" style={{ flex: `0 0 ${fileTreePercent}` }}>
 								<FileBrowserTreePanel
+									treeToggle={treeToggle}
 									directoryPages={fileBrowserData.directoryPages}
 									onLoadDirectory={fileBrowserData.loadDirectory}
 									files={fileBrowserData.files}
 									directories={fileBrowserData.directories}
 									selectedPath={fileBrowserData.selectedPath}
 									onSelectPath={fileBrowserData.onSelectPath}
+									onFindInProject={
+										projectId && openFileFinderFromTree
+											? (query, opener) =>
+													openFileFinderFromTree({
+														projectId,
+														searchScope: fileBrowserData.searchScope,
+														query,
+														opener,
+													})
+											: undefined
+									}
 									panelFlex="1 1 0"
 									expandedDirs={expandedDirs}
 									onExpandedDirsChange={setExpandedDirs}
@@ -416,15 +458,10 @@ export function FilesView({
 						role="region"
 						aria-label="File code navigation"
 						tabIndex={-1}
-						style={{
-							display: "flex",
-							flexDirection: "column",
-							flex: showFileTree ? `0 0 ${contentPercent}` : "1 1 0",
-							minWidth: 0,
-							minHeight: 0,
-						}}
+						className="flex min-h-0 min-w-0 flex-1 flex-col"
 					>
 						<FileEditorPanel
+							treeToggle={fileTreeVisible ? undefined : treeToggle}
 							tabs={editorWorkspace.tabs}
 							activeTab={editorWorkspace.activeTab}
 							activePath={editorWorkspace.activePath}

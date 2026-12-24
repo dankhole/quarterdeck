@@ -1,8 +1,10 @@
 import { deriveTaskIndicatorState } from "@runtime-contract";
+import type { MainViewId } from "@/resize/use-card-detail-layout";
 import type { RuntimeProjectNotificationStateMap } from "@/runtime/runtime-notification-projects";
 import type {
 	DesktopAppCommand,
 	DesktopFrontendStatus,
+	DesktopNotificationNavigation,
 	DesktopQuitPreflightResponse,
 } from "../../../../src/shared/desktop-bridge-contract";
 import {
@@ -16,7 +18,9 @@ export interface DesktopAppHandlers {
 	diagnostics: () => void;
 	newTask: () => void;
 	openProject: () => void;
-	navigate: (view: "home" | "files" | "git" | "terminal") => void;
+	navigate: (view: MainViewId) => void;
+	openAllTasks: () => void;
+	nextWaitingAgent: () => void;
 	fileFinder: () => void;
 	textSearch: () => void;
 	toggleShell: () => void;
@@ -35,7 +39,7 @@ export function deriveAppCommandAvailability(context: AppCommandContext): Deskto
 	if (context.frozen) return [];
 	const commands: DesktopAppCommand["command"][] = ["settings", "diagnostics"];
 	if (!context.runtimeConnected || context.onboarding) return commands;
-	commands.push("open-project");
+	commands.push("open-project", "inbox", "next-waiting-agent");
 	if (!context.projectActionsEnabled) return commands;
 	commands.push("home", "files", "git", "new-task", "file-finder", "text-search", "toggle-shell");
 	if (context.selectedTask) commands.push("terminal");
@@ -60,39 +64,22 @@ export function dispatchDesktopAppCommand(
 	else if (command === "file-finder") handlers.fileFinder();
 	else if (command === "text-search") handlers.textSearch();
 	else if (command === "toggle-shell") handlers.toggleShell();
-	else handlers.navigate(command);
+	else if (command === "inbox") handlers.openAllTasks();
+	else if (command === "next-waiting-agent") handlers.nextWaitingAgent();
+	else handlers.navigate(command === "home" ? "board" : command);
 	return true;
 }
 
-export interface DesktopNotificationNavigationContext {
-	currentProjectId: string | null;
-	boardProjectId: string | null;
-	navigationProjectId: string | null;
-	projectIds: readonly string[];
-	taskIds: readonly string[];
-	isProjectSwitching: boolean;
-}
-
-export function resolveDesktopNotificationNavigation(
+/** Validate the native envelope before passing its navigation intent to the shell. */
+export function parseDesktopNotificationTarget(
 	event: unknown,
 	generation: string,
-	context: DesktopNotificationNavigationContext,
-	runtimeConnected: boolean,
-	dirtyTaskCount: number,
-):
-	| { kind: "ignore" | "blocked" | "home" | "wait" }
-	| { kind: "project"; projectId: string }
-	| { kind: "task"; taskId: string } {
+): DesktopNotificationNavigation | null {
 	const parsed = desktopNotificationTargetSchema.safeParse(event);
-	if (!parsed.success || parsed.data.runtimeGeneration !== generation || !runtimeConnected) return { kind: "ignore" };
-	if (dirtyTaskCount > 0) return { kind: "blocked" };
-	const target = parsed.data;
-	if (!target.projectId || !context.projectIds.includes(target.projectId)) return { kind: "home" };
-	if (target.projectId !== context.currentProjectId) return { kind: "project", projectId: target.projectId };
-	if (context.isProjectSwitching || context.boardProjectId !== target.projectId) return { kind: "wait" };
-	return target.taskId && context.taskIds.includes(target.taskId)
-		? { kind: "task", taskId: target.taskId }
-		: { kind: "home" };
+	if (!parsed.success || parsed.data.runtimeGeneration !== generation) return null;
+	if ("work" in parsed.data) return { work: parsed.data.work };
+	const { projectId, taskId } = parsed.data;
+	return { projectId, taskId };
 }
 
 export function deriveDesktopFrontendStatus(

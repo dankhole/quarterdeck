@@ -5,10 +5,17 @@ import type { Socket } from "node:net";
 import type { RawData, WebSocket } from "ws";
 import { WebSocketServer } from "ws";
 
-import { getQuarterdeckRuntimeOrigin } from "../core";
+import {
+	getQuarterdeckRuntimeOrigin,
+	isRuntimeManualTerminalTaskId,
+	parseRuntimeTaskWorkspaceTerminalId,
+	RUNTIME_DETAIL_TERMINAL_TASK_PREFIX,
+	RUNTIME_HOME_TERMINAL_TASK_ID,
+} from "../core";
 import type { RuntimeDiagnostics } from "../diagnostics";
 import { handleSocketUpgrade } from "../server/middleware";
 import { toBrowserTaskSessionSummary } from "../server/runtime-state-messages";
+import { createTaskWorkspaceTerminalView } from "./task-workspace-terminal-view";
 import type { TerminalInputWriter, TerminalSessionService } from "./terminal-session-service";
 import { createTerminalWsIoOutputState } from "./terminal-ws-backpressure-policy";
 import { TerminalWsConnectionRegistry, type TerminalWsDiagnosticSnapshot } from "./terminal-ws-connection-registry";
@@ -27,9 +34,11 @@ import { TerminalWsRestoreCoordinator } from "./terminal-ws-restore-coordinator"
 export interface CreateTerminalWebSocketBridgeRequest {
 	server: Server;
 	resolveTerminalManager: (projectId: string) => TerminalSessionService | null;
+	assertManualTerminalAvailable?: (projectId: string, taskId: string) => Promise<void>;
 	createTaskInputWriter?: (input: {
 		projectId: string;
 		taskId: string;
+		taskCreatedAt?: number;
 		terminalManager: TerminalSessionService;
 	}) => TerminalInputWriter;
 	stopTaskSession?: (input: {
@@ -51,6 +60,7 @@ export interface TerminalWebSocketBridge {
 export function createTerminalWebSocketBridge({
 	server,
 	resolveTerminalManager,
+	assertManualTerminalAvailable,
 	createTaskInputWriter,
 	stopTaskSession,
 	shouldRecoverStaleSession,
@@ -106,7 +116,7 @@ export function createTerminalWebSocketBridge({
 	const ioServer = new WebSocketServer({ noServer: true });
 	const controlServer = new WebSocketServer({ noServer: true });
 
-	server.on("upgrade", (request, socket, head) => {
+	server.on("upgrade", async (request, socket, head) => {
 		try {
 			(socket as Socket).setNoDelay(true);
 			const upgradeRequest = request as UpgradeRequest;
@@ -138,22 +148,63 @@ export function createTerminalWebSocketBridge({
 				return;
 			}
 
+			const workspace = parseRuntimeTaskWorkspaceTerminalId(taskId);
+			const needsGeneration = workspace !== null || taskId.startsWith(RUNTIME_DETAIL_TERMINAL_TASK_PREFIX);
+			if (isRuntimeManualTerminalTaskId(taskId)) {
+				if (!needsGeneration && taskId !== RUNTIME_HOME_TERMINAL_TASK_ID) {
+					socket.destroy();
+					return;
+				}
+				await assertManualTerminalAvailable?.(projectId, taskId);
+				if (socket.destroyed || resolveTerminalManager(projectId) !== terminalManager) {
+					socket.destroy();
+					return;
+				}
+			}
+			const generationParam = url.searchParams.get("taskCreatedAt");
+			const taskCreatedAt = needsGeneration && generationParam?.trim() ? Number(generationParam) : undefined;
+			if (needsGeneration && (taskCreatedAt === undefined || !Number.isFinite(taskCreatedAt) || taskCreatedAt < 0)) {
+				socket.destroy();
+				return;
+			}
+			if (
+				taskCreatedAt !== undefined &&
+				!createTaskWorkspaceTerminalView(terminalManager, taskId, taskCreatedAt, !workspace)
+			) {
+				socket.destroy();
+				return;
+			}
 			const targetServer = isIoRequest ? ioServer : controlServer;
 			const clientId = getTerminalClientId(url);
 			targetServer.handleUpgrade(request, socket, head, (ws: WebSocket) => {
-				targetServer.emit("connection", ws, { taskId, projectId, clientId, terminalManager });
+				targetServer.emit("connection", ws, { taskId, projectId, clientId, taskCreatedAt, terminalManager });
 			});
 		} catch {
 			socket.destroy();
 		}
 	});
 
-	ioServer.on("connection", (ws: WebSocket, context: unknown) => {
-		const taskId = (context as TerminalWebSocketConnectionContext).taskId;
-		const projectId = (context as TerminalWebSocketConnectionContext).projectId;
-		const clientId = (context as TerminalWebSocketConnectionContext).clientId;
-		const terminalManager = (context as TerminalWebSocketConnectionContext).terminalManager;
-		const connectionKey = buildConnectionKey(projectId, taskId);
+	function getConnectionView(context: TerminalWebSocketConnectionContext) {
+		const { taskCreatedAt, taskId, terminalManager } = context;
+		return taskCreatedAt === undefined
+			? terminalManager
+			: createTaskWorkspaceTerminalView(
+					terminalManager,
+					taskId,
+					taskCreatedAt,
+					!parseRuntimeTaskWorkspaceTerminalId(taskId),
+				);
+	}
+
+	ioServer.on("connection", (ws: WebSocket, rawContext: unknown) => {
+		const context = rawContext as TerminalWebSocketConnectionContext;
+		const { taskId, projectId, clientId, taskCreatedAt } = context;
+		const terminalManager = getConnectionView(context);
+		if (!terminalManager) return void ws.close(1008, "Task generation changed.");
+		const connectionKey = buildConnectionKey(
+			projectId,
+			taskCreatedAt === undefined ? taskId : `${taskId}\0${taskCreatedAt}`,
+		);
 		const connectionId = randomUUID();
 		recoverStaleSessionIfAllowed(projectId, taskId, terminalManager);
 		const { streamState, viewerState } = registry.getOrCreateViewer(connectionKey, clientId);
@@ -187,7 +238,12 @@ export function createTerminalWebSocketBridge({
 			previousIoSocket.close(1000, "Replaced by newer terminal stream.");
 		}
 
-		const inputWriter = createTaskInputWriter?.({ projectId, taskId, terminalManager });
+		const inputWriter = createTaskInputWriter?.({
+			projectId,
+			taskId,
+			taskCreatedAt,
+			terminalManager: context.terminalManager,
+		});
 		ws.on("message", (rawMessage: RawData) => {
 			viewerState.lastProtocolActivityAt = Date.now();
 			void (async () => {
@@ -217,12 +273,15 @@ export function createTerminalWebSocketBridge({
 		});
 	});
 
-	controlServer.on("connection", (ws: WebSocket, context: unknown) => {
-		const taskId = (context as TerminalWebSocketConnectionContext).taskId;
-		const projectId = (context as TerminalWebSocketConnectionContext).projectId;
-		const clientId = (context as TerminalWebSocketConnectionContext).clientId;
-		const terminalManager = (context as TerminalWebSocketConnectionContext).terminalManager;
-		const connectionKey = buildConnectionKey(projectId, taskId);
+	controlServer.on("connection", (ws: WebSocket, rawContext: unknown) => {
+		const context = rawContext as TerminalWebSocketConnectionContext;
+		const { taskId, projectId, clientId, taskCreatedAt } = context;
+		const terminalManager = getConnectionView(context);
+		if (!terminalManager) return void ws.close(1008, "Task generation changed.");
+		const connectionKey = buildConnectionKey(
+			projectId,
+			taskCreatedAt === undefined ? taskId : `${taskId}\0${taskCreatedAt}`,
+		);
 		const connectionId = randomUUID();
 		recoverStaleSessionIfAllowed(projectId, taskId, terminalManager);
 		const { streamState, viewerState } = registry.getOrCreateViewer(connectionKey, clientId);
@@ -314,6 +373,13 @@ export function createTerminalWebSocketBridge({
 			}
 
 			if (message.type === "stop") {
+				if (taskCreatedAt !== undefined || parseRuntimeTaskWorkspaceTerminalId(taskId)) {
+					sendControlMessage(ws, {
+						type: "error",
+						message: "Stop this workspace terminal by its exact session instance.",
+					});
+					return;
+				}
 				if (stopTaskSession) {
 					void stopTaskSession({ projectId, taskId, terminalManager }).catch((error) => {
 						ws.close(1011, error instanceof Error ? error.message : String(error));

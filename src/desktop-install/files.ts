@@ -49,7 +49,8 @@ export async function desktopAppTreeSha256(appPath: string): Promise<string> {
 	let entries = 0;
 	let bytes = 0;
 	const pendingFiles: Promise<string>[] = [];
-	const batchSize = process.platform === "win32" ? 8 : 1;
+	// Overlap small file reads, but always feed digests to the hash in traversal order.
+	const batchSize = 8;
 
 	async function flushFiles(): Promise<void> {
 		const results = await Promise.allSettled(pendingFiles.splice(0));

@@ -4,7 +4,8 @@ import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { highlightTree, type Tag, tags } from "@lezer/highlight";
 import { describe, expect, it } from "vitest";
-import { languageExtension, quarterdeckHighlightStyle } from "./source-presentation";
+import { languageExtension } from "./source-language-registry";
+import { quarterdeckHighlightStyle } from "./source-presentation";
 
 interface HighlightedSpan {
 	from: number;

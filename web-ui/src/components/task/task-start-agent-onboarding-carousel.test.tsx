@@ -1,3 +1,4 @@
+import { RECOMMENDED_PI_VERSION } from "@runtime-agent-catalog";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -43,7 +44,7 @@ describe("TaskStartAgentOnboardingCarousel", () => {
 							status: "upgrade_required",
 							installed: false,
 							configured: false,
-							statusMessage: "Pi 1.5.2 is not supported; install Pi 1.9.0.",
+							statusMessage: `Pi 1.5.2 is not supported; install Pi ${RECOMMENDED_PI_VERSION}.`,
 						}),
 					]}
 					llmConfigured={false}
@@ -59,7 +60,9 @@ describe("TaskStartAgentOnboardingCarousel", () => {
 		expect(container.textContent).toContain("claude auth status");
 		expect(container.textContent).toContain("codex login status");
 		expect(container.textContent).toContain("printenv OPENAI_API_KEY | codex login --with-api-key");
-		expect(container.textContent).toContain("npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.9.0");
+		expect(container.textContent).toContain(
+			`npm install -g --ignore-scripts @earendil-works/pi-coding-agent@${RECOMMENDED_PI_VERSION}`,
+		);
 		expect(container.textContent).toContain("not provider credentials");
 		expect(container.textContent).not.toContain("Add onboarding media");
 	});

@@ -1,0 +1,35 @@
+/* Reserve the dock's height in the flex row rather than overlaying a terminal
+ * or squeezing its columns. The existing workspace and terminal nodes stay put. */
+.kb-workspace:has(> [data-diagnostics-dock="bottom"]) {
+	--diagnostics-compact-height: min(36svh, 19rem);
+	--diagnostics-preferred-height: var(--diagnostics-compact-height);
+	--diagnostics-dock-height: min(var(--diagnostics-preferred-height), var(--diagnostics-dock-limit, 100svh));
+	position: relative;
+	padding-block-end: var(--diagnostics-dock-height);
+
+	&:has(> [data-diagnostics-dock="bottom"][data-diagnostics-split-terminal="true"]) {
+		/* The shell can take 65% of the remaining task view. Leave about 30rem
+		 * below the Top Bar so the agent still gets about 10 rows at the default
+		 * font size. In short windows share the available height instead of
+		 * reducing Diagnostics to an unusable strip. */
+		--diagnostics-dock-limit: max(10rem, calc(100svh - var(--workspace-header-height, 46px) - 30rem));
+		--diagnostics-compact-height: min(26svh, 17rem, calc(var(--diagnostics-dock-limit) - 1.5rem));
+	}
+
+	&:has(> [data-diagnostics-dock="bottom"][data-diagnostics-expanded="true"]) {
+		--diagnostics-preferred-height: min(50svh, 34rem);
+	}
+
+	/* Keep all navigation targets visible even with the expanded shelf. */
+	> .kb-sidebar-rail {
+		margin-block-end: calc(-1 * var(--diagnostics-dock-height));
+	}
+
+	> [data-diagnostics-dock="bottom"] {
+		position: absolute;
+		inset-inline: var(--workspace-rail-width) 0;
+		inset-block-end: 0;
+		height: var(--diagnostics-dock-height);
+		border-block-start: 1px solid var(--color-border);
+	}
+}

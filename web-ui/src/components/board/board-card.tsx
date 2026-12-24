@@ -1,105 +1,94 @@
-import { Draggable, type DraggableProvided, type DraggableStateSnapshot } from "@hello-pangea/dnd";
-import { TASK_CARD_COLORS, taskColorSeed } from "@runtime-contract";
-import { AlertCircle, GitBranch, Info, Pencil, Pin, PinOff, RotateCw } from "lucide-react";
-import { type MouseEvent, memo, type ReactNode } from "react";
-import { createPortal } from "react-dom";
-import { BoardCardActions } from "@/components/board/board-card-actions";
+import { resolveTaskCardColor, sessionSummaryMatchesTask } from "@runtime-contract";
+import { AlertCircle, Folder, GitBranch, GitCommitHorizontal } from "lucide-react";
+import { type CSSProperties, type MouseEvent, memo, useId } from "react";
+import {
+	type BoardCardActionCallbacks,
+	BoardCardActions,
+	RestartSessionAction,
+	StartTaskAction,
+	stopCardActionEvent,
+} from "@/components/board/board-card-actions";
 import { BoardCardConversation } from "@/components/board/board-card-conversation";
+import { ClassicTaskCardChips } from "@/components/board/classic-task-card-chips";
+import { CompactTaskCard } from "@/components/board/compact-task-card";
+import { TaskCardIndicators } from "@/components/board/task-card-status";
+import { UncommittedChangesIndicator } from "@/components/board/uncommitted-changes-indicator";
+import { TaskIntegrationSummary } from "@/components/integrations/task-integration-summary";
 import { InlineTitleEditor } from "@/components/task/inline-title-editor";
-import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
-import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TruncateTooltip } from "@/components/ui/tooltip";
+import { WorkTaskMetadata } from "@/components/work/work-task-indicator";
 import { useBoardCard } from "@/hooks/board/use-board-card";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
 import type { BoardReplyScope } from "@/state/board-reply-drafts";
+import { useCardListDisplay } from "@/theme/card-list-display";
+import { useClassicStyle } from "@/theme/classic-style";
 import type { BoardCard as BoardCardModel, BoardColumnId } from "@/types";
-import { CARD_TEXT_COLOR } from "@/utils/board-card-display";
-import { statusBadgeColors } from "@/utils/session-status";
+import { taskChangeCounts } from "@/utils/board-card-display";
+import { presentTaskStatus } from "@/utils/task-status-presentation";
 
-const stopEvent = (event: MouseEvent<HTMLElement>) => {
-	event.preventDefault();
-	event.stopPropagation();
-};
-
-export const BoardCard = memo(function BoardCard({
-	card,
-	index,
-	columnId,
-	sessionSummary,
-	selected = false,
-	onClick,
-	onDoubleClick,
-	onStart,
-	onEdit,
-	onRestartSession,
-	onMoveToTrash,
-	onRestoreFromTrash,
-	onHardDelete,
-	onRegenerateTitle,
-	onUpdateTitle,
-	onTogglePin,
-	isMoveToTrashLoading = false,
-	onTerminalWarmup,
-	onTerminalCancelWarmup,
-	draggable = true,
-	readOnly = false,
-	rich = false,
-	dragHandle,
-	replyScope,
-}: {
+interface BoardCardProps extends BoardCardActionCallbacks {
 	card: BoardCardModel;
-	index: number;
+	layout?: "board" | "sidebar";
 	columnId: BoardColumnId;
 	sessionSummary?: RuntimeTaskSessionSummary;
+	unreadReview?: boolean;
 	selected?: boolean;
 	onClick?: (taskId: string) => void;
 	onDoubleClick?: () => void;
-	onStart?: (taskId: string) => void;
-	onEdit?: (taskId: string) => void;
-	onRestartSession?: (taskId: string) => void;
-	onMoveToTrash?: (taskId: string) => void;
-	onRestoreFromTrash?: (taskId: string) => void;
-	onHardDelete?: (taskId: string) => void;
 	onRegenerateTitle?: (taskId: string) => void;
 	onUpdateTitle?: (taskId: string, title: string) => void;
-	onTogglePin?: (taskId: string) => void;
 	isMoveToTrashLoading?: boolean;
 	onTerminalWarmup?: (taskId: string) => void;
 	onTerminalCancelWarmup?: (taskId: string) => void;
-	draggable?: boolean;
 	readOnly?: boolean;
-	rich?: boolean;
-	dragHandle?: ReactNode;
 	replyScope?: BoardReplyScope;
-}): React.ReactElement {
+}
+
+function canNavigateFrom(event: MouseEvent<HTMLElement>): boolean {
+	return (
+		!event.metaKey && !event.ctrlKey && event.target instanceof Node && event.currentTarget.contains(event.target)
+	);
+}
+
+export const BoardCard = memo(function BoardCard({
+	card,
+	layout = "sidebar",
+	columnId,
+	sessionSummary,
+	unreadReview,
+	selected = false,
+	onClick,
+	onDoubleClick,
+	onRestartSession,
+	onTogglePin,
+	onRegenerateTitle,
+	onUpdateTitle,
+	isMoveToTrashLoading = false,
+	onTerminalWarmup,
+	onTerminalCancelWarmup,
+	readOnly = false,
+	replyScope,
+	...actions
+}: BoardCardProps): React.ReactElement {
 	const {
 		reviewWorktreeSnapshot,
-		isHovered,
-		setIsHovered,
-		hoverTimerRef,
 		isEditingTitle,
 		openTitleEditor,
 		closeTitleEditor,
 		isTrashCard,
-		isCardInteractive: canInteractWithCard,
+		isCardInteractive,
 		isSharedCheckout,
 		isSessionPathDiverged,
 		displayTitle,
-		statusLabel,
-		statusTagStyle,
-		statusTooltip,
-		showStatusBadge,
 		canStart,
 		canAttachTerminal,
 		isSessionDead,
 		isSessionRestartable,
-		statusMarker,
 		showProjectStatus,
 		reviewBranchLabel,
 		reviewBranchTooltip,
 		showDetachedWorktreeHint,
-		reviewChangeSummary,
 		showUncommittedChangesIndicator,
 		agentBadge,
 	} = useBoardCard({
@@ -108,339 +97,374 @@ export const BoardCard = memo(function BoardCard({
 		sessionSummary,
 		onRestartSession: readOnly ? undefined : onRestartSession,
 	});
-	const isCardInteractive = !readOnly && canInteractWithCard;
-	const cardColor = TASK_CARD_COLORS[card.colorIndex ?? taskColorSeed(card.id)];
-	const statusBadgeClass = isTrashCard ? "bg-surface-3 text-text-tertiary" : statusBadgeColors[statusTagStyle!];
-
-	const statusBadges =
-		isSharedCheckout || showStatusBadge || agentBadge ? (
-			<div className={cn("flex flex-wrap items-center gap-1.5", !rich && "mt-1.5")} data-board-card-status-row>
-				{isSharedCheckout ? (
-					<Tooltip content="Running in shared checkout (not isolated)">
-						<span className="inline-flex items-center shrink-0 rounded bg-status-red/15 px-1 py-px text-[10px] font-medium text-status-red leading-tight">
-							Shared
-						</span>
-					</Tooltip>
-				) : null}
-				{showStatusBadge ? (
-					<Tooltip content={statusTooltip}>
-						<span
-							className={cn(
-								"inline-flex shrink-0 items-center whitespace-nowrap rounded px-1.5 py-0.5 text-xs font-medium leading-tight",
-								statusBadgeClass,
-							)}
-							data-board-card-status-badge
-						>
-							{statusLabel}
-						</span>
-					</Tooltip>
-				) : null}
-				{agentBadge ? (
-					<Tooltip content={agentBadge.tooltip}>
-						<span
-							className="inline-flex shrink-0 items-center whitespace-nowrap rounded bg-surface-3 px-1.5 py-0.5 text-xs font-medium text-text-secondary leading-tight"
-							data-board-card-agent-badge
-						>
-							{agentBadge.label}
-						</span>
-					</Tooltip>
-				) : null}
-			</div>
-		) : null;
-
-	const renderBranchStatus = () => {
-		if (!showProjectStatus || !reviewBranchLabel) {
-			return null;
-		}
-
-		const content = (
-			<p
-				className="font-mono kb-line-clamp-1"
-				style={{
-					margin: "4px 0 0",
-					fontSize: 12,
-					lineHeight: 1.4,
-					color: isTrashCard ? CARD_TEXT_COLOR.muted : undefined,
-				}}
-			>
-				{reviewChangeSummary && !isTrashCard ? (
-					<>
-						<span style={{ color: CARD_TEXT_COLOR.muted }}>{reviewChangeSummary.filesLabel}</span>
-						<span className="text-status-green"> +{reviewChangeSummary.additions}</span>
-						<span className="text-status-red"> -{reviewChangeSummary.deletions}</span>
-						<span style={{ color: CARD_TEXT_COLOR.muted }}> · </span>
-					</>
-				) : null}
-				<GitBranch
-					size={10}
-					style={{
-						display: "inline",
-						color: isTrashCard ? CARD_TEXT_COLOR.muted : CARD_TEXT_COLOR.secondary,
-						margin: "0px 4px 2px 0",
-						verticalAlign: "middle",
-					}}
-				/>
-				<span
-					style={{
-						color: isTrashCard ? CARD_TEXT_COLOR.muted : CARD_TEXT_COLOR.secondary,
-						textDecoration: isTrashCard ? "line-through" : undefined,
-					}}
-				>
-					{reviewBranchLabel}
+	const { showAgent, showLineCounts, showStatusIcons, showNewResultNotifications, tintCardsByTask, tintSidebarCards } =
+		useCardListDisplay();
+	const classic = useClassicStyle();
+	const cardDescriptionId = useId();
+	const metaDescriptionId = useId();
+	const opensCard = !readOnly && isCardInteractive && Boolean(onClick);
+	const currentSummary = sessionSummary && sessionSummaryMatchesTask(card, sessionSummary) ? sessionSummary : null;
+	const status = presentTaskStatus(currentSummary);
+	const attention = status.visual === "needs_input" || status.visual === "failed" ? status.visual : undefined;
+	const agent = showAgent ? agentBadge : null;
+	const sharedLabel = isSharedCheckout
+		? canStart
+			? "Will use project folder (not isolated)"
+			: "Shared project folder (not isolated)"
+		: null;
+	const branchLabel = (showProjectStatus && reviewBranchLabel) || (card.baseRef ? `from ${card.baseRef}` : null);
+	const branchIcon = showDetachedWorktreeHint ? (
+		<span
+			role="img"
+			aria-label="Detached worktree"
+			title={reviewBranchTooltip ?? undefined}
+			className="inline-block shrink-0 text-card-icon align-middle"
+		>
+			<GitCommitHorizontal size={12} aria-hidden="true" />
+		</span>
+	) : (
+		<GitBranch size={12} className="inline-block shrink-0 text-card-icon align-middle" aria-hidden="true" />
+	);
+	const changeCounts = showLineCounts && !isTrashCard ? taskChangeCounts(reviewWorktreeSnapshot) : null;
+	const changesLabel = changeCounts ? Object.values(changeCounts).filter(Boolean).join(" ") : null;
+	const changes = changeCounts && (
+		<>
+			<span>{changeCounts.files}</span>
+			{changeCounts.additions && (
+				<>
+					{" "}
+					<span className="kb-card-additions">{changeCounts.additions}</span>
+				</>
+			)}
+			{changeCounts.deletions && (
+				<>
+					{" "}
+					<span className="text-readable-status-red">{changeCounts.deletions}</span>
+				</>
+			)}
+		</>
+	);
+	const uncommitted = showUncommittedChangesIndicator && (
+		<UncommittedChangesIndicator changedFiles={reviewWorktreeSnapshot?.changedFiles} />
+	);
+	const metaTitle = [
+		changesLabel,
+		uncommitted && "Uncommitted changes",
+		sharedLabel,
+		branchLabel &&
+			(showDetachedWorktreeHint ? `Detached worktree ${branchLabel}` : (reviewBranchTooltip ?? branchLabel)),
+		agent?.tooltip,
+	]
+		.filter(Boolean)
+		.join(" · ");
+	const metaItemClass = "inline-flex h-5 flex-none items-center gap-1 whitespace-nowrap";
+	// Items are atomic and in priority order. The footer clips subsequent flex lines.
+	const cardMeta = (classic ? Boolean(changeCounts || branchLabel) : metaTitle) && (
+		<span
+			id={metaDescriptionId}
+			className="kb-board-card-meta kb-card-meta min-w-0 flex-1 font-mono text-xs tabular-nums"
+			title={metaTitle}
+		>
+			{changes && (
+				<span className={metaItemClass}>
+					<span>{changes}</span>
 				</span>
-				{showDetachedWorktreeHint && !isTrashCard ? (
-					<Info
-						size={10}
-						aria-label="Detached worktree"
-						className="ml-1 inline text-text-tertiary"
-						style={{ verticalAlign: -1 }}
-					/>
-				) : null}
-			</p>
-		);
-
-		return showDetachedWorktreeHint ? (
-			<Tooltip content={reviewBranchTooltip} side="top">
-				{content}
-			</Tooltip>
-		) : (
-			<TruncateTooltip content={reviewBranchTooltip ?? reviewBranchLabel} side="top">
-				{content}
-			</TruncateTooltip>
-		);
-	};
-
-	const renderShell = (provided?: DraggableProvided, snapshot?: DraggableStateSnapshot) => {
-		const isDragging = snapshot?.isDragging ?? false;
-		const content = (
-			<div
-				ref={provided?.innerRef}
-				{...(provided?.draggableProps ?? {})}
-				{...(provided?.dragHandleProps ?? {})}
-				className={cn("kb-board-card-shell", rich && "h-full")}
-				data-task-id={card.id}
-				data-column-id={columnId}
-				data-selected={selected}
-				{...(isCardInteractive && onClick
-					? { role: "link", tabIndex: 0, "aria-label": `Open ${displayTitle}` }
-					: {})}
-				onKeyDown={(event) => {
-					if (isCardInteractive && event.target === event.currentTarget && event.key === "Enter") {
-						event.preventDefault();
-						onClick?.(card.id);
-					}
-				}}
-				onClick={(event) => {
-					if (!isCardInteractive) {
-						return;
-					}
-					if (event.metaKey || event.ctrlKey) {
-						return;
-					}
-					if (!isDragging && onClick) {
-						onClick(card.id);
-					}
-				}}
-				onDoubleClick={(event) => {
-					if (!isCardInteractive || isDragging) {
-						return;
-					}
-					if (event.metaKey || event.ctrlKey) {
-						return;
-					}
-					onDoubleClick?.();
-				}}
-				style={{
-					...(provided?.draggableProps?.style ?? {}),
-					marginBottom: rich ? 0 : 6,
-					cursor: !readOnly && draggable ? "grab" : undefined,
-				}}
-				onMouseEnter={() => {
-					hoverTimerRef.current = setTimeout(() => setIsHovered(true), 200);
-					if (!readOnly && canAttachTerminal) onTerminalWarmup?.(card.id);
-				}}
-				onMouseLeave={() => {
-					if (hoverTimerRef.current) {
-						clearTimeout(hoverTimerRef.current);
-						hoverTimerRef.current = null;
-					}
-					setIsHovered(false);
-					onTerminalCancelWarmup?.(card.id);
-				}}
-			>
-				<div
-					style={{
-						backgroundColor: `color-mix(in srgb, ${cardColor} ${isHovered ? 11 : 7}%, var(--color-surface-1))`,
-						borderColor: `color-mix(in srgb, ${cardColor} 18%, var(--color-border))`,
-					}}
-					className={cn(
-						"rounded-md border p-2.5 transition-colors",
-						rich && "flex h-full flex-col rounded-xl !p-3",
-						isCardInteractive && "cursor-pointer",
-						isDragging && "shadow-lg",
-					)}
-				>
-					<div
-						className="flex min-w-0 flex-nowrap items-center gap-x-1"
-						data-board-card-header
-						style={{ minHeight: 24 }}
+			)}
+			{uncommitted && <span className="sr-only">Uncommitted changes</span>}
+			{!classic && sharedLabel && (
+				<span className={metaItemClass}>
+					<span
+						className="kb-card-shared inline-flex items-center gap-1 font-sans text-xs leading-tight"
+						title={sharedLabel}
 					>
-						{!readOnly && statusMarker === "restart" ? (
-							<div className="inline-flex shrink-0 items-center">
-								<Tooltip content="Restart session">
-									<Button
-										icon={<RotateCw size={12} />}
-										variant="ghost"
-										size="sm"
-										className="text-status-red hover:text-text-primary"
-										aria-label="Restart agent session"
-										onMouseDown={stopEvent}
-										onClick={(event) => {
-											stopEvent(event);
-											onRestartSession?.(card.id);
-										}}
-									/>
-								</Tooltip>
-							</div>
-						) : statusMarker === "spinner" ? (
-							<div className="inline-flex shrink-0 items-center">
-								<Spinner size={12} />
-							</div>
-						) : null}
-						{card.pinned ? (
-							<Tooltip content={isTrashCard ? "Pinned — protected from deletion" : "Pinned to top"}>
-								<span className="inline-flex items-center shrink-0 text-text-secondary">
-									<Pin size={12} />
-								</span>
-							</Tooltip>
-						) : null}
-						{isSessionPathDiverged ? (
-							<Tooltip content="Agent session was launched from a different directory than this task's assigned identity. Restart the task to realign it.">
-								<AlertCircle size={12} className="shrink-0 text-status-orange" />
-							</Tooltip>
-						) : null}
-						{showUncommittedChangesIndicator ? (
-							<Tooltip
-								content={`${reviewWorktreeSnapshot!.changedFiles} uncommitted change${reviewWorktreeSnapshot!.changedFiles === 1 ? "" : "s"}`}
+						<Folder size={12} aria-hidden="true" />
+						Shared
+					</span>
+				</span>
+			)}
+			{branchLabel && (
+				<span className={classic ? "inline-flex h-5 min-w-0 items-center gap-1" : metaItemClass}>
+					{classic && changes && <span aria-hidden="true">·</span>}
+					{branchIcon}
+					{classic ? <span className="truncate">{branchLabel}</span> : branchLabel}
+				</span>
+			)}
+			{!classic && agent && <span className={metaItemClass}>{agent.label}</span>}
+		</span>
+	);
+	const launchWarning = isSessionPathDiverged ? (
+		<Tooltip content="Agent session was launched from a different directory than this task's assigned identity. Restart the task to realign it.">
+			<AlertCircle
+				size={12}
+				role="img"
+				aria-label="Agent session directory differs from task"
+				className="shrink-0 text-status-orange"
+			/>
+		</Tooltip>
+	) : null;
+	const titleEditor = !readOnly && isEditingTitle && onUpdateTitle && (
+		<InlineTitleEditor
+			cardId={card.id}
+			currentTitle={card.title}
+			onSave={onUpdateTitle}
+			onClose={closeTitleEditor}
+			onRegenerate={onRegenerateTitle}
+			stopEvent={stopCardActionEvent}
+		/>
+	);
+
+	const rich = layout === "board" && !isTrashCard;
+	const boardTrashRow = layout === "board" && isTrashCard;
+	const cardTint =
+		tintCardsByTask && (layout === "board" || tintSidebarCards)
+			? resolveTaskCardColor(card.id, card.colorIndex)
+			: undefined;
+	const compactActions = layout === "sidebar";
+	const openCard = (event: MouseEvent<HTMLElement>) => {
+		if (opensCard && canNavigateFrom(event)) onClick?.(card.id);
+	};
+	const openCardFromDoubleClick = (event: MouseEvent<HTMLElement>) => {
+		if (opensCard && canNavigateFrom(event)) onDoubleClick?.();
+	};
+	const failed = status.visual === "failed";
+	const startAction = !readOnly && !failed && canStart && actions.onStart && (
+		<StartTaskAction cardId={card.id} onStart={actions.onStart} iconOnly={classic || compactActions} />
+	);
+	const canRestart = isSessionRestartable || !isSessionDead;
+	// Retry a failed first launch through Start; never ask Restart to resume a chat that did not exist.
+	const retry = canStart ? actions.onStart : onRestartSession;
+	const failedRestart = !readOnly && !isTrashCard && failed && retry && (
+		<RestartSessionAction cardId={card.id} onRestartSession={retry} failed disabled={!canStart && !canRestart} />
+	);
+	const restartAction = !readOnly && !isTrashCard && !failed && !canStart && onRestartSession && canRestart && (
+		<RestartSessionAction
+			cardId={card.id}
+			onRestartSession={onRestartSession}
+			force={columnId === "in_progress" && !isSessionDead}
+		/>
+	);
+	const unpin = !readOnly && !isEditingTitle && onTogglePin ? () => onTogglePin(card.id) : undefined;
+	const cardActions = !readOnly && (
+		<BoardCardActions
+			{...actions}
+			onTogglePin={onTogglePin}
+			card={card}
+			columnId={columnId}
+			compact={compactActions}
+			classicSidebar={compactActions && classic}
+			isSessionDead={isSessionDead}
+			isMoveToTrashLoading={isMoveToTrashLoading}
+			isEditingTitle={isEditingTitle}
+			onEditTitle={onUpdateTitle && openTitleEditor}
+			onEditPrompt={canStart ? actions.onEdit : undefined}
+			restartAction={restartAction}
+			startAction={(classic || compactActions) && startAction}
+		/>
+	);
+	const integrationSummary = (card.pullRequestLink || card.jiraLink) && (
+		<TaskIntegrationSummary card={card} linkOnly={isTrashCard} compact={(!classic || isTrashCard) && !rich} />
+	);
+	const isRichLink = rich && opensCard;
+	const richIndicators = rich && (
+		<TaskCardIndicators
+			statusId={cardDescriptionId}
+			unreadReview={showNewResultNotifications && unreadReview}
+			visual={status.visual}
+			label={status.label}
+			showIcon={showStatusIcons}
+			tooltip={!isRichLink}
+			pinned={card.pinned}
+			onUnpin={unpin}
+			restart={failedRestart}
+			dirtyIndicator={uncommitted}
+			placement={classic ? "header" : "footer"}
+		/>
+	);
+	const tintStyle: CSSProperties & { "--task-card-tint"?: string } = cardTint ? { "--task-card-tint": cardTint } : {};
+	return (
+		<div
+			className={cn(
+				"kb-board-card-shell min-w-0 border border-border",
+				rich
+					? "kb-board-card-shell-rich task-card-attention flex h-full min-h-40 flex-col rounded-[9px] px-3.5 pt-3 pb-1"
+					: boardTrashRow
+						? "flex h-full flex-col gap-1.5 rounded-[7px] px-3 py-2.5"
+						: "kb-board-card-shell-compact task-card-attention rounded-[7px]",
+				isRichLink &&
+					"cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus",
+				cardTint && "kb-board-card-tinted",
+			)}
+			style={cardTint ? tintStyle : undefined}
+			data-task-id={card.id}
+			data-column-id={columnId}
+			data-selected={selected}
+			data-attention={attention}
+			{...(isRichLink
+				? {
+						role: "link",
+						tabIndex: 0,
+						"aria-label": `Open ${displayTitle}`,
+						"aria-describedby": cardMeta ? `${cardDescriptionId} ${metaDescriptionId}` : cardDescriptionId,
+						onClick: openCard,
+						onDoubleClick: openCardFromDoubleClick,
+						onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => {
+							if (event.target === event.currentTarget && event.key === "Enter") {
+								event.preventDefault();
+								onClick?.(card.id);
+							}
+						},
+					}
+				: {})}
+			onMouseEnter={() => {
+				if (!readOnly && canAttachTerminal) onTerminalWarmup?.(card.id);
+			}}
+			onMouseLeave={() => onTerminalCancelWarmup?.(card.id)}
+		>
+			{rich ? (
+				<>
+					<div
+						className={classic ? "kb-classic-card-header" : "flex min-w-0 items-start gap-2"}
+						data-board-card-header
+					>
+						{classic && richIndicators}
+						{titleEditor || (
+							<p
+								className={cn(
+									"m-0 min-w-0 flex-1 text-sm text-text-primary",
+									classic ? "truncate font-semibold" : "line-clamp-2 wrap-anywhere leading-[1.35] font-bold",
+								)}
+								title={displayTitle}
 							>
-								<span className="inline-flex items-center shrink-0">
-									<span className="block size-1.5 rounded-full bg-status-red" />
-								</span>
-							</Tooltip>
-						) : null}
-						{!readOnly && isEditingTitle && onUpdateTitle ? (
-							<InlineTitleEditor
-								cardId={card.id}
-								currentTitle={card.title}
-								onSave={onUpdateTitle}
-								onClose={closeTitleEditor}
-								onRegenerate={onRegenerateTitle}
-								stopEvent={stopEvent}
-							/>
-						) : (
-							<div className="min-w-0 flex-1 basis-0" data-board-card-title>
-								<p
-									className={cn(
-										"truncate m-0",
-										rich ? "font-semibold text-sm leading-6" : "font-medium text-[13px] leading-5",
-										isTrashCard && "line-through text-text-tertiary",
-									)}
-								>
-									{displayTitle}
-								</p>
-							</div>
+								{displayTitle}
+							</p>
 						)}
-						<div
-							className="ml-auto flex w-max min-w-0 max-w-full shrink flex-wrap items-center justify-end gap-0.5 [&>button]:h-[22px] [&>button]:shrink-0 [&>button]:px-0"
-							data-board-card-action-rail
-						>
-							{!readOnly && !isEditingTitle && (rich || isHovered || isTrashCard) ? (
-								<>
-									{onTogglePin ? (
-										<Tooltip content={card.pinned ? "Unpin" : isTrashCard ? "Keep in Trash" : "Pin to top"}>
-											<Button
-												icon={card.pinned ? <PinOff size={12} /> : <Pin size={12} />}
-												variant="ghost"
-												size="sm"
-												aria-label={
-													card.pinned
-														? "Unpin task"
-														: isTrashCard
-															? "Pin task in trash"
-															: "Pin task to top"
-												}
-												onMouseDown={stopEvent}
-												onClick={(event) => {
-													stopEvent(event);
-													onTogglePin(card.id);
-												}}
-											/>
-										</Tooltip>
-									) : null}
-									{onUpdateTitle && !isTrashCard ? (
-										<Button
-											icon={<Pencil size={12} />}
-											variant="ghost"
-											size="sm"
-											aria-label="Edit title"
-											onMouseDown={stopEvent}
-											onClick={(event) => {
-												stopEvent(event);
-												openTitleEditor();
-											}}
-										/>
-									) : null}
-								</>
-							) : null}
-							{!readOnly && dragHandle}
-							{!readOnly && (
-								<BoardCardActions
-									cardId={card.id}
-									columnId={columnId}
-									canStart={canStart}
-									isHovered={rich || isHovered}
-									isSessionDead={isSessionDead}
-									isSessionRestartable={isSessionRestartable}
-									isMoveToTrashLoading={isMoveToTrashLoading}
-									onStart={onStart}
-									onEdit={onEdit}
-									onRestartSession={onRestartSession}
-									onMoveToTrash={onMoveToTrash}
-									onRestoreFromTrash={onRestoreFromTrash}
-									onHardDelete={card.pinned ? undefined : onHardDelete}
+						{launchWarning}
+						{classic && !readOnly && <div className="kb-classic-card-actions">{cardActions}</div>}
+					</div>
+					{!classic && isRichLink && (
+						<p className="kb-card-status-on-focus kb-meta-text mt-1 text-xs" aria-hidden="true">
+							{status.label}
+						</p>
+					)}
+					<BoardCardConversation
+						card={card}
+						columnId={columnId}
+						hasVisibleNeedsInputCue={attention === "needs_input"}
+						summary={sessionSummary}
+						replyScope={replyScope}
+						readOnly={readOnly}
+						primaryAction={!classic && startAction}
+						onOpenTask={opensCard ? openCard : undefined}
+						integrationSummary={
+							<WorkTaskMetadata taskId={card.id} taskCreatedAt={card.createdAt}>
+								{integrationSummary}
+							</WorkTaskMetadata>
+						}
+						cardMeta={cardMeta}
+						cardMetaTitle={metaTitle || undefined}
+						cardActions={!classic && cardActions}
+						cardStatus={!classic && richIndicators}
+						classic={classic}
+						classicChips={
+							classic && (
+								<ClassicTaskCardChips
+									status={status.visual}
+									statusLabel={status.label}
+									showStatus={showStatusIcons}
+									agent={agent}
+									sharedLabel={sharedLabel}
 								/>
-							)}
+							)
+						}
+					/>
+				</>
+			) : boardTrashRow ? (
+				<>
+					<div className="text-sm font-medium wrap-anywhere text-text-primary" data-board-card-header>
+						{displayTitle}
+					</div>
+					{integrationSummary && <div className="mt-0.5">{integrationSummary}</div>}
+					<div className="mt-auto flex min-w-0 flex-wrap items-center gap-2" data-board-card-footer>
+						{agent && (
+							<span className="kb-card-meta shrink-0 font-mono text-xs" title={agent.tooltip}>
+								{agent.label}
+							</span>
+						)}
+						<div className="ml-auto flex shrink-0 items-center gap-1">
+							{cardActions}
+							<TaskCardIndicators
+								visual={status.visual}
+								label={status.label}
+								showIcon={showStatusIcons}
+								pinned={card.pinned}
+								inTrash
+								onUnpin={unpin}
+							/>
 						</div>
 					</div>
-					{!rich && statusBadges}
-					{renderBranchStatus()}
-					{rich ? (
-						<BoardCardConversation
-							card={card}
-							columnId={columnId}
-							summary={sessionSummary}
-							replyScope={replyScope}
-							statusBadges={statusBadges}
-							readOnly={readOnly}
+				</>
+			) : (
+				// The shell paints the tint, selection ring, and attention bar behind the compact contents.
+				<div className="rounded-[inherit]">
+					{titleEditor ? (
+						<div className="flex min-h-15 items-center px-3 py-2" data-board-card-header>
+							{titleEditor}
+						</div>
+					) : (
+						<CompactTaskCard
+							status={status.visual}
+							unreadReview={!isTrashCard && unreadReview}
+							statusLabel={status.label}
+							title={displayTitle}
+							agentLabel={agentBadge?.label ?? ""}
+							agentTooltip={agentBadge?.tooltip}
+							sharedLabel={sharedLabel}
+							links={classic && integrationSummary}
+							selected={selected}
+							pinned={card.pinned}
+							inTrash={isTrashCard}
+							onUnpin={unpin}
+							restart={failedRestart}
+							dirtyIndicator={uncommitted}
+							actions={cardActions}
+							titleAccessory={launchWarning}
+							meta={
+								classic
+									? cardMeta
+									: (changeCounts || branchLabel) && (
+											<span className="kb-card-meta flex min-w-0 flex-1 items-center gap-2 font-mono">
+												{changeCounts ? (
+													<span
+														className="min-w-0 flex-1 truncate tabular-nums"
+														title={changesLabel ?? undefined}
+													>
+														{changes}
+													</span>
+												) : (
+													branchLabel && (
+														<span className="flex min-w-0 flex-1 items-center gap-1">
+															{branchIcon}
+															<TruncateTooltip content={reviewBranchTooltip ?? branchLabel}>
+																<span className="truncate">{branchLabel}</span>
+															</TruncateTooltip>
+														</span>
+													)
+												)}
+											</span>
+										)
+							}
+							embedded
+							followedByLinks={Boolean(integrationSummary)}
+							className={isTrashCard ? "line-through" : undefined}
+							onClick={opensCard ? openCard : undefined}
+							onDoubleClick={opensCard && onDoubleClick ? openCardFromDoubleClick : undefined}
 						/>
-					) : null}
+					)}
+					{(!classic || titleEditor) && integrationSummary && (
+						<div className="mt-[3px] px-3 pb-2">{integrationSummary}</div>
+					)}
 				</div>
-			</div>
-		);
-
-		if (isDragging && typeof document !== "undefined") {
-			return createPortal(content, document.body);
-		}
-		return content;
-	};
-
-	if (readOnly || !draggable) {
-		return renderShell();
-	}
-
-	return (
-		<Draggable draggableId={card.id} index={index} isDragDisabled={false}>
-			{(provided, snapshot) => renderShell(provided, snapshot)}
-		</Draggable>
+			)}
+		</div>
 	);
 });

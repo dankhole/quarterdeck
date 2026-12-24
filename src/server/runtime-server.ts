@@ -20,7 +20,8 @@ import {
 	getQuarterdeckRuntimeHost,
 	getQuarterdeckRuntimeOrigin,
 	getQuarterdeckRuntimePort,
-	getRuntimeDetailTerminalTaskId,
+	getRuntimeTerminalResourceTaskId,
+	isRuntimeManualTerminalTaskId,
 	KeyedOperationCoordinator,
 	normalizeDiagnosticErrorClass,
 	QUARTERDECK_BUILD_ID,
@@ -30,6 +31,7 @@ import {
 	shouldRejectLegacyRuntimeStreamClient,
 	TaskResourceOperationCoordinator,
 } from "../core";
+import { getRuntimeHomePath } from "../core/runtime-state-home.js";
 import { handleDiagnosticsHttpRequest, type RuntimeDiagnostics } from "../diagnostics";
 import {
 	ClaudeStructuredOwnerRegistry,
@@ -41,6 +43,8 @@ import {
 } from "../execution";
 import { createNativeTerminalInputWriter } from "../execution/native-terminal-input";
 import { createHookTransitionOutboxReplayer } from "../hook-transition-outbox";
+import { createIntegrationsApi } from "../integrations/integrations-api-impl.js";
+import { createProjectIntegrationSettingsService } from "../integrations/settings-service.js";
 import { LanguageNavigationManager } from "../language-navigation/manager";
 import type { GitRepositoryProbeResult } from "../projects/git-repository-probe";
 import type { ProjectBoardCommandService } from "../state";
@@ -55,6 +59,8 @@ import {
 	projectBoardReadCache,
 } from "../state";
 import { readProjectRelocationJournal } from "../state/project-relocation-journal";
+import { readProjectBoardUnderLock } from "../state/project-state-index.js";
+import { withProjectStateLock } from "../state/project-state-transaction.js";
 import type { TerminalSessionManager } from "../terminal";
 import { createTerminalWebSocketBridge, getPiLifecycleExtensionFingerprint } from "../terminal";
 import { AutomaticTitleGenerationCoordinator } from "../title";
@@ -69,6 +75,9 @@ import {
 } from "../trpc";
 import { createCodeNavigationApi } from "../trpc/code-navigation-api";
 import { applyRuntimeMutationEffects, createTaskTitleUpdatedEffects } from "../trpc/runtime-mutation-effects";
+import { CodexAccountQuotaService } from "../usage/codex-account-quota";
+import { PiUsageStore } from "../usage/pi-usage-store";
+import { createRuntimeWorkService } from "../work/work-components.js";
 import { getWebUiDir, normalizeRequestPath, readAsset } from "./assets";
 import { createAutomaticTaskTitlePostCommitListener } from "./automatic-task-title-scheduler";
 import { createClaudeTaskTitleMonitor } from "./claude-task-title-monitor";
@@ -97,6 +106,7 @@ import {
 	type TaskSessionStartServiceResult,
 } from "./task-session-start-service";
 import { createTaskTitleService } from "./task-title-service";
+import { assertManualTerminalIdsUnoccupied } from "./task-workspace-checkout";
 
 const serverLog = createTaggedLogger("runtime-server");
 const EXECUTION_OWNERSHIP_RECONCILIATION_INTERVAL_MS = 10_000;
@@ -301,6 +311,37 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			if (startupProcessesConfirmed) await codeNavigation.close();
 		});
 		const codeNavigationApi = createCodeNavigationApi(codeNavigation, deps.projectRegistry);
+		const integrationSettings = createProjectIntegrationSettingsService();
+		const { api: integrationsApi, status: integrationStatuses } = createIntegrationsApi({
+			settings: integrationSettings,
+			runProjectOperation,
+			withBoard: (projectId, read) =>
+				taskResourceOperations.runProject(projectId, async () => {
+					if (shuttingDown || !(await loadProjectScopeById(projectId))) return null;
+					return await withProjectStateLock(projectId, async () =>
+						read(await readProjectBoardUnderLock(projectId)),
+					);
+				}),
+		});
+		startupPreparation.push(() => integrationStatuses.dispose(false));
+		const workApi = createRuntimeWorkService({
+			stateHome: getRuntimeHomePath(),
+			publishNotification: deps.runtimeStateHub.publishWorkNotification,
+			resolveProjectPath: async (projectId) => (await loadProjectScopeById(projectId))?.repoPath ?? null,
+			listProjectTasks: async (projectId) => {
+				if (!(await loadProjectScopeById(projectId))) return null;
+				const board = await loadProjectBoardById(projectId);
+				return new Map(
+					board.columns.flatMap((column) => column.cards.map((card) => [card.id, card.createdAt] as const)),
+				);
+			},
+		});
+		startupPreparation.push(() => workApi.close(false));
+		const disposeWorkDiagnostics = deps.diagnostics.registerSnapshotProvider({
+			name: "work",
+			capture: (scope) => (scope.projectId === null ? workApi.getDiagnosticsSnapshot() : null),
+		});
+		startupCleanup.push(disposeWorkDiagnostics);
 		const disposeCodeNavigationDiagnostics = deps.diagnostics.registerSnapshotProvider({
 			name: "code_navigation",
 			capture: (scope) => codeNavigation.getSnapshot(scope.projectId ?? undefined),
@@ -405,7 +446,11 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			taskId: string,
 			sessionInstanceId?: string | null,
 		) => {
-			if (deps.projectRegistry.getTerminalManagerForProject(scope.projectId)) {
+			const manager = deps.projectRegistry.getTerminalManagerForProject(scope.projectId);
+			if (manager) {
+				if (isRuntimeManualTerminalTaskId(taskId)) {
+					return await manager.stopTaskSessionAndWaitForExit(taskId, undefined, sessionInstanceId ?? undefined);
+				}
 				return await executionOwnership.stopCurrentOwner(scope, taskId, sessionInstanceId);
 			}
 			const saved = await loadSavedProjectStateById(scope.projectId);
@@ -497,6 +542,9 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				deps.projectRegistry.suspendProjectObservation(projectId);
 				const publicationsDrained = deps.projectStatePublications?.drainProject(projectId);
 				await codeNavigation.stopProject(projectId);
+				await workApi
+					.clearProjectRoutes(projectId)
+					.catch(() => deps.warn("Could not clear Work routing for the relocated project."));
 				// The hub also purges retained project metadata for the old location.
 				await deps.runtimeStateHub.suspendProject(projectId);
 				await deps.runtimeSessionPersistence.disposeProject(projectId);
@@ -672,11 +720,11 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 					const manager = await getScopedTerminalManager(scope);
 					if (
 						manager.hasTaskSessionLifecycleActivity(taskId) ||
-						manager.hasTaskSessionLifecycleActivity(getRuntimeDetailTerminalTaskId(taskId)) ||
+						manager.hasTaskWorkspaceTerminalActivity(taskId) ||
 						structuredOwners.get(scope.projectId, taskId)
 					) {
 						throw new Error(
-							"Task branch maintenance was skipped because a task or detail-shell session is active.",
+							"Task branch maintenance was skipped because a task session or workspace terminal is active.",
 						);
 					}
 					return await operation();
@@ -689,12 +737,12 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				}),
 			// The caller already holds the task resource reservation across workspace
 			// preparation. Do not reacquire it through the generic start wrapper.
-			startTaskSession: async (scope, input, taskCreatedAt, acceptedLaunchCard) => {
+			startTaskSession: async (scope, input, taskCreatedAt, acceptedLaunchCard, exactResumeTarget) => {
 				const prepared = await prepareTaskSessionStart(
 					scope,
 					input,
 					{ config: deps.projectRegistry, getScopedTerminalManager },
-					{ lifecycleTaskCreatedAt: taskCreatedAt, acceptedLaunchCard },
+					{ lifecycleTaskCreatedAt: taskCreatedAt, acceptedLaunchCard, exactResumeTarget },
 				);
 				await assertManagedTaskStartAllowed(scope, input.taskId, taskCreatedAt, input.resumeConversation === true);
 				const result = await launchPreparedTaskSession(prepared);
@@ -702,8 +750,26 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				return { ok: true, summary: result.summary };
 			},
 			stopTaskSession: async (scope, taskId, sessionInstanceId) => {
+				return await taskResourceOperations.run(scope.projectId, getRuntimeTerminalResourceTaskId(taskId), () =>
+					stopCurrentOwner(scope, taskId, sessionInstanceId),
+				);
+			},
+			stopTaskWorkspaceTerminals: async (scope, taskId) => {
 				return await taskResourceOperations.run(scope.projectId, taskId, async () => {
-					return await stopCurrentOwner(scope, taskId, sessionInstanceId);
+					const manager = deps.projectRegistry.getTerminalManagerForProject(scope.projectId);
+					const terminalIds = manager?.listTaskWorkspaceTerminalIds(taskId) ?? [];
+					if (terminalIds.length > 0) await assertManualTerminalIdsUnoccupied(scope.projectId, terminalIds);
+					const results = manager
+						? await Promise.all(terminalIds.map((id) => manager.stopTaskSessionAndWaitForExit(id)))
+						: [];
+					return (
+						results.find((result) => !result.didExit) ?? {
+							summary: null,
+							requestedSessionInstanceId: null,
+							didExit: true,
+							outcome: "not_running" as const,
+						}
+					);
 				});
 			},
 			restartStructuredTaskSession: async (scope, task, operationId, expectedSessionInstanceId) =>
@@ -733,7 +799,21 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 					}
 					return await executionOwnership.restartStructuredOwner(scope, task.id, operationId);
 				}),
-			onTaskDeleted: async (scope, taskId) => await executionOwnership.removeTask(scope, taskId),
+			onTaskDeleted: async (scope, taskId, taskCreatedAt) => {
+				await taskResourceOperations.run(scope.projectId, taskId, async () => {
+					deps.projectRegistry
+						.getTerminalManagerForProject(scope.projectId)
+						?.forgetStoppedTaskWorkspaceTerminals(taskId, taskCreatedAt);
+					// The legacy execution journal is keyed by task ID, not card generation.
+					// Never clear it once a replacement card can own that key.
+					if (!findCardInBoard(await loadProjectBoardById(scope.projectId), taskId)) {
+						await executionOwnership.removeTask(scope, taskId);
+					}
+				});
+				void workApi
+					.removeTaskLinks(scope.projectId, taskId, taskCreatedAt)
+					.catch(() => deps.warn("Could not remove a deleted task’s Work links."));
+			},
 			getTaskSessionSummary: async (scope, taskId) => {
 				const manager = await getScopedTerminalManager(scope);
 				return manager.store.getSummary(taskId);
@@ -811,8 +891,23 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				}
 			},
 		};
-		// Best-effort native hooks over loopback HTTP reach the same guarded ingest as `hooks notify`.
-		const hookHttpEndpoint = createHookHttpEndpoint({ ingest: hooksApi.ingest });
+		const piUsage = new PiUsageStore();
+		const codexQuota = new CodexAccountQuotaService();
+		startupPreparation.push(() => codexQuota.close());
+		const getUsageTerminalManager = (projectId: string) =>
+			shuttingDown ? null : deps.projectRegistry.getTerminalManagerForProject(projectId);
+		const hookHttpEndpoint = createHookHttpEndpoint({
+			ingest: hooksApi.ingest,
+			observePiUsage: (identity, observation) => {
+				// Best-effort metrics are neither hook activity nor durable state. Only the
+				// exact current Pi launch can publish a snapshot, even with a valid token.
+				const manager = getUsageTerminalManager(identity.projectId);
+				const active = manager?.getTaskSessionProcessIdentity(identity.taskId);
+				if (active?.agentId === "pi" && active.sessionInstanceId === identity.sessionInstanceId) {
+					piUsage.observe(identity, observation);
+				}
+			},
+		});
 		startupCleanup.push(() => hookHttpEndpoint.withdraw());
 		const hookTransitionOutboxReplayer = createHookTransitionOutboxReplayer({
 			ingest: hooksApi.ingest,
@@ -862,14 +957,37 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			diagnostics: deps.diagnostics,
 			runProjectOperation,
 			onCodeNavigationConfigChanged: () => codeNavigation.reset(),
-			config: deps.projectRegistry,
+			config: {
+				getActiveRuntimeConfig: deps.projectRegistry.getActiveRuntimeConfig,
+				loadScopedRuntimeConfig: deps.projectRegistry.loadScopedRuntimeConfig,
+				setActiveRuntimeConfig: (config) => {
+					deps.projectRegistry.setActiveRuntimeConfig(config);
+					workApi.setEnabled(config.workEnabled);
+				},
+			},
 			broadcaster: deps.runtimeStateHub,
 			getActiveProjectId: deps.projectRegistry.getActiveProjectId,
 			getScopedTerminalManager,
 			taskResourceOperations,
 			resolveInteractiveShellCommand: deps.resolveInteractiveShellCommand,
+			assignPreparedTaskWorktree: (scope, input) => deps.boardCommands.assignPreparedTaskWorktree(scope, input),
 			hostIntegrations: deps.hostIntegrations,
 			conversationSourceHints,
+			taskUsage: {
+				getTerminalManager: getUsageTerminalManager,
+				readPi: (identity) => piUsage.read(identity),
+				readCodex: (identity, cwd) => {
+					if (!identity.binary || !identity.codexQuotaLaunchContext) {
+						return Promise.resolve({ state: "unavailable", observedAt: null, windows: [] });
+					}
+					return codexQuota.read({
+						binary: identity.binary,
+						cwd,
+						profileEnvironment: identity.profileEnvironment,
+						launchContext: identity.codexQuotaLaunchContext,
+					});
+				},
+			},
 			taskLifecycle,
 			...nativeOwnershipHooks,
 			assertNativeInputAllowed: async (scope, taskId) =>
@@ -890,8 +1008,11 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				runProjectOperation,
 				requestedProjectId: scope.requestedProjectId,
 				projectScope: scope.projectScope,
+				projectStateForClient: deps.projectRegistry.projectStateForClient,
 				runtimeClientId,
 				codeNavigationApi,
+				integrationsApi,
+				workApi,
 				runtimeApi,
 				projectApi: createProjectApi({
 					taskTitles,
@@ -908,6 +1029,21 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 					projectLocations,
 					onProjectAdded: (projectId) => codeNavigation.restoreProject(projectId),
 					onProjectRemovalFailed: (projectId) => codeNavigation.restoreProject(projectId),
+					captureIntegrationCleanup: async (projectId) => {
+						// The state directory (including integrations.json) is removed before cleanup.
+						const snapshot = await integrationSettings
+							.captureCredentialCleanupSnapshot(projectId)
+							.catch(() => null);
+						return async () => {
+							await Promise.allSettled([
+								integrationStatuses.forgetProject(projectId),
+								workApi
+									.clearProjectRoutes(projectId, true)
+									.catch(() => deps.warn("Could not clear Work routing for the removed project.")),
+								...(snapshot ? [integrationSettings.forgetProject(projectId, snapshot)] : []),
+							]);
+						};
+					},
 					boardCommands: deps.boardCommands,
 					projects: deps.projectRegistry,
 					terminals: deps.projectRegistry,
@@ -1069,6 +1205,10 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			server,
 			diagnostics: deps.diagnostics,
 			resolveTerminalManager: (projectId) => deps.projectRegistry.getTerminalManagerForProject(projectId),
+			assertManualTerminalAvailable: async (projectId, taskId) => {
+				await assertManualTerminalIdsUnoccupied(projectId, [taskId]);
+				if (shuttingDown) throw new Error("Runtime is shutting down.");
+			},
 			shouldRecoverStaleSession: async (projectId, taskId) => {
 				if (structuredOwners.get(projectId, taskId)) return false;
 				const projectPath = deps.projectRegistry.getProjectPathById(projectId);
@@ -1076,7 +1216,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				const ownership = await executionOwnership.getOwnership({ projectId, projectPath }, taskId);
 				return ownership === null || ownership.state === "native_tui";
 			},
-			createTaskInputWriter: ({ projectId, taskId, terminalManager }) => {
+			createTaskInputWriter: ({ projectId, taskId, taskCreatedAt, terminalManager }) => {
 				const projectPath = deps.projectRegistry.getProjectPathById(projectId);
 				const manager = deps.projectRegistry.getTerminalManagerForProject(projectId);
 				if (!projectPath || !manager || manager !== terminalManager) {
@@ -1097,6 +1237,9 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 						if (await readProjectRelocationJournal(projectId)) {
 							throw new Error("Project folder relocation is awaiting recovery.");
 						}
+						if (taskCreatedAt !== undefined && manager.getTaskCreatedAt(taskId) !== taskCreatedAt) {
+							throw new Error("Task generation changed before terminal input could be written.");
+						}
 					},
 				});
 				return {
@@ -1112,10 +1255,11 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				};
 			},
 			stopTaskSession: async ({ projectId, taskId }) => {
-				await taskResourceOperations.run(projectId, taskId, async () => {
+				await taskResourceOperations.run(projectId, getRuntimeTerminalResourceTaskId(taskId), async () => {
 					const projectPath = deps.projectRegistry.getProjectPathById(projectId);
 					if (!projectPath) throw new Error("Project is not available.");
-					const stopped = await executionOwnership.stopCurrentOwner({ projectId, projectPath }, taskId);
+					if (isRuntimeManualTerminalTaskId(taskId)) await assertManualTerminalIdsUnoccupied(projectId, [taskId]);
+					const stopped = await stopCurrentOwner({ projectId, projectPath }, taskId);
 					if (!stopped.didExit && stopped.outcome !== "not_running") {
 						throw new Error(stopped.error ?? "Task execution owner did not stop.");
 					}
@@ -1223,8 +1367,13 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 					closeCompanion(),
 					hookTransitionOutboxReplayer.close(),
 					progressPreviews.close(),
+					integrationStatuses.dispose(
+						options?.persistenceAllowed !== false && deps.persistenceAllowed?.() !== false,
+					),
+					workApi.close(options?.persistenceAllowed !== false && deps.persistenceAllowed?.() !== false),
 					claudeTitles.close(),
 					runtimeApi.closePiModelDiscovery(),
+					codexQuota.close(),
 					automaticTitleGeneration.close(),
 					deps.projectRegistry.waitForMaintenance?.(),
 					executionOwnershipReconciliation,
@@ -1290,6 +1439,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 		};
 
 		claudeTitles.start();
+		workApi.setEnabled(deps.projectRegistry.getActiveRuntimeConfig().workEnabled);
 		return {
 			url,
 			getQuitSummary: () => ({
@@ -1409,6 +1559,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 						...managers.flatMap((manager) => manager.getOwnedProcessRootPids()),
 						...(startupStructuredOwners?.getOwnedProcessRootPids() ?? []),
 					],
+					getRetainedEvidence: () => managers.flatMap((manager) => manager.getRetainedProcessTreeEvidence()),
 					hasPendingLaunches: () =>
 						(startupStructuredOwners?.hasPendingLaunches() ?? false) ||
 						managers.some((manager) => manager.hasPendingOwnedProcessLaunches()),

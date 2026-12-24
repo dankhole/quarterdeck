@@ -12,14 +12,16 @@ import { initGitRepository } from "../utilities/git-env";
 import { createTestTaskSessionSummary } from "../utilities/task-session-factory";
 import { createTempDir, withTemporaryHome } from "../utilities/temp-dir";
 
+const taskCreatedAt = 100;
+
 function createCard(taskId: string) {
 	return {
 		id: taskId,
 		title: null,
 		prompt: `Task ${taskId}`,
 		baseRef: "main",
-		createdAt: Date.now(),
-		updatedAt: Date.now(),
+		createdAt: taskCreatedAt,
+		updatedAt: taskCreatedAt,
 	};
 }
 
@@ -48,6 +50,7 @@ function createSession(
 ): RuntimeTaskSessionSummary {
 	return createTestTaskSessionSummary({
 		taskId,
+		taskCreatedAt,
 		state,
 		agentId: "codex",
 		sessionLaunchPath: `/tmp/${taskId}`,
@@ -76,6 +79,7 @@ function createInterruptedShellSession(taskId: string): RuntimeTaskSessionSummar
 function createExplicitlyStoppedSession(taskId: string): RuntimeTaskSessionSummary {
 	return createTestTaskSessionSummary({
 		taskId,
+		taskCreatedAt,
 		state: "awaiting_review",
 		agentId: "codex",
 		sessionLaunchPath: `/tmp/${taskId}`,

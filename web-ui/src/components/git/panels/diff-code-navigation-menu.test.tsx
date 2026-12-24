@@ -314,7 +314,7 @@ describe("Compare code navigation wiring", () => {
 		async (viewMode) => {
 			await render(viewMode, true);
 			expect(container.querySelector("textarea")).toBeNull();
-			expect(container.textContent).not.toContain("Ask agent about hunk");
+			expect(container.textContent).not.toContain("Ask agent");
 			expect(container.textContent).not.toContain("Clear All");
 			for (const registration of hotkeys.mock.calls) {
 				expect(registration[2]).toMatchObject({ enabled: false });

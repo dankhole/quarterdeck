@@ -37,7 +37,8 @@ describe("SettingsSwitch", () => {
 		const description = document.getElementById(control.getAttribute("aria-describedby")!);
 		expect(label?.textContent).toBe("Play task sounds");
 		expect(description?.textContent).toBe("Sounds for tasks that need attention.");
-		expect(label?.previousElementSibling).toBe(control);
+		expect(label).toBeInstanceOf(HTMLLabelElement);
+		expect((label as HTMLLabelElement | null)?.control).toBe(control);
 		expect(control.getAttribute("aria-checked")).toBe("false");
 		control.focus();
 		expect(document.activeElement).toBe(control);

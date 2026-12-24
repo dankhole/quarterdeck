@@ -195,11 +195,16 @@ export class TerminalAttachmentController {
 		this.session.ensureConnected();
 	}
 
-	connectToTask(taskId: string, projectId: string): void {
-		if (this.connectedTaskId && (this.connectedTaskId !== taskId || this.connectedProjectId !== projectId)) {
+	connectToTask(taskId: string, projectId: string, taskCreatedAt?: number): void {
+		if (
+			this.connectedTaskId &&
+			(this.connectedTaskId !== taskId ||
+				this.connectedProjectId !== projectId ||
+				this.session.connectedTaskCreatedAt !== taskCreatedAt)
+		) {
 			void this.disconnectFromTask();
 		}
-		this.session.connectToTask(taskId, projectId);
+		this.session.connectToTask(taskId, projectId, taskCreatedAt);
 	}
 
 	async disconnectFromTask(): Promise<void> {

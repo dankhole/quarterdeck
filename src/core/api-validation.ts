@@ -160,8 +160,8 @@ export function parseTaskSessionStopRequest(value: unknown): RuntimeTaskSessionS
 		throw new Error("Invalid task session stop payload.");
 	}
 	return {
+		...parsed,
 		taskId,
-		waitForExit: parsed.waitForExit,
 	};
 }
 
@@ -187,8 +187,8 @@ export function parseShellSessionStartRequest(value: unknown): RuntimeShellSessi
 		throw new Error("Invalid shell session projectTaskId.");
 	}
 	const projectTaskId = parsed.projectTaskId?.trim() || undefined;
-	const baseRef = parsed.baseRef.trim();
-	if (!baseRef && !projectTaskId) {
+	const baseRef = parsed.baseRef?.trim() ?? "";
+	if (!parsed.workspace && !baseRef && !projectTaskId) {
 		throw new Error("Shell session baseRef cannot be empty.");
 	}
 	return {

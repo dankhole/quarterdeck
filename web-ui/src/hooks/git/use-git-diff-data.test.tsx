@@ -1,4 +1,4 @@
-import { act } from "react";
+import { Activity, act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RuntimeWorkdirChangesResponse } from "@/runtime/types";
@@ -79,8 +79,14 @@ describe("useGitDiffData", () => {
 		result = useGitDiffData(options);
 		return null;
 	}
-	async function render(next = input) {
-		await act(async () => root.render(<Harness options={next} />));
+	async function render(next = input, visibility: "visible" | "hidden" = "visible") {
+		await act(async () =>
+			root.render(
+				<Activity mode={visibility}>
+					<Harness options={next} />
+				</Activity>,
+			),
+		);
 	}
 	beforeEach(() => {
 		previousActEnvironment = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
@@ -133,6 +139,25 @@ describe("useGitDiffData", () => {
 			expect(result.enrichedFiles?.[0]?.newText).toBe("first");
 		},
 	);
+
+	it("pauses working-copy polling while the retained Git surface is hidden and refreshes on return", async () => {
+		vi.useFakeTimers();
+		mocks.visible = true;
+		input = { ...input, activeTab: "uncommitted" };
+		await render();
+		await act(async () => vi.advanceTimersByTime(1_000));
+		expect(mocks.changes).toHaveBeenCalledTimes(2);
+
+		await render(input, "hidden");
+		await act(async () => vi.advanceTimersByTime(5_000));
+		expect(mocks.changes).toHaveBeenCalledTimes(2);
+
+		await render();
+		expect(mocks.changes).toHaveBeenCalledTimes(3);
+		expect(result.enrichedFiles?.[0]?.newText).toBe("first");
+		await act(async () => vi.advanceTimersByTime(1_000));
+		expect(mocks.changes).toHaveBeenCalledTimes(4);
+	});
 
 	it("shows pending rather than an empty review until the initial query and a new comparison resolve", async () => {
 		const initial = deferred<RuntimeWorkdirChangesResponse>();
@@ -218,12 +243,55 @@ describe("useGitDiffData", () => {
 		mocks.file.mockRejectedValueOnce(new Error("file unavailable"));
 		await render();
 		expect(result.fileLoadingState.errors?.get("a.ts")).toBe("file unavailable");
-		mocks.changes.mockResolvedValueOnce(metadata("r1", 2));
+		mocks.changes.mockResolvedValueOnce(metadata("r1", 1));
 		await act(async () => {
 			await result.refresh();
 		});
+		expect(mocks.changes).toHaveBeenCalledTimes(2);
 		expect(mocks.file).toHaveBeenCalledTimes(2);
 		expect(result.enrichedFiles?.[0]?.newText).toBe("first");
+		expect(result.fileLoadingState.errors?.has("a.ts")).toBe(false);
+	});
+
+	it("retries only the failed file even after navigating away from it, without fetching comparison metadata", async () => {
+		const initial = metadata("r1", 1);
+		mocks.changes.mockResolvedValue({
+			...initial,
+			files: [...initial.files, { ...initial.files[0]!, path: "b.ts" }],
+		});
+		mocks.file.mockRejectedValueOnce(new Error("file unavailable"));
+		await render();
+		expect(result.fileLoadingState.errors?.get("a.ts")).toBe("file unavailable");
+		// Keep this failure through the scheduler moving a different file into the foreground.
+		mocks.file.mockRejectedValueOnce(new Error("file unavailable"));
+		await render({ ...input, selectedPath: "b.ts", visibleDiffPaths: ["b.ts"] });
+		expect(result.fileLoadingState.errors?.get("a.ts")).toBe("file unavailable");
+		mocks.file.mockClear();
+		const pending = deferred<{ oldText: string; newText: string }>();
+		mocks.file.mockReturnValueOnce(pending.promise);
+		await act(async () => result.retryFile("a.ts"));
+		expect(result.fileLoadingState.loading.has("a.ts")).toBe(true);
+		expect(mocks.file).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ path: "a.ts" }));
+		expect(mocks.changes).toHaveBeenCalledTimes(1);
+		await act(async () => pending.resolve({ oldText: "base", newText: "recovered" }));
+		expect(result.enrichedFiles?.find((file) => file.path === "a.ts")?.newText).toBe("recovered");
+		expect(result.enrichedFiles?.find((file) => file.path === "b.ts")?.newText).toBe("first");
+		expect(result.fileLoadingState.errors?.has("a.ts")).toBe(false);
+	});
+
+	it("keeps previously loaded content while retrying a failed file refresh", async () => {
+		await render();
+		mocks.changes.mockResolvedValueOnce(metadata("r2", 2));
+		mocks.file.mockRejectedValueOnce(new Error("file unavailable"));
+		await act(async () => result.refresh());
+		expect(result.fileLoadingState.errors?.get("a.ts")).toBe("file unavailable");
+		const pending = deferred<{ oldText: string; newText: string }>();
+		mocks.file.mockReturnValueOnce(pending.promise);
+		await act(async () => result.retryFile("a.ts"));
+		expect(result.fileLoadingState.loading.has("a.ts")).toBe(true);
+		expect(result.enrichedFiles?.[0]?.newText).toBe("first");
+		await act(async () => pending.resolve({ oldText: "base", newText: "recovered" }));
+		expect(result.enrichedFiles?.[0]?.newText).toBe("recovered");
 		expect(result.fileLoadingState.errors?.has("a.ts")).toBe(false);
 	});
 

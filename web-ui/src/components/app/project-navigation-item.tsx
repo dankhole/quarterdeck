@@ -16,7 +16,7 @@ export function ProjectNavigationItem({
 				drop.setNodeRef(element);
 			}}
 			className={cn(
-				"relative mb-0.5",
+				"kb-project-item relative mb-[3px]",
 				drag.isDragging && "opacity-35",
 				drop.isOver &&
 					!drag.isDragging &&
@@ -27,6 +27,7 @@ export function ProjectNavigationItem({
 				{...props}
 				dragDisabled={disabled}
 				dragHandleProps={{ ...drag.attributes, ...drag.listeners }}
+				dragHandleRef={drag.setActivatorNodeRef}
 				isDragging={drag.isDragging}
 			/>
 		</div>

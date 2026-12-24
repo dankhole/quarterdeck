@@ -5,11 +5,14 @@ import type * as NodePty from "node-pty";
 
 import { mergeProcessEnvironment, resolveWindowsCompatibleCommand } from "../core";
 import { assertRuntimeProcessLaunchAdmission } from "../core/runtime-process-launch-admission.js";
+import type { TaskWorkspacePreviewLaunch } from "../server/task-workspace-preview";
 import {
+	type ManagedProcessIdentity,
 	type ManagedProcessOwnershipHandle,
 	registerManagedProcessOwnership,
 	retireManagedProcessOwnership,
 } from "./managed-process-ownership";
+import { withoutWorkspacePreviewEnvironment } from "./preview-environment";
 import { assertPtyProcessLaunchBudget, classifyPtySpawnFailure, preflightPtyLaunch } from "./pty-runtime-health";
 
 const require = createRequire(import.meta.url);
@@ -43,8 +46,11 @@ export interface PtyExitEvent {
 export interface SpawnPtySessionRequest {
 	binary: string;
 	args?: string[] | string;
+	/** Verbatim cmd.exe parameters for a trusted Windows shell script. */
+	windowsCommandLine?: string;
 	cwd: string;
 	env?: Record<string, string | undefined>;
+	workspacePreview?: TaskWorkspacePreviewLaunch;
 	cols: number;
 	rows: number;
 	/** Opt into node-pty's bundled Windows console host for this launch. */
@@ -210,9 +216,11 @@ export class PtySession {
 	private readonly ptyProcess: NodePty.IPty;
 	private interrupted = false;
 	private exited = false;
+	private resizeUnavailable = false;
 	private externalTerminationOwner = false;
 	private managedProcessOwnership: ManagedProcessOwnershipHandle | null = null;
 	private managedProcessOwnershipRegistrationStarted = false;
+	private managedRootIdentity: ManagedProcessIdentity | null = null;
 	private priorityLowered = false;
 
 	private constructor(
@@ -235,12 +243,16 @@ export class PtySession {
 			if (ownership) {
 				void retireManagedProcessOwnership(ownership).catch(() => undefined);
 			}
-			// ConPTY may emit exit before its native agent has an exit code after
-			// external termination. Preserve unknown exit as null at this boundary;
-			// undefined would invalidate durable session state during shutdown.
+			// ConPTY can omit the exit status; POSIX node-pty can report the
+			// default zero code alongside a terminating signal. Neither is a
+			// successful normal exit or a usable numeric exit status.
+			const signal = Number.isInteger(event.signal) ? event.signal : undefined;
 			this.onExitCallback?.({
-				exitCode: Number.isInteger(event.exitCode) ? event.exitCode : null,
-				...(Number.isInteger(event.signal) ? { signal: event.signal } : {}),
+				exitCode:
+					Number.isInteger(event.exitCode) && !(event.exitCode === 0 && signal && signal > 0)
+						? event.exitCode
+						: null,
+				...(signal === undefined ? {} : { signal }),
 			});
 		});
 	}
@@ -248,8 +260,10 @@ export class PtySession {
 	static spawn({
 		binary,
 		args = [],
+		windowsCommandLine,
 		cwd,
 		env,
+		workspacePreview,
 		cols,
 		rows,
 		lowerProcessPriority = false,
@@ -259,14 +273,28 @@ export class PtySession {
 	}: SpawnPtySessionRequest): PtySession {
 		const normalizedArgs = typeof args === "string" ? [args] : args;
 		const terminalName = env?.TERM?.trim() || process.env.TERM?.trim() || "xterm-256color";
-		const launchEnv: NodeJS.ProcessEnv = env ? mergeProcessEnvironment(process.env, env) : process.env;
+		// This boundary merges the host environment again, so do not reintroduce
+		// keys stripped by the higher-level terminal environment builder.
+		const inheritedEnv = withoutWorkspacePreviewEnvironment(process.env);
+		let launchEnv = env
+			? mergeProcessEnvironment(inheritedEnv, withoutWorkspacePreviewEnvironment(env))
+			: inheritedEnv;
+		if (workspacePreview) {
+			launchEnv = mergeProcessEnvironment(launchEnv, {
+				QUARTERDECK_PREVIEW_PORT: String(workspacePreview.port),
+				QUARTERDECK_PREVIEW_TOKEN: workspacePreview.token,
+			});
+		}
 		preflightPtyLaunch({ binary, cwd, env: launchEnv, platform: process.platform });
 		const resolvedLaunch = resolveWindowsCompatibleCommand(binary, normalizedArgs, process.platform, launchEnv);
 		const spawnBinary = resolvedLaunch.binary;
 		// node-pty's Windows cmd path needs one verbatim command-line string. A
 		// sibling PowerShell shim is a direct executable launch and therefore keeps
 		// its argv array, including embedded CR/LF prompt content, byte-for-byte.
-		const spawnArgs = resolvedLaunch.commandLine ?? resolvedLaunch.args;
+		const spawnArgs =
+			(process.platform === "win32" ? windowsCommandLine : undefined) ??
+			resolvedLaunch.commandLine ??
+			resolvedLaunch.args;
 		// Unix node-pty replaces PWD/TERM and sanitizes only the process.env
 		// identity case. Mirror that for measurement, without changing launch data.
 		const budgetEnv = process.platform === "win32" ? launchEnv : { ...launchEnv, PWD: cwd, TERM: terminalName };
@@ -305,6 +333,16 @@ export class PtySession {
 		return this.ptyProcess.pid;
 	}
 
+	/** Windows uses the creation identity captured by the protected launch record. */
+	matchesOwnedProcessRoot(pid: number, creationIdentity: string): boolean {
+		if (pid !== this.pid) return false;
+		if (process.platform === "win32") {
+			return this.managedRootIdentity?.pid === pid && this.managedRootIdentity.creationTime === creationIdentity;
+		}
+		// Do not claim a newly adopted/reused PID after this exact PTY exited.
+		return !this.exited;
+	}
+
 	/** True when the spawned child was started at {@link LOWERED_PROCESS_PRIORITY}. */
 	get processPriorityLowered(): boolean {
 		return this.priorityLowered;
@@ -337,6 +375,7 @@ export class PtySession {
 		if (pid === null) return;
 		const ownership = await registerManagedProcessOwnership(pid, recordId);
 		this.managedProcessOwnership = ownership;
+		this.managedRootIdentity = ownership?.rootProcess ?? null;
 		if (this.exited && ownership) {
 			this.managedProcessOwnership = null;
 			await retireManagedProcessOwnership(ownership);
@@ -355,7 +394,7 @@ export class PtySession {
 	}
 
 	resize(cols: number, rows: number, pixelWidth?: number, pixelHeight?: number): void {
-		if (this.exited) {
+		if (this.exited || this.resizeUnavailable) {
 			return;
 		}
 		try {
@@ -369,7 +408,7 @@ export class PtySession {
 			this.ptyProcess.resize(cols, rows);
 		} catch (error) {
 			if (isIgnorablePtyResizeError(error)) {
-				this.exited = true;
+				this.resizeUnavailable = true;
 				return;
 			}
 			throw error;

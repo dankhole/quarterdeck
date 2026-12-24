@@ -72,11 +72,11 @@ export function CherryPickConfirmationDialog({
 				</p>
 				<div className="mt-2 rounded-md bg-surface-2 px-3 py-2 text-xs">
 					<div className="flex items-center gap-2">
-						<code className="font-mono text-text-tertiary">{state.shortHash}</code>
+						<code className="font-mono text-text-secondary">{state.shortHash}</code>
 						<span className="text-text-primary">{state.commitMessage}</span>
 					</div>
 				</div>
-				<p className="mt-2 text-xs text-text-tertiary">
+				<p className="mt-2 text-xs text-text-secondary">
 					A new commit with the same changes will be created on the target branch. If there are conflicts, the
 					operation will be aborted and no changes will be made.
 				</p>

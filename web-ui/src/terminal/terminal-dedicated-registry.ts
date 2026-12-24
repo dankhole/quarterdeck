@@ -1,4 +1,4 @@
-import { DETAIL_TERMINAL_TASK_PREFIX, HOME_TERMINAL_TASK_ID } from "@/terminal/terminal-constants";
+import { isRuntimeManualTerminalTaskId } from "@runtime-contract";
 import type { PersistentTerminalAppearance, TerminalSlot } from "@/terminal/terminal-slot";
 import { createClientLogger } from "@/utils/client-logger";
 
@@ -7,6 +7,7 @@ const log = createClientLogger("terminal-dedicated-registry");
 export interface EnsureDedicatedTerminalInput extends PersistentTerminalAppearance {
 	taskId: string;
 	projectId: string;
+	taskCreatedAt?: number;
 }
 
 const dedicatedTerminals = new Map<string, TerminalSlot>(); // projectId:taskId -> TerminalSlot
@@ -16,7 +17,7 @@ function buildDedicatedTerminalKey(projectId: string, taskId: string): string {
 }
 
 export function isDedicatedTerminalTaskId(taskId: string): boolean {
-	return taskId === HOME_TERMINAL_TASK_ID || taskId.startsWith(DETAIL_TERMINAL_TASK_PREFIX);
+	return isRuntimeManualTerminalTaskId(taskId);
 }
 
 export function getDedicatedTerminal(projectId: string, taskId: string): TerminalSlot | null {
@@ -29,20 +30,12 @@ export function ensureDedicatedTerminal(
 ): TerminalSlot {
 	const key = buildDedicatedTerminalKey(input.projectId, input.taskId);
 	const existing = dedicatedTerminals.get(key);
-	if (existing) {
-		existing.setAppearance({
-			cursorColor: input.cursorColor,
-			terminalBackgroundColor: input.terminalBackgroundColor,
-		});
-		existing.ensureConnected();
-		return existing;
-	}
-
-	const slot = createSlot({
-		cursorColor: input.cursorColor,
-		terminalBackgroundColor: input.terminalBackgroundColor,
-	});
-	slot.connectToTask(input.taskId, input.projectId);
+	const appearance = { cursorColor: input.cursorColor, terminalBackgroundColor: input.terminalBackgroundColor };
+	const slot = existing ?? createSlot(appearance);
+	if (existing) existing.setAppearance(appearance);
+	if (input.taskCreatedAt === undefined) slot.connectToTask(input.taskId, input.projectId);
+	else slot.connectToTask(input.taskId, input.projectId, input.taskCreatedAt);
+	if (existing) return existing;
 	dedicatedTerminals.set(key, slot);
 	log.debug(`ensureDedicatedTerminal — created slot ${slot.slotId} for ${key}`);
 	return slot;

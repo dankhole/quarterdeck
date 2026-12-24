@@ -6,7 +6,6 @@ import {
 	ChevronRight,
 	ClipboardCopy,
 	FileSearch,
-	FileText,
 	FolderGit2,
 	GitCompare,
 	GripHorizontal,
@@ -17,7 +16,14 @@ import {
 	X,
 } from "lucide-react";
 import { useState } from "react";
+import { FileRowName } from "@/components/git/file-row-name";
 import { CONTEXT_MENU_ITEM_CLASS, copyToClipboard } from "@/components/git/panels/context-menu-utils";
+import { FILE_CHANGE_MARKERS } from "@/components/git/panels/file-change-marker";
+import {
+	REPOSITORY_FILE_LETTER_CLASS,
+	REPOSITORY_FILE_ROW_CLASS,
+	REPOSITORY_ICON_BUTTON_CLASS,
+} from "@/components/git/repository-toolbar-styles";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import {
@@ -35,6 +41,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { isNestedRepository } from "@/hooks/git/commit-panel";
 import { useCommitPanel } from "@/hooks/git/use-commit-panel";
 import { useCommitPanelLayout } from "@/hooks/git/use-commit-panel-layout";
+import type { FileNavigation } from "@/hooks/git/use-git-navigation";
 import { ResizeHandle } from "@/resize/resize-handle";
 import type { RuntimeWorkdirFileChange } from "@/runtime/types";
 import { useHomeStashCount } from "@/stores/project-metadata-store";
@@ -44,19 +51,8 @@ export interface CommitPanelProps {
 	projectId: string;
 	taskId: string | null;
 	baseRef: string | null;
-	navigateToFile?: (nav: { targetView: "git" | "files"; filePath: string }) => void;
+	navigateToFile?: (nav: FileNavigation) => void;
 }
-
-const STATUS_BADGE: Record<string, { letter: string; className: string }> = {
-	modified: { letter: "M", className: "text-status-blue" },
-	added: { letter: "A", className: "text-status-green" },
-	deleted: { letter: "D", className: "text-status-red" },
-	renamed: { letter: "R", className: "text-status-orange" },
-	copied: { letter: "C", className: "text-status-blue" },
-	untracked: { letter: "U", className: "text-text-secondary" },
-	conflicted: { letter: "!", className: "text-status-orange" },
-	unknown: { letter: "?", className: "text-text-tertiary" },
-};
 
 function CommitFileRow({
 	file,
@@ -69,7 +65,7 @@ function CommitFileRow({
 	checked: boolean;
 	onToggle: () => void;
 	onRollback: () => void;
-	onNavigateToFile?: (nav: { targetView: "git" | "files"; filePath: string }) => void;
+	onNavigateToFile?: (nav: FileNavigation) => void;
 }): React.ReactElement {
 	if (isNestedRepository(file)) {
 		return (
@@ -91,37 +87,63 @@ function CommitFileRow({
 		);
 	}
 
-	const badge = STATUS_BADGE[file.status] ?? { letter: "?", className: "text-text-tertiary" };
-	const fileName = file.path.split("/").pop() ?? file.path;
+	const badge = FILE_CHANGE_MARKERS[file.status];
+	const folderEnd = file.path.lastIndexOf("/");
+	const fileName = file.path.slice(folderEnd + 1);
 	const canRollback = file.status !== "renamed" && file.status !== "copied";
+	const FileLabel = onNavigateToFile ? "button" : "span";
+	const openDiff = () => onNavigateToFile?.({ targetView: "git", filePath: file.path });
 
 	return (
 		<ContextMenu.Root>
 			<ContextMenu.Trigger asChild>
-				<div className="flex items-center gap-1.5 px-2 py-1 hover:bg-surface-3 rounded-sm min-w-0 group cursor-default">
+				<div
+					className={cn(
+						REPOSITORY_FILE_ROW_CLASS,
+						"grid min-h-[26px] cursor-default grid-cols-[auto_auto_minmax(0,1fr)_auto] hover:bg-surface-3 @max-[240px]/commit-panel:gap-x-1 @max-[240px]/commit-panel:px-1 @max-[160px]/commit-panel:grid-cols-[auto_auto_minmax(0,1fr)]",
+					)}
+				>
 					<Checkbox.Root
 						checked={checked}
 						onCheckedChange={onToggle}
-						className="flex items-center justify-center w-4 h-4 shrink-0 rounded-sm border border-border bg-surface-2 data-[state=checked]:bg-accent data-[state=checked]:border-accent cursor-pointer"
+						aria-label={file.path}
+						className="relative grid size-6 shrink-0 cursor-pointer place-items-center rounded-sm before:pointer-events-none before:absolute before:inset-[5px] before:rounded-[3px] before:border before:border-border-bright before:bg-surface-2 data-[state=checked]:before:border-accent data-[state=checked]:before:bg-accent focus-visible:outline-2 focus-visible:outline-border-focus"
 					>
 						<Checkbox.Indicator>
-							<Check size={12} className="text-white" />
+							<Check size={12} className="relative text-accent-foreground" />
 						</Checkbox.Indicator>
 					</Checkbox.Root>
-					<FileText size={14} className="shrink-0 text-text-tertiary" />
-					<span className="truncate flex-1 text-[13px] text-text-primary" title={file.path}>
-						{fileName}
-						{file.path.includes("/") ? (
-							<span className="text-text-tertiary ml-1">{file.path.slice(0, file.path.lastIndexOf("/"))}</span>
+					<span className={cn(REPOSITORY_FILE_LETTER_CLASS, badge.className)}>{badge.letter}</span>
+					<FileLabel
+						className={cn(
+							"@container/commit-file-name flex min-w-0 items-baseline text-left",
+							onNavigateToFile &&
+								"min-h-6 cursor-pointer items-center rounded-sm hover:text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus [&:is(:hover,:focus-visible)>span:first-child]:underline",
+						)}
+						title={file.path}
+						type={onNavigateToFile ? "button" : undefined}
+						aria-label={onNavigateToFile ? `Review changes to ${file.path}` : undefined}
+						onClick={onNavigateToFile ? openDiff : undefined}
+					>
+						<span className="flex min-w-0 max-w-full shrink-0">
+							<FileRowName name={fileName} path={file.path} />
+						</span>
+						{folderEnd > 0 ? (
+							<span
+								className="@container/commit-file-folder kb-meta-text min-w-0 w-[38%] shrink @max-[7rem]/commit-file-name:hidden"
+								aria-hidden="true"
+							>
+								{/* Hide fragments too narrow to show a useful prefix before the ellipsis. */}
+								<span className="block truncate pl-1 @max-[2.5rem]/commit-file-folder:hidden">
+									{file.path.slice(0, folderEnd)}
+								</span>
+							</span>
 						) : null}
-					</span>
-					<span className={cn("shrink-0 text-[11px] font-mono font-medium w-4 text-center", badge.className)}>
-						{badge.letter}
-					</span>
+					</FileLabel>
 					{file.additions > 0 || file.deletions > 0 ? (
-						<span className="shrink-0 font-mono text-[10px] flex gap-0.5">
-							{file.additions > 0 ? <span className="text-status-green">+{file.additions}</span> : null}
-							{file.deletions > 0 ? <span className="text-status-red">-{file.deletions}</span> : null}
+						<span className="flex shrink-0 gap-1 font-mono text-[11px] @max-[240px]/commit-panel:text-xs @max-[160px]/commit-panel:col-start-3">
+							{file.additions > 0 ? <span className="text-readable-status-green">+{file.additions}</span> : null}
+							{file.deletions > 0 ? <span className="kb-git-removal-text">−{file.deletions}</span> : null}
 						</span>
 					) : null}
 				</div>
@@ -129,7 +151,7 @@ function CommitFileRow({
 			<ContextMenu.Portal>
 				<ContextMenu.Content className="z-50 min-w-[160px] rounded-md border border-border-bright bg-surface-1 p-1 shadow-lg">
 					<ContextMenu.Item
-						className={cn(CONTEXT_MENU_ITEM_CLASS, canRollback ? "text-status-red" : "opacity-50")}
+						className={cn(CONTEXT_MENU_ITEM_CLASS, canRollback ? "text-readable-status-red" : "opacity-50")}
 						disabled={!canRollback}
 						onSelect={canRollback ? onRollback : undefined}
 					>
@@ -138,10 +160,7 @@ function CommitFileRow({
 					</ContextMenu.Item>
 					{onNavigateToFile ? (
 						<>
-							<ContextMenu.Item
-								className={CONTEXT_MENU_ITEM_CLASS}
-								onSelect={() => onNavigateToFile({ targetView: "git", filePath: file.path })}
-							>
+							<ContextMenu.Item className={CONTEXT_MENU_ITEM_CLASS} onSelect={openDiff}>
 								<GitCompare size={14} className="text-text-secondary" />
 								Open in Diff Viewer
 							</ContextMenu.Item>
@@ -215,36 +234,32 @@ export function CommitPanel({ projectId, taskId, baseRef, navigateToFile }: Comm
 	const hasFiles = fileCount > 0;
 
 	return (
-		<div className="flex flex-col h-full bg-surface-0">
+		<div className="@container/commit-panel flex h-full min-h-0 min-w-0 flex-col bg-tree">
 			{/* Header */}
-			<div className="flex items-center gap-2 px-3 py-2 border-b border-border shrink-0">
-				<span className="text-[13px] font-medium text-text-secondary">Changes</span>
-				{hasFiles ? (
-					<span className="text-[11px] text-text-tertiary bg-surface-2 rounded-full px-1.5 py-0.5">
-						{fileCount}
-					</span>
-				) : null}
+			<div className="flex h-10 shrink-0 items-center gap-2 border-b border-border bg-chrome px-3">
+				<span className="text-[13px] font-semibold text-text-primary">Changes</span>
+				{hasFiles && <span className="font-mono text-[11.5px] text-text-secondary">{fileCount}</span>}
 			</div>
 
 			{/* Select all row */}
 			{hasFiles ? (
-				<div className="flex items-center gap-1.5 px-3 py-1.5 border-b border-border shrink-0">
+				<div className="flex min-h-7 shrink-0 items-center gap-2 px-3 py-1 @max-[160px]/commit-panel:px-2">
 					<Checkbox.Root
 						checked={isAllSelected ? true : isIndeterminate ? "indeterminate" : false}
 						onCheckedChange={toggleAll}
 						disabled={selectableFileCount === 0}
 						aria-label="Select all files"
-						className="flex items-center justify-center w-4 h-4 shrink-0 rounded-sm border border-border bg-surface-2 data-[state=checked]:bg-accent data-[state=checked]:border-accent data-[state=indeterminate]:bg-accent data-[state=indeterminate]:border-accent cursor-pointer"
+						className="flex size-3.5 shrink-0 cursor-pointer items-center justify-center rounded-[3px] border border-border-bright bg-surface-2 data-[state=checked]:border-accent data-[state=checked]:bg-accent data-[state=indeterminate]:border-accent data-[state=indeterminate]:bg-accent focus-visible:outline-2 focus-visible:outline-border-focus"
 					>
 						<Checkbox.Indicator>
 							{isIndeterminate ? (
-								<Minus size={12} className="text-white" />
+								<Minus size={12} className="text-accent-foreground" />
 							) : (
-								<Check size={12} className="text-white" />
+								<Check size={12} className="text-accent-foreground" />
 							)}
 						</Checkbox.Indicator>
 					</Checkbox.Root>
-					<span className="text-[12px] text-text-secondary">
+					<span className="text-[12.5px] text-text-secondary">
 						Select all ({selectableFileCount} {selectableFileCount === 1 ? "file" : "files"})
 					</span>
 				</div>
@@ -257,11 +272,11 @@ export function CommitPanel({ projectId, taskId, baseRef, navigateToFile }: Comm
 						<Spinner size={20} />
 					</div>
 				) : !hasFiles ? (
-					<div className="flex items-center justify-center h-full text-text-tertiary text-[13px]">
+					<div className="flex items-center justify-center h-full text-text-secondary text-[13px]">
 						No uncommitted changes
 					</div>
 				) : (
-					<div className="py-1">
+					<div className="px-1.5 py-1 @max-[240px]/commit-panel:px-0.5">
 						{files?.map((file) => (
 							<CommitFileRow
 								key={file.path}
@@ -284,133 +299,151 @@ export function CommitPanel({ projectId, taskId, baseRef, navigateToFile }: Comm
 				onMouseDown={handleCommitControlsResizeMouseDown}
 				className="z-20 overflow-visible"
 			>
-				<div className="pointer-events-none absolute left-1/2 top-1/2 flex h-4 w-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-sm border border-border bg-surface-0 text-text-tertiary group-hover:border-border-bright group-hover:text-text-secondary">
+				<div className="pointer-events-none absolute left-1/2 top-1/2 flex h-4 w-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-sm border border-border bg-surface-1 text-text-tertiary opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100">
 					<GripHorizontal size={14} />
 				</div>
 			</ResizeHandle>
 			<div
 				ref={commitControlsRef}
-				className="shrink-0 p-3 flex min-h-0 flex-col gap-2 overflow-y-auto"
+				className="flex min-h-[166px] shrink-0 flex-col gap-2 bg-chrome p-2.5 @max-[224px]/commit-panel:min-h-[200px] @max-[160px]/commit-panel:min-h-56 @max-[160px]/commit-panel:px-1.5"
 				style={{ height: commitControlsHeight }}
 			>
-				{lastError ? (
-					<div className="rounded-md border border-status-red/40 bg-status-red/10 text-[12px]">
-						<div className="flex items-center gap-1 px-2 py-1.5">
-							<button
-								type="button"
-								className="flex items-center gap-1 flex-1 min-w-0 text-left text-status-red cursor-pointer"
-								onClick={() => setErrorExpanded((v) => !v)}
-							>
-								{errorExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-								<span className="font-medium">Commit failed</span>
-							</button>
-							<button
-								type="button"
-								className="p-0.5 rounded text-text-tertiary hover:text-text-primary cursor-pointer"
-								onClick={clearError}
-							>
-								<X size={12} />
-							</button>
-						</div>
-						{errorExpanded ? (
-							<pre className="px-2 pb-2 text-text-secondary whitespace-pre-wrap break-words max-h-[200px] overflow-y-auto font-mono text-[11px] leading-relaxed">
-								{lastError}
-							</pre>
-						) : null}
-					</div>
-				) : null}
-				{/* Stash & discard row — above commit to separate "save work" from "commit" */}
-				{hasFiles ? (
-					<>
-						<div className="flex gap-2">
-							<div className="flex items-center gap-0.5">
-								<Button
-									variant="default"
-									size="sm"
-									disabled={selectedPaths.length === 0 || isStashing}
-									onClick={() => void stashChanges()}
-								>
-									{isStashing ? <Spinner size={14} /> : "Stash"}
-								</Button>
-								{!stashMessageVisible ? (
-									<button
-										type="button"
-										className="p-1 rounded text-text-tertiary hover:text-text-secondary hover:bg-surface-3 cursor-pointer"
-										title="Add stash message"
-										onClick={() => setStashMessageVisible(true)}
-									>
-										<MessageSquare size={14} />
-									</button>
-								) : null}
-							</div>
-							<Button
-								variant="danger"
-								size="sm"
-								disabled={isDiscarding || !hasFiles}
-								onClick={() => setDiscardDialogOpen(true)}
-							>
-								{isDiscarding ? <Spinner size={14} /> : "Discard All"}
-							</Button>
-						</div>
-						{/* Stash message — collapsible input */}
-						{stashMessageVisible ? (
-							<div className="flex items-center gap-1.5">
-								<input
-									name="stash-message"
-									type="text"
-									value={stashMessage}
-									onChange={(e) => setStashMessage(e.target.value)}
-									placeholder="Stash message (optional)"
-									className="flex-1 bg-surface-2 border border-border rounded-md px-2 py-1 text-[13px] text-text-primary placeholder:text-text-tertiary focus:outline-none focus:border-border-focus"
-								/>
+				<div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
+					{lastError ? (
+						<div className="rounded-md border border-status-red/40 bg-status-red/10 text-[12px]">
+							<div className="flex items-center gap-1 px-2 py-1.5">
 								<button
 									type="button"
-									className="p-1 rounded text-text-tertiary hover:text-text-primary cursor-pointer"
-									onClick={() => {
-										setStashMessageVisible(false);
-										setStashMessage("");
-									}}
+									className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 rounded-sm text-left kb-git-removal-text focus-visible:outline-2 focus-visible:outline-border-focus"
+									aria-expanded={errorExpanded}
+									onClick={() => setErrorExpanded((v) => !v)}
 								>
-									<X size={14} />
+									{errorExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+									<span className="font-medium">Commit failed</span>
+								</button>
+								<Tooltip content="Dismiss commit error">
+									<button
+										type="button"
+										aria-label="Dismiss commit error"
+										className={REPOSITORY_ICON_BUTTON_CLASS}
+										onClick={clearError}
+									>
+										<X size={14} aria-hidden />
+									</button>
+								</Tooltip>
+							</div>
+							{errorExpanded ? (
+								<pre className="px-2 pb-2 text-text-secondary whitespace-pre-wrap break-words max-h-[200px] overflow-y-auto font-mono text-[11px] leading-relaxed">
+									{lastError}
+								</pre>
+							) : null}
+						</div>
+					) : null}
+					{/* Stash & discard row — above commit to separate "save work" from "commit" */}
+					{hasFiles ? (
+						<>
+							<div className="flex shrink-0 flex-wrap items-center justify-between gap-0.5">
+								<div className="flex items-center gap-0.5">
+									<Button
+										variant="ghost"
+										size="sm"
+										aria-label="Stash"
+										disabled={selectedPaths.length === 0 || isStashing}
+										onClick={() => void stashChanges()}
+									>
+										{isStashing ? <Spinner size={14} /> : "Stash"}
+									</Button>
+									{!stashMessageVisible && (
+										<Tooltip content="Add stash message">
+											<button
+												type="button"
+												className={REPOSITORY_ICON_BUTTON_CLASS}
+												aria-label="Add stash message"
+												onClick={() => setStashMessageVisible(true)}
+											>
+												<MessageSquare size={14} aria-hidden />
+											</button>
+										</Tooltip>
+									)}
+								</div>
+								<button
+									type="button"
+									aria-label="Discard all"
+									className="flex h-[26px] shrink-0 items-center rounded-md bg-transparent px-2 text-[12.5px] kb-git-removal-text hover:bg-surface-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-focus disabled:opacity-40 @max-[160px]/commit-panel:px-1"
+									disabled={isDiscarding}
+									onClick={() => setDiscardDialogOpen(true)}
+								>
+									{isDiscarding ? <Spinner size={14} /> : "Discard all"}
 								</button>
 							</div>
-						) : null}
-					</>
-				) : null}
-				{commitBlockedReason && (
-					<p role="status" className="text-[12px] text-status-orange">
-						{commitBlockedReason}
-					</p>
-				)}
-				{/* Commit message + generate button */}
-				<div className="relative min-h-[4.5rem] flex-1">
-					<textarea
-						name="commit-message"
-						value={message}
-						onChange={(e) => setMessage(e.target.value)}
-						placeholder="Commit message"
-						rows={3}
-						className="h-full min-h-[4.5rem] w-full bg-surface-2 border border-border rounded-md p-2 pr-8 text-[13px] text-text-primary placeholder:text-text-tertiary resize-none focus:outline-none focus:border-border-focus"
-					/>
-					<Tooltip content="Generate commit message from diff">
-						<button
-							type="button"
-							className={cn(
-								"absolute top-2 right-2 p-1 rounded cursor-pointer",
-								isGeneratingMessage
-									? "text-accent"
-									: "text-text-tertiary hover:text-text-secondary hover:bg-surface-3",
-							)}
-							disabled={isGeneratingMessage || selectedPaths.length === 0}
-							onClick={() => void generateMessage()}
-						>
-							{isGeneratingMessage ? <Spinner size={14} /> : <Sparkles size={14} />}
-						</button>
-					</Tooltip>
+							{/* Stash message — collapsible input */}
+							{stashMessageVisible ? (
+								<div className="flex items-center gap-1.5">
+									<input
+										name="stash-message"
+										type="text"
+										value={stashMessage}
+										onChange={(e) => setStashMessage(e.target.value)}
+										placeholder="Stash message (optional)"
+										aria-label="Stash message (optional)"
+										className="min-w-0 flex-1 rounded-md border border-border bg-surface-2 px-2 py-1 text-[13px] text-text-primary placeholder:text-text-secondary focus:outline-none focus:border-border-focus"
+									/>
+									<Tooltip content="Remove stash message">
+										<button
+											type="button"
+											aria-label="Remove stash message"
+											className={REPOSITORY_ICON_BUTTON_CLASS}
+											onClick={() => {
+												setStashMessageVisible(false);
+												setStashMessage("");
+											}}
+										>
+											<X size={14} aria-hidden />
+										</button>
+									</Tooltip>
+								</div>
+							) : null}
+						</>
+					) : null}
+					{commitBlockedReason && (
+						<p role="status" className="text-[12px] text-status-orange">
+							{commitBlockedReason}
+						</p>
+					)}
+					{/* Commit message + generate button */}
+					<div className="relative min-h-[84px] flex-1">
+						<textarea
+							name="commit-message"
+							value={message}
+							onChange={(e) => setMessage(e.target.value)}
+							placeholder="Commit message"
+							aria-label="Commit message"
+							rows={3}
+							className="block h-full min-h-[84px] w-full resize-none rounded-md border border-border-bright bg-surface-0 py-2 pl-[9px] pr-8 text-[13px] text-text-primary placeholder:text-text-secondary focus:outline-none focus:border-border-focus"
+						/>
+						<Tooltip content="Generate commit message from diff">
+							<button
+								type="button"
+								aria-label="Generate commit message from diff"
+								className={cn(REPOSITORY_ICON_BUTTON_CLASS, "absolute right-1 top-1 size-6!")}
+								disabled={isGeneratingMessage || selectedPaths.length === 0}
+								onClick={() => void generateMessage()}
+							>
+								{isGeneratingMessage ? <Spinner size={14} /> : <Sparkles size={14} aria-hidden />}
+							</button>
+						</Tooltip>
+					</div>
 				</div>
-				{/* Commit buttons */}
-				<div className="flex gap-2">
-					<Button variant="primary" size="sm" disabled={!canCommit} onClick={() => void commitFiles()}>
+				{/* Keep the primary actions visible even when errors or additional fields scroll. */}
+				<div className="flex shrink-0 flex-wrap items-center gap-2">
+					<Button
+						variant="primary"
+						size="sm"
+						aria-label="Commit"
+						className="shrink-0 whitespace-nowrap bg-readable-action! hover:bg-readable-action-hover!"
+						disabled={!canCommit}
+						onClick={() => void commitFiles()}
+					>
 						{isCommitting && !isPushing ? <Spinner size={14} /> : "Commit"}
 					</Button>
 					<Tooltip
@@ -418,8 +451,15 @@ export function CommitPanel({ projectId, taskId, baseRef, navigateToFile }: Comm
 							canCommit && !canPush ? "Push unavailable on detached HEAD" : "Commit selected files and push"
 						}
 					>
-						<span className="inline-flex">
-							<Button variant="default" size="sm" disabled={!canPush} onClick={() => void commitAndPush()}>
+						<span className="inline-flex shrink-0">
+							<Button
+								variant="default"
+								size="sm"
+								className="whitespace-nowrap"
+								aria-label="Commit & Push"
+								disabled={!canPush}
+								onClick={() => void commitAndPush()}
+							>
 								{isPushing ? <Spinner size={14} /> : "Commit & Push"}
 							</Button>
 						</span>

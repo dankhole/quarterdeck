@@ -1,3 +1,4 @@
+import { CircleCheck, CircleX, TriangleAlert } from "lucide-react";
 import ReactDOM from "react-dom/client";
 import { Toaster } from "sonner";
 
@@ -8,6 +9,8 @@ import { CompareWindowError, CompareWindowRoot } from "@/components/compare-wind
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { initializeBrowserDiagnostics, recordBrowserLog } from "@/diagnostics";
 import { getRuntimeEnvironment } from "@/runtime/runtime-environment";
+import { initializeAppTheme } from "@/theme/app-theme";
+import { initializeClassicStyle } from "@/theme/classic-style";
 import { installGlobalErrorCapture, setGlobalErrorCallback } from "@/utils/global-error-capture";
 import { createUnexpectedErrorNotifier } from "@/utils/unexpected-error-notification";
 import "@/styles/globals.css";
@@ -17,6 +20,8 @@ getRuntimeEnvironment();
 initializeBrowserDiagnostics();
 setGlobalErrorCallback(recordBrowserLog);
 installGlobalErrorCapture(createUnexpectedErrorNotifier());
+initializeAppTheme();
+initializeClassicStyle();
 
 const root = document.getElementById("root");
 if (!root) {
@@ -38,6 +43,11 @@ ReactDOM.createRoot(root).render(
 			<Toaster
 				theme="dark"
 				position="bottom-right"
+				icons={{
+					success: <CircleCheck size={16} className="text-status-green" aria-hidden="true" />,
+					warning: <TriangleAlert size={16} className="text-status-orange" aria-hidden="true" />,
+					error: <CircleX size={16} className="text-status-red" aria-hidden="true" />,
+				}}
 				toastOptions={{
 					style: {
 						background: "var(--color-surface-1)",

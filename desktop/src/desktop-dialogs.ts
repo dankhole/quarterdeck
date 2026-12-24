@@ -6,6 +6,7 @@ export class DesktopDialogs {
 	constructor(
 		private readonly getWindow: () => BrowserWindow | null,
 		private readonly synthetic: boolean,
+		private readonly getMessageWindow: () => BrowserWindow | null = getWindow,
 	) {}
 
 	async confirmSessions(summary: DesktopQuitSummary, reason: DesktopQuitReason): Promise<boolean> {
@@ -82,7 +83,7 @@ export class DesktopDialogs {
 
 	async message(options: MessageBoxOptions): Promise<number> {
 		if (this.synthetic) return options.cancelId ?? 0;
-		const window = this.getWindow();
+		const window = this.getMessageWindow();
 		if (!window || window.isDestroyed()) return options.cancelId ?? 0;
 		return (await dialog.showMessageBox(window, options)).response;
 	}

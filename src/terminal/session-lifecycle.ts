@@ -7,7 +7,9 @@ import { randomUUID } from "node:crypto";
 import type { RuntimeTaskSessionReviewReason, RuntimeTaskSessionSummary } from "../core";
 import { createTaggedLogger, normalizeDiagnosticErrorClass } from "../core";
 import { sessionSummaryMatchesTask } from "../core/api/task-indicators";
+import { getWindowsEnvironmentValue } from "../core/windows-system-paths";
 import { cleanStaleIndexLockForWorktree } from "../fs";
+import { captureCodexAccountQuotaLaunchContext } from "../usage/codex-quota-launch";
 import type { PreparedAgentLaunch } from "./agent-session-adapters";
 import { prepareAgentLaunch } from "./agent-session-adapters";
 import { shouldAutoConfirmClaudeWorkspaceTrust, stopWorkspaceTrustTimers } from "./claude-workspace-trust";
@@ -171,11 +173,18 @@ export async function spawnTaskSession(
 	const env = buildTerminalEnvironment(request.env, launch.env);
 	const commandBinary = launch.binary ?? request.binary;
 	const commandArgs = [...launch.args];
+	const profileEnvValue = (name: string) =>
+		process.platform === "win32" ? getWindowsEnvironmentValue(env, name) : env[name];
+	const codexHome = profileEnvValue("CODEX_HOME");
+	const claudeConfig = profileEnvValue("CLAUDE_CONFIG_DIR");
+	const home = profileEnvValue("HOME");
 	const launchProfileEnvironment = {
-		...(env.CODEX_HOME !== undefined ? { CODEX_HOME: env.CODEX_HOME } : {}),
-		...(env.CLAUDE_CONFIG_DIR !== undefined ? { CLAUDE_CONFIG_DIR: env.CLAUDE_CONFIG_DIR } : {}),
-		...(env.HOME !== undefined ? { HOME: env.HOME } : {}),
+		...(codexHome !== undefined ? { CODEX_HOME: codexHome } : {}),
+		...(claudeConfig !== undefined ? { CLAUDE_CONFIG_DIR: claudeConfig } : {}),
+		...(home !== undefined ? { HOME: home } : {}),
 	};
+	const codexQuotaLaunchContext =
+		request.agentId === "codex" ? captureCodexAccountQuotaLaunchContext(request.args, env) : undefined;
 
 	const willAutoTrust =
 		shouldAutoConfirmClaudeWorkspaceTrust(request.agentId, request.cwd, request.projectPath) ||
@@ -319,6 +328,7 @@ export async function spawnTaskSession(
 		agentId: request.agentId,
 		launchBinary: commandBinary,
 		launchProfileEnvironment,
+		codexQuotaLaunchContext,
 		cols,
 		rows,
 		willAutoTrust,
@@ -538,7 +548,7 @@ export function handleTaskSessionExit(
 		!request.startupRecoveryToken &&
 		request.resumeConversation &&
 		preExitState === "awaiting_review" &&
-		(currentSummaryAtExit?.reviewReason === "attention" || currentSummaryAtExit?.reviewReason === "interrupted") &&
+		!wasInterrupted &&
 		event.exitCode != null &&
 		currentEntry.launchMonitor?.outcome?.status === "exited" &&
 		currentEntry.restartRequest?.kind === "task";
@@ -559,7 +569,7 @@ export function handleTaskSessionExit(
 			agentId: request.agentId,
 			exitCode: event.exitCode,
 			preExitState,
-			preExitReviewReason: currentSummaryAtExit.reviewReason,
+			preExitReviewReason: currentSummaryAtExit?.reviewReason ?? null,
 			hasResumeSessionId: Boolean(request.resumeSessionId?.trim()),
 		};
 		if (event.exitCode === 0 && !request.startupRecoveryToken) {
@@ -665,8 +675,10 @@ export async function spawnShellSession(
 		session = PtySession.spawn({
 			binary: request.binary,
 			args: request.args ?? [],
+			windowsCommandLine: request.windowsCommandLine,
 			cwd: request.cwd,
 			env,
+			workspacePreview: request.workspacePreview,
 			cols,
 			rows,
 			onData: (chunk) => {
@@ -692,6 +704,7 @@ export async function spawnShellSession(
 		terminalStateMirror.dispose();
 		if (!deps.isLaunchAllowed()) throw new TaskSessionStartCancelledError();
 		deps.updateStore(request.taskId, {
+			taskCreatedAt: request.taskCreatedAt,
 			sessionInstanceId,
 			launchOperationId: null,
 			state: "awaiting_review",
@@ -728,6 +741,7 @@ export async function spawnShellSession(
 		sessionInstanceId,
 		launchOperationId: null,
 		agentId: null,
+		workspacePreview: request.workspacePreview,
 		cols,
 		rows,
 		willAutoTrust: false,
@@ -738,6 +752,7 @@ export async function spawnShellSession(
 	}
 
 	const summary = deps.updateStore(request.taskId, {
+		taskCreatedAt: request.taskCreatedAt,
 		sessionInstanceId,
 		launchOperationId: null,
 		state: "running",

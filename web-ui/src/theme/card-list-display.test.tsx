@@ -1,0 +1,210 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { installTestClassicStyle } from "@/test-utils/classic-style";
+import { CARD_LIST_DISPLAY_STORAGE_KEY, setCardListDisplay, useCardListDisplay } from "@/theme/card-list-display";
+
+const defaults = {
+	showLineCounts: false,
+	showAgent: false,
+	showStatusIcons: true,
+	showNewResultNotifications: true,
+	keepSeenTaskReviewIcon: false,
+	keepSeenProjectReviewIcon: true,
+	tintCardsByTask: true,
+	tintSidebarCards: true,
+	recessedCardText: false,
+	twoLineTitles: false,
+	showProjectLocation: false,
+	codeFontForNames: true,
+	showNavigationLabels: true,
+	showDiagnosticsButton: true,
+	showUsageButton: true,
+	projectActivityPlacement: "beside",
+};
+
+function Snapshot(): React.ReactElement {
+	return <output>{JSON.stringify(useCardListDisplay())}</output>;
+}
+
+describe("card and list display preferences", () => {
+	let container: HTMLDivElement;
+	let root: Root;
+
+	beforeEach(() => {
+		vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+		window.localStorage.clear();
+		container = document.createElement("div");
+		root = createRoot(container);
+	});
+
+	afterEach(() => {
+		act(() => root.unmount());
+		vi.restoreAllMocks();
+		vi.unstubAllGlobals();
+	});
+
+	function mount(): void {
+		act(() => root.render(<Snapshot />));
+	}
+
+	function expectDisplay(display: typeof defaults): void {
+		expect(JSON.parse(container.textContent ?? "{}")).toEqual(display);
+	}
+
+	it("applies Classic defaults without storing them and honors explicit choices in both styles", ({
+		onTestFinished,
+	}) => {
+		const style = installTestClassicStyle(false);
+		onTestFinished(style.dispose);
+		mount();
+		expectDisplay(defaults);
+		act(() => style.set(true));
+		expectDisplay({
+			...defaults,
+			showLineCounts: true,
+			showAgent: true,
+			recessedCardText: true,
+			showProjectLocation: true,
+		});
+		expect(window.localStorage.getItem(CARD_LIST_DISPLAY_STORAGE_KEY)).toBeNull();
+		act(() => {
+			setCardListDisplay("showAgent", false);
+		});
+		expectDisplay({ ...defaults, showLineCounts: true, recessedCardText: true, showProjectLocation: true });
+		const stored = JSON.parse(window.localStorage.getItem(CARD_LIST_DISPLAY_STORAGE_KEY) ?? "{}");
+		expect(stored.showAgent).toBe(false);
+		expect(stored).not.toHaveProperty("showLineCounts");
+		act(() => style.set(false));
+		expectDisplay(defaults);
+		act(() => style.set(true));
+		expectDisplay({ ...defaults, showLineCounts: true, recessedCardText: true, showProjectLocation: true });
+	});
+
+	it("uses the default display when local storage is unavailable", () => {
+		vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
+			throw new Error("Storage is unavailable");
+		});
+		mount();
+		expectDisplay(defaults);
+		expect(setCardListDisplay("showAgent", false)).toBe(false);
+	});
+
+	it("uses the default display when nothing is stored or when the stored value is malformed", () => {
+		mount();
+		expectDisplay(defaults);
+		window.localStorage.setItem(CARD_LIST_DISPLAY_STORAGE_KEY, "broken json");
+		act(() =>
+			window.dispatchEvent(
+				new StorageEvent("storage", {
+					key: CARD_LIST_DISPLAY_STORAGE_KEY,
+					storageArea: window.localStorage,
+				}),
+			),
+		);
+		expectDisplay(defaults);
+	});
+
+	it("reads saved options on mount and persists a toggle without resetting other options", () => {
+		window.localStorage.setItem(
+			CARD_LIST_DISPLAY_STORAGE_KEY,
+			JSON.stringify({
+				showAgent: true,
+				showProjectLocation: true,
+				showStatusIcons: false,
+				showNewResultNotifications: false,
+				tintCardsByTask: false,
+				tintSidebarCards: false,
+				recessedCardText: true,
+			}),
+		);
+		mount();
+		const saved = {
+			...defaults,
+			showAgent: true,
+			showProjectLocation: true,
+			showStatusIcons: false,
+			showNewResultNotifications: false,
+			tintCardsByTask: false,
+			tintSidebarCards: false,
+			recessedCardText: true,
+		};
+		expectDisplay(saved);
+		act(() => expect(setCardListDisplay("projectActivityPlacement", "below")).toBe(true));
+		const next = { ...saved, projectActivityPlacement: "below" };
+		expectDisplay(next);
+		const { showLineCounts: _, ...explicit } = next;
+		expect(JSON.parse(window.localStorage.getItem(CARD_LIST_DISPLAY_STORAGE_KEY) ?? "{}")).toEqual(explicit);
+	});
+
+	it.each([false, true])("uses legacy grey eye value %s for projects only", (legacy) => {
+		window.localStorage.setItem(CARD_LIST_DISPLAY_STORAGE_KEY, JSON.stringify({ keepSeenReviewIcon: legacy }));
+		mount();
+		const migrated = { ...defaults, keepSeenProjectReviewIcon: legacy };
+		expectDisplay(migrated);
+		act(() => expect(setCardListDisplay("showAgent", true)).toBe(true));
+		expectDisplay({ ...migrated, showAgent: true });
+		const stored = JSON.parse(window.localStorage.getItem(CARD_LIST_DISPLAY_STORAGE_KEY) ?? "{}");
+		expect(stored).not.toHaveProperty("keepSeenReviewIcon");
+		expect(stored.keepSeenProjectReviewIcon).toBe(legacy);
+		expect(stored.keepSeenTaskReviewIcon).toBe(false);
+	});
+
+	it("honors explicit split choices over legacy values and changes each choice independently", () => {
+		window.localStorage.setItem(
+			CARD_LIST_DISPLAY_STORAGE_KEY,
+			JSON.stringify({ keepSeenReviewIcon: false, keepSeenTaskReviewIcon: true, keepSeenProjectReviewIcon: true }),
+		);
+		mount();
+		expectDisplay({ ...defaults, keepSeenTaskReviewIcon: true });
+		act(() => expect(setCardListDisplay("keepSeenProjectReviewIcon", false)).toBe(true));
+		expectDisplay({ ...defaults, keepSeenTaskReviewIcon: true, keepSeenProjectReviewIcon: false });
+		act(() => expect(setCardListDisplay("keepSeenTaskReviewIcon", false)).toBe(true));
+		expectDisplay({ ...defaults, keepSeenProjectReviewIcon: false });
+	});
+
+	it("ignores the legacy default-on field but keeps other saved preferences", () => {
+		window.localStorage.setItem(
+			CARD_LIST_DISPLAY_STORAGE_KEY,
+			JSON.stringify({ showLinesChanged: true, showAgent: true }),
+		);
+		mount();
+		expectDisplay({ ...defaults, showAgent: true });
+	});
+
+	it("keeps the current value when a write fails", () => {
+		mount();
+		vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+			throw new Error("Storage is full");
+		});
+		expect(setCardListDisplay("showLineCounts", true)).toBe(false);
+		expectDisplay(defaults);
+	});
+
+	it("reads the latest local storage values on another window's write or clear", () => {
+		mount();
+		window.localStorage.setItem(CARD_LIST_DISPLAY_STORAGE_KEY, JSON.stringify({ showLineCounts: true }));
+		act(() =>
+			window.dispatchEvent(
+				new StorageEvent("storage", {
+					key: CARD_LIST_DISPLAY_STORAGE_KEY,
+					storageArea: window.sessionStorage,
+				}),
+			),
+		);
+		expectDisplay(defaults);
+		act(() =>
+			window.dispatchEvent(
+				new StorageEvent("storage", {
+					key: CARD_LIST_DISPLAY_STORAGE_KEY,
+					newValue: '{"showAgent":false}', // Out of date by the time the event arrives.
+					storageArea: window.localStorage,
+				}),
+			),
+		);
+		expectDisplay({ ...defaults, showLineCounts: true });
+		window.localStorage.clear();
+		act(() => window.dispatchEvent(new StorageEvent("storage", { storageArea: window.localStorage })));
+		expectDisplay(defaults);
+	});
+});

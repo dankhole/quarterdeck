@@ -30,7 +30,7 @@ export function DesktopEnvironmentSection({ open }: { open: boolean }): React.Re
 
 	return (
 		<section className="space-y-4 text-sm leading-6" aria-labelledby="desktop-environment-heading">
-			<h3 id="desktop-environment-heading" className="m-0 text-base font-semibold text-text-primary">
+			<h3 id="desktop-environment-heading" className="m-0 kb-meta-text text-[13px] font-semibold">
 				Executable discovery
 			</h3>
 			{snapshot?.ownership === "attached" ? (
@@ -78,7 +78,7 @@ export function DesktopEnvironmentSection({ open }: { open: boolean }): React.Re
 						) : null}
 					</div>
 					<div className="mt-6 border-t border-border pt-6">
-						<h3 className="mt-0 mb-2 text-base font-semibold text-text-primary">Extra executable folders</h3>
+						<h3 className="mt-0 mb-2 kb-meta-text text-[13px] font-semibold">Extra executable folders</h3>
 						<p className="mt-0 mb-4 text-text-secondary">
 							Add or reset folders to save this desktop's executable search paths immediately. Apply saved
 							changes with Refresh environment now.
@@ -138,7 +138,7 @@ export function DesktopEnvironmentSection({ open }: { open: boolean }): React.Re
 				</p>
 			) : null}
 			{error ? (
-				<p role="alert" className="text-status-red mt-2">
+				<p role="alert" className="text-readable-status-red mt-2">
 					{error}
 				</p>
 			) : null}

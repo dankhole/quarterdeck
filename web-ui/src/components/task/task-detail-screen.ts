@@ -1,5 +1,6 @@
-import type { DropResult } from "@hello-pangea/dnd";
 import type { ReactNode } from "react";
+import type { OpenFileFinderFromTree } from "@/hooks/search/use-search-overlay";
+import type { UseTaskWorkspaceTabsResult } from "@/hooks/terminal/use-task-workspace-tabs";
 import type { MainViewId, SidebarId } from "@/resize/use-card-detail-layout";
 import type { RuntimeConfigResponse, RuntimeTaskSessionSummary } from "@/runtime/types";
 import type { BoardCard } from "@/types";
@@ -13,10 +14,10 @@ export interface TaskDetailLayoutProps {
 }
 
 export interface TaskDetailSidePanelProps {
+	sidebarHeader?: ReactNode;
 	navigateToFile: (nav: { targetView: "git" | "files"; filePath: string; lineNumber?: number }) => void;
 	onCardSelect: (taskId: string) => void;
 	onCardDoubleClick?: (taskId: string) => void;
-	onTaskDragEnd: (result: DropResult) => void;
 	onCreateTask?: () => void;
 	onClearTrash?: () => void;
 	editingTaskId?: string | null;
@@ -25,6 +26,7 @@ export interface TaskDetailSidePanelProps {
 }
 
 export interface TaskDetailRepositoryProps {
+	openFileFinderFromTree?: OpenFileFinderFromTree;
 	gitHistoryPanel?: ReactNode;
 	pinnedBranches?: string[];
 	onTogglePinBranch?: (branchName: string) => void;
@@ -33,19 +35,15 @@ export interface TaskDetailRepositoryProps {
 }
 
 export interface TaskDetailTerminalProps {
+	workspace: Omit<UseTaskWorkspaceTabsResult, "lastAuxiliaryTab">;
 	bottomTerminalOpen: boolean;
 	bottomTerminalTaskId: string | null;
 	bottomTerminalSummary: RuntimeTaskSessionSummary | null;
 	bottomTerminalSubtitle?: string | null;
+	projectRootPath?: string | null;
 	onBottomTerminalClose: () => void;
 	onBottomTerminalTerminate?: () => void;
-	onBottomTerminalCollapse?: () => void;
-	bottomTerminalPaneHeight?: number;
-	onBottomTerminalPaneHeightChange?: (height: number) => void;
 	bottomTerminalAgentCommand?: string | null;
 	onBottomTerminalSendAgentCommand?: () => void;
-	isBottomTerminalExpanded?: boolean;
-	onBottomTerminalToggleExpand?: () => void;
 	onBottomTerminalRestart?: () => void;
-	onBottomTerminalExit?: (taskId: string, exitCode: number | null) => void;
 }

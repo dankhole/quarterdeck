@@ -6,7 +6,8 @@
  */
 
 import { CONFIG_DEFAULTS } from "@runtime-config-defaults";
-import { areRuntimeProjectShortcutsEqual } from "@runtime-shortcuts";
+import { runtimeProjectShortcutPreviewSchema } from "@runtime-contract";
+import { areRuntimeProjectShortcutsEqual, getChangedProjectShortcutLabelError } from "@runtime-shortcuts";
 import type { RuntimeConfigResponse, RuntimeConfigSaveRequest, RuntimeProjectShortcut } from "@/runtime/types";
 
 // ---------------------------------------------------------------------------
@@ -14,6 +15,7 @@ import type { RuntimeConfigResponse, RuntimeConfigSaveRequest, RuntimeProjectSho
 // ---------------------------------------------------------------------------
 
 export interface SettingsFormValues {
+	workEnabled: boolean;
 	shellAutoRestartEnabled: boolean;
 	claudeLaunchPermissionMode: RuntimeConfigResponse["claudeLaunchPermissionMode"];
 	codexApprovalsReviewer: RuntimeConfigResponse["codexApprovalsReviewer"];
@@ -47,6 +49,7 @@ export type SettingsSaveScope = "global" | "project";
 
 /** Every main-form field declares its persistence scope, including future additions. */
 const FIELD_SCOPES = {
+	workEnabled: "global",
 	shellAutoRestartEnabled: "global",
 	claudeLaunchPermissionMode: "global",
 	codexApprovalsReviewer: "global",
@@ -79,6 +82,27 @@ export function getChangedSettingsScopes(
 	return (["global", "project"] as const).filter((scope) => changed.has(scope));
 }
 
+export function getProjectShortcutSaveError(
+	shortcuts: RuntimeProjectShortcut[],
+	previous: RuntimeProjectShortcut[] = [],
+): string | null {
+	const labelError = getChangedProjectShortcutLabelError(shortcuts, previous);
+	if (labelError) return labelError;
+	for (const [index, shortcut] of shortcuts.entries()) {
+		const name = shortcut.label.trim() || `Command shortcut ${index + 1}`;
+		if (!shortcut.command.trim()) return `${name}: enter a shell command.`;
+		if (shortcut.preview) {
+			const preview = runtimeProjectShortcutPreviewSchema.safeParse(shortcut.preview);
+			if (!preview.success) {
+				return preview.error.issues[0]?.path[0] === "port"
+					? `${name}: enter a preview port from 1 to 65535.`
+					: `${name}: enter a local preview path such as /dashboard, not a URL.`;
+			}
+		}
+	}
+	return null;
+}
+
 /** A global save must not carry project defaults without a project destination. */
 export function buildSettingsSaveRequest(fields: SettingsFormValues, hasProject: boolean): RuntimeConfigSaveRequest {
 	if (hasProject) return fields;
@@ -92,6 +116,7 @@ export function buildSettingsSaveRequest(fields: SettingsFormValues, hasProject:
 
 export function resolveInitialValues(config: RuntimeConfigResponse | null): SettingsFormValues {
 	return {
+		workEnabled: config?.workEnabled ?? CONFIG_DEFAULTS.workEnabled,
 		shellAutoRestartEnabled: config?.shellAutoRestartEnabled ?? CONFIG_DEFAULTS.shellAutoRestartEnabled,
 		claudeLaunchPermissionMode: config?.claudeLaunchPermissionMode ?? CONFIG_DEFAULTS.claudeLaunchPermissionMode,
 		codexApprovalsReviewer: config?.codexApprovalsReviewer ?? CONFIG_DEFAULTS.codexApprovalsReviewer,

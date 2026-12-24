@@ -5,6 +5,7 @@ import { BoardCardConversation } from "@/components/board/board-card-conversatio
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
 import { BoardReplyDrafts } from "@/state/board-reply-drafts";
 import { createTestTaskNativeWorkEvidence, createTestTaskSessionSummary } from "@/test-utils/task-session-factory";
+import { CARD_LIST_DISPLAY_STORAGE_KEY, setCardListDisplay } from "@/theme/card-list-display";
 
 const card = { id: "task", title: "Layout", prompt: "Original prompt", baseRef: "main", createdAt: 1, updatedAt: 1 };
 const ready = createTestTaskSessionSummary({
@@ -29,6 +30,7 @@ describe("board card conversation", () => {
 	let container: HTMLDivElement;
 	beforeEach(() => {
 		(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+		window.localStorage.removeItem(CARD_LIST_DISPLAY_STORAGE_KEY);
 		container = document.createElement("div");
 		document.body.append(container);
 		root = createRoot(container);
@@ -134,6 +136,51 @@ describe("board card conversation", () => {
 		expect(container.querySelector("[aria-expanded]")).toBeNull();
 	});
 
+	it("toggles the recessed well without replacing the preview or footer", async () => {
+		await act(async () => root.render(<BoardCardConversation card={card} columnId="review" summary={ready} />));
+		expect(preview().textContent).toBe("The updated layout is ready.");
+		const body = preview().parentElement;
+		const footer = container.querySelector("[data-board-card-footer]");
+		expect(body?.classList.contains("kb-board-card-text-well")).toBe(false);
+		await act(async () => {
+			setCardListDisplay("recessedCardText", true);
+		});
+		expect(preview().parentElement).toBe(body);
+		expect(body?.classList.contains("kb-board-card-text-well")).toBe(true);
+		expect(container.querySelector("[data-board-card-footer]")).toBe(footer);
+		await act(async () => {
+			setCardListDisplay("recessedCardText", false);
+		});
+	});
+
+	it("emphasizes a plain agent lead sentence, but does not reformat the saved prompt", async () => {
+		const text = "The new layout is ready. The actions now fit.";
+		const summary = { ...ready, latestHookActivity: { ...ready.latestHookActivity!, finalMessage: text } };
+		const render = (value?: RuntimeTaskSessionSummary) =>
+			act(async () => {
+				root.render(<BoardCardConversation card={{ ...card, prompt: text }} columnId="review" summary={value} />);
+			});
+		await render(summary);
+		const lead = preview().querySelector("strong");
+		expect(lead?.textContent).toBe("The new layout is ready.");
+		expect(lead?.classList.contains("font-semibold")).toBe(true);
+		expect(lead?.classList.contains("text-text-primary")).toBe(true);
+		expect(preview().classList.contains("text-[13px]")).toBe(true);
+		expect(preview().classList.contains("leading-[1.55]")).toBe(true);
+		expect(preview().classList.contains("font-normal")).toBe(true);
+		expect(preview().classList).toContain(
+			"text-[color:color-mix(in_srgb,var(--color-text-primary)_78%,var(--color-text-secondary))]",
+		);
+		expect(preview().parentElement?.classList.contains("mt-2.5")).toBe(true);
+		expect(preview().textContent).toBe(text);
+		await render();
+		expect(preview().previousElementSibling?.textContent).toBe("Saved prompt");
+		expect(preview().previousElementSibling?.classList.contains("kb-card-meta")).toBe(true);
+		expect(preview().classList.contains("text-card-prompt")).toBe(true);
+		expect(preview().querySelector("strong")).toBeNull();
+		expect(preview().textContent).toBe(text);
+	});
+
 	it("formats response previews without changing card navigation", async () => {
 		const openTask = vi.fn();
 		const response =
@@ -179,7 +226,7 @@ describe("board card conversation", () => {
 	it.each(["progress", "final", "retained", "prompt"] as const)(
 		"bounds the %s source through the shared formatted preview",
 		async (source) => {
-			const text = `**Bounded** ${"x".repeat(600)} omitted tail`;
+			const text = `**Bounded** ${"x".repeat(900)} omitted tail`;
 			const summary: RuntimeTaskSessionSummary = {
 				...running,
 				latestHookActivity: source === "final" ? { ...ready.latestHookActivity!, finalMessage: text } : null,
@@ -197,10 +244,9 @@ describe("board card conversation", () => {
 			);
 			const bounded = preview();
 			expect(bounded.querySelector("strong")?.textContent).toBe("Bounded");
-			expect(bounded.textContent).toBe(`Bounded ${"x".repeat(500 - "**Bounded** ".length)}`);
+			expect(bounded.textContent).toBe(`Bounded ${"x".repeat(800 - "**Bounded** ".length)}`);
 			expect(bounded.textContent).not.toContain("omitted tail");
-			expect(bounded.classList.contains("max-h-[108px]")).toBe(true);
-			expect(bounded.classList.contains("overflow-hidden")).toBe(true);
+			expect(bounded.hasAttribute("data-board-response-preview")).toBe(true);
 		},
 	);
 
@@ -252,6 +298,36 @@ describe("board card conversation", () => {
 		expect(container.querySelector("[aria-expanded]")).toBeNull();
 	});
 
+	it.for([true, false])("opens a draft without sending while the agent is busy (Classic=%s)", async (classic) => {
+		const sendInput = vi.fn();
+		await act(async () =>
+			root.render(
+				<BoardCardConversation
+					card={card}
+					columnId="in_progress"
+					summary={running}
+					classic={classic}
+					replyScope={{ projectId: "project", drafts: new BoardReplyDrafts(), sendInput }}
+				/>,
+			),
+		);
+		const reply = container.querySelector("button");
+		expect(reply?.textContent).toBe(classic ? "Draft reply" : "Reply");
+		expect(reply?.parentElement?.classList.contains("kb-board-card-reply-focus-reveal")).toBe(!classic);
+		expect(reply?.parentElement?.parentElement?.hasAttribute("data-board-card-footer")).toBe(true);
+		expect(reply?.tabIndex).toBe(0);
+		await act(async () => reply?.focus());
+		expect(document.activeElement).toBe(reply);
+		await act(async () => reply?.click());
+		expect(container.querySelector("form")?.closest(".kb-board-card-reply-focus-reveal")).toBeNull();
+		const send = container.querySelector<HTMLButtonElement>('button[type="submit"]');
+		expect(send?.disabled).toBe(true);
+		expect(document.getElementById(send?.getAttribute("aria-describedby") ?? "")?.textContent).toContain(
+			"The agent is busy. Your reply stays here as a draft",
+		);
+		expect(sendInput).not.toHaveBeenCalled();
+	});
+
 	it("keeps a draft across navigation and readiness changes, and submits only explicitly to the current launch", async () => {
 		const drafts = new BoardReplyDrafts();
 		const key = JSON.stringify(["project", card.id, card.createdAt]);
@@ -297,7 +373,9 @@ describe("board card conversation", () => {
 				replyToSessionInstanceId: "launch-2",
 			},
 		);
-		expect(container.textContent).toContain("Reply sent");
+		const confirmation = container.querySelector('[role="status"]');
+		expect(confirmation?.textContent).toBe("Reply sent");
+		expect(confirmation?.closest(".kb-board-card-reply-focus-reveal")).toBeNull();
 		expect(drafts.get(key).text).toBe("");
 	});
 
@@ -363,6 +441,7 @@ describe("board card conversation", () => {
 		const continueDraft = Array.from(container.querySelectorAll("button")).find(
 			(button) => button.textContent === "Continue draft",
 		);
+		expect(continueDraft?.closest(".kb-board-card-reply-focus-reveal")).toBeNull();
 		await act(async () => continueDraft?.click());
 		expect(container.querySelector("textarea")?.value).toBe("Try this");
 		expect(sendInput).toHaveBeenCalledOnce();

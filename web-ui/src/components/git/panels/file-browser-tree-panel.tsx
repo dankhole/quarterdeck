@@ -1,4 +1,5 @@
 import * as ContextMenu from "@radix-ui/react-context-menu";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
 	ChevronDown,
@@ -6,22 +7,39 @@ import {
 	ChevronsDownUp,
 	ChevronsUpDown,
 	ClipboardCopy,
+	Ellipsis,
 	FilePlus,
 	FileText,
+	Folder,
 	FolderOpen,
 	FolderPlus,
 	Pencil,
-	Search,
 	Trash2,
 	X,
 } from "lucide-react";
-import { type SetStateAction, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+	type CSSProperties,
+	type ReactNode,
+	type SetStateAction,
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { showAppToast } from "@/components/app-toaster";
+import { FileRowName } from "@/components/git/file-row-name";
 import {
 	CONTEXT_MENU_ITEM_CLASS,
 	copyToClipboard,
 	FileContextMenuItems,
 } from "@/components/git/panels/context-menu-utils";
+import {
+	REPOSITORY_MENU_CLASS,
+	REPOSITORY_MENU_ITEM_CLASS,
+	REPOSITORY_SMALL_ICON_BUTTON_CLASS,
+	REPOSITORY_TREE_ROW_CLASS,
+} from "@/components/git/repository-toolbar-styles";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
@@ -100,7 +118,7 @@ function collectDirectoryPaths(nodes: FileTreeNode[], maxDepth = Number.POSITIVE
 	return paths;
 }
 
-const ROW_HEIGHT = 28;
+const ROW_HEIGHT = 26;
 
 /** Module-level cache of scroll positions per scope key. */
 const scrollPositionByScope = new Map<string, number>();
@@ -115,10 +133,12 @@ function entryKindLabel(kind: RuntimeWorkdirEntryKind): string {
 }
 
 export function FileBrowserTreePanel({
+	treeToggle,
 	files,
 	directories,
 	selectedPath,
 	onSelectPath,
+	onFindInProject,
 	panelFlex,
 	expandedDirs,
 	onExpandedDirsChange,
@@ -131,10 +151,12 @@ export function FileBrowserTreePanel({
 	onDeleteEntry,
 	scopeKey,
 }: {
+	treeToggle?: ReactNode;
 	files: string[] | null;
 	directories?: string[] | null;
 	selectedPath: string | null;
 	onSelectPath: (path: string | null) => void;
+	onFindInProject?: (query: string, opener: HTMLButtonElement) => void;
 	panelFlex?: string;
 	expandedDirs: Set<string>;
 	onExpandedDirsChange: (value: SetStateAction<Set<string>>) => void;
@@ -366,6 +388,9 @@ export function FileBrowserTreePanel({
 
 	// FilesView wires entry mutation callbacks as an all-or-none capability for mutable worktree scopes.
 	const canMutateEntries = Boolean(onCreateEntry || onRenameEntry || onDeleteEntry);
+	const isFilterSettled = searchQuery === debouncedQuery;
+	const hasFilter = searchQuery.trim().length > 0;
+	const showNoMatches = files !== null && isFilterSettled && hasFilter && tree.length === 0;
 
 	const virtualizer = useVirtualizer({
 		count: visibleItems.length,
@@ -376,7 +401,10 @@ export function FileBrowserTreePanel({
 	});
 
 	return (
-		<div className="flex flex-col min-w-0 min-h-0 bg-surface-0" style={{ flex: panelFlex ?? "0.6 1 0" }}>
+		<div
+			className="@container/file-tree flex min-h-0 min-w-0 flex-col bg-tree"
+			style={{ flex: panelFlex ?? "0.6 1 0" }}
+		>
 			<Dialog open={entryFormDialog !== null} onOpenChange={(open) => !open && setEntryFormDialog(null)}>
 				<DialogHeader
 					title={
@@ -437,9 +465,9 @@ export function FileBrowserTreePanel({
 					)}
 				</AlertDialogDescription>
 			</ConfirmationDialog>
-			{(files?.length ?? 0) > 0 || (directories?.length ?? 0) > 0 || canMutateEntries ? (
-				<div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-border">
-					<Search size={12} className="text-text-tertiary shrink-0" />
+			<div className="flex min-h-10 shrink-0 flex-wrap items-center gap-0.5 border-b border-border bg-chrome px-1.5 py-1">
+				{treeToggle}
+				<div className="relative min-w-0 flex-1 @max-[192px]/file-tree:order-last @max-[192px]/file-tree:basis-full">
 					<input
 						ref={inputRef}
 						name={scopeKey ? `file-filter-${scopeKey}` : "file-filter"}
@@ -449,75 +477,100 @@ export function FileBrowserTreePanel({
 						onKeyDown={handleKeyDown}
 						placeholder="Filter loaded files..."
 						aria-label="Filter loaded files"
-						className="flex-1 min-w-0 bg-transparent text-xs text-text-primary placeholder-text-tertiary outline-none border-0 p-0"
+						className={cn(
+							"h-[26px] w-full rounded-md bg-transparent pl-2 text-[12.5px] text-text-primary placeholder:text-text-secondary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-focus",
+							searchQuery ? "pr-7" : "pr-1",
+						)}
 					/>
-					{canMutateEntries ? (
-						<>
-							<Tooltip content="New file">
-								<button
-									type="button"
-									onClick={() => openCreateEntryDialog("file")}
-									className="shrink-0 p-0.5 rounded text-text-tertiary hover:text-text-secondary"
-								>
-									<FilePlus size={12} />
-								</button>
-							</Tooltip>
-							<Tooltip content="New folder">
-								<button
-									type="button"
-									onClick={() => openCreateEntryDialog("directory")}
-									className="shrink-0 p-0.5 rounded text-text-tertiary hover:text-text-secondary"
-								>
-									<FolderPlus size={12} />
-								</button>
-							</Tooltip>
-						</>
-					) : null}
 					{searchQuery ? (
-						<button
-							type="button"
-							onClick={handleClearSearch}
-							className="shrink-0 rounded-md p-1 text-text-tertiary hover:text-text-primary hover:bg-surface-3"
-							aria-label="Clear file filter"
-						>
-							<X size={14} />
-						</button>
-					) : null}
-					{hasDirectories ? (
-						<>
-							<Tooltip content="Expand loaded folders">
-								<button
-									type="button"
-									aria-label="Expand loaded folders"
-									onClick={handleExpandAll}
-									className="shrink-0 p-0.5 rounded text-text-tertiary hover:text-text-secondary"
-								>
-									<ChevronsUpDown size={12} />
-								</button>
-							</Tooltip>
-							<Tooltip content="Collapse all">
-								<button
-									type="button"
-									aria-label="Collapse all folders"
-									onClick={handleCollapseAll}
-									className="shrink-0 p-0.5 rounded text-text-tertiary hover:text-text-secondary"
-								>
-									<ChevronsDownUp size={12} />
-								</button>
-							</Tooltip>
-						</>
+						<Tooltip content="Clear file filter">
+							<button
+								type="button"
+								aria-label="Clear file filter"
+								onClick={handleClearSearch}
+								className={cn(REPOSITORY_SMALL_ICON_BUTTON_CLASS, "absolute right-px top-px")}
+							>
+								<X size={14} aria-hidden />
+							</button>
+						</Tooltip>
 					) : null}
 				</div>
-			) : null}
-			<div ref={scrollContainerRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-2">
-				{visibleItems.length === 0 ? (
+				{onCreateEntry ? (
+					<>
+						<Tooltip content="New file">
+							<button
+								type="button"
+								aria-label="New file"
+								onClick={() => openCreateEntryDialog("file")}
+								className={REPOSITORY_SMALL_ICON_BUTTON_CLASS}
+							>
+								<FilePlus size={14} aria-hidden />
+							</button>
+						</Tooltip>
+						<Tooltip content="New folder">
+							<button
+								type="button"
+								aria-label="New folder"
+								onClick={() => openCreateEntryDialog("directory")}
+								className={REPOSITORY_SMALL_ICON_BUTTON_CLASS}
+							>
+								<FolderPlus size={14} aria-hidden />
+							</button>
+						</Tooltip>
+					</>
+				) : null}
+				{hasDirectories ? (
+					<DropdownMenu.Root>
+						<Tooltip content="File tree actions">
+							<DropdownMenu.Trigger asChild>
+								<button
+									type="button"
+									aria-label="File tree actions"
+									className={REPOSITORY_SMALL_ICON_BUTTON_CLASS}
+								>
+									<Ellipsis size={16} aria-hidden />
+								</button>
+							</DropdownMenu.Trigger>
+						</Tooltip>
+						<DropdownMenu.Portal>
+							<DropdownMenu.Content align="end" sideOffset={4} className={REPOSITORY_MENU_CLASS}>
+								<DropdownMenu.Item onSelect={handleExpandAll} className={REPOSITORY_MENU_ITEM_CLASS}>
+									<ChevronsUpDown size={14} aria-hidden /> Expand loaded folders
+								</DropdownMenu.Item>
+								<DropdownMenu.Item onSelect={handleCollapseAll} className={REPOSITORY_MENU_ITEM_CLASS}>
+									<ChevronsDownUp size={14} aria-hidden /> Collapse all folders
+								</DropdownMenu.Item>
+							</DropdownMenu.Content>
+						</DropdownMenu.Portal>
+					</DropdownMenu.Root>
+				) : null}
+			</div>
+			<div ref={scrollContainerRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-1.5 pt-1.5 pb-2">
+				{showNoMatches ? (
+					<div className="flex flex-col items-start gap-2 px-2 py-3">
+						<p role="status" className="text-sm text-text-secondary">
+							No matching loaded files
+						</p>
+						{onFindInProject ? (
+							<Button
+								size="sm"
+								aria-haspopup="dialog"
+								onClick={(event) => onFindInProject(searchQuery, event.currentTarget)}
+							>
+								Find in project
+							</Button>
+						) : null}
+					</div>
+				) : null}
+				{visibleItems.length === 0 && isFilterSettled && !hasFilter ? (
 					<div className="kb-empty-state-center">
-						<div className="flex flex-col items-center justify-center gap-3 py-12 text-text-tertiary">
-							<FolderOpen size={40} />
-							<span className="text-sm">{searchQuery ? "No matching loaded files" : "No files"}</span>
+						<div className="flex flex-col items-center justify-center gap-3 py-12 text-text-secondary">
+							<FolderOpen size={40} aria-hidden />
+							<span className="text-sm">No files</span>
 						</div>
 					</div>
-				) : (
+				) : null}
+				{visibleItems.length > 0 ? (
 					<div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
 						{virtualizer.getVirtualItems().map((virtualItem) => {
 							const item = visibleItems[virtualItem.index]!;
@@ -536,7 +589,7 @@ export function FileBrowserTreePanel({
 									>
 										{page?.error ? (
 											<>
-												<span className="truncate text-status-red" title={page.error.message}>
+												<span className="truncate text-readable-status-red" title={page.error.message}>
 													Unable to load {name}: {page.error.message}
 												</span>
 												<button
@@ -581,17 +634,22 @@ export function FileBrowserTreePanel({
 									<ContextMenu.Trigger asChild>
 										<button
 											type="button"
+											aria-current={isDirectory ? undefined : isSelected}
+											aria-expanded={isDirectory ? isExpanded : undefined}
 											className={cn(
-												"kb-file-tree-row absolute top-0 left-0 w-full",
-												isDirectory && "kb-file-tree-row-directory",
-												isSelected && "kb-file-tree-row-selected",
-												isFocused && !isSelected && "ring-1 ring-inset ring-border-focus",
+												REPOSITORY_TREE_ROW_CLASS,
+												"absolute top-0 left-0 [&>svg]:shrink-0 [&>svg]:text-file-row-icon",
+												isSelected && "kb-file-tree-row-selected kb-selection-marker",
+												isFocused && "outline-2 -outline-offset-2 outline-border-focus",
 											)}
-											style={{
-												height: ROW_HEIGHT,
-												transform: `translateY(${virtualItem.start}px)`,
-												paddingLeft: depth * 12 + 8,
-											}}
+											style={
+												{
+													height: ROW_HEIGHT,
+													transform: `translateY(${virtualItem.start}px)`,
+													"--nav-row-indent": `${depth * 14}px`,
+													paddingInlineStart: "calc(var(--nav-row-indent) + 8px)",
+												} as CSSProperties
+											}
 											onClick={() => {
 												if (isDirectory) {
 													toggleDirectory(node.path);
@@ -602,13 +660,25 @@ export function FileBrowserTreePanel({
 										>
 											{isDirectory ? (
 												isExpanded ? (
-													<ChevronDown size={12} className="shrink-0" />
+													<ChevronDown size={14} aria-hidden />
 												) : (
-													<ChevronRight size={12} className="shrink-0" />
+													<ChevronRight size={14} aria-hidden />
 												)
-											) : null}
-											{isDirectory ? <FolderOpen size={14} /> : <FileText size={14} />}
-											<span className="truncate">{node.name}</span>
+											) : (
+												<span className="w-3.5 shrink-0" aria-hidden />
+											)}
+											{isDirectory ? (
+												isExpanded ? (
+													<FolderOpen size={14} aria-hidden />
+												) : (
+													<Folder size={14} aria-hidden />
+												)
+											) : (
+												<FileText size={14} aria-hidden />
+											)}
+											<span className="min-w-0 flex-1 truncate" title={node.path}>
+												{isDirectory ? node.name : <FileRowName name={node.name} path={node.path} />}
+											</span>
 										</button>
 									</ContextMenu.Trigger>
 									<ContextMenu.Portal>
@@ -688,7 +758,7 @@ export function FileBrowserTreePanel({
 							);
 						})}
 					</div>
-				)}
+				) : null}
 			</div>
 		</div>
 	);

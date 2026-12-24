@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { runtimeClaudeOptionsSchema, runtimeCodexOptionsSchema, runtimePiOptionsSchema } from "./board.js";
+import { runtimeTaskJiraLinkSchema, runtimeTaskPullRequestLinkSchema } from "./integrations.js";
 import { runtimeProjectStateResponseSchema } from "./project-state.js";
 import {
 	runtimeAgentIdSchema,
@@ -7,6 +8,7 @@ import {
 	runtimeMaintainedAgentIdSchema,
 	runtimeTaskImageInputSchema,
 } from "./shared.js";
+import { isRuntimeManualTerminalTaskId } from "./task-session.js";
 
 const commandTaskIdSchema = z.string().trim().min(1);
 const commandTimestampSchema = z.number().finite().nonnegative();
@@ -15,7 +17,10 @@ export const runtimeProjectBoardCommandSchema = z.discriminatedUnion("kind", [
 	z.object({
 		kind: z.literal("create_task"),
 		columnId: runtimeBoardColumnIdSchema,
-		taskId: commandTaskIdSchema,
+		taskId: commandTaskIdSchema.refine(
+			(id) => !isRuntimeManualTerminalTaskId(id),
+			"Task ID is reserved for terminals.",
+		),
 		title: z.string().nullable().optional(),
 		prompt: z.string(),
 		images: z.array(runtimeTaskImageInputSchema).optional(),
@@ -42,6 +47,24 @@ export const runtimeProjectBoardCommandSchema = z.discriminatedUnion("kind", [
 		baseRef: z.string().optional(),
 		useWorktree: z.boolean().optional(),
 		pinned: z.boolean().optional(),
+		updatedAt: commandTimestampSchema,
+	}),
+	z.object({
+		kind: z.literal("set_task_links"),
+		taskId: commandTaskIdSchema,
+		expectedTaskCreatedAt: commandTimestampSchema.optional(),
+		pullRequestLink: z
+			.object({
+				expectedLinkId: runtimeTaskPullRequestLinkSchema.shape.linkId.nullable(),
+				value: runtimeTaskPullRequestLinkSchema.nullable(),
+			})
+			.optional(),
+		jiraLink: z
+			.object({
+				expectedLinkId: runtimeTaskJiraLinkSchema.shape.linkId.nullable(),
+				value: runtimeTaskJiraLinkSchema.nullable(),
+			})
+			.optional(),
 		updatedAt: commandTimestampSchema,
 	}),
 	z.object({

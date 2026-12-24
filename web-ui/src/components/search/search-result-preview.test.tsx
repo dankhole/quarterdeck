@@ -1,4 +1,5 @@
-import { act } from "react";
+import { SearchQuery } from "@codemirror/search";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SourceEditorProps } from "@/components/editor/source-editor";
@@ -7,11 +8,16 @@ import { FileFinderOverlay } from "./file-finder-overlay";
 import { SearchResultPreview } from "./search-result-preview";
 import { TextSearchOverlay } from "./text-search-overlay";
 
-const { getContent, searchFiles, searchText, editor } = vi.hoisted(() => ({
+const { getContent, searchFiles, searchText, editor, pane } = vi.hoisted(() => ({
 	getContent: vi.fn(),
 	searchFiles: vi.fn(),
 	searchText: vi.fn(),
 	editor: vi.fn(),
+	pane: { width: 0 },
+}));
+vi.mock("@/utils/react-use", async (original) => ({
+	...(await original<typeof import("@/utils/react-use")>()),
+	useMeasure: () => [undefined, pane],
 }));
 vi.mock("@/runtime/trpc-client", () => ({
 	getRuntimeTrpcClient: () => ({
@@ -49,6 +55,7 @@ describe("search preview", () => {
 		document.body.appendChild(container);
 		root = createRoot(container);
 		getContent.mockResolvedValue(content("preview"));
+		pane.width = 0;
 		Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { value: vi.fn(), configurable: true });
 	});
 	afterEach(async () => {
@@ -57,6 +64,38 @@ describe("search preview", () => {
 		vi.restoreAllMocks();
 		vi.useRealTimers();
 	});
+	it("wraps only a narrow text-search preview and keeps scrolling to the match", async () => {
+		getContent.mockResolvedValue(content("before needle after"));
+		const query = new SearchQuery({ search: "needle" });
+		const match = { lineText: "before needle after", range: { start: 7, end: 13 } };
+		const render = (width: number, previewSearch?: SearchQuery) =>
+			act(async () => {
+				pane.width = width;
+				root.render(
+					<SearchResultPreview
+						projectId="p"
+						searchScope={scope}
+						path="a.ts"
+						line={1}
+						match={match}
+						previewSearch={previewSearch}
+					/>,
+				);
+			});
+		await render(719, query);
+		const range = { start: { line: 0, character: 7 }, end: { line: 0, character: 13 } };
+		expect(editor).toHaveBeenLastCalledWith(
+			expect.objectContaining({ wordWrap: true, centerRangeHorizontally: false, scrollToRange: range }),
+		);
+		expect(container.querySelector("[data-match-line]")?.getAttribute("data-match-line")).toBe("1");
+		await render(720, query);
+		expect(editor).toHaveBeenLastCalledWith(
+			expect.objectContaining({ wordWrap: false, centerRangeHorizontally: true, scrollToRange: range }),
+		);
+		await render(400);
+		expect(editor).toHaveBeenLastCalledWith(expect.objectContaining({ wordWrap: false }));
+	});
+
 	it("fences stale responses and aborts when path or scope changes", async () => {
 		const old = deferred<RuntimeFileContentResponse>();
 		getContent.mockReturnValueOnce(old.promise);
@@ -114,19 +153,36 @@ describe("search preview", () => {
 		searchFiles.mockResolvedValue({
 			files: [
 				{ name: "a.ts", path: "a.ts" },
-				{ name: "b.ts", path: "b.ts" },
+				{ name: "b.ts", path: "src/b.ts" },
 			],
 		});
 		const onSelect = vi.fn();
 		await act(async () =>
-			root.render(<FileFinderOverlay projectId="p" searchScope={scope} onSelect={onSelect} onDismiss={() => {}} />),
+			root.render(
+				<FileFinderOverlay
+					projectId="p"
+					searchScope={scope}
+					workspaceLabel="p / Project files"
+					onSelect={onSelect}
+					onDismiss={() => {}}
+				/>,
+			),
 		);
 		const input = container.querySelector("input")!;
 		await type(input, "ts");
 		await act(async () => vi.advanceTimersByTimeAsync(150));
 		expect(editor).toHaveBeenLastCalledWith(expect.objectContaining({ path: "a.ts" }));
 		await key(input, "ArrowDown");
-		expect(editor).toHaveBeenLastCalledWith(expect.objectContaining({ path: "b.ts" }));
+		expect(editor).toHaveBeenLastCalledWith(expect.objectContaining({ path: "src/b.ts" }));
+		const markedResults = container.querySelectorAll('[role="option"][aria-selected="true"]');
+		expect(markedResults).toHaveLength(1);
+		expect(markedResults[0]?.textContent).toBe("b.tssrc/");
+		expect(markedResults[0]?.getAttribute("aria-label")).toBe("src/b.ts");
+		expect(markedResults[0]?.getAttribute("title")).toBe("src/b.ts");
+		expect(markedResults[0]?.closest(".bg-panel")).not.toBeNull();
+		expect(container.querySelector(".bg-search-preview.border-l")).not.toBeNull();
+		expect(container.querySelector('[role="option"][aria-label="a.ts"]')?.textContent).toBe("a.ts");
+		expect(input.getAttribute("aria-activedescendant")).toBe(markedResults[0]?.id);
 		expect(document.activeElement).toBe(input);
 		expect(onSelect).not.toHaveBeenCalled();
 		const first = [...container.querySelectorAll("span")].find((node) => node.textContent === "a.ts")!;
@@ -136,18 +192,63 @@ describe("search preview", () => {
 		expect(onSelect).toHaveBeenCalledWith("a.ts");
 		await act(async () =>
 			root.render(
-				<FileFinderOverlay projectId="other" searchScope={scope} onSelect={onSelect} onDismiss={() => {}} />,
+				<FileFinderOverlay
+					projectId="other"
+					searchScope={scope}
+					workspaceLabel="other / Project files"
+					onSelect={onSelect}
+					onDismiss={() => {}}
+				/>,
 			),
 		);
 		expect(container.querySelector("input")?.value).toBe("");
 		expect(container.querySelector('[data-testid="preview-source"]')).toBeNull();
 	});
+	it("focuses the query and restores the opener when Escape dismisses search", async () => {
+		function Fixture() {
+			const [open, setOpen] = useState(false);
+			return (
+				<>
+					<button type="button" onClick={() => setOpen(true)}>
+						Find files
+					</button>
+					{open && (
+						<FileFinderOverlay
+							projectId="p"
+							workspaceLabel="p / Project files"
+							searchScope={scope}
+							onSelect={() => {}}
+							onDismiss={() => setOpen(false)}
+						/>
+					)}
+				</>
+			);
+		}
+		await act(async () => root.render(<Fixture />));
+		const opener = container.querySelector("button")!;
+		opener.focus();
+		await act(async () => opener.click());
+		const input = container.querySelector("input")!;
+		expect(document.activeElement).toBe(input);
+		await key(input, "Escape");
+		expect(container.querySelector('[role="dialog"]')).toBeNull();
+		await vi.waitFor(() => expect(document.activeElement).toBe(opener));
+	});
+
 	it("discards an old file search during the next query's debounce", async () => {
 		vi.useFakeTimers();
 		const old = deferred<{ files: { name: string; path: string }[] }>();
 		searchFiles.mockReturnValueOnce(old.promise).mockResolvedValueOnce({ files: [] });
 		await act(async () =>
-			root.render(<FileFinderOverlay projectId="p" searchScope={scope} onSelect={() => {}} onDismiss={() => {}} />),
+			root.render(
+				<FileFinderOverlay
+					projectId="p"
+					searchScope={scope}
+					workspaceLabel="p / Project files"
+					onSelect={() => {}}
+					onDismiss={() => {}}
+				/>,
+			),
 		);
 		const input = container.querySelector("input")!;
 		await type(input, "old");
@@ -160,13 +261,17 @@ describe("search preview", () => {
 	});
 
 	it("centers text matches and only navigates on confirmation", async () => {
+		const prefix = "previous identifier context ".repeat(8);
+		const longLine = `${prefix}return { needle nextIdentifier otherValue trailingValue }`;
+		const lines = Array.from({ length: 30 }, (_, index) => (index === 11 ? "needle" : index === 29 ? longLine : ""));
+		getContent.mockResolvedValue(content(lines.join("\n")));
 		searchText.mockResolvedValue({
 			files: [
 				{
 					path: "a.ts",
 					matches: [
 						{ line: 12, content: "needle" },
-						{ line: 30, content: "needle" },
+						{ line: 30, content: longLine },
 					],
 				},
 			],
@@ -175,15 +280,51 @@ describe("search preview", () => {
 		});
 		const onSelect = vi.fn();
 		await act(async () =>
-			root.render(<TextSearchOverlay projectId="p" searchScope={scope} onSelect={onSelect} onDismiss={() => {}} />),
+			root.render(
+				<TextSearchOverlay
+					projectId="p"
+					searchScope={scope}
+					workspaceLabel="p / Project files"
+					onSelect={onSelect}
+					onDismiss={() => {}}
+				/>,
+			),
 		);
 		const input = container.querySelector("input")!;
 		await type(input, "needle");
 		await key(input, "Enter");
 		await key(input, "ArrowDown");
-		expect(editor).toHaveBeenLastCalledWith(expect.objectContaining({ scrollToLine: 12, readOnly: true }));
+		expect(editor).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				scrollToRange: { start: { line: 11, character: 0 }, end: { line: 11, character: 6 } },
+				readOnly: true,
+			}),
+		);
 		await key(input, "ArrowDown");
-		expect(editor).toHaveBeenLastCalledWith(expect.objectContaining({ scrollToLine: 30 }));
+		expect(editor).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				scrollToRange: {
+					start: { line: 29, character: prefix.length + "return { ".length },
+					end: { line: 29, character: prefix.length + "return { needle".length },
+				},
+				previewSearch: expect.objectContaining({ search: "needle" }),
+				centerRangeHorizontally: true,
+				focusOnScrollToRange: false,
+			}),
+		);
+		const markedResults = container.querySelectorAll('[role="option"][aria-selected="true"]');
+		expect(markedResults).toHaveLength(1);
+		expect(markedResults[0]?.textContent).toContain("30");
+		expect(markedResults[0]?.closest(".bg-panel")).not.toBeNull();
+		expect(container.querySelector(".bg-search-preview.border-l")).not.toBeNull();
+		expect(markedResults[0]?.classList.contains("text-search-text-secondary")).toBe(true);
+		expect(markedResults[0]?.classList.contains("aria-selected:text-search-selected-text")).toBe(true);
+		const snippet = container.querySelector(".kb-search-result-selected .text-search-text-detail");
+		expect(snippet?.textContent).toBe("…return { needle nextIdentifier…");
+		expect(snippet?.querySelector("mark")?.textContent).toBe("needle");
+		expect(input.getAttribute("aria-activedescendant")).toBe(markedResults[0]?.id);
+		expect(container.querySelector("[data-match-line]")?.getAttribute("data-match-line")).toBe("30");
+		expect(container.querySelector('[role="status"]')?.textContent).toBe("2 matches in 1 file");
 		expect(getContent).toHaveBeenCalledTimes(1);
 		expect(onSelect).not.toHaveBeenCalled();
 		expect(document.activeElement).toBe(input);

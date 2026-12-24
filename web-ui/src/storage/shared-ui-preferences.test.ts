@@ -8,6 +8,27 @@ const key = "quarterdeck.file-browser-word-wrap";
 describe("browser shared UI preferences", () => {
 	beforeEach(() => localStorage.clear());
 
+	it("keeps pending command choices scoped by project", async () => {
+		const store = new SharedUiPreferencesStore();
+		const patch = vi
+			.fn()
+			.mockResolvedValue({ ...empty, revision: 3, projectShortcutIds: { first: "ship-2", second: "check" } });
+		await store.initialize(
+			{ read: async () => ({ ...empty, revision: 1, projectShortcutIds: { first: "ship-1" } }), patch },
+			{ mode: "seed", values: {} },
+			vi.fn(),
+		);
+		expect(store.readProjectShortcutId("first")).toBe("ship-1");
+		store.writeProjectShortcutId("first", "ship-2");
+		store.apply({ ...empty, revision: 2, projectShortcutIds: { first: "ship-1", second: "check" } });
+		expect(store.readProjectShortcutId("first")).toBe("ship-2");
+		expect(store.readProjectShortcutId("second")).toBe("check");
+		await store.flush();
+		store.apply({ ...empty, revision: 2, projectShortcutIds: { first: "ship-1" } });
+		expect(store.readProjectShortcutId("first")).toBe("ship-2");
+		expect(patch).toHaveBeenLastCalledWith({ mode: "patch", values: {}, projectShortcutIds: { first: "ship-2" } });
+	});
+
 	it("does not upload defaults for a fresh browser or disabled storage", async () => {
 		const patch = vi.fn();
 		for (const storage of [localStorage, null]) {
@@ -215,6 +236,32 @@ describe("browser shared UI preferences", () => {
 		store.writeGitView("task", { collapsedDirectories: [] });
 		await store.flush();
 		expect(store.readGitView("task")).toEqual({ activeTab: "compare", collapsedDirectories: [] });
+	});
+
+	it("patches Seen reviews per key and overlays pending null deletions without hiding other runtime marks", async () => {
+		const a = '["project-a","task"]';
+		const b = '["project-b","task"]';
+		const mark = { taskCreatedAt: 12, marker: "run:123", seenAt: 124 };
+		const other = { ...mark, marker: "other-run:123" };
+		const patch = vi
+			.fn()
+			.mockResolvedValueOnce({ ...empty, revision: 3, inboxSeenReviews: { [a]: mark, [b]: other } })
+			.mockResolvedValueOnce({ ...empty, revision: 4, inboxSeenReviews: { [b]: other } });
+		const store = new SharedUiPreferencesStore();
+		await store.initialize({ read: async () => empty, patch }, collectLegacyUiPreferences(null), vi.fn());
+		store.writeInboxSeenReview(a, mark);
+		expect(store.readInboxSeenReviews()).toEqual({ [a]: mark });
+		expect(store.readInboxSeenReviews()).toBe(store.readInboxSeenReviews());
+		store.apply({ ...empty, revision: 2, inboxSeenReviews: { [b]: other } });
+		expect(store.readInboxSeenReviews()).toEqual({ [a]: mark, [b]: other });
+		store.writeInboxSeenReview(a, null);
+		expect(store.readInboxSeenReviews()).toEqual({ [b]: other });
+		await store.flush();
+		expect(patch.mock.calls).toEqual([
+			[{ mode: "patch", values: {}, inboxSeenReviews: { [a]: mark } }],
+			[{ mode: "patch", values: {}, inboxSeenReviews: { [a]: null } }],
+		]);
+		expect(store.readInboxSeenReviews()).toEqual({ [b]: other });
 	});
 
 	it("uses the seed response as authority and reports failed saves without poisoning later changes", async () => {

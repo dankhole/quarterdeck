@@ -1,8 +1,14 @@
 // Settings navigation and one draft/save session, pinned to its opening project.
+import { areRuntimeProjectShortcutsEqual } from "@runtime-shortcuts";
 import { ExternalLink, Settings } from "lucide-react";
-import { type ReactElement, type ReactNode, useCallback, useRef, useState } from "react";
+import { type ReactElement, type ReactNode, useCallback, useId, useRef, useState } from "react";
 import { showAppToast } from "@/components/app-toaster";
+import {
+	type IntegrationFormState,
+	IntegrationSettingsSection,
+} from "@/components/integrations/integration-settings-section";
 import { HarnessSection } from "@/components/settings/agent-section";
+import { AppearanceSection } from "@/components/settings/appearance-section";
 import { CodeNavigationSection } from "@/components/settings/code-navigation-section";
 import { DesktopEnvironmentSection } from "@/components/settings/desktop-environment-section";
 import { AiFeaturesSection, NotificationsSection, TerminalSection } from "@/components/settings/display-sections";
@@ -25,12 +31,14 @@ import {
 } from "@/components/settings/settings-navigation";
 import { ShortcutsSection } from "@/components/settings/shortcuts-section";
 import { TaskCreationSection } from "@/components/settings/task-creation-section";
+import { WorkSettingsSection } from "@/components/settings/work-settings-section";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import { Dialog, DialogBody, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { useDesktopDraftProtection } from "@/hooks/app";
-import { buildSettingsSaveRequest } from "@/hooks/settings/settings-form";
+import { buildSettingsSaveRequest, getProjectShortcutSaveError } from "@/hooks/settings/settings-form";
 import { useSettingsForm } from "@/hooks/settings/use-settings-form";
+import { invalidateWorkSettings } from "@/hooks/work/work-state";
 import { useLayoutCustomizations } from "@/resize/layout-customizations";
 import { openFileOnHost } from "@/runtime/runtime-config-query";
 import type { RuntimeConfigResponse } from "@/runtime/types";
@@ -38,7 +46,7 @@ import { useRuntimeConfig } from "@/runtime/use-runtime-config";
 import { formatPathForDisplay } from "@/utils/path-display";
 import { toErrorMessage } from "@/utils/to-error-message";
 
-export type RuntimeSettingsSection = "shortcuts";
+export type RuntimeSettingsSection = "shortcuts" | "integrations" | "work";
 
 interface RuntimeSettingsDialogProps {
 	open: boolean;
@@ -48,7 +56,9 @@ interface RuntimeSettingsDialogProps {
 	initialConfig?: RuntimeConfigResponse | null;
 	onOpenChange: (open: boolean) => void;
 	onSaved?: () => void;
+	onOpenDiagnostics?: (opener: HTMLButtonElement) => void;
 	initialSection?: RuntimeSettingsSection | null;
+	initialWorkProfileId?: string;
 }
 
 /** Closing ends the draft session; reopening mounts a fresh identity and selection. */
@@ -62,13 +72,16 @@ function SettingsDialogSession({
 	initialConfig: incomingConfig = null,
 	onOpenChange,
 	onSaved,
+	onOpenDiagnostics,
 	initialSection,
+	initialWorkProfileId,
 }: RuntimeSettingsDialogProps): ReactElement {
 	// Never retarget an open form. useRuntimeConfig can retain data during a project
 	// change, and edited project fields must not reconcile into another destination.
 	const [target] = useState(() => ({
 		projectId: incomingProjectId,
 		initialConfig: incomingConfig,
+		workProfileId: initialSection === "work" ? initialWorkProfileId : undefined,
 	}));
 	const projectId = target.projectId;
 	const scopeChanged = incomingProjectId !== projectId;
@@ -82,30 +95,56 @@ function SettingsDialogSession({
 	const { resetLayoutCustomizations } = useLayoutCustomizations();
 	const [saveError, setSaveError] = useState<string | null>(null);
 	const [selectedCategory, setSelectedCategory] = useState<SettingsCategoryId>(initialSection ?? "agents");
+	const [visitedIntegrations, setVisitedIntegrations] = useState(initialSection === "integrations");
+	const [integrationForm, setIntegrationForm] = useState<IntegrationFormState>({
+		dirty: false,
+		canSave: false,
+		feedback: null,
+	});
+	const integrationsFormId = useId();
+	const [visitedWork, setVisitedWork] = useState(initialSection === "work");
+	const [workDraftDirty, setWorkDraftDirty] = useState(false);
+	const [visitedPromptShortcuts, setVisitedPromptShortcuts] = useState(false);
 	const pageRef = useRef<HTMLDivElement | null>(null);
 	const openerRef = useRef<HTMLElement | null>(null);
 	const groups = getSettingsNavigationGroups(projectName);
 	const category = getSettingsCategory(selectedCategory);
+	const isAppearance = selectedCategory === "appearance";
+	const isIntegrations = selectedCategory === "integrations";
+	const categoryDescription =
+		category.description ??
+		(category.scope === "project" && !projectId
+			? "Select a project to edit its settings. All-project settings remain available."
+			: isIntegrations
+				? `Show pull request, CI and Jira status on task cards in ${projectName}. Nothing is posted to the hosts.`
+				: getSettingsScopeDescription(category.scope, projectName));
+	const usesMainSave =
+		(category.scope === "global" && selectedCategory !== "prompt-shortcuts" && selectedCategory !== "work") ||
+		(category.scope === "project" && selectedCategory !== "integrations" && Boolean(projectId));
 	const destinationError = !projectId
 		? null
 		: !project
-			? "This settings project is not registered. All-project settings are also disabled in this project-bound session. Cancel and reopen Settings for an available project. Your drafts have not been transferred or saved."
+			? "This settings project is not registered. Save changes is disabled in this project-bound session. Cancel and reopen Settings for an available project. Your drafts have not been transferred or saved."
 			: project.availability?.status === "unavailable"
-				? "This project folder is unavailable. All-project settings are also disabled in this project-bound session. Locate the folder or check its availability outside Settings before saving. Your drafts are preserved."
+				? "This project folder is unavailable. Save changes is disabled in this project-bound session. Locate the folder or check its availability outside Settings before saving. Your drafts are preserved."
 				: null;
 	const loadFailed = config === null && !isLoading;
 	const blockingError =
 		destinationError ??
-		(loadFailed
-			? "Could not load runtime settings. No form changes can be saved until settings are available."
-			: null);
+		(loadFailed ? "Could not load runtime settings. Save changes is unavailable until these settings load." : null);
 	const controlsDisabled = isLoading || isSaving || config === null || destinationError !== null;
 	const canEditProject = Boolean(project && config?.projectConfigPath && destinationError === null);
-	const { fields, setField, hasUnsavedChanges, changedScopes } = useSettingsForm(config, true);
-	useDesktopDraftProtection("Settings", hasUnsavedChanges || isSaving);
+	const { fields, setField, acceptSavedValues, hasUnsavedChanges, changedScopes } = useSettingsForm(config, true);
+	const showRuntimeStatus = !isAppearance || hasUnsavedChanges;
+	const hasSeparateDraft = integrationForm.dirty || workDraftDirty;
+	const canFinishAppearance = isAppearance && !hasUnsavedChanges && !hasSeparateDraft && !isSaving;
+	useDesktopDraftProtection("Settings", hasUnsavedChanges || hasSeparateDraft || isSaving);
 
 	const selectCategory = (next: SettingsCategoryId) => {
 		setSelectedCategory(next);
+		if (next === "integrations") setVisitedIntegrations(true);
+		if (next === "prompt-shortcuts") setVisitedPromptShortcuts(true);
+		if (next === "work") setVisitedWork(true);
 		if (pageRef.current) pageRef.current.scrollTop = 0;
 	};
 
@@ -119,13 +158,29 @@ function SettingsDialogSession({
 			setSaveError("Project changes need an available project destination. Your changes have not been saved.");
 			return;
 		}
-		const saved = await save(buildSettingsSaveRequest(fields, canEditProject));
+		const savedShortcuts = config.shortcuts ?? [];
+		const shortcutsChanged = canEditProject && !areRuntimeProjectShortcutsEqual(fields.shortcuts, savedShortcuts);
+		if (shortcutsChanged) {
+			const shortcutError = getProjectShortcutSaveError(fields.shortcuts, savedShortcuts);
+			if (shortcutError) {
+				if (selectedCategory !== "shortcuts") selectCategory("shortcuts");
+				setSaveError(shortcutError);
+				return;
+			}
+		}
+		const workChanged = fields.workEnabled !== (config.workEnabled ?? false);
+		const payload = { ...buildSettingsSaveRequest(fields, canEditProject) };
+		if (!workChanged) delete payload.workEnabled;
+		if (!shortcutsChanged) delete payload.shortcuts;
+		const saved = await save(payload);
 		if (!saved) {
 			setSaveError("Could not save runtime settings. Check runtime logs and try again.");
 			return;
 		}
+		if (workChanged) invalidateWorkSettings();
 		onSaved?.();
-		onOpenChange(false);
+		if (hasSeparateDraft || isIntegrations) acceptSavedValues(saved);
+		else onOpenChange(false);
 	};
 
 	const handleOpenFilePath = useCallback(
@@ -159,11 +214,10 @@ function SettingsDialogSession({
 			</>
 		),
 		"code-navigation": <CodeNavigationSection {...sectionProps} projectId={projectId} />,
-		"prompt-shortcuts": (
+		"prompt-shortcuts": visitedPromptShortcuts && (
 			<PromptShortcutDefaultsSection
-				config={config}
-				disabled={controlsDisabled}
-				onRestored={() => {
+				disabled={isSaving}
+				onSaved={() => {
 					refresh();
 					onSaved?.();
 				}}
@@ -179,6 +233,31 @@ function SettingsDialogSession({
 		) : (
 			<ProjectSettingsEmptyState projectId={projectId} reason={destinationError} />
 		),
+		appearance: <AppearanceSection />,
+		integrations:
+			projectId && (project || integrationForm.dirty) ? (
+				visitedIntegrations && (
+					<IntegrationSettingsSection
+						key={projectId}
+						projectId={projectId}
+						disabled={isSaving || !!destinationError}
+						footerFormId={integrationsFormId}
+						onFormStateChange={setIntegrationForm}
+					/>
+				)
+			) : (
+				<ProjectSettingsEmptyState projectId={projectId} reason={destinationError} />
+			),
+		work: visitedWork && (
+			<WorkSettingsSection
+				{...sectionProps}
+				initialProfileId={target.workProfileId}
+				profileControlsDisabled={isSaving}
+				projects={projects}
+				agents={config?.agents ?? []}
+				onDirtyChange={setWorkDraftDirty}
+			/>
+		),
 		"runtime-environment": <DesktopEnvironmentSection open />,
 		"remote-companion": selectedCategory === "remote-companion" && (
 			<RemoteCompanionSection
@@ -188,7 +267,7 @@ function SettingsDialogSession({
 		),
 		diagnostics: (
 			<>
-				<DiagnosticsSection />
+				<DiagnosticsSection onOpenDiagnostics={onOpenDiagnostics} disabled={isSaving} />
 				<AiFeaturesSection llmConfigured={config?.llmConfigured ?? false} />
 			</>
 		),
@@ -197,12 +276,15 @@ function SettingsDialogSession({
 	const configPath =
 		category.scope === "global"
 			? config?.globalConfigPath
-			: category.scope === "project"
+			: category.scope === "project" && selectedCategory !== "integrations"
 				? config?.projectConfigPath
 				: null;
 	const changedScopeLabels = changedScopes.map((scope) =>
 		scope === "global" ? "All projects" : `Project: ${projectName}`,
 	);
+	if (integrationForm.dirty) changedScopeLabels.push("Integrations");
+	if (workDraftDirty) changedScopeLabels.push("Work profile");
+	const integrationFeedback = isIntegrations ? integrationForm.feedback : null;
 
 	return (
 		<Dialog
@@ -221,12 +303,13 @@ function SettingsDialogSession({
 					opener.focus({ preventScroll: true });
 				}
 			}}
-			contentStyle={{ maxWidth: "1060px", height: "min(760px, 90dvh)", maxHeight: "90dvh" }}
+			contentClassName="overflow-hidden rounded-xl md:top-[72px] md:bottom-auto md:my-0"
+			contentStyle={{ width: "calc(100vw - 48px)", maxWidth: 980, height: "min(700px, calc(100dvh - 96px))" }}
 		>
-			<DialogHeader title="Settings" icon={<Settings size={16} />} />
-			{blockingError ? (
+			<DialogHeader title="Settings" icon={<Settings size={16} />} variant="divided" />
+			{blockingError && showRuntimeStatus ? (
 				<div className="shrink-0 border-b border-border px-4 py-2 text-sm leading-5">
-					<p role="alert" className="m-0 text-status-red">
+					<p role="alert" className="m-0 text-readable-status-red">
 						{blockingError}
 					</p>
 					{loadFailed && !destinationError ? (
@@ -260,17 +343,18 @@ function SettingsDialogSession({
 				</div>
 				<nav
 					aria-label="Settings categories"
-					className="hidden md:block w-60 shrink-0 overflow-y-auto border-r border-border p-4 space-y-6"
+					className="hidden w-[180px] shrink-0 overflow-y-auto border-r border-border bg-surface-0 px-2 py-2.5 md:block min-[1000px]:w-[220px]"
 				>
 					{groups.map((group) => (
 						<div key={group.id}>
 							<p
 								id={`settings-group-${group.id}`}
-								className="m-0 mb-2 break-words text-sm font-semibold text-text-secondary"
+								className="m-0 truncate px-2 pt-2.5 pb-1 text-[11.5px] font-semibold text-text-secondary"
+								title={group.label}
 							>
 								{group.label}
 							</p>
-							<ul aria-labelledby={`settings-group-${group.id}`} className="list-none m-0 p-0 space-y-1">
+							<ul aria-labelledby={`settings-group-${group.id}`} className="m-0 list-none p-0">
 								{group.categories.map((item) => (
 									<li key={item.id}>
 										<button
@@ -279,10 +363,9 @@ function SettingsDialogSession({
 											aria-controls={`settings-page-${item.id}`}
 											onClick={() => selectCategory(item.id)}
 											className={cn(
-												"w-full rounded-md px-3 py-2 text-left text-sm leading-5 focus-visible:outline-2 focus-visible:outline-border-focus",
-												selectedCategory === item.id
-													? "bg-surface-3 font-semibold text-text-primary border-l-2 border-accent"
-													: "text-text-secondary hover:bg-surface-2 hover:text-text-primary",
+												"relative block w-full cursor-pointer rounded-md px-2 py-[5px] text-left text-[13px] leading-[19.5px] focus-visible:outline-2 focus-visible:outline-border-focus",
+												"kb-meta-text hover:bg-surface-3 hover:text-text-primary!",
+												selectedCategory === item.id && "kb-selection-marker",
 											)}
 										>
 											{item.title}
@@ -293,48 +376,39 @@ function SettingsDialogSession({
 						</div>
 					))}
 				</nav>
-				<div ref={pageRef} className="min-w-0 min-h-0 flex-1 overflow-y-auto p-3 md:p-6">
-					<header className="mb-4 border-b border-border pb-3 md:mb-6 md:pb-4">
-						<h2 id="settings-category-heading" className="m-0 text-xl font-semibold leading-7 text-text-primary">
+				<div
+					ref={pageRef}
+					className="settings-content min-h-0 min-w-0 flex-1 overflow-y-auto p-3 md:px-[22px] md:py-[18px]"
+				>
+					<header className="settings-page-header mb-3.5">
+						<h2
+							id="settings-category-heading"
+							className="mb-0.5 text-base font-semibold leading-6 text-text-primary"
+						>
 							{category.title}
 						</h2>
-						<p className="mt-1 mb-0 text-sm leading-6 text-text-secondary">
-							{category.scope === "project" && !projectId
-								? "Select a project to edit its settings. All-project settings remain available."
-								: getSettingsScopeDescription(category.scope, projectName)}
+						<p className="m-0 text-[13px] leading-5 text-text-secondary">
+							{categoryDescription}
+							{usesMainSave ? " Use Save changes to apply edits." : null}
 						</p>
-						<div className="mt-1 flex flex-wrap items-start gap-x-4 gap-y-1">
-							{category.scope === "project" && project?.path ? (
-								<details className="min-w-0 max-w-full text-xs leading-5 text-text-secondary">
-									<summary
-										className="cursor-pointer w-fit focus-visible:outline-2 focus-visible:outline-border-focus"
-										title={project.path}
-									>
-										Project folder
-									</summary>
-									<p className="mt-1 mb-0 break-all font-mono">{formatPathForDisplay(project.path)}</p>
-								</details>
-							) : null}
-							{configPath ? (
-								<button
-									type="button"
-									onClick={() => handleOpenFilePath(configPath)}
-									className="inline-flex max-w-full items-start gap-1 text-left text-xs leading-5 text-text-secondary hover:text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus"
-									aria-label={`Open configuration file for ${category.scope === "global" ? "all projects" : projectName}`}
-									title={configPath}
+						{category.scope === "project" && project?.path ? (
+							<details className="mt-1.5 min-w-0 max-w-full text-xs leading-[18px] text-text-secondary">
+								<summary
+									className="w-fit cursor-pointer focus-visible:outline-2 focus-visible:outline-border-focus"
+									title={project.path}
 								>
-									<span>Open configuration file</span>
-									<ExternalLink size={12} className="mt-1 shrink-0" />
-								</button>
-							) : null}
-						</div>
+									Project folder
+								</summary>
+								<p className="mt-1 mb-0 break-all font-mono">{formatPathForDisplay(project.path)}</p>
+							</details>
+						) : null}
 					</header>
-					{isLoading ? (
+					{isLoading && showRuntimeStatus ? (
 						<p role="status" className="text-sm text-text-secondary">
 							Loading settings…
 						</p>
 					) : null}
-					{scopeChanged ? (
+					{scopeChanged && showRuntimeStatus ? (
 						<p
 							role="status"
 							className="mb-4 rounded-md border border-status-orange/40 p-3 text-sm leading-6 text-text-primary"
@@ -361,14 +435,23 @@ function SettingsDialogSession({
 			<div
 				className={cn(
 					"shrink-0 text-sm leading-5",
-					(saveError || changedScopeLabels.length > 0) && "border-t border-border px-4 py-2",
+					(saveError || integrationFeedback || changedScopeLabels.length > 0) &&
+						"border-t border-border px-4 py-2",
 				)}
 			>
 				{saveError ? (
-					<p role="alert" className="m-0 text-status-red">
+					<p role="alert" className="m-0 text-readable-status-red">
 						{saveError}
 					</p>
 				) : null}
+				{integrationFeedback && (
+					<p
+						role={integrationFeedback.error ? "alert" : "status"}
+						className={cn("m-0", integrationFeedback.error ? "text-readable-status-red" : "text-text-secondary")}
+					>
+						{integrationFeedback.message}
+					</p>
+				)}
 				<p id="settings-unsaved-changes" className="m-0 text-text-secondary" aria-live="polite" aria-atomic="true">
 					{changedScopeLabels.length > 0
 						? `Unsaved changes: ${changedScopeLabels.join("; ")} (all categories).`
@@ -376,38 +459,75 @@ function SettingsDialogSession({
 				</p>
 			</div>
 			<p id="settings-form-save-description" className="sr-only">
-				Save changes includes every category. Cancel discards form changes, not actions labelled “now” or described
-				as immediate.
+				This saves edits in the main form, including Enable Work. It does not save integration or Work profile
+				drafts.
+			</p>
+			<p id="settings-cancel-description" className="sr-only">
+				Cancel discards unsaved edits but does not undo actions that already took effect.
 			</p>
 			<DialogFooter>
-				<div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
+				<div className="mr-auto flex min-w-0 flex-wrap items-center gap-1">
+					{configPath ? (
+						<Button
+							variant="ghost"
+							size="dialog"
+							onClick={() => handleOpenFilePath(configPath)}
+							aria-label={`Open configuration file for ${category.scope === "global" ? "all projects" : projectName}`}
+							title={configPath}
+							icon={<ExternalLink size={12} />}
+						>
+							Open configuration file
+						</Button>
+					) : null}
 					<Button
-						size="sm"
+						size="dialog"
 						variant="ghost"
-						className="mr-auto"
-						icon={<ExternalLink size={14} />}
+						icon={<ExternalLink size={12} />}
 						onClick={() =>
 							window.open("https://github.com/dankhole/quarterdeck", "_blank", "noopener,noreferrer")
 						}
 					>
 						Read the docs
 					</Button>
-					<Button
-						onClick={() => onOpenChange(false)}
-						disabled={isSaving}
-						aria-describedby="settings-form-save-description"
-					>
-						Cancel
-					</Button>
-					<Button
-						variant="primary"
-						onClick={() => void handleSave()}
-						disabled={controlsDisabled || !hasUnsavedChanges}
-						aria-describedby="settings-form-save-description"
-					>
-						Save changes
-					</Button>
 				</div>
+				{canFinishAppearance ? (
+					<Button size="dialog" variant="primary" onClick={() => onOpenChange(false)}>
+						Done
+					</Button>
+				) : (
+					<div className="flex flex-wrap items-center justify-end gap-2">
+						<Button
+							size="dialog"
+							onClick={() => onOpenChange(false)}
+							disabled={isSaving}
+							aria-describedby="settings-cancel-description"
+						>
+							Cancel
+						</Button>
+						{(!isIntegrations || hasUnsavedChanges) && (
+							<Button
+								size="dialog"
+								variant={isIntegrations ? "default" : "primary"}
+								onClick={() => void handleSave()}
+								disabled={controlsDisabled || !hasUnsavedChanges}
+								aria-describedby="settings-form-save-description"
+							>
+								{isIntegrations ? "Save other settings" : "Save changes"}
+							</Button>
+						)}
+						{isIntegrations && (
+							<Button
+								type="submit"
+								form={integrationsFormId}
+								size="dialog"
+								variant="primary"
+								disabled={!integrationForm.canSave || !!destinationError || isSaving}
+							>
+								Save integrations
+							</Button>
+						)}
+					</div>
+				)}
 			</DialogFooter>
 		</Dialog>
 	);

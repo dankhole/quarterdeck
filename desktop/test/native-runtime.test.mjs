@@ -59,6 +59,7 @@ describe("bundled Node PTY compilation", () => {
 				[
 					require.resolve("node-gyp/bin/node-gyp.js"),
 					"rebuild",
+					"--loglevel=warn",
 					"--target=22.22.2",
 					"--arch=arm64",
 					"--dist-url=https://nodejs.org/download/release",

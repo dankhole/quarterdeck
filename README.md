@@ -14,7 +14,7 @@ You need **Node.js 22.22.2+**, **Git**, and at least one supported agent CLI ins
 | --- | --- |
 | Claude Code | 2.1.198+ |
 | OpenAI Codex | 0.157.0+ with native hooks and auto-review support |
-| Pi | 1.9.0 (recommended), 1.8.0, 1.7.0, or 1.6.0; validated on macOS |
+| Pi | 1.11.0 (recommended), 1.10.0, 1.9.0, 1.8.0, 1.7.0, or 1.6.0; validated on macOS |
 
 See [agent setup](docs/usage.md#set-up-an-agent) for install and sign-in instructions. Quarterdeck does not require its own account.
 
@@ -64,7 +64,7 @@ See the [desktop guide](docs/desktop.md#using-the-app) for installation repair, 
 1. **Add a project:** a Git repository or an ordinary folder. Folder projects support agents and files without Git controls or isolated worktrees.
 2. **Create and start tasks:** enter prompts, choose an agent, and work in an isolated worktree or the project folder. Configure a [worktree setup script](docs/worktree-setup.md) when tasks need their own dependencies.
 3. **Monitor and review:** open a card's terminal, inspect changes, and send feedback through line comments or prompts.
-4. **Land the work:** commit, open a PR, merge, or cherry-pick reviewed changes.
+4. **Land the work:** commit, open a PR, merge, or cherry-pick reviewed changes. Optionally [link the task to its PR and Jira issue](docs/integrations.md) to see CI, review, and Jira status on the card.
 5. **Clean up or resume:** Trash stops a task while preserving its worktree and resume identity. Permanent deletion removes the task workspace.
 
 See the [user guide](docs/usage.md#everyday-workflow) for folder-project options, conversation copying, and workflow details.

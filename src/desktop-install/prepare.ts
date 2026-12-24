@@ -122,7 +122,11 @@ export async function prepareDesktopInstallation(
 		else if (release) await verifyDesktopSignatureIntegrity(identity.appPath, dependencies.runCommand);
 		progress("copying", "Preparing the verified replacement before checking whether Quarterdeck is in use.");
 		const stagedApp = join(stage, "Quarterdeck.app");
-		await dependencies.runCommand("/usr/bin/ditto", [identity.appPath, stagedApp]);
+		// Local builds usually share an APFS volume with the private stage. macOS cp -c
+		// falls back to a regular copy across volumes; -Rp preserves links and metadata.
+		// Keep the release DMG import unchanged and verify both trees either way.
+		if (release) await dependencies.runCommand("/usr/bin/ditto", [identity.appPath, stagedApp]);
+		else await dependencies.runCommand("/bin/cp", ["-cRp", identity.appPath, stagedApp]);
 		const copy = await inspectDesktopApp(stagedApp, options.version, arch, dependencies, release);
 		if (copy.appTreeSha256 !== identity.appTreeSha256)
 			throw new DesktopInstallationError("invalid_artifact", "The source app changed or its copy is incomplete.");

@@ -93,6 +93,7 @@ export function isGenerationHelperAvailable(): boolean {
  * multiply the total latency a caller is prepared to wait. */
 export async function callGenerationHelper(options: GenerationHelperOptions): Promise<string | null> {
 	const normalize = options.normalize ?? ((text: string | null) => text);
+	const responseOptions = options.preserveRawResponse ? { preserveRawResponse: true } : {};
 	const startedAt = Date.now();
 	const callerTimeoutMs = options.timeoutMs;
 
@@ -111,6 +112,7 @@ export async function callGenerationHelper(options: GenerationHelperOptions): Pr
 					userPrompt: options.userPrompt,
 					model: options.codexModel ?? "gpt-6-luna",
 					timeoutMs: codexTimeoutMs,
+					...responseOptions,
 				});
 				if (codexRawResult === null) {
 					const codexElapsedMs = Date.now() - codexStartedAt;
@@ -134,6 +136,7 @@ export async function callGenerationHelper(options: GenerationHelperOptions): Pr
 					userPrompt: options.userPrompt,
 					model: options.claudeModel ?? DEFAULT_CLAUDE_TITLE_MODEL,
 					timeoutMs: boundedProviderTimeoutMs(CLAUDE_DEFAULT_TIMEOUT_MS, remaining),
+					...responseOptions,
 				}),
 			);
 			if (result) return result;
@@ -145,6 +148,7 @@ export async function callGenerationHelper(options: GenerationHelperOptions): Pr
 			userPrompt: options.userPrompt,
 			maxTokens: options.maxTokens,
 			timeoutMs: options.timeoutMs,
+			...responseOptions,
 		}),
 	);
 }

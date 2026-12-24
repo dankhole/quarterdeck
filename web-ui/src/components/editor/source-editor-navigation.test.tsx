@@ -260,7 +260,8 @@ describe("SourceEditor navigation gestures and lexical occurrences", () => {
 		expect(host.querySelector(".cm-selectionMatch")).toBeNull();
 	});
 
-	it("reveals an exact preview range without stealing focus from its result list", async () => {
+	it("centers an exact preview range vertically and horizontally without stealing focus", async () => {
+		const scroll = vi.spyOn(EditorView, "scrollIntoView");
 		const list = document.createElement("button");
 		document.body.appendChild(list);
 		list.focus();
@@ -268,17 +269,38 @@ describe("SourceEditor navigation gestures and lexical occurrences", () => {
 			const view = await render({
 				value: "market(); market();",
 				readOnly: true,
+				centerRangeHorizontally: true,
 				scrollToRange: { start: { line: 0, character: 10 }, end: { line: 0, character: 16 } },
 				focusOnScrollToRange: false,
 			});
 			expect(view.state.selection.main.from).toBe(10);
 			expect(view.state.selection.main.to).toBe(16);
+			expect(scroll).toHaveBeenCalledWith(10, { x: "center", y: "center" });
 			expect(document.activeElement).toBe(list);
 			expect(props.onChange).not.toHaveBeenCalled();
 		} finally {
 			list.remove();
 		}
 	});
+	it("marks every Preview occurrence and distinguishes the current range without a second search panel", async () => {
+		const view = await render({
+			value: "market(); market();\nMARKET();",
+			readOnly: true,
+			previewSearch: new SearchQuery({ search: "market", literal: true }),
+			scrollToRange: { start: { line: 0, character: 10 }, end: { line: 0, character: 16 } },
+			focusOnScrollToRange: false,
+		});
+		expect([...host.querySelectorAll(".kb-search-preview-match")].map((mark) => mark.textContent)).toEqual([
+			"market",
+			"market",
+			"MARKET",
+		]);
+		expect(host.querySelectorAll(".kb-search-preview-match-current")).toHaveLength(1);
+		expect(view.state.selection.main.from).toBe(10);
+		expect(host.querySelector(".cm-activeLine")?.textContent).toBe("market(); market();");
+		expect(host.querySelector(".cm-search")).toBeNull();
+	});
+
 	it("retains selection matches and search highlighting without changing the selection", async () => {
 		const view = await render({ value: "market(); market(); marketplace();" });
 		act(() => {

@@ -1,34 +1,32 @@
-import { type BeforeCapture, DragDropContext, Droppable, type DropResult } from "@hello-pangea/dnd";
-import { ChevronDown, ChevronRight, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { ChevronRight, Trash2 } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
 import { BoardCard } from "@/components/board/board-card";
 import { CreateTaskButton } from "@/components/task/create-task-button";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/components/ui/cn";
 import { ColumnIndicator } from "@/components/ui/column-indicator";
+import { useCurrentProjectUnreadReviews } from "@/providers/all-tasks-provider";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
 import { useReactiveCardState, useStableCardActions } from "@/state/card-actions-context";
-import { findCardColumnId, isCardDropDisabled } from "@/state/drag-rules";
 import { sortColumnCards } from "@/state/sort-column-cards";
-import type { BoardCard as BoardCardModel, BoardColumn, BoardColumnId, CardSelection } from "@/types";
+import type { BoardColumn, CardSelection } from "@/types";
 
 function ColumnSection({
 	column,
 	selectedCardId,
 	defaultOpen,
-	onCardClick,
+	onCardSelect,
 	onCardDoubleClick,
 	taskSessions,
 	onClearTrash,
-	activeDragSourceColumnId,
 }: {
 	column: BoardColumn;
 	selectedCardId: string;
 	defaultOpen: boolean;
-	onCardClick: (card: BoardCardModel) => void;
-	onCardDoubleClick?: (card: BoardCardModel) => void;
+	onCardSelect: (taskId: string) => void;
+	onCardDoubleClick?: (taskId: string) => void;
 	taskSessions: Record<string, RuntimeTaskSessionSummary>;
 	onClearTrash?: () => void;
-	activeDragSourceColumnId?: BoardColumnId | null;
 }): React.ReactElement {
 	const {
 		onStartTask,
@@ -42,10 +40,11 @@ function ColumnSection({
 		onTerminalWarmup,
 		onTerminalCancelWarmup,
 	} = useStableCardActions();
+	const unreadReviews = useCurrentProjectUnreadReviews();
 	const { moveToTrashLoadingById } = useReactiveCardState();
 	const [open, setOpen] = useState(defaultOpen);
+	const contentId = useId();
 	const canClearTrash = column.id === "trash" && onClearTrash;
-	const isDropDisabled = isCardDropDisabled(column.id, activeDragSourceColumnId ?? null);
 
 	useEffect(() => {
 		if (!column.cards.some((card) => card.id === selectedCardId)) {
@@ -55,95 +54,74 @@ function ColumnSection({
 	}, [column.cards, selectedCardId]);
 
 	return (
-		<div className="bg-surface-1 rounded-lg shrink-0">
-			<div
-				style={{
-					display: "flex",
-					alignItems: "center",
-					height: 40,
-				}}
-			>
+		<div className="kb-task-sidebar-section shrink-0">
+			<div className="flex min-w-0 items-center gap-1">
 				<button
 					type="button"
 					onClick={() => setOpen((prev) => !prev)}
-					className="hover:bg-surface-0 rounded-md"
-					style={{
-						height: 32,
-						flex: "1 1 auto",
-						minWidth: 0,
-						display: "flex",
-						alignItems: "center",
-						gap: 8,
-						padding: "0 8px",
-						margin: "0 4px",
-						background: "none",
-						border: "none",
-						cursor: "pointer",
-						color: "inherit",
-						textAlign: "left",
-					}}
+					aria-expanded={open}
+					aria-controls={contentId}
+					className="kb-task-sidebar-column-header flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-1.5 text-left hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-border-focus"
 				>
-					{open ? (
-						<ChevronDown size={16} className="text-text-secondary" style={{ flexShrink: 0 }} />
-					) : (
-						<ChevronRight size={16} className="text-text-secondary" style={{ flexShrink: 0 }} />
-					)}
-					<span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-						<ColumnIndicator columnId={column.id} />
-						<span style={{ fontWeight: 600, fontSize: 13 }}>{column.title}</span>
-						<span className="text-text-secondary" style={{ fontSize: 11 }}>
-							{column.cards.length}
-						</span>
+					<ChevronRight
+						size={16}
+						aria-hidden="true"
+						className={cn("shrink-0 text-text-tertiary motion-safe:transition-transform", open && "rotate-90")}
+					/>
+					<ColumnIndicator columnId={column.id} />
+					<span className="truncate text-[13px] font-semibold">
+						{column.id === "in_progress" ? "In progress" : column.title}
 					</span>
+					<span className="font-mono text-[11.5px] text-text-secondary tabular-nums">{column.cards.length}</span>
 				</button>
 				{canClearTrash ? (
 					<Button
-						icon={<Trash2 size={14} />}
+						icon={<Trash2 size={14} aria-hidden="true" />}
 						variant="ghost"
 						size="sm"
-						className="text-status-red hover:text-status-red"
+						className="mr-1.5 size-6!"
 						onClick={onClearTrash}
 						disabled={!column.cards.some((card) => !card.pinned)}
 						aria-label="Clear trash"
 						title="Clear unpinned tasks permanently"
-						style={{ marginRight: 4 }}
 					/>
 				) : null}
 			</div>
-			<div style={{ display: open ? "block" : "none" }}>
-				<Droppable droppableId={column.id} type="CARD" isDropDisabled={isDropDisabled}>
-					{(provided) => (
-						<div ref={provided.innerRef} {...provided.droppableProps} className="flex flex-col p-2">
-							{sortColumnCards(column.cards, column.id).map((card, index) => (
-								<BoardCard
-									key={card.id}
-									card={card}
-									index={index}
-									columnId={column.id}
-									sessionSummary={taskSessions[card.id]}
-									selected={card.id === selectedCardId}
-									onStart={onStartTask}
-									onRestartSession={onRestartSessionTask}
-									onMoveToTrash={onMoveToTrashTask}
-									onRestoreFromTrash={onRestoreFromTrashTask}
-									onHardDelete={onHardDeleteTrashTask}
-									isMoveToTrashLoading={moveToTrashLoadingById[card.id] ?? false}
-									onRegenerateTitle={onRegenerateTitleTask}
-									onUpdateTitle={onUpdateTaskTitle}
-									onTogglePin={onTogglePinTask}
-									onTerminalWarmup={onTerminalWarmup}
-									onTerminalCancelWarmup={onTerminalCancelWarmup}
-									onClick={() => onCardClick(card)}
-									onDoubleClick={onCardDoubleClick ? () => onCardDoubleClick(card) : undefined}
-								/>
-							))}
-							{provided.placeholder}
-							{column.cards.length === 0 ? (
-								<div className="flex items-center justify-center py-4 text-text-tertiary text-xs">Empty</div>
-							) : null}
-						</div>
-					)}
-				</Droppable>
+			<div id={contentId} hidden={!open}>
+				<div className="kb-task-sidebar-cards flex flex-col gap-1.5 pt-0.5 pb-2.5">
+					{sortColumnCards(column.cards, column.id).map((card) => (
+						<BoardCard
+							key={card.id}
+							card={card}
+							columnId={column.id}
+							sessionSummary={taskSessions[card.id]}
+							unreadReview={unreadReviews?.get(card.id) === card.createdAt}
+							selected={card.id === selectedCardId}
+							onStart={onStartTask}
+							onRestartSession={onRestartSessionTask}
+							onMoveToTrash={onMoveToTrashTask}
+							onRestoreFromTrash={onRestoreFromTrashTask}
+							onHardDelete={onHardDeleteTrashTask}
+							isMoveToTrashLoading={moveToTrashLoadingById[card.id] ?? false}
+							onRegenerateTitle={onRegenerateTitleTask}
+							onUpdateTitle={onUpdateTaskTitle}
+							onTogglePin={onTogglePinTask}
+							onTerminalWarmup={onTerminalWarmup}
+							onTerminalCancelWarmup={onTerminalCancelWarmup}
+							onClick={onCardSelect}
+							onDoubleClick={onCardDoubleClick ? () => onCardDoubleClick(card.id) : undefined}
+						/>
+					))}
+					{column.cards.length === 0 ? (
+						<p className="pt-1.5 pr-2.5 pb-2.5 pl-7 text-[12.5px] text-text-secondary">
+							{column.id === "trash"
+								? "Trash is empty."
+								: column.id === "review"
+									? "No tasks ready for review."
+									: "No tasks in progress."}
+						</p>
+					) : null}
+				</div>
 			</div>
 		</div>
 	);
@@ -153,7 +131,6 @@ export function ColumnContextPanel({
 	selection,
 	onCardSelect,
 	onCardDoubleClick,
-	onTaskDragEnd,
 	taskSessions,
 	onCreateTask,
 	onClearTrash,
@@ -162,29 +139,12 @@ export function ColumnContextPanel({
 	selection: CardSelection;
 	onCardSelect: (taskId: string) => void;
 	onCardDoubleClick?: (taskId: string) => void;
-	onTaskDragEnd: (result: DropResult) => void;
 	taskSessions: Record<string, RuntimeTaskSessionSummary>;
 	onCreateTask?: () => void;
 	onClearTrash?: () => void;
 	panelWidth?: string;
 }): React.ReactElement {
-	const [activeDragSourceColumnId, setActiveDragSourceColumnId] = useState<BoardColumnId | null>(null);
 	const scrollContainerRef = useRef<HTMLDivElement | null>(null);
-
-	const handleBeforeCapture = useCallback(
-		(start: BeforeCapture) => {
-			setActiveDragSourceColumnId(findCardColumnId(selection.allColumns, start.draggableId));
-		},
-		[selection.allColumns],
-	);
-
-	const handleDragEnd = useCallback(
-		(result: DropResult) => {
-			setActiveDragSourceColumnId(null);
-			onTaskDragEnd(result);
-		},
-		[onTaskDragEnd],
-	);
 
 	useEffect(() => {
 		const scrollContainer = scrollContainerRef.current;
@@ -209,47 +169,24 @@ export function ColumnContextPanel({
 	}, [selection.card.id, selection.column.id]);
 
 	return (
-		<div
-			style={{
-				display: "flex",
-				flexDirection: "column",
-				width: panelWidth ?? "20%",
-				flex: "1 1 0",
-				minHeight: 0,
-				overflow: "hidden",
-				background: "var(--color-surface-0)",
-			}}
-		>
+		<div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-panel" style={{ width: panelWidth ?? "20%" }}>
 			{onCreateTask ? <CreateTaskButton onClick={onCreateTask} /> : null}
-			<DragDropContext onBeforeCapture={handleBeforeCapture} onDragEnd={handleDragEnd}>
-				<div
-					ref={scrollContainerRef}
-					className="flex flex-col gap-2 p-2"
-					style={{
-						flex: "1 1 0",
-						minHeight: 0,
-						overflowY: "auto",
-						overscrollBehavior: "contain",
-						overflowAnchor: "none",
-					}}
-				>
-					{selection.allColumns.map((column) => (
-						<ColumnSection
-							key={column.id}
-							column={column}
-							selectedCardId={selection.card.id}
-							defaultOpen={column.id !== "trash"}
-							onCardClick={(card) => onCardSelect(card.id)}
-							onCardDoubleClick={onCardDoubleClick ? (card) => onCardDoubleClick(card.id) : undefined}
-							taskSessions={taskSessions}
-							onClearTrash={column.id === "trash" ? onClearTrash : undefined}
-							activeDragSourceColumnId={activeDragSourceColumnId}
-						/>
-					))}
-				</div>
-			</DragDropContext>
-			<div className="px-3 py-2 text-text-tertiary text-[11px] text-center shrink-0">
-				Double-click a task to open agent chat
+			<div
+				ref={scrollContainerRef}
+				className="kb-task-sidebar-scroll flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-1.5 pt-1.5 pb-2 [overflow-anchor:none]"
+			>
+				{selection.allColumns.map((column) => (
+					<ColumnSection
+						key={column.id}
+						column={column}
+						selectedCardId={selection.card.id}
+						defaultOpen={column.id !== "trash"}
+						onCardSelect={onCardSelect}
+						onCardDoubleClick={onCardDoubleClick}
+						taskSessions={taskSessions}
+						onClearTrash={column.id === "trash" ? onClearTrash : undefined}
+					/>
+				))}
 			</div>
 		</div>
 	);

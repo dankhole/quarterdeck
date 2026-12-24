@@ -8,6 +8,8 @@ import {
 	type RuntimeTaskSessionStopOutcome,
 	type RuntimeTaskSessionSummary,
 } from "../core";
+import type { TaskWorkspacePreviewLaunch } from "../server/task-workspace-preview";
+import type { CodexAccountQuotaLaunchContext } from "../usage/codex-quota-launch";
 import type {
 	AgentAdapterLaunchInput,
 	AgentOutputTransitionDetector,
@@ -16,6 +18,7 @@ import type {
 import type { ClaudeWorkspaceTrustDriverState } from "./claude-workspace-trust";
 import { type CodexWorkspaceTrustDriverState, createCodexWorkspaceTrustDriverState } from "./codex-workspace-trust";
 import type { HookEventOrderState } from "./hook-event-order";
+import { withoutWorkspacePreviewEnvironment } from "./preview-environment";
 import { PtyLaunchError, PtySpawnError } from "./pty-runtime-health";
 import type { PtySession } from "./pty-session";
 import { markTaskSessionLaunchSuperseded, type TaskSessionLaunchMonitor } from "./session-launch-readiness";
@@ -23,6 +26,7 @@ import type { SessionResumeSemanticState } from "./session-startup-recovery-poli
 import type { TerminalProtocolFilterState } from "./terminal-protocol-filter";
 import type { TerminalSessionListener } from "./terminal-session-service";
 import type { TerminalStateMirror } from "./terminal-state-mirror";
+import type { WorkspaceProcessStop } from "./workspace-process-stop";
 
 // ── Session types ────────────────────────────────────────────────────────────
 
@@ -39,6 +43,8 @@ export interface ActiveProcessState {
 	agentId: StartTaskSessionRequest["agentId"] | null;
 	launchBinary: string | null;
 	launchProfileEnvironment: NativeTaskSessionProfileEnvironment;
+	codexQuotaLaunchContext?: CodexAccountQuotaLaunchContext;
+	workspacePreview?: TaskWorkspacePreviewLaunch;
 	/** Raw-output trust detection (Codex). */
 	workspaceTrustBuffer: string | null;
 	/** Rendered-screen trust confirmation (Claude). */
@@ -70,6 +76,7 @@ export interface ActiveProcessState {
 export interface ProcessEntry {
 	taskId: string;
 	active: ActiveProcessState | null;
+	workspaceProcessStop: WorkspaceProcessStop | null;
 	terminalStateMirror: TerminalStateMirror | null;
 	listenerIdCounter: number;
 	listeners: Map<number, TerminalSessionListener>;
@@ -137,6 +144,10 @@ export interface StartTaskSessionRequest {
 
 export interface StartShellSessionRequest {
 	taskId: string;
+	taskCreatedAt?: number;
+	workspacePreview?: TaskWorkspacePreviewLaunch;
+	/** Verbatim argv for a server-configured one-shot cmd.exe launch. */
+	windowsCommandLine?: string;
 	/** Automatic recovery may replace only this exact unexpectedly exited shell. */
 	expectedExitedSessionInstanceId?: string;
 	cwd: string;
@@ -167,6 +178,7 @@ export interface NativeTaskSessionProcessIdentity {
 	agentId: StartTaskSessionRequest["agentId"] | null;
 	binary: string | null;
 	profileEnvironment: NativeTaskSessionProfileEnvironment;
+	codexQuotaLaunchContext?: CodexAccountQuotaLaunchContext;
 }
 
 export class TaskSessionStartCancelledError extends Error {
@@ -221,6 +233,7 @@ export function cloneStartShellSessionRequest(request: StartShellSessionRequest)
 		...request,
 		args: request.args ? [...request.args] : undefined,
 		env: request.env ? { ...request.env } : undefined,
+		workspacePreview: request.workspacePreview ? { ...request.workspacePreview } : undefined,
 	};
 }
 
@@ -239,9 +252,9 @@ export function formatSpawnFailure(binary: string, error: unknown, context: "tas
 export function buildTerminalEnvironment(
 	...sources: Array<Record<string, string | undefined> | undefined>
 ): Record<string, string | undefined> {
-	let environment = { ...process.env };
+	let environment = withoutWorkspacePreviewEnvironment(process.env);
 	for (const source of sources) {
-		if (source) environment = mergeProcessEnvironment(environment, source);
+		if (source) environment = mergeProcessEnvironment(environment, withoutWorkspacePreviewEnvironment(source));
 	}
 	return mergeProcessEnvironment(environment, {
 		COLORTERM: "truecolor",
@@ -254,6 +267,7 @@ export function createProcessEntry(taskId: string): ProcessEntry {
 	return {
 		taskId,
 		active: null,
+		workspaceProcessStop: null,
 		terminalStateMirror: null,
 		listenerIdCounter: 1,
 		listeners: new Map(),
@@ -295,6 +309,8 @@ export interface CreateActiveProcessStateOptions {
 	agentId: StartTaskSessionRequest["agentId"] | null;
 	launchBinary?: string | null;
 	launchProfileEnvironment?: NativeTaskSessionProfileEnvironment;
+	codexQuotaLaunchContext?: CodexAccountQuotaLaunchContext;
+	workspacePreview?: TaskWorkspacePreviewLaunch;
 	cols: number;
 	rows: number;
 	willAutoTrust: boolean;
@@ -309,6 +325,8 @@ export function createActiveProcessState(opts: CreateActiveProcessStateOptions):
 		agentId: opts.agentId,
 		launchBinary: opts.launchBinary ?? null,
 		launchProfileEnvironment: { ...opts.launchProfileEnvironment },
+		codexQuotaLaunchContext: opts.codexQuotaLaunchContext,
+		workspacePreview: opts.workspacePreview,
 		workspaceTrustBuffer: opts.willAutoTrust && opts.agentId !== "claude" ? "" : null,
 		claudeWorkspaceTrust:
 			opts.willAutoTrust && opts.agentId === "claude" ? createClaudeWorkspaceTrustDriverState() : null,

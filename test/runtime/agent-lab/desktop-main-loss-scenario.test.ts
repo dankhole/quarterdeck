@@ -57,20 +57,24 @@ vi.mock("../../../scripts/agent-lab/desktop-processes", () => ({ listDesktopProc
 vi.mock("../../../scripts/agent-lab/fake-invocation-receipt", () => ({ readFakeInvocationReceipt: vi.fn() }));
 vi.mock("../../../scripts/agent-lab/paths", () => ({ writeJsonAtomic: vi.fn() }));
 
-function pageMock(): Page {
+function pageMock() {
 	const locator = {
 		waitFor: vi.fn(async () => {}),
-		focus: vi.fn(async () => {}),
 		isVisible: vi.fn(async () => false),
 		first() {
 			return this;
 		},
 	};
-	return {
-		getByRole: vi.fn(() => locator),
+	const terminalInput = { waitFor: vi.fn(async () => {}), focus: vi.fn(async () => {}) };
+	const agentTerminal = { getByRole: vi.fn(() => terminalInput) };
+	const page = {
+		getByRole: vi.fn((role: string, options?: { name?: string }) =>
+			role === "region" && options?.name === "Agent terminal" ? agentTerminal : locator,
+		),
 		locator: vi.fn(() => locator),
 		keyboard: { type: vi.fn(async () => {}), press: vi.fn(async () => {}) },
 	} as unknown as Page;
+	return { page, agentTerminal, terminalInput };
 }
 
 function fixtureMock(): DesktopLabFixture {
@@ -166,8 +170,8 @@ function setup() {
 		session: { taskId: "task", sessionInstanceId: "before" },
 		ownedProcesses: [],
 	} as unknown as DesktopMainLossProof;
-	const page = pageMock();
-	const nextPage = pageMock();
+	const { page, agentTerminal, terminalInput } = pageMock();
+	const { page: nextPage } = pageMock();
 	const replacement = {
 		fixture: nextFixture,
 		launch: vi.fn(async () => nextPage),
@@ -261,6 +265,8 @@ function setup() {
 		driver,
 		replacement,
 		page,
+		agentTerminal,
+		terminalInput,
 		nextPage,
 		proof,
 		recovery,
@@ -281,6 +287,12 @@ describe("packaged main-loss scenario cleanup ownership", () => {
 		const result = await exerciseDesktopMainLoss(test.page, test.driver, "task", {
 			setCleanupOwner: test.setCleanupOwner,
 		});
+		expect(test.page.getByRole).toHaveBeenCalledExactlyOnceWith("region", { name: "Agent terminal", exact: true });
+		expect(test.agentTerminal.getByRole).toHaveBeenCalledExactlyOnceWith("textbox", {
+			name: "Terminal input",
+			exact: true,
+		});
+		expect(test.terminalInput.focus).toHaveBeenCalledBefore(vi.mocked(test.page.keyboard.type));
 		expect(test.page.keyboard.type).toHaveBeenNthCalledWith(1, "/progress desktop-main-loss-main-loss-scenario-task");
 		expect(test.page.keyboard.type).toHaveBeenNthCalledWith(2, "/review Packaged main-loss conversation prepared");
 		expect(test.driver.retainMainLossProcesses).toHaveBeenCalledExactlyOnceWith(test.proof);

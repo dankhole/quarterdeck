@@ -150,7 +150,7 @@ export function DiffCodeNavigationMenu({
 							>
 								<span>{action.label}</span>
 								{SOURCE_EDITOR_NAVIGATION_SHORTCUTS[action.id] ? (
-									<span className="text-[10px] text-text-tertiary">
+									<span className="text-[10px] text-text-secondary">
 										{SOURCE_EDITOR_NAVIGATION_SHORTCUTS[action.id]}
 									</span>
 								) : null}

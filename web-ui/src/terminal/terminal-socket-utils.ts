@@ -12,11 +12,13 @@ export function getTerminalWebSocketUrl(
 	taskId: string,
 	projectId: string,
 	clientId: string,
+	taskCreatedAt?: number,
 ): string {
 	const url = getRuntimeWebSocketUrl(`/api/terminal/${path}`);
 	url.searchParams.set("taskId", taskId);
 	url.searchParams.set("projectId", projectId);
 	url.searchParams.set("clientId", clientId);
+	if (taskCreatedAt !== undefined) url.searchParams.set("taskCreatedAt", String(taskCreatedAt));
 	return url.toString();
 }
 

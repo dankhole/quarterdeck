@@ -6,6 +6,8 @@ Start with the guide for the work in front of you. Current guides describe the p
 
 - [Quick start](../README.md): requirements, npm desktop installation, migration, and updates.
 - [User guide](usage.md): agent setup, configuration, everyday workflow, and troubleshooting.
+- [PR, CI, and Jira status](integrations.md): linking tasks, per-project integration setup, tokens, and troubleshooting.
+- [Work](work.md): optional Slack, Jira, and pull-request inbox with AI suggestions, approved actions, and Start task.
 - [Desktop guide](desktop.md#using-the-app): installation, window behavior, updates, and recovery.
 - [Desktop environment](desktop-environment.md): executable discovery and optional shell import.
 - [Mobile companion](mobile-companion.md): pair a phone through a provisioned relay or private Tailscale Serve connection, and control tasks.
@@ -34,6 +36,8 @@ Start with the guide for the work in front of you. Current guides describe the p
 | Structured provider execution | [Structured execution](conventions/structured-execution.md) |
 | Files, diffs, and conflict editing | [Files/review contract](files-review-surface-plan.md) |
 | Language servers | [LSP contract and deferred scope](lsp-code-navigation-plan.md) |
+| PR, CI, and Jira integrations | [Integration contract and deferred scope](task-integrations-plan.md) |
+| Work area | [Work spec and safety rules](work-assistant-plan.md), [build contract](work-implementation-plan.md), [new-sources build contract](work-sources-plan.md) |
 | Provider-specific constraints | [Pi support](pi-first-class-support-plan.md), [Claude rendering](claude-terminal-rendering-plan.md) |
 | Native shell and process ownership | [Desktop architecture](desktop.md), [environment resolution](desktop-environment.md) |
 
@@ -48,6 +52,8 @@ Some contract filenames retain their original `-plan` suffix for existing refere
 - [Security](../SECURITY.md): reporting and supported security boundary.
 
 ## Planning and history
+
+[Inbox and conversation search mockup](mockups/quarterdeck-inbox-and-search.html): open the local HTML file in a browser to preview the proposed dark palette. This is a standalone design reference with sample data, not a shipped Quarterdeck screen.
 
 The active backlog is the local, gitignored `docs/qDeck.yaml` in the primary checkout. Use `chit --file <primary-checkout>/docs/qDeck.yaml read`; do not create a worktree copy. It is not part of a public clone. [Repository maintenance](maintenance.md), the [provider watchlist](compatibility-watchlist.md), and [upstream review](upstream-sync.md) cover ongoing maintenance decisions.
 

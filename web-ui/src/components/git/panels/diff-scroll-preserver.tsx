@@ -51,6 +51,7 @@ export class DiffScrollPreserver extends Component<Props> {
 	private target: { current: DiffScrollLine | null } = { current: null };
 	private anchor: ScrollAnchor | null = null;
 	private pending: ScrollAnchor | null = null;
+	private connectedScopeKey: string | null = null;
 	private mutations: MutationObserver | null = null;
 	private resize: ResizeObserver | null = null;
 
@@ -64,6 +65,10 @@ export class DiffScrollPreserver extends Component<Props> {
 			this.resize = new ResizeObserver(this.onLayout);
 		}
 		this.observeSections();
+		// Activity reconnects a retained review's effects when it is shown again.
+		// Restore its last visible code position before capturing new geometry.
+		if (this.anchor && this.connectedScopeKey === this.props.scopeKey) this.restore(this.anchor);
+		this.connectedScopeKey = this.props.scopeKey;
 		this.anchor = this.capture(this.props.groups);
 	}
 
@@ -105,6 +110,7 @@ export class DiffScrollPreserver extends Component<Props> {
 	}
 
 	componentDidUpdate(previous: Props, _state: unknown, snapshot: ScrollAnchor | null): void {
+		this.connectedScopeKey = this.props.scopeKey;
 		if (snapshot) this.restore(snapshot);
 		this.observeSections();
 		// Navigation runs in the parent's passive effect. Do not seed a layout

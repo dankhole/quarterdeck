@@ -96,6 +96,7 @@ const streamMessageHandlers: {
 			projectId: msg.projectId,
 			notificationRevision: msg.notificationRevision,
 			summaries: msg.summaries,
+			...(msg.cards !== undefined ? { cards: msg.cards } : undefined),
 			...(msg.removedTaskIds?.length ? { removedTaskIds: msg.removedTaskIds } : undefined),
 			...(msg.replace ? { replace: true } : undefined),
 		};

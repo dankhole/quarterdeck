@@ -10,6 +10,7 @@ import {
 } from "@/runtime/runtime-notification-memory";
 import type {
 	ProjectOrganization,
+	RuntimeNotificationTaskCard,
 	RuntimeProjectMetadata,
 	RuntimeProjectStateResponse,
 	RuntimeProjectSummary,
@@ -55,6 +56,10 @@ export interface RuntimeStateStreamStore {
 	streamError: string | null;
 	isRuntimeDisconnected: boolean;
 	hasReceivedSnapshot: boolean;
+	/** A compatible runtime snapshot admitted this window; deliberate project switches keep it ready. */
+	isRuntimeReady: boolean;
+	/** The active project state came from the runtime, not the hover preload. */
+	hasLiveProjectState: boolean;
 }
 
 export type RuntimeStateStreamDomainAction =
@@ -83,6 +88,7 @@ export type RuntimeStateStreamDomainAction =
 			projectId: string;
 			notificationRevision: number;
 			summaries: readonly RuntimeTaskSessionSummary[];
+			cards?: readonly RuntimeNotificationTaskCard[];
 			removedTaskIds?: readonly string[];
 			replace?: boolean;
 	  }
@@ -296,11 +302,15 @@ function applyRequestedProjectChange(
 			latestTaskTitleUpdate: didProjectChange ? null : state.latestTaskTitleUpdate,
 			latestTaskBaseRefUpdate: didProjectChange ? null : state.latestTaskBaseRefUpdate,
 			streamError: null,
-			isRuntimeDisconnected: false,
 			hasReceivedSnapshot: false,
+			hasLiveProjectState: false,
 		};
 	}
 
+	const hasNotificationBaseline =
+		requestedProjectId !== null &&
+		(Object.hasOwn(state.notificationMemory.projects, requestedProjectId) ||
+			Object.hasOwn(state.notificationMemory.revisionsByProject, requestedProjectId));
 	return {
 		...state,
 		currentProjectId: requestedProjectId,
@@ -320,14 +330,17 @@ function applyRequestedProjectChange(
 		latestTaskReadyForReview: didProjectChange ? null : state.latestTaskReadyForReview,
 		latestTaskTitleUpdate: didProjectChange ? null : state.latestTaskTitleUpdate,
 		latestTaskBaseRefUpdate: didProjectChange ? null : state.latestTaskBaseRefUpdate,
-		notificationMemory: seedRuntimeNotificationMemoryFromProjectState(
-			state.notificationMemory,
-			requestedProjectId,
-			preloadedProjectState,
-		),
+		// A hover preload may fill an empty baseline, but cannot replace live cards or resurrect removals.
+		notificationMemory: hasNotificationBaseline
+			? state.notificationMemory
+			: seedRuntimeNotificationMemoryFromProjectState(
+					state.notificationMemory,
+					requestedProjectId,
+					preloadedProjectState,
+				),
 		streamError: null,
-		isRuntimeDisconnected: false,
 		hasReceivedSnapshot: true,
+		hasLiveProjectState: false,
 	};
 }
 
@@ -354,6 +367,10 @@ function applySnapshot(
 		payload.currentProjectId,
 		payload.projectState ? reconcileProjectStateSessions(currentProjectState, payload.projectState) : null,
 	);
+	const hasLiveProjectState =
+		payload.projectState !== null &&
+		(payload.projectState.revision >= (currentProjectState?.revision ?? 0) ||
+			(!didProjectChange && state.hasLiveProjectState));
 	const projects = mergeProjectStateSummary(summaries, payload.currentProjectId, nextProjectState);
 	const exactBoardRevisionsByProject = recordExactBoardRevision(
 		pruneExactBoardRevisions(state.exactBoardRevisionsByProject, payload.projects),
@@ -365,6 +382,7 @@ function applySnapshot(
 		payload.projects,
 		payload.notificationSummariesByProject,
 		payload.notificationRevisionsByProject,
+		payload.notificationCardsByProject,
 	);
 
 	const projectMetadataByProjectId = pruneProjectMetadataCache(state.projectMetadataByProjectId, payload.projects);
@@ -391,14 +409,14 @@ function applySnapshot(
 		latestTaskReadyForReview: didProjectChange ? null : state.latestTaskReadyForReview,
 		latestTaskTitleUpdate: didProjectChange ? null : state.latestTaskTitleUpdate,
 		latestTaskBaseRefUpdate: didProjectChange ? null : state.latestTaskBaseRefUpdate,
-		notificationMemory: seedRuntimeNotificationMemoryFromProjectState(
-			notificationMemory,
-			payload.currentProjectId,
-			nextProjectState,
-		),
+		notificationMemory: hasLiveProjectState
+			? seedRuntimeNotificationMemoryFromProjectState(notificationMemory, payload.currentProjectId, nextProjectState)
+			: notificationMemory,
 		streamError: null,
 		isRuntimeDisconnected: false,
 		hasReceivedSnapshot: true,
+		isRuntimeReady: true,
+		hasLiveProjectState,
 	};
 }
 
@@ -419,6 +437,8 @@ export function createInitialRuntimeStateStreamStore(requestedProjectId: string 
 		streamError: null,
 		isRuntimeDisconnected: false,
 		hasReceivedSnapshot: false,
+		isRuntimeReady: false,
+		hasLiveProjectState: false,
 	};
 }
 
@@ -502,6 +522,7 @@ function reduceRuntimeStateStreamDomainAction(
 				),
 				notificationMemory: pruneRuntimeNotificationMemory(state.notificationMemory, action.payload.projects),
 				projectState,
+				hasLiveProjectState: projectState !== null && state.hasLiveProjectState,
 				projectMetadata:
 					didProjectChange || projectState?.repoPath !== state.projectState?.repoPath
 						? null
@@ -567,6 +588,8 @@ function reduceRuntimeStateStreamDomainAction(
 				state.currentProjectId,
 				reconcileProjectStateSessions(state.projectState, action.projectState),
 			);
+			const hasLiveProjectState =
+				state.hasLiveProjectState || action.projectState.revision >= (state.projectState?.revision ?? 0);
 			return {
 				...state,
 				projects: mergeProjectStateSummary(state.projects, state.currentProjectId, nextProjectState),
@@ -576,6 +599,15 @@ function reduceRuntimeStateStreamDomainAction(
 					nextProjectState,
 				),
 				projectState: nextProjectState,
+				hasLiveProjectState,
+				notificationMemory: hasLiveProjectState
+					? seedRuntimeNotificationMemoryFromProjectState(
+							state.notificationMemory,
+							state.currentProjectId,
+							nextProjectState,
+							{ seedSessions: false },
+						)
+					: state.notificationMemory,
 				projectMetadata: nextProjectState?.repoPath !== state.projectState?.repoPath ? null : state.projectMetadata,
 			};
 		}
@@ -613,9 +645,8 @@ function reduceRuntimeStateStreamDomainAction(
 				},
 			};
 		case "task_notification": {
-			// Versioned live deltas and connection snapshots are the notification
-			// projection's only replacement paths. Project state may seed a preload,
-			// but does not compete as a second owner after the stream is connected.
+			// Notification sessions keep their own ordering. The active project board
+			// updates only the projected card metadata, not the live sessions.
 			const notificationMemory = applyRuntimeNotificationDelta(state.notificationMemory, action);
 			if (notificationMemory === state.notificationMemory) {
 				return state;
@@ -636,6 +667,8 @@ function reduceRuntimeStateStreamDomainAction(
 				...state,
 				streamError: action.message,
 				isRuntimeDisconnected: true,
+				isRuntimeReady: false,
+				hasLiveProjectState: false,
 			};
 	}
 }

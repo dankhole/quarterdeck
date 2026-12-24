@@ -18,6 +18,9 @@ const models = [
 	{ provider: "beta", id: "shared-model" },
 ];
 
+const astra = { provider: "openai", id: "gpt-6.3-astra" };
+const astraCatalogEntry = { ...astra, thinkingLevels: ["low", "medium", "high", "xhigh", "max"] };
+
 let projectId = 0;
 
 function deferred<T>() {
@@ -128,6 +131,51 @@ describe("TaskPiOptions", () => {
 		await openMenu("Starting model");
 		await choose("Pi default");
 		expect(onChange).toHaveBeenLastCalledWith(undefined);
+	});
+	it("previews inherited settings without turning them into launch overrides", async () => {
+		query.mockResolvedValue({
+			models: [{ ...models[0], defaultThinkingLevel: "low" }, models[1]],
+			defaultModel: models[0],
+			defaultThinkingLevel: "high",
+		});
+		const onChange = vi.fn();
+		await act(async () => root.render(<Harness onChange={onChange} />));
+		const model = () => document.querySelector('[aria-label="Starting model"]')?.textContent;
+		const level = () => document.querySelector('[aria-label="Thinking level"]')?.textContent;
+		expect(model()).toBe("Default · alpha/shared-model");
+		expect(level()).toBe("Default · high");
+		expect(onChange).not.toHaveBeenCalled();
+		await openMenu("Starting model");
+		await choose("alpha/shared-model");
+		expect(onChange).toHaveBeenLastCalledWith({ model: models[0] });
+		expect(level()).toBe("Default · low");
+		await openMenu("Starting model");
+		await choose("beta/shared-model");
+		expect(level()).toBe("Pi default");
+		await openMenu("Starting model");
+		await choose("Default · alpha/shared-model");
+		expect(onChange).toHaveBeenLastCalledWith(undefined);
+		expect(level()).toBe("Default · high");
+		await openMenu("Thinking level");
+		await choose("low");
+		expect(onChange).toHaveBeenLastCalledWith({ thinkingLevel: "low" });
+		await openMenu("Thinking level");
+		await choose("Default · high");
+		expect(onChange).toHaveBeenLastCalledWith(undefined);
+	});
+	it("does not advertise cached Pi settings as current defaults", async () => {
+		query.mockResolvedValue({
+			models: [{ ...models[0], defaultThinkingLevel: "low" }],
+			defaultModel: models[0],
+			defaultThinkingLevel: "high",
+			usingCachedModels: true,
+		});
+		const onChange = vi.fn();
+		await act(async () => root.render(<Harness onChange={onChange} />));
+		expect(document.body.textContent).not.toContain("Default ·");
+		await openMenu("Starting model");
+		await choose("alpha/shared-model");
+		expect(document.querySelector('[aria-label="Thinking level"]')?.textContent).toBe("Pi default");
 	});
 	it("places model and thinking selectors in the same two-column row", async () => {
 		await act(async () => root.render(<Harness onChange={vi.fn()} />));
@@ -256,6 +304,44 @@ describe("TaskPiOptions", () => {
 		await openMenu("Thinking level");
 		await choose("Pi default");
 		expect(onChange).toHaveBeenLastCalledWith(undefined);
+	});
+	it("only offers the chosen provider and model's supported thinking levels", async () => {
+		query.mockResolvedValue({
+			models: [astraCatalogEntry, { ...astra, provider: "openai-codex", thinkingLevels: ["minimal", "low"] }],
+		});
+		const onChange = vi.fn();
+		await act(async () => root.render(<Harness onChange={onChange} initial={{ thinkingLevel: "off" }} />));
+		await openMenu("Starting model");
+		await choose("openai/gpt-6.3-astra");
+		expect(onChange).toHaveBeenLastCalledWith({ model: astra });
+		await openMenu("Thinking level");
+		const choices = () => Array.from(document.querySelectorAll('[role="menuitem"]'), (item) => item.textContent);
+		expect(choices()).toEqual(["Pi default", "low", "medium", "high", "xhigh", "max"]);
+		await choose("low");
+		expect(onChange).toHaveBeenLastCalledWith({ model: astra, thinkingLevel: "low" });
+		await openMenu("Starting model");
+		await choose("openai-codex/gpt-6.3-astra");
+		expect(onChange).toHaveBeenLastCalledWith({
+			model: { ...astra, provider: "openai-codex" },
+			thinkingLevel: "low",
+		});
+		await openMenu("Thinking level");
+		expect(choices()).toEqual(["Pi default", "minimal", "low"]);
+	});
+	it("warns about an incompatible saved level without rewriting it on discovery", async () => {
+		query.mockResolvedValue({ models: [astraCatalogEntry] });
+		const onChange = vi.fn();
+		await act(async () =>
+			root.render(<Harness onChange={onChange} initial={{ model: astra, thinkingLevel: "off" }} />),
+		);
+		expect(onChange).not.toHaveBeenCalled();
+		expect(document.querySelector('[role="status"]')?.textContent).toContain(
+			"doesn’t support the saved thinking level",
+		);
+		await openMenu("Thinking level");
+		await choose("Pi default");
+		expect(onChange).toHaveBeenLastCalledWith({ model: astra });
+		expect(document.querySelector('[role="status"]')).toBeNull();
 	});
 	it.each(["failure", "empty", "older runtime", "safe discovery reason"])(
 		"keeps default usable on %s",

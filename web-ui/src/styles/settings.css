@@ -1,0 +1,131 @@
+/* Match the subtly raised pickers in New task without changing shared controls or Classic. */
+:root:not([data-ui-style="classic"]) .runtime-settings {
+	--settings-field: color-mix(in srgb, var(--color-surface-3) 55%, var(--color-dialog));
+	--settings-field-hover: color-mix(in srgb, var(--color-surface-3) 80%, var(--color-dialog));
+	--settings-help: color-mix(in srgb, var(--color-text-secondary) 75%, var(--color-text-primary));
+	color-scheme: dark;
+
+	.settings-content {
+		padding-block: 1.25rem 1.5rem;
+	}
+
+	.settings-page-header {
+		margin-bottom: 1.25rem;
+	}
+
+	.settings-content :is(p.text-text-secondary, p.kb-meta-text) {
+		max-inline-size: 72ch;
+	}
+
+	.settings-content :is(h3, legend):not(.sr-only) {
+		color: var(--color-text-primary);
+		font-size: 0.875rem;
+		line-height: 1.375rem;
+	}
+
+	.text-text-secondary,
+	input::placeholder,
+	textarea::placeholder {
+		color: var(--settings-help);
+	}
+
+	:where(a, button).text-accent {
+		color: color-mix(in srgb, var(--color-accent) 65%, var(--color-text-primary));
+
+		&:hover {
+			text-decoration: underline;
+		}
+	}
+
+	:is(
+			select,
+			textarea,
+			input:not([type]),
+			input[type="text"],
+			input[type="url"],
+			input[type="password"],
+			input[type="email"],
+			input[type="number"]
+		) {
+		border-color: transparent;
+		background-color: var(--settings-field);
+		color: var(--color-text-primary);
+
+		&:is(select, input) {
+			min-block-size: 2rem;
+		}
+
+		&:enabled:hover {
+			background-color: var(--settings-field-hover);
+		}
+	}
+
+	.settings-disclosure {
+		background-color: var(--settings-field);
+
+		&:hover {
+			background-color: var(--settings-field-hover);
+		}
+	}
+
+	/* Include the rows rendered by the shared SettingsSwitch and NumericSettingsInput. */
+	.settings-control-row,
+	div:has(> [role="switch"], > input[inputmode="numeric"]) {
+		border-block-end: 0;
+
+		> div > p[id] {
+			font-size: 0.8125rem;
+			line-height: 1.25rem;
+		}
+	}
+
+	.settings-section-break,
+	.settings-group + .settings-group {
+		border-block-start: 0;
+		padding-block-start: 0;
+	}
+
+	/* Keep the reason for disabled choices readable; the controls remain disabled. */
+	.settings-available-copy {
+		opacity: 1;
+	}
+
+	.settings-server-row {
+		border: 0;
+		padding: 0.5rem 0;
+	}
+
+	.settings-theme-option {
+		background-color: var(--settings-field);
+
+		&:not(:has(:checked)) {
+			border-color: transparent;
+		}
+
+		&:hover {
+			background-color: var(--settings-field-hover);
+		}
+
+		input:not(:checked) {
+			border-color: var(--settings-help);
+		}
+	}
+
+	[role="checkbox"][data-state="unchecked"] {
+		border-color: var(--settings-help);
+	}
+
+	/* Integrations owns its own save action; use space to separate the form groups. */
+	#settings-page-integrations > form {
+		gap: 1.25rem;
+
+		> hr {
+			display: none;
+		}
+
+		> div:last-child {
+			border-block-start: 0;
+			padding-block-start: 0;
+		}
+	}
+}

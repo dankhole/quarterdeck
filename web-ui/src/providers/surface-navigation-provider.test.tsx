@@ -1,7 +1,8 @@
-import { act, createElement, useEffect } from "react";
+import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { createTaskNavigationStore, type TaskNavigationStore } from "@/hooks/app/task-navigation-store";
 import { BoardContext, type BoardContextValue } from "@/providers/board-provider";
 import { ProjectNavigationContext, type ProjectNavigationContextValue } from "@/providers/project-provider";
 import {
@@ -9,6 +10,8 @@ import {
 	SurfaceNavigationProvider,
 	useSurfaceNavigationContext,
 } from "@/providers/surface-navigation-provider";
+
+import { LocalStorageKey } from "@/storage/local-storage-store";
 
 function HookHarness({ onValue }: { onValue: (result: SurfaceNavigationContextValue) => void }): null {
 	const value = useSurfaceNavigationContext();
@@ -32,6 +35,7 @@ function createProjectNavigationContextValue(
 	return {
 		hasNoProjects: false,
 		isProjectSwitching: false,
+		projectSwitchCount: 0,
 		...overrides,
 	} as unknown as ProjectNavigationContextValue;
 }
@@ -40,6 +44,7 @@ describe("SurfaceNavigationProvider", () => {
 	let container: HTMLDivElement;
 	let root: Root;
 	let latestValue: SurfaceNavigationContextValue;
+	let taskNavigation: TaskNavigationStore;
 	let previousActEnvironment: boolean | undefined;
 
 	beforeEach(() => {
@@ -50,6 +55,7 @@ describe("SurfaceNavigationProvider", () => {
 		container = document.createElement("div");
 		document.body.appendChild(container);
 		root = createRoot(container);
+		taskNavigation = createTaskNavigationStore();
 		latestValue = null as unknown as SurfaceNavigationContextValue;
 	});
 
@@ -75,27 +81,55 @@ describe("SurfaceNavigationProvider", () => {
 	} = {}): void {
 		act(() => {
 			root.render(
-				createElement(
-					ProjectNavigationContext.Provider,
-					{ value: createProjectNavigationContextValue(project) },
-					createElement(
-						BoardContext.Provider,
-						{ value: createBoardContextValue(board) },
-						createElement(
-							SurfaceNavigationProvider,
-							null,
-							createElement(HookHarness, { onValue: (value) => (latestValue = value) }),
-						),
-					),
-				),
+				<ProjectNavigationContext.Provider value={createProjectNavigationContextValue(project)}>
+					<BoardContext.Provider value={createBoardContextValue(board)}>
+						<SurfaceNavigationProvider taskNavigation={taskNavigation}>
+							<HookHarness
+								onValue={(value) => {
+									latestValue = value;
+								}}
+							/>
+						</SurfaceNavigationProvider>
+					</BoardContext.Provider>
+				</ProjectNavigationContext.Provider>,
 			);
 		});
 	}
 
+	it("starts on Board and Activity despite legacy persisted Inbox navigation", () => {
+		window.localStorage.setItem(LocalStorageKey.DetailMainView, "inbox");
+		renderProvider({
+			project: { currentProjectId: null, navigationCurrentProjectId: "first", isProjectSwitching: true },
+		});
+		expect(latestValue.mainView).toBe("board");
+		expect(latestValue.sidebar).toBe("all_tasks");
+		renderProvider({
+			project: { currentProjectId: "first", navigationCurrentProjectId: "first", isProjectSwitching: false },
+		});
+		expect(latestValue.mainView).toBe("board");
+		expect(latestValue.sidebar).toBe("all_tasks");
+	});
+
+	it("shows Terminal for a task restored from the URL and keeps the startup sidebar", () => {
+		renderProvider({ board: { selectedTaskId: "deep-linked-task" } });
+		expect(latestValue.mainView).toBe("terminal");
+		expect(latestValue.sidebar).toBe("all_tasks");
+	});
+
+	it("cancels queued task navigation at a surface entry point", () => {
+		renderProvider();
+		taskNavigation.setPending({
+			target: { projectId: "second", taskId: "task" },
+			source: "all-tasks",
+		});
+		act(() => latestValue.toggleSidebar("projects"));
+		expect(taskNavigation.getPending()).toBeNull();
+	});
+
 	it("opens git history through the surface seam and switches to the git view", () => {
 		renderProvider();
 
-		expect(latestValue.mainView).toBe("home");
+		expect(latestValue.mainView).toBe("board");
 		expect(latestValue.isGitHistoryOpen).toBe(false);
 
 		act(() => {
@@ -104,6 +138,124 @@ describe("SurfaceNavigationProvider", () => {
 
 		expect(latestValue.isGitHistoryOpen).toBe(true);
 		expect(latestValue.mainView).toBe("git");
+	});
+
+	it("keeps Activity open across a project switch started by one of its cards", () => {
+		renderProvider({ project: { currentProjectId: "first" } });
+		act(() => taskNavigation.setPending({ target: { projectId: "second", taskId: "one" }, source: "all-tasks" }));
+		renderProvider({
+			project: {
+				currentProjectId: "first",
+				navigationCurrentProjectId: "second",
+				isProjectSwitching: true,
+				projectSwitchCount: 1,
+			},
+		});
+		expect(latestValue.sidebar).toBe("all_tasks");
+		act(() => latestValue.setMainView("terminal"));
+		renderProvider({
+			project: { currentProjectId: "second", projectSwitchCount: 1 },
+			board: { selectedTaskId: "one" },
+		});
+		expect(latestValue.mainView).toBe("terminal");
+		expect(latestValue.sidebar).toBe("all_tasks");
+	});
+
+	it("chooses Tasks for Board opens and retains Tasks when switching tasks there", () => {
+		renderProvider();
+		renderProvider({ board: { selectedTaskId: "one" } });
+		expect(latestValue.mainView).toBe("terminal");
+		expect(latestValue.sidebar).toBe("task_column");
+		renderProvider({ board: { selectedTaskId: "two" } });
+		expect(latestValue.mainView).toBe("terminal");
+		expect(latestValue.sidebar).toBe("task_column");
+		act(() => latestValue.openAllTasks());
+		expect(latestValue.sidebar).toBe("all_tasks");
+		expect(window.localStorage.getItem(LocalStorageKey.DetailLastSidebarTab)).toBe("task_column");
+	});
+
+	it("returns to Projects on a project switch not initiated by Activity", () => {
+		renderProvider({ project: { currentProjectId: "first" } });
+		renderProvider({
+			project: {
+				currentProjectId: "first",
+				navigationCurrentProjectId: "second",
+				isProjectSwitching: true,
+				projectSwitchCount: 1,
+			},
+		});
+		expect(latestValue.mainView).toBe("board");
+		expect(latestValue.sidebar).toBe("projects");
+	});
+
+	it("opens Activity idempotently without changing the selected task or main view", () => {
+		renderProvider();
+		act(() => latestValue.toggleSidebar("projects"));
+		const setSelectedTaskId = vi.fn();
+		renderProvider({ board: { selectedTaskId: "one", setSelectedTaskId } });
+		expect(latestValue.mainView).toBe("terminal");
+		expect(latestValue.sidebar).toBe("task_column");
+		act(() => latestValue.openAllTasks());
+		act(() => latestValue.openAllTasks());
+		expect(latestValue.mainView).toBe("terminal");
+		expect(latestValue.sidebar).toBe("all_tasks");
+		expect(setSelectedTaskId).not.toHaveBeenCalled();
+	});
+
+	it("deselects an unavailable task without hiding Activity", () => {
+		renderProvider();
+		const setSelectedTaskId = vi.fn();
+		const board = { selectedTaskId: "one", setSelectedTaskId };
+		act(() => latestValue.setMainView("terminal"));
+		renderProvider({ board });
+		expect(latestValue.mainView).toBe("terminal");
+		renderProvider({
+			board,
+			project: {
+				currentProjectId: "first",
+				currentProjectAvailability: { status: "unavailable", reason: "missing" },
+			},
+		});
+		expect(latestValue.mainView).toBe("board");
+		expect(latestValue.sidebar).toBe("all_tasks");
+		expect(setSelectedTaskId).toHaveBeenCalledWith(null);
+	});
+
+	it("reopens Projects on an unavailable project if the sidebar was collapsed", () => {
+		renderProvider({ project: { currentProjectId: "first" } });
+		act(() => latestValue.toggleSidebar("all_tasks"));
+		expect(latestValue.sidebar).toBeNull();
+		renderProvider({
+			project: {
+				currentProjectId: "first",
+				currentProjectAvailability: { status: "unavailable", reason: "missing" },
+			},
+		});
+		expect(latestValue.mainView).toBe("board");
+		expect(latestValue.sidebar).toBe("projects");
+		act(() => latestValue.toggleSidebar("projects"));
+		expect(latestValue.sidebar).toBeNull();
+	});
+
+	it("maps a Git view to Board for folder-only projects", () => {
+		renderProvider({
+			project: {
+				currentProjectId: "folder",
+				projects: [
+					{
+						id: "folder",
+						name: "Folder",
+						path: "/folder",
+						folderOnly: true,
+						boardRevision: 0,
+						taskCounts: { in_progress: 0, review: 0, trash: 0 },
+					},
+				],
+			},
+		});
+		act(() => latestValue.setMainView("git"));
+		expect(latestValue.mainView).toBe("board");
+		expect(latestValue.visualMainView).toBe("board");
 	});
 
 	it("routes file navigation through the surface seam without going through GitContext", () => {
@@ -141,6 +293,6 @@ describe("SurfaceNavigationProvider", () => {
 		});
 
 		expect(latestValue.isGitHistoryOpen).toBe(false);
-		expect(latestValue.mainView).toBe("home");
+		expect(latestValue.mainView).toBe("board");
 	});
 });

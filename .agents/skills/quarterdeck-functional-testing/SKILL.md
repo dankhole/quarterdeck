@@ -25,6 +25,8 @@ Public production fuses disable the inspector used by the lab. Build a local can
 
 ## Observe and prove
 
+For main-window layout reviews, follow [desktop layout checks](../../../docs/testing.md#desktop-layout-checks): lead with 1920px, verify full support at 1440px and the design floor at 1280px. Use the [shared presets](../../../scripts/agent-lab/desktop-main-window-viewports.ts); measure CSS pixels. Smaller windows are best-effort stress cases, not primary review shots.
+
 Use the repo-owned Electron driver and scenario modules under `scripts/agent-lab/`. Drive only the isolated synthetic app. Assert semantic state and exact runtime/task/process identities; screenshots are required only for visual claims. UI input/output is not authoritative evidence of Running: require a current launch-scoped provider hook.
 
 For manual terminals, Hide/detach must preserve the exact shell session/process and explicit Terminate must retire it. For task recovery, require exact provider session identity, fresh PTY and current hook. Renderer refresh is not a cold runtime restart; select a recovery scenario only when persistence/startup/exact-resume behavior is part of the claim.

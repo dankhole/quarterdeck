@@ -1,6 +1,6 @@
-import { toRuntimeClaudeOptions } from "@runtime-contract";
 import type { Dispatch, SetStateAction } from "react";
 import { useCallback } from "react";
+import { taskCommandInput } from "@/hooks/board/task-editor-drafts";
 import type { TaskLifecycleCommandDraft } from "@/hooks/board/task-lifecycle-operations";
 import type { PreparedTaskCreation } from "@/hooks/board/use-task-editor";
 import type { UseTaskLifecycleOperationsResult } from "@/hooks/board/use-task-lifecycle-operations";
@@ -35,21 +35,7 @@ function createAndStartDraft(task: BoardCard): Extract<TaskLifecycleCommandDraft
 	return {
 		kind: "create_and_start",
 		startedAt: task.createdAt,
-		task: {
-			taskId: task.id,
-			title: task.title,
-			prompt: task.prompt,
-			images: task.images,
-			baseRef: task.baseRef,
-			agentId: task.agentId,
-			codexOptions: task.codexOptions,
-			piOptions: task.piOptions,
-			claudeOptions: toRuntimeClaudeOptions(task.claudeOptions),
-			useWorktree: task.useWorktree,
-			branch: task.branch ?? undefined,
-			pinned: task.pinned,
-			createdAt: task.createdAt,
-		},
+		task: taskCommandInput(task),
 	};
 }
 

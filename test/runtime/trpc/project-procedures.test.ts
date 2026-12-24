@@ -5,9 +5,13 @@ import { savedProjectProcedure, t } from "../../../src/trpc/app-router-init";
 import { projectRouter } from "../../../src/trpc/project-procedures";
 
 describe("project board mutation procedures", () => {
-	it("routes explicit regeneration through the shared scoped title service", async () => {
+	it("routes scoped title regeneration and preserves an unchanged outcome", async () => {
 		const scope = { projectId: "project-1", projectPath: "/project" };
-		const regenerateTaskTitle = vi.fn(async () => ({ ok: true, title: "Search and Recommendation UX" }));
+		const regenerateTaskTitle = vi.fn(async () => ({
+			ok: true,
+			title: "Search and Recommendation UX",
+			unchanged: true,
+		}));
 		const admit: RuntimeTrpcContext["runProjectOperation"] = async (_scope, operation) => await operation();
 		const runProjectOperation = vi.fn(admit);
 		const caller = projectRouter.createCaller({
@@ -19,6 +23,7 @@ describe("project board mutation procedures", () => {
 		await expect(caller.regenerateTaskTitle({ taskId: "task-1" })).resolves.toEqual({
 			ok: true,
 			title: "Search and Recommendation UX",
+			unchanged: true,
 		});
 		expect(regenerateTaskTitle).toHaveBeenCalledExactlyOnceWith(scope, "task-1");
 		expect(runProjectOperation).toHaveBeenCalledExactlyOnceWith(scope, expect.any(Function));

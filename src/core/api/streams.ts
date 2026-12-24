@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { runtimeBoardCardSchema } from "./board.js";
 import { diagnosticRecordEnvelopeSchema, diagnosticRecordingStateSchema } from "./diagnostics.js";
 import {
 	runtimeNotificationPreferencesSchema,
@@ -20,7 +21,32 @@ import {
 	runtimeProjectStateResponseSchema,
 	runtimeProjectSummarySchema,
 } from "./project-state.js";
+import { runtimeBoardColumnIdSchema } from "./shared.js";
 import { runtimeTaskSessionSummarySchema } from "./task-session.js";
+
+/** Upper bound on the prompt excerpt carried for an untitled notification task. */
+export const RUNTIME_NOTIFICATION_TASK_PROMPT_PREVIEW_MAX = 200;
+
+export function toNotificationTaskPromptPreview(prompt: string): string {
+	return prompt.replace(/\s+/g, " ").trim().slice(0, RUNTIME_NOTIFICATION_TASK_PROMPT_PREVIEW_MAX);
+}
+
+/**
+ * Minimal board-card identity attached to cross-project notification summaries,
+ * so clients can label a task (for example in Activity) without loading that
+ * project's board. Derived from the board read that already prunes the summaries.
+ */
+export const runtimeNotificationTaskCardSchema = z.object({
+	taskId: z.string(),
+	createdAt: z.number(),
+	title: z.string().nullable(),
+	promptPreview: z.string().max(RUNTIME_NOTIFICATION_TASK_PROMPT_PREVIEW_MAX),
+	colorIndex: runtimeBoardCardSchema.shape.colorIndex,
+	pinned: runtimeBoardCardSchema.shape.pinned,
+	useWorktree: runtimeBoardCardSchema.shape.useWorktree,
+	columnId: runtimeBoardColumnIdSchema,
+});
+export type RuntimeNotificationTaskCard = z.infer<typeof runtimeNotificationTaskCardSchema>;
 
 export const runtimeStateStreamSnapshotMessageSchema = z.object({
 	type: z.literal("snapshot"),
@@ -41,6 +67,8 @@ export const runtimeStateStreamSnapshotMessageSchema = z.object({
 	// connection snapshot from replacing a newer live delta that reached the
 	// browser while the snapshot was being assembled.
 	notificationRevisionsByProject: z.record(z.string(), z.number().int().nonnegative()).optional(),
+	// Card identity for the baseline summaries above. Optional: older runtimes omit it.
+	notificationCardsByProject: z.record(z.string(), z.array(runtimeNotificationTaskCardSchema)).optional(),
 	notificationPresentation: runtimeNotificationPresentationStateSchema.optional(),
 	notificationPreferences: runtimeNotificationPreferencesSchema.optional(),
 	uiPreferences: runtimeUiPreferencesSchema.optional(),
@@ -114,6 +142,9 @@ export const runtimeStateStreamTaskNotificationMessageSchema = z.object({
 	summaries: z.array(runtimeTaskSessionSummarySchema),
 	removedTaskIds: z.array(z.string()).optional(),
 	replace: z.boolean().optional(),
+	// Card identity for `summaries` whose task is still on the board (including Trash, so
+	// clients can exclude it). Absent when the board read failed; keep previous identity.
+	cards: z.array(runtimeNotificationTaskCardSchema).optional(),
 });
 export type RuntimeStateStreamTaskNotificationMessage = z.infer<typeof runtimeStateStreamTaskNotificationMessageSchema>;
 

@@ -1,26 +1,92 @@
 /* -- Board layout -- */
 
 .kb-board {
+	container: board / inline-size;
 	display: flex;
 	flex-direction: column;
-	gap: 28px;
-	padding: 20px 24px 28px;
+	gap: 26px;
+	padding: 20px 24px 32px;
 	min-width: 0;
 }
 
 .kb-board-grid {
+	--card-gap: 12px;
 	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
-	gap: 14px;
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+	gap: var(--card-gap);
 	align-items: stretch;
+}
+
+/* Spend empty columns on wider previews, but don't stretch a lone card across the window. */
+:root:not([data-ui-style="classic"]) .kb-board-grid:not(.kb-board-trash-grid) {
+	--card-width: 448px;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+	max-inline-size: calc(var(--board-card-count) * (var(--card-width) + var(--card-gap)) - var(--card-gap));
+}
+
+/* Below two columns (2 × 340px + gap), stacked cards need only one column's width. */
+@container board (width < 692px) {
+	.kb-board-grid {
+		inline-size: min(100%, var(--card-width, 100%));
+	}
 }
 
 .kb-board-grid:has(form) {
 	align-items: start;
 }
 
-@media (max-width: 700px) {
-	.kb-board { padding: 16px; gap: 24px; }
+/* Rich cards are at least 4:3. A named container keeps cqw tied to each grid cell,
+   rows still stretch to the tallest card, and open replies can grow a card. */
+.kb-board-grid:not(.kb-board-trash-grid) > * {
+	container: board-card / inline-size;
+}
+
+@container board-card (min-width: 0px) {
+	.kb-board-card-shell-rich {
+		min-height: max(10rem, 75cqw);
+	}
+}
+
+/* Use the spare height of 4:3 cards, leaving room for a two-line title, links and footer. */
+[data-board-response-preview] {
+	--preview-lines: 4;
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: var(--preview-lines);
+	max-block-size: calc(var(--preview-lines) * 1lh);
+	overflow: hidden;
+}
+
+@container board-card (min-width: 300px) {
+	[data-board-response-preview] { --preview-lines: 6; }
+}
+
+@container board-card (min-width: 340px) {
+	[data-board-response-preview] { --preview-lines: 8; }
+}
+
+@container board-card (min-width: 375px) {
+	[data-board-response-preview] { --preview-lines: 9; }
+}
+
+@container board-card (min-width: 400px) {
+	[data-board-response-preview] { --preview-lines: 10; }
+}
+
+@container board-card (min-width: 420px) {
+	[data-board-response-preview] { --preview-lines: 11; }
+}
+
+.kb-board-trash-grid {
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+	gap: 8px;
+}
+
+@media (max-width: 1000px) {
+	.kb-board {
+		padding: 16px;
+		gap: 22px;
+	}
 }
 
 /* -- Card shell -- */
@@ -35,9 +101,238 @@
 	z-index: 2;
 }
 
-.kb-board-card-shell[data-selected="true"] {
-	outline: 1px solid var(--color-accent);
+:is(.kb-board-card-shell, .kb-compact-task-card) {
+	--task-card-base: var(--color-card);
+	--task-card-fill: var(--task-card-base);
+	background-color: var(--task-card-fill);
+	border-color: color-mix(in srgb, var(--color-border) 55%, var(--task-card-fill));
+}
+
+.kb-board-card-shell-compact,
+.kb-compact-task-card {
+	--task-card-base: var(--color-sidebar-card);
+}
+
+:is(.kb-board-card-shell, .kb-compact-task-card):hover {
+	--task-card-fill: color-mix(in srgb, var(--task-card-base) 87%, var(--color-surface-3));
+	border-color: var(--color-border-bright);
+}
+
+.kb-board-card-tinted {
+	/* Darken the base, not the pigment. The stronger hover tint needs a darker base to stay near the resting fill. */
+	--task-card-tint-base: oklab(from var(--task-card-base) calc(l - 0.08) a b);
+	--task-card-fill: color-mix(in oklab, var(--task-card-tint) 14%, var(--task-card-tint-base));
+}
+
+.kb-board-card-tinted:hover {
+	--task-card-tint-base: oklab(from var(--task-card-base) calc(l - 0.11) a b);
+	--task-card-fill: color-mix(in oklab, var(--task-card-tint) 18%, var(--task-card-tint-base));
+}
+
+.kb-board-card-shell[data-selected="true"],
+.kb-compact-task-card:is([aria-current="true"], [data-selected="true"]) {
+	border-color: var(--color-card-selection);
+	box-shadow: inset 0 0 0 1px var(--color-card-selection);
+}
+
+/* Use the existing space around the preview so toggling the well cannot reflow the card. */
+.kb-board-card-text-well {
+	position: relative;
+	isolation: isolate;
+}
+
+.kb-board-card-text-well::before {
+	content: "";
+	position: absolute;
+	z-index: -1;
+	inset: -6px -10px;
 	border-radius: var(--radius-md);
+	background: color-mix(in srgb, var(--color-surface-0) 45%, transparent);
+	pointer-events: none;
+}
+
+.task-card-attention[data-attention]::before {
+	content: "";
+	position: absolute;
+	inset: 9px auto 9px 0;
+	width: 2px;
+	border-radius: 2px;
+	background: color-mix(in srgb, var(--task-card-attention-ink) 85%, var(--task-card-fill));
+	pointer-events: none;
+}
+
+.kb-board-card-shell-rich[data-attention]::before {
+	inset-block: 12px;
+}
+
+.task-card-attention[data-attention="needs_input"]::before {
+	--task-card-attention-ink: var(--color-status-orange);
+}
+
+.task-card-attention[data-attention="failed"]::before {
+	/* Lift the red just enough to keep the inset bar visible on tinted hover fills. */
+	--task-card-attention-ink: color-mix(in srgb, var(--color-status-red) 94%, var(--color-text-primary));
+}
+
+/* Pastel hover backgrounds need brighter small text than the usual panel ink. */
+:is(.kb-board-card-shell, .kb-compact-task-card) .kb-meta-text {
+	color: color-mix(in srgb, var(--color-text-secondary) 42%, var(--color-text-primary));
+}
+
+/* Intentional, user-approved exception to 4.5:1 for secondary card metadata only. */
+.kb-card-meta {
+	color: var(--color-text-tertiary);
+}
+
+:is(.kb-board-card-shell, .kb-compact-task-card):hover .kb-card-meta {
+	color: var(--color-text-secondary);
+}
+
+/* Small text needs more contrast than the status icons. */
+.kb-task-link-key {
+	color: color-mix(in srgb, var(--color-accent-hover) 48%, var(--color-text-primary));
+}
+
+.kb-task-failure-text {
+	color: var(--color-readable-status-red);
+}
+
+.kb-card-additions {
+	color: color-mix(in srgb, var(--color-status-green) 50%, var(--color-text-primary));
+}
+
+.kb-card-shared {
+	color: var(--color-card-icon);
+}
+
+.kb-board-card-actions:empty {
+	display: none;
+}
+
+.kb-card-status-on-focus {
+	display: none;
+}
+
+.kb-board-card-shell-rich:focus-visible > .kb-card-status-on-focus,
+.kb-compact-task-trigger:focus-visible > .kb-card-status-on-focus {
+	display: block;
+}
+
+/* Keep only the first flex line, so items wrap out of sight in priority order. */
+.kb-board-card-meta {
+	display: flex;
+	flex-wrap: wrap;
+	align-content: flex-start;
+	column-gap: 0.5rem;
+	block-size: 1.25rem;
+	overflow: hidden;
+}
+
+/* A zero-width first item lets even the highest-priority value wrap as a
+   whole when it cannot fit. Its negative margin cancels that first gap. */
+.kb-board-card-meta::before {
+	content: "";
+	flex: none;
+	block-size: 1.25rem;
+	margin-inline-end: -0.5rem;
+}
+
+/* Fixed 8px gap + 20px line. Only an open reply composer can grow the footer. */
+.kb-board-card-footer:not(:has(form)) {
+	block-size: 28px;
+}
+
+/* Fit a 24px target around the footer's 20px line without adding vertical space. */
+.kb-board-card-footer-action {
+	block-size: 24px;
+}
+
+.kb-board-card-footer-action,
+.kb-board-card-footer .kb-board-card-action-reveal {
+	margin-block: -2px;
+}
+
+/* A branchless title has the full first line. The second wraps beside the
+   floated controls as they appear, without measuring or resizing the card. */
+.kb-compact-task-inline-controls {
+	position: relative;
+	float: right;
+	display: flex;
+	align-items: center;
+	max-inline-size: 100%;
+	block-size: 2lh;
+	padding-block-start: calc(2lh - 24px);
+	shape-outside: inset(1lh 0 0 0);
+	pointer-events: none;
+}
+
+.kb-compact-task-inline-controls > * {
+	pointer-events: auto;
+}
+
+/* The rail may exhaust the metadata space, but never displace Reply or the status cluster. */
+[data-board-card-footer] .kb-board-card-action-reveal {
+	flex-shrink: 1;
+	min-inline-size: 0;
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+
+/* The rail yields its width to the metadata when hidden. Its buttons stay
+   in the tab order, and right alignment reveals them without wrapping mid-motion. */
+.kb-board-card-action-reveal {
+	display: flex;
+	flex: none;
+	justify-content: end;
+	inline-size: max-content;
+	interpolate-size: allow-keywords;
+	overflow: clip;
+	overflow-clip-margin: 3px;
+}
+
+/* On very narrow sidebar cards, keep the start of the rail reachable by scrolling. */
+.kb-compact-task-footer .kb-board-card-action-reveal {
+	justify-content: safe end;
+}
+
+.kb-board-card-action-reveal > .kb-board-card-actions {
+	flex: none;
+	flex-wrap: nowrap;
+	max-width: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.kb-board-card-action-reveal {
+		transition: inline-size 150ms ease, opacity 150ms ease;
+	}
+}
+
+@media (hover: hover) {
+	:is(.kb-board-card-shell-rich:not([data-selected="true"]), .kb-board-card-shell-compact, .kb-compact-task-card):not(
+			:hover,
+			:focus-within
+		)
+		.kb-board-card-action-reveal:not(:where(.kb-board-card-shell .kb-classic-card-actions *), :has([data-state="open"])) {
+		inline-size: 0;
+		opacity: 0;
+		pointer-events: none;
+	}
+
+	/* Only a filled, persistent pin means the task is pinned. Keep Restore and Delete stationary. */
+	:is(.kb-board-card-shell, .kb-compact-task-card):not(:hover, :focus-within) .kb-task-pin-action {
+		opacity: 0;
+		pointer-events: none;
+	}
+
+	/* The focusable card reveals Reply before the next Tab can reach it. */
+	.kb-board-card-shell:not(:hover, :focus-within) .kb-board-card-reply-reveal {
+		display: none;
+	}
+
+	/* Reply stays out of the way on mouse hover; keyboard focus still reveals it. */
+	.kb-board-card-shell:not(:focus-visible, :has(:focus-visible)) .kb-board-card-reply-focus-reveal {
+		display: none;
+	}
 }
 
 .kb-empty-state-center {
@@ -45,22 +340,4 @@
 	height: 100%;
 	align-items: center;
 	justify-content: center;
-}
-
-/* -- Navbar blended buttons -- */
-
-.kb-navbar-btn {
-	background-color: var(--color-surface-1) !important;
-}
-
-.kb-navbar-btn:hover {
-	background-color: var(--color-surface-2) !important;
-}
-
-.kb-navbar-btn:active {
-	background-color: var(--color-surface-3) !important;
-}
-
-.kb-navbar-tag {
-	margin-left: 8px;
 }

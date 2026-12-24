@@ -38,6 +38,7 @@ export interface UseGitDiffDataResult {
 	readonly isRefreshing: boolean;
 	readonly changesError: string | null;
 	readonly refresh: () => Promise<void>;
+	readonly retryFile: (path: string) => void;
 	readonly uncommittedChanges: RuntimeWorkdirChangesResponse | null;
 }
 
@@ -116,7 +117,7 @@ export function useGitDiffData(options: UseGitDiffDataOptions): UseGitDiffDataRe
 		[selectedPath, visibleDiffPaths],
 	);
 
-	const { enrichedFiles, fileLoadingState } = useAllFileDiffContent({
+	const { enrichedFiles, fileLoadingState, retryFile } = useAllFileDiffContent({
 		projectId: activeTab === "compare" ? compareProjectId : baseDerivedProjectId,
 		taskId,
 		baseRef,
@@ -154,6 +155,7 @@ export function useGitDiffData(options: UseGitDiffDataOptions): UseGitDiffDataRe
 		isRefreshing: activeQuery.isLoading && activeFiles !== null,
 		changesError: activeQuery.error?.message ?? null,
 		refresh: activeQuery.refresh,
+		retryFile,
 		uncommittedChanges,
 	};
 }

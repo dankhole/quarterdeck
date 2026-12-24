@@ -1,0 +1,229 @@
+import { act, type ComponentProps } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { TaskCreateDialog } from "@/components/task/task-create-dialog";
+import { createTestRuntimeConfigResponse } from "@/test-utils/runtime-config-factory";
+import { createTestProjectStateResponse } from "@/test-utils/task-session-factory";
+import * as importService from "./background-task-creation";
+import { useTaskCreationDestination } from "./use-task-creation-destination";
+
+const f = vi.hoisted(() => ({
+	projects: [
+		{ id: "here", name: "Here" },
+		{ id: "there", name: "There" },
+		{ id: "folder", name: "Folder" },
+	],
+	editor: {
+		isInlineTaskCreateOpen: true,
+		newTaskAgentId: "codex",
+		newTaskCodexOptions: { model: "original-only" },
+		newTaskImages: [],
+		newTaskPrompt: "Write checks",
+		handleCancelCreateTask: vi.fn(),
+	},
+	flush: vi.fn(),
+	read: vi.fn(),
+	config: vi.fn(),
+	openTask: vi.fn(),
+	toast: vi.fn(),
+	failure: vi.fn(),
+}));
+vi.mock("@/providers/project-provider", () => ({
+	useProjectNavigationContext: () => ({ currentProjectId: "here", projects: f.projects }),
+	useProjectSyncContext: () => ({ flushBoardCommands: f.flush }),
+}));
+vi.mock("@/providers/task-editor-provider", () => ({ useTaskEditorContext: () => ({ taskEditor: f.editor }) }));
+vi.mock("@/runtime/project-state-query", () => ({ fetchProjectState: f.read }));
+vi.mock("@/runtime/runtime-config-query", () => ({ fetchRuntimeConfig: f.config }));
+vi.mock("@/components/app-toaster", () => ({ showAppToast: f.toast, notifyError: f.failure }));
+vi.mock("./background-task-creation", async (load) => ({
+	...(await load<typeof importService>()),
+	submitBackgroundTaskCreation: vi.fn(),
+}));
+
+const submit = vi.mocked(importService.submitBackgroundTaskCreation);
+function state(folderOnly = false) {
+	return createTestProjectStateResponse({
+		revision: 37,
+		git: { folderOnly, currentBranch: "work", defaultBranch: "trunk", branches: ["work", "trunk"] },
+	});
+}
+
+describe("New task destination", () => {
+	let root: Root;
+	let props: Partial<ComponentProps<typeof TaskCreateDialog>>;
+	function Harness() {
+		props = useTaskCreationDestination(f.openTask);
+		return null;
+	}
+	const render = () => act(async () => root.render(<Harness />));
+	const select = (id: string) => act(async () => props.projectPicker!.onSelect(id));
+	beforeEach(async () => {
+		vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+		vi.resetAllMocks();
+		f.editor.isInlineTaskCreateOpen = true;
+		f.editor.newTaskPrompt = "Write checks";
+		f.read.mockImplementation(async (id: string) => state(id === "folder"));
+		f.config.mockResolvedValue(
+			createTestRuntimeConfigResponse({ defaultUseWorktree: true, defaultBaseRef: "trunk" }),
+		);
+		f.flush.mockResolvedValue({ ok: true });
+		submit.mockResolvedValue({ taskIds: ["saved"] });
+		root = createRoot(document.createElement("div"));
+		await render();
+	});
+	afterEach(() => {
+		act(() => root.unmount());
+		vi.unstubAllGlobals();
+	});
+
+	it("does not override current-board creation, and drops stale project loads without moving the draft", async () => {
+		expect(props.onCreate).toBeUndefined();
+		expect(f.read).not.toHaveBeenCalled();
+		let finish!: (next: ReturnType<typeof state>) => void;
+		f.read.mockReturnValueOnce(
+			new Promise<ReturnType<typeof state>>((resolve) => {
+				finish = resolve;
+			}),
+		);
+		await select("there");
+		expect(props.submissionDisabled).toBe(true);
+		await select("folder");
+		await act(async () => finish(state()));
+		expect(props).toMatchObject({
+			projectId: "folder",
+			folderOnly: true,
+			useWorktree: false,
+			branchRef: "",
+			submissionDisabled: false,
+		});
+		await act(async () => {
+			await props.onCreate!({ keepDialogOpen: true });
+		});
+		expect(submit).toHaveBeenCalledWith(
+			expect.objectContaining({
+				projectId: "folder",
+				envelope: expect.objectContaining({
+					commands: [expect.objectContaining({ useWorktree: false, prompt: "Write checks" })],
+				}),
+			}),
+		);
+		expect(f.openTask).not.toHaveBeenCalled();
+		expect(f.editor.handleCancelCreateTask).not.toHaveBeenCalled();
+		expect(props.projectId).toBe("folder");
+		await select("here");
+		expect(props.onCreate).toBeUndefined();
+	});
+
+	it.each([false, true])("starts on the chosen project, navigating only on explicit open (%s)", async (open) => {
+		await select("there");
+		expect(props.branchRef).toBe("trunk");
+		await act(async () => {
+			await (open ? props.onCreateStartAndOpen! : props.onCreateAndStart!)();
+		});
+		expect(f.flush).toHaveBeenCalledExactlyOnceWith("there");
+		const prepared = submit.mock.calls[0]![0];
+		if (prepared.kind !== "start") throw new Error("Expected Start");
+		expect(prepared.projectId).toBe("there");
+		expect(prepared.command.task).toMatchObject({ baseRef: "trunk", useWorktree: true });
+		if (open)
+			expect(f.openTask).toHaveBeenCalledExactlyOnceWith({
+				projectId: "there",
+				taskId: prepared.command.task.taskId,
+				taskCreatedAt: prepared.command.task.createdAt,
+			});
+		else expect(f.openTask).not.toHaveBeenCalled();
+		expect(f.editor.handleCancelCreateTask).toHaveBeenCalledOnce();
+	});
+
+	it("blocks duplicate submits and retries only the same failed intent", async () => {
+		await select("there");
+		submit.mockRejectedValueOnce(new importService.BackgroundTaskCreationUnconfirmedError("Not confirmed"));
+		await act(async () => {
+			await Promise.all([props.onCreate!(), props.onCreate!()]);
+		});
+		expect(submit).toHaveBeenCalledOnce();
+		expect(props.projectPicker?.error).toBe("Not confirmed");
+		expect(f.editor.handleCancelCreateTask).not.toHaveBeenCalled();
+		await act(async () => {
+			await props.onCreateAndStart!();
+		});
+		expect(submit).toHaveBeenCalledOnce();
+		await act(async () => {
+			await props.onCreate!();
+		});
+		expect(submit.mock.calls[1]![0]).toBe(submit.mock.calls[0]![0]);
+	});
+
+	it("scopes model choices to the destination instead of carrying an override across catalogs", async () => {
+		await select("there");
+		expect(props.codexOptions).toBeUndefined();
+		act(() => props.onCodexOptionsChange!({ model: "remote-model" }));
+		expect(props.codexOptions?.model).toBe("remote-model");
+		await select("folder");
+		expect(props.codexOptions).toBeUndefined();
+		await act(async () => {
+			await props.onCreateAndStart!();
+		});
+		const submitted = submit.mock.calls[0]![0];
+		if (submitted.kind !== "start") throw new Error("Expected Start");
+		expect(submitted.command.task.codexOptions).toBeUndefined();
+		expect(f.editor.newTaskCodexOptions.model).toBe("original-only");
+	});
+
+	it.each([false, true])(
+		"reports a late outcome without navigating away from a newer workspace (failure=%s)",
+		async (failed) => {
+			await select("there");
+			let finish!: () => void;
+			submit.mockImplementationOnce(
+				() =>
+					new Promise((resolve, reject) => {
+						finish = () =>
+							failed
+								? reject(new importService.BackgroundTaskCreationUnconfirmedError("Unconfirmed"))
+								: resolve({ taskIds: ["saved"] });
+					}),
+			);
+			let result!: ReturnType<NonNullable<typeof props.onCreateStartAndOpen>>;
+			await act(async () => {
+				result = props.onCreateStartAndOpen!();
+			});
+			expect(props.submitting).toBe(true);
+			f.editor.isInlineTaskCreateOpen = false;
+			await render();
+			await act(async () => {
+				finish();
+				await result;
+			});
+			expect(f.openTask).not.toHaveBeenCalled();
+			expect(f.editor.handleCancelCreateTask).not.toHaveBeenCalled();
+			if (failed) {
+				expect(f.failure).toHaveBeenCalledWith("There: Unconfirmed");
+				f.editor.isInlineTaskCreateOpen = true;
+				await render();
+				await select("there");
+				await act(async () => {
+					await props.onCreateAndStart!();
+				});
+				expect(submit.mock.calls[1]![0]).toBe(submit.mock.calls[0]![0]);
+			} else expect(f.toast).toHaveBeenCalledWith(expect.objectContaining({ message: "Started task in There." }));
+		},
+	);
+
+	it("never falls back to the current project when a destination cannot load", async () => {
+		f.config.mockRejectedValueOnce(new Error("Unavailable"));
+		await select("there");
+		expect(props.projectPicker?.error).toBeTruthy();
+		expect(props.submissionDisabled).toBe(true);
+		await act(async () => {
+			await props.onCreate!();
+		});
+		expect(submit).not.toHaveBeenCalled();
+		f.editor.isInlineTaskCreateOpen = false;
+		await render();
+		f.editor.isInlineTaskCreateOpen = true;
+		await render();
+		expect(props.onCreate).toBeUndefined();
+	});
+});

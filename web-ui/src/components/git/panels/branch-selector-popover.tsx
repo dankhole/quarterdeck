@@ -86,6 +86,7 @@ interface BranchSelectorPopoverProps {
 	disableContextMenu?: boolean;
 	groupBranchesByFolder?: boolean;
 	trigger: React.ReactNode;
+	footer?: React.ReactNode;
 }
 
 const getBranchKey = (gitRef: RuntimeGitRef): string => gitRef.name;
@@ -115,6 +116,7 @@ export function BranchSelectorPopover({
 	disableContextMenu,
 	groupBranchesByFolder = false,
 	trigger,
+	footer,
 }: BranchSelectorPopoverProps): React.ReactElement {
 	const {
 		query,
@@ -185,7 +187,7 @@ export function BranchSelectorPopover({
 		: null;
 	const detachedWorktreeHint = detachedWorktreeLabel ? (
 		<Tooltip content={detachedWorktreeTooltip} side="right">
-			<div className="mx-2 mb-1 mt-0.5 flex items-start gap-1.5 rounded-sm bg-surface-2/60 px-2 py-1 text-[11px] leading-snug text-text-tertiary">
+			<div className="mx-2 mb-1 mt-0.5 flex items-start gap-1.5 rounded-sm bg-surface-2/60 px-2 py-1 text-[11px] leading-snug text-text-secondary">
 				<Info size={11} className="mt-0.5 shrink-0 text-text-tertiary" />
 				<span>
 					<span className="font-medium text-text-secondary">{detachedWorktreeLabel}</span>. Independent task
@@ -219,13 +221,13 @@ export function BranchSelectorPopover({
 							value={query}
 							onChange={(e) => setQuery(e.target.value)}
 							placeholder="Filter branches..."
-							className="flex-1 bg-transparent text-xs text-text-primary placeholder:text-text-tertiary outline-none"
+							className="flex-1 bg-transparent text-xs text-text-primary placeholder:text-text-secondary outline-none"
 						/>
 					</div>
 					<div className="max-h-64 overflow-y-auto overscroll-contain py-1">
 						{detachedRef && !query.trim() ? (
 							<>
-								<div className="px-2 py-1 text-[10px] font-semibold text-text-tertiary uppercase tracking-wider">
+								<div className="px-2 py-1 text-[10px] font-semibold text-text-secondary uppercase tracking-wider">
 									Working tree
 								</div>
 								{disableContextMenu ? (
@@ -294,7 +296,7 @@ export function BranchSelectorPopover({
 						) : null}
 						{pinnedLocal.length > 0 ? (
 							<>
-								<div className="px-2 py-1 text-[10px] font-semibold text-text-tertiary uppercase tracking-wider">
+								<div className="px-2 py-1 text-[10px] font-semibold text-text-secondary uppercase tracking-wider">
 									Pinned
 								</div>
 								{pinnedLocal.map((gitRef) => (
@@ -324,7 +326,7 @@ export function BranchSelectorPopover({
 						) : null}
 						{unpinnedLocal.length > 0 ? (
 							<>
-								<div className="px-2 py-1 text-[10px] font-semibold text-text-tertiary uppercase tracking-wider">
+								<div className="px-2 py-1 text-[10px] font-semibold text-text-secondary uppercase tracking-wider">
 									Local
 								</div>
 								{localFolders.rows.map((row) =>
@@ -363,7 +365,7 @@ export function BranchSelectorPopover({
 						) : null}
 						{filteredRemote.length > 0 ? (
 							<>
-								<div className="px-2 py-1 text-[10px] font-semibold text-text-tertiary uppercase tracking-wider mt-1">
+								<div className="px-2 py-1 text-[10px] font-semibold text-text-secondary uppercase tracking-wider mt-1">
 									Remote
 								</div>
 								{remoteFolders.rows.map((row) =>
@@ -396,11 +398,12 @@ export function BranchSelectorPopover({
 							</>
 						) : null}
 						{pinnedLocal.length === 0 && unpinnedLocal.length === 0 && filteredRemote.length === 0 ? (
-							<div className="px-2 py-3 text-xs text-text-tertiary text-center">
+							<div className="px-2 py-3 text-xs text-text-secondary text-center">
 								{branches === null ? "Loading branches..." : "No matching branches"}
 							</div>
 						) : null}
 					</div>
+					{footer && <div className="border-t border-border p-1">{footer}</div>}
 				</RadixPopover.Content>
 			</RadixPopover.Portal>
 		</RadixPopover.Root>
@@ -455,13 +458,13 @@ export const BranchPillTrigger = forwardRef<
 				</Tooltip>
 			) : null}
 			{behind > 0 ? (
-				<span className="inline-flex items-center gap-px shrink-0 text-[10px] text-status-blue">
+				<span className="inline-flex items-center gap-px shrink-0 text-[10px] text-readable-status-blue">
 					<ArrowDown size={10} />
 					{behind}
 				</span>
 			) : null}
 			{ahead > 0 ? (
-				<span className="inline-flex items-center gap-px shrink-0 text-[10px] text-status-green">
+				<span className="inline-flex items-center gap-px shrink-0 text-[10px] text-readable-status-green">
 					<ArrowUp size={10} />
 					{ahead}
 				</span>
@@ -522,6 +525,16 @@ function BranchItem({
 		<button
 			ref={rowRef}
 			type="button"
+			title={gitRef.name}
+			aria-label={[
+				gitRef.name,
+				isCurrent && "current branch",
+				gitRef.behind && `${gitRef.behind} behind`,
+				gitRef.ahead && `${gitRef.ahead} ahead`,
+				isLocked && "in use",
+			]
+				.filter(Boolean)
+				.join(", ")}
 			style={depth > 0 ? { paddingLeft: 8 + depth * 16 } : undefined}
 			onClick={(e) => {
 				if (disableContextMenu) {
@@ -540,9 +553,9 @@ function BranchItem({
 				});
 				rowRef.current?.dispatchEvent(syntheticEvent);
 			}}
-			className="flex items-center gap-1.5 w-full px-2 py-1 text-xs text-left text-text-secondary hover:bg-surface-2 cursor-pointer"
+			className="kb-meta-text flex min-h-[26px] w-full items-center gap-1.5 rounded-[5px] px-2 text-left text-[12.5px] font-normal hover:bg-surface-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-focus cursor-pointer"
 		>
-			<GitBranch size={12} className="shrink-0" />
+			<GitBranch size={14} className="shrink-0 text-file-row-icon" />
 			<Tooltip
 				content={<span className={BRANCH_TOOLTIP_CLASS_NAME}>{gitRef.name}</span>}
 				side="top"
@@ -551,13 +564,13 @@ function BranchItem({
 				<span className="min-w-0 flex-1 truncate">{displayName ?? shortName}</span>
 			</Tooltip>
 			{gitRef.behind && gitRef.behind > 0 ? (
-				<span className="inline-flex items-center gap-px shrink-0 text-[10px] text-status-blue">
+				<span className="inline-flex items-center gap-px shrink-0 text-[10px] text-readable-status-blue">
 					<ArrowDown size={10} />
 					{gitRef.behind}
 				</span>
 			) : null}
 			{gitRef.ahead && gitRef.ahead > 0 ? (
-				<span className="inline-flex items-center gap-px shrink-0 text-[10px] text-status-green">
+				<span className="inline-flex items-center gap-px shrink-0 text-[10px] text-readable-status-green">
 					<ArrowUp size={10} />
 					{gitRef.ahead}
 				</span>
@@ -565,7 +578,7 @@ function BranchItem({
 			{isCurrent ? <Check size={12} className="shrink-0 text-accent" /> : null}
 			{isLocked ? (
 				<Tooltip content={`Checked out by Task: ${worktreeTaskTitle}`} side="right">
-					<span className="text-[10px] text-text-tertiary">in use</span>
+					<span className="kb-meta-text text-[10px]">in use</span>
 				</Tooltip>
 			) : onCheckout ? (
 				<Tooltip content="Checkout this branch" side="right">
@@ -706,13 +719,13 @@ function BranchItem({
 							<ContextMenu.Item
 								className={cn(
 									CONTEXT_MENU_ITEM_CLASS,
-									"text-status-red",
+									"text-readable-status-red",
 									(isCurrent || isLocked) && "opacity-50 cursor-not-allowed",
 								)}
 								disabled={isCurrent || isLocked}
 								onSelect={() => onDeleteBranch(gitRef.name)}
 							>
-								<Trash2 size={14} />
+								<Trash2 size={14} className="text-status-red" />
 								Delete branch
 							</ContextMenu.Item>
 						</>

@@ -195,7 +195,7 @@ describe("completion response retention when the persisted replay wins delivery"
 	it.each(providers)("retains the bounded %s reply without letting the full duplicate extend it", async (provider) => {
 		const { api, store, request } = createHarness(provider);
 		const fullReply = `${latestReply}\n${"More shortcut details. ".repeat(40)}`;
-		const expected = `${fullReply.slice(0, 500)}\u2026`;
+		const expected = `${fullReply.slice(0, 800)}\u2026`;
 		const original = request({ finalMessage: fullReply });
 		await expect(api.ingest(replayRequest(original))).resolves.toEqual({ ok: true });
 		expect(store.getSummary("task-1")?.completedResponses.at(-1)?.text).toBe(expected);

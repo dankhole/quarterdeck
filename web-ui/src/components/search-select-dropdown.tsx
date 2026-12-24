@@ -16,7 +16,13 @@ export interface SearchSelectOption {
 	label: string;
 }
 
-export type RenderOptionAction = (option: SearchSelectOption) => ReactNode;
+interface SearchSelectOptionAction {
+	label: string;
+	tooltip: string;
+	icon: ReactNode;
+	onClick: () => void;
+	alwaysVisible?: boolean;
+}
 
 const getOptionKey = (option: SearchSelectOption): string => option.value;
 const NO_RECOMMENDED_OPTIONS: readonly string[] = [];
@@ -55,7 +61,7 @@ export function SearchSelectDropdown({
 	onPopoverOpenChange,
 	portalContainer,
 	footerAction,
-	renderOptionAction,
+	getOptionAction,
 	renderOptionTooltip,
 	getOptionPath,
 	buttonTooltip,
@@ -92,7 +98,7 @@ export function SearchSelectDropdown({
 		label: string;
 		onClick: () => void;
 	};
-	renderOptionAction?: RenderOptionAction;
+	getOptionAction?: (option: SearchSelectOption) => SearchSelectOptionAction;
 	renderOptionTooltip?: (option: SearchSelectOption) => ReactNode;
 	/** Present canonical paths as folders without changing search labels or selection values. */
 	getOptionPath?: (option: SearchSelectOption) => readonly string[];
@@ -295,7 +301,11 @@ export function SearchSelectDropdown({
 		const match = fuzzyMatchesByValue.get(option.value);
 		const isSelected = showSelectedIndicator && option.value === selectedValue;
 		const isActive = optionIndex === activeOptionIndex;
-		return (
+		const action = getOptionAction?.(option);
+		const activeClass = isActive
+			? "bg-surface-3 text-text-primary"
+			: "text-text-secondary hover:bg-surface-3 hover:text-text-primary";
+		const optionButton = (
 			<button
 				type="button"
 				key={optionKey}
@@ -303,13 +313,11 @@ export function SearchSelectDropdown({
 					optionRefs.current[optionIndex] = node;
 				}}
 				className={cn(
-					"group/option flex w-full items-center gap-2 px-2.5 py-1.5 text-[13px] rounded-md text-left",
-					isActive
-						? "bg-surface-3 text-text-primary"
-						: "text-text-secondary hover:bg-surface-3 hover:text-text-primary",
+					"flex w-full items-center gap-2 px-2.5 py-1.5 text-[13px] rounded-md text-left",
+					action ? "min-w-0 flex-1" : activeClass,
 				)}
 				style={depth > 0 ? { paddingLeft: 10 + depth * 16 } : undefined}
-				onMouseEnter={() => setActiveRowKey(optionKey)}
+				onMouseEnter={action ? undefined : () => setActiveRowKey(optionKey)}
 				onClick={() => {
 					onSelect(option.value);
 					handleOpenChange(false);
@@ -320,20 +328,37 @@ export function SearchSelectDropdown({
 						{renderFuzzyHighlightedText(label, match?.positions, MATCHED_TEXT_STYLE)}
 					</span>
 				</Tooltip>
-				{renderOptionAction ? (
-					<span
-						className="shrink-0"
-						onClick={(e) => {
-							e.stopPropagation();
-							e.preventDefault();
-						}}
-						onMouseDown={(e) => e.stopPropagation()}
-					>
-						{renderOptionAction(option)}
-					</span>
-				) : null}
 				{isSelected ? <Check size={14} className="shrink-0 text-text-secondary" /> : null}
 			</button>
+		);
+		if (!action) return optionButton;
+
+		return (
+			<div
+				key={optionKey}
+				className={cn(
+					"group/option flex items-center rounded-md focus-within:bg-surface-3 focus-within:text-text-primary",
+					activeClass,
+				)}
+				onMouseEnter={() => setActiveRowKey(optionKey)}
+			>
+				{optionButton}
+				<Tooltip content={action.tooltip} side="right">
+					<button
+						type="button"
+						aria-label={action.label}
+						onClick={action.onClick}
+						className={cn(
+							"mr-2.5 size-5 shrink-0 cursor-pointer items-center justify-center rounded text-card-icon hover:text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus",
+							isActive || action.alwaysVisible
+								? "flex"
+								: "hidden group-hover/option:flex group-focus-within/option:flex",
+						)}
+					>
+						{action.icon}
+					</button>
+				</Tooltip>
+			</div>
 		);
 	};
 
@@ -375,7 +400,7 @@ export function SearchSelectDropdown({
 						<input
 							ref={inputRef}
 							name={id ? `${id}-search` : "search-select-query"}
-							className="h-7 w-full rounded-md border border-border bg-surface-2 px-2 text-xs text-text-primary placeholder:text-text-tertiary focus:border-border-focus focus:outline-none"
+							className="h-7 w-full rounded-md border border-border bg-surface-2 px-2 text-xs text-text-primary kb-meta-placeholder focus:border-border-focus focus:outline-none"
 							placeholder={placeholder}
 							value={query}
 							onChange={(event) => {
@@ -387,11 +412,11 @@ export function SearchSelectDropdown({
 					</div>
 					<div ref={menuRef} className="max-h-[250px] overflow-y-auto overscroll-contain p-1" style={menuStyle}>
 						{filteredItems.length === 0 ? (
-							<div className="px-2.5 py-1.5 text-[13px] text-text-tertiary">{noResultsText}</div>
+							<div className="px-2.5 py-1.5 text-[13px] kb-meta-text">{noResultsText}</div>
 						) : (
 							<>
 								{showRecommendedSection && recommendedItems.length > 0 ? (
-									<div className="px-2.5 py-1.5 text-[11px] font-medium uppercase tracking-[0.02em] text-text-tertiary">
+									<div className="px-2.5 py-1.5 text-[11px] font-medium uppercase tracking-[0.02em] kb-meta-text">
 										{recommendedHeading}
 									</div>
 								) : null}
@@ -442,7 +467,7 @@ export function SearchSelectDropdown({
 								{showRecommendedSection && recommendedItems.length > 0 && otherItems.length > 0 ? (
 									<>
 										<div className="my-1 border-t border-border" />
-										<div className="px-2.5 py-1.5 text-[11px] font-medium uppercase tracking-[0.02em] text-text-tertiary">
+										<div className="px-2.5 py-1.5 text-[11px] font-medium uppercase tracking-[0.02em] kb-meta-text">
 											All models
 										</div>
 									</>

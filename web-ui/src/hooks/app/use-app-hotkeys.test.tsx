@@ -4,6 +4,7 @@ import { useHotkeys } from "react-hotkeys-hook";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useAppHotkeys } from "@/hooks/app/use-app-hotkeys";
+import { isMacPlatform } from "@/utils/platform";
 
 vi.mock("react-hotkeys-hook", () => ({
 	useHotkeys: vi.fn(),
@@ -11,8 +12,13 @@ vi.mock("react-hotkeys-hook", () => ({
 
 const mockUseHotkeys = vi.mocked(useHotkeys);
 
-function HookHarness(props: Parameters<typeof useAppHotkeys>[0]): null {
-	useAppHotkeys(props);
+function HookHarness({
+	handleNextWaitingAgent = () => {},
+	...props
+}: Omit<Parameters<typeof useAppHotkeys>[0], "handleNextWaitingAgent"> & {
+	handleNextWaitingAgent?: () => void;
+}): null {
+	useAppHotkeys({ ...props, handleNextWaitingAgent });
 	return null;
 }
 
@@ -115,6 +121,43 @@ describe("useAppHotkeys", () => {
 		expect(dispatchCreateTaskShortcut().defaultPrevented).toBe(false);
 		expect(handleOpenCreateTask).not.toHaveBeenCalled();
 	});
+
+	it.each(["no-project", "unavailable", "offline", "onboarding", "frozen"])(
+		"admits Next Waiting Agent independent of project availability, unless %s blocks the app",
+		async (reason) => {
+			const handleNextWaitingAgent = vi.fn();
+			await act(async () =>
+				root.render(
+					<HookHarness
+						selectedCard={null}
+						canUseCreateTaskShortcut={false}
+						canUseProjectActions={reason !== "unavailable"}
+						currentProjectId={reason === "no-project" ? null : "project"}
+						runtimeConnected={reason !== "offline"}
+						onboarding={reason === "onboarding"}
+						frozen={reason === "frozen"}
+						handleNextWaitingAgent={handleNextWaitingAgent}
+						handleOpenCreateTask={() => {}}
+						handleToggleFileFinder={() => {}}
+						handleToggleTextSearch={() => {}}
+					/>,
+				),
+			);
+			const event = new KeyboardEvent("keydown", {
+				key: "J",
+				code: "KeyJ",
+				shiftKey: true,
+				metaKey: isMacPlatform,
+				ctrlKey: !isMacPlatform,
+				bubbles: true,
+				cancelable: true,
+			});
+			act(() => container.dispatchEvent(event));
+			const expected = reason === "no-project" || reason === "unavailable";
+			expect(event.defaultPrevented).toBe(expected);
+			expect(handleNextWaitingAgent).toHaveBeenCalledTimes(Number(expected));
+		},
+	);
 
 	it.each(["unavailable", "offline", "onboarding"])("blocks project keyboard actions while %s", async (reason) => {
 		const projectAction = vi.fn();

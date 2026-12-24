@@ -38,9 +38,18 @@ describe("settings navigation", () => {
 			"Git branches",
 			"Code navigation",
 			"Prompt shortcuts",
+			"Work",
 		]);
-		expect(groups[1]?.categories.map((category) => category.id)).toEqual(["task-creation", "shortcuts"]);
-		expect(getSettingsNavigationGroups("Atlas")[2]?.categories[0]?.id).toBe("runtime-environment");
+		expect(groups[1]?.categories.map((category) => category.id)).toEqual([
+			"task-creation",
+			"shortcuts",
+			"integrations",
+		]);
+		expect(groups[2]?.categories.map((category) => category.title)).toEqual([
+			"Appearance",
+			"Runtime environment",
+			"Remote companion",
+		]);
 	});
 
 	it("uses the identity-matched registry entry rather than the first or current board project", () => {

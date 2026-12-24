@@ -23,7 +23,7 @@ export function finalizeLocalAppSignature(appPath, hasPackagerSignature, runComm
 export function verifyAppSignature(appPath, runCommand = run) {
 	// This fixed read-only invocation accepts no signing credentials. Preserve its
 	// nested-path failure diagnostics without exposing stderr from arbitrary tools.
-	runCommand("/usr/bin/codesign", ["--verify", "--deep", "--strict", "--verbose=2", appPath], {
+	runCommand("/usr/bin/codesign", ["--verify", "--deep", "--strict", appPath], {
 		stdio: ["ignore", "ignore", "inherit"],
 	});
 }

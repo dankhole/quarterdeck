@@ -153,6 +153,12 @@ afterEach(() => {
 });
 
 describe("callClaude", () => {
+	it("returns no response for blank result text even in raw mode", async () => {
+		const executor = createExecutor({ stdout: jsonResult(" \n\t") });
+
+		await expect(callClaude({ ...OPTIONS, preserveRawResponse: true }, executor)).resolves.toBeNull();
+	});
+
 	it("returns the sanitized final Claude result", async () => {
 		const executor = createExecutor({ stdout: jsonResult("Title: Reliable Task Titles") });
 

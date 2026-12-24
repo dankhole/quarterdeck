@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -28,10 +28,11 @@ afterEach(async () => {
 	await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
-async function fixture(version: string = RECOMMENDED_PI_VERSION) {
+async function fixture(version: string = RECOMMENDED_PI_VERSION, managed = false) {
 	const root = await mkdtemp(join(tmpdir(), "quarterdeck-pi-discovery-"));
 	roots.push(root);
-	const packageDir = join(root, "prefix", "node_modules", "@earendil-works", "pi-coding-agent");
+	const prefix = managed ? join(root, "install", "releases", version) : join(root, "prefix");
+	const packageDir = join(prefix, "node_modules", "@earendil-works", "pi-coding-agent");
 	const cwd = join(root, "project");
 	const agentDir = join(root, "profile");
 	const binary = join(packageDir, "dist", "bundle", "cli.js");
@@ -67,8 +68,13 @@ export class SettingsManager {
     for (const scope of ["global", "project"]) storage.withLock(scope, content => {
       snapshots[scope] = content ? JSON.parse(content.replace(/^\\uFEFF/, "")) : {};
     });
+    const settings = { ...snapshots.global, ...snapshots.project };
     return {
-      getEnabledModels: () => ({ ...snapshots.global, ...snapshots.project }).enabledModels,
+      getEnabledModels: () => settings.enabledModels,
+      getDefaultProvider: () => settings.defaultProvider,
+      getDefaultModel: () => settings.defaultModel,
+      getDefaultThinkingLevel: () => settings.defaultThinkingLevel,
+      getModelThinkingLevel: (provider, id) => settings.modelThinkingLevels?.[provider + '/' + id],
       drainErrors: () => [],
     };
   }
@@ -104,8 +110,11 @@ export class ModelRuntime {
     });
     const models = custom?.models ?? cached?.models ?? ${JSON.stringify(available)};
     options.signal.throwIfAborted();
+    const available = models.filter(model => !model.requires || model.requires === options.credentials.data.token);
     return {
-      getAvailableSnapshot: () => models.filter(model => !model.requires || model.requires === options.credentials.data.token),
+      getAvailableSnapshot: () => available,
+      getModel: (provider, id) => models.find(model => model.provider === provider && model.id === id),
+      hasConfiguredAuth: provider => available.some(model => model.provider === provider),
       getError: () => process.env.TEST_PI_RUNTIME_ERROR,
     };
   }
@@ -120,18 +129,55 @@ export class ModelRuntime {
 export function resolveModelScopeFromModels(patterns, available) {
   if (JSON.stringify(patterns) !== ${JSON.stringify(JSON.stringify(patterns))}) throw new Error("Patterns changed");
   return {
-    scopedModels: ${JSON.stringify(indices)}.map(i => ({ model: available[i], thinkingLevel: "high" })),
+    scopedModels: ${JSON.stringify(indices)}.map((i, n) => ({ model: available[i], thinkingLevel: patterns[n]?.split(':').at(-1) === 'high' ? 'high' : undefined })),
     diagnostics: [{ message: "private-pattern", pattern: "private-pattern" }],
   };
+}
+export async function findInitialModel({ scopedModels, isContinuing, defaultProvider, defaultModelId, modelRuntime }) {
+  if (scopedModels.length || isContinuing) throw new Error("Wrong lookup path");
+  const saved = modelRuntime.getModel(defaultProvider, defaultModelId);
+  const available = modelRuntime.getAvailableSnapshot();
+  const model = saved && modelRuntime.hasConfiguredAuth(saved.provider)
+    ? saved : available.find(model => model.provider === 'alpha' && model.id === 'second') ?? available[0];
+  return { model, thinkingLevel: 'minimal', fallbackMessage: 'private-fallback-detail' };
 }
 `,
 		);
 	};
 	await scope([]);
-	return { root, packageDir, cwd, agentDir, binary, put, scope };
+	return { root, prefix, packageDir, cwd, agentDir, binary, put, scope };
+}
+
+async function managedFixture(version: string = RECOMMENDED_PI_VERSION) {
+	const f = await fixture(version, true);
+	const launcher = join(f.root, "bin", "pi");
+	const pointer = join(f.root, "install", "current-version");
+	const releaseBin = join(f.prefix, "node_modules", ".bin", "pi");
+	await f.put(launcher, await readFile(new URL("../../fixtures/pi/managed-launcher.sh", import.meta.url), "utf8"));
+	await chmod(launcher, 0o755);
+	await f.put(pointer, `${version}\n`);
+	await mkdir(dirname(releaseBin));
+	await symlink("../@earendil-works/pi-coding-agent/dist/bundle/cli.js", releaseBin);
+	return { ...f, launcher, pointer, releaseBin };
 }
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
+
+async function enableThinkingSdk(f: Fixture) {
+	const sdk = join(f.packageDir, "node_modules/@earendil-works/pi-ai");
+	await f.put(join(sdk, "package.json"), JSON.stringify({ type: "module" }));
+	await f.put(join(f.packageDir, "dist/core/defaults.js"), "export const DEFAULT_THINKING_LEVEL = 'medium';");
+	await f.put(
+		join(sdk, "dist/models.js"),
+		`const ordered = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+export const modelsAreEqual = (a, b) => a.provider === b.provider && a.id === b.id;
+export const getSupportedThinkingLevels = model => ({ first: ['off', 'low', 'medium'], second: ['low', 'medium', 'high'] })[model.id] ?? ['off'];
+export function clampThinkingLevel(model, requested) {
+  const levels = getSupportedThinkingLevels(model);
+  return levels.find(level => ordered.indexOf(level) >= ordered.indexOf(requested)) ?? levels.at(-1);
+}`,
+	);
+}
 
 function fixtureEnv(f: Fixture, extraEnv: NodeJS.ProcessEnv = {}) {
 	return {
@@ -208,7 +254,10 @@ describe("installed Pi metadata discovery", () => {
 		try {
 			await expectLine({ ready: true });
 			child.stdin.write("refresh\n");
-			await expectLine({ models: available.map(({ provider, id }) => ({ provider, id })) });
+			await expectLine({
+				models: available.map(({ provider, id }) => ({ provider, id })),
+				defaultModel: { provider: "alpha", id: "second" },
+			});
 			await f.put(projectSettings, "private-invalid-json");
 			child.stdin.write("refresh\n");
 			await expectLine({ error: "settings" });
@@ -218,11 +267,13 @@ describe("installed Pi metadata discovery", () => {
 				JSON.stringify({ models: [{ provider: "alpha", id: "new", requires: "new-auth" }, ...available] }),
 			);
 			child.stdin.write("refresh\n");
-			await expectLine({ models: [{ provider: "alpha", id: "first" }] });
+			const first = { provider: "alpha", id: "first" };
+			await expectLine({ models: [first], defaultModel: first });
 			await f.put(join(f.agentDir, "auth.json"), '{"secret":"private-credential","token":"new-auth"}');
 			child.stdin.end("refresh\nrefresh\n");
-			await expectLine({ models: [{ provider: "alpha", id: "new" }] });
-			await expectLine({ models: [{ provider: "alpha", id: "new" }] });
+			const next = { provider: "alpha", id: "new" };
+			await expectLine({ models: [next], defaultModel: next });
+			await expectLine({ models: [next], defaultModel: next });
 			expect(await finished).toEqual([0, null]);
 			expect(stderr).toBe("");
 		} finally {
@@ -263,7 +314,7 @@ describe("installed Pi metadata discovery", () => {
 		});
 		await expect(preparePiModelDiscovery(f.binary, f.cwd)).rejects.toMatchObject({ reason: "launch" });
 	});
-	it("uses static imports from the selected installation and emits identities only without writes", async () => {
+	it("keeps the catalog read-only and usable when the installed SDK has no thinking metadata", async () => {
 		const f = await fixture();
 		await f.put(
 			join(f.agentDir, "settings.json"),
@@ -274,10 +325,155 @@ describe("installed Pi metadata discovery", () => {
 		const result = await run(f);
 		expect(result).toEqual({
 			code: 0,
-			stdout: JSON.stringify({ models: available.map(({ provider, id }) => ({ provider, id })) }),
+			stdout: JSON.stringify({
+				models: available.map(({ provider, id }) => ({ provider, id })),
+				defaultModel: { provider: "alpha", id: "second" },
+			}),
 			stderr: "",
 		});
 		expect(await snapshot(f.root)).toEqual(before);
+	});
+
+	it("uses the selected SDK’s per-model capabilities and isolates missing or invalid metadata", async () => {
+		const f = await fixture();
+		const moduleName = "node_modules/@earendil-works/pi-ai";
+		const sdk = join(f.packageDir, moduleName);
+		const taskSdk = join(f.cwd, moduleName);
+		const manifest = JSON.stringify({ type: "module", exports: { "./models": { import: "./dist/models.js" } } });
+		for (const dir of [sdk, taskSdk]) await f.put(join(dir, "package.json"), manifest);
+		await f.put(join(taskSdk, "dist/models.js"), "export const getSupportedThinkingLevels = () => ['max'];");
+		await f.put(
+			join(sdk, "dist/models.js"),
+			`export function getSupportedThinkingLevels(model) {
+  if (model.name === "Friendly First" && model.headers.secret === "private-key") return ["low", "xhigh"];
+  if (model.name === "Qwen") return ["off", "private-model-detail"];
+  throw new Error("private-provider-detail");
+}`,
+		);
+		const result = await run(f);
+		expect(result).toEqual({
+			code: 0,
+			stdout: JSON.stringify({
+				models: [
+					{ provider: "alpha", id: "first", thinkingLevels: ["low", "xhigh"] },
+					{ provider: "alpha", id: "second" },
+					{ provider: "local", id: "qwen:7b" },
+				],
+				defaultModel: { provider: "alpha", id: "second" },
+			}),
+			stderr: "",
+		});
+	});
+
+	it.each([
+		["alpha", "first", "first", "medium"],
+		["local", "qwen:7b", "second", "high"],
+	])(
+		"uses fresh scoped defaults with saved model %s/%s",
+		async (savedProvider, savedId, expectedId, expectedThinking) => {
+			const f = await fixture();
+			await enableThinkingSdk(f);
+			const enabledModels = ["alpha/second:high", "alpha/first:high"];
+			await f.scope(enabledModels);
+			await f.put(
+				join(f.agentDir, "settings.json"),
+				JSON.stringify({
+					enabledModels,
+					defaultProvider: savedProvider,
+					defaultModel: savedId,
+					defaultThinkingLevel: "low",
+					modelThinkingLevels: { "alpha/first": "off" },
+				}),
+			);
+			expect(JSON.parse((await run(f)).stdout)).toEqual({
+				models: [
+					{
+						provider: "alpha",
+						id: "second",
+						thinkingLevels: ["low", "medium", "high"],
+						defaultThinkingLevel: "low",
+					},
+					{
+						provider: "alpha",
+						id: "first",
+						thinkingLevels: ["off", "low", "medium"],
+						defaultThinkingLevel: "off",
+					},
+				],
+				defaultModel: { provider: "alpha", id: expectedId },
+				defaultThinkingLevel: expectedThinking,
+			});
+		},
+	);
+
+	it("uses explicit-model thinking rules for an inherited model with no scope suffix", async () => {
+		const f = await fixture();
+		await enableThinkingSdk(f);
+		await f.scope(["alpha/first"], [0]);
+		await f.put(
+			join(f.agentDir, "settings.json"),
+			JSON.stringify({ enabledModels: ["alpha/first"], modelThinkingLevels: { "alpha/first": "off" } }),
+		);
+		expect(JSON.parse((await run(f)).stdout)).toEqual({
+			models: [
+				{ provider: "alpha", id: "first", thinkingLevels: ["off", "low", "medium"], defaultThinkingLevel: "off" },
+			],
+			defaultModel: { provider: "alpha", id: "first" },
+			defaultThinkingLevel: "off",
+		});
+	});
+
+	it("uses native unscoped model fallback, but resolves thinking from the selected model and project settings", async () => {
+		const f = await fixture();
+		await enableThinkingSdk(f);
+		await f.put(
+			join(f.agentDir, "models.json"),
+			JSON.stringify({ models: [...available, { provider: "locked", id: "unavailable", requires: "missing" }] }),
+		);
+		await f.put(
+			join(f.agentDir, "settings.json"),
+			JSON.stringify({ defaultProvider: "locked", defaultModel: "unavailable", defaultThinkingLevel: "low" }),
+		);
+		await f.put(join(f.cwd, ".pi/settings.json"), JSON.stringify({ defaultThinkingLevel: "max" }));
+		expect(JSON.parse((await run(f)).stdout)).toEqual({
+			models: [
+				{
+					provider: "alpha",
+					id: "first",
+					thinkingLevels: ["off", "low", "medium"],
+					defaultThinkingLevel: "medium",
+				},
+				{
+					provider: "alpha",
+					id: "second",
+					thinkingLevels: ["low", "medium", "high"],
+					defaultThinkingLevel: "high",
+				},
+				{ provider: "local", id: "qwen:7b", thinkingLevels: ["off"], defaultThinkingLevel: "off" },
+			],
+			defaultModel: { provider: "alpha", id: "second" },
+			defaultThinkingLevel: "high",
+		});
+	});
+
+	it("honors an available saved unscoped model and the Pi SDK built-in thinking default", async () => {
+		const f = await fixture();
+		await enableThinkingSdk(f);
+		await f.put(
+			join(f.agentDir, "settings.json"),
+			JSON.stringify({ defaultProvider: "alpha", defaultModel: "first" }),
+		);
+		expect(JSON.parse((await run(f)).stdout)).toMatchObject({
+			defaultModel: { provider: "alpha", id: "first" },
+			defaultThinkingLevel: "medium",
+		});
+	});
+
+	it("omits defaults when Pi finds no available model", async () => {
+		const f = await fixture();
+		await enableThinkingSdk(f);
+		await f.put(join(f.agentDir, "models.json"), '{"models":[]}');
+		expect(JSON.parse((await run(f)).stdout)).toEqual({ models: [] });
 	});
 
 	it("forwards glob, suffix, literal-colon, bracket and fuzzy-name patterns unchanged, preserving native order", async () => {
@@ -292,6 +488,7 @@ describe("installed Pi metadata discovery", () => {
 				{ provider: "alpha", id: "second" },
 				{ provider: "alpha", id: "first" },
 			],
+			defaultModel: { provider: "alpha", id: "second" },
 		});
 		expect(result.stderr).toBe("");
 	});
@@ -301,7 +498,8 @@ describe("installed Pi metadata discovery", () => {
 		await f.put(join(f.agentDir, "settings.json"), JSON.stringify({ enabledModels: ["global"] }));
 		await f.put(join(f.cwd, ".pi/settings.json"), JSON.stringify({ enabledModels: ["project"] }));
 		await f.scope(["project"], [2]);
-		expect(JSON.parse((await run(f)).stdout)).toEqual({ models: [{ provider: "local", id: "qwen:7b" }] });
+		const model = { provider: "local", id: "qwen:7b" };
+		expect(JSON.parse((await run(f)).stdout)).toEqual({ models: [model], defaultModel: model });
 	});
 
 	it.each([undefined, "", "{}", '{"enabledModels":[]}'])(
@@ -326,7 +524,10 @@ describe("installed Pi metadata discovery", () => {
 		const f = await fixture();
 		await f.put(join(f.agentDir, "settings.json"), '{"enabledModels":["absent"]}');
 		await f.scope(["absent"], []);
-		expect(await run(f)).toEqual({ code: 0, stdout: '{"models":[]}', stderr: "" });
+		expect(JSON.parse((await run(f)).stdout)).toEqual({
+			models: [],
+			defaultModel: { provider: "alpha", id: "second" },
+		});
 	});
 
 	it("restores cached catalogs through a BOM-tolerant read-only store", async () => {
@@ -336,7 +537,8 @@ describe("installed Pi metadata discovery", () => {
 			`\uFEFF${JSON.stringify({ alpha: { models: [available[2]] } })}`,
 		);
 		const before = await snapshot(f.root);
-		expect(JSON.parse((await run(f)).stdout)).toEqual({ models: [{ provider: "local", id: "qwen:7b" }] });
+		const model = { provider: "local", id: "qwen:7b" };
+		expect(JSON.parse((await run(f)).stdout)).toEqual({ models: [model], defaultModel: model });
 		expect(await snapshot(f.root)).toEqual(before);
 	});
 
@@ -373,6 +575,72 @@ describe("installed Pi metadata discovery", () => {
 			expect((await run(f, "pi")).code).toBe(0);
 		},
 	);
+
+	describe.skipIf(process.platform === "win32")("POSIX managed Pi launcher", () => {
+		it("loads models from the active release through the PATH launcher symlink", async () => {
+			const f = await managedFixture();
+			const pathDir = join(f.root, "path bin");
+			await mkdir(pathDir);
+			await symlink("../bin/pi", join(pathDir, "pi"));
+			vi.stubEnv("PATH", `${pathDir}${delimiter}${process.env.PATH ?? ""}`);
+			expect(await run(f, "pi")).toEqual({
+				code: 0,
+				stdout: JSON.stringify({
+					models: available.map(({ provider, id }) => ({ provider, id })),
+					defaultModel: { provider: "alpha", id: "second" },
+				}),
+				stderr: "",
+			});
+		});
+
+		it("changes the helper identity when Pi switches releases", async () => {
+			const [firstVersion, nextVersion] = SUPPORTED_PI_VERSIONS;
+			const f = await managedFixture(firstVersion);
+			const first = await preparePiModelDiscovery(f.launcher, f.cwd);
+			const next = await managedFixture(nextVersion);
+			await rename(next.prefix, join(f.root, "install", "releases", nextVersion));
+			await f.put(f.pointer, `${nextVersion}\n`);
+			const second = await preparePiModelDiscovery(f.launcher, f.cwd);
+			expect(second.installationKey).not.toBe(first.installationKey);
+			expect(second.args[2]).toContain(`/releases/${nextVersion}/node_modules/`);
+		});
+
+		it.each(["../1.9.0\n", "..\n", "1.9.0", "\n"])("rejects an invalid release pointer: %j", async (value) => {
+			const f = await managedFixture();
+			await f.put(f.pointer, value);
+			await expect(preparePiModelDiscovery(f.launcher, f.cwd)).rejects.toMatchObject({ reason: "installation" });
+		});
+
+		it("rejects a release executable that points at a different package", async () => {
+			const f = await managedFixture();
+			const other = await fixture();
+			await rm(f.releaseBin);
+			await symlink(other.binary, f.releaseBin);
+			await expect(preparePiModelDiscovery(f.launcher, f.cwd)).rejects.toMatchObject({ reason: "installation" });
+		});
+
+		it("rejects a changed launcher even when its size and release layout match", async () => {
+			const f = await managedFixture();
+			await f.put(f.launcher, (await readFile(f.launcher, "utf8")).replace("readlink", "anything"));
+			await expect(preparePiModelDiscovery(f.launcher, f.cwd)).rejects.toMatchObject({ reason: "installation" });
+		});
+
+		it("rejects a managed release whose manifest disagrees with the pointer", async () => {
+			const [firstVersion, nextVersion] = SUPPORTED_PI_VERSIONS;
+			const f = await managedFixture(firstVersion);
+			const manifest = join(f.packageDir, "package.json");
+			await f.put(
+				manifest,
+				JSON.stringify({ ...JSON.parse(await readFile(manifest, "utf8")), version: nextVersion }),
+			);
+			await expect(preparePiModelDiscovery(f.launcher, f.cwd)).rejects.toMatchObject({ reason: "installation" });
+		});
+
+		it("rejects a managed release outside the supported version allowlist", async () => {
+			const f = await managedFixture("999.0.0");
+			await expect(preparePiModelDiscovery(f.launcher, f.cwd)).rejects.toMatchObject({ reason: "version" });
+		});
+	});
 
 	it("recognizes a standard Windows npm shim without executing it", async () => {
 		const f = await fixture();

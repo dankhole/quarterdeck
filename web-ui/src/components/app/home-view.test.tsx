@@ -1,11 +1,15 @@
-import { act, type ReactNode } from "react";
+import { act, type ComponentProps, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { HomeView } from "@/components/app/home-view";
+import { HomeView as HomeViewSurface } from "@/components/app/home-view";
 import { BoardReplyDrafts } from "@/state/board-reply-drafts";
 
 const mocks = vi.hoisted(() => ({
-	mainView: "home",
+	mainView: "board",
+	sidebar: null as string | null,
+	openGitHistory: vi.fn(),
+	gitView: vi.fn(),
+	hasNoProjects: false,
 	requestLocate: vi.fn(),
 	checkAvailability: vi.fn(),
 	pendingProjectId: null as string | null,
@@ -26,7 +30,7 @@ vi.mock("@/providers/project-provider", () => ({
 			reason: "missing",
 		},
 		isRuntimeDisconnected: mocks.isRuntimeDisconnected,
-		hasNoProjects: false,
+		hasNoProjects: mocks.hasNoProjects,
 	}),
 	useProjectSyncContext: () => ({
 		boardProjectId: mocks.boardProjectId,
@@ -58,7 +62,12 @@ vi.mock("@/providers/terminal-provider", () => ({
 	}),
 }));
 vi.mock("@/providers/surface-navigation-provider", () => ({
-	useSurfaceNavigationContext: () => ({ mainView: mocks.mainView, setActiveFileSearchScope: () => {} }),
+	useSurfaceNavigationContext: () => ({
+		mainView: mocks.mainView,
+		sidebar: mocks.sidebar,
+		openGitHistory: mocks.openGitHistory,
+		setActiveFileSearchScope: () => {},
+	}),
 }));
 vi.mock("@/components/app/top-bar", () => ({ GitBranchStatusControl: () => null }));
 vi.mock("@/components/board", () => ({
@@ -69,7 +78,10 @@ vi.mock("@/components/board", () => ({
 vi.mock("@/components/git", () => ({
 	ConflictBanner: () => <div>Conflict banner</div>,
 	FilesView: () => <div>Live files</div>,
-	GitView: () => <div>Live Git</div>,
+	GitView: (props: object) => {
+		mocks.gitView(props);
+		return <div>Live Git</div>;
+	},
 	GitHistoryView: () => <div>Git history</div>,
 }));
 vi.mock("@/components/git/panels", () => ({
@@ -87,11 +99,19 @@ vi.mock("@/resize/resizable-bottom-pane", () => ({
 	ResizableBottomPane: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 
-describe("HomeView unavailable project", () => {
+function HomeView(props: Omit<ComponentProps<typeof HomeViewSurface>, "onSelectTask">) {
+	return <HomeViewSurface {...props} onSelectTask={() => {}} />;
+}
+
+describe("HomeView", () => {
 	let container: HTMLDivElement;
 	let root: Root;
 	beforeEach(() => {
 		(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+		mocks.mainView = "board";
+		mocks.sidebar = null;
+		mocks.gitView.mockClear();
+		mocks.hasNoProjects = false;
 		mocks.pendingProjectId = null;
 		mocks.boardProjectId = "saved-project";
 		mocks.isRuntimeDisconnected = false;
@@ -108,7 +128,7 @@ describe("HomeView unavailable project", () => {
 		container.remove();
 	});
 
-	it.each(["files", "git", "home"])(
+	it.each(["files", "git", "board"])(
 		"shows the preserved board from %s and offers recovery actions",
 		async (mainView) => {
 			mocks.mainView = mainView;
@@ -139,9 +159,49 @@ describe("HomeView unavailable project", () => {
 		},
 	);
 
+	it("shows the Add Project action on the default Board when there are no projects", async () => {
+		mocks.hasNoProjects = true;
+		mocks.isProjectUnavailable = false;
+		await act(async () =>
+			root.render(
+				<HomeView
+					topBar={null}
+					shouldShowProjectLoadingState={false}
+					editingTaskId={null}
+					inlineTaskEditor={undefined}
+					handleOpenEditTask={() => {}}
+					homeGitSummary={null}
+				/>,
+			),
+		);
+		expect(container.textContent).toContain("No projects yet");
+		expect(container.querySelector("button")?.textContent).toBe("Add Project");
+	});
+
+	it("passes the open Commit panel and named History action to Home Git", async () => {
+		mocks.isProjectUnavailable = false;
+		mocks.mainView = "git";
+		mocks.sidebar = "commit";
+		await act(async () =>
+			root.render(
+				<HomeView
+					topBar={null}
+					shouldShowProjectLoadingState={false}
+					editingTaskId={null}
+					inlineTaskEditor={undefined}
+					handleOpenEditTask={() => {}}
+					homeGitSummary={null}
+				/>,
+			),
+		);
+		expect(mocks.gitView).toHaveBeenCalledWith(
+			expect.objectContaining({ commitPanelOpen: true, onOpenHistory: mocks.openGitHistory }),
+		);
+	});
+
 	it("forwards separate hide, terminate and restart actions to the home shell", async () => {
 		mocks.isProjectUnavailable = false;
-		mocks.mainView = "home";
+		mocks.mainView = "board";
 		await act(async () => {
 			root.render(
 				<HomeView

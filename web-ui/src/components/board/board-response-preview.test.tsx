@@ -59,29 +59,23 @@ describe("BoardResponsePreview", () => {
 		expect(preview.classList.contains("kb-markdown-rendered")).toBe(false);
 	});
 
-	it("keeps list markers and blocks compact within one six-line hard height bound", async () => {
+	it("keeps list markers and blocks compact under the shared responsive preview clamp", async () => {
 		const preview = await render(
 			"# Heading\n\nParagraph\n\n- One\n\n- Two\n  - Nested\n\n> Quote\n\n```\ncode\n```\n\nLast paragraph",
 		);
 
 		// jsdom cannot measure layout. These assert the CSS contract; browser
 		// validation must check the actual clipping across these nested blocks.
-		for (const className of [
-			"max-h-[108px]",
-			"min-w-0",
-			"overflow-hidden",
-			"text-[12px]",
-			"leading-[18px]",
-			"[overflow-wrap:anywhere]",
-		]) {
+		for (const className of ["min-w-0", "text-[13px]", "leading-[1.55]", "wrap-anywhere"]) {
 			expect(preview.classList.contains(className)).toBe(true);
 		}
 		expect(preview.querySelector("ul")?.classList.contains("list-disc")).toBe(true);
-		expect(preview.querySelector("ul")?.classList.contains("pl-4")).toBe(true);
-		for (const element of preview.querySelectorAll("p, h1, ul, li, blockquote, pre")) {
+		expect(preview.querySelector("ul")?.classList.contains("pl-[18px]")).toBe(true);
+		for (const element of preview.querySelectorAll("p, h1, li, blockquote, pre")) {
 			expect(element.classList.contains("m-0")).toBe(true);
 		}
-		expect(preview.querySelector("[class*=line-clamp]")).toBeNull();
+		expect(preview.querySelector("[class*=line-clamp], [data-board-response-preview]")).toBeNull();
+		expect(preview.querySelector("ul")?.classList.contains("mt-0.5")).toBe(true);
 	});
 
 	it("renders GFM table cells and task states without checkbox controls", async () => {
@@ -104,7 +98,7 @@ describe("BoardResponsePreview", () => {
 		const word = "x".repeat(100);
 		const preview = await render(`${word}\n\n\`\`\`\n${word}\n\`\`\`\n\n| Value |\n|---|\n| ${word} |`);
 
-		expect(preview.classList.contains("[overflow-wrap:anywhere]")).toBe(true);
+		expect(preview.classList.contains("wrap-anywhere")).toBe(true);
 		expect(preview.querySelector("pre")?.classList.contains("whitespace-pre-wrap")).toBe(true);
 		expect(preview.querySelector("code")?.classList.contains("whitespace-pre-wrap")).toBe(true);
 		expect(preview.querySelector("pre code")?.textContent).toBe(`${word}\n`);
@@ -176,34 +170,34 @@ describe("BoardResponsePreview", () => {
 		expect(preview.querySelector("strong")?.textContent).toBe("Markdown");
 	});
 
-	it.each([499, 500, 501, 1000])("bounds %s plain source characters to 500", async (length) => {
+	it.each([799, 800, 801, 1000])("bounds %s plain source characters to 800", async (length) => {
 		const preview = await render("x".repeat(length));
-		expect(preview.textContent).toBe("x".repeat(Math.min(length, 500)));
+		expect(preview.textContent).toBe("x".repeat(Math.min(length, 800)));
 	});
 
 	it("cuts source before parsing rather than reading definitions beyond the boundary", async () => {
 		const prefix = "[Label][target]";
-		const preview = await render(`${prefix}${" ".repeat(500 - prefix.length)}\n\n[target]: https://remote.example`);
+		const preview = await render(`${prefix}${" ".repeat(800 - prefix.length)}\n\n[target]: https://remote.example`);
 
 		expect(preview.textContent?.trim()).toBe(prefix);
 		expect(preview.querySelector("span")).toBeNull();
 	});
 
 	it.each([
-		["emphasis", `**${"x".repeat(498)}** hidden`],
-		["link", `[Label](https://remote.example/${"x".repeat(500)}) hidden`],
-	])("handles the 500-character cut inside %s as parser-supported partial syntax", async (_syntax, source) => {
+		["emphasis", `**${"x".repeat(798)}** hidden`],
+		["link", `[Label](https://remote.example/${"x".repeat(800)}) hidden`],
+	])("handles the 800-character cut inside %s as parser-supported partial syntax", async (_syntax, source) => {
 		const preview = await render(source);
 
-		expect(preview.textContent).toBe(source.slice(0, 500));
+		expect(preview.textContent).toBe(source.slice(0, 800));
 		expect(preview.textContent).not.toContain("hidden");
 		expect(preview.querySelector("strong, a")).toBeNull();
 	});
 
 	it("handles a source cutoff inside an unclosed code fence", async () => {
-		const preview = await render(`\`\`\`ts\n${"x".repeat(500)}\n\`\`\`\nhidden`);
+		const preview = await render(`\`\`\`ts\n${"x".repeat(800)}\n\`\`\`\nhidden`);
 
-		expect(preview.querySelector("pre code")?.textContent).toBe(`${"x".repeat(494)}\n`);
+		expect(preview.querySelector("pre code")?.textContent).toBe(`${"x".repeat(794)}\n`);
 		expect(preview.textContent).not.toContain("hidden");
 	});
 

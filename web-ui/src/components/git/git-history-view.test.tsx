@@ -5,6 +5,7 @@ import { GitHistoryView } from "@/components/git/git-history-view";
 import type { UseGitHistoryDataResult } from "@/components/git/history/use-git-history-data";
 import type { RuntimeGitCommit } from "@/runtime/types";
 import { LocalStorageKey } from "@/storage/local-storage-store";
+import { installTestClassicStyle } from "@/test-utils/classic-style";
 
 const mockGitRefsPanel = vi.fn((_props: { panelWidth: number }) => <div data-testid="git-refs-panel" />);
 const mockGitCommitListPanel = vi.fn((_props: { panelWidth: number }) => <div data-testid="git-commit-list-panel" />);
@@ -48,8 +49,8 @@ vi.mock("@/components/git/history/git-commit-list-panel", () => ({
 }));
 
 vi.mock("@/components/git/history/git-commit-diff-panel", () => ({
-	GitCommitDiffPanel: ({ headerContent }: { headerContent?: ReactNode }) => (
-		<div data-testid="git-commit-diff-panel">{headerContent}</div>
+	GitCommitDiffPanel: ({ renderHeader }: { renderHeader?: (fileTreeToggle: ReactNode) => ReactNode }) => (
+		<div data-testid="git-commit-diff-panel">{renderHeader?.(<span>Changed files control</span>)}</div>
 	),
 }));
 
@@ -159,6 +160,62 @@ describe("GitHistoryView", () => {
 		expect(window.localStorage.getItem(LocalStorageKey.GitHistoryCommitsPanelWidth)).toBe("500");
 	});
 
+	it("gives commit subjects more default width without changing Classic or saving that default", async () => {
+		const classic = installTestClassicStyle(false);
+		currentOffsetWidth = 1400;
+		try {
+			await act(async () => root.render(<GitHistoryView projectId="project-1" gitHistory={createGitHistory()} />));
+			expect(mockGitCommitListPanel.mock.lastCall?.[0].panelWidth).toBe(460);
+			await act(async () => classic.set(true));
+			expect(mockGitCommitListPanel.mock.lastCall?.[0].panelWidth).toBe(360);
+			expect(window.localStorage.getItem(LocalStorageKey.GitHistoryCommitsPanelWidth)).toBeNull();
+		} finally {
+			await act(async () => classic.dispose());
+		}
+	});
+
+	it("reclamps to the history region when a neighboring panel resizes without changing the viewport", async () => {
+		let notifyResize: (() => void) | undefined;
+		const disconnect = vi.fn();
+		vi.stubGlobal(
+			"ResizeObserver",
+			class {
+				constructor(update: () => void) {
+					notifyResize = update;
+				}
+				observe() {}
+				disconnect = disconnect;
+			},
+		);
+		try {
+			currentOffsetWidth = 1400;
+			await act(async () => root.render(<GitHistoryView projectId="project-1" gitHistory={createGitHistory()} />));
+			expect(mockGitCommitListPanel.mock.lastCall?.[0].panelWidth).toBe(460);
+			currentOffsetWidth = 930;
+			await act(async () => notifyResize?.());
+			expect(mockGitCommitListPanel.mock.lastCall?.[0].panelWidth).toBe(368);
+			currentOffsetWidth = 1400;
+			await act(async () => notifyResize?.());
+			expect(mockGitCommitListPanel.mock.lastCall?.[0].panelWidth).toBe(460);
+			await act(async () => root.render(null));
+			expect(disconnect).toHaveBeenCalledOnce();
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("keeps commit details mounted below the list in the responsive history region", async () => {
+		await act(async () => root.render(<GitHistoryView projectId="project-1" gitHistory={createGitHistory()} />));
+		const list = container.querySelector('[data-testid="git-commit-list-panel"]');
+		const diff = container.querySelector('[data-testid="git-commit-diff-panel"]');
+		const panes = container.querySelector('[data-testid="git-history-commit-panes"]');
+		expect(list?.parentElement).toBe(panes);
+		expect(diff?.parentElement).toBe(panes);
+		expect(diff?.textContent).toBe("Working Copy ChangesChanged files control");
+		expect(panes?.classList.contains("@max-[881px]/git-history:flex-col")).toBe(true);
+		expect(list?.nextElementSibling?.classList.contains("@max-[881px]/git-history:hidden")).toBe(true);
+	});
+
 	it.each([false, true])("passes folder grouping %s to the landing picker", async (groupBranchesByFolder) => {
 		const commit: RuntimeGitCommit = {
 			hash: "abc123456789",
@@ -183,9 +240,9 @@ describe("GitHistoryView", () => {
 				/>,
 			),
 		);
-		expect(container.querySelector("button[data-group-folders]")?.getAttribute("data-group-folders")).toBe(
-			String(groupBranchesByFolder),
-		);
+		const landingPicker = container.querySelector("button[data-group-folders]");
+		expect(landingPicker?.getAttribute("data-group-folders")).toBe(String(groupBranchesByFolder));
+		expect(landingPicker?.parentElement?.nextElementSibling?.textContent).toBe("Changed files control");
 	});
 
 	it.each([null, { taskId: "task-a", baseRef: "main" }])(

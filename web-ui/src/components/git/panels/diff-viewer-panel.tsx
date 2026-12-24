@@ -26,14 +26,18 @@ import { useDiffComments } from "@/hooks/git/use-diff-comments";
 import { useDiffScrollSync } from "@/hooks/git/use-diff-scroll-sync";
 import type { FileNavigation } from "@/hooks/git/use-git-navigation";
 import { createWorkdirSearchScope } from "@/hooks/search/search-scope";
+import { useTaskAgentContext } from "@/providers/task-agent-context-provider";
 import type { RuntimeWorkdirFileChange } from "@/runtime/types";
 import type { FileLoadingState } from "@/runtime/use-all-file-diff-content";
 import { isBinaryFilePath } from "@/utils/is-binary-file-path";
 import { isMacPlatform } from "@/utils/platform";
+import { AgentDiffHunkAction } from "./agent-diff-hunk-action";
 import { DiffScrollPreserver } from "./diff-scroll-preserver";
+import { getSingleSplitHunkRows } from "./diff-split";
 import {
 	createDiffAnchorLookup,
 	type DiffAnchorLookup,
+	DiffCommentFocusContext,
 	type DiffLineComment,
 	type DiffViewMode,
 	type FileDiffGroup,
@@ -42,6 +46,7 @@ import {
 	InlineComment,
 	isCommentAnchorValid,
 } from "./diff-viewer-utils";
+import { FileDiffLoadError } from "./file-diff-load-error";
 import { FocusedReviewPanel } from "./focused-review-panel";
 
 export type { DiffLineComment, DiffViewMode } from "./diff-viewer-utils";
@@ -67,10 +72,17 @@ export interface DiffViewerPanelProps {
 	viewMode?: DiffViewMode;
 	navigateToFile?: (nav: FileNavigation) => void;
 	fileLoadingState?: FileLoadingState;
+	onRetryFile?: (path: string) => void;
 	codeNavigationConfig?: CodeNavigationConfig | null;
 	readOnlyReview?: boolean;
 	/** Focused review is always read-only; inline remains the default. */
 	presentation?: "inline" | "focused";
+	focusedLayout?: {
+		toolbarStart?: React.ReactNode;
+		renderHeader?: (viewMode: DiffViewMode, onViewModeChange: (mode: DiffViewMode) => void) => React.ReactNode;
+		sidebar?: React.ReactNode;
+		notice?: React.ReactNode;
+	};
 }
 
 export function DiffViewerPanel(props: DiffViewerPanelProps): React.ReactElement {
@@ -92,12 +104,14 @@ function InlineDiffViewerPanel({
 	viewMode = "unified",
 	navigateToFile,
 	fileLoadingState,
+	onRetryFile,
 	codeNavigationConfig,
 	readOnlyReview = false,
 }: DiffViewerPanelProps): React.ReactElement {
 	const [expandedPaths, setExpandedPaths] = useState<Record<string, boolean>>({});
 	const [confirmClear, setConfirmClear] = useState(false);
 	const lastReportedVisiblePathsRef = useRef<string[]>([]);
+	const hasTaskAgent = useTaskAgentContext() !== null;
 
 	const fileByPath = useMemo(() => {
 		const map = new Map<string, RuntimeWorkdirFileChange>();
@@ -201,6 +215,7 @@ function InlineDiffViewerPanel({
 	}, [reportVisiblePaths, selectedPath]);
 
 	const {
+		editorFocusRequest,
 		handleAddComment,
 		handleUpdateComment,
 		handleDeleteComment,
@@ -313,6 +328,10 @@ function InlineDiffViewerPanel({
 		previousAnchorsRef.current = next;
 		return new Map(Array.from(next, ([id, anchor]) => [id, anchor.lookup]));
 	}, [groupedByPath]);
+	const splitHeaderHunks = useMemo(() => {
+		if (viewMode !== "split" || readOnlyReview || !hasTaskAgent) return null;
+		return new Map(Array.from(anchorLookups, ([id, anchor]) => [id, getSingleSplitHunkRows(anchor.rows)]));
+	}, [anchorLookups, hasTaskAgent, readOnlyReview, viewMode]);
 
 	// Keep drafts reachable when their original line cannot currently be displayed.
 	// Missing content is unknown, not evidence that an anchor is outdated.
@@ -349,7 +368,7 @@ function InlineDiffViewerPanel({
 		fileByPath,
 	]);
 
-	return (
+	const panel = (
 		<div
 			ref={finalSendShortcutRef}
 			tabIndex={-1}
@@ -380,26 +399,25 @@ function InlineDiffViewerPanel({
 					ref={scrollContainerRef}
 					data-diff-scroll-container
 					onScroll={handlePanelScroll}
-					style={{
-						flex: "1 1 0",
-						minHeight: 0,
-						overflowY: "auto",
-						overscrollBehavior: "contain",
-						padding: "0 12px 12px",
-					}}
+					className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 pb-4"
 				>
 					{groupedByPath.length === 0 ? (
-						<p className="py-8 text-center text-xs text-text-tertiary">No changes to display.</p>
+						<p className="py-8 text-center text-xs text-text-secondary">No changes to display.</p>
 					) : null}
 					{!readOnlyReview && detachedComments.length > 0 ? (
 						<section aria-label="Unanchored review drafts" className="my-3 rounded-md border border-border p-3">
-							<h3 className="mb-2 text-xs font-medium text-text-secondary">Unanchored / outdated drafts</h3>
+							<h3
+								className="kb-meta-text mb-2 text-xs font-medium"
+								title="Comments whose original lines no longer match"
+							>
+								Comments on changed lines
+							</h3>
 							{detachedComments.map(({ key, comment, reason }) => (
 								<div key={key} className="mb-3">
 									<p className="text-xs text-text-secondary">
 										{reason} · {comment.filePath}:{comment.lineNumber} ({comment.variant})
 									</p>
-									<pre className="mt-1 whitespace-pre-wrap break-words text-xs text-text-tertiary">
+									<pre className="mt-1 whitespace-pre-wrap break-words text-xs text-text-secondary">
 										{comment.lineText}
 									</pre>
 									<InlineComment
@@ -432,6 +450,12 @@ function InlineDiffViewerPanel({
 						const loadError = fileLoadingState?.errors?.get(group.path);
 						const fileStatus = file.status;
 						const canRollback = fileStatus !== "renamed" && fileStatus !== "copied";
+						const isLoading = isFileLoading(group.path);
+						const hasContent = file.oldText != null || file.newText != null;
+						const headerHunk =
+							isExpanded && !isLoading && (!loadError || hasContent) && group.entries.length === 1
+								? splitHeaderHunks?.get(group.entries[0]!.id)
+								: undefined;
 						return (
 							<section
 								key={group.path}
@@ -441,91 +465,107 @@ function InlineDiffViewerPanel({
 								}}
 								style={{ marginTop: 12 }}
 							>
-								<ContextMenu.Root>
-									<ContextMenu.Trigger asChild>
-										<button
-											type="button"
-											className="kb-diff-file-header flex w-full items-center gap-2 rounded-t-md border border-border bg-surface-1 px-2 py-1.5 text-left text-[12px] text-text-primary hover:bg-surface-3 active:bg-surface-4 cursor-pointer"
-											aria-expanded={isExpanded}
-											aria-current={selectedPath === group.path ? "true" : undefined}
-											onClick={() => {
-												const container = scrollContainerRef.current;
-												const sectionEl = sectionElementsRef.current[group.path];
-												const previousTop = sectionEl?.getBoundingClientRect().top ?? null;
-												const nextExpanded = !(expandedPaths[group.path] ?? true);
-												suppressScrollSyncUntilRef.current = Date.now() + 250;
-												setExpandedPaths((prev) => ({
-													...prev,
-													[group.path]: nextExpanded,
-												}));
-												requestAnimationFrame(() => {
-													if (previousTop == null || !container || !sectionEl) {
-														return;
-													}
-													const nextTop = sectionEl.getBoundingClientRect().top;
-													container.scrollTop += nextTop - previousTop;
-												});
-											}}
-										>
-											{isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-											<span
-												className="truncate"
-												title={group.path}
-												style={{ flex: "1 1 auto", minWidth: 0 }}
+								<div
+									className={cn(
+										"kb-diff-file-header @container/diff-file-header flex h-9 items-center rounded-t-lg border border-border bg-diff-header",
+										!isExpanded && "rounded-lg",
+									)}
+								>
+									<ContextMenu.Root>
+										<ContextMenu.Trigger asChild>
+											<button
+												type="button"
+												className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-[inherit] px-2.5 text-left font-mono text-[12.5px] text-text-primary hover:bg-surface-3 active:bg-surface-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-focus"
+												aria-expanded={isExpanded}
+												aria-current={selectedPath === group.path ? "true" : undefined}
+												onClick={() => {
+													const container = scrollContainerRef.current;
+													const sectionEl = sectionElementsRef.current[group.path];
+													const previousTop = sectionEl?.getBoundingClientRect().top ?? null;
+													const nextExpanded = !(expandedPaths[group.path] ?? true);
+													suppressScrollSyncUntilRef.current = Date.now() + 250;
+													setExpandedPaths((prev) => ({
+														...prev,
+														[group.path]: nextExpanded,
+													}));
+													requestAnimationFrame(() => {
+														if (previousTop == null || !container || !sectionEl) {
+															return;
+														}
+														const nextTop = sectionEl.getBoundingClientRect().top;
+														container.scrollTop += nextTop - previousTop;
+													});
+												}}
 											>
-												{truncatePathMiddle(group.path)}
-											</span>
-											<span style={{ flexShrink: 0 }}>
-												<span className="text-status-green">+{group.added}</span>{" "}
-												<span className="text-status-red">-{group.removed}</span>
-												{group.added === 0 && group.removed === 0 && hasBinaryEntry ? (
-													<span className="ml-2 text-text-tertiary">Binary</span>
+												{isExpanded ? (
+													<ChevronDown size={14} className="shrink-0" aria-hidden />
+												) : (
+													<ChevronRight size={14} className="shrink-0" aria-hidden />
+												)}
+												<span className="min-w-0 flex-1 truncate" title={group.path}>
+													{truncatePathMiddle(group.path)}
+												</span>
+												<span className="flex shrink-0 gap-1 text-[11.5px]">
+													{group.added > 0 && (
+														<span className="kb-diff-addition-text">+{group.added}</span>
+													)}
+													{group.removed > 0 && (
+														<span className="kb-git-removal-text">−{group.removed}</span>
+													)}
+													{group.added === 0 && group.removed === 0 && hasBinaryEntry ? (
+														<span className="kb-meta-text ml-2">Binary</span>
+													) : null}
+												</span>
+											</button>
+										</ContextMenu.Trigger>
+										<ContextMenu.Portal>
+											<FileContextMenuItems
+												fileName={group.path.split("/").pop() ?? group.path}
+												filePath={group.path}
+												navigateToFile={navigateToFile}
+											>
+												{onRollbackFile && !readOnlyReview ? (
+													<>
+														<ContextMenu.Separator className="h-px bg-border my-1" />
+														<ContextMenu.Item
+															className={cn(
+																CONTEXT_MENU_ITEM_CLASS,
+																canRollback ? "text-readable-status-red" : "opacity-50",
+															)}
+															disabled={!canRollback}
+															onSelect={canRollback ? () => onRollbackFile(group.path) : undefined}
+														>
+															<Undo2
+																size={14}
+																className={canRollback ? "text-status-red" : "text-text-tertiary"}
+															/>
+															{canRollback ? "Rollback" : "Cannot rollback renamed/copied"}
+														</ContextMenu.Item>
+													</>
 												) : null}
-											</span>
-										</button>
-									</ContextMenu.Trigger>
-									<ContextMenu.Portal>
-										<FileContextMenuItems
-											fileName={group.path.split("/").pop() ?? group.path}
-											filePath={group.path}
-											navigateToFile={navigateToFile}
-										>
-											{onRollbackFile && !readOnlyReview ? (
-												<>
-													<ContextMenu.Separator className="h-px bg-border my-1" />
-													<ContextMenu.Item
-														className={cn(
-															CONTEXT_MENU_ITEM_CLASS,
-															canRollback ? "text-status-red" : "opacity-50",
-														)}
-														disabled={!canRollback}
-														onSelect={canRollback ? () => onRollbackFile(group.path) : undefined}
-													>
-														<Undo2
-															size={14}
-															className={canRollback ? "text-status-red" : "text-text-tertiary"}
-														/>
-														{canRollback ? "Rollback" : "Cannot rollback renamed/copied"}
-													</ContextMenu.Item>
-												</>
-											) : null}
-										</FileContextMenuItems>
-									</ContextMenu.Portal>
-								</ContextMenu.Root>
+											</FileContextMenuItems>
+										</ContextMenu.Portal>
+									</ContextMenu.Root>
+									{headerHunk && (
+										<AgentDiffHunkAction
+											path={group.path}
+											rows={headerHunk}
+											source={agentContextSource}
+											placement="file-header"
+										/>
+									)}
+								</div>
 								{isExpanded ? (
-									<div
-										className="rounded-b-md border-x border-b border-border bg-surface-1"
-										style={{ overflow: "hidden" }}
-									>
+									<div className="overflow-hidden rounded-b-lg border-x border-b border-border bg-editor">
 										{loadError ? (
-											<p role="status" className="px-4 py-3 text-xs text-status-orange">
-												{file.oldText != null || file.newText != null
-													? "Could not refresh diff. Showing previously loaded content."
-													: "Could not load diff. Refresh to try again."}{" "}
-												{loadError}
-											</p>
+											<FileDiffLoadError
+												error={loadError}
+												hasContent={hasContent}
+												isRetrying={fileLoadingState?.loading.has(group.path)}
+												onRetry={onRetryFile && (() => onRetryFile(group.path))}
+											/>
 										) : null}
-										{isFileLoading(group.path) ? (
+										{isLoading ? (
 											<div className="px-4 py-6">
 												<div className="kb-skeleton h-3 rounded-sm mb-2" style={{ width: "95%" }} />
 												<div className="kb-skeleton h-3 rounded-sm mb-2" style={{ width: "82%" }} />
@@ -533,7 +573,7 @@ function InlineDiffViewerPanel({
 												<div className="kb-skeleton h-3 rounded-sm mb-2" style={{ width: "78%" }} />
 												<div className="kb-skeleton h-3 rounded-sm" style={{ width: "85%" }} />
 											</div>
-										) : loadError && file.oldText == null && file.newText == null ? null : (
+										) : loadError && !hasContent ? null : (
 											group.entries.map((entry) => (
 												<div key={entry.id} className="kb-diff-entry">
 													<ReviewDocumentDiff
@@ -569,6 +609,7 @@ function InlineDiffViewerPanel({
 														interactions={{
 															readOnlyReview,
 															agentContextSource,
+															splitHunkActionInHeader: headerHunk !== undefined,
 															comments,
 															anchorLookup: anchorLookups.get(entry.id),
 															onAddComment: handleAddComment,
@@ -590,33 +631,39 @@ function InlineDiffViewerPanel({
 				</div>
 			</DiffScrollPreserver>
 			{!readOnlyReview && hasAnyComments ? (
-				<div className="kb-diff-comments-footer flex-wrap gap-2">
-					<div className="flex items-center gap-2">
-						<span className="kb-diff-comments-count text-text-secondary">
-							{nonEmptyCount} {nonEmptyCount === 1 ? "comment" : "comments"} across {fileCount}{" "}
-							{fileCount === 1 ? "file" : "files"}
-						</span>
-						<Button
-							variant="danger"
-							size="sm"
-							disabled={isSending}
-							onClick={() => {
-								if (nonEmptyCount > 0) setConfirmClear(true);
-								else handleClearAllComments();
-							}}
-						>
-							Clear all
-						</Button>
-					</div>
+				<div
+					role="group"
+					aria-label="Review comments"
+					className="@container/review-footer flex flex-wrap items-center gap-2.5 border-t border-border bg-chrome px-3.5 py-2"
+				>
+					<span className="mr-auto text-[13px] text-text-secondary">
+						{nonEmptyCount} {nonEmptyCount === 1 ? "comment" : "comments"} across {fileCount}{" "}
+						{fileCount === 1 ? "file" : "files"}
+					</span>
+					<Button
+						variant="ghost"
+						size="sm"
+						disabled={isSending}
+						onClick={() => {
+							if (nonEmptyCount > 0) setConfirmClear(true);
+							else handleClearAllComments();
+						}}
+					>
+						Clear all
+					</Button>
 					{onSendToTerminal ? (
 						<Button
 							variant="primary"
 							size="sm"
+							aria-keyshortcuts="Meta+Shift+Enter Control+Shift+Enter"
 							disabled={nonEmptyCount === 0 || isSending || exceedsPayloadLimit}
 							onClick={() => void handleSendComments()}
 						>
-							{isSending ? "Sending…" : "Send all comments"}
-							<span className="ml-2 inline-flex items-center gap-1" aria-hidden>
+							{isSending ? "Sending…" : "Send to agent"}
+							<span
+								className="ml-1 inline-flex items-center gap-1 @max-[460px]/review-footer:hidden"
+								aria-hidden
+							>
 								{isMacPlatform ? <Command size={12} /> : <span>Ctrl</span>}
 								<span>Shift</span>
 								<CornerDownLeft size={12} />
@@ -624,14 +671,17 @@ function InlineDiffViewerPanel({
 						</Button>
 					) : null}
 					<p
-						className={cn("w-full text-xs", exceedsPayloadLimit ? "text-status-red" : "text-text-tertiary")}
+						className={cn(
+							"w-full text-xs",
+							exceedsPayloadLimit ? "text-readable-status-red" : "text-text-secondary",
+						)}
 						role={exceedsPayloadLimit ? "alert" : undefined}
 					>
 						{payloadLength.toLocaleString()} / {TASK_QUICK_REPLY_MAX_LENGTH.toLocaleString()} characters
 						{exceedsPayloadLimit ? " — shorten comments before sending. Nothing will be truncated or split." : ""}
 					</p>
 					{sendError ? (
-						<p role="alert" className="w-full text-xs text-status-red">
+						<p role="alert" className="w-full text-xs text-readable-status-red">
 							{sendError}
 						</p>
 					) : null}
@@ -659,4 +709,5 @@ function InlineDiffViewerPanel({
 			</AlertDialog>
 		</div>
 	);
+	return <DiffCommentFocusContext value={editorFocusRequest}>{panel}</DiffCommentFocusContext>;
 }

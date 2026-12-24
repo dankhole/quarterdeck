@@ -43,6 +43,7 @@ export function prepareRuntimePty({ runtimePath, nodeBin, nodeVersion, arch, env
 		[
 			require.resolve("node-gyp/bin/node-gyp.js"),
 			"rebuild",
+			"--loglevel=warn",
 			`--target=${nodeVersion}`,
 			`--arch=${arch}`,
 			"--dist-url=https://nodejs.org/download/release",

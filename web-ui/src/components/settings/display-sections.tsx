@@ -10,26 +10,35 @@ import type { SettingsSectionProps } from "./settings-section-props";
 
 export function AiFeaturesSection({ llmConfigured }: { llmConfigured: boolean }): React.ReactElement {
 	return (
-		<section aria-labelledby="settings-ai-heading" className="mt-6 space-y-2 border-t border-border pt-6">
-			<h3 id="settings-ai-heading" className="m-0 flex items-center gap-2 text-base font-semibold text-text-primary">
+		<section
+			aria-labelledby="settings-ai-heading"
+			className="settings-section-break mt-6 space-y-2 border-t border-border pt-6"
+		>
+			<h3 id="settings-ai-heading" className="m-0 flex items-center gap-2 kb-meta-text text-[13px] font-semibold">
 				<Sparkles size={16} />
 				AI features
 			</h3>
 			{!llmConfigured ? (
-				<div className="rounded-md border border-border bg-surface-2 p-3 text-sm leading-6 text-text-secondary break-words">
-					AI text generation tries your saved Codex/ChatGPT login first, then your saved Claude Code login. To
-					configure an optional fallback gateway, set <code>QUARTERDECK_LLM_BASE_URL</code> and{" "}
-					<code>QUARTERDECK_LLM_API_KEY</code>, and explicitly choose <code>QUARTERDECK_LLM_MODEL</code>. An
-					existing team gateway, local{" "}
-					<a
-						href="https://docs.litellm.ai/"
-						target="_blank"
-						rel="noreferrer"
-						className="text-accent hover:underline"
-					>
-						LiteLLM proxy
-					</a>
-					, or another OpenAI-compatible endpoint works. Restart Quarterdeck after changing its environment.
+				<div className="space-y-2 text-sm leading-6 text-text-secondary break-words">
+					<p>AI text generation tries your saved Codex/ChatGPT login first, then your saved Claude Code login.</p>
+					<details>
+						<summary className="w-fit cursor-pointer rounded-sm font-medium text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus">
+							Configure an optional fallback gateway
+						</summary>
+						<p className="mt-2">
+							Set <code>QUARTERDECK_LLM_BASE_URL</code> and <code>QUARTERDECK_LLM_API_KEY</code>, and explicitly
+							choose <code>QUARTERDECK_LLM_MODEL</code>. An existing team gateway, local{" "}
+							<a
+								href="https://docs.litellm.ai/"
+								target="_blank"
+								rel="noreferrer"
+								className="text-accent hover:underline"
+							>
+								LiteLLM proxy
+							</a>
+							, or another OpenAI-compatible endpoint works. Restart Quarterdeck after changing its environment.
+						</p>
+					</details>
 				</div>
 			) : (
 				<p className="m-0 text-sm leading-6 text-text-secondary">
@@ -52,7 +61,7 @@ export function NotificationsSection({ fields, setField, disabled }: SettingsSec
 
 	return (
 		<section aria-labelledby="settings-notifications-heading" className="space-y-4">
-			<h3 id="settings-notifications-heading" className="m-0 text-base font-semibold text-text-primary">
+			<h3 id="settings-notifications-heading" className="m-0 kb-meta-text text-[13px] font-semibold">
 				Notification sounds
 			</h3>
 			<SettingsSwitch
@@ -61,7 +70,12 @@ export function NotificationsSection({ fields, setField, disabled }: SettingsSec
 				disabled={disabled}
 				label="Play sounds when tasks need attention"
 			/>
-			<div className={cn("settings-row flex items-start gap-3 text-sm leading-6", masterOff && "opacity-40")}>
+			<div
+				className={cn(
+					"settings-row settings-available-copy flex items-start gap-3 text-sm leading-6",
+					masterOff && "opacity-40",
+				)}
+			>
 				<SettingsCheckbox
 					id="audible-notification-only-when-hidden"
 					checked={fields.audibleNotificationsOnlyWhenHidden}
@@ -70,8 +84,10 @@ export function NotificationsSection({ fields, setField, disabled }: SettingsSec
 					className="mt-1"
 				/>
 				<label htmlFor="audible-notification-only-when-hidden" className="cursor-pointer">
-					<span className="block font-medium text-text-primary">Only when tab is hidden</span>
-					<span className="block text-text-secondary">Skip sounds while you're looking at the board.</span>
+					<span className="block font-medium text-text-primary">Only when Quarterdeck is in the background</span>
+					<span className="block text-text-secondary">
+						When this is on, all projects stay silent while the main window has focus.
+					</span>
 				</label>
 			</div>
 			<div className="settings-row">
@@ -99,12 +115,20 @@ export function NotificationsSection({ fields, setField, disabled }: SettingsSec
 					</span>
 				</div>
 			</div>
-			<fieldset className={cn("m-0 min-w-0 border-0 border-t border-border p-0 pt-4", masterOff && "opacity-40")}>
+			<fieldset
+				className={cn(
+					"settings-available-copy settings-section-break m-0 min-w-0 border-0 border-t border-border p-0 pt-4",
+					masterOff && "opacity-40",
+				)}
+			>
 				<legend className="text-sm font-medium text-text-primary pr-2">Sounds by event</legend>
-				<div className="grid grid-cols-[auto_minmax(0,7rem)_minmax(0,1fr)] gap-x-3 gap-y-4 items-start text-sm leading-6">
-					<span className="font-medium text-text-secondary">Enabled</span>
-					<span className="text-center font-medium text-text-secondary">Mute while viewing project</span>
+				<p className="mb-3 text-xs leading-5 text-text-secondary">
+					Mute while viewing applies only to the current project while the main window has focus.
+				</p>
+				<div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,7rem)] gap-x-3 gap-y-4 items-start text-sm leading-6">
 					<span className="font-medium text-text-secondary">Event</span>
+					<span className="text-center font-medium text-text-secondary">Enabled</span>
+					<span className="text-center font-medium text-text-secondary">Mute while viewing</span>
 					{NOTIFICATION_EVENTS.map(([key, label, description]) => (
 						<NotificationEventRow
 							key={key}
@@ -130,7 +154,7 @@ export function NotificationsSection({ fields, setField, disabled }: SettingsSec
 					))}
 				</div>
 			</fieldset>
-			<div className="border-t border-border pt-4">
+			<div className="settings-section-break border-t border-border pt-4">
 				<Button
 					size="sm"
 					disabled={masterOff}
@@ -186,13 +210,21 @@ function NotificationEventRow({
 	const rowOff = disabled || !enabled;
 	return (
 		<>
-			<SettingsCheckbox
-				id={`audible-notification-${eventKey}`}
-				checked={enabled}
-				onCheckedChange={onEnabledChange}
-				disabled={disabled}
-				className="mt-1"
-			/>
+			<label
+				htmlFor={`audible-notification-${eventKey}`}
+				className={cn("settings-available-copy cursor-pointer", rowOff && "opacity-40")}
+			>
+				<span className="block font-medium text-text-primary">{label}</span>
+				<span className="block text-text-secondary">{description}</span>
+			</label>
+			<div className="flex justify-center pt-1">
+				<SettingsCheckbox
+					id={`audible-notification-${eventKey}`}
+					checked={enabled}
+					onCheckedChange={onEnabledChange}
+					disabled={disabled}
+				/>
+			</div>
 			<div className="flex justify-center pt-1">
 				<SettingsCheckbox
 					id={`audible-notification-suppress-${eventKey}`}
@@ -204,10 +236,6 @@ function NotificationEventRow({
 					Mute {label.toLowerCase()} sounds while viewing the project
 				</label>
 			</div>
-			<label htmlFor={`audible-notification-${eventKey}`} className={cn("cursor-pointer", rowOff && "opacity-40")}>
-				<span className="block font-medium text-text-primary">{label}</span>
-				<span className="block text-text-secondary">{description}</span>
-			</label>
 		</>
 	);
 }
@@ -215,31 +243,27 @@ function NotificationEventRow({
 export function TerminalSection({ fields, setField, disabled }: SettingsSectionProps): React.ReactElement {
 	return (
 		<section aria-labelledby="settings-terminal-heading" className="space-y-4">
-			<h3 id="settings-terminal-heading" className="m-0 text-base font-semibold text-text-primary">
+			<h3 id="settings-terminal-heading" className="m-0 kb-meta-text text-[13px] font-semibold">
 				Terminal
 			</h3>
 			<SettingsSwitch
 				checked={fields.shellAutoRestartEnabled}
 				onCheckedChange={(v) => setField("shellAutoRestartEnabled", v)}
 				disabled={disabled}
-				label="Auto-restart shell terminals on unexpected exit"
-				description="When enabled, shells that exit unexpectedly restart while their terminal panel is visible. Hidden shells are not automatically restarted."
+				label="Auto-restart the project home shell"
+				description="Restart the home shell after an unexpected exit while its panel is visible. Task terminals stay stopped so you can inspect their output."
 			/>
-			<div className="settings-row">
-				<NumericSettingsInput
-					id="terminal-font-weight"
-					label="Font weight"
-					value={fields.terminalFontWeight}
-					onChange={(v) => setField("terminalFontWeight", v)}
-					disabled={disabled}
-					min={100}
-					max={900}
-				/>
-				<p className="text-text-secondary text-sm leading-6 mt-1 mb-0">
-					CSS font weight for terminal text. Lower values are thinner. Typical range: 300–400.
-				</p>
-			</div>
-			<div className="border-t border-border pt-4">
+			<NumericSettingsInput
+				id="terminal-font-weight"
+				label="Font weight"
+				description="CSS font weight for terminal text. Lower values are thinner. Typical range: 300–400."
+				value={fields.terminalFontWeight}
+				onChange={(v) => setField("terminalFontWeight", v)}
+				disabled={disabled}
+				min={100}
+				max={900}
+			/>
+			<div className="settings-section-break border-t border-border pt-4">
 				<Button
 					size="sm"
 					onClick={() => {

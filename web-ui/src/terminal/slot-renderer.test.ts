@@ -56,7 +56,13 @@ let nextFrame = 0;
 function createRenderer() {
 	const terminal = new Terminal({ cols: 5, rows: 2, allowProposedApi: true });
 	const host = document.createElement("div");
-	const element = vi.spyOn(terminal, "element", "get").mockReturnValue(document.createElement("div"));
+	vi.spyOn(host, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 800, 432));
+	const terminalElement = document.createElement("div");
+	const screen = document.createElement("div");
+	screen.className = "xterm-screen";
+	vi.spyOn(screen, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 40, 36));
+	terminalElement.appendChild(screen);
+	const element = vi.spyOn(terminal, "element", "get").mockReturnValue(terminalElement);
 	const loadAddon = vi.spyOn(terminal, "loadAddon").mockImplementation(() => {
 		if (webgl.activationFailure) {
 			throw new Error("WebGL activation failed");

@@ -3,11 +3,10 @@ import type { CSSProperties, ReactElement } from "react";
 import { isMacPlatform } from "@/utils/platform";
 
 export const DIALOG_STYLE: CSSProperties = {
-	width: "960px",
-	height: "800px",
-	minWidth: "min(400px, calc(100vw - 32px))",
+	width: "944px",
+	minWidth: "min(400px, calc(100vw - 48px))",
 	minHeight: "min(480px, 90dvh)",
-	maxWidth: "calc(100vw - 32px)",
+	maxWidth: "calc(100vw - 48px)",
 	maxHeight: "90dvh",
 };
 

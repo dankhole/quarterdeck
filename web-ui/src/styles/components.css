@@ -1,43 +1,19 @@
-/* -- Project navigation rows -- */
-
-.kb-project-row {
-}
-
-.kb-project-row-actions {
-	opacity: 0.65;
-}
-
-.kb-project-row:hover {
-	background: var(--color-surface-2);
-}
-
-.kb-project-row-selected,
-.kb-project-row-selected:hover {
-	background: #0084FF;
-	color: #fff;
-}
-
-.kb-project-row:hover .kb-project-row-actions,
-.kb-project-row:focus-within .kb-project-row-actions {
-	opacity: 1;
-}
-
-/* -- File tree rows -- */
-
+/* Legacy tree rows share the repository list typography. */
 .kb-file-tree-row {
 	display: flex;
 	align-items: center;
-	gap: 8px;
+	gap: 6px;
 	width: 100%;
-	padding: 4px 8px;
+	height: 26px;
+	padding: 0 8px;
 	border: none;
-	border-radius: var(--radius-md);
+	border-radius: 5px;
 	background: none;
 	text-align: left;
 	font-family: inherit;
-	font-size: 12px;
+	font-size: 12.5px;
 	cursor: pointer;
-	color: var(--color-text-secondary);
+	color: color-mix(in srgb, var(--color-text-secondary) 80%, var(--color-text-primary));
 }
 
 .kb-file-tree-row:hover:not(.kb-file-tree-row-directory) {
@@ -46,17 +22,19 @@
 
 .kb-file-tree-row-directory {
 	cursor: default;
-	color: var(--color-text-tertiary);
 }
 
-.kb-file-tree-row-selected {
-	background: var(--color-accent);
-	color: #fff;
+/* The header reserves its action slots so counts stay put when controls appear. */
+.kb-project-section-actions {
+	opacity: 0;
+	pointer-events: none;
 }
 
-.kb-file-tree-row.kb-file-tree-row-selected:hover {
-	background: var(--color-accent);
-	color: #fff;
+.kb-project-section:is(:hover, :focus-within, :has(.kb-project-section-actions [aria-expanded="true"])) {
+	.kb-project-section-actions {
+		opacity: 1;
+		pointer-events: auto;
+	}
 }
 
 /* -- File content viewer -- */
@@ -91,14 +69,14 @@
 }
 
 .kb-file-content-selection-layer::selection {
-	background: rgba(0, 132, 255, 0.35);
+	background: color-mix(in srgb, var(--color-accent) 35%, transparent);
 	color: transparent;
 	-webkit-text-fill-color: transparent;
 }
 
 .kb-file-content-selection-layer:focus-visible {
 	box-shadow: inset 0 0 0 1px var(--color-border-focus);
-	background: rgba(0, 132, 255, 0.04);
+	background: color-mix(in srgb, var(--color-accent) 4%, transparent);
 }
 
 .kb-file-content-selection-layer[data-word-wrap="true"] {
@@ -113,56 +91,131 @@
 	word-break: normal;
 }
 
-/* -- Git history rows -- */
-
-.kb-git-ref-row {
-	background: none;
+.kb-git-removal-text {
+	color: color-mix(in srgb, var(--color-status-red) 42%, var(--color-text-primary));
 }
 
-.kb-git-ref-row + .kb-git-ref-row,
-.kb-git-ref-row + div + .kb-git-ref-row {
-	margin-top: 4px;
+/* Search keeps keyboard focus in the query field, so mark the current result. */
+.kb-search-result-selected {
+	box-shadow: inset 3px 0 var(--color-accent);
 }
 
-.kb-git-ref-row:hover {
-	background: var(--color-surface-3);
+/* Composite the match over the panel, even when the result row is selected. */
+.kb-search-match {
+	background: linear-gradient(var(--color-search-match), var(--color-search-match)), var(--color-search-panel);
 }
 
-.kb-git-ref-row-selected,
-.kb-git-ref-row-selected:hover {
-	background: var(--color-accent);
-	color: #fff;
+.kb-search-group-heading {
+	background: linear-gradient(var(--color-search-heading), var(--color-search-heading)), var(--color-panel);
 }
 
-.kb-git-ref-row-selected-warning,
-.kb-git-ref-row-selected-warning:hover {
-	background: rgba(210, 153, 34, 0.2);
+.kb-search-preview :is(.cm-editor, .cm-gutters) {
+	background-color: var(--color-search-preview);
+}
+
+.kb-search-preview .cm-scroller {
+	font-size: 12.5px;
+}
+
+.kb-search-preview .cm-gutters {
+	color: var(--color-search-text-secondary);
+}
+
+/* Keep syntax colors readable on the active line. */
+.kb-search-preview[data-match-line] :is(.cm-line.cm-activeLine, .cm-gutterElement.cm-activeLineGutter) {
+	background-color: color-mix(in srgb, var(--color-search-selected) 30%, var(--color-search-preview));
+}
+
+/* Keep the matched columns distinct from the blue active line. Selection is drawn
+   by CodeMirror without moving keyboard focus from the search input. */
+.kb-search-preview[data-match-range] .cm-line.cm-activeLine {
+	--editor-syntax-strength: 72%;
+}
+
+.kb-search-preview[data-match-range] .cm-editor .cm-selectionLayer .cm-selectionBackground {
+	background: color-mix(in srgb, var(--color-accent) 20%, var(--color-search-preview));
+	box-shadow: inset 0 -1px var(--color-accent);
+}
+
+.kb-search-preview-match,
+.kb-search-preview-match * {
+	color: var(--color-search-match-foreground) !important;
+}
+
+.kb-search-preview-match {
+	background: linear-gradient(var(--color-search-match), var(--color-search-match)), var(--color-search-preview);
+	border-radius: 2px;
+}
+
+.kb-search-preview-match-current {
+	outline: 1px solid var(--color-search-match-foreground);
+}
+
+.kb-search-preview[data-match-line] .cm-line.cm-activeLine {
+	box-shadow: inset 2px 0 var(--color-accent);
+}
+
+.kb-search-preview[data-match-line] .cm-gutterElement.cm-activeLineGutter {
+	color: var(--color-search-text);
+}
+
+/* New task: raise the pickers slightly, leaving the prompt as the single recessed surface. */
+.kb-task-options {
+	--color-field: color-mix(in srgb, var(--color-surface-3) 55%, var(--color-dialog));
+	--color-border-bright: color-mix(in srgb, var(--color-border) 45%, var(--color-field));
+
+	button[aria-haspopup] {
+		min-height: 36px;
+	}
+}
+
+:root:not([data-ui-style="classic"]) .kb-prompt-composer {
+	border-color: var(--color-border);
+	box-shadow: none;
+
+	&:has(textarea:focus) {
+		border-color: color-mix(in srgb, var(--color-border-focus) 75%, var(--color-text-secondary));
+	}
+
+	.kb-prompt-toolbar {
+		border-top: 0;
+	}
+}
+
+/* Keep branch names and refs intact; an exceptionally long ref can scroll. */
+.kb-alert-dialog-body :where(:not(pre) > code) {
+	display: inline-block;
+	max-width: 100%;
+	overflow-x: auto;
+	vertical-align: bottom;
+	white-space: nowrap;
 	color: var(--color-text-primary);
+	font-size: 12.5px;
 }
 
-.kb-git-working-copy-header {
-	background: rgba(210, 153, 34, 0.2);
+/* Follow the actual xterm input, never a selected tab or a toolbar button. A parked
+   viewer is outside this stack, and retained output has no input-pane marker. */
+.kb-terminal-input-target {
+	color: var(--color-card-icon);
+
+	[data-input-target]:not([data-input-target="none"]) {
+		display: none;
+	}
 }
 
-.kb-git-commit-row {
-	background: none;
+.kb-task-terminal-stack:has([data-terminal-input-pane] .kb-terminal-container textarea.xterm-helper-textarea:focus) {
+	.kb-terminal-input-target {
+		color: var(--color-readable-status-blue);
+
+		[data-input-target="none"] {
+			display: none;
+		}
+	}
 }
 
-.kb-git-commit-row:hover {
-	background: var(--color-surface-3);
-}
-
-.kb-git-commit-row-selected,
-.kb-git-commit-row-selected:hover {
-	background: var(--color-accent);
-	color: #fff;
-}
-
-.kb-git-commit-row-selected .kb-git-commit-row-meta,
-.kb-git-commit-row-selected:hover .kb-git-commit-row-meta,
-.kb-git-commit-row-selected .kb-git-commit-row-message,
-.kb-git-commit-row-selected:hover .kb-git-commit-row-message {
-	color: #fff !important;
+.kb-task-terminal-stack:has([data-terminal-input-pane="agent"] .kb-terminal-container textarea.xterm-helper-textarea:focus) [data-input-target="agent"],
+.kb-task-terminal-stack:has([data-terminal-input-pane="auxiliary"] .kb-terminal-container textarea.xterm-helper-textarea:focus) [data-input-target="auxiliary"] {
+	display: inline-flex;
 }
 
 /* -- Terminal scrollbar -- */
@@ -206,4 +259,55 @@
 	margin-top: 24px;
 	padding-top: 24px;
 	border-top: 1px solid var(--color-border);
+}
+
+/* Keep secondary metadata readable on hovered surfaces and tinted cards. */
+.kb-meta-text,
+.kb-meta-placeholder::placeholder {
+	color: color-mix(in srgb, var(--color-text-secondary) 80%, var(--color-text-primary));
+}
+
+/* A straight, persistent selection edge stays distinct from the keyboard focus outline. */
+.kb-selection-marker {
+	background-color: color-mix(in srgb, var(--color-accent) 8%, transparent);
+	color: var(--color-text-primary);
+}
+
+.kb-project-row {
+	--project-row-focus: color-mix(in srgb, var(--color-border-focus) 90%, var(--color-text-primary));
+	background-color: color-mix(in srgb, var(--color-surface-3) 35%, transparent);
+}
+
+.kb-project-row:hover {
+	background-color: color-mix(in srgb, var(--color-surface-3) 70%, transparent);
+}
+
+.kb-project-row-selected {
+	--project-row-selection: color-mix(in srgb, var(--color-accent) 12%, transparent);
+	background-image: linear-gradient(var(--project-row-selection), var(--project-row-selection));
+}
+
+/* Keep the viewed eye neutral and lift its count for the brighter project tiles. */
+.kb-project-row :is(.kb-meta-text, .kb-project-activity-seen) {
+	color: color-mix(in srgb, var(--color-text-secondary) 65%, var(--color-text-primary));
+}
+
+/* File rows reserve a disclosure column; put the bar just before the file glyph. */
+.kb-file-tree-row-selected {
+	--nav-selection-inset: calc(var(--nav-row-indent) + 22px);
+}
+
+.kb-selection-marker::before {
+	position: absolute;
+	inset-block: 4px;
+	inset-inline-start: var(--nav-selection-inset, 2px);
+	inline-size: 2px;
+	border-radius: 999px;
+	background-color: var(--color-accent);
+	content: "";
+	pointer-events: none;
+}
+
+.kb-project-row-selected::before {
+	background-color: color-mix(in srgb, var(--color-accent) 90%, var(--color-text-primary));
 }

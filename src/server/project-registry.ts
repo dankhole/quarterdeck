@@ -21,6 +21,7 @@ import {
 	pruneOrphanSessionsForBroadcast,
 } from "../core";
 import { sessionSummaryMatchesTask } from "../core/api/task-indicators";
+import { isRuntimeManualTerminalTaskId } from "../core/api/task-session";
 import { CoalescedRefresh } from "../core/coalesced-refresh";
 import type { RuntimeDiagnostics } from "../diagnostics";
 import type { GitRepositoryProbeResult } from "../projects/git-repository-probe";
@@ -114,9 +115,9 @@ export function shouldResumeSessionOnStartup(summary: RuntimeTaskSessionSummary)
 
 function projectSessionsForAvailability(
 	sessions: Record<string, RuntimeTaskSessionSummary>,
-	availability: RuntimeProjectAvailability,
+	availability: RuntimeProjectAvailability | undefined,
 ): Record<string, RuntimeTaskSessionSummary> {
-	if (availability.status === "available") return sessions;
+	if (availability?.status !== "unavailable") return sessions;
 	// Preserve durable history while removing process claims from this read-only projection.
 	return Object.fromEntries(
 		Object.entries(sessions).map(([taskId, summary]) => [
@@ -240,7 +241,9 @@ export interface ProjectRegistry
 	checkProjectAvailabilityFreshness: (
 		projectId: string,
 	) => Promise<{ availability: RuntimeProjectAvailability; indeterminate: boolean }>;
-	/** Enrichs a committed projection without acquiring admission or hydrating a session manager. */
+	/** Adds the current ephemeral sessions for a client without reading disk or hydrating a manager. */
+	projectStateForClient: (projectId: string, state: RuntimeProjectStateResponse) => RuntimeProjectStateResponse;
+	/** Enriches a committed projection without acquiring admission or hydrating a session manager. */
 	buildProjectStatePublication: (
 		projectId: string,
 		state: RuntimeProjectStateResponse,
@@ -748,6 +751,38 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 		return previous;
 	};
 
+	const projectStateForClient = (
+		projectId: string,
+		state: RuntimeProjectStateResponse,
+		options?: { includeLiveTaskSessions: boolean },
+	): RuntimeProjectStateResponse => {
+		// Committed state intentionally omits manual terminals; a previously built
+		// snapshot may contain outdated ones. Use only the current manager for them,
+		// and let the broadcast filter match them to the board's task generation.
+		const sessions = Object.fromEntries(
+			Object.entries(state.sessions).filter(([taskId]) => !isRuntimeManualTerminalTaskId(taskId)),
+		);
+		const managerPath = projectPathsById.get(projectId);
+		if (
+			state.availability?.status !== "unavailable" &&
+			managerPath &&
+			areFileSystemPathsEqual(managerPath, state.repoPath)
+		) {
+			for (const summary of getTerminalManagerForProject(projectId)?.store.listSummaries() ?? []) {
+				if (options?.includeLiveTaskSessions || isRuntimeManualTerminalTaskId(summary.taskId)) {
+					sessions[summary.taskId] = summary;
+				}
+			}
+		}
+		return {
+			...state,
+			sessions: pruneOrphanSessionsForBroadcast(
+				projectSessionsForAvailability(sessions, state.availability),
+				state.board,
+			),
+		};
+	};
+
 	const buildProjectStateSnapshot = async (projectId: string): Promise<RuntimeProjectStateResponse> =>
 		await runProjectOperation(projectId, async () => {
 			// A snapshot may hydrate and publish a manager. Hold admission through
@@ -760,17 +795,14 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 					? await loadProjectState(scope.repoPath, { autoCreateIfMissing: false })
 					: await loadSavedProjectStateById(projectId);
 			if (!response) throw new Error("Project is no longer registered.");
-			response.availability = availability;
-			if (availability.status === "available") {
-				const terminalManager = await ensureTerminalManagerForProject(projectId, scope.repoPath);
-				for (const summary of terminalManager.store.listSummaries()) {
-					response.sessions[summary.taskId] = summary;
-				}
-			}
-			response.sessions = projectSessionsForAvailability(response.sessions, availability);
-			response.sessions = pruneOrphanSessionsForBroadcast(response.sessions, response.board);
-			projectStateDiagnostics.observe(projectId, response);
-			return response;
+			if (availability.status === "available") await ensureTerminalManagerForProject(projectId, scope.repoPath);
+			const projected = projectStateForClient(
+				projectId,
+				{ ...response, availability },
+				{ includeLiveTaskSessions: true },
+			);
+			projectStateDiagnostics.observe(projectId, projected);
+			return projected;
 		});
 
 	const prepareProjectStatePublication = async (
@@ -778,8 +810,8 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 		state: RuntimeProjectStateResponse,
 	): Promise<ProjectStatePublicationPreparation> => {
 		// Publication can run while relocation drains runtime persistence owners inside
-		// its exclusion. Read metadata only: admission or manager hydration here can
-		// deadlock that drain or resurrect a manager whose subscriptions were disposed.
+		// its exclusion. Only read metadata and the existing store: admission or manager
+		// hydration here can deadlock the drain or resurrect a disposed manager.
 		const { scope, availability } = await observeProjectLocation(projectId, "cached");
 		if (!scope || scope.repoPath !== state.repoPath) return { status: "superseded" };
 		const git =
@@ -796,13 +828,12 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 		if (currentScope.metadataRevision !== scope.metadataRevision) return { status: "metadata_changed" };
 		return {
 			status: "ready",
-			state: {
+			state: projectStateForClient(projectId, {
 				...state,
 				git,
 				availability,
 				metadataRevision: scope.metadataRevision,
-				sessions: projectSessionsForAvailability(state.sessions, availability),
-			},
+			}),
 		};
 	};
 
@@ -1328,6 +1359,7 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 			disposeProject,
 			buildProjectSummary,
 			buildProjectStateSnapshot,
+			projectStateForClient,
 			buildProjectStatePublication,
 			prepareProjectStatePublication,
 			buildProjectsPayload,

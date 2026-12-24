@@ -13,8 +13,8 @@ import { useSurfaceNavigationContext } from "@/providers/surface-navigation-prov
 import { useTaskEditorContext } from "@/providers/task-editor-provider";
 
 // ---------------------------------------------------------------------------
-// Context value — board interactions: drag/drop, trash workflow, task
-// lifecycle (start/stop/restart), task start actions, and clear-trash
+// Context value — board interactions: trash workflow, task lifecycle
+// (start/stop/restart), task start actions, and clear-trash
 // dialog state.
 //
 // The value is constructed in <InteractionsProvider> and provided via
@@ -24,8 +24,6 @@ import { useTaskEditorContext } from "@/providers/task-editor-provider";
 
 export interface InteractionsContextValue {
 	// --- useBoardInteractions ---
-	handleProgrammaticCardMoveReady: UseBoardInteractionsResult["handleProgrammaticCardMoveReady"];
-	handleDragEnd: UseBoardInteractionsResult["handleDragEnd"];
 	handleStartTask: UseBoardInteractionsResult["handleStartTask"];
 	handleCardSelect: UseBoardInteractionsResult["handleCardSelect"];
 	handleMoveReviewCardToTrash: UseBoardInteractionsResult["handleMoveReviewCardToTrash"];
@@ -76,16 +74,7 @@ export interface InteractionsProviderProps {
 }
 
 export function InteractionsProvider({ children }: InteractionsProviderProps): ReactNode {
-	const {
-		board,
-		setBoard,
-		presentLifecycleBoard,
-		sessions,
-		selectedCard,
-		selectedTaskId,
-		setSelectedTaskId,
-		taskLifecycle,
-	} = useBoardContext();
+	const { board, presentLifecycleBoard, sessions, setSelectedTaskId, taskLifecycle } = useBoardContext();
 	const { taskEditor } = useTaskEditorContext();
 	const { prepareCreateTaskForLifecycle } = taskEditor;
 
@@ -95,8 +84,6 @@ export function InteractionsProvider({ children }: InteractionsProviderProps): R
 	const [isClearTrashDialogOpen, setIsClearTrashDialogOpen] = useState(false);
 
 	const {
-		handleProgrammaticCardMoveReady,
-		handleDragEnd,
 		handleStartTask,
 		handleCardSelect,
 		handleMoveReviewCardToTrash,
@@ -115,11 +102,8 @@ export function InteractionsProvider({ children }: InteractionsProviderProps): R
 		handleConfirmTrashWarning,
 	} = useBoardInteractions({
 		board,
-		setBoard,
 		presentLifecycleBoard,
 		sessions,
-		selectedCard,
-		selectedTaskId,
 		currentProjectId,
 		setSelectedTaskId,
 		setIsClearTrashDialogOpen,
@@ -137,8 +121,6 @@ export function InteractionsProvider({ children }: InteractionsProviderProps): R
 
 	const value = useMemo<InteractionsContextValue>(
 		() => ({
-			handleProgrammaticCardMoveReady,
-			handleDragEnd,
 			handleStartTask,
 			handleCardSelect,
 			handleMoveReviewCardToTrash,
@@ -161,8 +143,6 @@ export function InteractionsProvider({ children }: InteractionsProviderProps): R
 			setIsClearTrashDialogOpen,
 		}),
 		[
-			handleProgrammaticCardMoveReady,
-			handleDragEnd,
 			handleStartTask,
 			handleCardSelect,
 			handleMoveReviewCardToTrash,

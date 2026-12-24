@@ -10,6 +10,7 @@ import { BoardReplyDrafts } from "@/state/board-reply-drafts";
 import { CardActionsProvider, type ReactiveCardState, type StableCardActions } from "@/state/card-actions-context";
 import { TERMINAL_THEME_COLORS } from "@/terminal/theme-colors";
 import { createTestTaskSessionSummary } from "@/test-utils/task-session-factory";
+import { createTestTaskWorkspaceTabs } from "@/test-utils/task-workspace-tabs-factory";
 import type { BoardCard, BoardColumn, CardSelection } from "@/types";
 
 const mockUseRuntimeWorkdirChanges = vi.fn();
@@ -36,6 +37,8 @@ vi.mock("react-hotkeys-hook", () => ({
 vi.mock("@/components/git/conflict-banner", () => ({
 	ConflictBanner: () => null,
 }));
+
+vi.mock("@/providers/terminal-provider", () => ({ useTerminalContext: () => ({}) }));
 
 vi.mock("@/components/terminal/agent-terminal-panel", () => ({
 	AgentTerminalPanel: mockAgentTerminalPanel,
@@ -125,13 +128,13 @@ const newRequiredProps = {
 	sidePanelProps: {
 		navigateToFile: () => {},
 		onCardSelect: () => {},
-		onTaskDragEnd: () => {},
 	},
 	repositoryProps: {
 		fileEditorAutosaveMode: "off" as const,
 		onDeselectTask: () => {},
 	},
 	terminalProps: {
+		workspace: createTestTaskWorkspaceTabs(),
 		bottomTerminalOpen: false,
 		bottomTerminalTaskId: null,
 		bottomTerminalSummary: null,
@@ -355,17 +358,18 @@ const noopSurfaceNavigationContext: SurfaceNavigationContextValue = {
 	pendingCompareNavigation: null,
 	pendingFileNavigation: null,
 	openGitCompare: () => {},
+	openAllTasks: () => {},
 	clearPendingCompareNavigation: () => {},
 	navigateToFile: () => {},
 	clearPendingFileNavigation: () => {},
 	navigateToGitView: () => {},
 	activeFileSearchScope: { taskId: null },
 	setActiveFileSearchScope: () => {},
-	mainView: "home",
+	mainView: "board",
 	sidebar: null,
 	setMainView: () => {},
 	toggleSidebar: () => {},
-	visualMainView: "home",
+	visualMainView: "board",
 	visualSidebar: null,
 	sidePanelRatio: 0.15,
 	setSidePanelRatio: () => {},
@@ -437,7 +441,7 @@ describe("CardDetailView", () => {
 		}
 	});
 
-	it("uses surface-primary colors for the detail terminal panel", async () => {
+	it("separates the themed panel frame from the fixed terminal background", async () => {
 		await act(async () => {
 			renderWithProviders(
 				root,
@@ -452,7 +456,7 @@ describe("CardDetailView", () => {
 
 		const lastCall = mockAgentTerminalPanel.mock.calls.at(-1);
 		expect(lastCall?.[0]).toMatchObject({
-			panelBackgroundColor: TERMINAL_THEME_COLORS.surfacePrimary,
+			panelBackgroundColor: "var(--color-surface-0)",
 			terminalBackgroundColor: TERMINAL_THEME_COLORS.surfacePrimary,
 		});
 	});
@@ -471,7 +475,23 @@ describe("CardDetailView", () => {
 		});
 
 		// Browser normalizes "30.0%" to "30%"
-		expect(requireSidePanel(container).style.flex).toBe("0 0 30%");
+		expect(requireSidePanel(container).style.flex).toBe("0 0 max(clamp(14rem, 17vw, 15.5rem), 30%)");
+	});
+
+	it("leaves Activity to App and renders only the agent terminal in task detail", async () => {
+		await act(async () =>
+			renderWithProviders(
+				root,
+				<CardDetailView
+					selection={createSelection()}
+					currentProjectId="project-1"
+					{...newRequiredProps}
+					layoutProps={{ ...newRequiredProps.layoutProps, sidebar: "all_tasks" }}
+				/>,
+			),
+		);
+		expect(container.querySelector('[aria-label="Resize side panel"]')).toBeNull();
+		expect(container.querySelector('section[aria-label="Task terminal"]')).not.toBeNull();
 	});
 
 	it("fires setSidePanelRatio on resize drag", async () => {

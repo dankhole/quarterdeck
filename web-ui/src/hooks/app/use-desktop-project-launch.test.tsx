@@ -124,6 +124,8 @@ describe("npm project intent across native and renderer readiness", () => {
 				newTask: vi.fn(),
 				openProject: vi.fn(),
 				navigate: vi.fn(),
+				openAllTasks: vi.fn(),
+				nextWaitingAgent: vi.fn(),
 				fileFinder: vi.fn(),
 				textSearch: vi.fn(),
 				toggleShell: vi.fn(),

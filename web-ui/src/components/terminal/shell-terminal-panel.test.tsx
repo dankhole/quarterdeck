@@ -10,9 +10,7 @@ const controls = vi.hoisted(() => ({
 	containerRef: { current: null },
 	isLoading: false,
 	isContentPending: false,
-	isStopping: false,
 	lastError: null,
-	stopTerminal: vi.fn(async () => {}),
 }));
 
 vi.mock("@/terminal/use-persistent-terminal-session", () => ({
@@ -45,7 +43,31 @@ describe("ShellTerminalPanel", () => {
 		}
 	});
 
-	it("exposes independent hide, terminate and restart actions without calling the viewer stop API", async () => {
+	it("lets task workspace chrome render its own header with the viewer's clear action", async () => {
+		await act(async () => {
+			root.render(
+				<TooltipProvider>
+					<ShellTerminalPanel
+						taskId="__detail_terminal__:task-1"
+						projectId="project-1"
+						summary={null}
+						onClose={vi.fn()}
+						renderHeader={(clear) => (
+							<button type="button" onClick={clear}>
+								Workspace clear
+							</button>
+						)}
+					/>
+				</TooltipProvider>,
+			);
+		});
+		expect(container.querySelector('[aria-label="Hide shell"]')).toBeNull();
+		expect(container.querySelectorAll("button")).toHaveLength(1);
+		await act(async () => container.querySelector("button")?.click());
+		expect(controls.clearTerminal).toHaveBeenCalledOnce();
+	});
+
+	it("exposes independent hide, terminate and restart actions", async () => {
 		const onClose = vi.fn();
 		const onTerminate = vi.fn();
 		const onRestart = vi.fn();
@@ -75,6 +97,5 @@ describe("ShellTerminalPanel", () => {
 			expect(callback).toHaveBeenCalledTimes(1);
 		}
 		expect(container.querySelector('[aria-label="Close terminal"]')).toBeNull();
-		expect(controls.stopTerminal).not.toHaveBeenCalled();
 	});
 });

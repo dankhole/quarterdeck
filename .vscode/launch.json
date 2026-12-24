@@ -5,8 +5,9 @@
       "name": "Internal Runtime",
       "type": "node",
       "request": "launch",
-      "runtimeExecutable": "${workspaceFolder}/node_modules/.bin/tsx",
-      "args": ["watch", "src/cli.ts", "--internal-runtime", "--port", "3500"],
+      "program": "${workspaceFolder}/scripts/dev-runtime.mjs",
+      "args": ["--port", "3500"],
+      "autoAttachChildProcesses": true,
       "env": {
         "NODE_ENV": "development",
         "QUARTERDECK_STATE_HOME": "${workspaceFolder}/.quarterdeck-debug-state"

@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import type { RuntimeTaskSessionSummary } from "../../src/core/api/task-session";
 import { sameDesktopProcess } from "./desktop-processes";
 import type { DesktopLabProcess } from "./desktop-types";
@@ -74,6 +75,24 @@ export function assertDesktopManualShellFresh(
 		throw new Error("Reopened manual panel did not create a fresh PTY and dedicated terminal.");
 }
 
+/** macOS ps can lose argv as a shell exits; keep waiting for that process to disappear. */
+export function matchesRetiringManualShell(
+	before: DesktopLabProcess,
+	current: DesktopLabProcess,
+	platform: NodeJS.Platform = process.platform,
+): boolean {
+	if (sameDesktopProcess(before, current)) return true;
+	const executable = before.command.split(/\s+/, 1)[0];
+	return (
+		platform === "darwin" &&
+		Boolean(executable?.startsWith("/")) &&
+		before.pid === current.pid &&
+		before.parentPid === current.parentPid &&
+		before.startedAt === current.startedAt &&
+		current.command === `(${basename(executable ?? "")})`
+	);
+}
+
 /** Observe exact exit plus a quiet interval beyond the shell auto-restart delay. No signalling authority. */
 export async function waitForDesktopManualShellRetirement(
 	before: DesktopManualShellIdentity,
@@ -93,7 +112,7 @@ export async function waitForDesktopManualShellRetirement(
 			(snapshot.session?.pid != null &&
 				(snapshot.session.pid !== before.process.pid ||
 					snapshot.session.sessionInstanceId !== before.sessionInstanceId)) ||
-			(snapshot.process !== null && !sameDesktopProcess(snapshot.process, before.process))
+			(snapshot.process !== null && !matchesRetiringManualShell(before.process, snapshot.process))
 		)
 			throw new Error("Closed manual shell was replaced or restarted.");
 		const retired =

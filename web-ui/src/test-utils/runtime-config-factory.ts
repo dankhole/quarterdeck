@@ -76,6 +76,7 @@ const DEFAULT_RUNTIME_CONFIG_RESPONSE: RuntimeConfigResponse = {
 	runtimePlatform: "mac",
 	selectedShortcutLabel: null,
 	debugModeEnabled: false,
+	workEnabled: false,
 	effectiveCommand: "claude",
 	globalConfigPath: "/tmp/global-config.json",
 	projectConfigPath: "/tmp/.quarterdeck/projects/test-project/config.json",

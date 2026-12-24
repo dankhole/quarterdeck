@@ -19,6 +19,7 @@ export class TerminalAutofocus {
 			this.cancel();
 			return;
 		}
+		if (!autoFocus) this.cancel();
 		if (this.visible) return;
 		this.visible = true;
 		if (!autoFocus) return;

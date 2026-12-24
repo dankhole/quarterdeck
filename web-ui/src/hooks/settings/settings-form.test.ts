@@ -6,6 +6,7 @@ import type { SettingsFormValues } from "./settings-form";
 import {
 	buildSettingsSaveRequest,
 	getChangedSettingsScopes,
+	getProjectShortcutSaveError,
 	reconcileSettingsFormValues,
 	resolveInitialValues,
 } from "./settings-form";
@@ -163,6 +164,26 @@ describe("settings save scopes", () => {
 		expect(global).not.toHaveProperty("defaultUseWorktree");
 		expect(global).toHaveProperty("worktreeSystemPromptTemplate");
 		expect(buildSettingsSaveRequest(fields, true)).toBe(fields);
+	});
+});
+
+describe("project shortcut label validation", () => {
+	const run = { id: "run", label: " Verify ", command: "npm run verify", kind: "run" } as const;
+	const test = { id: "test", label: "verify", command: "npm test", kind: "test" } as const;
+	const long = { id: "long", label: "a".repeat(31), command: "npm run something" };
+
+	it("preserves unchanged legacy duplicates and overlong labels through unrelated changes", () => {
+		const previous = [run, test, long];
+		expect(getProjectShortcutSaveError([{ ...run, command: "npm run lint" }, long, test], previous)).toBeNull();
+		expect(getProjectShortcutSaveError([run, { ...test, label: "Integration tests" }, long], previous)).toBeNull();
+	});
+
+	it("rejects new or renamed collisions across Run and Test and overlong labels", () => {
+		expect(getProjectShortcutSaveError([run, test], [run])).toContain("not already used");
+		expect(getProjectShortcutSaveError([run, { ...test, label: "VERIFY" }], [run, test])).toContain(
+			"not already used",
+		);
+		expect(getProjectShortcutSaveError([long], [])).toContain("30 characters or fewer");
 	});
 });
 

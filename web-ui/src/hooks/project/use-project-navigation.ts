@@ -27,6 +27,7 @@ export { parseRemovedProjectPathFromStreamError } from "@/hooks/project/project-
 
 interface UseProjectNavigationInput {
 	onProjectSwitchStart: () => void;
+	cancelTaskNavigation?: () => void;
 }
 
 type ManualProjectPathPhase = "closed" | "editing";
@@ -53,9 +54,13 @@ export interface UseProjectNavigationResult {
 	streamError: string | null;
 	isRuntimeDisconnected: boolean;
 	hasReceivedSnapshot: boolean;
+	isRuntimeReady: boolean;
+	hasLiveProjectState: boolean;
 	hasNoProjects: boolean;
 	isProjectSwitching: boolean;
-	handleSelectProject: (projectId: string) => void;
+	/** Only actual project navigation, not the initial URL's resolution. */
+	projectSwitchCount: number;
+	handleSelectProject: (projectId: string, source?: "task-navigation") => void;
 	handlePreloadProject: (projectId: string) => void;
 	handleAddProject: (groupId?: string) => Promise<void>;
 	handleOpenProjectByPath: (path: string, canNavigate: () => boolean) => Promise<void>;
@@ -67,7 +72,10 @@ export interface UseProjectNavigationResult {
 	resetProjectNavigationState: () => void;
 }
 
-export function useProjectNavigation({ onProjectSwitchStart }: UseProjectNavigationInput): UseProjectNavigationResult {
+export function useProjectNavigation({
+	onProjectSwitchStart,
+	cancelTaskNavigation,
+}: UseProjectNavigationInput): UseProjectNavigationResult {
 	const addToGroupRef = useRef<string | undefined>(undefined);
 	const [requestedProjectId, setRequestedProjectId] = useState<string | null>(() => {
 		if (typeof window === "undefined") {
@@ -75,6 +83,7 @@ export function useProjectNavigation({ onProjectSwitchStart }: UseProjectNavigat
 		}
 		return parseProjectIdFromPathname(window.location.pathname);
 	});
+	const [projectSwitchCount, setProjectSwitchCount] = useState(0);
 	const [pendingAddedProjectId, setPendingAddedProjectId] = useState<string | null>(null);
 	const [removingProjectId, setRemovingProjectId] = useState<string | null>(null);
 	const [pendingGitInitializationPath, setPendingGitInitializationPath] = useState<string | null>(null);
@@ -98,6 +107,8 @@ export function useProjectNavigation({ onProjectSwitchStart }: UseProjectNavigat
 		streamError,
 		isRuntimeDisconnected,
 		hasReceivedSnapshot,
+		isRuntimeReady,
+		hasLiveProjectState,
 	} = useRuntimeStateStream(requestedProjectId);
 
 	useEffect(() => {
@@ -109,17 +120,32 @@ export function useProjectNavigation({ onProjectSwitchStart }: UseProjectNavigat
 
 	const hasNoProjects = hasReceivedSnapshot && projects.length === 0 && currentProjectId === null;
 	const isProjectSwitching = requestedProjectId !== null && requestedProjectId !== currentProjectId && !hasNoProjects;
-	const navigationCurrentProjectId = requestedProjectId ?? currentProjectId;
+	// When the runtime resolves an obsolete URL to an existing project, retarget the sync
+	// owner to the resolved project rather than trying to hydrate the removed one.
+	const requestedProjectRemoved =
+		hasReceivedSnapshot &&
+		requestedProjectId !== pendingAddedProjectId &&
+		requestedProjectId !== currentProjectId &&
+		!projects.some((project) => project.id === requestedProjectId);
+	const navigationCurrentProjectId = requestedProjectRemoved
+		? currentProjectId
+		: (requestedProjectId ?? currentProjectId);
 
-	const handleSelectProject = useCallback(
-		(projectId: string) => {
-			if (!projectId || projectId === currentProjectId) {
-				return;
-			}
+	const startProjectSwitch = useCallback(
+		(projectId: string | null) => {
 			onProjectSwitchStart();
+			setProjectSwitchCount((count) => count + 1);
 			setRequestedProjectId(projectId);
 		},
-		[currentProjectId, onProjectSwitchStart],
+		[onProjectSwitchStart],
+	);
+
+	const handleSelectProject = useCallback(
+		(projectId: string, source?: "task-navigation") => {
+			if (source !== "task-navigation") cancelTaskNavigation?.();
+			if (projectId && projectId !== navigationCurrentProjectId) startProjectSwitch(projectId);
+		},
+		[cancelTaskNavigation, navigationCurrentProjectId, startProjectSwitch],
 	);
 
 	const handlePreloadProject = useCallback(
@@ -282,8 +308,8 @@ export function useProjectNavigation({ onProjectSwitchStart }: UseProjectNavigat
 				}
 				retireFileEditorScopes({ projectId });
 				if (currentProjectId === projectId) {
-					onProjectSwitchStart();
-					setRequestedProjectId(null);
+					cancelTaskNavigation?.();
+					startProjectSwitch(null);
 				}
 				return true;
 			} catch (error) {
@@ -294,16 +320,17 @@ export function useProjectNavigation({ onProjectSwitchStart }: UseProjectNavigat
 				setRemovingProjectId((current) => (current === projectId ? null : current));
 			}
 		},
-		[currentProjectId, onProjectSwitchStart, removingProjectId],
+		[cancelTaskNavigation, currentProjectId, removingProjectId, startProjectSwitch],
 	);
 
 	const handlePopState = useCallback(() => {
 		if (typeof window === "undefined") {
 			return;
 		}
-		const nextProjectId = parseProjectIdFromPathname(window.location.pathname);
-		setRequestedProjectId(nextProjectId);
-	}, []);
+		cancelTaskNavigation?.();
+		const nextProjectId = parseProjectIdFromPathname(window.location.pathname) ?? currentProjectId;
+		if (nextProjectId !== navigationCurrentProjectId) startProjectSwitch(nextProjectId);
+	}, [cancelTaskNavigation, currentProjectId, navigationCurrentProjectId, startProjectSwitch]);
 	useWindowEvent("popstate", handlePopState);
 
 	useEffect(() => {
@@ -389,8 +416,11 @@ export function useProjectNavigation({ onProjectSwitchStart }: UseProjectNavigat
 		streamError,
 		isRuntimeDisconnected,
 		hasReceivedSnapshot,
+		isRuntimeReady,
+		hasLiveProjectState,
 		hasNoProjects,
 		isProjectSwitching,
+		projectSwitchCount,
 		handleSelectProject,
 		handlePreloadProject,
 		handleAddProject,

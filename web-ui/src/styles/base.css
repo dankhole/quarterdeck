@@ -5,6 +5,9 @@ body,
 	overflow: hidden;
 	background: var(--color-surface-0);
 	color: var(--color-text-primary);
+	/* macOS thickens light-on-dark text by default; grayscale smoothing keeps weights true to the design. */
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
 }
 
 /* -- Scrollbars -- */

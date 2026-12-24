@@ -1,11 +1,15 @@
 import { randomUUID } from "node:crypto";
-import type { RuntimeNotificationPresentationState } from "../core/api/notification-presentation";
+import type {
+	RuntimeNotificationPresentationState,
+	RuntimeWorkNotification,
+} from "../core/api/notification-presentation";
 
 const PRESENTATION_LEASE_MS = 15_000;
 
 /** Socket-bound presentation ownership; never changes board or session state. */
 export class RuntimeNotificationPresentationLease<T extends object> {
 	private owner: T | null = null;
+	private readonly publishedWorkEventIds = new Set<string>();
 	private state: RuntimeNotificationPresentationState;
 	private timer: NodeJS.Timeout | null = null;
 	private expiresAt = 0;
@@ -36,6 +40,14 @@ export class RuntimeNotificationPresentationLease<T extends object> {
 		}
 		this.extend();
 		return true;
+	}
+
+	/** Deliver live events only; never replay retained Work history on a presentation handoff. */
+	publishWorkNotification(event: RuntimeWorkNotification, send: (owner: T) => void): void {
+		this.expire();
+		if (!this.owner || this.publishedWorkEventIds.has(event.eventId)) return;
+		this.publishedWorkEventIds.add(event.eventId);
+		send(this.owner);
 	}
 
 	renew(socket: T, generation: string, epoch: string): boolean {

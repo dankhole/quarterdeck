@@ -10,12 +10,14 @@ import type {
 } from "../core";
 import {
 	applyProjectBoardCommands,
+	areFileSystemPathsEqual,
 	createTaggedLogger,
 	findCardInBoard,
 	getTaskColumnId,
 	hasTaskSessionEvidence,
 	isLifecycleManagedBoardCommand,
 	normalizeRuntimeTaskSessionSummary,
+	patchTask,
 	projectRuntimeSessionsOntoBoard,
 	projectRuntimeTaskBaseRefOntoBoard,
 	projectRuntimeTaskMetadataOntoBoard,
@@ -23,6 +25,10 @@ import {
 	runtimeProjectBoardCommandEnvelopeSchema,
 	sessionSummaryMatchesTask,
 } from "../core";
+import type { RuntimeProjectIntegrationSettings } from "../core/api/integrations.js";
+import { parseJiraLink, parsePullRequestLink } from "../integrations/link-parsing.js";
+import { createProjectIntegrationSettingsStore } from "../integrations/settings-store.js";
+import { getTaskWorktreePathKey } from "../workdir/task-worktree-identity";
 import { findTaskPatch } from "../workdir/task-worktree-patch";
 import { normalizeTaskIdForWorktreePath } from "../workdir/task-worktree-path";
 import { taskWorktreeEntryExists } from "../workdir/task-worktree-restore";
@@ -50,6 +56,7 @@ import {
 export { getLifecycleBoardStepCommandId, type LifecycleBoardStep } from "./legacy-backlog-command-receipts";
 
 const log = createTaggedLogger("project-board-command");
+const taskLinkSettings = createProjectIntegrationSettingsStore();
 
 function toErrorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
@@ -95,6 +102,48 @@ export class ProjectBoardBaseRefEditConflictError extends Error {
 	constructor() {
 		super("Cannot change the base ref: the task changed or already has a checkout or chat.");
 		this.name = "ProjectBoardBaseRefEditConflictError";
+	}
+}
+
+export class ProjectBoardTaskLinkPreconditionError extends Error {
+	constructor(kind: "pull request" | "Jira") {
+		super(`The ${kind} link URL is unsupported or does not match its details. Preview the link again.`);
+		this.name = "ProjectBoardTaskLinkPreconditionError";
+	}
+}
+
+async function validateNewTaskLinks(
+	before: RuntimeBoardData,
+	after: RuntimeBoardData,
+	taskId: string,
+	loadSettings: () => Promise<RuntimeProjectIntegrationSettings>,
+): Promise<void> {
+	const previous = findCardInBoard(before, taskId);
+	const next = findCardInBoard(after, taskId);
+	// The reducer copies only accepted link values. Ignore stale guards, clears,
+	// and existing links so no ordinary board edit depends on integration settings.
+	const pullRequest = next?.pullRequestLink;
+	if (pullRequest && pullRequest !== previous?.pullRequestLink) {
+		const settings = /^http:/i.test(pullRequest.url) ? await loadSettings() : null;
+		const parsed = parsePullRequestLink(pullRequest.url, settings?.repoHost);
+		// Provider classification can depend on configured hosts; validate only what the URL proves.
+		if (
+			!parsed ||
+			parsed.host !== pullRequest.host ||
+			parsed.namespace !== pullRequest.namespace ||
+			parsed.repo !== pullRequest.repo ||
+			parsed.number !== pullRequest.number
+		) {
+			throw new ProjectBoardTaskLinkPreconditionError("pull request");
+		}
+	}
+	const jira = next?.jiraLink;
+	if (jira && jira !== previous?.jiraLink) {
+		const settings = /^http:/i.test(jira.url) ? await loadSettings() : null;
+		const parsed = parseJiraLink(jira.url, settings?.jira);
+		if (!parsed || parsed.host !== jira.host || parsed.key !== jira.key) {
+			throw new ProjectBoardTaskLinkPreconditionError("Jira");
+		}
 	}
 }
 
@@ -238,7 +287,19 @@ export class ProjectBoardCommandService {
 					return applyProjectBoardCommands(board, envelope.commands);
 				},
 				validateMutationUnderLock: async (before, after) => {
+					let validatedLinkTasks: Set<string> | undefined;
+					let linkSettings: Promise<RuntimeProjectIntegrationSettings> | undefined;
 					for (const command of envelope.commands) {
+						if (command.kind === "set_task_links") {
+							if (validatedLinkTasks?.has(command.taskId)) continue;
+							validatedLinkTasks ??= new Set();
+							validatedLinkTasks.add(command.taskId);
+							await validateNewTaskLinks(before, after, command.taskId, () => {
+								linkSettings ??= taskLinkSettings.load(scope.projectId);
+								return linkSettings;
+							});
+							continue;
+						}
 						if (command.kind !== "update_task" || !command.unassignedBaseRefChange) continue;
 						const task = findCardInBoard(before, command.taskId);
 						if (
@@ -347,6 +408,55 @@ export class ProjectBoardCommandService {
 		});
 	}
 
+	/** Record a prepared task workspace, without giving its terminal board or agent lifecycle authority. */
+	async assignPreparedTaskWorktree(
+		scope: ProjectBoardCommandScope,
+		input: {
+			taskId: string;
+			taskCreatedAt: number;
+			baseRef: string;
+			branch?: string | null;
+			observedBranch: string | null;
+			path: string;
+		},
+	): Promise<void> {
+		await this.executeInternalMutation(
+			scope,
+			(board) => {
+				const card = findCardInBoard(board, input.taskId);
+				if (!card || card.workingDirectory) return { board, changed: false };
+				const result = patchTask(board, card.id, { workingDirectory: input.path, useWorktree: true }, Date.now());
+				return { board: result.board, changed: result.updated };
+			},
+			async (board) => {
+				const card = findCardInBoard(board, input.taskId);
+				if (
+					!card ||
+					card.createdAt !== input.taskCreatedAt ||
+					getTaskColumnId(board, input.taskId) === "trash" ||
+					card.useWorktree === false ||
+					card.baseRef !== input.baseRef ||
+					(await hasPendingTaskLifecycleUnderLock(scope, card))
+				) {
+					throw new Error("The task checkout changed while its worktree was being prepared.");
+				}
+				if (
+					card.workingDirectory &&
+					!areFileSystemPathsEqual(card.workingDirectory, input.path) &&
+					(await getTaskWorktreePathKey(card.workingDirectory)) !== (await getTaskWorktreePathKey(input.path))
+				) {
+					throw new Error("The task now has a different checkout.");
+				}
+				if (
+					card.branch !== input.branch &&
+					!(card.workingDirectory && input.observedBranch && card.branch === input.observedBranch)
+				) {
+					throw new Error("The task branch changed while its worktree was being prepared.");
+				}
+			},
+		);
+	}
+
 	async reconcileRuntimeMetadata(
 		scope: ProjectBoardCommandScope,
 		metadata: RuntimeProjectMetadata,
@@ -396,26 +506,28 @@ export class ProjectBoardCommandService {
 		updatedAt: number = Date.now(),
 		options: {
 			expectedTitle?: string | null;
-			expectedAutoGenerated?: boolean;
+			/** null expects missing legacy provenance; omission keeps the automatic-title guard. */
+			expectedAutoGenerated?: boolean | null;
 			isCurrent?: (board: RuntimeBoardData) => boolean;
 		} = {},
 	): Promise<ApplyProjectBoardMutationResult> {
 		return await this.executeInternalMutation(scope, (board) => {
 			const card = findCardInBoard(board, taskId);
 			const expectedTitle = options.expectedTitle ?? null;
+			const expectedAutoGenerated = options.expectedAutoGenerated;
 			if (
 				!card ||
 				card.createdAt !== taskCreatedAt ||
 				card.title !== expectedTitle ||
-				(options.expectedAutoGenerated !== undefined &&
-					(card.titleAutoGenerated === true) !== options.expectedAutoGenerated) ||
-				(options.expectedAutoGenerated === undefined && card.titleAutoGenerated === false) ||
+				(expectedAutoGenerated === undefined
+					? card.titleAutoGenerated === false
+					: (card.titleAutoGenerated ?? null) !== expectedAutoGenerated) ||
 				(options.isCurrent && !options.isCurrent(board))
 			) {
 				return { board, changed: false };
 			}
 			const normalizedTitle = title.trim();
-			if (!normalizedTitle || (card.title === normalizedTitle && card.titleAutoGenerated === true)) {
+			if (!normalizedTitle || card.title?.trim() === normalizedTitle) {
 				return { board, changed: false };
 			}
 			return {
@@ -497,10 +609,11 @@ export class ProjectBoardCommandService {
 	private async executeInternalMutation(
 		scope: ProjectBoardCommandScope,
 		mutate: Parameters<typeof applyProjectBoardMutation>[1]["mutate"],
+		validateMutationUnderLock?: Parameters<typeof applyProjectBoardMutation>[1]["validateMutationUnderLock"],
 	): Promise<ApplyProjectBoardMutationResult> {
 		return await this.runProjectOperation(scope, async () => {
 			const sessions = await this.dependencies.getAuthoritativeSessions(scope);
-			return await this.persistRuntimeProjection(scope, sessions, mutate);
+			return await this.persistRuntimeProjection(scope, sessions, mutate, validateMutationUnderLock);
 		});
 	}
 
@@ -511,11 +624,13 @@ export class ProjectBoardCommandService {
 		scope: ProjectBoardCommandScope,
 		sessions: Record<string, RuntimeTaskSessionSummary>,
 		mutate: Parameters<typeof applyProjectBoardMutation>[1]["mutate"],
+		validateMutationUnderLock?: Parameters<typeof applyProjectBoardMutation>[1]["validateMutationUnderLock"],
 	): Promise<ApplyProjectBoardMutationResult> {
 		const result = await applyProjectBoardMutationById(scope.projectId, {
 			sessions,
 			persistSessionsOnNoop: true,
 			mutate,
+			validateMutationUnderLock,
 		});
 		if (result.changed) {
 			this.requestPublication(scope, result, "authoritative runtime projection publication failed");

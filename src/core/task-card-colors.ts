@@ -40,19 +40,76 @@ export const TASK_CARD_COLORS = [
 	"#CDAF9F",
 	"#A8C1AE",
 	"#ACBACF",
+	// Appended stronger cool tints; indices are persisted, so never reorder.
+	"#63D5BE",
+	"#65D2D5",
+	"#6BCDE9",
+	"#A2A8FC",
+	"#B99FFA",
+	"#C69CEC",
+	"#ACB9C7",
+	// Appended lively pastel wheel (no reds); indices are persisted, so never reorder.
+	"#F3B680",
+	"#EDC47D",
+	"#EAD47D",
+	"#CEDB7C",
+	"#ADD78B",
+	"#97D6A0",
+	"#7EDBAE",
+	"#6EDBBF",
+	"#5FD8CB",
+	"#5AD7DA",
+	"#58D1E5",
+	"#62CEF0",
+	"#75C8FC",
+	"#87BAFD",
+	"#96B4FF",
+	"#A4AAFF",
+	"#B3A5FF",
+	"#C1A0FB",
+	"#D39EF3",
+	"#E09AE6",
+	"#EB96D7",
+	"#F79DCB",
+	"#A9B9CA",
+	"#C5BDAC",
 ] as const;
+// Seeds predate the appended tints; keep their modulus so unsaved fallbacks stay stable.
+const LEGACY_SEED_PALETTE_SIZE = 40;
+
+// Display only the appended pastel wheel, minus index 68 (its pink read as red). Older saved indices remap deterministically without
+// rewriting boards.
+export const ALLOWED_TASK_CARD_COLOR_INDICES = [
+	47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 69, 70,
+] as const;
+export const NEW_TASK_CARD_COLOR_INDICES = ALLOWED_TASK_CARD_COLOR_INDICES;
+const allowedIndices = new Set<number>(ALLOWED_TASK_CARD_COLOR_INDICES);
+// Step around the wheel so neighbouring legacy indices land on visibly different hues.
+const legacyTintSlots: readonly (typeof ALLOWED_TASK_CARD_COLOR_INDICES)[number][] = [
+	47, 52, 57, 62, 67, 48, 53, 58, 63, 49, 54, 59, 64, 69, 50, 55, 60, 65, 70, 51, 56, 61, 66,
+];
+
+function toAllowedIndex(index: number): number {
+	if (allowedIndices.has(index)) return index;
+	return legacyTintSlots[index % legacyTintSlots.length] ?? ALLOWED_TASK_CARD_COLOR_INDICES[0];
+}
+
+export function resolveTaskCardColor(id: string, colorIndex?: number): string {
+	return TASK_CARD_COLORS[toAllowedIndex(colorIndex ?? taskColorSeed(id))] ?? TASK_CARD_COLORS[47];
+}
 
 export function taskColorSeed(id: string): number {
 	let hash = 2166136261;
 	for (const char of id) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
-	return (hash >>> 0) % TASK_CARD_COLORS.length;
+	return (hash >>> 0) % LEGACY_SEED_PALETTE_SIZE;
 }
 
 function countTaskColors(cards: readonly { colorIndex?: number }[]): number[] {
 	const counts = Array.from({ length: TASK_CARD_COLORS.length }, () => 0);
 	for (const card of cards) {
-		if (card.colorIndex !== undefined && counts[card.colorIndex] !== undefined)
-			counts[card.colorIndex] = (counts[card.colorIndex] ?? 0) + 1;
+		if (card.colorIndex === undefined) continue;
+		const index = toAllowedIndex(card.colorIndex);
+		counts[index] = (counts[index] ?? 0) + 1;
 	}
 	return counts;
 }
@@ -64,15 +121,16 @@ const paletteRgb = TASK_CARD_COLORS.map((color) => [
 ]);
 
 function chooseTaskColor(id: string, counts: readonly number[]): number {
-	const minimum = Math.min(...counts);
+	const candidates = NEW_TASK_CARD_COLOR_INDICES;
+	const minimum = Math.min(...candidates.map((index) => counts[index] ?? 0));
 	const seed = taskColorSeed(id);
 	// Prefer the most distinct available pastel; the task seed breaks ties.
 	const usedColors = paletteRgb.filter((_, index) => (counts[index] ?? 0) > 0);
-	let selected = seed;
+	let selected: number = candidates[0];
 	let bestDistance = -1;
-	for (let offset = 0; offset < counts.length; offset++) {
-		const index = (seed + offset) % counts.length;
-		if (counts[index] !== minimum) continue;
+	for (let offset = 0; offset < candidates.length; offset++) {
+		const index = candidates[(seed + offset) % candidates.length];
+		if (index === undefined || counts[index] !== minimum) continue;
 		const rgb = paletteRgb[index];
 		if (!rgb) continue;
 		const distance = Math.min(

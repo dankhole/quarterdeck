@@ -1,4 +1,5 @@
 import { createServer as createNetServer, Socket as NetSocket } from "node:net";
+import { getCACertificates, setDefaultCACertificates } from "node:tls";
 import { Command, Option } from "commander";
 import ora, { type Ora } from "ora";
 import packageJson from "../package.json" with { type: "json" };
@@ -306,8 +307,19 @@ function createProgram(): Command {
 		if (options.simulateHostIntegrations && options.nativeUi !== false) {
 			throw new Error("--simulate-host-integrations requires --no-native-ui.");
 		}
+		const host = resolveInternalRuntimeHost(options.host ?? process.env.QUARTERDECK_RUNTIME_HOST);
+		// The desktop and development launchers set this at process creation. A
+		// direct CLI invocation has no launcher, so retain Node's existing roots
+		// and add OS roots before the runtime creates any TLS connections.
+		if (
+			!process.execArgv.includes("--use-system-ca") &&
+			typeof getCACertificates === "function" &&
+			typeof setDefaultCACertificates === "function"
+		) {
+			setDefaultCACertificates([...new Set([...getCACertificates("default"), ...getCACertificates("system")])]);
+		}
 		await runMainCommand({
-			host: resolveInternalRuntimeHost(options.host ?? process.env.QUARTERDECK_RUNTIME_HOST),
+			host,
 			port: options.port ?? null,
 			nativeUiAvailable: options.nativeUi !== false,
 			hostSimulationConfigPath: options.simulateHostIntegrations ?? null,

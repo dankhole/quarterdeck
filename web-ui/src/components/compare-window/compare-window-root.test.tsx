@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CompareBar } from "@/components/git/git-view-compare-bar";
 import { DiffCodeNavigationMenu } from "@/components/git/panels/diff-code-navigation-menu";
 import type { DiffViewerPanel } from "@/components/git/panels/diff-viewer-panel";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { diffCodeNavigationUnavailableReason } from "@/hooks/git/diff-code-navigation";
 import { createReviewDocument } from "@/hooks/git/review-document";
 import type { UseGitDiffDataOptions } from "@/hooks/git/use-git-diff-data";
@@ -66,16 +67,20 @@ vi.mock("@/components/git/git-view-compare-bar", () => ({
 	CompareBar: (props: ComponentProps<typeof CompareBar>) => {
 		mocks.compare(props);
 		return (
-			<button
-				type="button"
-				onClick={() => {
-					props.onSourceRefChange("local-topic");
-					props.onIncludeUncommittedChange(false);
-					props.onThreeDotDiffChange(true);
-				}}
-			>
-				Change comparison
-			</button>
+			<>
+				{props.leadingControls}
+				<button
+					type="button"
+					onClick={() => {
+						props.onSourceRefChange("local-topic");
+						props.onIncludeUncommittedChange(false);
+						props.onThreeDotDiffChange(true);
+					}}
+				>
+					Change comparison
+				</button>
+				{props.trailingControls}
+			</>
 		);
 	},
 }));
@@ -102,8 +107,7 @@ vi.mock("@/components/git/panels/diff-viewer-panel", () => ({
 				Open definition
 			</button>
 		);
-		if (!mocks.navigationRegion) return content;
-		return (
+		const review = mocks.navigationRegion ? (
 			<DiffCodeNavigationMenu
 				document={createReviewDocument(
 					props.reviewScope,
@@ -119,6 +123,17 @@ vi.mock("@/components/git/panels/diff-viewer-panel", () => ({
 			>
 				{content}
 			</DiffCodeNavigationMenu>
+		) : (
+			content
+		);
+		return (
+			<>
+				{props.focusedLayout?.renderHeader?.("split", () => {})}
+				<header>{props.focusedLayout?.toolbarStart}</header>
+				{props.focusedLayout?.sidebar}
+				{props.focusedLayout?.notice}
+				{review}
+			</>
 		);
 	},
 }));
@@ -201,6 +216,8 @@ function fixture(): UseRuntimeStateStreamResult {
 		streamError: null,
 		isRuntimeDisconnected: false,
 		hasReceivedSnapshot: true,
+		isRuntimeReady: true,
+		hasLiveProjectState: true,
 	};
 }
 
@@ -246,7 +263,13 @@ describe("standalone Compare root", () => {
 		(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = priorActEnvironment;
 	});
 	async function render(nextTarget = target): Promise<void> {
-		await act(async () => root.render(<CompareWindowRoot target={nextTarget} />));
+		await act(async () =>
+			root.render(
+				<TooltipProvider>
+					<CompareWindowRoot target={nextTarget} />
+				</TooltipProvider>,
+			),
+		);
 	}
 	function lastCompare(): ComponentProps<typeof CompareBar> {
 		return mocks.compare.mock.calls.at(-1)?.[0] as ComponentProps<typeof CompareBar>;
@@ -257,7 +280,10 @@ describe("standalone Compare root", () => {
 
 	it("bootstraps only captured project metadata and read-only review without PTY or recovery APIs", async () => {
 		await render();
-		expect(container.textContent).toContain("Pinned project · Pinned task");
+		expect(container.querySelector("h1")?.getAttribute("title")).toBe("Pinned project · Pinned task");
+		expect(container.querySelector("h1")?.textContent).toContain("Pinned task");
+		expect(container.querySelector("h1")?.textContent).toContain("Pinned project");
+		expect(container.textContent).toContain("Read-only review · comment drafts stay in the main window");
 		expect(mocks.preferences).toHaveBeenCalledWith(true);
 		expect(mocks.stream).toHaveBeenCalledWith("p1");
 		expect(getProjectMetadataProjectId()).toBe("p1");
@@ -423,7 +449,7 @@ describe("standalone Compare root", () => {
 		await render();
 		expect(container.querySelector('[role="alert"]')?.textContent).toContain("Git unavailable");
 		expect(container.textContent).not.toContain("No changes in this comparison");
-		expect(container.querySelector("[data-diff-scroll-container]")?.parentElement?.className).toBe("hidden");
+		expect(lastViewer().projectFiles).toBeNull();
 		expect(container.querySelector<HTMLButtonElement>('[aria-label="Refresh review"]')?.disabled).toBe(false);
 	});
 
@@ -432,8 +458,13 @@ describe("standalone Compare root", () => {
 		const diff = Array.from(container.querySelectorAll("button")).find(
 			(button) => button.textContent === "Open definition",
 		);
-		await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Hide file tree"]')?.click());
-		expect(container.querySelector("aside")?.hidden).toBe(true);
+		const toggle = container.querySelector<HTMLButtonElement>('[aria-label="Hide file tree"]');
+		expect(toggle?.getAttribute("aria-controls")).toBe("review-file-tree");
+		const refresh = container.querySelector('[aria-label="Refresh review"]');
+		expect(refresh?.closest("header")).toBe(container.querySelector("h1")?.closest("header"));
+		await act(async () => toggle?.click());
+		expect(container.querySelector('[aria-label="Refresh review"]')).toBe(refresh);
+		expect(container.querySelector<HTMLElement>("#review-file-tree")?.hidden).toBe(true);
 		expect(container.querySelector('[aria-label="Show file tree"]')?.getAttribute("aria-expanded")).toBe("false");
 		expect(
 			Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Open definition"),

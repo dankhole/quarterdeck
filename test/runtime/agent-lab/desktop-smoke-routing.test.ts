@@ -6,6 +6,8 @@ import type * as compareWindowModule from "../../../scripts/agent-lab/desktop-co
 import { exerciseDesktopCompareWindow } from "../../../scripts/agent-lab/desktop-compare-window";
 import { type DesktopLabFixture, prepareDesktopLabFixture } from "../../../scripts/agent-lab/desktop-fixture";
 import { exerciseDesktopMainLoss } from "../../../scripts/agent-lab/desktop-main-loss-scenario";
+import type * as markdownModule from "../../../scripts/agent-lab/desktop-markdown";
+import { exerciseDesktopMarkdown } from "../../../scripts/agent-lab/desktop-markdown";
 import { exercisePackagedDesktopPerformance } from "../../../scripts/agent-lab/desktop-performance-run";
 import {
 	exerciseDesktopRendererRecovery,
@@ -22,6 +24,7 @@ import {
 import { runDesktopSmoke } from "../../../scripts/agent-lab/desktop-smoke";
 
 const mocks = vi.hoisted(() => {
+	const taskStatus = { waitFor: vi.fn(async () => {}) };
 	class Locator {
 		waitFor = vi.fn(async () => {});
 		click = vi.fn(async () => {});
@@ -30,15 +33,15 @@ const mocks = vi.hoisted(() => {
 		isVisible = vi.fn(async () => false);
 		getAttribute = vi.fn(async () => "task-one");
 		evaluateAll = vi.fn(async () => ["task-one"]);
+		locator = vi.fn((_selector: string) => taskStatus);
 		first() {
 			return this;
 		}
 		filter() {
 			return this;
 		}
-		getByRole() {
-			return this;
-		}
+		getByRole = vi.fn((_role: string, _options: { name: string | RegExp; exact?: boolean }) => this);
+		and = vi.fn((status: typeof taskStatus) => status);
 		getByPlaceholder() {
 			return this;
 		}
@@ -66,7 +69,7 @@ const mocks = vi.hoisted(() => {
 			}),
 		},
 	};
-	return { page, driver, locator };
+	return { page, driver, locator, taskStatus };
 });
 
 vi.mock("../../../scripts/agent-lab/desktop-driver", () => ({
@@ -85,6 +88,10 @@ vi.mock("../../../scripts/agent-lab/desktop-renderer-recovery", () => ({
 	exerciseDesktopRendererRecovery: vi.fn(),
 }));
 vi.mock("../../../scripts/agent-lab/desktop-main-loss-scenario", () => ({ exerciseDesktopMainLoss: vi.fn() }));
+vi.mock("../../../scripts/agent-lab/desktop-markdown", async (importOriginal) => ({
+	...(await importOriginal<typeof markdownModule>()),
+	exerciseDesktopMarkdown: vi.fn(async () => {}),
+}));
 vi.mock("../../../scripts/agent-lab/desktop-performance-run", () => ({
 	exercisePackagedDesktopPerformance: vi.fn(async () => {}),
 }));
@@ -177,6 +184,14 @@ describe.skipIf(process.platform !== "win32")("Windows real-provider admission",
 	});
 });
 
+it.skipIf(process.platform === "darwin")("refuses the macOS Markdown scenario before preparing a fixture", async () => {
+	vi.mocked(prepareDesktopLabFixture).mockClear();
+	await expect(runDesktopSmoke({ appPath: "unused", markdownDocument: true, includeAgent: false })).rejects.toThrow(
+		"Markdown document checks require macOS",
+	);
+	expect(prepareDesktopLabFixture).not.toHaveBeenCalled();
+});
+
 describe.skipIf(process.platform !== "darwin")("packaged scenario routing", () => {
 	beforeEach(async () => {
 		vi.clearAllMocks();
@@ -191,6 +206,12 @@ describe.skipIf(process.platform !== "darwin")("packaged scenario routing", () =
 	it("routes performance without crash/reload, second launch or main loss", async () => {
 		await runDesktopSmoke({ appPath: fixture.manifest.appPath, performance: true });
 		expect(mocks.page.getByTestId).toHaveBeenCalledWith("open-settings-button");
+		expect(mocks.page.locator).toHaveBeenCalledWith('[data-task-id="task-one"]:visible');
+		expect(mocks.locator.locator).toHaveBeenCalledExactlyOnceWith('[data-task-status="review"]');
+		expect(mocks.locator.getByRole).toHaveBeenCalledWith("img", { name: "Ready for review", exact: true });
+		expect(mocks.locator.and).toHaveBeenCalledExactlyOnceWith(mocks.taskStatus);
+		expect(mocks.taskStatus.waitFor).toHaveBeenCalledExactlyOnceWith({ state: "attached" });
+		expect(mocks.taskStatus.waitFor).toHaveBeenCalledBefore(vi.mocked(exercisePackagedDesktopPerformance));
 		expect(exercisePackagedDesktopPerformance).toHaveBeenCalledExactlyOnceWith(
 			mocks.page,
 			expect.objectContaining({ fixture }),
@@ -300,6 +321,28 @@ describe.skipIf(process.platform !== "darwin")("packaged scenario routing", () =
 		expect(prepareDesktopLabFixture).not.toHaveBeenCalled();
 		expect(mocks.driver.launch).not.toHaveBeenCalled();
 	});
+
+	it("runs only the standalone Markdown scenario before normal cleanup", async () => {
+		await runDesktopSmoke({ appPath: fixture.manifest.appPath, markdownDocument: true, includeAgent: false });
+		expect(exerciseDesktopMarkdown).toHaveBeenCalledExactlyOnceWith(mocks.page, expect.objectContaining({ fixture }));
+		expect(mocks.driver.inspect.mock.calls).toEqual([["ready"], ["completed"]]);
+		expect(mocks.driver.stop).toHaveBeenCalledExactlyOnceWith(undefined);
+		expect(proveDesktopSecondLaunch).not.toHaveBeenCalled();
+		expect(exerciseDesktopRendererRecovery).not.toHaveBeenCalled();
+	});
+
+	it.each([{ includeAgent: undefined }, { showWindow: true }, { compareWindow: true }, { reviewTask: true }])(
+		"refuses conflicting Markdown selection before creating a fixture: %j",
+		async (options) => {
+			await expect(
+				runDesktopSmoke({ appPath: "unused", markdownDocument: true, includeAgent: false, ...options }),
+			).rejects.toThrow(
+				"Markdown document checks require macOS, --no-agent, a hidden window, and no other scenario.",
+			);
+			expect(prepareDesktopLabFixture).not.toHaveBeenCalled();
+			expect(mocks.driver.launch).not.toHaveBeenCalled();
+		},
+	);
 
 	it("retains normal cleanup ownership when the Compare scenario fails", async () => {
 		const failure = new Error("Compare isolation proof failed");

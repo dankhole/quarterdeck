@@ -2,6 +2,7 @@ import type { FitAddon } from "@xterm/addon-fit";
 import type { Terminal } from "@xterm/xterm";
 
 import type { RuntimeTerminalWsClientMessage } from "@/runtime/types";
+import { fitTerminalToContainer } from "@/terminal/fit-terminal-to-container";
 
 const RESIZE_DEBOUNCE_MS = 50;
 
@@ -52,16 +53,17 @@ export class SlotResizeManager {
 			return;
 		}
 		const container = this.callbacks.getVisibleContainer() ?? this.callbacks.getStageContainer();
-		if (!container) {
-			return;
+		const bounds = fitTerminalToContainer(this.terminal, this.fitAddon, container);
+		if (!bounds) return;
+		if (this._pendingScrollToBottom) {
+			this.terminal.scrollToBottom();
+			this._pendingScrollToBottom = false;
 		}
-		this.fitAddon.fit();
 		const { cols, rows } = this.terminal;
 		const epochSatisfied = this.lastSatisfiedResizeEpoch === this.resizeEpoch;
 		if (epochSatisfied && cols === this.lastSentCols && rows === this.lastSentRows && !force) {
 			return;
 		}
-		const bounds = container.getBoundingClientRect();
 		const pixelWidth = Math.round(bounds.width);
 		const pixelHeight = Math.round(bounds.height);
 		this.callbacks.reportGeometry(taskId, { cols, rows });
@@ -91,11 +93,6 @@ export class SlotResizeManager {
 			// frame (prevents half-width on mount/untrash). Skip the debounce.
 			if (this.pendingInitialFit) {
 				this.pendingInitialFit = false;
-				if (this._pendingScrollToBottom) {
-					this.fitAddon.fit();
-					this.terminal.scrollToBottom();
-					this._pendingScrollToBottom = false;
-				}
 				this.request();
 				return;
 			}

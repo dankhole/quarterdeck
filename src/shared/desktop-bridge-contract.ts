@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { type WorkNotificationTarget, workNotificationTargetSchema } from "../core/api/work-notification.js";
 import type { CompareWindowOpenResponse, CompareWindowTarget } from "./compare-window-contract.js";
 import { desktopLaunchPathSchema } from "./desktop-launch-contract.js";
 
@@ -25,7 +26,10 @@ export const desktopAppCommandNameSchema = z.enum([
 	"diagnostics",
 	"new-task",
 	"open-project",
+	"inbox",
+	// Stable command ID for the current project's Board view (formerly labeled Home).
 	"home",
+	"next-waiting-agent",
 	"files",
 	"git",
 	"terminal",
@@ -41,7 +45,7 @@ export const desktopCommandAvailabilitySchema = z.strictObject({
 	runtimeGeneration: desktopIdentitySchema,
 	commands: z
 		.array(desktopAppCommandNameSchema)
-		.max(11)
+		.max(13)
 		.refine((commands) => new Set(commands).size === commands.length),
 	runtimeConnected: z.boolean(),
 	/** Absent in older frontends; false retains npm intent during transient initialization. */
@@ -57,14 +61,21 @@ export const desktopProjectOpenRequestSchema = z.strictObject({
 });
 export type DesktopProjectOpenRequest = z.infer<typeof desktopProjectOpenRequestSchema>;
 
-export const desktopNotificationTargetSchema = z
+const desktopTaskNotificationTargetSchema = z
 	.strictObject({
 		runtimeGeneration: desktopIdentitySchema,
 		projectId: desktopIdentitySchema.nullable(),
 		taskId: desktopIdentitySchema.nullable(),
 	})
 	.refine((target) => target.taskId === null || target.projectId !== null);
+export const desktopNotificationTargetSchema = z.union([
+	desktopTaskNotificationTargetSchema,
+	z.strictObject({ runtimeGeneration: desktopIdentitySchema, work: workNotificationTargetSchema }),
+]);
 export type DesktopNotificationTarget = z.infer<typeof desktopNotificationTargetSchema>;
+export type DesktopNotificationNavigation =
+	| Omit<z.infer<typeof desktopTaskNotificationTargetSchema>, "runtimeGeneration">
+	| { work: WorkNotificationTarget };
 
 export const desktopNotificationContextSchema = z.strictObject({
 	currentProjectId: desktopIdentitySchema.nullable(),

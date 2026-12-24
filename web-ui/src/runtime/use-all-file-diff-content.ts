@@ -53,11 +53,19 @@ export interface UseAllFileDiffContentResult {
 	enrichedFiles: RuntimeWorkdirFileChange[] | null;
 	/** Per-file loading state. */
 	fileLoadingState: FileLoadingState;
+	/** Re-read a failed path without invalidating other cached content. */
+	retryFile: (path: string) => void;
 }
 
 const EMPTY_LOADING_STATE: FileLoadingState = { loaded: new Set(), loading: new Set(), errors: new Map() };
 const EMPTY_PRIORITY_PATHS: readonly string[] = [];
 const DEFAULT_BACKGROUND_PREFETCH_LIMIT = 4;
+
+interface DiffFetchRun {
+	readonly signal: AbortSignal;
+	readonly queue: RuntimeWorkdirFileChange[];
+	activePath: string | null;
+}
 
 function areSetsEqual(previous: ReadonlySet<string>, next: ReadonlySet<string>): boolean {
 	if (previous.size !== next.size) {
@@ -129,7 +137,9 @@ export function useAllFileDiffContent(options: UseAllFileDiffContentOptions): Us
 	const cacheRef = useRef(new Map<string, CachedDiff>());
 	const inFlightRequestsRef = useRef(new Map<string, Promise<CachedDiff>>());
 	const forceFetchPathsRef = useRef(new Set<string>());
+	const retryPathsRef = useRef(new Set<string>());
 	const abortRef = useRef<AbortController | null>(null);
+	const runningFetchRef = useRef<DiffFetchRun | null>(null);
 	const isMountedRef = useRef(true);
 
 	// Track context so we can clear cache when it changes.
@@ -162,6 +172,7 @@ export function useAllFileDiffContent(options: UseAllFileDiffContentOptions): Us
 			enrichedFilesRef.current = null;
 			inFlightRequestsRef.current.clear();
 			forceFetchPathsRef.current.clear();
+			retryPathsRef.current.clear();
 			setFileLoadingState(EMPTY_LOADING_STATE);
 			abortRef.current?.abort();
 			abortRef.current = null;
@@ -169,27 +180,17 @@ export function useAllFileDiffContent(options: UseAllFileDiffContentOptions): Us
 	}, [contextKey, filesRevision]);
 
 	const fetchDiffs = useCallback(
-		async ({
-			priorityFiles,
-			prefetchFiles,
-			signal,
-		}: {
-			priorityFiles: RuntimeWorkdirFileChange[];
-			prefetchFiles: RuntimeWorkdirFileChange[];
-			signal: AbortSignal;
-		}) => {
+		async (run: DiffFetchRun, priorityFiles: RuntimeWorkdirFileChange[]) => {
 			if (!projectId) return;
 
+			const { queue, signal } = run;
 			const cache = cacheRef.current;
-			const queue = [...priorityFiles, ...prefetchFiles];
-
-			if (queue.length === 0) return;
 
 			setFileLoadingState((prev) => {
 				const loading = new Set<string>();
 				for (const file of priorityFiles) {
 					const cacheKey = buildDiffCacheKey(file.path, mode, fromRef, toRef);
-					if (!cache.has(cacheKey)) {
+					if (!cache.has(cacheKey) || retryPathsRef.current.has(file.path)) {
 						loading.add(file.path);
 					}
 				}
@@ -199,8 +200,10 @@ export function useAllFileDiffContent(options: UseAllFileDiffContentOptions): Us
 
 			const trpcClient = getRuntimeTrpcClient(projectId);
 
-			for (const file of queue) {
-				if (signal.aborted || !isMountedRef.current) return;
+			while (!signal.aborted && isMountedRef.current) {
+				const file = queue.shift();
+				run.activePath = file?.path ?? null;
+				if (!file) return;
 
 				const cacheKey = buildDiffCacheKey(file.path, mode, fromRef, toRef);
 				// Double-check cache in case a concurrent run filled it.
@@ -238,6 +241,7 @@ export function useAllFileDiffContent(options: UseAllFileDiffContentOptions): Us
 				} catch (error) {
 					if (signal.aborted || !isMountedRef.current) return;
 
+					retryPathsRef.current.delete(file.path);
 					// Failed requests must not masquerade as empty content or replace a good snapshot.
 					setFileLoadingState((prev) => {
 						const errors = new Map(prev.errors);
@@ -254,6 +258,7 @@ export function useAllFileDiffContent(options: UseAllFileDiffContentOptions): Us
 
 				cache.set(cacheKey, diff);
 				forceFetchPathsRef.current.delete(file.path);
+				retryPathsRef.current.delete(file.path);
 
 				// Update state incrementally after each file.
 				setFileLoadingState((prev) => {
@@ -276,6 +281,49 @@ export function useAllFileDiffContent(options: UseAllFileDiffContentOptions): Us
 		[projectId, taskId, baseRef, mode, fromRef, toRef, diffMode, contextKey, filesRevision],
 	);
 
+	const startFetch = useCallback(
+		(priorityFiles: RuntimeWorkdirFileChange[], prefetchFiles: RuntimeWorkdirFileChange[]) => {
+			const controller = new AbortController();
+			abortRef.current = controller;
+			const run: DiffFetchRun = {
+				signal: controller.signal,
+				queue: [...priorityFiles, ...prefetchFiles],
+				activePath: null,
+			};
+			runningFetchRef.current = run;
+			void fetchDiffs(run, priorityFiles).finally(() => {
+				if (runningFetchRef.current === run) runningFetchRef.current = null;
+			});
+		},
+		[fetchDiffs],
+	);
+
+	const retryFile = useCallback(
+		(path: string) => {
+			const file = files?.find((entry) => entry.path === path);
+			if (!projectId || !file || retryPathsRef.current.has(path)) return;
+			retryPathsRef.current.add(path);
+			forceFetchPathsRef.current.add(path);
+
+			const run = runningFetchRef.current;
+			if (!run || run.signal.aborted || run.activePath === null) {
+				startFetch([file], []);
+				return;
+			}
+			// Keep normal work running; only add or promote the requested file.
+			if (run.activePath !== path) {
+				const index = run.queue.findIndex((entry) => entry.path === path);
+				if (index !== -1) run.queue.splice(index, 1);
+				run.queue.unshift(file);
+			}
+			setFileLoadingState((prev) => {
+				if (prev.loading.has(path)) return prev;
+				return { ...prev, loading: new Set([...prev.loading, path]) };
+			});
+		},
+		[files, projectId, startFetch],
+	);
+
 	// Main effect: when files change, merge new metadata with cached diff content
 	// and record which paths need fresh content before the fetch policy runs.
 	useEffect(() => {
@@ -284,6 +332,7 @@ export function useAllFileDiffContent(options: UseAllFileDiffContentOptions): Us
 			abortRef.current = null;
 			inFlightRequestsRef.current.clear();
 			forceFetchPathsRef.current.clear();
+			retryPathsRef.current.clear();
 			enrichedFilesRef.current = files;
 			setEnrichedFiles((prevFiles) => (prevFiles === files ? prevFiles : files));
 			setFileLoadingState((prev) => (areLoadingStatesEqual(prev, EMPTY_LOADING_STATE) ? prev : EMPTY_LOADING_STATE));
@@ -315,7 +364,7 @@ export function useAllFileDiffContent(options: UseAllFileDiffContentOptions): Us
 		prevFilesRef.current = files;
 		prevFilesRevisionRef.current = filesRevision;
 
-		if (metadataChanged && cache.size > 0) {
+		if (metadataChanged) {
 			const currentPaths = new Set(files.map((f) => f.path));
 			for (const key of cache.keys()) {
 				const path = key.slice(0, key.indexOf("::"));
@@ -326,6 +375,7 @@ export function useAllFileDiffContent(options: UseAllFileDiffContentOptions): Us
 			for (const path of Array.from(forceFetchPathsRef.current)) {
 				if (!currentPaths.has(path)) {
 					forceFetchPathsRef.current.delete(path);
+					retryPathsRef.current.delete(path);
 				}
 			}
 		}
@@ -368,7 +418,7 @@ export function useAllFileDiffContent(options: UseAllFileDiffContentOptions): Us
 
 		const plan = buildDiffFetchPlan({
 			files,
-			priorityPaths: normalizedPriorityPaths,
+			priorityPaths: [...retryPathsRef.current, ...normalizedPriorityPaths],
 			cache: cacheRef.current,
 			forceFetchPaths: forceFetchPathsRef.current,
 			mode,
@@ -383,17 +433,11 @@ export function useAllFileDiffContent(options: UseAllFileDiffContentOptions): Us
 				const next = { loaded: prev.loaded, loading: new Set<string>(), errors: prev.errors };
 				return areLoadingStatesEqual(prev, next) ? prev : next;
 			});
-			return;
+		} else {
+			startFetch(plan.priorityFiles, plan.prefetchFiles);
 		}
 
-		const controller = new AbortController();
-		abortRef.current = controller;
-		void fetchDiffs({
-			priorityFiles: plan.priorityFiles,
-			prefetchFiles: plan.prefetchFiles,
-			signal: controller.signal,
-		});
-
+		// Even an empty plan can receive an explicit retry before the next effect.
 		return () => {
 			abortRef.current?.abort();
 			abortRef.current = null;
@@ -408,8 +452,8 @@ export function useAllFileDiffContent(options: UseAllFileDiffContentOptions): Us
 		normalizedPriorityPaths,
 		prefetchRemaining,
 		backgroundPrefetchLimit,
-		fetchDiffs,
+		startFetch,
 	]);
 
-	return { enrichedFiles: projectId && files ? enrichedFiles : null, fileLoadingState };
+	return { enrichedFiles: projectId && files ? enrichedFiles : null, fileLoadingState, retryFile };
 }

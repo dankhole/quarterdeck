@@ -106,10 +106,18 @@ import type {
 } from "../core";
 import type { RuntimePiModelsResponse } from "../core/api/pi-models.js";
 import type { ProjectOrganizationRequest, ProjectOrganizationResponse } from "../core/api/project-organization.js";
+import type { RuntimeTaskUsageRequest, RuntimeTaskUsageResponse } from "../core/api/task-usage";
+import type {
+	TaskWorkspacePreviewOpenResponse,
+	TaskWorkspacePreviewRequest,
+	TaskWorkspacePreviewStatus,
+} from "../core/api/task-workspace-preview";
 import type { RuntimeUiPreferences, RuntimeUiPreferencesPatch } from "../core/api/ui-preferences.js";
 import type { RuntimeCodexModelsResponse } from "../core/codex-model-contracts";
 import type { RuntimeCommitMessageGenerationContext } from "../title";
 import type { CodeNavigationApi } from "./code-navigation-api";
+import type { IntegrationsApi } from "./integrations-api.js";
+import type { WorkApi } from "./work-api.js";
 
 export interface RuntimeTrpcProjectScope {
 	projectId: string;
@@ -118,12 +126,15 @@ export interface RuntimeTrpcProjectScope {
 
 export interface RuntimeTrpcContext {
 	companion?: ReturnType<typeof createCompanionRuntime>["management"];
+	projectStateForClient: (projectId: string, state: RuntimeProjectStateResponse) => RuntimeProjectStateResponse;
 	runProjectOperation: <T>(
 		scope: RuntimeTrpcProjectScope,
 		operation: () => Promise<T>,
 		options?: { allowUnavailable?: boolean },
 	) => Promise<T>;
 	codeNavigationApi: CodeNavigationApi;
+	integrationsApi: IntegrationsApi;
+	workApi: WorkApi;
 	requestedProjectId: string | null;
 	projectScope: RuntimeTrpcProjectScope | null;
 	runtimeClientId: string;
@@ -134,6 +145,10 @@ export interface RuntimeTrpcContext {
 			scope: RuntimeTrpcProjectScope,
 			input: RuntimeTaskConversationRequest,
 		) => Promise<RuntimeTaskConversationResponse>;
+		readTaskUsage: (
+			scope: RuntimeTrpcProjectScope,
+			input: RuntimeTaskUsageRequest,
+		) => Promise<RuntimeTaskUsageResponse>;
 		piModels: (scope: RuntimeTrpcProjectScope, cachedOnly?: boolean) => Promise<RuntimePiModelsResponse>;
 		codexModels: (scope: RuntimeTrpcProjectScope | null) => Promise<RuntimeCodexModelsResponse>;
 		loadConfig: (scope: RuntimeTrpcProjectScope | null) => Promise<RuntimeConfigResponse>;
@@ -162,6 +177,14 @@ export interface RuntimeTrpcContext {
 			scope: RuntimeTrpcProjectScope,
 			input: RuntimeShellSessionStartRequest,
 		) => Promise<RuntimeShellSessionStartResponse>;
+		getTaskWorkspacePreview: (
+			scope: RuntimeTrpcProjectScope,
+			input: TaskWorkspacePreviewRequest,
+		) => Promise<TaskWorkspacePreviewStatus>;
+		openTaskWorkspacePreview: (
+			scope: RuntimeTrpcProjectScope,
+			input: TaskWorkspacePreviewRequest,
+		) => Promise<TaskWorkspacePreviewOpenResponse>;
 		openProject: (
 			scope: RuntimeTrpcProjectScope,
 			input: RuntimeOpenProjectRequest,
@@ -319,7 +342,7 @@ export interface RuntimeTrpcContext {
 		regenerateTaskTitle: (
 			scope: RuntimeTrpcProjectScope,
 			taskId: string,
-		) => Promise<{ ok: boolean; title: string | null; error?: string }>;
+		) => Promise<{ ok: boolean; title: string | null; error?: string; unchanged?: true }>;
 		setFocusedTask: (scope: RuntimeTrpcProjectScope, taskId: string | null) => void;
 		setDocumentVisible: (scope: RuntimeTrpcProjectScope, clientId: string, isDocumentVisible: boolean) => void;
 		stashPush: (

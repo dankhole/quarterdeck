@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePreferenceStorageEffect } from "@/hooks/settings/use-preference-storage-effect";
+import { useNarrowWorkViewport } from "@/hooks/work/use-narrow-work-layout";
 
 import { clampBetween } from "@/resize/resize-persistence";
 import {
@@ -8,12 +9,17 @@ import {
 	persistResizePreference,
 	type ResizeNumberPreference,
 } from "@/resize/resize-preferences";
-import { LocalStorageKey, readLocalStorageItem, writeLocalStorageItem } from "@/storage/local-storage-store";
+import { LocalStorageKey, writeLocalStorageItem } from "@/storage/local-storage-store";
 
 // --- New dual-selection types ---
 
-export type MainViewId = "home" | "terminal" | "files" | "git";
-export type SidebarId = "projects" | "task_column" | "commit";
+export type MainViewId = "board" | "terminal" | "files" | "git" | "work";
+export type SidebarId = "all_tasks" | "projects" | "task_column" | "commit";
+
+export type SetMainView = (
+	view: MainViewId,
+	options?: { setSelectedTaskId?: (id: string | null) => void; showTasks?: boolean; showProjects?: boolean },
+) => void;
 
 const SIDE_PANEL_RATIO_PREFERENCE: ResizeNumberPreference = {
 	key: LocalStorageKey.DetailSidePanelRatio,
@@ -21,47 +27,11 @@ const SIDE_PANEL_RATIO_PREFERENCE: ResizeNumberPreference = {
 	normalize: (value) => clampBetween(value, 0.14, 0.8),
 };
 
-// --- localStorage loaders / persisters (migration-aware) ---
-
-/**
- * Load mainView from localStorage with migration from old single-tab model.
- * Old `DetailActivePanel` values map to: home→home, projects→home, task_column→terminal,
- * changes→terminal, files→files, ""→home.
- */
-export function loadMainView(): MainViewId {
-	const stored = readLocalStorageItem(LocalStorageKey.DetailMainView);
-	if (stored === "home" || stored === "terminal" || stored === "files" || stored === "git") return stored;
-	if (stored === "changes") return "git"; // Old sidebar value → new main view
-
-	// Migration: read old key
-	const legacy = readLocalStorageItem(LocalStorageKey.DetailActivePanel);
-	if (legacy === "task_column" || legacy === "changes") return "terminal";
-	if (legacy === "files") return "files";
-	return "home"; // default for new installs and all other legacy values
-}
+// --- Navigation preference writes ---
 
 function persistMainView(view: MainViewId): MainViewId {
 	writeLocalStorageItem(LocalStorageKey.DetailMainView, view);
 	return view;
-}
-
-/**
- * Load sidebar from localStorage with migration from old single-tab model.
- * Old `DetailActivePanel` values map to: home→projects, projects→projects,
- * task_column→task_column, changes→changes, files→projects, ""→null.
- */
-export function loadSidebar(): SidebarId | null {
-	const stored = readLocalStorageItem(LocalStorageKey.DetailSidebar);
-	if (stored === "projects" || stored === "task_column" || stored === "commit") return stored;
-	if (stored === "changes") return "task_column"; // Old "changes" sidebar → task_column
-	if (stored === "") return null; // sidebar was collapsed
-
-	// Migration: read old key
-	const legacy = readLocalStorageItem(LocalStorageKey.DetailActivePanel);
-	if (legacy === "task_column") return "task_column";
-	if (legacy === "changes") return "task_column";
-	if (legacy === "") return null;
-	return "projects"; // default for new installs and all other legacy values
 }
 
 function persistSidebar(sidebar: SidebarId | null): SidebarId | null {
@@ -69,47 +39,38 @@ function persistSidebar(sidebar: SidebarId | null): SidebarId | null {
 	return sidebar;
 }
 
-export function loadLastSidebarTab(): SidebarId {
-	const stored = readLocalStorageItem(LocalStorageKey.DetailLastSidebarTab);
-	if (stored === "projects" || stored === "task_column") return stored;
-	if (stored === "changes") return "task_column";
-
-	// Migration: read old key
-	const legacy = readLocalStorageItem(LocalStorageKey.DetailLastTaskTab);
-	if (legacy === "task_column") return legacy;
-	if (legacy === "changes") return "task_column";
-	return "task_column"; // default
-}
-
-function persistLastSidebarTab(tab: SidebarId): SidebarId {
-	writeLocalStorageItem(LocalStorageKey.DetailLastSidebarTab, tab);
-	return tab;
+function persistTasksSidebarForCompatibility(): void {
+	writeLocalStorageItem(LocalStorageKey.DetailLastSidebarTab, "task_column");
 }
 
 export function useCardDetailLayout({
 	selectedTaskId,
-	isProjectSwitching,
+	projectSwitchCount,
+	isAllTasksSwitchPending,
 }: {
 	selectedTaskId: string | null;
-	isProjectSwitching: boolean;
+	projectSwitchCount: number;
+	isAllTasksSwitchPending: () => boolean;
 }): {
 	mainView: MainViewId;
 	sidebar: SidebarId | null;
-	setMainView: (view: MainViewId, callbacks?: { setSelectedTaskId?: (id: string | null) => void }) => void;
+	setMainView: SetMainView;
 	toggleSidebar: (id: SidebarId) => void;
 	visualMainView: MainViewId;
 	visualSidebar: SidebarId | null;
-	lastSidebarTab: SidebarId;
 	sidePanelRatio: number;
 	setSidePanelRatio: (ratio: number) => void;
 	resetToDefaults: () => void;
 } {
-	// Always start on home+projects — view state is transient, not worth restoring across tab reopens.
-	// localStorage is still written (for within-session auto-coupling) but not read on mount.
-	const [mainView, setMainViewState] = useState<MainViewId>("home");
-	const [sidebar, setSidebarState] = useState<SidebarId | null>("projects");
-	const [lastSidebarTab, setLastSidebarTabState] = useState<SidebarId>(loadLastSidebarTab);
-	usePreferenceStorageEffect(LocalStorageKey.DetailLastSidebarTab, () => setLastSidebarTabState(loadLastSidebarTab()));
+	// Navigation is transient: start on Board + Activity.
+	const [mainView, setMainViewState] = useState<MainViewId>("board");
+	const [sidebar, setSidebarState] = useState<SidebarId | null>("all_tasks");
+	const [narrowWorkSidebar, setNarrowWorkSidebar] = useState<SidebarId | null>(null);
+	const narrowViewport = useNarrowWorkViewport();
+	const narrowWorkOpen = mainView === "work" && narrowViewport;
+	const visibleSidebar = narrowWorkOpen ? narrowWorkSidebar : sidebar;
+	const sidebarRef = useRef(sidebar);
+	sidebarRef.current = sidebar;
 	const [sidePanelRatio, setSidePanelRatioState] = useState(() => loadResizePreference(SIDE_PANEL_RATIO_PREFERENCE));
 	usePreferenceStorageEffect(SIDE_PANEL_RATIO_PREFERENCE.key, () =>
 		setSidePanelRatioState(loadResizePreference(SIDE_PANEL_RATIO_PREFERENCE)),
@@ -123,34 +84,50 @@ export function useCardDetailLayout({
 		setSidebarState(persistSidebar(s));
 	}, []);
 
-	const setLastSidebarTab = useCallback((tab: SidebarId) => {
-		setLastSidebarTabState(persistLastSidebarTab(tab));
-	}, []);
-
 	// Tracks sidebar that was auto-collapsed when switching to files/git,
 	// so it can be restored when switching back to terminal.
 	const sidebarBeforeAutoCollapseRef = useRef<SidebarId | null>(null);
+	const showTasks = useCallback(() => {
+		sidebarBeforeAutoCollapseRef.current = null;
+		setSidebarPersist("task_column");
+		persistTasksSidebarForCompatibility();
+	}, [setSidebarPersist]);
+	const showProjectSidebar = useCallback(() => {
+		if (sidebarRef.current !== "all_tasks") setSidebarPersist("projects");
+	}, [setSidebarPersist]);
 
 	/**
 	 * Set the main view. Auto-coupling rules:
-	 * - "home" → also sets sidebar to "projects" and deselects the task.
+	 * - "board" → deselects the task; explicit navigation opens Projects, automatic fallback may keep Activity.
+	 * - "work" → same default on wide windows; starts with the side panel collapsed on narrow windows.
 	 * - "files" / "git" → collapse non-Commit sidebars (integrated tree replaces them).
 	 *   Remembers the collapsed sidebar for restoration.
 	 * - "terminal" → restores sidebar if it was auto-collapsed by a previous view switch.
 	 */
-	const setMainView = useCallback(
-		(view: MainViewId, callbacks?: { setSelectedTaskId?: (id: string | null) => void }) => {
-			setMainViewPersist(view);
-			if (view === "home") {
-				setSidebarPersist("projects");
+	const setMainView = useCallback<SetMainView>(
+		(view, options) => {
+			if (view === "work") {
+				setMainViewState(view);
+				setNarrowWorkSidebar(null);
+				if (sidebarRef.current !== "all_tasks") setSidebarState("projects");
+			} else setMainViewPersist(view);
+			if (view === "board" || view === "work") {
+				if (view === "board") {
+					if (options?.showProjects) setSidebarPersist("projects");
+					else showProjectSidebar();
+				}
 				sidebarBeforeAutoCollapseRef.current = null;
-				callbacks?.setSelectedTaskId?.(null);
+				options?.setSelectedTaskId?.(null);
 			} else if ((view === "files" || view === "git") && sidebarRef.current !== "commit") {
 				if (sidebarRef.current !== null) {
 					sidebarBeforeAutoCollapseRef.current = sidebarRef.current;
 				}
 				setSidebarPersist(null);
 			} else if (view === "terminal") {
+				if (options?.showTasks) {
+					showTasks();
+					return;
+				}
 				const savedSidebar = sidebarBeforeAutoCollapseRef.current;
 				if (savedSidebar && sidebarRef.current === null) {
 					setSidebarPersist(savedSidebar);
@@ -158,77 +135,85 @@ export function useCardDetailLayout({
 				sidebarBeforeAutoCollapseRef.current = null;
 			}
 		},
-		[setMainViewPersist, setSidebarPersist],
+		[setMainViewPersist, setSidebarPersist, showProjectSidebar, showTasks],
 	);
 
 	/**
 	 * Toggle sidebar. Clicking the active sidebar tab collapses it (null).
-	 * Clicking a different tab switches to it and persists as lastSidebarTab
-	 * for task-tied tabs.
+	 * Clicking a different tab switches to it.
 	 */
 	const toggleSidebar = useCallback(
 		(id: SidebarId) => {
 			sidebarBeforeAutoCollapseRef.current = null;
+			if (narrowWorkOpen) {
+				setNarrowWorkSidebar((current) => (id === current ? null : id));
+				return;
+			}
 			if (id === sidebar) {
 				setSidebarPersist(null);
 				return;
 			}
 			setSidebarPersist(id);
 			if (id === "task_column") {
-				setLastSidebarTab(id);
+				persistTasksSidebarForCompatibility();
 			}
 		},
-		[sidebar, setSidebarPersist, setLastSidebarTab],
+		[narrowWorkOpen, sidebar, setSidebarPersist],
 	);
 
 	// Derive visual highlight indicators for the toolbar.
 	// Both always reflect the actual state — no hints or overrides.
 	const visualMainView: MainViewId = mainView;
-	const visualSidebar: SidebarId | null = sidebar;
+	const visualSidebar: SidebarId | null = visibleSidebar;
 
-	// --- Auto-switch when selectedTaskId changes (not on initial mount) ---
+	// Couple a new Board task selection to Terminal. A task restored at mount (a
+	// startup task link) opens Terminal too, since the task detail renders its chat,
+	// but keeps the startup sidebar instead of switching to Tasks.
 	const mainViewRef = useRef(mainView);
 	mainViewRef.current = mainView;
-	const sidebarRef = useRef(sidebar);
-	sidebarRef.current = sidebar;
 	const isInitialMountRef = useRef(true);
 	useEffect(() => {
 		if (isInitialMountRef.current) {
 			isInitialMountRef.current = false;
+			if (selectedTaskId && mainViewRef.current === "board") setMainViewPersist("terminal");
 			return;
 		}
 		const currentMainView = mainViewRef.current;
 
 		if (selectedTaskId) {
-			// Task selected: switch to terminal + task_column from home.
-			// From terminal, files, or git view: keep current state (all work with task context).
-			if (currentMainView === "home") {
+			// From Terminal, Files, or Git, keep the current layout.
+			if (currentMainView === "board" || currentMainView === "work") {
 				setMainViewPersist("terminal");
-				setSidebarPersist("task_column");
-				setLastSidebarTab("task_column");
+				showTasks();
 			}
-			// else: already on terminal/files/git — leave mainView and sidebar as-is
 		} else {
-			// Terminal needs a task — fall back to home.
+			// Terminal needs a task — fall back to Board.
 			if (currentMainView === "terminal") {
-				setMainViewPersist("home");
-				setSidebarPersist("projects");
+				setMainViewPersist("board");
+				showProjectSidebar();
 			} else if (sidebarRef.current === "task_column") {
 				// Task deselected: task_column can't function without a task.
 				setSidebarPersist("projects");
 			}
 		}
-	}, [selectedTaskId, setMainViewPersist, setSidebarPersist, setLastSidebarTab]);
+	}, [selectedTaskId, setMainViewPersist, setSidebarPersist, showProjectSidebar, showTasks]);
 
-	// Reset to home + projects when switching projects. The task-deselection auto-coupling
-	// above only returns to home from "terminal" — files/git views are preserved on purpose
-	// for same-project browsing. But a full project switch should always land on the board.
+	// Only a switch initiated by an Activity row keeps the Activity panel mounted.
+	const previousSwitch = useRef(projectSwitchCount);
 	useEffect(() => {
-		if (!isProjectSwitching) return;
+		if (previousSwitch.current === projectSwitchCount) return;
+		previousSwitch.current = projectSwitchCount;
 		sidebarBeforeAutoCollapseRef.current = null;
-		setMainViewPersist("home");
-		setSidebarPersist("projects");
-	}, [isProjectSwitching, setMainViewPersist, setSidebarPersist]);
+		if (mainViewRef.current === "work") {
+			// Work project selection (e.g. Start task) must not reopen the narrow panel.
+			if (isAllTasksSwitchPending()) return;
+			setSidebarState("projects");
+			setNarrowWorkSidebar(null);
+			return;
+		}
+		setMainViewPersist("board");
+		if (!isAllTasksSwitchPending() || sidebarRef.current !== "all_tasks") setSidebarPersist("projects");
+	}, [projectSwitchCount, isAllTasksSwitchPending, setMainViewPersist, setSidebarPersist]);
 
 	const setSidePanelRatio = useCallback((ratio: number) => {
 		setSidePanelRatioState(persistResizePreference(SIDE_PANEL_RATIO_PREFERENCE, ratio));
@@ -240,12 +225,11 @@ export function useCardDetailLayout({
 
 	return {
 		mainView,
-		sidebar,
+		sidebar: visibleSidebar,
 		setMainView,
 		toggleSidebar,
 		visualMainView,
 		visualSidebar,
-		lastSidebarTab,
 		sidePanelRatio,
 		setSidePanelRatio,
 		resetToDefaults,

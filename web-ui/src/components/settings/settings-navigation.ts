@@ -9,6 +9,9 @@ export type SettingsCategoryId =
 	| "prompt-shortcuts"
 	| "task-creation"
 	| "shortcuts"
+	| "appearance"
+	| "integrations"
+	| "work"
 	| "runtime-environment"
 	| "remote-companion"
 	| "diagnostics"
@@ -20,6 +23,7 @@ export interface SettingsCategory {
 	id: SettingsCategoryId;
 	title: string;
 	scope: SettingsCategoryScope;
+	description?: string;
 }
 
 export interface SettingsNavigationGroup {
@@ -35,9 +39,28 @@ const CATEGORIES: readonly SettingsCategory[] = [
 	{ id: "branches", title: "Git branches", scope: "global" },
 	{ id: "code-navigation", title: "Code navigation", scope: "global" },
 	{ id: "prompt-shortcuts", title: "Prompt shortcuts", scope: "global" },
+	{
+		id: "work",
+		title: "Work",
+		scope: "global",
+		description: "Follow messages, pull requests, and Jira issues in one place. Use Save profile for profile edits.",
+	},
 	{ id: "task-creation", title: "Task creation", scope: "project" },
 	{ id: "shortcuts", title: "Command shortcuts", scope: "project" },
-	{ id: "runtime-environment", title: "Runtime environment", scope: "desktop" },
+	{
+		id: "appearance",
+		title: "Appearance",
+		scope: "desktop",
+		description: "Theme and display preferences apply right away on this desktop. They aren't part of Save changes.",
+	},
+	{ id: "integrations", title: "Integrations", scope: "project" },
+	{
+		id: "runtime-environment",
+		title: "Runtime environment",
+		scope: "desktop",
+		description:
+			"Launch preferences for this desktop app only. Changes save immediately, separately from Save changes.",
+	},
 	{ id: "remote-companion", title: "Remote companion", scope: "desktop" },
 	{ id: "diagnostics", title: "Diagnostics & AI setup", scope: "tools" },
 	{ id: "troubleshooting", title: "Troubleshooting", scope: "tools" },

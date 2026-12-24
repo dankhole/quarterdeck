@@ -2,19 +2,17 @@ import { HighlightStyle } from "@codemirror/language";
 import { EditorView } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 
-export { languageExtension } from "./source-language-registry";
-
 export const quarterdeckEditorTheme = EditorView.theme(
 	{
 		"&": {
 			height: "100%",
-			backgroundColor: "var(--color-surface-1)",
+			backgroundColor: "var(--color-editor)",
 			color: "var(--color-text-primary)",
-			fontSize: "12px",
+			fontSize: "12.5px",
 		},
 		".cm-scroller": {
 			fontFamily: 'ui-monospace, SFMono-Regular, "SF Mono", Consolas, "Liberation Mono", Menlo, monospace',
-			lineHeight: "20px",
+			lineHeight: "1.65",
 		},
 		".cm-content": {
 			caretColor: "var(--color-text-primary)",
@@ -24,16 +22,16 @@ export const quarterdeckEditorTheme = EditorView.theme(
 			padding: "0 16px 0 8px",
 		},
 		".cm-gutters": {
-			backgroundColor: "var(--color-surface-1)",
+			backgroundColor: "var(--color-editor)",
 			borderRight: "1px solid var(--color-border)",
-			color: "var(--color-text-tertiary)",
+			color: "var(--color-text-secondary)",
 		},
 		".cm-activeLine": {
 			backgroundColor: "rgba(255, 255, 255, 0.035)",
 		},
 		".cm-activeLineGutter": {
 			backgroundColor: "rgba(255, 255, 255, 0.055)",
-			color: "var(--color-text-secondary)",
+			color: "color-mix(in srgb, var(--color-text-secondary) 80%, var(--color-text-primary))",
 		},
 		".cm-selectionBackground, &.cm-focused .cm-selectionBackground": {
 			backgroundColor: "rgba(0, 132, 255, 0.76)",
@@ -68,7 +66,7 @@ export const quarterdeckEditorTheme = EditorView.theme(
 		},
 		".cm-panels": {
 			backgroundColor: "var(--color-surface-2)",
-			color: "var(--color-text-secondary)",
+			color: "color-mix(in srgb, var(--color-text-secondary) 80%, var(--color-text-primary))",
 			borderColor: "var(--color-border)",
 		},
 		".cm-panels.cm-panels-top": {
@@ -118,20 +116,46 @@ export const quarterdeckEditorTheme = EditorView.theme(
 	{ dark: true },
 );
 
+function syntaxInk(color: string, group?: "comment" | "keyword" | "detail"): string {
+	return group
+		? `color-mix(in srgb, ${color} var(--editor-${group}-ink-strength, 100%), var(--color-text-primary))`
+		: color;
+}
+
 export const quarterdeckHighlightStyle = HighlightStyle.define([
-	{ tag: tags.comment, color: "#7A8694", fontStyle: "italic" },
-	{ tag: [tags.keyword, tags.controlKeyword, tags.moduleKeyword, tags.operatorKeyword], color: "#C586C0" },
-	{ tag: [tags.string, tags.character, tags.attributeValue], color: "#CE9178" },
-	{ tag: [tags.number, tags.integer, tags.float, tags.bool, tags.null, tags.atom], color: "#B5CEA8" },
-	{ tag: [tags.regexp, tags.escape, tags.special(tags.string)], color: "#D7BA7D" },
-	{ tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: "#DCDCAA" },
-	{ tag: [tags.typeName, tags.className, tags.definition(tags.typeName)], color: "#4EC9B0" },
-	{ tag: [tags.propertyName, tags.attributeName], color: "#9CDCFE" },
-	{ tag: [tags.variableName, tags.definition(tags.variableName), tags.standard(tags.variableName)], color: "#D4D4D4" },
-	{ tag: [tags.tagName, tags.angleBracket], color: "#79C0FF" },
-	{ tag: [tags.operator, tags.punctuation, tags.bracket], color: "#D4D4D4" },
-	{ tag: [tags.heading, tags.strong], color: "#DCDCAA", fontWeight: "600" },
+	{
+		tag: tags.comment,
+		color: syntaxInk("var(--editor-syntax-comment, var(--color-text-secondary))", "comment"),
+		fontStyle: "italic",
+	},
+	{
+		tag: [tags.keyword, tags.controlKeyword, tags.moduleKeyword, tags.operatorKeyword],
+		color: syntaxInk("var(--editor-syntax-keyword)", "keyword"),
+	},
+	{
+		tag: [tags.string, tags.character, tags.attributeValue],
+		color: syntaxInk("var(--editor-syntax-string)"),
+	},
+	{ tag: [tags.number, tags.integer, tags.float, tags.bool, tags.null, tags.atom], color: syntaxInk("#B5CEA8") },
+	{ tag: [tags.regexp, tags.escape, tags.special(tags.string)], color: syntaxInk("#D7BA7D") },
+	{
+		tag: [tags.function(tags.variableName), tags.function(tags.propertyName)],
+		color: syntaxInk("var(--editor-syntax-function)", "detail"),
+	},
+	{ tag: [tags.typeName, tags.className, tags.definition(tags.typeName)], color: syntaxInk("#4EC9B0", "detail") },
+	{ tag: [tags.propertyName, tags.attributeName], color: syntaxInk("#9CDCFE") },
+	{
+		tag: [tags.variableName, tags.definition(tags.variableName), tags.standard(tags.variableName)],
+		color: "var(--color-text-primary)",
+	},
+	{ tag: [tags.tagName, tags.angleBracket], color: syntaxInk("#79C0FF", "detail") },
+	{ tag: [tags.operator, tags.punctuation, tags.bracket], color: syntaxInk("#D4D4D4") },
+	{ tag: [tags.heading, tags.strong], color: syntaxInk("#DCDCAA"), fontWeight: "600" },
 	{ tag: tags.emphasis, fontStyle: "italic" },
-	{ tag: tags.link, color: "#4FC1FF", textDecoration: "underline" },
-	{ tag: tags.invalid, color: "#F85149", textDecoration: "underline" },
+	{ tag: tags.link, color: syntaxInk("#4FC1FF", "detail"), textDecoration: "underline" },
+	{
+		tag: tags.invalid,
+		color: syntaxInk("var(--editor-syntax-invalid, var(--color-readable-status-red))"),
+		textDecoration: "underline",
+	},
 ]);

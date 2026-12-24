@@ -43,6 +43,7 @@ function createDependencies() {
 			setProjectOperationRunner: vi.fn(),
 			setProjectRemovalPreparationHandler: vi.fn(),
 			getActiveProjectId: () => null,
+			getActiveRuntimeConfig: () => ({ workEnabled: false }),
 			listManagedProjects: () => [],
 		} as unknown as CreateRuntimeServerDependencies["projectRegistry"],
 		runtimeStateHub: { close: hubClose } as unknown as CreateRuntimeServerDependencies["runtimeStateHub"],

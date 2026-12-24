@@ -5,22 +5,36 @@ import {
 	sessionSummaryMatchesTask,
 	TASK_QUICK_REPLY_MAX_LENGTH,
 } from "@runtime-contract";
-import { MessageSquare, Send, X } from "lucide-react";
-import { type ReactNode, useCallback, useRef, useState, useSyncExternalStore } from "react";
+import { MessageSquare, Send, Terminal, X } from "lucide-react";
+import {
+	type MouseEventHandler,
+	type ReactNode,
+	useCallback,
+	useId,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from "react";
 import { BoardResponsePreview } from "@/components/board/board-response-preview";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/components/ui/cn";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
 import type { BoardReplyScope } from "@/state/board-reply-drafts";
+import { useCardListDisplay } from "@/theme/card-list-display";
 import type { BoardCard, BoardColumnId } from "@/types";
 
 function QuickReply({
 	card,
 	summary,
 	scope,
+	secondary,
+	classic,
 }: {
 	card: BoardCard;
 	summary?: RuntimeTaskSessionSummary;
 	scope: BoardReplyScope;
+	secondary: boolean;
+	classic: boolean;
 }): React.ReactElement {
 	const key = JSON.stringify([scope.projectId, card.id, card.createdAt]);
 	const subscribe = useCallback((listener: () => void) => scope.drafts.subscribe(key, listener), [scope.drafts, key]);
@@ -32,6 +46,12 @@ function QuickReply({
 	const ready = canSendTaskQuickReply(summary);
 	const status = summary && deriveTaskIndicatorState(summary).publicStatus;
 	const needsInput = status === "needs_input";
+	const sendNoteId = useId();
+	const notReady = needsInput
+		? "Open the agent to answer its prompt. Your reply stays here as a draft."
+		: status === "running"
+			? "The agent is busy. Your reply stays here as a draft until it’s ready."
+			: "The agent can’t accept replies yet. Your reply stays here as a draft.";
 	const submit = async () => {
 		if (!ready || !summary?.sessionInstanceId) return;
 		const ok = await scope.drafts.send(key, (text) =>
@@ -49,11 +69,20 @@ function QuickReply({
 	};
 	if (!open)
 		return (
-			<div className="flex items-center gap-2">
+			<div
+				className={cn(
+					"flex min-w-0 items-center gap-2",
+					!classic && !draft.text && !sent && "kb-board-card-reply-focus-reveal",
+				)}
+			>
 				<Button
 					variant="ghost"
 					size="sm"
-					icon={<MessageSquare size={14} />}
+					className={cn(
+						"kb-board-card-footer-action shrink-0 whitespace-nowrap text-[12.5px] text-text-primary!",
+						!classic && !draft.text && sent && "kb-board-card-reply-focus-reveal",
+					)}
+					icon={<MessageSquare size={14} aria-hidden="true" />}
 					onDoubleClick={(event) => event.stopPropagation()}
 					onClick={(event) => {
 						event.stopPropagation();
@@ -62,10 +91,12 @@ function QuickReply({
 						setOpen(true);
 					}}
 				>
-					{draft.text ? "Continue draft" : ready ? "Reply" : "Draft reply"}
+					<span className={ready && !secondary ? "text-text-primary" : "kb-meta-text"}>
+						{draft.text ? "Continue draft" : classic && !ready ? "Draft reply" : "Reply"}
+					</span>
 				</Button>
 				{sent ? (
-					<span role="status" className="text-xs text-status-green">
+					<span role="status" className="text-xs text-readable-status-green">
 						Reply sent
 					</span>
 				) : null}
@@ -73,7 +104,7 @@ function QuickReply({
 		);
 	return (
 		<form
-			className="w-full"
+			className="min-w-0 basis-full"
 			onClick={(event) => event.stopPropagation()}
 			onDoubleClick={(event) => event.stopPropagation()}
 			onSubmit={(event) => {
@@ -81,13 +112,14 @@ function QuickReply({
 				void submit();
 			}}
 		>
-			<div className="mb-2 flex items-center justify-between text-xs text-text-secondary">
+			<div className="kb-meta-text mb-2 flex items-center justify-between text-xs">
 				<label htmlFor={`reply-${card.id}`}>Reply to {card.title || "agent"}</label>
 				<Button
 					variant="ghost"
 					size="sm"
 					icon={<X size={13} />}
 					aria-label="Close reply, keep draft"
+					title="Close reply, keep draft"
 					onClick={() => setOpen(false)}
 				/>
 			</div>
@@ -114,25 +146,20 @@ function QuickReply({
 				}}
 			/>
 			{draft.error ? (
-				<p role="alert" className="mt-2 text-xs text-status-red">
+				<p role="alert" className="kb-task-failure-text mt-2 text-xs">
 					{draft.error}
 				</p>
 			) : null}
 			<div className="mt-2 flex items-center justify-between gap-3">
-				<p className="text-xs text-text-secondary">
-					{ready
-						? "⌘ / Ctrl + Enter to send"
-						: needsInput
-							? "Open the agent to answer its prompt. Draft kept here."
-							: status === "running"
-								? "Agent is running. Send when it finishes. Draft saved in this window."
-								: "Agent is not ready for replies. Draft saved in this window."}
+				<p id={sendNoteId} className="kb-meta-text text-xs">
+					{ready ? "⌘ / Ctrl + Enter to send" : notReady}
 				</p>
 				<Button
 					type="submit"
 					variant="primary"
 					size="sm"
 					icon={<Send size={13} />}
+					aria-describedby={!ready ? sendNoteId : undefined}
 					disabled={!ready || !draft.text.trim() || draft.sending}
 				>
 					{draft.sending ? "Sending…" : "Send"}
@@ -147,42 +174,112 @@ export function BoardCardConversation({
 	columnId,
 	summary,
 	replyScope,
-	statusBadges,
+	primaryAction,
+	onOpenTask,
+	integrationSummary,
+	cardMeta,
+	cardMetaTitle,
+	cardActions,
+	cardStatus,
+	classic = false,
+	classicChips,
+	hasVisibleNeedsInputCue = false,
 	readOnly = false,
 }: {
 	card: BoardCard;
 	columnId: BoardColumnId;
 	summary?: RuntimeTaskSessionSummary;
 	replyScope?: BoardReplyScope;
-	statusBadges?: ReactNode;
+	primaryAction?: ReactNode;
+	onOpenTask?: MouseEventHandler<HTMLElement>;
+	integrationSummary?: ReactNode;
+	cardMeta?: ReactNode;
+	cardMetaTitle?: string;
+	cardActions?: ReactNode;
+	cardStatus?: ReactNode;
+	classic?: boolean;
+	classicChips?: ReactNode;
+	hasVisibleNeedsInputCue?: boolean;
 	readOnly?: boolean;
 }): React.ReactElement {
+	const { recessedCardText } = useCardListDisplay();
 	const currentSummary =
 		summary && sessionSummaryMatchesTask(card, summary) && hasTaskSessionEvidence(summary) ? summary : undefined;
 	const latest = currentSummary?.completedResponses.at(-1);
 	const finalMessage = currentSummary?.latestHookActivity?.finalMessage;
-	const running = currentSummary && deriveTaskIndicatorState(currentSummary).publicStatus === "running";
-	const completedResponse = finalMessage || latest?.text;
-	const progressMessage = running && currentSummary ? currentSummary.progressMessage?.trim() : undefined;
-	const text = progressMessage || completedResponse || card.prompt;
+	const indicator = currentSummary && deriveTaskIndicatorState(currentSummary);
+	const progressMessage = indicator?.publicStatus === "running" ? currentSummary?.progressMessage?.trim() : undefined;
+	const response = progressMessage || finalMessage || latest?.text;
+	const savedPrompt = !currentSummary && Boolean(card.prompt);
+	const reply = !readOnly && replyScope && currentSummary && columnId !== "trash";
+	const inputAction = !readOnly && onOpenTask && indicator?.publicStatus === "needs_input" && (
+		<Button
+			variant="ghost"
+			size="sm"
+			className={cn(
+				"kb-board-card-footer-action kb-meta-text shrink-0 whitespace-nowrap text-[12.5px]",
+				hasVisibleNeedsInputCue && "kb-board-card-reply-reveal",
+			)}
+			icon={<Terminal size={14} aria-hidden="true" />}
+			onClick={(event) => {
+				event.stopPropagation();
+				onOpenTask(event);
+			}}
+			onDoubleClick={(event) => event.stopPropagation()}
+		>
+			{indicator.kind === "approval_required" ? "Open to approve" : "Open agent"}
+		</Button>
+	);
 	return (
 		<>
-			<div className="my-2 min-h-[120px] flex-1 rounded-md bg-surface-0/60 px-2 py-1.5">
+			{classic && cardMeta}
+			<div
+				className={cn(
+					"mt-2.5",
+					classic && "kb-classic-card-preview",
+					recessedCardText && "kb-board-card-text-well",
+				)}
+			>
+				{!classic && savedPrompt && <span className="kb-card-meta mb-0.5 block text-[11.5px]">Saved prompt</span>}
 				<BoardResponsePreview
-					text={text || "No response yet. Open the agent to follow its progress."}
-					className="text-text-primary/90"
+					text={response || card.prompt || "No response yet. Open the agent to follow its progress."}
+					emphasizeLead={Boolean(response)}
+					className={
+						response
+							? "text-[color:color-mix(in_srgb,var(--color-text-primary)_78%,var(--color-text-secondary))]"
+							: "text-card-prompt"
+					}
 				/>
 			</div>
-			<div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-1.5">
-				{!readOnly && replyScope && currentSummary && columnId !== "trash" ? (
-					<div className="min-w-0 flex-1 has-[form]:basis-full has-[form]:order-last">
-						<QuickReply card={card} summary={currentSummary} scope={replyScope} />
+			{!classic && integrationSummary}
+			<div
+				className="kb-board-card-footer mt-auto flex min-h-7 shrink-0 items-center gap-x-1 gap-y-1 pt-2 has-[form]:flex-wrap"
+				data-board-card-footer
+				title={cardMetaTitle}
+			>
+				{primaryAction || inputAction}
+				{reply && (
+					<QuickReply
+						card={card}
+						summary={currentSummary}
+						scope={replyScope}
+						secondary={Boolean(primaryAction || inputAction)}
+						classic={classic}
+					/>
+				)}
+				{(readOnly || columnId === "trash") && (
+					<span className="kb-meta-text text-xs leading-5">{readOnly ? "Saved task" : "In Trash"}</span>
+				)}
+				{classic && classicChips}
+				{!classic && (cardMeta || cardActions || cardStatus) && (
+					<div className="flex min-w-0 flex-1 items-center justify-end">
+						{cardMeta}
+						{cardActions && <div className="kb-board-card-action-reveal">{cardActions}</div>}
+						{cardStatus}
 					</div>
-				) : readOnly || columnId === "trash" ? (
-					<span className="py-1 text-xs text-text-secondary">{readOnly ? "Saved task" : "In Trash"}</span>
-				) : null}
-				{statusBadges}
+				)}
 			</div>
+			{classic && integrationSummary}
 		</>
 	);
 }

@@ -1,5 +1,10 @@
 import * as RadixPopover from "@radix-ui/react-popover";
 import { Check, ChevronDown, ClipboardPaste, MessageSquare, Settings } from "lucide-react";
+import {
+	topBarActionLabelClass,
+	topBarSplitActionClass,
+	topBarSplitMenuClass,
+} from "@/components/app/top-bar-control-styles";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import { Spinner } from "@/components/ui/spinner";
@@ -29,14 +34,14 @@ export function TopBarPromptShortcutControl({
 	}
 
 	return (
-		<div className="flex ml-1">
+		<div className="flex shrink-0">
 			<Button
-				variant="default"
+				variant="ghost"
 				size="sm"
 				icon={isPromptShortcutRunning ? <Spinner size={12} /> : <ClipboardPaste size={14} />}
 				disabled={isPromptShortcutRunning}
 				aria-label={`Paste prompt shortcut: ${activePromptShortcut.label}`}
-				title="Paste into the agent terminal. Review or edit the draft, then press Enter to send."
+				title={`Paste “${activePromptShortcut.label}” into the agent terminal. Review or edit the draft, then press Enter to send.`}
 				onMouseDown={(event) => {
 					if (event.button === 0) event.preventDefault();
 				}}
@@ -52,20 +57,20 @@ export function TopBarPromptShortcutControl({
 				onClick={(event) => {
 					if (event.detail <= 1) onRunPromptShortcut(selectedTaskId, activePromptShortcut.label);
 				}}
-				className="text-xs rounded-r-none kb-navbar-btn"
+				className={cn(topBarSplitActionClass, "max-w-48")}
 			>
-				{activePromptShortcut.label}
+				<span className={topBarActionLabelClass}>{activePromptShortcut.label}</span>
 			</Button>
 			<RadixPopover.Root>
 				<RadixPopover.Trigger asChild>
 					<Button
 						size="sm"
-						variant="default"
-						icon={<ChevronDown size={12} />}
+						variant="ghost"
+						icon={<ChevronDown size={14} />}
 						aria-label="Select prompt shortcut"
 						disabled={isPromptShortcutRunning}
-						className="rounded-l-none border-l-0 kb-navbar-btn"
-						style={{ width: 24, paddingLeft: 0, paddingRight: 0 }}
+						title="Select prompt shortcut"
+						className={topBarSplitMenuClass}
 					/>
 				</RadixPopover.Trigger>
 				<RadixPopover.Portal>

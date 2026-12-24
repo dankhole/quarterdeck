@@ -27,6 +27,7 @@ interface CodexCallOptions {
 	userPrompt: string;
 	timeoutMs: number;
 	model: string;
+	preserveRawResponse?: boolean;
 }
 
 interface CodexCommandResult {
@@ -230,11 +231,11 @@ export async function callCodex(
 			return null;
 		}
 
-		const response = sanitizeGenerationResponse(result.stdout);
-		if (!response) {
+		const response = options.preserveRawResponse ? result.stdout : sanitizeGenerationResponse(result.stdout);
+		if (!response?.trim()) {
 			log.warn("Codex helper response was empty or rejected by sanitizer", {
 				durationMs: Date.now() - startTime,
-				stdoutSnippet: summarizeOutput(result.stdout),
+				...(options.preserveRawResponse ? {} : { stdoutSnippet: summarizeOutput(result.stdout) }),
 				model: options.model,
 			});
 			return null;

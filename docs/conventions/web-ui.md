@@ -2,6 +2,8 @@
 
 > Read this before any frontend work in `web-ui/`.
 
+Follow the [desktop width priorities](ui-layout.md#desktop-width-priorities) for layout decisions. Design at 1920px first, then check 1440px and 1280px. A narrow container inside a desktop window is not a narrow-window design target.
+
 ## Stack
 
 - Quarterdeck web-ui uses Tailwind CSS v4 for styling, Radix UI for accessible headless primitives, and Lucide React for icons.
@@ -15,7 +17,9 @@
 - Only use inline `style={{}}` for truly dynamic values (colors from props/variables, computed positions from drag-and-drop, runtime-dependent dimensions).
 - The design system tokens are defined in `src/styles/theme.css` inside `@theme { ... }`; `globals.css` is the stylesheet import entry point. Use Tailwind utilities that reference them: `bg-surface-0`, `text-text-primary`, `border-border`, etc.
 
-## Design tokens (defined in src/styles/theme.css @theme)
+## Design tokens (default palette)
+
+The values below are for the original Quarterdeck palette. Use the semantic names so each preset can supply its own values.
 
 - Surface hierarchy: `surface-0` (#1F2428, app bg / columns), `surface-1` (#24292E, navbar / project col / raised), `surface-2` (#2D3339, cards/inputs), `surface-3` (#353C43, hover), `surface-4` (#3E464E, pressed/scrollbars)
 - Borders: `border` (#30363D, default), `border-bright` (#444C56, more visible), `border-focus` (#0084FF, focus rings)
@@ -44,18 +48,22 @@
 
 - Use Radix directly for headless behavior: `@radix-ui/react-popover`, `@radix-ui/react-dropdown-menu`, `@radix-ui/react-checkbox`, `@radix-ui/react-switch`, `@radix-ui/react-collapsible`, `@radix-ui/react-select`.
 - Style Radix components with Tailwind classes. Use `data-[state=checked]:` for state-driven styling.
-- **Radix AlertDialog `onOpenChange` gotcha**: When using a controlled AlertDialog (`open` + `onOpenChange`), Both confirm and cancel paths can invoke `onOpenChange(false)`; that callback alone does not distinguish the accepted action from cancellation. This means if `onOpenChange` routes to a cancel handler, it will also fire after confirm. The confirm handler updates state via `setState` (async), so the cancel handler's closure still sees the old state. Fix: use a `useRef` flag — set it synchronously in the confirm handler, check it in the cancel handler, skip the revert if set. See `trashWarningConfirmedRef` in `hooks/board/use-trash-workflow.ts` for the reference pattern. This applies to any controlled AlertDialog where confirm and cancel have different side effects.
+- **Radix AlertDialog `onOpenChange` gotcha**: When using a controlled AlertDialog (`open` + `onOpenChange`), Both confirm and cancel paths can invoke `onOpenChange(false)`; that callback alone does not distinguish the accepted action from cancellation. This means if `onOpenChange` routes to a cancel handler, it will also fire after confirm. The confirm handler updates state via `setState` (async), so the cancel handler's closure still sees the old state. Fix: use a `useRef` flag — set it synchronously in the confirm handler, check it in the cancel handler, skip the revert if set. This applies to any controlled AlertDialog where confirm and cancel have different side effects.
 - **Radix `asChild` requires `forwardRef` + rest props**: Any component passed as a child of a Radix `asChild` trigger (Popover.Trigger, Dialog.Trigger, DropdownMenu.Trigger, etc.) **must** use `React.forwardRef` and spread `...rest` props onto its root DOM element. Radix's internal `Slot` uses `cloneElement` to inject `onClick`, `aria-expanded`, `data-state`, and a `ref` — if the component doesn't forward these, the trigger renders visually but never opens. No error or warning is emitted. See `BranchPillTrigger` in `branch-selector-popover.tsx` for the correct pattern.
 
 ## Confirmations
 
 Task and home checkout confirmations, cherry-pick landing confirmations, and eligible trash worktree notices always appear. Do not add suppression preferences or “don’t show again” controls.
 
-## Dark theme
+## Dark themes
 
-- The app is always in dark theme. Colors are set via CSS custom properties in `src/styles/theme.css`. After editing these tokens, run `node scripts/sync-companion-theme.mjs` from the repository root. The phone companion bundles the generated token block without loading the desktop renderer.
-- Surface hierarchy: `bg-surface-0` (app background) -> `bg-surface-1` (raised panels) -> `bg-surface-2` (cards/inputs) -> `bg-surface-3` (hover) -> `bg-surface-4` (pressed).
-- Do NOT use Blueprint, Tailwind's light-mode defaults, or any `dark:` prefix. The theme is always dark.
+- Workspace and Compare windows use the same semantic CSS tokens from `src/styles/theme.css`. The original Quarterdeck palette defines the defaults; the catalog in `src/theme/theme-catalog.ts` matches the other palette IDs to document-root overrides. Shared styles for the alternate presets should read tokens, not name an individual preset. Add new palettes to the catalog and stylesheet, and check contrast in the actual controls, search results, and Git diffs.
+- Surface hierarchy: `bg-surface-0` (app background) -> `bg-surface-1` (raised panels) -> `bg-surface-2` (cards/inputs) -> `bg-surface-3` (hover) -> `bg-surface-4` (pressed). Pair filled controls with their designated foreground: `bg-action-primary` with `text-accent-foreground`, `bg-selection` with `text-selection-foreground`, and `bg-status-red` with `text-status-red-foreground`.
+- The renderer reads the desktop profile's theme preference before mounting. This is not a project setting or a runtime config field. The terminal renderer, native startup and recovery screens, and standalone Markdown editor do not follow it.
+- For large regions, use layout roles instead of fixed shade steps: `chrome` for toolbars, `panel` for side panels, `editor` for source and diff content, and `tree` for file trees. Use `dialog`, `dialog-chrome`, `field`, `composer`, `card`, and `scrim` for dialog surfaces, task prompts and cards, and modal backdrops. Fixed surface steps still work for state changes and small controls. Quarterdeck and Quarterdeck Deep share the same palette and differ in the layout role mapping; Slate uses Deep’s mapping with a grey-green palette.
+- Use `search-*` tokens in Search to preserve each theme’s search palette. Use `.kb-meta-text` for secondary text on raised or hover surfaces; `text-text-tertiary` is for icons, not readable labels.
+- All presets are dark. Do not use Blueprint, Tailwind's light-mode defaults, or the `dark:` prefix.
+- The phone companion uses the default Quarterdeck palette, not the desktop profile's preset. After changing default tokens, run `node scripts/sync-companion-theme.mjs` from the repository root.
 
 ## Hooks architecture
 
@@ -66,7 +74,7 @@ Prefer existing `react-use` hooks through `@/utils/react-use` when applicable. K
 Hooks live in `src/hooks/` organized by domain. Every hook belongs to a domain subdirectory — the `src/hooks/` root is not a dumping ground for flat files. Current domains:
 
 - `hooks/app/` — app-wide wiring (hotkeys, side effects, action models, layout resize)
-- `hooks/board/` — task lifecycle, board state, drag-and-drop, trash workflow
+- `hooks/board/` — task lifecycle, board state, trash workflow
 - `hooks/diagnostics/` — unified flight-recorder panel, filters, snapshots, and bounded capture controls
 - `hooks/debug/` — explicitly enabled developer-only tooling; do not add a second logging or diagnostic buffer here
 - `hooks/git/` — branch operations, diffs, conflict resolution, commit panel

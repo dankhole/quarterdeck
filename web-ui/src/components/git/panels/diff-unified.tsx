@@ -2,6 +2,7 @@ import { type MouseEvent, memo, useMemo } from "react";
 import { createSourceLineCache } from "@/components/editor/source-line-highlighting";
 import { quarterdeckHighlightStyle } from "@/components/editor/source-presentation";
 import { DeferredDiffRows } from "@/components/shared/deferred-diff-rows";
+import { DIFF_CODE_ROW_CLASS, DiffChangeMarker } from "@/components/shared/diff-change-marker";
 import { DiffContextRows } from "@/components/shared/diff-context-rows";
 import {
 	buildDiffDisplayGroups,
@@ -94,7 +95,7 @@ export const UnifiedDiff = memo(function UnifiedDiff({
 		return (
 			<div key={row.key}>
 				<div
-					className={rowClass}
+					className={`${rowClass} ${DIFF_CODE_ROW_CLASS}`}
 					data-current-difference={currentHunkRows?.has(row.key) || undefined}
 					data-diff-line={row.lineNumber ?? undefined}
 					data-diff-side={row.variant === "removed" ? "removed" : "current"}
@@ -112,6 +113,7 @@ export const UnifiedDiff = memo(function UnifiedDiff({
 								: undefined
 						}
 					/>
+					<DiffChangeMarker variant={row.variant} />
 					<DiffRowText row={row} highlightedLineHtml={highlightedLineHtml} highlightCache={highlightCache} />
 				</div>
 				{existingComment ? (

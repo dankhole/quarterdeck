@@ -1,207 +1,250 @@
-import { Pencil, Play, RotateCcw, RotateCw, Trash2 } from "lucide-react";
-import type { MouseEvent } from "react";
+import { Pencil, Pin, Play, RotateCcw, RotateCw, TextCursorInput, Trash2 } from "lucide-react";
+import type { MouseEvent, ReactNode } from "react";
+import { BoardTaskLinksMenu } from "@/components/integrations/task-links-menu";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/components/ui/cn";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip } from "@/components/ui/tooltip";
-import type { BoardColumnId } from "@/types";
+import type { BoardCard, BoardColumnId } from "@/types";
 
-function stopEvent(event: MouseEvent<HTMLElement>) {
+export function stopCardActionEvent(event: MouseEvent<HTMLElement>): void {
 	event.preventDefault();
 	event.stopPropagation();
 }
 
-export function BoardCardActions({
-	cardId,
-	columnId,
-	canStart,
-	isHovered,
-	isSessionDead,
-	isSessionRestartable,
-	isMoveToTrashLoading,
-	onStart,
-	onEdit,
-	onRestartSession,
-	onMoveToTrash,
-	onRestoreFromTrash,
-	onHardDelete,
-}: {
-	cardId: string;
-	columnId: BoardColumnId;
-	canStart: boolean;
-	isHovered: boolean;
-	isSessionDead: boolean;
-	isSessionRestartable: boolean;
-	isMoveToTrashLoading: boolean;
+export interface BoardCardActionCallbacks {
 	onStart?: (taskId: string) => void;
 	onEdit?: (taskId: string) => void;
 	onRestartSession?: (taskId: string) => void;
 	onMoveToTrash?: (taskId: string) => void;
 	onRestoreFromTrash?: (taskId: string) => void;
 	onHardDelete?: (taskId: string) => void;
-}): React.ReactElement | null {
-	if (columnId === "in_progress") {
-		return (
-			<>
-				{!isSessionDead && isHovered ? (
-					<>
-						{onRestartSession ? (
-							<Tooltip content="Force restart session">
-								<Button
-									icon={<RotateCw size={12} />}
-									variant="ghost"
-									size="sm"
-									className="text-status-orange hover:text-text-primary"
-									aria-label="Force restart agent session"
-									onMouseDown={stopEvent}
-									onClick={(event) => {
-										stopEvent(event);
-										onRestartSession(cardId);
-									}}
-								/>
-							</Tooltip>
-						) : null}
-						<Tooltip content="Force trash task">
-							<Button
-								icon={isMoveToTrashLoading ? <Spinner size={13} /> : <Trash2 size={13} />}
-								variant="ghost"
-								size="sm"
-								className="text-status-red hover:text-text-primary"
-								disabled={isMoveToTrashLoading}
-								aria-label="Force move task to trash"
-								onMouseDown={stopEvent}
-								onClick={(event) => {
-									stopEvent(event);
-									onMoveToTrash?.(cardId);
-								}}
-							/>
-						</Tooltip>
-					</>
-				) : null}
-			</>
-		);
-	}
+	onTogglePin?: (taskId: string) => void;
+}
 
-	if (canStart) {
-		return (
-			<>
-				{onEdit ? (
-					<Tooltip content="Edit prompt">
-						<Button
-							icon={<Pencil size={12} />}
-							variant="ghost"
-							size="sm"
-							aria-label="Edit prompt"
-							onMouseDown={stopEvent}
-							onClick={(event) => {
-								stopEvent(event);
-								onEdit(cardId);
-							}}
-						/>
-					</Tooltip>
-				) : null}
-				{onStart ? (
-					<Tooltip content="Start task">
-						<Button
-							icon={<Play size={14} />}
-							variant="ghost"
-							size="sm"
-							aria-label="Start task"
-							onMouseDown={stopEvent}
-							onClick={(event) => {
-								stopEvent(event);
-								onStart(cardId);
-							}}
-						/>
-					</Tooltip>
-				) : null}
-				<Tooltip content="Move to Trash">
-					<Button
-						icon={isMoveToTrashLoading ? <Spinner size={13} /> : <Trash2 size={13} />}
-						variant="ghost"
-						size="sm"
-						className="text-status-red hover:text-text-primary"
-						disabled={isMoveToTrashLoading}
-						aria-label="Move task to trash"
-						onMouseDown={stopEvent}
-						onClick={(event) => {
-							stopEvent(event);
-							onMoveToTrash?.(cardId);
-						}}
-					/>
-				</Tooltip>
-			</>
-		);
-	}
+export function TaskAction({
+	label,
+	tooltip = label,
+	icon,
+	caption,
+	onClick,
+	disabled,
+	keepFocusableWhenDisabled = false,
+	className,
+}: {
+	label: string;
+	tooltip?: string;
+	icon: ReactNode;
+	caption?: string;
+	onClick?: () => void;
+	disabled?: boolean;
+	keepFocusableWhenDisabled?: boolean;
+	className?: string;
+}): React.ReactElement {
+	return (
+		<Tooltip content={tooltip}>
+			<Button
+				icon={icon}
+				variant="ghost"
+				size="sm"
+				aria-label={label}
+				className={cn(
+					"[&>svg]:shrink-0",
+					caption
+						? "kb-board-card-footer-action kb-meta-text shrink-0 whitespace-nowrap text-[12.5px]"
+						: "size-6! px-0!",
+					className ?? (!caption && "text-card-icon!"),
+				)}
+				disabled={disabled && !keepFocusableWhenDisabled}
+				aria-disabled={disabled && keepFocusableWhenDisabled ? true : undefined}
+				onMouseDown={stopCardActionEvent}
+				onDoubleClick={stopCardActionEvent}
+				onClick={(event) => {
+					stopCardActionEvent(event);
+					if (!disabled) onClick?.();
+				}}
+			>
+				{caption}
+			</Button>
+		</Tooltip>
+	);
+}
 
-	if (columnId === "review") {
-		return (
-			<>
-				{(isSessionRestartable || (isHovered && !isSessionDead)) && onRestartSession ? (
-					<Tooltip content="Restart session">
-						<Button
-							icon={<RotateCw size={12} />}
-							variant="ghost"
-							size="sm"
-							aria-label="Restart agent session"
-							onMouseDown={stopEvent}
-							onClick={(event) => {
-								stopEvent(event);
-								onRestartSession(cardId);
-							}}
-						/>
-					</Tooltip>
-				) : null}
-				<Button
-					icon={isMoveToTrashLoading ? <Spinner size={13} /> : <Trash2 size={13} />}
-					variant="ghost"
-					size="sm"
-					disabled={isMoveToTrashLoading}
-					aria-label="Move task to trash"
-					onMouseDown={stopEvent}
-					onClick={(event) => {
-						stopEvent(event);
-						onMoveToTrash?.(cardId);
-					}}
+export function EditTaskTitleAction({ onClick }: { onClick: () => void }): React.ReactElement {
+	return (
+		<TaskAction
+			label="Edit title"
+			tooltip="Rename task"
+			icon={<TextCursorInput size={14} aria-hidden="true" />}
+			onClick={onClick}
+		/>
+	);
+}
+
+export function PinTaskAction({
+	inTrash = false,
+	onClick,
+}: {
+	inTrash?: boolean;
+	onClick: () => void;
+}): React.ReactElement {
+	return (
+		<TaskAction
+			label={inTrash ? "Pin task in trash" : "Pin task to top"}
+			tooltip={inTrash ? "Keep in Trash" : "Pin to top"}
+			icon={<Pin size={14} aria-hidden="true" />}
+			className="kb-task-pin-action text-card-icon!"
+			onClick={onClick}
+		/>
+	);
+}
+
+export function MoveToTrashAction({
+	force,
+	loading,
+	onClick,
+}: {
+	force: boolean;
+	loading: boolean;
+	onClick: () => void;
+}): React.ReactElement {
+	return (
+		<TaskAction
+			label={force ? "Force move task to trash" : "Move task to trash"}
+			tooltip={force ? "Force trash task" : "Move to Trash"}
+			icon={loading ? <Spinner size={14} /> : <Trash2 size={14} aria-hidden="true" />}
+			disabled={loading}
+			className="not-first:ml-1 text-card-error-icon! hover:text-text-primary!"
+			onClick={onClick}
+		/>
+	);
+}
+
+export function RestartSessionAction({
+	cardId,
+	onRestartSession,
+	force,
+	failed,
+	disabled,
+}: {
+	cardId: string;
+	onRestartSession: (taskId: string) => void;
+	force?: boolean;
+	failed?: boolean;
+	disabled?: boolean;
+}): React.ReactElement {
+	return (
+		<TaskAction
+			label={failed ? "Restart" : force ? "Force restart agent session" : "Restart agent session"}
+			tooltip={
+				failed && disabled ? "Restart available in a moment" : force ? "Force restart session" : "Restart session"
+			}
+			keepFocusableWhenDisabled={failed}
+			icon={<RotateCw size={14} aria-hidden="true" />}
+			className={
+				failed
+					? "absolute inset-[-4px] text-text-primary! hover:bg-transparent! hover:text-readable-status-blue! focus-visible:text-readable-status-blue! aria-disabled:cursor-default aria-disabled:text-card-icon! aria-disabled:hover:text-card-icon! aria-disabled:focus-visible:text-card-icon!"
+					: force
+						? "text-status-orange hover:text-text-primary"
+						: undefined
+			}
+			disabled={disabled}
+			onClick={() => onRestartSession(cardId)}
+		/>
+	);
+}
+
+export function StartTaskAction({
+	cardId,
+	onStart,
+	iconOnly = false,
+}: {
+	cardId: string;
+	onStart: NonNullable<BoardCardActionCallbacks["onStart"]>;
+	iconOnly?: boolean;
+}): React.ReactElement {
+	return (
+		<TaskAction
+			label="Start task"
+			caption={iconOnly ? undefined : "Start"}
+			icon={<Play size={14} aria-hidden="true" />}
+			onClick={() => onStart(cardId)}
+		/>
+	);
+}
+
+export function BoardCardActions({
+	card,
+	columnId,
+	compact = false,
+	isSessionDead,
+	isMoveToTrashLoading,
+	isEditingTitle,
+	restartAction,
+	startAction,
+	classicSidebar = false,
+	onEditTitle,
+	onEditPrompt,
+	onMoveToTrash,
+	onRestoreFromTrash,
+	onHardDelete,
+	onTogglePin,
+}: {
+	card: BoardCard;
+	columnId: BoardColumnId;
+	compact?: boolean;
+	isSessionDead: boolean;
+	isMoveToTrashLoading: boolean;
+	isEditingTitle: boolean;
+	restartAction?: ReactNode;
+	startAction?: ReactNode;
+	classicSidebar?: boolean;
+	onEditTitle?: () => void;
+	onEditPrompt?: BoardCardActionCallbacks["onEdit"];
+} & Omit<BoardCardActionCallbacks, "onStart" | "onEdit" | "onRestartSession">): React.ReactElement {
+	const { id, pinned } = card;
+	const isTrash = columnId === "trash";
+	const force = columnId === "in_progress" && !isSessionDead;
+	return (
+		<div
+			className="kb-board-card-actions ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end [&>*]:shrink-0"
+			data-board-card-action-rail
+		>
+			{!isEditingTitle && !isTrash && onEditTitle && <EditTaskTitleAction onClick={onEditTitle} />}
+			{!isEditingTitle && onEditPrompt && (
+				<TaskAction
+					label="Edit prompt"
+					icon={<Pencil size={14} aria-hidden="true" />}
+					className={classicSidebar ? "kb-classic-sidebar-secondary text-card-icon!" : undefined}
+					onClick={() => onEditPrompt(id)}
 				/>
-			</>
-		);
-	}
-
-	if (columnId === "trash") {
-		return (
-			<>
-				<Tooltip side="bottom" content="Restore task from Trash">
-					<Button
-						icon={<RotateCcw size={12} />}
-						variant="ghost"
-						size="sm"
-						aria-label="Restore task from trash"
-						onMouseDown={stopEvent}
-						onClick={(event) => {
-							stopEvent(event);
-							onRestoreFromTrash?.(cardId);
-						}}
-					/>
-				</Tooltip>
-				{onHardDelete ? (
-					<Tooltip side="bottom" content="Delete permanently">
-						<Button
-							icon={<Trash2 size={12} />}
-							variant="ghost"
-							size="sm"
-							className="text-status-red hover:text-status-red"
-							aria-label="Delete task permanently"
-							onMouseDown={stopEvent}
-							onClick={(event) => {
-								stopEvent(event);
-								onHardDelete?.(cardId);
-							}}
-						/>
-					</Tooltip>
-				) : null}
-			</>
-		);
-	}
-
-	return null;
+			)}
+			{(!compact || classicSidebar) && !isEditingTitle && !isTrash && <BoardTaskLinksMenu card={card} />}
+			{!isEditingTitle && !pinned && onTogglePin && (
+				<PinTaskAction inTrash={isTrash} onClick={() => onTogglePin(id)} />
+			)}
+			{restartAction}
+			{startAction}
+			{!isTrash && (onMoveToTrash || isMoveToTrashLoading) && (
+				<MoveToTrashAction force={force} loading={isMoveToTrashLoading} onClick={() => onMoveToTrash?.(id)} />
+			)}
+			{isTrash && onRestoreFromTrash && (
+				<TaskAction
+					label="Restore task from trash"
+					tooltip="Restore task from Trash"
+					icon={<RotateCcw size={14} aria-hidden="true" />}
+					onClick={() => onRestoreFromTrash(id)}
+				/>
+			)}
+			{!compact && isTrash && !pinned && onHardDelete && (
+				<TaskAction
+					label="Delete task permanently"
+					tooltip="Delete permanently"
+					icon={<Trash2 size={14} aria-hidden="true" />}
+					className="ml-1 text-card-error-icon! hover:text-readable-status-red!"
+					onClick={() => onHardDelete(id)}
+				/>
+			)}
+		</div>
+	);
 }

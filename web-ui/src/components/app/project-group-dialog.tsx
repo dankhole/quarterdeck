@@ -223,7 +223,7 @@ export function ProjectGroupDialog({
 						</div>
 					) : null}
 					{error ? (
-						<p id="group-error" role="alert" className="text-sm text-status-red">
+						<p id="group-error" role="alert" className="text-sm text-readable-status-red">
 							{error}
 						</p>
 					) : null}

@@ -3,7 +3,7 @@
 // this module owns the timer lifecycle and action execution.
 
 import type { RuntimeTaskSessionSummary } from "../core";
-import { createTaggedLogger } from "../core";
+import { createTaggedLogger, getRuntimeTerminalResourceTaskId } from "../core";
 import { stopWorkspaceTrustTimers } from "./claude-workspace-trust";
 import { clearInterruptRecoveryTimer } from "./session-interrupt-recovery";
 import { probeSessionLaunchPaths } from "./session-launch-path-probe";
@@ -107,6 +107,9 @@ export function applyReconciliationAction(
 	switch (action.type) {
 		case "recover_dead_process": {
 			if (!entry.active) break;
+			// Workspace PTY exit, especially while a tree stop is pending, must
+			// preserve its native exit result rather than synthesize one from PID liveness.
+			if (getRuntimeTerminalResourceTaskId(entry.taskId) !== entry.taskId) break;
 			stopWorkspaceTrustTimers(entry.active);
 			clearInterruptRecoveryTimer(entry.active);
 			const result = ctx.applyTransitionEvent(entry, {

@@ -8,6 +8,7 @@ import { WebSocket } from "ws";
 
 import {
 	getQuarterdeckRuntimePort,
+	getRuntimeDetailTerminalTaskId,
 	type RuntimeTaskSessionSummary,
 	type RuntimeTerminalWsServerMessage,
 	setQuarterdeckRuntimePort,
@@ -49,6 +50,7 @@ function rawDataToBuffer(data: RawData): Buffer {
 class FakeTerminalManager implements TerminalSessionService {
 	private readonly listenersByTaskId = new Map<string, Set<TerminalSessionListener>>();
 	readonly eventLog: string[] = [];
+	getTaskCreatedAt = vi.fn((_taskId: string): number | undefined => undefined);
 	private outputSequence = 0;
 
 	attach(taskId: string, listener: TerminalSessionListener): (() => void) | null {
@@ -236,6 +238,7 @@ describe("createTerminalWebSocketBridge", () => {
 	let terminalManager: FakeTerminalManager;
 	let inputWriters: { write: ReturnType<typeof vi.fn>; dispose: ReturnType<typeof vi.fn> }[];
 	let shouldRecoverStaleSession: ((projectId: string, taskId: string) => boolean | Promise<boolean>) | undefined;
+	let assertManualTerminalAvailable: ((projectId: string, taskId: string) => Promise<void>) | undefined;
 	let runtimeUrl: string;
 	let originalRuntimePort: number;
 
@@ -244,6 +247,7 @@ describe("createTerminalWebSocketBridge", () => {
 		terminalManager = new FakeTerminalManager();
 		inputWriters = [];
 		shouldRecoverStaleSession = undefined;
+		assertManualTerminalAvailable = undefined;
 		server = createServer((_request, response) => {
 			response.writeHead(404);
 			response.end();
@@ -251,6 +255,8 @@ describe("createTerminalWebSocketBridge", () => {
 		bridge = createTerminalWebSocketBridge({
 			server,
 			resolveTerminalManager: (projectId) => (projectId === PROJECT_ID ? terminalManager : null),
+			assertManualTerminalAvailable: async (projectId, taskId) =>
+				await assertManualTerminalAvailable?.(projectId, taskId),
 			createTaskInputWriter: () => {
 				const writer = { write: vi.fn(async () => createSummary()), dispose: vi.fn() };
 				inputWriters.push(writer);
@@ -282,6 +288,28 @@ describe("createTerminalWebSocketBridge", () => {
 				resolve();
 			});
 		});
+	});
+
+	it.each(["io", "control"])("requires current task generation for a default workspace %s socket", async (lane) => {
+		const detailId = getRuntimeDetailTerminalTaskId(TASK_ID);
+		terminalManager.getTaskCreatedAt.mockImplementation((id) => (id === detailId ? 17 : undefined));
+		const url = `${runtimeUrl}/api/terminal/${lane}?taskId=${detailId}&projectId=${PROJECT_ID}`;
+		await expect(openQueuedWebSocket(url)).rejects.toThrow("socket hang up");
+		await expect(openQueuedWebSocket(`${url}&taskCreatedAt=16`)).rejects.toThrow("socket hang up");
+		const admitted = await openQueuedWebSocket(`${url}&taskCreatedAt=17`);
+		await closeSocket(admitted.socket);
+	});
+
+	it.each(["io", "control"])("does not attach a manual %s viewer over an existing reserved card", async (lane) => {
+		const detailId = getRuntimeDetailTerminalTaskId(TASK_ID);
+		terminalManager.getTaskCreatedAt.mockReturnValue(17);
+		assertManualTerminalAvailable = vi.fn(async () => {
+			throw new Error("Reserved card already exists.");
+		});
+		const url = `${runtimeUrl}/api/terminal/${lane}?taskId=${detailId}&projectId=${PROJECT_ID}&taskCreatedAt=17`;
+		await expect(openQueuedWebSocket(url)).rejects.toThrow("socket hang up");
+		expect(assertManualTerminalAvailable).toHaveBeenCalledExactlyOnceWith(PROJECT_ID, detailId);
+		expect(inputWriters).toEqual([]);
 	});
 
 	it("uses one writer per IO connection and disposes it on replacement and disconnect", async () => {

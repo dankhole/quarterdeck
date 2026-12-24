@@ -13,7 +13,7 @@ import { LocalStorageKey } from "@/storage/local-storage-store";
 
 const FILE_TREE_RATIO_PREFERENCE: ResizeNumberPreference = {
 	key: LocalStorageKey.GitDiffFileTreePanelRatio,
-	defaultValue: 0.375,
+	defaultValue: 0.3,
 	normalize: (value) => clampBetween(value, 0.12, 0.6),
 };
 

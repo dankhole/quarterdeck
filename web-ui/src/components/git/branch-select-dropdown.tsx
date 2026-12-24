@@ -6,9 +6,7 @@ import {
 	BRANCH_TOOLTIP_CLASS_NAME,
 	getBranchFolderPath,
 } from "@/components/git/branch-dropdown-presentation";
-import type { RenderOptionAction, SearchSelectOption } from "@/components/search-select-dropdown";
-import { SearchSelectDropdown } from "@/components/search-select-dropdown";
-import { Tooltip } from "@/components/ui/tooltip";
+import { SearchSelectDropdown, type SearchSelectOption } from "@/components/search-select-dropdown";
 
 export type BranchSelectOption = SearchSelectOption;
 
@@ -74,24 +72,20 @@ export function BranchSelectDropdown({
 }): ReactElement {
 	const resolvedIconSize = typeof iconSize === "number" ? iconSize : 14;
 
-	const renderOptionAction: RenderOptionAction | undefined = onSetDefault
-		? (option) => {
+	const getOptionAction = onSetDefault
+		? (option: BranchSelectOption) => {
 				const isDefault = option.value === defaultValue;
-				return (
-					<Tooltip content={isDefault ? "Clear default base ref" : "Set as default base ref"} side="right">
-						<button
-							type="button"
-							className={
-								isDefault
-									? "flex items-center justify-center w-5 h-5 rounded text-accent cursor-pointer"
-									: "flex items-center justify-center w-5 h-5 rounded text-text-tertiary opacity-0 group-hover/option:opacity-100 hover:text-text-primary cursor-pointer"
-							}
-							onClick={() => onSetDefault(isDefault ? null : option.value)}
-						>
-							<Pin size={12} className={isDefault ? "fill-current" : undefined} />
-						</button>
-					</Tooltip>
-				);
+				return {
+					label: isDefault
+						? `Clear ${option.value} as default base ref`
+						: `Set ${option.value} as default base ref`,
+					tooltip: isDefault ? "Clear default base ref" : "Set as default base ref",
+					icon: (
+						<Pin size={12} className={isDefault ? "fill-current text-accent" : undefined} aria-hidden="true" />
+					),
+					onClick: () => onSetDefault(isDefault ? null : option.value),
+					alwaysVisible: isDefault,
+				};
 			}
 		: undefined;
 
@@ -119,7 +113,7 @@ export function BranchSelectDropdown({
 			menuStyle={menuStyle}
 			onPopoverOpenChange={onPopoverOpenChange}
 			portalContainer={portalContainer}
-			renderOptionAction={renderOptionAction}
+			getOptionAction={getOptionAction}
 			renderOptionTooltip={(option) => <span className={BRANCH_TOOLTIP_CLASS_NAME}>{option.value}</span>}
 			buttonTooltip={selectedValue ? <span className={BRANCH_TOOLTIP_CLASS_NAME}>{selectedValue}</span> : undefined}
 			ghostUntilOpen={ghostUntilOpen}

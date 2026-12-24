@@ -6,7 +6,29 @@ Installation, launch identity, and update ownership are shared between the npm C
 
 ## Using the app
 
+The main workspace is designed for a [desktop window](conventions/ui-layout.md#desktop-width-priorities) at least 1280 logical pixels wide. You can still resize it smaller. If controls feel crowded, expand the window or collapse a side panel.
+
 Choose **File → New Task…** or press **Alt+C** (**Option+C** on macOS) to open the task composer in the main window when the current project is available and the runtime is connected. This replaces the previous bare **C** and **Cmd/Ctrl+N** shortcuts.
+
+The **View** menu opens the **Activity** side panel or the current project's **Board**. **View → Next Waiting Agent** jumps to the longest-waiting input request across projects: **Cmd+Shift+J** on macOS or **Ctrl+Shift+J** on Windows.
+
+On macOS, by default the main window puts its red, yellow, and green buttons in Quarterdeck's top row instead of a separate title bar. Drag the empty space in that row to move the window. With a side panel open, the project switcher sits next to the window buttons. **Create task** sits below it in Activity, Projects and Tasks. The window-button inset disappears in native full screen; detached windows retain their native title bars. Turn on **Classic style** in Appearance and restart Quarterdeck to use the standard title bar in the main window.
+
+### Task usage
+
+Open a task and choose **More toolbar actions (…) → Usage**. Usage replaces the menu until you go back or press Escape. Opening it or refreshing it does not change the task or its agent status.
+
+- **Pi context** shows tokens in the current model's context window, not lifetime token consumption. After compaction or a model change, the number can be unknown until Pi has a current reading. **Pi session tokens** are partial input and output totals from saved foreground assistant messages. Worker, cache, compaction, and summary tokens are excluded. If a Pi task was already running before the update, restart its chat to load the new usage integration.
+- **Codex CLI account quota** is account-wide, not a task allowance. Select **Show and refresh account quota** to check the signed-in Codex CLI profile used by this launch. Closing the panel turns refresh off. Quarterdeck only shows windows returned by Codex; unsupported sign-in, missing readings, or an unverifiable launch profile do not count as zero usage.
+- **Claude Code** usage is unavailable. Quarterdeck does not estimate API cost or report subscription charges.
+
+### Standalone Markdown documents on macOS
+
+Use **File → Open Markdown…** to edit an existing `.md` or `.markdown` file, or **File → New Markdown Document** to start without a file. The document opens in a separate window with a Markdown preview. It does not need a Git repository or Quarterdeck project, and opening it does not switch the current task. To return to the workspace, choose **View → Show Quarterdeck Board**.
+
+In Finder, pick **Open With → Quarterdeck** on a Markdown file. To opt in to double-clicking, select a Markdown file, choose **Get Info**, select **Quarterdeck** under **Open with**, and click **Change All…**. Repeat for another extension if Finder treats it as a separate file type. If Quarterdeck is not listed after updating, open the installed app once from Finder, then try again. Quarterdeck does not set itself as the default. Windows does not offer standalone Markdown documents.
+
+**Cmd+S** saves to the original file, or asks for a location for a new document. **Cmd+Shift+S** saves under a new name without replacing an existing file. Edits aren't autosaved. Quarterdeck asks before discarding unsaved edits on close, Quit, or update. If another program changed the original, Quarterdeck keeps your edits; save under another name or reload from disk to discard your edits and pick up that change. If the original cannot be replaced safely, use **Save As** in a writable location. Standalone documents must be UTF-8 and at most 2 MiB. The preview does not load images or neighboring documents.
 
 ### Windows installation and operation
 
@@ -56,6 +78,10 @@ Installation and launch policy:
 
 Before upgrading a browser installation, save unsaved files and drafts in the old browser profile and stop the old runtime. Remove `QUARTERDECK_INSTALL_MODE=browser` from shell configuration and install commands, then run `npm install -g quarterdeck@latest`. Old `.quarterdeck-install-mode.json` files are left untouched but ignored; they no longer opt out of desktop. A legacy `QUARTERDECK_INSTALL_MODE=browser` value warns and is ignored rather than selecting an alternative mode. Projects, tasks, settings and provider resume identities remain in the canonical state home; do not remove that directory. Browser-profile-only unsaved data is not automatically transferred into Electron. Close old Quarterdeck tabs after saving; if a cached offline page keeps refreshing, clear that site's data to unregister the retired service worker. Linux and standalone headless users must move to a supported graphical host to use the product.
 
+Before upgrading, back up `ui-preferences.json` in the state home if you may need to roll back. Before downgrading, quit Quarterdeck and stop the runtime. Restore a compatible backup of that file or, after making a copy, remove the fields the older runtime rejects. Before protocol 20, remove `quarterdeck.activity-in-progress-expanded` and `quarterdeck.activity-review-expanded` from `values`. Before protocol 19, also remove the top-level `projectShortcutIds` field. This resets those display preferences and remembered command choices, not tasks or commands.
+
+Before downgrading to a runtime that predates saved review Seen marks, quit Quarterdeck and stop the runtime. Remove only the `inboxSeenReviews` field from `ui-preferences.json` in the state home, or restore a pre-upgrade backup of that file. Older runtimes reject the field; removing it clears Seen marks without changing tasks or sessions.
+
 If lifecycle scripts are disabled, the hook cannot install the app. `quarterdeck desktop status` is read-only; `quarterdeck desktop install` explicitly installs or repairs the pair. A missing/mismatched app blocks launch until repaired.
 
 `npm run link` builds one local runtime/UI/app pair, links this checkout, and passes the app to the same installer. Published artifacts pair by version and immutable source SHA; local artifacts must also share the exact build ID. One per-user app belongs to one global npm package slot and its resolved package directory. Switching checkout or npm prefix requires explicit ownership replacement. Launch only validates and opens an installed pair; it never downloads or repairs it silently.
@@ -87,9 +113,11 @@ Update details show the installed and available versions, the owning prefix, and
 
 ## Shared settings and preferences
 
-Desktop windows using the same canonical state home share global settings, project settings, project organization, boards, and session history. Persistent UI preferences also belong to that runtime: onboarding and tips, saved panel sizes, editor wrap/preview, Git comparison options, preferred application, and remembered task/prompt choices are stored in `ui-preferences.json`. Settings changes notify connected clients; reconnecting or returning to a window refreshes its settings.
+Desktop windows using the same canonical state home share global settings, project settings, project organization, boards, and session history. Shared UI preferences also belong to that runtime: onboarding and tips, saved panel sizes, editor wrap/preview, Git comparison options, preferred application, per-project default command IDs, and remembered task/prompt choices are stored in `ui-preferences.json`. Settings changes notify connected clients; reconnecting or returning to a window refreshes its settings.
 
 On the first upgraded visit, valid preferences already present in the desktop profile seed only missing shared values. Existing runtime-owned shared values and explicit resets win. Browser-profile-only values are not automatically imported into Electron; save or synchronize desired preferences through the old version before upgrading, then adjust remaining choices normally. A fresh profile does not publish defaults during startup. Preference loading and save failures are visible rather than silently replacing shared values.
+
+Appearance is a preference of the desktop profile and its runtime-state partition, not a shared runtime setting. The workspace and its Compare windows update together; separately configured profiles keep their own choice.
 
 Window geometry, current navigation and selected files/tasks, unsaved drafts, browser permissions, authentication, and diagnostic records stay with their owning window or profile. Project-group collapse choices seed later visits without changing another open window's navigation. Native executable-folder overrides remain desktop launch configuration; an attached app uses the owning CLI's process environment. Sharing settings does not make independently launched processes inherit identical shell environments.
 
@@ -100,6 +128,12 @@ On macOS, desktop task notifications play Quarterdeck's short permission, review
 Desktop cancels pending playback when presentation ownership is lost, the connection closes, the runtime changes, or the app quits. Settings sound previews remain explicit UI playback and do not depend on a new task event.
 
 If previews work but task tones remain silent, check the event and focus suppression settings first. Playback failures appear as `notification_audio` events with a `failed` outcome in the desktop diagnostics journal; they contain the tone category, not task content or filesystem paths. Synthetic desktop tests record playback intent without using speakers or displaying native banners.
+
+### Work notifications
+
+In **Settings → Work**, open a profile’s **Notifications** to choose which Work events show a desktop banner. Banners respect that profile’s quiet hours and your system notification settings. They are silent and show the type of event, not source content. Click a banner to open its Work item when the app can still navigate to it.
+
+Background checks publish new events to the desktop notification owner even while Work is closed. The runtime sends each event ID to only one owner and does not replay past banners on reconnect.
 
 ## Process and storage ownership
 
@@ -129,9 +163,13 @@ The window uses stable `app://quarterdeck` storage scoped to its canonical state
 
 Compare-only windows use separately admitted sandboxed renderer documents and the same runtime generation. Uncommitted review uses an additive preload capability; if an attached shell predates it, update/restart the desktop app rather than substituting a branch comparison. Legacy Compare links retain their original meaning. They receive runtime transport access, not the main window's native command, notification, or quit-preflight authority. Runtime replacement closes these auxiliary windows; reopening captures a fresh comparison target. They never mount editable-file recovery or attach a terminal.
 
+Standalone Markdown windows use a separate, non-persistent Electron session with app-bundled assets and no runtime access. The desktop process owns the file selected by Finder or a native picker; the renderer cannot supply a path. Save atomically replaces the file after checking its identity and contents. It preserves ordinary Finder and download attributes, but the replacement can have a new creation date. A cold document open waits to start the project runtime until the board is requested. Document edits remain in memory, so Quit and update hold a separate document guard and only discard at final exit; restarting the project runtime does not close these windows.
+
 The renderer has context isolation, sandboxing, and no Node integration. Its versioned preload exposes typed commands and responses. Sender, frame, generation, schema, endpoint, and navigation checks are mandatory. Never expose arbitrary executable arguments, raw IPC, or general filesystem access. Existing domain owners remain the only board/session writers.
 
-Only admitted desktop renderers receive access to the full desktop runtime. The opt-in [mobile companion](mobile-companion.md) serves its own narrow project surface on a separate listener; a paired phone never receives a renderer credential. Browser bootstrap URLs, cookie sessions and standalone HTML entrypoints have been removed. Management, provider hook and diagnostic credentials retain their separate scopes. Internal test/development execution does not relax desktop renderer authentication.
+The sandboxed workspace preload marks the actual merged macOS window chrome for CSS using the admitted bootstrap and a document-scoped, one-way native full-screen update. Classic style is stored in the private desktop profile so main can choose the title bar before creating the window. Only the admitted workspace document can save this Boolean preference over the preload bridge; Compare windows receive the visual preference but cannot change it. It is not runtime configuration and does not change renderer admission.
+
+Only admitted desktop renderers receive access to the full desktop runtime. The opt-in [mobile companion](mobile-companion.md) exposes only its paired project controls, through the relay or a separate Serve listener. A paired phone never receives a renderer credential. Browser bootstrap URLs, cookie sessions and standalone HTML entrypoints for the desktop runtime have been removed. Management, provider hook and diagnostic credentials retain their separate scopes. Internal test/development execution does not relax desktop renderer authentication.
 
 ## Shutdown and recovery
 
@@ -165,7 +203,7 @@ On macOS, a captured process whose parent changes is observed without further PI
 
 ## Native boundaries
 
-`IRuntimeHostIntegrations` remains the runtime boundary for project, path, URL, IDE, and folder-picker effects. App-owned helpers forward allowed effects over private IPC; attached CLI runtimes keep their host implementation. Native commands use shared UI handlers. Quit/reload protection includes unsaved settings, task drafts, and cached file drafts. Recovery exports use explicit save dialogs rather than unrestricted downloads.
+`IRuntimeHostIntegrations` remains the runtime boundary for project, path, URL, IDE, and folder-picker effects. App-owned helpers forward allowed effects over private IPC; attached CLI runtimes keep their host implementation. Native commands use shared UI handlers. The **Activity** menu item retains the `inbox` command ID. A preload that predates `inbox` and `next-waiting-agent` rejects command availability lists containing those IDs. Quit/reload protection includes unsaved settings, task drafts, and cached file drafts. Recovery exports use explicit save dialogs rather than unrestricted downloads.
 
 The app resolves its launch environment once, importing exported variables and executable paths from an interactive login shell by default, including Finder/Dock launches and setup in files such as `.zshrc`. Shell aliases and functions are not imported. **Settings → Runtime Environment** lets users add executable folders or disable login-shell import; explicitly saved opt-outs remain disabled. With import disabled, it supplements the inherited PATH with common executable folders and one selected nvm installation. Changing either setting requires the normal guarded environment refresh or the next app launch. Only bounded folder preferences and the import choice are persisted; environment values are never saved. Attached CLI runtimes retain their owner's environment and require restarting that CLI. See [desktop environment resolution](./desktop-environment.md) for precedence, supported layouts, and validation boundaries. Git and agent CLIs remain user-installed; the app does not change provider sign-ins or shell files. Quarterdeck itself uses bundled Node.
 

@@ -45,10 +45,16 @@ import {
 	projectOrganizationRequestSchema,
 	projectOrganizationResponseSchema,
 } from "../core/api/project-organization.js";
+import { runtimeTaskUsageRequestSchema, runtimeTaskUsageResponseSchema } from "../core/api/task-usage";
+import {
+	taskWorkspacePreviewOpenResponseSchema,
+	taskWorkspacePreviewRequestSchema,
+	taskWorkspacePreviewStatusSchema,
+} from "../core/api/task-workspace-preview";
 import { runtimeUiPreferencesPatchSchema, runtimeUiPreferencesSchema } from "../core/api/ui-preferences.js";
 import { runtimeCodexModelsResponseSchema } from "../core/codex-model-contracts";
 import { checkLanguageServerCommand } from "../language-navigation/command";
-import { toBrowserSessionResponse } from "../server/runtime-state-messages";
+import { toBrowserProjectSessionResponse, toBrowserSessionResponse } from "../server/runtime-state-messages";
 import {
 	optionalProjectProcedure,
 	projectProcedure,
@@ -56,8 +62,10 @@ import {
 	scopedProjectProcedure,
 	t,
 } from "./app-router-init";
+import { integrationsRouter } from "./integrations-router.js";
 import { projectRouter } from "./project-procedures";
 import { taskImagesRouter } from "./task-images-router";
+import { workRouter } from "./work-router.js";
 
 // Re-export context types for consumers.
 export type { RuntimeTrpcContext, RuntimeTrpcProjectScope } from "./app-router-context";
@@ -104,6 +112,12 @@ const runtimeRouter = t.router({
 		.input(runtimeTaskConversationRequestSchema)
 		.output(runtimeTaskConversationResponseSchema)
 		.query(({ ctx, input }) => ctx.runtimeApi.readTaskConversation(ctx.projectScope, input)),
+	// Read only existing process state. Do not take a project resource lock or initialize a project
+	// for an optional account lookup; the response is fenced against the current launch instead.
+	readTaskUsage: scopedProjectProcedure
+		.input(runtimeTaskUsageRequestSchema)
+		.output(runtimeTaskUsageResponseSchema)
+		.query(({ ctx, input }) => ctx.runtimeApi.readTaskUsage(ctx.projectScope, input)),
 	checkLspCommand: t.procedure
 		.input(
 			z.object({
@@ -139,23 +153,30 @@ const runtimeRouter = t.router({
 		.input(runtimeClearTrashRequestSchema)
 		.output(runtimeClearTrashResultSchema)
 		.mutation(async ({ ctx, input }) =>
-			toBrowserSessionResponse(await ctx.runtimeApi.clearTrash(ctx.projectScope, input)),
+			toBrowserProjectSessionResponse(
+				await ctx.runtimeApi.clearTrash(ctx.projectScope, input),
+				ctx,
+				ctx.projectScope.projectId,
+			),
 		),
 	executeTaskLifecycle: scopedProjectProcedure
 		.input(runtimeTaskLifecycleCommandSchema)
 		.output(runtimeTaskLifecycleResultSchema)
 		.mutation(async ({ ctx, input }) => {
-			const execute = async () => await ctx.runtimeApi.executeTaskLifecycle(ctx.projectScope, input);
-			return toBrowserSessionResponse(
-				await ctx.runProjectOperation(ctx.projectScope, execute, { allowUnavailable: input.kind === "stop" }),
-			);
+			const execute = async () =>
+				toBrowserProjectSessionResponse(
+					await ctx.runtimeApi.executeTaskLifecycle(ctx.projectScope, input),
+					ctx,
+					ctx.projectScope.projectId,
+				);
+			return await ctx.runProjectOperation(ctx.projectScope, execute, { allowUnavailable: input.kind === "stop" });
 		}),
 	getTaskLifecycleOperation: savedProjectProcedure
 		.input(runtimeTaskLifecycleGetRequestSchema)
 		.output(runtimeTaskLifecycleResultSchema.nullable())
 		.query(async ({ ctx, input }) => {
 			const operation = await ctx.runtimeApi.getTaskLifecycleOperation(ctx.projectScope, input.operationId);
-			return operation ? toBrowserSessionResponse(operation) : null;
+			return operation ? toBrowserProjectSessionResponse(operation, ctx, ctx.projectScope.projectId) : null;
 		}),
 	sendTaskSessionInput: projectProcedure
 		.input(runtimeTaskSessionInputRequestSchema)
@@ -169,6 +190,14 @@ const runtimeRouter = t.router({
 		.mutation(async ({ ctx, input }) => {
 			return toBrowserSessionResponse(await ctx.runtimeApi.startShellSession(ctx.projectScope, input));
 		}),
+	getTaskWorkspacePreview: projectProcedure
+		.input(taskWorkspacePreviewRequestSchema)
+		.output(taskWorkspacePreviewStatusSchema)
+		.query(({ ctx, input }) => ctx.runtimeApi.getTaskWorkspacePreview(ctx.projectScope, input)),
+	openTaskWorkspacePreview: projectProcedure
+		.input(taskWorkspacePreviewRequestSchema)
+		.output(taskWorkspacePreviewOpenResponseSchema)
+		.mutation(({ ctx, input }) => ctx.runtimeApi.openTaskWorkspacePreview(ctx.projectScope, input)),
 	openProject: projectProcedure
 		.input(runtimeOpenProjectRequestSchema)
 		.output(runtimeOpenProjectResponseSchema)
@@ -193,20 +222,26 @@ const projectsRouter = t.router({
 	rename: t.procedure
 		.input(runtimeProjectRenameRequestSchema)
 		.output(runtimeProjectManagementResponseSchema)
-		.mutation(async ({ ctx, input }) => toBrowserSessionResponse(await ctx.projectsApi.renameProject(input))),
+		.mutation(async ({ ctx, input }) =>
+			toBrowserProjectSessionResponse(await ctx.projectsApi.renameProject(input), ctx, input.projectId),
+		),
 	locate: t.procedure
 		.input(runtimeProjectLocateRequestSchema)
 		.output(runtimeProjectManagementResponseSchema)
-		.mutation(async ({ ctx, input }) => toBrowserSessionResponse(await ctx.projectsApi.locateProject(input))),
+		.mutation(async ({ ctx, input }) =>
+			toBrowserProjectSessionResponse(await ctx.projectsApi.locateProject(input), ctx, input.projectId),
+		),
 	renameFolder: t.procedure
 		.input(runtimeProjectRenameFolderRequestSchema)
 		.output(runtimeProjectManagementResponseSchema)
-		.mutation(async ({ ctx, input }) => toBrowserSessionResponse(await ctx.projectsApi.renameProjectFolder(input))),
+		.mutation(async ({ ctx, input }) =>
+			toBrowserProjectSessionResponse(await ctx.projectsApi.renameProjectFolder(input), ctx, input.projectId),
+		),
 	checkAvailability: t.procedure
 		.input(runtimeProjectCheckAvailabilityRequestSchema)
 		.output(runtimeProjectManagementResponseSchema)
 		.mutation(async ({ ctx, input }) =>
-			toBrowserSessionResponse(await ctx.projectsApi.checkProjectAvailability(input)),
+			toBrowserProjectSessionResponse(await ctx.projectsApi.checkProjectAvailability(input), ctx, input.projectId),
 		),
 	organize: t.procedure
 		.input(projectOrganizationRequestSchema)
@@ -252,6 +287,8 @@ export const runtimeAppRouter = t.router({
 	project: projectRouter,
 	projects: projectsRouter,
 	taskImages: taskImagesRouter,
+	integrations: integrationsRouter,
+	work: workRouter,
 	hooks: hooksRouter,
 });
 

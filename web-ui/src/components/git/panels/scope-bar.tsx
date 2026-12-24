@@ -93,9 +93,9 @@ function HomeContent({
 		<>
 			<span className="text-text-secondary font-medium">Home</span>
 			<span className="text-text-tertiary">&middot;</span>
-			{branchPillSlot ?? <span className="text-text-tertiary truncate">{branch}</span>}
+			{branchPillSlot ?? <span className="text-text-secondary truncate">{branch}</span>}
 			<span className="text-text-tertiary">&middot;</span>
-			<span className={cn("truncate", changedFiles === 0 ? "text-text-tertiary" : "text-status-orange")}>
+			<span className={cn("truncate", changedFiles === 0 ? "text-text-secondary" : "text-status-orange")}>
 				{statusText}
 			</span>
 		</>
@@ -130,7 +130,7 @@ function TaskContent({
 				<span className="text-text-tertiary">&middot;</span>
 				<span className="text-text-primary truncate">{title}</span>
 				<span className="text-text-tertiary">&middot;</span>
-				<span className="text-text-tertiary italic">(initializing)</span>
+				<span className="text-text-secondary italic">(initializing)</span>
 			</>
 		);
 	}
@@ -149,25 +149,25 @@ function TaskContent({
 			<span className="text-text-tertiary">&middot;</span>
 			<span className="text-text-primary truncate">{title}</span>
 			<span className="text-text-tertiary">&middot;</span>
-			{branchPillSlot ?? <span className="text-text-tertiary truncate">on {taskBranch}</span>}
+			{branchPillSlot ?? <span className="text-text-secondary truncate">on {taskBranch}</span>}
 			{detachedLabel ? (
 				<>
 					<span className="text-text-tertiary">&middot;</span>
 					<Tooltip content={getDetachedWorktreeTooltip({ baseRef: taskBaseRef })}>
-						<span className="inline-flex min-w-0 items-center gap-1 truncate text-text-tertiary">
+						<span className="inline-flex min-w-0 items-center gap-1 truncate text-text-secondary">
 							<Info size={11} className="shrink-0" />
 							<span className="truncate">{detachedLabel}</span>
 						</span>
 					</Tooltip>
 				</>
 			) : baseRefDisplay.baseRefState.isResolved ? (
-				<span className="text-text-tertiary whitespace-nowrap">{baseRefDisplay.triggerLabel}</span>
+				<span className="text-text-secondary whitespace-nowrap">{baseRefDisplay.triggerLabel}</span>
 			) : null}
 			{baseRefDisplay.behindLabel ? (
 				<span
 					className={cn(
 						"shrink-0 whitespace-nowrap",
-						baseRefDisplay.isBehind ? "text-status-blue" : "text-text-tertiary",
+						baseRefDisplay.isBehind ? "text-status-blue" : "text-text-secondary",
 					)}
 				>
 					({baseRefDisplay.behindLabel})
@@ -192,7 +192,7 @@ function BranchViewContent({
 			<span className="text-text-tertiary">&middot;</span>
 			{branchPillSlot ?? <span className="text-text-primary truncate">{ref}</span>}
 			<span className="text-text-tertiary">&middot;</span>
-			<span className="text-text-tertiary italic">read-only</span>
+			<span className="text-text-secondary italic">read-only</span>
 		</>
 	);
 }
@@ -224,7 +224,7 @@ export function ScopeBar({
 	return (
 		<div
 			className={cn(
-				"flex items-center gap-1.5 px-2 h-7 min-h-7 bg-surface-1 border-b border-border border-l-3 text-xs select-none",
+				"flex items-center gap-1.5 px-2 h-7 min-h-7 bg-chrome border-b border-border border-l-3 text-xs select-none",
 				borderColorClass,
 			)}
 		>
@@ -259,7 +259,7 @@ export function ScopeBar({
 						<button
 							type="button"
 							onClick={onCheckoutBrowsingBranch}
-							className="inline-flex items-center gap-1 px-1.5 h-5 rounded-sm cursor-pointer border-0 bg-transparent text-text-tertiary hover:text-text-secondary text-[11px]"
+							className="inline-flex items-center gap-1 px-1.5 h-5 rounded-sm cursor-pointer border-0 bg-transparent text-text-secondary hover:text-text-secondary text-[11px]"
 							aria-label="Checkout this branch"
 						>
 							<LogIn size={12} />
@@ -277,7 +277,7 @@ export function ScopeBar({
 
 				{/* Home escape hatch — task context only */}
 				{scopeType === "task" ? (
-					<ScopeBarButton onClick={onSwitchToHome} label="Go to home view">
+					<ScopeBarButton onClick={onSwitchToHome} label="Show project files">
 						<House size={14} />
 					</ScopeBarButton>
 				) : null}

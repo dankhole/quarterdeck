@@ -1,6 +1,8 @@
 import { CONFIG_DEFAULTS } from "@runtime-config-defaults";
+import type { WorkTaskLinksResponse } from "@runtime-contract";
 import { FolderOpen, FolderSearch, RefreshCw } from "lucide-react";
 import { type ReactElement, type ReactNode, useEffect, useMemo } from "react";
+import { GitChangeCount } from "@/components/app/git-branch-status-control";
 import { GitBranchStatusControl } from "@/components/app/top-bar";
 import { QuarterdeckBoard } from "@/components/board";
 import { ConflictBanner, FilesView, GitHistoryView, GitView } from "@/components/git";
@@ -8,6 +10,8 @@ import { BranchPillTrigger, BranchSelectorPopover, ScopeBar } from "@/components
 import { ShellTerminalPanel } from "@/components/terminal";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
+import { WorkTaskLinksContext } from "@/components/work/work-task-indicator";
+import type { OpenFileFinderFromTree } from "@/hooks/search/use-search-overlay";
 import { useBoardContext } from "@/providers/board-provider";
 import { useGitContext } from "@/providers/git-provider";
 import { useInteractionsContext } from "@/providers/interactions-provider";
@@ -23,20 +27,28 @@ import type { BoardCard } from "@/types";
 
 interface HomeViewProps {
 	topBar: ReactNode;
+	openFileFinderFromTree?: OpenFileFinderFromTree;
+	onSelectTask: (taskId: string) => void;
 	shouldShowProjectLoadingState: boolean;
 	editingTaskId: string | null;
 	inlineTaskEditor: ReactNode | undefined;
 	handleOpenEditTask: (task: BoardCard, options?: { preserveDetailSelection?: boolean }) => void;
 	homeGitSummary: RuntimeGitSyncSummary | null;
+	workSurface?: ReactNode;
+	workTaskLinks?: WorkTaskLinksResponse["links"] | null;
 }
 
 export function HomeView({
 	topBar,
+	openFileFinderFromTree,
+	onSelectTask,
 	shouldShowProjectLoadingState,
 	editingTaskId,
 	inlineTaskEditor,
 	handleOpenEditTask,
 	homeGitSummary,
+	workSurface,
+	workTaskLinks = null,
 }: HomeViewProps): ReactElement {
 	const projectNavigation = useProjectNavigationContext();
 	const projectManagement = useProjectManagementContext();
@@ -71,14 +83,18 @@ export function HomeView({
 		navigation.setActiveFileSearchScope(git.homeFileBrowserData.searchScope);
 	}, [git.homeFileBrowserData.searchScope, navigation.setActiveFileSearchScope]);
 
+	const isWorkView = !!workSurface && navigation.mainView === "work";
+
 	return (
 		<div className="flex flex-col flex-1 min-w-0 overflow-hidden">
 			{topBar}
-			{!isProjectUnavailable && navigation.mainView !== "git" && (
+			{!isWorkView && !isProjectUnavailable && navigation.mainView !== "git" && (
 				<ConflictBanner taskId={selectedTaskId} onNavigateToResolver={navigation.navigateToGitView} />
 			)}
-			<div className="flex flex-1 min-h-0 min-w-0 overflow-hidden">
-				{shouldShowProjectLoadingState && !isProjectUnavailable ? (
+			<div className="flex flex-1 flex-col min-h-0 min-w-0 overflow-hidden">
+				{isWorkView ? (
+					workSurface
+				) : shouldShowProjectLoadingState && !isProjectUnavailable ? (
 					<div className="flex flex-1 min-h-0 items-center justify-center bg-surface-0">
 						<Spinner size={30} />
 					</div>
@@ -156,6 +172,9 @@ export function HomeView({
 									navigateToFile={navigation.navigateToFile}
 									pinnedBranches={projectRuntime.pinnedBranches}
 									onTogglePinBranch={projectRuntime.handleTogglePinBranch}
+									commitPanelOpen={navigation.sidebar === "commit"}
+									onOpenHistory={navigation.openGitHistory}
+									detachedCheckout={homeGitSummary?.currentBranch === null ? { label: "Detached HEAD" } : null}
 									branchStatusSlot={
 										homeGitSummary ? (
 											<GitBranchStatusControl
@@ -165,9 +184,20 @@ export function HomeView({
 												deletions={homeGitSummary.deletions ?? 0}
 												onToggleGitHistory={navigation.handleToggleGitHistory}
 												isGitHistoryOpen={navigation.isGitHistoryOpen}
+												showChangeSummary={false}
 											/>
 										) : undefined
 									}
+									changeSummarySlot={
+										homeGitSummary ? (
+											<GitChangeCount
+												changedFiles={homeGitSummary.changedFiles ?? 0}
+												additions={homeGitSummary.additions ?? 0}
+												deletions={homeGitSummary.deletions ?? 0}
+											/>
+										) : undefined
+									}
+									onCloseHistory={navigation.isGitHistoryOpen ? navigation.closeGitHistory : undefined}
 									gitHistoryPanel={
 										navigation.isGitHistoryOpen ? (
 											<GitHistoryView
@@ -191,6 +221,7 @@ export function HomeView({
 								/>
 							) : !isProjectUnavailable && navigation.mainView === "files" ? (
 								<FilesView
+									openFileFinderFromTree={openFileFinderFromTree}
 									projectId={projectNavigation.currentProjectId}
 									codeNavigationConfig={projectRuntime.runtimeProjectConfig}
 									key={projectNavigation.currentProjectId ?? "no-project"}
@@ -297,64 +328,67 @@ export function HomeView({
 									<Spinner size={30} />
 								</div>
 							) : (
-								<QuarterdeckBoard
-									key={projectNavigation.currentProjectId}
-									readOnly={isProjectUnavailable}
-									replyScope={replyScope}
-									data={board}
-									taskSessions={sessions}
-									onCardSelect={interactions.handleCardSelect}
-									onClearTrash={interactions.handleOpenClearTrash}
-									editingTaskId={editingTaskId}
-									inlineTaskEditor={inlineTaskEditor}
-									onEditTask={handleOpenEditTask}
-									onRequestProgrammaticCardMoveReady={interactions.handleProgrammaticCardMoveReady}
-									onDragEnd={interactions.handleDragEnd}
-								/>
+								<WorkTaskLinksContext.Provider value={workTaskLinks}>
+									<QuarterdeckBoard
+										key={projectNavigation.currentProjectId}
+										readOnly={isProjectUnavailable}
+										replyScope={replyScope}
+										data={board}
+										taskSessions={sessions}
+										onCardSelect={onSelectTask}
+										onClearTrash={interactions.handleOpenClearTrash}
+										editingTaskId={editingTaskId}
+										inlineTaskEditor={inlineTaskEditor}
+										onEditTask={handleOpenEditTask}
+									/>
+								</WorkTaskLinksContext.Provider>
 							)}
 						</div>
-						{!isProjectUnavailable && terminal.showHomeBottomTerminal ? (
-							<ResizableBottomPane
-								minHeight={200}
-								initialHeight={terminal.homeTerminalPaneHeight}
-								onHeightChange={terminal.setHomeTerminalPaneHeight}
-								onCollapse={terminal.collapseHomeTerminal}
-							>
-								<div
-									style={{
-										display: "flex",
-										flex: "1 1 0",
-										minWidth: 0,
-										paddingLeft: 12,
-										paddingRight: 12,
-									}}
-								>
-									<ShellTerminalPanel
-										key={`home-shell-${terminal.homeTerminalTaskId}`}
-										taskId={terminal.homeTerminalTaskId}
-										projectId={projectNavigation.currentProjectId}
-										summary={terminal.homeTerminalSummary}
-										onSummary={upsertSession}
-										autoFocus
-										onClose={terminal.closeHomeTerminal}
-										onTerminate={terminal.terminateHomeTerminal}
-										headerTitle="Shell"
-										headerSubtitle={terminal.homeTerminalSubtitle}
-										panelBackgroundColor={TERMINAL_THEME_COLORS.surfaceRaised}
-										terminalBackgroundColor={TERMINAL_THEME_COLORS.surfaceRaised}
-										cursorColor={TERMINAL_THEME_COLORS.textPrimary}
-										launchCommand={projectRuntime.agentCommand}
-										onLaunchCommand={terminal.handleSendAgentCommandToHomeTerminal}
-										isExpanded={terminal.isHomeTerminalExpanded}
-										onToggleExpand={terminal.handleToggleExpandHomeTerminal}
-										onRestart={terminal.handleRestartHomeTerminal}
-										onExit={terminal.handleShellExit}
-									/>
-								</div>
-							</ResizableBottomPane>
-						) : null}
 					</div>
 				)}
+				{!isProjectUnavailable &&
+				!projectNavigation.hasNoProjects &&
+				!shouldShowProjectLoadingState &&
+				terminal.showHomeBottomTerminal ? (
+					<ResizableBottomPane
+						minHeight={200}
+						initialHeight={terminal.homeTerminalPaneHeight}
+						onHeightChange={terminal.setHomeTerminalPaneHeight}
+						onCollapse={terminal.collapseHomeTerminal}
+					>
+						<div
+							style={{
+								display: "flex",
+								flex: "1 1 0",
+								minWidth: 0,
+								paddingLeft: 12,
+								paddingRight: 12,
+							}}
+						>
+							<ShellTerminalPanel
+								key={`home-shell-${terminal.homeTerminalTaskId}`}
+								taskId={terminal.homeTerminalTaskId}
+								projectId={projectNavigation.currentProjectId}
+								summary={terminal.homeTerminalSummary}
+								onSummary={upsertSession}
+								autoFocus
+								onClose={terminal.closeHomeTerminal}
+								onTerminate={terminal.terminateHomeTerminal}
+								headerTitle="Shell"
+								headerSubtitle={terminal.homeTerminalSubtitle}
+								panelBackgroundColor="var(--color-surface-1)"
+								terminalBackgroundColor={TERMINAL_THEME_COLORS.surfaceRaised}
+								cursorColor={TERMINAL_THEME_COLORS.textPrimary}
+								launchCommand={projectRuntime.agentCommand}
+								onLaunchCommand={terminal.handleSendAgentCommandToHomeTerminal}
+								isExpanded={terminal.isHomeTerminalExpanded}
+								onToggleExpand={terminal.handleToggleExpandHomeTerminal}
+								onRestart={terminal.handleRestartHomeTerminal}
+								onExit={terminal.handleShellExit}
+							/>
+						</div>
+					</ResizableBottomPane>
+				) : null}
 			</div>
 		</div>
 	);

@@ -1,3 +1,4 @@
+import { TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useRef } from "react";
 
@@ -20,6 +21,9 @@ interface ConfirmationDialogProps {
 	confirmLabel: string;
 	maxWidth?: string;
 	confirmVariant?: ButtonVariant;
+	confirmIcon?: ReactNode;
+	/** Explicit warning, independent of whether the action is destructive. */
+	warning?: boolean;
 	cancelLabel?: string;
 	onCancel: () => void;
 	onConfirm: () => void;
@@ -41,6 +45,8 @@ export function ConfirmationDialog({
 	confirmLabel,
 	maxWidth,
 	confirmVariant = "danger",
+	confirmIcon,
+	warning = false,
 	cancelLabel = "Cancel",
 	onCancel,
 	onConfirm,
@@ -75,26 +81,26 @@ export function ConfirmationDialog({
 				if (!isOpen) handleCancel();
 			}}
 		>
-			<AlertDialogHeader>
-				<AlertDialogTitle>{title}</AlertDialogTitle>
+			<AlertDialogHeader className="flex items-center gap-2.5">
+				{warning ? <TriangleAlert aria-hidden size={13} className="shrink-0 text-status-orange" /> : null}
+				<AlertDialogTitle title={title}>{title}</AlertDialogTitle>
 			</AlertDialogHeader>
 			<AlertDialogBody>{children}</AlertDialogBody>
 			<AlertDialogFooter>
 				<AlertDialogCancel asChild>
-					<Button variant="default" disabled={isDisabled} onClick={handleCancel}>
+					<Button size="dialog" variant="default" disabled={isDisabled}>
 						{cancelLabel}
 					</Button>
 				</AlertDialogCancel>
 				<AlertDialogAction asChild>
-					<Button variant={confirmVariant} disabled={isDisabled} onClick={handleConfirm}>
-						{isLoading ? (
-							<>
-								<Spinner size={14} />
-								{confirmLabel}
-							</>
-						) : (
-							confirmLabel
-						)}
+					<Button
+						size="dialog"
+						variant={confirmVariant}
+						disabled={isDisabled}
+						icon={isLoading ? <Spinner size={14} /> : confirmIcon}
+						onClick={handleConfirm}
+					>
+						{confirmLabel}
 					</Button>
 				</AlertDialogAction>
 			</AlertDialogFooter>

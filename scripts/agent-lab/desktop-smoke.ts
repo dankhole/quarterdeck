@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import type { Page } from "playwright-core";
 
+import { exerciseDesktopAppearance } from "./desktop-appearance";
 import { exerciseDesktopCompareWindow, validateDesktopCompareWindowSelection } from "./desktop-compare-window";
 import { DesktopLabDriver, withDesktopDeadline } from "./desktop-driver";
 import { exerciseDesktopEnvironmentSettings } from "./desktop-environment-settings";
@@ -24,6 +25,7 @@ import { prepareDesktopLabFixture } from "./desktop-fixture";
 import { waitForDesktopHelperExit } from "./desktop-helper-exit";
 import { exerciseDesktopMainLoss } from "./desktop-main-loss-scenario";
 import { exerciseDesktopManualShells, validateDesktopManualShellSelection } from "./desktop-manual-shells";
+import { exerciseDesktopMarkdown, validateDesktopMarkdownSelection } from "./desktop-markdown";
 import { DesktopNativeExperienceError, exerciseDesktopNativeExperience } from "./desktop-native-experience";
 import { exerciseDesktopNotifications, validateDesktopNotificationSelection } from "./desktop-notifications";
 import {
@@ -50,7 +52,11 @@ import {
 	validateDesktopSessionRecoverySelection,
 } from "./desktop-session-recovery";
 import { desktopSettingsButton, dismissDesktopOnboarding } from "./desktop-settings";
+import { waitForDesktopTaskReview } from "./desktop-task-card-status";
+import { exerciseDesktopTaskWorkspace } from "./desktop-task-workspace";
+import { type DesktopTaskWorkspaceFixture, prepareDesktopTaskWorkspace } from "./desktop-task-workspace-fixture";
 import { exerciseWindowsTerminalFocus } from "./desktop-terminal-focus";
+import { agentTerminalInput } from "./desktop-terminal-locators";
 import { type DesktopAgentMode, DesktopProcessEvidenceSchema } from "./desktop-types";
 import { proveWindowsChromiumCustody } from "./desktop-windows-custody";
 import { prepareWindowsExternalTarget } from "./desktop-windows-external-target";
@@ -163,8 +169,11 @@ export async function exerciseFakeAgent(
 	const taskId = createdTaskId;
 	if (!taskId) throw new Error("Desktop task did not expose its identity.");
 	await page.locator(`[data-task-id="${taskId}"]`).first().click();
-	const input = page.getByRole("textbox", { name: "Terminal input" });
+	const input = agentTerminalInput(page);
 	await input.waitFor({ state: "visible" });
+	// Activity can stay open after opening the card and hide In progress by default.
+	const tasks = page.getByRole("button", { name: "Tasks", exact: true, pressed: false });
+	if (await tasks.isVisible()) await tasks.click();
 	try {
 		await waitFor(async () => {
 			const session = await readDesktopTaskSession(driver.fixture.config.stateHome, taskId);
@@ -240,18 +249,15 @@ export async function exerciseFakeAgent(
 			return false;
 		}
 	}, "exact fixture-local fake conversation progress history");
+	const task = page.locator(`[data-task-id="${taskId}"]:visible`).first();
 	if (confirmWorking) {
 		await page.keyboard.type("/working");
 		await page.keyboard.press("Enter");
-		await page
-			.locator(`[data-task-id="${taskId}"]`)
-			.filter({ hasText: "Running" })
-			.first()
-			.waitFor({ state: "visible" });
+		await task.locator('[data-task-status="running"]').waitFor({ state: "visible" });
 	}
 	await page.keyboard.type("/review Packaged desktop PTY verified");
 	await page.keyboard.press("Enter");
-	await page.locator(`[data-task-id="${taskId}"]`).filter({ hasText: "Review" }).first().waitFor({ state: "visible" });
+	await waitForDesktopTaskReview(task);
 	await writeJsonAtomic(join(driver.fixture.manifest.artifactDir, "task-smoke.json"), {
 		taskId,
 		proofPath,
@@ -274,8 +280,8 @@ async function exercisePiTurn(
 	const previousDeliveries = new Set(current.recentProviderHookOrderObservations.map((hook) => hook.deliveryId));
 	const projectId = decodeURIComponent(new URL(page.url()).pathname.split("/").filter(Boolean)[0] ?? "");
 	if (!projectId) throw new Error("Pi turn requires an open project.");
-	const task = page.locator(`[data-task-id="${taskId}"]`);
-	const input = page.getByRole("textbox", { name: "Terminal input", exact: true });
+	const task = page.locator(`[data-task-id="${taskId}"]:visible`).first();
+	const input = agentTerminalInput(page);
 	const working = driver.sockets.terminalOutputFence(projectId, taskId, /AGENT LAB WORKING:[\s\S]*?lab> /u);
 	try {
 		await input.focus();
@@ -303,10 +309,7 @@ async function exercisePiTurn(
 		return Boolean(turnId);
 	}, `Pi ${phase} current AgentStart`);
 	// Durable AgentStart can precede the renderer moving a recovered card from Review to Running.
-	await task
-		.and(page.getByRole("button", { name: /\bRunning Pi\b/u }))
-		.first()
-		.waitFor({ state: "visible" });
+	await task.locator('[data-task-status="running"]').waitFor({ state: "visible" });
 	const review = driver.sockets.terminalOutputFence(projectId, taskId, /AGENT LAB REVIEW READY:/u);
 	try {
 		await input.focus();
@@ -335,7 +338,7 @@ async function exercisePiTurn(
 		});
 		return true;
 	}, `Pi ${phase} current AgentSettled for the started turn`);
-	await task.filter({ hasText: "Review" }).first().waitFor({ state: "visible" });
+	await waitForDesktopTaskReview(task);
 }
 
 async function captureFakeConversation(driver: DesktopLabDriver, taskId: string, provider: "codex" | "pi") {
@@ -576,9 +579,12 @@ async function verifyFakeConversationReplacement(
 
 async function exerciseWindowsTaskRestart(page: Page, driver: DesktopLabDriver, taskId: string): Promise<void> {
 	const conversation = await captureFakeConversation(driver, taskId, "codex");
-	const task = page.locator(`[data-task-id="${taskId}"]:visible`).first();
+	// The compact terminal sidebar omits Restart for healthy sessions. Use the
+	// full Review card for the conversation that just completed the lifecycle check.
+	await page.getByRole("button", { name: "Board", exact: true }).click();
+	const task = page.locator(`section.kb-board section[data-column-id="review"] [data-task-id="${taskId}"]`);
 	await task.hover({ position: { x: 4, y: 4 } });
-	const restart = task.getByRole("button", { name: /^(Force restart agent session|Restart agent session)$/ }).first();
+	const restart = task.getByRole("button", { name: "Restart agent session", exact: true });
 	await restart.waitFor({ state: "visible" });
 	await restart.press("Enter");
 	const exactRecovery = await verifyFakeConversationReplacement(
@@ -612,11 +618,40 @@ export async function runDesktopSmoke(options: {
 	windowsTerminalFocus?: boolean;
 	npmLaunch?: boolean;
 	manualShells?: boolean;
+	taskWorkspace?: boolean;
 	compareWindow?: boolean;
+	appearance?: boolean;
+	markdownDocument?: boolean;
 	notifications?: boolean;
 	reviewTask?: boolean;
 	agentMode?: DesktopAgentMode;
 }): Promise<{ runId: string; manifestPath: string; artifactDir: string }> {
+	const otherScenarioSelected =
+		options.nativeExperience ||
+		options.performance ||
+		options.fakePi ||
+		options.mainLoss ||
+		options.sessionRecovery ||
+		options.windowsTerminalFocus ||
+		options.npmLaunch ||
+		options.manualShells ||
+		options.compareWindow ||
+		options.markdownDocument ||
+		options.notifications ||
+		options.reviewTask;
+	const canRunHiddenFakeScenario =
+		!options.showWindow && (options.agentMode ?? "fake") === "fake" && !otherScenarioSelected;
+	if (options.taskWorkspace && (!canRunHiddenFakeScenario || options.appearance))
+		throw new Error("--task-workspace requires a hidden run with the fake fixture and no other scenario.");
+	if (
+		options.appearance &&
+		(!canRunHiddenFakeScenario ||
+			options.taskWorkspace ||
+			process.platform !== "darwin" ||
+			options.includeAgent !== false)
+	)
+		throw new Error("--appearance requires hidden macOS, --no-agent, fake mode, and no other scenario.");
+	if (options.markdownDocument) validateDesktopMarkdownSelection(options);
 	if (!["darwin", "win32"].includes(process.platform))
 		throw new Error("Packaged desktop smoke requires macOS or Windows.");
 	if (process.platform === "win32" && options.agentMode === "real-codex")
@@ -705,6 +740,7 @@ export async function runDesktopSmoke(options: {
 	let failure: unknown;
 	let cleanupFailure: unknown;
 	let externalTarget: Awaited<ReturnType<typeof prepareWindowsExternalTarget>> | undefined;
+	let taskWorkspace: DesktopTaskWorkspaceFixture | undefined;
 	// The installed experimental Electron SDK creates parallel handshake promises.
 	// An early executable exit may reject a sibling before the SDK awaits it.
 	// Keep the run's cleanup path active instead of letting Node abandon owned state.
@@ -732,6 +768,9 @@ export async function runDesktopSmoke(options: {
 		const recoverySeed = options.sessionRecovery
 			? await driver.prepareFixture(() => prepareDesktopSessionRecovery(fixture))
 			: null;
+		if (options.taskWorkspace) {
+			taskWorkspace = await driver.prepareFixture(() => prepareDesktopTaskWorkspace(fixture));
+		}
 		let page = await driver.launch();
 		if (recoverySeed) {
 			await exerciseDesktopSessionRecovery(page, driver, recoverySeed);
@@ -759,8 +798,17 @@ export async function runDesktopSmoke(options: {
 		} else if (options.compareWindow) {
 			await exerciseDesktopCompareWindow(page, driver);
 			await driver.inspect("completed");
+		} else if (options.appearance) {
+			await exerciseDesktopAppearance(page, driver, () => invokeNativeMenu(driver, "desktop.reload"));
+			await driver.inspect("completed");
+		} else if (options.markdownDocument) {
+			await exerciseDesktopMarkdown(page, driver);
+			await driver.inspect("completed");
 		} else if (options.manualShells) {
 			await exerciseDesktopManualShells(page, driver);
+			await driver.inspect("completed");
+		} else if (taskWorkspace) {
+			await exerciseDesktopTaskWorkspace(page, driver, taskWorkspace);
 			await driver.inspect("completed");
 		} else if (options.notifications) {
 			try {
@@ -914,6 +962,7 @@ export async function runDesktopSmoke(options: {
 		}
 		try {
 			await externalTarget?.cleanup();
+			await taskWorkspace?.blocked.close();
 		} catch (error) {
 			cleanupFailure = cleanupFailure
 				? new AggregateError([cleanupFailure, error], `${String(cleanupFailure)}\n${String(error)}`)

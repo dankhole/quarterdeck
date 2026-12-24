@@ -31,9 +31,11 @@ function CommitDiffHeader({
 	groupBranchesByFolder,
 	onLandOnBranch,
 	revertAction,
+	fileTreeToggle,
 }: {
 	commit: RuntimeGitCommit;
 	revertAction?: React.ReactNode;
+	fileTreeToggle: React.ReactNode;
 	branches: BranchSelectOption[];
 	groupBranchesByFolder: boolean;
 	onLandOnBranch?: (commit: RuntimeGitCommit, targetBranch: string) => void;
@@ -41,66 +43,40 @@ function CommitDiffHeader({
 	const isMergeCommit = commit.parentHashes.length > 1;
 
 	return (
-		<div
-			style={{
-				padding: "10px 12px",
-				borderBottom: "1px solid var(--color-divider)",
-				background: "var(--color-surface-1)",
-			}}
-		>
-			<div
-				style={{
-					display: "flex",
-					alignItems: "flex-start",
-					justifyContent: "space-between",
-					gap: 8,
-				}}
-			>
-				<div style={{ flex: 1, minWidth: 0 }}>
-					<div
-						style={{
-							fontSize: 14,
-							color: "var(--color-text-primary)",
-							marginBottom: 4,
-							lineHeight: 1.4,
-						}}
-					>
-						{commit.message}
-					</div>
-					<div
-						style={{
-							display: "flex",
-							alignItems: "center",
-							gap: 8,
-							fontSize: 10,
-							color: "var(--color-text-tertiary)",
-						}}
-					>
-						<span>{commit.authorName}</span>
-						<span>
-							{new Date(commit.date).toLocaleDateString(undefined, {
-								year: "numeric",
-								month: "short",
-								day: "numeric",
-							})}
-						</span>
-						<code className="font-mono">{commit.shortHash}</code>
-					</div>
+		<div className="flex shrink-0 flex-col gap-2.5 px-[18px] pt-4 pb-1 @max-[881px]/git-history:px-3 @max-[881px]/git-history:pt-2">
+			<h3 className="wrap-anywhere text-[15px] font-semibold text-text-primary">{commit.message}</h3>
+			<div className="flex flex-wrap items-center gap-x-1.5 font-mono text-[11.5px] text-text-secondary">
+				<code>{commit.shortHash}</code>
+				<span aria-hidden>·</span>
+				<span>{commit.authorName}</span>
+				<span aria-hidden>·</span>
+				<time dateTime={commit.date}>
+					{new Date(commit.date).toLocaleString(undefined, {
+						month: "short",
+						day: "numeric",
+						hour: "numeric",
+						minute: "2-digit",
+					})}
+				</time>
+			</div>
+			<div className="flex flex-wrap items-center gap-1.5">
+				<div className="flex min-w-0 flex-wrap items-center gap-1.5">
+					{onLandOnBranch && branches.length > 0 && !isMergeCommit ? (
+						<BranchSelectDropdown
+							options={branches}
+							groupBranchesByFolder={groupBranchesByFolder}
+							onSelect={(branch) => onLandOnBranch(commit, branch)}
+							size="sm"
+							buttonText="Land on..."
+							buttonClassName="shrink-0"
+							iconSize={12}
+							emptyText="No branches"
+							noResultsText="No matching branches"
+						/>
+					) : null}
+					{revertAction}
 				</div>
-				{revertAction}
-				{onLandOnBranch && branches.length > 0 && !isMergeCommit ? (
-					<BranchSelectDropdown
-						options={branches}
-						groupBranchesByFolder={groupBranchesByFolder}
-						onSelect={(branch) => onLandOnBranch(commit, branch)}
-						size="sm"
-						buttonText="Land on..."
-						buttonClassName="shrink-0"
-						iconSize={12}
-						emptyText="No branches"
-						noResultsText="No matching branches"
-					/>
-				) : null}
+				{fileTreeToggle}
 			</div>
 		</div>
 	);
@@ -221,6 +197,12 @@ export function GitHistoryView({
 
 	useEffect(() => {
 		updateHistoryLayoutWidth();
+		const container = historyLayoutRef.current;
+		if (!container || typeof ResizeObserver === "undefined") return;
+		// The Git region also changes width when its neighboring sidebar is opened or resized.
+		const observer = new ResizeObserver(updateHistoryLayoutWidth);
+		observer.observe(container);
+		return () => observer.disconnect();
 	}, [updateHistoryLayoutWidth]);
 
 	useWindowEvent("resize", updateHistoryLayoutWidth);
@@ -326,13 +308,7 @@ export function GitHistoryView({
 		<>
 			<div
 				ref={historyLayoutRef}
-				style={{
-					display: "flex",
-					flex: "1 1 0",
-					minHeight: 0,
-					overflow: "hidden",
-					background: "var(--color-surface-0)",
-				}}
+				className="@container/git-history flex min-h-0 min-w-0 flex-1 overflow-hidden bg-surface-0"
 			>
 				<GitRefsPanel
 					refs={gitHistory.refs}
@@ -357,77 +333,74 @@ export function GitHistoryView({
 					onMouseDown={handleRefsSeparatorMouseDown}
 					className="z-10"
 				/>
-				<GitCommitListPanel
-					commits={gitHistory.commits}
-					totalCount={gitHistory.totalCommitCount}
-					selectedCommitHash={gitHistory.viewMode === "commit" ? gitHistory.selectedCommitHash : null}
-					isLoading={gitHistory.isLogLoading}
-					isLoadingMore={gitHistory.isLoadingMoreCommits}
-					canLoadMore={gitHistory.commits.length < gitHistory.totalCommitCount}
-					errorMessage={gitHistory.logErrorMessage}
-					refs={gitHistory.refs}
-					panelWidth={displayCommitsPanelWidth}
-					onSelectCommit={gitHistory.selectCommit}
-					onLoadMore={gitHistory.loadMoreCommits}
-				/>
-				<ResizeHandle
-					orientation="vertical"
-					ariaLabel="Resize git commits and diff panels"
-					onMouseDown={handleCommitsSeparatorMouseDown}
-					className="z-10"
-				/>
-				<GitCommitDiffPanel
-					reviewScope={{
-						repository: { projectId, taskId: taskScope?.taskId ?? null, baseRef: taskScope?.baseRef },
-						revisions: {
-							kind: gitHistory.viewMode === "commit" ? "commit" : "working-copy",
-							base:
-								gitHistory.viewMode === "commit" && gitHistory.selectedCommitHash
-									? `${gitHistory.selectedCommitHash}^`
-									: "HEAD",
-							head: gitHistory.viewMode === "commit" ? (gitHistory.selectedCommitHash ?? "") : "WORKTREE",
-						},
-					}}
-					diffSource={enrichedDiffSource}
-					isLoading={gitHistory.isDiffLoading}
-					errorMessage={gitHistory.diffErrorMessage}
-					selectedPath={gitHistory.selectedDiffPath}
-					onSelectPath={gitHistory.selectDiffPath}
-					headerContent={
-						gitHistory.viewMode === "commit" && gitHistory.selectedCommit ? (
-							<CommitDiffHeader
-								commit={gitHistory.selectedCommit}
-								branches={branchOptions}
-								groupBranchesByFolder={groupBranchesByFolder}
-								onLandOnBranch={handleLandOnBranch}
-								revertAction={
-									<RevertCommitAction
-										key={`${projectId}:${taskScope?.taskId ?? "home"}:${gitHistory.selectedCommit.hash}`}
-										projectId={projectId}
-										taskScope={taskScope ?? null}
-										commit={gitHistory.selectedCommit}
-										headRef={gitHistory.refs.find((ref) => ref.isHead && ref.type === "branch") ?? null}
-										onRefresh={() => gitHistory.refresh({ background: true })}
-									/>
-								}
-							/>
-						) : gitHistory.viewMode === "working-copy" ? (
-							<div
-								className="kb-git-working-copy-header"
-								style={{
-									display: "flex",
-									alignItems: "center",
-									padding: "10px 12px",
-									borderBottom: "1px solid var(--color-border)",
-									fontSize: 14,
-									color: "var(--color-text-primary)",
-								}}
-							>
-								<span style={{ flex: 1 }}>Working Copy Changes</span>
-							</div>
-						) : null
-					}
-				/>
+				<div
+					className="flex min-h-0 min-w-0 flex-1 overflow-hidden @max-[881px]/git-history:flex-col @max-[881px]/git-history:divide-y @max-[881px]/git-history:divide-border"
+					data-testid="git-history-commit-panes"
+				>
+					<GitCommitListPanel
+						commits={gitHistory.commits}
+						totalCount={gitHistory.totalCommitCount}
+						selectedCommitHash={gitHistory.viewMode === "commit" ? gitHistory.selectedCommitHash : null}
+						isLoading={gitHistory.isLogLoading}
+						isLoadingMore={gitHistory.isLoadingMoreCommits}
+						canLoadMore={gitHistory.commits.length < gitHistory.totalCommitCount}
+						errorMessage={gitHistory.logErrorMessage}
+						refs={gitHistory.refs}
+						panelWidth={displayCommitsPanelWidth}
+						onSelectCommit={gitHistory.selectCommit}
+						onLoadMore={gitHistory.loadMoreCommits}
+					/>
+					<ResizeHandle
+						orientation="vertical"
+						ariaLabel="Resize git commits and diff panels"
+						onMouseDown={handleCommitsSeparatorMouseDown}
+						className="z-10 @max-[881px]/git-history:hidden"
+					/>
+					<GitCommitDiffPanel
+						reviewScope={{
+							repository: { projectId, taskId: taskScope?.taskId ?? null, baseRef: taskScope?.baseRef },
+							revisions: {
+								kind: gitHistory.viewMode === "commit" ? "commit" : "working-copy",
+								base:
+									gitHistory.viewMode === "commit" && gitHistory.selectedCommitHash
+										? `${gitHistory.selectedCommitHash}^`
+										: "HEAD",
+								head: gitHistory.viewMode === "commit" ? (gitHistory.selectedCommitHash ?? "") : "WORKTREE",
+							},
+						}}
+						diffSource={enrichedDiffSource}
+						isLoading={gitHistory.isDiffLoading}
+						errorMessage={gitHistory.diffErrorMessage}
+						selectedPath={gitHistory.selectedDiffPath}
+						onSelectPath={gitHistory.selectDiffPath}
+						renderHeader={(fileTreeToggle) =>
+							gitHistory.viewMode === "commit" && gitHistory.selectedCommit ? (
+								<CommitDiffHeader
+									commit={gitHistory.selectedCommit}
+									branches={branchOptions}
+									groupBranchesByFolder={groupBranchesByFolder}
+									onLandOnBranch={handleLandOnBranch}
+									fileTreeToggle={fileTreeToggle}
+									revertAction={
+										<RevertCommitAction
+											key={`${projectId}:${taskScope?.taskId ?? "home"}:${gitHistory.selectedCommit.hash}`}
+											projectId={projectId}
+											taskScope={taskScope ?? null}
+											commit={gitHistory.selectedCommit}
+											headRef={gitHistory.refs.find((ref) => ref.isHead && ref.type === "branch") ?? null}
+											onRefresh={() => gitHistory.refresh({ background: true })}
+										/>
+									}
+								/>
+							) : gitHistory.viewMode === "working-copy" ? (
+								<div className="kb-git-working-copy-header flex shrink-0 flex-wrap items-center gap-x-2 border-b border-border px-3 py-2.5 text-sm text-text-primary">
+									<span>Working Copy Changes</span>
+									{fileTreeToggle}
+								</div>
+							) : null
+						}
+					/>
+				</div>
 			</div>
 			<CherryPickConfirmationDialog
 				state={cherryPickDialog}

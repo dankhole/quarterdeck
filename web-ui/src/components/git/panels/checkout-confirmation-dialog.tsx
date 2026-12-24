@@ -1,9 +1,17 @@
-import * as RadixAlertDialog from "@radix-ui/react-alert-dialog";
-import { AlertTriangle, GitBranch, Info } from "lucide-react";
+import { AlertTriangle, Info } from "lucide-react";
 import { useCallback } from "react";
 import { showAppToast } from "@/components/app-toaster";
 import { Button } from "@/components/ui/button";
-import { AlertDialog, AlertDialogBody, AlertDialogFooter, AlertDialogHeader } from "@/components/ui/dialog";
+import {
+	AlertDialog,
+	AlertDialogAction,
+	AlertDialogBody,
+	AlertDialogCancel,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogHeader,
+	AlertDialogTitle,
+} from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 
 export type CheckoutDialogState =
@@ -29,17 +37,18 @@ export function CheckoutConfirmationDialog({
 	onStashAndCheckout,
 	isStashingAndCheckingOut,
 }: CheckoutConfirmationDialogProps): React.ReactElement | null {
-	// Safe from Radix onOpenChange double-fire: onConfirmCheckout runs synchronously before handleCancel fires.
 	const handleConfirm = useCallback(() => {
 		if (state.type === "confirm" || state.type === "dirty_warning") {
 			onConfirmCheckout(state.branch, state.scope, state.taskId, state.baseRef);
 		}
-		onClose();
-	}, [state, onConfirmCheckout, onClose]);
+	}, [state, onConfirmCheckout]);
 
-	const handleCancel = useCallback(() => {
-		onClose();
-	}, [onClose]);
+	const handleOpenChange = useCallback(
+		(open: boolean) => {
+			if (!open) onClose();
+		},
+		[onClose],
+	);
 
 	if (state.type === "closed") {
 		return null;
@@ -48,42 +57,32 @@ export function CheckoutConfirmationDialog({
 	// Branch is locked by another worktree
 	if (state.type === "blocked") {
 		return (
-			<AlertDialog open onOpenChange={handleCancel}>
-				<AlertDialogHeader>
-					<div className="flex items-center gap-2 text-sm font-medium text-text-primary">
-						<Info size={16} className="text-status-blue" />
-						Branch in use
-					</div>
+			<AlertDialog open onOpenChange={handleOpenChange}>
+				<AlertDialogHeader className="flex items-center gap-2.5">
+					<Info size={13} aria-hidden className="shrink-0 text-status-blue" />
+					<AlertDialogTitle>Branch in use</AlertDialogTitle>
 				</AlertDialogHeader>
 				<AlertDialogBody>
-					<p>
-						<code className="text-xs bg-surface-2 px-1 py-0.5 rounded">{state.branch}</code> is checked out by{" "}
-						<strong>Task: {state.taskTitle}</strong>.
-					</p>
-					<p className="text-text-tertiary text-xs">
+					<AlertDialogDescription>
+						<code>{state.branch}</code> is checked out by <strong>Task: {state.taskTitle}</strong>.
+					</AlertDialogDescription>
+					<p className="text-text-secondary text-xs">
 						Git does not allow the same branch to be checked out in multiple worktrees.
 					</p>
 				</AlertDialogBody>
 				<AlertDialogFooter>
 					{onNavigateToTask ? (
-						<RadixAlertDialog.Action asChild>
-							<Button
-								variant="primary"
-								size="sm"
-								onClick={() => {
-									onNavigateToTask(state.taskTitle);
-									onClose();
-								}}
-							>
+						<AlertDialogAction asChild>
+							<Button variant="primary" size="dialog" onClick={() => onNavigateToTask(state.taskTitle)}>
 								Go to task
 							</Button>
-						</RadixAlertDialog.Action>
+						</AlertDialogAction>
 					) : null}
-					<RadixAlertDialog.Cancel asChild>
-						<Button variant="default" size="sm" onClick={handleCancel}>
+					<AlertDialogCancel asChild>
+						<Button variant="default" size="dialog">
 							Close
 						</Button>
-					</RadixAlertDialog.Cancel>
+					</AlertDialogCancel>
 				</AlertDialogFooter>
 			</AlertDialog>
 		);
@@ -92,43 +91,49 @@ export function CheckoutConfirmationDialog({
 	// Dirty working tree warning
 	if (state.type === "dirty_warning") {
 		return (
-			<AlertDialog open onOpenChange={handleCancel}>
-				<AlertDialogHeader>
-					<div className="flex items-center gap-2 text-sm font-medium text-text-primary">
-						<AlertTriangle size={16} className="text-status-orange" />
-						Uncommitted changes
-					</div>
+			<AlertDialog open onOpenChange={handleOpenChange}>
+				<AlertDialogHeader className="flex items-center gap-2.5">
+					<AlertTriangle size={13} aria-hidden className="shrink-0 text-status-orange" />
+					<AlertDialogTitle>Uncommitted changes</AlertDialogTitle>
 				</AlertDialogHeader>
 				<AlertDialogBody>
-					<p>
-						You have uncommitted changes that may conflict with checking out{" "}
-						<code className="text-xs bg-surface-2 px-1 py-0.5 rounded">{state.branch}</code>.
-					</p>
-					<p className="text-text-tertiary text-xs">Proceeding may cause merge conflicts or lost changes.</p>
+					<AlertDialogDescription>
+						Switching to <code>{state.branch}</code> would carry your uncommitted changes with it. Proceeding may
+						cause merge conflicts or lost changes.
+					</AlertDialogDescription>
 				</AlertDialogBody>
-				<AlertDialogFooter>
-					<RadixAlertDialog.Cancel asChild>
-						<Button variant="default" size="sm" onClick={handleCancel} disabled={isStashingAndCheckingOut}>
+				<AlertDialogFooter className="max-[419px]:gap-1">
+					<AlertDialogCancel asChild>
+						<Button
+							variant="default"
+							size="dialog"
+							className={onStashAndCheckout ? "mr-auto" : undefined}
+							disabled={isStashingAndCheckingOut}
+						>
 							Cancel
 						</Button>
-					</RadixAlertDialog.Cancel>
-					{onStashAndCheckout ? (
-						<Button variant="primary" size="sm" onClick={onStashAndCheckout} disabled={isStashingAndCheckingOut}>
-							{isStashingAndCheckingOut ? <Spinner size={14} /> : null}
-							Stash & Switch
-						</Button>
-					) : null}
-					<RadixAlertDialog.Action asChild>
+					</AlertDialogCancel>
+					<AlertDialogAction asChild>
 						<Button
-							variant="primary"
-							size="sm"
-							className="bg-status-orange border-status-orange hover:bg-status-orange hover:opacity-90"
+							variant={onStashAndCheckout ? "ghost" : "primary"}
+							size="dialog"
 							onClick={handleConfirm}
 							disabled={isStashingAndCheckingOut}
 						>
 							Proceed anyway
 						</Button>
-					</RadixAlertDialog.Action>
+					</AlertDialogAction>
+					{onStashAndCheckout ? (
+						<Button
+							variant="primary"
+							size="dialog"
+							onClick={onStashAndCheckout}
+							disabled={isStashingAndCheckingOut}
+						>
+							{isStashingAndCheckingOut ? <Spinner size={14} /> : null}
+							Stash & Switch
+						</Button>
+					) : null}
 				</AlertDialogFooter>
 			</AlertDialog>
 		);
@@ -142,30 +147,26 @@ export function CheckoutConfirmationDialog({
 		: "This changes the working directory for this task only.";
 
 	return (
-		<AlertDialog open onOpenChange={handleCancel}>
+		<AlertDialog open onOpenChange={handleOpenChange}>
 			<AlertDialogHeader>
-				<div className="flex items-center gap-2 text-sm font-medium text-text-primary">
-					<GitBranch size={16} className={isHome ? "text-text-secondary" : "text-accent"} />
-					{title}
-				</div>
+				<AlertDialogTitle>{title}</AlertDialogTitle>
 			</AlertDialogHeader>
 			<AlertDialogBody>
-				<p>
-					Switch to <code className="text-xs bg-surface-2 px-1 py-0.5 rounded">{state.branch}</code>?
-				</p>
-				<p className="text-text-tertiary text-xs">{description}</p>
+				<AlertDialogDescription>
+					Switch to <code>{state.branch}</code>? {description}
+				</AlertDialogDescription>
 			</AlertDialogBody>
 			<AlertDialogFooter>
-				<RadixAlertDialog.Cancel asChild>
-					<Button variant="default" size="sm" onClick={handleCancel}>
+				<AlertDialogCancel asChild>
+					<Button variant="default" size="dialog">
 						Cancel
 					</Button>
-				</RadixAlertDialog.Cancel>
-				<RadixAlertDialog.Action asChild>
-					<Button variant="primary" size="sm" onClick={handleConfirm}>
+				</AlertDialogCancel>
+				<AlertDialogAction asChild>
+					<Button variant="primary" size="dialog" onClick={handleConfirm}>
 						Switch branch
 					</Button>
-				</RadixAlertDialog.Action>
+				</AlertDialogAction>
 			</AlertDialogFooter>
 		</AlertDialog>
 	);

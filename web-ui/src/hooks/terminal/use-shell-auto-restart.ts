@@ -2,12 +2,12 @@ import { useCallback, useEffect, useRef } from "react";
 
 import {
 	canRestart as canRestartCheck,
-	parseRestartTarget,
 	RESTART_DELAY_MS,
 	recordRestart as recordRestartTimestamp,
 } from "@/hooks/terminal/shell-auto-restart";
 import { getUnexpectedShellExitInstance } from "@/hooks/terminal/terminal-panels";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
+import { HOME_TERMINAL_TASK_ID } from "@/terminal/terminal-constants";
 import type { TerminalControllerAttachment } from "@/terminal/terminal-controller-registry";
 
 interface UseShellAutoRestartOptions {
@@ -16,11 +16,6 @@ interface UseShellAutoRestartOptions {
 	scopeKey: string;
 	shellAutoRestartEnabled: boolean;
 	restartHomeTerminal: (
-		expectedSessionInstanceId: string,
-		attachment: TerminalControllerAttachment,
-	) => Promise<boolean>;
-	restartDetailTerminal: (
-		cardId: string,
 		expectedSessionInstanceId: string,
 		attachment: TerminalControllerAttachment,
 	) => Promise<boolean>;
@@ -52,10 +47,15 @@ export function useShellAutoRestart(options: UseShellAutoRestartOptions): UseShe
 			const current = optionsRef.current;
 			if (current.scopeKey !== scopeKey || !projectId || current.projectId !== projectId) return;
 			// Unknown/signal exits cannot establish an unexpected failure and must not resurrect an explicit stop.
-			if (exitCode === null || exitCode === 0 || !current.shellAutoRestartEnabled) return;
-			const target = parseRestartTarget(taskId);
+			if (
+				taskId !== HOME_TERMINAL_TASK_ID ||
+				exitCode === null ||
+				exitCode === 0 ||
+				!current.shellAutoRestartEnabled
+			)
+				return;
 			const sessionInstanceId = current.getSessionSummary(taskId)?.sessionInstanceId;
-			if (!target || !sessionInstanceId) return;
+			if (!sessionInstanceId) return;
 			const attachment = current.getTerminalAttachment(taskId, sessionInstanceId);
 			if (!attachment || attachment.signal.aborted) return;
 			if (pendingTimersRef.current.has(taskId) || restartInProgressRef.current.has(taskId)) return;
@@ -98,9 +98,7 @@ export function useShellAutoRestart(options: UseShellAutoRestartOptions): UseShe
 				void Promise.resolve()
 					.then(() => {
 						if (!isSameAttachment()) return false;
-						return target.type === "home"
-							? latest.restartHomeTerminal(sessionInstanceId, attachment)
-							: latest.restartDetailTerminal(target.cardId, sessionInstanceId, attachment);
+						return latest.restartHomeTerminal(sessionInstanceId, attachment);
 					})
 					.catch(() => {})
 					.finally(() => {

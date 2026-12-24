@@ -164,8 +164,9 @@ export async function createInstallerDependencies(
 		if (command === "/usr/bin/plutil") return { stdout: await readFile(args[args.length - 1], "utf8"), stderr: "" };
 		if (command === "/usr/bin/lipo")
 			return { stdout: (await readFile(args[1], "utf8")) === "x64" ? "x86_64\n" : "arm64\n", stderr: "" };
-		if (command === "/usr/bin/ditto") {
-			await cp(args[0], args[1], { recursive: true, verbatimSymlinks: true });
+		if (command === "/usr/bin/ditto" || command === "/bin/cp") {
+			const [source, destination] = args.slice(-2);
+			await cp(source, destination, { recursive: true, verbatimSymlinks: true });
 			return { stdout: "", stderr: "" };
 		}
 		if (command === "/usr/bin/hdiutil" && args[0] === "attach" && fixture) {

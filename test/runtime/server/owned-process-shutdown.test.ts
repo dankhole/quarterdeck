@@ -451,6 +451,49 @@ describe("exact-owned process shutdown", () => {
 		expect(stopSessions).toHaveBeenCalledOnce();
 	});
 
+	it("reuses earlier Stop evidence without targeting a reused root PID", async () => {
+		const root = row(10, 1, "workspace-root", 10n);
+		const descendant = row(11, 10, "workspace-child", 11n);
+		const unrelated = row(10, 1, "new-root", 12n);
+		let rows = [unrelated, { ...descendant, parentPid: 99 }];
+		const signal = vi.fn((pid: number) => {
+			rows = rows.filter((entry) => entry.pid !== pid);
+		});
+		const result = await stopRuntimeOwnedProcessTrees({
+			runtimePid: 1,
+			getRootPids: () => [],
+			getRetainedEvidence: () => [{ rootPids: [10], targets: [root, descendant], coverageUncertain: false }],
+			stopSessions: () => {},
+			snapshot: async () => withRuntime(rows),
+			signal,
+		});
+		expect(result).toEqual({ status: "stopped" });
+		expect(signal).toHaveBeenCalledExactlyOnceWith(11, "SIGTERM");
+		expect(rows).toEqual([unrelated]);
+	});
+
+	it("verifies a current owned root and its children even when an old captured root used the same PID", async () => {
+		const oldRoot = row(10, 1, "old-root", 10n);
+		const oldChild = row(11, 10, "old-child", 11n);
+		const newRoot = row(10, 1, "new-root", 12n);
+		const newChild = row(12, 10, "new-child", 13n);
+		let rows = [newRoot, newChild, { ...oldChild, parentPid: 99 }];
+		const signal = vi.fn((pid: number) => {
+			rows = rows.filter((entry) => entry.pid !== pid);
+		});
+		const result = await stopRuntimeOwnedProcessTrees({
+			runtimePid: 1,
+			getRootPids: () => [10],
+			getRetainedEvidence: () => [{ rootPids: [10], targets: [oldRoot, oldChild], coverageUncertain: false }],
+			stopSessions: () => {},
+			snapshot: async () => withRuntime(rows),
+			signal,
+		});
+		expect(result).toEqual({ status: "stopped" });
+		expect(rows).toEqual([]);
+		expect(signal.mock.calls.map(([pid]) => pid)).toEqual([11, 12, 10]);
+	});
+
 	it("preserves precise descendant ownership after root exit and reparenting", async () => {
 		let queries = 0;
 		let descendantLive = true;

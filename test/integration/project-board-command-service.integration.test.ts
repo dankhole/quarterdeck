@@ -2,8 +2,10 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
-import { findCardInBoard, runtimeBoardDataSchema } from "../../src/core";
+import { createConversationReadService } from "../../src/conversation";
+import { findCardInBoard, type RuntimeProjectBoardCommandBatchEnvelope, runtimeBoardDataSchema } from "../../src/core";
 import { taskColorSeed } from "../../src/core/task-card-colors";
+import { createTaskTitleService } from "../../src/server/task-title-service";
 import {
 	loadProjectContext,
 	loadProjectState,
@@ -13,6 +15,8 @@ import {
 	ProjectStateConflictError,
 	saveProjectState,
 } from "../../src/state";
+import type { TaskTitleGenerationResult } from "../../src/title";
+import { createReviewBoard } from "../utilities/board-factory";
 import { initGitRepository } from "../utilities/git-env";
 import { createTestTaskSessionSummary } from "../utilities/task-session-factory";
 import { createTempDir, withTemporaryHome } from "../utilities/temp-dir";
@@ -240,6 +244,101 @@ describe("ProjectBoardCommandService integration", { concurrent: false }, () => 
 						}),
 					).rejects.toBeInstanceOf(ProjectBoardCommandIdentityConflictError);
 				}
+			} finally {
+				cleanup();
+			}
+		});
+	});
+
+	it("persists task links and replays their receipts without restoring a replaced link", async () => {
+		await withTemporaryHome(async () => {
+			const { path: projectPath, cleanup } = createTempDir("quarterdeck-task-links-");
+			try {
+				initGitRepository(projectPath);
+				const context = await loadProjectContext(projectPath);
+				const initial = await loadProjectState(projectPath);
+				const scope = { projectId: context.projectId, projectPath };
+				const service = new ProjectBoardCommandService({ getAuthoritativeSessions: () => ({}) });
+				const jiraLink = {
+					linkId: "jira-first",
+					url: "https://jira.example.test/browse/TEST-1",
+					host: "jira.example.test",
+					key: "TEST-1",
+					linkedAt: 101,
+				};
+				const pullRequestLink = {
+					linkId: "pr-first",
+					url: "https://github.com/example/repo/pull/1",
+					provider: "github" as const,
+					host: "github.com",
+					namespace: "example",
+					repo: "repo",
+					number: 1,
+					linkedAt: 101,
+				};
+				const linkCommand = {
+					kind: "set_task_links" as const,
+					taskId: "linked-task",
+					expectedTaskCreatedAt: 100,
+					pullRequestLink: { expectedLinkId: null, value: pullRequestLink },
+					jiraLink: { expectedLinkId: null, value: jiraLink },
+					updatedAt: 101,
+				};
+				const create = {
+					kind: "create_task" as const,
+					columnId: "review" as const,
+					taskId: linkCommand.taskId,
+					prompt: "Task",
+					baseRef: "main",
+					createdAt: 100,
+				};
+				const add: RuntimeProjectBoardCommandBatchEnvelope = {
+					commandId: "add-links",
+					expectedRevision: initial.revision,
+					commands: [create, linkCommand],
+				};
+				const linked = await service.executeClientBatch(scope, add);
+				expect(findCardInBoard(linked.state.board, linkCommand.taskId)).toMatchObject({
+					pullRequestLink,
+					jiraLink,
+				});
+
+				const replacement = { ...pullRequestLink, linkId: "pr-second", linkedAt: 102 };
+				const replaced = await service.executeClientBatch(scope, {
+					commandId: "replace-link",
+					expectedRevision: linked.state.revision,
+					commands: [
+						{
+							kind: "set_task_links",
+							taskId: linkCommand.taskId,
+							pullRequestLink: { expectedLinkId: pullRequestLink.linkId, value: replacement },
+							updatedAt: 102,
+						},
+					],
+				});
+				const reloaded = await loadProjectState(projectPath);
+				expect(findCardInBoard(reloaded.board, linkCommand.taskId)).toMatchObject({
+					pullRequestLink: replacement,
+					jiraLink,
+				});
+				const restarted = new ProjectBoardCommandService({ getAuthoritativeSessions: () => ({}) });
+				const replay = await restarted.executeClientBatch(scope, add);
+				expect(replay).toMatchObject({
+					replayed: true,
+					changed: false,
+					acceptedChange: true,
+					state: { revision: replaced.state.revision },
+				});
+				expect(findCardInBoard(replay.state.board, linkCommand.taskId)).toMatchObject({
+					pullRequestLink: replacement,
+					jiraLink,
+				});
+				await expect(
+					restarted.executeClientBatch(scope, {
+						...add,
+						commands: [create, { ...linkCommand, jiraLink: { expectedLinkId: null, value: null } }],
+					}),
+				).rejects.toBeInstanceOf(ProjectBoardCommandIdentityConflictError);
 			} finally {
 				cleanup();
 			}
@@ -720,7 +819,59 @@ describe("ProjectBoardCommandService integration", { concurrent: false }, () => 
 		});
 	});
 
-	it("persists title provenance and fences refreshes against manual ownership and superseded work", async () => {
+	it("rejects a regenerated title after a same-wording manual rename of a legacy card", async () => {
+		await withTemporaryHome(async () => {
+			const { path: projectPath, cleanup } = createTempDir("quarterdeck-legacy-rename-");
+			try {
+				initGitRepository(projectPath);
+				const context = await loadProjectContext(projectPath);
+				const scope = { projectId: context.projectId, projectPath };
+				const board = createReviewBoard("task-a", "Review task transfers");
+				const card = findCardInBoard(board, "task-a");
+				if (!card) throw new Error("Missing test card");
+				const title = "Task Transfers";
+				card.title = title;
+				await saveProjectState(projectPath, { board, sessions: {} });
+				const before = await loadProjectState(projectPath);
+				expect(findCardInBoard(before.board, "task-a")?.titleAutoGenerated).toBeUndefined();
+				const boardCommands = new ProjectBoardCommandService({ getAuthoritativeSessions: () => ({}) });
+				let resolveModel!: (result: TaskTitleGenerationResult) => void;
+				const model = new Promise<TaskTitleGenerationResult>((resolve) => {
+					resolveModel = resolve;
+				});
+				const generateTitle = vi.fn(() => model);
+				const publishTitleUpdated = vi.fn();
+				const regeneration = createTaskTitleService({
+					boardCommands,
+					conversationReads: createConversationReadService({ sessions: { resolveTaskSession: async () => null } }),
+					loadBoard: async () => (await loadProjectState(projectPath)).board,
+					getSessionReader: async () => () => null,
+					publishTitleUpdated,
+					generateTitle,
+				});
+				const pending = regeneration.regenerate(scope, "task-a");
+				await vi.waitFor(() => expect(generateTitle).toHaveBeenCalledOnce());
+				const manual = await boardCommands.execute(scope, {
+					commandId: "manual-legacy-same-title",
+					expectedRevision: before.revision,
+					command: { kind: "patch_task", taskId: "task-a", title, updatedAt: card.updatedAt + 1 },
+				});
+				expect(manual.changed).toBe(true);
+				resolveModel({ title: "Overdue Task Transfers" });
+				await expect(pending).resolves.toEqual({ ok: false, title: null });
+				const after = await loadProjectState(projectPath);
+				expect(after.revision).toBe(manual.state.revision);
+				expect(findCardInBoard(after.board, "task-a")).toMatchObject({ title, titleAutoGenerated: false });
+				expect(publishTitleUpdated).not.toHaveBeenCalled();
+			} finally {
+				cleanup();
+			}
+		});
+	});
+
+	it.each([undefined, false])("keeps title provenance (%s) and rejects stale refreshes", async (provenance) => {
+		const initialTitle = provenance === undefined ? "  Opening request  " : "Opening request";
+		const expectedAutoGenerated = provenance ?? null;
 		await withTemporaryHome(async () => {
 			const { path: sandboxRoot, cleanup } = createTempDir("quarterdeck-title-provenance-");
 			try {
@@ -731,19 +882,31 @@ describe("ProjectBoardCommandService integration", { concurrent: false }, () => 
 				const initial = await loadProjectState(projectPath);
 				const scope = { projectId: context.projectId, projectPath };
 				const service = new ProjectBoardCommandService({ getAuthoritativeSessions: () => ({}) });
-				const created = await service.execute(scope, {
-					commandId: "legacy-title",
+				await saveProjectState(projectPath, {
 					expectedRevision: initial.revision,
-					command: {
-						kind: "create_task",
-						columnId: "review",
-						taskId: "task-a",
-						title: "Opening request",
-						prompt: "Thread evolves",
-						baseRef: "main",
-						createdAt: 100,
+					sessions: {},
+					board: {
+						columns: [
+							{
+								id: "review",
+								title: "Review",
+								cards: [
+									{
+										id: "task-a",
+										title: initialTitle,
+										titleAutoGenerated: provenance,
+										prompt: "Thread evolves",
+										baseRef: "main",
+										createdAt: 100,
+										updatedAt: 100,
+									},
+								],
+							},
+							{ id: "trash", title: "Trash", cards: [] },
+						],
 					},
 				});
+				const created = await loadProjectState(projectPath);
 				const mismatchedProvenance = await service.setGeneratedTaskTitle(
 					scope,
 					"task-a",
@@ -751,51 +914,53 @@ describe("ProjectBoardCommandService integration", { concurrent: false }, () => 
 					"Broader objective",
 					200,
 					{
-						expectedTitle: "Opening request",
+						expectedTitle: initialTitle,
 						expectedAutoGenerated: true,
 					},
 				);
 				expect(mismatchedProvenance.changed).toBe(false);
-				expect(mismatchedProvenance.state.revision).toBe(created.state.revision);
+				expect(mismatchedProvenance.state.revision).toBe(created.revision);
 
-				// Explicit regeneration records generated provenance even if the wording stays the same.
-				const sameTitleRegeneration = await service.setGeneratedTaskTitle(
-					scope,
-					"task-a",
-					100,
-					"Opening request",
-					200,
-					{
-						expectedTitle: "Opening request",
-						expectedAutoGenerated: false,
-					},
-				);
-				expect(sameTitleRegeneration.changed).toBe(true);
-				expect(findCardInBoard((await loadProjectState(projectPath)).board, "task-a")?.titleAutoGenerated).toBe(
-					true,
-				);
-				const unchanged = await service.setGeneratedTaskTitle(scope, "task-a", 100, "Opening request", 300, {
-					expectedTitle: "Opening request",
-					expectedAutoGenerated: true,
+				const isCurrent = vi.fn(() => true);
+				const sameTitle = await service.setGeneratedTaskTitle(scope, "task-a", 100, "Opening request", 200, {
+					expectedTitle: initialTitle,
+					expectedAutoGenerated,
+					isCurrent,
 				});
-				expect(unchanged.changed).toBe(false);
-				expect(unchanged.state.revision).toBe(sameTitleRegeneration.state.revision);
+				expect(isCurrent).toHaveBeenCalledOnce();
+				expect(sameTitle).toMatchObject({
+					changed: false,
+					acceptedChange: false,
+					state: { revision: created.revision },
+				});
+				const reloaded = await loadProjectState(projectPath);
+				const unchanged = findCardInBoard(reloaded.board, "task-a");
+				expect(reloaded.revision).toBe(created.revision);
+				expect(unchanged).toMatchObject({ title: initialTitle, updatedAt: 100 });
+				expect(unchanged?.titleAutoGenerated).toBe(provenance);
+
 				const superseded = await service.setGeneratedTaskTitle(scope, "task-a", 100, "Outdated direction", 300, {
-					expectedTitle: "Opening request",
-					expectedAutoGenerated: true,
+					expectedTitle: initialTitle,
+					expectedAutoGenerated,
 					isCurrent: () => false,
 				});
 				expect(superseded.changed).toBe(false);
 
 				const refreshed = await service.setGeneratedTaskTitle(scope, "task-a", 100, "Broader objective", 300, {
-					expectedTitle: "Opening request",
-					expectedAutoGenerated: true,
+					expectedTitle: initialTitle,
+					expectedAutoGenerated,
 				});
 				expect(refreshed.changed).toBe(true);
 				expect(findCardInBoard(refreshed.state.board, "task-a")).toMatchObject({
 					title: "Broader objective",
 					titleAutoGenerated: true,
 				});
+				const sameGenerated = await service.setGeneratedTaskTitle(scope, "task-a", 100, "Broader objective", 400, {
+					expectedTitle: "Broader objective",
+					expectedAutoGenerated: true,
+				});
+				expect(sameGenerated.changed).toBe(false);
+				expect(sameGenerated.state.revision).toBe(refreshed.state.revision);
 
 				// Delay an already-started refresh until a same-wording manual rename has committed.
 				let release: () => void = () => {};
@@ -842,6 +1007,7 @@ describe("ProjectBoardCommandService integration", { concurrent: false }, () => 
 					expectedRevision: regenerated.state.revision,
 					command: { kind: "move_task", taskId: "task-a", targetColumnId: "trash", updatedAt: 900 },
 				});
+				expect(trashed.changed).toBe(true);
 				const afterTrash = await service.setGeneratedTaskTitle(scope, "task-a", 100, "Late refresh", 1000, {
 					expectedTitle: "Restored title",
 					expectedAutoGenerated: true,

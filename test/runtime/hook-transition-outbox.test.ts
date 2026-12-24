@@ -209,11 +209,11 @@ describe("hook transition outbox", () => {
 				...input.metadata,
 				finalMessage: null,
 				conversationSummaryText: null,
-				[field]: `  ${"a".repeat(700)}  `,
+				[field]: `  ${"a".repeat(900)}  `,
 			};
 			await enqueueHookTransition(input);
 			const [record] = await loadPendingHookTransitions();
-			const expected = `${"a".repeat(500)}\u2026`;
+			const expected = `${"a".repeat(800)}\u2026`;
 
 			expect(createPersistedHookTransition(input)?.request.metadata?.finalMessage).toBe(expected);
 			const retainedText = expected;
@@ -223,7 +223,7 @@ describe("hook transition outbox", () => {
 			);
 			expect(
 				await readFile(join(stateHome, "hook-transition-outbox", `${deliveryId(1)}.json`), "utf8"),
-			).not.toContain("a".repeat(501));
+			).not.toContain("a".repeat(801));
 		},
 	);
 
@@ -341,7 +341,7 @@ describe("hook transition outbox", () => {
 					source: completion.source,
 					hookEventName: completion.hookEventName,
 					finalMessage: "  ",
-					conversationSummaryText: ` ${"b".repeat(700)} `,
+					conversationSummaryText: ` ${"b".repeat(900)} `,
 				},
 			};
 			await enqueueHookTransition(input);
@@ -351,7 +351,7 @@ describe("hook transition outbox", () => {
 			await writeFile(path, JSON.stringify({ ...record, request: input }), "utf8");
 
 			const [loaded] = await loadPendingHookTransitions();
-			expect(loaded?.request.metadata?.finalMessage).toBe(`${"b".repeat(500)}\u2026`);
+			expect(loaded?.request.metadata?.finalMessage).toBe(`${"b".repeat(800)}\u2026`);
 			for (const excluded of ["conversationSummaryText", "activityText", "toolInputSummary", "transcriptPath"]) {
 				expect(loaded?.request.metadata).not.toHaveProperty(excluded);
 			}

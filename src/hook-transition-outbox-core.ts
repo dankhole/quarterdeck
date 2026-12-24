@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { chmod, mkdir, open, readFile, realpath, rename, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { RuntimeHookDelivery, RuntimeHookIngestRequest, RuntimeHookMetadata } from "./core/api/task-session.js";
-import { isForegroundCompletionHook } from "./core/foreground-completion.js";
+import { boundCompletedReply, isForegroundCompletionHook } from "./core/foreground-completion.js";
 import { getRuntimeHomePath } from "./core/runtime-state-home.js";
 import { isNodeError } from "./fs/node-error.js";
 import { QUARTERDECK_HOOK_PRIVATE_OUTBOX_ENV } from "./terminal/hook-runtime-context.js";
@@ -21,8 +21,6 @@ import { QUARTERDECK_HOOK_PRIVATE_OUTBOX_ENV } from "./terminal/hook-runtime-con
 const OUTBOX_DIRECTORY_NAME = "hook-transition-outbox";
 export const OUTBOX_RECORD_VERSION = 1 as const;
 export const HOOK_TRANSITION_OUTBOX_TTL_MS = 10 * 60 * 1000;
-// Match native hook text and completed-response retention: 500 chars plus an ellipsis.
-const COMPLETION_TEXT_MAX_LENGTH = 500;
 
 export interface PersistedHookTransition {
 	version: typeof OUTBOX_RECORD_VERSION;
@@ -82,14 +80,7 @@ export function normalizeHookTransitionReplayMetadata(
 		...(metadata.unboundedBackgroundWorkPending ? { unboundedBackgroundWorkPending: true } : undefined),
 		// One bounded canonical content field is the only reply exception in the
 		// private, short-lived outbox. Never retain the compatibility copy too.
-		...(completionText
-			? {
-					finalMessage:
-						completionText.length > COMPLETION_TEXT_MAX_LENGTH
-							? `${completionText.slice(0, COMPLETION_TEXT_MAX_LENGTH)}\u2026`
-							: completionText,
-				}
-			: undefined),
+		...(completionText ? { finalMessage: boundCompletedReply(completionText) } : undefined),
 		...(metadata.source?.trim().toLowerCase() === "codex" &&
 		metadata.hookEventName?.trim().toLowerCase() === "sessionstart"
 			? {

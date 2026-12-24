@@ -1,8 +1,5 @@
-import { deriveTaskIndicatorState, type RuntimeTaskIndicatorTone } from "@runtime-contract";
-import { type StatusBadgeStyle, statusBadgeColors } from "@/data/column-colors";
+import { deriveTaskIndicatorState } from "@runtime-contract";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
-
-export { type StatusBadgeStyle, statusBadgeColors };
 
 export function isApprovalState(summary: RuntimeTaskSessionSummary | null): boolean {
 	return summary ? deriveTaskIndicatorState(summary).approvalRequired : false;
@@ -55,13 +52,4 @@ export function getSessionStatusTooltip(summary: RuntimeTaskSessionSummary | nul
 		return "No current launch-scoped provider event confirms that agent work is running";
 	}
 	return null;
-}
-
-export function getSessionStatusBadgeStyle(summary: RuntimeTaskSessionSummary | null): StatusBadgeStyle {
-	if (!summary) {
-		return "neutral";
-	}
-	const tone: RuntimeTaskIndicatorTone = deriveTaskIndicatorState(summary).tone;
-	const badgeStyle: StatusBadgeStyle = tone;
-	return badgeStyle;
 }

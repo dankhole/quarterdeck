@@ -33,8 +33,6 @@ describe("resolveBoardCardViewModel", () => {
 			hasRestartSessionHandler: true,
 		});
 		expect(result).toMatchObject({
-			statusLabel: null,
-			showStatusBadge: false,
 			canStart: true,
 			canAttachTerminal: false,
 			isSessionRestartable: false,

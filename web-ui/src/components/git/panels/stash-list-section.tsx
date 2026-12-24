@@ -20,27 +20,7 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import { useStashList } from "@/hooks/git/use-stash-list";
 import type { RuntimeStashEntry } from "@/runtime/types";
-
-/* ------------------------------------------------------------------ */
-/* Helpers                                                             */
-/* ------------------------------------------------------------------ */
-
-function formatRelativeDate(isoDate: string): string {
-	const date = new Date(isoDate);
-	const now = Date.now();
-	const diffMs = now - date.getTime();
-	const seconds = Math.floor(diffMs / 1000);
-	if (seconds < 60) return "just now";
-	const minutes = Math.floor(seconds / 60);
-	if (minutes < 60) return `${minutes}m ago`;
-	const hours = Math.floor(minutes / 60);
-	if (hours < 24) return `${hours}h ago`;
-	const days = Math.floor(hours / 24);
-	if (days < 30) return `${days}d ago`;
-	const months = Math.floor(days / 30);
-	if (months < 12) return `${months}mo ago`;
-	return `${Math.floor(months / 12)}y ago`;
-}
+import { formatRelativeTime } from "@/utils/relative-time";
 
 /* ------------------------------------------------------------------ */
 /* Diff Preview Popover                                                */
@@ -85,7 +65,7 @@ function StashDiffPopover({
 							{diff}
 						</pre>
 					) : (
-						<div className="p-3 text-xs text-text-tertiary">No diff available.</div>
+						<div className="p-3 text-xs text-text-secondary">No diff available.</div>
 					)}
 				</Popover.Content>
 			</Popover.Portal>
@@ -115,7 +95,7 @@ function StashEntryRow({
 			<ContextMenu.Trigger asChild>
 				<div className="flex items-center gap-1.5 px-2 py-1.5 hover:bg-surface-3 rounded-sm min-w-0 cursor-default group">
 					{/* Index badge */}
-					<span className="shrink-0 text-[11px] font-mono font-medium text-text-tertiary bg-surface-2 rounded px-1 py-0.5">
+					<span className="shrink-0 text-[11px] font-mono font-medium text-text-secondary bg-surface-2 rounded px-1 py-0.5">
 						#{entry.index}
 					</span>
 
@@ -134,7 +114,7 @@ function StashEntryRow({
 					</span>
 
 					{/* Relative date */}
-					<span className="shrink-0 text-[11px] text-text-tertiary">{formatRelativeDate(entry.date)}</span>
+					<span className="shrink-0 text-[11px] text-text-secondary">{formatRelativeTime(entry.date)}</span>
 				</div>
 			</ContextMenu.Trigger>
 			<ContextMenu.Portal>
@@ -152,7 +132,7 @@ function StashEntryRow({
 						Show Diff
 					</ContextMenu.Item>
 					<ContextMenu.Separator className="h-px bg-border my-1" />
-					<ContextMenu.Item className={cn(CONTEXT_MENU_ITEM_CLASS, "text-status-red")} onSelect={onDrop}>
+					<ContextMenu.Item className={cn(CONTEXT_MENU_ITEM_CLASS, "text-readable-status-red")} onSelect={onDrop}>
 						<Trash2 size={14} className="text-status-red" />
 						Drop
 					</ContextMenu.Item>
@@ -233,7 +213,7 @@ export function StashListSection({ taskId, projectId, stashCount }: StashListSec
 				<Collapsible.Trigger asChild>
 					<button
 						type="button"
-						className="flex items-center gap-1.5 w-full px-3 py-2 text-left cursor-pointer bg-transparent border-0 border-t border-solid border-border hover:bg-surface-3"
+						className="flex h-10 w-full cursor-pointer items-center gap-2 border-t border-border bg-transparent px-3 text-left hover:bg-surface-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-focus"
 					>
 						<ChevronRight
 							size={14}
@@ -242,11 +222,9 @@ export function StashListSection({ taskId, projectId, stashCount }: StashListSec
 								isExpanded && "rotate-90",
 							)}
 						/>
-						<span className="text-[13px] font-medium text-text-secondary">Stashes</span>
+						<span className="text-[12.5px] font-semibold text-text-secondary">Stashes</span>
 						{stashCount > 0 ? (
-							<span className="text-[11px] text-text-tertiary bg-surface-2 rounded-full px-1.5 py-0.5">
-								{stashCount}
-							</span>
+							<span className="font-mono text-[11.5px] text-text-secondary">{stashCount}</span>
 						) : null}
 					</button>
 				</Collapsible.Trigger>
@@ -258,7 +236,7 @@ export function StashListSection({ taskId, projectId, stashCount }: StashListSec
 								<Spinner size={18} />
 							</div>
 						) : entries.length === 0 ? (
-							<div className="px-3 py-3 text-[13px] text-text-tertiary">No stashes</div>
+							<div className="px-3 py-3 text-[13px] text-text-secondary">No stashes</div>
 						) : (
 							<div className="flex flex-col">
 								{entries.map((entry) => (

@@ -10,6 +10,7 @@ import {
 	patchTask,
 	reorderTaskInColumn,
 	reorderTasksInColumn,
+	setTaskLinks,
 	updateTask,
 } from "./task-board-mutations";
 
@@ -20,7 +21,8 @@ export interface RuntimeProjectBoardCommandResult {
 	changed: boolean;
 }
 
-function areBoardCardsEqual(first: RuntimeBoardCard, second: RuntimeBoardCard): boolean {
+// Link identity is managed only by set_task_links, not create_task or update_task.
+function areTaskFieldsEqual(first: RuntimeBoardCard, second: RuntimeBoardCard): boolean {
 	return (
 		first.id === second.id &&
 		first.title === second.title &&
@@ -89,7 +91,7 @@ export function applyProjectBoardCommand(
 				).task;
 				if (
 					getTaskColumnId(board, command.taskId) === command.columnId &&
-					areBoardCardsEqual(existingTask, expectedTask)
+					areTaskFieldsEqual(existingTask, expectedTask)
 				) {
 					return { board, changed: false };
 				}
@@ -130,9 +132,13 @@ export function applyProjectBoardCommand(
 				},
 				command.updatedAt,
 			);
-			if (updated.task && areBoardCardsEqual(existingTask, updated.task)) {
+			if (updated.task && areTaskFieldsEqual(existingTask, updated.task)) {
 				return { board, changed: false };
 			}
+			return { board: updated.board, changed: updated.updated };
+		}
+		case "set_task_links": {
+			const updated = setTaskLinks(board, command);
 			return { board: updated.board, changed: updated.updated };
 		}
 		case "move_task": {

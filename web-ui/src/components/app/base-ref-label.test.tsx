@@ -103,6 +103,19 @@ describe("BaseRefLabel", () => {
 		await act(async () => container.querySelector("button")?.click());
 	}
 
+	it("keeps base selection and pinning available inside the branch menu", async () => {
+		const onUpdateBaseRef = vi.fn();
+		const onBranchMenuSelect = vi.fn();
+		await renderGrouped({ onBranchMenuSelect, card: createCard({ baseRefPinned: true }), onUpdateBaseRef });
+		const trigger = container.querySelector("button");
+		expect(trigger?.textContent).toContain("Base branch");
+		expect(trigger?.textContent).toContain("main");
+		expect(trigger?.querySelector('[aria-label="Pinned base ref"]')).not.toBeNull();
+		await act(async () => findButtonByText(document.body, "feature/pinned")?.click());
+		expect(onUpdateBaseRef).toHaveBeenCalledExactlyOnceWith("task-1", "feature/pinned", true);
+		expect(onBranchMenuSelect).toHaveBeenCalledOnce();
+	});
+
 	it("keeps Pinned flat and shows nested selected ancestors without merging remote roots", async () => {
 		const onUpdateBaseRef = vi.fn();
 		await renderGrouped({ onUpdateBaseRef });
@@ -189,7 +202,8 @@ describe("BaseRefLabel", () => {
 			);
 		});
 		expect(container.textContent).toContain(label);
-		expect(container.querySelector(".text-status-blue") !== null).toBe(highlighted);
+		expect(container.querySelector("button")?.title).toBe(`from main (${label})`);
+		expect(container.querySelector(".text-readable-status-blue") !== null).toBe(highlighted);
 	});
 
 	it("groups pinned local, local, and remote refs", async () => {

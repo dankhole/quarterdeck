@@ -1,21 +1,14 @@
 import * as ContextMenu from "@radix-ui/react-context-menu";
 import { ChevronDown, ChevronRight, FileText, Folder, FolderOpen } from "lucide-react";
-import { useMemo, useState } from "react";
+import { type CSSProperties, useMemo, useState } from "react";
+import { FileRowName } from "@/components/git/file-row-name";
 import { FileContextMenuItems } from "@/components/git/panels/context-menu-utils";
+import { FILE_CHANGE_MARKERS } from "@/components/git/panels/file-change-marker";
+import { REPOSITORY_FILE_LETTER_CLASS, REPOSITORY_TREE_ROW_CLASS } from "@/components/git/repository-toolbar-styles";
+import { cn } from "@/components/ui/cn";
 import type { FileNavigation } from "@/hooks/git/use-git-navigation";
 import type { RuntimeWorkdirFileChange, RuntimeWorkdirFileStatus } from "@/runtime/types";
 import { buildFileTree, type FileTreeNode } from "@/utils/file-tree";
-
-const STATUS_BADGE: Record<RuntimeWorkdirFileStatus, { letter: string; className: string }> = {
-	modified: { letter: "M", className: "text-status-blue" },
-	added: { letter: "A", className: "text-status-green" },
-	deleted: { letter: "D", className: "text-status-red" },
-	renamed: { letter: "R", className: "text-status-orange" },
-	copied: { letter: "C", className: "text-status-blue" },
-	untracked: { letter: "U", className: "text-text-secondary" },
-	conflicted: { letter: "!", className: "text-status-orange" },
-	unknown: { letter: "?", className: "text-text-tertiary" },
-};
 
 interface FileDiffStats {
 	added: number;
@@ -46,15 +39,23 @@ function FileTreeRow({
 	const isExpanded = isDirectory && !collapsedDirs.has(node.path);
 	const isSelected = !isDirectory && node.path === selectedPath;
 	const fileStats = !isDirectory ? diffStatsByPath[node.path] : undefined;
-	const rowClassName = `kb-file-tree-row${isDirectory ? " kb-file-tree-row-directory" : ""}${isSelected ? " kb-file-tree-row-selected" : ""}`;
-	const addedStatClassName = isSelected ? "text-white" : "text-status-green";
-	const removedStatClassName = isSelected ? "text-white" : "text-status-red";
+	const badge = fileStats ? FILE_CHANGE_MARKERS[fileStats.status] : undefined;
 
 	const rowButton = (
 		<button
 			type="button"
-			className={rowClassName}
-			style={{ paddingLeft: depth * 12 + 8 }}
+			className={cn(
+				REPOSITORY_TREE_ROW_CLASS,
+				"relative [&>svg]:shrink-0 [&>svg]:text-file-row-icon",
+				isSelected && "kb-file-tree-row-selected kb-selection-marker",
+			)}
+			style={
+				{
+					"--nav-row-indent": `${depth * 14}px`,
+					paddingInlineStart: "calc(var(--nav-row-indent) + 8px)",
+				} as CSSProperties
+			}
+			aria-current={isSelected || undefined}
 			aria-expanded={isDirectory ? isExpanded : undefined}
 			onClick={() => {
 				if (isDirectory) {
@@ -66,23 +67,26 @@ function FileTreeRow({
 		>
 			{isDirectory ? (
 				<>
-					{isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+					{isExpanded ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
 					{isExpanded ? <FolderOpen size={14} /> : <Folder size={14} />}
 				</>
 			) : (
-				<FileText size={14} />
+				<>
+					<span className="w-3.5 shrink-0" aria-hidden />
+					{badge ? (
+						<span className={cn(REPOSITORY_FILE_LETTER_CLASS, badge.className)}>{badge.letter}</span>
+					) : (
+						<FileText size={14} aria-hidden />
+					)}
+				</>
 			)}
-			<span className="truncate">{node.name}</span>
+			<span className="min-w-0 flex-1 truncate" title={node.path}>
+				{isDirectory ? node.name : <FileRowName name={node.name} path={node.path} />}
+			</span>
 			{fileStats ? (
-				<span
-					className="font-mono"
-					style={{ marginLeft: "auto", fontSize: 10, display: "flex", gap: 4, alignItems: "center" }}
-				>
-					<span className={isSelected ? "text-white" : STATUS_BADGE[fileStats.status].className}>
-						{STATUS_BADGE[fileStats.status].letter}
-					</span>
-					{fileStats.added > 0 ? <span className={addedStatClassName}>+{fileStats.added}</span> : null}
-					{fileStats.removed > 0 ? <span className={removedStatClassName}>-{fileStats.removed}</span> : null}
+				<span className="flex shrink-0 items-center gap-1 font-mono text-[11px]">
+					{fileStats.added > 0 ? <span className="text-readable-status-green">+{fileStats.added}</span> : null}
+					{fileStats.removed > 0 ? <span className="text-readable-status-red">−{fileStats.removed}</span> : null}
 				</span>
 			) : null}
 		</button>
@@ -164,20 +168,11 @@ export function FileTreePanel({
 	}, [projectFiles]);
 
 	return (
-		<div
-			style={{
-				display: "flex",
-				flex: panelFlex ?? "0.6 1 0",
-				flexDirection: "column",
-				minWidth: 0,
-				minHeight: 0,
-				background: "var(--color-surface-0)",
-			}}
-		>
-			<div style={{ flex: "1 1 0", minHeight: 0, overflowY: "auto", overscrollBehavior: "contain", padding: 8 }}>
+		<div className="flex min-h-0 min-w-0 flex-col bg-tree" style={{ flex: panelFlex ?? "0.6 1 0" }}>
+			<div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 py-2">
 				{tree.length === 0 ? (
 					<div className="kb-empty-state-center">
-						<div className="flex flex-col items-center justify-center gap-3 py-12 text-text-tertiary">
+						<div className="flex flex-col items-center justify-center gap-3 py-12 text-text-secondary">
 							<FolderOpen size={40} />
 						</div>
 					</div>

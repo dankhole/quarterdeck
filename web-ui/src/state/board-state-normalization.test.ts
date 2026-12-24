@@ -16,6 +16,44 @@ afterEach(() => {
 });
 
 describe("normalizeBoardData", () => {
+	it("retains authoritative task links and explicit clears without dropping cards with an invalid link", () => {
+		const task = { id: "linked", title: null, prompt: "Task", baseRef: "main", createdAt: 1, updatedAt: 2 };
+		const pullRequestLink = {
+			linkId: "pr-a",
+			url: "https://github.com/example/repo/pull/1",
+			provider: "github",
+			host: "github.com",
+			namespace: "example",
+			repo: "repo",
+			number: 1,
+			linkedAt: 2,
+		};
+		const jiraLink = {
+			linkId: "jira-a",
+			url: "https://jira.example.test/browse/TEST-1",
+			host: "jira.example.test",
+			key: "TEST-1",
+			linkedAt: 2,
+		};
+		const board = normalizeBoardData({
+			columns: [
+				{
+					id: "review",
+					cards: [
+						{ ...task, pullRequestLink, jiraLink },
+						{ ...task, id: "cleared", pullRequestLink: null, jiraLink: { ...jiraLink, key: "bad key" } },
+						{ ...task, id: "future", pullRequestLink: { ...pullRequestLink, provider: "future" } },
+					],
+				},
+			],
+		});
+		const cards = board?.columns.find((column) => column.id === "review")?.cards;
+		expect(cards?.[0]).toMatchObject({ pullRequestLink, jiraLink });
+		expect(cards?.[1]).toMatchObject({ id: "cleared", pullRequestLink: null });
+		expect(cards?.[1]).not.toHaveProperty("jiraLink");
+		expect(cards?.[2]).toMatchObject({ pullRequestLink: { ...pullRequestLink, provider: "unknown" } });
+	});
+
 	it("retains saved card colors through authoritative board normalization", () => {
 		const task = {
 			id: "colored",

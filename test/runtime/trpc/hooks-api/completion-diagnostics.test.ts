@@ -115,7 +115,7 @@ describe("createHooksApi — content-free completion diagnostics", () => {
 		for (let index = 0; index < 7; index++) {
 			store.appendCompletedResponse("task-1", { text: `Historical reply ${index}`, capturedAt: index });
 		}
-		const prefix = "r".repeat(500);
+		const prefix = "r".repeat(800);
 		await api.ingest(completion({ finalMessage: `${prefix}first tail` }));
 		await api.ingest(completion({ finalMessage: `${prefix}different tail` }));
 

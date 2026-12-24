@@ -11,6 +11,7 @@ import {
 } from "@/components/app/project-navigation-group";
 import { ProjectNavigationItem } from "@/components/app/project-navigation-item";
 import { ProjectRowSkeleton } from "@/components/app/project-navigation-row";
+import type { UnreadReviewsByProject } from "@/hooks/inbox/all-tasks-projection";
 import { moveProjectOneStep, projectDropCommand, UNGROUPED } from "@/hooks/project/project-groups";
 import { useProjectGroupNavigation } from "@/hooks/project/use-project-group-navigation";
 import type { ProjectManagementMenuActions } from "@/hooks/project/use-project-management";
@@ -24,6 +25,7 @@ export function ProjectNavigationList({
 	removingProjectId,
 	needsInputByProject,
 	errorByProject,
+	unreadReviewsByProject,
 	onSelectProject,
 	onPreloadProject,
 	onRequestRemoveProject,
@@ -39,6 +41,7 @@ export function ProjectNavigationList({
 	removingProjectId: string | null;
 	needsInputByProject: Record<string, number>;
 	errorByProject: Record<string, number>;
+	unreadReviewsByProject?: UnreadReviewsByProject;
 	onSelectProject: (projectId: string) => void;
 	onPreloadProject?: (projectId: string) => void;
 	onRequestRemoveProject: (projectId: string) => void;
@@ -83,11 +86,11 @@ export function ProjectNavigationList({
 						key={project.id}
 						project={project}
 						disabled={disabled}
-						striped={index % 2 === 1}
 						isCurrent={currentProjectId === project.id}
 						removingProjectId={removingProjectId}
 						needsInputCount={needsInputByProject[project.id] ?? 0}
 						errorCount={errorByProject[project.id] ?? 0}
+						unreadReviewCount={unreadReviewsByProject?.get(project.id)?.size}
 						onSelect={onSelectProject}
 						onPreload={onPreloadProject}
 						onRemove={onRequestRemoveProject}
@@ -123,7 +126,7 @@ export function ProjectNavigationList({
 					/>
 				))}
 				{section.projects.length === 0 && !dragId && !isLoadingProjects ? (
-					<div className="px-5 py-3 text-xs text-text-tertiary">
+					<div className="px-5 py-3 text-xs text-text-secondary">
 						No projects yet.{" "}
 						<button
 							type="button"
@@ -143,16 +146,17 @@ export function ProjectNavigationList({
 	const draggedGroup = sections.find((section) => `group:${section.id}` === dragId);
 	return (
 		<>
-			<div className="flex shrink-0 items-center bg-white/[0.025] px-2 pt-2 pb-1 gap-1">
-				<span className="text-xs font-medium text-text-secondary flex-1">Projects</span>
+			<div className="flex shrink-0 items-center gap-0.5 pt-2.5 pr-2 pb-1 pl-3.5">
+				<span className="kb-meta-text flex-1 text-[12.5px] font-semibold">Projects</span>
 				<DropdownMenu.Root>
 					<DropdownMenu.Trigger asChild>
 						<button
 							ref={addRef}
 							type="button"
 							aria-label="Add project or group"
+							title="Add project or group"
 							disabled={disabled}
-							className="p-1.5 rounded-md text-text-secondary hover:bg-surface-3 hover:text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus"
+							className="grid size-6 shrink-0 place-items-center rounded-md text-text-tertiary hover:bg-surface-3 hover:text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus disabled:opacity-35"
 						>
 							<Plus size={14} />
 						</button>
@@ -177,7 +181,8 @@ export function ProjectNavigationList({
 							<button
 								type="button"
 								aria-label="Project group options"
-								className="p-1.5 rounded-md text-text-tertiary hover:bg-surface-3 hover:text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus"
+								title="Project group options"
+								className="grid size-6 shrink-0 place-items-center rounded-md text-text-tertiary hover:bg-surface-3 hover:text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus"
 							>
 								<Ellipsis size={14} />
 							</button>
@@ -202,7 +207,7 @@ export function ProjectNavigationList({
 			<div
 				ref={listRef}
 				role="navigation"
-				className="flex-1 min-h-0 overflow-y-auto overscroll-contain transform-gpu px-1 py-1"
+				className="min-h-0 flex-1 transform-gpu overflow-y-auto overscroll-contain px-1.5 pb-2"
 				aria-label="Projects"
 			>
 				{projects.length === 0 && isLoadingProjects
@@ -231,11 +236,14 @@ export function ProjectNavigationList({
 							<ProjectNavigationGroup
 								key={section.id}
 								section={section}
-								striped={index % 2 === 1}
 								currentProjectId={currentProjectId}
 								collapsed={collapse.collapsed.includes(section.id)}
 								needsInputByProject={needsInputByProject}
 								errorByProject={errorByProject}
+								unreadReviewCount={section.projects.reduce(
+									(total, project) => total + (unreadReviewsByProject?.get(project.id)?.size ?? 0),
+									0,
+								)}
 								disabled={disabled}
 								dragging={dragId !== null}
 								onToggle={() => collapse.toggle(section.id)}

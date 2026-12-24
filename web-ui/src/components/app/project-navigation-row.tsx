@@ -1,37 +1,34 @@
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Ellipsis, GripVertical } from "lucide-react";
-import type { ButtonHTMLAttributes, ReactNode } from "react";
-import { useEffect, useRef, useState } from "react";
+import type { ButtonHTMLAttributes, ReactNode, Ref } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ProjectModeDialog } from "@/components/app/project-mode-dialog";
+import { ProjectNavigationActivity } from "@/components/app/project-navigation-activity";
 import { resolveProjectNavigationTaskCounts } from "@/components/app/project-navigation-counts";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import { Spinner } from "@/components/ui/spinner";
-import { statusPillColors } from "@/data/column-colors";
 import type { ProjectManagementMenuActions } from "@/hooks/project/use-project-management";
 import { useProjectMode } from "@/hooks/project/use-project-mode";
 import type { RuntimeProjectSummary } from "@/runtime/types";
+import { useCardListDisplay } from "@/theme/card-list-display";
+import { useClassicStyle } from "@/theme/classic-style";
 import { formatPathForDisplay } from "@/utils/path-display";
 
-interface TaskCountBadge {
-	id: string;
-	title: string;
-	shortLabel: string;
-	toneClassName: string;
-	count: number;
-}
-
 const PRELOAD_HOVER_DELAY_MS = 150;
+const PROJECT_ACTION_REVEAL =
+	"pointer-events-none opacity-0 group-hover/project-row:pointer-events-auto group-hover/project-row:opacity-100 group-focus-within/project-row:pointer-events-auto group-focus-within/project-row:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100";
 
 export function ProjectRow({
 	project,
 	isCurrent,
-	striped = false,
 	removingProjectId,
 	needsInputCount = 0,
 	errorCount = 0,
+	unreadReviewCount = 0,
 	dragDisabled = false,
 	dragHandleProps,
+	dragHandleRef,
 	isDragging = false,
 	onSelect,
 	onPreload,
@@ -42,12 +39,13 @@ export function ProjectRow({
 }: {
 	project: RuntimeProjectSummary;
 	isCurrent: boolean;
-	striped?: boolean;
 	removingProjectId: string | null;
 	needsInputCount?: number;
 	errorCount?: number;
+	unreadReviewCount?: number;
 	dragDisabled?: boolean;
 	dragHandleProps?: ButtonHTMLAttributes<HTMLButtonElement> | null;
+	dragHandleRef?: Ref<HTMLButtonElement>;
 	groupActions?: ReactNode;
 	management?: ProjectManagementMenuActions | null;
 	actionsDisabled?: boolean;
@@ -56,8 +54,13 @@ export function ProjectRow({
 	onPreload?: (id: string) => void;
 	onRemove: (id: string) => void;
 }): React.ReactElement {
+	const activityId = useId();
+	const availabilityId = useId();
+	const locationId = useId();
 	const mode = useProjectMode(project);
-	const displayPath = formatPathForDisplay(project.path);
+	const { showProjectLocation, projectActivityPlacement, showStatusIcons } = useCardListDisplay();
+	const classic = useClassicStyle();
+	const activityBelow = classic || projectActivityPlacement === "below";
 	const hoverTimerRef = useRef<number | null>(null);
 	const [isMenuOpen, setIsMenuOpen] = useState(false);
 	const isRemovingProject = removingProjectId === project.id;
@@ -66,6 +69,14 @@ export function ProjectRow({
 	const managementPending = management?.pendingProjectId != null;
 	const areActionsDisabled = actionsDisabled || hasAnyProjectRemoval || managementPending;
 	const displayCounts = resolveProjectNavigationTaskCounts(project.taskCounts, needsInputCount, errorCount);
+	const activity = (
+		<ProjectNavigationActivity
+			counts={displayCounts}
+			unreadReviewCount={unreadReviewCount}
+			id={activityId}
+			below={activityBelow}
+		/>
+	);
 
 	useEffect(() => {
 		return () => {
@@ -74,37 +85,6 @@ export function ProjectRow({
 			}
 		};
 	}, []);
-
-	const taskCountBadges: TaskCountBadge[] = [
-		{
-			id: "in_progress",
-			title: "In Progress",
-			shortLabel: "IP",
-			toneClassName: statusPillColors.in_progress,
-			count: displayCounts.inProgress,
-		},
-		{
-			id: "review",
-			title: "Review",
-			shortLabel: "R",
-			toneClassName: statusPillColors.review,
-			count: displayCounts.review,
-		},
-		{
-			id: "needs_input",
-			title: "Needs Input",
-			shortLabel: "NI",
-			toneClassName: statusPillColors.needs_input,
-			count: displayCounts.needsInput,
-		},
-		{
-			id: "error",
-			title: "Error",
-			shortLabel: "Error",
-			toneClassName: statusPillColors.error,
-			count: displayCounts.error,
-		},
-	].filter((item) => item.count > 0);
 
 	return (
 		<>
@@ -125,81 +105,83 @@ export function ProjectRow({
 					}
 				}}
 				className={cn(
-					"kb-project-row group flex items-center gap-1 pl-1 pr-0 py-1.5 cursor-pointer rounded-md",
-					!isCurrent && striped && "bg-white/[0.025]",
-					isCurrent && "kb-project-row-selected",
-					isDragging && "shadow-lg bg-surface-2 rounded-md",
+					"kb-project-row group/project-row relative flex items-center rounded-[7px]",
+					isCurrent && "kb-project-row-selected kb-selection-marker",
+					isDragging && "bg-surface-2! shadow-lg",
 				)}
 			>
 				<button
-					type="button"
-					aria-label={`Drag ${project.name}`}
-					{...dragHandleProps}
-					disabled={dragDisabled}
-					className={cn(
-						"shrink-0 cursor-grab opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 transition-opacity touch-none disabled:cursor-default",
-						isCurrent ? "text-white/50 hover:text-white/80" : "text-text-tertiary hover:text-text-secondary",
-						isDragging && "opacity-100 cursor-grabbing",
-					)}
-					onClick={(event) => event.stopPropagation()}
-				>
-					<GripVertical size={14} />
-				</button>
-				<button
-					title={`${project.name} — ${displayPath}`}
+					title={`${project.name} — ${project.path}`}
 					type="button"
 					onClick={() => onSelect(project.id)}
 					aria-current={isCurrent ? "page" : undefined}
 					data-project-id={project.id}
 					aria-label={`Open ${project.name}`}
-					className="flex-1 min-w-0 text-left cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-border-focus"
+					aria-describedby={`${isUnavailable ? `${availabilityId} ` : ""}${activityId} ${locationId}`}
+					className={cn(
+						"flex min-h-9 min-w-0 flex-1 cursor-pointer items-center gap-1 rounded-[inherit] py-1.5 pl-2 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-(--project-row-focus)",
+						// Classic pins the controls up top, so its lower badges can use the whole row.
+						!classic && "pr-[51px]",
+					)}
 				>
-					<div className="flex items-center gap-1.5">
-						{displayCounts.needsInput > 0 ? (
-							<span
-								className="shrink-0 w-2 h-2 rounded-full bg-status-orange"
-								title={`${displayCounts.needsInput} task${displayCounts.needsInput > 1 ? "s" : ""} need${displayCounts.needsInput === 1 ? "s" : ""} input`}
-							/>
-						) : null}
+					<span className="min-w-0 flex-1">
 						<span
 							className={cn(
-								"font-medium whitespace-nowrap overflow-hidden text-ellipsis text-sm",
-								isCurrent ? "text-white" : "text-text-primary",
+								"kb-project-row-name block truncate text-[13.5px] leading-[20px] font-medium text-text-primary",
+								classic && "mr-[45px]",
 							)}
 						>
-							{project.name}{" "}
-							{project.folderOnly ? <span className="ml-1 text-[10px] opacity-60">Folder</span> : null}
+							{classic && showStatusIcons && needsInputCount > 0 && (
+								<span className="kb-classic-project-input-dot" aria-hidden="true" />
+							)}
+							{project.name}
+							{project.folderOnly ? (
+								<span className="kb-meta-text ml-1 text-[11px] font-medium">Folder</span>
+							) : null}
 						</span>
-					</div>
-					<div
-						className={cn(
-							"font-mono text-[10px] whitespace-nowrap overflow-hidden text-ellipsis",
-							isCurrent ? "text-white/60" : "text-text-secondary",
+						{showProjectLocation && (
+							<span
+								className={cn(
+									"kb-project-row-path kb-meta-text block truncate font-mono text-[11px] leading-[16px]",
+									classic && "mr-[45px]",
+								)}
+							>
+								{formatPathForDisplay(project.path)}
+							</span>
 						)}
-					>
-						{displayPath}
-					</div>
-					{isUnavailable ? <div className="mt-1 text-[11px] text-status-orange">Folder unavailable</div> : null}
-					{taskCountBadges.length > 0 ? (
-						<div className="flex gap-1 mt-1">
-							{taskCountBadges.map((badge) => (
-								<span
-									key={badge.id}
-									className={cn(
-										"inline-flex items-center gap-1 rounded-full text-[10px] px-1.5 py-px font-medium",
-										isCurrent ? "bg-white/20 text-white" : badge.toneClassName,
-									)}
-									title={badge.title}
-								>
-									<span>{badge.shortLabel}</span>
-									<span style={{ opacity: 0.4 }}>|</span>
-									<span>{badge.count}</span>
-								</span>
-							))}
-						</div>
-					) : null}
+						{activityBelow && activity}
+						<span id={locationId} hidden>
+							{project.path}
+						</span>
+						{isUnavailable ? (
+							<span id={availabilityId} className="block text-xs text-readable-status-orange">
+								Folder unavailable
+							</span>
+						) : null}
+					</span>
+					{!activityBelow && activity}
 				</button>
-				<div className="kb-project-row-actions flex items-center" style={isMenuOpen ? { opacity: 1 } : undefined}>
+				<button
+					ref={dragHandleRef}
+					type="button"
+					aria-label={`Drag ${project.name}`}
+					title={`Drag ${project.name}`}
+					{...dragHandleProps}
+					disabled={dragDisabled}
+					className={cn(
+						"kb-project-row-grip absolute top-1/2 right-[27px] z-10 grid size-6 -translate-y-1/2 cursor-grab touch-none place-items-center rounded-md text-text-secondary transition-opacity hover:text-text-primary focus-visible:outline-2 focus-visible:outline-current disabled:cursor-default motion-reduce:transition-none",
+						isDragging ? "cursor-grabbing opacity-100" : PROJECT_ACTION_REVEAL,
+					)}
+					onClick={(event) => event.stopPropagation()}
+				>
+					<GripVertical size={14} aria-hidden="true" />
+				</button>
+				<div
+					className={cn(
+						"kb-project-row-menu absolute top-1/2 right-[3px] z-10 -translate-y-1/2",
+						isMenuOpen ? "opacity-100" : PROJECT_ACTION_REVEAL,
+					)}
+				>
 					<DropdownMenu.Root open={isMenuOpen} onOpenChange={setIsMenuOpen}>
 						<DropdownMenu.Trigger asChild>
 							<Button
@@ -208,9 +190,10 @@ export function ProjectRow({
 								icon={isRemovingProject ? <Spinner size={12} /> : <Ellipsis size={14} />}
 								disabled={actionsDisabled || managementPending || (hasAnyProjectRemoval && !isRemovingProject)}
 								className={cn(
-									"w-6 shrink-0 px-0!",
-									isCurrent && "text-white hover:bg-white/20 hover:text-white active:bg-white/30",
+									"h-6! w-6 shrink-0 hover:text-text-primary",
+									isCurrent && "focus-visible:outline-border-focus",
 								)}
+								title={`Actions for ${project.name}`}
 								onClick={(event) => {
 									event.stopPropagation();
 								}}
@@ -259,7 +242,7 @@ export function ProjectRow({
 									{project.folderOnly ? "Enable Git" : "Use as folder project"}
 								</DropdownMenu.Item>
 								<DropdownMenu.Item
-									className="flex items-center gap-2 rounded-sm px-2 py-1.5 text-[13px] text-status-red cursor-pointer outline-none data-[highlighted]:bg-surface-3"
+									className="flex items-center gap-2 rounded-sm px-2 py-1.5 text-[13px] text-readable-status-red cursor-pointer outline-none data-[highlighted]:bg-surface-3"
 									onSelect={() => onRemove(project.id)}
 									disabled={areActionsDisabled}
 								>
@@ -277,18 +260,10 @@ export function ProjectRow({
 
 export function ProjectRowSkeleton(): React.ReactElement {
 	return (
-		<div className="flex items-center gap-1 px-1 py-1.5">
+		<div className="flex items-center gap-1 py-1.5 pr-2 pl-3">
 			<div className="flex-1 min-w-0">
 				<div className="kb-skeleton" style={{ height: 14, width: "58%", borderRadius: 3, marginBottom: 6 }} />
-				<div
-					className="kb-skeleton font-mono"
-					style={{ height: 10, width: "86%", borderRadius: 3, marginBottom: 6 }}
-				/>
-				<div className="flex gap-1">
-					<div className="kb-skeleton" style={{ height: 18, width: 30, borderRadius: 999 }} />
-					<div className="kb-skeleton" style={{ height: 18, width: 30, borderRadius: 999 }} />
-					<div className="kb-skeleton" style={{ height: 18, width: 30, borderRadius: 999 }} />
-				</div>
+				<div className="kb-skeleton" style={{ height: 12, width: "86%", borderRadius: 3 }} />
 			</div>
 		</div>
 	);

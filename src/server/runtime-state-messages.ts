@@ -31,6 +31,7 @@ import type {
 } from "../core";
 import type { ProjectOrganization } from "../core/api/project-organization.js";
 import { QUARTERDECK_RUNTIME_PROTOCOL_VERSION } from "../core/api/runtime-protocol";
+import type { RuntimeNotificationTaskCard } from "../core/api/streams.js";
 
 /**
  * Browsers never read provider ordering receipts or local interrupt fences;
@@ -81,6 +82,19 @@ export function toBrowserSessionResponse<T extends BrowserSessionResponse>(respo
 	return browserResponse;
 }
 
+/** Refresh ephemeral workspace sessions at the tRPC boundary, not in command results. */
+export function toBrowserProjectSessionResponse<T extends BrowserSessionResponse>(
+	response: T,
+	project: {
+		projectStateForClient: (projectId: string, state: RuntimeProjectStateResponse) => RuntimeProjectStateResponse;
+	},
+	projectId: string,
+): T {
+	return toBrowserSessionResponse(
+		response.state ? { ...response, state: project.projectStateForClient(projectId, response.state) } : response,
+	);
+}
+
 export function buildSnapshotMessage(
 	runtimeBuildId: string,
 	currentProjectId: string | null,
@@ -89,6 +103,7 @@ export function buildSnapshotMessage(
 	notificationSummariesByProject: Record<string, RuntimeTaskSessionSummary[]> = {},
 	notificationRevisionsByProject: Record<string, number> = {},
 	organization?: ProjectOrganization | null,
+	notificationCardsByProject?: Record<string, RuntimeNotificationTaskCard[]>,
 ): RuntimeStateStreamSnapshotMessage {
 	return {
 		type: "snapshot",
@@ -106,6 +121,7 @@ export function buildSnapshotMessage(
 			]),
 		),
 		notificationRevisionsByProject,
+		...(notificationCardsByProject === undefined ? {} : { notificationCardsByProject }),
 	};
 }
 
@@ -199,7 +215,7 @@ export function buildTaskNotificationMessage(
 	projectId: string,
 	notificationRevision: number,
 	summaries: RuntimeTaskSessionSummary[],
-	options?: { removedTaskIds?: string[]; replace?: boolean },
+	options?: { removedTaskIds?: string[]; replace?: boolean; cards?: RuntimeNotificationTaskCard[] },
 ): RuntimeStateStreamTaskNotificationMessage {
 	return {
 		type: "task_notification",
@@ -208,6 +224,7 @@ export function buildTaskNotificationMessage(
 		summaries: toBrowserTaskSessionSummaries(summaries),
 		...(options?.removedTaskIds?.length ? { removedTaskIds: options.removedTaskIds } : undefined),
 		...(options?.replace ? { replace: true } : undefined),
+		...(options?.cards === undefined ? {} : { cards: options.cards }),
 	};
 }
 

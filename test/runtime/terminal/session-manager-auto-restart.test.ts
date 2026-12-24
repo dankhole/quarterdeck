@@ -559,51 +559,62 @@ describe("TerminalSessionManager auto-restart", () => {
 		{ agentId: "codex", label: "Codex", warning: STORED_CODEX_RESUME_FAILED_WARNING },
 		{ agentId: "claude", label: "Claude", warning: STORED_CLAUDE_RESUME_FAILED_WARNING },
 		{ agentId: "pi", label: "Pi", warning: STORED_PI_RESUME_FAILED_WARNING },
-	] as const)("does not reconnect-auto-restart a failed $label stored-id resume", async ({ agentId, warning }) => {
-		const spawnedSessions: Array<ReturnType<typeof createMockPtySession>> = [];
-		ptySessionSpawnMock.mockImplementation((request: MockSpawnRequest) => {
-			const session = createMockPtySession(111 + spawnedSessions.length, request);
-			spawnedSessions.push(session);
-			return session;
-		});
+	] as const)(
+		"surfaces a failed $label stored-id resume from completed Review without relaunching",
+		async ({ agentId, warning }) => {
+			const spawnedSessions: Array<ReturnType<typeof createMockPtySession>> = [];
+			ptySessionSpawnMock.mockImplementation((request: MockSpawnRequest) => {
+				const session = createMockPtySession(111 + spawnedSessions.length, request);
+				spawnedSessions.push(session);
+				return session;
+			});
 
-		const manager = new TerminalSessionManager(new InMemorySessionSummaryStore());
-		manager.attach("task-1", {
-			onState: vi.fn(),
-			onOutput: vi.fn(),
-			onExit: vi.fn(),
-		});
+			const manager = new TerminalSessionManager(new InMemorySessionSummaryStore());
+			manager.attach("task-1", {
+				onState: vi.fn(),
+				onOutput: vi.fn(),
+				onExit: vi.fn(),
+			});
 
-		await manager.startTaskSession({
-			taskId: "task-1",
-			agentId,
-			binary: agentId,
-			args: [],
-			cwd: "/tmp/task-1",
-			prompt: "",
-			resumeConversation: true,
-			resumeSessionId: `${agentId}-session-1`,
-			awaitReview: true,
-		});
+			await manager.startTaskSession({
+				taskId: "task-1",
+				agentId,
+				binary: agentId,
+				args: [],
+				cwd: "/tmp/task-1",
+				prompt: "",
+				resumeConversation: true,
+				resumeSessionId: `${agentId}-session-1`,
+				awaitReview: true,
+				resumeSemanticState: {
+					state: "awaiting_review",
+					reviewReason: "hook",
+					lastHookAt: 100,
+					latestHookActivity: null,
+					outstandingInteraction: null,
+				},
+			});
 
-		spawnedSessions[0]?.triggerExit(1);
-		await Promise.resolve();
-		await Promise.resolve();
+			expect(manager.store.getSummary("task-1")?.reviewReason).toBe("hook");
+			spawnedSessions[0]?.triggerExit(1);
+			await Promise.resolve();
+			await Promise.resolve();
 
-		expect(manager.store.getSummary("task-1")?.warningMessage).toBe(warning);
-		// Keep a usable-looking id (as a legacy persisted summary would) so only
-		// the resume-failure classification can refuse the reconnect restart.
-		manager.store.update("task-1", { resumeSessionId: `${agentId}-session-1` });
+			expect(manager.store.getSummary("task-1")?.warningMessage).toBe(warning);
+			// Keep a usable-looking id (as a legacy persisted summary would) so only
+			// the resume-failure classification can refuse the reconnect restart.
+			manager.store.update("task-1", { resumeSessionId: `${agentId}-session-1` });
 
-		manager.recoverStaleSession("task-1");
-		await Promise.resolve();
-		await Promise.resolve();
+			manager.recoverStaleSession("task-1");
+			await Promise.resolve();
+			await Promise.resolve();
 
-		expect(ptySessionSpawnMock).toHaveBeenCalledTimes(1);
-		expect(prepareAgentLaunchMock).toHaveBeenCalledTimes(1);
-		expect(manager.store.getSummary("task-1")?.state).toBe("awaiting_review");
-		expect(manager.store.getSummary("task-1")?.reviewReason).toBe("error");
-	});
+			expect(ptySessionSpawnMock).toHaveBeenCalledTimes(1);
+			expect(prepareAgentLaunchMock).toHaveBeenCalledTimes(1);
+			expect(manager.store.getSummary("task-1")?.state).toBe("awaiting_review");
+			expect(manager.store.getSummary("task-1")?.reviewReason).toBe("error");
+		},
+	);
 
 	it("does not reconnect-auto-restart a resume that exited cleanly before its interactive session", async () => {
 		const spawnedSessions: Array<ReturnType<typeof createMockPtySession>> = [];

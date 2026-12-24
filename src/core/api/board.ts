@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { TASK_CARD_COLORS } from "../task-card-colors.js";
-import { runtimePiModelSchema } from "./pi-models.js";
+import {
+	runtimePullRequestProviderSchema,
+	runtimeTaskJiraLinkSchema,
+	runtimeTaskPullRequestLinkSchema,
+} from "./integrations.js";
+import { runtimePiModelSchema, runtimePiThinkingLevelSchema } from "./pi-models.js";
 
 import {
 	runtimeAgentIdSchema,
@@ -9,7 +14,7 @@ import {
 	runtimeTaskImageRefSchema,
 } from "./shared.js";
 
-export { TASK_CARD_COLORS, taskColorSeed } from "../task-card-colors.js";
+export { resolveTaskCardColor, TASK_CARD_COLORS, taskColorSeed } from "../task-card-colors.js";
 
 const runtimeAgentModelIdSchema = z
 	.string()
@@ -30,11 +35,6 @@ export const runtimeCodexOptionsSchema = z.object({
 	reasoningEffort: runtimeAgentEffortTokenSchema.optional(),
 });
 export type RuntimeCodexOptions = z.infer<typeof runtimeCodexOptionsSchema>;
-
-/** Native Pi `--thinking` levels; Pi clamps unsupported levels for the selected model. */
-export const PI_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
-export const runtimePiThinkingLevelSchema = z.enum(PI_THINKING_LEVELS);
-export type RuntimePiThinkingLevel = z.infer<typeof runtimePiThinkingLevelSchema>;
 
 /** Omission inherits Pi configuration; explicit choices apply only to new sessions. */
 export const runtimePiOptionsSchema = z.object({
@@ -97,6 +97,16 @@ export const CLAUDE_MODEL_CHOICES: ReadonlyArray<{ value: string; label: string 
 	{ value: "haiku", label: "Haiku" },
 ];
 
+// A bad optional link must not make the task (or a recovered journal) unreadable.
+// A newer provider identifier remains usable as a link, without status tracking.
+const runtimePullRequestLinkReadSchema = runtimeTaskPullRequestLinkSchema
+	.extend({
+		provider: z.string().transform((value) => runtimePullRequestProviderSchema.safeParse(value).data ?? "unknown"),
+	})
+	.nullable()
+	.optional()
+	.catch(undefined);
+
 export const runtimeBoardCardSchema = z.object({
 	id: z.string(),
 	title: z.string().nullable().default(null),
@@ -105,6 +115,8 @@ export const runtimeBoardCardSchema = z.object({
 	prompt: z.string(),
 	// References once persisted; inline uploads only in commands and optimistic browser boards.
 	images: z.array(runtimeTaskImageReadSchema).optional(),
+	pullRequestLink: runtimePullRequestLinkReadSchema,
+	jiraLink: runtimeTaskJiraLinkSchema.nullable().optional().catch(undefined),
 	baseRef: z.string(),
 	baseRefPinned: z.boolean().optional(),
 	agentId: runtimeAgentIdSchema.optional(),

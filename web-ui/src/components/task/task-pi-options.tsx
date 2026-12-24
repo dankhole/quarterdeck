@@ -1,7 +1,7 @@
 import { PI_THINKING_LEVELS, runtimePiOptionsSchema } from "@runtime-contract";
 import { type ReactElement, useEffect, useState } from "react";
 
-import { TaskOptionSelector } from "@/components/task/task-option-selector";
+import { TASK_OPTION_GRID, TaskOptionSelector } from "@/components/task/task-option-selector";
 import { getRuntimeTrpcClient } from "@/runtime/trpc-client";
 import type { RuntimePiOptions } from "@/runtime/types";
 
@@ -61,6 +61,18 @@ export function TaskPiOptions({ projectId, value, onValueChange, portalContainer
 	const pending = projectId !== null && fresh === null;
 	const catalog = fresh === "error" || fresh === null ? current?.cached : fresh;
 	const models = catalog?.models ?? [];
+	const findModel = (key: string) => models.find(({ provider, id }) => `${provider}/${id}` === key);
+	const modelKey = value?.model ? `${value.model.provider}/${value.model.id}` : "";
+	const selectedModel = findModel(modelKey);
+	// Display inherited values only after this project's refresh. Never save the preview as an override.
+	const defaults = fresh && fresh !== "error" && !fresh.usingCachedModels && !fresh.unavailableReason ? fresh : null;
+	const defaultModel = defaults?.defaultModel;
+	const defaultThinking =
+		defaults && value?.model ? selectedModel?.defaultThinkingLevel : defaults?.defaultThinkingLevel;
+	const modelThinkingLevels = selectedModel?.thinkingLevels;
+	const thinkingLevels = modelThinkingLevels ?? PI_THINKING_LEVELS;
+	const savedThinkingUnsupported =
+		value?.thinkingLevel !== undefined && modelThinkingLevels?.includes(value.thinkingLevel) === false;
 	const failure =
 		fresh === "error"
 			? "Model choices are unavailable."
@@ -69,23 +81,29 @@ export function TaskPiOptions({ projectId, value, onValueChange, portalContainer
 	const resolvedPortalContainer = portalContainer ?? localPortalContainer;
 	return (
 		<div ref={setLocalPortalContainer} className="space-y-2">
-			<div className="grid grid-cols-2 gap-2">
+			<div className={TASK_OPTION_GRID}>
 				<TaskOptionSelector
 					label="Starting model"
 					searchable
-					value={value?.model ? `${value.model.provider}/${value.model.id}` : ""}
+					value={modelKey}
 					options={[
-						{ value: "", label: "Pi default" },
+						{
+							value: "",
+							label: defaultModel ? `Default · ${defaultModel.provider}/${defaultModel.id}` : "Pi default",
+						},
 						...models.map((model) => ({
 							value: `${model.provider}/${model.id}`,
 							label: `${model.provider}/${model.id}`,
 						})),
 					]}
 					onSelect={(selected) => {
-						const model = models.find((model) => `${model.provider}/${model.id}` === selected);
+						const model = findModel(selected);
+						const thinkingLevel = value?.thinkingLevel;
 						const next = {
-							...(model ? { model } : {}),
-							...(value?.thinkingLevel ? { thinkingLevel: value.thinkingLevel } : {}),
+							...(model ? { model: { provider: model.provider, id: model.id } } : {}),
+							...(thinkingLevel && model?.thinkingLevels?.includes(thinkingLevel) !== false
+								? { thinkingLevel }
+								: {}),
 						};
 						onValueChange(Object.keys(next).length ? next : undefined);
 					}}
@@ -95,8 +113,8 @@ export function TaskPiOptions({ projectId, value, onValueChange, portalContainer
 					label="Thinking level"
 					value={value?.thinkingLevel ?? ""}
 					options={[
-						{ value: "", label: "Pi default" },
-						...PI_THINKING_LEVELS.map((level) => ({ value: level, label: level })),
+						{ value: "", label: defaultThinking ? `Default · ${defaultThinking}` : "Pi default" },
+						...thinkingLevels.map((level) => ({ value: level, label: level })),
 					]}
 					onSelect={(thinkingLevel) => {
 						const next = runtimePiOptionsSchema.parse({
@@ -108,13 +126,19 @@ export function TaskPiOptions({ projectId, value, onValueChange, portalContainer
 					portalContainer={resolvedPortalContainer}
 				/>
 			</div>
+			{savedThinkingUnsupported ? (
+				<p role="status" className="kb-meta-text text-xs">
+					This model doesn’t support the saved thinking level. Pi will use a supported level unless you choose one
+					here.
+				</p>
+			) : null}
 			{pending ? (
-				<p role="status" className="text-[11px] text-text-secondary">
+				<p role="status" className="kb-meta-text text-xs">
 					{catalog ? "Updating Pi models…" : "Loading Pi models…"}
 				</p>
 			) : null}
 			{failure ? (
-				<p role="status" className="text-[11px] text-text-secondary">
+				<p role="status" className="kb-meta-text text-xs">
 					{failure}
 					{catalog?.usingCachedModels ? " Showing last loaded models." : ""} You can still start with Pi default.
 				</p>

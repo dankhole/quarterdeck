@@ -22,8 +22,11 @@ describe("BranchSelectDropdown", () => {
 	let container: HTMLDivElement;
 	let root: Root;
 	let previousActEnvironment: boolean | undefined;
+	let scrollDescriptor: PropertyDescriptor | undefined;
 
 	beforeEach(() => {
+		scrollDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
+		Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
 		previousActEnvironment = actEnvironment.IS_REACT_ACT_ENVIRONMENT;
 		actEnvironment.IS_REACT_ACT_ENVIRONMENT = true;
 		container = document.createElement("div");
@@ -35,6 +38,8 @@ describe("BranchSelectDropdown", () => {
 		act(() => root.unmount());
 		container.remove();
 		actEnvironment.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
+		if (scrollDescriptor) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", scrollDescriptor);
+		else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
 	});
 
 	it("groups inside the supplied portal, preserves suffixes and tooltips, and pins/selects canonical names", async () => {
@@ -64,17 +69,60 @@ describe("BranchSelectDropdown", () => {
 		expect(menu?.querySelector('button[aria-expanded][aria-label^="feature"]')?.getAttribute("aria-expanded")).toBe(
 			"true",
 		);
-		const leaf = menu?.querySelector<HTMLButtonElement>("button.group\\/option");
+		const pin = menu?.querySelector<HTMLButtonElement>(`button[aria-label="Set ${LONG_BRANCH} as default base ref"]`);
+		expect(pin).not.toBeNull();
+		const leaf = pin?.previousElementSibling;
+		expect(leaf).toBeInstanceOf(HTMLButtonElement);
 		expect(leaf?.textContent).toBe(`${LONG_BRANCH.split("/").at(-1)} (current)`);
+		expect(leaf?.querySelector("button")).toBeNull();
 		await hover(leaf!.querySelector("span")!);
 		expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(LONG_BRANCH);
-		await act(async () => leaf?.querySelector("button")?.click());
+		await act(async () => pin?.click());
 		expect(onSetDefault).toHaveBeenCalledExactlyOnceWith(LONG_BRANCH);
 		expect(onSelect).not.toHaveBeenCalled();
 		expect(portal.querySelector('[role="dialog"]')).not.toBeNull();
-		await act(async () => leaf?.click());
+		await act(async () => (leaf as HTMLButtonElement).click());
 		expect(onSelect).toHaveBeenCalledExactlyOnceWith(LONG_BRANCH);
 		portal.remove();
+	});
+
+	it("reveals the highlighted branch action without changing arrow and Enter selection, and keeps the default pin visible", async () => {
+		const onSelect = vi.fn();
+		const onSetDefault = vi.fn();
+		await act(async () =>
+			root.render(
+				<TooltipProvider>
+					<BranchSelectDropdown
+						options={[
+							{ value: "main", label: "main" },
+							{ value: "develop", label: "develop" },
+							{ value: "release", label: "release" },
+						]}
+						selectedValue="main"
+						defaultValue="release"
+						onSelect={onSelect}
+						onSetDefault={onSetDefault}
+					/>
+				</TooltipProvider>,
+			),
+		);
+		await act(async () => container.querySelector("button")?.click());
+		const menu = document.querySelector('[role="dialog"]')!;
+		const input = menu.querySelector("input")!;
+		const pin = menu.querySelector<HTMLButtonElement>('button[aria-label="Set develop as default base ref"]')!;
+		const clear = menu.querySelector<HTMLButtonElement>('button[aria-label="Clear release as default base ref"]')!;
+		expect(pin.classList.contains("hidden")).toBe(true);
+		expect(pin.classList.contains("group-hover/option:flex")).toBe(true);
+		expect(pin.classList.contains("group-focus-within/option:flex")).toBe(true);
+		expect(clear.classList.contains("hidden")).toBe(false);
+		await act(async () => clear.click());
+		expect(onSetDefault).toHaveBeenCalledExactlyOnceWith(null);
+		expect(onSelect).not.toHaveBeenCalled();
+		await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
+		expect(pin.classList.contains("hidden")).toBe(false);
+		await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+		expect(onSelect).toHaveBeenCalledExactlyOnceWith("develop");
+		expect(document.querySelector('[role="dialog"]')).toBeNull();
 	});
 
 	it("uses a wide viewport-capped menu and exposes complete names on hover without changing selection", async () => {

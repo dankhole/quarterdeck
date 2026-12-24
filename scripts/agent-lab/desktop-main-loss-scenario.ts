@@ -25,6 +25,7 @@ import {
 	readDesktopFileRecoveryEvidence,
 } from "./desktop-renderer-recovery";
 import { readDesktopTaskSession } from "./desktop-session-evidence";
+import { agentTerminalInput } from "./desktop-terminal-locators";
 import { DesktopProcessEvidenceSchema } from "./desktop-types";
 import { readFakeInvocationReceipt } from "./fake-invocation-receipt";
 import { writeJsonAtomic } from "./paths";
@@ -63,7 +64,7 @@ export async function exerciseDesktopMainLoss(
 }> {
 	const fixture = driver.fixture;
 	const marker = desktopMainLossHistoryMarker(fixture, taskId);
-	const input = page.getByRole("textbox", { name: "Terminal input" });
+	const input = agentTerminalInput(page);
 	await input.waitFor({ state: "visible" });
 	await input.focus();
 	await page.keyboard.type(`/progress ${marker}`);

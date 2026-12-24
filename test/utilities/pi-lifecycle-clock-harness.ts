@@ -6,7 +6,7 @@ import { createContext, Script } from "node:vm";
 
 import { type Mock, vi } from "vitest";
 
-import { appendMetadataFlags, buildHookIngestRequest } from "../../src/commands/hook-metadata";
+import { appendMetadataFlags, boundHookReplyText, buildHookIngestRequest } from "../../src/commands/hook-metadata";
 import type { RuntimeHookIngestRequest } from "../../src/core/api/task-session";
 import { createHookDeliveryIdGenerator } from "../../src/hook-delivery-order";
 import { HookPublicationUnavailableError } from "../../src/hook-reliable-delivery";
@@ -134,6 +134,7 @@ export function createPiLifecycleClockHarness(
 	};
 	const sandbox = createContext({
 		spawn,
+		boundHookReplyText,
 		buildHookIngestRequest,
 		createHookDeliveryIdGenerator,
 		HookPublicationUnavailableError,

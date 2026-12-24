@@ -3,6 +3,7 @@ import { Bot, Check, ChevronDown, CircleAlert } from "lucide-react";
 import { type ReactElement, useState } from "react";
 
 import { cn } from "@/components/ui/cn";
+import { DIALOG_SELECT_TRIGGER_CLASS } from "@/components/ui/dialog-form-styles";
 import type { RuntimeAgentId } from "@/runtime/types";
 import {
 	getTaskAgentDisplayLabel,
@@ -65,16 +66,19 @@ export function TaskAgentSelector({
 						type="button"
 						disabled={disabled}
 						className={cn(
-							"flex h-8 w-full items-center justify-between gap-2 rounded-md border border-border-bright bg-surface-2 px-2.5 text-left text-[12px] text-text-primary hover:bg-surface-3 disabled:cursor-default disabled:opacity-40",
-							selectedUnavailable && "border-status-orange/40 text-status-orange",
+							DIALOG_SELECT_TRIGGER_CLASS,
+							"font-medium",
+							selectedUnavailable && "border-status-orange/40 text-status-orange!",
 						)}
 						aria-label="Task harness"
 					>
-						<span className="flex min-w-0 items-center gap-2">
-							<Bot size={14} className={selectedUnavailable ? "text-status-orange" : "text-text-secondary"} />
+						<span className="flex min-w-0 items-center gap-1.5">
+							{selectedUnavailable ? (
+								<CircleAlert size={13} className="shrink-0 text-status-orange" aria-hidden />
+							) : null}
 							<span className="truncate">{selectedAgent.label}</span>
 						</span>
-						<ChevronDown size={14} className="shrink-0 text-text-secondary" />
+						<ChevronDown size={12} className="shrink-0 text-text-secondary" aria-hidden />
 					</button>
 				</DropdownMenu.Trigger>
 				<DropdownMenu.Portal container={resolvedPortalContainer}>
@@ -82,7 +86,7 @@ export function TaskAgentSelector({
 						side="bottom"
 						align="start"
 						sideOffset={4}
-						className="z-50 min-w-[260px] rounded-md border border-border-bright bg-surface-1 p-1 shadow-lg"
+						className="z-50 min-w-[min(260px,var(--radix-dropdown-menu-content-available-width))] max-w-(--radix-dropdown-menu-content-available-width) rounded-md border border-border-bright bg-surface-1 p-1 shadow-lg"
 						onCloseAutoFocus={(event) => event.preventDefault()}
 					>
 						{options.map((agent) => {

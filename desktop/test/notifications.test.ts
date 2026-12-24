@@ -77,9 +77,30 @@ describe("desktop notification presentation wiring", () => {
 		});
 		expect(mocks.show).toHaveBeenCalledOnce();
 	});
+	it("shows a silent Work banner and sends the matching Work click target without task audio", () => {
+		presenter = new DesktopNotifications(options);
+		const target = { profileId: "profile", itemId: "item" };
+		subscription.onWorkNotification?.({ eventId: "a".repeat(64), kind: "direct_ask", target });
+		expect(mocks.native).toHaveBeenCalledExactlyOnceWith({
+			title: "Quarterdeck",
+			subtitle: "Work",
+			body: "Someone is asking for your input.",
+			silent: true,
+		});
+		expect(mocks.show).toHaveBeenCalledOnce();
+		expect(mocks.play).not.toHaveBeenCalled();
+		mocks.once.mock.calls[0][1]();
+		expect(options.onClick).toHaveBeenCalledExactlyOnceWith({ work: target });
+	});
+
 	it("plays custom tones when native banners are unsupported or denied", () => {
 		presenter = new DesktopNotifications({ ...options, nativeNotifications: false });
 		subscription.onNotification(event);
+		subscription.onWorkNotification?.({
+			eventId: "a".repeat(64),
+			kind: "direct_ask",
+			target: { profileId: "profile", itemId: "item" },
+		});
 		expect(mocks.play).toHaveBeenCalledOnce();
 		expect(mocks.native).not.toHaveBeenCalled();
 		presenter.stop();

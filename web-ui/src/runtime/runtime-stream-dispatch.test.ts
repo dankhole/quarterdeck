@@ -126,26 +126,16 @@ describe("resolveStreamMessage", () => {
 		]);
 	});
 
-	it("preserves authoritative task notification replacement markers", () => {
-		const result = resolveStreamMessage(
-			{
-				type: "task_notification",
-				projectId: "project-b",
-				notificationRevision: 3,
-				summaries: [],
-				replace: true,
-			},
-			{ activeProjectId: "project-a" },
-		);
-
-		expect(result.actions).toEqual([
-			{
-				type: "task_notification",
-				projectId: "project-b",
-				notificationRevision: 3,
-				summaries: [],
-				replace: true,
-			},
-		]);
+	it("preserves authoritative task notification replacements including explicitly empty cards", () => {
+		const payload = {
+			type: "task_notification" as const,
+			projectId: "project-b",
+			notificationRevision: 3,
+			summaries: [],
+			cards: [],
+			replace: true,
+		};
+		const result = resolveStreamMessage(payload, { activeProjectId: "project-a" });
+		expect(result.actions).toEqual([payload]);
 	});
 });

@@ -58,7 +58,7 @@ export function RevertCommitAction({
 						in Git, then complete or abort the revert.
 					</p>
 					{error && (
-						<p role="alert" className="mt-2 text-sm text-status-red">
+						<p role="alert" className="mt-2 text-sm text-readable-status-red">
 							{error}
 						</p>
 					)}

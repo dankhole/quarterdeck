@@ -32,7 +32,7 @@ export function DiagnosticsHealth({ state }: { state: BrowserDiagnosticsState })
 				<ValueRow label="Runtime instance" value={state.runtimeInstanceId ?? "unavailable"} />
 				<ValueRow label="Pending browser records" value={state.pendingCount} />
 				{state.lastTransportError ? (
-					<p className="mt-2 text-xs text-status-red">{state.lastTransportError}</p>
+					<p className="mt-2 text-xs text-readable-status-red">{state.lastTransportError}</p>
 				) : null}
 			</Section>
 			<Section title="Recorder">
@@ -60,7 +60,7 @@ export function DiagnosticsHealth({ state }: { state: BrowserDiagnosticsState })
 									<span
 										className={
 											finding.severity === "error"
-												? "text-status-red"
+												? "text-readable-status-red"
 												: finding.severity === "warn"
 													? "text-status-orange"
 													: "text-status-blue"
@@ -94,7 +94,7 @@ export function DiagnosticsSystem({ state }: { state: BrowserDiagnosticsState })
 					<Section key={provider.name} title={provider.name}>
 						<ValueRow label="Status" value={provider.status} />
 						<ValueRow label="Duration" value={`${Math.round(provider.durationMs)} ms`} />
-						{provider.error ? <p className="mt-2 text-xs text-status-red">{provider.error}</p> : null}
+						{provider.error ? <p className="mt-2 text-xs text-readable-status-red">{provider.error}</p> : null}
 						{provider.data !== undefined ? (
 							<pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded bg-surface-0 p-2 text-[10px] text-text-secondary">
 								{JSON.stringify(provider.data, null, 2)}
@@ -168,7 +168,7 @@ export function DiagnosticsCapture({
 							size="sm"
 							disabled={isChangingRecording}
 							onClick={onStopRecording}
-							icon={isChangingRecording ? <Spinner size={12} /> : undefined}
+							icon={isChangingRecording ? <Spinner size={12} className="text-status-red" /> : undefined}
 						>
 							Stop deep recording
 						</Button>

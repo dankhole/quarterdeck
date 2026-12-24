@@ -84,6 +84,26 @@ function hasTaskPatchChange(before: BoardCard, after: BoardCard): boolean {
 	);
 }
 
+function deriveTaskLinksCommand(before: BoardCard | undefined, after: BoardCard): RuntimeProjectBoardCommand | null {
+	const previousPullRequestId = before?.pullRequestLink?.linkId ?? null;
+	const previousJiraId = before?.jiraLink?.linkId ?? null;
+	const pullRequestLink = after.pullRequestLink ?? null;
+	const jiraLink = after.jiraLink ?? null;
+	const pullRequestChanged = previousPullRequestId !== (pullRequestLink?.linkId ?? null);
+	const jiraChanged = previousJiraId !== (jiraLink?.linkId ?? null);
+	if (!pullRequestChanged && !jiraChanged) return null;
+	return {
+		kind: "set_task_links",
+		taskId: after.id,
+		expectedTaskCreatedAt: before?.createdAt ?? after.createdAt,
+		...(pullRequestChanged
+			? { pullRequestLink: { expectedLinkId: previousPullRequestId, value: pullRequestLink } }
+			: {}),
+		...(jiraChanged ? { jiraLink: { expectedLinkId: previousJiraId, value: jiraLink } } : {}),
+		updatedAt: after.updatedAt,
+	};
+}
+
 export function deriveProjectBoardCommands(before: BoardData, after: BoardData): RuntimeProjectBoardCommand[] {
 	if (before === after) {
 		return [];
@@ -118,6 +138,8 @@ export function deriveProjectBoardCommands(before: BoardData, after: BoardData):
 				pinned: card.pinned,
 				createdAt: card.createdAt,
 			});
+			const linksCommand = deriveTaskLinksCommand(undefined, card);
+			if (linksCommand) commands.push(linksCommand);
 			if (card.baseRefPinned || card.workingDirectory) {
 				commands.push({
 					kind: "patch_task",
@@ -161,6 +183,8 @@ export function deriveProjectBoardCommands(before: BoardData, after: BoardData):
 				updatedAt: nextLocation.card.updatedAt,
 			});
 		}
+		const linksCommand = deriveTaskLinksCommand(previousLocation.card, nextLocation.card);
+		if (linksCommand) commands.push(linksCommand);
 		if (previousLocation.columnId !== nextLocation.columnId) {
 			commands.push({
 				kind: "move_task",

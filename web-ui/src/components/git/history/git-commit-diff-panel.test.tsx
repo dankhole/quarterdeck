@@ -2,6 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GitCommitDiffPanel, type GitCommitDiffSource } from "@/components/git/history/git-commit-diff-panel";
+import { LocalStorageKey } from "@/storage/local-storage-store";
 
 vi.mock("@/resize/layout-customizations", () => ({
 	useLayoutResetEffect: () => {},
@@ -33,6 +34,7 @@ describe("GitCommitDiffPanel", () => {
 		container = document.createElement("div");
 		document.body.appendChild(container);
 		root = createRoot(container);
+		window.localStorage.clear();
 	});
 
 	afterEach(() => {
@@ -40,6 +42,7 @@ describe("GitCommitDiffPanel", () => {
 			root.unmount();
 		});
 		vi.restoreAllMocks();
+		window.localStorage.clear();
 		container.remove();
 		if (previousActEnvironment === undefined) {
 			delete (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
@@ -82,7 +85,7 @@ describe("GitCommitDiffPanel", () => {
 					errorMessage={null}
 					selectedPath={null}
 					onSelectPath={() => {}}
-					headerContent={<div style={{ height: 28 }}>Header</div>}
+					renderHeader={(fileTreeToggle) => <div style={{ height: 28 }}>{fileTreeToggle}</div>}
 				/>,
 			);
 		});
@@ -134,12 +137,80 @@ describe("GitCommitDiffPanel", () => {
 					errorMessage={null}
 					selectedPath="src/b.ts"
 					onSelectPath={() => {}}
-					headerContent={<div style={{ height: 28 }}>Header</div>}
+					renderHeader={(fileTreeToggle) => <div style={{ height: 28 }}>{fileTreeToggle}</div>}
 				/>,
 			);
 		});
 
 		expect(scrollContainer.scrollTop).toBe(547);
+	});
+
+	it.each([null, "0.42"])("restores the changed-files pane and its state (saved width: %s)", async (savedWidth) => {
+		const key = LocalStorageKey.GitDiffFileTreePanelRatio;
+		if (savedWidth) window.localStorage.setItem(key, savedWidth);
+		const diffSource: GitCommitDiffSource = {
+			type: "commit",
+			files: ["docs/notes.md", "src/replay.ts"].map((path) => ({
+				path,
+				status: "modified",
+				additions: 1,
+				deletions: 1,
+				patch: "@@ -1 +1 @@\n-old\n+new\n",
+			})),
+		};
+		const selectPath = vi.fn();
+		await act(async () => {
+			root.render(
+				<GitCommitDiffPanel
+					reviewScope={{
+						repository: { projectId: "test", taskId: null },
+						revisions: { kind: "commit", base: "a", head: "b" },
+					}}
+					diffSource={diffSource}
+					isLoading={false}
+					selectedPath="src/replay.ts"
+					onSelectPath={selectPath}
+				/>,
+			);
+		});
+
+		const toggle = container.querySelector<HTMLButtonElement>("button[aria-controls]")!;
+		const tree = document.getElementById(toggle.getAttribute("aria-controls")!)!;
+		const splitter = '[role="separator"][aria-label="Resize git diff panels"]';
+		const diff = container.querySelector("[data-diff-scroll-container]");
+		const selectedFile = tree.querySelector('button[aria-current="true"]');
+		const docs = Array.from(tree.querySelectorAll("button")).find((button) => button.textContent === "docs")!;
+		act(() => docs.click());
+		const preferredWidth = tree.style.flexBasis;
+		expect(Number.parseFloat(preferredWidth)).toBe(savedWidth ? 42 : 30);
+		expect(toggle.textContent).toBe("Hide changed files");
+		expect(toggle.getAttribute("aria-expanded")).toBe("true");
+		expect(selectedFile?.textContent).toContain("replay.ts");
+
+		toggle.focus();
+		act(() => toggle.click());
+		expect(document.activeElement).toBe(toggle);
+		expect(toggle.textContent).toBe("Show changed files");
+		expect(toggle.getAttribute("aria-expanded")).toBe("false");
+		expect(tree.hidden).toBe(true);
+		expect(container.querySelector(splitter)).toBeNull();
+		expect(diff?.querySelector('button[aria-current="true"]')?.textContent).toContain("src/replay.ts");
+
+		act(() => toggle.click());
+		expect(tree.hidden).toBe(false);
+		expect(tree.style.flexBasis).toBe(preferredWidth);
+		expect(container.querySelector(splitter)).not.toBeNull();
+		expect(docs.getAttribute("aria-expanded")).toBe("false");
+		expect(tree.querySelector('button[aria-current="true"]')).toBe(selectedFile);
+		expect(window.localStorage.getItem(key)).toBe(savedWidth);
+		expect(selectPath).not.toHaveBeenCalled();
+
+		act(() => docs.click());
+		const documentFile = Array.from(tree.querySelectorAll("button")).find((button) =>
+			button.textContent?.includes("notes.md"),
+		);
+		act(() => documentFile?.click());
+		expect(selectPath).toHaveBeenCalledExactlyOnceWith("docs/notes.md");
 	});
 
 	it("shows only the file header for binary paths", async () => {

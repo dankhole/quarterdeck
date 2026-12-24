@@ -527,7 +527,8 @@ describe("private npm update handoff", { timeout: process.platform === "win32" ?
 	});
 
 	it.each([
-		{ bound: 500, expected: 0 },
+		// The deadline includes starting a real Node process, not just its 200 ms delay.
+		{ bound: 5_000, expected: 0 },
 		{ bound: 100, expected: 1 },
 	])("uses a separate bounded full-pair verification deadline: $bound ms", async ({ bound, expected }) => {
 		const f = await fixture("success", { TEST_STATUS_DELAY_MS: "200" });
@@ -536,7 +537,10 @@ describe("private npm update handoff", { timeout: process.platform === "win32" ?
 		await handoff.authorize();
 		handoff.commit();
 		await stop(f.parent);
-		expect((await f.finished()).code).toBe(expected);
+		const result = await f.finished();
+		expect(result.output).toContain("synthetic npm lifecycle output");
+		expect(result.output).toContain(expected === 0 ? "were verified" : "could not complete its bounded check");
+		expect(result.code).toBe(expected);
 	});
 
 	it("rejects missing external Node/npm and offers a pinned manual command", async () => {
