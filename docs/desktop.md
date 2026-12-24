@@ -12,7 +12,9 @@ Choose **File → New Task…** or press **Alt+C** (**Option+C** on macOS) to op
 
 The **View** menu opens the **Activity** side panel or the current project's **Board**. **View → Next Waiting Agent** jumps to the longest-waiting input request across projects: **Cmd+Shift+J** on macOS or **Ctrl+Shift+J** on Windows.
 
-On macOS, by default the main window puts its red, yellow, and green buttons in Quarterdeck's top row instead of a separate title bar. Drag the empty space in that row to move the window. With a side panel open, the project switcher sits next to the window buttons. **Create task** sits below it in Activity, Projects and Tasks. The window-button inset disappears in native full screen; detached windows retain their native title bars. Turn on **Classic style** in Appearance and restart Quarterdeck to use the standard title bar in the main window.
+On macOS, by default the main window puts its red, yellow, and green buttons in Quarterdeck's top row instead of a separate title bar. Drag the empty space in that row to move the window. With a side panel open, the project switcher sits next to the window buttons. **Create task** sits below it in Activity, Projects and Tasks. The window-button inset disappears in native full screen.
+
+On Windows, minimize, maximize, and close appear at the right end of the main window's Top Bar. Drag empty space in that bar to move the window. Detached windows retain their separate title bars on both platforms. Turn on **Classic style** in Appearance and restart Quarterdeck to use the standard title bar in the main window.
 
 ### Task usage
 

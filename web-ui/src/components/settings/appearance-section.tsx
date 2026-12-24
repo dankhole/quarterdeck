@@ -4,7 +4,6 @@ import { getAppTheme, setAppTheme, subscribeAppTheme } from "@/theme/app-theme";
 import { setCardListDisplay, useCardListDisplay } from "@/theme/card-list-display";
 import { useClassicStyle } from "@/theme/classic-style";
 import { APP_THEMES } from "@/theme/theme-catalog";
-import { isMacPlatform } from "@/utils/platform";
 
 const CARD_LIST_OPTIONS = [
 	{
@@ -192,8 +191,7 @@ export function AppearanceSection(): ReactElement {
 					<SettingsSwitch
 						label="Classic style"
 						description={
-							"Use the original Quarterdeck look with larger sidebar cards, boxed previews, and lighter dialogs." +
-							(isMacPlatform ? " Restart Quarterdeck to apply the title bar change." : "")
+							"Use the original Quarterdeck look with larger sidebar cards, boxed previews, and lighter dialogs. Restart Quarterdeck to apply the title bar change."
 						}
 						checked={classicStyle}
 						disabled={false}

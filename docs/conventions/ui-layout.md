@@ -44,9 +44,13 @@ Every open side panel starts with the same searchable project switcher. It shows
 
 ### macOS workspace header
 
-By default in the macOS desktop workspace, the first 46px form a single header. The section above the rail and open side panel matches the panel background and keeps its divider from the work area’s Top Bar. The project switcher sits beside the native window controls. The rail and sidebar body start just below it. With only the rail visible, the shared Top Bar (also used by task detail, Files, and Git) reserves the remaining space for the window controls. Native full screen removes their inset. Other platforms keep the separate title bar.
+By default in the macOS desktop workspace, the first 46px form a single header. The section above the rail and open side panel matches the panel background and keeps its divider from the work area’s Top Bar. The project switcher sits beside the native window controls. The rail and sidebar body start just below it. With only the rail visible, the shared Top Bar (also used by task detail, Files, and Git) reserves the remaining space for the window controls. Native full screen removes their inset.
 
 **Classic style** uses the standard macOS title bar the next time the app starts. The sidebar header then needs no traffic-light inset or draggable regions. Keep empty merged-header space draggable and controls, scope titles, and portalled menus interactive. The main window's macOS preload marker describes how the current window was created, so it continues to control layout until restart even when the Classic colours have already changed.
+
+### Windows workspace header
+
+The main window uses Electron's Window Controls Overlay to share the 46px Top Bar with the Windows caption buttons. Reserve their space using the overlay's reported geometry rather than a fixed button width. Only empty Top Bar space is draggable. Classic style restores the separate title bar on restart; detached windows do not use the overlay.
 
 ### Shell terminal lifetime
 
