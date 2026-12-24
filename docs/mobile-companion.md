@@ -67,6 +67,20 @@ For the relay, use a disposable project and a phone on cellular data with no VPN
 
 Use a disposable project and harmless existing task for the first check. On the phone, turn off Wi-Fi and disconnect Tailscale. Open the HTTPS URL in a new browser tab: the page should be unreachable. Reconnect Tailscale and open the same URL **before pairing**: the page should load, but no tasks should be visible. Pair from the desktop, start and stop the disposable task, and verify its status changes on the desktop. Revoke access, then refresh the phone: it should no longer display the task or accept commands. Only switch to a real project after these checks pass.
 
+## Development status
+
+The relay path is implemented and opt-in. Tailscale Serve is an explicit alternative, not an automatic fallback. The repo does not configure a public Quarterdeck service. The relay and phone page have not been provisioned for the first real-phone test, and reconnecting after a dropped relay session currently requires a fresh scan on the desktop.
+
+**Next milestone:** Provision a disposable relay and a separate trusted phone site using the instructions above. Configure a desktop feature build for both origins and follow [Verify your installation](#verify-your-installation) on a real phone with Wi-Fi and VPN off. Use a disposable project and confirm pairing, Start/Stop, revocation, and that the old pairing URL cannot restore access. Local loopback coverage is not a substitute for this test. Before broader rollout, review relay admission and abuse limits, hosting log privacy, and what users experience when the service restarts or updates. A managed default and packaged self-host option are not implemented.
+
+**Where to start in the code:**
+
+- [`src/companion/runtime.ts`](../src/companion/runtime.ts) owns desktop-side sharing and dispatches task actions through the existing lifecycle service. [`relay-gateway.ts`](../src/companion/relay-gateway.ts) connects the desktop to the relay; [`gateway.ts`](../src/companion/gateway.ts) is the separate Serve transport. Never expose the main desktop runtime.
+- [`mobile.ts`](../src/companion/mobile.ts) is the phone UI, [`phone-transport.ts`](../src/companion/phone-transport.ts) handles its transport, and [`remote-companion-section.tsx`](../web-ui/src/components/settings/remote-companion-section.tsx) is the desktop pairing UI.
+- [`relay/README.md`](../relay/README.md) documents the standalone relay. It forwards encrypted messages and does not authorize task actions or store project state.
+
+For local validation, start with `npm test -- test/runtime/companion/ test/integration/companion-relay.integration.test.mjs test/integration/mobile-companion.integration.test.ts`. If you change the relay service, install its dependencies with `npm ci --prefix relay --ignore-scripts` and run `npm run test:companion:relay`. For hosted assets, use `npm run build:companion:hosted` with the relay origin set as shown above. Use this guide and the relay README rather than older handoffs that describe Cloudflare tunnels as the intended setup.
+
 ## Troubleshooting
 
 - **Relay pairing stalls:** Check that the PC and phone clocks are set automatically, the desktop is awake, and the phone's static host permits WebSocket connections to the configured relay. A request stamped more than a minute away from desktop time is rejected. Scan a fresh QR after fixing connectivity.
