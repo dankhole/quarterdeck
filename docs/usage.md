@@ -144,7 +144,7 @@ Under **Settings → This desktop → Appearance → Cards and lists → Task ca
 The green eye marks a new result until you view the agent chat in a visible, focused window. A later result brings back the green eye. In **Appearance → Cards and lists**, choose separately where to show a grey eye after viewing:
 
 - **Keep a grey eye on task cards** is off by default. Turn it on to keep the grey eye on the Board and in Tasks and Activity.
-- **Keep a grey eye on project cards** is on by default. In the default style, project cards and collapsed groups show the number of new results in green or, when none are new, the number ready for review in grey. If you previously turned off grey eyes, they stay off on project cards.
+- **Keep a grey eye on project cards** is on by default. In the default style, project cards and collapsed groups always show the total number of tasks ready for review beside the eye. The eye turns green when any results are unread and grey when all are viewed; its tooltip names both the unread count and the total. If you previously turned off grey eyes, they stay off on project cards.
 
 Both switches leave green eyes on for new results.
 
