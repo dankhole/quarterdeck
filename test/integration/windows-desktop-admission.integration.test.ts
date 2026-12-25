@@ -292,8 +292,12 @@ describe.skipIf(process.platform !== "win32")("native Windows installation admis
 			} finally {
 				await stop();
 			}
-			if (!killed) expect(child.exitCode).toBe(0);
-			// The same boot must now admit mutation, even if the watcher is still deleting the marker.
+			if (!killed) {
+				expect(child.exitCode).toBe(0);
+				// Normal exit must finish the watcher handoff, not leave cleanup running after the launcher exits.
+				expect((await readdir(root)).some((name) => name.startsWith(`${basename(lock)}.launch-`))).toBe(false);
+			}
+			// On launcher loss the same boot must admit mutation once the backup drains the exact job.
 			await release(lock, await acquire(lock));
 		},
 		30_000,

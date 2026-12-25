@@ -950,7 +950,8 @@ export async function runDesktopSmoke(options: {
 		}
 	} finally {
 		try {
-			await driver.stop(failure);
+			const windowClose = !failure && options.manualShells && process.platform === "win32";
+			await driver.stop(failure, windowClose ? "window_close" : undefined);
 			if (!failure && !cleanupFailure && process.platform === "win32") {
 				await externalTarget?.assertAlive("after-quit");
 				await finishWindowsDesktopLifecycle(fixture, async () => {

@@ -349,7 +349,7 @@ static int launch_admitted(const wchar_t *lock, const wchar_t *host, const wchar
 
 int wmain(int argc, wchar_t **argv) {
     if (argc >= 2 && !wcscmp(argv[1], L"--quarterdeck-watch-launch"))
-        return argc == 5 ? quarterdeck_watch_launch(argv[2], argv[3], argv[4]) : 73;
+        return argc == 6 ? quarterdeck_watch_launch(argv[2], argv[3], argv[4], argv[5]) : 73;
 #ifdef QUARTERDECK_ADMISSION_TEST
     if (argc == 2 && !wcscmp(argv[1], L"--quarterdeck-test-explorer")) return quarterdeck_test_explorer();
 #endif

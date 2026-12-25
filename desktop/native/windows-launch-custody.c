@@ -183,26 +183,33 @@ static HANDLE inherited_handle(const wchar_t *value) {
     return number && end && !*end && number <= UINTPTR_MAX ? (HANDLE)(uintptr_t)number : NULL;
 }
 
-/* This entrypoint accepts only kernel capabilities, never a PID, job name, or file path.
- * The launcher may still be preparing its job, so only test for zero after its
- * exact process handle is signaled. It then cannot start or assign more work. */
-int quarterdeck_watch_launch(const wchar_t *launcher_value, const wchar_t *job_value, const wchar_t *marker_value) {
+/* Accept only inherited kernel capabilities, never a PID, job name, or file path. */
+int quarterdeck_watch_launch(const wchar_t *launcher_value, const wchar_t *job_value, const wchar_t *marker_value,
+    const wchar_t *drained_value) {
     HANDLE launcher = inherited_handle(launcher_value), job = inherited_handle(job_value), marker = inherited_handle(marker_value);
-    if (!launcher || !job || !marker || WaitForSingleObject(launcher, INFINITE) != WAIT_OBJECT_0 ||
-        !wait_for_job(job, 0)) return 73;
+    HANDLE drained = inherited_handle(drained_value);
+    if (!launcher || !job || !marker || !drained) return 73;
+    HANDLE signals[] = {drained, launcher};
+    DWORD signal = WaitForMultipleObjects(ARRAYSIZE(signals), signals, FALSE, INFINITE);
+    if (signal == WAIT_OBJECT_0) return 0; /* Primary proved drain and marked the file for deletion. */
+    if (signal != WAIT_OBJECT_0 + 1) return 73;
+    /* The exact launcher can no longer assign processes. Job accounting may
+     * retain exited processes whose handles are still open, including ours. */
+    CloseHandle(launcher);
+    if (!wait_for_job(job, 0)) return 73;
     GUID boot;
     LaunchMarker evidence;
     return boot_identifier(&boot) && read_marker(marker, &evidence) &&
         !memcmp(&evidence.boot, &boot, sizeof(boot)) && remove_marker(marker) ? 0 : 73;
 }
 
-static HANDLE start_watcher(HANDLE job, HANDLE marker) {
+static HANDLE start_watcher(HANDLE job, HANDLE marker, HANDLE drained) {
     wchar_t executable[32768], command[160];
     DWORD length = GetModuleFileNameW(NULL, executable, ARRAYSIZE(executable));
     if (!length || length >= ARRAYSIZE(executable)) return NULL;
 
     HANDLE self = GetCurrentProcess();
-    HANDLE inherited[3] = {0};
+    HANDLE inherited[4] = {0};
     HANDLE watcher = NULL;
     SIZE_T bytes = 0;
     InitializeProcThreadAttributeList(NULL, 1, 0, &bytes);
@@ -212,11 +219,12 @@ static HANDLE start_watcher(HANDLE job, HANDLE marker) {
         if (DuplicateHandle(self, self, self, &inherited[0], SYNCHRONIZE, TRUE, 0) &&
             DuplicateHandle(self, job, self, &inherited[1], JOB_OBJECT_QUERY, TRUE, 0) &&
             DuplicateHandle(self, marker, self, &inherited[2], GENERIC_READ | DELETE | READ_CONTROL, TRUE, 0) &&
+            DuplicateHandle(self, drained, self, &inherited[3], SYNCHRONIZE, TRUE, 0) &&
             UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
                 inherited, sizeof(inherited), NULL, NULL) &&
-            swprintf_s(command, ARRAYSIZE(command), L"Quarterdeck --quarterdeck-watch-launch %llx %llx %llx",
+            swprintf_s(command, ARRAYSIZE(command), L"Quarterdeck --quarterdeck-watch-launch %llx %llx %llx %llx",
                 (unsigned long long)(uintptr_t)inherited[0], (unsigned long long)(uintptr_t)inherited[1],
-                (unsigned long long)(uintptr_t)inherited[2]) > 0) {
+                (unsigned long long)(uintptr_t)inherited[2], (unsigned long long)(uintptr_t)inherited[3]) > 0) {
             STARTUPINFOEXW startup = {0};
             startup.StartupInfo.cb = sizeof(startup);
             startup.lpAttributeList = attributes;
@@ -270,6 +278,8 @@ int quarterdeck_begin_launch(const wchar_t *lock, QuarterdeckLaunchCustody *cust
     custody->job = CreateJobObjectW(NULL, job_name);
     if (!custody->job) return 0;
     if (GetLastError() == ERROR_ALREADY_EXISTS) { CloseHandle(custody->job); return 0; }
+    custody->drained = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!custody->drained) { CloseHandle(custody->job); return 0; }
 
     /* An interrupted staged write is not launch evidence: nothing can join the
      * job until the flushed file is published with a watcher holding its handle. */
@@ -282,10 +292,10 @@ int quarterdeck_begin_launch(const wchar_t *lock, QuarterdeckLaunchCustody *cust
 #ifdef QUARTERDECK_ADMISSION_TEST
         test_crash_at_publication(L"before");
 #endif
-        custody->watcher = start_watcher(custody->job, custody->marker);
+        custody->watcher = start_watcher(custody->job, custody->marker, custody->drained);
     }
-    /* The watcher waits on the launcher before checking for zero, so it cannot
-     * remove the file while we publish it or prepare to assign the bootstrap. */
+    /* The watcher cannot remove the file while we publish it or prepare to
+     * assign the bootstrap: fallback waits for our exact process to exit. */
     if (custody->watcher && publish_marker(custody->marker, path)) {
 #ifdef QUARTERDECK_ADMISSION_TEST
         test_crash_at_publication(L"after");
@@ -297,15 +307,20 @@ int quarterdeck_begin_launch(const wchar_t *lock, QuarterdeckLaunchCustody *cust
         remove_marker(custody->marker); /* no host instruction has run */
         CloseHandle(custody->marker);
     }
+    CloseHandle(custody->drained);
     CloseHandle(custody->job);
     return 0;
 }
 
 int quarterdeck_end_launch(QuarterdeckLaunchCustody *custody) {
-    /* The local monitor can still finish if the backup watcher was lost. */
-    int removed = wait_for_job(custody->job, 1) && remove_marker(custody->marker);
+    /* The launcher is still in the job; every other member must have exited.
+     * Retire the backup before reporting success or releasing shared admission.
+     * A stuck watcher still holds the delete-pending marker until it exits. */
+    int retired = wait_for_job(custody->job, 1) && remove_marker(custody->marker) &&
+        SetEvent(custody->drained) && WaitForSingleObject(custody->watcher, 2000) == WAIT_OBJECT_0;
     CloseHandle(custody->marker);
     CloseHandle(custody->job);
+    CloseHandle(custody->drained);
     CloseHandle(custody->watcher);
-    return removed;
+    return retired;
 }
