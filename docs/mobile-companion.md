@@ -86,9 +86,9 @@ This is the **real-device acceptance checklist**, not an assertion that it has p
 
 **NOT production ready.** The current `feature/mobile-companion` branch has not been deployed as a matching desktop, relay, and phone release. Live task model and thinking switching is required for full production scope and blocks release; it is not follow-up work.
 
-### Mobile feature priorities
+The user pairs a phone by QR to monitor and manage tasks across all available saved projects. The relay only forwards encrypted messages. The desktop checks each action against the active grant and current task state. Revocation or a runtime restart ends access without stopping running tasks.
 
-The phone is for monitoring work, opening the right conversation, and making a few deliberate task changes. It is not a miniature desktop workspace.
+### Mobile feature priorities
 
 | Priority | Scope |
 | --- | --- |
@@ -105,11 +105,11 @@ Validate requested values against the trusted catalog, distinguish ready from bu
 
 ### Fresh-agent working instructions
 
-Read `AGENTS.md`, this handoff and [Mobile design principles](#mobile-design-principles) first. Verify the branch and working tree before acting. Keep token use low: read targeted files, respond concisely, and do not repeat investigation already recorded here.
+Read `AGENTS.md` and the relevant sections here. For UI work, start with [Mobile design principles](#mobile-design-principles). Keep investigations and replies focused.
 
 **Use the cheapest model that can do the job reliably.** Default to Terra for routine implementation, test runs, screenshot reviews, documentation and authorized deployments. Use Sol for complex implementation, debugging or review; use higher reasoning or Astra only when the work warrants it or the user requests it. Give delegated work narrow scopes and verify the results.
 
-**Local source of truth:** Continue from local `feature/mobile-companion`. Check `git status -sb` and the branch tip before starting; the remote may not include the local candidate.
+Check `git status -sb` and the local `feature/mobile-companion` tip first; the remote may lag.
 
 Confirm authorization before committing or pushing; never force-push. Do not deploy, install, restart the desktop, disturb the relay/tunnel or use real providers without explicit permission.
 
