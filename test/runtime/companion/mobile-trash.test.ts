@@ -113,6 +113,9 @@ describe("relay-only mobile Trash", () => {
 		expect(mobileTrashCss).toContain("height:100dvh");
 		expect(mobileTrashCss).toContain("#trash-dialog:has(#trash-list-panel[hidden])");
 		expect(mobileTrashCss).toContain("min-height:44px");
+		expect(mobileTrashCss).toMatch(
+			/#trash-list \.phone-task-mark--neutral\s*\{[^}]*margin-inline-start:-4px;[^}]*margin-inline-end:4px/,
+		);
 		expect(mobileTrashDialogHtml).not.toContain('class="phone-task-card phone-task-card--list"');
 	});
 

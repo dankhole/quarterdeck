@@ -672,7 +672,9 @@ describe("mobile companion phone UI", () => {
 		expect(mobileCss).toMatch(
 			/\.phone-task-title-row\s*\{[^}]*grid-template-columns:minmax\(0,1fr\) var\(--phone-task-icon-size\)/,
 		);
-		expect(mobileCss).toMatch(/\.phone-task-title-icons\s*\{[^}]*grid-auto-rows:[^}]*height:1lh/);
+		expect(mobileCss).toMatch(
+			/\.phone-task-title-icons\s*\{[^}]*grid-auto-rows:var\(--phone-task-icon-size\); row-gap:4px;[^}]*height:1lh/,
+		);
 		expect(mobileCss).toMatch(
 			/\.phone-task-title-row:has\(\.phone-task-uncommitted\) \+ \.phone-task-meta\s*\{[^}]*padding-inline-end:/,
 		);
@@ -687,6 +689,13 @@ describe("mobile companion phone UI", () => {
 		expect(mobileCss).toMatch(
 			/\.phone-project-badge\s*\{[^}]*background:color-mix\(in srgb,var\(--phone-chrome\) 20%,transparent\)/,
 		);
+		expect(mobileCss).toMatch(
+			/\.phone-task-meta \.phone-project-badge\s*\{[^}]*gap:4px; max-width:22ch; padding:2px 0; border:0; background:transparent; font-size:12px/,
+		);
+		expect(mobileCss).toMatch(
+			/\.phone-task-meta:has\(\.phone-task-workspace\) \.phone-project-badge\s*\{[^}]*max-width:min\(22ch,46%\)/,
+		);
+		expect(mobileCss).toMatch(/\.conversation-project-name\s*\{[^}]*text-overflow:ellipsis; white-space:nowrap/);
 		expect(mobileCss).toMatch(
 			/\.phone-task-card\s*\{[^}]*--phone-task-edge:color-mix\(in srgb,var\(--phone-task-tint,var\(--phone-line\)\) 28%,var\(--phone-line\)\)/,
 		);

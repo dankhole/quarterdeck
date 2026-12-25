@@ -30,7 +30,9 @@ export const mobileInboxStylesCss = `
 .phone-task-title-row {
   display:grid; grid-template-columns:minmax(0,1fr) var(--phone-task-icon-size); column-gap:var(--phone-task-icon-gap);
 }
-.phone-task-meta .phone-project-badge { flex:0 0 auto; gap:4px; max-width:22ch; padding:2px 6px; font-size:12px }
+.phone-task-meta .phone-project-badge {
+  flex:0 0 auto; gap:4px; max-width:22ch; padding:2px 0; border:0; background:transparent; font-size:12px;
+}
 .phone-task-meta:has(.phone-task-workspace) .phone-project-badge { max-width:min(22ch,46%) }
 .phone-task-meta .phone-project-badge svg {
   width:14px; height:14px; color:color-mix(in srgb,var(--phone-task-tint,var(--phone-muted)) 68%,#e0e8ef);
@@ -38,7 +40,7 @@ export const mobileInboxStylesCss = `
 .conversation-project-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 /* Keep the status centered on the first title line. The second icon must not grow the title group. */
 .phone-task-title-icons {
-  align-self:start; display:grid; grid-auto-rows:var(--phone-task-icon-size); row-gap:2px;
+  align-self:start; display:grid; grid-auto-rows:var(--phone-task-icon-size); row-gap:4px;
   line-height:1.4; height:1lh; padding-block-start:calc((1lh - var(--phone-task-icon-size)) / 2);
 }
 /* Only a stacked FileDiff can reach the metadata row when the title occupies one line. */

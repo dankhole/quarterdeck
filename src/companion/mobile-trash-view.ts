@@ -64,6 +64,7 @@ export const mobileTrashCss = `
 }
 #trash-list .phone-task-card { column-gap:8px }
 #trash-content .phone-task-mark--neutral { width:16px }
+#trash-list .phone-task-mark--neutral { margin-inline-start:-4px; margin-inline-end:4px }
 #trash-list button { flex:none; padding-inline:6px; margin-right:-6px; color:var(--phone-accent); white-space:nowrap }
 #trash-empty { padding:16px 0 }
 #trash-dialog:has(#trash-list-panel[hidden]) {
