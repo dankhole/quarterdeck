@@ -36,7 +36,8 @@ const CARD_LIST_OPTIONS = [
 	{
 		id: "showNewResultNotifications",
 		label: "Show new-result notifications",
-		description: "Show an eye for unseen results on task cards and count them in Projects when status icons are on.",
+		description:
+			"Show an eye for unread results on task cards. In the default style, Projects shows the total ready for review in green if any are unread.",
 	},
 	{
 		id: "keepSeenTaskReviewIcon",

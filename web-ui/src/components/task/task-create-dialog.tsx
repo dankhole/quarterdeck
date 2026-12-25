@@ -392,7 +392,7 @@ export function TaskCreateDialog({
 										</label>
 										{useWorktree && createFeatureBranch ? (
 											<div className="flex w-[252px] max-w-full items-center gap-1.5">
-												<label className="flex h-[22px] min-w-0 flex-1 items-center gap-1.5 rounded-md border border-border bg-field px-2 text-text-secondary focus-within:border-border-focus focus-within:ring-1 focus-within:ring-border-focus">
+												<label className="flex h-[30px] min-w-0 flex-1 items-center gap-1.5 rounded-md border border-border bg-field px-2 text-text-secondary focus-within:border-border-focus focus-within:ring-1 focus-within:ring-border-focus">
 													<GitBranch size={12} aria-hidden className="shrink-0" />
 													<span className="sr-only">Feature branch name</span>
 													<input
@@ -415,7 +415,7 @@ export function TaskCreateDialog({
 															? "Install Codex or configure an LLM gateway to generate branch names"
 															: "Generate branch name from prompt"
 													}
-													className="grid size-[25px] shrink-0 cursor-pointer place-items-center rounded-md border border-border-bright bg-field text-text-secondary hover:bg-surface-3 hover:text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus disabled:cursor-default disabled:opacity-40"
+													className="grid size-[30px] shrink-0 cursor-pointer place-items-center rounded-md border border-border-bright bg-field text-text-secondary hover:bg-surface-3 hover:text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus disabled:cursor-default disabled:opacity-40"
 												>
 													{isGeneratingBranchName ? <Spinner size={12} /> : <Sparkles size={12} />}
 												</button>

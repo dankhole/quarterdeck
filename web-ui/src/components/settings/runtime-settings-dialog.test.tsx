@@ -307,6 +307,11 @@ describe("RuntimeSettingsDialog", () => {
 				await act(async () => toggle?.click());
 				expect(toggle?.getAttribute("aria-checked")).toBe(String(!defaultChecked));
 			}
+			const notificationToggle = findSwitchByLabel(group!, "Show new-result notifications");
+			const notificationHelp = document.getElementById(notificationToggle?.getAttribute("aria-describedby") ?? "");
+			expect(notificationHelp?.textContent).toBe(
+				"Show an eye for unread results on task cards. In the default style, Projects shows the total ready for review in green if any are unread.",
+			);
 			const sidebarTint = findSwitchByLabel(group!, "Tint sidebar cards");
 			const taskTint = findSwitchByLabel(group!, "Tint cards by task");
 			expect(taskTint?.parentElement?.nextElementSibling).toBe(sidebarTint?.parentElement);

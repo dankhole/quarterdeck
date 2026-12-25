@@ -76,8 +76,18 @@ describe("remote companion settings", () => {
 		reactGlobal.IS_REACT_ACT_ENVIRONMENT = previous;
 		vi.useRealTimers();
 	});
-	async function render() {
-		await act(async () => root.render(<RemoteCompanionSection />));
+	async function render(inSettingsPage = false) {
+		await act(async () =>
+			root.render(
+				inSettingsPage ? (
+					<div className="settings-content">
+						<RemoteCompanionSection />
+					</div>
+				) : (
+					<RemoteCompanionSection />
+				),
+			),
+		);
 	}
 	function findButton(text: string) {
 		return Array.from(container.querySelectorAll("button")).find((button) => button.textContent === text);
@@ -184,6 +194,8 @@ describe("remote companion settings", () => {
 		expect(container.textContent?.match(/expires in 2 minutes/gi)).toHaveLength(1);
 		expect(container.textContent).toContain("Keep it and the pairing link private");
 		expect(container.querySelector("svg title")?.textContent).toBe("Phone pairing QR code");
+		expect(container.querySelector("svg")?.getAttribute("width")).toBe("256");
+		expect(container.querySelector("svg")?.getAttribute("height")).toBe("256");
 		expect(container.querySelector("img")).toBeNull();
 		expect(container.innerHTML).not.toContain(url);
 		expect(methods.copy).not.toHaveBeenCalled();
@@ -193,6 +205,48 @@ describe("remote companion settings", () => {
 		await act(async () => vi.advanceTimersByTime(120000));
 		expect(container.querySelector("svg title")).toBeNull();
 		expect(button("Pair phone").disabled).toBe(false);
+	});
+
+	it("reveals only the newly requested pairing card in Settings without stealing focus or jumping on refresh", async () => {
+		methods.status.mockResolvedValue(relay);
+		const rect = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+			if (this.matches(".settings-content")) return { bottom: 600 } as DOMRect;
+			if (this.matches('[aria-labelledby="companion-pairing-heading"]')) return { bottom: 642 } as DOMRect;
+			return { bottom: 0 } as DOMRect;
+		});
+		try {
+			await render(true);
+			const page = container.querySelector<HTMLElement>(".settings-content")!;
+			const refreshButton = button("Refresh status");
+			refreshButton.focus();
+			await click("Pair phone");
+			expect(page.scrollTop).toBe(50);
+			expect(document.activeElement).toBe(refreshButton);
+			page.scrollTop = 12;
+			await click("Refresh status");
+			expect(page.scrollTop).toBe(12);
+			await click("New code");
+			expect(page.scrollTop).toBe(12);
+			expect(methods.pair).toHaveBeenCalledTimes(2);
+		} finally {
+			rect.mockRestore();
+		}
+	});
+
+	it("does not scroll when the requested card is already fully visible", async () => {
+		methods.status.mockResolvedValue(relay);
+		const rect = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+			if (this.matches(".settings-content")) return { bottom: 600 } as DOMRect;
+			if (this.matches('[aria-labelledby="companion-pairing-heading"]')) return { bottom: 550 } as DOMRect;
+			return { bottom: 0 } as DOMRect;
+		});
+		try {
+			await render(true);
+			await click("Pair phone");
+			expect(container.querySelector<HTMLElement>(".settings-content")?.scrollTop).toBe(0);
+		} finally {
+			rect.mockRestore();
+		}
 	});
 
 	it("discards delayed clipboard feedback when Off supersedes the invitation", async () => {

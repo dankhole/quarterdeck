@@ -581,6 +581,10 @@ describe("TaskCreateDialog", () => {
 		expect(branch?.value).toBe("quarterdeck/checkout-retry");
 		expect(branch?.title).toBe(branch?.value);
 		expect(branch?.classList.contains("font-mono")).toBe(true);
+		expect(branch?.closest("label")?.classList.contains("h-[30px]")).toBe(true);
+		expect(
+			container.querySelector('[aria-label="Generate branch name from prompt"]')?.classList.contains("size-[30px]"),
+		).toBe(true);
 		expect(branch?.closest("label")?.parentElement).toBe(toggle.parentElement?.nextElementSibling);
 		await act(async () => {
 			if (!branch) throw new Error("Missing branch name input");

@@ -25,8 +25,20 @@ export function RemoteCompanionSection() {
 	const { status, ticket, feedback, copyLink, isError, locked, preferenceLocked, loading, act, refresh } =
 		useRemoteCompanion();
 	const pairingHeading = useRef<HTMLHeadingElement>(null);
+	const pairingCard = useRef<HTMLElement>(null);
+	const scrollOnInvitation = useRef(false);
 	useLayoutEffect(() => {
-		if (ticket && document.activeElement === document.body) pairingHeading.current?.focus();
+		if (!ticket || !scrollOnInvitation.current) return;
+		scrollOnInvitation.current = false;
+		// The Settings page scrolls independently of the dialog footer. Reveal only
+		// the newly requested card, without scrolling the window or moving focus.
+		const card = pairingCard.current;
+		const page = card?.closest<HTMLElement>(".settings-content");
+		if (card && page) {
+			const overflow = card.getBoundingClientRect().bottom - page.getBoundingClientRect().bottom + 8;
+			if (overflow > 0) page.scrollTop += overflow;
+		}
+		if (document.activeElement === document.body) pairingHeading.current?.focus({ preventScroll: true });
 	}, [ticket]);
 	return (
 		<div className="@container space-y-5 text-sm text-text-primary">
@@ -93,7 +105,10 @@ export function RemoteCompanionSection() {
 							variant="primary"
 							size="dialog"
 							disabled={locked || !status.relayAvailable}
-							onClick={() => void act("pair")}
+							onClick={() => {
+								scrollOnInvitation.current = true;
+								void act("pair");
+							}}
 						>
 							{status.pairingRoomUnavailable
 								? "Retry pairing"
@@ -110,6 +125,7 @@ export function RemoteCompanionSection() {
 			{ticket && (
 				<section
 					aria-labelledby="companion-pairing-heading"
+					ref={pairingCard}
 					className="grid items-center gap-x-8 gap-y-4 rounded-xl bg-surface-2 p-4 @min-[36rem]:grid-cols-[minmax(0,1fr)_auto] @min-[36rem]:p-6"
 				>
 					<div className="space-y-2 @min-[36rem]:self-end">
