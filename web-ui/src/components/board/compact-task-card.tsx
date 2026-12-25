@@ -1,8 +1,8 @@
 import { resolveTaskCardColor } from "@runtime-contract";
-import { Folder } from "lucide-react";
 import { type CSSProperties, type MouseEventHandler, type ReactNode, useId } from "react";
 import { ClassicTaskCardChips } from "@/components/board/classic-task-card-chips";
 import { TaskCardIndicators, useTaskCardIndicatorLayout } from "@/components/board/task-card-status";
+import { ProjectIdentity, type ProjectIdentityValue } from "@/components/shared/project-identity";
 import { cn } from "@/components/ui/cn";
 import { useCardListDisplay } from "@/theme/card-list-display";
 import { useClassicStyle } from "@/theme/classic-style";
@@ -15,7 +15,7 @@ export interface CompactTaskCardProps {
 	agentLabel: string;
 	agentTooltip?: string;
 	sharedLabel?: string | null;
-	projectLabel?: string;
+	project?: ProjectIdentityValue;
 	tintIdentity?: { id: string; colorIndex?: number };
 	selected?: boolean;
 	pinned?: boolean;
@@ -43,7 +43,7 @@ export function CompactTaskCard({
 	agentLabel,
 	agentTooltip,
 	sharedLabel,
-	projectLabel,
+	project,
 	tintIdentity,
 	selected,
 	pinned,
@@ -84,7 +84,7 @@ export function CompactTaskCard({
 	});
 	const visibleFooterIndicators = Boolean(pinned || restart || (!stacked && (visibleStatus || dirtyIndicator)));
 	const hasActions = Boolean(actions);
-	const hasMetadata = Boolean(projectLabel || sharedLabel || meta || visibleAgent || status === "starting");
+	const hasMetadata = Boolean(project || sharedLabel || meta || visibleAgent || status === "starting");
 	// Keep interactive controls outside the task button, and the stack outside the clipped metadata.
 	const separateCluster = stacked || hasActions || Boolean(onClick && (restart || (pinned && onUnpin)));
 	const surfaceStyle = embedded || classic ? undefined : taskCardStyle;
@@ -103,15 +103,7 @@ export function CompactTaskCard({
 			placement={classic ? "header" : "footer"}
 		/>
 	);
-	const project = projectLabel && (
-		<span
-			className="kb-card-meta flex min-w-0 flex-1 items-center gap-[5px] text-xs font-medium"
-			title={projectLabel}
-		>
-			<Folder size={12} aria-hidden="true" className="shrink-0 text-card-icon" />
-			<span className="truncate">{projectLabel}</span>
-		</span>
-	);
+	const projectMetadata = project && <ProjectIdentity project={project} />;
 	const attention = !inTrash && (status === "needs_input" || status === "failed") ? status : undefined;
 	const startingStatus = status === "starting" && (
 		<span role="status" className="shrink-0">
@@ -145,7 +137,7 @@ export function CompactTaskCard({
 							type="button"
 							className="kb-compact-task-trigger flex min-h-6 min-w-0 flex-1 items-center rounded-sm text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus"
 							aria-current={selected || undefined}
-							aria-describedby={project || meta ? metadataId : undefined}
+							aria-describedby={projectMetadata || meta ? metadataId : undefined}
 							title={statusLabel}
 							onClick={onClick}
 							onDoubleClick={onDoubleClick}
@@ -169,9 +161,9 @@ export function CompactTaskCard({
 					agent={visibleAgent ? { label: visibleAgent, tooltip: agentTooltip } : null}
 					sharedLabel={sharedLabel}
 				/>
-				{(project || meta || startingStatus) && (
+				{(projectMetadata || meta || startingStatus) && (
 					<div id={metadataId} className="kb-classic-sidebar-meta flex min-w-0 items-center gap-2">
-						{project}
+						{projectMetadata}
 						{startingStatus}
 						{meta}
 					</div>
@@ -203,12 +195,12 @@ export function CompactTaskCard({
 					!hasMetadata && (!visibleStatus || separateCluster) && "sr-only",
 				)}
 			>
-				{project}
+				{projectMetadata}
 				{sharedLabel && (
 					<span
 						className={cn(
 							"kb-card-shared hidden shrink-0 items-center rounded-sm border border-current/20 px-1 leading-4",
-							projectLabel ? "@[112px]/task-meta:inline-flex" : "@[76px]/task-meta:inline-flex",
+							project ? "@[112px]/task-meta:inline-flex" : "@[76px]/task-meta:inline-flex",
 						)}
 						title={sharedLabel}
 					>

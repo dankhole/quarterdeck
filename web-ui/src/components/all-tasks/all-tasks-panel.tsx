@@ -98,7 +98,7 @@ function AllTasksCard({
 				title={entry.title}
 				status={entry.visual}
 				statusLabel={entry.statusLabel}
-				projectLabel={entry.projectName}
+				project={{ id: entry.projectId, name: entry.projectName }}
 				tintIdentity={{ id: entry.taskId, colorIndex: entry.colorIndex }}
 				agentLabel={entry.agentId ? getTaskAgentShortLabel(entry.agentId) : ""}
 				sharedLabel={shared ? "Shared project folder (not isolated)" : undefined}
@@ -215,7 +215,7 @@ export function AllTasksPanel({ onOpenEntry, onRestartEntry, onCreateTask }: All
 														title={entry.title}
 														status={entry.visual}
 														statusLabel={entry.statusLabel}
-														projectLabel={entry.projectName}
+														project={{ id: entry.projectId, name: entry.projectName }}
 														tintIdentity={{ id: entry.taskId, colorIndex: entry.colorIndex }}
 														agentLabel={entry.agentId ? getTaskAgentShortLabel(entry.agentId) : ""}
 														sharedLabel={

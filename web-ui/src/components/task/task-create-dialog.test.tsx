@@ -585,7 +585,12 @@ describe("TaskCreateDialog", () => {
 		expect(
 			container.querySelector('[aria-label="Generate branch name from prompt"]')?.classList.contains("size-[30px]"),
 		).toBe(true);
-		expect(branch?.closest("label")?.parentElement).toBe(toggle.parentElement?.nextElementSibling);
+		const branchGroup = branch?.closest("label")?.parentElement;
+		expect(branchGroup).toBe(toggle.parentElement?.nextElementSibling);
+		expect(branchGroup?.classList.contains("flex-1")).toBe(true);
+		expect(branchGroup?.classList.contains("basis-[252px]")).toBe(true);
+		expect(branchGroup?.classList.contains("shrink-0")).toBe(true);
+		expect(branchGroup?.classList.contains("w-[252px]")).toBe(false);
 		await act(async () => {
 			if (!branch) throw new Error("Missing branch name input");
 			Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(branch, "feature/edited");

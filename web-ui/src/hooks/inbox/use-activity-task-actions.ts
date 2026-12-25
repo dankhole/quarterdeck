@@ -37,7 +37,7 @@ async function prepareBackgroundTrash(entry: AllTasksEntry) {
 	return {
 		warning: {
 			...buildTrashWarningViewModel(card, changes?.files.length ?? 0, null),
-			projectName: entry.projectName,
+			project: { id: entry.projectId, name: entry.projectName },
 		},
 		command: { kind: "trash" as const, taskId: card.id, taskCreatedAt: card.createdAt, sourceColumnId },
 		backgroundTrash: { projectId: entry.projectId, revision },

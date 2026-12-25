@@ -50,7 +50,7 @@ describe("CompactTaskCard", () => {
 			expect(open).toHaveBeenCalledOnce();
 			for (const details of [
 				{ meta: <span>main</span> },
-				{ projectLabel: "Project" },
+				{ project: { id: "project-id", name: "Project" } },
 				{ sharedLabel: "Shared project folder" },
 			]) {
 				act(() =>
@@ -160,7 +160,7 @@ describe("CompactTaskCard", () => {
 			<CompactTaskCard
 				title={title}
 				status="failed"
-				projectLabel={project}
+				project={{ id: "integrations", name: project }}
 				agentLabel="Pi"
 				selected
 				onClick={vi.fn()}
@@ -183,6 +183,10 @@ describe("CompactTaskCard", () => {
 		const projectLabel = second?.querySelector(`[title="${project}"]`);
 		expect(projectLabel?.textContent).toBe(project);
 		expect(projectLabel?.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+		expect(projectLabel?.querySelector("svg")?.classList.contains("lucide-folder-kanban")).toBe(true);
+		expect((projectLabel as HTMLElement).style.getPropertyValue("--project-identity-color")).toBe(
+			resolveTaskCardColor("integrations"),
+		);
 		expect(second?.textContent).not.toContain("Pi");
 	});
 
@@ -194,7 +198,7 @@ describe("CompactTaskCard", () => {
 					title="Pending reply"
 					status="running"
 					agentLabel="Pi"
-					projectLabel="Tools"
+					project={{ id: "tools", name: "Tools" }}
 					pinned
 					dirtyIndicator={<UncommittedChangesIndicator changedFiles={3} />}
 					restart={<button type="button" aria-label="Restart" />}

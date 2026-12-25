@@ -1,5 +1,6 @@
 import { Trash2 } from "lucide-react";
 import type { ReactElement } from "react";
+import type { ProjectIdentityValue } from "@/components/shared/project-identity";
 import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
 import { AlertDialogDescription } from "@/components/ui/dialog";
 import type { RuntimeTaskRepositoryInfoResponse } from "@/runtime/types";
@@ -7,7 +8,7 @@ import { formatPathForDisplay } from "@/utils/path-display";
 
 export interface TaskTrashWarningViewModel {
 	taskTitle: string;
-	projectName?: string;
+	project?: ProjectIdentityValue;
 	fileCount: number;
 	worktreeInfo: RuntimeTaskRepositoryInfoResponse | null;
 	isNonIsolated: boolean;
@@ -30,7 +31,8 @@ export function TaskTrashWarningDialog({
 	return (
 		<ConfirmationDialog
 			open={open}
-			title={warning?.projectName ? `${title} in ${warning.projectName}?` : `${title}?`}
+			title={`${title}?`}
+			project={warning?.project}
 			warning
 			confirmLabel="Move to Trash"
 			confirmIcon={<Trash2 size={13} aria-hidden />}

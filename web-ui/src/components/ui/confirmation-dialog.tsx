@@ -2,6 +2,7 @@ import { TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useRef } from "react";
 
+import { ProjectIdentity, type ProjectIdentityValue } from "@/components/shared/project-identity";
 import { Button, type ButtonVariant } from "@/components/ui/button";
 import {
 	AlertDialog,
@@ -17,6 +18,8 @@ import { Spinner } from "@/components/ui/spinner";
 interface ConfirmationDialogProps {
 	open: boolean;
 	title: string;
+	/** Optional project scope, displayed beside the action title. */
+	project?: ProjectIdentityValue;
 	children: ReactNode;
 	confirmLabel: string;
 	maxWidth?: string;
@@ -41,6 +44,7 @@ interface ConfirmationDialogProps {
 export function ConfirmationDialog({
 	open,
 	title,
+	project,
 	children,
 	confirmLabel,
 	maxWidth,
@@ -83,7 +87,14 @@ export function ConfirmationDialog({
 		>
 			<AlertDialogHeader className="flex items-center gap-2.5">
 				{warning ? <TriangleAlert aria-hidden size={13} className="shrink-0 text-status-orange" /> : null}
-				<AlertDialogTitle title={title}>{title}</AlertDialogTitle>
+				<AlertDialogTitle
+					title={title}
+					aria-label={project ? `${title} — ${project.name}` : undefined}
+					className={project ? "min-w-0 flex-1" : undefined}
+				>
+					{title}
+				</AlertDialogTitle>
+				{project && <ProjectIdentity project={project} variant="badge" />}
 			</AlertDialogHeader>
 			<AlertDialogBody>{children}</AlertDialogBody>
 			<AlertDialogFooter>

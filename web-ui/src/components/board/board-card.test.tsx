@@ -325,7 +325,7 @@ describe("BoardCard", () => {
 								title="Investigate an unusually long title that needs a second line"
 								status="failed"
 								agentLabel="Pi"
-								projectLabel="International Integrations"
+								project={{ id: "international-integrations", name: "International Integrations" }}
 								pinned
 								onUnpin={vi.fn()}
 								unreadReview

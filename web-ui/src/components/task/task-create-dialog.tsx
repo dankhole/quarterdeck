@@ -391,7 +391,7 @@ export function TaskCreateDialog({
 											Create feature branch
 										</label>
 										{useWorktree && createFeatureBranch ? (
-											<div className="flex w-[252px] max-w-full items-center gap-1.5">
+											<div className="flex max-w-full flex-1 shrink-0 basis-[252px] items-center gap-1.5">
 												<label className="flex h-[30px] min-w-0 flex-1 items-center gap-1.5 rounded-md border border-border bg-field px-2 text-text-secondary focus-within:border-border-focus focus-within:ring-1 focus-within:ring-border-focus">
 													<GitBranch size={12} aria-hidden className="shrink-0" />
 													<span className="sr-only">Feature branch name</span>

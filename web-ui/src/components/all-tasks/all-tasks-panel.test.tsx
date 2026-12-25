@@ -226,6 +226,12 @@ describe("AllTasksPanel", () => {
 			expect(row.getAttribute("data-all-tasks-key")).toBe('["other","launching"]');
 			expect(row.closest("ul")?.getAttribute("aria-label")).toBe("In progress tasks");
 			expect(row.textContent).toContain("Launch this new task");
+			const startingProject = row.querySelector<HTMLElement>(".kb-project-identity");
+			expect(startingProject?.title).toBe("Other");
+			expect(startingProject?.style.getPropertyValue("--project-identity-color")).toBe(
+				resolveTaskCardColor(otherProjectId),
+			);
+			expect(startingProject?.querySelector(".lucide-folder-kanban")).not.toBeNull();
 			expect(row.querySelector('[role="status"]')?.textContent).toBe("Starting…");
 			expect(row.querySelector('button, a, input, [role="button"], [tabindex], [data-attention]')).toBeNull();
 			act(() => {
@@ -325,6 +331,9 @@ describe("AllTasksPanel", () => {
 		act(() => style.set(false));
 		expect(row.querySelector(".kb-classic-sidebar-card")).toBeNull();
 		expect(row.querySelector(".kb-card-meta")?.textContent).toContain("Other");
+		expect(
+			row.querySelector<HTMLElement>(".kb-project-identity")?.style.getPropertyValue("--project-identity-color"),
+		).toBe(resolveTaskCardColor(otherProjectId));
 	});
 
 	it.for([true, false])(
@@ -374,7 +383,12 @@ describe("AllTasksPanel", () => {
 			commands: [{ kind: "patch_task", taskId: card.id, pinned: true, updatedAt: expect.any(Number) }],
 		});
 		await act(async () => trash.click());
-		expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("Trash task in Other?");
+		const dialog = document.querySelector<HTMLElement>('[role="alertdialog"]')!;
+		expect(dialog.querySelector("h2")?.textContent).toBe("Trash task?");
+		expect(dialog.querySelector<HTMLElement>(".kb-project-identity")?.title).toBe("Other");
+		expect(
+			dialog.querySelector<HTMLElement>(".kb-project-identity")?.style.getPropertyValue("--project-identity-color"),
+		).toBe(resolveTaskCardColor(otherProjectId));
 		await act(async () => findButton(document.body, "Cancel").click());
 		expect(actions.executeTaskLifecycle).not.toHaveBeenCalled();
 		await act(async () => trash.click());

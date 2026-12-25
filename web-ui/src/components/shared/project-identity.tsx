@@ -1,0 +1,35 @@
+import { resolveTaskCardColor } from "@runtime-contract";
+import { FolderKanban } from "lucide-react";
+import type { CSSProperties, ReactElement } from "react";
+import { cn } from "@/components/ui/cn";
+
+export interface ProjectIdentityValue {
+	id: string;
+	name: string;
+}
+
+/** Project identity shared by compact card metadata and scoped dialog headers. */
+export function ProjectIdentity({
+	project,
+	variant = "inline",
+}: {
+	project: ProjectIdentityValue;
+	variant?: "inline" | "badge";
+}): ReactElement {
+	const color = { "--project-identity-color": resolveTaskCardColor(project.id) } as CSSProperties;
+	return (
+		<span
+			className={cn(
+				"kb-project-identity flex min-w-0 items-center gap-[5px] text-xs font-medium",
+				variant === "inline"
+					? "kb-card-meta flex-1"
+					: "max-w-[48%] shrink-0 rounded-md border border-[color:color-mix(in_srgb,var(--project-identity-color)_45%,transparent)] bg-[color:color-mix(in_srgb,var(--project-identity-color)_18%,var(--color-dialog-chrome))] px-2 py-1 text-text-primary",
+			)}
+			style={color}
+			title={project.name}
+		>
+			<FolderKanban size={12} aria-hidden="true" className="shrink-0 text-[color:var(--project-identity-color)]" />
+			<span className="min-w-0 truncate">{project.name}</span>
+		</span>
+	);
+}

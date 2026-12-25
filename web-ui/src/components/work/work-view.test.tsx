@@ -271,10 +271,16 @@ describe("Work item controls", () => {
 		expect(container.querySelector('select[aria-label="Work profile"] option:checked')?.textContent).toBe(
 			secondary.name,
 		);
-		expect(container.querySelector('[role="status"]')?.textContent).toContain("Profile paused.");
-		expect(container.querySelector('[role="status"]')?.textContent).toContain(
-			"You can still organize items and link tasks.",
-		);
+		const header = container.querySelector("header")!;
+		const headingGroup = header.querySelector("h1")!.parentElement!;
+		const notice = header.querySelector('[role="status"]')!;
+		expect(headingGroup.className).not.toContain("basis-full");
+		expect(headingGroup.className).toContain("@min-[850px]:flex-none");
+		expect(notice.className).toContain("basis-full");
+		expect(notice.className).toContain("@min-[850px]:flex-1");
+		expect(notice.className).toContain("@min-[850px]:basis-72");
+		expect(notice.textContent).toContain("Profile paused.");
+		expect(notice.textContent).toContain("You can still organize items and link tasks.");
 		expect(findButton("Refresh")).toBeUndefined();
 		expect(container.querySelector('[aria-label="AI notes"]')).toBeNull();
 		expect(findButton("Start task")?.disabled).toBe(true);

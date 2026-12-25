@@ -44,6 +44,10 @@ When the current branch exactly matches the task base, the top bar shows the bra
 
 Every open side panel starts with the same searchable project switcher. It shows the current display name and delegates selection to project navigation by ID. Selecting a project in the switcher or Projects list opens its Board with Projects alongside, even when reselecting the active project. This does not filter Activity or change task-specific navigation. Activity, Projects and Tasks place the full-width 44px **Create task** button below it, outside the scroll area. Commit has the switcher but no create button.
 
+### Shared project identity
+
+A renderer that shows the same static project identity on more than one surface owns one reusable project-identity element. Pass that element the represented project ID; do not derive its tint or label from the active project or task, duplicate its markup, or add caller-specific styling. Task-card metadata stays transparent and inline. When project identity shares a confirmation heading, render it as a visible backed badge flush right, separated from the heading by the row's one flexible gap and aligned with the content edge; keep the confirmation action and title visible, and expose the full project name accessibly. Preserve Classic and native platform selectors when sharing these styles.
+
 ### macOS workspace header
 
 By default in the macOS desktop workspace, the first 46px form a single header. The section above the rail and open side panel matches the panel background and keeps its divider from the work area’s Top Bar. The project switcher sits beside the native window controls. The rail and sidebar body start just below it. With only the rail visible, the shared Top Bar (also used by task detail, Files, and Git) reserves the remaining space for the window controls. Native full screen removes their inset.
