@@ -112,7 +112,7 @@ describe("shouldResumeSessionOnStartup", () => {
 		expect(shouldResumeSessionOnStartup(summary)).toBe(false);
 	});
 
-	it("preserves processless completed awaiting-review hook sessions", () => {
+	it("reopens processless completed Review when it has an exact saved conversation", () => {
 		const summary = createTestTaskSessionSummary({
 			state: "awaiting_review",
 			reviewReason: "hook",
@@ -120,14 +120,14 @@ describe("shouldResumeSessionOnStartup", () => {
 			resumeSessionId: "session-id",
 		});
 
-		expect(shouldResumeSessionOnStartup(summary)).toBe(false);
+		expect(shouldResumeSessionOnStartup(summary)).toBe(true);
 	});
 
-	it("preserves deliberately stopped awaiting-review sessions", () => {
+	it("leaves a processless interrupted session without a shutdown handoff stopped", () => {
 		const summary = createTestTaskSessionSummary({
 			state: "awaiting_review",
 			reviewReason: "interrupted",
-			pid: 12345,
+			pid: null,
 			resumeSessionId: "session-id",
 		});
 

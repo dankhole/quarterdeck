@@ -36,6 +36,35 @@ function fixture(overrides: Partial<DesktopQuitOptions> = {}) {
 }
 
 describe("native quit and runtime restart lease", () => {
+	it.each([
+		{ method: "get-quit-summary", owned: true, liveProcessCount: 3, pendingLaunches: false },
+		{ method: "get-quit-summary", owned: true, liveProcessCount: 0, pendingLaunches: true },
+		null,
+	] as const)(
+		"seals drafts and shuts down on normal Quit without consulting the session summary (%j)",
+		async (summary) => {
+			const { owner, options } = fixture({
+				getSummary: vi.fn(async () => summary),
+				confirmSessions: vi.fn(async () => false),
+			});
+			expect(await owner.request("quit")).toEqual({ kind: "clean" });
+			expect(options.preflight).toHaveBeenNthCalledWith(1, "quit");
+			expect(options.preflight).toHaveBeenNthCalledWith(2, "quit", true);
+			expect(options.getSummary).not.toHaveBeenCalled();
+			expect(options.confirmSessions).not.toHaveBeenCalled();
+			expect(options.stop).toHaveBeenCalledOnce();
+		},
+	);
+	it.each(["restart", "update"] as const)("honors a live-session veto for explicit %s", async (reason) => {
+		const confirmSessions = vi.fn<DesktopQuitOptions["confirmSessions"]>(async () => false);
+		const { owner, options } = fixture({ confirmSessions });
+		expect(await owner.request(reason)).toEqual({ kind: "cancelled" });
+		expect(confirmSessions).toHaveBeenCalledExactlyOnceWith(
+			{ method: "get-quit-summary", owned: true, liveProcessCount: 3, pendingLaunches: false },
+			reason,
+		);
+		expect(options.stop).not.toHaveBeenCalled();
+	});
 	it("offers explicit Force Quit for a live helper only after persistence settles", async () => {
 		let settled = false;
 		const { owner, options } = fixture({
@@ -246,10 +275,10 @@ describe("native quit and runtime restart lease", () => {
 				return true;
 			},
 		});
-		expect(await owner.request("quit")).toEqual({ kind: "cancelled" });
+		expect(await owner.request("restart")).toEqual({ kind: "cancelled" });
 		expect(options.stop).not.toHaveBeenCalled();
 	});
-	it("requires a fresh sealed draft check after Quit Anyway confirmation", async () => {
+	it("requires a fresh sealed draft check after Force Quit confirmation", async () => {
 		let dirty = false;
 		const { owner, options } = fixture({
 			cleanupState: () => "unconfirmed",
@@ -269,7 +298,7 @@ describe("native quit and runtime restart lease", () => {
 		expect(await restart.owner.request("restart")).toEqual({ kind: "cancelled" });
 		expect(restart.options.confirmUnconfirmedExit).not.toHaveBeenCalled();
 	});
-	it("does not interrupt an attached CLI owner's sessions", async () => {
+	it("does not ask to stop sessions when restarting an attached desktop runtime", async () => {
 		const { owner, options } = fixture({
 			getSummary: async () => ({
 				method: "get-quit-summary",
@@ -278,7 +307,7 @@ describe("native quit and runtime restart lease", () => {
 				pendingLaunches: false,
 			}),
 		});
-		expect(await owner.request("quit")).toEqual({ kind: "clean" });
+		expect(await owner.request("restart")).toEqual({ kind: "clean" });
 		expect(options.confirmSessions).not.toHaveBeenCalled();
 	});
 	it("cannot restart after the renderer seal expired during shutdown", async () => {
