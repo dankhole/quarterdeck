@@ -182,6 +182,30 @@ describe("BoardCard", () => {
 		expect(onClick).toHaveBeenCalledExactlyOnceWith(card.id);
 	});
 
+	it("applies the live card finish to Board, Tasks and Trash but leaves Classic alone", async ({ onTestFinished }) => {
+		const classic = installTestClassicStyle(false);
+		onTestFinished(classic.dispose);
+		await act(async () => {
+			root.render(
+				<Providers>
+					<BoardCard card={createCard({ id: "rich" })} columnId="in_progress" layout="board" />
+					<BoardCard card={createCard({ id: "compact" })} columnId="review" layout="sidebar" />
+					<BoardCard card={createCard({ id: "trash" })} columnId="trash" layout="board" />
+				</Providers>,
+			);
+		});
+		for (const finish of ["standard", "wash", "cast", "dock"] as const) {
+			await act(async () => setCardListDisplay("taskCardStyle", finish));
+			expect(container.querySelectorAll(`[data-task-card-style="${finish}"]`)).toHaveLength(3);
+			expect(container.querySelectorAll("[data-task-card-status-stack]")).toHaveLength(
+				finish === "standard" ? 0 : 2,
+			);
+		}
+		await act(async () => classic.set(true));
+		expect(container.querySelector("[data-task-card-style], [data-task-card-status-stack]")).toBeNull();
+		expect(container.querySelectorAll(".kb-classic-card-header")).toHaveLength(2);
+	});
+
 	it.each([true, false])("selects cards with the accent ring without replacing their tint (rich=%s)", async (rich) => {
 		const style = document.createElement("style");
 		const moduleUrl = import.meta.url;
@@ -1232,11 +1256,12 @@ describe("BoardCard", () => {
 			expect(meta?.querySelector(".kb-card-additions")?.textContent).toBe("+11");
 			expect(meta?.querySelector(".text-readable-status-red")?.textContent).toBe("−4");
 			const cluster = footer?.querySelector("[data-task-card-indicators]");
-			expect(Array.from(cluster?.children ?? [], (item) => item.getAttribute("data-task-card-indicator"))).toEqual([
-				"uncommitted",
-				"pin",
+			const stack = cluster?.querySelector("[data-task-card-status-stack]");
+			expect(Array.from(stack?.children ?? [], (item) => item.getAttribute("data-task-card-indicator"))).toEqual([
 				"status",
+				"uncommitted",
 			]);
+			expect(cluster?.querySelector(':scope > [data-task-card-indicator="pin"]')).not.toBeNull();
 			expect(meta?.querySelector('[aria-label="Uncommitted changes"]')).toBeNull();
 			expect(container.querySelector('[data-board-card-header] [data-task-card-indicator="pin"]')).toBeNull();
 			const unpin = cluster?.querySelector<HTMLButtonElement>('button[aria-label="Unpin task"]');

@@ -97,8 +97,15 @@ export const BoardCard = memo(function BoardCard({
 		sessionSummary,
 		onRestartSession: readOnly ? undefined : onRestartSession,
 	});
-	const { showAgent, showLineCounts, showStatusIcons, showNewResultNotifications, tintCardsByTask, tintSidebarCards } =
-		useCardListDisplay();
+	const {
+		showAgent,
+		showLineCounts,
+		showStatusIcons,
+		showNewResultNotifications,
+		taskCardStyle,
+		tintCardsByTask,
+		tintSidebarCards,
+	} = useCardListDisplay();
 	const classic = useClassicStyle();
 	const cardDescriptionId = useId();
 	const metaDescriptionId = useId();
@@ -289,13 +296,14 @@ export const BoardCard = memo(function BoardCard({
 				rich
 					? "kb-board-card-shell-rich task-card-attention flex h-full min-h-40 flex-col rounded-[9px] px-3.5 pt-3 pb-1"
 					: boardTrashRow
-						? "flex h-full flex-col gap-1.5 rounded-[7px] px-3 py-2.5"
+						? "kb-board-card-shell-trash flex h-full flex-col gap-1.5 rounded-[7px] px-3 py-2.5"
 						: "kb-board-card-shell-compact task-card-attention rounded-[7px]",
 				isRichLink &&
 					"cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus",
 				cardTint && "kb-board-card-tinted",
 			)}
 			style={cardTint ? tintStyle : undefined}
+			data-task-card-style={classic ? undefined : taskCardStyle}
 			data-task-id={card.id}
 			data-column-id={columnId}
 			data-selected={selected}
@@ -331,7 +339,7 @@ export const BoardCard = memo(function BoardCard({
 						{titleEditor || (
 							<p
 								className={cn(
-									"m-0 min-w-0 flex-1 text-sm text-text-primary",
+									"kb-task-card-title m-0 min-w-0 flex-1 text-sm text-text-primary",
 									classic ? "truncate font-semibold" : "line-clamp-2 wrap-anywhere leading-[1.35] font-bold",
 								)}
 								title={displayTitle}
@@ -362,6 +370,7 @@ export const BoardCard = memo(function BoardCard({
 							</WorkTaskMetadata>
 						}
 						cardMeta={cardMeta}
+						hasVisibleMetadata={Boolean(changeCounts || sharedLabel || branchLabel || agent)}
 						cardMetaTitle={metaTitle || undefined}
 						cardActions={!classic && cardActions}
 						cardStatus={!classic && richIndicators}
@@ -381,11 +390,18 @@ export const BoardCard = memo(function BoardCard({
 				</>
 			) : boardTrashRow ? (
 				<>
-					<div className="text-sm font-medium wrap-anywhere text-text-primary" data-board-card-header>
+					<div
+						className="kb-task-card-title text-sm font-medium wrap-anywhere text-text-primary"
+						data-board-card-header
+					>
 						{displayTitle}
 					</div>
 					{integrationSummary && <div className="mt-0.5">{integrationSummary}</div>}
-					<div className="mt-auto flex min-w-0 flex-wrap items-center gap-2" data-board-card-footer>
+					<div
+						className="mt-auto flex min-w-0 flex-wrap items-center gap-2"
+						data-board-card-footer
+						data-task-card-meta={agent ? "true" : undefined}
+					>
 						{agent && (
 							<span className="kb-card-meta shrink-0 font-mono text-xs" title={agent.tooltip}>
 								{agent.label}
@@ -462,7 +478,7 @@ export const BoardCard = memo(function BoardCard({
 						/>
 					)}
 					{(!classic || titleEditor) && integrationSummary && (
-						<div className="mt-[3px] px-3 pb-2">{integrationSummary}</div>
+						<div className="kb-compact-task-links mt-[3px] px-3 pb-2">{integrationSummary}</div>
 					)}
 				</div>
 			)}

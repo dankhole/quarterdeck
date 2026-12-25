@@ -8,7 +8,11 @@ import {
 	mobileTrashCss,
 	mobileTrashDialogHtml,
 } from "../../../src/companion/mobile-trash-view";
-import { type RuntimeTaskLifecycleResult, runtimeProjectStateResponseSchema } from "../../../src/core";
+import {
+	type RuntimeTaskLifecycleResult,
+	resolveTaskCardColor,
+	runtimeProjectStateResponseSchema,
+} from "../../../src/core";
 import type { TerminalSessionManager } from "../../../src/terminal";
 import { createTestTaskSessionSummary } from "../../utilities/task-session-factory";
 
@@ -128,6 +132,11 @@ describe("relay-only mobile Trash", () => {
 			innerHTML = "";
 			attributes = new Map<string, string>();
 			children: TrashNode[] = [];
+			styles = new Map<string, string>();
+			style = {
+				setProperty: (name: string, value: string) => this.styles.set(name, value),
+				removeProperty: (name: string) => this.styles.delete(name),
+			};
 			constructor(
 				readonly tag: string,
 				public textContent = "",
@@ -146,7 +155,7 @@ describe("relay-only mobile Trash", () => {
 		runInNewContext(
 			`${buildMobileTrashViewJs()}
 			trashEntries = [
-				{ taskId: 'old', taskCreatedAt: 4, title: 'Old task', baseRef: 'origin/release', shared: true },
+				{ taskId: 'old', taskCreatedAt: 4, title: 'Old task', baseRef: 'origin/release', shared: true, taskColor: '#B3A5FF' },
 				{ taskId: 'other', taskCreatedAt: 5, title: 'Other task' }
 			];
 			renderTrashEntries();`,
@@ -156,6 +165,8 @@ describe("relay-only mobile Trash", () => {
 			},
 		);
 		expect(list.children.map((row) => row.className)).toEqual(Array(2).fill("phone-task-card phone-task-card--list"));
+		expect(list.children[0].styles.get("--phone-task-tint")).toBe("#B3A5FF");
+		expect(list.children[1].styles.has("--phone-task-tint")).toBe(false);
 		const [marker, content, restore] = list.children[0].children;
 		expect(marker.className).toBe("phone-task-mark phone-task-mark--neutral");
 		expect(marker.innerHTML).toMatch(/<svg[^>]*width="16"/);
@@ -183,7 +194,9 @@ describe("relay-only mobile Trash", () => {
 			kind: "trashList",
 			...scope,
 			revision: 4,
-			tasks: [{ taskId: "discarded", taskCreatedAt: 6, title: "Discarded" }],
+			tasks: [
+				{ taskId: "discarded", taskCreatedAt: 6, title: "Discarded", taskColor: resolveTaskCardColor("discarded") },
+			],
 		});
 		expect(JSON.stringify(listed)).not.toMatch(/Private prompt|session-1|resumeSessionId|launchId|preview/);
 	});

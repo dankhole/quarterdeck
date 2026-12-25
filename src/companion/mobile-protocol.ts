@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { RuntimeTaskIndicatorKind } from "../core/api/task-indicators.js";
 import { mobileLaunchCatalogSchema, mobileLaunchChoiceSchema } from "./mobile-launch-options.js";
+import { mobileTaskColorPattern } from "./mobile-task-card-color.js";
 
 /** Relay mobile workflow v1. */
 export const MOBILE_PROTOCOL_VERSION = 1;
@@ -38,6 +39,8 @@ export const mobileTaskRefSchema = z
 		{ message: "Invalid mobile task ref label" },
 	);
 const mobileTaskIdentityFields = {
+	/** A resolved desktop tint, not CSS or a status signal. */
+	taskColor: z.string().regex(mobileTaskColorPattern).optional(),
 	branch: mobileTaskRefSchema.optional(),
 	/** Display as “from <baseRef>” only when there is no displayable branch. */
 	baseRef: mobileTaskRefSchema.optional(),
@@ -114,6 +117,7 @@ export const mobileActivityTaskSchema = mobileTaskFieldsSchema
 	.pick({
 		taskId: true,
 		taskCreatedAt: true,
+		taskColor: true,
 		branch: true,
 		baseRef: true,
 		shared: true,

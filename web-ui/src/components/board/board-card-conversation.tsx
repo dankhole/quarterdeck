@@ -178,6 +178,7 @@ export function BoardCardConversation({
 	onOpenTask,
 	integrationSummary,
 	cardMeta,
+	hasVisibleMetadata,
 	cardMetaTitle,
 	cardActions,
 	cardStatus,
@@ -194,6 +195,7 @@ export function BoardCardConversation({
 	onOpenTask?: MouseEventHandler<HTMLElement>;
 	integrationSummary?: ReactNode;
 	cardMeta?: ReactNode;
+	hasVisibleMetadata?: boolean;
 	cardMetaTitle?: string;
 	cardActions?: ReactNode;
 	cardStatus?: ReactNode;
@@ -235,7 +237,7 @@ export function BoardCardConversation({
 			{classic && cardMeta}
 			<div
 				className={cn(
-					"mt-2.5",
+					"kb-board-card-preview mt-2.5",
 					classic && "kb-classic-card-preview",
 					recessedCardText && "kb-board-card-text-well",
 				)}
@@ -254,6 +256,7 @@ export function BoardCardConversation({
 			<div
 				className="kb-board-card-footer mt-auto flex min-h-7 shrink-0 items-center gap-x-1 gap-y-1 pt-2 has-[form]:flex-wrap"
 				data-board-card-footer
+				data-task-card-meta={hasVisibleMetadata ? "true" : undefined}
 				title={cardMetaTitle}
 			>
 				{primaryAction || inputAction}

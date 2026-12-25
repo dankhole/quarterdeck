@@ -80,11 +80,16 @@ button:enabled:active { filter:brightness(.85) }
 .phone-task-list > li { min-width:0 }
 /* Only tasks get this shared shaded surface. Navigation and actions keep their own treatment. */
 .phone-task-card {
+  --phone-task-tint:initial;
   --phone-task-padding-block:10px; --phone-task-padding-inline:12px;
   display:flex; align-items:center; gap:10px; min-width:0; min-height:64px;
   padding:var(--phone-task-padding-block) var(--phone-task-padding-inline);
   border:1px solid var(--phone-line); border-radius:12px;
-  background:var(--phone-task-surface); color:var(--phone-text); text-align:left;
+  background-color:var(--phone-task-surface); color:var(--phone-text); text-align:left;
+  border-color:color-mix(in srgb,var(--phone-task-tint,var(--phone-line)) 28%,var(--phone-line));
+  background-image:linear-gradient(112deg,
+    color-mix(in srgb,var(--phone-task-tint) 19%,var(--phone-task-surface)),
+    color-mix(in srgb,var(--phone-task-tint) 7%,var(--phone-task-surface)) 67%,var(--phone-task-surface));
 }
 .phone-task-content { display:block; flex:1; min-width:0 }
 .phone-task-title { display:block; min-width:0; overflow-wrap:anywhere; font-size:15px; font-weight:650; line-height:1.4; letter-spacing:-.015em }
@@ -94,9 +99,10 @@ button:enabled:active { filter:brightness(.85) }
   display:grid; grid-template-columns:minmax(0,1fr); row-gap:4px; font-size:15px;
 }
 .phone-task-card--list .phone-task-title {
-  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; font-weight:600;
+  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; font-weight:680;
 }
-.phone-task-meta { display:flex; flex-wrap:nowrap; align-items:center; gap:8px; min-width:0; white-space:nowrap }
+.phone-task-meta { display:flex; flex-wrap:nowrap; align-items:center; gap:8px; min-width:0; overflow:hidden; white-space:nowrap }
+.phone-task-meta .phone-task-workspace { color:#c7d3df }
 .phone-task-meta:empty { display:none }
 .phone-task-content > .phone-task-workspace { margin-top:3px }
 .phone-task-workspace {

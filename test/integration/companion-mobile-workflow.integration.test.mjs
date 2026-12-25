@@ -8,7 +8,7 @@ import { WebSocket } from "ws";
 import { createRelay } from "../../relay/relay.js";
 import { createPhoneTransport } from "../../src/companion/phone-transport.ts";
 import { createCompanionRuntime } from "../../src/companion/runtime.ts";
-import { getTaskColumnId } from "../../src/core/index.ts";
+import { getTaskColumnId, resolveTaskCardColor } from "../../src/core/index.ts";
 import { ProjectTaskLifecycleService } from "../../src/server/project-task-lifecycle-service.ts";
 import {
 	loadProjectContext,
@@ -283,7 +283,8 @@ it("runs desktop-wide relay pairing and a two-project phone workflow through run
 			// saved Git card so this recovery path neither starts nor stops the live Beacon task.
 			const gitSaved = await response(first, projectRequest(gitListed, "snapshot"));
 			const gitSavedCard = gitSaved.tasks.find((task) => task.taskId === gitTaskId);
-			const gitIdentity = { taskId: gitTaskId, title: "Shared checkout", baseRef: "trunk", shared: true };
+			const gitTaskColor = resolveTaskCardColor(gitTaskId, gitCard.colorIndex);
+			const gitIdentity = { taskId: gitTaskId, title: "Shared checkout", baseRef: "trunk", shared: true, taskColor: gitTaskColor };
 			expect(gitSavedCard).toMatchObject({ ...gitIdentity, canStart: true, sessionInstanceId: null, launchId: null });
 			expect(gitSavedCard).not.toHaveProperty("branch");
 			expect(await response(first, projectRequest(gitListed, "trash", {
@@ -356,8 +357,8 @@ it("runs desktop-wide relay pairing and a two-project phone workflow through run
 			expect(beaconSnapshot.tasks.find((task) => task.taskId === createdId)).toEqual(active);
 			expect(active).not.toHaveProperty("hasUncommittedChanges");
 			expect(activity).toMatchObject({ kind: "activity", partial: false, tasks: expect.arrayContaining([
-				{ projectId: beacon.projectId, projectToken: beacon.projectToken, projectName: "Beacon", taskId: createdId, taskCreatedAt: card.taskCreatedAt, shared: true },
-				{ projectId: gitListed.projectId, projectToken: gitListed.projectToken, projectName: "GitProject", taskId: gitTaskId, taskCreatedAt: gitSavedCard.taskCreatedAt, branch: gitBranch, shared: true, hasUncommittedChanges: true },
+				{ projectId: beacon.projectId, projectToken: beacon.projectToken, projectName: "Beacon", taskId: createdId, taskCreatedAt: card.taskCreatedAt, shared: true, taskColor: resolveTaskCardColor(createdId, folderCard.colorIndex) },
+				{ projectId: gitListed.projectId, projectToken: gitListed.projectToken, projectName: "GitProject", taskId: gitTaskId, taskCreatedAt: gitSavedCard.taskCreatedAt, branch: gitBranch, shared: true, hasUncommittedChanges: true, taskColor: gitTaskColor },
 			].map((entry) => expect.objectContaining(entry))) });
 			expect(activity.tasks).toHaveLength(2);
 			const beaconActivity = activity.tasks.find((task) => task.taskId === createdId);
@@ -431,7 +432,7 @@ it("runs desktop-wide relay pairing and a two-project phone workflow through run
 				sourceColumnId: stoppedGit.tasks[0].columnId, sessionInstanceId: null, launchId: null,
 			}))).toMatchObject({ kind: "mutation", operation: { status: "completed" } });
 			const dirtyTrash = await response(reloaded, projectRequest(gitListed, "trashList"));
-			expect(dirtyTrash.tasks).toEqual([{ ...gitTaskIdentity, title: gitIdentity.title, shared: true, branch: gitBranch }]);
+			expect(dirtyTrash.tasks).toEqual([{ ...gitTaskIdentity, title: gitIdentity.title, shared: true, branch: gitBranch, taskColor: gitTaskColor }]);
 			await manage.revoke({ generation: manage.status().generation });
 			expect(manage.status()).toMatchObject({ enabled: true, paired: false });
 			const revoked = createPhoneTransport(relayOrigin, () => {});

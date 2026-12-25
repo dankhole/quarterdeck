@@ -7,6 +7,7 @@ import {
 import type { ConversationReadResult } from "../../../src/conversation/contracts";
 import {
 	type RuntimeTaskLifecycleResult,
+	resolveTaskCardColor,
 	runtimeProjectStateResponseSchema,
 	TaskResourceOperationCoordinator,
 } from "../../../src/core";
@@ -335,7 +336,7 @@ describe("mobile runtime domain", () => {
 		expect(f.getTerminalManager).not.toHaveBeenCalled();
 	});
 
-	it("projects cached dirty evidence onto Project and Activity only using the exact read scope", async () => {
+	it("uses the same saved task color across views and projects dirty evidence only onto Project and Activity", async () => {
 		const peek = vi.fn<NonNullable<MobileRuntimeDomainDependencies["peekTaskUncommittedChanges"]>>();
 		const narrow = vi.fn<NonNullable<MobileRuntimeDomainDependencies["loadActivityState"]>>();
 		const f = fixture({ peekTaskUncommittedChanges: peek, loadActivityState: narrow });
@@ -345,6 +346,8 @@ describe("mobile runtime domain", () => {
 		const card = f.state.board.columns[0]?.cards[0];
 		if (!card) throw new Error("Expected card");
 		card.workingDirectory = `${f.project.repoPath}/private-checkout`;
+		card.colorIndex = 63;
+		const taskColor = resolveTaskCardColor(card.id, card.colorIndex);
 		f.state.board.columns[1]?.cards.push({ ...card, id: "trashed" });
 		peek.mockImplementation((_scope, row) => (row.id === card.id ? true : undefined));
 		narrow.mockResolvedValue(f.state);
@@ -355,8 +358,13 @@ describe("mobile runtime domain", () => {
 			peek.mockClear();
 			const response = parseMobileResponse(await f.domain.dispatch(grant, parseMobileRequest(request)));
 			if (response.kind !== "snapshot" && response.kind !== "activity") throw new Error("Expected task list");
-			expect(response.tasks.find((row) => row.taskId === card.id)).toHaveProperty("hasUncommittedChanges", true);
-			expect(response.tasks.find((row) => row.taskId === "unknown")).not.toHaveProperty("hasUncommittedChanges");
+			expect(response.tasks.find((row) => row.taskId === card.id)).toMatchObject({
+				hasUncommittedChanges: true,
+				taskColor,
+			});
+			const fallback = response.tasks.find((row) => row.taskId === "unknown");
+			expect(fallback).toHaveProperty("taskColor", resolveTaskCardColor("unknown"));
+			expect(fallback).not.toHaveProperty("hasUncommittedChanges");
 			expect(JSON.stringify(response)).not.toContain(card.workingDirectory);
 			expect(peek).toHaveBeenCalledWith(scope, card);
 			expect(peek).toHaveBeenCalledTimes(2);
@@ -367,7 +375,7 @@ describe("mobile runtime domain", () => {
 		const trash = parseMobileResponse(
 			await f.domain.dispatch(grant, parseMobileRequest({ kind: "trashList", ...project })),
 		);
-		expect(trash).toMatchObject({ kind: "trashList", tasks: [{ taskId: "trashed" }] });
+		expect(trash).toMatchObject({ kind: "trashList", tasks: [{ taskId: "trashed", taskColor }] });
 		expect(peek).not.toHaveBeenCalled();
 	});
 
@@ -452,7 +460,10 @@ describe("mobile runtime domain", () => {
 		if (decorated.kind !== kind) throw new Error(`Expected ${kind}`);
 		expect(decorated.tasks[0]?.branch).toBe(branch);
 		expect(decorated.tasks.at(-1)).not.toHaveProperty("branch");
-		expect(decorated.tasks.map(({ branch: _branch, ...task }) => task)).toEqual(baseline.tasks);
+		expect(decorated.tasks.every((task) => task.taskColor === undefined)).toBe(true);
+		expect(decorated.tasks.map(({ branch: _branch, ...task }) => task)).toEqual(
+			baseline.tasks.map(({ taskColor: _taskColor, ...task }) => task),
+		);
 		peek.mockReturnValue(true);
 		const withChanges = parseMobileResponse(await f.domain.dispatch(grant, request));
 		// At this size the added hints yield before any existing optional labels.

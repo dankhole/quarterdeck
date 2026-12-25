@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { projectMobileActivity } from "../../../src/companion/mobile-activity-projection";
 import { MOBILE_MAX_SNAPSHOT_BYTES, parseMobileResponse } from "../../../src/companion/mobile-protocol";
+import { fitMobileTaskIdentityBudget } from "../../../src/companion/mobile-task-identity-projection";
 import { runtimeProjectStateResponseSchema } from "../../../src/core";
 import {
 	createTestTaskOutstandingInteraction,
@@ -78,7 +79,17 @@ describe("mobile Activity projection", () => {
 		expect(projectMobileActivity([scope])).toEqual(projectMobileActivity([scope]));
 	});
 
-	it("drops new status hints before identity labels, then before sacrificing Activity previews or rows", () => {
+	it("drops only the tint when the response otherwise fits with Git evidence and workspace labels", () => {
+		const core = {
+			tasks: [{ branch: "feature/saved", shared: true as const, hasUncommittedChanges: true as const }],
+		};
+		const baseline = { ...core, padding: "" };
+		baseline.padding = "x".repeat(MOBILE_MAX_SNAPSHOT_BYTES - Buffer.byteLength(JSON.stringify(baseline)));
+		const decorated = { ...baseline, tasks: core.tasks.map((task) => ({ ...task, taskColor: "#6EDBBF" })) };
+		expect(fitMobileTaskIdentityBudget(decorated)).toEqual(baseline);
+	});
+
+	it("drops colors and Git hints before identity labels, without sacrificing Activity previews or rows", () => {
 		const state = fixture();
 		const review = state.board.columns[1];
 		if (!review) throw new Error("Missing Review");
@@ -105,7 +116,10 @@ describe("mobile Activity projection", () => {
 		expect(decorated.partial).toBe(false);
 		expect(decorated.tasks[0]?.branch).toBe(branch);
 		expect(decorated.tasks.at(-1)).not.toHaveProperty("branch");
-		expect(decorated.tasks.map(({ branch: _branch, ...task }) => task)).toEqual(baseline.tasks);
+		expect(decorated.tasks.every((task) => task.taskColor === undefined)).toBe(true);
+		expect(decorated.tasks.map(({ branch: _branch, ...task }) => task)).toEqual(
+			baseline.tasks.map(({ taskColor: _taskColor, ...task }) => task),
+		);
 		expect(projectMobileActivity([scope], false, () => true)).toEqual(decorated);
 	});
 

@@ -640,10 +640,17 @@ describe("AllTasksPanel", () => {
 		expect(local.textContent).toContain("Codex");
 		expect(remote.textContent).toContain("Pi");
 		const marker = local.closest("li")?.querySelector(dirtyDot);
+		const stack = marker?.closest("[data-task-card-status-stack]");
+		expect(stack?.firstElementChild?.getAttribute("data-task-card-indicator")).toBe("status");
+		expect(stack?.lastElementChild?.contains(marker ?? null)).toBe(true);
+		expect(remote.closest("li")?.querySelector(dirtyDot)).toBeNull();
 		expect(marker?.getAttribute("aria-description")).toBe("3 uncommitted changes");
 		expect(marker?.querySelector(".lucide-file-diff")).not.toBeNull();
 		expect(marker?.getAttribute("tabindex")).toBe("0");
 		expect(local.contains(marker ?? null)).toBe(false);
+		act(() => setCardListDisplay("taskCardStyle", "dock"));
+		expect(marker?.closest('[data-task-card-style="dock"]')).not.toBeNull();
+		expect(remote.closest('[data-task-card-style="dock"]')).not.toBeNull();
 	});
 
 	it("routes Create task in the current project and disables opening unavailable projects", () => {

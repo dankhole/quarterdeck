@@ -1,6 +1,7 @@
 import type { RuntimeTaskIndicatorKind } from "../core/api/task-indicators.js";
 import { buildMobileLaunchViewJs } from "./mobile-launch-view.js";
 import { mobileProjectIcon } from "./mobile-project-icon.js";
+import { buildMobileTaskCardColorJs } from "./mobile-task-card-color.js";
 import { buildMobileTaskStatusIconsJs } from "./mobile-task-status-icons.js";
 import { buildMobileThreadViewJs } from "./mobile-thread-view.js";
 import { buildMobileTrashViewJs } from "./mobile-trash-view.js";
@@ -243,7 +244,8 @@ export function buildMobileUiJs(): string {
     function stale() { const error = new Error('stale'); error.stale = true; return error; }
     ${buildMobileLaunchViewJs()}
     ${buildMobileWorkspaceViewJs()}
-    ${buildMobileTrashViewJs({ includeWorkspaceView: false })}
+    ${buildMobileTaskCardColorJs()}
+    ${buildMobileTrashViewJs({ includeCardHelpers: false })}
     function projectList(snapshot) {
       const candidates = snapshot && (snapshot.projects || snapshot.availableProjects || snapshot.projectList);
       return Array.isArray(candidates) ? candidates.map(value => ({ id: value && (value.id || value.projectId), token: value && value.projectToken, name: value && (value.name || value.displayName || value.projectName) })).filter(value => typeof value.id === 'string' && typeof value.token === 'string') : [];
@@ -321,6 +323,7 @@ export function buildMobileUiJs(): string {
       const row = node('li');
       const title = node('button');
       title.type = 'button'; title.className = 'phone-task-card phone-task-card--list conversation-row';
+      renderTaskCardColor(title, task);
       title.dataset.taskKey = JSON.stringify([activity ? activity.projectId : snapshotProjectId(currentSnapshot), taskId(task), taskCreatedAt(task)]);
       title.onclick = () => { if (activity) void openActivityTask(activity); else { threadOrigin = 'project'; selectTask(task, true); } };
       const { status, label } = renderTaskRowStatus(task.indicator);
@@ -340,8 +343,8 @@ export function buildMobileUiJs(): string {
       const titleRow = node('span'); titleRow.className = 'phone-task-title-row';
       const icons = node('span'); icons.className = 'phone-task-title-icons';
       const uncommitted = renderTaskRowUncommitted(task.hasUncommittedChanges);
-      if (uncommitted) icons.append(uncommitted);
       icons.append(status);
+      if (uncommitted) icons.append(uncommitted);
       titleRow.append(heading, icons);
       content.append(titleRow, meta);
       title.append(content);
@@ -544,6 +547,7 @@ export function buildMobileUiJs(): string {
       }
       renderLaunchSummary(task);
       byId('actions-task-name').textContent = task.title || 'Untitled task';
+      renderTaskCardColor(byId('actions-task-reference'), task);
       renderTaskWorkspace(byId('actions-task-workspace'), task);
       const sessionInstanceId = taskSession(task);
       detailTitle.textContent = task.title || 'Untitled task';

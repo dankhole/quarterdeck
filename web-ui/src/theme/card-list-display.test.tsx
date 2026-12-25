@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installTestClassicStyle } from "@/test-utils/classic-style";
 import { CARD_LIST_DISPLAY_STORAGE_KEY, setCardListDisplay, useCardListDisplay } from "@/theme/card-list-display";
 
-const defaults = {
+const defaults: ReturnType<typeof useCardListDisplay> = {
+	taskCardStyle: "standard",
 	showLineCounts: false,
 	showAgent: false,
 	showStatusIcons: true,
@@ -109,6 +110,7 @@ describe("card and list display preferences", () => {
 		window.localStorage.setItem(
 			CARD_LIST_DISPLAY_STORAGE_KEY,
 			JSON.stringify({
+				taskCardStyle: "dock",
 				showAgent: true,
 				showProjectLocation: true,
 				showStatusIcons: false,
@@ -119,8 +121,9 @@ describe("card and list display preferences", () => {
 			}),
 		);
 		mount();
-		const saved = {
+		const saved: typeof defaults = {
 			...defaults,
+			taskCardStyle: "dock",
 			showAgent: true,
 			showProjectLocation: true,
 			showStatusIcons: false,
@@ -131,10 +134,19 @@ describe("card and list display preferences", () => {
 		};
 		expectDisplay(saved);
 		act(() => expect(setCardListDisplay("projectActivityPlacement", "below")).toBe(true));
-		const next = { ...saved, projectActivityPlacement: "below" };
+		const next: typeof defaults = { ...saved, projectActivityPlacement: "below" };
 		expectDisplay(next);
 		const { showLineCounts: _, ...explicit } = next;
 		expect(JSON.parse(window.localStorage.getItem(CARD_LIST_DISPLAY_STORAGE_KEY) ?? "{}")).toEqual(explicit);
+	});
+
+	it("falls back to Standard for an unknown saved card style without resetting other preferences", () => {
+		window.localStorage.setItem(
+			CARD_LIST_DISPLAY_STORAGE_KEY,
+			JSON.stringify({ taskCardStyle: "unknown", tintCardsByTask: false }),
+		);
+		mount();
+		expectDisplay({ ...defaults, tintCardsByTask: false });
 	});
 
 	it.each([false, true])("uses legacy grey eye value %s for projects only", (legacy) => {
@@ -183,7 +195,7 @@ describe("card and list display preferences", () => {
 
 	it("reads the latest local storage values on another window's write or clear", () => {
 		mount();
-		window.localStorage.setItem(CARD_LIST_DISPLAY_STORAGE_KEY, JSON.stringify({ showLineCounts: true }));
+		window.localStorage.setItem(CARD_LIST_DISPLAY_STORAGE_KEY, JSON.stringify({ taskCardStyle: "cast" }));
 		act(() =>
 			window.dispatchEvent(
 				new StorageEvent("storage", {
@@ -202,7 +214,7 @@ describe("card and list display preferences", () => {
 				}),
 			),
 		);
-		expectDisplay({ ...defaults, showLineCounts: true });
+		expectDisplay({ ...defaults, taskCardStyle: "cast" });
 		window.localStorage.clear();
 		act(() => window.dispatchEvent(new StorageEvent("storage", { storageArea: window.localStorage })));
 		expectDisplay(defaults);

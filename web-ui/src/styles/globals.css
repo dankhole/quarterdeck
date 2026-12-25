@@ -3,6 +3,7 @@
 @import "./theme.css";
 @import "./base.css";
 @import "./board.css";
+@import "./task-card-finishes.css";
 @import "./diff.css";
 @import "./syntax-highlighting.css";
 @import "./markdown.css";

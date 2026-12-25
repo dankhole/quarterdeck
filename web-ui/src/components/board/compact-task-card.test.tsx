@@ -145,7 +145,7 @@ describe("CompactTaskCard", () => {
 		expect(second?.textContent).not.toContain("Pi");
 	});
 
-	it("centres the second-line indicators in fixed slots with status rightmost", () => {
+	it("stacks FileDiff below status outside the task button, while keeping restart and pin in the footer", () => {
 		const container = document.createElement("div");
 		container.innerHTML = renderToStaticMarkup(
 			<TooltipProvider>
@@ -165,12 +165,19 @@ describe("CompactTaskCard", () => {
 		expect(cluster?.parentElement?.classList.contains("row-start-2")).toBe(true);
 		expect(cluster?.classList.contains("items-center")).toBe(true);
 		expect(cluster?.classList.contains("gap-1.5")).toBe(true);
-		const slots = Array.from(cluster?.children ?? []);
+		const stack = cluster?.querySelector("[data-task-card-status-stack]");
+		expect(Array.from(stack?.children ?? [], (slot) => slot.getAttribute("data-task-card-indicator"))).toEqual([
+			"status",
+			"uncommitted",
+		]);
+		expect(stack?.querySelector(".lucide-file-diff")).not.toBeNull();
+		expect(container.querySelector(".kb-compact-task-trigger")?.contains(stack ?? null)).toBe(false);
+		const slots = Array.from(cluster?.querySelectorAll("[data-task-card-indicator]") ?? []);
 		expect(slots.map((slot) => slot.getAttribute("data-task-card-indicator"))).toEqual([
 			"restart",
-			"uncommitted",
 			"pin",
 			"status",
+			"uncommitted",
 		]);
 		for (const slot of slots) {
 			expect(slot.classList.contains("size-4")).toBe(true);

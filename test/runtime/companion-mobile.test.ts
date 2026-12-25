@@ -15,6 +15,12 @@ class NodeStub {
 	children: NodeStub[] = [];
 	dataset: Record<string, string> = {};
 	attributes: Record<string, string> = {};
+	private styles = new Map<string, string>();
+	style = {
+		getPropertyValue: (name: string) => this.styles.get(name) ?? "",
+		setProperty: (name: string, value: string) => this.styles.set(name, value),
+		removeProperty: (name: string) => this.styles.delete(name),
+	};
 	scrollTop = 0;
 	scrollHeight = 400;
 	clientHeight = 200;
@@ -324,19 +330,25 @@ describe("mobile Activity home", () => {
 			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
 			.mockResolvedValueOnce(
 				snapshot([
-					{ ...saved, baseRef: "release/next" },
+					{ ...saved, baseRef: "release/next", taskColor: "#6EDBBF" },
 					{ ...saved, taskId: "legacy" },
+					{ ...saved, taskId: "invalid-color", taskColor: "#6EDBBF;background:red" },
 				]),
 			)
 			.mockResolvedValueOnce(conversation([]));
 		const activityRequest = vi
 			.fn()
-			.mockResolvedValue(activity([{ ...row(longProject, otherTask), branch, baseRef: "ignored", shared: true }]));
+			.mockResolvedValue(
+				activity([
+					{ ...row(longProject, otherTask), branch, baseRef: "ignored", shared: true, taskColor: "#B3A5FF" },
+				]),
+			);
 		const page = relayPage(request, {}, activityRequest);
 		await ready(page, "activity");
 		const activityList = page.nodes["activity-list"];
 		await vi.waitFor(() => expect(activityList.querySelectorAll("button")).toHaveLength(1));
 		const button = activityList.querySelectorAll("button")[0];
+		expect(button.style.getPropertyValue("--phone-task-tint")).toBe("#B3A5FF");
 		const meta = button.querySelector(".phone-task-meta");
 		const badge = meta?.querySelector(".phone-project-badge");
 		expect(badge?.textContent).toBe(longProject.name);
@@ -351,7 +363,10 @@ describe("mobile Activity home", () => {
 		);
 
 		page.nodes["show-project"].onclick?.();
-		const [projectRow, olderRow] = page.nodes["conversation-list"].querySelectorAll("button");
+		const [projectRow, olderRow, malformedRow] = page.nodes["conversation-list"].querySelectorAll("button");
+		expect(projectRow.style.getPropertyValue("--phone-task-tint")).toBe("#6EDBBF");
+		for (const untinted of [olderRow, malformedRow])
+			expect(untinted.style.getPropertyValue("--phone-task-tint")).toBe("");
 		expect(projectRow.querySelector(".phone-task-meta")?.querySelector(".phone-task-branch-label")?.textContent).toBe(
 			"from release/next",
 		);
@@ -360,6 +375,10 @@ describe("mobile Activity home", () => {
 		expect(olderRow.attributes["aria-label"]).toBe(`${saved.title}, Not started`);
 		projectRow.onclick?.();
 		expect(page.nodes["actions-task-workspace"].textContent).toBe("from release/next");
+		expect(page.nodes["actions-task-reference"].style.getPropertyValue("--phone-task-tint")).toBe("#6EDBBF");
+		page.nodes["close-task"].onclick?.();
+		olderRow.onclick?.();
+		expect(page.nodes["actions-task-reference"].style.getPropertyValue("--phone-task-tint")).toBe("");
 	});
 
 	it("uses desktop status glyphs and precise accessible names without any visible status or preview text", async () => {
@@ -418,7 +437,7 @@ describe("mobile Activity home", () => {
 		}
 	});
 
-	it("shows the noninteractive FileDiff before task status only for an explicit uncommitted flag", async () => {
+	it("shows the noninteractive FileDiff below task status only for an explicit uncommitted flag", async () => {
 		const flags = [true, false, undefined, "true", 1, null];
 		const tasks = flags.map((flag, i) => ({
 			...running,
@@ -451,7 +470,7 @@ describe("mobile Activity home", () => {
 				const label = button.attributes["aria-label"];
 				expect(status?.dataset.taskStatus).toBe("running");
 				if (flags[i] === true) {
-					expect(icons?.children).toEqual([marker, status]);
+					expect(icons?.children).toEqual([status, marker]);
 					expect(marker?.innerHTML).toMatch(/^<svg width="14" height="14".*M9 10h6.*M12 13V7.*M9 17h6/);
 					expect(marker?.attributes["aria-hidden"]).toBe("true");
 					expect(marker?.attributes.tabindex).toBeUndefined();
@@ -643,14 +662,20 @@ describe("mobile companion phone UI", () => {
 		expect(mobileCss).toContain(".phone-task-card--list { height:87px }");
 		expect(mobileCss).toMatch(/\.phone-task-card--list \.phone-task-content\s*\{[^}]*row-gap:4px/);
 		expect(mobileCss).toMatch(
-			/\.phone-task-card--list \.phone-task-title\s*\{[^}]*-webkit-line-clamp:2[^}]*font-weight:600/,
+			/\.phone-task-card--list \.phone-task-title\s*\{[^}]*-webkit-line-clamp:2[^}]*font-weight:680/,
 		);
 		expect(mobileCss).toMatch(/\.phone-task-meta\s*\{[^}]*flex-wrap:nowrap[^}]*white-space:nowrap/);
 		expect(mobileCss).toContain(".phone-task-meta:empty { display:none }");
 		expect(mobileCss).toMatch(/\.phone-task-branch-label\s*\{[^}]*text-overflow:ellipsis/);
 		expect(mobileCss).toContain(".phone-task-branch svg, .phone-task-shared { flex:none }");
-		expect(mobileCss).toMatch(/\.phone-task-title-row\s*\{[^}]*grid-template-columns:minmax\(0,1fr\) auto/);
-		expect(mobileCss).toMatch(/\.phone-task-status\s*\{[^}]*align-self:start[^}]*height:1lh/);
+		expect(mobileCss).toContain("--phone-task-icon-size:14px; --phone-task-icon-gap:4px;");
+		expect(mobileCss).toMatch(
+			/\.phone-task-title-row\s*\{[^}]*grid-template-columns:minmax\(0,1fr\) var\(--phone-task-icon-size\)/,
+		);
+		expect(mobileCss).toMatch(/\.phone-task-title-icons\s*\{[^}]*grid-auto-rows:[^}]*height:1lh/);
+		expect(mobileCss).toMatch(
+			/\.phone-task-title-row:has\(\.phone-task-uncommitted\) \+ \.phone-task-meta\s*\{[^}]*padding-inline-end:/,
+		);
 		expect(mobileCss).toContain(".phone-task-status[data-task-status=needs_input] { color:#d29922 }");
 		expect(mobileCss).toMatch(
 			/@media \(prefers-reduced-motion:no-preference\)\s*\{\s*\.phone-task-status\[data-task-status=running\] svg\s*\{\s*animation:/,
@@ -1639,7 +1664,9 @@ describe("mobile companion phone UI", () => {
 			.fn()
 			.mockResolvedValueOnce(reply({ ok: true }))
 			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
-			.mockResolvedValueOnce(snapshot([{ ...running, shared: true }], 3, { trashEnabled: true }))
+			.mockResolvedValueOnce(
+				snapshot([{ ...running, shared: true, taskColor: "#6EDBBF" }], 3, { trashEnabled: true }),
+			)
 			.mockResolvedValueOnce(conversation([]))
 			.mockReturnValueOnce(pending.promise)
 			.mockResolvedValueOnce(snapshot([nextTask], 4, { trashEnabled: true }))
@@ -1658,6 +1685,7 @@ describe("mobile companion phone UI", () => {
 		page.nodes["trash-task"].onclick?.();
 		expect(page.nodes["trash-confirm-panel"].hidden).toBe(false);
 		expect(page.nodes["trash-confirm-workspace"].textContent).toBe("Shared");
+		expect(page.nodes["trash-confirm-task"].style.getPropertyValue("--phone-task-tint")).toBe("#6EDBBF");
 		expect(request.mock.calls.filter(([, payload]) => payload?.kind === "trash")).toHaveLength(0);
 		page.nodes["cancel-trash-action"].onclick?.();
 		expect(page.nodes["trash-dialog"].open).toBe(false);
@@ -1784,6 +1812,7 @@ describe("mobile companion phone UI", () => {
 			taskCreatedAt: 20,
 			title: `A deliberately long title ${"that remains intact in confirmation ".repeat(4)}with <b>plain text</b>`,
 			branch: "restore/prior-work",
+			taskColor: "#B3A5FF",
 		};
 		const request = vi
 			.fn()
@@ -1800,10 +1829,12 @@ describe("mobile companion phone UI", () => {
 			.querySelectorAll("button")
 			.find((button) => button.textContent === "Restore");
 		expect(restore?.attributes["aria-label"]).toBe(`Restore ${entry.title}, ${entry.branch}`);
+		expect(page.nodes["trash-list"].children[0].style.getPropertyValue("--phone-task-tint")).toBe(entry.taskColor);
 		expect(page.nodes["trash-list"].querySelector(".phone-task-branch-label")?.textContent).toBe(entry.branch);
 		restore?.onclick?.();
 		expect(page.nodes["trash-confirm-title"].textContent).toBe(entry.title);
 		expect(page.nodes["trash-confirm-workspace"].textContent).toBe(entry.branch);
+		expect(page.nodes["trash-confirm-task"].style.getPropertyValue("--phone-task-tint")).toBe(entry.taskColor);
 		page.nodes["confirm-trash-action"].onclick?.();
 		await vi.waitFor(() => expect(request.mock.calls.some(([, payload]) => payload?.kind === "restore")).toBe(true));
 		const payload = request.mock.calls.find(([, candidate]) => candidate?.kind === "restore")?.[1];

@@ -1,5 +1,6 @@
 import { mobileProjectIcon } from "./mobile-project-icon.js";
 import { mobileRefreshIcon } from "./mobile-refresh-icon.js";
+import { buildMobileTaskCardColorJs } from "./mobile-task-card-color.js";
 import { mobileTaskIcon } from "./mobile-task-icon.js";
 import { buildMobileWorkspaceViewJs } from "./mobile-workspace-view.js";
 
@@ -25,7 +26,7 @@ export const mobileTrashDialogHtml = `<dialog id="trash-dialog" aria-labelledby=
     <p id="trash-status" role="status" aria-live="polite"></p>
     <div id="trash-list-panel"><ul id="trash-list" class="phone-task-list" aria-label="Trashed tasks"></ul><p id="trash-empty"></p></div>
     <div id="trash-confirm-panel" hidden>
-      <p class="phone-task-card task-reference"><span class="phone-task-mark phone-task-mark--neutral" aria-hidden="true">${mobileTaskIcon}</span><span class="phone-task-content"><span id="trash-confirm-title" class="phone-task-title"></span><span id="trash-confirm-workspace" class="phone-task-workspace"></span></span></p>
+      <p id="trash-confirm-task" class="phone-task-card task-reference"><span class="phone-task-mark phone-task-mark--neutral" aria-hidden="true">${mobileTaskIcon}</span><span class="phone-task-content"><span id="trash-confirm-title" class="phone-task-title"></span><span id="trash-confirm-workspace" class="phone-task-workspace"></span></span></p>
       <div class="trash-dialog-actions"><button id="cancel-trash-action" type="button">Cancel</button><button id="confirm-trash-action" type="button"></button></div>
     </div>
   </div>
@@ -61,7 +62,7 @@ export const mobileTrashCss = `
   flex:1; min-height:0; overflow:auto; overscroll-behavior:contain;
   padding:0 var(--trash-gutter-right) max(20px,env(safe-area-inset-bottom)) var(--trash-gutter-left);
 }
-#trash-content .phone-task-card { column-gap:12px }
+#trash-list .phone-task-card { column-gap:8px }
 #trash-content .phone-task-mark--neutral { width:16px }
 #trash-list button { flex:none; padding-inline:6px; margin-right:-6px; color:var(--phone-accent); white-space:nowrap }
 #trash-empty { padding:16px 0 }
@@ -89,9 +90,9 @@ export const mobileTrashCss = `
 `;
 
 /** Inject inside buildMobileUiJs's ui closure; call syncTrashControls on snapshot/selection/busy changes. */
-export function buildMobileTrashViewJs({ includeWorkspaceView = true } = {}): string {
+export function buildMobileTrashViewJs({ includeCardHelpers = true } = {}): string {
 	return `
-    ${includeWorkspaceView ? buildMobileWorkspaceViewJs() : ""}
+    ${includeCardHelpers ? buildMobileWorkspaceViewJs() + buildMobileTaskCardColorJs() : ""}
     const openTrash = byId('open-trash');
     const trashTask = byId('trash-task');
     const trashDialog = byId('trash-dialog');
@@ -139,12 +140,16 @@ export function buildMobileTrashViewJs({ includeWorkspaceView = true } = {}): st
       byId('trash-title').textContent = 'Trash';
       byId('trash-project').textContent = snapshotProjectName(currentSnapshot) || '';
     }
+    function renderTrashConfirmationTask(task) {
+      byId('trash-confirm-title').textContent = task ? task.title || 'Untitled task' : '';
+      renderTaskCardColor(byId('trash-confirm-task'), task);
+      renderTaskWorkspace(byId('trash-confirm-workspace'), task);
+    }
     function resetTrashView() {
       trashRead++;
       trashScope = null; trashRevision = null; trashEntries = []; trashTarget = null;
       trashList.replaceChildren(); trashStatus.textContent = ''; trashEmpty.textContent = '';
-      byId('trash-confirm-title').textContent = '';
-      renderTaskWorkspace(byId('trash-confirm-workspace'), null);
+      renderTrashConfirmationTask(null);
       confirmTrashAction.textContent = '';
       showTrashList();
       if (trashDialog.open) trashDialog.close();
@@ -186,6 +191,7 @@ export function buildMobileTrashViewJs({ includeWorkspaceView = true } = {}): st
       trashEmpty.textContent = trashEntries.length ? '' : 'Trash is empty.';
       for (const entry of trashEntries) {
         const row = node('li'); row.className = 'phone-task-card phone-task-card--list';
+        renderTaskCardColor(row, entry);
         const marker = node('span'); marker.className = 'phone-task-mark phone-task-mark--neutral'; marker.setAttribute('aria-hidden', 'true');
         marker.innerHTML = ${JSON.stringify(mobileTaskIcon)};
         const content = node('span'); content.className = 'phone-task-content';
@@ -211,8 +217,7 @@ export function buildMobileTrashViewJs({ includeWorkspaceView = true } = {}): st
           trashListPanel.hidden = true; trashConfirmPanel.hidden = false;
           byId('close-trash').hidden = true;
           byId('trash-title').textContent = 'Restore task?';
-          byId('trash-confirm-title').textContent = title.textContent;
-          renderTaskWorkspace(byId('trash-confirm-workspace'), entry);
+          renderTrashConfirmationTask(entry);
           confirmTrashAction.dataset.kind = 'restore'; confirmTrashAction.textContent = 'Restore task'; byId('cancel-trash-action').focus();
         };
         row.append(marker, content, button); trashList.append(row);
@@ -258,8 +263,7 @@ export function buildMobileTrashViewJs({ includeWorkspaceView = true } = {}): st
       trashStatus.textContent = ''; trashListPanel.hidden = true; trashConfirmPanel.hidden = false;
       byId('close-trash').hidden = true;
       byId('trash-title').textContent = 'Move to Trash?';
-      byId('trash-confirm-title').textContent = task.title || 'Untitled task';
-      renderTaskWorkspace(byId('trash-confirm-workspace'), task);
+      renderTrashConfirmationTask(task);
       confirmTrashAction.dataset.kind = 'trash'; confirmTrashAction.textContent = 'Move to Trash';
       trashDialog.showModal(); byId('cancel-trash-action').focus();
     };

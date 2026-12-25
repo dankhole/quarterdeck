@@ -107,7 +107,11 @@ describe("mobile relay protocol", () => {
 				{ ...task, title: "Saved" },
 			],
 		] as const) {
-			for (const fields of [{}, { branch: "feature/翻訳", shared: true }, { baseRef: "origin/main" }]) {
+			for (const fields of [
+				{},
+				{ branch: "feature/翻訳", shared: true },
+				{ baseRef: "origin/main", taskColor: "#B3a5FF" },
+			]) {
 				const valid = { ...response, tasks: [{ ...row, ...fields }] };
 				expect(parseMobileResponse(valid)).toEqual(valid);
 			}
@@ -123,6 +127,13 @@ describe("mobile relay protocol", () => {
 				{ branch: "x".repeat(129) },
 				{ shared: false },
 				{ workingDirectory: "/private/root" },
+				{ taskColor: "#abc" },
+				{ taskColor: "#B3A5FF88" },
+				{ taskColor: "#B3A5FF\n" },
+				{ taskColor: "#B3A5FF;background:red" },
+				{ taskColor: "url(https://example.invalid)" },
+				{ taskColor: null },
+				{ colorIndex: 63 },
 			]) {
 				expect(mobileResponseSchema.safeParse({ ...response, tasks: [{ ...row, ...invalid }] }).success).toBe(
 					false,

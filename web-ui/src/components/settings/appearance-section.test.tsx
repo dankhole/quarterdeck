@@ -31,7 +31,7 @@ function fakeAppearance(initial: boolean, canSave = true) {
 	return { update, setClassicStyle };
 }
 
-describe("Classic style in Appearance", () => {
+describe("Appearance settings", () => {
 	let container: HTMLDivElement;
 	let root: Root;
 	let dispose: (() => void) | undefined;
@@ -61,6 +61,19 @@ describe("Classic style in Appearance", () => {
 		);
 	}
 
+	function taskCardStyleSelect(): HTMLSelectElement {
+		const label = Array.from(container.querySelectorAll("label")).find(
+			(label) => label.textContent === "Task card style",
+		);
+		const control = label?.control;
+		if (!(control instanceof HTMLSelectElement)) throw new Error("Task card style selector not found");
+		return control;
+	}
+
+	function selectDescription(control: HTMLSelectElement): string | null | undefined {
+		return document.getElementById(control.getAttribute("aria-describedby") ?? "")?.textContent;
+	}
+
 	it("applies the saved choice before mount and changes only the style preference", async () => {
 		const prefs = JSON.stringify({ twoLineTitles: true, tintCardsByTask: false });
 		window.localStorage.setItem(CARD_LIST_DISPLAY_STORAGE_KEY, prefs);
@@ -72,6 +85,39 @@ describe("Classic style in Appearance", () => {
 		expect(setClassicStyle).toHaveBeenCalledWith(false);
 		expect(document.documentElement.dataset.uiStyle).toBeUndefined();
 		expect(toggle?.getAttribute("aria-checked")).toBe("false");
+		expect(window.localStorage.getItem(CARD_LIST_DISPLAY_STORAGE_KEY)).toBe(prefs);
+	});
+
+	it("lists the available task card styles and saves a selection without enabling tint", () => {
+		window.localStorage.setItem(CARD_LIST_DISPLAY_STORAGE_KEY, JSON.stringify({ tintCardsByTask: false }));
+		mount();
+		const control = taskCardStyleSelect();
+		expect(Array.from(control.options, (option) => option.label)).toEqual(["Standard", "Color Wash", "Cast", "Dock"]);
+		expect(control.value).toBe("standard");
+		expect(control.disabled).toBe(false);
+		expect(selectDescription(control)).toContain("Task colors are off");
+		act(() => {
+			control.value = "wash";
+			control.dispatchEvent(new Event("change", { bubbles: true }));
+		});
+		expect(control.value).toBe("wash");
+		expect(JSON.parse(window.localStorage.getItem(CARD_LIST_DISPLAY_STORAGE_KEY) ?? "{}")).toMatchObject({
+			taskCardStyle: "wash",
+			tintCardsByTask: false,
+		});
+	});
+
+	it("explains why the task card style is unavailable in Classic and keeps the saved selection", async () => {
+		const prefs = JSON.stringify({ taskCardStyle: "cast" });
+		window.localStorage.setItem(CARD_LIST_DISPLAY_STORAGE_KEY, prefs);
+		fakeAppearance(true);
+		const toggle = mount();
+		const control = taskCardStyleSelect();
+		expect(control.disabled).toBe(true);
+		expect(selectDescription(control)).toContain("Classic style uses its own task card layout");
+		await act(async () => toggle?.click());
+		expect(control.disabled).toBe(false);
+		expect(control.value).toBe("cast");
 		expect(window.localStorage.getItem(CARD_LIST_DISPLAY_STORAGE_KEY)).toBe(prefs);
 	});
 

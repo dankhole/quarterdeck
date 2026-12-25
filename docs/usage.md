@@ -139,6 +139,8 @@ Classic defaults to showing agents, lines changed, project paths, and recessed B
 
 In the default style, **Appearance → Cards and lists → Show agent** and **Show project location** start off. Turn them on to show agent names on task cards or folder paths under project names. A hidden folder path is still available from the project row’s tooltip and to screen readers. Folder-unavailable warnings still show.
 
+Under **Settings → This desktop → Appearance → Cards and lists → Task card style**, **Standard** keeps the existing default look, **Color Wash** uses a soft tint, **Cast** gives cards a raised face and shaded footer, and **Dock** uses a narrow status channel. These styles respect your card tint choices. Classic keeps its own card style.
+
 The green eye marks a new result until you view the agent chat in a visible, focused window. A later result brings back the green eye. In **Appearance → Cards and lists**, choose separately where to show a grey eye after viewing:
 
 - **Keep a grey eye on task cards** is off by default. Turn it on to keep the grey eye on the Board and in Tasks and Activity.

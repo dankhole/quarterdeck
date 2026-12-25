@@ -1,9 +1,25 @@
 import { type ReactElement, useId, useState, useSyncExternalStore } from "react";
 import { SettingsSwitch } from "@/components/ui/settings-controls";
 import { getAppTheme, setAppTheme, subscribeAppTheme } from "@/theme/app-theme";
-import { setCardListDisplay, useCardListDisplay } from "@/theme/card-list-display";
+import {
+	normalizeTaskCardStyle,
+	setCardListDisplay,
+	TASK_CARD_STYLES,
+	type TaskCardStyle,
+	useCardListDisplay,
+} from "@/theme/card-list-display";
 import { useClassicStyle } from "@/theme/classic-style";
 import { APP_THEMES } from "@/theme/theme-catalog";
+
+const TASK_CARD_STYLE_LABELS: Record<TaskCardStyle, string> = {
+	standard: "Standard",
+	wash: "Color Wash",
+	cast: "Cast",
+	dock: "Dock",
+};
+
+const SELECT_CLASS =
+	"h-7 max-w-full rounded-md border border-border-bright bg-surface-2 px-2 text-[13px] text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus";
 
 const CARD_LIST_OPTIONS = [
 	{
@@ -95,6 +111,8 @@ export function AppearanceSection(): ReactElement {
 	const [displaySaveFailed, setDisplaySaveFailed] = useState(false);
 	const errorId = `${id}-theme-error`;
 	const displayErrorId = `${id}-card-list-error`;
+	const taskCardStyleId = `${id}-task-card-style`;
+	const taskCardStyleHelpId = `${taskCardStyleId}-help`;
 	const placementId = `${id}-project-activity-placement`;
 	const placementHelpId = `${placementId}-help`;
 	const renderSwitches = (options: typeof CARD_LIST_OPTIONS | typeof TOOLBAR_AND_TAB_OPTIONS) =>
@@ -219,6 +237,37 @@ export function AppearanceSection(): ReactElement {
 				aria-describedby={displaySaveFailed ? displayErrorId : undefined}
 			>
 				<legend className="p-0 text-sm font-semibold text-text-primary">Cards and lists</legend>
+				<div className="settings-control-row flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border py-3">
+					<div className="min-w-0 flex-1 basis-40">
+						<label htmlFor={taskCardStyleId} className="block text-[13.5px] leading-5 text-text-primary">
+							Task card style
+						</label>
+						<p id={taskCardStyleHelpId} className="m-0 text-xs leading-[18px] text-text-secondary">
+							{classicStyle
+								? "Classic style uses its own task card layout. Turn off Classic style to use this setting."
+								: cardListDisplay.tintCardsByTask
+									? "Task colors follow the tint settings below."
+									: "Task colors are off. Turn on Tint cards by task to see them."}
+						</p>
+					</div>
+					<select
+						id={taskCardStyleId}
+						aria-describedby={taskCardStyleHelpId}
+						value={cardListDisplay.taskCardStyle}
+						disabled={classicStyle}
+						onChange={(event) => {
+							const style = normalizeTaskCardStyle(event.currentTarget.value);
+							setDisplaySaveFailed(!setCardListDisplay("taskCardStyle", style));
+						}}
+						className={SELECT_CLASS}
+					>
+						{TASK_CARD_STYLES.map((style) => (
+							<option key={style} value={style}>
+								{TASK_CARD_STYLE_LABELS[style]}
+							</option>
+						))}
+					</select>
+				</div>
 				{renderSwitches(CARD_LIST_OPTIONS)}
 				<div className="settings-control-row flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border py-3">
 					<div className="min-w-0 flex-1 basis-40">
@@ -240,7 +289,7 @@ export function AppearanceSection(): ReactElement {
 							const placement = event.currentTarget.value === "below" ? "below" : "beside";
 							setDisplaySaveFailed(!setCardListDisplay("projectActivityPlacement", placement));
 						}}
-						className="h-7 max-w-full rounded-md border border-border-bright bg-surface-2 px-2 text-[13px] text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus"
+						className={SELECT_CLASS}
 					>
 						<option value="beside">Beside the name</option>
 						<option value="below">Below the name</option>
