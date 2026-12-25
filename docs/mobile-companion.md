@@ -77,6 +77,14 @@ Use a disposable project and harmless existing task for the first check. On the 
 
 ## Development status and current handoff
 
+### Fresh-agent working instructions
+
+Read `AGENTS.md` and this handoff first. Confirm `feature/mobile-companion`, the intended worktree, and its upstream before acting; briefly summarize the current state and next action. Keep token use low: read targeted files, respond concisely, and do not repeat investigation already recorded here. Use Astra for important planning, architecture, or hard debugging; Sol for most coding, substantive fixes, and reviews; and Terra for routine investigation, testing, documentation, and straightforward changes. Delegate independent work in parallel when useful, with narrow scopes.
+
+Prioritize real-phone verification and reliability while preserving functionality and security. Do not deploy, operate a live instance, or use real providers without explicit permission.
+
+**Standing user instruction for completed mobile companion work:** after appropriate validation, commit and push each completed unit to the verified `feature/mobile-companion` upstream. Stage only intended changes, confirm the remote, report blockers, and never force-push.
+
 `3f872560` (**Keep mobile chats current with relay hints and safe working input**) is the pushed implementation at `origin/feature/mobile-companion`. It follows `fc203e71`, which merged local `main` at `6c580285`. The desktop-wide relay workflow is in `912d9006` and bounded conversations in `6e15c3c9`. Tailscale Serve remains an explicit alternative until the relay passes the real-device gates; there is no permanent Quarterdeck relay or hosted default.
 
 **Current candidate, not deployed or real-device verified:** A foreground relay chat explicitly opts into encrypted, content-free change hints. Hints carry no project, task, status, revision, conversation, or command data; they only trigger ordinary authenticated reads. They are coalesced and rate-bounded, may be missed, and are never updates, receipts, or delivery/timing guarantees. The phone restores the opt-in after socket resume and uses bounded ordinary reads as catch-up. An independent all-project discovery watchdog continues while push is active, so a missed hint cannot indefinitely hide a project-list change. If a selected project is temporarily absent from discovery, the phone retains its selected scope and draft, disables mutations, and waits for a fresh snapshot rather than silently switching projects or discarding work.
