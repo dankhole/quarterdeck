@@ -26,16 +26,15 @@ export const mobileInboxStylesCss = `
 #conversation-list .conversation-section-count {
   color:var(--phone-muted); font-size:12px; font-variant-numeric:tabular-nums;
 }
-.conversation-row { position:relative; width:100% }
-.conversation-row .phone-task-title { padding-inline-end:22px }
+.conversation-row { width:100% }
+.phone-task-title-row { display:grid; grid-template-columns:minmax(0,1fr) auto; column-gap:8px }
 .phone-task-meta .phone-project-badge { flex:0 0 auto; gap:4px; max-width:22ch; padding:2px 6px; font-size:12px }
 .phone-task-meta:has(.phone-task-workspace) .phone-project-badge { max-width:min(22ch,46%) }
 .phone-task-meta .phone-project-badge svg { width:14px; height:14px }
 .conversation-project-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 /* Match the default desktop TaskStatusIcon colors without changing thread or action tones. */
 .phone-task-status {
-  position:absolute; inset-block-start:calc(var(--phone-task-padding-block) + 3px);
-  inset-inline-end:var(--phone-task-padding-inline); display:grid; place-items:center; color:#8b949e;
+  align-self:start; display:grid; place-items:center; line-height:1.4; height:1lh; color:#8b949e;
 }
 .phone-task-status[data-task-status=running] { color:#4c9aff }
 .phone-task-status[data-task-status=needs_input] { color:#d29922 }

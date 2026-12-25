@@ -403,7 +403,9 @@ describe("mobile Activity home", () => {
 			for (const [i, [, visual, label, path]] of statuses.entries()) {
 				const title = tasks[i].title;
 				const button = rows[i];
-				const status = button.querySelector(".phone-task-status");
+				const titleRow = button.querySelector(".phone-task-title-row");
+				const status = titleRow?.querySelector(".phone-task-status");
+				expect(titleRow?.querySelector(".phone-task-title")?.textContent).toBe(title);
 				expect(button.className).toContain("phone-task-card--list");
 				expect(button.textContent).toBe(title + projectName);
 				expect(button.attributes["aria-label"]).toBe([projectName, title, label].filter(Boolean).join(", "));
@@ -589,15 +591,19 @@ describe("mobile companion phone UI", () => {
 		expect(mobileCss).toMatch(/(?:^|\n)\.sr-only\s*\{[^}]*clip:rect\(0,0,0,0\)/);
 	});
 
-	it("reserves two title lines and one nonwrapping metadata line on all list cards", () => {
-		expect(mobileCss).toMatch(/\.phone-task-card--list \.phone-task-content\s*\{[^}]*grid-template-rows:2\.8em 20px/);
+	it("centers a title and optional nonwrapping metadata on fixed-height list cards", () => {
+		expect(mobileCss).toMatch(/\.phone-task-card\s*\{[^}]*display:flex; align-items:center/);
+		expect(mobileCss).toContain(".phone-task-card--list { height:87px }");
+		expect(mobileCss).toMatch(/\.phone-task-card--list \.phone-task-content\s*\{[^}]*row-gap:4px/);
 		expect(mobileCss).toMatch(
-			/\.phone-task-card--list \.phone-task-title\s*\{[^}]*-webkit-line-clamp:2[^}]*align-self:center/,
+			/\.phone-task-card--list \.phone-task-title\s*\{[^}]*-webkit-line-clamp:2[^}]*font-weight:600/,
 		);
 		expect(mobileCss).toMatch(/\.phone-task-meta\s*\{[^}]*flex-wrap:nowrap[^}]*white-space:nowrap/);
+		expect(mobileCss).toContain(".phone-task-meta:empty { display:none }");
 		expect(mobileCss).toMatch(/\.phone-task-branch-label\s*\{[^}]*text-overflow:ellipsis/);
 		expect(mobileCss).toContain(".phone-task-branch svg, .phone-task-shared { flex:none }");
-		expect(mobileCss).toMatch(/\.phone-task-status\s*\{[^}]*inset-block-start:[^}]*inset-inline-end:/);
+		expect(mobileCss).toMatch(/\.phone-task-title-row\s*\{[^}]*grid-template-columns:minmax\(0,1fr\) auto/);
+		expect(mobileCss).toMatch(/\.phone-task-status\s*\{[^}]*align-self:start[^}]*height:1lh/);
 		expect(mobileCss).toContain(".phone-task-status[data-task-status=needs_input] { color:#d29922 }");
 		expect(mobileCss).toMatch(
 			/@media \(prefers-reduced-motion:no-preference\)\s*\{\s*\.phone-task-status\[data-task-status=running\] svg\s*\{\s*animation:/,

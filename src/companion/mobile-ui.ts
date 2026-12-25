@@ -337,8 +337,10 @@ export function buildMobileUiJs(): string {
       const workspace = node('span');
       const workspaceLabels = renderTaskWorkspace(workspace, task);
       if (workspaceLabels.length) meta.append(workspace);
-      content.append(heading, meta);
-      title.append(content, status);
+      const titleRow = node('span'); titleRow.className = 'phone-task-title-row';
+      titleRow.append(heading, status);
+      content.append(titleRow, meta);
+      title.append(content);
       title.setAttribute('aria-label', [...(activity ? [activity.projectName] : []), heading.textContent, label, ...workspaceLabels].join(', '));
       row.append(title); return row;
     }
