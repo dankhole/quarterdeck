@@ -9,18 +9,25 @@ export const mobileThreadStylesCss = `
   padding-inline:max(2px,env(safe-area-inset-left)) max(6px,env(safe-area-inset-right));
   padding-bottom:8px; background:var(--phone-chrome); border-bottom:1px solid var(--phone-line);
 }
-#task-detail .relay-header h1 { font-size:16px; line-height:1.25; letter-spacing:-.02em; font-weight:680 }
+#task-detail .relay-header h1 {
+  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
+  overflow:hidden; overflow-wrap:anywhere; white-space:normal; font-size:16px; line-height:1.25;
+  letter-spacing:-.02em; font-weight:680;
+}
 #task-detail .header-label { min-width:0 }
-.task-meta { display:flex; align-items:baseline; gap:6px; margin-top:3px; font-size:12px; line-height:1.3 }
-#task-detail-state { min-width:0; color:var(--phone-muted) }
+.task-meta { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:baseline; column-gap:5px; margin-top:3px; font-size:12px; line-height:1.3; white-space:nowrap }
+#task-detail-project { min-width:0; overflow:hidden; text-overflow:ellipsis; color:var(--phone-muted) }
+#task-detail-state { white-space:nowrap }
+#task-detail-state { color:var(--phone-muted) }
 #task-detail-state::before {
   content:""; display:inline-block; width:7px; height:7px; margin:0 7px 1px 0;
-  border-radius:50%; background:var(--phone-muted);
+  border-radius:50%; background:#8b949e;
 }
-#task-detail-state[data-tone=running]::before { background:var(--phone-accent) }
-#task-detail-state[data-tone=attention]::before { background:var(--phone-warn) }
-#task-detail-state[data-tone=error]::before { background:var(--phone-error) }
-#task-detail-state[data-tone=review]::before { background:var(--phone-good) }
+/* Use the same semantic colors as the task-list status icons, independently of card tint. */
+#task-detail-state[data-tone=running]::before { background:#4c9aff }
+#task-detail-state[data-tone=attention]::before { background:#d29922 }
+#task-detail-state[data-tone=error]::before { background:#f85149 }
+#task-detail-state[data-tone=review]::before { background:#3fb950 }
 #task-detail #close-task, #task-detail #task-actions {
   flex:none; width:44px; min-width:44px; height:44px; min-height:44px; padding:0;
   display:grid; place-items:center; border:1px solid transparent; border-radius:12px;
@@ -43,15 +50,22 @@ export const mobileThreadStylesCss = `
 #task-actions-dialog .task-reference { margin-bottom:12px }
 #task-actions-dialog #mobile-launch-summary { color:var(--phone-text); font-size:14px; white-space:normal; overflow-wrap:anywhere; margin:0 0 8px }
 #stop-confirm {
-  position:absolute; z-index:4; top:calc(100% - 2px); right:max(12px,env(safe-area-inset-right));
-  width:min(260px,calc(100vw - 24px)); padding:14px; background:#202b36;
-  border:1px solid var(--phone-line); border-radius:16px; box-shadow:0 16px 40px #000a;
+  width:min(420px,calc(100% - 24px)); max-height:90dvh; margin:auto;
+  padding:0; overflow-y:auto; overscroll-behavior:contain;
+  background:var(--phone-chrome); color:var(--phone-text);
+  border:1px solid var(--phone-line); border-radius:20px; box-shadow:0 16px 40px #000a;
 }
-#stop-confirm p { margin:0 0 12px; font-size:14px; font-weight:650 }
-#stop-confirm > div { display:flex; gap:8px }
-#stop-confirm button {
-  flex:1; min-width:0; min-height:44px; background:var(--phone-chrome); border:1px solid var(--phone-line);
+#stop-confirm::backdrop { background:#05070bd9 }
+#stop-confirm .stop-confirm-content { display:grid; gap:12px; padding:16px; min-width:0 }
+#stop-confirm h2 { font-size:20px; line-height:1.25 }
+#stop-confirm-project { justify-self:start; max-width:100%; white-space:normal; overflow-wrap:anywhere }
+#stop-confirm-task { min-width:0; margin:0 }
+#stop-confirm-title { white-space:normal; overflow-wrap:anywhere }
+#stop-confirm .stop-confirm-actions {
+  position:sticky; bottom:0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:8px; padding-block:4px 0; background:var(--phone-chrome);
 }
+#stop-confirm button { min-width:0; min-height:44px; background:transparent; border:1px solid var(--phone-line) }
 #stop-confirm #confirm-stop { color:var(--phone-error); border-color:var(--phone-error) }
 #thread-scroller {
   flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; overflow-anchor:none;
@@ -95,9 +109,12 @@ export const mobileThreadStylesCss = `
   color:var(--phone-accent); background:#263440; border:1px solid var(--phone-line);
   border-radius:100px; box-shadow:0 6px 20px #0009;
 }
-#working-indicator { flex:none; max-width:80%; color:var(--phone-accent); font-weight:600 }
-#working-indicator::before { content:'·'; margin-right:6px; color:var(--phone-muted) }
+#working-indicator { grid-column:1 / -1; min-width:0; overflow:hidden; text-overflow:ellipsis; color:var(--phone-accent); font-weight:600 }
 #working-indicator[data-attention=true] { color:var(--phone-warn) }
+@media (min-width:520px) {
+  .task-meta:has(#working-indicator:not([hidden])) { grid-template-columns:minmax(0,1fr) auto auto }
+  #working-indicator:not([hidden]) { grid-column:3 }
+}
 #thread-actions {
   display:flex; align-items:center; gap:8px; flex:none;
   padding:8px max(16px,env(safe-area-inset-right)) 8px max(16px,env(safe-area-inset-left));

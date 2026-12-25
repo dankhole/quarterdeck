@@ -42,7 +42,7 @@ button:enabled:active { filter:brightness(.85) }
 }
 .relay-header h1 { font-size:26px; line-height:1.2; font-weight:700; letter-spacing:-.04em }
 .relay-header .header-label { flex:1; min-width:0 }
-.relay-header .header-label h1, #task-detail-state { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.relay-header .header-label h1 { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 #new-task, #create-task {
   display:flex; align-items:center; justify-content:center; gap:4px; padding:0 12px;
   color:var(--phone-ink); background:var(--phone-accent); border:0; font-weight:650;

@@ -52,7 +52,7 @@ ${mobileIconNotices}
   <div class="header-label">
     <h1 id="task-detail-title" tabindex="-1"></h1>
     <div class="task-meta">
-      <p id="task-detail-state"></p>
+      <p id="task-detail-project"></p><p id="task-detail-state" role="status" aria-live="polite"></p>
       <p id="working-indicator" hidden role="status" aria-live="polite"><span id="working-label"></span></p>
     </div>
   </div>
@@ -64,7 +64,7 @@ ${mobileIconNotices}
     <button id="stop-task" type="button" aria-expanded="false" aria-controls="stop-confirm" disabled hidden>${stop} Stop agent</button>
     ${mobileTrashActionHtml}
   </dialog>
-  <div id="stop-confirm" hidden role="group" aria-label="Confirm stop agent"><p>Stop this agent?</p><div><button id="cancel-stop" type="button">Cancel</button><button id="confirm-stop" type="button">Stop</button></div></div></header><div id="thread-scroller" tabindex="0" role="region" aria-label="Conversation messages"><div class="thread-note-wrap"><p id="thread-note"></p><button id="thread-retry" type="button" hidden>Retry</button></div><ol id="conversation-messages" aria-label="Messages"></ol></div><button id="jump-latest" type="button" hidden>New messages · Jump to latest</button><div id="thread-actions"><button id="review-draft" type="button" hidden>Review previous draft</button><button id="start-task" type="button" hidden>Start agent</button></div><p id="composer-help" role="status" aria-live="polite"></p><form id="task-input"><label for="task-input-text"><span class="sr-only">Message agent</span><textarea id="task-input-text" rows="1" maxlength="4096" placeholder="Message agent…" disabled></textarea></label><button id="send-input" type="submit" aria-label="Send message" disabled>${send}</button></form></section></div>
+</header><dialog id="stop-confirm" aria-labelledby="stop-confirm-heading" aria-describedby="stop-confirm-project stop-confirm-title" role="alertdialog"><div class="stop-confirm-content"><h2 id="stop-confirm-heading">Stop agent?</h2><p id="stop-confirm-project" class="phone-project-badge"></p><p id="stop-confirm-task" class="phone-task-card task-reference"><span class="phone-task-mark phone-task-mark--neutral" aria-hidden="true">${mobileTaskIcon}</span><span class="phone-task-content"><span id="stop-confirm-title" class="phone-task-title"></span></span></p><div class="stop-confirm-actions"><button id="cancel-stop" type="button">Cancel</button><button id="confirm-stop" type="button">Stop agent</button></div></div></dialog><div id="thread-scroller" tabindex="0" role="region" aria-label="Conversation messages"><div class="thread-note-wrap"><p id="thread-note"></p><button id="thread-retry" type="button" hidden>Retry</button></div><ol id="conversation-messages" aria-label="Messages"></ol></div><button id="jump-latest" type="button" hidden>New messages · Jump to latest</button><div id="thread-actions"><button id="review-draft" type="button" hidden>Review previous draft</button><button id="start-task" type="button" hidden>Start agent</button></div><p id="composer-help" role="status" aria-live="polite"></p><form id="task-input"><label for="task-input-text"><span class="sr-only">Message agent</span><textarea id="task-input-text" rows="1" maxlength="4096" placeholder="Message agent…" disabled></textarea></label><button id="send-input" type="submit" aria-label="Send message" disabled>${send}</button></form></section></div>
 ${mobileTrashDialogHtml}
 <dialog id="new-task-dialog" aria-labelledby="new-task-title">
   <form id="new-task-form" method="dialog">

@@ -11,6 +11,7 @@ class NodeStub {
 	disabled = false;
 	selected = false;
 	open = false;
+	title = "";
 	value = "";
 	children: NodeStub[] = [];
 	dataset: Record<string, string> = {};
@@ -508,7 +509,8 @@ describe("mobile Activity home", () => {
 		button.onclick?.();
 		await vi.waitFor(() => expect(page.nodes["task-detail"].hidden).toBe(false));
 		expect(page.nodes["task-detail-title"].textContent).toBe(otherTask.title);
-		expect(page.nodes["task-detail-state"].textContent).toContain(other.name);
+		expect(page.nodes["task-detail-project"].textContent).toBe(other.name);
+		expect(page.nodes["task-detail-state"].textContent).toBe("Running");
 		expect(request.mock.calls.filter(([, payload]) => payload.kind === "snapshot").at(-1)?.[1]).toMatchObject({
 			kind: "snapshot",
 			projectId: other.projectId,
@@ -1063,7 +1065,8 @@ describe("mobile companion phone UI", () => {
 		await vi.waitFor(() => expect(page.nodes["conversation-messages"].textContent).toContain("Completed review."));
 		expect(page.nodes.inbox.hidden).toBe(true);
 		expect(page.nodes["task-detail"].hidden).toBe(false);
-		expect(page.nodes["working-indicator"].hidden).toBe(false);
+		expect(page.nodes["task-detail-state"].textContent).toBe("Running");
+		expect(page.nodes["working-indicator"].hidden).toBe(true);
 		expect(request.mock.calls[3][1]).toEqual({
 			kind: "conversation",
 			projectId: project.projectId,
@@ -1526,8 +1529,8 @@ describe("mobile companion phone UI", () => {
 		await ready(page);
 		open(page);
 		await vi.waitFor(() => expect(page.nodes["conversation-messages"].textContent).toContain("First"));
-		expect(page.nodes["working-indicator"].hidden).toBe(false);
-		expect(page.nodes["task-detail-state"].textContent).not.toContain("Running");
+		expect(page.nodes["working-indicator"].hidden).toBe(true);
+		expect(page.nodes["task-detail-state"].textContent).toBe("Running");
 		expect(page.nodes["task-input-text"].disabled).toBe(false);
 		expect(page.nodes["composer-help"].textContent).toBe("");
 		expect(mobileCss).toContain("li.message-assistant + li.message-assistant");
@@ -1617,12 +1620,98 @@ describe("mobile companion phone UI", () => {
 		await ready(page);
 		open(page);
 		expect(page.nodes["working-indicator"].hidden).toBe(false);
-		expect(page.nodes["working-label"].textContent).toBe("Working · 2 subagents");
+		expect(page.nodes["working-label"].textContent).toBe("2 subagents");
+		expect(page.nodes["task-detail-state"].textContent).toBe("Running");
+		expect(mobileHtml).toContain('id="task-detail-state" role="status" aria-live="polite"');
+		expect(mobileHtml).not.toContain('class="task-meta-separator"');
+		expect(mobileCss).not.toContain("#working-indicator::before");
 		await page.runTimer(30000);
 		await vi.waitFor(() => expect(page.nodes["working-label"].textContent).toBe("1 subagent needs input"));
-		expect(page.nodes["task-detail-state"].textContent).toBe("Demo");
+		expect(page.nodes["task-detail-project"].textContent).toBe("Demo");
+		expect(page.nodes["task-detail-state"].textContent).toBe("Waiting for input");
 		await page.runTimer(30000);
-		await vi.waitFor(() => expect(page.nodes["working-label"].textContent).toBe("Working"));
+		await vi.waitFor(() => expect(page.nodes["working-indicator"].hidden).toBe(true));
+		expect(page.nodes["working-label"].textContent).toBe("");
+		expect(page.nodes["task-detail-state"].textContent).toBe("Running");
+	});
+
+	it("preserves the full header identity and exact list-aligned status tones", async () => {
+		const title = "A very long task title that must wrap in the header without taking space from its status";
+		const longProject = "A long project name that should be truncated before the status";
+		const cases = [
+			["running", "Running", "running", "#4c9aff"],
+			["needs_input", "Waiting for input", "attention", "#d29922"],
+			["error", "Failed", "error", "#f85149"],
+			["review_ready", "Ready for review", "review", "#3fb950"],
+			["idle", "Idle", "neutral", "#8b949e"],
+		] as const;
+		for (const [indicator, label, tone, color] of cases) {
+			const request = vi.fn(async (_path: string, payload: { kind: string }) => {
+				if (payload.kind === "projects") return reply({ kind: "projects", projects: [project] });
+				if (payload.kind === "snapshot")
+					return snapshot([{ ...running, title, indicator }], 1, { projectName: longProject });
+				if (payload.kind === "conversation") return conversation([]);
+				return reply({ ok: true });
+			});
+			const page = relayPage(request);
+			await ready(page);
+			open(page);
+			expect(page.nodes["task-detail-title"].textContent).toBe(title);
+			expect(page.nodes["task-detail-title"].title).toBe(title);
+			expect(page.nodes["task-detail-project"].textContent).toBe(longProject);
+			expect(page.nodes["task-detail-project"].title).toBe(longProject);
+			expect(page.nodes["task-detail-state"].textContent).toBe(label);
+			expect(page.nodes["task-detail-state"].dataset.tone).toBe(tone);
+			expect(mobileCss).toContain(
+				tone === "neutral"
+					? `border-radius:50%; background:${color};`
+					: `#task-detail-state[data-tone=${tone}]::before { background:${color} }`,
+			);
+		}
+		expect(mobileCss).toMatch(/#task-detail \.relay-header h1\s*\{[^}]*-webkit-line-clamp:2/);
+		expect(mobileCss).toMatch(/\.task-meta\s*\{[^}]*grid-template-columns:minmax\(0,1fr\) auto/);
+		expect(mobileCss).toMatch(
+			/@media \(min-width:520px\)\s*\{\s*\.task-meta:has\(#working-indicator:not\(\[hidden\]\)\)/,
+		);
+		expect(mobileCss).toMatch(/#task-detail-project\s*\{[^}]*text-overflow:ellipsis/);
+		expect(mobileCss).toMatch(/#task-detail #close-task, #task-detail #task-actions\s*\{[^}]*width:44px/);
+	});
+
+	it("hides an empty composer only without a live session while keeping Start and recovery guidance", async () => {
+		const request = vi.fn(async (_path: string, payload: { kind: string }) => {
+			if (payload.kind === "projects") return reply({ kind: "projects", projects: [project] });
+			if (payload.kind === "snapshot") return snapshot([saved]);
+			if (payload.kind === "conversation") return conversation([]);
+			return reply({ ok: true });
+		});
+		const page = relayPage(request);
+		await ready(page);
+		open(page);
+		expect(page.nodes["task-input"].hidden).toBe(true);
+		expect(page.nodes["start-task"].hidden).toBe(false);
+		page.nodes["task-input-text"].value = "Unsent draft";
+		page.nodes["task-input-text"].oninput?.();
+		expect(page.nodes["task-input"].hidden).toBe(false);
+		expect(page.nodes["task-input-text"].disabled).toBe(true);
+		page.nodes["task-input-text"].value = "";
+		page.nodes["task-input-text"].oninput?.();
+		expect(page.nodes["task-input"].hidden).toBe(true);
+		page.transport.disconnect();
+		expect(page.nodes["task-input"].hidden).toBe(false);
+		expect(page.nodes["composer-help"].textContent).toBe("");
+		const approval = { ...running, indicator: "approval_required", canInput: false };
+		const blockedRequest = vi.fn(async (_path: string, payload: { kind: string }) => {
+			if (payload.kind === "projects") return reply({ kind: "projects", projects: [project] });
+			if (payload.kind === "snapshot") return snapshot([approval]);
+			if (payload.kind === "conversation") return conversation([]);
+			return reply({ ok: true });
+		});
+		const blockedPage = relayPage(blockedRequest);
+		await ready(blockedPage);
+		open(blockedPage);
+		expect(blockedPage.nodes["task-input"].hidden).toBe(false);
+		expect(blockedPage.nodes["task-input-text"].disabled).toBe(true);
+		expect(blockedPage.nodes["task-detail-state"].textContent).toBe("Waiting for approval");
 	});
 
 	it("keeps Stop compact, confirms in-app, and rejects a replaced session before sending", async () => {
@@ -1644,22 +1733,24 @@ describe("mobile companion phone UI", () => {
 		expect(mobileHtml).not.toContain('id="thread-refresh"');
 		expect(mobileHtml).not.toContain('id="relay-refresh"');
 		page.nodes["stop-task"].onclick?.();
-		expect(page.nodes["stop-confirm"].hidden).toBe(false);
+		expect(page.nodes["stop-confirm"].open).toBe(true);
+		expect(page.nodes["stop-confirm-title"].textContent).toBe(running.title);
+		expect(page.nodes["stop-confirm-project"].textContent).toBe("Demo");
 		expect(page.nodes["stop-task"].attributes["aria-expanded"]).toBe("true");
 		expect(request.mock.calls.filter(([, payload]) => payload?.kind === "stop")).toHaveLength(0);
 		await page.runTimer(30000);
-		await vi.waitFor(() => expect(page.nodes["stop-confirm"].hidden).toBe(true));
+		await vi.waitFor(() => expect(page.nodes["stop-confirm"].open).toBe(false));
 		page.nodes["confirm-stop"].onclick?.();
 		expect(request.mock.calls.filter(([, payload]) => payload?.kind === "stop")).toHaveLength(0);
 		page.nodes["stop-task"].onclick?.();
 		page.nodes["cancel-stop"].onclick?.();
-		expect(page.nodes["stop-confirm"].hidden).toBe(true);
+		expect(page.nodes["stop-confirm"].open).toBe(false);
 		page.nodes["stop-task"].onclick?.();
 		page.emit("keydown", { key: "Escape" });
-		expect(page.nodes["stop-confirm"].hidden).toBe(true);
+		expect(page.nodes["stop-confirm"].open).toBe(false);
 		page.nodes["stop-task"].onclick?.();
 		page.emit("pointerdown", { target: page.nodes["thread-scroller"] });
-		expect(page.nodes["stop-confirm"].hidden).toBe(true);
+		expect(page.nodes["stop-confirm"].open).toBe(false);
 		page.nodes["stop-task"].onclick?.();
 		page.nodes["confirm-stop"].onclick?.();
 		await vi.waitFor(() =>
@@ -1669,6 +1760,37 @@ describe("mobile companion phone UI", () => {
 				taskCreatedAt: running.taskCreatedAt,
 			}),
 		);
+	});
+
+	it("cancels Stop when the exact task title changes and keeps the full identity scrollable", async () => {
+		const longTitle = "Confirm the exact task with a deliberately lengthy title, not a clipped task name";
+		const renamed = { ...running, title: "Different task name" };
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([{ ...running, title: longTitle, taskColor: "#123abc" }]))
+			.mockResolvedValueOnce(conversation([]))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([renamed], 2));
+		const page = relayPage(request);
+		await ready(page);
+		open(page);
+		page.nodes["stop-task"].onclick?.();
+		expect(page.nodes["stop-confirm"].open).toBe(true);
+		expect(page.nodes["stop-confirm-title"].textContent).toBe(longTitle);
+		expect(page.nodes["stop-confirm-task"].style.getPropertyValue("--phone-task-tint")).toBe("#123abc");
+		expect(mobileHtml).toContain('id="stop-confirm" aria-labelledby="stop-confirm-heading"');
+		expect(mobileCss).toMatch(/#stop-confirm\s*\{[^}]*max-height:90dvh[^}]*overflow-y:auto/);
+		expect(mobileCss).toMatch(/#stop-confirm-title\s*\{[^}]*white-space:normal/);
+		expect(mobileCss).toMatch(/#stop-confirm button\s*\{[^}]*min-height:44px/);
+		await page.runTimer(30000);
+		await vi.waitFor(() => expect(page.nodes["stop-confirm"].open).toBe(false));
+		page.nodes["confirm-stop"].onclick?.();
+		expect(request.mock.calls.filter(([, payload]) => payload?.kind === "stop")).toHaveLength(0);
+		page.nodes["stop-task"].onclick?.();
+		expect(page.nodes["stop-confirm-task"].style.getPropertyValue("--phone-task-tint")).toBe("");
+		page.nodes["cancel-stop"].onclick?.();
 	});
 
 	it("opens task actions in a dialog and closes them without changing the thread", async () => {
@@ -1904,6 +2026,7 @@ describe("mobile companion phone UI", () => {
 		open(page);
 		await vi.waitFor(() => expect(page.nodes["thread-note"].textContent).toBe("History unavailable"));
 		expect(page.nodes["composer-help"].textContent).toBe("Open this task on desktop to reply.");
+		expect(page.nodes["task-input"].hidden).toBe(true);
 		expect(page.nodes["task-detail-state"].textContent).toContain("Interrupted");
 		expect(page.nodes["conversation-messages"].textContent).toContain("Task prompt");
 		expect(page.nodes["stop-task"].hidden).toBe(false);

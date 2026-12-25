@@ -10,14 +10,14 @@ import { buildMobileWorkspaceViewJs } from "./mobile-workspace-view.js";
 const badges = {
 	idle: ["Idle", "neutral"],
 	running: ["Running", "running"],
-	unconfirmed: ["Review", "review"],
+	unconfirmed: ["Not confirmed running", "neutral"],
 	approval_required: ["Waiting for approval", "attention"],
-	response_pending: ["Response sent", "review"],
+	response_pending: ["Response sent", "neutral"],
 	interaction_unknown: ["Response outcome unknown", "error"],
-	review_ready: ["Review", "review"],
-	needs_input: ["Waiting for input", "review"],
+	review_ready: ["Ready for review", "review"],
+	needs_input: ["Waiting for input", "attention"],
 	completed: ["Completed", "review"],
-	error: ["Error", "error"],
+	error: ["Failed", "error"],
 	stalled: ["Stalled", "review"],
 	interrupted: ["Interrupted", "neutral"],
 } satisfies Record<RuntimeTaskIndicatorKind, [string, string]>;
@@ -66,6 +66,7 @@ export function buildMobileUiJs(): string {
     const operationStatus = byId('relay-operation-status');
     const detail = byId('task-detail');
     const detailTitle = byId('task-detail-title');
+    const detailProject = byId('task-detail-project');
     const detailState = byId('task-detail-state');
     const inputForm = byId('task-input');
     const inputText = byId('task-input-text');
@@ -443,13 +444,10 @@ export function buildMobileUiJs(): string {
     }
     function closeStopConfirmation(restoreFocus = false) {
       stopTarget = null;
-      if (stopConfirm.hidden) return;
-      stopConfirm.hidden = true;
+      if (!stopConfirm.open) return;
+      stopConfirm.close();
       stopTask.setAttribute('aria-expanded', 'false');
-      if (stopConfirm.contains(document.activeElement)) {
-        if (restoreFocus && !stopTask.hidden) moreActions.focus();
-        else detailTitle.focus();
-      }
+      if (restoreFocus && !stopTask.hidden) moreActions.focus();
     }
     function currentStopTarget() {
       if (!selectedTask || !currentSnapshot || !projectCommandsAvailable() || mutationInFlight) return null;
@@ -457,7 +455,7 @@ export function buildMobileUiJs(): string {
       if (!task || !canStop(task) || !taskSession(task) || !taskLaunch(task) ||
           taskSession(task) !== selectedTask.sessionInstanceId || taskLaunch(task) !== selectedTask.launchId) return null;
       return { task, projectId:snapshotProjectId(currentSnapshot), projectToken:snapshotProjectToken(currentSnapshot),
-        id:taskId(task), createdAt:taskCreatedAt(task), sessionId:taskSession(task), launchId:taskLaunch(task) };
+        id:taskId(task), createdAt:taskCreatedAt(task), sessionId:taskSession(task), launchId:taskLaunch(task), title:task.title };
     }
     function setBusy(value) {
       const blocked = value || mutationInFlight;
@@ -551,18 +549,21 @@ export function buildMobileUiJs(): string {
       renderTaskWorkspace(byId('actions-task-workspace'), task);
       const sessionInstanceId = taskSession(task);
       detailTitle.textContent = task.title || 'Untitled task';
+      detailTitle.title = detailTitle.textContent;
+      const projectName = snapshotProjectName(snapshot) || 'Project';
+      detailProject.textContent = projectName;
+      detailProject.title = projectName;
       const presentation = task.indicator && PHONE_BADGES[task.indicator];
       const working = task.indicator === 'running' && projectCommandsAvailable();
       const waitingCount = positiveCount(task.delegation && task.delegation.waitingForUserCount);
       const activeCount = positiveCount(task.delegation && task.delegation.activeBackgroundCount);
       const delegationText = waitingCount ? waitingCount + ' subagent' + (waitingCount === 1 ? ' needs' : 's need') + ' input' :
         working && activeCount ? activeCount + ' subagent' + (activeCount === 1 ? '' : 's') : '';
-      const statusText = (snapshotProjectName(snapshot) || 'Project') + (working || (waitingCount && projectCommandsAvailable()) ? '' : ' · ' + (presentation ? presentation[0] : 'Saved'));
+      const statusText = presentation ? presentation[0] : 'Not started';
       if (detailState.textContent !== statusText) detailState.textContent = statusText;
-      workingIndicator.hidden = !projectCommandsAvailable() || (!working && !waitingCount);
+      workingIndicator.hidden = !projectCommandsAvailable() || !delegationText;
       workingIndicator.dataset.attention = String(waitingCount > 0);
-      const workingText = (working ? 'Working' : '') + (delegationText ? (working ? ' · ' : '') + delegationText : '');
-      if (workingLabel.textContent !== workingText) workingLabel.textContent = workingText;
+      if (workingLabel.textContent !== delegationText) workingLabel.textContent = delegationText;
       detailState.dataset.tone = presentation ? presentation[1] : 'neutral';
       if (sessionInstanceId !== selectedTask.sessionInstanceId || taskLaunch(task) !== selectedTask.launchId) {
         saveDraft(); previousDraft = inputText.value; replacedDraft = !!previousDraft;
@@ -575,6 +576,10 @@ export function buildMobileUiJs(): string {
       const liveSession = !!sessionInstanceId && !!taskLaunch(task) && projectCommandsAvailable();
       const inputAvailable = liveSession && task.canInput === true && !mutationInFlight && !replacedDraft && !unresolvedSend();
       inputText.disabled = !inputAvailable; sendInput.disabled = !inputAvailable || !safeInput(inputText.value);
+      // A saved, interrupted session is not a reply surface. Keep temporary waits,
+      // disconnections, pending sends and drafts visible until they can be resolved.
+      const replySurface = liveSession && (task.canInput === true || ['running', 'needs_input', 'approval_required', 'response_pending', 'unconfirmed'].includes(task.indicator));
+      inputForm.hidden = !replySurface && !inputText.value && !replacedDraft && !previousDraft && !unresolvedSend() && currentProjectAvailable && commandsAvailable();
       reviewDraft.hidden = !replacedDraft;
       startTask.hidden = !canStart(task); startTask.disabled = !canStart(task) || !projectCommandsAvailable() || mutationInFlight;
       stopTask.hidden = !canStop(task); stopTask.disabled = !(liveSession && canStop(task) && !mutationInFlight);
@@ -602,7 +607,7 @@ export function buildMobileUiJs(): string {
     function sameStopTarget(left, right) {
       return !!right && left.projectId === right.projectId && left.projectToken === right.projectToken &&
         left.id === right.id && left.createdAt === right.createdAt &&
-        left.sessionId === right.sessionId && left.launchId === right.launchId;
+        left.sessionId === right.sessionId && left.launchId === right.launchId && left.title === right.title;
     }
     function conversationFallback(target, fallback = [], unavailable = true) {
       const scrollTop = threadScroller.scrollTop;
@@ -1059,7 +1064,7 @@ export function buildMobileUiJs(): string {
     threadScroller.onscroll = () => { if (atEnd(threadScroller)) jumpLatest.hidden = true; };
     jumpLatest.onclick = () => { threadScroller.scrollTop = threadScroller.scrollHeight; jumpLatest.hidden = true; };
     document.addEventListener('pointerdown', event => {
-      if (!stopConfirm.hidden && !stopConfirm.contains(event.target) && !stopTask.contains(event.target)) closeStopConfirmation();
+      if (stopConfirm.open && !stopConfirm.contains(event.target) && !stopTask.contains(event.target)) closeStopConfirmation();
     });
     document.addEventListener('keydown', event => { if (event.key === 'Escape') closeStopConfirmation(true); });
     retryThread.onclick = () => { retryThread.hidden = true; void pollConversation(); };
@@ -1070,10 +1075,14 @@ export function buildMobileUiJs(): string {
       stopTarget = currentStopTarget();
       if (!stopTarget) { closeStopConfirmation(true); return; }
       if (taskActions.open) taskActions.close();
-      stopConfirm.hidden = false;
+      byId('stop-confirm-title').textContent = stopTarget.title || 'Untitled task';
+      byId('stop-confirm-project').textContent = snapshotProjectName(currentSnapshot) || 'Project';
+      renderTaskCardColor(byId('stop-confirm-task'), stopTarget.task);
+      stopConfirm.showModal();
       stopTask.setAttribute('aria-expanded', 'true');
       cancelStop.focus();
     };
+    stopConfirm.oncancel = event => { event.preventDefault(); closeStopConfirmation(true); };
     cancelStop.onclick = () => closeStopConfirmation(true);
     confirmStop.onclick = () => {
       const target = currentStopTarget();
