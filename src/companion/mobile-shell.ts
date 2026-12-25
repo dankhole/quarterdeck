@@ -55,7 +55,6 @@ export const mobileHtml = `<!doctype html>
     <header><h2 id="actions-title">Task actions</h2><button type="button" id="close-task-actions" aria-label="Close task actions">${icon('<path d="M6 6l12 12M6 18 18 6"/>')}</button></header>
     <p class="phone-task-card task-reference"><span class="phone-task-mark phone-task-mark--neutral" aria-hidden="true"></span><span class="phone-task-title" id="actions-task-name"></span></p>
     ${mobileLaunchSummaryHtml}
-    <p id="task-model-help">To change the model or thinking level for this session, use the agent’s controls on desktop.</p>
     <button id="stop-task" type="button" aria-expanded="false" aria-controls="stop-confirm" disabled hidden>${stop} Stop agent</button>
     ${mobileTrashActionHtml}
   </dialog>

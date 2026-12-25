@@ -49,7 +49,7 @@ To remove phone access, revoke it in desktop Settings or disable the companion t
 
 - Keep the primary job visible: scan tasks, read and reply, or write instructions. Give secondary actions a labeled place under **…** or a settings disclosure instead of adding permanent toolbar controls.
 - Follow desktop names and grouping. A task gets the same shaded card in Activity, Project, and Trash. A confirmation repeats the card so it’s clear which task the action affects. Keep navigation and actions visually separate: **Trash** is a destination; **Move to Trash** is a command.
-- Keep project, task and status easy to identify. Show consequences before confirmation and keep uncertain outcomes visible. Avoid persistent success banners that push the conversation down.
+- Keep project, task and status easy to identify. Skip explanatory taglines that repeat headings or actions. The Trash and Restore confirmations need only the action, task card, and buttons. Keep actual errors, blockers, and uncertain outcomes visible.
 - Preserve 44px touch targets even for small icons. Check 320px layouts with long titles, model names, multiline drafts and the keyboard open. Let secondary settings scroll rather than crowding the default view.
 
 ## Build and reload the mobile UI

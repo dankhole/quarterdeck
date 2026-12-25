@@ -301,7 +301,7 @@ export function buildMobileUiJs(): string {
         visibleCount += sectionTasks.length;
       }
       conversationList.replaceChildren(fragment);
-      inboxEmpty.textContent = visibleCount ? '' : 'No tasks yet. Tap New task to begin.';
+      inboxEmpty.textContent = visibleCount ? '' : 'No tasks yet.';
     }
     function render(snapshot) {
       currentSnapshot = snapshot;
@@ -356,8 +356,8 @@ export function buildMobileUiJs(): string {
         count += tasks.length;
       }
       activityList.replaceChildren(fragment);
-      activityEmpty.textContent = count ? '' : activityPartial ? 'No activity in this partial view. Open Project for scoped tasks.' : 'No activity yet. Open Project to see all tasks and Trash.';
-      activityStatus.textContent = activityPartial ? 'Partial activity · Results may be limited or unavailable' : count ? 'Recent tasks across projects' : 'No recent tasks';
+      activityEmpty.textContent = count || activityPartial ? '' : 'No recent activity.';
+      activityStatus.textContent = activityPartial ? 'Partial activity' : '';
     }
     function activityUnsupported(error) {
       return error && (error.status === 400 || error.body && error.body.kind === 'error' && ['not_supported', 'unsupported_request'].includes(error.body.code));
@@ -387,8 +387,7 @@ export function buildMobileUiJs(): string {
           activitySupported = false; homeScreen = 'project'; showHome();
           announceOperation('This desktop does not support Activity yet. Showing Project tasks.');
         } else {
-          activityStatus.textContent = 'Activity unavailable · Try Refresh';
-          activityEmpty.textContent = 'Could not load activity. Project tasks remain available.';
+          activityStatus.textContent = 'Activity unavailable';
         }
       } finally {
         if (activityInFlight === flight) {
@@ -531,7 +530,6 @@ export function buildMobileUiJs(): string {
       }
       renderLaunchSummary(task);
       byId('actions-task-name').textContent = task.title || 'Untitled task';
-      byId('task-model-help').hidden = !taskSession(task);
       const sessionInstanceId = taskSession(task);
       detailTitle.textContent = task.title || 'Untitled task';
       const presentation = task.indicator && PHONE_BADGES[task.indicator];

@@ -370,7 +370,7 @@ describe("mobile Activity home", () => {
 		activityRequest.mockResolvedValue(activity([row({ ...project, projectToken: "obsolete" }, saved)]));
 		page.nodes["refresh-activity"].onclick?.();
 		await vi.waitFor(() => expect(activityRequest).toHaveBeenCalledTimes(2));
-		await vi.waitFor(() => expect(page.nodes["activity-status"].textContent).toBe("Recent tasks across projects"));
+		await vi.waitFor(() => expect(page.nodes["activity-status"].textContent).toBe(""));
 		page.nodes["activity-list"].querySelectorAll("button")[0].onclick?.();
 		expect(page.nodes["activity-status"].textContent).toContain("Project changed");
 		expect(page.nodes["task-detail"].hidden).toBe(true);
@@ -434,7 +434,7 @@ describe("mobile Activity home", () => {
 		const page = relayPage(request, {}, activityRequest);
 		await ready(page, "activity");
 		await vi.waitFor(() => expect(page.nodes["activity-status"].textContent).toContain("Partial activity"));
-		expect(page.nodes["activity-empty"].textContent).toContain("partial view");
+		expect(page.nodes["activity-empty"].textContent).toBe("");
 		page.nodes["refresh-activity"].onclick?.();
 		await vi.waitFor(() => expect(page.nodes["activity-status"].textContent).toContain("Activity unavailable"));
 		expect(page.nodes.inbox.hidden).toBe(true);

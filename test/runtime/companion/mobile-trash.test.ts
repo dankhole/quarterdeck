@@ -99,6 +99,7 @@ describe("relay-only mobile Trash", () => {
 		expect(mobileTrashDialogHtml).toContain('aria-label="Back to project tasks"');
 		expect(mobileTrashDialogHtml).toContain('class="phone-task-list" aria-label="Trashed tasks"');
 		expect(mobileTrashDialogHtml).toContain('class="phone-task-card task-reference"');
+		expect(mobileTrashDialogHtml).not.toContain('id="trash-confirm-warning"');
 		expect(mobileTrashCss).toContain("height:100dvh");
 		expect(mobileTrashCss).toContain("#trash-dialog:has(#trash-list-panel[hidden])");
 		expect(mobileTrashCss).toContain("min-height:44px");

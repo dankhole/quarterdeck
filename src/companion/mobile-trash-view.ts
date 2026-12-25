@@ -20,7 +20,6 @@ export const mobileTrashDialogHtml = `<dialog id="trash-dialog" aria-labelledby=
     <div id="trash-list-panel"><ul id="trash-list" class="phone-task-list" aria-label="Trashed tasks"></ul><p id="trash-empty"></p></div>
     <div id="trash-confirm-panel" hidden>
       <p class="phone-task-card task-reference"><span class="phone-task-mark phone-task-mark--neutral" aria-hidden="true"></span><span id="trash-confirm-title" class="phone-task-title"></span></p>
-      <p id="trash-confirm-warning"></p>
       <div class="trash-dialog-actions"><button id="cancel-trash-action" type="button">Cancel</button><button id="confirm-trash-action" type="button"></button></div>
     </div>
   </div>
@@ -67,8 +66,7 @@ export const mobileTrashCss = `
   display:grid; gap:12px;
   padding:0 var(--trash-gutter-right) max(20px,env(safe-area-inset-bottom)) var(--trash-gutter-left);
 }
-#trash-confirm-warning { color:var(--phone-muted); font-size:14px; line-height:1.5 }
-#trash-content .trash-dialog-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin-top:6px }
+#trash-content .trash-dialog-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
 #trash-content .trash-dialog-actions button { min-height:48px }
 #cancel-trash-action { background:transparent }
 #confirm-trash-action { color:var(--phone-error); border-color:var(--phone-error) }
@@ -135,7 +133,6 @@ export function buildMobileTrashViewJs(): string {
       trashScope = null; trashRevision = null; trashEntries = []; trashTarget = null;
       trashList.replaceChildren(); trashStatus.textContent = ''; trashEmpty.textContent = '';
       byId('trash-confirm-title').textContent = '';
-      byId('trash-confirm-warning').textContent = '';
       confirmTrashAction.textContent = '';
       showTrashList();
       if (trashDialog.open) trashDialog.close();
@@ -181,7 +178,7 @@ export function buildMobileTrashViewJs(): string {
         const title = node('span', entry.title || 'Untitled task'); title.className = 'phone-task-title';
         const button = node('button', 'Restore');
         button.type = 'button';
-        button.setAttribute('aria-label', 'Restore ' + (entry.title || 'Untitled task') + ' to Review');
+        button.setAttribute('aria-label', 'Restore ' + (entry.title || 'Untitled task'));
         button.onclick = () => {
           const scope = trashScope;
           if (!scope || trashRevision === null || !sameTrashScope(scope) ||
@@ -196,7 +193,6 @@ export function buildMobileTrashViewJs(): string {
           byId('close-trash').hidden = true;
           byId('trash-title').textContent = 'Restore task?';
           byId('trash-confirm-title').textContent = entry.title || 'Untitled task';
-          byId('trash-confirm-warning').textContent = 'Restoring may resume the agent.';
           confirmTrashAction.dataset.kind = 'restore'; confirmTrashAction.textContent = 'Restore task'; byId('cancel-trash-action').focus();
         };
         row.append(marker, title, button); trashList.append(row);
@@ -243,7 +239,6 @@ export function buildMobileTrashViewJs(): string {
       byId('close-trash').hidden = true;
       byId('trash-title').textContent = 'Move to Trash?';
       byId('trash-confirm-title').textContent = task.title || 'Untitled task';
-      byId('trash-confirm-warning').textContent = 'Stops the agent and task terminals. You can restore the task and its work.';
       confirmTrashAction.dataset.kind = 'trash'; confirmTrashAction.textContent = 'Move to Trash';
       trashDialog.showModal(); byId('cancel-trash-action').focus();
     };

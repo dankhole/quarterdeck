@@ -42,7 +42,6 @@ export const mobileThreadStylesCss = `
 #task-actions-dialog #trash-task { color:var(--phone-error) }
 #task-actions-dialog .task-reference { margin-bottom:12px }
 #task-actions-dialog #mobile-launch-summary { color:var(--phone-text); font-size:14px; white-space:normal; overflow-wrap:anywhere; margin:0 0 8px }
-#task-model-help { color:var(--phone-muted); font-size:13px; margin-bottom:14px }
 #stop-confirm {
   position:absolute; z-index:4; top:calc(100% - 2px); right:max(12px,env(safe-area-inset-right));
   width:min(260px,calc(100vw - 24px)); padding:14px; background:#202b36;
