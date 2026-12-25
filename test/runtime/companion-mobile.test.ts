@@ -662,7 +662,7 @@ describe("mobile companion phone UI", () => {
 		expect(mobileCss).toContain(".phone-task-card--list { height:87px }");
 		expect(mobileCss).toMatch(/\.phone-task-card--list \.phone-task-content\s*\{[^}]*row-gap:4px/);
 		expect(mobileCss).toMatch(
-			/\.phone-task-card--list \.phone-task-title\s*\{[^}]*-webkit-line-clamp:2[^}]*font-weight:500/,
+			/\.phone-task-card--list \.phone-task-title\s*\{[^}]*-webkit-line-clamp:2[^}]*font-weight:400/,
 		);
 		expect(mobileCss).toMatch(/\.phone-task-meta\s*\{[^}]*flex-wrap:nowrap[^}]*white-space:nowrap/);
 		expect(mobileCss).toContain(".phone-task-meta:empty { display:none }");
@@ -680,6 +680,48 @@ describe("mobile companion phone UI", () => {
 		expect(mobileCss).toMatch(
 			/@media \(prefers-reduced-motion:no-preference\)\s*\{\s*\.phone-task-status\[data-task-status=running\] svg\s*\{\s*animation:/,
 		);
+	});
+
+	it("uses tinted Dock by default and tinted Cast on request without crowding Trash", () => {
+		expect(mobileCss).toMatch(/\.phone-task-title\s*\{[^}]*font-weight:400/);
+		expect(mobileCss).toMatch(
+			/\.phone-project-badge\s*\{[^}]*background:color-mix\(in srgb,var\(--phone-chrome\) 20%,transparent\)/,
+		);
+		expect(mobileCss).toMatch(
+			/\.phone-task-card\s*\{[^}]*--phone-task-edge:color-mix\(in srgb,var\(--phone-task-tint,var\(--phone-line\)\) 28%,var\(--phone-line\)\)/,
+		);
+		expect(mobileCss).toMatch(
+			/--phone-task-face:linear-gradient\(112deg,[^;]*var\(--phone-task-tint,var\(--phone-task-surface\)\)/,
+		);
+		expect(mobileCss).toMatch(
+			/html:not\(\[data-phone-card-style="cast"\]\) \.phone-task-card::before\s*\{[^}]*clip-path:polygon/,
+		);
+		expect(mobileCss).toMatch(
+			/html:not\(\[data-phone-card-style="cast"\]\) \.conversation-row\s*\{[^}]*--phone-task-recess:linear-gradient/,
+		);
+		expect(mobileCss).toMatch(
+			/html:not\(\[data-phone-card-style="cast"\]\) \.conversation-row \.phone-task-meta,\s*html:not\(\[data-phone-card-style="cast"\]\) \.conversation-row \.phone-task-title-row:has\(\.phone-task-uncommitted\) \+ \.phone-task-meta\s*\{[^}]*padding-inline-end:/,
+		);
+		expect(mobileCss).toMatch(
+			/html\[data-phone-card-style="cast"\] \.phone-task-card--list:has\(\.phone-task-meta:not\(:empty\)\)\s*\{[^}]*overflow:clip/,
+		);
+		const castMeta = mobileCss.match(
+			/html\[data-phone-card-style="cast"\] \.phone-task-card--list \.phone-task-meta\s*\{([^}]*)\}/,
+		)?.[1];
+		expect(castMeta).toContain("position:relative; overflow:visible");
+		expect(castMeta).not.toContain("z-index:0");
+		expect(mobileCss).toMatch(
+			/html\[data-phone-card-style="cast"\] \.phone-task-card--list \.phone-task-meta:not\(:empty\)::before\s*\{[^}]*z-index:-1[^}]*inset:-2px -100% -90px[^}]*background:/,
+		);
+		expect(mobileCss).toMatch(
+			/html\[data-phone-card-style="cast"\] #trash-list \.phone-task-meta:not\(:empty\)::before\s*\{[^}]*inset:-2px -4px -90px[^}]*linear-gradient\(90deg,transparent,#8296af35 14px,#8296af35 calc\(100% - 14px\),transparent\)[^}]*linear-gradient\(90deg,transparent,#090e1659 14px,#090e1659 calc\(100% - 14px\),transparent\)/,
+		);
+		expect(mobileCss).toMatch(
+			/html\[data-phone-card-style="cast"\] \.conversation-row:has\(\.phone-task-uncommitted\) \.phone-task-meta::before\s*\{[^}]*background:#090e1659/,
+		);
+		expect(mobileCss).not.toMatch(/grid-template-rows:minmax\(0,1fr\) 27px/);
+		expect(mobileCss).toMatch(/\.task-reference\s*\{[^}]*min-height:0/);
+		expect(mobileCss).not.toMatch(/data-phone-card-style="wash"/);
 	});
 
 	it("builds executable relay JavaScript and strips the pairing fragment", async () => {
