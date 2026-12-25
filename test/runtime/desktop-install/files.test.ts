@@ -26,8 +26,17 @@ describe("private desktop tree copy", () => {
 			for (let i = 0; i < 19; i++) await writeFile(join(directory, `file-${i}`), `content-${i}`);
 		}
 		await mkdir(join(source, "empty"));
+		await writeFile(join(source, "zero-bytes"), "");
+		await writeFile(join(source, "large"), Buffer.alloc(1024 * 1024 + 1, 0xff));
 		await copyDesktopTreePrivate(source, destination);
-		expect(await desktopAppTreeSha256(destination)).toBe(await desktopAppTreeSha256(source));
+		const expected = await desktopAppTreeSha256(source);
+		expect(await desktopAppTreeSha256(destination)).toBe(expected);
+		expect(await desktopAppTreeSha256(destination, "win32")).toBe(expected);
+		const combined = join(root, "combined");
+		expect(await desktopAppTreeSha256(source, "win32", combined)).toBe(expected);
+		expect(await desktopAppTreeSha256(combined, "win32")).toBe(expected);
+		await writeFile(join(destination, "nested", "file-3"), "corrupt-3");
+		expect(await desktopAppTreeSha256(destination, "win32")).not.toBe(expected);
 	});
 
 	it("rejects reparse points instead of copying the linked directory", async () => {
@@ -36,6 +45,9 @@ describe("private desktop tree copy", () => {
 		await writeFile(join(sibling, "unrelated"), "do not copy");
 		await symlink(sibling, join(source, "link"), "junction");
 		await expect(copyDesktopTreePrivate(source, destination)).rejects.toMatchObject({ code: "invalid_artifact" });
+		await expect(desktopAppTreeSha256(source, "win32", destination)).rejects.toMatchObject({
+			code: "invalid_artifact",
+		});
 		await expect(readFile(join(destination, "link", "unrelated"))).rejects.toMatchObject({ code: "ENOENT" });
 	});
 

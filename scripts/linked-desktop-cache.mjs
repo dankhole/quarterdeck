@@ -4,13 +4,18 @@ import { lstat, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from
 import { release } from "node:os";
 import { dirname, join } from "node:path";
 
-// Only admit a clean working tree with known generated outputs and local metadata.
+// Only admit an enumerable tracked tree with known generated outputs and local metadata.
 // Unknown ignored files (e.g. Vite .env files or a local npmrc) may affect a build.
 const ignoredOutputs = new Set([
 	".agent-lab-results/", ".cache/", ".husky/_/", "coverage/", "dist/", "node_modules/", "playwright-report/", "test-results/",
 	"desktop/.cache/", "desktop/.stage/", "desktop/dist/", "desktop/node_modules/", "desktop/out/",
-	"docs/qDeck.yaml", "web-ui/dist/", "web-ui/node_modules/",
+	"docs/qDeck.yaml", "hosted-companion/dist/", "relay/node_modules/", "web-ui/dist/", "web-ui/node_modules/",
 ]);
+
+function isKnownIgnoredOutput(path) {
+	// Top-level local Markdown notes are not inputs to the desktop build.
+	return ignoredOutputs.has(path) || /^docs\/[^/]+\.local\.md$/u.test(path);
+}
 const buildOverride = /^(?:VITE_|QUARTERDECK_DESKTOP_|ELECTRON_|GIT_(?:DIR|INDEX_FILE|WORK_TREE)$|NODE_(?:OPTIONS|PATH|ENV)$|TS_NODE_|TSX_|ESBUILD_BINARY_PATH$|NPM_CONFIG_(?:BIN_LINKS|IGNORE_SCRIPTS|SCRIPT_SHELL|ARCH|OS|PLATFORM|OMIT|INCLUDE|WORKSPACE|WORKSPACES|GLOBAL_STYLE|INSTALL_STRATEGY|NODE_OPTIONS)$)/iu;
 const digestFormat = /^[a-f0-9]{64}$/u;
 const cacheName = "linked-desktop.json";
@@ -60,7 +65,15 @@ export async function captureLinkedBuildInputs(root, env = process.env) {
 		const head = git(root, ["rev-parse", "HEAD"]).trim();
 		if (!/^[a-f0-9]{40}$/u.test(head)) return null;
 		const status = git(root, ["status", "--porcelain=v1", "-z", "--ignored=matching", "--untracked-files=all", "--ignore-submodules=none"]);
-		if (status.split("\0").some((entry) => entry && !(entry.startsWith("!! ") && ignoredOutputs.has(entry.slice(3))))) return null;
+		const changes = status.split("\0").filter(Boolean);
+		let sourceDirty = false;
+		for (const change of changes) {
+			if (change.startsWith("!! ") && isKnownIgnoredOutput(change.slice(3))) continue;
+			// An in-place tracked edit is fully observed by the file hashes below.
+			// Deletions, renames, new files, conflicts, and unknown ignored inputs are not.
+			if (!/^(?: M|M |MM) /u.test(change)) return null;
+			sourceDirty = true;
+		}
 		const files = [];
 		for (const entry of git(root, ["ls-files", "-v", "--stage", "-z"]).split("\0").filter(Boolean)) {
 			// Exclude sparse/assume-unchanged entries, submodules and symlinks.
@@ -72,10 +85,10 @@ export async function captureLinkedBuildInputs(root, env = process.env) {
 		const path = Object.keys(env).find((key) => key.toUpperCase() === "PATH");
 		const npmConfigs = await Promise.all([env.npm_config_userconfig, env.npm_config_globalconfig].map(npmConfigIdentity));
 		const inputs = await hashFiles(root, files, [
-			head, process.platform, process.arch, release(), process.execPath, process.version, env.npm_execpath,
+			head, sourceDirty, process.platform, process.arch, release(), process.execPath, process.version, env.npm_execpath,
 			env.npm_config_user_agent, path ? env[path] : undefined, npmConfigs,
 		]);
-		return { sourceSha: head, inputs };
+		return { sourceSha: head, sourceDirty, inputs };
 	} catch {
 		return null;
 	}

@@ -22,7 +22,7 @@ export async function inspectWindowsDesktopApp(
 	release?: DesktopReleaseManifest,
 ): Promise<DesktopAppIdentity & { launcherSha256: string }> {
 	const canonical = await desktopPhysicalFileSystem.realpath(appPath);
-	const tree = await desktopAppTreeSha256(canonical);
+	const tree = await desktopAppTreeSha256(canonical, "win32");
 	const resources = desktopResourcesPath(canonical, "win32");
 	const host =
 		resources === join(canonical, "resources")

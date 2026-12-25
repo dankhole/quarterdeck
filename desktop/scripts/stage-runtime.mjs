@@ -11,6 +11,13 @@ import { startPackagingTimer } from "./packaging-timing.mjs";
 import { desktopRoot, repoRoot, requireNativeDesktopTarget, stagedRuntimePath } from "./paths.mjs";
 import { run } from "./process.mjs";
 import { createReleasePolicy, releaseBuildSettings } from "./release-policy.mjs";
+import {
+	canReuseStagedDependencies,
+	hasReusableProductionLock,
+	matchesStagedDependencies,
+	readStagedDependencyReceipt,
+	recordStagedDependencies,
+} from "./staged-dependency-reuse.mjs";
 
 const NODE_DOWNLOAD_ATTEMPTS = 3;
 const TRANSIENT_DOWNLOAD_CODES = new Set([
@@ -71,7 +78,7 @@ export async function downloadNode(desktopPackage, arch, cache = join(desktopRoo
 	return { archive, filename, nodeVersion, sha256: expectedSha256 };
 }
 
-export async function stageRuntime(arch = process.arch) {
+export async function stageRuntime(arch = process.arch, { reuseLocalInputs = false, command } = {}) {
 	requireNativeDesktopTarget(arch);
 	const [desktopPackage, runtimePackage, runtimeLock] = await Promise.all([
 		readFile(join(desktopRoot, "package.json"), "utf8").then(JSON.parse),
@@ -101,7 +108,25 @@ export async function stageRuntime(arch = process.arch) {
 	const { archive, filename, nodeVersion, sha256 } = await downloadNode(desktopPackage, arch);
 	archiveReady();
 	const stageReset = startPackagingTimer("Reset staged runtime");
-	await rm(runtimePath, { recursive: true, force: true });
+	const reuseDependencies =
+		canReuseStagedDependencies(reuseLocalInputs, command, process.platform, releaseSettings.distributionMode) &&
+		hasReusableProductionLock(runtimeLock);
+	const receiptPath = join(runtimePath, "..", "runtime-dependencies.json");
+	const modulesPath = join(runtimePath, "node_modules");
+	const previousReceipt = reuseDependencies ? await readStagedDependencyReceipt(receiptPath) : null;
+	if (reuseDependencies) await rm(receiptPath, { force: true });
+	const stageInfo = await lstat(runtimePath).catch((error) => {
+		if (error.code !== "ENOENT") throw error;
+		return null;
+	});
+	if (previousReceipt && stageInfo?.isDirectory()) {
+		// Preserve only the dependency candidate, never versioned runtime/renderer output.
+		for (const entry of await readdir(runtimePath)) {
+			if (entry !== "node_modules") await rm(join(runtimePath, entry), { recursive: true, force: true });
+		}
+	} else {
+		await rm(runtimePath, { recursive: true, force: true });
+	}
 	await mkdir(join(runtimePath, "bin"), { recursive: true });
 	const extraction = join(desktopRoot, ".cache", "node", `extract-${arch}`);
 	await rm(extraction, { recursive: true, force: true });
@@ -136,12 +161,10 @@ export async function stageRuntime(arch = process.arch) {
 	const buildCopied = startPackagingTimer("Stage runtime and renderer build files");
 	await cp(distPath, join(runtimePath, "dist"), { recursive: true });
 	await copyFile(join(repoRoot, "LICENSE"), join(runtimePath, "LICENSE"));
-	// The root lock is authoritative. Install a fresh tree rather than copying
-	// development modules, symlink targets, or Electron-rebuilt native binaries.
-	await writeFile(
-		join(runtimePath, "package.json"),
-		`${JSON.stringify({ ...runtimePackage, scripts: {} }, null, "\t")}\n`,
-	);
+	// The root lock is authoritative. Never borrow development modules, symlink
+	// targets, or Electron-rebuilt native binaries.
+	const packageJson = `${JSON.stringify({ ...runtimePackage, scripts: {} }, null, "\t")}\n`;
+	await writeFile(join(runtimePath, "package.json"), packageJson);
 	await writeFile(join(runtimePath, "package-lock.json"), runtimeLock);
 	const npmCli = process.env.npm_execpath;
 	if (!npmCli?.endsWith("npm-cli.js"))
@@ -156,23 +179,60 @@ export async function stageRuntime(arch = process.arch) {
 	delete env.npm_config_target;
 	delete env.npm_config_disturl;
 	buildCopied();
-	const dependenciesReady = startPackagingTimer("Fresh production npm ci and unused CLI removal");
-	run(nodeBin, [npmCli, "ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"], { cwd: runtimePath, env });
-	// The SDK stays in the app, but Quarterdeck always supplies its executable path.
-	// Don't sign, archive and verify a second, unused copy of the Claude CLI.
-	await rm(join(runtimePath, "node_modules", "@anthropic-ai", `claude-agent-sdk-${process.platform}-${arch}`), {
-		recursive: true,
-		force: true,
-	});
-	dependenciesReady();
-	const ptyReady = startPackagingTimer("Prepare and verify bundled Node PTY");
-	prepareRuntimePty({ runtimePath, nodeBin, nodeVersion, arch, env });
-	ptyReady();
-	// Keep native runtime products without node-gyp's Python symlink and
-	// generated build files containing machine-local toolchain paths.
-	const nativeBuildPath = join(runtimePath, "node_modules", "node-pty", "build");
-	for (const entry of await readdir(nativeBuildPath)) {
-		if (entry !== "Release") await rm(join(nativeBuildPath, entry), { recursive: true, force: true });
+	const runtimeLockSha256 = createHash("sha256").update(runtimeLock).digest("hex");
+	const installArgs = ["ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"];
+	const checkedCache = startPackagingTimer("Check staged Windows dependency reuse");
+	let dependencyKey;
+	if (reuseDependencies) {
+		// Bind to effective npm policy, the actual npm version and staging recipes,
+		// not source provenance (which only affects the freshly built payload).
+		try {
+			const npmConfig = run(nodeBin, [npmCli, "config", "list", "--json", ...installArgs.slice(1)], {
+				cwd: runtimePath,
+				env,
+				encoding: "utf8",
+				stdio: "pipe",
+			}).stdout;
+			const npmMetadata = await readFile(join(npmCli, "..", "..", "package.json"), "utf8");
+			const recipes = await Promise.all(
+				["stage-runtime.mjs", "native-runtime.mjs", "staged-dependency-reuse.mjs"].map((script) =>
+					readFile(join(desktopRoot, "scripts", script), "utf8"),
+				),
+			);
+			dependencyKey = createHash("sha256")
+				.update(
+					JSON.stringify([arch, sha256, runtimeLockSha256, packageJson, npmCli, npmMetadata, npmConfig, recipes]),
+				)
+				.digest("hex");
+		} catch {
+			// If npm policy or recipe inputs cannot be identified, always reinstall.
+		}
+	}
+	const reused = dependencyKey && (await matchesStagedDependencies(modulesPath, previousReceipt, dependencyKey));
+	if (reuseDependencies) checkedCache();
+	if (reused) {
+		console.log("Reusing verified staged Windows production dependencies.");
+	} else {
+		const dependenciesReady = startPackagingTimer("Fresh production npm ci and unused CLI removal");
+		// Never let npm operate on an unverified prior dependency directory or junction.
+		if (previousReceipt) await rm(modulesPath, { recursive: true, force: true });
+		run(nodeBin, [npmCli, ...installArgs], { cwd: runtimePath, env });
+		// The SDK stays in the app, but Quarterdeck always supplies its executable path.
+		// Don't sign, archive and verify a second, unused copy of the Claude CLI.
+		await rm(join(modulesPath, "@anthropic-ai", `claude-agent-sdk-${process.platform}-${arch}`), {
+			recursive: true,
+			force: true,
+		});
+		dependenciesReady();
+		const ptyReady = startPackagingTimer("Prepare and verify bundled Node PTY");
+		prepareRuntimePty({ runtimePath, nodeBin, nodeVersion, arch, env });
+		ptyReady();
+		// Keep native runtime products without node-gyp's Python symlink and
+		// generated build files containing machine-local toolchain paths.
+		const nativeBuildPath = join(modulesPath, "node-pty", "build");
+		for (const entry of await readdir(nativeBuildPath)) {
+			if (entry !== "Release") await rm(join(nativeBuildPath, entry), { recursive: true, force: true });
+		}
 	}
 	await rm(join(runtimePath, "package-lock.json"));
 	const manifest = {
@@ -190,7 +250,7 @@ export async function stageRuntime(arch = process.arch) {
 		nodeAbi: nodeInfo.abi,
 		...(windows ? {} : { minimumMacOSVersion: desktopPackage.quarterdeckDesktop.minimumMacOSVersion }),
 		nodeArchive: { filename, sha256 },
-		runtimeLockSha256: createHash("sha256").update(runtimeLock).digest("hex"),
+		runtimeLockSha256,
 	};
 	await writeFile(join(runtimePath, "bundle-manifest.json"), `${JSON.stringify(manifest, null, "\t")}\n`);
 	await writeFile(
@@ -198,6 +258,11 @@ export async function stageRuntime(arch = process.arch) {
 		`${JSON.stringify(createReleasePolicy(manifest, releaseSettings), null, "\t")}\n`,
 	);
 	await rm(extraction, { recursive: true, force: true });
+	if (dependencyKey) {
+		const recorded = startPackagingTimer("Record staged Windows dependency receipt");
+		await recordStagedDependencies(modulesPath, receiptPath, dependencyKey, reused ? previousReceipt : undefined);
+		recorded();
+	}
 	console.log(
 		`Staged Quarterdeck ${manifest.version} ${arch} with Node ${nodeVersion} ABI ${manifest.nodeAbi}, build ${buildId}.`,
 	);

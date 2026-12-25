@@ -1,6 +1,19 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFile, copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import {
+	appendFile,
+	chmod,
+	copyFile,
+	mkdir,
+	mkdtemp,
+	readdir,
+	readFile,
+	realpath,
+	rm,
+	stat,
+	utimes,
+	writeFile,
+} from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -98,7 +111,13 @@ async function fixture(name: string, existingRoot?: string, legacy = false) {
 		JSON.stringify({ name: "quarterdeck", version: identity.version }),
 	);
 	await writeFile(join(packageSlot, "dist/build-manifest.json"), JSON.stringify(identity));
-	const owner: DesktopInstallationOwner = { kind: "npm", packageSlot, packageRoot: packageSlot, prefix, identity };
+	const owner: DesktopInstallationOwner = {
+		kind: "npm",
+		packageSlot,
+		packageRoot: await realpath(packageSlot),
+		prefix,
+		identity,
+	};
 	const dependencies: DesktopInstallationDependencies = {
 		platform: "win32",
 		arch: process.arch,
@@ -361,6 +380,22 @@ setInterval(() => {
 		} finally {
 			inspect.mockRestore();
 		}
+	}, 30000);
+	it("replaces an exact app with a read-only file without leaving cleanup pending", async () => {
+		const first = await fixture("read-only-backup");
+		const installed = await first.service.ensureDesktopInstallation({
+			version: first.identity.version,
+			from: first.source,
+		});
+		await chmod(join(installed.appPath, "host/resources/runtime/dist/cli.js"), 0o444);
+		const second = await fixture("unused", first.directory);
+		const replaced = await second.service.ensureDesktopInstallation({
+			version: second.identity.version,
+			from: second.source,
+		});
+		expect(replaced.installId).not.toBe(installed.installId);
+		expect(replaced.cleanupPending).toBe(false);
+		expect((await second.service.getDesktopInstallationStatus()).state).toBe("ready");
 	}, 30000);
 	it("rolls back a failed promotion and retains the previous exact pair", async () => {
 		const first = await fixture("rollback", undefined, true);
