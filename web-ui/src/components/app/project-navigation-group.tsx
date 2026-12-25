@@ -73,7 +73,8 @@ export function ProjectNavigationGroup({
 				className={cn(
 					"kb-project-section relative flex min-h-[30px] rounded-md hover:bg-surface-3 focus-within:bg-surface-3",
 					activityBelow ? "flex-col items-stretch" : "items-center gap-1.5",
-					ungrouped || activityBelow ? "pr-1" : "pr-[52px]",
+					ungrouped || activityBelow ? "pr-1" : classic ? "pr-[52px]" : "kb-project-section-compact",
+					drag.isDragging && "kb-project-section-dragging",
 					drop.isOver && dragging && "bg-accent/10 ring-1 ring-accent",
 					current &&
 						"before:absolute before:top-2 before:bottom-2 before:left-0.5 before:w-[3px] before:rounded-sm before:bg-accent",

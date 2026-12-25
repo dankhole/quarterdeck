@@ -1,6 +1,7 @@
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import { resolveTaskCardColor } from "@runtime-contract";
 import { Ellipsis, GripVertical } from "lucide-react";
-import type { ButtonHTMLAttributes, ReactNode, Ref } from "react";
+import type { ButtonHTMLAttributes, CSSProperties, ReactNode, Ref } from "react";
 import { useEffect, useId, useRef, useState } from "react";
 import { ProjectModeDialog } from "@/components/app/project-mode-dialog";
 import { ProjectNavigationActivity } from "@/components/app/project-navigation-activity";
@@ -60,6 +61,10 @@ export function ProjectRow({
 	const mode = useProjectMode(project);
 	const { showProjectLocation, projectActivityPlacement, showStatusIcons } = useCardListDisplay();
 	const classic = useClassicStyle();
+	// Project identity uses the existing stable palette, independently of task-card tint preferences.
+	const projectStyle: (CSSProperties & { "--project-row-color": string }) | undefined = classic
+		? undefined
+		: { "--project-row-color": resolveTaskCardColor(project.id) };
 	const activityBelow = classic || projectActivityPlacement === "below";
 	const hoverTimerRef = useRef<number | null>(null);
 	const [isMenuOpen, setIsMenuOpen] = useState(false);
@@ -106,9 +111,12 @@ export function ProjectRow({
 				}}
 				className={cn(
 					"kb-project-row group/project-row relative flex items-center rounded-[7px]",
+					!classic && "kb-project-row-cast",
 					isCurrent && "kb-project-row-selected kb-selection-marker",
-					isDragging && "bg-surface-2! shadow-lg",
+					isMenuOpen && "kb-project-row-menu-open",
+					isDragging && "kb-project-row-dragging bg-surface-2! shadow-lg",
 				)}
+				style={projectStyle}
 			>
 				<button
 					title={`${project.name} — ${project.path}`}
