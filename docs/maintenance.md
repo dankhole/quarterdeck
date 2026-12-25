@@ -12,7 +12,7 @@ Quarterdeck's documentation serves developers using and maintaining the current 
 | Architecture, invariants, and consequential rationale | The owning architecture or convention document |
 | Routine changes and validation results | PR description and Git history |
 | Published changes | Generated GitHub Release notes |
-| Work still to do | Local Chit backlog in the primary checkout |
+| Work still to do | Shared Chit backlog (`docs/qDeck.yaml`); edit through the primary checkout |
 | Superseded plans and historical evidence | `docs/history/` |
 
 ### When to write
@@ -42,4 +42,4 @@ Quarterdeck removed the Cline SDK/account layer and has diverged substantially. 
 
 ## Provider compatibility review
 
-Review the [provider watchlist](compatibility-watchlist.md) when provider releases change native hooks, approval routing, failure events, history/session identity, or exact resume. Move an item into the primary checkout's local Chit backlog only after the upstream capability exists and the local acceptance criteria are known.
+Review the [provider watchlist](compatibility-watchlist.md) when provider releases change native hooks, approval routing, failure events, history/session identity, or exact resume. Move an item into the shared Chit backlog only after the upstream capability exists and the local acceptance criteria are known.

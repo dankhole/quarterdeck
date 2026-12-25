@@ -4,7 +4,7 @@
 
 Read this when changing complex hooks, extracting domain logic, or changing provider/context return shapes. For the everyday `web-ui` stack, styling, UI primitives, and hook directory rules, use `docs/conventions/web-ui.md`.
 
-Track remaining work in the primary checkout's local `docs/qDeck.yaml`. PRs and Git history record completed extractions; this document owns the current design contract and rationale.
+Track remaining work in the shared Chit backlog (`docs/qDeck.yaml`). PRs and Git history record completed extractions; this document owns the current design contract and rationale.
 
 ---
 
