@@ -28,12 +28,17 @@ export const mobileTrashDialogHtml = `<dialog id="trash-dialog" aria-labelledby=
 
 export const mobileTrashCss = `
 #trash-dialog {
+  --trash-gutter:clamp(14px,5vw,22px);
+  --trash-gutter-left:max(var(--trash-gutter),env(safe-area-inset-left));
+  --trash-gutter-right:max(var(--trash-gutter),env(safe-area-inset-right));
   inset:0; width:min(100%,720px); max-width:none; height:100dvh; max-height:none; margin:auto;
   border:0; background:var(--phone-canvas); color:var(--phone-text); overscroll-behavior:contain;
 }
 #trash-dialog::backdrop { background:#05070ba6 }
 #trash-content { display:flex; flex-direction:column; min-height:0; height:100%; overflow-wrap:anywhere }
-#trash-content header { flex:none; padding:max(8px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) 20px max(20px,env(safe-area-inset-left)) }
+#trash-content header {
+  flex:none; padding:max(8px,env(safe-area-inset-top)) var(--trash-gutter-right) 20px var(--trash-gutter-left);
+}
 #trash-navigation { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:12px }
 #trash-navigation button, #trash-list button { min-width:44px; min-height:44px; border:0; background:transparent }
 #close-trash { display:inline-flex; align-items:center; gap:3px; padding-inline:0 10px; margin-left:-4px; color:var(--phone-accent) }
@@ -43,10 +48,10 @@ export const mobileTrashCss = `
 #trash-project { margin-top:5px; color:var(--phone-muted); font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 #trash-project:empty, #trash-status:empty, #trash-empty:empty { display:none }
 #trash-status, #trash-empty { color:var(--phone-muted); font-size:14px }
-#trash-status { margin:0 20px 12px }
+#trash-status { margin:0 var(--trash-gutter-right) 12px var(--trash-gutter-left) }
 #trash-list-panel {
   flex:1; min-height:0; overflow:auto; overscroll-behavior:contain;
-  padding:0 max(20px,env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left));
+  padding:0 var(--trash-gutter-right) max(20px,env(safe-area-inset-bottom)) var(--trash-gutter-left);
 }
 #trash-list .phone-task-title { flex:1 }
 #trash-list button { flex:none; padding-inline:6px; margin-right:-6px; color:var(--phone-accent); white-space:nowrap }
@@ -55,10 +60,13 @@ export const mobileTrashCss = `
   inset:auto 0 0; width:min(100%,440px); height:fit-content; max-height:90dvh; margin:0 auto;
   border:1px solid var(--phone-line); border-bottom:0; border-radius:24px 24px 0 0; background:var(--phone-chrome);
 }
-#trash-dialog:has(#trash-list-panel[hidden]) header { padding:24px 22px 14px }
+#trash-dialog:has(#trash-list-panel[hidden]) header { padding-block:24px 14px }
 #trash-dialog:has(#trash-list-panel[hidden]) :is(#trash-navigation,#trash-project) { display:none }
 #trash-dialog:has(#trash-list-panel[hidden]) #trash-title { font-size:24px; letter-spacing:-.025em }
-#trash-confirm-panel { display:grid; gap:12px; padding:0 22px max(20px,env(safe-area-inset-bottom)) }
+#trash-confirm-panel {
+  display:grid; gap:12px;
+  padding:0 var(--trash-gutter-right) max(20px,env(safe-area-inset-bottom)) var(--trash-gutter-left);
+}
 #trash-confirm-warning { color:var(--phone-muted); font-size:14px; line-height:1.5 }
 #trash-content .trash-dialog-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin-top:6px }
 #trash-content .trash-dialog-actions button { min-height:48px }
