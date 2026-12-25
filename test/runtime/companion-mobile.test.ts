@@ -1,7 +1,16 @@
 import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 import { buildMobileJs, mobileCss, mobileHtml } from "../../src/companion/mobile.js";
-import { mobileProjectIcon } from "../../src/companion/mobile-project-icon.js";
+import { buildMobileProjectIdentityJs, mobileProjectIcon } from "../../src/companion/mobile-project-icon.js";
+import { resolveTaskCardColor } from "../../src/core/task-card-colors.js";
+
+it("uses the desktop project hue for ordinary and astral project IDs", () => {
+	const ids = ["project-1", "project-\u{1F680}", "other-project"];
+	const colors = runInNewContext(
+		`${buildMobileProjectIdentityJs()} [${ids.map((id) => `projectColor(${JSON.stringify(id)})`).join(",")}]`,
+	) as string[];
+	expect(colors).toEqual(ids.map((id) => resolveTaskCardColor(id)));
+});
 
 class NodeStub {
 	private valueText = "";
@@ -492,7 +501,14 @@ describe("mobile Activity home", () => {
 			if (payload.kind === "projects") return reply({ kind: "projects", projects: [project, other] });
 			if (payload.kind === "snapshot")
 				return payload.projectId === other.projectId
-					? reply({ kind: "snapshot", ...other, projectName: other.name, tasks: [otherTask], revision: 3 })
+					? reply({
+							kind: "snapshot",
+							...other,
+							projectName: other.name,
+							tasks: [otherTask],
+							revision: 3,
+							trashEnabled: true,
+						})
 					: snapshot([saved]);
 			if (payload.kind === "conversation") return conversation([], { ...other });
 			throw Error(`Unexpected request: ${payload.kind}`);
@@ -509,8 +525,16 @@ describe("mobile Activity home", () => {
 		button.onclick?.();
 		await vi.waitFor(() => expect(page.nodes["task-detail"].hidden).toBe(false));
 		expect(page.nodes["task-detail-title"].textContent).toBe(otherTask.title);
-		expect(page.nodes["task-detail-project"].textContent).toBe(other.name);
+		expect(page.nodes["task-detail-project"].title).toBe(other.name);
 		expect(page.nodes["task-detail-state"].textContent).toBe("Running");
+		expect(page.nodes["actions-project"].title).toBe(other.name);
+		page.nodes["trash-task"].onclick?.();
+		expect(page.nodes["trash-confirm-panel"].hidden).toBe(false);
+		expect(page.nodes["trash-project-badge"].title).toBe(other.name);
+		expect(page.nodes["trash-project-badge"].style.getPropertyValue("--phone-project-color")).toBe(
+			resolveTaskCardColor(other.projectId),
+		);
+		page.nodes["cancel-trash-action"].onclick?.();
 		expect(request.mock.calls.filter(([, payload]) => payload.kind === "snapshot").at(-1)?.[1]).toMatchObject({
 			kind: "snapshot",
 			projectId: other.projectId,
@@ -1627,7 +1651,7 @@ describe("mobile companion phone UI", () => {
 		expect(mobileCss).not.toContain("#working-indicator::before");
 		await page.runTimer(30000);
 		await vi.waitFor(() => expect(page.nodes["working-label"].textContent).toBe("1 subagent needs input"));
-		expect(page.nodes["task-detail-project"].textContent).toBe("Demo");
+		expect(page.nodes["task-detail-project"].title).toBe("Demo");
 		expect(page.nodes["task-detail-state"].textContent).toBe("Waiting for input");
 		await page.runTimer(30000);
 		await vi.waitFor(() => expect(page.nodes["working-indicator"].hidden).toBe(true));
@@ -1658,7 +1682,7 @@ describe("mobile companion phone UI", () => {
 			open(page);
 			expect(page.nodes["task-detail-title"].textContent).toBe(title);
 			expect(page.nodes["task-detail-title"].title).toBe(title);
-			expect(page.nodes["task-detail-project"].textContent).toBe(longProject);
+			expect(page.nodes["task-detail-project"].title).toBe(longProject);
 			expect(page.nodes["task-detail-project"].title).toBe(longProject);
 			expect(page.nodes["task-detail-state"].textContent).toBe(label);
 			expect(page.nodes["task-detail-state"].dataset.tone).toBe(tone);
@@ -1673,7 +1697,7 @@ describe("mobile companion phone UI", () => {
 		expect(mobileCss).toMatch(
 			/@media \(min-width:520px\)\s*\{\s*\.task-meta:has\(#working-indicator:not\(\[hidden\]\)\)/,
 		);
-		expect(mobileCss).toMatch(/#task-detail-project\s*\{[^}]*text-overflow:ellipsis/);
+		expect(mobileCss).toMatch(/\.phone-project-badge \.phone-project-name\s*\{[^}]*text-overflow:ellipsis/);
 		expect(mobileCss).toMatch(/#task-detail #close-task, #task-detail #task-actions\s*\{[^}]*width:44px/);
 	});
 
@@ -1735,7 +1759,7 @@ describe("mobile companion phone UI", () => {
 		page.nodes["stop-task"].onclick?.();
 		expect(page.nodes["stop-confirm"].open).toBe(true);
 		expect(page.nodes["stop-confirm-title"].textContent).toBe(running.title);
-		expect(page.nodes["stop-confirm-project"].textContent).toBe("Demo");
+		expect(page.nodes["stop-confirm-project"].title).toBe("Demo");
 		expect(page.nodes["stop-task"].attributes["aria-expanded"]).toBe("true");
 		expect(request.mock.calls.filter(([, payload]) => payload?.kind === "stop")).toHaveLength(0);
 		await page.runTimer(30000);

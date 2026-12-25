@@ -1,5 +1,5 @@
 import { execFile as execFileCallback } from "node:child_process";
-import { cp, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
@@ -14,6 +14,8 @@ it("builds only the hosted phone assets with a pinned relay and exact response h
 		const script = "scripts/build-hosted-companion.mjs";
 		await cp(script, join(root, script));
 		await cp("src/companion", join(root, "src/companion"), { recursive: true });
+		await mkdir(join(root, "src/core"), { recursive: true });
+		await cp("src/core/task-card-colors.ts", join(root, "src/core/task-card-colors.ts"));
 		await execFile(process.execPath, [script], {
 			cwd: root,
 			env: { ...process.env, QUARTERDECK_RELAY_ORIGIN: relayOrigin },

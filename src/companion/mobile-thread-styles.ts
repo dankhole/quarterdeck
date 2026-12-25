@@ -16,7 +16,7 @@ export const mobileThreadStylesCss = `
 }
 #task-detail .header-label { min-width:0 }
 .task-meta { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:baseline; column-gap:5px; margin-top:3px; font-size:12px; line-height:1.3; white-space:nowrap }
-#task-detail-project { min-width:0; overflow:hidden; text-overflow:ellipsis; color:var(--phone-muted) }
+#task-detail-project { min-width:0; overflow:hidden; color:var(--phone-muted) }
 #task-detail-state { white-space:nowrap }
 #task-detail-state { color:var(--phone-muted) }
 #task-detail-state::before {
@@ -44,8 +44,9 @@ export const mobileThreadStylesCss = `
 #task-actions-dialog::backdrop { background:#05070bbf }
 #task-actions-dialog header { display:flex; align-items:center; justify-content:space-between; margin-bottom:6px }
 #task-actions-dialog header h2 { font-size:18px; letter-spacing:-.025em }
+#task-actions-dialog header .phone-identity-heading { flex:1; min-width:0 }
 #task-actions-dialog button { display:flex; align-items:center; gap:12px; width:100%; padding:0 4px; background:transparent; border:0; border-radius:0; border-top:1px solid var(--phone-line) }
-#task-actions-dialog #close-task-actions { width:44px; justify-content:center; color:var(--phone-muted); border:0; margin-right:-8px }
+#task-actions-dialog #close-task-actions { flex:none; width:44px; justify-content:center; color:var(--phone-muted); border:0; margin-right:-8px }
 #task-actions-dialog #trash-task { color:var(--phone-error) }
 #task-actions-dialog .task-reference { margin-bottom:12px }
 #task-actions-dialog #mobile-launch-summary { color:var(--phone-text); font-size:14px; white-space:normal; overflow-wrap:anywhere; margin:0 0 8px }
@@ -58,7 +59,8 @@ export const mobileThreadStylesCss = `
 #stop-confirm::backdrop { background:#05070bd9 }
 #stop-confirm .stop-confirm-content { display:grid; gap:12px; padding:16px; min-width:0 }
 #stop-confirm h2 { font-size:20px; line-height:1.25 }
-#stop-confirm-project { justify-self:start; max-width:100%; white-space:normal; overflow-wrap:anywhere }
+#stop-confirm .phone-identity-heading { max-width:100% }
+#stop-confirm-project { max-width:100% }
 #stop-confirm-task { min-width:0; margin:0 }
 #stop-confirm-title { white-space:normal; overflow-wrap:anywhere }
 #stop-confirm .stop-confirm-actions {

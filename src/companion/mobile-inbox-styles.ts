@@ -33,7 +33,7 @@ export const mobileInboxStylesCss = `
 }
 .phone-task-meta:has(.phone-task-workspace) .phone-project-badge { max-width:min(22ch,46%) }
 .phone-task-meta .phone-project-badge svg {
-  width:14px; height:14px; color:color-mix(in srgb,var(--phone-task-tint,var(--phone-muted)) 68%,#e0e8ef);
+  width:14px; height:14px; color:var(--phone-project-color,var(--phone-muted));
 }
 .conversation-project-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 /* Center the glyph group in the full painted channel, independent of title and metadata height. */

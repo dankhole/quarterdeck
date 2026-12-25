@@ -1,6 +1,6 @@
 import type { RuntimeTaskIndicatorKind } from "../core/api/task-indicators.js";
 import { buildMobileLaunchViewJs } from "./mobile-launch-view.js";
-import { mobileProjectIcon } from "./mobile-project-icon.js";
+import { buildMobileProjectIdentityJs, mobileProjectIcon } from "./mobile-project-icon.js";
 import { buildMobileTaskCardColorJs } from "./mobile-task-card-color.js";
 import { buildMobileTaskStatusIconsJs } from "./mobile-task-status-icons.js";
 import { buildMobileThreadViewJs } from "./mobile-thread-view.js";
@@ -246,6 +246,7 @@ export function buildMobileUiJs(): string {
     ${buildMobileLaunchViewJs()}
     ${buildMobileWorkspaceViewJs()}
     ${buildMobileTaskCardColorJs()}
+    ${buildMobileProjectIdentityJs()}
     ${buildMobileTrashViewJs({ includeCardHelpers: false })}
     function projectList(snapshot) {
       const candidates = snapshot && (snapshot.projects || snapshot.availableProjects || snapshot.projectList);
@@ -315,6 +316,7 @@ export function buildMobileUiJs(): string {
       if (newTaskDialog.open && !createScope) prepareCreateScope();
       newTask.disabled = !projectCommandsAvailable() || !snapshotProjectId(snapshot) || !snapshotProjectToken(snapshot);
       renderRows();
+      renderProjectIdentity(byId('trash-project-badge'), snapshotProjectName(snapshot), snapshotProjectId(snapshot));
       syncTrashControls();
       showHome();
       if (selectedTask) syncSelectedTask(snapshot);
@@ -334,8 +336,9 @@ export function buildMobileUiJs(): string {
       if (activity) {
         const projectLabel = node('span'); projectLabel.className = 'phone-project-badge';
         projectLabel.innerHTML = ${JSON.stringify(mobileProjectIcon)};
-        const projectName = node('span', activity.projectName); projectName.className = 'conversation-project-name';
+        const projectName = node('span', activity.projectName); projectName.className = 'conversation-project-name phone-project-name';
         projectLabel.append(projectName);
+        renderProjectIdentity(projectLabel, activity.projectName, activity.projectId);
         meta.append(projectLabel);
       }
       const workspace = node('span');
@@ -551,8 +554,8 @@ export function buildMobileUiJs(): string {
       detailTitle.textContent = task.title || 'Untitled task';
       detailTitle.title = detailTitle.textContent;
       const projectName = snapshotProjectName(snapshot) || 'Project';
-      detailProject.textContent = projectName;
-      detailProject.title = projectName;
+      renderProjectIdentity(detailProject, projectName, snapshotProjectId(snapshot));
+      renderProjectIdentity(byId('actions-project'), projectName, snapshotProjectId(snapshot));
       const presentation = task.indicator && PHONE_BADGES[task.indicator];
       const working = task.indicator === 'running' && projectCommandsAvailable();
       const waitingCount = positiveCount(task.delegation && task.delegation.waitingForUserCount);
@@ -1076,7 +1079,7 @@ export function buildMobileUiJs(): string {
       if (!stopTarget) { closeStopConfirmation(true); return; }
       if (taskActions.open) taskActions.close();
       byId('stop-confirm-title').textContent = stopTarget.title || 'Untitled task';
-      byId('stop-confirm-project').textContent = snapshotProjectName(currentSnapshot) || 'Project';
+      renderProjectIdentity(byId('stop-confirm-project'), snapshotProjectName(currentSnapshot), snapshotProjectId(currentSnapshot));
       renderTaskCardColor(byId('stop-confirm-task'), stopTarget.task);
       stopConfirm.showModal();
       stopTask.setAttribute('aria-expanded', 'true');

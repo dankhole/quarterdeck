@@ -153,20 +153,36 @@ describe("relay-only mobile Trash", () => {
 			setAttribute(name: string, value: string) {
 				this.attributes.set(name, value);
 			}
+			querySelector(selector: string): TrashNode | null {
+				return selector === ".phone-project-name"
+					? (this.children.find((child) => child.className === "phone-project-name") ?? null)
+					: null;
+			}
 		}
 		const list = new TrashNode("ul");
+		const badge = new TrashNode("p");
+		const projectName = new TrashNode("span");
+		projectName.className = "phone-project-name";
+		badge.append(projectName);
 		runInNewContext(
 			`${buildMobileTrashViewJs()}
 			trashEntries = [
 				{ taskId: 'old', taskCreatedAt: 4, title: 'Old task', baseRef: 'origin/release', shared: true, taskColor: '#B3A5FF' },
 				{ taskId: 'other', taskCreatedAt: 5, title: 'Other task' }
 			];
-			renderTrashEntries();`,
+			renderTrashEntries();
+			renderTrashConfirmationTask(trashEntries[0]);`,
 			{
-				byId: (id: string) => (id === "trash-list" ? list : new TrashNode("div")),
+				byId: (id: string) =>
+					id === "trash-list" ? list : id === "trash-project-badge" ? badge : new TrashNode("div"),
+				currentSnapshot: { projectId: "harbor", projectName: "Harbor" },
+				snapshotProjectName: (snapshot: { projectName: string }) => snapshot.projectName,
+				snapshotProjectId: (snapshot: { projectId: string }) => snapshot.projectId,
 				node: (tag: string, text?: string) => new TrashNode(tag, text),
 			},
 		);
+		expect(projectName.textContent).toBe("Harbor");
+		expect(badge.styles.get("--phone-project-color")).toBe(resolveTaskCardColor("harbor"));
 		expect(list.children.map((row) => row.className)).toEqual(Array(2).fill("phone-task-card phone-task-card--list"));
 		expect(list.children[0].styles.get("--phone-task-tint")).toBe("#B3A5FF");
 		expect(list.children[1].styles.has("--phone-task-tint")).toBe(false);
