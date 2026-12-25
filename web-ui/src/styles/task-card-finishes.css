@@ -4,7 +4,8 @@
    hidden status stays in the accessible footer and never reserves title space. */
 .kb-task-card-status-stack {
 	position: absolute;
-	inset: var(--task-card-status-top) var(--task-card-status-end) auto auto;
+	inset-block-start: var(--task-card-status-top, 0px);
+	inset-inline-end: var(--task-card-status-end, 0px);
 	z-index: 2;
 	display: grid;
 	gap: 1px;
@@ -31,10 +32,17 @@
 }
 
 .kb-compact-task-body:has(.kb-task-card-status-stack) {
-	--task-card-status-top: 0.625rem;
+	position: relative;
 	--task-card-status-end: 0.75rem;
 	--task-card-status-space: 1.25rem;
 	padding-inline-end: calc(var(--task-card-status-end) + var(--task-card-status-space));
+
+	/* The status belongs to the full compact frame, not the height of the
+	   title, optional link row, or action rail. */
+	.kb-task-card-status-stack {
+		inset-block: 50% auto;
+		transform: translateY(-50%);
+	}
 
 	.kb-compact-task-footer {
 		/* Position the status stack against the card, not the bottom-line controls. */
@@ -44,6 +52,12 @@
 	.kb-compact-task-inline-controls > .kb-board-card-action-reveal {
 		position: relative;
 	}
+}
+
+/* The linked body is 20px shorter; keep its glyph center on the outer
+   76px card while the PR/Jira row scrolls beneath it. */
+.kb-compact-task-body[data-task-card-links-follow] .kb-task-card-status-stack {
+	inset-block-start: calc(50% + 10px);
 }
 
 /* One theme-aware wash for all three finishes. Missing tint honors the two tint
@@ -130,16 +144,12 @@
 		.kb-task-card-status-stack { gap: 5px; }
 	}
 
-	&:is(.kb-compact-task-trigger:focus-visible, :has(.kb-compact-task-trigger:focus-visible)) {
-		--task-card-focus-height: 1.125rem;
-	}
-
 	&::after {
 		content: "";
 		position: absolute;
 		z-index: -1;
 		inset: auto 0 0;
-		block-size: calc(var(--task-card-footer-height) + var(--task-card-focus-height, 0px));
+		block-size: var(--task-card-footer-height);
 		border-end-start-radius: 6px;
 		border-end-end-radius: 6px;
 		background:
@@ -195,6 +205,14 @@
 
 	&:has(.kb-task-card-status-stack) .kb-compact-task-links {
 		padding-inline-end: calc(var(--task-card-dock-width) + 0.375rem);
+	}
+
+	/* A single glyph and a status/FileDiff pair share the same horizontal
+	   center. Six pixels of clear space separate glyphs in the Dock. */
+	.kb-compact-task-body .kb-task-card-status-stack,
+	&.kb-compact-task-body .kb-task-card-status-stack {
+		gap: 6px;
+		--task-card-status-end: calc((var(--task-card-dock-width) - 1rem) / 2);
 	}
 }
 

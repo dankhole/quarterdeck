@@ -197,7 +197,12 @@ export function CompactTaskCard({
 				</span>
 				{titleAccessory}
 			</span>
-			<span className="kb-meta-text @container/task-meta mt-1 flex min-h-5 min-w-0 items-center gap-2 overflow-hidden text-xs">
+			<span
+				className={cn(
+					"kb-meta-text @container/task-meta mt-1 flex min-h-5 min-w-0 items-center gap-2 overflow-hidden text-xs",
+					!hasMetadata && (!visibleStatus || separateCluster) && "sr-only",
+				)}
+			>
 				{project}
 				{sharedLabel && (
 					<span
@@ -222,7 +227,7 @@ export function CompactTaskCard({
 		</>
 	);
 	const rootClassName = cn(
-		"kb-compact-task-body relative block w-full min-w-0 px-3 pt-2.5 text-left",
+		"kb-compact-task-body relative block w-full min-w-0 px-3 text-left",
 		followedByLinks ? "pb-0" : "pb-2",
 		embedded
 			? "rounded-[6px] focus-visible:outline-offset-[-1px]"
@@ -236,6 +241,7 @@ export function CompactTaskCard({
 	const surfaceAttributes = {
 		"data-task-card-style": surfaceStyle,
 		"data-task-card-meta": hasMetadata ? "true" : undefined,
+		"data-task-card-title-accessory": titleAccessory ? "true" : undefined,
 		"data-task-card-links-follow": followedByLinks ? "true" : undefined,
 	};
 	const focusStatus = (
@@ -269,7 +275,9 @@ export function CompactTaskCard({
 						title={title}
 						onClick={onClick}
 						onDoubleClick={onDoubleClick}
-					/>
+					>
+						{focusStatus}
+					</button>
 				)}
 				<div
 					className="kb-compact-task-title-row kb-task-card-title line-clamp-2 min-h-10 text-[13px] leading-5 font-medium wrap-anywhere text-text-primary"

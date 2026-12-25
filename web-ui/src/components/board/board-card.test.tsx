@@ -6,6 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BoardCard } from "@/components/board/board-card";
+import { CompactTaskCard } from "@/components/board/compact-task-card";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
 import { BoardReplyDrafts } from "@/state/board-reply-drafts";
@@ -306,6 +307,85 @@ describe("BoardCard", () => {
 		expect(links?.classList.contains("pb-2")).toBe(true);
 		expect(links?.classList.contains("px-3")).toBe(true);
 	});
+
+	it.each(["standard", "wash", "cast", "dock"] as const)(
+		"keeps Activity and linked Tasks cards at 76px through focus and actions (%s)",
+		async (finish) => {
+			const style = document.createElement("style");
+			const moduleUrl = import.meta.url;
+			style.textContent = readFileSync(new URL("../../styles/board.css", moduleUrl), "utf8");
+			document.head.append(style);
+			try {
+				await act(async () => {
+					setCardListDisplay("taskCardStyle", finish);
+					setCardListDisplay("twoLineTitles", true);
+					root.render(
+						<Providers>
+							<CompactTaskCard
+								title="Investigate an unusually long title that needs a second line"
+								status="failed"
+								agentLabel="Pi"
+								projectLabel="International Integrations"
+								pinned
+								onUnpin={vi.fn()}
+								unreadReview
+								onClick={vi.fn()}
+								actions={<button type="button">Edit title</button>}
+							/>
+							<BoardCard
+								card={createCard({
+									pullRequestLink: {
+										linkId: "pr",
+										url: "https://github.com/org/repo/pull/482",
+										provider: "github",
+										host: "github.com",
+										namespace: "org",
+										repo: "repo",
+										number: 482,
+										linkedAt: 1,
+									},
+									jiraLink: {
+										linkId: "jira",
+										host: "jira.example",
+										key: "PROJ-5",
+										url: "https://jira.example/browse/PROJ-5",
+										linkedAt: 1,
+									},
+								})}
+								columnId="review"
+								layout="sidebar"
+								onClick={vi.fn()}
+								onMoveToTrash={vi.fn()}
+							/>
+						</Providers>,
+					);
+				});
+				const activity = container.querySelector<HTMLElement>(".kb-compact-task-card.kb-compact-task-body")!;
+				const tasks = container.querySelector<HTMLElement>(".kb-board-card-shell-compact")!;
+				const taskBody = tasks.querySelector<HTMLElement>(".kb-compact-task-body")!;
+				const links = tasks.querySelector<HTMLElement>(".kb-compact-task-links")!;
+				const frame = () =>
+					[activity, tasks].map((element) => getComputedStyle(element).getPropertyValue("block-size"));
+				expect(frame()).toEqual(["76px", "76px"]);
+				expect(getComputedStyle(links).flexBasis).toBe("20px");
+				expect(taskBody.hasAttribute("data-task-card-links-follow")).toBe(true);
+				expect(taskBody.querySelector(".kb-compact-task-title-row")?.textContent).toBe("Review API changes");
+				expect(links.querySelector('[aria-label="Open Jira issue PROJ-5"]')).not.toBeNull();
+				expect(links.querySelector('[aria-label="Open pull request #482"]')).not.toBeNull();
+				const open = activity.querySelector<HTMLButtonElement>("button.kb-compact-task-trigger")!;
+				await act(async () => open.focus());
+				expect(document.activeElement).toBe(open);
+				expect(activity.querySelector(".kb-meta-text")?.textContent).toContain("International Integrations");
+				expect(getComputedStyle(activity.querySelector(".kb-card-status-on-focus")!).position).toBe("absolute");
+				expect(frame()).toEqual(["76px", "76px"]);
+				await act(async () => tasks.querySelector<HTMLButtonElement>('[aria-label="Move task to trash"]')?.focus());
+				expect(links.querySelector('[aria-label="Open Jira issue PROJ-5"]')).not.toBeNull();
+				expect(frame()).toEqual(["76px", "76px"]);
+			} finally {
+				style.remove();
+			}
+		},
+	);
 
 	it("opens a rich card from footer space and the title while keeping replies inside the card", async () => {
 		const card = createCard();

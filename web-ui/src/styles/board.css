@@ -113,6 +113,126 @@
 	--task-card-base: var(--color-sidebar-card);
 }
 
+/* Tasks and Activity share a fixed outer frame. Embedded cards include their
+   optional PR/Jira link row in this height; rich Board and Classic stay fluid. */
+:root:not([data-ui-style="classic"]) :is(.kb-board-card-shell-compact, .kb-compact-task-card.kb-compact-task-body) {
+	block-size: 76px;
+	min-block-size: 76px;
+	max-block-size: 76px;
+	box-sizing: border-box;
+}
+
+:root:not([data-ui-style="classic"]) .kb-board-card-shell-compact > div {
+	display: flex;
+	flex-direction: column;
+	block-size: 100%;
+	min-block-size: 0;
+}
+
+:root:not([data-ui-style="classic"]) .kb-compact-task-body {
+	block-size: 76px;
+	min-block-size: 0;
+	box-sizing: border-box;
+	padding-block: 8px;
+}
+
+:root:not([data-ui-style="classic"]) .kb-board-card-shell-compact .kb-compact-task-body {
+	flex: 1 1 auto;
+	block-size: auto;
+}
+
+:root:not([data-ui-style="classic"]) .kb-compact-task-body[data-task-card-links-follow] {
+	padding-block: 0;
+}
+
+:root:not([data-ui-style="classic"]) .kb-compact-task-body[data-task-card-links-follow] .kb-meta-text {
+	margin-block-start: 0;
+}
+
+:root:not([data-ui-style="classic"]) .kb-board-card-shell-compact .kb-compact-task-links {
+	flex: 0 0 20px;
+	min-block-size: 0;
+	margin-block: 0;
+	padding-block: 0;
+	overflow-x: auto;
+	overflow-y: hidden;
+	scrollbar-width: none;
+}
+
+:root:not([data-ui-style="classic"]) .kb-board-card-shell-compact:has(.kb-task-card-status-stack) .kb-compact-task-links {
+	padding-inline-end: 2rem;
+}
+
+/* Center title and *present* metadata as a unit; the footer is an independent
+   overlay on cards without metadata. It never changes the title's first line. */
+:root:not([data-ui-style="classic"]) .kb-compact-task-body.grid {
+	align-content: center;
+}
+
+:root:not([data-ui-style="classic"]) .kb-compact-task-body:not(.grid):not(:has(.kb-compact-task-inline-controls)) {
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+}
+
+:root:not([data-ui-style="classic"]) .kb-compact-task-body:has(.kb-compact-task-inline-controls) {
+	display: grid;
+	align-items: center;
+}
+
+/* The float reserves line two for controls. Center a short single-line title
+   inside that 40px line box, while a wrapped title still uses both lines. */
+:root:not([data-ui-style="classic"]) .kb-compact-task-title-row:has(.kb-compact-task-inline-controls) {
+	align-content: center;
+}
+
+:root:not([data-ui-style="classic"]) .kb-compact-task-body.grid:not([data-task-card-meta], [data-task-card-title-accessory], :has(.kb-task-card-status-stack)) > .kb-compact-task-footer {
+	position: absolute;
+	inset: auto 12px 6px auto;
+	margin: 0;
+}
+
+:root:not([data-ui-style="classic"]) .kb-compact-task-body.grid:not([data-task-card-meta], [data-task-card-title-accessory], :has(.kb-task-card-status-stack)) > .kb-compact-task-trigger {
+	grid-row: 1;
+}
+
+/* A positioned footer would become the status stack's containing block.
+   Keep the footer static when there is a stack, and center the open button
+   separately above a bottom-row action rail. */
+:root:not([data-ui-style="classic"]) .kb-compact-task-body.grid:not([data-task-card-meta]):has(.kb-task-card-status-stack) {
+	grid-template-rows: 1fr auto;
+	align-content: stretch;
+}
+
+:root:not([data-ui-style="classic"]) .kb-compact-task-body.grid:not([data-task-card-meta]):has(.kb-task-card-status-stack) > .kb-compact-task-trigger {
+	position: absolute;
+	grid-row: 1 / -1;
+	inset: 0;
+	display: grid;
+	grid-template-rows: auto;
+	align-content: center;
+}
+
+:root:not([data-ui-style="classic"]) .kb-compact-task-body.grid:not([data-task-card-meta]):has(.kb-task-card-status-stack) > .kb-compact-task-footer {
+	position: static;
+	grid-row: 2;
+	margin: 0;
+}
+
+/* The focus label is a transient callout above the fixed card, not a third
+   content row that pushes metadata, links or actions beyond the frame. */
+:root:not([data-ui-style="classic"]) .kb-compact-task-body .kb-card-status-on-focus {
+	position: absolute;
+	inset: auto 0 calc(100% + 3px) auto;
+	z-index: 3;
+	max-inline-size: 100%;
+	margin: 0;
+	padding: 2px 6px;
+	border-radius: 4px;
+	background: var(--color-surface-3);
+	pointer-events: none;
+}
+
 :is(.kb-board-card-shell, .kb-compact-task-card):hover {
 	--task-card-fill: color-mix(in srgb, var(--task-card-base) 87%, var(--color-surface-3));
 	border-color: var(--color-border-bright);

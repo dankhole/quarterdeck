@@ -70,6 +70,50 @@ describe("CompactTaskCard", () => {
 		}
 	});
 
+	it("keeps the no-metadata title and action rail separate from its accessible focus status", () => {
+		const container = document.createElement("div");
+		try {
+			setCardListDisplay("twoLineTitles", true);
+			container.innerHTML = renderToStaticMarkup(
+				<TooltipProvider>
+					<CompactTaskCard
+						title="Review this unusually long title in the sidebar"
+						status="failed"
+						statusLabel="Restart required"
+						agentLabel=""
+						pinned
+						onUnpin={vi.fn()}
+						onClick={vi.fn()}
+						actions={<button type="button">Move to Trash</button>}
+					/>
+				</TooltipProvider>,
+			);
+			const card = container.querySelector(".kb-compact-task-card.kb-compact-task-body")!;
+			const trigger = card.querySelector(".kb-compact-task-trigger")!;
+			expect(card.hasAttribute("data-task-card-meta")).toBe(false);
+			expect(card.querySelector(".kb-compact-task-title-row")?.textContent).toContain(
+				"Review this unusually long title",
+			);
+			expect(trigger.contains(card.querySelector("[data-board-card-footer] button"))).toBe(false);
+			expect(trigger.querySelector(".kb-card-status-on-focus")?.textContent).toBe("Restart required");
+			expect(card.querySelector('[aria-label="Unpin task"]')).not.toBeNull();
+			container.innerHTML = renderToStaticMarkup(
+				<CompactTaskCard
+					title="Launch did not succeed"
+					status="failed"
+					agentLabel=""
+					titleAccessory={<span role="img" aria-label="Launch warning" />}
+					actions={<button type="button">Retry</button>}
+					onClick={vi.fn()}
+				/>,
+			);
+			expect(container.querySelector("[data-task-card-title-accessory]")).not.toBeNull();
+			expect(container.querySelector(".kb-compact-task-footer button")?.textContent).toBe("Retry");
+		} finally {
+			window.localStorage.removeItem(CARD_LIST_DISPLAY_STORAGE_KEY);
+		}
+	});
+
 	it("uses the saved Board tint only when both tint preferences are on", () => {
 		vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 		const container = document.createElement("div");
@@ -126,7 +170,7 @@ describe("CompactTaskCard", () => {
 		const shell = container.querySelector<HTMLElement>('.kb-compact-task-card[data-task-card-style="dock"]')!;
 		const [first, second] = button.children;
 		expect(button.getAttribute("aria-current")).toBe("true");
-		expect(shell.classList.contains("pt-2.5")).toBe(true);
+		expect(shell.classList.contains("pt-2.5")).toBe(false);
 		expect(shell.classList.contains("px-3")).toBe(true);
 		expect(shell.classList.contains("pb-2")).toBe(true);
 		expect(shell.getAttribute("data-attention")).toBe("failed");
