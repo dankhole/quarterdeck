@@ -188,7 +188,7 @@ export function buildMobileTrashViewJs(): string {
           byId('close-trash').hidden = true;
           byId('trash-title').textContent = 'Restore task?';
           byId('trash-confirm-title').textContent = entry.title || 'Untitled task';
-          byId('trash-confirm-warning').textContent = 'Returns the task to Review and may resume its agent.';
+          byId('trash-confirm-warning').textContent = 'Restoring may resume the agent.';
           confirmTrashAction.dataset.kind = 'restore'; confirmTrashAction.textContent = 'Restore task'; byId('cancel-trash-action').focus();
         };
         row.append(marker, title, button); trashList.append(row);
