@@ -5,7 +5,7 @@ import { installTestClassicStyle } from "@/test-utils/classic-style";
 import { CARD_LIST_DISPLAY_STORAGE_KEY, setCardListDisplay, useCardListDisplay } from "@/theme/card-list-display";
 
 const defaults: ReturnType<typeof useCardListDisplay> = {
-	taskCardStyle: "standard",
+	taskCardStyle: "dock",
 	showLineCounts: false,
 	showAgent: false,
 	showStatusIcons: true,
@@ -156,13 +156,27 @@ describe("card and list display preferences", () => {
 		expect(JSON.parse(window.localStorage.getItem(CARD_LIST_DISPLAY_STORAGE_KEY) ?? "{}")).toEqual(explicit);
 	});
 
-	it("falls back to Standard for an unknown saved card style without resetting other preferences", () => {
+	it("falls back to Dock for an unknown saved card style without resetting other preferences", () => {
 		window.localStorage.setItem(
 			CARD_LIST_DISPLAY_STORAGE_KEY,
 			JSON.stringify({ taskCardStyle: "unknown", tintCardsByTask: false }),
 		);
 		mount();
 		expectDisplay({ ...defaults, tintCardsByTask: false });
+	});
+
+	it("preserves an explicitly saved Standard selection when changing other preferences", () => {
+		window.localStorage.setItem(
+			CARD_LIST_DISPLAY_STORAGE_KEY,
+			JSON.stringify({ taskCardStyle: "standard", tintCardsByTask: false }),
+		);
+		mount();
+		expectDisplay({ ...defaults, taskCardStyle: "standard", tintCardsByTask: false });
+		act(() => expect(setCardListDisplay("showAgent", true)).toBe(true));
+		expectDisplay({ ...defaults, taskCardStyle: "standard", tintCardsByTask: false, showAgent: true });
+		expect(JSON.parse(window.localStorage.getItem(CARD_LIST_DISPLAY_STORAGE_KEY) ?? "{}").taskCardStyle).toBe(
+			"standard",
+		);
 	});
 
 	it.each([false, true])("uses legacy grey eye value %s for projects only", (legacy) => {

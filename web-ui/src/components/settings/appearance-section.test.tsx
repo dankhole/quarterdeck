@@ -93,7 +93,7 @@ describe("Appearance settings", () => {
 		mount();
 		const control = taskCardStyleSelect();
 		expect(Array.from(control.options, (option) => option.label)).toEqual(["Standard", "Color Wash", "Cast", "Dock"]);
-		expect(control.value).toBe("standard");
+		expect(control.value).toBe("dock");
 		expect(control.disabled).toBe(false);
 		expect(selectDescription(control)).toContain("Task colors are off");
 		act(() => {

@@ -194,6 +194,7 @@ describe("BoardCard", () => {
 				</Providers>,
 			);
 		});
+		expect(container.querySelectorAll('[data-task-card-style="dock"]')).toHaveLength(3);
 		for (const finish of ["standard", "wash", "cast", "dock"] as const) {
 			await act(async () => setCardListDisplay("taskCardStyle", finish));
 			expect(container.querySelectorAll(`[data-task-card-style="${finish}"]`)).toHaveLength(3);
@@ -781,6 +782,7 @@ describe("BoardCard", () => {
 	});
 
 	it.each([true, false])("keeps failed Restart on the bottom line outside the hover rail (rich=%s)", async (rich) => {
+		window.localStorage.setItem(CARD_LIST_DISPLAY_STORAGE_KEY, JSON.stringify({ taskCardStyle: "standard" }));
 		vi.useFakeTimers();
 		try {
 			const onRestartSession = vi.fn();

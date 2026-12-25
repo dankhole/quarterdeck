@@ -123,21 +123,18 @@ describe("CompactTaskCard", () => {
 			/>,
 		);
 		const button = container.querySelector("button")!;
+		const shell = container.querySelector<HTMLElement>('.kb-compact-task-card[data-task-card-style="dock"]')!;
 		const [first, second] = button.children;
 		expect(button.getAttribute("aria-current")).toBe("true");
-		expect(button.classList.contains("kb-compact-task-card")).toBe(true);
-		expect(button.classList.contains("pt-2.5")).toBe(true);
-		expect(button.classList.contains("px-3")).toBe(true);
-		expect(button.classList.contains("pb-2")).toBe(true);
-		expect(button.classList.contains("focus-visible:outline-offset-2")).toBe(true);
-		expect(button.getAttribute("data-attention")).toBe("failed");
+		expect(shell.classList.contains("pt-2.5")).toBe(true);
+		expect(shell.classList.contains("px-3")).toBe(true);
+		expect(shell.classList.contains("pb-2")).toBe(true);
+		expect(shell.getAttribute("data-attention")).toBe("failed");
 		expect(button.type).toBe("button");
 		expect(button.title).toBe("Failed");
 		expect(first?.textContent).toBe(title);
 		expect(first?.querySelector("[data-task-status]")).toBeNull();
-		expect(second?.querySelector('[role="img"][data-task-status="failed"]')?.getAttribute("aria-label")).toBe(
-			"Failed",
-		);
+		expect(shell.querySelector('[role="img"][data-task-status="failed"]')?.getAttribute("aria-label")).toBe("Failed");
 		expect(second?.classList.contains("kb-meta-text")).toBe(true);
 		const projectLabel = second?.querySelector(`[title="${project}"]`);
 		expect(projectLabel?.textContent).toBe(project);
@@ -199,8 +196,9 @@ describe("CompactTaskCard", () => {
 			/>,
 		);
 		const button = container.querySelector('button[title="Response sent"]');
-		const icon = button?.querySelector('[data-task-status="idle"]');
+		const icon = container.querySelector('[data-task-status="idle"]');
 		expect(icon?.getAttribute("aria-label")).toBe("Response sent");
+		expect(button?.contains(icon ?? null)).toBe(false);
 		expect(icon?.hasAttribute("data-state")).toBe(false);
 		expect(button?.classList.contains("kb-compact-task-trigger")).toBe(true);
 		expect(button?.querySelector(".kb-card-status-on-focus")?.textContent).toBe("Response sent");

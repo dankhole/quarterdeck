@@ -10,7 +10,7 @@ export const TASK_CARD_STYLES = ["standard", "wash", "cast", "dock"] as const;
 export type TaskCardStyle = (typeof TASK_CARD_STYLES)[number];
 
 export function normalizeTaskCardStyle(value: unknown): TaskCardStyle {
-	return TASK_CARD_STYLES.find((style) => style === value) ?? "standard";
+	return TASK_CARD_STYLES.find((style) => style === value) ?? "dock";
 }
 
 interface CardListDisplay {
@@ -38,7 +38,7 @@ type StyleDefaultOption = "showLineCounts" | "showAgent" | "recessedCardText" | 
 type StoredDisplay = Omit<CardListDisplay, StyleDefaultOption> & Partial<Pick<CardListDisplay, StyleDefaultOption>>;
 
 const DEFAULT_DISPLAY: StoredDisplay = {
-	taskCardStyle: "standard",
+	taskCardStyle: "dock",
 	showStatusIcons: true,
 	showNewResultNotifications: true,
 	keepSeenTaskReviewIcon: false,

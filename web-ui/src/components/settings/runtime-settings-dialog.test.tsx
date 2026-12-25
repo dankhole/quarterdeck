@@ -280,7 +280,7 @@ describe("RuntimeSettingsDialog", () => {
 		const key = "quarterdeck.card-list-display";
 		try {
 			const taskCardStyle = findSelectByLabel(group!, "Task card style");
-			expect(taskCardStyle.selectedOptions[0]?.textContent).toBe("Standard");
+			expect(taskCardStyle.selectedOptions[0]?.textContent).toBe("Dock");
 			await act(async () => {
 				taskCardStyle.value = "dock";
 				taskCardStyle.dispatchEvent(new Event("change", { bubbles: true }));
