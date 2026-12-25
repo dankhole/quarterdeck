@@ -1,6 +1,6 @@
 # Work: bring outside work into Quarterdeck (proposal)
 
-Status: implemented (first release). This is the product shape, safety rules, and open questions; how to use it is in the [Work guide](work.md). It is not a task tracker; active work belongs in the local Chit backlog.
+Status: implemented (first release). This is the product shape, safety rules, and open questions; how to use it is in the [Work guide](work.md). It is not a task tracker; active work belongs in the shared Chit backlog.
 
 ## Summary
 
