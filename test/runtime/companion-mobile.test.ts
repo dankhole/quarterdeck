@@ -1,7 +1,11 @@
 import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 import { buildMobileJs, mobileCss, mobileHtml } from "../../src/companion/mobile.js";
-import { buildMobileProjectIdentityJs, mobileProjectIcon } from "../../src/companion/mobile-project-icon.js";
+import {
+	buildMobileProjectIdentityJs,
+	mobileProjectBadgeHtml,
+	mobileProjectIcon,
+} from "../../src/companion/mobile-project-icon.js";
 import { resolveTaskCardColor } from "../../src/core/task-card-colors.js";
 
 it("uses the desktop project hue for ordinary and astral project IDs", () => {
@@ -12,10 +16,40 @@ it("uses the desktop project hue for ordinary and astral project IDs", () => {
 	expect(colors).toEqual(ids.map((id) => resolveTaskCardColor(id)));
 });
 
+it("uses one project badge structure for static headers and dynamic identities", () => {
+	for (const id of ["actions-project", "stop-confirm-project", "trash-project-badge"]) {
+		const html =
+			id === "trash-project-badge"
+				? mobileProjectBadgeHtml(id, { nameId: "trash-project" })
+				: mobileProjectBadgeHtml(id);
+		expect(mobileHtml).toContain(html);
+		expect(html).toContain(mobileProjectIcon);
+		expect(html).toContain('<span class="sr-only">Project: </span>');
+	}
+	expect(mobileHtml).toContain(mobileProjectBadgeHtml("task-detail-project", { compact: true }));
+	expect(mobileHtml).toMatch(/id="actions-project"[^>]*>.*?<\/p><button type="button" id="close-task-actions"/);
+	expect(mobileHtml).toMatch(/id="trash-project-badge"[^>]*>.*?<\/p>\s*<button id="refresh-trash"/);
+	expect(mobileHtml).toMatch(
+		/<div class="phone-identity-heading"><h2 id="stop-confirm-heading">Stop agent\?<\/h2><p id="stop-confirm-project"/,
+	);
+});
+
 class NodeStub {
 	private valueText = "";
 	className = "";
-	innerHTML = "";
+	private html = "";
+	get innerHTML() {
+		return this.html;
+	}
+	set innerHTML(value: string) {
+		this.html = value;
+		// Model the one trusted static badge fragment injected by the shared renderer.
+		if (value.includes('class="phone-project-name"')) {
+			const label = new NodeStub("span");
+			label.className = "phone-project-name";
+			this.children = [label];
+		}
+	}
 	hidden = false;
 	disabled = false;
 	selected = false;
@@ -361,8 +395,11 @@ describe("mobile Activity home", () => {
 		expect(button.style.getPropertyValue("--phone-task-tint")).toBe("#B3A5FF");
 		const meta = button.querySelector(".phone-task-meta");
 		const badge = meta?.querySelector(".phone-project-badge");
-		expect(badge?.textContent).toBe(longProject.name);
-		expect(badge?.innerHTML).toBe(mobileProjectIcon);
+		expect(badge?.querySelector(".phone-project-name")?.textContent).toBe(longProject.name);
+		expect(badge?.className).toContain("phone-project-badge--compact");
+		expect(badge?.innerHTML).toContain(mobileProjectIcon);
+		expect(badge?.innerHTML).toContain('class="sr-only">Project: ');
+		expect(badge?.innerHTML).not.toContain(longProject.name);
 		const branchIndicator = meta?.querySelector(".phone-task-branch");
 		expect(branchIndicator?.innerHTML).toMatch(/^<svg aria-hidden="true"/);
 		expect(branchIndicator?.textContent).toBe(branch);
@@ -718,15 +755,17 @@ describe("mobile companion phone UI", () => {
 	it("uses tinted Dock with the glyph group centered in its 34px painted channel", () => {
 		expect(mobileCss).toMatch(/\.phone-task-title\s*\{[^}]*font-weight:400/);
 		expect(mobileCss).toMatch(
-			/\.phone-project-badge\s*\{[^}]*background:color-mix\(in srgb,var\(--phone-chrome\) 20%,transparent\)/,
+			/\.phone-project-badge\s*\{[^}]*border:1px solid color-mix\([^}]*background:color-mix\(in srgb,var\(--phone-project-color,var\(--phone-surface\)\) 9%,var\(--phone-surface\)\)/,
 		);
-		expect(mobileCss).toMatch(
-			/\.phone-task-meta \.phone-project-badge\s*\{[^}]*gap:4px; max-width:22ch; padding:2px 0; border:0; background:transparent; font-size:12px/,
-		);
+		expect(mobileCss).toMatch(/\.phone-project-badge--compact\s*\{[^}]*border:0; background:transparent/);
+		expect(mobileCss).toMatch(/\.phone-identity-heading \.phone-project-badge\s*\{[^}]*margin-inline-start:auto/);
+		expect(mobileCss).toMatch(/\.phone-identity-end\s*\{[^}]*margin-inline-start:auto/);
 		expect(mobileCss).toMatch(
 			/\.phone-task-meta:has\(\.phone-task-workspace\) \.phone-project-badge\s*\{[^}]*max-width:min\(22ch,46%\)/,
 		);
-		expect(mobileCss).toMatch(/\.conversation-project-name\s*\{[^}]*text-overflow:ellipsis; white-space:nowrap/);
+		expect(mobileCss).toMatch(
+			/\.phone-project-badge \.phone-project-name\s*\{[^}]*text-overflow:ellipsis; white-space:nowrap/,
+		);
 		expect(mobileCss).toMatch(
 			/\.phone-task-card\s*\{[^}]*--phone-task-edge:color-mix\(in srgb,var\(--phone-task-tint,var\(--phone-line\)\) 28%,var\(--phone-line\)\)/,
 		);
@@ -808,9 +847,23 @@ describe("mobile companion phone UI", () => {
 		const page = relayPage(request);
 		await ready(page);
 		expect(page.nodes["inbox-empty"].textContent).toContain("No projects yet");
+		expect(page.nodes["project-select"].title).toBe("No projects available");
 		await page.runTimer(30000);
 		await vi.waitFor(() => expect(page.nodes["conversation-list"].textContent).toContain("Saved task"));
 		expect(page.nodes["new-task-dialog"].open).toBe(false);
+	});
+
+	it("retains the full selected project name on the truncated picker", async () => {
+		const fullName = `Project ${"long-".repeat(20)}name`;
+		const namedProject = { ...project, name: fullName };
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [namedProject] }))
+			.mockResolvedValueOnce(snapshot([saved]));
+		const page = relayPage(request);
+		await ready(page);
+		expect(page.nodes["project-select"].title).toBe(fullName);
 	});
 
 	it.each([400, 403])("falls back exactly once to plain projects after legacy %i read rejection", async (status) => {
@@ -839,6 +892,7 @@ describe("mobile companion phone UI", () => {
 			.mockRejectedValueOnce(expired);
 		const page = relayPage(request);
 		await vi.waitFor(() => expect(page.nodes["relay-connection-status"].dataset.state).toBe("ended"));
+		expect(page.nodes["project-select"].title).toBe("Connecting…");
 		expect(request.mock.calls.filter(([, payload]) => payload?.kind === "projects")).toHaveLength(1);
 		expect(page.timers.filter((timer) => !timer.canceled && timer.delay === 5000)).toHaveLength(0);
 	});

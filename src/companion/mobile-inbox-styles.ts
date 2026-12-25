@@ -28,14 +28,8 @@ export const mobileInboxStylesCss = `
 }
 .conversation-row { --phone-task-icon-size:14px; width:100% }
 .phone-task-title-row { display:block }
-.phone-task-meta .phone-project-badge {
-  flex:0 0 auto; gap:4px; max-width:22ch; padding:2px 0; border:0; background:transparent; font-size:12px;
-}
+.phone-task-meta .phone-project-badge { flex:0 0 auto; max-width:22ch }
 .phone-task-meta:has(.phone-task-workspace) .phone-project-badge { max-width:min(22ch,46%) }
-.phone-task-meta .phone-project-badge svg {
-  width:14px; height:14px; color:var(--phone-project-color,var(--phone-muted));
-}
-.conversation-project-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 /* Center the glyph group in the full painted channel, independent of title and metadata height. */
 .phone-task-title-icons {
   position:absolute; top:50%; right:-1px; transform:translateY(-50%);

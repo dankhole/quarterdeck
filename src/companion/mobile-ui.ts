@@ -1,6 +1,6 @@
 import type { RuntimeTaskIndicatorKind } from "../core/api/task-indicators.js";
 import { buildMobileLaunchViewJs } from "./mobile-launch-view.js";
-import { buildMobileProjectIdentityJs, mobileProjectIcon } from "./mobile-project-icon.js";
+import { buildMobileProjectIdentityJs } from "./mobile-project-icon.js";
 import { buildMobileTaskCardColorJs } from "./mobile-task-card-color.js";
 import { buildMobileTaskStatusIconsJs } from "./mobile-task-status-icons.js";
 import { buildMobileThreadViewJs } from "./mobile-thread-view.js";
@@ -281,12 +281,17 @@ export function buildMobileUiJs(): string {
         picker.value = changedToken ? '' : selectedId || '';
         picker.disabled = mutationInFlight || !availableProjects.length;
       }
+      const selectedProject = !changedToken && projects.find(entry => entry.id === selectedId);
+      projectSelect.title = changedToken ? 'Project changed · Choose project' : selectedProject ? selectedProject.name || selectedProject.id : 'Project';
+      projectSelect.parentElement?.style?.setProperty('--phone-project-color', selectedProject ? projectColor(selectedId) || 'var(--phone-muted)' : 'var(--phone-muted)');
     }
     function clearBoard() {
       currentSnapshot = null;
       board.hidden = true;
       projectSelect.disabled = true;
       projectSelect.replaceChildren(node('option', 'Connecting…'));
+      projectSelect.title = 'Connecting…';
+      projectSelect.parentElement?.style?.removeProperty('--phone-project-color');
       createProject.disabled = true;
       createProject.replaceChildren(node('option', 'Loading…'));
       newTask.disabled = true;
@@ -334,10 +339,7 @@ export function buildMobileUiJs(): string {
       const heading = node('span', task.title || 'Untitled task'); heading.className = 'phone-task-title';
       const meta = node('span'); meta.className = 'phone-task-meta';
       if (activity) {
-        const projectLabel = node('span'); projectLabel.className = 'phone-project-badge';
-        projectLabel.innerHTML = ${JSON.stringify(mobileProjectIcon)};
-        const projectName = node('span', activity.projectName); projectName.className = 'conversation-project-name phone-project-name';
-        projectLabel.append(projectName);
+        const projectLabel = node('span'); projectLabel.className = 'phone-project-badge phone-project-badge--compact';
         renderProjectIdentity(projectLabel, activity.projectName, activity.projectId);
         meta.append(projectLabel);
       }
@@ -911,6 +913,7 @@ export function buildMobileUiJs(): string {
       if (currentProject) return true;
       closeSelectedTask(); clearBoard(); board.hidden = false;
       projectSelect.replaceChildren(node('option', 'No projects available'));
+      projectSelect.title = 'No projects available';
       inboxEmpty.textContent = 'No projects yet. Add one on desktop.';
       return false;
     }

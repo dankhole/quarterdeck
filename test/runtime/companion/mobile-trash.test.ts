@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { mobileRequestSchema, parseMobileRequest, parseMobileResponse } from "../../../src/companion/mobile-protocol";
 import { mobileRefreshIcon } from "../../../src/companion/mobile-refresh-icon";
 import { MobileRuntimeDomain } from "../../../src/companion/mobile-runtime-domain";
+import { mobileCss } from "../../../src/companion/mobile-shell";
 import {
 	buildMobileTrashViewJs,
 	mobileTrashCss,
@@ -119,13 +120,17 @@ describe("relay-only mobile Trash", () => {
 		expect(mobileTrashDialogHtml).not.toContain('class="phone-task-card phone-task-card--list"');
 	});
 
-	it("keeps navigation, the compact title, project identity and icon-only refresh in one header", () => {
+	it("keeps navigation, the title, raised project identity and icon-only refresh in one header", () => {
 		const header = mobileTrashDialogHtml.match(/<header id="trash-heading">([\s\S]*?)<\/header>/)?.[1] ?? "";
 		expect(header).toMatch(/id="close-trash".*id="trash-title".*id="trash-project-badge".*id="refresh-trash"/s);
 		expect(header).toContain('<span class="sr-only">Project: </span>');
+		expect(header).toContain('class="phone-identity-end"');
 		expect(header).toContain(`aria-label="Refresh Trash" title="Refresh Trash">${mobileRefreshIcon}</button>`);
 		expect(mobileTrashCss).toMatch(/#trash-heading\s*\{[^}]*flex-wrap:nowrap/);
-		expect(mobileTrashCss).toMatch(/#trash-project\s*\{[^}]*text-overflow:ellipsis[^}]*white-space:nowrap/);
+		expect(mobileTrashCss).not.toContain("#trash-project {");
+		expect(mobileCss).toMatch(
+			/\.phone-project-badge \.phone-project-name\s*\{[^}]*text-overflow:ellipsis; white-space:nowrap/,
+		);
 		expect(mobileTrashCss).toMatch(/#trash-heading button[^}]*min-width:44px; min-height:44px/);
 	});
 

@@ -1,4 +1,4 @@
-import { buildMobileProjectIdentityJs, mobileProjectIcon } from "./mobile-project-icon.js";
+import { buildMobileProjectIdentityJs, mobileProjectBadgeHtml } from "./mobile-project-icon.js";
 import { mobileRefreshIcon } from "./mobile-refresh-icon.js";
 import { buildMobileTaskCardColorJs } from "./mobile-task-card-color.js";
 import { mobileTaskIcon } from "./mobile-task-icon.js";
@@ -20,8 +20,10 @@ export const mobileTrashDialogHtml = `<dialog id="trash-dialog" aria-labelledby=
     <header id="trash-heading">
       <button id="close-trash" type="button" aria-label="Back to project tasks">${backIcon} Project</button>
       <h2 id="trash-title" tabindex="-1">Trash</h2>
-      <p id="trash-project-badge" class="phone-project-badge">${mobileProjectIcon}<span class="sr-only">Project: </span><span id="trash-project" class="phone-project-name"></span></p>
-      <button id="refresh-trash" type="button" aria-label="Refresh Trash" title="Refresh Trash">${mobileRefreshIcon}</button>
+      <div class="phone-identity-end">
+        ${mobileProjectBadgeHtml("trash-project-badge", { nameId: "trash-project" })}
+        <button id="refresh-trash" type="button" aria-label="Refresh Trash" title="Refresh Trash">${mobileRefreshIcon}</button>
+      </div>
     </header>
     <p id="trash-status" role="status" aria-live="polite"></p>
     <div id="trash-list-panel"><ul id="trash-list" class="phone-task-list" aria-label="Trashed tasks"></ul><p id="trash-empty"></p></div>
@@ -49,10 +51,7 @@ export const mobileTrashCss = `
 #trash-heading button, #trash-list button { min-width:44px; min-height:44px; border:0; background:transparent }
 #close-trash { display:inline-flex; flex:none; align-items:center; gap:3px; padding-inline:0; color:var(--phone-accent); white-space:nowrap }
 #trash-title { margin:0; flex:none; font-size:20px; line-height:1.12; font-weight:680; letter-spacing:-.025em }
-#trash-project-badge { flex:0 1 auto; overflow:hidden; gap:4px; font-size:12px }
-#trash-project-badge svg { width:14px; height:14px }
-#trash-project { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-#refresh-trash { flex:none; display:grid; place-items:center; padding:0; margin-inline-start:auto; color:var(--phone-muted) }
+#refresh-trash { flex:none; display:grid; place-items:center; padding:0; color:var(--phone-muted) }
 #refresh-trash svg { width:18px; height:18px }
 #trash-title:focus { outline:none }
 #trash-project-badge:has(#trash-project:empty), #trash-status:empty, #trash-empty:empty { display:none }
@@ -72,7 +71,6 @@ export const mobileTrashCss = `
   border:1px solid var(--phone-line); border-bottom:0; border-radius:24px 24px 0 0; background:var(--phone-chrome);
 }
 #trash-dialog:has(#trash-list-panel[hidden]) #trash-heading { padding-block:24px 14px }
-#trash-dialog:has(#trash-list-panel[hidden]) #trash-project-badge { font-size:13px }
 #trash-dialog:has(#trash-list-panel[hidden]) :is(#close-trash,#refresh-trash) { display:none }
 #trash-dialog:has(#trash-list-panel[hidden]) #trash-title { font-size:24px }
 #trash-confirm-panel {

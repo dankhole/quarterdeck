@@ -13,6 +13,7 @@ body {
   --phone-user:#254a49; --phone-text:#f2f5fa; --phone-muted:#a7b4c6;
   --phone-line:#2a3544; --phone-accent:#78efd1; --phone-ink:#052720;
   --phone-good:#9dc3ff; --phone-warn:#ffca77; --phone-error:#ff9b9b;
+  --phone-project-color:initial;
   --phone-control-target:44px; --phone-toolbar-paint:36px;
   --phone-toolbar-inset:calc((var(--phone-control-target) - var(--phone-toolbar-paint)) / 2);
   margin:0; min-width:0; background:var(--phone-canvas); color:var(--phone-text);
@@ -71,16 +72,22 @@ button:enabled:active { filter:brightness(.85) }
 }
 .phone-project-badge {
   display:inline-flex; align-items:center; gap:6px; min-width:0; margin:0; padding:4px 8px;
-  border:1px solid color-mix(in srgb,var(--phone-line) 40%,transparent); border-radius:8px;
-  background:color-mix(in srgb,var(--phone-chrome) 20%,transparent);
+  border:1px solid color-mix(in srgb,var(--phone-project-color,var(--phone-line)) 16%,var(--phone-line)); border-radius:8px;
+  background:color-mix(in srgb,var(--phone-project-color,var(--phone-surface)) 9%,var(--phone-surface));
   color:#c7d3df; font-size:13px; font-weight:500; line-height:1.3;
 }
 .phone-project-badge svg { flex:none; color:var(--phone-project-color,var(--phone-muted)) }
 .phone-project-badge .phone-project-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-.phone-identity-heading { display:flex; align-items:center; gap:8px; min-width:0 }
+.phone-identity-heading { display:flex; align-items:center; gap:8px; min-width:0; width:100% }
 .phone-identity-heading h2 { flex:none }
-.phone-identity-heading .phone-project-badge { flex:0 1 auto; overflow:hidden }
-.phone-identity-heading .phone-project-badge, #task-detail-project, #trash-project-badge { padding:2px 0; border:0; background:transparent }
+.phone-identity-heading .phone-project-badge { flex:0 1 auto; margin-inline-start:auto; overflow:hidden }
+.phone-identity-end { display:flex; align-items:center; gap:8px; min-width:0; margin-inline-start:auto }
+.phone-identity-end .phone-project-badge { flex:0 1 auto; overflow:hidden }
+/* Only metadata inside cards and Chat uses the transparent compact treatment. */
+.phone-project-badge--compact {
+  gap:4px; padding:2px 0; border:0; background:transparent; font-size:12px;
+}
+.phone-project-badge--compact svg { width:14px; height:14px }
 /* Long task metadata must shrink within its card, not widen the list's only track. */
 .phone-task-list { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; margin:0; padding:0; list-style:none }
 .phone-task-list > li { min-width:0 }
