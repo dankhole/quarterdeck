@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { mobileRequestSchema, parseMobileRequest, parseMobileResponse } from "../../../src/companion/mobile-protocol";
 import { MobileRuntimeDomain } from "../../../src/companion/mobile-runtime-domain";
+import { mobileTrashCss, mobileTrashDialogHtml } from "../../../src/companion/mobile-trash-view";
 import { type RuntimeTaskLifecycleResult, runtimeProjectStateResponseSchema } from "../../../src/core";
 import type { TerminalSessionManager } from "../../../src/terminal";
 import { createTestTaskSessionSummary } from "../../utilities/task-session-factory";
@@ -94,6 +95,15 @@ async function snapshot(
 }
 
 describe("relay-only mobile Trash", () => {
+	it("gives Trash a dedicated task list and reserves the sheet for confirmation", () => {
+		expect(mobileTrashDialogHtml).toContain('aria-label="Back to project tasks"');
+		expect(mobileTrashDialogHtml).toContain('class="phone-task-list" aria-label="Trashed tasks"');
+		expect(mobileTrashDialogHtml).toContain('class="phone-task-card task-reference"');
+		expect(mobileTrashCss).toContain("height:100dvh");
+		expect(mobileTrashCss).toContain("#trash-dialog:has(#trash-list-panel[hidden])");
+		expect(mobileTrashCss).toContain("min-height:44px");
+	});
+
 	it("advertises Trash without leaking its rows in the ordinary snapshot; lists only minimal trashed identities", async () => {
 		const f = fixture();
 		const { grant, scope } = await paired(f);

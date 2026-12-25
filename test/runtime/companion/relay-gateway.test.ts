@@ -22,17 +22,15 @@ async function fixture() {
 	await once(server, "listening");
 	const addr = server.address();
 	if (typeof addr === "string" || !addr) throw Error("Missing fixture port");
-	const snapshot = vi.fn(async () => ({ projectName: "Saved project", tasks: [] as unknown[], hidden: "private" }));
-	const action = vi.fn(async (_id: string, _cmd: unknown, check: () => void) => {
-		check();
-		return { ok: true, hidden: "private" };
-	});
 	const request = vi.fn(
-		async (_request: MobileRequest): Promise<MobileResponse> => ({ kind: "projects", projects: [] }),
+		async (_request: MobileRequest, _assertCurrent: () => void, _grantId: string): Promise<MobileResponse> => ({
+			kind: "projects",
+			projects: [],
+		}),
 	);
 	const dial = vi.fn((_url: string, options: ClientOptions) => new WebSocket(`ws://127.0.0.1:${addr.port}`, options));
 	const gateway = new RelayGateway(
-		{ snapshot, action, request },
+		{ request },
 		{ phone: "https://phone.example", relay: "https://relay.example" },
 		dial,
 	);
@@ -41,7 +39,7 @@ async function fixture() {
 		for (const client of server.clients) client.terminate();
 		await new Promise<void>((resolve) => server.close(() => resolve()));
 	});
-	gateway.enable({ projectId: "saved", generation: gateway.status().generation });
+	gateway.enable({ generation: gateway.status().generation });
 	const pending = once(server, "connection");
 	const invite = await gateway.pair(gateway.status());
 	const [peer] = (await pending) as [WebSocket];
@@ -74,28 +72,29 @@ async function fixture() {
 		seal,
 		exchange,
 		inviteReplay,
-		snapshot,
-		action,
 		request,
 		room,
 		getKey: () => key,
 		server,
 	};
 }
-const cmd = { taskId: "card", sessionInstanceId: null, kind: "start", operationId: randomUUID() };
-
-it("requires session-key confirmation, filters responses and rejects replay and stale commands before dispatch", async () => {
+it("confirms with a projects read, rejects stale or invalid requests, and keeps the grant after reconnect", async () => {
 	const f = await fixture();
-	expect((await f.exchange(await f.seal("/action", cmd))).status).toBe(403);
+	expect(
+		(await f.exchange(await f.seal("/mobile", { kind: "snapshot", projectId: "p", projectToken: "t" }))).status,
+	).toBe(403);
 	f.peer.send(f.inviteReplay);
-	expect((await f.exchange(await f.seal("/tasks"))).body).toEqual({ projectName: "Saved project", tasks: [] });
+	expect((await f.exchange(await f.seal("/mobile", { kind: "projects" }))).body).toEqual({
+		kind: "projects",
+		projects: [],
+	});
 	expect(f.gateway.status().paired).toBe(true);
-	f.peer.send(await f.seal("/action", cmd, Date.now() - 120_000));
-	const start = await f.seal("/action", cmd);
-	expect((await f.exchange(start)).body).toEqual({ ok: true });
-	f.peer.send(start);
-	expect((await f.exchange(await f.seal("/action", { ...cmd, cmd: "extra" }))).status).toBe(400);
-	expect(f.action).toHaveBeenCalledTimes(1);
+	f.peer.send(await f.seal("/mobile", { kind: "projects" }, Date.now() - 120_000));
+	const read = await f.seal("/mobile", { kind: "projects" });
+	expect((await f.exchange(read)).status).toBe(200);
+	f.peer.send(read);
+	expect((await f.exchange(await f.seal("/mobile", { kind: "projects", extra: true }))).status).toBe(400);
+	expect(f.request).toHaveBeenCalledTimes(2);
 	const prior = f.gateway.status();
 	f.peer.terminate();
 	await vi.waitFor(() => expect(f.socket.readyState).toBe(WebSocket.CLOSED));
@@ -218,30 +217,30 @@ it("drops queued hints on reconnect and requires a fresh extended read with a ne
 
 it("closes an inbound frame beyond the bounded request cap before dispatch", async () => {
 	const f = await fixture();
-	await f.exchange(await f.seal("/tasks"));
-	const oversized = await f.seal("/action", { ...cmd, text: "界".repeat(4096) });
+	await f.exchange(await f.seal("/mobile", { kind: "projects" }));
+	const oversized = await f.seal("/mobile", { kind: "projects", text: "界".repeat(4096) });
 	expect(oversized.byteLength).toBeGreaterThan(12 * 1024);
 	const closed = once(f.peer, "close");
 	f.peer.send(oversized);
 	const [code] = await closed;
 	expect(code).toBe(1009);
-	expect(f.action).not.toHaveBeenCalled();
+	expect(f.request).toHaveBeenCalledTimes(1);
 });
 
 it("rechecks the room in the lifecycle admission callback after revoke", async () => {
 	const f = await fixture();
-	await f.exchange(await f.seal("/tasks"));
+	await f.exchange(await f.seal("/mobile", { kind: "projects" }));
 	let admitted = false;
-	f.action.mockImplementation(async (_id, _cmd, check) => {
+	f.request.mockImplementation(async (_request, check) => {
 		f.gateway.revoke(f.gateway.status());
 		check();
 		admitted = true;
-		return { ok: true, hidden: "private" };
+		return { kind: "projects", projects: [] };
 	});
 	const closed = once(f.peer, "close");
-	f.peer.send(await f.seal("/action", cmd));
+	f.peer.send(await f.seal("/mobile", { kind: "projects" }));
 	await closed;
-	expect(f.action).toHaveBeenCalledTimes(1);
+	expect(f.request).toHaveBeenCalledTimes(2);
 	expect(admitted).toBe(false);
 });
 
@@ -265,7 +264,7 @@ it.each(["ping", "response"])("terminates instead of queueing a %s beyond the co
 	const pong = vi.spyOn(f.socket, "pong");
 	const closed = once(f.peer, "close");
 	if (kind === "ping") f.peer.ping();
-	else f.peer.send(await f.seal("/tasks"));
+	else f.peer.send(await f.seal("/mobile", { kind: "projects" }));
 	await closed;
 	expect(send).not.toHaveBeenCalled();
 	expect(pong).not.toHaveBeenCalled();
@@ -273,8 +272,8 @@ it.each(["ping", "response"])("terminates instead of queueing a %s beyond the co
 
 it("returns projection-budget failures as visible encrypted 413s", async () => {
 	const f = await fixture();
-	f.snapshot.mockRejectedValueOnce(new RelayProjectionTooLarge());
-	expect(await f.exchange(await f.seal("/tasks"))).toMatchObject({
+	f.request.mockRejectedValueOnce(new RelayProjectionTooLarge());
+	expect(await f.exchange(await f.seal("/mobile", { kind: "projects" }))).toMatchObject({
 		status: 413,
 		body: { error: "Response too large" },
 	});
@@ -283,7 +282,7 @@ it("returns projection-budget failures as visible encrypted 413s", async () => {
 
 it("expires the paired room after 24 hours even when its timer has not fired", async () => {
 	const f = await fixture();
-	await f.exchange(await f.seal("/tasks"));
+	await f.exchange(await f.seal("/mobile", { kind: "projects" }));
 	const before = f.gateway.status();
 	const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 24 * 3600_000 + 1);
 	try {
@@ -294,23 +293,13 @@ it("expires the paired room after 24 hours even when its timer has not fired", a
 	}
 });
 
-it("reports an oversized projected snapshot as encrypted 413 without ending the pairing", async () => {
+it("never admits retired /tasks and /action paths or dispatches their payloads", async () => {
 	const f = await fixture();
-	const card = {
-		id: "id",
-		title: "t".repeat(200),
-		columnId: "review",
-		state: "review",
-		indicator: null,
-		preview: "x".repeat(500),
-		sessionInstanceId: null,
-		canStart: false,
-		canStop: false,
-	};
-	f.snapshot.mockResolvedValueOnce({ projectName: "Project", tasks: Array(500).fill(card), hidden: "private" });
-	expect(await f.exchange(await f.seal("/tasks"))).toMatchObject({
-		status: 413,
-		body: { error: "Response too large" },
-	});
-	expect((await f.exchange(await f.seal("/tasks"))).status).toBe(200);
+	await f.exchange(await f.seal("/mobile", { kind: "projects" }));
+	const count = f.request.mock.calls.length;
+	f.peer.send(await f.seal("/tasks"));
+	f.peer.send(await f.seal("/action", { kind: "start" }));
+	await new Promise((resolve) => setTimeout(resolve, 30));
+	expect(f.request).toHaveBeenCalledTimes(count);
+	expect((await f.exchange(await f.seal("/mobile", { kind: "projects" }))).status).toBe(200);
 });

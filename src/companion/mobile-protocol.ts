@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { RuntimeTaskIndicatorKind } from "../core/api/task-indicators.js";
 import { mobileLaunchCatalogSchema, mobileLaunchChoiceSchema } from "./mobile-launch-options.js";
 
-/** Relay-only mobile workflow v1. Serve keeps its existing project-bound HTTP contract. */
+/** Relay mobile workflow v1. */
 export const MOBILE_PROTOCOL_VERSION = 1;
 export const MOBILE_MAX_REQUEST_BYTES = 6 * 1024;
 export const MOBILE_MAX_SNAPSHOT_BYTES = 180 * 1024;
@@ -79,11 +79,26 @@ export const mobileTaskSchema = z.strictObject({
 export type MobileProject = z.infer<typeof mobileProjectSchema>;
 export type MobileTask = z.infer<typeof mobileTaskSchema>;
 
+/** Discovery only: an Activity row is not an authority to operate on a task. */
+export const mobileActivityTaskSchema = mobileTaskSchema
+	.pick({
+		taskId: true,
+		taskCreatedAt: true,
+		title: true,
+		columnId: true,
+		indicator: true,
+		state: true,
+		preview: true,
+	})
+	.extend({ ...project, projectName: z.string().min(1).max(120) });
+export type MobileActivityTask = z.infer<typeof mobileActivityTaskSchema>;
+
 /** Reuse operationId and the exact payload after a lost acknowledgement; never generate a second ID to retry. */
 export const mobileRequestSchema = z
 	.discriminatedUnion("kind", [
 		// Authenticated relay transport may opt into push after this bounded read.
 		z.strictObject({ kind: z.literal("projects"), push: z.literal(true).optional() }),
+		z.strictObject({ kind: z.literal("activity") }),
 		z.strictObject({ kind: z.literal("snapshot"), ...project }),
 		z.strictObject({ kind: z.literal("models"), ...project, agentId: mobileLaunchCatalogSchema.shape.agentId }),
 		z.strictObject({ kind: z.literal("trashList"), ...project }),
@@ -295,6 +310,13 @@ export type MobileConversation = z.infer<typeof conversation>;
 /** All responses are explicit allowlisted projections; never return board, session, PTY or receipt objects. */
 export const mobileResponseSchema = z.union([
 	boundedSnapshot(z.strictObject({ kind: z.literal("projects"), projects: z.array(mobileProjectSchema).max(256) })),
+	boundedSnapshot(
+		z.strictObject({
+			kind: z.literal("activity"),
+			partial: z.boolean(),
+			tasks: z.array(mobileActivityTaskSchema).max(64),
+		}),
+	),
 	boundedSnapshot(
 		z.strictObject({
 			kind: z.literal("snapshot"),

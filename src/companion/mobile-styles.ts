@@ -5,29 +5,29 @@ import { mobileThreadStylesCss } from "./mobile-thread-styles.js";
 
 import { mobileTrashCss } from "./mobile-trash-view.js";
 
-// Relay-only presentation. Serve keeps its established board and control styling.
+// Phone presentation for the hosted relay companion.
 export const mobileStylesCss = `
-body[data-companion-mode=relay] {
-  --phone-canvas:#0e1118; --phone-chrome:#141b24; --phone-surface:#222d38;
+:root { color-scheme:only dark }
+body {
+  --phone-canvas:#0e1118; --phone-chrome:#141b24; --phone-surface:#222d38; --phone-task-surface:#1d2733;
   --phone-user:#254a49; --phone-text:#f2f5fa; --phone-muted:#a7b4c6;
   --phone-line:#2a3544; --phone-accent:#78efd1; --phone-ink:#052720;
   --phone-good:#9dc3ff; --phone-warn:#ffca77; --phone-error:#ff9b9b;
   margin:0; min-width:0; background:var(--phone-canvas); color:var(--phone-text);
   font:15px/1.48 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
 }
-body[data-companion-mode=relay] main {
-  height:100vh; height:100dvh; max-width:720px; padding:0;
+main {
+  height:100vh; height:100dvh; max-width:720px; margin-inline:auto; padding:0;
   display:flex; flex-direction:column; overflow:hidden; overflow-wrap:anywhere;
   background:var(--phone-canvas);
 }
-body[data-companion-mode=relay] button {
+button {
   min-height:44px; border-radius:12px; color:var(--phone-text); background:var(--phone-surface);
   border:1px solid var(--phone-line); font-size:14px; font-weight:600; touch-action:manipulation;
 }
-body[data-companion-mode=relay] button:disabled { opacity:.5 }
-body[data-companion-mode=relay] button:enabled:active { filter:brightness(.85) }
-body[data-companion-mode=relay] :focus-visible { outline:2px solid var(--phone-accent); outline-offset:2px }
-body[data-companion-mode=relay] .serve-shell, body:not([data-companion-mode=relay]) .relay-shell,
+button:disabled { opacity:.5 }
+button:enabled:active { filter:brightness(.85) }
+:focus-visible { outline:2px solid var(--phone-accent); outline-offset:2px }
 .relay-shell [hidden] { display:none!important }
 .relay-shell { min-height:0; display:flex; flex-direction:column; flex:1 }
 .relay-shell .sr-only {
@@ -68,16 +68,28 @@ body[data-companion-mode=relay] .serve-shell, body:not([data-companion-mode=rela
 #relay-operation-status.operation-confirmed:not(:empty) {
   position:absolute; clip-path:inset(50%); width:1px; height:1px; padding:0; overflow:hidden;
 }
-.task-reference {
-  display:flex; align-items:center; gap:10px; padding:10px 12px; border:1px solid var(--phone-line);
-  background:var(--phone-canvas); border-radius:10px; font-size:15px; font-weight:600;
-  color:var(--phone-text); overflow-wrap:anywhere; line-height:1.4;
+.phone-task-list { display:grid; gap:8px; margin:0; padding:0; list-style:none }
+/* Only tasks get this shared shaded surface. Navigation and actions keep their own treatment. */
+.phone-task-card {
+  display:flex; align-items:center; gap:10px; min-width:0; min-height:64px; padding:10px 12px;
+  border:1px solid var(--phone-line); border-radius:12px;
+  background:var(--phone-task-surface); color:var(--phone-text); text-align:left;
 }
-.task-reference::before { content:''; flex:none; width:10px; height:10px; border:2px solid var(--phone-muted); border-radius:4px }
+.phone-task-title { min-width:0; overflow-wrap:anywhere; font-size:15px; font-weight:650; line-height:1.4; letter-spacing:-.015em }
+.phone-task-mark {
+  flex:none; display:grid; place-items:center; width:26px; height:26px;
+  color:var(--phone-muted); font-size:18px; line-height:1;
+}
+.phone-task-mark.running { color:var(--phone-accent) }
+.phone-task-mark.attention { color:var(--phone-warn) }
+.phone-task-mark.error { color:var(--phone-error) }
+.phone-task-mark.review { color:var(--phone-good) }
+.phone-task-mark--neutral::before { content:''; width:12px; height:12px; border:1.5px solid currentColor; border-radius:4px }
+.task-reference { min-height:0; padding-block:10px }
 #relay-operation-status.operation-unknown { color:var(--phone-error)!important }
 #check-status { margin-left:8px; color:var(--phone-accent) }
 #new-task-dialog {
-  max-height:92dvh; border-radius:22px; border-color:var(--phone-line); background:var(--phone-chrome);
+  width:min(calc(100% - 24px),32rem); max-height:92dvh; border-radius:22px; border-color:var(--phone-line); background:var(--phone-chrome);
   color:var(--phone-text); box-shadow:0 24px 64px #0008; overscroll-behavior:contain;
 }
 #new-task-dialog::backdrop { background:#05070bd9 }
@@ -86,16 +98,16 @@ body[data-companion-mode=relay] .serve-shell, body:not([data-companion-mode=rela
 #new-task-title { flex:none; font-size:20px; letter-spacing:-.03em }
 #new-task-project { min-width:0; min-height:44px; background:transparent; color:var(--phone-accent); border:0; font-size:16px; font-weight:550; text-align:right; text-overflow:ellipsis }
 #new-task-project option { color:var(--phone-text); background:var(--phone-chrome) }
-#new-task-form label { min-width:0; gap:7px; color:var(--phone-text); font-size:14px; font-weight:600 }
+#new-task-form label { display:grid; min-width:0; gap:7px; color:var(--phone-text); font-size:14px; font-weight:600 }
 #new-task-form input, #new-task-form textarea {
-  min-width:0; padding:12px; border-radius:12px; border-color:var(--phone-line); background:var(--phone-canvas);
+  width:100%; min-width:0; padding:12px; border-radius:12px; border-color:var(--phone-line); background:var(--phone-canvas);
   color:var(--phone-text); font-size:16px; font-weight:400; resize:none;
 }
 #new-task-form ::placeholder { color:var(--phone-muted); opacity:1 }
 #new-task-prompt { height:clamp(120px, 92dvh - 250px, 48dvh) }
 #create-status { color:var(--phone-warn); font-size:13px }
 #create-status:empty { display:none }
-#new-task-form .dialog-actions { align-items:center; gap:6px }
+#new-task-form .dialog-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:6px }
 #cancel-new-task, #save-task { background:transparent; border:0; padding:0 6px; color:var(--phone-text) }
 #cancel-new-task { margin-right:auto; color:var(--phone-muted) }
 #create-task { order:1 }

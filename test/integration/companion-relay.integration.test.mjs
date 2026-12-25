@@ -8,24 +8,11 @@ import { RelayGateway } from "../../src/companion/relay-gateway.ts";
 it("pairs a phone through the relay, confirms the rotated key, and closes access on desktop revocation", async () => {
 	const config = { phone: "https://phone.invalid", relay: "https://relay.invalid" };
 	const relay = createRelay(config.phone);
-	const projectId = "synthetic-project";
-	const task = {
-		id: "synthetic-task",
-		title: "Relay check",
-		columnId: "in_progress",
-		indicator: "idle",
-		state: "idle",
-		preview: null,
-		sessionInstanceId: null,
-		canStart: true,
-		canStop: false,
-	};
-	const snapshot = { projectName: "Relay fixture", tasks: [task] };
 	const adapter = {
-		snapshot: vi.fn(async () => snapshot),
-		action: vi.fn(async (_project, _command, checkAdmission) => {
+		request: vi.fn(async (request, checkAdmission) => {
 			checkAdmission();
-			return { ok: true };
+			if (request.kind === "projects") return { kind: "projects", projects: [] };
+			return { kind: "error", code: "unavailable" };
 		}),
 	};
 	// Only the test socket dials plaintext. Both production callers must still request WSS.
@@ -46,7 +33,7 @@ it("pairs a phone through the relay, confirms the rotated key, and closes access
 			}
 		}
 		vi.stubGlobal("WebSocket", BrowserSocket);
-		gateway.enable({ projectId, generation: gateway.status().generation });
+		gateway.enable({ generation: gateway.status().generation });
 		const invite = await gateway.pair({ generation: gateway.status().generation });
 		const url = new URL(invite.url);
 		expect(url.origin).toBe(config.phone);
@@ -55,26 +42,21 @@ it("pairs a phone through the relay, confirms the rotated key, and closes access
 		expect(await pair.json()).toEqual({ ok: true });
 		expect(gateway.status()).toMatchObject({ generation: invite.generation, paired: false });
 
-		// /tasks only confirms once the phone has consumed the rotated key from /pair.
-		const tasks = await phone.request("/tasks");
-		expect(tasks.status).toBe(200);
-		expect(await tasks.json()).toEqual(snapshot);
-		expect(adapter.snapshot).toHaveBeenCalledExactlyOnceWith(projectId);
+		// The first authenticated projects read confirms the rotated pairing key.
+		const projects = await phone.request("/mobile", { kind: "projects" });
+		expect(projects.status).toBe(200);
+		expect(await projects.json()).toEqual({ kind: "projects", projects: [] });
+		expect(adapter.request).toHaveBeenCalledExactlyOnceWith({ kind: "projects" }, expect.any(Function), expect.any(String));
 		const confirmed = gateway.status();
 		expect(confirmed.paired).toBe(true);
 		expect(confirmed.generation).not.toBe(invite.generation);
-		const command = { taskId: task.id, kind: "start", sessionInstanceId: null, operationId: crypto.randomUUID() };
-		const action = await phone.request("/action", command);
-		expect(action.status).toBe(200);
-		expect(await action.json()).toEqual({ ok: true });
-		expect(adapter.action).toHaveBeenCalledExactlyOnceWith(projectId, command, expect.any(Function));
 
 		gateway.revoke({ generation: confirmed.generation });
 		await closed.promise;
 		expect(gateway.status()).toMatchObject({ paired: false, enabled: true });
-		await expect(phone.request("/action", command)).rejects.toThrow("Pairing ended");
+		await expect(phone.request("/mobile", { kind: "projects" })).rejects.toThrow("Pairing ended");
 		await expect(phone.request("/pair", { token })).rejects.toThrow("Pairing ended");
-		expect(adapter.action).toHaveBeenCalledTimes(1);
+		expect(adapter.request).toHaveBeenCalledTimes(1);
 	} finally {
 		phone.close();
 		gateway.shutdown();
@@ -138,8 +120,6 @@ it("reconnects a reloaded phone with its nonextractable device grant, and revoca
 	const values = stubIndexedDB();
 	const seen = [];
 	const adapter = {
-		snapshot: vi.fn(async () => ({ projectName: "Synthetic", tasks: [] })),
-		action: vi.fn(),
 		request: vi.fn(async (request, assertCurrent, grantId) => {
 			assertCurrent();
 			seen.push([request.kind, grantId]);
@@ -169,7 +149,9 @@ it("reconnects a reloaded phone with its nonextractable device grant, and revoca
 		await once(relay.server, "listening");
 		vi.stubGlobal("WebSocket", BrowserSocket);
 		gateway.enable({ generation: gateway.status().generation });
-		expect(gateway.status()).toMatchObject({ enabled: true, projectId: null, origin: config.phone });
+		expect(gateway.status()).toMatchObject({ enabled: true, origin: config.phone });
+		expect(gateway.status()).not.toHaveProperty("projectId");
+		expect(gateway.status()).not.toHaveProperty("port");
 		const invite = await gateway.pair(gateway.status());
 		first = createPhoneTransport(config.relay, () => {});
 		await first.request("/pair", { token: new URL(invite.url).hash.slice(1) });
@@ -213,8 +195,6 @@ it("accepts the largest multibyte mobile request through the phone and gateway, 
 	const relay = createRelay(config.phone);
 	const received = [];
 	const adapter = {
-		snapshot: vi.fn(),
-		action: vi.fn(),
 		request: vi.fn(async (request, assertCurrent) => {
 			assertCurrent();
 			received.push(request);

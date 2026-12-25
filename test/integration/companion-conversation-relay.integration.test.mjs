@@ -172,7 +172,7 @@ it.each(["claude", "codex", "pi"])("reads a synthetic %s conversation across des
 			runtime = createCompanionRuntime({
 				loadProject: loadProjectScopeById,
 				listProjects: async () => [{ projectId: project.projectId, repoPath: project.repoPath, displayName: "Synthetic" }],
-				boardCommands, lifecycle, operationStore: new ProjectTaskLifecycleOperationStore(),
+				boardCommands, lifecycle,
 				conversationReads: reads,
 				isClosing: () => false,
 				runProjectOperation: (_scope, work) => work(),
@@ -340,7 +340,6 @@ it.each(["pi", "claude", "codex"])("routes the production %s launch conversation
 				listProjects: async () => [{ projectId: project.projectId, repoPath: project.repoPath, displayName: "Synthetic" }],
 				boardCommands,
 				lifecycle: { execute: vi.fn() },
-				operationStore: new ProjectTaskLifecycleOperationStore(),
 				conversationReads: mobileConversationReads,
 				isClosing: () => false,
 				runProjectOperation: (_scope, work) => work(),

@@ -130,7 +130,15 @@ function deferred<T>() {
 	return { promise, resolve };
 }
 
-function relayPage(request: ReturnType<typeof vi.fn>, formValues: Record<string, string> = {}) {
+function relayPage(
+	request: ReturnType<typeof vi.fn>,
+	formValues: Record<string, string> = {},
+	activityRequest?: (
+		path: string,
+		payload: { kind: string },
+		signal: AbortSignal,
+	) => Promise<ReturnType<typeof reply>>,
+) {
 	const nodes = Object.fromEntries(
 		Array.from(mobileHtml.matchAll(/\bid="([^"]+)"/g), ([, id]) => [
 			id,
@@ -147,7 +155,16 @@ function relayPage(request: ReturnType<typeof vi.fn>, formValues: Record<string,
 	]) {
 		nodes[id] ??= new NodeStub();
 	}
-	for (const id of ["mobile-launch-options", "mobile-launch-summary", "trash-confirm-panel"]) nodes[id].hidden = true;
+	for (const id of [
+		"mobile-launch-options",
+		"mobile-launch-summary",
+		"trash-confirm-panel",
+		"task-detail",
+		"activity",
+		"inbox",
+		"home-navigation",
+	])
+		nodes[id].hidden = true;
 	const location = { hash: "#pairing-secret", pathname: "/", search: "" };
 	const listeners = new Map<string, Array<(event?: { target?: NodeStub; key?: string }) => void>>();
 	const addListener = (name: string, callback: (event?: { target?: NodeStub; key?: string }) => void) =>
@@ -192,9 +209,25 @@ function relayPage(request: ReturnType<typeof vi.fn>, formValues: Record<string,
 		createDocumentFragment: () => new NodeStub("fragment"),
 		addEventListener: addListener,
 	};
-	const transport = { request, close: vi.fn(), disconnect: () => {}, dirty: () => {}, resumed: () => {} };
+	const activityRequests = vi.fn(async () => reply({ kind: "activity", partial: false, tasks: [] }));
+	const transport = {
+		request: (path: string, payload: { kind: string }, signal: AbortSignal) =>
+			payload.kind === "activity"
+				? (activityRequest ?? activityRequests)(path, payload, signal)
+				: (
+						request as (
+							path: string,
+							payload: { kind: string },
+							signal: AbortSignal,
+						) => Promise<ReturnType<typeof reply>>
+					)(path, payload, signal),
+		close: vi.fn(),
+		disconnect: () => {},
+		dirty: () => {},
+		resumed: () => {},
+	};
 	const sessionStorage = { getItem: vi.fn(() => null), setItem: vi.fn() };
-	runInNewContext(buildMobileJs("relay"), {
+	runInNewContext(buildMobileJs(), {
 		RELAY_ORIGIN: "https://relay.example",
 		createPhoneTransport: vi.fn((_origin, options: { onClose(): void; onDirty(): void; onResumed(): void }) => {
 			transport.disconnect = options.onClose;
@@ -236,12 +269,15 @@ function relayPage(request: ReturnType<typeof vi.fn>, formValues: Record<string,
 		document,
 		history,
 		transport,
+		activityRequests: activityRequest ?? activityRequests,
 		sessionStorage,
 	};
 }
 
-async function ready(page: ReturnType<typeof relayPage>) {
+async function ready(page: ReturnType<typeof relayPage>, screen: "activity" | "project" = "project") {
 	await vi.waitFor(() => expect(page.nodes["relay-connection-status"].dataset.state).toBe("connected"));
+	if (screen === "project") page.nodes["show-project"].onclick?.();
+	else await vi.waitFor(() => expect(page.activityRequests).toHaveBeenCalled());
 }
 function open(page: ReturnType<typeof relayPage>) {
 	const row = page.nodes["conversation-list"].querySelectorAll("button")[0];
@@ -250,18 +286,179 @@ function open(page: ReturnType<typeof relayPage>) {
 	return row;
 }
 
+describe("mobile Activity home", () => {
+	const other = { projectId: "project-2", projectToken: "token-2", name: "Other project" };
+	const otherTask = { ...running, taskCreatedAt: 20, title: "Other running task" };
+	const activity = (tasks: unknown[], partial = false) => reply({ kind: "activity", partial, tasks });
+	const row = (
+		scope: typeof project,
+		task: Pick<typeof saved, "taskId" | "taskCreatedAt" | "title" | "preview"> & {
+			columnId: string;
+			indicator: string | null;
+			state: string;
+		},
+	) => ({
+		projectId: scope.projectId,
+		projectToken: scope.projectToken,
+		projectName: scope.name,
+		taskId: task.taskId,
+		taskCreatedAt: task.taskCreatedAt,
+		title: task.title,
+		columnId: task.columnId,
+		indicator: task.indicator,
+		state: task.state,
+		preview: task.preview,
+	});
+
+	it("defaults to grouped cross-project activity and opens the exact project incarnation despite overlapping task IDs", async () => {
+		const request = vi.fn(async (_path: string, payload: { kind: string; projectId?: string }) => {
+			if (!payload.kind) return reply({ ok: true });
+			if (payload.kind === "projects") return reply({ kind: "projects", projects: [project, other] });
+			if (payload.kind === "snapshot")
+				return payload.projectId === other.projectId
+					? reply({ kind: "snapshot", ...other, projectName: other.name, tasks: [otherTask], revision: 3 })
+					: snapshot([saved]);
+			if (payload.kind === "conversation") return conversation([], { ...other });
+			throw Error(`Unexpected request: ${payload.kind}`);
+		});
+		const activityRequest = vi.fn().mockResolvedValue(activity([row(other, otherTask), row(project, saved)]));
+		const page = relayPage(request, {}, activityRequest);
+		await ready(page, "activity");
+		await vi.waitFor(() => expect(page.nodes["activity-list"].querySelectorAll("button")).toHaveLength(2));
+		expect(page.nodes.inbox.hidden).toBe(true);
+		expect(page.nodes["activity-list"].textContent).toContain("In Progress");
+		expect(page.nodes["activity-list"].textContent).toContain("Review");
+		expect(page.nodes["activity-list"].textContent).toContain("Other project");
+		const button = page.nodes["activity-list"].querySelectorAll("button")[0];
+		button.onclick?.();
+		await vi.waitFor(() => expect(page.nodes["task-detail"].hidden).toBe(false));
+		expect(page.nodes["task-detail-title"].textContent).toBe(otherTask.title);
+		expect(page.nodes["task-detail-state"].textContent).toContain(other.name);
+		expect(request.mock.calls.filter(([, payload]) => payload.kind === "snapshot").at(-1)?.[1]).toMatchObject({
+			kind: "snapshot",
+			projectId: other.projectId,
+			projectToken: other.projectToken,
+		});
+		page.nodes["task-input-text"].value = "Keep this draft";
+		page.nodes["task-input-text"].oninput?.();
+		page.nodes["close-task"].onclick?.();
+		expect(page.nodes.activity.hidden).toBe(false);
+		expect(button.focus).toHaveBeenCalled();
+		page.nodes["show-project"].onclick?.();
+		expect(page.nodes.inbox.hidden).toBe(false);
+		expect(page.nodes["open-trash"]).toBeDefined();
+		page.history.back();
+		expect(page.nodes.activity.hidden).toBe(false);
+		page.nodes["activity-list"].querySelectorAll("button")[0].onclick?.();
+		await vi.waitFor(() => expect(page.nodes["task-input-text"].value).toBe("Keep this draft"));
+	});
+
+	it("does not open a row absent from the exact snapshot or with an unavailable project token", async () => {
+		const request = vi.fn(async (_path: string, payload: { kind: string }) => {
+			if (payload.kind === "projects") return reply({ kind: "projects", projects: [project] });
+			if (payload.kind === "snapshot") return snapshot([{ ...saved, taskCreatedAt: 30 }]);
+			return reply({ ok: true });
+		});
+		const activityRequest = vi.fn().mockResolvedValue(activity([row(project, saved)]));
+		const page = relayPage(request, {}, activityRequest);
+		await ready(page, "activity");
+		await vi.waitFor(() => expect(page.nodes["activity-list"].querySelectorAll("button")).toHaveLength(1));
+		const button = page.nodes["activity-list"].querySelectorAll("button")[0];
+		button.onclick?.();
+		await vi.waitFor(() => expect(page.nodes["activity-status"].textContent).toContain("Task changed"));
+		expect(page.nodes["task-detail"].hidden).toBe(true);
+		activityRequest.mockResolvedValue(activity([row({ ...project, projectToken: "obsolete" }, saved)]));
+		page.nodes["refresh-activity"].onclick?.();
+		await vi.waitFor(() => expect(activityRequest).toHaveBeenCalledTimes(2));
+		await vi.waitFor(() => expect(page.nodes["activity-status"].textContent).toBe("Recent tasks across projects"));
+		page.nodes["activity-list"].querySelectorAll("button")[0].onclick?.();
+		expect(page.nodes["activity-status"].textContent).toContain("Project changed");
+		expect(page.nodes["task-detail"].hidden).toBe(true);
+	});
+
+	it("permits a row to transition columns or refresh while its exact snapshot is pending", async () => {
+		const pending = deferred<ReturnType<typeof reply>>();
+		let snapshots = 0;
+		const request = vi.fn(async (_path: string, payload: { kind: string }) => {
+			if (payload.kind === "projects") return reply({ kind: "projects", projects: [project] });
+			if (payload.kind === "snapshot") return ++snapshots === 1 ? snapshot([saved]) : pending.promise;
+			if (payload.kind === "conversation") return conversation([]);
+			return reply({ ok: true });
+		});
+		const activityRequest = vi.fn().mockResolvedValue(activity([row(project, saved)]));
+		const page = relayPage(request, {}, activityRequest);
+		await ready(page, "activity");
+		await vi.waitFor(() => expect(page.nodes["activity-list"].querySelectorAll("button")).toHaveLength(1));
+		page.nodes["activity-list"].querySelectorAll("button")[0].onclick?.();
+		await vi.waitFor(() => expect(snapshots).toBe(2));
+		page.nodes["refresh-activity"].onclick?.();
+		pending.resolve(snapshot([{ ...saved, columnId: "in_progress" }]));
+		await vi.waitFor(() => expect(page.nodes["task-detail"].hidden).toBe(false));
+		expect(page.nodes["task-detail-title"].textContent).toBe(saved.title);
+	});
+
+	it("coalesces repeated Activity refreshes to one trailing read", async () => {
+		const pending = deferred<ReturnType<typeof reply>>();
+		const request = vi.fn(async (_path: string, payload: { kind: string }) => {
+			if (payload.kind === "projects") return reply({ kind: "projects", projects: [project] });
+			if (payload.kind === "snapshot") return snapshot([saved]);
+			return reply({ ok: true });
+		});
+		const activityRequest = vi
+			.fn()
+			.mockImplementationOnce(() => pending.promise)
+			.mockResolvedValue(activity([row(project, saved)]));
+		const page = relayPage(request, {}, activityRequest);
+		await ready(page, "activity");
+		for (let i = 0; i < 4; i++) page.nodes["refresh-activity"].onclick?.();
+		expect(activityRequest).toHaveBeenCalledTimes(1);
+		pending.resolve(activity([], true));
+		await vi.waitFor(() => expect(activityRequest).toHaveBeenCalledTimes(2));
+		await vi.waitFor(() => expect(page.nodes["activity-list"].textContent).toContain(saved.title));
+		expect(activityRequest.mock.calls[0]?.[1]).toEqual({ kind: "activity" });
+		expect(activityRequest.mock.calls[1]?.[1]).toEqual({ kind: "activity" });
+	});
+
+	it("labels partial and transient unavailable reads, but falls back only on explicit old-runtime rejection", async () => {
+		const request = vi.fn(async (_path: string, payload: { kind: string }) => {
+			if (payload.kind === "projects") return reply({ kind: "projects", projects: [project] });
+			if (payload.kind === "snapshot") return snapshot([saved]);
+			return reply({ ok: true });
+		});
+		const activityRequest = vi
+			.fn()
+			.mockResolvedValueOnce(activity([], true))
+			.mockResolvedValueOnce(reply({ kind: "error", code: "unavailable" }, 503))
+			.mockResolvedValueOnce(activity([row(project, saved)]))
+			.mockResolvedValueOnce(reply({ kind: "error", code: "not_supported" }, 400));
+		const page = relayPage(request, {}, activityRequest);
+		await ready(page, "activity");
+		await vi.waitFor(() => expect(page.nodes["activity-status"].textContent).toContain("Partial activity"));
+		expect(page.nodes["activity-empty"].textContent).toContain("partial view");
+		page.nodes["refresh-activity"].onclick?.();
+		await vi.waitFor(() => expect(page.nodes["activity-status"].textContent).toContain("Activity unavailable"));
+		expect(page.nodes.inbox.hidden).toBe(true);
+		page.nodes["refresh-activity"].onclick?.();
+		await vi.waitFor(() => expect(page.nodes["activity-list"].textContent).toContain(saved.title));
+		page.nodes["refresh-activity"].onclick?.();
+		await vi.waitFor(() => expect(page.nodes.inbox.hidden).toBe(false));
+		expect(page.nodes["relay-operation-status"].textContent).toContain("does not support Activity");
+	});
+});
+
 describe("mobile companion phone UI", () => {
-	it("keeps Serve markup and its private project-bound transport separate from relay", () => {
-		expect(mobileHtml).toContain('id="board"');
-		expect(mobileHtml).toContain('class="serve-shell"');
+	it("ships only the hosted relay phone UI, with a compile-time relay origin binding", () => {
 		expect(mobileHtml).toContain('class="relay-shell"');
-		expect(mobileHtml).toContain("<h1>Tasks</h1>");
+		expect(mobileHtml).not.toContain('class="serve-shell"');
+		expect(mobileHtml).not.toContain('id="board"');
+		expect(mobileHtml).toContain('<h1 id="home-title">Activity</h1>');
 		expect(mobileHtml.indexOf('id="create-task"')).toBeLessThan(mobileHtml.indexOf('id="save-task"'));
 		expect(mobileHtml.indexOf('id="working-indicator"')).toBeLessThan(mobileHtml.indexOf('id="thread-scroller"'));
 		expect(mobileHtml.indexOf('id="composer-help"')).toBeLessThan(mobileHtml.indexOf('id="task-input"'));
-		expect(mobileCss).toContain("body:not([data-companion-mode=relay]) .relay-shell");
-		expect(buildMobileJs("serve")).toContain("fetch(path");
-		expect(buildMobileJs("serve")).not.toContain("__quarterdeckPhoneConnection");
+		expect(mobileCss).not.toContain("data-companion-mode");
+		expect(buildMobileJs()).toContain("createPhoneTransport(RELAY_ORIGIN");
+		expect(buildMobileJs()).not.toContain("fetch(path");
+		expect(buildMobileJs()).not.toContain("'/tasks'");
 	});
 
 	it("builds executable relay JavaScript and strips the pairing fragment", async () => {
@@ -647,7 +844,7 @@ describe("mobile companion phone UI", () => {
 		await vi.waitFor(() => expect(page.nodes["conversation-messages"].textContent).toContain("New reply"));
 		expect(page.nodes["thread-scroller"].scrollTop).toBe(5);
 		expect(page.nodes["jump-latest"].hidden).toBe(false);
-		expect(buildMobileJs("relay")).toContain("pushEnabled ? 30000 : 4000");
+		expect(buildMobileJs()).toContain("pushEnabled ? 30000 : 4000");
 	});
 
 	it("automatically refreshes a visible thread without replacing unchanged messages or changing command eligibility", async () => {
@@ -1347,10 +1544,12 @@ describe("mobile companion phone UI", () => {
 		await ready(page);
 		page.nodes["open-trash"].onclick?.();
 		await vi.waitFor(() => expect(page.nodes["trash-list"].children).toHaveLength(1));
+		expect(page.nodes["trash-list"].children[0].className).toBe("phone-task-card");
 		const restore = () =>
 			page.nodes["trash-list"].querySelectorAll("button").find((button) => button.textContent === "Restore");
 		expect(restore()).toBeDefined();
 		restore()?.onclick?.();
+		expect(page.nodes["trash-confirm-title"].textContent).toBe("Old task");
 		page.nodes["cancel-trash-action"].onclick?.();
 		restore()?.onclick?.();
 		page.transport.dirty();

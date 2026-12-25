@@ -259,12 +259,7 @@ function SettingsDialogSession({
 			/>
 		),
 		"runtime-environment": <DesktopEnvironmentSection open />,
-		"remote-companion": selectedCategory === "remote-companion" && (
-			<RemoteCompanionSection
-				projectId={canEditProject && !scopeChanged ? projectId : null}
-				projectName={projectName}
-			/>
-		),
+		"remote-companion": selectedCategory === "remote-companion" && <RemoteCompanionSection />,
 		diagnostics: (
 			<>
 				<DiagnosticsSection onOpenDiagnostics={onOpenDiagnostics} disabled={isSaving} />
@@ -303,8 +298,8 @@ function SettingsDialogSession({
 					opener.focus({ preventScroll: true });
 				}
 			}}
-			contentClassName="overflow-hidden rounded-xl md:top-[72px] md:bottom-auto md:my-0"
-			contentStyle={{ width: "calc(100vw - 48px)", maxWidth: 980, height: "min(700px, calc(100dvh - 96px))" }}
+			contentClassName="overflow-hidden rounded-xl md:top-[48px] md:bottom-auto md:my-0"
+			contentStyle={{ width: "calc(100vw - 32px)", maxWidth: 1100, height: "min(820px, calc(100dvh - 48px))" }}
 		>
 			<DialogHeader title="Settings" icon={<Settings size={16} />} variant="divided" />
 			{blockingError && showRuntimeStatus ? (

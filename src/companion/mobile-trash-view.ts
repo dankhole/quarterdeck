@@ -1,5 +1,6 @@
 // Relay-only Trash controls. The runtime owns lifecycle effects and durable task state.
 const trashIcon = `<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v6m4-6v6"/></svg>`;
+const backIcon = `<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>`;
 
 /** Insert with the relay inbox controls. */
 export const mobileTrashButtonHtml = `<button id="open-trash" type="button" aria-label="Trash" title="Trash" aria-haspopup="dialog" aria-controls="trash-dialog" disabled hidden>${trashIcon}<span>Trash</span></button>`;
@@ -10,49 +11,65 @@ export const mobileTrashActionHtml = `<button id="trash-task" type="button" aria
 /** Relay Trash sheet. */
 export const mobileTrashDialogHtml = `<dialog id="trash-dialog" aria-labelledby="trash-title">
   <div id="trash-content">
-    <header><h2 id="trash-title">Trash</h2><button id="refresh-trash" type="button" aria-label="Refresh Trash">Refresh</button><button id="close-trash" type="button" aria-label="Close Trash">Close</button></header>
+    <header>
+      <div id="trash-navigation"><button id="close-trash" type="button" aria-label="Back to project tasks">${backIcon} Project</button><button id="refresh-trash" type="button" aria-label="Refresh Trash">Refresh</button></div>
+      <h2 id="trash-title" tabindex="-1">Trash</h2>
+      <p id="trash-project"></p>
+    </header>
     <p id="trash-status" role="status" aria-live="polite"></p>
-    <div id="trash-list-panel"><ul id="trash-list" aria-label="Trashed tasks"></ul><p id="trash-empty"></p></div>
-    <div id="trash-confirm-panel" hidden><div id="trash-confirm-title" class="task-reference"></div><p id="trash-confirm-warning"></p>
+    <div id="trash-list-panel"><ul id="trash-list" class="phone-task-list" aria-label="Trashed tasks"></ul><p id="trash-empty"></p></div>
+    <div id="trash-confirm-panel" hidden>
+      <p class="phone-task-card task-reference"><span class="phone-task-mark phone-task-mark--neutral" aria-hidden="true"></span><span id="trash-confirm-title" class="phone-task-title"></span></p>
+      <p id="trash-confirm-warning"></p>
       <div class="trash-dialog-actions"><button id="cancel-trash-action" type="button">Cancel</button><button id="confirm-trash-action" type="button"></button></div>
     </div>
   </div>
 </dialog>`;
 
 export const mobileTrashCss = `
-body:not([data-companion-mode=relay]) #open-trash, body:not([data-companion-mode=relay]) #trash-task { display:none!important }
 #trash-dialog {
-  width:min(calc(100% - 24px),400px); max-height:calc(100dvh - 24px); padding:0;
-  border:1px solid var(--phone-line); border-radius:20px; background:var(--phone-chrome);
-  color:var(--phone-text); box-shadow:0 24px 64px #0009; overscroll-behavior:contain;
+  inset:0; width:min(100%,720px); max-width:none; height:100dvh; max-height:none; margin:auto;
+  border:0; background:var(--phone-canvas); color:var(--phone-text); overscroll-behavior:contain;
 }
-#trash-dialog::backdrop { background:#05070bd9 }
-#trash-content { display:grid; gap:16px; min-width:0; padding:18px 16px 16px; overflow-wrap:anywhere }
-#trash-content header { display:flex; align-items:center; justify-content:space-between; gap:8px }
-#trash-title { min-width:0; font-size:18px; font-weight:650; letter-spacing:-.01em }
-#trash-content p { margin:0; font-size:14px; line-height:1.45 }
-#trash-dialog:has(#trash-list-panel[hidden]) #refresh-trash { display:none }
-#trash-dialog:has(#trash-list-panel[hidden]) header { min-height:28px }
-#trash-dialog #refresh-trash { margin-left:auto; padding-inline:10px }
-#trash-empty { color:var(--phone-muted) }
-#trash-status { color:var(--phone-warn) }
-#trash-status:empty, #trash-empty:empty { display:none }
-#trash-list-panel { min-height:0; overflow-y:auto; overscroll-behavior:contain; display:grid; gap:10px }
-#trash-list { min-width:0; max-height:45dvh; overflow-y:auto; display:grid; gap:0; margin:0; padding:0; list-style:none }
-#trash-list li:last-child { border-bottom:0 }
-#trash-list li { border-radius:0; display:block; min-width:0; padding:0; border:0; border-bottom:1px solid var(--phone-line); background:transparent }
-#trash-list .trash-list-item { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:12px; min-height:56px; padding:6px 0 }
-#trash-list .trash-task-title { min-width:0; overflow-wrap:anywhere; font-size:15px; font-weight:600; line-height:1.35 }
-body[data-companion-mode=relay] #trash-list button { min-height:44px; padding:8px 12px; border:1px solid var(--phone-line); border-radius:10px; background:transparent; color:var(--phone-accent); font:inherit; font-weight:600; white-space:nowrap }
-body[data-companion-mode=relay] #refresh-trash { justify-self:start; min-height:44px; padding:8px 4px; border:0; background:transparent; color:var(--phone-muted); font:inherit; font-size:13px }
-#trash-confirm-panel { display:grid; gap:12px; min-width:0; padding-top:2px }
-#trash-confirm-warning { color:var(--phone-muted) }
-#trash-content .trash-dialog-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
-#trash-content .trash-dialog-actions button { min-height:44px }
-body[data-companion-mode=relay] #confirm-trash-action { color:var(--phone-error); border-color:var(--phone-error) }
+#trash-dialog::backdrop { background:#05070ba6 }
+#trash-content { display:flex; flex-direction:column; min-height:0; height:100%; overflow-wrap:anywhere }
+#trash-content header { flex:none; padding:max(8px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) 20px max(20px,env(safe-area-inset-left)) }
+#trash-navigation { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:12px }
+#trash-navigation button, #trash-list button { min-width:44px; min-height:44px; border:0; background:transparent }
+#close-trash { display:inline-flex; align-items:center; gap:3px; padding-inline:0 10px; margin-left:-4px; color:var(--phone-accent) }
+#refresh-trash { padding-inline:10px 0; color:var(--phone-muted) }
+#trash-title { font-size:34px; line-height:1.12; font-weight:680; letter-spacing:-.04em }
+#trash-title:focus { outline:none }
+#trash-project { margin-top:5px; color:var(--phone-muted); font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+#trash-project:empty, #trash-status:empty, #trash-empty:empty { display:none }
+#trash-status, #trash-empty { color:var(--phone-muted); font-size:14px }
+#trash-status { margin:0 20px 12px }
+#trash-list-panel {
+  flex:1; min-height:0; overflow:auto; overscroll-behavior:contain;
+  padding:0 max(20px,env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left));
+}
+#trash-list .phone-task-title { flex:1 }
+#trash-list button { flex:none; padding-inline:6px; margin-right:-6px; color:var(--phone-accent); white-space:nowrap }
+#trash-empty { padding:16px 0 }
+#trash-dialog:has(#trash-list-panel[hidden]) {
+  inset:auto 0 0; width:min(100%,440px); height:fit-content; max-height:90dvh; margin:0 auto;
+  border:1px solid var(--phone-line); border-bottom:0; border-radius:24px 24px 0 0; background:var(--phone-chrome);
+}
+#trash-dialog:has(#trash-list-panel[hidden]) header { padding:24px 22px 14px }
+#trash-dialog:has(#trash-list-panel[hidden]) :is(#trash-navigation,#trash-project) { display:none }
+#trash-dialog:has(#trash-list-panel[hidden]) #trash-title { font-size:24px; letter-spacing:-.025em }
+#trash-confirm-panel { display:grid; gap:12px; padding:0 22px max(20px,env(safe-area-inset-bottom)) }
+#trash-confirm-warning { color:var(--phone-muted); font-size:14px; line-height:1.5 }
+#trash-content .trash-dialog-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin-top:6px }
+#trash-content .trash-dialog-actions button { min-height:48px }
+#cancel-trash-action { background:transparent }
+#confirm-trash-action { color:var(--phone-error); border-color:var(--phone-error) }
 #trash-dialog #confirm-trash-action[data-kind=restore] { color:var(--phone-ink); background:var(--phone-accent); border-color:transparent }
 #trash-dialog [hidden], #open-trash[hidden], #trash-task[hidden] { display:none!important }
-@media (max-width:360px) { #trash-content { padding:14px 12px 12px } #trash-list .trash-list-item { gap:8px } #task-detail .relay-header { gap:4px } }
+@media (min-width:721px) {
+  #trash-dialog:has(#trash-list-panel[hidden]) { inset:0; margin:auto; border:1px solid var(--phone-line); border-radius:24px }
+}
+@media (max-width:360px) { #task-detail .relay-header { gap:4px } }
 `;
 
 /** Inject inside buildMobileUiJs's ui closure; call syncTrashControls on snapshot/selection/busy changes. */
@@ -71,6 +88,7 @@ export function buildMobileTrashViewJs(): string {
     let trashRevision = null;
     let trashEntries = [];
     let trashTarget = null;
+    let restoreOpener = null;
     let trashRead = 0;
 
     function trashEnabled() { return currentSnapshot && currentSnapshot.trashEnabled === true; }
@@ -97,11 +115,12 @@ export function buildMobileTrashViewJs(): string {
         taskSession(task) === selectedTask.sessionInstanceId && taskLaunch(task) === selectedTask.launchId ? task : null;
     }
     function showTrashList() {
-      trashTarget = null;
+      trashTarget = null; restoreOpener = null;
       trashListPanel.hidden = false;
       trashConfirmPanel.hidden = true;
       byId('close-trash').hidden = false;
       byId('trash-title').textContent = 'Trash';
+      byId('trash-project').textContent = snapshotProjectName(currentSnapshot) || '';
     }
     function resetTrashView() {
       trashRead++;
@@ -149,12 +168,12 @@ export function buildMobileTrashViewJs(): string {
       trashList.replaceChildren();
       trashEmpty.textContent = trashEntries.length ? '' : 'Trash is empty.';
       for (const entry of trashEntries) {
-        const row = node('li');
-        const item = node('div'); item.className = 'trash-list-item';
-        const title = node('span', entry.title || 'Untitled task'); title.className = 'trash-task-title';
+        const row = node('li'); row.className = 'phone-task-card';
+        const marker = node('span'); marker.className = 'phone-task-mark phone-task-mark--neutral'; marker.setAttribute('aria-hidden', 'true');
+        const title = node('span', entry.title || 'Untitled task'); title.className = 'phone-task-title';
         const button = node('button', 'Restore');
         button.type = 'button';
-        button.setAttribute('aria-label', 'Restore ' + (entry.title || 'Untitled task'));
+        button.setAttribute('aria-label', 'Restore ' + (entry.title || 'Untitled task') + ' to Review');
         button.onclick = () => {
           const scope = trashScope;
           if (!scope || trashRevision === null || !sameTrashScope(scope) ||
@@ -163,14 +182,16 @@ export function buildMobileTrashViewJs(): string {
           }
           trashTarget = { kind:'restore', scope, revision:trashRevision,
             identity:{ id:entry.taskId, createdAt:entry.taskCreatedAt, columnId:'trash', sessionInstanceId:null, launchId:null }, task:entry };
+          restoreOpener = button;
           trashStatus.textContent = '';
           trashListPanel.hidden = true; trashConfirmPanel.hidden = false;
           byId('close-trash').hidden = true;
+          byId('trash-title').textContent = 'Restore task?';
           byId('trash-confirm-title').textContent = entry.title || 'Untitled task';
           byId('trash-confirm-warning').textContent = 'Returns the task to Review and may resume its agent.';
-          confirmTrashAction.dataset.kind = 'restore'; confirmTrashAction.textContent = 'Restore'; byId('cancel-trash-action').focus();
+          confirmTrashAction.dataset.kind = 'restore'; confirmTrashAction.textContent = 'Restore task'; byId('cancel-trash-action').focus();
         };
-        item.append(title, button); row.append(item); trashList.append(row);
+        row.append(marker, title, button); trashList.append(row);
       }
     }
     async function loadTrashList() {
@@ -200,7 +221,7 @@ export function buildMobileTrashViewJs(): string {
     }
     openTrash.onclick = () => {
       if (openTrash.disabled || !trashEnabled()) return;
-      trashDialog.showModal(); void loadTrashList();
+      trashDialog.showModal(); void loadTrashList(); byId('trash-title').focus();
     };
     trashTask.onclick = () => {
       const task = selectedTrashTask();
@@ -212,6 +233,7 @@ export function buildMobileTrashViewJs(): string {
       if (taskActionsDialog?.open) taskActionsDialog.close();
       trashStatus.textContent = ''; trashListPanel.hidden = true; trashConfirmPanel.hidden = false;
       byId('close-trash').hidden = true;
+      byId('trash-title').textContent = 'Move to Trash?';
       byId('trash-confirm-title').textContent = task.title || 'Untitled task';
       byId('trash-confirm-warning').textContent = 'Stops the agent and task terminals. You can restore the task and its work.';
       confirmTrashAction.dataset.kind = 'trash'; confirmTrashAction.textContent = 'Move to Trash';
@@ -225,10 +247,17 @@ export function buildMobileTrashViewJs(): string {
       else if (sameTrashScope(scope) && trashDialog.open) trashStatus.textContent = 'Could not refresh tasks. Try again.';
     };
     byId('close-trash').onclick = () => trashDialog.close();
-    byId('cancel-trash-action').onclick = () => {
+    function cancelTrashConfirmation() {
       if (trashTarget?.kind === 'trash') { trashDialog.close(); return; }
+      const opener = restoreOpener;
       showTrashList();
       if (trashDialog.open && trashRevision === null) void loadTrashList();
+      else opener?.focus({ preventScroll:true });
+    }
+    byId('cancel-trash-action').onclick = cancelTrashConfirmation;
+    trashDialog.oncancel = (event) => {
+      if (trashTarget?.kind !== 'restore') return;
+      event.preventDefault(); cancelTrashConfirmation();
     };
     trashDialog.onclose = () => {
       if (trashDialog.open) return; // An earlier close event may arrive after a rapid reopen.

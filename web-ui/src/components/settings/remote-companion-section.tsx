@@ -1,56 +1,36 @@
+import { Copy, RefreshCw, Smartphone } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/components/ui/cn";
 import { browserHostIntegrations } from "@/runtime/browser-host-integrations";
 import { getRuntimeTrpcClient } from "@/runtime/trpc-client";
 import { useTrpcQuery } from "@/runtime/use-trpc-query";
 
 const runtime = () => getRuntimeTrpcClient(null).runtime;
 const queryStatus = () => runtime().companionStatus.query();
-const fieldClass = "block w-full rounded-md border border-border-bright bg-surface-2 px-2 py-1.5 text-sm";
 
-function httpsOrigin(value: string): string | null {
-	try {
-		const url = new URL(value);
-		return /^https:\/\/[^/?#\\\s]+\/?$/i.test(value) && !url.username && !url.password ? url.origin : null;
-	} catch {
-		return null;
-	}
-}
-
-type ProjectScope = { projectId: string | null; projectName: string };
-
-export function RemoteCompanionSection(props: ProjectScope) {
-	// Relay authority belongs to the desktop, not the selected project.
-	return <CompanionSettings {...props} />;
-}
-
-function CompanionSettings({ projectId }: ProjectScope) {
+export function RemoteCompanionSection() {
 	const { data: status, refetch, isError, isLoading } = useTrpcQuery({ enabled: true, queryFn: queryStatus });
-	const [originDraft, setOrigin] = useState<string | null>(null);
-	const [portDraft, setPort] = useState<string | null>(null);
-	const [ticket, setTicket] = useState<{
-		url: string;
-		expires: number;
-		generation: string;
-		projectId: string | null;
-	} | null>(null);
+	const [ticket, setTicket] = useState<{ url: string; expires: number; generation: string } | null>(null);
 	const [busy, setBusy] = useState(false);
-	const [advanced, setAdvanced] = useState(false);
 	const [online, setOnline] = useState(() => navigator.onLine);
-	const relayEnabled = status?.enabled === true && status.transport === "relay";
-	const useRelay = status?.enabled ? relayEnabled : status?.relayAvailable === true && !advanced;
-	const relayOffline = useRelay && !online;
+	const [needsRefresh, setNeedsRefresh] = useState(false);
+	const [feedback, setFeedback] = useState("");
 	const epoch = useRef(0);
-	// Private-proxy invitations and pending actions remain scoped to the selection. Relay ones survive navigation.
-	const previousProject = useRef(projectId);
+	const pairingHeading = useRef<HTMLHeadingElement>(null);
+	const relayEnabled = status?.enabled === true && status.transport === "relay";
+	const relayOffline = !online;
+	const current = relayEnabled;
+	const companionState = !status?.enabled ? "Off" : status.paired ? "Phone paired" : "Ready to pair";
+	const showTicket = !relayOffline && current && !status?.paired && ticket && ticket.generation === status?.generation;
+	const relayUnavailable = status?.enabled === false && status.relayAvailable === false;
+
 	useLayoutEffect(() => {
-		if (previousProject.current !== projectId && !useRelay) {
-			epoch.current++;
-			setTicket(null);
-		}
-		previousProject.current = projectId;
-	}, [projectId, useRelay]);
+		// The Pair button is replaced by the next step. Leave focus alone if the user moved it elsewhere.
+		if (showTicket && document.activeElement === document.body) pairingHeading.current?.focus();
+	}, [showTicket]);
+
 	useLayoutEffect(() => {
 		const offline = () => {
 			epoch.current++;
@@ -61,30 +41,15 @@ function CompanionSettings({ projectId }: ProjectScope) {
 			setOnline(true);
 			void refetch();
 		};
-		if (useRelay) {
-			setOnline(navigator.onLine);
-			window.addEventListener("offline", offline);
-			window.addEventListener("online", reconnect);
-		}
+		setOnline(navigator.onLine);
+		window.addEventListener("offline", offline);
+		window.addEventListener("online", reconnect);
 		return () => {
 			epoch.current++;
 			window.removeEventListener("offline", offline);
 			window.removeEventListener("online", reconnect);
 		};
-	}, [refetch, useRelay]);
-	const [needsRefresh, setNeedsRefresh] = useState(false);
-	const [feedback, setFeedback] = useState("");
-	const origin = originDraft ?? status?.origin ?? "";
-	const port = portDraft ?? String(status?.port ?? 43921);
-	const current = Boolean(status?.enabled && (relayEnabled || (projectId && status.projectId === projectId)));
-	const companionState = !status?.enabled ? "Off" : status.paired ? "Phone paired" : "Ready to pair";
-	const showTicket =
-		!relayOffline &&
-		current &&
-		!status?.paired &&
-		ticket &&
-		ticket.generation === status?.generation &&
-		ticket.projectId === (relayEnabled ? null : projectId);
+	}, [refetch]);
 	useEffect(() => {
 		if (!ticket) return;
 		const timeout = window.setTimeout(() => setTicket(null), Math.max(0, ticket.expires - Date.now()));
@@ -112,7 +77,7 @@ function CompanionSettings({ projectId }: ProjectScope) {
 		};
 	}, [ticket, busy, isLoading, showTicket, refetch, relayEnabled]);
 
-	async function actOnCompanion(action: "enable" | "pair" | "enableAndPair" | "disable" | "revoke") {
+	async function actOnCompanion(action: "pair" | "enableAndPair" | "disable" | "revoke") {
 		if (!status || busy || isLoading || needsRefresh) return;
 		const requestEpoch = epoch.current;
 		const observed = { generation: status.generation };
@@ -120,22 +85,12 @@ function CompanionSettings({ projectId }: ProjectScope) {
 		setTicket(null);
 		setBusy(true);
 		try {
-			if (action === "enable") {
-				if (!projectId || status.enabled) return;
-				const normalized = httpsOrigin(origin.trim());
-				if (!normalized || !/^\d+$/.test(port) || Number(port) < 1024 || Number(port) > 65535) {
-					setFeedback(
-						"Enter an HTTPS origin without credentials, a path, query or fragment, and a port from 1024 to 65535.",
-					);
-					return;
-				}
-				await runtime().companionEnable.mutate({ ...observed, origin: normalized, port: Number(port), projectId });
-			} else if (action === "pair" || action === "enableAndPair") {
-				if ((!useRelay && !projectId) || relayOffline) return;
+			if (action === "pair" || action === "enableAndPair") {
+				if (relayOffline) return;
 				let listener = status;
 				if (action === "enableAndPair") {
-					if (status.enabled || !status.relayAvailable) return;
-					listener = await runtime().companionEnable.mutate({ ...observed, transport: "relay" });
+					if (status.enabled || status.relayAvailable === false) return;
+					listener = await runtime().companionEnable.mutate({ generation: status.generation, transport: "relay" });
 					if (epoch.current !== requestEpoch) return;
 					if (!listener.enabled || listener.transport !== "relay" || listener.paired) throw new Error();
 				} else if (!current || listener.paired) return;
@@ -149,19 +104,19 @@ function CompanionSettings({ projectId }: ProjectScope) {
 				if (
 					epoch.current === requestEpoch &&
 					after?.enabled &&
+					after.transport === "relay" &&
 					after.origin === listener.origin &&
-					after.transport === listener.transport &&
 					after.generation === generation &&
-					(listener.transport === "relay" ? after.projectId == null : after.projectId === projectId) &&
 					!after.paired &&
 					expires > Date.now()
 				) {
-					setTicket({ url, expires, generation, projectId: listener.transport === "relay" ? null : projectId });
+					setTicket({ url, expires, generation });
 				} else {
 					setFeedback("Pairing status changed. Check the current status before generating another link.");
 				}
 				return;
-			} else if (action === "disable") await runtime().companionDisable.mutate(observed);
+			}
+			if (action === "disable") await runtime().companionDisable.mutate(observed);
 			else await runtime().companionRevoke.mutate(observed);
 			await refetch();
 		} catch {
@@ -174,134 +129,108 @@ function CompanionSettings({ projectId }: ProjectScope) {
 
 	const locked = busy || isLoading || needsRefresh;
 	return (
-		<div className="space-y-4 text-sm text-text-primary">
+		<div className="@container space-y-5 text-sm text-text-primary">
 			<section
 				aria-labelledby="companion-access-heading"
-				className="space-y-2 rounded-lg border border-border bg-surface-1 p-4"
+				className="flex flex-col gap-3 @min-[40rem]:flex-row @min-[40rem]:items-start @min-[40rem]:justify-between @min-[40rem]:gap-6"
 			>
-				<div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-					<h3 id="companion-access-heading" className="font-medium">
-						Mobile companion
-					</h3>
-					{status && (
-						<span className="text-text-secondary" role="status">
-							{companionState}
-						</span>
-					)}
-				</div>
-				{useRelay ? (
-					<p className="text-text-secondary">All projects · Tasks and controls</p>
-				) : (
-					status && (
+				<div className="flex min-w-0 items-start gap-3">
+					<span className="grid size-10 shrink-0 place-items-center rounded-xl bg-surface-2 text-text-primary">
+						<Smartphone size={19} aria-hidden="true" />
+					</span>
+					<div className="min-w-0 space-y-1.5">
+						<div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+							<h3 id="companion-access-heading" className="font-semibold">
+								Mobile companion
+							</h3>
+							{status && (
+								<span
+									role="status"
+									className={cn(
+										"inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium",
+										status.paired
+											? "bg-status-green/10 text-readable-status-green"
+											: "bg-surface-2 text-text-secondary",
+									)}
+								>
+									<span className="size-1.5 rounded-full bg-current" aria-hidden="true" />
+									{companionState}
+								</span>
+							)}
+						</div>
 						<p className="text-text-secondary">
-							Selected project · Private HTTPS proxy → <code>127.0.0.1:{status?.port ?? (port || "43921")}</code>
+							Use your phone’s browser while this desktop is awake and online.
 						</p>
-					)
-				)}
-			</section>
-			{useRelay && (
-				<p className="text-text-secondary">
-					A paired phone can read prompts and replies for all saved projects, control agents, move tasks to Trash,
-					and restore tasks (which may resume an agent). It can choose an agent, model, and thinking level for new
-					tasks.
-				</p>
-			)}
-			{relayOffline && <p role="status">Computer is offline. Reconnect to pair a phone.</p>}
-			{!projectId && !useRelay && <p>Select a saved project to use a private HTTPS proxy.</p>}
-			{isError && <p role="alert">Could not read companion status.</p>}
-			{status && (
-				<>
-					<p role="status">
-						{status.enabled
-							? `${relayEnabled ? "Relay enabled" : "Private HTTPS proxy enabled"}. ${status.paired ? "Phone paired." : "Ready to pair."}`
-							: "Mobile access is off."}
-					</p>
-					{useRelay ? null : status.enabled ? (
-						<p>
-							{status.origin} → 127.0.0.1:{status.port}
+						<p className="max-w-[58ch] text-text-secondary">
+							A paired phone can read prompts and replies for{" "}
+							<strong className="font-semibold text-text-primary">all saved projects</strong>, including projects
+							added later. It can control agents, move tasks to Trash, and restore tasks (which may resume an
+							agent). It can choose an agent, model, and thinking level for new tasks.
 						</p>
-					) : (
-						<>
-							<label className="block">
-								Private HTTPS proxy URL
-								<input
-									className={fieldClass}
-									type="url"
-									placeholder="https://companion.example.test"
-									value={origin}
-									disabled={locked || !projectId}
-									onChange={(e) => setOrigin(e.target.value)}
-								/>
-							</label>
-							<label className="block">
-								Loopback port
-								<input
-									className={fieldClass}
-									inputMode="numeric"
-									value={port}
-									disabled={locked || !projectId}
-									onChange={(e) => setPort(e.target.value)}
-								/>
-							</label>
-						</>
-					)}
-				</>
-			)}
-			<div className="flex flex-wrap gap-2">
-				{status &&
-					(status.enabled ? (
-						<>
-							<Button
-								variant={relayEnabled ? "primary" : "default"}
-								disabled={locked || relayOffline || !current || status.paired}
-								onClick={() => actOnCompanion("pair")}
-							>
-								{relayEnabled ? "Pair Phone" : "Generate pairing link"}
-							</Button>
-							<Button disabled={locked} onClick={() => actOnCompanion("revoke")}>
-								Revoke access
-							</Button>
-							<Button disabled={locked} onClick={() => actOnCompanion("disable")}>
-								Disable companion
-							</Button>
-						</>
-					) : (
+						{relayUnavailable && <p role="status">Phone pairing isn’t configured on this desktop.</p>}
+						{relayOffline && <p role="status">Computer is offline. Reconnect to pair a phone.</p>}
+						{isError && <p role="alert">Could not read companion status.</p>}
+					</div>
+				</div>
+				<div className="flex shrink-0 flex-wrap items-center justify-end gap-2 @min-[40rem]:flex-col @min-[40rem]:items-end">
+					{status && !status.paired && !showTicket && (
 						<Button
-							variant={useRelay ? "primary" : "default"}
-							disabled={locked || (!useRelay && !projectId) || relayOffline}
-							onClick={() => actOnCompanion(useRelay ? "enableAndPair" : "enable")}
+							variant="primary"
+							size="dialog"
+							className="h-9 px-3.5"
+							disabled={locked || relayOffline || (status.enabled ? !current : relayUnavailable)}
+							onClick={() => actOnCompanion(status.enabled ? "pair" : "enableAndPair")}
 						>
-							{useRelay ? "Pair Phone" : "Enable companion"}
+							Pair phone
 						</Button>
-					))}
-				{status && !status.enabled && status.relayAvailable && (
-					<Button disabled={locked} onClick={() => setAdvanced(!advanced)}>
-						{advanced ? "Use relay pairing" : "Advanced: use private HTTPS proxy"}
+					)}
+					<Button
+						variant="ghost"
+						className="whitespace-nowrap"
+						disabled={busy || isLoading}
+						onClick={async () => {
+							if (await refetch()) {
+								setNeedsRefresh(false);
+								setFeedback("");
+							}
+						}}
+					>
+						Refresh status
 					</Button>
-				)}
-				<Button
-					disabled={busy || isLoading}
-					onClick={async () => {
-						if (await refetch()) {
-							setNeedsRefresh(false);
-							setFeedback("");
-						}
-					}}
-				>
-					Refresh status
-				</Button>
-			</div>
-			{status?.enabled && (
-				<p className="text-text-secondary">
-					{status.paired ? "Phone paired · Revoke or disable to end access" : "Pairing link expires in 2 minutes"}
-				</p>
-			)}
+				</div>
+			</section>
 			{showTicket && (
-				<div className="space-y-2">
-					<p>Scan within 2 minutes.</p>
-					<QRCodeSVG title="Phone pairing QR code" value={ticket.url} marginSize={4} size={224} level="M" />
-					<div className="flex flex-wrap items-center gap-3">
+				<section
+					aria-labelledby="companion-pairing-heading"
+					className="grid items-center gap-x-8 gap-y-4 rounded-xl bg-surface-2 p-4 @min-[36rem]:grid-cols-[minmax(0,1fr)_auto] @min-[36rem]:p-6"
+				>
+					<div className="space-y-2 @min-[36rem]:self-end">
+						<h3
+							id="companion-pairing-heading"
+							ref={pairingHeading}
+							tabIndex={-1}
+							className="text-lg! leading-6! font-semibold"
+						>
+							Scan with your phone
+						</h3>
+						<p className="text-text-secondary">
+							Open the camera, point it at the code, then open the link in your browser.
+						</p>
+						<p className="text-text-secondary">
+							This code expires in 2 minutes and can only be used once. Keep it and the pairing link private.
+						</p>
+					</div>
+					<QRCodeSVG
+						title="Phone pairing QR code"
+						value={ticket.url}
+						marginSize={4}
+						size={256}
+						level="M"
+						className="block aspect-square h-auto max-w-full justify-self-center bg-white @min-[36rem]:col-start-2 @min-[36rem]:row-span-2 @min-[36rem]:row-start-1"
+					/>
+					<div className="flex flex-wrap items-center gap-2 @min-[36rem]:self-start">
 						<Button
+							icon={<Copy size={14} aria-hidden="true" />}
 							onClick={() =>
 								void browserHostIntegrations.writeClipboardText(ticket.url).then(
 									() => setFeedback("Pairing link copied."),
@@ -311,10 +240,46 @@ function CompanionSettings({ projectId }: ProjectScope) {
 						>
 							Copy pairing link
 						</Button>
+						<Button
+							variant="ghost"
+							icon={<RefreshCw size={14} aria-hidden="true" />}
+							disabled={locked}
+							onClick={() => actOnCompanion("pair")}
+						>
+							New code
+						</Button>
 					</div>
-				</div>
+				</section>
 			)}
 			{feedback && <p role="status">{feedback}</p>}
+			{status?.enabled && (
+				<section
+					aria-labelledby="companion-management-heading"
+					className="flex flex-col gap-2 border-t border-border pt-4 @min-[40rem]:flex-row @min-[40rem]:items-center @min-[40rem]:justify-between @min-[40rem]:gap-6"
+				>
+					<div className="min-w-0">
+						<h3 id="companion-management-heading" className="font-medium">
+							Manage access
+						</h3>
+						<p className="mt-1 text-text-secondary">
+							Remove phone access or turn off the companion. Running tasks aren’t stopped.
+						</p>
+					</div>
+					<div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+						<Button variant="ghost" disabled={locked} onClick={() => actOnCompanion("revoke")}>
+							Revoke access
+						</Button>
+						<Button
+							variant="ghost"
+							className="text-readable-danger!"
+							disabled={locked}
+							onClick={() => actOnCompanion("disable")}
+						>
+							Disable companion
+						</Button>
+					</div>
+				</section>
+			)}
 		</div>
 	);
 }

@@ -25,7 +25,7 @@ In scope:
 
 - The `quarterdeck` CLI and runtime server.
 - The bundled React renderer and authenticated local runtime transport.
-- The opt-in [mobile companion](docs/mobile-companion.md): pairing, revocation, network admission, project-scoped data and task commands. Remote compromise can affect local code-running agents. The operator controls private network admission through an HTTPS reverse proxy and its access policy. Quarterdeck's pairing is separate from that network boundary. Never expose the companion publicly or publish the desktop runtime.
+- The opt-in [mobile companion](docs/mobile-companion.md): relay pairing, revocation, hosted-phone-page trust boundary, and task commands. Remote compromise can affect local code-running agents. The relay and trusted phone page are operator-provided; Quarterdeck does not deploy them. Never expose the desktop runtime publicly.
 - The macOS and Windows desktop shells and their runtime/host integration boundaries.
 - Build, packaging, and release tooling in this repository.
 

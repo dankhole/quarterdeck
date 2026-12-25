@@ -153,7 +153,6 @@ it("runs desktop-wide relay pairing and a two-project phone workflow through run
 				listProjects: async () => projects,
 				boardCommands,
 				lifecycle,
-				operationStore,
 				isClosing: () => false,
 				runProjectOperation: (_scope, work) => work(),
 				loadState: async (id) => {
@@ -185,7 +184,9 @@ it("runs desktop-wide relay pairing and a two-project phone workflow through run
 			const savedGrant = stubPhoneStorage();
 			const manage = runtime.management;
 			const enabled = await manage.enable({ transport: "relay", generation: manage.status().generation });
-			expect(enabled).toMatchObject({ enabled: true, transport: "relay", projectId: null, paired: false });
+			expect(enabled).toMatchObject({ enabled: true, transport: "relay", paired: false });
+			expect(enabled).not.toHaveProperty("projectId");
+			expect(enabled).not.toHaveProperty("port");
 			const invite = await manage.pair({ generation: manage.status().generation });
 			expect(new URL(invite.url).origin).toBe(phoneOrigin);
 			const first = createPhoneTransport(relayOrigin, () => {});
@@ -299,7 +300,9 @@ it("runs desktop-wide relay pairing and a two-project phone workflow through run
 			expect(stops.mock.calls).toEqual(gitTerminalChecks);
 			stops.mockClear();
 			expect(getTaskColumnId((await loadProjectStateById(gitProject.projectId)).board, gitTaskId)).toBe("review");
-			expect((await response(first, projectRequest(gitListed, "snapshot"))).tasks).toMatchObject([{ taskId: gitTaskId, canStart: true }]);
+			const restoredGit = await response(first, projectRequest(gitListed, "snapshot"));
+			expect(restoredGit.tasks).toMatchObject([{ taskId: gitTaskId, canStart: true }]);
+			expect(await response(first, { kind: "activity" })).toEqual({ kind: "activity", partial: false, tasks: [] });
 
 			const card = saved.tasks[0];
 			const start = projectRequest(beacon, "start", {
@@ -314,6 +317,21 @@ it("runs desktop-wide relay pairing and a two-project phone workflow through run
 			expect(getTaskColumnId((await loadProjectStateById(beacon.projectId)).board, createdId)).toBe("in_progress");
 			const active = (await response(first, projectRequest(beacon, "snapshot"))).tasks[0];
 			expect(active).toMatchObject({ canInput: true, canStop: true, sessionInstanceId: expect.any(String), launchId: expect.any(String) });
+			expect(await response(first, projectRequest(gitListed, "start", {
+				operationId: randomUUID(), taskId: gitTaskId, taskCreatedAt: gitSavedCard.taskCreatedAt,
+				expectedRevision: restoredGit.revision,
+			}))).toMatchObject({ kind: "mutation", operation: { status: "completed" } });
+			const activity = await response(first, { kind: "activity" });
+			expect(activity).toMatchObject({ kind: "activity", partial: false, tasks: expect.arrayContaining([
+				{ projectId: beacon.projectId, projectToken: beacon.projectToken, projectName: "Beacon", taskId: createdId, taskCreatedAt: card.taskCreatedAt },
+				{ projectId: gitListed.projectId, projectToken: gitListed.projectToken, projectName: "GitProject", taskId: gitTaskId, taskCreatedAt: gitSavedCard.taskCreatedAt },
+			].map((entry) => expect.objectContaining(entry))) });
+			expect(activity.tasks).toHaveLength(2);
+			for (const row of activity.tasks) {
+				expect(row).not.toHaveProperty("sessionInstanceId");
+				expect(row).not.toHaveProperty("launchId");
+				expect(row).not.toHaveProperty("canInput");
+			}
 			const exact = { taskId: active.taskId, taskCreatedAt: active.taskCreatedAt, sessionInstanceId: active.sessionInstanceId, launchId: active.launchId };
 			const output = await response(first, projectRequest(beacon, "output", { ...exact, cursor: null }));
 			expect(output).toMatchObject({ kind: "output", status: "reset", chunks: ["synthetic output\n"], cursor: expect.any(String) });
@@ -340,6 +358,7 @@ it("runs desktop-wide relay pairing and a two-project phone workflow through run
 			expect(savedGrant.get("device")?.key.extractable).toBe(false);
 			const reloaded = createPhoneTransport(relayOrigin, () => {});
 			phones.push(reloaded);
+			expect(await response(reloaded, { kind: "activity" })).toEqual(activity);
 			expect(await response(reloaded, { kind: "projects" })).toMatchObject({ kind: "projects", projects: [...currentProjects.projects, gitListed] });
 			expect((await response(reloaded, projectRequest(beacon, "output", { ...exact, cursor: null }))).chunks).toContain("synthetic output\n");
 			expect(sendInput).toHaveBeenCalledTimes(2);

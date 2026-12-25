@@ -20,7 +20,8 @@ export class PhonePairingEndedError extends Error {
 }
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 
-type Path = "/pair" | "/tasks" | "/action" | (string & {});
+type Path = "/pair" | "/mobile";
+type ExchangePath = Path | "/resume";
 interface Reply {
 	status: number;
 	ok: boolean;
@@ -225,7 +226,7 @@ function createTransport(origin: string, { onClose = () => {}, onDirty, onResume
 				};
 		});
 	}
-	async function exchange(live: Session, path: Path, payload: unknown, signal: AbortSignal): Promise<Reply> {
+	async function exchange(live: Session, path: ExchangePath, payload: unknown, signal: AbortSignal): Promise<Reply> {
 		const id = crypto.randomUUID();
 		const key = live.key;
 		const frame = await sealRelay(key, live.room, "request", {
@@ -346,15 +347,12 @@ function createTransport(origin: string, { onClose = () => {}, onDirty, onResume
 				startDispatcher(live);
 				return { status: 200, ok: true, json: async () => ({ ok: true }) };
 			}
-			if (!new Set(["/tasks", "/action", "/mobile"]).has(path)) throw ended();
+			if (path !== "/mobile") throw ended();
 			if (!session) {
 				// Only explicit read intent may establish a connection; never queue or resend mutation intent.
-				const read =
-					path === "/tasks" ||
-					(path === "/mobile" &&
-						["projects", "snapshot", "conversation", "output", "operation"].includes(
-							(payload as MobileRequest | undefined)?.kind ?? "",
-						));
+				const read = ["projects", "activity", "snapshot", "conversation", "output", "operation"].includes(
+					(payload as MobileRequest | undefined)?.kind ?? "",
+				);
 				if (!read) throw ended();
 				for (let attempt = 0; !session; attempt++) {
 					try {

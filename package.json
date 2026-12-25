@@ -52,7 +52,6 @@
     "bootstrap": "node scripts/dependency-workflow.mjs bootstrap",
     "install:all": "node scripts/dependency-workflow.mjs bootstrap",
     "build": "node scripts/build-all.mjs",
-    "build:companion": "node scripts/build-companion.mjs",
     "build:companion:hosted": "node scripts/build-hosted-companion.mjs",
     "test:companion:relay": "npm --prefix relay test",
     "link": "node scripts/dependency-workflow.mjs link",

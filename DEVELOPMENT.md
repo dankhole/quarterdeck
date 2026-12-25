@@ -98,9 +98,11 @@ The heading remains a stable documentation anchor; this is now the **renderer/ru
 
 `QUARTERDECK_RUNTIME_PROTOCOL_VERSION` in [`src/core/api/runtime-protocol.ts`](src/core/api/runtime-protocol.ts) declares the shared renderer/runtime contract. Increment it when compatibility breaks in either direction: removed/changed APIs, WebSocket shapes or meaning, or newly required fields/endpoints without a fallback. Optional compatible additions do not require a bump. Do not derive this version from package semver or generate it during builds.
 
+Protocol 23 makes **Remote companion** relay-only. Use a matching desktop renderer and runtime. The desktop no longer accepts a project, origin or port when enabling phone access. Remove any previous private proxy mapping and pair again through **Pair Phone** only if you want to share all available projects, not just one.
+
 Protocol 22 removes the save-only `startAgent` field from the Work task draft response and uses `startDirectly` for the template’s one-click start option. Stored templates are normalized on read: only legacy templates that explicitly opted into one-click starts keep that behavior. Use a matching renderer and runtime. Existing tasks are retained; no manual migration is needed.
 
-Protocol 21 removes the free-form `filter` from the Work `listItems` request. Update development callers to use `prQueue` for pull request queues and `jiraBoardId` for Jira boards; `query` remains free-text search. Use a matching renderer and runtime. Work did not ship in 0.12.16, so this removal needs no migration from that release and changes no saved Work data. It also changes the desktop companion management contract: relay enable is desktop-wide and has no project, URL or port fields; Serve enable remains project-bound. Use a matching renderer/runtime pair for companion management. No saved companion pairing is migrated (it is runtime-scoped).
+Protocol 21 removes the free-form `filter` from the Work `listItems` request. Update development callers to use `prQueue` for pull request queues and `jiraBoardId` for Jira boards; `query` remains free-text search. Use a matching renderer and runtime. Work did not ship in 0.12.16, so this removal needs no migration from that release and changes no saved Work data.
 
 Protocol 20 remembers the expanded state of each Activity section. Older renderers and runtimes reject these new keys in the strict UI preferences schema. Use a matching pair and follow the [desktop rollback instructions](docs/desktop.md) before downgrading.
 
@@ -213,7 +215,7 @@ cd /path/to/your/project
 quarterdeck
 ```
 
-For mobile companion UI-only changes in the owning checkout, run `npm run build:companion`, then reload the page in the phone browser. This replaces only the three static phone assets, without changing the linked CLI, installed app, or build identity. See [reload the mobile UI](docs/mobile-companion.md#reload-the-mobile-ui-while-developing). For other local code changes, run `npm run link` again to update both the linked command and installed app. Standalone build and clean commands refuse to replace output in the checkout that owns the installed desktop app. This includes `npm run build`, `npm run desktop:build`, and paired desktop builds. Use another worktree for build-only validation.
+The [hosted phone UI](docs/mobile-companion.md) is built separately from the desktop. For desktop code changes, run `npm run link` again to update both the linked command and installed app. Standalone build and clean commands refuse to replace output in the checkout that owns the installed desktop app. This includes `npm run build`, `npm run desktop:build`, and paired desktop builds. Use another worktree for build-only validation.
 
 The paired workflow reports success only after verifying that the installed app and linked CLI match the intended build and have no pending installation work. A failed paired build or install may still require rerunning `npm run link`; rebuilding and replacing the app are not one atomic operation. Dock startup continues to reject mismatched installations.
 

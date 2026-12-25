@@ -43,7 +43,7 @@ function supervisor(
 	throwObserver = false,
 	installationAdmission?: RuntimeSupervisorOptions["installationAdmission"],
 	labConfigPath?: string,
-	{ companionAssetsDir, threadpoolSize }: { companionAssetsDir?: string; threadpoolSize?: string } = {},
+	{ threadpoolSize }: { threadpoolSize?: string } = {},
 ): {
 	owner: RuntimeSupervisor;
 	evidence: RuntimeSupervisorEvidence[];
@@ -84,7 +84,6 @@ function supervisor(
 			QUARTERDECK_DESKTOP_LAB_CONFIG: "/untrusted/lab.json",
 			QUARTERDECK_COMPANION_ASSETS_DIR: "/untrusted/assets",
 		},
-		companionAssetsDir,
 		installationAdmission,
 		startupDeadlineMs,
 		shutdownDeadlineMs: mode === "shutdown-timeout" ? shortDeadlineMs : 1000,
@@ -103,7 +102,7 @@ function supervisor(
 				children.push(child);
 				return child;
 			}
-			expect(options.env?.QUARTERDECK_COMPANION_ASSETS_DIR).toBe(companionAssetsDir);
+			expect(options.env?.QUARTERDECK_COMPANION_ASSETS_DIR).toBeUndefined();
 			expect(args.slice(0, 3)).toEqual(["--use-system-ca", cliPath, "--internal-runtime"]);
 			expect(options.env?.UV_THREADPOOL_SIZE).toBe(threadpoolSize ?? "16");
 			expect(args).not.toContain("--no-open");
@@ -137,13 +136,6 @@ function supervisor(
 }
 
 describe("private bundled runtime supervision", () => {
-	it("forwards the checkout asset directory instead of the inherited path", async () => {
-		const { owner } = supervisor("normal", false, undefined, undefined, {
-			companionAssetsDir: "/synthetic/linked/dist/companion-assets",
-		});
-		await owner.start();
-		expect(await owner.stop()).toMatchObject({ status: "clean" });
-	});
 	it("preserves an explicit Node thread-pool size", async () => {
 		const { owner } = supervisor("normal", false, undefined, undefined, { threadpoolSize: "8" });
 		await owner.start();

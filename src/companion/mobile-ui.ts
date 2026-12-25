@@ -28,13 +28,21 @@ export function buildMobileUiJs(): string {
   ${buildMobileThreadViewJs()}
   const ui = (() => {
     const byId = id => document.getElementById(id);
-    const columns = ['in_progress', 'review'];
     const projectSelect = byId('project-select');
     const createProject = byId('new-task-project');
     const taskActions = byId('task-actions-dialog');
     const moreActions = byId('task-actions');
     let createScope = null;
     const board = byId('inbox');
+    const activityView = byId('activity');
+    const activityList = byId('activity-list');
+    const activityStatus = byId('activity-status');
+    const activityEmpty = byId('activity-empty');
+    const homeNavigation = byId('home-navigation');
+    const homeTitle = byId('home-title');
+    const showActivity = byId('show-activity');
+    const showProject = byId('show-project');
+    const refreshActivity = byId('refresh-activity');
     const conversationList = byId('conversation-list');
     const inboxHeader = byId('inbox-header');
     const inboxEmpty = byId('inbox-empty');
@@ -73,6 +81,15 @@ export function buildMobileUiJs(): string {
     let currentProject = null;
     let currentProjectAvailable = false;
     let selectedTask = null;
+    let homeScreen = 'activity';
+    let threadOrigin = 'activity';
+    let activityRows = [];
+    let activityPartial = false;
+    let activitySupported = true;
+    let activityInFlight = null;
+    let activityPending = false;
+    let activityOpening = false;
+    let activityRead = 0;
     let stopTarget = null;
     let epoch = 0;
     let refreshTimer;
@@ -98,6 +115,8 @@ export function buildMobileUiJs(): string {
     let conversationInFlight = null;
     let returnRow = null;
     let inboxScroll = 0;
+    let activityScroll = 0;
+    let returnScreen = 'project';
     let mutationInFlight = false;
     let pageVisible = !document.hidden;
     let requestQueue = Promise.resolve();
@@ -227,7 +246,7 @@ export function buildMobileUiJs(): string {
       return Array.isArray(candidates) ? candidates.map(value => ({ id: value && (value.id || value.projectId), token: value && value.projectToken, name: value && (value.name || value.displayName || value.projectName) })).filter(value => typeof value.id === 'string' && typeof value.token === 'string') : [];
     }
     function snapshotProjectId(snapshot) { return snapshot && (snapshot.projectId || snapshot.project && snapshot.project.id || snapshot.selectedProjectId); }
-    function snapshotProjectToken(snapshot) { return snapshot && (snapshot.projectToken || snapshot.project && snapshot.project.projectToken) || currentProject && currentProject.token; }
+    function snapshotProjectToken(snapshot) { return snapshot ? (snapshot.projectToken || snapshot.project && snapshot.project.projectToken) : currentProject && currentProject.token; }
     function snapshotProjectName(snapshot) { return snapshot && (snapshot.projectName || snapshot.project && (snapshot.project.name || snapshot.project.displayName)) || currentProject && currentProject.name; }
     function taskId(task) { return task && (task.taskId || task.id); }
     function taskCreatedAt(task) { return task && task.taskCreatedAt; }
@@ -242,15 +261,17 @@ export function buildMobileUiJs(): string {
       const projects = availableProjects.length ? [...availableProjects] : projectList(snapshot);
       const selectedId = snapshotProjectId(snapshot) || currentProject && currentProject.id;
       if (selectedId && !projects.some(entry => entry.id === selectedId) && currentProject) projects.unshift(currentProject);
+      const changedToken = !!(currentProject && projects.some(entry => entry.id === selectedId && entry.token !== currentProject.token));
       for (const picker of [projectSelect, createProject]) {
         const options = projects.map(entry => {
           const option = node('option', entry.name || entry.id);
           option.value = entry.id;
-          option.selected = entry.id === selectedId;
+          option.selected = !changedToken && entry.id === selectedId;
           return option;
         });
+        if (changedToken) { const placeholder = node('option', 'Project changed · Choose project'); placeholder.value = ''; options.unshift(placeholder); }
         picker.replaceChildren(...options);
-        picker.value = selectedId || '';
+        picker.value = changedToken ? '' : selectedId || '';
         picker.disabled = mutationInFlight || !availableProjects.length;
       }
     }
@@ -289,28 +310,120 @@ export function buildMobileUiJs(): string {
       newTask.disabled = !projectCommandsAvailable() || !snapshotProjectId(snapshot) || !snapshotProjectToken(snapshot);
       renderRows();
       syncTrashControls();
-      board.hidden = !!selectedTask;
+      showHome();
       if (selectedTask) syncSelectedTask(snapshot);
     }
-    function taskRow(task) {
+    function taskRow(task, activity = null) {
       const row = node('li');
       const title = node('button');
-      title.type = 'button'; title.className = 'conversation-row';
-      title.dataset.taskKey = JSON.stringify([snapshotProjectId(currentSnapshot), taskId(task), taskCreatedAt(task)]);
-      title.onclick = () => selectTask(task, true);
+      title.type = 'button'; title.className = 'phone-task-card conversation-row';
+      title.dataset.taskKey = JSON.stringify([activity ? activity.projectId : snapshotProjectId(currentSnapshot), taskId(task), taskCreatedAt(task)]);
+      title.onclick = () => { if (activity) void openActivityTask(activity); else { threadOrigin = 'project'; selectTask(task, true); } };
       const presentation = task.indicator && PHONE_BADGES[task.indicator];
-      const [label, tone, symbol] = presentation || ['Saved', 'neutral', '○'];
-      const status = node('span', symbol); status.className = 'conversation-status ' + tone;
+      const [label, tone, symbol] = presentation || ['Saved', 'neutral', ''];
+      const status = node('span', symbol); status.className = 'phone-task-mark ' + (presentation ? tone : 'phone-task-mark--neutral');
       status.setAttribute('aria-hidden', 'true');
       const content = node('span'); content.className = 'conversation-content';
-      const heading = node('span', task.title || 'Untitled task'); heading.className = 'conversation-title';
+      if (activity) { const projectLabel = node('span', activity.projectName); projectLabel.className = 'activity-project'; content.append(projectLabel); }
+      const heading = node('span', task.title || 'Untitled task'); heading.className = 'phone-task-title conversation-title';
       const preview = node('span', task.preview || 'No response yet'); preview.className = 'conversation-preview';
       const badge = node('span', label); badge.className = 'conversation-status-label ' + tone;
       content.append(heading, preview, badge);
       const chevron = node('span', '›'); chevron.className = 'conversation-chevron'; chevron.setAttribute('aria-hidden', 'true');
       title.append(status, content, chevron);
-      title.setAttribute('aria-label', (task.title || 'Untitled task') + ', ' + label);
+      title.setAttribute('aria-label', (activity ? activity.projectName + ', ' : '') + (task.title || 'Untitled task') + ', ' + label);
       row.append(title); return row;
+    }
+    function showHome() {
+      const inThread = !!selectedTask;
+      homeNavigation.hidden = inThread || !activitySupported;
+      activityView.hidden = inThread || !activitySupported || homeScreen !== 'activity';
+      board.hidden = inThread || !currentSnapshot || (activitySupported && homeScreen !== 'project');
+      inboxHeader.hidden = inThread;
+      homeTitle.textContent = homeScreen === 'activity' && activitySupported ? 'Activity' : 'Project tasks';
+      showActivity.setAttribute('aria-current', homeScreen === 'activity' ? 'page' : 'false');
+      showProject.setAttribute('aria-current', homeScreen === 'project' ? 'page' : 'false');
+    }
+    function renderActivity() {
+      const fragment = document.createDocumentFragment();
+      let count = 0;
+      for (const [column, label] of [['in_progress', 'In Progress'], ['review', 'Review']]) {
+        const tasks = activityRows.filter(task => task.columnId === column);
+        if (!tasks.length) continue;
+        const section = node('li'); section.className = 'activity-section';
+        section.append(node('span', label), node('span', String(tasks.length))); fragment.append(section);
+        for (const task of tasks) fragment.append(taskRow(task, task));
+        count += tasks.length;
+      }
+      activityList.replaceChildren(fragment);
+      activityEmpty.textContent = count ? '' : activityPartial ? 'No activity in this partial view. Open Project for scoped tasks.' : 'No activity yet. Open Project to see all tasks and Trash.';
+      activityStatus.textContent = activityPartial ? 'Partial activity · Results may be limited or unavailable' : count ? 'Recent tasks across projects' : 'No recent tasks';
+    }
+    function activityUnsupported(error) {
+      return error && (error.status === 400 || error.body && error.body.kind === 'error' && ['not_supported', 'unsupported_request'].includes(error.body.code));
+    }
+    async function readActivity() {
+      if (!activitySupported || !pageVisible || !active()) return;
+      if (activityInFlight) { activityPending = true; return; }
+      const captured = epoch, read = ++activityRead;
+      const flight = {}; activityInFlight = flight;
+      try {
+        const result = await request('/mobile', { kind:'activity' }, captured);
+        if (!sameScope(captured) || read !== activityRead) return;
+        const body = result.body;
+        if (!record(body) || body.kind !== 'activity' || typeof body.partial !== 'boolean' || !Array.isArray(body.tasks) || body.tasks.length > 64 ||
+            body.tasks.some(task => !record(task) || typeof task.projectId !== 'string' || typeof task.projectToken !== 'string' ||
+              typeof task.projectName !== 'string' || typeof task.taskId !== 'string' || !Number.isSafeInteger(task.taskCreatedAt) || task.taskCreatedAt < 0 ||
+              typeof task.title !== 'string' || (task.preview !== null && typeof task.preview !== 'string') ||
+              !['in_progress', 'review'].includes(task.columnId) || !['none', 'running', 'review', 'needs_input', 'error'].includes(task.state) ||
+              (task.indicator !== null && !Object.hasOwn(PHONE_BADGES, task.indicator)))) throw unexpectedResponse();
+        activityRows = body.tasks; activityPartial = body.partial;
+        renderActivity(); showHome();
+      } catch (error) {
+        if (error && error.stale) return;
+        if (pairingEnded(error)) { endPairing(); return; }
+        activityRows = []; activityList.replaceChildren(); activityEmpty.textContent = '';
+        if (activityUnsupported(error)) {
+          activitySupported = false; homeScreen = 'project'; showHome();
+          announceOperation('This desktop does not support Activity yet. Showing Project tasks.');
+        } else {
+          activityStatus.textContent = 'Activity unavailable · Try Refresh';
+          activityEmpty.textContent = 'Could not load activity. Project tasks remain available.';
+        }
+      } finally {
+        if (activityInFlight === flight) {
+          activityInFlight = null;
+          if (activityPending) { activityPending = false; if (sameScope(captured)) void readActivity(); }
+        }
+      }
+    }
+    async function openActivityTask(row) {
+      if (!activitySupported || !commandsAvailable() || mutationInFlight || activityOpening || selectedTask || homeScreen !== 'activity' || !activityRows.includes(row)) return;
+      const target = availableProjects.find(item => item.id === row.projectId && item.token === row.projectToken);
+      if (!target) { activityStatus.textContent = 'Project changed. Refresh activity.'; return; }
+      const captured = epoch;
+      activityOpening = true;
+      try {
+        const result = await request('/mobile', { kind:'snapshot', projectId:row.projectId, projectToken:row.projectToken }, captured);
+        if (!sameScope(captured) || homeScreen !== 'activity' || selectedTask ||
+            !availableProjects.some(item => item.id === row.projectId && item.token === row.projectToken)) return;
+        if (!matchesProjectResponse(result.body, 'snapshot', row.projectId, row.projectToken)) throw unexpectedResponse();
+        const exact = snapshotTasks(result.body).find(task => taskId(task) === row.taskId && taskCreatedAt(task) === row.taskCreatedAt);
+        if (!exact) { activityStatus.textContent = 'Task changed. Refresh activity.'; return; }
+        // Fence queued reads from the previous scope (including an older snapshot of this project).
+        epoch++; abortOutstanding(); clearHintCycle();
+        if (currentProject?.id !== target.id || currentProject.token !== target.token) {
+          pendingInputDrafts.clear(); pendingTrash = null; resetLaunchOptions(); resetTrashView();
+        }
+        currentProject = target; currentProjectAvailable = true;
+        render(result.body); scheduleSnapshot();
+        threadOrigin = 'activity'; activityScroll = activityView.scrollTop;
+        selectTask(exact, true);
+        void reconcileOperations();
+      } catch (error) {
+        if (pairingEnded(error)) endPairing();
+        else if (!(error && error.stale)) activityStatus.textContent = 'Could not open task. Refresh activity and try again.';
+      } finally { activityOpening = false; }
     }
     function closeStopConfirmation(restoreFocus = false) {
       stopTarget = null;
@@ -341,19 +454,12 @@ export function buildMobileUiJs(): string {
       const captured = epoch;
       setBusy(true);
       try {
-        // Relay requests use the /mobile envelope. /tasks keeps existing Serve installations useful while they upgrade.
-        let result;
-        const target = projectId ? availableProjects.find(entry => entry.id === projectId) || (currentProject?.id === projectId ? currentProject : null) : currentProject;
-        if (!target && connection.mode === 'relay') throw new Error('Choose a project first.');
-        try {
-          result = await request('/mobile', target ? { kind: 'snapshot', projectId: target.id, projectToken: target.token } : undefined, captured);
-        } catch (error) {
-          if (connection.mode === 'serve' && error && error.status === 404 && !projectId) result = await request('/tasks', undefined, captured);
-          else throw error;
-        }
-        if (!target || !matchesProjectResponse(result.body, 'snapshot', target.id, target.token)) throw unexpectedResponse();
-        if (target) { currentProject = target; currentProjectAvailable = true; }
+        const target = projectId ? (currentProject?.id === projectId ? currentProject : availableProjects.find(entry => entry.id === projectId)) : currentProject;
+        if (!target) throw new Error('Choose a project first.');
+        const result = await request('/mobile', { kind: 'snapshot', projectId: target.id, projectToken: target.token }, captured);
+        if (!matchesProjectResponse(result.body, 'snapshot', target.id, target.token)) throw unexpectedResponse();
         if (!sameScope(captured)) return false;
+        currentProject = target; currentProjectAvailable = true;
         const priorTask = selectedTask && snapshotTasks(currentSnapshot).find(item => taskId(item) === selectedTask.id && taskCreatedAt(item) === selectedTask.taskCreatedAt);
         const nextTask = selectedTask && snapshotTasks(result.body).find(item => taskId(item) === selectedTask.id && taskCreatedAt(item) === selectedTask.taskCreatedAt);
         const taskChanged = priorTask && nextTask && JSON.stringify([priorTask.indicator, priorTask.preview, priorTask.canInput, taskSession(priorTask), taskLaunch(priorTask)]) !==
@@ -385,27 +491,29 @@ export function buildMobileUiJs(): string {
       clearTimer('refresh');
       if (pageVisible && commandsAvailable()) refreshTimer = setTimeout(() => {
         refreshTimer = undefined;
-        if (pushEnabled) void reconcileProjects(); // Also discovers project-list changes if a hint was missed.
-        else if (currentProject) void loadSnapshot(undefined, true);
-        else void bootstrap(false); // Legacy empty inboxes still discover newly added projects.
+        void reconcileProjects(); // Independent discovery watchdog, plus the bounded Activity read.
       }, pushEnabled ? 30000 : 5000);
     }
     function scheduleConversation(delay = pushEnabled ? 30000 : 4000) {
       clearTimer('conversation');
       if (pageVisible && commandsAvailable() && selectedTask) conversationTimer = setTimeout(() => void pollConversation(), delay);
     }
-    function draftKey(task) { return JSON.stringify([snapshotProjectId(currentSnapshot), task.id || taskId(task), task.taskCreatedAt, task.sessionInstanceId, task.launchId]); }
+    function draftKey(task) { return JSON.stringify([snapshotProjectId(currentSnapshot), snapshotProjectToken(currentSnapshot), task.id || taskId(task), task.taskCreatedAt, task.sessionInstanceId, task.launchId]); }
     function saveDraft() { if (selectedTask) drafts.set(draftKey(selectedTask), inputText.value); }
     function unresolvedSend() { return pendingOperations.some(item => item.projectId === snapshotProjectId(currentSnapshot) && (item.label === 'Send message' || item.label === 'Send input')); }
     function selectTask(task, pushHistory = false) {
       saveDraft(); closeStopConfirmation(); clearHintThread();
       const next = { id: taskId(task), taskCreatedAt: taskCreatedAt(task), sessionInstanceId: taskSession(task), launchId: taskLaunch(task), title: task.title || 'Untitled task', historyToken: pushHistory ? id() : null };
-      if (pushHistory) { inboxScroll = board.scrollTop; returnRow = JSON.stringify([snapshotProjectId(currentSnapshot), next.id, next.taskCreatedAt]); history.pushState({ companionThread: true, companionThreadToken:next.historyToken }, '', location.pathname + location.search); }
+      if (pushHistory) {
+        returnScreen = threadOrigin;
+        inboxScroll = board.scrollTop; returnRow = JSON.stringify([snapshotProjectId(currentSnapshot), next.id, next.taskCreatedAt]);
+        history.pushState({ companionThread: true, companionThreadToken:next.historyToken, companionOrigin:returnScreen }, '', location.pathname + location.search);
+      }
       selectedTask = next; replacedDraft = false;
       inputText.value = drafts.get(draftKey(next)) || '';
       conversationGeneration = null; conversationPoll++; conversationInFlight = null; conversationForcePending = false; clearTimer('conversation');
       conversationMessages.replaceChildren(); threadNote.textContent = 'Loading conversation…'; retryThread.hidden = true;
-      board.hidden = true; inboxHeader.hidden = true; detail.hidden = false;
+      showHome(); detail.hidden = false;
       syncSelectedTask(currentSnapshot); void pollConversation();
       detailTitle.focus?.({ preventScroll:true });
     }
@@ -462,11 +570,17 @@ export function buildMobileUiJs(): string {
     }
     function closeSelectedTask() {
       if (taskActions.open) taskActions.close();
+      const wasThread = !!selectedTask;
       saveDraft(); closeStopConfirmation(); clearHintThread(); selectedTask = null; conversationPoll++; conversationInFlight = null; conversationForcePending = false; clearTimer('conversation'); detail.hidden = true;
-      inboxHeader.hidden = false; board.hidden = !currentSnapshot; inputText.value = '';
+      if (wasThread) homeScreen = returnScreen;
+      showHome(); inputText.value = '';
       renderLaunchSummary(null); syncTrashControls();
-      board.scrollTop = inboxScroll;
-      if (returnRow) { const row = Array.from(conversationList.querySelectorAll('button')).find(item => item.dataset.taskKey === returnRow); row?.focus?.({ preventScroll:true }); }
+      board.scrollTop = inboxScroll; activityView.scrollTop = activityScroll;
+      if (returnRow) {
+        const list = returnScreen === 'activity' ? activityList : conversationList;
+        const row = Array.from(list.querySelectorAll('button')).find(item => item.dataset.taskKey === returnRow);
+        row?.focus?.({ preventScroll:true });
+      }
     }
     function sameStopTarget(left, right) {
       return !!right && left.projectId === right.projectId && left.projectToken === right.projectToken &&
@@ -719,9 +833,9 @@ export function buildMobileUiJs(): string {
       openLaunchOptions();
     }
     async function switchProject(picker) {
-      if (mutationInFlight || !picker.value || picker.value === snapshotProjectId(currentSnapshot)) return;
+      if (mutationInFlight || !picker.value) return;
       const target = availableProjects.find(entry => entry.id === picker.value);
-      if (!target) return;
+      if (!target || target.id === currentProject?.id && target.token === currentProject.token) return;
       createScope = null;
       if (newTaskDialog.open) byId('create-status').textContent = 'Loading project…';
       epoch++; abortOutstanding(); clearHintCycle(); closeSelectedTask(); pendingInputDrafts.clear(); pendingTrash = null; resetLaunchOptions(); resetTrashView(); currentProject = target; currentProjectAvailable = false; clearBoard(); announceOperation('Switching projects…');
@@ -733,7 +847,7 @@ export function buildMobileUiJs(): string {
       pushEnabled = false; clearHintCycle(); clearHintThread();
       clearTimer('refresh'); clearTimer('conversation'); clearTimer('reconnect'); closeStopConfirmation();
       if (taskActions.open) taskActions.close();
-      if (state === 'ended') { currentProjectAvailable = false; drafts.clear(); previousDraft = ''; inputText.value = ''; newTaskForm.reset(); resetLaunchOptions(); resetTrashView(); pendingTrash = null; if (newTaskDialog.open) newTaskDialog.close(); selectedTask = null; conversationMessages.replaceChildren(); detail.hidden = true; currentSnapshot = null; board.hidden = true; availableProjects = []; clearBoard(); }
+      if (state === 'ended') { activityRows = []; activityRead++; activityPending = false; activityList.replaceChildren(); activityView.hidden = true; homeNavigation.hidden = true; currentProjectAvailable = false; drafts.clear(); previousDraft = ''; inputText.value = ''; newTaskForm.reset(); resetLaunchOptions(); resetTrashView(); pendingTrash = null; if (newTaskDialog.open) newTaskDialog.close(); selectedTask = null; conversationMessages.replaceChildren(); detail.hidden = true; currentSnapshot = null; board.hidden = true; availableProjects = []; clearBoard(); }
       else { saveDraft(); announceConnection(message, state); if (state === 'reconnecting') scheduleReadRecovery(); syncSelectedTask(currentSnapshot); return; }
       announceConnection(message, state);
       warnPending('Pairing ended. Scan a new code.');
@@ -755,7 +869,7 @@ export function buildMobileUiJs(): string {
     }
     function adoptProjects(body) {
       const projects = projectList(body);
-      const prior = currentProject && projects.find(entry => entry.id === currentProject.id);
+      const prior = currentProject && projects.find(entry => entry.id === currentProject.id && entry.token === currentProject.token);
       availableProjects = projects;
       // A project can vanish from this read because its state is temporarily unavailable.
       // Keep the selected scope and draft; only a fresh snapshot can re-enable its controls.
@@ -781,8 +895,9 @@ export function buildMobileUiJs(): string {
       try {
         const projects = await readProjects(captured);
         if (!sameScope(captured) || !pageVisible) return;
-        if (!adoptProjects(projects)) { scheduleSnapshot(); return; }
+        if (!adoptProjects(projects)) { void readActivity(); scheduleSnapshot(); return; }
         await loadSnapshot(currentProject.id, true);
+        if (homeScreen === 'activity') void readActivity();
       } catch (error) {
         if (pairingEnded(error)) endPairing();
         else if (!(error && error.stale)) recoverSafeReads();
@@ -836,6 +951,7 @@ export function buildMobileUiJs(): string {
           if (!adoptProjects(projects)) { scheduleSnapshot(); return; }
         }
         const loaded = await loadSnapshot(currentProject.id, true);
+        if (homeScreen === 'activity') void readActivity();
         if (loaded && hintCycle === cycle && selectedTask && pageVisible) cycle.leadingThreadRead = requestHintThread();
       } catch (error) {
         if (pairingEnded(error)) endPairing();
@@ -875,12 +991,13 @@ export function buildMobileUiJs(): string {
         if (!adoptProjects(projects)) {
           reconcileOnResume = false;
           connection.state = 'connected'; announceConnection('Online', 'connected'); reconnectAttempt = 0;
-          scheduleSnapshot(); return;
+          void readActivity(); scheduleSnapshot(); return;
         }
         const loaded = await loadSnapshot(currentProject.id);
-        if (!loaded) return;
+        if (!loaded) { if (homeScreen === 'activity') void readActivity(); return; }
         reconnectAttempt = 0;
         await reconcileOperations();
+        if (homeScreen === 'activity') void readActivity();
         if (reconcileOnResume) { reconcileOnResume = false; void pollConversation(true); }
       } catch (error) {
         if (!(error && error.stale)) {
@@ -901,6 +1018,17 @@ export function buildMobileUiJs(): string {
     }
     function connected() { reconnectAttempt = 0; void bootstrap(); }
     retryConnection.onclick = () => { if (active() && pageVisible) { reconnectAttempt = 0; void bootstrap(); } };
+    refreshActivity.onclick = () => void readActivity();
+    showActivity.onclick = () => {
+      if (!activitySupported || homeScreen === 'activity' || selectedTask) return;
+      homeScreen = 'activity'; history.pushState({ companionScreen:'activity' }, '', location.pathname + location.search);
+      showHome(); void readActivity();
+    };
+    showProject.onclick = () => {
+      if (homeScreen === 'project' || selectedTask) return;
+      homeScreen = 'project'; history.pushState({ companionScreen:'project' }, '', location.pathname + location.search);
+      showHome();
+    };
     projectSelect.onchange = () => switchProject(projectSelect);
     createProject.onchange = () => switchProject(createProject);
     newTask.onclick = () => { prepareCreateScope(); newTaskDialog.showModal(); };
@@ -940,6 +1068,10 @@ export function buildMobileUiJs(): string {
     window.addEventListener('popstate', () => {
       if (pendingThreadBack !== null) { pendingThreadBack = null; return; }
       if (selectedTask) closeSelectedTask();
+      else if (activitySupported) {
+        homeScreen = history.state?.companionScreen === 'project' ? 'project' : 'activity';
+        showHome();
+      }
     });
     async function restoreSafeReads() {
       pageVisible = !document.hidden;
@@ -956,7 +1088,7 @@ export function buildMobileUiJs(): string {
     window.addEventListener('pagehide', () => {
       pageVisible = false; epoch++; abortOutstanding(); bootstrapInFlight = null; bootstrapNegotiating = false;
       resubscribePending = false; reconcileOnResume = false; conversationInFlight = null; conversationForcePending = false; conversationPoll++;
-      pushEnabled = false; clearHintCycle(); clearHintThread(); closeStopConfirmation();
+      pushEnabled = false; activityRead++; activityPending = false; clearHintCycle(); clearHintThread(); closeStopConfirmation();
       clearTimer('refresh'); clearTimer('conversation'); clearTimer('reconnect');
     });
     // pageshow fires when a bfcache entry is restored after pagehide. Reconnect only through

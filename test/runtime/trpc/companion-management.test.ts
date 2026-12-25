@@ -39,17 +39,21 @@ describe("companion management admission", () => {
 		expect(enable).not.toHaveBeenCalled();
 	});
 
-	it("keeps private-proxy access bound to a saved project and valid HTTPS listener port", async () => {
+	it("rejects former private HTTPS proxy enables, including omitted transport", async () => {
 		const { runtime, enable } = caller();
-		const input = {
+		const legacy = {
 			generation: "observed",
 			origin: "https://companion.example.test",
 			port: 43921,
 			projectId: "atlas",
 		};
-		expect(await runtime.companionEnable(input)).toEqual(input);
-		expect(enable).toHaveBeenCalledExactlyOnceWith(input);
-		await expect(runtime.companionEnable({ ...input, projectId: "" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
-		await expect(runtime.companionEnable({ ...input, port: 0 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		await expect(runtime.companionEnable(legacy as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		await expect(runtime.companionEnable({ ...legacy, transport: "serve" } as never)).rejects.toMatchObject({
+			code: "BAD_REQUEST",
+		});
+		await expect(runtime.companionEnable({ generation: "observed" } as never)).rejects.toMatchObject({
+			code: "BAD_REQUEST",
+		});
+		expect(enable).not.toHaveBeenCalled();
 	});
 });

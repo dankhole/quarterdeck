@@ -44,7 +44,12 @@ import {
 import { projectBoardReadCache } from "../state/project-board-read-cache.js";
 import { upgradeProjectDirectoryIdentities } from "../state/project-directory-identity-upgrade";
 import { ProjectExecutionOwnershipStore } from "../state/project-execution-ownership-store";
-import { readProjectNavigationIndex } from "../state/project-state-index.js";
+import {
+	readProjectBoardUnderLock,
+	readProjectNavigationIndex,
+	readProjectSessionsUnderLock,
+} from "../state/project-state-index.js";
+import { withProjectStateLock } from "../state/project-state-transaction.js";
 import { detectGitRepositoryInfo, invalidateGitRepositoryInfoCache } from "../state/project-state-utils";
 import {
 	deriveStartupRecoveryPolicy,
@@ -241,6 +246,10 @@ export interface ProjectRegistry
 	checkProjectAvailabilityFreshness: (
 		projectId: string,
 	) => Promise<{ availability: RuntimeProjectAvailability; indeterminate: boolean }>;
+	/** Narrow mobile discovery read; no manager hydration, Git probe or full project snapshot. */
+	loadActivityState: (
+		projectId: string,
+	) => Promise<Pick<RuntimeProjectStateResponse, "repoPath" | "board" | "sessions" | "availability">>;
 	/** Adds the current ephemeral sessions for a client without reading disk or hydrating a manager. */
 	projectStateForClient: (projectId: string, state: RuntimeProjectStateResponse) => RuntimeProjectStateResponse;
 	/** Enriches a committed projection without acquiring admission or hydrating a session manager. */
@@ -804,6 +813,55 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 			),
 		};
 	};
+
+	const loadActivityState = async (
+		projectId: string,
+	): Promise<Pick<RuntimeProjectStateResponse, "repoPath" | "board" | "sessions" | "availability">> =>
+		await runProjectOperation(projectId, async () => {
+			// Reuse the established identity, relocation and availability guard. Last-known
+			// does not re-probe Git for an observed project, unlike a full snapshot.
+			const availability = await checkProjectAvailability(projectId, "lastKnown");
+			if (availability.status !== "available") throw new Error("Project is unavailable.");
+			const scope = await loadProjectScopeById(projectId);
+			if (!scope) throw new Error("Project is no longer registered.");
+			const { board, sessions } = await withProjectStateLock(projectId, async () => {
+				const board = await readProjectBoardUnderLock(projectId);
+				const stored = await readProjectSessionsUnderLock(projectId);
+				return { board, sessions: stored.sessions };
+			});
+			const current = await loadProjectScopeById(projectId);
+			if (!current || !areFileSystemPathsEqual(current.repoPath, scope.repoPath))
+				throw new Error("Project changed during Activity read.");
+			// A preexisting manager can have newer presentation than sessions.json.
+			// Never create one on behalf of cross-project discovery.
+			if (areFileSystemPathsEqual(projectPathsById.get(projectId) ?? "", scope.repoPath)) {
+				const live = getTerminalManagerForProject(projectId)?.store.listSummaries() ?? [];
+				if (live.length) {
+					// Activity scans at most 1024 non-Trash cards. Do not index
+					// the entire board merely to overlay manager presentation.
+					const cards = new Map<string, (typeof board.columns)[number]["cards"][number]>();
+					let scanned = 0;
+					for (const column of board.columns) {
+						if (column.id === "trash") continue;
+						for (const card of column.cards) {
+							if (scanned++ >= 1024) break;
+							cards.set(card.id, card);
+						}
+						if (scanned > 1024) break;
+					}
+					for (const summary of live) {
+						const card = cards.get(summary.taskId);
+						if (card && sessionSummaryMatchesTask(card, summary)) sessions[summary.taskId] = summary;
+					}
+				}
+			}
+			return {
+				repoPath: scope.repoPath,
+				availability,
+				board,
+				sessions: pruneOrphanSessionsForBroadcast(sessions, board),
+			};
+		});
 
 	const buildProjectStateSnapshot = async (projectId: string): Promise<RuntimeProjectStateResponse> =>
 		await runProjectOperation(projectId, async () => {
@@ -1383,6 +1441,7 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 			disposeProject,
 			buildProjectSummary,
 			buildProjectStateSnapshot,
+			loadActivityState,
 			projectStateForClient,
 			buildProjectStatePublication,
 			prepareProjectStatePublication,

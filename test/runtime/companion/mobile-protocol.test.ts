@@ -47,6 +47,47 @@ describe("mobile relay protocol", () => {
 		).toBe(false);
 	});
 
+	it("accepts strictly bounded read-only Activity discovery without mutation identities", () => {
+		expect(parseMobileRequest({ kind: "activity" })).toEqual({ kind: "activity" });
+		expect(mobileRequestSchema.safeParse({ kind: "activity", projectId: "other" }).success).toBe(false);
+		const activity = {
+			kind: "activity",
+			partial: false,
+			tasks: [
+				{
+					...project,
+					projectName: "Project",
+					taskId: task.taskId,
+					taskCreatedAt: task.taskCreatedAt,
+					title: "Saved",
+					columnId: "review",
+					indicator: "review_ready",
+					state: "review",
+					preview: null,
+				},
+			],
+		};
+		expect(parseMobileResponse(activity)).toEqual(activity);
+		for (const field of [
+			{ launchId: "secret" },
+			{ canStart: true },
+			{ sessionInstanceId: "private" },
+			{ path: "/private" },
+		]) {
+			expect(
+				mobileResponseSchema.safeParse({ ...activity, tasks: [{ ...activity.tasks[0], ...field }] }).success,
+			).toBe(false);
+		}
+		expect(mobileResponseSchema.safeParse({ ...activity, tasks: Array(65).fill(activity.tasks[0]) }).success).toBe(
+			false,
+		);
+		expect(
+			mobileResponseSchema.safeParse({ ...activity, tasks: [{ ...activity.tasks[0], preview: "x".repeat(501) }] })
+				.success,
+		).toBe(false);
+		expect(mobileResponseSchema.safeParse({ ...activity, partial: undefined }).success).toBe(false);
+	});
+
 	it("accepts the authenticated push opt-in only on a strict projects request", () => {
 		expect(parseMobileRequest({ kind: "projects", push: true })).toEqual({ kind: "projects", push: true });
 		expect(mobileRequestSchema.safeParse({ kind: "projects", push: false }).success).toBe(false);

@@ -1,8 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { type ClientOptions, WebSocket } from "ws";
 import { z } from "zod";
-import type { CompanionGateway } from "./gateway.js";
-import { actionResponse, commandSchema, MinuteBudget, snapshotResponse } from "./gateway-http.js";
 import {
 	type MobileRequest,
 	type MobileResponse,
@@ -27,7 +25,7 @@ export function operatorRelayConfig() {
 const requestSchema = z.strictObject({
 	id: z.uuid(),
 	at: z.number().int(),
-	path: z.enum(["/pair", "/resume", "/tasks", "/action", "/mobile"]),
+	path: z.enum(["/pair", "/resume", "/mobile"]),
 	payload: z.unknown().optional(),
 });
 const resumeSchema = z.strictObject({ type: z.literal("resume"), nonce: z.string().regex(/^[A-Za-z0-9_-]{22}$/) });
@@ -44,15 +42,31 @@ const inviteLifetime = 120_000;
 const sessionLifetime = 24 * 3600_000;
 const dirtyInterval = 500;
 const connect = (url: string, options: ClientOptions) => new WebSocket(url, options);
-type Adapter = ConstructorParameters<typeof CompanionGateway>[0] & {
-	/** Optional mobile protocol dispatcher. The grant ID is stable across socket reconnects. */
-	request?: (request: MobileRequest, assertCurrent: () => void, grantId: string) => Promise<MobileResponse>;
+// One counter per room, never keyed on untrusted relay or phone input.
+class MinuteBudget {
+	private until = 0;
+	private count = 0;
+	constructor(private readonly max: number) {}
+	take() {
+		const now = Date.now();
+		if (now >= this.until) {
+			this.until = now + 60_000;
+			this.count = 0;
+		}
+		if (this.count >= this.max) return false;
+		this.count++;
+		return true;
+	}
+}
+
+interface Adapter {
+	/** The grant ID is stable across socket reconnects. */
+	request(request: MobileRequest, assertCurrent: () => void, grantId: string): Promise<MobileResponse>;
 	/** Releases runtime-memory grant receipts when the relay room is no longer authorized. */
 	onGrantInvalidated?: (grantId: string) => void;
-};
+}
 interface Room {
 	id: string;
-	projectId: string | null;
 	grantId: string;
 	socket: WebSocket | null;
 	grantKey: string;
@@ -80,7 +94,6 @@ interface Room {
 export class RelayGateway {
 	private generation = randomUUID();
 	private enabled = false;
-	private projectId: string | null = null;
 	private room: Room | null = null;
 	constructor(
 		private readonly adapter: Adapter,
@@ -95,9 +108,7 @@ export class RelayGateway {
 		return {
 			generation: this.generation,
 			enabled: this.enabled,
-			projectId: this.projectId,
 			origin: this.enabled ? (this.config?.phone ?? null) : null,
-			port: null,
 			paired: this.room?.phase === "paired",
 		};
 	}
@@ -105,12 +116,11 @@ export class RelayGateway {
 		if (this.status().generation !== input.generation)
 			throw new Error("Companion settings changed. Refresh and try again.");
 	}
-	enable(input: { projectId?: string; generation: string }) {
+	enable(input: { generation: string }) {
 		this.guard(input);
 		if (!this.config) throw new Error("Relay origins are not configured.");
 		this.invalidate();
 		this.enabled = true;
-		this.projectId = input.projectId ?? null;
 	}
 	revoke(input: { generation: string }) {
 		this.guard(input);
@@ -123,7 +133,6 @@ export class RelayGateway {
 	shutdown() {
 		this.invalidate();
 		this.enabled = false;
-		this.projectId = null;
 	}
 	private clearHints(room: Room) {
 		if (room.hintTimer) clearTimeout(room.hintTimer);
@@ -259,7 +268,6 @@ export class RelayGateway {
 		const key = freshKey();
 		const room: Room = {
 			id,
-			projectId: this.projectId,
 			grantId: randomUUID(),
 			socket: null,
 			grantKey: "",
@@ -459,7 +467,7 @@ export class RelayGateway {
 		} else if (
 			room.phase === "invite" ||
 			path === "/pair" ||
-			(room.phase === "confirm" && path !== "/tasks" && path !== "/mobile") ||
+			(room.phase === "confirm" && path !== "/mobile") ||
 			(room.phase === "paired" && path !== "/resume" && !room.key)
 		) {
 			status = 403;
@@ -469,17 +477,9 @@ export class RelayGateway {
 				room.ready = true;
 				body = { ok: true, grantId: room.grantId, expires: room.expires };
 			}
-		} else if (room.phase === "confirm" && path === "/tasks" && payload === undefined && room.projectId) {
-			this.confirm(room, now);
-			try {
-				body = snapshotResponse.parse(await this.adapter.snapshot(room.projectId));
-			} catch (error) {
-				status = error instanceof RelayProjectionTooLarge ? 413 : 409;
-			}
 		} else if (
 			room.phase === "confirm" &&
 			path === "/mobile" &&
-			this.adapter.request &&
 			mobileRead?.success &&
 			mobileRead.data.kind === "projects"
 		) {
@@ -499,7 +499,6 @@ export class RelayGateway {
 			status = 403;
 		} else if (path === "/mobile") {
 			if (!mobileRead?.success) status = 400;
-			else if (!this.adapter.request) status = 404;
 			else
 				try {
 					const response = mobileResponseSchema.parse(
@@ -514,21 +513,6 @@ export class RelayGateway {
 				} catch (error) {
 					status = error instanceof RelayProjectionTooLarge ? 413 : 409;
 				}
-		} else if (path === "/action" && room.projectId) {
-			const cmd = commandSchema.safeParse(payload);
-			if (!cmd.success) status = 400;
-			else
-				try {
-					body = actionResponse.parse(await this.adapter.action(room.projectId, cmd.data, assertAdmission));
-				} catch (error) {
-					status = error instanceof RelayProjectionTooLarge ? 413 : 409;
-				}
-		} else if (path === "/tasks" && payload === undefined && room.projectId) {
-			try {
-				body = snapshotResponse.parse(await this.adapter.snapshot(room.projectId));
-			} catch (error) {
-				status = error instanceof RelayProjectionTooLarge ? 413 : 409;
-			}
 		} else status = 400;
 		if (!current() && !(path === "/pair" && room.phase === "confirm" && this.room === room && room.socket === socket))
 			return;

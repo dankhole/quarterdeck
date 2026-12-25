@@ -70,7 +70,7 @@ function fixture() {
 			return { acceptedChange: true, replayed: false };
 		},
 	);
-	const loadState = vi.fn(async () => state);
+	const loadState = vi.fn(async (_id: string) => state);
 	const readRecent = vi.fn(
 		async (): Promise<ConversationReadResult> => ({
 			status: "source_missing",
@@ -91,6 +91,7 @@ function fixture() {
 		}),
 	);
 	const loadProject = vi.fn(async (id: string) => (id === project.projectId ? project : null));
+	const listProjects = vi.fn(async () => [project]);
 	const getOperation = vi.fn(async () => null as RuntimeTaskLifecycleResult | null);
 	const findBoardReceipt = vi.fn(async () => null as { acceptedChange: boolean } | null);
 	const sendInput = vi.fn(async (..._args: Parameters<MobileRuntimeDomainDependencies["sendInput"]>) => ({
@@ -105,7 +106,7 @@ function fixture() {
 	} as unknown as TerminalSessionManager;
 	const getTerminalManager = vi.fn(async () => manager);
 	const domain = new MobileRuntimeDomain({
-		listProjects: async () => [project],
+		listProjects,
 		loadProject,
 		runProjectOperation: async (_scope, work) => await work(),
 		loadState,
@@ -126,6 +127,7 @@ function fixture() {
 		loadState,
 		readRecent,
 		loadProject,
+		listProjects,
 		getOperation,
 		findBoardReceipt,
 		sendInput,
@@ -191,6 +193,139 @@ function activeTask(
 }
 
 describe("mobile runtime domain", () => {
+	it("discovers scoped cross-project session rows, excluding stale incarnations, Trash and never-started cards", async () => {
+		const f = fixture();
+		const other = { projectId: "project-b", repoPath: "/private/b", displayName: "Project B" };
+		const otherState = structuredClone(f.state);
+		otherState.repoPath = other.repoPath;
+		f.listProjects.mockResolvedValue([f.project, other]);
+		f.loadProject.mockImplementation(async (id) =>
+			id === other.projectId ? other : id === f.project.projectId ? f.project : null,
+		);
+		f.loadState.mockImplementation(async (id) => (id === other.projectId ? otherState : f.state));
+		const card = (id: string, createdAt: number) => ({
+			id,
+			title: id,
+			prompt: "Prompt",
+			baseRef: "",
+			createdAt,
+			updatedAt: createdAt,
+		});
+		f.state.board.columns[0]?.cards.push(card("shared", 10), card("stale", 20), card("saved-only", 30));
+		f.state.board.columns[1]?.cards.push(card("trashed", 40));
+		otherState.board.columns[0]?.cards.push(card("shared", 11));
+		for (const [state, id, createdAt] of [
+			[f.state, "shared", 10],
+			[otherState, "shared", 11],
+			[f.state, "trashed", 40],
+		] as const) {
+			state.sessions[id] = createTestTaskSessionSummary({
+				taskId: id,
+				taskCreatedAt: createdAt,
+				state: "awaiting_review",
+				reviewReason: "hook",
+			});
+		}
+		f.state.sessions.stale = createTestTaskSessionSummary({
+			taskId: "stale",
+			taskCreatedAt: 19,
+			state: "awaiting_review",
+			reviewReason: "hook",
+		});
+		const grant = f.domain.createGrant();
+		const response = await f.domain.dispatch(grant, parseMobileRequest({ kind: "activity" }));
+		expect(response).toMatchObject({ kind: "activity", partial: false });
+		if (response.kind !== "activity") throw new Error("Expected Activity");
+		expect(response.tasks.map(({ projectId, taskId, taskCreatedAt }) => [projectId, taskId, taskCreatedAt])).toEqual([
+			[f.project.projectId, "shared", 10],
+			[other.projectId, "shared", 11],
+		]);
+		expect(response.tasks[0]?.projectToken).not.toBe(response.tasks[1]?.projectToken);
+		expect(
+			response.tasks.every(
+				(task) => task.columnId === "review" && task.state === "review" && !Object.hasOwn(task, "launchId"),
+			),
+		).toBe(true);
+	});
+
+	it("marks unavailable and overflowing reads partial and keeps read and scan work bounded", async () => {
+		const f = fixture();
+		const projects = Array.from({ length: 20 }, (_, i) => ({
+			projectId: `project-${i}`,
+			repoPath: `/private/${i}`,
+			displayName: `Project ${i}`,
+		}));
+		f.listProjects.mockResolvedValue(projects);
+		f.loadProject.mockImplementation(async (id) => projects.find((item) => item.projectId === id) ?? null);
+		f.loadState.mockImplementation(async (id) => {
+			if (id === "project-0") throw new Error("temporarily missing");
+			return { ...f.state, repoPath: projects.find((item) => item.projectId === id)?.repoPath ?? "" };
+		});
+		const grant = f.domain.createGrant();
+		expect(await f.domain.dispatch(grant, parseMobileRequest({ kind: "activity" }))).toMatchObject({
+			kind: "activity",
+			partial: true,
+		});
+		expect(f.loadProject).toHaveBeenCalledTimes(16);
+		expect(f.loadState).toHaveBeenCalledTimes(16);
+		f.listProjects.mockResolvedValue([f.project]);
+		f.loadProject.mockResolvedValue(f.project);
+		f.loadState.mockResolvedValue(f.state);
+		for (let i = 0; i < 1050; i++)
+			f.state.board.columns[0]?.cards.push({
+				id: `card-${i}`,
+				title: "Saved",
+				prompt: "",
+				baseRef: "",
+				createdAt: i,
+				updatedAt: i,
+			});
+		const response = await f.domain.dispatch(grant, parseMobileRequest({ kind: "activity" }));
+		expect(response).toMatchObject({ kind: "activity", partial: true, tasks: [] });
+	});
+
+	it("uses a narrow Activity reader instead of full state snapshots", async () => {
+		const f = fixture();
+		const narrow = vi.fn(async (_id: string) => ({
+			repoPath: f.project.repoPath,
+			availability: { status: "available" as const },
+			board: f.state.board,
+			sessions: f.state.sessions,
+		}));
+		const domain = new MobileRuntimeDomain({
+			listProjects: f.listProjects,
+			loadProject: f.loadProject,
+			runProjectOperation: async (_scope, work) => await work(),
+			loadState: f.loadState,
+			loadActivityState: narrow,
+			boardCommands: { execute: f.boardExecute } as unknown as Pick<ProjectBoardCommandService, "execute">,
+			findBoardReceipt: f.findBoardReceipt,
+			lifecycle: { execute: f.execute },
+			getTerminalManager: f.getTerminalManager,
+			sendInput: f.sendInput,
+			isClosing: () => false,
+		});
+		expect(await domain.dispatch(domain.createGrant(), parseMobileRequest({ kind: "activity" }))).toMatchObject({
+			kind: "activity",
+			partial: false,
+		});
+		expect(narrow).toHaveBeenCalledExactlyOnceWith(f.project.projectId);
+		expect(f.loadState).not.toHaveBeenCalled();
+		expect(f.getTerminalManager).not.toHaveBeenCalled();
+	});
+
+	it("rejects an Activity response when its grant is revoked during a project read", async () => {
+		const f = fixture();
+		const grant = f.domain.createGrant();
+		f.loadState.mockImplementation(async () => {
+			f.domain.revokeGrant(grant);
+			return f.state;
+		});
+		expect(await f.domain.dispatch(grant, parseMobileRequest({ kind: "activity" }))).toEqual({
+			kind: "error",
+			code: "not_paired",
+		});
+	});
 	it("reads validated history for an inactive exact task, reuses a recent read, and keeps fallback separate", async () => {
 		const f = fixture();
 		activeTask(f);

@@ -545,11 +545,10 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 		// A relocation that fails after quiesce has no refresh. Resume the project's
 		// read paths for its saved location; launches stay gated by availability
 		// (a pending journal remains "relocation pending" until Locate finishes it).
-		// Startup relocation recovery runs before sharing is available. Afterwards removal and
-		// relocation withdraw the grant before taking exclusive project admission.
-		let guardProjectChange: ReturnType<typeof createCompanionRuntime>["withProjectChange"] = (_id, work) => work();
+		// Relay grants are desktop-wide, not bound to the location of a selected project.
+		// Project mutations still take exclusive admission for that project's own operations.
 		const runProjectChange = <T>(projectId: string, operation: () => Promise<T>) =>
-			guardProjectChange(projectId, () => taskResourceOperations.runProjectExclusive(projectId, operation));
+			taskResourceOperations.runProjectExclusive(projectId, operation);
 		const relocationQuiesce = new ProjectRelocationQuiesceGuard(
 			runProjectChange,
 			createRelocationFailureResume({
@@ -893,11 +892,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 		});
 		// The companion is constructed before runtimeApi. These callbacks run only after startup.
 		let mobileCatalogApi: ReturnType<typeof createRuntimeApi> | undefined;
-		const {
-			management: companion,
-			shutdown: closeCompanion,
-			withProjectChange,
-		} = createCompanionRuntime({
+		const { management: companion, shutdown: closeCompanion } = createCompanionRuntime({
 			mobileLaunchCatalog: {
 				getDefaultAgentId: async (scope) =>
 					(await deps.projectRegistry.loadScopedRuntimeConfig(scope)).selectedAgentId,
@@ -911,11 +906,11 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			listProjects: listProjectIndexEntries,
 			runProjectOperation,
 			loadState: deps.projectRegistry.buildProjectStateSnapshot,
+			loadActivityState: deps.projectRegistry.loadActivityState,
 			conversationReads: mobileConversationReads,
 			subscribeMobileChanges: mobileChanges.subscribe,
 			boardCommands: deps.boardCommands,
 			lifecycle: taskLifecycle,
-			operationStore,
 			getTerminalManager: getScopedTerminalManager,
 			sendInput: async (scope, input, assertGrant) =>
 				await handleSendTaskSessionInput(
@@ -932,7 +927,6 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				),
 			isClosing: () => shuttingDown,
 		});
-		guardProjectChange = withProjectChange;
 		startupCleanup.push(closeCompanion);
 		startupPreparation.push(closeCompanion);
 		const recoveryEntries = await listProjectIndexEntries();

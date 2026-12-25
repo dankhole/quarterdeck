@@ -1,4 +1,4 @@
-// Relay thread presentation only. The inbox and shared phone chrome are owned elsewhere.
+// Thread presentation. The inbox and shared phone chrome are owned elsewhere.
 export const mobileThreadStylesCss = `
 #task-detail {
   flex:1; min-height:0; display:flex; flex-direction:column; margin:0; padding:0;
@@ -50,10 +50,10 @@ export const mobileThreadStylesCss = `
 }
 #stop-confirm p { margin:0 0 12px; font-size:14px; font-weight:650 }
 #stop-confirm > div { display:flex; gap:8px }
-body[data-companion-mode=relay] #stop-confirm button {
+#stop-confirm button {
   flex:1; min-width:0; min-height:44px; background:var(--phone-chrome); border:1px solid var(--phone-line);
 }
-body[data-companion-mode=relay] #stop-confirm #confirm-stop { color:var(--phone-error); border-color:var(--phone-error) }
+#stop-confirm #confirm-stop { color:var(--phone-error); border-color:var(--phone-error) }
 #thread-scroller {
   flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; overflow-anchor:none;
   padding:20px max(16px,env(safe-area-inset-right)) 28px max(16px,env(safe-area-inset-left));
@@ -89,7 +89,7 @@ body[data-companion-mode=relay] #stop-confirm #confirm-stop { color:var(--phone-
 .thread-note-wrap { display:flex; align-items:center; gap:8px; color:var(--phone-muted); font-size:12px }
 #thread-note { margin:0 0 16px; line-height:1.5 }
 #thread-note:empty { display:none }
-body[data-companion-mode=relay] #thread-retry {
+#thread-retry {
   min-height:44px; padding:4px 12px; margin:-12px 0 4px; color:var(--phone-accent);
   background:var(--phone-chrome);
 }

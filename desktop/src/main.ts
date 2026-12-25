@@ -626,10 +626,6 @@ async function launchDesktop(
 			bundle,
 			launch,
 			environment: environmentForHelper,
-			companionAssetsDir:
-				installation?.source === "local" && installation.owner.kind === "link"
-					? join(installation.owner.packageRoot, "dist", "companion-assets")
-					: undefined,
 			installationAdmission: admission,
 			onEvidence: evidence,
 			onPrivateMessage: (message, sender) => {

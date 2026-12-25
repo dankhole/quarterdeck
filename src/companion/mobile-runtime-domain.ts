@@ -17,6 +17,7 @@ import { hasTaskSessionEvidence } from "../core/task-session-capabilities";
 import type { ProjectBoardCommandService } from "../state";
 import type { TerminalSessionManager } from "../terminal";
 import type { RuntimeTrpcProjectScope } from "../trpc/app-router-context";
+import { MOBILE_ACTIVITY_MAX_PROJECTS, projectMobileActivity } from "./mobile-activity-projection.js";
 import { conversationGeneration, projectMobileConversation } from "./mobile-conversation-projection.js";
 import {
 	type MobileLaunchCatalogSource,
@@ -38,6 +39,10 @@ export interface MobileRuntimeDomainDependencies {
 	loadProject(id: string): Promise<Project | null>;
 	runProjectOperation<T>(scope: RuntimeTrpcProjectScope, operation: () => Promise<T>): Promise<T>;
 	loadState(id: string): Promise<RuntimeProjectStateResponse>;
+	/** Optional for isolated callers; production reads board/sessions without hydrating managers or Git. */
+	loadActivityState?(
+		id: string,
+	): Promise<Pick<RuntimeProjectStateResponse, "repoPath" | "board" | "sessions" | "availability">>;
 	/** Validated, bounded provider history. No terminal output is used as a message source. */
 	conversationReads?: Pick<ConversationReadService, "readRecent">;
 	/** Explicit model reads only; snapshot reads the configured default without discovery. */
@@ -323,6 +328,8 @@ export class MobileRuntimeDomain {
 			switch (request.kind) {
 				case "projects":
 					return await this.projects(grant);
+				case "activity":
+					return await this.activity(grant);
 				case "snapshot":
 					return await this.snapshot(grant, request);
 				case "models":
@@ -385,6 +392,47 @@ export class MobileRuntimeDomain {
 		}
 		this.assertGrant(grant);
 		return { kind: "projects", projects };
+	}
+
+	private async activity(grant: MobileGrant): Promise<MobileResponse> {
+		this.assertGrant(grant);
+		const projects = await this.deps.listProjects();
+		this.assertGrant(grant);
+		let partial = projects.length > MOBILE_ACTIVITY_MAX_PROJECTS;
+		const states: Array<{
+			projectId: string;
+			projectToken: string;
+			projectName: string;
+			state: Pick<RuntimeProjectStateResponse, "board" | "sessions">;
+		}> = [];
+		for (const entry of projects.slice(0, MOBILE_ACTIVITY_MAX_PROJECTS)) {
+			this.assertGrant(grant);
+			try {
+				const project = await this.deps.loadProject(entry.projectId);
+				this.assertGrant(grant);
+				if (!project || project.repoPath !== entry.repoPath) {
+					partial = true;
+					continue;
+				}
+				const state = await (this.deps.loadActivityState ?? this.deps.loadState)(project.projectId);
+				this.assertGrant(grant);
+				if (state.availability?.status !== "available" || state.repoPath !== project.repoPath) {
+					partial = true;
+					continue;
+				}
+				states.push({
+					projectId: project.projectId,
+					projectToken: opaqueProjectToken(grant, project),
+					projectName: (project.displayName || basename(project.repoPath) || "Project").slice(0, 120),
+					state,
+				});
+			} catch {
+				this.assertGrant(grant);
+				partial = true;
+			}
+		}
+		this.assertGrant(grant);
+		return projectMobileActivity(states, partial);
 	}
 
 	private async snapshot(

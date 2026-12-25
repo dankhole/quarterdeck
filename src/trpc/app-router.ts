@@ -76,18 +76,8 @@ const companionProcedure = t.procedure.use(({ ctx, next }) => {
 	return next({ ctx: { companion: ctx.companion } });
 });
 const companionChange = z.strictObject({ generation: z.string().min(1).max(128) });
-// Relay grants desktop-wide access; only Serve takes a project and listener configuration.
-const companionEnableSchema = z.discriminatedUnion("transport", [
-	companionChange.extend({
-		transport: z.literal("relay"),
-	}),
-	companionChange.extend({
-		transport: z.literal("serve").optional(),
-		origin: z.string().max(2048),
-		port: z.number().int().min(1024).max(65535),
-		projectId: z.string().min(1).max(256),
-	}),
-]);
+// Relay grants desktop-wide access. Reject old listener and project-bound enable inputs.
+const companionEnableSchema = companionChange.extend({ transport: z.literal("relay") });
 const runtimeRouter = t.router({
 	companionStatus: companionProcedure.query(({ ctx }) => ctx.companion.status()),
 	companionEnable: companionProcedure

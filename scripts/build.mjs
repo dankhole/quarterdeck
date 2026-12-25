@@ -1,7 +1,6 @@
 import { chmod, cp, mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 
-import { buildCompanion } from "./build-companion.mjs";
 import * as esbuild from "esbuild";
 
 import {
@@ -37,7 +36,6 @@ async function copyDirectoryContents(source, output) {
 }
 
 await Promise.all([
-	buildCompanion(),
 	// CLI binary
 	esbuild.build({
 		...shared,

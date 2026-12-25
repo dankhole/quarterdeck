@@ -135,7 +135,6 @@ it("routes runtime mobile changes as opt-in, encrypted content-free hints and re
 			listProjects: async () => [project],
 			boardCommands,
 			lifecycle: { execute: vi.fn() },
-			operationStore: { get: vi.fn(async () => null) },
 			isClosing: () => false,
 			runProjectOperation: (_scope, work) => work(),
 			loadState: async (id) => {

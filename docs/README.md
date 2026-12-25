@@ -10,7 +10,7 @@ Start with the guide for the work in front of you. Current guides describe the p
 - [Work](work.md): optional Slack, Jira, and pull-request inbox with AI suggestions, approved actions, and Start task.
 - [Desktop guide](desktop.md#using-the-app): installation, window behavior, updates, and recovery.
 - [Desktop environment](desktop-environment.md): executable discovery and optional shell import.
-- [Mobile companion](mobile-companion.md): pair a phone through a provisioned relay or a private HTTPS reverse proxy, and control tasks.
+- [Mobile companion](mobile-companion.md): pair a phone through a provisioned relay and control tasks.
 - [Worktree setup](worktree-setup.md): ignored-file copying and project setup scripts.
 - [Project management](project-management.md): naming, unavailable folders, and relocation.
 - [GitHub Releases](https://github.com/dankhole/quarterdeck/releases): generated release notes.

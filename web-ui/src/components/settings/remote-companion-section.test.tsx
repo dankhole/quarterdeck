@@ -29,17 +29,17 @@ vi.mock("@/runtime/trpc-client", () => ({
 vi.mock("@/runtime/browser-host-integrations", () => ({
 	browserHostIntegrations: { writeClipboardText: methods.copy },
 }));
-const disabled = { generation: "off", enabled: false, origin: null, port: null, projectId: null, paired: false };
-const enabled = {
+const disabled = { generation: "off", enabled: false, origin: null, paired: false, relayAvailable: true };
+const relay = {
 	generation: "listener",
 	enabled: true,
 	origin: "https://companion.example.test",
-	port: 43921,
-	projectId: "atlas",
 	paired: false,
+	transport: "relay",
+	relayAvailable: true,
 };
-const invited = { ...enabled, generation: "invited" };
-const url = `${enabled.origin}/#pair=synthetic-test-invite`;
+const invited = { ...relay, generation: "invited" };
+const url = `${relay.origin}/#pair=synthetic-test-invite`;
 const reactGlobal = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
 
 describe("remote companion settings", () => {
@@ -51,6 +51,7 @@ describe("remote companion settings", () => {
 		previous = reactGlobal.IS_REACT_ACT_ENVIRONMENT;
 		reactGlobal.IS_REACT_ACT_ENVIRONMENT = true;
 		container = document.createElement("div");
+		document.body.append(container);
 		root = createRoot(container);
 		methods.status.mockResolvedValue(disabled);
 		methods.pair.mockImplementation(async () => {
@@ -61,73 +62,59 @@ describe("remote companion settings", () => {
 	});
 	afterEach(() => {
 		act(() => root.unmount());
+		container.remove();
 		reactGlobal.IS_REACT_ACT_ENVIRONMENT = previous;
 		vi.useRealTimers();
 	});
-	async function render(projectId: string | null = "atlas") {
-		await act(async () => root.render(<RemoteCompanionSection projectId={projectId} projectName="Atlas" />));
+	async function render() {
+		await act(async () => root.render(<RemoteCompanionSection />));
+	}
+	function findButton(text: string) {
+		return Array.from(container.querySelectorAll("button")).find((button) => button.textContent === text);
 	}
 	function button(text: string) {
-		const result = Array.from(container.querySelectorAll("button")).find((b) => b.textContent === text);
+		const result = findButton(text);
 		if (!result) throw Error(`Missing button: ${text}`);
 		return result;
 	}
 	async function click(text: string) {
 		await act(async () => button(text).click());
 	}
-	async function input(index: number, value: string) {
-		const field = container.querySelectorAll("input")[index];
-		if (!field) throw new Error(`Missing input: ${index}`);
-		await act(async () => {
-			Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, value);
-			field.dispatchEvent(new Event("input", { bubbles: true }));
-		});
-	}
-	it("keeps the settings surface focused on the selected route", async () => {
+
+	it("shows desktop-wide relay pairing without project-scoped proxy controls", async () => {
 		await render();
 		expect(container.querySelector("h3")?.textContent).toBe("Mobile companion");
-		expect(container.textContent).toContain("Private HTTPS proxy");
-		expect(container.textContent).toContain("Selected project");
-		expect(container.textContent).toContain("127.0.0.1:43921");
-		expect(container.textContent).not.toContain("local account permissions");
-		expect(container.querySelector("input")?.placeholder).toBe("https://companion.example.test");
-	});
-	it("pairs this desktop through the relay without a selected project or private-proxy address", async () => {
-		const relay = { ...enabled, transport: "relay", relayAvailable: true, projectId: null, port: null };
-		methods.status.mockResolvedValue({ ...disabled, relayAvailable: true });
-		methods.enable.mockResolvedValue(relay);
-		methods.pair.mockImplementation(async () => {
-			methods.status.mockResolvedValue({ ...relay, generation: invited.generation });
-			return { url, generation: invited.generation };
-		});
-		await render(null);
-		expect(container.textContent).toContain("All projects · Tasks and controls");
-		expect(container.textContent).toContain("read prompts and replies for all saved projects");
+		expect(container.querySelector('[role="status"]')?.textContent).toBe("Off");
+		expect(container.textContent).toContain(
+			"read prompts and replies for all saved projects, including projects added later",
+		);
 		expect(container.textContent).toContain("move tasks to Trash");
 		expect(container.textContent).toContain("may resume an agent");
 		expect(container.textContent).toContain("agent, model, and thinking level for new tasks");
-		expect(container.textContent).not.toContain("local account permissions");
+		expect(button("Pair phone").disabled).toBe(false);
+		expect(container.querySelector("#companion-management-heading")).toBeNull();
+		expect(container.textContent).not.toContain("Enable companion");
+		expect(container.textContent).not.toContain("Generate pairing link");
 		expect(container.querySelector("input")).toBeNull();
-		await click("Advanced: use private HTTPS proxy");
-		await input(0, "https://ignored.example");
-		await input(1, "4444");
-		await click("Use relay pairing");
-		await click("Pair Phone");
-		expect(methods.enable).toHaveBeenCalledExactlyOnceWith({
-			transport: "relay",
-			generation: disabled.generation,
-		});
 		expect(methods.clientScope).toHaveBeenCalledWith(null);
+	});
+
+	it("enables and pairs only through the relay with the generation-fenced request", async () => {
+		methods.enable.mockResolvedValue(relay);
+		methods.pair.mockImplementation(async () => {
+			methods.status.mockResolvedValue(invited);
+			return { url, generation: invited.generation };
+		});
+		await render();
+		await click("Pair phone");
+		expect(methods.enable).toHaveBeenCalledExactlyOnceWith({ generation: disabled.generation, transport: "relay" });
 		expect(methods.pair).toHaveBeenCalledExactlyOnceWith({ generation: relay.generation });
-		expect(container.querySelector("svg title")).not.toBeNull();
+		expect(container.querySelector("svg title")?.textContent).toBe("Phone pairing QR code");
 		expect(container.innerHTML).not.toContain(url);
 		expect(container.textContent).not.toContain(relay.origin);
-		await click("Revoke access");
-		expect(container.querySelector("svg title")).toBeNull();
 	});
+
 	it("does not mint an invitation when the desktop goes offline during relay enable", async () => {
-		const relay = { ...enabled, projectId: null, relayAvailable: true, transport: "relay" };
-		methods.status.mockResolvedValue({ ...disabled, relayAvailable: true });
 		let finish!: (value: typeof relay) => void;
 		methods.enable.mockReturnValue(
 			new Promise<typeof relay>((resolve) => {
@@ -135,87 +122,26 @@ describe("remote companion settings", () => {
 			}),
 		);
 		await render();
-		await click("Pair Phone");
-		await act(async () => {
-			window.dispatchEvent(new Event("offline"));
-		});
+		await click("Pair phone");
+		await act(async () => window.dispatchEvent(new Event("offline")));
 		await act(async () => finish(relay));
 		expect(methods.pair).not.toHaveBeenCalled();
 		expect(container.querySelector("svg title")).toBeNull();
 	});
-	it("completes a desktop-wide relay pairing even if project selection changes during enable", async () => {
-		const relay = { ...enabled, projectId: null, transport: "relay", relayAvailable: true, port: null };
-		methods.status.mockResolvedValue({ ...disabled, relayAvailable: true });
-		let finish!: (value: typeof relay) => void;
-		methods.enable.mockReturnValue(
-			new Promise<typeof relay>((resolve) => {
-				finish = resolve;
-			}),
-		);
-		methods.pair.mockImplementation(async () => {
-			methods.status.mockResolvedValue({ ...relay, generation: invited.generation });
-			return { url, generation: invited.generation };
-		});
-		await render("atlas");
-		await click("Pair Phone");
-		await render("other");
-		await act(async () => finish(relay));
-		expect(methods.pair).toHaveBeenCalledExactlyOnceWith({ generation: relay.generation });
-		expect(container.querySelector("svg title")).not.toBeNull();
-	});
-	it("keeps a desktop-wide relay invitation when the selected project changes", async () => {
-		const relay = { ...enabled, projectId: null, transport: "relay", relayAvailable: true, port: null };
-		methods.status.mockResolvedValue({ ...disabled, relayAvailable: true });
-		methods.enable.mockResolvedValue(relay);
-		methods.pair.mockImplementation(async () => {
-			methods.status.mockResolvedValue({ ...relay, generation: invited.generation });
-			return { url, generation: invited.generation };
-		});
-		await render("atlas");
-		await click("Pair Phone");
-		expect(container.querySelector("svg title")).not.toBeNull();
-		await render("other");
-		expect(container.querySelector("svg title")).not.toBeNull();
-		expect(button("Pair Phone").disabled).toBe(false);
-		await render(null);
-		expect(container.querySelector("svg title")).not.toBeNull();
-	});
-	it("enables only the saved project with a valid HTTPS origin and unprivileged port", async () => {
-		await render(null);
-		expect(button("Enable companion").disabled).toBe(true);
-		await render();
-		expect(container.querySelectorAll("input")[1]?.value).toBe("43921");
-		await input(0, `${enabled.origin}/not-origin`);
-		await click("Enable companion");
-		expect(methods.enable).not.toHaveBeenCalled();
-		await input(0, enabled.origin);
-		await input(1, "443");
-		await click("Enable companion");
-		expect(methods.enable).not.toHaveBeenCalled();
-		await input(1, "49000");
-		await click("Enable companion");
-		expect(methods.enable).toHaveBeenCalledExactlyOnceWith({
-			projectId: "atlas",
-			generation: disabled.generation,
-			origin: enabled.origin,
-			port: 49000,
-		});
-	});
-	it("hides a private-proxy invitation when its selected project changes", async () => {
-		methods.status.mockResolvedValue(enabled);
-		await render();
-		await click("Generate pairing link");
-		expect(container.querySelector("svg title")).not.toBeNull();
-		await render("other");
-		expect(container.querySelector("svg title")).toBeNull();
-		expect(button("Generate pairing link").disabled).toBe(true);
-	});
-	it("renders the QR locally, copies only on request, and removes the ticket after two minutes", async () => {
+
+	it("focuses the scan step and shows a local QR, privacy warning, and explicit copy until expiry", async () => {
 		vi.useFakeTimers();
-		methods.status.mockResolvedValue(enabled);
+		methods.status.mockResolvedValue(relay);
 		await render();
-		await click("Generate pairing link");
-		expect(methods.pair).toHaveBeenCalledExactlyOnceWith({ generation: enabled.generation });
+		button("Pair phone").focus();
+		await click("Pair phone");
+		expect(methods.pair).toHaveBeenCalledExactlyOnceWith({ generation: relay.generation });
+		const heading = container.querySelector("#companion-pairing-heading");
+		expect(heading?.textContent).toBe("Scan with your phone");
+		expect(document.activeElement).toBe(heading);
+		expect(findButton("Pair phone")).toBeUndefined();
+		expect(container.textContent?.match(/expires in 2 minutes/gi)).toHaveLength(1);
+		expect(container.textContent).toContain("Keep it and the pairing link private");
 		expect(container.querySelector("svg title")?.textContent).toBe("Phone pairing QR code");
 		expect(container.querySelector("img")).toBeNull();
 		expect(container.innerHTML).not.toContain(url);
@@ -224,91 +150,57 @@ describe("remote companion settings", () => {
 		expect(methods.copy).toHaveBeenCalledWith(url);
 		await act(async () => vi.advanceTimersByTime(120000));
 		expect(container.querySelector("svg title")).toBeNull();
+		expect(button("Pair phone").disabled).toBe(false);
 	});
+
+	it("generates a new code only on request and copies only the latest link", async () => {
+		const renewed = { ...relay, generation: "renewed" };
+		const renewedUrl = `${relay.origin}/#pair=synthetic-renewed-invite`;
+		methods.status.mockResolvedValue(relay);
+		await render();
+		await click("Pair phone");
+		await click("Refresh status");
+		expect(methods.pair).toHaveBeenCalledTimes(1);
+		methods.pair.mockImplementationOnce(async () => {
+			methods.status.mockResolvedValue(renewed);
+			return { url: renewedUrl, generation: renewed.generation };
+		});
+		await click("New code");
+		expect(methods.pair).toHaveBeenNthCalledWith(2, { generation: invited.generation });
+		expect(container.innerHTML).not.toContain(renewedUrl);
+		await click("Copy pairing link");
+		expect(methods.copy).toHaveBeenCalledExactlyOnceWith(renewedUrl);
+	});
+
 	it("keeps observing a paired relay and offers pairing again after the phone disconnects", async () => {
 		vi.useFakeTimers();
-		const relay = { ...enabled, transport: "relay", relayAvailable: true, projectId: null, port: null };
 		methods.status.mockResolvedValue({ ...relay, paired: true });
 		await render();
-		expect(container.textContent).toContain("Phone paired · Revoke or disable to end access");
-		expect(button("Pair Phone").disabled).toBe(true);
+		expect(container.querySelector('[role="status"]')?.textContent).toBe("Phone paired");
+		expect(findButton("Pair phone")).toBeUndefined();
+		expect(
+			container.querySelector('[aria-labelledby="companion-management-heading"]')?.contains(button("Revoke access")),
+		).toBe(true);
 		await act(async () => vi.advanceTimersByTime(3000));
 		methods.status.mockResolvedValue({ ...relay, generation: "disconnected" });
 		await act(async () => vi.advanceTimersByTime(3000));
-		expect(button("Pair Phone").disabled).toBe(false);
-		expect(container.textContent).toContain("Ready to pair.");
-		expect(methods.pair).not.toHaveBeenCalled();
-		await click("Pair Phone");
+		expect(button("Pair phone").disabled).toBe(false);
+		expect(container.querySelector('[role="status"]')?.textContent).toBe("Ready to pair");
+		await click("Pair phone");
 		expect(methods.pair).toHaveBeenCalledExactlyOnceWith({ generation: "disconnected" });
 	});
-	it("allows private-proxy pairing and preserves its QR even when the browser reports offline", async () => {
-		const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
-		try {
-			methods.status.mockResolvedValue(enabled);
-			await render();
-			expect(container.textContent).not.toContain("Computer is offline");
-			await click("Generate pairing link");
-			expect(container.querySelector("svg title")).not.toBeNull();
-			await act(async () => {
-				window.dispatchEvent(new Event("offline"));
-			});
-			expect(container.querySelector("svg title")).not.toBeNull();
-		} finally {
-			online.mockRestore();
-		}
-	});
-	it("refreshes while waiting, hides a redeemed code and lets the user revoke or disable", async () => {
-		vi.useFakeTimers();
-		methods.status.mockResolvedValue(enabled);
-		await render();
-		await click("Generate pairing link");
-		methods.status.mockResolvedValue({ ...enabled, paired: true, generation: "redeemed" });
-		await act(async () => vi.advanceTimersByTime(3000));
-		expect(container.textContent).toContain("Phone paired.");
-		expect(container.textContent).toContain("Phone paired · Revoke or disable to end access");
-		expect(container.querySelector("svg title")).toBeNull();
-		methods.status.mockResolvedValue({ ...enabled, generation: "revoked" });
-		await click("Revoke access");
-		expect(methods.revoke).toHaveBeenCalledExactlyOnceWith({ generation: "redeemed" });
-		await click("Disable companion");
-		expect(methods.disable).toHaveBeenCalledExactlyOnceWith({ generation: "revoked" });
-	});
-	it.each([
-		{ ...invited, generation: "replacement" },
-		{ ...invited, projectId: "other" },
-	])("hides a superseded invitation on refresh", async (replacement) => {
-		methods.status.mockResolvedValue(enabled);
-		await render();
-		await click("Generate pairing link");
-		expect(container.querySelector("svg title")).not.toBeNull();
-		methods.status.mockResolvedValue(replacement);
-		await click("Refresh status");
-		expect(container.querySelector("svg title")).toBeNull();
-	});
-	it("does not adopt a competing generation during the post-pair read", async () => {
-		methods.status.mockResolvedValueOnce(enabled).mockResolvedValue({ ...invited, generation: "replacement" });
-		methods.pair.mockResolvedValue({ url, generation: invited.generation });
-		await render();
-		await click("Generate pairing link");
-		expect(container.querySelector("svg title")).toBeNull();
-	});
+
 	it("requires an explicit refresh after a rejected action rather than retrying on fresh state", async () => {
-		methods.status.mockResolvedValue(enabled);
+		methods.status.mockResolvedValue(relay);
 		methods.disable.mockRejectedValueOnce(new Error("stale"));
 		await render();
 		await click("Disable companion");
 		expect(button("Disable companion").disabled).toBe(true);
 		expect(container.textContent).toContain("Refresh status and review");
-		methods.status.mockResolvedValue({ ...enabled, generation: "replacement" });
+		methods.status.mockResolvedValue({ ...relay, generation: "replacement" });
 		await click("Refresh status");
 		expect(methods.disable).toHaveBeenCalledTimes(1);
 		await click("Disable companion");
 		expect(methods.disable).toHaveBeenLastCalledWith({ generation: "replacement" });
-	});
-	it("never issues a pairing request for another project's listener", async () => {
-		methods.status.mockResolvedValue({ ...enabled, projectId: "other" });
-		await render();
-		await click("Generate pairing link");
-		expect(methods.pair).not.toHaveBeenCalled();
 	});
 });

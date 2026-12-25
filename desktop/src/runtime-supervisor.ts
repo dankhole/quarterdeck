@@ -36,7 +36,6 @@ export interface RuntimeSupervisorOptions {
 	launch: DesktopRuntimeLaunchConfig;
 	environment: NodeJS.ProcessEnv;
 	installationAdmission?: DesktopInstallationAdmission;
-	companionAssetsDir?: string;
 	startupDeadlineMs?: number;
 	shutdownDeadlineMs?: number;
 	spawnChild?: (executable: string, args: string[], options: SpawnOptions) => ChildProcess;
@@ -129,8 +128,6 @@ export class RuntimeSupervisor {
 		if (launch.synthetic && launch.hostSimulationConfigPath)
 			argumentsForRuntime.push("--no-native-ui", "--simulate-host-integrations", launch.hostSimulationConfigPath);
 		const environment = sanitizeDesktopHelperEnvironment(this.options.environment, bundle.nodePath);
-		if (this.options.companionAssetsDir)
-			environment.QUARTERDECK_COMPANION_ASSETS_DIR = this.options.companionAssetsDir;
 		if (
 			!Object.keys(environment).some(
 				(key) => (process.platform === "win32" ? key.toUpperCase() : key) === "UV_THREADPOOL_SIZE",
