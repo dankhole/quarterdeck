@@ -7,6 +7,7 @@ import { parseArgs } from "node:util";
 import { readBuildManifest, readSourceIdentity } from "../../scripts/build-manifest.mjs";
 import { readPairedBuildIdentity } from "./build-identity.mjs";
 import { prepareRuntimePty } from "./native-runtime.mjs";
+import { startPackagingTimer } from "./packaging-timing.mjs";
 import { desktopRoot, repoRoot, requireNativeDesktopTarget, stagedRuntimePath } from "./paths.mjs";
 import { run } from "./process.mjs";
 import { createReleasePolicy, releaseBuildSettings } from "./release-policy.mjs";
@@ -96,15 +97,24 @@ export async function stageRuntime(arch = process.arch) {
 	if (releaseSettings.signedDistribution && build.sourceDirty)
 		throw new Error("Signed distribution requires a clean root build and packaging checkout.");
 	const runtimePath = stagedRuntimePath(arch);
+	const archiveReady = startPackagingTimer("Pinned Node archive fetch/cache and checksum");
 	const { archive, filename, nodeVersion, sha256 } = await downloadNode(desktopPackage, arch);
+	archiveReady();
+	const stageReset = startPackagingTimer("Reset staged runtime");
 	await rm(runtimePath, { recursive: true, force: true });
 	await mkdir(join(runtimePath, "bin"), { recursive: true });
 	const extraction = join(desktopRoot, ".cache", "node", `extract-${arch}`);
 	await rm(extraction, { recursive: true, force: true });
 	await mkdir(extraction, { recursive: true });
+	stageReset();
+	const nodeReady = startPackagingTimer("Extract and validate bundled Node");
 	const windows = process.platform === "win32";
 	const tar = windows ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "/usr/bin/tar";
-	run(tar, ["-xf", archive, "-C", extraction, "--strip-components", "1"]);
+	// The verified Windows ZIP also ships npm, Corepack and their dependency
+	// trees. Stage only the Node executable and license that the app uses.
+	const windowsArchiveRoot = `node-v${nodeVersion}-win-${arch}`;
+	const members = windows ? [`${windowsArchiveRoot}/node.exe`, `${windowsArchiveRoot}/LICENSE`] : [];
+	run(tar, ["-xf", archive, "-C", extraction, "--strip-components", "1", ...members]);
 	const nodeBin = join(runtimePath, "bin", windows ? "node.exe" : "node");
 	await copyFile(windows ? join(extraction, "node.exe") : join(extraction, "bin", "node"), nodeBin);
 	await copyFile(join(extraction, "LICENSE"), join(runtimePath, "NODE-LICENSE"));
@@ -122,6 +132,8 @@ export async function stageRuntime(arch = process.arch) {
 	if (nodeInfo.version !== nodeVersion || nodeInfo.arch !== arch || nodeInfo.platform !== process.platform) {
 		throw new Error("Downloaded Node binary does not match the pinned version and native target.");
 	}
+	nodeReady();
+	const buildCopied = startPackagingTimer("Stage runtime and renderer build files");
 	await cp(distPath, join(runtimePath, "dist"), { recursive: true });
 	await copyFile(join(repoRoot, "LICENSE"), join(runtimePath, "LICENSE"));
 	// The root lock is authoritative. Install a fresh tree rather than copying
@@ -143,6 +155,8 @@ export async function stageRuntime(arch = process.arch) {
 	delete env.npm_config_runtime;
 	delete env.npm_config_target;
 	delete env.npm_config_disturl;
+	buildCopied();
+	const dependenciesReady = startPackagingTimer("Fresh production npm ci and unused CLI removal");
 	run(nodeBin, [npmCli, "ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"], { cwd: runtimePath, env });
 	// The SDK stays in the app, but Quarterdeck always supplies its executable path.
 	// Don't sign, archive and verify a second, unused copy of the Claude CLI.
@@ -150,7 +164,10 @@ export async function stageRuntime(arch = process.arch) {
 		recursive: true,
 		force: true,
 	});
+	dependenciesReady();
+	const ptyReady = startPackagingTimer("Prepare and verify bundled Node PTY");
 	prepareRuntimePty({ runtimePath, nodeBin, nodeVersion, arch, env });
+	ptyReady();
 	// Keep native runtime products without node-gyp's Python symlink and
 	// generated build files containing machine-local toolchain paths.
 	const nativeBuildPath = join(runtimePath, "node_modules", "node-pty", "build");

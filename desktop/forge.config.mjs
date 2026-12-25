@@ -7,6 +7,7 @@ import { recordMakeArtifacts, recordPackagedApp } from "./scripts/artifact-manif
 import { MakerDMG } from "./scripts/maker-dmg.mjs";
 import { MakerWindowsZip } from "./scripts/maker-windows-zip.mjs";
 import { installDesktopNativeAdmission } from "./scripts/native-admission.mjs";
+import { startPackagingTimer } from "./scripts/packaging-timing.mjs";
 import { desktopRoot, requireNativeDesktopTarget, resolveTargetArch, stagedRuntimePath } from "./scripts/paths.mjs";
 import { releaseBuildSettings } from "./scripts/release-policy.mjs";
 import { copyRuntimeResource } from "./scripts/runtime-resources.mjs";
@@ -21,6 +22,7 @@ const electronChecksums = JSON.parse(
 const arch = resolveTargetArch(process.env.QUARTERDECK_DESKTOP_ARCH);
 const windows = process.platform === "win32";
 const runtimePath = stagedRuntimePath(arch);
+let finishForgePackage;
 
 // Public ad-hoc builds need no Apple credentials. Developer ID builds retain
 // the protected temporary keychain/notarization lane; local candidates are
@@ -138,6 +140,7 @@ export default {
 	publishers: [],
 	hooks: {
 		prePackage: async (_config, platform, targetArch) => {
+			finishForgePackage = startPackagingTimer("Forge package (includes runtime resource copy)");
 			requireNativeDesktopTarget(targetArch);
 			if (platform !== process.platform || targetArch !== arch)
 				throw new Error(
@@ -152,16 +155,23 @@ export default {
 			}
 		},
 		postPackage: async (_config, result) => {
+			finishForgePackage?.();
 			for (const outputPath of result.outputPaths) {
 				// Windows version resources must be edited on Electron's real PE
 				// before it is renamed and the OS-only admission entrypoint is installed.
+				const admissionReady = startPackagingTimer(
+					windows ? "Install Windows native admission" : "Finalize macOS signature",
+				);
 				if (windows) await installWindowsNativeAdmission(outputPath);
 				if (!windows)
 					finalizeLocalAppSignature(
 						join(outputPath, "Quarterdeck.app"),
 						releaseSettings.distributionMode !== "local",
 					);
+				admissionReady();
+				const artifactVerified = startPackagingTimer("Verify packaged app and record artifact manifest");
 				await recordPackagedApp(outputPath, result.arch);
+				artifactVerified();
 			}
 		},
 		postMake: async (_config, results) => recordMakeArtifacts(results),

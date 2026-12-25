@@ -26,6 +26,7 @@ describe("dependency workflow preflight", () => {
 	});
 
 	afterEach(async () => {
+		vi.unstubAllEnvs();
 		await rm(checkoutRoot, { recursive: true, force: true });
 	});
 
@@ -139,7 +140,7 @@ describe("dependency workflow preflight", () => {
 			timeout: 5_000,
 		});
 		expect(result.status).toBe(1);
-		expect(result.stderr).toContain("Usage: npm run bootstrap | npm run link (no extra arguments)");
+		expect(result.stderr).toContain("Usage: npm run bootstrap | npm run link [-- --rebuild]");
 	});
 
 	it("requires a supported desktop host before linking", () => {
@@ -178,6 +179,115 @@ describe("dependency workflow preflight", () => {
 		await linkCheckout(checkoutRoot, desktopLinkOptions(calls, { resolveLinkedCheckout: () => { inspected += 1; return checkoutRoot; } }));
 		expect(calls).toEqual([["run", "desktop:build"], ["link", "--ignore-scripts"], ["install", "/synthetic/prefix/lib/node_modules/quarterdeck"]]);
 		expect(inspected).toBe(2);
+	});
+
+	async function reusableLinkFixture(calls) {
+		const git = (...args) => {
+			const result = spawnSync("git", args, { cwd: checkoutRoot, encoding: "utf8", windowsHide: true });
+			if (result.status !== 0) throw new Error(result.stderr);
+			return result.stdout.trim();
+		};
+		vi.stubEnv("NODE_ENV", undefined);
+		vi.stubEnv("npm_config_userconfig", join(checkoutRoot, ".cache", "user-npmrc"));
+		vi.stubEnv("npm_config_globalconfig", join(checkoutRoot, ".cache", "global-npmrc"));
+		git("init", "--quiet");
+		await writeFile(join(checkoutRoot, ".gitignore"), "node_modules\n/dist/\n/.cache/\n/.env.local\n");
+		for (const dir of ["", "web-ui", "desktop"]) await installFixture(dir, { zod: "4.6.2" });
+		git("add", ".");
+		git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--quiet", "-m", "Fixture");
+		const sourceSha = git("rev-parse", "HEAD");
+		const prefix = join(checkoutRoot, ".cache", "npm");
+		const packageSlot = join(prefix, "node_modules", "quarterdeck");
+		const options = desktopLinkOptions(calls);
+		const originalStatus = options.readDesktopStatus();
+		Object.assign(options, {
+			platform: "win32", arch: "x64", osRelease: "10.0.0",
+			checkWindowsLinkAdmission: vi.fn(),
+			resolveGlobalPackageLocation: () => ({ packageSlot, prefix }),
+			readBuildIdentity: () => ({ ...desktopLinkOptions([]).readBuildIdentity(), sourceSha }),
+			readDesktopStatus: vi.fn(() => ({
+				...originalStatus,
+				installation: { ...originalStatus.installation, owner: { ...originalStatus.installation.owner, packageSlot, prefix } },
+			})),
+			buildDesktop: async () => {
+				calls.push(["build"]);
+				await mkdir(join(checkoutRoot, "dist"), { recursive: true });
+				await writeFile(join(checkoutRoot, "dist", "cli.js"), "built CLI");
+			},
+			executeNpm: async (args) => {
+				calls.push(args);
+				await mkdir(prefix, { recursive: true });
+				for (const name of ["quarterdeck", "quarterdeck.cmd", "quarterdeck.ps1"]) await writeFile(join(prefix, name), "npm shim");
+			},
+		});
+		await linkCheckout(checkoutRoot, options);
+		expect(calls).toHaveLength(3);
+		calls.length = 0;
+		options.readDesktopStatus.mockClear();
+		return options;
+	}
+
+	it("skips a verified unchanged link without bypassing admission or full app status", async () => {
+		const calls = [];
+		const options = await reusableLinkFixture(calls);
+		options.checkWindowsLinkAdmission.mockClear();
+		await linkCheckout(checkoutRoot, options);
+		expect(calls).toEqual([]);
+		expect(options.checkWindowsLinkAdmission).toHaveBeenCalledOnce();
+		expect(options.readDesktopStatus).toHaveBeenCalledOnce();
+	});
+
+	it.each([
+		["changed tracked source", (root) => writeFile(join(root, "web-ui/package.json"), "changed")],
+		["untracked source", (root) => writeFile(join(root, "new-file.ts"), "changed")],
+		["an ignored build override", (root) => writeFile(join(root, ".env.local"), "VITE_OVERRIDE=1")],
+		["different built CLI bytes", (root) => writeFile(join(root, "dist/cli.js"), "changed")],
+		["a missing npm shim", (root) => rm(join(root, ".cache/npm/quarterdeck.cmd"))],
+		["missing locked dependencies", (root) => rm(join(root, "node_modules/zod"), { recursive: true })],
+		["an unreadable memo", (root) => writeFile(join(root, ".cache/linked-desktop.json"), "not JSON")],
+		["a changed npm configuration", (root) => writeFile(join(root, ".cache/user-npmrc"), "bin-links=false\n")],
+	])("rebuilds instead of reusing a link with %s", async (_label, invalidate) => {
+		const calls = [];
+		const options = await reusableLinkFixture(calls);
+		await invalidate(checkoutRoot);
+		await linkCheckout(checkoutRoot, options);
+		expect(calls[0]).toEqual(["build"]);
+	});
+
+	it("rebuilds if the desktop pair needs repair, even with matching inputs", async () => {
+		const calls = [];
+		const options = await reusableLinkFixture(calls);
+		options.readDesktopStatus.mockReturnValueOnce({ state: "incomplete", pending: true });
+		await linkCheckout(checkoutRoot, options);
+		expect(calls[0]).toEqual(["build"]);
+		expect(options.readDesktopStatus).toHaveBeenCalledTimes(2);
+	});
+
+	it("does not reuse a pair if source changes during installed app verification", async () => {
+		const calls = [];
+		const options = await reusableLinkFixture(calls);
+		const ready = options.readDesktopStatus.getMockImplementation();
+		options.readDesktopStatus.mockImplementationOnce(async () => {
+			await writeFile(join(checkoutRoot, "added-during-status.ts"), "changed");
+			return ready();
+		});
+		await linkCheckout(checkoutRoot, options);
+		expect(calls[0]).toEqual(["build"]);
+	});
+
+	it("does not reuse a default build when Vite receives an environment override", async () => {
+		const calls = [];
+		const options = await reusableLinkFixture(calls);
+		vi.stubEnv("VITE_QUARTERDECK_AGENT_LAB", "1");
+		await linkCheckout(checkoutRoot, options);
+		expect(calls[0]).toEqual(["build"]);
+	});
+
+	it("rebuilds on request even if the existing pair can be reused", async () => {
+		const calls = [];
+		const options = await reusableLinkFixture(calls);
+		await linkCheckout(checkoutRoot, { ...options, forceRebuild: true });
+		expect(calls[0]).toEqual(["build"]);
 	});
 
 	it("authorizes one paired desktop build and verifies status only after app installation", async () => {

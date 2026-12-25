@@ -195,7 +195,7 @@ After cloning, prepare dependencies and create/update the global CLI link from t
 npm run link
 ```
 
-`npm run link` checks dependency trees against their lockfiles, prepares the required independent trees, builds once, and updates the global CLI link. On supported macOS and Windows hosts it packages and installs the same desktop build. Use the `[desktop timing]` lines to see which steps took longest. Desktop builds omit the main web asset table; run `npm run web:build` for per-file sizes. Replace `npm run desktop:install` or `npm run link -- --desktop` in older scripts with `npm run link`; it takes no arguments. Shared dependency symlinks are rejected. Stop a linked runtime before rebuilding its checkout and quit the installed app before replacement. If either global linking or app installation fails, resolve the reported incomplete pairing before launching the app.
+`npm run link` checks dependency trees against their lockfiles, builds one desktop/CLI pair, updates the global CLI link, and installs the app. An unchanged clean checkout can skip those writes after verifying the existing CLI files, npm link, and installed app. A dirty checkout or a local build override takes the full path. Use `npm run link -- --rebuild` to force it, for example after manually patching dependency files without changing their versions. Use the `[desktop timing]` lines for the overall stages and `[desktop package]` for individual packaging steps. Desktop builds omit the main web asset table; run `npm run web:build` for per-file sizes. Replace `npm run desktop:install` or `npm run link -- --desktop` in older scripts with `npm run link`. Shared dependency symlinks are rejected. Stop a linked runtime before rebuilding its checkout and quit the installed app before replacement. If either global linking or app installation fails, resolve the reported incomplete pairing before launching the app.
 
 Verify:
 
@@ -213,7 +213,7 @@ quarterdeck
 
 After local code changes, run `npm run link` again to update both the linked command and installed app. Standalone build and clean commands refuse to replace output in the checkout that owns the installed desktop app. This includes `npm run build`, `npm run desktop:build`, and paired desktop builds. Use another worktree for build-only validation.
 
-The paired workflow reports success only after verifying that the installed app and linked CLI match the new build and have no pending installation work. A failed paired build or install may still require rerunning `npm run link`; rebuilding and replacing the app are not one atomic operation. Dock startup continues to reject mismatched installations.
+The paired workflow reports success only after verifying that the installed app and linked CLI match the intended build and have no pending installation work. A failed paired build or install may still require rerunning `npm run link`; rebuilding and replacing the app are not one atomic operation. Dock startup continues to reject mismatched installations.
 
 When switching between worktrees, re-run `npm run link` from the worktree you want to test so the global `quarterdeck` binary points at the right `dist/cli.js`.
 
