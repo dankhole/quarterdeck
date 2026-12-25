@@ -20,11 +20,10 @@ describe("AppRuntimeBoundary", () => {
 	const close = vi.fn();
 
 	function Editor(): React.ReactNode {
-		const [board, setBoard] = useState<BoardData>({ columns: [] });
+		const [board] = useState<BoardData>({ columns: [] });
 		const [, setSelectedTaskId] = useState<string | null>(null);
 		editor = useTaskEditor({
 			board,
-			setBoard,
 			setSelectedTaskId,
 			currentProjectId: "project-1",
 			createTaskBranchOptions: [{ value: "main", label: "main" }],

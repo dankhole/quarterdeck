@@ -3,7 +3,7 @@ import type { RuntimeProjectBoardCommandBatchEnvelope, WorkTaskDraft } from "@ru
 import { describe, expect, it, vi } from "vitest";
 import { ProjectStateConflictError } from "@/runtime/project-state-query";
 import { createTestProjectStateResponse } from "@/test-utils/task-session-factory";
-import { savePreparedWorkTasks } from "./use-work-task-handoff";
+import { stagePreparedWorkTask } from "./use-work-task-handoff";
 import { getWorkTaskAttempt, startWorkTaskAttempt } from "./work-task-attempts";
 import { commitWorkTaskHandoff, prepareWorkTaskHandoff, type WorkTaskTarget } from "./work-task-handoff";
 
@@ -18,7 +18,6 @@ const draft: WorkTaskDraft & { projectId: string } = {
 	useWorktree: true,
 	agent: { agentId: "pi", piOptions: { thinkingLevel: "high" } },
 	openEditor: true,
-	startAgent: true,
 	containsUntrustedContent: false,
 	pullRequestLink: null,
 	projectNote: null,
@@ -48,9 +47,9 @@ function setup({ dropFirstResponse = false, forgetReceipt = false } = {}) {
 	const apply = vi.fn();
 	const deps = {
 		save: (prepared: ReturnType<typeof prepareWorkTaskHandoff>) =>
-			savePreparedWorkTasks(prepared, { read, write, apply }),
+			stagePreparedWorkTask(prepared, { read, write, apply }),
 		link: vi.fn(async (_target: WorkTaskTarget & { itemId: string }) => ({})),
-		start: vi.fn(async (_target: WorkTaskTarget, _revision: number) => ({ revision: 13 })),
+		start: vi.fn(async (_target: WorkTaskTarget, _revision: number) => undefined),
 	};
 	return {
 		before,
@@ -72,9 +71,9 @@ describe("Work task handoff", () => {
 	it("applies one acknowledged batch with the Review task and Jira link before linking Work and starting", async () => {
 		const { before, deps, write, apply } = setup();
 		const result = await commitWorkTaskHandoff(prepare(before), deps);
-		const [target] = result.tasks;
-		expect(target).toBeDefined();
-		expect(result.warnings).toEqual([]);
+		const target = result.task;
+		expect(target).not.toBeNull();
+		expect(result.warning).toBeUndefined();
 		expect(write).toHaveBeenCalledWith("project-a", {
 			commandId: expect.any(String),
 			expectedRevision: 11,
@@ -121,11 +120,9 @@ describe("Work task handoff", () => {
 			expect(write).toHaveBeenCalledTimes(2);
 			expect(write.mock.calls[1]?.[1]).toBe(write.mock.calls[0]?.[1]);
 			expect(read).toHaveBeenCalledTimes(forgetReceipt ? 1 : 0);
-			expect(result.tasks).toHaveLength(1);
+			expect(result.task).not.toBeNull();
 			expect(
-				(await read()).board.columns
-					.flatMap(({ cards }) => cards)
-					.filter(({ id }) => id === result.tasks[0]?.taskId),
+				(await read()).board.columns.flatMap(({ cards }) => cards).filter(({ id }) => id === result.task?.taskId),
 			).toHaveLength(1);
 			expect((await read()).revision).toBe(12);
 			expect(apply).toHaveBeenCalledOnce();
@@ -139,7 +136,7 @@ describe("Work task handoff", () => {
 		const prepared = prepare(before);
 		await expect(commitWorkTaskHandoff(prepared, deps)).rejects.toThrow("Response lost after commit");
 		deleteCommitted();
-		await expect(commitWorkTaskHandoff(prepared, deps)).rejects.toThrow("its tasks could not all be verified");
+		await expect(commitWorkTaskHandoff(prepared, deps)).rejects.toThrow("the task could not be verified");
 		expect(write).toHaveBeenCalledTimes(2);
 		expect(deps.link).not.toHaveBeenCalled();
 		expect(deps.start).not.toHaveBeenCalled();
@@ -157,12 +154,21 @@ describe("Work task handoff", () => {
 		expect(deps.start).not.toHaveBeenCalled();
 	});
 
+	it("preserves the linked task and warns when the launch cannot be confirmed", async () => {
+		const { before, deps } = setup();
+		deps.start.mockRejectedValueOnce(new Error("Start response unavailable"));
+		const result = await commitWorkTaskHandoff(prepare(before), deps);
+		expect(result.task).not.toBeNull();
+		expect(deps.link).toHaveBeenCalledWith({ ...result.task, itemId: draft.itemId });
+		expect(result.warning).toMatch(/could not confirm that its agent started/);
+	});
+
 	it("preserves an accepted task but does not launch when its Work link fails", async () => {
 		const { before, deps } = setup();
 		deps.link.mockRejectedValueOnce(new Error("Link unavailable"));
 		const result = await commitWorkTaskHandoff(prepare(before), deps);
-		expect(result.tasks).toHaveLength(1);
-		expect(result.warnings[0]).toMatch(/created but could not be linked/);
+		expect(result.task).not.toBeNull();
+		expect(result.warning).toMatch(/created but could not be linked/);
 		expect(deps.start).not.toHaveBeenCalled();
 	});
 });

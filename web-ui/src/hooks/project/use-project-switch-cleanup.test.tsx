@@ -55,11 +55,10 @@ describe("same-project location cleanup", () => {
 		projectId?: string;
 		onEditor: (editor: UseTaskEditorResult) => void;
 	}) {
-		const [board, setBoard] = useState<BoardData>({ columns: [] });
+		const [board] = useState<BoardData>({ columns: [] });
 		const [, setSelectedTaskId] = useState<string | null>(null);
 		const editor = useTaskEditor({
 			board,
-			setBoard,
 			currentProjectId: projectId,
 			createTaskBranchOptions: [{ value: "main", label: "main" }],
 			defaultTaskBranchRef: "main",

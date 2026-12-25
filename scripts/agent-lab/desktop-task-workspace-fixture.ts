@@ -9,6 +9,7 @@ import { isFileSystemPathWithin } from "../../src/core/path-comparison";
 import { isNodeError } from "../../src/fs/node-error";
 import { ensureProjectEntry } from "../../src/state/project-state-index";
 import type { DesktopLabFixture } from "./desktop-fixture";
+import { createDesktopReviewBoard } from "./desktop-review-fixture";
 import { writeJsonAtomic } from "./paths";
 
 export const LAB_WORKSPACE_COMMANDS = {
@@ -115,11 +116,17 @@ export async function prepareDesktopTaskWorkspace(fixture: DesktopLabFixture) {
 		config.projectPath,
 	);
 	const second = ensureProjectEntry(first.index, secondaryPath);
-	const projectConfigPath = join(projectsPath, first.entry.projectId, "config.json");
+	const projectDir = join(projectsPath, first.entry.projectId);
+	const taskIds = ["lab-workspace-a", "lab-workspace-b"] as const;
+	const tasks = taskIds.map((id, index) => ({
+		id,
+		prompt: `[agent-lab:idle] Lab workspace checkout ${index === 0 ? "A" : "B"}`,
+		useWorktree: true,
+	}));
 	const scriptPath = join(config.tempRoot, "task-workspace-fixture.mjs");
 	const command = (mode: string) => `node ${quotedScriptArgument(scriptPath)} ${mode}`;
 	await Promise.all([
-		mkdir(join(projectsPath, first.entry.projectId), { recursive: true }),
+		mkdir(projectDir, { recursive: true }),
 		copyFile(fileURLToPath(new URL("./task-workspace-fixture.mjs", import.meta.url)), scriptPath),
 	]);
 	const blocked = await occupyPreviewPort();
@@ -141,11 +148,13 @@ export async function prepareDesktopTaskWorkspace(fixture: DesktopLabFixture) {
 		];
 		await Promise.all([
 			writeJsonAtomic(indexPath, second.index),
-			writeJsonAtomic(projectConfigPath, { defaultUseWorktree: true, shortcuts }),
+			writeJsonAtomic(join(projectDir, "config.json"), { defaultUseWorktree: true, shortcuts }),
+			writeJsonAtomic(join(projectDir, "board.json"), createDesktopReviewBoard(tasks, Date.now())),
 		]);
 		return {
 			projectId: first.entry.projectId,
 			secondaryProjectId: second.entry.projectId,
+			taskIds,
 			blocked,
 			conflictStartPath: join(config.tempRoot, "conflict-command-started"),
 		};

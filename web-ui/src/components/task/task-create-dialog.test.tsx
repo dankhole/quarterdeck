@@ -107,10 +107,8 @@ interface HarnessProps {
 	onGenerateBranchName?: () => void;
 	groupBranchesByFolder?: boolean;
 	initialImages?: TaskImage[];
-	onCreate?: DialogProps["onCreate"];
 	onCreateAndStart?: DialogProps["onCreateAndStart"];
 	onCreateStartAndOpen?: DialogProps["onCreateStartAndOpen"];
-	onCreateMultiple?: DialogProps["onCreateMultiple"];
 	baseRef?: string;
 	baseRefWarning?: string;
 	requireExplicitBaseRef?: boolean;
@@ -149,10 +147,8 @@ function Harness({
 	onGenerateBranchName = () => {},
 	initialImages = [],
 	groupBranchesByFolder,
-	onCreate = () => "task-1",
 	onCreateAndStart = () => "task-2",
 	onCreateStartAndOpen = () => "task-3",
-	onCreateMultiple = (prompts) => prompts.map((taskPrompt, index) => `${taskPrompt}-${index}`),
 	baseRef = "main",
 	baseRefWarning,
 	requireExplicitBaseRef,
@@ -213,10 +209,8 @@ function Harness({
 				agentId={agentId}
 				onAgentIdChange={setAgentId}
 				onPiOptionsChange={() => {}}
-				onCreate={onCreate}
 				onCreateAndStart={onCreateAndStart}
 				onCreateStartAndOpen={onCreateStartAndOpen}
-				onCreateMultiple={onCreateMultiple}
 				useWorktree={useWorktree}
 				onUseWorktreeChange={setUseWorktree}
 				createFeatureBranch={createFeatureBranch}
@@ -378,19 +372,6 @@ describe("TaskCreateDialog", () => {
 			expect(requireTextarea(dialog)).toBe(prompt);
 			expect(prompt.value).toBe("1. Draft changelog\n2. Ship beta");
 			expect(dialog.querySelector('[aria-label="Preview attachment.png"]')).not.toBeNull();
-
-			await act(async () => findButtonByText(dialog, "Split into 2 tasks").click());
-			const secondPrompt = dialog.querySelector<HTMLInputElement>('input[name="task-prompt-2"]')!;
-			await act(async () => {
-				Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
-					secondPrompt,
-					"Edit beta notes",
-				);
-				secondPrompt.dispatchEvent(new Event("input", { bubbles: true }));
-			});
-			await act(async () => render("project-1"));
-			expect(dialog.querySelector('input[name="task-prompt-2"]')).toBe(secondPrompt);
-			expect(secondPrompt.value).toBe("Edit beta notes");
 		} finally {
 			act(() => style.dispose());
 		}
@@ -427,41 +408,50 @@ describe("TaskCreateDialog", () => {
 		expect(requireTextarea(container)).toBe(prompt);
 	});
 
-	it("blocks every submit action while a destination is not ready, including keyboard shortcuts", async () => {
-		const onCreate = vi.fn(() => null);
+	it("blocks launch actions while a destination is not ready", async () => {
 		const onCreateAndStart = vi.fn(() => null);
 		const onCreateStartAndOpen = vi.fn(() => null);
-		const onCreateMultiple = vi.fn(() => []);
-		const render = (submissionDisabled: boolean) =>
+		await act(async () =>
 			root.render(
 				<Harness
-					initialPrompt={"1. Draft changelog\n2. Ship beta"}
-					{...{ onCreate, onCreateAndStart, onCreateStartAndOpen, onCreateMultiple, submissionDisabled }}
+					initialPrompt="Draft release notes"
+					{...{ onCreateAndStart, onCreateStartAndOpen }}
+					submissionDisabled
 				/>,
-			);
-		await act(async () => render(true));
-		expect(findButtonByText(container, "Create").disabled).toBe(true);
+			),
+		);
 		expect(findButtonByText(container, "Start").disabled).toBe(true);
 		expect(container.querySelector<HTMLButtonElement>('[aria-label="More start options"]')?.disabled).toBe(true);
 		await act(async () => {
 			const prompt = requireTextarea(container);
-			pressEnter(prompt, { ctrlKey: true, altKey: true });
 			pressEnter(prompt, { ctrlKey: true });
 			pressEnter(prompt, { ctrlKey: true, shiftKey: true });
 		});
-		expect(onCreate).not.toHaveBeenCalled();
 		expect(onCreateAndStart).not.toHaveBeenCalled();
 		expect(onCreateStartAndOpen).not.toHaveBeenCalled();
-		await act(async () => render(false));
-		await act(async () => pressEnter(requireTextarea(container), { ctrlKey: true, shiftKey: true }));
-		expect(onCreateStartAndOpen).toHaveBeenCalledOnce();
+	});
 
-		await act(async () => render(true));
-		await act(async () => findButtonByText(container, "Split into 2 tasks").click());
-		expect(findButtonByText(container, "Create 2 tasks").disabled).toBe(true);
-		const input = container.querySelector<HTMLInputElement>('input[name="task-prompt-1"]')!;
-		await act(async () => pressEnter(input, { ctrlKey: true }));
-		expect(onCreateMultiple).not.toHaveBeenCalled();
+	it("keeps launch shortcuts and ignores the former save-only shortcut", async () => {
+		const onCreateAndStart = vi.fn(() => null);
+		const onCreateStartAndOpen = vi.fn(() => null);
+		await act(async () =>
+			root.render(<Harness initialPrompt="Draft release notes" {...{ onCreateAndStart, onCreateStartAndOpen }} />),
+		);
+		const prompt = requireTextarea(container);
+		await act(async () => {
+			pressEnter(prompt, { ctrlKey: true, altKey: true });
+			pressEnter(prompt, { ctrlKey: true, altKey: true, shiftKey: true });
+		});
+		expect(onCreateAndStart).not.toHaveBeenCalled();
+		expect(onCreateStartAndOpen).not.toHaveBeenCalled();
+		expect([...container.querySelectorAll("button")].map((button) => button.textContent?.trim())).not.toContain(
+			"Create",
+		);
+		await act(async () => pressEnter(prompt, { ctrlKey: true }));
+		expect(onCreateAndStart).toHaveBeenCalledExactlyOnceWith({ keepDialogOpen: false });
+		await act(async () => pressEnter(prompt, { ctrlKey: true, shiftKey: true }));
+		expect(onCreateStartAndOpen).toHaveBeenCalledExactlyOnceWith({ keepDialogOpen: false });
+		expect(findButtonByText(container, "Start and open")).toBeDefined();
 	});
 
 	it("freezes the draft, closes the project picker, and prevents dismissal until submission settles", async () => {
@@ -480,18 +470,14 @@ describe("TaskCreateDialog", () => {
 		await act(async () => render(false));
 		const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
 		await act(async () => vi.waitFor(() => expect(document.activeElement).toBe(requireTextarea(dialog))));
-		await act(async () => findButtonByText(dialog, "Split into 2 tasks").click());
-		const firstPrompt = dialog.querySelector<HTMLInputElement>('input[name="task-prompt-1"]')!;
-		await act(async () => vi.waitFor(() => expect(document.activeElement).toBe(firstPrompt)));
 		await act(async () => requireProjectTrigger(dialog).click());
 		expect(dialog.querySelector('[role="dialog"]')).not.toBeNull();
 		await act(async () => render(true));
 		expect(dialog.querySelector('[role="dialog"]')).toBeNull();
-		expect(dialog.querySelector('[role="status"]')?.textContent).toBe("Creating tasks…");
+		expect(dialog.querySelector('[role="status"]')?.textContent).toBe("Creating task…");
 		expect(requireProjectTrigger(dialog).disabled).toBe(true);
-		expect(dialog.querySelector('input[name="task-prompt-1"]')?.matches(":disabled")).toBe(true);
-		expect(findButtonByText(dialog, "Add task").matches(":disabled")).toBe(true);
-		expect(findButtonByText(dialog, "Back to single prompt").matches(":disabled")).toBe(true);
+		expect(requireTextarea(dialog).matches(":disabled")).toBe(true);
+		expect(findButtonByText(dialog, "Start").matches(":disabled")).toBe(true);
 		expect(findSwitchByLabel(dialog, "Create more").matches(":disabled")).toBe(true);
 		const close = dialog.querySelector<HTMLButtonElement>('[aria-label="Close dialog"]')!;
 		expect(close.matches(":disabled")).toBe(true);
@@ -503,35 +489,15 @@ describe("TaskCreateDialog", () => {
 		expect(onSelect).not.toHaveBeenCalled();
 		await act(async () => render(false));
 		expect(dialog.querySelector('[role="status"]')).toBeNull();
-		expect(dialog.querySelector<HTMLInputElement>('input[name="task-prompt-1"]')?.value).toBe("Draft changelog");
+		expect(requireTextarea(dialog).value).toBe("1. Draft changelog\n2. Ship beta");
 		await act(async () => {
 			dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
 		});
 		expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
 	});
 
-	it.each(["ctrlKey", "metaKey"] as const)("creates multiple tasks once with %s+Enter", async (modifier) => {
-		const onCreateMultiple = vi.fn(() => ["task-1", "task-2"]);
-		await act(async () => {
-			root.render(
-				<Harness initialPrompt={"1. Draft changelog\n2. Ship beta"} onCreateMultiple={onCreateMultiple} />,
-			);
-		});
-		await act(async () => findButtonByText(container, "Split into 2 tasks").click());
-		const input = container.querySelector<HTMLInputElement>('input[name="task-prompt-1"]');
-		expect(input).not.toBeNull();
-		await act(async () => {
-			input?.dispatchEvent(
-				new KeyboardEvent("keydown", { key: "Enter", [modifier]: true, bubbles: true, cancelable: true }),
-			);
-		});
-		expect(onCreateMultiple).toHaveBeenCalledExactlyOnceWith(["Draft changelog", "Ship beta"], {
-			keepDialogOpen: false,
-		});
-	});
-
 	it("shows a Work pull request warning and requires an explicit base even if isolation is turned off", async () => {
-		const onCreate = vi.fn();
+		const onCreateAndStart = vi.fn();
 		await act(async () =>
 			root.render(
 				<Harness
@@ -539,31 +505,31 @@ describe("TaskCreateDialog", () => {
 					baseRef=""
 					baseRefWarning="The pull request head is unavailable."
 					requireExplicitBaseRef
-					onCreate={onCreate}
+					onCreateAndStart={onCreateAndStart}
 				/>,
 			),
 		);
 		expect(container.textContent).toContain("The pull request head is unavailable. Choose a base ref to continue.");
-		expect(findButtonByText(container, "Create").disabled).toBe(true);
+		expect(findButtonByText(container, "Start").disabled).toBe(true);
 		await act(async () => findSwitchByLabel(container, "Use isolated worktree").click());
-		expect(findButtonByText(container, "Create").disabled).toBe(true);
-		await act(async () => findButtonByText(container, "Create").click());
-		expect(onCreate).not.toHaveBeenCalled();
+		expect(findButtonByText(container, "Start").disabled).toBe(true);
+		await act(async () => findButtonByText(container, "Start").click());
+		expect(onCreateAndStart).not.toHaveBeenCalled();
 		await act(async () =>
 			root.render(
 				<Harness
 					initialPrompt="Review ACME-1"
 					baseRef="origin/acme-1"
 					requireExplicitBaseRef
-					onCreate={onCreate}
+					onCreateAndStart={onCreateAndStart}
 				/>,
 			),
 		);
 		expect(container.textContent).toContain("origin/acme-1");
-		expect(findButtonByText(container, "Create").disabled).toBe(false);
+		expect(findButtonByText(container, "Start").disabled).toBe(false);
 	});
 
-	it("groups agent and workspace controls and keeps list splitting in the composer toolbar", async () => {
+	it("groups agent and workspace controls and keeps list prompts intact", async () => {
 		await act(async () => root.render(<Harness initialPrompt={"- First task\n- Second task"} />));
 		const groups = [...container.querySelectorAll("section[aria-labelledby]")];
 		const headings = groups.map((group) => document.getElementById(group.getAttribute("aria-labelledby")!));
@@ -576,8 +542,9 @@ describe("TaskCreateDialog", () => {
 		expect(container.querySelector('[aria-label^="Project:"]')).toBeNull();
 		expect(toolbar.textContent).toContain("mention a file");
 		expect(toolbar.textContent).toContain("paste images");
-		expect(toolbar.textContent).toContain("paste a list to create several tasks");
-		expect(findButtonByText(toolbar, "Split into 2 tasks")).toBeDefined();
+		expect(toolbar.textContent).not.toContain("paste a list to create several tasks");
+		expect(toolbar.textContent).not.toContain("Split into");
+		expect(requireTextarea(container).value).toBe("- First task\n- Second task");
 	});
 
 	it("keeps framed option groups in Classic and preserves the draft across a style change", async () => {
@@ -629,8 +596,8 @@ describe("TaskCreateDialog", () => {
 	});
 
 	it("shows Pi starting models only for Pi and does not block creation when discovery fails", async () => {
-		const onCreate = vi.fn(() => "pi-task");
-		await act(async () => root.render(<Harness initialPrompt="Pi work" onCreate={onCreate} />));
+		const onCreateAndStart = vi.fn(() => "pi-task");
+		await act(async () => root.render(<Harness initialPrompt="Pi work" onCreateAndStart={onCreateAndStart} />));
 		expect(piModelsQuery).not.toHaveBeenCalled();
 		const harness = container.querySelector<HTMLSelectElement>('[aria-label="Task harness"]');
 		if (!harness) throw new Error("Missing harness selector");
@@ -641,62 +608,20 @@ describe("TaskCreateDialog", () => {
 		expect(piModelsQuery.mock.calls).toEqual([[], [{ cachedOnly: true }]]);
 		expect(container.querySelector('[aria-label="Starting model"]')?.textContent).toContain("Pi default");
 		expect(container.querySelector('[role="status"]')?.textContent).toContain("You can still start with Pi default");
-		await act(async () => findButtonByText(container, "Create").click());
-		expect(onCreate).toHaveBeenCalledOnce();
-	});
-
-	it("keeps the last task row without creating tasks when remove is clicked", async () => {
-		const onCreateMultiple = vi.fn(() => ["task-1"]);
-		await act(async () => {
-			root.render(
-				<Harness initialPrompt={"1. Draft changelog\n2. Ship beta"} onCreateMultiple={onCreateMultiple} />,
-			);
-		});
-		await act(async () => findButtonByText(container, "Split into 2 tasks").click());
-		await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Remove task 2"]')?.click());
-		await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Remove task 1"]')?.click());
-		expect(onCreateMultiple).not.toHaveBeenCalled();
-		const inputs = container.querySelectorAll<HTMLInputElement>('input[placeholder="Describe the task..."]');
-		expect(inputs).toHaveLength(1);
-		expect(inputs[0]?.value).toBe("Draft changelog");
-	});
-
-	it("switches to multi-task mode and merges edits back into the single prompt", async () => {
-		await act(async () => {
-			root.render(<Harness initialPrompt={"1. Draft changelog\n2. Ship beta"} />);
-		});
-
-		await act(async () => {
-			findButtonByText(container, "Split into 2 tasks").click();
-		});
-
-		expect(container.textContent).toContain("New tasks (2)");
-
-		const multiPromptInputs = Array.from(container.querySelectorAll('input[placeholder="Describe the task..."]'));
-		const secondPromptInput = multiPromptInputs[1];
-		if (!(secondPromptInput instanceof HTMLInputElement)) {
-			throw new Error("Expected the second multi-task input.");
-		}
-
-		await act(async () => {
-			const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-			valueSetter?.call(secondPromptInput, "Prepare release notes");
-			secondPromptInput.dispatchEvent(new Event("input", { bubbles: true }));
-		});
-
-		await act(async () => {
-			findButtonByText(container, "Back to single prompt").click();
-		});
-
-		expect(requireTextarea(container).value).toBe("1. Draft changelog\n2. Prepare release notes");
+		await act(async () => findButtonByText(container, "Start").click());
+		expect(onCreateAndStart).toHaveBeenCalledOnce();
 	});
 
 	it("resets the composer when create-more is enabled and a task is created", async () => {
-		const onCreate = vi.fn(() => "task-1");
+		const onCreateAndStart = vi.fn(() => "task-1");
 
 		await act(async () => {
 			root.render(
-				<Harness initialPrompt="Review login flow" initialImages={[createImage("img-1")]} onCreate={onCreate} />,
+				<Harness
+					initialPrompt="Review login flow"
+					initialImages={[createImage("img-1")]}
+					onCreateAndStart={onCreateAndStart}
+				/>,
 			);
 		});
 
@@ -707,10 +632,10 @@ describe("TaskCreateDialog", () => {
 		});
 
 		await act(async () => {
-			findButtonByText(container, "Create").click();
+			findButtonByText(container, "Start").click();
 		});
 
-		expect(onCreate).toHaveBeenCalledWith({ keepDialogOpen: true });
+		expect(onCreateAndStart).toHaveBeenCalledWith({ keepDialogOpen: true });
 		expect(requireTextarea(container).value).toBe("");
 		expect(container.querySelector("[data-task-image-preview]")).toBeNull();
 		expect(container.textContent).toContain("New task");

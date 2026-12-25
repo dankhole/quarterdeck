@@ -654,8 +654,8 @@ export function WorkItemDetail({
 					onSelectProject={onSelectProject}
 					onClose={() => setDraft(null)}
 					onCreated={(result) => {
-						setCreated(result.tasks[0] ?? null);
-						setNotice(result.warnings.length ? result.warnings.join(" ") : "Task created and linked.");
+						setCreated(result.task);
+						setNotice(result.warning ?? "Task started and linked.");
 						changed();
 					}}
 				/>

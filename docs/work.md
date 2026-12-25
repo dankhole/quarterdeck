@@ -84,14 +84,14 @@ Work profile templates omit deployment authors and the bot username. Restore tho
 
 ## Turn an item into a task
 
-Click **Start task** and pick a template. The task editor opens prefilled with the item's title, link, content, and any AI findings, so you can adjust it before creating. The task is created in Review, linked to the item, and carries the item's PR or Jira link, so its card shows PR, CI, and Jira status through the [existing integrations](integrations.md). The card also shows **From work item**.
+Click **Start task** and pick a template. By default, the prefilled editor lets you review and edit the prompt before you click **Start task** to create the task and launch its agent. The task is linked to the Work item and carries its PR or Jira link, so its card shows PR, CI, and Jira status through the [existing integrations](integrations.md). The card also shows **From work item**. If Quarterdeck creates the task but cannot complete or confirm the handoff, check the existing task before trying again.
 
 - PR tasks use the exact commit shown in the item when Quarterdeck can prepare it. Otherwise, verify and select a base ref in the editor. The task keeps its PR link either way.
 - Failed-build tasks start from the build's commit when that commit is already in the project's local repository. Otherwise, the editor says the commit is missing and asks you to choose a base. Work never fetches it for you.
-- Templates can skip the editor for one-click starts, but only when the prompt contains no text written by other people. Content from outside Quarterdeck is marked as untrusted in the prompt.
+- Templates can opt in to one-click starts. Quarterdeck still opens the editor if the prompt includes untrusted outside content or the project or base ref needs review. Older templates that skipped the editor without starting the agent now open the editor.
 - **Link to task** attaches an item to an existing task instead.
 
-Configure templates under **Start task templates**: target project, base branch, branch name pattern, isolated worktree, prompt, agent, and whether to start the agent.
+Configure templates under **Start task templates**: target project, base branch, branch name pattern, isolated worktree, prompt, agent, and whether to allow a one-click start. Older templates that saved a task without starting now open the editor for confirmation. Existing linked tasks are unchanged.
 
 ## AI suggestions
 

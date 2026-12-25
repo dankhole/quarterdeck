@@ -70,14 +70,9 @@ function TemplateEditor({
 				onChange={(useWorktree) => onChange({ ...value, useWorktree })}
 			/>
 			<CheckField
-				label="Open the prefilled task editor"
-				checked={value.openEditor}
-				onChange={(openEditor) => onChange({ ...value, openEditor })}
-			/>
-			<CheckField
-				label="Start the agent when the task is created"
-				checked={value.startAgent}
-				onChange={(startAgent) => onChange({ ...value, startAgent })}
+				label="Skip task review when the prompt is safe to start directly"
+				checked={value.startDirectly}
+				onChange={(startDirectly) => onChange({ ...value, startDirectly })}
 			/>
 			<CheckField
 				label="Choose a starting agent for this template"
@@ -140,8 +135,7 @@ export function TemplatesEditor({
 							promptTemplate: "{title}\n{url}\n\n{body}",
 							agent: null,
 							useWorktree: true,
-							startAgent: false,
-							openEditor: true,
+							startDirectly: false,
 						},
 					])
 				}

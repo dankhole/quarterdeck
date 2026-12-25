@@ -1,5 +1,4 @@
-import * as RadixCheckbox from "@radix-ui/react-checkbox";
-import { AlertTriangle, ArrowBigUp, Check, Command, CornerDownLeft } from "lucide-react";
+import { ArrowBigUp, Command, CornerDownLeft } from "lucide-react";
 import type { Dispatch, ReactElement, SetStateAction } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
 
@@ -9,10 +8,6 @@ import { Button } from "@/components/ui/button";
 import type { TaskImage } from "@/types";
 import { pasteShortcutLabel } from "@/utils/platform";
 import { useMeasure } from "@/utils/react-use";
-
-export type TaskInlineCardMode = "create" | "edit";
-
-export type TaskBranchOption = BranchSelectOption;
 
 const COMPACT_ACTIONS_WIDTH_THRESHOLD_PX = 280;
 
@@ -34,17 +29,14 @@ function ButtonShortcut({ includeShift = false }: { includeShift?: boolean }): R
 	);
 }
 
-export function TaskInlineCreateCard({
+export function TaskInlineEditCard({
 	prompt,
 	onPromptChange,
 	images,
 	onImagesChange,
-	onCreate,
-	onCreateAndStart,
+	onSave,
+	onSaveAndStart,
 	onCancel,
-	useWorktree,
-	folderOnly = false,
-	onUseWorktreeChange,
 	projectId,
 	branchRef = "",
 	branchOptions = [],
@@ -53,41 +45,31 @@ export function TaskInlineCreateCard({
 	defaultBaseRef,
 	onSetDefaultBaseRef,
 	enabled = true,
-	mode = "create",
 	idPrefix = "inline-task",
 }: {
 	prompt: string;
 	onPromptChange: (value: string) => void;
 	images?: TaskImage[];
 	onImagesChange?: Dispatch<SetStateAction<TaskImage[]>>;
-	onCreate: () => void;
-	onCreateAndStart?: () => void;
+	onSave: () => void;
+	onSaveAndStart?: () => void;
 	onCancel?: () => void;
-	useWorktree?: boolean;
-	folderOnly?: boolean;
-	onUseWorktreeChange?: (value: boolean) => void;
 	projectId: string | null;
 	branchRef?: string;
-	branchOptions?: TaskBranchOption[];
+	branchOptions?: BranchSelectOption[];
 	groupBranchesByFolder?: boolean;
 	onBranchRefChange?: (value: string) => void;
 	defaultBaseRef?: string;
 	onSetDefaultBaseRef?: (value: string | null) => void;
 	enabled?: boolean;
-	mode?: TaskInlineCardMode;
 	idPrefix?: string;
 }): ReactElement {
 	const promptId = `${idPrefix}-prompt-input`;
-	const useWorktreeId = `${idPrefix}-use-worktree-toggle`;
 	const branchSelectId = `${idPrefix}-branch-select`;
-	const actionLabel = mode === "edit" ? "Save" : "Create";
-	const actionDisabled = !prompt.trim() || (mode === "create" && !folderOnly && useWorktree !== false && !branchRef);
+	const actionDisabled = !prompt.trim();
 	const [measureRef, cardRect] = useMeasure<HTMLDivElement>();
 	const isCompactActions = cardRect.width > 0 && cardRect.width < COMPACT_ACTIONS_WIDTH_THRESHOLD_PX;
-	const hideCancelShortcut = isCompactActions;
-	const hideCreateShortcut = mode === "create" && isCompactActions;
-	const cancelLabel = hideCancelShortcut ? "Cancel" : "Cancel (esc)";
-	const cardMarginBottom = mode === "create" ? 6 : 0;
+	const cancelLabel = isCompactActions ? "Cancel" : "Cancel (esc)";
 
 	useHotkeys(
 		"escape",
@@ -107,14 +89,14 @@ export function TaskInlineCreateCard({
 			ignoreEventWhen: (event) => event.defaultPrevented,
 			preventDefault: true,
 		},
-		[enabled, mode, onCancel],
+		[enabled, onCancel],
 	);
 
 	return (
 		<div
 			ref={measureRef}
 			className="rounded-md border border-border-bright bg-surface-2 p-3"
-			style={{ flexShrink: 0, marginBottom: cardMarginBottom, fontSize: 12 }}
+			style={{ flexShrink: 0, fontSize: 12 }}
 		>
 			<div>
 				<TaskPromptComposer
@@ -123,8 +105,8 @@ export function TaskInlineCreateCard({
 					onValueChange={onPromptChange}
 					images={images}
 					onImagesChange={onImagesChange}
-					onSubmit={onCreate}
-					onSubmitAndStart={onCreateAndStart}
+					onSubmit={actionDisabled ? undefined : onSave}
+					onShiftSubmit={actionDisabled ? undefined : onSaveAndStart}
 					onEscape={onCancel}
 					placeholder="Describe the task..."
 					enabled={enabled}
@@ -140,7 +122,7 @@ export function TaskInlineCreateCard({
 				</p>
 			</div>
 
-			{!folderOnly && onBranchRefChange ? (
+			{onBranchRefChange ? (
 				<div className="mt-3 flex flex-col gap-2">
 					<div>
 						<span className="text-[11px] text-text-secondary block mb-1">Base ref</span>
@@ -159,63 +141,32 @@ export function TaskInlineCreateCard({
 							ghostUntilOpen
 						/>
 					</div>
-
-					{onUseWorktreeChange !== undefined ? (
-						<div>
-							<label
-								htmlFor={useWorktreeId}
-								className="flex items-center gap-2 text-[12px] text-text-primary cursor-pointer select-none"
-							>
-								<RadixCheckbox.Root
-									id={useWorktreeId}
-									checked={useWorktree ?? true}
-									onCheckedChange={(checked) => onUseWorktreeChange(checked === true)}
-									disabled={!enabled}
-									className="flex h-3.5 w-3.5 shrink-0 translate-y-px cursor-pointer items-center justify-center rounded-sm border border-border-bright bg-surface-3 data-[state=checked]:bg-accent data-[state=checked]:border-accent disabled:cursor-default disabled:opacity-40"
-								>
-									<RadixCheckbox.Indicator className="flex items-center justify-center">
-										<Check size={10} className="block text-accent-foreground" />
-									</RadixCheckbox.Indicator>
-								</RadixCheckbox.Root>
-								<span>Use isolated worktree</span>
-							</label>
-							{useWorktree === false ? (
-								<div className="mt-1.5 flex items-start gap-1.5 rounded-md bg-status-orange/10 border border-status-orange/20 px-2 py-1.5 text-[11px] text-status-orange leading-snug">
-									<AlertTriangle size={12} className="mt-0.5 shrink-0" />
-									<span>
-										Without isolation, the task runs directly in your main checkout. Running multiple tasks at
-										once may cause file conflicts.
-									</span>
-								</div>
-							) : null}
-						</div>
-					) : null}
 				</div>
 			) : null}
 
-			<div className={`flex flex-wrap gap-2 mt-3 ${mode === "edit" ? "justify-end" : "justify-between"}`}>
+			<div className="mt-3 flex flex-wrap justify-end gap-2">
 				{onCancel ? (
 					<Button variant="default" size="sm" className="whitespace-nowrap" onClick={onCancel}>
 						{cancelLabel}
 					</Button>
 				) : null}
 				<div className="flex gap-2">
-					<Button size="sm" className="whitespace-nowrap" onClick={onCreate} disabled={actionDisabled}>
+					<Button size="sm" className="whitespace-nowrap" onClick={onSave} disabled={actionDisabled}>
 						<span className="inline-flex items-center">
-							<span>{actionLabel}</span>
-							{hideCreateShortcut ? null : <ButtonShortcut />}
+							<span>Save</span>
+							<ButtonShortcut />
 						</span>
 					</Button>
-					{onCreateAndStart ? (
+					{onSaveAndStart ? (
 						<Button
 							variant="primary"
 							size="sm"
 							className="whitespace-nowrap"
-							onClick={onCreateAndStart}
+							onClick={onSaveAndStart}
 							disabled={actionDisabled}
 						>
 							<span className="inline-flex items-center">
-								<span>{mode === "edit" ? "Save & Start" : "Start"}</span>
+								<span>Save & Start</span>
 								<ButtonShortcut includeShift />
 							</span>
 						</Button>

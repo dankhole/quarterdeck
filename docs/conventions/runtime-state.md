@@ -38,9 +38,9 @@ Board commands and optimistic browser boards may carry inline uploads. Under the
 - **Backups.** Backups hard-link regular-file blobs and copy across devices or when links are refused. Restore requires regular files with matching hashes, replaces mismatched live blobs, and links them before replacing `board.json`.
 - **Downgrade.** Runtimes before protocol 7 reject `board.json` for any project whose cards hold image references. To downgrade, first remove those attachments, or restore a backup taken before the upgrade.
 
-## Saved tasks and Review
+## Task creation and Review
 
-The canonical columns are In Progress, Review, and Trash. Saving a task puts it in Review without starting a process or assigning a workspace. Review has no draft or prior-launch subtype. Start opens a fresh conversation with the saved prompt; Resume uses existing session or execution ownership and does not resend that prompt. Session and workspace eligibility are separate. A planned shared-checkout preference is not an assigned checkout, and a current card must not inherit a summary from a previous card with the same ID.
+The canonical columns are In Progress, Review, and Trash. New tasks are submitted to start an agent; the runtime may first persist the card in Review so a failed or interrupted launch can be retried. Older tasks that were saved without starting stay available in Review. Review has no draft or prior-launch subtype. Start opens a fresh conversation with the task prompt; Resume uses existing session or execution ownership and does not resend that prompt. Session and workspace eligibility are separate. A planned shared-checkout preference is not an assigned checkout, and a current card must not inherit a summary from a previous card with the same ID.
 
 On read, older Backlog cards merge into Review and older `unstarted` properties are ignored in every column, including in pending state-transaction journals. This format normalization preserves revisions, workspaces, and conversation identity. Lifecycle recovery continues to match the exact historical receipts for those steps; a receipt mismatch never authorizes another launch.
 

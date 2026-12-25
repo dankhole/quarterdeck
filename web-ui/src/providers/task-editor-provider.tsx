@@ -42,7 +42,7 @@ export function TaskEditorProvider({ children }: TaskEditorProviderProps): React
 	const isProjectUnavailable = currentProjectAvailability?.status === "unavailable";
 	const { projectGit, submitTaskPromptEdit } = useProjectSyncContext();
 	const { configDefaultBaseRef, runtimeProjectConfig } = useProjectRuntimeContext();
-	const { board, sessions, setBoard, setSelectedTaskId, taskLifecycle } = useBoardContext();
+	const { board, sessions, setSelectedTaskId, taskLifecycle } = useBoardContext();
 	const { executeTaskLifecycle } = taskLifecycle;
 
 	const { createTaskBranchOptions, defaultTaskBranchRef } = useTaskBranchOptions({
@@ -67,7 +67,6 @@ export function TaskEditorProvider({ children }: TaskEditorProviderProps): React
 	const taskEditor = useTaskEditor({
 		board,
 		readOnly: isProjectUnavailable,
-		setBoard,
 		currentProjectId,
 		createTaskBranchOptions,
 		defaultTaskBranchRef,

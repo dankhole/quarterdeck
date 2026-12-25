@@ -31,7 +31,7 @@ interface TaskPromptComposerProps {
 	images?: TaskImage[];
 	onImagesChange?: (images: TaskImage[]) => void;
 	onSubmit?: () => void;
-	onSubmitAndStart?: () => void;
+	onShiftSubmit?: () => void;
 	onEscape?: () => void;
 	placeholder?: string;
 	disabled?: boolean;
@@ -51,7 +51,7 @@ export function TaskPromptComposer({
 	images = [],
 	onImagesChange,
 	onSubmit,
-	onSubmitAndStart,
+	onShiftSubmit,
 	onEscape,
 	placeholder,
 	disabled,
@@ -194,21 +194,11 @@ export function TaskPromptComposer({
 	const handleTextareaKeyDown = useCallback(
 		(event: KeyboardEvent<HTMLTextAreaElement>) => {
 			if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-				// Cmd+Shift+Enter → let bubble to parent (dialog handles "start and open")
-				if (event.shiftKey) {
-					return;
-				}
+				if (event.altKey) return;
+				const submit = event.shiftKey ? onShiftSubmit : onSubmit;
+				if (!submit) return;
 				event.preventDefault();
-				// Cmd+Alt+Enter → create only, Cmd+Enter → start task
-				if (event.altKey) {
-					onSubmit?.();
-					return;
-				}
-				if (onSubmitAndStart) {
-					onSubmitAndStart();
-					return;
-				}
-				onSubmit?.();
+				submit();
 				return;
 			}
 
@@ -254,7 +244,7 @@ export function TaskPromptComposer({
 			isSuggestionPickerOpen,
 			onEscape,
 			onSubmit,
-			onSubmitAndStart,
+			onShiftSubmit,
 			selectedSuggestionIndex,
 			suggestions,
 		],

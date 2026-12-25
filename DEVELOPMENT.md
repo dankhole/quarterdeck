@@ -98,6 +98,8 @@ The heading remains a stable documentation anchor; this is now the **renderer/ru
 
 `QUARTERDECK_RUNTIME_PROTOCOL_VERSION` in [`src/core/api/runtime-protocol.ts`](src/core/api/runtime-protocol.ts) declares the shared renderer/runtime contract. Increment it when compatibility breaks in either direction: removed/changed APIs, WebSocket shapes or meaning, or newly required fields/endpoints without a fallback. Optional compatible additions do not require a bump. Do not derive this version from package semver or generate it during builds.
 
+Protocol 22 removes the save-only `startAgent` field from the Work task draft response and uses `startDirectly` for the template’s one-click start option. Stored templates are normalized on read: only legacy templates that explicitly opted into one-click starts keep that behavior. Use a matching renderer and runtime. Existing tasks are retained; no manual migration is needed.
+
 Protocol 21 removes the free-form `filter` from the Work `listItems` request. Update development callers to use `prQueue` for pull request queues and `jiraBoardId` for Jira boards; `query` remains free-text search. Use a matching renderer and runtime. Work did not ship in 0.12.16, so this removal needs no migration from that release and changes no saved Work data.
 
 Protocol 20 remembers the expanded state of each Activity section. Older renderers and runtimes reject these new keys in the strict UI preferences schema. Use a matching pair and follow the [desktop rollback instructions](docs/desktop.md) before downgrading.

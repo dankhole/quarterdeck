@@ -7,7 +7,6 @@ import {
 	Command,
 	CornerDownLeft,
 	GitBranch,
-	List,
 	PencilLine,
 	Play,
 	Sparkles,
@@ -21,7 +20,6 @@ import { TaskAgentSelector } from "@/components/task/task-agent-selector";
 import { TaskClaudeOptions } from "@/components/task/task-claude-options";
 import { TaskCodexOptions } from "@/components/task/task-codex-options";
 import { ButtonShortcut, DIALOG_STYLE } from "@/components/task/task-create-dialog-utils";
-import { TaskCreateMultiList } from "@/components/task/task-create-multi-list";
 import {
 	TaskCreateProjectPicker,
 	type TaskCreateProjectPickerProps,
@@ -75,9 +73,7 @@ export function TaskCreateDialog({
 	onPiOptionsChange,
 	claudeOptions,
 	onClaudeOptionsChange,
-	onCreate,
 	onCreateAndStart,
-	onCreateMultiple,
 	onCreateStartAndOpen,
 	useWorktree,
 	folderOnly = false,
@@ -118,9 +114,7 @@ export function TaskCreateDialog({
 	onPiOptionsChange?: (value: RuntimePiOptions | undefined) => void;
 	claudeOptions?: RuntimeClaudeOptions;
 	onClaudeOptionsChange?: (value: RuntimeClaudeOptions | undefined) => void;
-	onCreate: SingleTaskCreateAction;
 	onCreateAndStart?: SingleTaskCreateAction;
-	onCreateMultiple: (prompts: string[], options?: { keepDialogOpen?: boolean }) => string[] | Promise<string[]>;
 	onCreateStartAndOpen?: SingleTaskCreateAction;
 	useWorktree: boolean;
 	folderOnly?: boolean;
@@ -149,7 +143,8 @@ export function TaskCreateDialog({
 	const classic = useClassicStyle();
 	const groupClass = classic ? CLASSIC_GROUP : "kb-task-options grid min-w-0 shrink-0 gap-x-2 gap-y-2";
 	const headingClass = classic ? "kb-meta-text text-[11.5px] font-medium uppercase tracking-[0.04em]" : "sr-only";
-	const canSubmit = !submissionDisabled && !submitting && !((useWorktree || requireExplicitBaseRef) && !branchRef);
+	const canStart =
+		!!prompt.trim() && !submissionDisabled && !submitting && !((useWorktree || requireExplicitBaseRef) && !branchRef);
 	const useWorktreeId = useId();
 	const baseRefId = useId();
 	const agentHeadingId = useId();
@@ -170,42 +165,25 @@ export function TaskCreateDialog({
 	);
 	const [dropdownPortalContainer, setDropdownPortalContainer] = useState<HTMLDivElement | null>(null);
 	const {
-		mode,
 		createMore,
 		setCreateMore,
 		composerResetKey,
-		taskPrompts,
-		setTaskPrompts,
-		detectedItems,
-		validTaskCount,
-		dialogTitle,
-		taskCountLabel,
 		primaryStartAction,
 		primaryStartLabel,
 		primaryStartIncludesShift,
 		secondaryStartAction,
 		secondaryStartLabel,
 		secondaryStartIncludesShift,
-		handleSplitIntoTasks,
-		handleBackToSingle,
-		handleCreateSingle,
 		handleRunSingleStartAction,
-		handleCreateAll,
 	} = useTaskCreateDialog({
 		open,
-		prompt,
 		onPromptChange,
 		onImagesChange,
-		onCreate,
 		onCreateAndStart,
-		onCreateMultiple,
 		onCreateStartAndOpen,
-		canSubmit,
+		canSubmit: canStart,
 	});
-	const canCreateSingle = canSubmit && !!prompt.trim();
-	const canCreateAll = canSubmit && validTaskCount > 0;
-	const pendingLabel = mode === "single" ? "Creating task…" : "Creating tasks…";
-	const projectStatus = projectPicker?.status ?? (submitting ? pendingLabel : null);
+	const projectStatus = projectPicker?.status ?? (submitting ? "Creating task…" : null);
 
 	return (
 		<Dialog
@@ -233,7 +211,7 @@ export function TaskCreateDialog({
 			<fieldset disabled={submitting} className="contents">
 				<div className="flex min-h-0 min-w-0 flex-auto flex-col">
 					<DialogHeader
-						title={dialogTitle}
+						title="New task"
 						icon={<PencilLine size={14} />}
 						variant={classic ? "divided" : "plain"}
 						className={classic ? undefined : "px-3 pt-4 sm:px-[18px]"}
@@ -267,59 +245,38 @@ export function TaskCreateDialog({
 							classic ? "gap-3 pt-4 pb-1.5" : "@container/task-create gap-4 pt-2 pb-4",
 						)}
 					>
-						{mode === "single" ? (
-							<div className="flex flex-auto flex-col min-[1000px]:basis-[290px]">
-								<TaskPromptComposer
-									key={composerResetKey}
-									value={prompt}
-									onValueChange={onPromptChange}
-									images={images}
-									onImagesChange={handleComposerImagesChange}
-									disabled={submitting}
-									enabled={!submitting}
-									onSubmit={handleCreateSingle}
-									onSubmitAndStart={() => handleRunSingleStartAction("start")}
-									placeholder="Describe the task..."
-									autoFocus
-									fillHeight
-									projectId={projectId}
-									toolbarContent={
-										<div className="kb-meta-text flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-											<p className="m-0 min-w-0">
-												<span className="whitespace-nowrap">
-													<Kbd className={COMPOSER_KEY_CLASS}>@</Kbd> mention a file
-												</span>
-												{" · "}
-												<span className="whitespace-nowrap">
-													<Kbd className={COMPOSER_KEY_CLASS}>
-														{isMacPlatform ? "⌘V" : pasteShortcutLabel}
-													</Kbd>{" "}
-													paste images
-												</span>
-												{" · paste a list to create several tasks"}
-											</p>
-											{detectedItems.length >= 2 ? (
-												<Button
-													variant="ghost"
-													size="sm"
-													icon={<List size={14} />}
-													onClick={handleSplitIntoTasks}
-												>
-													Split into {detectedItems.length} tasks
-												</Button>
-											) : null}
-										</div>
-									}
-								/>
-							</div>
-						) : (
-							<TaskCreateMultiList
-								taskPrompts={taskPrompts}
-								onTaskPromptsChange={setTaskPrompts}
-								onBackToSingle={handleBackToSingle}
-								onCreateAll={handleCreateAll}
+						<div className="flex flex-auto flex-col min-[1000px]:basis-[290px]">
+							<TaskPromptComposer
+								key={composerResetKey}
+								value={prompt}
+								onValueChange={onPromptChange}
+								images={images}
+								onImagesChange={handleComposerImagesChange}
+								disabled={submitting}
+								enabled={!submitting}
+								onSubmit={() => handleRunSingleStartAction("start")}
+								placeholder="Describe the task..."
+								autoFocus
+								fillHeight
+								projectId={projectId}
+								toolbarContent={
+									<div className="kb-meta-text flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+										<p className="m-0 min-w-0">
+											<span className="whitespace-nowrap">
+												<Kbd className={COMPOSER_KEY_CLASS}>@</Kbd> mention a file
+											</span>
+											{" · "}
+											<span className="whitespace-nowrap">
+												<Kbd className={COMPOSER_KEY_CLASS}>
+													{isMacPlatform ? "⌘V" : pasteShortcutLabel}
+												</Kbd>{" "}
+												paste images
+											</span>
+										</p>
+									</div>
+								}
 							/>
-						)}
+						</div>
 
 						<section
 							aria-labelledby={agentHeadingId}
@@ -498,82 +455,60 @@ export function TaskCreateDialog({
 							</RadixSwitch.Root>
 							<span>Create more</span>
 						</label>
-						{mode === "single" ? (
-							<>
-								<Button size="dialog" onClick={handleCreateSingle} disabled={!canCreateSingle}>
-									<span className="inline-flex items-center">
-										Create
-										<ButtonShortcut includeAlt />
-									</span>
-								</Button>
-								{onCreateAndStart ? (
-									<DropdownMenu.Root modal={false}>
-										<div className="inline-flex items-center">
+						{onCreateAndStart ? (
+							<DropdownMenu.Root modal={false}>
+								<div className="inline-flex items-center">
+									<Button
+										variant="primary"
+										size="dialog"
+										icon={<Play size={13} />}
+										onClick={() => handleRunSingleStartAction(primaryStartAction)}
+										disabled={!canStart}
+										className={cn("h-[30px]", onCreateStartAndOpen && "rounded-r-none")}
+									>
+										<span className="inline-flex items-center">
+											{primaryStartLabel}
+											<ButtonShortcut includeShift={primaryStartIncludesShift} />
+										</span>
+									</Button>
+									{onCreateStartAndOpen ? (
+										<DropdownMenu.Trigger asChild>
 											<Button
 												variant="primary"
 												size="dialog"
-												icon={<Play size={13} />}
-												onClick={() => handleRunSingleStartAction(primaryStartAction)}
-												disabled={!canCreateSingle}
-												className={cn("h-[30px]", onCreateStartAndOpen && "rounded-r-none")}
-											>
-												<span className="inline-flex items-center">
-													{primaryStartLabel}
-													<ButtonShortcut includeShift={primaryStartIncludesShift} />
-												</span>
-											</Button>
-											{onCreateStartAndOpen ? (
-												<DropdownMenu.Trigger asChild>
-													<Button
-														variant="primary"
-														size="dialog"
-														disabled={!canCreateSingle}
-														className="h-[30px] w-7 rounded-l-none border-l border-accent-foreground/40! px-0 text-accent-foreground"
-														aria-label="More start options"
-														title="More start options"
-														icon={<ChevronDown size={14} strokeWidth={2.25} aria-hidden />}
-													/>
-												</DropdownMenu.Trigger>
-											) : null}
-										</div>
-										<DropdownMenu.Portal container={dropdownPortalContainer}>
-											<DropdownMenu.Content
-												side="bottom"
-												align="end"
-												sideOffset={4}
-												className="z-50 rounded-md border border-border-bright bg-surface-1 p-1 shadow-lg"
-												onCloseAutoFocus={(event) => event.preventDefault()}
-											>
-												<DropdownMenu.Item
-													disabled={!canCreateSingle}
-													className="flex items-center justify-between gap-2 rounded-sm px-2 py-1 text-[12px] text-text-primary cursor-pointer outline-none data-[highlighted]:bg-surface-3 whitespace-nowrap"
-													onSelect={() => handleRunSingleStartAction(secondaryStartAction)}
-												>
-													{secondaryStartLabel}
-													<span
-														className="inline-flex items-center gap-0.5 text-text-tertiary"
-														aria-hidden
-													>
-														<Command size={10} />
-														{secondaryStartIncludesShift ? <ArrowBigUp size={10} /> : null}
-														<CornerDownLeft size={10} />
-													</span>
-												</DropdownMenu.Item>
-											</DropdownMenu.Content>
-										</DropdownMenu.Portal>
-									</DropdownMenu.Root>
-								) : null}
-							</>
-						) : (
-							<>
-								<Button size="dialog" onClick={handleCreateAll} disabled={!canCreateAll}>
-									<span className="inline-flex items-center">
-										Create {validTaskCount} {taskCountLabel}
-										<ButtonShortcut />
-									</span>
-								</Button>
-							</>
-						)}
+												disabled={!canStart}
+												className="h-[30px] w-7 rounded-l-none border-l border-accent-foreground/40! px-0 text-accent-foreground"
+												aria-label="More start options"
+												title="More start options"
+												icon={<ChevronDown size={14} strokeWidth={2.25} aria-hidden />}
+											/>
+										</DropdownMenu.Trigger>
+									) : null}
+								</div>
+								<DropdownMenu.Portal container={dropdownPortalContainer}>
+									<DropdownMenu.Content
+										side="bottom"
+										align="end"
+										sideOffset={4}
+										className="z-50 rounded-md border border-border-bright bg-surface-1 p-1 shadow-lg"
+										onCloseAutoFocus={(event) => event.preventDefault()}
+									>
+										<DropdownMenu.Item
+											disabled={!canStart}
+											className="flex items-center justify-between gap-2 rounded-sm px-2 py-1 text-[12px] text-text-primary cursor-pointer outline-none data-[highlighted]:bg-surface-3 whitespace-nowrap"
+											onSelect={() => handleRunSingleStartAction(secondaryStartAction)}
+										>
+											{secondaryStartLabel}
+											<span className="inline-flex items-center gap-0.5 text-text-tertiary" aria-hidden>
+												<Command size={10} />
+												{secondaryStartIncludesShift ? <ArrowBigUp size={10} /> : null}
+												<CornerDownLeft size={10} />
+											</span>
+										</DropdownMenu.Item>
+									</DropdownMenu.Content>
+								</DropdownMenu.Portal>
+							</DropdownMenu.Root>
+						) : null}
 					</DialogFooter>
 				</div>
 			</fieldset>

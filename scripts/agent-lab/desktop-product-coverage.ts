@@ -12,6 +12,7 @@ import { type DesktopLabDriver, withDesktopDeadline } from "./desktop-driver";
 import { projectDesktopFakeReadiness } from "./desktop-fake-readiness";
 import { assertDesktopFakeExactRecovery, assertDesktopFakeInvocationOwnership } from "./desktop-fake-recovery";
 import { listDesktopProcesses, sameDesktopProcess } from "./desktop-processes";
+import { LAB_REVIEW_TASK_ID } from "./desktop-review-fixture";
 import { readDesktopTaskSession } from "./desktop-session-evidence";
 import { openDesktopSettings } from "./desktop-settings";
 import { desktopTaskCardStatus } from "./desktop-task-card-status";
@@ -200,29 +201,19 @@ async function exerciseDesktopHostCoverage(page: Page, driver: DesktopLabDriver)
 	await page.getByRole("button", { name: "Board", exact: true }).click();
 }
 
-async function createSavedReviewTask(page: Page, promptText: string, selectCodex = false) {
-	const board = page.locator("section.kb-board");
-	await board.waitFor({ state: "visible" });
-	await page.getByRole("button", { name: "Create task", exact: true }).first().click();
-	const dialog = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "New task" }) });
-	await dialog.getByPlaceholder("Describe the task").fill(promptText);
-	if (selectCodex) {
-		await dialog.getByRole("button", { name: "Task harness", exact: true }).click();
-		await page.getByRole("menuitem", { name: /Codex/ }).click();
-	}
-	await dialog.getByRole("button", { name: /^Create\b/ }).click();
-	await dialog.waitFor({ state: "hidden" });
-	const card = board.locator('section[data-column-id="review"] [data-task-id]').filter({ hasText: promptText });
+async function findSeededReviewTask(page: Page, promptText: string) {
+	const taskId = LAB_REVIEW_TASK_ID;
+	const card = page
+		.locator(`section.kb-board section[data-column-id="review"] [data-task-id="${taskId}"]`)
+		.filter({ hasText: promptText });
 	await card.waitFor({ state: "visible" });
-	const taskId = await card.getAttribute("data-task-id");
-	if (!taskId) throw new Error("Saved task has no stable identity.");
 	return { card, taskId };
 }
 
 async function openSavedReviewDetail(
 	page: Page,
 	driver: DesktopLabDriver,
-	task: Awaited<ReturnType<typeof createSavedReviewTask>>,
+	task: Awaited<ReturnType<typeof findSeededReviewTask>>,
 ) {
 	await task.card.press("Enter");
 	await waitFor(async () => new URL(page.url()).searchParams.get("task") === task.taskId, "saved Review task detail");
@@ -258,7 +249,7 @@ export async function exerciseDesktopProductCoverage(page: Page, driver: Desktop
 	await exerciseDesktopHostCoverage(page, driver);
 
 	const promptText = `saved-review-${driver.fixture.manifest.runId}`;
-	const task = await createSavedReviewTask(page, promptText);
+	const task = await findSeededReviewTask(page, promptText);
 	const { card, taskId } = task;
 	// The card footer only accepts pointer input after hover reveals its actions.
 	await card.hover({ position: { x: 4, y: 4 } });
@@ -362,7 +353,7 @@ export async function exerciseDesktopProductCoverage(page: Page, driver: Desktop
 /** A narrow hidden run: Restore stays stopped without a chat and reopens an exact saved chat. */
 export async function exerciseDesktopReviewTask(page: Page, driver: DesktopLabDriver): Promise<void> {
 	const promptText = `saved-review-${driver.fixture.manifest.runId}`;
-	const task = await createSavedReviewTask(page, promptText, true);
+	const task = await findSeededReviewTask(page, promptText);
 	const { taskId } = task;
 	const projectId = decodeURIComponent(new URL(page.url()).pathname.split("/").filter(Boolean)[0] ?? "");
 	if (!projectId) throw new Error("Review task coverage requires an open project.");

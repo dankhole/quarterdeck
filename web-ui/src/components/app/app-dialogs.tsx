@@ -71,8 +71,6 @@ export function AppDialogs({ savePromptShortcuts, onOpenCreatedTask }: AppDialog
 		isGeneratingBranchName,
 		newTaskBranchRef,
 		setNewTaskBranchRef,
-		handleCreateTask,
-		handleCreateTasks,
 	} = taskEditor;
 
 	return (
@@ -140,10 +138,8 @@ export function AppDialogs({ savePromptShortcuts, onOpenCreatedTask }: AppDialog
 						onClaudeOptionsChange={setNewTaskClaudeOptions}
 						agentId={newTaskAgentId}
 						onAgentIdChange={setNewTaskAgentId}
-						onCreate={handleCreateTask}
 						onCreateAndStart={interactions.handleCreateAndStartTask}
 						onCreateStartAndOpen={interactions.handleCreateStartAndOpenTask}
-						onCreateMultiple={handleCreateTasks}
 						folderOnly={projectGit?.folderOnly}
 						useWorktree={newTaskUseWorktree}
 						onUseWorktreeChange={setNewTaskUseWorktree}

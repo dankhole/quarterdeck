@@ -69,7 +69,7 @@ export function WorkItemControlDialog({
 							{templates.map((template) => (
 								<option key={template.id} value={template.id}>
 									{template.name}
-									{template.openEditor ? "" : template.startAgent ? " (create and start)" : " (create now)"}
+									{template.startDirectly ? " (one-click start when safe)" : ""}
 								</option>
 							))}
 							<option value="">No template</option>

@@ -30,7 +30,7 @@ If a contract is missing something, add an **optional** field or a new exported 
 - **Credentials.** OS credential store via `src/integrations/credential-store.ts`, resource `Quarterdeck Work`, account `<profileId>:<slot>`. Write-only over the API.
 - **HTTP.** Reuse `src/integrations/http-client.ts` behaviors (timeouts, size limits, no cross-host redirects, no credential logging) behind `WorkHttpClient`.
 - **Updates to the browser.** Polling via React Query (`work.getState` every 30 s for the badge; `work.listItems`/`work.getItem` every 10 s while the Work view is visible, plus invalidation after mutations). No WebSocket protocol changes. No `QUARTERDECK_RUNTIME_PROTOCOL_VERSION` bump (new procedures are optional additions; the browser must treat a missing `work` router as "Work unavailable").
-- **Task handoff.** Runtime builds a `WorkTaskDraft` (`work.buildTaskDraft`). The browser creates the task through the existing task-creation path (prefilled `TaskCreateDialog`, or direct submit for one-click templates), sets the task's PR/Jira links through the existing `set_task_links` path, optionally starts the agent through the existing lifecycle path, then calls `work.linkTask`. Work never writes board state.
+- **Task handoff.** Runtime builds a `WorkTaskDraft` (`work.buildTaskDraft`). The browser submits the task after explicit review in `TaskCreateDialog` or directly for eligible one-click templates. It stages the task and its PR/Jira links in one board-command batch, calls `work.linkTask`, then starts the agent through the existing lifecycle path. Work never writes board state directly.
 - **Agent settings.** `WorkAgentSettings` reuses task launch option shapes (`claudeOptions.effort`, `codexOptions.reasoningEffort`, `piOptions.thinkingLevel`).
 - **Organization-neutral.** No company hostnames, channel IDs, usernames, or repo names in code, defaults, docs, or fixtures. Fixtures use `example.com`, `ACME`, `alice`, `bob`.
 
@@ -173,7 +173,7 @@ Owns `web-ui/src/components/work/**`, `web-ui/src/hooks/work/**`, and Work-only 
 - Work main view: profile switcher, tabs (Needs you, Messages, Pull requests, Jira, Waiting; Hidden and Done reachable), list-detail with draggable divider, source health in place, cost and cap status, refresh.
 - Item detail in spec order: what/why, source content rendered safely (no HTML), AI notes with out-of-date labels, proposed actions with edit + **Review and approve** confirmation showing exact payload preview, linked tasks, controls (Start task with template picker, Link to task, Ask a follow-up, Snooze, Done, Mute…, Not useful/Should have shown).
 - Jira tab as board columns mirroring statuses with Start task.
-- Start task: prefilled `TaskCreateDialog` or one-click; set links; optional start; `linkTask`.
+- Start task: prefilled `TaskCreateDialog` or eligible one-click start; stage task and PR/Jira links, call `linkTask`, then start.
 - Keyboard triage (j/k, e done, s snooze, t start task, o open source), search, daily summary view, action history view.
 - Badge on the Work toolbar entry with needs-you count; optional desktop notification for configured kinds via existing notification seams.
 - Hidden entirely when `workEnabled` is false or the runtime lacks the `work` router.

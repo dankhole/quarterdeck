@@ -220,7 +220,7 @@ Start task uses templates. A template defines:
 - Isolated worktree or shared checkout.
 - Prompt template with fields from the item (title, description, link, AI notes, review findings).
 - Agent, model, and thinking level.
-- Whether to start the agent immediately or leave the task ready to start.
+- Whether to allow a one-click start when review is not required.
 
 Examples:
 
@@ -229,7 +229,7 @@ Examples:
 - **My PR → Fix:** checks out your branch, includes failing checks and unanswered comments.
 - **Message → Task:** fills the prompt from the thread and its summary; asks for the project if routing cannot tell.
 
-The task editor opens prefilled by default so you can adjust before saving. A template can skip the editor for true one-click starts.
+The task editor opens prefilled by default so you can review the prompt before launching. A template can skip the editor for eligible one-click starts, but prompts containing untrusted content always require review.
 
 ## Sources
 
@@ -349,7 +349,7 @@ Review worktree rules:
 | **1. Foundation** | Work area behind the setting, profiles, item store, item states, source health, task linking | Turning Work off removes every visible trace and all background activity; items survive restart; Start task and Link to task work with a synthetic source |
 | **2. Pull request queues** | Tracked repositories, queues, blockers, threads, Start task templates for PRs; no AI | Queues are correct against fixture data; incomplete scans are labeled; a PR item becomes a linked task with its PR link set |
 | **3. AI suggestions and first-pass reviews** | Suggestion runner, per-feature AI settings, AI notes, Ask a follow-up, diff-only automatic reviews, caps, cost display | Reviews are tied to a commit and go out of date correctly; caps stop automatic runs; no run has write access or credentials |
-| **4. Jira** | Board and filter views, Start task templates per project or issue type | One-click Investigate creates a branch, worktree, linked task, and optional agent start |
+| **4. Jira** | Board and filter views, Start task templates per project or issue type | Investigate previews the issue prompt, then creates a branch, worktree, linked task, and starts the agent |
 | **5. Actions** | Proposal, approval, executors, action history, practice mode; PR comments first, then Jira | Nothing executes without approval of the exact payload; unclear outcomes never retry automatically |
 | **6. Slack and Waiting** | Slack reading, channel groups, triage, reply drafts, Waiting items and nudges | Blocked on the Slack access decision |
 | **7. Depth** | Review worktrees, reviewer suggestions and pings, cross-source grouping, notifications, daily summary, profile templates, more sources | Each feature lands behind its own setting |
