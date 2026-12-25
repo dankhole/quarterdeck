@@ -131,8 +131,18 @@ export async function setDesktopTreeWritable(path: string, writable: boolean): P
 /** Copy into inherited private ACLs; Windows CopyFile can clone the source's broader DACL. */
 export async function copyDesktopTreePrivate(source: string, destination: string): Promise<void> {
 	await ensurePrivateDirectory(destination);
-	let entries = 0,
-		bytes = 0;
+	let entries = 0;
+	let bytes = 0;
+	// Overlap small-file copies without opening streams for the whole app tree.
+	const pending: Promise<void>[] = [];
+	const batchSize = 16;
+
+	async function flushCopies(): Promise<void> {
+		for (const result of await Promise.allSettled(pending.splice(0))) {
+			if (result.status === "rejected") throw result.reason;
+		}
+	}
+
 	async function copy(from: string, to: string): Promise<void> {
 		for (const entry of await readdir(from, { withFileTypes: true })) {
 			if (++entries > 60000)
@@ -152,10 +162,14 @@ export async function copyDesktopTreePrivate(source: string, destination: string
 				bytes += info.size;
 				if (bytes > 3 * 1024 * 1024 * 1024)
 					throw new DesktopInstallationError("invalid_artifact", "The source app grew beyond the allowed size.");
-				await pipeline(
+				const transfer = pipeline(
 					physicalFs.createReadStream(path),
 					physicalFs.createWriteStream(output, { flags: "wx", mode: 0o600 }),
 				);
+				// Traversal may still be checking the next entry when a transfer fails.
+				void transfer.catch(() => undefined);
+				pending.push(transfer);
+				if (pending.length === batchSize) await flushCopies();
 			} else
 				throw new DesktopInstallationError(
 					"invalid_artifact",
@@ -163,5 +177,11 @@ export async function copyDesktopTreePrivate(source: string, destination: string
 				);
 		}
 	}
-	await copy(source, destination);
+	try {
+		await copy(source, destination);
+		await flushCopies();
+	} finally {
+		// The caller can remove the stage on failure; never leave writes running.
+		await Promise.allSettled(pending);
+	}
 }
