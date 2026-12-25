@@ -94,7 +94,9 @@ Use a disposable project and harmless existing task for the first check. From an
 
 ### Fresh-agent working instructions
 
-Read `AGENTS.md`, this handoff and [Mobile design principles](#mobile-design-principles) first. Verify the worktree and merge state before acting; briefly summarize the current state and next action. Keep token use low: read targeted files, respond concisely, and do not repeat investigation already recorded here. Use Astra for important planning, architecture, or hard debugging; Sol for most coding, substantive fixes, and reviews; and Terra for routine investigation, testing, documentation, and straightforward changes. Delegate independent work in parallel when useful, with narrow scopes.
+Read `AGENTS.md`, this handoff and [Mobile design principles](#mobile-design-principles) first. Verify the branch and working tree before acting. Keep token use low: read targeted files, respond concisely, and do not repeat investigation already recorded here.
+
+**Use the cheapest model that can do the job reliably.** Default to Terra for routine implementation, test runs, screenshot reviews, documentation and authorized deployments. Use Sol for complex implementation, debugging or review; use higher reasoning or Astra only when the work warrants it or the user requests it. Give delegated work narrow scopes and verify the results.
 
 **Local source of truth:** Continue from local `feature/mobile-companion`. The squash on top of `fd7bad9b` includes the mobile changes and the contents of local `main` through `17cdfa7b`, not a second parent. Check `git status -sb` and the branch tip before starting; do not assume a remote checkout has the squash.
 
