@@ -15,7 +15,7 @@ export const mobileThreadStylesCss = `
   letter-spacing:-.02em; font-weight:680;
 }
 #task-detail .header-label { min-width:0 }
-.task-meta { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:baseline; column-gap:5px; margin-top:3px; font-size:12px; line-height:1.3; white-space:nowrap }
+.task-meta { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; column-gap:5px; margin-top:3px; font-size:12px; line-height:1.3; white-space:nowrap }
 #task-detail-project { min-width:0; overflow:hidden; color:var(--phone-muted) }
 #task-detail-state { white-space:nowrap }
 #task-detail-state { color:var(--phone-muted) }

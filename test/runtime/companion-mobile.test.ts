@@ -705,6 +705,16 @@ describe("mobile companion phone UI", () => {
 		);
 	});
 
+	it("vertically centers the truncating project identity with status in the thread header", () => {
+		expect(mobileCss).toMatch(
+			/\.task-meta\s*\{[^}]*grid-template-columns:minmax\(0,1fr\) auto; align-items:center[^}]*white-space:nowrap/,
+		);
+		expect(mobileCss).toMatch(/#task-detail-project\s*\{[^}]*min-width:0; overflow:hidden/);
+		expect(mobileCss).toMatch(
+			/@media \(min-width:520px\)\s*\{\s*\.task-meta:has\(#working-indicator:not\(\[hidden\]\)\)\s*\{[^}]*grid-template-columns:minmax\(0,1fr\) auto auto/,
+		);
+	});
+
 	it("uses tinted Dock with the glyph group centered in its 34px painted channel", () => {
 		expect(mobileCss).toMatch(/\.phone-task-title\s*\{[^}]*font-weight:400/);
 		expect(mobileCss).toMatch(
