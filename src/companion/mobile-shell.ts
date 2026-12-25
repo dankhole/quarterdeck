@@ -1,4 +1,3 @@
-import { phoneCardStyleCss, phoneCardStyleHtml } from "./mobile-card-preference.js";
 import { mobileIconNotices } from "./mobile-icon-notices.js";
 import { mobileLaunchFormHtml, mobileLaunchSummaryHtml } from "./mobile-launch-view.js";
 import { mobileProjectIcon } from "./mobile-project-icon.js";
@@ -48,7 +47,6 @@ ${mobileIconNotices}
   <h2 id="inbox-title" class="sr-only">Project tasks</h2>
   <ul id="conversation-list" class="phone-task-list" aria-labelledby="inbox-title"></ul><p id="inbox-empty" role="status"></p>
   ${mobileTrashButtonHtml}
-  ${phoneCardStyleHtml}
 </div>
 <section id="task-detail" hidden aria-labelledby="task-detail-title"><header class="relay-header"><button id="close-task" type="button" aria-label="Back to tasks">${back}</button>
   <div class="header-label">
@@ -93,5 +91,4 @@ dialog { padding:0 }
 dialog::backdrop { background:#05070bd9 }
 dialog form { display:grid }
 ${mobileStylesCss}
-${mobileToolbarStylesCss}
-${phoneCardStyleCss}`;
+${mobileToolbarStylesCss}`;

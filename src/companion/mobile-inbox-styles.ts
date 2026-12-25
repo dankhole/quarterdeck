@@ -26,10 +26,8 @@ export const mobileInboxStylesCss = `
 #conversation-list .conversation-section-count {
   color:var(--phone-muted); font-size:12px; font-variant-numeric:tabular-nums;
 }
-.conversation-row { --phone-task-icon-size:14px; --phone-task-icon-gap:4px; width:100% }
-.phone-task-title-row {
-  display:grid; grid-template-columns:minmax(0,1fr) var(--phone-task-icon-size); column-gap:var(--phone-task-icon-gap);
-}
+.conversation-row { --phone-task-icon-size:14px; width:100% }
+.phone-task-title-row { display:block }
 .phone-task-meta .phone-project-badge {
   flex:0 0 auto; gap:4px; max-width:22ch; padding:2px 0; border:0; background:transparent; font-size:12px;
 }
@@ -38,14 +36,11 @@ export const mobileInboxStylesCss = `
   width:14px; height:14px; color:color-mix(in srgb,var(--phone-task-tint,var(--phone-muted)) 68%,#e0e8ef);
 }
 .conversation-project-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-/* Keep the status centered on the first title line. The second icon must not grow the title group. */
+/* Center the glyph group in the full painted channel, independent of title and metadata height. */
 .phone-task-title-icons {
-  align-self:start; display:grid; grid-auto-rows:var(--phone-task-icon-size); row-gap:4px;
-  line-height:1.4; height:1lh; padding-block-start:calc((1lh - var(--phone-task-icon-size)) / 2);
-}
-/* Only a stacked FileDiff can reach the metadata row when the title occupies one line. */
-.phone-task-title-row:has(.phone-task-uncommitted) + .phone-task-meta {
-  padding-inline-end:calc(var(--phone-task-icon-size) + var(--phone-task-icon-gap));
+  position:absolute; top:50%; right:-1px; transform:translateY(-50%);
+  display:grid; justify-items:center; grid-auto-rows:var(--phone-task-icon-size); row-gap:6px;
+  width:var(--phone-task-dock-width); line-height:1;
 }
 .phone-task-title-icons svg { display:block }
 .phone-task-uncommitted { color:color-mix(in srgb, #f85149 34%, var(--phone-text)) }

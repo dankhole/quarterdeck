@@ -1,5 +1,4 @@
 import type { RuntimeTaskIndicatorKind } from "../core/api/task-indicators.js";
-import { buildPhoneCardPreferenceJs } from "./mobile-card-preference.js";
 import { buildMobileLaunchViewJs } from "./mobile-launch-view.js";
 import { mobileProjectIcon } from "./mobile-project-icon.js";
 import { buildMobileTaskCardColorJs } from "./mobile-task-card-color.js";
@@ -33,7 +32,6 @@ export function buildMobileUiJs(): string {
   ${buildMobileThreadViewJs()}
   const ui = (() => {
     const byId = id => document.getElementById(id);
-    ${buildPhoneCardPreferenceJs()}
     const projectSelect = byId('project-select');
     const createProject = byId('new-task-project');
     const taskActions = byId('task-actions-dialog');
@@ -360,7 +358,6 @@ export function buildMobileUiJs(): string {
       activityView.hidden = inThread || !activitySupported || homeScreen !== 'activity';
       board.hidden = inThread || (!currentSnapshot && !!currentProject) || (activitySupported && homeScreen !== 'project');
       inboxHeader.hidden = inThread;
-      placePhoneCardStyleControl(!activityView.hidden ? activityView : !board.hidden ? board : null);
       showActivity.setAttribute('aria-current', homeScreen === 'activity' ? 'page' : 'false');
       showProject.setAttribute('aria-current', homeScreen === 'project' ? 'page' : 'false');
     }
