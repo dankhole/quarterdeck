@@ -120,7 +120,7 @@ describe("TerminalSessionManager interrupt recovery", () => {
 		vi.useRealTimers();
 	});
 
-	it.each(["claude", "codex", "pi"] as const)(
+	it.each(["claude", "codex"] as const)(
 		"keeps %s local cancellation durable across schema/disk hydration and API replay",
 		async (agentId) => {
 			setupMockPtySpawn();
@@ -160,15 +160,11 @@ describe("TerminalSessionManager interrupt recovery", () => {
 						hookEventName: name,
 						...(agentId === "claude" ? { promptId: "prompt" } : { turnId: "turn" }),
 						...(name === "PermissionRequest" ? { toolName: "Bash" } : {}),
-						...(name === "Stop" || name === "AgentSettled"
-							? { finalMessage: "Current provider completion" }
-							: {}),
+						...(name === "Stop" ? { finalMessage: "Current provider completion" } : {}),
 					},
 					delivery: { id: nextId(), occurredAt: Date.now() },
 				});
-				await apiFor(manager).ingest(
-					request(agentId === "pi" ? "AgentStart" : "UserPromptSubmit", "to_in_progress"),
-				);
+				await apiFor(manager).ingest(request("UserPromptSubmit", "to_in_progress"));
 				vi.advanceTimersByTime(100);
 				manager.writeInput("task-1", Buffer.from([0x03]));
 				const persisted = runtimeTaskSessionSummarySchema.parse(manager.store.getSummary("task-1"));
@@ -191,7 +187,7 @@ describe("TerminalSessionManager interrupt recovery", () => {
 				expect(recovered.store.getSummary("task-1")).toEqual(beforeReplay);
 				expect(recovered.store.getSummary("task-1")?.outstandingInteraction).toBeNull();
 				vi.advanceTimersByTime(1);
-				await apiFor(recovered).ingest(request(agentId === "pi" ? "AgentSettled" : "Stop", "to_review"));
+				await apiFor(recovered).ingest(request("Stop", "to_review"));
 				expect(recovered.store.getSummary("task-1")).toMatchObject({
 					state: "awaiting_review",
 					reviewReason: "hook",
@@ -213,9 +209,7 @@ describe("TerminalSessionManager interrupt recovery", () => {
 				await apiFor(recovered).ingest(delayedPermission);
 				expect(recovered.store.getSummary("task-1")?.outstandingInteraction).toBeNull();
 				vi.advanceTimersByTime(1);
-				await apiFor(recovered).ingest(
-					request(agentId === "pi" ? "AgentStart" : "UserPromptSubmit", "to_in_progress", replacementId),
-				);
+				await apiFor(recovered).ingest(request("UserPromptSubmit", "to_in_progress", replacementId));
 				expect(recovered.store.getSummary("task-1")?.state).toBe("running");
 			} finally {
 				await temp.cleanupAsync();
@@ -223,7 +217,7 @@ describe("TerminalSessionManager interrupt recovery", () => {
 		},
 	);
 
-	it.each(["claude", "codex", "pi"] as const)(
+	it.each(["claude", "codex"] as const)(
 		"keeps the first current %s terminal completion admissible after local Ctrl-C",
 		async (agentId) => {
 			setupMockPtySpawn();
@@ -254,14 +248,7 @@ describe("TerminalSessionManager interrupt recovery", () => {
 						sessionInstanceId,
 						sessionId: "main-session",
 						...(agentId === "claude" ? { promptId: "prompt" } : { turnId: "turn" }),
-						hookEventName:
-							agentId === "pi"
-								? completion
-									? "AgentSettled"
-									: "AgentStart"
-								: completion
-									? "Stop"
-									: "UserPromptSubmit",
+						hookEventName: completion ? "Stop" : "UserPromptSubmit",
 						...(completion ? { finalMessage: "Provider-owned completion" } : {}),
 					},
 					delivery: { id: `00000000-0000-4000-8000-00000000000${completion ? "2" : "1"}`, occurredAt: Date.now() },
@@ -277,6 +264,53 @@ describe("TerminalSessionManager interrupt recovery", () => {
 				completedResponses: [{ text: "Provider-owned completion" }],
 			});
 			expect(manager.getDiagnosticSnapshot().sessions[0]?.suppressAutoRestartOnExit).toBe(false);
+		},
+	);
+
+	it.each(["AgentSettled", "Interrupt"] as const)(
+		"keeps Pi running through local input until its native %s hook",
+		async (hookEventName) => {
+			const spawned = setupMockPtySpawn();
+			const manager = new TerminalSessionManager(new InMemorySessionSummaryStore());
+			await manager.startTaskSession({
+				taskId: "task-1",
+				agentId: "pi",
+				binary: "pi",
+				args: [],
+				cwd: "/tmp/task-1",
+				prompt: "Synthetic task",
+			});
+			const metadata = { sessionId: "main-session", turnId: "turn" };
+			const running = applyCurrentProviderHook(manager, "to_in_progress", {
+				hookEventName: "AgentStart",
+				metadata,
+			})?.summary;
+			expect(running).toMatchObject({ state: "running", nativeWorkEvidence: { provider: "pi" } });
+
+			const clear = Buffer.from([0x03]);
+			vi.advanceTimersByTime(100);
+			manager.writeInput("task-1", clear);
+			expect(spawned[0]?.write).toHaveBeenLastCalledWith(clear);
+			expect(manager.store.getSummary("task-1")).toMatchObject({
+				state: "running",
+				nativeWorkEvidence: running?.nativeWorkEvidence,
+			});
+			expect(manager.store.getSummary("task-1")?.localForegroundInterrupt ?? null).toBeNull();
+			expect(manager.getDiagnosticSnapshot().sessions[0]?.suppressAutoRestartOnExit).toBe(false);
+
+			if (hookEventName === "Interrupt") {
+				const escapeKey = Buffer.from([0x1b]);
+				manager.writeInput("task-1", escapeKey);
+				expect(spawned[0]?.write).toHaveBeenLastCalledWith(escapeKey);
+				expect(manager.store.getSummary("task-1")?.state).toBe("running");
+			}
+			vi.advanceTimersByTime(5_001);
+			expect(manager.store.getSummary("task-1")?.state).toBe("running");
+			const result = applyCurrentProviderHook(manager, "to_review", { hookEventName, metadata });
+			expect(result?.summary).toMatchObject({
+				state: "awaiting_review",
+				reviewReason: hookEventName === "Interrupt" ? "interrupted" : "hook",
+			});
 		},
 	);
 
