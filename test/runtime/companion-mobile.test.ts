@@ -315,8 +315,9 @@ describe("mobile Activity home", () => {
 		preview: task.preview,
 	});
 
-	it("shows read-only workspace metadata beside project and state, with full accessible labels", async () => {
+	it("keeps project and workspace metadata in one row with full accessible labels", async () => {
 		const branch = `feature/${"long-".repeat(28)}<img src=x>`;
+		const longProject = { ...other, name: `${other.name} ${"long-".repeat(20)}<b>name</b>` };
 		const request = vi
 			.fn()
 			.mockResolvedValueOnce(reply({ ok: true }))
@@ -330,31 +331,89 @@ describe("mobile Activity home", () => {
 			.mockResolvedValueOnce(conversation([]));
 		const activityRequest = vi
 			.fn()
-			.mockResolvedValue(activity([{ ...row(other, otherTask), branch, baseRef: "ignored", shared: true }]));
+			.mockResolvedValue(activity([{ ...row(longProject, otherTask), branch, baseRef: "ignored", shared: true }]));
 		const page = relayPage(request, {}, activityRequest);
 		await ready(page, "activity");
 		const activityList = page.nodes["activity-list"];
 		await vi.waitFor(() => expect(activityList.querySelectorAll("button")).toHaveLength(1));
 		const button = activityList.querySelectorAll("button")[0];
-		const badge = button.querySelector(".phone-project-badge");
-		expect(badge?.textContent).toBe(other.name);
+		const meta = button.querySelector(".phone-task-meta");
+		const badge = meta?.querySelector(".phone-project-badge");
+		expect(badge?.textContent).toBe(longProject.name);
 		expect(badge?.innerHTML).toBe(mobileProjectIcon);
-		expect(button.querySelector(".conversation-status-label")?.textContent).toBe("Running");
-		const branchIndicator = button.querySelector(".phone-task-branch");
+		const branchIndicator = meta?.querySelector(".phone-task-branch");
 		expect(branchIndicator?.innerHTML).toMatch(/^<svg aria-hidden="true"/);
 		expect(branchIndicator?.textContent).toBe(branch);
 		expect(branchIndicator?.innerHTML).not.toContain(branch);
-		expect(button.querySelector(".phone-task-shared")?.textContent).toBe("Shared");
-		expect(button.attributes["aria-label"]).toBe(`${other.name}, ${otherTask.title}, Running, ${branch}, Shared`);
+		expect(meta?.querySelector(".phone-task-shared")?.textContent).toBe("Shared");
+		expect(button.attributes["aria-label"]).toBe(
+			`${longProject.name}, ${otherTask.title}, Running, ${branch}, Shared`,
+		);
 
 		page.nodes["show-project"].onclick?.();
 		const [projectRow, olderRow] = page.nodes["conversation-list"].querySelectorAll("button");
-		expect(projectRow.querySelector(".phone-task-branch-label")?.textContent).toBe("from release/next");
-		expect(projectRow.attributes["aria-label"]).toBe(`${saved.title}, Saved, from release/next`);
-		expect(olderRow.querySelector(".phone-task-workspace")).toBeNull();
-		expect(olderRow.attributes["aria-label"]).toBe(`${saved.title}, Saved`);
+		expect(projectRow.querySelector(".phone-task-meta")?.querySelector(".phone-task-branch-label")?.textContent).toBe(
+			"from release/next",
+		);
+		expect(projectRow.attributes["aria-label"]).toBe(`${saved.title}, Not started, from release/next`);
+		expect(olderRow.querySelector(".phone-task-meta")?.children).toHaveLength(0);
+		expect(olderRow.attributes["aria-label"]).toBe(`${saved.title}, Not started`);
 		projectRow.onclick?.();
 		expect(page.nodes["actions-task-workspace"].textContent).toBe("from release/next");
+	});
+
+	it("uses desktop status glyphs and precise accessible names without any visible status or preview text", async () => {
+		const statuses = [
+			[null, "not_started", "Not started", "M10.1 2.182"],
+			["idle", "idle", "Idle", '<line x1="10"'],
+			["running", "running", "Running", "M21 12a9 9"],
+			["approval_required", "needs_input", "Waiting for approval", "M9.09 9a3 3"],
+			["needs_input", "needs_input", "Waiting for input", "M9.09 9a3 3"],
+			["error", "failed", "Failed", "m15 9-6 6"],
+			["interaction_unknown", "failed", "Response outcome unknown", "m15 9-6 6"],
+			["completed", "review", "Completed", 'r="3"'],
+			["review_ready", "review", "Ready for review", 'r="3"'],
+			["stalled", "review", "Stalled", 'r="3"'],
+			["response_pending", "idle", "Response sent", '<line x1="10"'],
+			["unconfirmed", "idle", "Not confirmed running", '<line x1="10"'],
+			["interrupted", "idle", "Interrupted", '<line x1="10"'],
+		] as const;
+		const tasks = statuses.map(([indicator], i) => ({
+			...saved,
+			taskId: `task-${i}`,
+			indicator,
+			title: `Task ${i}`,
+		}));
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot(tasks));
+		const activityRequest = vi.fn().mockResolvedValue(activity(tasks.map((task) => row(other, task))));
+		const page = relayPage(request, {}, activityRequest);
+		await ready(page, "activity");
+		await vi.waitFor(() => expect(page.nodes["activity-list"].querySelectorAll("button")).toHaveLength(tasks.length));
+		page.nodes["show-project"].onclick?.();
+		for (const [listId, projectName] of [
+			["activity-list", other.name],
+			["conversation-list", ""],
+		]) {
+			const rows = page.nodes[listId].querySelectorAll("button");
+			expect(rows).toHaveLength(tasks.length);
+			for (const [i, [, visual, label, path]] of statuses.entries()) {
+				const title = tasks[i].title;
+				const button = rows[i];
+				const status = button.querySelector(".phone-task-status");
+				expect(button.className).toContain("phone-task-card--list");
+				expect(button.textContent).toBe(title + projectName);
+				expect(button.attributes["aria-label"]).toBe([projectName, title, label].filter(Boolean).join(", "));
+				expect(status?.dataset.taskStatus).toBe(visual);
+				expect(status?.attributes["aria-hidden"]).toBe("true");
+				expect(status?.innerHTML).toMatch(/^<svg width="14" height="14"/);
+				expect(status?.innerHTML).toContain(path);
+				expect(button.querySelector(".phone-task-mark")).toBeNull();
+			}
+		}
 	});
 
 	it("defaults to grouped cross-project activity and opens the exact project incarnation despite overlapping task IDs", async () => {
@@ -499,7 +558,8 @@ describe("mobile companion phone UI", () => {
 		expect(mobileHtml).not.toContain('class="serve-shell"');
 		expect(mobileHtml).not.toContain('id="board"');
 		const homeToolbar = mobileHtml.match(/<header id="inbox-header"[^>]*>(.*?)<\/header>/su)?.[1] ?? "";
-		expect(homeToolbar).toMatch(/id="home-brand".*Quarterdeck.*<svg.*id="home-navigation".*id="new-task"/su);
+		expect(homeToolbar).toMatch(/id="home-navigation".*id="refresh-activity".*id="project-select".*id="new-task"/s);
+		expect(homeToolbar).toMatch(/<button id="new-task"[^>]*>New task<\/button>/);
 		expect(mobileHtml.indexOf('id="create-task"')).toBeLessThan(mobileHtml.indexOf('id="save-task"'));
 		expect(mobileHtml.indexOf('id="working-indicator"')).toBeLessThan(mobileHtml.indexOf('id="thread-scroller"'));
 		expect(mobileHtml.indexOf('id="composer-help"')).toBeLessThan(mobileHtml.indexOf('id="task-input"'));
@@ -514,6 +574,19 @@ describe("mobile companion phone UI", () => {
 		expect(mobileCss).toMatch(/(?:^|\n)\.phone-task-list\s*\{[^}]*grid-template-columns:minmax\(0,1fr\)/);
 		expect(mobileCss).toMatch(/(?:^|\n)\.phone-task-list > li\s*\{\s*min-width:0\s*\}/);
 		expect(mobileCss).toMatch(/(?:^|\n)\.sr-only\s*\{[^}]*clip:rect\(0,0,0,0\)/);
+	});
+
+	it("reserves two title lines and one nonwrapping metadata line on all list cards", () => {
+		expect(mobileCss).toMatch(/\.phone-task-card--list \.phone-task-content\s*\{[^}]*grid-template-rows:2\.8em 20px/);
+		expect(mobileCss).toMatch(/\.phone-task-card--list \.phone-task-title\s*\{[^}]*-webkit-line-clamp:2/);
+		expect(mobileCss).toMatch(/\.phone-task-meta\s*\{[^}]*flex-wrap:nowrap[^}]*white-space:nowrap/);
+		expect(mobileCss).toMatch(/\.phone-task-branch-label\s*\{[^}]*text-overflow:ellipsis/);
+		expect(mobileCss).toContain(".phone-task-branch svg, .phone-task-shared { flex:none }");
+		expect(mobileCss).toMatch(/\.phone-task-status\s*\{[^}]*inset-block-start:[^}]*inset-inline-end:/);
+		expect(mobileCss).toContain(".phone-task-status[data-task-status=needs_input] { color:#d29922 }");
+		expect(mobileCss).toMatch(
+			/@media \(prefers-reduced-motion:no-preference\)\s*\{\s*\.phone-task-status\[data-task-status=running\] svg\s*\{\s*animation:/,
+		);
 	});
 
 	it("builds executable relay JavaScript and strips the pairing fragment", async () => {
@@ -1582,6 +1655,27 @@ describe("mobile companion phone UI", () => {
 		expect(request.mock.calls.filter(([, payload]) => payload?.kind === "trash")).toHaveLength(1);
 	});
 
+	it.each(["stale", "error"])("can refresh Trash after a %s list response", async (failure) => {
+		const entry = { taskId: "old-task", taskCreatedAt: 20, title: "Old task" };
+		const list = (revision: number) => reply({ kind: "trashList", ...project, revision, tasks: [entry] });
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([saved], 3, { trashEnabled: true }))
+			.mockResolvedValueOnce(failure === "stale" ? list(4) : reply({ kind: "error" }, 500))
+			.mockResolvedValueOnce(snapshot([saved], 4, { trashEnabled: true }))
+			.mockResolvedValueOnce(list(4));
+		const page = relayPage(request);
+		await ready(page);
+		page.nodes["open-trash"].onclick?.();
+		await vi.waitFor(() => expect(page.nodes["trash-status"].textContent).toMatch(/(Tasks changed|Could not load)/));
+		expect(page.nodes["trash-list-panel"].hidden).toBe(false);
+		await page.nodes["refresh-trash"].onclick?.();
+		await vi.waitFor(() => expect(page.nodes["trash-list"].textContent).toContain(entry.title));
+		expect(page.nodes["trash-status"].textContent).toBe("");
+	});
+
 	it("restores only a fresh Trash-list identity and refuses stale confirmations after a snapshot revision changes", async () => {
 		const list = reply({
 			kind: "trashList",
@@ -1600,7 +1694,7 @@ describe("mobile companion phone UI", () => {
 		await ready(page);
 		page.nodes["open-trash"].onclick?.();
 		await vi.waitFor(() => expect(page.nodes["trash-list"].children).toHaveLength(1));
-		expect(page.nodes["trash-list"].children[0].className).toBe("phone-task-card");
+		expect(page.nodes["trash-list"].children[0].className).toBe("phone-task-card phone-task-card--list");
 		const restore = () =>
 			page.nodes["trash-list"].querySelectorAll("button").find((button) => button.textContent === "Restore");
 		expect(restore()).toBeDefined();

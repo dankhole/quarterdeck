@@ -46,7 +46,6 @@ button:enabled:active { filter:brightness(.85) }
   color:var(--phone-ink); background:var(--phone-accent); border:0; font-weight:650;
   border-block:4px solid transparent; background-clip:padding-box; border-radius:14px;
 }
-#new-task svg { width:19px }
 #pairing-guide { display:none }
 .relay-shell:has(#relay-connection-status[data-state=ended]) { overflow:auto; padding:24px 20px max(24px,env(safe-area-inset-bottom)) }
 .relay-shell:has(#relay-connection-status[data-state=ended]) #inbox-header { display:none }
@@ -79,12 +78,23 @@ button:enabled:active { filter:brightness(.85) }
 .phone-task-list > li { min-width:0 }
 /* Only tasks get this shared shaded surface. Navigation and actions keep their own treatment. */
 .phone-task-card {
-  display:flex; align-items:center; gap:10px; min-width:0; min-height:64px; padding:10px 12px;
+  --phone-task-padding-block:10px; --phone-task-padding-inline:12px;
+  display:flex; align-items:center; gap:10px; min-width:0; min-height:64px;
+  padding:var(--phone-task-padding-block) var(--phone-task-padding-inline);
   border:1px solid var(--phone-line); border-radius:12px;
   background:var(--phone-task-surface); color:var(--phone-text); text-align:left;
 }
 .phone-task-content { display:block; flex:1; min-width:0 }
 .phone-task-title { display:block; min-width:0; overflow-wrap:anywhere; font-size:15px; font-weight:650; line-height:1.4; letter-spacing:-.015em }
+/* All lists reserve two title lines and one metadata line, even when either is empty. */
+.phone-task-card--list .phone-task-content {
+  display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:2.8em 20px;
+  row-gap:3px; font-size:15px;
+}
+.phone-task-card--list .phone-task-title {
+  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden;
+}
+.phone-task-meta { display:flex; flex-wrap:nowrap; align-items:center; gap:8px; min-width:0; white-space:nowrap }
 .phone-task-content > .phone-task-workspace { margin-top:3px }
 .phone-task-workspace {
   display:flex; align-items:center; gap:8px; min-width:0; min-height:1.3em;
@@ -99,10 +109,6 @@ button:enabled:active { filter:brightness(.85) }
   flex:none; display:grid; place-items:center; width:26px; height:26px;
   color:var(--phone-muted); font-size:18px; line-height:1;
 }
-.phone-task-mark.running { color:var(--phone-accent) }
-.phone-task-mark.attention { color:var(--phone-warn) }
-.phone-task-mark.error { color:var(--phone-error) }
-.phone-task-mark.review { color:var(--phone-good) }
 .task-reference { min-height:0; padding-block:10px }
 #relay-operation-status.operation-unknown { color:var(--phone-error)!important }
 #check-status { margin-left:8px; color:var(--phone-accent) }

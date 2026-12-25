@@ -1,4 +1,5 @@
 import { mobileProjectIcon } from "./mobile-project-icon.js";
+import { mobileRefreshIcon } from "./mobile-refresh-icon.js";
 import { mobileTaskIcon } from "./mobile-task-icon.js";
 import { buildMobileWorkspaceViewJs } from "./mobile-workspace-view.js";
 
@@ -15,12 +16,11 @@ export const mobileTrashActionHtml = `<button id="trash-task" type="button" aria
 /** Relay Trash sheet. */
 export const mobileTrashDialogHtml = `<dialog id="trash-dialog" aria-labelledby="trash-title">
   <div id="trash-content">
-    <header>
-      <div id="trash-navigation"><button id="close-trash" type="button" aria-label="Back to project tasks">${backIcon} Project</button><button id="refresh-trash" type="button" aria-label="Refresh Trash">Refresh</button></div>
-      <div id="trash-heading">
-        <h2 id="trash-title" tabindex="-1">Trash</h2>
-        <p id="trash-project-badge" class="phone-project-badge">${mobileProjectIcon}<span class="sr-only">Project: </span><span id="trash-project"></span></p>
-      </div>
+    <header id="trash-heading">
+      <button id="close-trash" type="button" aria-label="Back to project tasks">${backIcon} Project</button>
+      <h2 id="trash-title" tabindex="-1">Trash</h2>
+      <p id="trash-project-badge" class="phone-project-badge">${mobileProjectIcon}<span class="sr-only">Project: </span><span id="trash-project"></span></p>
+      <button id="refresh-trash" type="button" aria-label="Refresh Trash" title="Refresh Trash">${mobileRefreshIcon}</button>
     </header>
     <p id="trash-status" role="status" aria-live="polite"></p>
     <div id="trash-list-panel"><ul id="trash-list" class="phone-task-list" aria-label="Trashed tasks"></ul><p id="trash-empty"></p></div>
@@ -41,15 +41,18 @@ export const mobileTrashCss = `
 }
 #trash-dialog::backdrop { background:#05070ba6 }
 #trash-content { display:flex; flex-direction:column; min-height:0; height:100%; overflow-wrap:anywhere }
-#trash-content header {
-  flex:none; padding:max(8px,env(safe-area-inset-top)) var(--trash-gutter-right) 20px var(--trash-gutter-left);
+#trash-heading {
+  flex:none; display:flex; flex-wrap:nowrap; align-items:center; gap:8px;
+  padding:max(8px,env(safe-area-inset-top)) var(--trash-gutter-right) 12px var(--trash-gutter-left);
 }
-#trash-navigation { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:12px }
-#trash-navigation button, #trash-list button { min-width:44px; min-height:44px; border:0; background:transparent }
-#close-trash { display:inline-flex; align-items:center; gap:3px; padding-inline:0 10px; margin-left:-4px; color:var(--phone-accent) }
-#refresh-trash { padding-inline:10px 0; color:var(--phone-muted) }
-#trash-heading { display:flex; align-items:center; justify-content:space-between; gap:12px }
-#trash-title { margin:0; flex:none; font-size:34px; line-height:1.12; font-weight:680; letter-spacing:-.04em }
+#trash-heading button, #trash-list button { min-width:44px; min-height:44px; border:0; background:transparent }
+#close-trash { display:inline-flex; flex:none; align-items:center; gap:3px; padding-inline:0; color:var(--phone-accent); white-space:nowrap }
+#trash-title { margin:0; flex:none; font-size:20px; line-height:1.12; font-weight:680; letter-spacing:-.025em }
+#trash-project-badge { gap:4px; padding:2px 6px; font-size:12px }
+#trash-project-badge svg { width:14px; height:14px }
+#trash-project { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+#refresh-trash { flex:none; display:grid; place-items:center; padding:0; margin-inline-start:auto; color:var(--phone-muted) }
+#refresh-trash svg { width:18px; height:18px }
 #trash-title:focus { outline:none }
 #trash-project-badge:has(#trash-project:empty), #trash-status:empty, #trash-empty:empty { display:none }
 #trash-status, #trash-empty { color:var(--phone-muted); font-size:14px }
@@ -60,20 +63,15 @@ export const mobileTrashCss = `
 }
 #trash-content .phone-task-card { column-gap:12px }
 #trash-content .phone-task-mark--neutral { width:16px }
-/* Size every row to the tallest card, without reserving blank lines inside short cards. */
-#trash-list { grid-auto-rows:1fr }
-#trash-list .phone-task-title {
-  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden;
-}
 #trash-list button { flex:none; padding-inline:6px; margin-right:-6px; color:var(--phone-accent); white-space:nowrap }
 #trash-empty { padding:16px 0 }
 #trash-dialog:has(#trash-list-panel[hidden]) {
   inset:auto 0 0; width:min(100%,440px); height:fit-content; max-height:90dvh; margin:0 auto;
   border:1px solid var(--phone-line); border-bottom:0; border-radius:24px 24px 0 0; background:var(--phone-chrome);
 }
-#trash-dialog:has(#trash-list-panel[hidden]) header { padding-block:24px 14px }
-#trash-dialog:has(#trash-list-panel[hidden]) :is(#trash-navigation,#trash-project-badge) { display:none }
-#trash-dialog:has(#trash-list-panel[hidden]) #trash-title { font-size:24px; letter-spacing:-.025em }
+#trash-dialog:has(#trash-list-panel[hidden]) #trash-heading { padding-block:24px 14px }
+#trash-dialog:has(#trash-list-panel[hidden]) :is(#close-trash,#trash-project-badge,#refresh-trash) { display:none }
+#trash-dialog:has(#trash-list-panel[hidden]) #trash-title { font-size:24px }
 #trash-confirm-panel {
   display:grid; gap:12px;
   padding:0 var(--trash-gutter-right) max(20px,env(safe-area-inset-bottom)) var(--trash-gutter-left);
@@ -187,14 +185,16 @@ export function buildMobileTrashViewJs({ includeWorkspaceView = true } = {}): st
       trashList.replaceChildren();
       trashEmpty.textContent = trashEntries.length ? '' : 'Trash is empty.';
       for (const entry of trashEntries) {
-        const row = node('li'); row.className = 'phone-task-card';
+        const row = node('li'); row.className = 'phone-task-card phone-task-card--list';
         const marker = node('span'); marker.className = 'phone-task-mark phone-task-mark--neutral'; marker.setAttribute('aria-hidden', 'true');
         marker.innerHTML = ${JSON.stringify(mobileTaskIcon)};
         const content = node('span'); content.className = 'phone-task-content';
         const title = node('span', entry.title || 'Untitled task'); title.className = 'phone-task-title';
+        const meta = node('span'); meta.className = 'phone-task-meta';
         const workspace = node('span');
         const workspaceLabels = renderTaskWorkspace(workspace, entry);
-        content.append(title, workspace);
+        if (workspaceLabels.length) meta.append(workspace);
+        content.append(title, meta);
         const button = node('button', 'Restore');
         button.type = 'button';
         button.setAttribute('aria-label', ['Restore ' + title.textContent, ...workspaceLabels].join(', '));

@@ -1,0 +1,45 @@
+export const mobileToolbarStylesCss = `
+#inbox-header { gap:clamp(6px,2vw,8px) }
+#home-navigation {
+  position:relative; isolation:isolate; display:flex; flex:none; gap:2px; padding-inline:2px;
+}
+#home-navigation::before {
+  content:''; position:absolute; inset:4px 0; z-index:-1; border:1px solid var(--phone-line);
+  border-radius:14px; background:var(--phone-chrome);
+}
+#home-navigation button {
+  min-width:44px; padding-inline:clamp(6px,1.7vw,9px); border:0; border-block:7px solid transparent;
+  background:transparent; background-clip:padding-box; color:var(--phone-muted); font-size:13px; white-space:nowrap;
+}
+#home-navigation button[aria-current=page] { background-color:var(--phone-user); color:var(--phone-accent) }
+#inbox-header #new-task {
+  flex:none; margin-inline-start:auto; padding-inline:clamp(8px,2.5vw,12px); white-space:nowrap;
+}
+
+/* Follow the visible panel, including Project-only desktops with a hidden switcher. */
+#inbox-header #refresh-activity, #inbox-header .project-picker { display:none }
+#inbox-header:has(~ #activity:not([hidden])) #refresh-activity { display:grid }
+#inbox-header:has(~ #inbox:not([hidden])):not(:has(~ #activity:not([hidden]))) .project-picker { display:block }
+#refresh-activity {
+  flex:none; place-items:center; width:44px; height:44px; padding:0;
+  background:transparent; border:0; color:var(--phone-accent);
+}
+#inbox-header .project-picker { position:relative; flex:1; min-width:0; max-width:22rem; color:var(--phone-muted) }
+#inbox-header .project-picker svg {
+  position:absolute; inset-block-start:50%; transform:translateY(-50%); width:14px; height:14px; pointer-events:none;
+}
+#inbox-header .project-picker svg:first-of-type { inset-inline-start:5px }
+#inbox-header .project-picker svg:last-of-type { inset-inline-end:4px }
+#project-select {
+  appearance:none; display:block; width:100%; min-width:0; min-height:44px; padding:0 18px 0 22px;
+  border:1px solid var(--phone-line); border-radius:12px; background:var(--phone-chrome); color:var(--phone-text);
+  font-size:14px; font-weight:600; text-overflow:ellipsis;
+}
+#project-select:disabled { opacity:.6 }
+
+#activity, #inbox { padding-block-start:10px }
+#activity-list .activity-section:first-child { padding-block-start:2px }
+@media (max-width:359px) {
+  #inbox-header { padding-inline:max(12px,env(safe-area-inset-left)) max(12px,env(safe-area-inset-right)) }
+}
+`;

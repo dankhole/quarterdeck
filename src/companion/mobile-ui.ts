@@ -1,25 +1,25 @@
 import type { RuntimeTaskIndicatorKind } from "../core/api/task-indicators.js";
 import { buildMobileLaunchViewJs } from "./mobile-launch-view.js";
 import { mobileProjectIcon } from "./mobile-project-icon.js";
-import { mobileTaskIcon } from "./mobile-task-icon.js";
+import { buildMobileTaskStatusIconsJs } from "./mobile-task-status-icons.js";
 import { buildMobileThreadViewJs } from "./mobile-thread-view.js";
 import { buildMobileTrashViewJs } from "./mobile-trash-view.js";
 import { buildMobileWorkspaceViewJs } from "./mobile-workspace-view.js";
 
 const badges = {
-	idle: ["Idle", "neutral", "○"],
-	running: ["Running", "running", "▶"],
-	unconfirmed: ["Review", "review", "◉"],
-	approval_required: ["Waiting for approval", "attention", "!"],
-	response_pending: ["Response sent", "review", "↗"],
-	interaction_unknown: ["Response outcome unknown", "error", "?"],
-	review_ready: ["Review", "review", "◉"],
-	needs_input: ["Waiting for input", "review", "…"],
-	completed: ["Completed", "review", "✓"],
-	error: ["Error", "error", "!"],
-	stalled: ["Stalled", "review", "Ⅱ"],
-	interrupted: ["Interrupted", "neutral", "■"],
-} satisfies Record<RuntimeTaskIndicatorKind, [string, string, string]>;
+	idle: ["Idle", "neutral"],
+	running: ["Running", "running"],
+	unconfirmed: ["Review", "review"],
+	approval_required: ["Waiting for approval", "attention"],
+	response_pending: ["Response sent", "review"],
+	interaction_unknown: ["Response outcome unknown", "error"],
+	review_ready: ["Review", "review"],
+	needs_input: ["Waiting for input", "review"],
+	completed: ["Completed", "review"],
+	error: ["Error", "error"],
+	stalled: ["Stalled", "review"],
+	interrupted: ["Interrupted", "neutral"],
+} satisfies Record<RuntimeTaskIndicatorKind, [string, string]>;
 
 /**
  * The phone view intentionally owns no durable task state. The protocol transport supplies
@@ -316,36 +316,29 @@ export function buildMobileUiJs(): string {
       showHome();
       if (selectedTask) syncSelectedTask(snapshot);
     }
+    ${buildMobileTaskStatusIconsJs()}
     function taskRow(task, activity = null) {
       const row = node('li');
       const title = node('button');
-      title.type = 'button'; title.className = 'phone-task-card conversation-row';
+      title.type = 'button'; title.className = 'phone-task-card phone-task-card--list conversation-row';
       title.dataset.taskKey = JSON.stringify([activity ? activity.projectId : snapshotProjectId(currentSnapshot), taskId(task), taskCreatedAt(task)]);
       title.onclick = () => { if (activity) void openActivityTask(activity); else { threadOrigin = 'project'; selectTask(task, true); } };
-      const presentation = task.indicator && PHONE_BADGES[task.indicator];
-      const [label, tone, symbol] = presentation || ['Saved', 'neutral', ''];
-      const status = node('span', symbol); status.className = 'phone-task-mark ' + (presentation ? tone : 'phone-task-mark--neutral');
-      if (!presentation) status.innerHTML = ${JSON.stringify(mobileTaskIcon)};
-      status.setAttribute('aria-hidden', 'true');
-      const content = node('span'); content.className = 'conversation-content';
-      const heading = node('span', task.title || 'Untitled task'); heading.className = 'phone-task-title conversation-title';
-      const preview = node('span', task.preview || 'No response yet'); preview.className = 'conversation-preview';
-      const badge = node('span', label); badge.className = 'conversation-status-label ' + tone;
-      const meta = node('span'); meta.className = 'conversation-meta';
+      const { status, label } = renderTaskRowStatus(task.indicator);
+      const content = node('span'); content.className = 'phone-task-content';
+      const heading = node('span', task.title || 'Untitled task'); heading.className = 'phone-task-title';
+      const meta = node('span'); meta.className = 'phone-task-meta';
       if (activity) {
         const projectLabel = node('span'); projectLabel.className = 'phone-project-badge';
         projectLabel.innerHTML = ${JSON.stringify(mobileProjectIcon)};
         const projectName = node('span', activity.projectName); projectName.className = 'conversation-project-name';
         projectLabel.append(projectName);
-        const identity = node('span'); identity.className = 'conversation-identity';
-        identity.append(projectLabel, badge); meta.append(identity);
-      } else meta.append(badge);
+        meta.append(projectLabel);
+      }
       const workspace = node('span');
       const workspaceLabels = renderTaskWorkspace(workspace, task);
       if (workspaceLabels.length) meta.append(workspace);
-      content.append(heading, preview, meta);
-      const chevron = node('span', '›'); chevron.className = 'conversation-chevron'; chevron.setAttribute('aria-hidden', 'true');
-      title.append(status, content, chevron);
+      content.append(heading, meta);
+      title.append(content, status);
       title.setAttribute('aria-label', [...(activity ? [activity.projectName] : []), heading.textContent, label, ...workspaceLabels].join(', '));
       row.append(title); return row;
     }

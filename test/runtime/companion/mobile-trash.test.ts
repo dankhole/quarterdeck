@@ -1,6 +1,7 @@
 import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 import { mobileRequestSchema, parseMobileRequest, parseMobileResponse } from "../../../src/companion/mobile-protocol";
+import { mobileRefreshIcon } from "../../../src/companion/mobile-refresh-icon";
 import { MobileRuntimeDomain } from "../../../src/companion/mobile-runtime-domain";
 import {
 	buildMobileTrashViewJs,
@@ -108,15 +109,23 @@ describe("relay-only mobile Trash", () => {
 		expect(mobileTrashCss).toContain("height:100dvh");
 		expect(mobileTrashCss).toContain("#trash-dialog:has(#trash-list-panel[hidden])");
 		expect(mobileTrashCss).toContain("min-height:44px");
-		expect(mobileTrashCss).toMatch(/#trash-list\s*\{\s*grid-auto-rows:1fr\s*\}/);
-		expect(mobileTrashCss).toMatch(/#trash-list \.phone-task-title\s*\{[^}]*-webkit-line-clamp:2[^}]*\}/);
-		expect(mobileTrashCss).not.toMatch(/#trash-list \.phone-task-title\s*\{[^}]*height:/);
-		expect(mobileTrashDialogHtml).toContain('<span class="sr-only">Project: </span>');
+		expect(mobileTrashDialogHtml).not.toContain('class="phone-task-card phone-task-card--list"');
+	});
+
+	it("keeps navigation, the compact title, project identity and icon-only refresh in one header", () => {
+		const header = mobileTrashDialogHtml.match(/<header id="trash-heading">([\s\S]*?)<\/header>/)?.[1] ?? "";
+		expect(header).toMatch(/id="close-trash".*id="trash-title".*id="trash-project-badge".*id="refresh-trash"/s);
+		expect(header).toContain('<span class="sr-only">Project: </span>');
+		expect(header).toContain(`aria-label="Refresh Trash" title="Refresh Trash">${mobileRefreshIcon}</button>`);
+		expect(mobileTrashCss).toMatch(/#trash-heading\s*\{[^}]*flex-wrap:nowrap/);
+		expect(mobileTrashCss).toMatch(/#trash-project\s*\{[^}]*text-overflow:ellipsis[^}]*white-space:nowrap/);
+		expect(mobileTrashCss).toMatch(/#trash-heading button[^}]*min-width:44px; min-height:44px/);
 	});
 
 	it("renders workspace indicators when the Trash script is mounted on its own", () => {
 		class TrashNode {
 			className = "";
+			innerHTML = "";
 			attributes = new Map<string, string>();
 			children: TrashNode[] = [];
 			constructor(
@@ -136,15 +145,24 @@ describe("relay-only mobile Trash", () => {
 		const list = new TrashNode("ul");
 		runInNewContext(
 			`${buildMobileTrashViewJs()}
-			trashEntries = [{ taskId: 'old', taskCreatedAt: 4, title: 'Old task', baseRef: 'origin/release', shared: true }];
+			trashEntries = [
+				{ taskId: 'old', taskCreatedAt: 4, title: 'Old task', baseRef: 'origin/release', shared: true },
+				{ taskId: 'other', taskCreatedAt: 5, title: 'Other task' }
+			];
 			renderTrashEntries();`,
 			{
 				byId: (id: string) => (id === "trash-list" ? list : new TrashNode("div")),
 				node: (tag: string, text?: string) => new TrashNode(tag, text),
 			},
 		);
-		const [, content, restore] = list.children[0].children;
-		const [branch, shared] = content.children[1].children;
+		expect(list.children.map((row) => row.className)).toEqual(Array(2).fill("phone-task-card phone-task-card--list"));
+		const [marker, content, restore] = list.children[0].children;
+		expect(marker.className).toBe("phone-task-mark phone-task-mark--neutral");
+		expect(marker.innerHTML).toMatch(/<svg[^>]*width="16"/);
+		const emptyMeta = list.children[1].children[1].children[1];
+		expect(emptyMeta.className).toBe("phone-task-meta");
+		expect(emptyMeta.children).toHaveLength(0);
+		const [branch, shared] = content.children[1].children[0].children;
 		expect(branch.children[0].textContent).toBe("from origin/release");
 		expect(shared.textContent).toBe("Shared");
 		expect(restore.attributes.get("aria-label")).toBe("Restore Old task, from origin/release, Shared");

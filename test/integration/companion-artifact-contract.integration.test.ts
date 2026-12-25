@@ -26,6 +26,15 @@ it("builds only the hosted phone assets with a pinned relay and exact response h
 		);
 		expect(html).toContain('<link rel="stylesheet" href="/mobile.css">');
 		expect(html).toContain('<script defer src="/mobile.js"></script>');
+		const [, iconNotices] = html.match(/<!--\n(Lucide icons:[\s\S]*?)\n-->/) ?? [];
+		expect(iconNotices).toContain("ISC License\n\nCopyright (c) 2026 Lucide Icons and Contributors");
+		expect(iconNotices).toContain("Permission to use, copy, modify, and/or distribute this software");
+		expect(iconNotices).toContain('THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES');
+		expect(iconNotices).toContain("The MIT License (MIT) (for icons derived from the Feather project)");
+		expect(iconNotices).toContain("Copyright (c) 2013-present Cole Bemis");
+		expect(iconNotices).toContain("Permission is hereby granted, free of charge");
+		expect(iconNotices).toContain('THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND');
+		expect(iconNotices).not.toContain("--");
 		expect(css.length).toBeGreaterThan(1_000);
 		expect(bundle).toContain(JSON.stringify(relayOrigin));
 		expect(bundle).not.toContain("RELAY_ORIGIN");
