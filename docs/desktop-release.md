@@ -42,7 +42,7 @@ npm run link
 quarterdeck --desktop
 ```
 
-`npm run link` installs missing or outdated root, web UI, and desktop dependencies from their lockfiles, builds one paired runtime/UI/app, links this checkout, and imports it through the shared installer. Quit the current app before replacement; download/build and verification happen first. The stable app location is `~/Applications/Quarterdeck.app`. This command intentionally adopts the selected checkout as owner. Use `npm run desktop:build` to build without installation; browser-only linking is removed.
+`npm run link` installs missing or outdated root, web UI, and desktop dependencies from their lockfiles, builds one paired runtime/UI/app, links this checkout, and imports it through the shared installer. Quit the current app and run the command from a terminal outside Quarterdeck. On Windows, the workflow checks admission with the installed launcher before dependency preparation and again before changing the global npm link. When there is no installed launcher, admission is first checked by the candidate during installation. These checks do not reserve admission; replacement still acquires its own exclusive lease. The command intentionally adopts the selected checkout as owner. Use `npm run desktop:build` to build without installation; browser-only linking is removed.
 
 Build-only commands must run in a checkout that does not own the installed app. The owning checkout's standalone build and clean commands refuse before changing its output; use `npm run link` there instead. For the manual packaging commands below, use a separate worktree with its own dependencies. Paired linking verifies the exact installed build and requires no pending installation work before reporting completion.
 

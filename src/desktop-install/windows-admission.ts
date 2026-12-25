@@ -4,6 +4,7 @@ import { copyFile, lstat, mkdir, readdir, rm } from "node:fs/promises";
 import { dirname, join, win32 } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
+import { formatWindowsAdmissionBlockers } from "../../desktop/scripts/windows-admission-blockers.mjs";
 import { ensurePrivateDirectory } from "../core/private-directory.js";
 import { DesktopInstallationError } from "./errors.js";
 import { desktopFileSha256 } from "./files.js";
@@ -14,6 +15,8 @@ const leaseSchema = z.strictObject({
 	handle: z.string().regex(/^[a-f0-9]{1,16}$/u),
 	birth: z.string().regex(/^[a-f0-9]{1,16}$/u),
 });
+
+const blockerRefusals = new Set([74, 76, 77]);
 
 // Only explicit native refusals prove no mutation handle was duplicated. Map
 // these codes rather than forwarding arbitrary stderr from the helper.
@@ -96,10 +99,20 @@ export async function acquireWindowsDesktopMutation(bootstrap: string, lockPath:
 		const nativeCode = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
 		const refusal = typeof nativeCode === "number" ? mutationRefusals.get(nativeCode) : undefined;
 		if (!acquisitionStarted || refusal) await rm(directory, { recursive: true, force: true });
+		const guidance =
+			refusal &&
+			typeof nativeCode === "number" &&
+			blockerRefusals.has(nativeCode) &&
+			typeof error === "object" &&
+			error !== null &&
+			"stdout" in error
+				? formatWindowsAdmissionBlockers(error.stdout)
+				: "";
 		throw new DesktopInstallationError(
 			refusal?.code ?? "incomplete_installation",
-			refusal?.message ??
-				"The Windows admission helper could not confirm installation access. Check the installation and retry.",
+			(refusal?.message ??
+				"The Windows admission helper could not confirm installation access. Check the installation and retry.") +
+				guidance,
 		);
 	}
 	const acquired = lease;

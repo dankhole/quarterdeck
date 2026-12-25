@@ -228,6 +228,7 @@ static int acquire_mutation(const wchar_t *path) {
         if (!busy) return 73;
         if (GetTickCount64() >= deadline) {
             refuse("the app or a managed process still holds installation admission. Quit Quarterdeck and retry.");
+            quarterdeck_report_launch_blockers(path);
             return 76;
         }
         Sleep(100);
@@ -239,10 +240,12 @@ static int acquire_mutation(const wchar_t *path) {
         CloseHandle(file);
         if (drain == QUARTERDECK_LAUNCHES_DRAINING) {
             refuse("native launch evidence is still in use or inaccessible. Wait for managed commands to exit and retry.");
+            quarterdeck_report_launch_blockers(path);
             return 77;
         }
         if (drain == QUARTERDECK_LAUNCHES_UNCONFIRMED) {
             refuse("a native launch did not confirm all descendants exited. Restart Windows before retrying.");
+            quarterdeck_report_launch_blockers(path);
             return 74;
         }
         refuse("native launch evidence could not be validated. Preserve the metadata for inspection.");
