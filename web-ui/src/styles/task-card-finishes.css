@@ -71,9 +71,6 @@
 		border-color: var(--task-card-shell-border, var(--task-card-edge));
 	}
 
-	.kb-task-card-title {
-		font-weight: 650;
-	}
 
 	.kb-card-meta {
 		color: color-mix(in srgb, var(--color-text-secondary) 76%, var(--color-text-primary));

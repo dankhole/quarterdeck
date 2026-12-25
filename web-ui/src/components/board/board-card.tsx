@@ -340,7 +340,7 @@ export const BoardCard = memo(function BoardCard({
 							<p
 								className={cn(
 									"kb-task-card-title m-0 min-w-0 flex-1 text-sm text-text-primary",
-									classic ? "truncate font-semibold" : "line-clamp-2 wrap-anywhere leading-[1.35] font-bold",
+									classic ? "truncate font-semibold" : "line-clamp-2 wrap-anywhere leading-[1.35] font-medium",
 								)}
 								title={displayTitle}
 							>

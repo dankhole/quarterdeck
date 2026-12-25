@@ -61,25 +61,41 @@ describe("card and list display preferences", () => {
 		mount();
 		expectDisplay(defaults);
 		act(() => style.set(true));
-		expectDisplay({
-			...defaults,
-			showLineCounts: true,
-			showAgent: true,
-			recessedCardText: true,
-			showProjectLocation: true,
-		});
+		expectDisplay({ ...defaults, showAgent: true, recessedCardText: true, showProjectLocation: true });
 		expect(window.localStorage.getItem(CARD_LIST_DISPLAY_STORAGE_KEY)).toBeNull();
 		act(() => {
 			setCardListDisplay("showAgent", false);
 		});
-		expectDisplay({ ...defaults, showLineCounts: true, recessedCardText: true, showProjectLocation: true });
+		expectDisplay({ ...defaults, recessedCardText: true, showProjectLocation: true });
 		const stored = JSON.parse(window.localStorage.getItem(CARD_LIST_DISPLAY_STORAGE_KEY) ?? "{}");
 		expect(stored.showAgent).toBe(false);
 		expect(stored).not.toHaveProperty("showLineCounts");
 		act(() => style.set(false));
 		expectDisplay(defaults);
 		act(() => style.set(true));
-		expectDisplay({ ...defaults, showLineCounts: true, recessedCardText: true, showProjectLocation: true });
+		expectDisplay({ ...defaults, recessedCardText: true, showProjectLocation: true });
+	});
+
+	it.each([false, true])("keeps explicit line-count choices across styles (enabled=%s)", (enabled) => {
+		const style = installTestClassicStyle(false);
+		try {
+			mount();
+			act(() => expect(setCardListDisplay("showLineCounts", enabled)).toBe(true));
+			expectDisplay({ ...defaults, showLineCounts: enabled });
+			act(() => style.set(true));
+			expectDisplay({
+				...defaults,
+				showLineCounts: enabled,
+				showAgent: true,
+				recessedCardText: true,
+				showProjectLocation: true,
+			});
+			act(() => style.set(false));
+			expectDisplay({ ...defaults, showLineCounts: enabled });
+			act(() => expect(setCardListDisplay("showLineCounts", false)).toBe(true));
+		} finally {
+			style.dispose();
+		}
 	});
 
 	it("uses the default display when local storage is unavailable", () => {
@@ -175,13 +191,15 @@ describe("card and list display preferences", () => {
 		expectDisplay({ ...defaults, keepSeenProjectReviewIcon: false });
 	});
 
-	it("ignores the legacy default-on field but keeps other saved preferences", () => {
+	it("ignores the legacy default-on field in Classic but keeps other saved preferences", ({ onTestFinished }) => {
+		const style = installTestClassicStyle(true);
+		onTestFinished(style.dispose);
 		window.localStorage.setItem(
 			CARD_LIST_DISPLAY_STORAGE_KEY,
 			JSON.stringify({ showLinesChanged: true, showAgent: true }),
 		);
 		mount();
-		expectDisplay({ ...defaults, showAgent: true });
+		expectDisplay({ ...defaults, showAgent: true, recessedCardText: true, showProjectLocation: true });
 	});
 
 	it("keeps the current value when a write fails", () => {

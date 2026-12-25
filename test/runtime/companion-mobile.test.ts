@@ -662,7 +662,7 @@ describe("mobile companion phone UI", () => {
 		expect(mobileCss).toContain(".phone-task-card--list { height:87px }");
 		expect(mobileCss).toMatch(/\.phone-task-card--list \.phone-task-content\s*\{[^}]*row-gap:4px/);
 		expect(mobileCss).toMatch(
-			/\.phone-task-card--list \.phone-task-title\s*\{[^}]*-webkit-line-clamp:2[^}]*font-weight:680/,
+			/\.phone-task-card--list \.phone-task-title\s*\{[^}]*-webkit-line-clamp:2[^}]*font-weight:500/,
 		);
 		expect(mobileCss).toMatch(/\.phone-task-meta\s*\{[^}]*flex-wrap:nowrap[^}]*white-space:nowrap/);
 		expect(mobileCss).toContain(".phone-task-meta:empty { display:none }");

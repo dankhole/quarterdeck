@@ -99,7 +99,7 @@ button:enabled:active { filter:brightness(.85) }
   display:grid; grid-template-columns:minmax(0,1fr); row-gap:4px; font-size:15px;
 }
 .phone-task-card--list .phone-task-title {
-  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; font-weight:680;
+  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; font-weight:500;
 }
 .phone-task-meta { display:flex; flex-wrap:nowrap; align-items:center; gap:8px; min-width:0; overflow:hidden; white-space:nowrap }
 .phone-task-meta .phone-task-workspace { color:#c7d3df }

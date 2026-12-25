@@ -161,7 +161,7 @@ export function useCardListDisplay(): CardListDisplay {
 	return useMemo(
 		() => ({
 			...display,
-			showLineCounts: display.showLineCounts ?? classic,
+			showLineCounts: display.showLineCounts ?? false,
 			showAgent: display.showAgent ?? classic,
 			recessedCardText: display.recessedCardText ?? classic,
 			showProjectLocation: display.showProjectLocation ?? classic,
