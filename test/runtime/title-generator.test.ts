@@ -537,16 +537,17 @@ describe("generateTaskTitle", () => {
 		expect(initial.systemPrompt).toContain("distinguishing feature, symptom, or goal");
 		expect(initial.systemPrompt).toContain("never present a suspected cause as fact");
 		expect(initial.systemPrompt).toContain('"Restore Focus After Closing Search", not "Search UI Work"');
-		expect(initial.systemPrompt).toMatch(/(?:at most|never exceed) 80 characters/);
 		expect(followup.systemPrompt).toContain("recent substantive user requests and corrections");
 		expect(followup.systemPrompt).toContain('"yes, do that" adopts the proposal');
 		expect(followup.systemPrompt).toContain("output exactly KEEP_TITLE and stop");
 		expect(initial.systemPrompt).not.toContain("KEEP_TITLE");
 		for (const packet of [initial, followup]) {
+			expect(packet.systemPrompt).toContain("up to 10 words");
 			expect(packet.systemPrompt).toContain("name that work and omit the ticket number");
+			expect(packet.systemPrompt).toMatch(/(?:at most|never exceed) 80 characters/i);
 		}
 		expect(followup.systemPrompt).toContain("relies on a ticket number and generic workflow");
-		expect(followup.systemPrompt).toMatch(/(?:at most|never exceed) 80 characters/);
+		expect(followup.systemPrompt).toContain("Shorten an unnecessarily wordy title even if the work hasn't changed");
 		expect(followup.userPrompt).toContain("Current title:\nReview Sorting Options");
 		expect(followup.userPrompt).toContain("Improve search and recommendations");
 	});
