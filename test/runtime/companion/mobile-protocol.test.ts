@@ -131,6 +131,48 @@ describe("mobile relay protocol", () => {
 		}
 	});
 
+	it("accepts only the positive Git hint on Project snapshots and Activity rows", () => {
+		const activityTask = {
+			...project,
+			...task,
+			projectName: "Project",
+			title: "Saved",
+			columnId: "review",
+			indicator: null,
+			state: "review",
+			preview: null,
+		};
+		for (const [response, row] of [
+			[{ kind: "snapshot", ...project, projectName: "Project", revision: 2 }, card],
+			[{ kind: "activity", partial: false }, activityTask],
+		] as const) {
+			for (const fields of [{}, { hasUncommittedChanges: true }]) {
+				const valid = { ...response, tasks: [{ ...row, ...fields }] };
+				expect(parseMobileResponse(valid)).toEqual(valid);
+			}
+			for (const invalid of [
+				{ hasUncommittedChanges: false },
+				{ hasUncommittedChanges: 2 },
+				{ hasUncommittedChanges: null },
+				{ changedFiles: 2 },
+				{ worktreePath: "/private/repository" },
+				{ files: ["private.ts"] },
+			]) {
+				expect(mobileResponseSchema.safeParse({ ...response, tasks: [{ ...row, ...invalid }] }).success).toBe(
+					false,
+				);
+			}
+		}
+		expect(
+			mobileResponseSchema.safeParse({
+				kind: "trashList",
+				...project,
+				revision: 2,
+				tasks: [{ ...task, title: "Task", hasUncommittedChanges: true }],
+			}).success,
+		).toBe(false);
+	});
+
 	it("accepts the authenticated push opt-in only on a strict projects request", () => {
 		expect(parseMobileRequest({ kind: "projects", push: true })).toEqual({ kind: "projects", push: true });
 		expect(mobileRequestSchema.safeParse({ kind: "projects", push: false }).success).toBe(false);

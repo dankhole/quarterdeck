@@ -920,6 +920,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			runProjectOperation,
 			loadState: deps.projectRegistry.buildProjectStateSnapshot,
 			loadActivityState: deps.projectRegistry.loadActivityState,
+			peekTaskUncommittedChanges: deps.runtimeStateHub.peekTaskUncommittedChanges,
 			conversationReads: mobileConversationReads,
 			subscribeMobileChanges: mobileChanges.subscribe,
 			boardCommands: deps.boardCommands,

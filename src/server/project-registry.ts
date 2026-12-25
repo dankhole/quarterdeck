@@ -249,7 +249,9 @@ export interface ProjectRegistry
 	/** Narrow mobile discovery read; no manager hydration, Git probe or full project snapshot. */
 	loadActivityState: (
 		projectId: string,
-	) => Promise<Pick<RuntimeProjectStateResponse, "repoPath" | "board" | "sessions" | "availability">>;
+	) => Promise<
+		Pick<RuntimeProjectStateResponse, "repoPath" | "board" | "sessions" | "availability" | "metadataRevision">
+	>;
 	/** Adds the current ephemeral sessions for a client without reading disk or hydrating a manager. */
 	projectStateForClient: (projectId: string, state: RuntimeProjectStateResponse) => RuntimeProjectStateResponse;
 	/** Enriches a committed projection without acquiring admission or hydrating a session manager. */
@@ -814,9 +816,7 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 		};
 	};
 
-	const loadActivityState = async (
-		projectId: string,
-	): Promise<Pick<RuntimeProjectStateResponse, "repoPath" | "board" | "sessions" | "availability">> =>
+	const loadActivityState: ProjectRegistry["loadActivityState"] = async (projectId) =>
 		await runProjectOperation(projectId, async () => {
 			// Reuse the established identity, relocation and availability guard. Last-known
 			// does not re-probe Git for an observed project, unlike a full snapshot.
@@ -857,6 +857,8 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 			}
 			return {
 				repoPath: scope.repoPath,
+				metadataRevision:
+					current.metadataRevision === scope.metadataRevision ? (scope.metadataRevision ?? 0) : undefined,
 				availability,
 				board,
 				sessions: pruneOrphanSessionsForBroadcast(sessions, board),

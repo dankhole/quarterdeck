@@ -72,6 +72,8 @@ export const mobileProjectSchema = z.strictObject({
 const mobileTaskFieldsSchema = z.strictObject({
 	...task,
 	...mobileTaskIdentityFields,
+	/** Positive desktop checkout evidence only; omission does not mean clean. */
+	hasUncommittedChanges: z.literal(true).optional(),
 	title: z.string().max(200),
 	columnId: z.enum(["in_progress", "review"]),
 	indicator: z
@@ -115,6 +117,7 @@ export const mobileActivityTaskSchema = mobileTaskFieldsSchema
 		branch: true,
 		baseRef: true,
 		shared: true,
+		hasUncommittedChanges: true,
 		title: true,
 		columnId: true,
 		indicator: true,

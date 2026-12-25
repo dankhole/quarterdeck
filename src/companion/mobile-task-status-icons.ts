@@ -31,12 +31,17 @@ const presentation = {
 	not_started: ["not_started", "Not started"],
 } satisfies Record<RuntimeTaskIndicatorKind | "not_started", [keyof typeof outlines, string]>;
 
+// Lucide FileDiff, as used by desktop's UncommittedChangesIndicator.
+const uncommittedChangesOutline =
+	'<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M9 10h6"/><path d="M12 13V7"/><path d="M9 17h6"/>';
+
+function taskRowIcon(outline: string): string {
+	return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${outline}</svg>`;
+}
+
 export function buildMobileTaskStatusIconsJs(): string {
 	const icons = Object.fromEntries(
-		Object.entries(outlines).map(([visual, outline]) => [
-			visual,
-			`<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${outline}</svg>`,
-		]),
+		Object.entries(outlines).map(([visual, outline]) => [visual, taskRowIcon(outline)]),
 	);
 	return `
     const rowStatusPresentation = ${JSON.stringify(presentation)};
@@ -49,6 +54,13 @@ export function buildMobileTaskStatusIconsJs(): string {
       status.dataset.taskStatus = visual;
       status.innerHTML = rowStatusIcons[visual];
       return { status, label };
+    }
+    function renderTaskRowUncommitted(hasUncommittedChanges) {
+      if (hasUncommittedChanges !== true) return null;
+      const icon = node('span'); icon.className = 'phone-task-uncommitted';
+      icon.setAttribute('aria-hidden', 'true');
+      icon.innerHTML = ${JSON.stringify(taskRowIcon(uncommittedChangesOutline))};
+      return icon;
     }
 `;
 }

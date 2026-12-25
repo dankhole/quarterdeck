@@ -6,7 +6,11 @@ import {
 } from "../core";
 import { getWaitingSubagentInteraction } from "../core/api/task-session.js";
 import { MOBILE_MAX_SNAPSHOT_BYTES, type MobileActivityTask, type MobileResponse } from "./mobile-protocol.js";
-import { fitMobileTaskIdentityBudget, projectMobileTaskIdentity } from "./mobile-task-identity-projection.js";
+import {
+	fitMobileTaskIdentityBudget,
+	type PeekTaskUncommittedChanges,
+	projectMobileTaskIdentity,
+} from "./mobile-task-identity-projection.js";
 
 export const MOBILE_ACTIVITY_MAX_PROJECTS = 16;
 export const MOBILE_ACTIVITY_MAX_SCANNED_CARDS = 1024;
@@ -21,14 +25,16 @@ export function projectMobileActivity(
 		projectId: string;
 		projectToken: string;
 		projectName: string;
-		state: Pick<RuntimeProjectStateResponse, "repoPath" | "board" | "sessions">;
+		state: Pick<RuntimeProjectStateResponse, "repoPath" | "board" | "sessions" | "metadataRevision">;
 	}[],
 	initialPartial = false,
+	peekTaskUncommittedChanges?: PeekTaskUncommittedChanges,
 ): ActivityResponse {
 	const entries: ActivityEntry[] = [];
 	let scanned = 0;
 	let partial = initialPartial;
 	for (const { projectId, projectToken, projectName, state } of states) {
+		const scope = { projectId, repoPath: state.repoPath, metadataRevision: state.metadataRevision };
 		for (const column of state.board.columns) {
 			if (column.id === "trash") continue;
 			for (const card of column.cards) {
@@ -60,6 +66,7 @@ export function projectMobileActivity(
 								? Math.max(latestResponse.capturedAt, summary.lastHookAt ?? 0)
 								: (summary.lastHookAt ?? summary.updatedAt)
 							: summary.updatedAt;
+				const hasUncommittedChanges = peekTaskUncommittedChanges?.(scope, card);
 				entries.push({
 					task: {
 						projectId,
@@ -73,6 +80,7 @@ export function projectMobileActivity(
 						state: indicator.publicStatus,
 						preview: (progress || completed)?.slice(0, 500) || null,
 						...projectMobileTaskIdentity(card, state.repoPath),
+						...(hasUncommittedChanges === true ? { hasUncommittedChanges } : {}),
 					},
 					pinned: card.pinned === true,
 					priority: indicator.publicStatus === "needs_input" ? 0 : indicator.publicStatus === "error" ? 1 : 2,

@@ -418,6 +418,53 @@ describe("mobile Activity home", () => {
 		}
 	});
 
+	it("shows the noninteractive FileDiff before task status only for an explicit uncommitted flag", async () => {
+		const flags = [true, false, undefined, "true", 1, null];
+		const tasks = flags.map((flag, i) => ({
+			...running,
+			taskId: `git-task-${i}`,
+			title: `Git task ${i}`,
+			...(flag === undefined ? {} : { hasUncommittedChanges: flag }),
+		}));
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot(tasks));
+		const activityRequest = vi
+			.fn()
+			.mockResolvedValue(
+				activity(tasks.map((task) => ({ ...row(other, task), hasUncommittedChanges: task.hasUncommittedChanges }))),
+			);
+		const page = relayPage(request, {}, activityRequest);
+		await ready(page, "activity");
+		await vi.waitFor(() => expect(page.nodes["activity-list"].querySelectorAll("button")).toHaveLength(tasks.length));
+		page.nodes["show-project"].onclick?.();
+
+		for (const listId of ["activity-list", "conversation-list"]) {
+			const rows = page.nodes[listId].querySelectorAll("button");
+			expect(rows).toHaveLength(tasks.length);
+			for (const [i, button] of rows.entries()) {
+				const icons = button.querySelector(".phone-task-title-row")?.querySelector(".phone-task-title-icons");
+				const marker = icons?.querySelector(".phone-task-uncommitted");
+				const status = icons?.querySelector(".phone-task-status");
+				const label = button.attributes["aria-label"];
+				expect(status?.dataset.taskStatus).toBe("running");
+				if (flags[i] === true) {
+					expect(icons?.children).toEqual([marker, status]);
+					expect(marker?.innerHTML).toMatch(/^<svg width="14" height="14".*M9 10h6.*M12 13V7.*M9 17h6/);
+					expect(marker?.attributes["aria-hidden"]).toBe("true");
+					expect(marker?.attributes.tabindex).toBeUndefined();
+					expect(label).toContain("Running, Uncommitted changes");
+				} else {
+					expect(marker).toBeNull();
+					expect(label).not.toContain("Uncommitted changes");
+				}
+				expect(button.textContent).not.toContain("Uncommitted changes");
+			}
+		}
+	});
+
 	it("defaults to grouped cross-project activity and opens the exact project incarnation despite overlapping task IDs", async () => {
 		const request = vi.fn(async (_path: string, payload: { kind: string; projectId?: string }) => {
 			if (!payload.kind) return reply({ ok: true });

@@ -78,7 +78,7 @@ describe("mobile Activity projection", () => {
 		expect(projectMobileActivity([scope])).toEqual(projectMobileActivity([scope]));
 	});
 
-	it("drops new identity labels before sacrificing existing Activity previews or rows", () => {
+	it("drops new status hints before identity labels, then before sacrificing Activity previews or rows", () => {
 		const state = fixture();
 		const review = state.board.columns[1];
 		if (!review) throw new Error("Missing Review");
@@ -106,6 +106,7 @@ describe("mobile Activity projection", () => {
 		expect(decorated.tasks[0]?.branch).toBe(branch);
 		expect(decorated.tasks.at(-1)).not.toHaveProperty("branch");
 		expect(decorated.tasks.map(({ branch: _branch, ...task }) => task)).toEqual(baseline.tasks);
+		expect(projectMobileActivity([scope], false, () => true)).toEqual(decorated);
 	});
 
 	it("truncates oversized UTF-8 and escaped JSON responses, marking omissions partial", () => {

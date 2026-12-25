@@ -27,7 +27,11 @@ import {
 	resolveMobileLaunchChoice,
 } from "./mobile-launch-options.js";
 import type { MobileOperation, MobileProject, MobileRequest, MobileResponse, MobileTask } from "./mobile-protocol.js";
-import { fitMobileTaskIdentityBudget, projectMobileTaskIdentity } from "./mobile-task-identity-projection.js";
+import {
+	fitMobileTaskIdentityBudget,
+	type PeekTaskUncommittedChanges,
+	projectMobileTaskIdentity,
+} from "./mobile-task-identity-projection.js";
 
 interface Project {
 	projectId: string;
@@ -43,7 +47,10 @@ export interface MobileRuntimeDomainDependencies {
 	/** Optional for isolated callers; production reads board/sessions without hydrating managers or Git. */
 	loadActivityState?(
 		id: string,
-	): Promise<Pick<RuntimeProjectStateResponse, "repoPath" | "board" | "sessions" | "availability">>;
+	): Promise<
+		Pick<RuntimeProjectStateResponse, "repoPath" | "board" | "sessions" | "availability" | "metadataRevision">
+	>;
+	peekTaskUncommittedChanges?: PeekTaskUncommittedChanges;
 	/** Validated, bounded provider history. No terminal output is used as a message source. */
 	conversationReads?: Pick<ConversationReadService, "readRecent">;
 	/** Explicit model reads only; snapshot reads the configured default without discovery. */
@@ -250,8 +257,14 @@ function getCurrentTask(state: RuntimeProjectStateResponse, taskId: string, task
 	return null;
 }
 
-function taskView(grant: MobileGrant, project: Project, state: RuntimeProjectStateResponse): MobileTask[] {
+function taskView(
+	grant: MobileGrant,
+	project: Project,
+	state: RuntimeProjectStateResponse,
+	peekTaskUncommittedChanges?: PeekTaskUncommittedChanges,
+): MobileTask[] {
 	const tasks: MobileTask[] = [];
+	const scope = { projectId: project.projectId, repoPath: state.repoPath, metadataRevision: state.metadataRevision };
 	for (const column of state.board.columns) {
 		if (column.id !== "review" && column.id !== "in_progress") continue;
 		for (const card of column.cards) {
@@ -264,6 +277,7 @@ function taskView(grant: MobileGrant, project: Project, state: RuntimeProjectSta
 			const completed = summary?.latestHookActivity?.finalMessage || summary?.completedResponses.at(-1)?.text;
 			const delegation = delegationView(summary, indicator);
 			const savedLaunch = mobileLaunchChoiceSchema.safeParse(projectMobileSavedLaunch(card));
+			const hasUncommittedChanges = peekTaskUncommittedChanges?.(scope, card);
 			tasks.push({
 				taskId: card.id,
 				taskCreatedAt: card.createdAt,
@@ -283,6 +297,7 @@ function taskView(grant: MobileGrant, project: Project, state: RuntimeProjectSta
 				...(savedLaunch.success ? { launch: savedLaunch.data } : {}),
 				...(delegation ? { delegation } : {}),
 				...projectMobileTaskIdentity(card, state.repoPath),
+				...(hasUncommittedChanges === true ? { hasUncommittedChanges } : {}),
 			});
 		}
 	}
@@ -405,7 +420,7 @@ export class MobileRuntimeDomain {
 			projectId: string;
 			projectToken: string;
 			projectName: string;
-			state: Pick<RuntimeProjectStateResponse, "repoPath" | "board" | "sessions">;
+			state: Pick<RuntimeProjectStateResponse, "repoPath" | "board" | "sessions" | "metadataRevision">;
 		}> = [];
 		for (const entry of projects.slice(0, MOBILE_ACTIVITY_MAX_PROJECTS)) {
 			this.assertGrant(grant);
@@ -434,7 +449,7 @@ export class MobileRuntimeDomain {
 			}
 		}
 		this.assertGrant(grant);
-		return projectMobileActivity(states, partial);
+		return projectMobileActivity(states, partial, this.deps.peekTaskUncommittedChanges);
 	}
 
 	private async snapshot(
@@ -454,7 +469,7 @@ export class MobileRuntimeDomain {
 				workspace: { baseRef: mobileWorkspaceBaseRef(state) },
 				...(launchAgentId ? { launchAgentId } : {}),
 				trashEnabled: true,
-				tasks: taskView(grant, project, state),
+				tasks: taskView(grant, project, state, this.deps.peekTaskUncommittedChanges),
 			});
 		});
 	}

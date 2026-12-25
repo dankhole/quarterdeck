@@ -338,10 +338,15 @@ export function buildMobileUiJs(): string {
       const workspaceLabels = renderTaskWorkspace(workspace, task);
       if (workspaceLabels.length) meta.append(workspace);
       const titleRow = node('span'); titleRow.className = 'phone-task-title-row';
-      titleRow.append(heading, status);
+      const icons = node('span'); icons.className = 'phone-task-title-icons';
+      const uncommitted = renderTaskRowUncommitted(task.hasUncommittedChanges);
+      if (uncommitted) icons.append(uncommitted);
+      icons.append(status);
+      titleRow.append(heading, icons);
       content.append(titleRow, meta);
       title.append(content);
-      title.setAttribute('aria-label', [...(activity ? [activity.projectName] : []), heading.textContent, label, ...workspaceLabels].join(', '));
+      const indicatorLabels = uncommitted ? [label, 'Uncommitted changes'] : [label];
+      title.setAttribute('aria-label', [...(activity ? [activity.projectName] : []), heading.textContent, ...indicatorLabels, ...workspaceLabels].join(', '));
       row.append(title); return row;
     }
     function showHome() {

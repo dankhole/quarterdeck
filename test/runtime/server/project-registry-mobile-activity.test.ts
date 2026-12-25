@@ -29,7 +29,12 @@ describe("narrow mobile Activity state", { concurrent: false }, () => {
 			probe.mockClear(); // Registry startup may probe its own cwd, not this indexed folder.
 			expect(registry.listManagedProjects()).toHaveLength(0);
 			const state = await registry.loadActivityState(project.projectId);
-			expect(state).toMatchObject({ repoPath: projectPath, availability: { status: "available" }, sessions: {} });
+			expect(state).toMatchObject({
+				repoPath: projectPath,
+				metadataRevision: project.metadataRevision ?? 0,
+				availability: { status: "available" },
+				sessions: {},
+			});
 			expect(registry.listManagedProjects()).toHaveLength(0);
 			expect(probe).not.toHaveBeenCalled();
 			await rename(projectPath, `${projectPath}-old`);

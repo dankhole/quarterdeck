@@ -148,7 +148,11 @@ it("runs desktop-wide relay pairing and a two-project phone workflow through run
 				return () => {};
 			});
 			const sendInput = vi.fn(async (_scope, _input, assertGrant) => { assertGrant(); return { ok: true }; });
+			let dirtyTask;
 			runtime = createCompanionRuntime({
+				peekTaskUncommittedChanges: (scope, card) =>
+					dirtyTask && scope.projectId === dirtyTask.projectId && card.id === dirtyTask.taskId &&
+					card.createdAt === dirtyTask.taskCreatedAt ? true : undefined,
 				preference: { enabled: false, save: vi.fn() },
 				loadProject: loadProjectScopeById,
 				listProjects: async () => projects,
@@ -331,13 +335,34 @@ it("runs desktop-wide relay pairing and a two-project phone workflow through run
 				operationId: randomUUID(), taskId: gitTaskId, taskCreatedAt: gitSavedCard.taskCreatedAt,
 				expectedRevision: gitWithBranch.state.revision,
 			}))).toMatchObject({ kind: "mutation", operation: { status: "completed" } });
+			const gitSnapshotRequest = projectRequest(gitListed, "snapshot");
+			const beforeDirtySnapshot = await response(first, gitSnapshotRequest);
+			const beforeDirtyActivity = await response(first, { kind: "activity" });
+			// Supply cached desktop evidence without changing or scanning the checkout.
+			dirtyTask = { projectId: gitProject.projectId, taskId: gitTaskId, taskCreatedAt: gitSavedCard.taskCreatedAt };
+			const withDirtyFlag = (tasks) => tasks.map((task) => task.taskId === gitTaskId
+				? { ...task, hasUncommittedChanges: true } : task);
+			const dirtySnapshot = await response(first, gitSnapshotRequest);
 			const activity = await response(first, { kind: "activity" });
+			expect(dirtySnapshot).toEqual({ ...beforeDirtySnapshot, tasks: withDirtyFlag(beforeDirtySnapshot.tasks) });
+			expect(activity).toEqual({ ...beforeDirtyActivity, tasks: withDirtyFlag(beforeDirtyActivity.tasks) });
+			const dirtyCard = dirtySnapshot.tasks.find((task) => task.taskId === gitTaskId);
+			expect(dirtyCard).toHaveProperty("hasUncommittedChanges", true);
+			expect(dirtyCard).not.toHaveProperty("workingDirectory");
+			for (const payload of [dirtySnapshot, activity]) {
+				expect(JSON.stringify(payload)).not.toContain(JSON.stringify(gitProject.repoPath).slice(1, -1));
+			}
+			const beaconSnapshot = await response(first, projectRequest(beacon, "snapshot"));
+			expect(beaconSnapshot.tasks.find((task) => task.taskId === createdId)).toEqual(active);
+			expect(active).not.toHaveProperty("hasUncommittedChanges");
 			expect(activity).toMatchObject({ kind: "activity", partial: false, tasks: expect.arrayContaining([
 				{ projectId: beacon.projectId, projectToken: beacon.projectToken, projectName: "Beacon", taskId: createdId, taskCreatedAt: card.taskCreatedAt, shared: true },
-				{ projectId: gitListed.projectId, projectToken: gitListed.projectToken, projectName: "GitProject", taskId: gitTaskId, taskCreatedAt: gitSavedCard.taskCreatedAt, branch: gitBranch, shared: true },
+				{ projectId: gitListed.projectId, projectToken: gitListed.projectToken, projectName: "GitProject", taskId: gitTaskId, taskCreatedAt: gitSavedCard.taskCreatedAt, branch: gitBranch, shared: true, hasUncommittedChanges: true },
 			].map((entry) => expect.objectContaining(entry))) });
 			expect(activity.tasks).toHaveLength(2);
-			expect(activity.tasks.find((task) => task.taskId === createdId)).not.toHaveProperty("branch");
+			const beaconActivity = activity.tasks.find((task) => task.taskId === createdId);
+			expect(beaconActivity).not.toHaveProperty("branch");
+			expect(beaconActivity).not.toHaveProperty("hasUncommittedChanges");
 			for (const row of activity.tasks) {
 				expect(row).not.toHaveProperty("baseRef");
 				expect(row).not.toHaveProperty("workingDirectory");
@@ -394,12 +419,30 @@ it("runs desktop-wide relay pairing and a two-project phone workflow through run
 				{ projectId: beacon.projectId, projectPath: projects[1].repoPath }, createdId, active.sessionInstanceId,
 			);
 			expect((await response(reloaded, projectRequest(beacon, "snapshot"))).tasks[0].canStop).toBe(false);
+			// The cache still reports dirty for this exact task after it moves to Trash.
+			const gitTaskIdentity = { taskId: gitTaskId, taskCreatedAt: dirtyCard.taskCreatedAt };
+			expect(await response(reloaded, projectRequest(gitListed, "stop", {
+				...gitTaskIdentity, operationId: randomUUID(),
+				sessionInstanceId: dirtyCard.sessionInstanceId, launchId: dirtyCard.launchId,
+			}))).toMatchObject({ kind: "mutation", operation: { status: "completed" } });
+			const stoppedGit = await response(reloaded, gitSnapshotRequest);
+			expect(await response(reloaded, projectRequest(gitListed, "trash", {
+				...gitTaskIdentity, operationId: randomUUID(), expectedRevision: stoppedGit.revision,
+				sourceColumnId: stoppedGit.tasks[0].columnId, sessionInstanceId: null, launchId: null,
+			}))).toMatchObject({ kind: "mutation", operation: { status: "completed" } });
+			const dirtyTrash = await response(reloaded, projectRequest(gitListed, "trashList"));
+			expect(dirtyTrash.tasks).toEqual([{ ...gitTaskIdentity, title: gitIdentity.title, shared: true, branch: gitBranch }]);
 			await manage.revoke({ generation: manage.status().generation });
 			expect(manage.status()).toMatchObject({ enabled: true, paired: false });
 			const revoked = createPhoneTransport(relayOrigin, () => {});
 			phones.push(revoked);
 			await expect(revoked.request("/mobile", { kind: "projects" }, AbortSignal.timeout(750))).rejects.toThrow();
-			expect(stops).toHaveBeenCalledTimes(1);
+			// Two exact-session stops, followed by Trash checking both now-empty terminal slots.
+			expect(stops.mock.calls).toEqual([
+				[{ projectId: beacon.projectId, projectPath: projects[1].repoPath }, createdId, active.sessionInstanceId],
+				[{ projectId: gitProject.projectId, projectPath: gitProject.repoPath }, gitTaskId, dirtyCard.sessionInstanceId],
+				...gitTerminalChecks,
+			]);
 		} finally {
 			for (const phone of phones) phone.close();
 			await runtime?.shutdown();

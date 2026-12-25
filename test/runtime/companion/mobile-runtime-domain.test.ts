@@ -19,7 +19,7 @@ import {
 	createTestTaskSessionSummary,
 } from "../../utilities/task-session-factory";
 
-function fixture() {
+function fixture(options?: Pick<MobileRuntimeDomainDependencies, "peekTaskUncommittedChanges" | "loadActivityState">) {
 	const project = { projectId: "project-a", repoPath: "/private/a", displayName: "Project A" };
 	const state = runtimeProjectStateResponseSchema.parse({
 		repoPath: project.repoPath,
@@ -117,6 +117,7 @@ function fixture() {
 		getTerminalManager,
 		sendInput,
 		isClosing: () => false,
+		...options,
 	});
 	return {
 		domain,
@@ -334,6 +335,42 @@ describe("mobile runtime domain", () => {
 		expect(f.getTerminalManager).not.toHaveBeenCalled();
 	});
 
+	it("projects cached dirty evidence onto Project and Activity only using the exact read scope", async () => {
+		const peek = vi.fn<NonNullable<MobileRuntimeDomainDependencies["peekTaskUncommittedChanges"]>>();
+		const narrow = vi.fn<NonNullable<MobileRuntimeDomainDependencies["loadActivityState"]>>();
+		const f = fixture({ peekTaskUncommittedChanges: peek, loadActivityState: narrow });
+		f.state.metadataRevision = 7;
+		activeTask(f);
+		activeTask(f, "unknown");
+		const card = f.state.board.columns[0]?.cards[0];
+		if (!card) throw new Error("Expected card");
+		card.workingDirectory = `${f.project.repoPath}/private-checkout`;
+		f.state.board.columns[1]?.cards.push({ ...card, id: "trashed" });
+		peek.mockImplementation((_scope, row) => (row.id === card.id ? true : undefined));
+		narrow.mockResolvedValue(f.state);
+		const grant = f.domain.createGrant();
+		const project = await listedProject(f, grant);
+		const scope = { projectId: project.projectId, repoPath: f.state.repoPath, metadataRevision: 7 };
+		for (const request of [{ kind: "snapshot", ...project }, { kind: "activity" }]) {
+			peek.mockClear();
+			const response = parseMobileResponse(await f.domain.dispatch(grant, parseMobileRequest(request)));
+			if (response.kind !== "snapshot" && response.kind !== "activity") throw new Error("Expected task list");
+			expect(response.tasks.find((row) => row.taskId === card.id)).toHaveProperty("hasUncommittedChanges", true);
+			expect(response.tasks.find((row) => row.taskId === "unknown")).not.toHaveProperty("hasUncommittedChanges");
+			expect(JSON.stringify(response)).not.toContain(card.workingDirectory);
+			expect(peek).toHaveBeenCalledWith(scope, card);
+			expect(peek).toHaveBeenCalledTimes(2);
+		}
+		expect(narrow).toHaveBeenCalledExactlyOnceWith(project.projectId);
+		expect(f.getTerminalManager).not.toHaveBeenCalled();
+		peek.mockClear();
+		const trash = parseMobileResponse(
+			await f.domain.dispatch(grant, parseMobileRequest({ kind: "trashList", ...project })),
+		);
+		expect(trash).toMatchObject({ kind: "trashList", tasks: [{ taskId: "trashed" }] });
+		expect(peek).not.toHaveBeenCalled();
+	});
+
 	it("projects saved identity on Project and Trash tasks without using launch location or project Git", async () => {
 		const f = fixture();
 		f.state.git.currentBranch = "unrelated-project-branch";
@@ -384,8 +421,9 @@ describe("mobile runtime domain", () => {
 	it.each([
 		["snapshot", 180, "x".repeat(200)],
 		["trashList", 450, "€".repeat(100)],
-	] as const)("keeps near-budget %s rows and previews when adding refs", async (kind, count, title) => {
-		const f = fixture();
+	] as const)("keeps near-budget %s rows and previews when adding optional hints", async (kind, count, title) => {
+		const peek = vi.fn<NonNullable<MobileRuntimeDomainDependencies["peekTaskUncommittedChanges"]>>();
+		const f = fixture({ peekTaskUncommittedChanges: peek });
 		const column = f.state.board.columns[kind === "snapshot" ? 0 : 1];
 		if (!column) throw new Error("Expected column");
 		for (let i = 0; i < count; i++) {
@@ -415,6 +453,10 @@ describe("mobile runtime domain", () => {
 		expect(decorated.tasks[0]?.branch).toBe(branch);
 		expect(decorated.tasks.at(-1)).not.toHaveProperty("branch");
 		expect(decorated.tasks.map(({ branch: _branch, ...task }) => task)).toEqual(baseline.tasks);
+		peek.mockReturnValue(true);
+		const withChanges = parseMobileResponse(await f.domain.dispatch(grant, request));
+		// At this size the added hints yield before any existing optional labels.
+		expect(withChanges).toEqual(decorated);
 	});
 
 	it("rejects an Activity response when its grant is revoked during a project read", async () => {

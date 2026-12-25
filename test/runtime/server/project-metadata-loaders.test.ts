@@ -44,6 +44,7 @@ describe("project metadata loaders", () => {
 		expect(collectTrackedTasks(createBoard(false))).toEqual([
 			{
 				taskId: "task-1",
+				taskCreatedAt: 1,
 				baseRef: "main",
 				workingDirectory: null,
 				useWorktree: false,

@@ -32,6 +32,11 @@ export const mobileInboxStylesCss = `
 .phone-task-meta:has(.phone-task-workspace) .phone-project-badge { max-width:min(22ch,46%) }
 .phone-task-meta .phone-project-badge svg { width:14px; height:14px }
 .conversation-project-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.phone-task-title-icons { align-self:start; display:flex; gap:4px }
+.phone-task-uncommitted {
+  display:grid; place-items:center; line-height:1.4; height:1lh;
+  color:color-mix(in srgb, #f85149 34%, var(--phone-text));
+}
 /* Match the default desktop TaskStatusIcon colors without changing thread or action tones. */
 .phone-task-status {
   align-self:start; display:grid; place-items:center; line-height:1.4; height:1lh; color:#8b949e;

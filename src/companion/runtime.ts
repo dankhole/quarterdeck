@@ -8,7 +8,11 @@ import { replayProjectBoardCommand } from "../state/project-state";
 import type { TerminalSessionManager } from "../terminal";
 import type { RuntimeTrpcContext, RuntimeTrpcProjectScope } from "../trpc/app-router-context";
 import type { MobileLaunchCatalogSource } from "./mobile-launch-options.js";
-import { type MobileGrant, MobileRuntimeDomain } from "./mobile-runtime-domain.js";
+import {
+	type MobileGrant,
+	MobileRuntimeDomain,
+	type MobileRuntimeDomainDependencies,
+} from "./mobile-runtime-domain.js";
 import { RelayGateway } from "./relay-gateway.js";
 import type { RelayDial } from "./relay-readiness.js";
 
@@ -24,9 +28,8 @@ interface Dependencies {
 	listProjects(): Promise<readonly Project[]>;
 	runProjectOperation: RuntimeTrpcContext["runProjectOperation"];
 	loadState(id: string): Promise<RuntimeProjectStateResponse>;
-	loadActivityState?: (
-		id: string,
-	) => Promise<Pick<RuntimeProjectStateResponse, "repoPath" | "board" | "sessions" | "availability">>;
+	loadActivityState?: MobileRuntimeDomainDependencies["loadActivityState"];
+	peekTaskUncommittedChanges?: MobileRuntimeDomainDependencies["peekTaskUncommittedChanges"];
 	conversationReads?: Pick<ConversationReadService, "readRecent">;
 	/** Project-scoped picker metadata; passive reads must not spawn a provider. */
 	mobileLaunchCatalog?: MobileLaunchCatalogSource;
@@ -66,6 +69,7 @@ export function createCompanionRuntime(deps: Dependencies) {
 		runProjectOperation: deps.runProjectOperation,
 		loadState: deps.loadState,
 		loadActivityState: deps.loadActivityState,
+		peekTaskUncommittedChanges: deps.peekTaskUncommittedChanges,
 		conversationReads: deps.conversationReads,
 		mobileLaunchCatalog: deps.mobileLaunchCatalog,
 		boardCommands: deps.boardCommands,
