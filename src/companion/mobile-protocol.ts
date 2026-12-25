@@ -21,6 +21,32 @@ const workspaceBaseRef = z
 	.min(1)
 	.refine((ref) => ref.trim().length > 0)
 	.nullable();
+// Display hints, not refs that the phone can use for any Git or workspace operation.
+export const mobileTaskRefSchema = z
+	.string()
+	.min(1)
+	.max(128, { abort: true })
+	.refine(
+		(ref) =>
+			!/[\s\p{Cc}\p{Cf}\p{Cs}~^:?*[\\]/u.test(ref) &&
+			ref !== "@" &&
+			!ref.startsWith("-") &&
+			!ref.endsWith(".") &&
+			!ref.includes("..") &&
+			!ref.includes("@{") &&
+			ref.split("/").every((part) => part && !part.startsWith(".") && !part.endsWith(".lock")),
+		{ message: "Invalid mobile task ref label" },
+	);
+const mobileTaskIdentityFields = {
+	branch: mobileTaskRefSchema.optional(),
+	/** Display as “from <baseRef>” only when there is no displayable branch. */
+	baseRef: mobileTaskRefSchema.optional(),
+	/** Omitted when assignment is unknown or isolated. */
+	shared: z.literal(true).optional(),
+};
+const hasAtMostOneTaskRef = ({ branch, baseRef }: { branch?: string; baseRef?: string }) =>
+	branch === undefined || baseRef === undefined;
+
 const mobileWorkspaceSchema = z.strictObject({ baseRef: workspaceBaseRef });
 const mobileCreateWorkspaceSchema = z.strictObject({ useWorktree: z.boolean(), baseRef: workspaceBaseRef });
 const mobileTaskDelegationSchema = z
@@ -43,8 +69,9 @@ export const mobileProjectSchema = z.strictObject({
 	...project,
 	name: z.string().min(1).max(120),
 });
-export const mobileTaskSchema = z.strictObject({
+const mobileTaskFieldsSchema = z.strictObject({
 	...task,
+	...mobileTaskIdentityFields,
 	title: z.string().max(200),
 	columnId: z.enum(["in_progress", "review"]),
 	indicator: z
@@ -76,21 +103,26 @@ export const mobileTaskSchema = z.strictObject({
 	/** Opaque aggregate activity only; provider text, hook details, and IDs never cross this boundary. */
 	delegation: mobileTaskDelegationSchema.optional(),
 });
+export const mobileTaskSchema = mobileTaskFieldsSchema.refine(hasAtMostOneTaskRef);
 export type MobileProject = z.infer<typeof mobileProjectSchema>;
 export type MobileTask = z.infer<typeof mobileTaskSchema>;
 
 /** Discovery only: an Activity row is not an authority to operate on a task. */
-export const mobileActivityTaskSchema = mobileTaskSchema
+export const mobileActivityTaskSchema = mobileTaskFieldsSchema
 	.pick({
 		taskId: true,
 		taskCreatedAt: true,
+		branch: true,
+		baseRef: true,
+		shared: true,
 		title: true,
 		columnId: true,
 		indicator: true,
 		state: true,
 		preview: true,
 	})
-	.extend({ ...project, projectName: z.string().min(1).max(120) });
+	.extend({ ...project, projectName: z.string().min(1).max(120) })
+	.refine(hasAtMostOneTaskRef);
 export type MobileActivityTask = z.infer<typeof mobileActivityTaskSchema>;
 
 /** Reuse operationId and the exact payload after a lost acknowledgement; never generate a second ID to retry. */
@@ -336,7 +368,13 @@ export const mobileResponseSchema = z.union([
 			kind: z.literal("trashList"),
 			...project,
 			revision,
-			tasks: z.array(z.strictObject({ ...task, title: z.string().max(200) })).max(512),
+			tasks: z
+				.array(
+					z
+						.strictObject({ ...task, ...mobileTaskIdentityFields, title: z.string().max(200) })
+						.refine(hasAtMostOneTaskRef),
+				)
+				.max(512),
 		}),
 	),
 	z.strictObject({ kind: z.literal("mutation"), ...project, operation: mobileOperationSchema }),

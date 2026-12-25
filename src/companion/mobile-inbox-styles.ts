@@ -67,8 +67,13 @@ export const mobileInboxStylesCss = `
   font-size:13px; font-weight:400; line-height:1.4; white-space:pre-line;
 }
 .conversation-meta { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; margin-top:5px }
-.conversation-meta .phone-project-badge { padding-block:2px; font-size:12px }
+.conversation-identity { display:flex; align-items:center; gap:8px; min-width:0; max-width:100% }
+.conversation-meta .phone-project-badge { flex:0 1 auto; max-width:22ch; padding-block:2px; font-size:12px }
 .conversation-meta .phone-project-badge svg { width:14px; height:14px }
+.conversation-project-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+/* Give the branch a little reading space, then let it take the remaining width or wrap as one group. */
+.conversation-meta .phone-task-workspace:has(.phone-task-branch) { flex:1 1 6ch; max-width:max-content }
+.conversation-meta .phone-task-workspace:has(.phone-task-branch):has(.phone-task-shared) { flex-basis:12ch }
 #conversation-list .conversation-status-label, #activity-list .conversation-status-label {
   color:var(--phone-muted); font-size:12px; font-weight:600; line-height:1.25;
 }

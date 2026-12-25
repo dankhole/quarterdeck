@@ -6,6 +6,7 @@ import {
 } from "../core";
 import { getWaitingSubagentInteraction } from "../core/api/task-session.js";
 import { MOBILE_MAX_SNAPSHOT_BYTES, type MobileActivityTask, type MobileResponse } from "./mobile-protocol.js";
+import { fitMobileTaskIdentityBudget, projectMobileTaskIdentity } from "./mobile-task-identity-projection.js";
 
 export const MOBILE_ACTIVITY_MAX_PROJECTS = 16;
 export const MOBILE_ACTIVITY_MAX_SCANNED_CARDS = 1024;
@@ -20,7 +21,7 @@ export function projectMobileActivity(
 		projectId: string;
 		projectToken: string;
 		projectName: string;
-		state: Pick<RuntimeProjectStateResponse, "board" | "sessions">;
+		state: Pick<RuntimeProjectStateResponse, "repoPath" | "board" | "sessions">;
 	}[],
 	initialPartial = false,
 ): ActivityResponse {
@@ -71,6 +72,7 @@ export function projectMobileActivity(
 						indicator: indicator.kind,
 						state: indicator.publicStatus,
 						preview: (progress || completed)?.slice(0, 500) || null,
+						...projectMobileTaskIdentity(card, state.repoPath),
 					},
 					pinned: card.pinned === true,
 					priority: indicator.publicStatus === "needs_input" ? 0 : indicator.publicStatus === "error" ? 1 : 2,
@@ -97,9 +99,8 @@ export function projectMobileActivity(
 	});
 	if (entries.length > MOBILE_ACTIVITY_MAX_TASKS) partial = true;
 	const tasks = entries.slice(0, MOBILE_ACTIVITY_MAX_TASKS).map(({ task }) => task);
-	// The schema checks UTF-8 JSON bytes, not JS string length. Drop previews first, then
-	// rows if adversarial escaping in names/IDs/titles still exceeds the frame budget.
-	const response: ActivityResponse = { kind: "activity", partial, tasks };
+	const response = fitMobileTaskIdentityBudget<ActivityResponse>({ kind: "activity", partial, tasks });
+	// If the original rows still exceed the UTF-8 JSON budget, drop previews, then rows.
 	const bytes = () => Buffer.byteLength(JSON.stringify(response), "utf8");
 	if (bytes() > MOBILE_MAX_SNAPSHOT_BYTES) {
 		for (let index = tasks.length - 1; index >= 0 && bytes() > MOBILE_MAX_SNAPSHOT_BYTES; index--) {

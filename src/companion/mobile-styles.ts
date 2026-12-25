@@ -81,7 +81,18 @@ button:enabled:active { filter:brightness(.85) }
   border:1px solid var(--phone-line); border-radius:12px;
   background:var(--phone-task-surface); color:var(--phone-text); text-align:left;
 }
-.phone-task-title { min-width:0; overflow-wrap:anywhere; font-size:15px; font-weight:650; line-height:1.4; letter-spacing:-.015em }
+.phone-task-content { display:block; flex:1; min-width:0 }
+.phone-task-title { display:block; min-width:0; overflow-wrap:anywhere; font-size:15px; font-weight:650; line-height:1.4; letter-spacing:-.015em }
+.phone-task-content > .phone-task-workspace { margin-top:3px }
+.phone-task-workspace {
+  display:flex; align-items:center; gap:8px; min-width:0; min-height:1.3em;
+  color:var(--phone-muted); font-size:12px; font-weight:500; line-height:1.3;
+}
+.phone-task-workspace:empty { display:none }
+.phone-task-branch { display:flex; align-items:center; gap:4px; min-width:0 }
+.phone-task-branch svg, .phone-task-shared { flex:none }
+.phone-task-branch-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:monospace }
+.phone-task-shared { white-space:nowrap }
 .phone-task-mark {
   flex:none; display:grid; place-items:center; width:26px; height:26px;
   color:var(--phone-muted); font-size:18px; line-height:1;

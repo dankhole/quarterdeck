@@ -279,7 +279,9 @@ it("runs desktop-wide relay pairing and a two-project phone workflow through run
 			// saved Git card so this recovery path neither starts nor stops the live Beacon task.
 			const gitSaved = await response(first, projectRequest(gitListed, "snapshot"));
 			const gitSavedCard = gitSaved.tasks.find((task) => task.taskId === gitTaskId);
-			expect(gitSavedCard).toMatchObject({ taskId: gitTaskId, canStart: true, sessionInstanceId: null, launchId: null });
+			const gitIdentity = { taskId: gitTaskId, title: "Shared checkout", baseRef: "trunk", shared: true };
+			expect(gitSavedCard).toMatchObject({ ...gitIdentity, canStart: true, sessionInstanceId: null, launchId: null });
+			expect(gitSavedCard).not.toHaveProperty("branch");
 			expect(await response(first, projectRequest(gitListed, "trash", {
 				operationId: randomUUID(), taskId: gitTaskId, taskCreatedAt: gitSavedCard.taskCreatedAt,
 				expectedRevision: gitSaved.revision, sourceColumnId: "review", sessionInstanceId: null, launchId: null,
@@ -294,7 +296,7 @@ it("runs desktop-wide relay pairing and a two-project phone workflow through run
 			stops.mockClear();
 			expect(getTaskColumnId((await loadProjectStateById(gitProject.projectId)).board, gitTaskId)).toBe("trash");
 			const trashed = await response(first, projectRequest(gitListed, "trashList"));
-			expect(trashed).toMatchObject({ revision: expect.any(Number), tasks: [{ taskId: gitTaskId, taskCreatedAt: gitSavedCard.taskCreatedAt, title: "Shared checkout" }] });
+			expect(trashed).toMatchObject({ revision: expect.any(Number), tasks: [{ ...gitIdentity, taskCreatedAt: gitSavedCard.taskCreatedAt }] });
 			expect(await response(first, projectRequest(gitListed, "restore", {
 				operationId: randomUUID(), taskId: gitTaskId, taskCreatedAt: gitSavedCard.taskCreatedAt, expectedRevision: trashed.revision,
 			}))).toMatchObject({ kind: "mutation", operation: { status: "completed" } });
@@ -303,7 +305,7 @@ it("runs desktop-wide relay pairing and a two-project phone workflow through run
 			stops.mockClear();
 			expect(getTaskColumnId((await loadProjectStateById(gitProject.projectId)).board, gitTaskId)).toBe("review");
 			const restoredGit = await response(first, projectRequest(gitListed, "snapshot"));
-			expect(restoredGit.tasks).toMatchObject([{ taskId: gitTaskId, canStart: true }]);
+			expect(restoredGit.tasks).toMatchObject([{ ...gitIdentity, canStart: true }]);
 			expect(await response(first, { kind: "activity" })).toEqual({ kind: "activity", partial: false, tasks: [] });
 
 			const card = saved.tasks[0];
@@ -319,17 +321,26 @@ it("runs desktop-wide relay pairing and a two-project phone workflow through run
 			expect(getTaskColumnId((await loadProjectStateById(beacon.projectId)).board, createdId)).toBe("in_progress");
 			const active = (await response(first, projectRequest(beacon, "snapshot"))).tasks[0];
 			expect(active).toMatchObject({ canInput: true, canStop: true, sessionInstanceId: expect.any(String), launchId: expect.any(String) });
+			// Save desktop task metadata without changing the fixture's live checkout.
+			const gitBranch = "feature/saved-task";
+			const gitWithBranch = await boardCommands.execute({ projectId: gitProject.projectId, projectPath: gitProject.repoPath }, {
+				commandId: randomUUID(), expectedRevision: restoredGit.revision,
+				command: { kind: "patch_task", taskId: gitTaskId, branch: gitBranch, updatedAt: Date.now() },
+			});
 			expect(await response(first, projectRequest(gitListed, "start", {
 				operationId: randomUUID(), taskId: gitTaskId, taskCreatedAt: gitSavedCard.taskCreatedAt,
-				expectedRevision: restoredGit.revision,
+				expectedRevision: gitWithBranch.state.revision,
 			}))).toMatchObject({ kind: "mutation", operation: { status: "completed" } });
 			const activity = await response(first, { kind: "activity" });
 			expect(activity).toMatchObject({ kind: "activity", partial: false, tasks: expect.arrayContaining([
-				{ projectId: beacon.projectId, projectToken: beacon.projectToken, projectName: "Beacon", taskId: createdId, taskCreatedAt: card.taskCreatedAt },
-				{ projectId: gitListed.projectId, projectToken: gitListed.projectToken, projectName: "GitProject", taskId: gitTaskId, taskCreatedAt: gitSavedCard.taskCreatedAt },
+				{ projectId: beacon.projectId, projectToken: beacon.projectToken, projectName: "Beacon", taskId: createdId, taskCreatedAt: card.taskCreatedAt, shared: true },
+				{ projectId: gitListed.projectId, projectToken: gitListed.projectToken, projectName: "GitProject", taskId: gitTaskId, taskCreatedAt: gitSavedCard.taskCreatedAt, branch: gitBranch, shared: true },
 			].map((entry) => expect.objectContaining(entry))) });
 			expect(activity.tasks).toHaveLength(2);
+			expect(activity.tasks.find((task) => task.taskId === createdId)).not.toHaveProperty("branch");
 			for (const row of activity.tasks) {
+				expect(row).not.toHaveProperty("baseRef");
+				expect(row).not.toHaveProperty("workingDirectory");
 				expect(row).not.toHaveProperty("sessionInstanceId");
 				expect(row).not.toHaveProperty("launchId");
 				expect(row).not.toHaveProperty("canInput");

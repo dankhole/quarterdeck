@@ -4,6 +4,7 @@ import { mobileProjectIcon } from "./mobile-project-icon.js";
 import { mobileTaskIcon } from "./mobile-task-icon.js";
 import { buildMobileThreadViewJs } from "./mobile-thread-view.js";
 import { buildMobileTrashViewJs } from "./mobile-trash-view.js";
+import { buildMobileWorkspaceViewJs } from "./mobile-workspace-view.js";
 
 const badges = {
 	idle: ["Idle", "neutral", "○"],
@@ -241,7 +242,8 @@ export function buildMobileUiJs(): string {
     }
     function stale() { const error = new Error('stale'); error.stale = true; return error; }
     ${buildMobileLaunchViewJs()}
-    ${buildMobileTrashViewJs()}
+    ${buildMobileWorkspaceViewJs()}
+    ${buildMobileTrashViewJs({ includeWorkspaceView: false })}
     function projectList(snapshot) {
       const candidates = snapshot && (snapshot.projects || snapshot.availableProjects || snapshot.projectList);
       return Array.isArray(candidates) ? candidates.map(value => ({ id: value && (value.id || value.projectId), token: value && value.projectToken, name: value && (value.name || value.displayName || value.projectName) })).filter(value => typeof value.id === 'string' && typeof value.token === 'string') : [];
@@ -333,14 +335,18 @@ export function buildMobileUiJs(): string {
       if (activity) {
         const projectLabel = node('span'); projectLabel.className = 'phone-project-badge';
         projectLabel.innerHTML = ${JSON.stringify(mobileProjectIcon)};
-        projectLabel.append(node('span', activity.projectName));
-        meta.append(projectLabel);
-      }
-      meta.append(badge);
+        const projectName = node('span', activity.projectName); projectName.className = 'conversation-project-name';
+        projectLabel.append(projectName);
+        const identity = node('span'); identity.className = 'conversation-identity';
+        identity.append(projectLabel, badge); meta.append(identity);
+      } else meta.append(badge);
+      const workspace = node('span');
+      const workspaceLabels = renderTaskWorkspace(workspace, task);
+      if (workspaceLabels.length) meta.append(workspace);
       content.append(heading, preview, meta);
       const chevron = node('span', '›'); chevron.className = 'conversation-chevron'; chevron.setAttribute('aria-hidden', 'true');
       title.append(status, content, chevron);
-      title.setAttribute('aria-label', (activity ? activity.projectName + ', ' : '') + (task.title || 'Untitled task') + ', ' + label);
+      title.setAttribute('aria-label', [...(activity ? [activity.projectName] : []), heading.textContent, label, ...workspaceLabels].join(', '));
       row.append(title); return row;
     }
     function showHome() {
@@ -538,6 +544,7 @@ export function buildMobileUiJs(): string {
       }
       renderLaunchSummary(task);
       byId('actions-task-name').textContent = task.title || 'Untitled task';
+      renderTaskWorkspace(byId('actions-task-workspace'), task);
       const sessionInstanceId = taskSession(task);
       detailTitle.textContent = task.title || 'Untitled task';
       const presentation = task.indicator && PHONE_BADGES[task.indicator];

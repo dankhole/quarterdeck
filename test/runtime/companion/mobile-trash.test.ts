@@ -1,7 +1,12 @@
+import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 import { mobileRequestSchema, parseMobileRequest, parseMobileResponse } from "../../../src/companion/mobile-protocol";
 import { MobileRuntimeDomain } from "../../../src/companion/mobile-runtime-domain";
-import { mobileTrashCss, mobileTrashDialogHtml } from "../../../src/companion/mobile-trash-view";
+import {
+	buildMobileTrashViewJs,
+	mobileTrashCss,
+	mobileTrashDialogHtml,
+} from "../../../src/companion/mobile-trash-view";
 import { type RuntimeTaskLifecycleResult, runtimeProjectStateResponseSchema } from "../../../src/core";
 import type { TerminalSessionManager } from "../../../src/terminal";
 import { createTestTaskSessionSummary } from "../../utilities/task-session-factory";
@@ -103,6 +108,44 @@ describe("relay-only mobile Trash", () => {
 		expect(mobileTrashCss).toContain("height:100dvh");
 		expect(mobileTrashCss).toContain("#trash-dialog:has(#trash-list-panel[hidden])");
 		expect(mobileTrashCss).toContain("min-height:44px");
+		expect(mobileTrashCss).toContain("height:2.8em");
+		expect(mobileTrashCss).toContain("-webkit-line-clamp:2");
+	});
+
+	it("renders workspace indicators when the Trash script is mounted on its own", () => {
+		class TrashNode {
+			className = "";
+			attributes = new Map<string, string>();
+			children: TrashNode[] = [];
+			constructor(
+				readonly tag: string,
+				public textContent = "",
+			) {}
+			append(...children: TrashNode[]) {
+				this.children.push(...children);
+			}
+			replaceChildren(...children: TrashNode[]) {
+				this.children = children;
+			}
+			setAttribute(name: string, value: string) {
+				this.attributes.set(name, value);
+			}
+		}
+		const list = new TrashNode("ul");
+		runInNewContext(
+			`${buildMobileTrashViewJs()}
+			trashEntries = [{ taskId: 'old', taskCreatedAt: 4, title: 'Old task', baseRef: 'origin/release', shared: true }];
+			renderTrashEntries();`,
+			{
+				byId: (id: string) => (id === "trash-list" ? list : new TrashNode("div")),
+				node: (tag: string, text?: string) => new TrashNode(tag, text),
+			},
+		);
+		const [, content, restore] = list.children[0].children;
+		const [branch, shared] = content.children[1].children;
+		expect(branch.children[0].textContent).toBe("from origin/release");
+		expect(shared.textContent).toBe("Shared");
+		expect(restore.attributes.get("aria-label")).toBe("Restore Old task, from origin/release, Shared");
 	});
 
 	it("advertises Trash without leaking its rows in the ordinary snapshot; lists only minimal trashed identities", async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { parseMobileRequest } from "../../../src/companion/mobile-protocol";
+import { mobileResponseSchema, parseMobileRequest, parseMobileResponse } from "../../../src/companion/mobile-protocol";
 import {
 	MobileRuntimeDomain,
 	type MobileRuntimeDomainDependencies,
@@ -211,17 +211,26 @@ describe("mobile runtime domain", () => {
 			createdAt,
 			updatedAt: createdAt,
 		});
-		f.state.board.columns[0]?.cards.push(card("shared", 10), card("stale", 20), card("saved-only", 30));
+		f.state.board.columns[0]?.cards.push(
+			{ ...card("shared", 10), branch: "feature/first", workingDirectory: `${f.project.repoPath}/` },
+			card("stale", 20),
+			card("saved-only", 30),
+		);
 		f.state.board.columns[1]?.cards.push(card("trashed", 40));
-		otherState.board.columns[0]?.cards.push(card("shared", 11));
+		otherState.board.columns[0]?.cards.push({
+			...card("shared", 10),
+			baseRef: "origin/main",
+			workingDirectory: f.project.repoPath,
+		});
 		for (const [state, id, createdAt] of [
 			[f.state, "shared", 10],
-			[otherState, "shared", 11],
+			[otherState, "shared", 10],
 			[f.state, "trashed", 40],
 		] as const) {
 			state.sessions[id] = createTestTaskSessionSummary({
 				taskId: id,
 				taskCreatedAt: createdAt,
+				updatedAt: createdAt,
 				state: "awaiting_review",
 				reviewReason: "hook",
 			});
@@ -238,9 +247,15 @@ describe("mobile runtime domain", () => {
 		if (response.kind !== "activity") throw new Error("Expected Activity");
 		expect(response.tasks.map(({ projectId, taskId, taskCreatedAt }) => [projectId, taskId, taskCreatedAt])).toEqual([
 			[f.project.projectId, "shared", 10],
-			[other.projectId, "shared", 11],
+			[other.projectId, "shared", 10],
 		]);
+		expect(response.tasks[0]).toMatchObject({ branch: "feature/first", shared: true });
+		expect(response.tasks[0]).not.toHaveProperty("baseRef");
+		expect(response.tasks[1]).toHaveProperty("baseRef", "origin/main");
+		expect(response.tasks[1]).not.toHaveProperty("branch");
+		expect(response.tasks[1]).not.toHaveProperty("shared");
 		expect(response.tasks[0]?.projectToken).not.toBe(response.tasks[1]?.projectToken);
+		expect(parseMobileResponse(response)).toEqual(response);
 		expect(
 			response.tasks.every(
 				(task) => task.columnId === "review" && task.state === "review" && !Object.hasOwn(task, "launchId"),
@@ -284,8 +299,12 @@ describe("mobile runtime domain", () => {
 		expect(response).toMatchObject({ kind: "activity", partial: true, tasks: [] });
 	});
 
-	it("uses a narrow Activity reader instead of full state snapshots", async () => {
+	it("projects Activity identity from the narrow reader instead of full state snapshots", async () => {
 		const f = fixture();
+		activeTask(f);
+		const card = f.state.board.columns[0]?.cards[0];
+		if (!card) throw new Error("Expected card");
+		Object.assign(card, { branch: "feature/narrow", workingDirectory: f.project.repoPath });
 		const narrow = vi.fn(async (_id: string) => ({
 			repoPath: f.project.repoPath,
 			availability: { status: "available" as const },
@@ -308,10 +327,94 @@ describe("mobile runtime domain", () => {
 		expect(await domain.dispatch(domain.createGrant(), parseMobileRequest({ kind: "activity" }))).toMatchObject({
 			kind: "activity",
 			partial: false,
+			tasks: [{ taskId: card.id, branch: "feature/narrow", shared: true }],
 		});
 		expect(narrow).toHaveBeenCalledExactlyOnceWith(f.project.projectId);
 		expect(f.loadState).not.toHaveBeenCalled();
 		expect(f.getTerminalManager).not.toHaveBeenCalled();
+	});
+
+	it("projects saved identity on Project and Trash tasks without using launch location or project Git", async () => {
+		const f = fixture();
+		f.state.git.currentBranch = "unrelated-project-branch";
+		const active = f.state.board.columns[0];
+		const trash = f.state.board.columns[1];
+		if (!active || !trash) throw new Error("Expected columns");
+		for (const column of [active, trash]) {
+			const card = { title: "Task", prompt: "private prompt", createdAt: 4, updatedAt: 4 };
+			column.cards.push(
+				{ ...card, id: `${column.id}-explicit`, useWorktree: false, branch: " feature/launch ", baseRef: "main" },
+				{
+					...card,
+					id: `${column.id}-base`,
+					useWorktree: true,
+					workingDirectory: `${f.project.repoPath}/`,
+					baseRef: " origin/main ",
+				},
+				{ ...card, id: `${column.id}-unsafe`, branch: "/private/checkout", baseRef: "main\u202espoof" },
+				{ ...card, id: `${column.id}-long`, branch: "x".repeat(129), baseRef: "main" },
+				{ ...card, id: `${column.id}-missing`, useWorktree: true, workingDirectory: null, baseRef: "" },
+			);
+		}
+		f.state.sessions["review-missing"] = createTestTaskSessionSummary({
+			taskId: "review-missing",
+			taskCreatedAt: 4,
+			sessionLaunchPath: f.project.repoPath,
+		});
+		const grant = f.domain.createGrant();
+		const project = await listedProject(f, grant);
+		for (const kind of ["snapshot", "trashList"] as const) {
+			const response = parseMobileResponse(await f.domain.dispatch(grant, parseMobileRequest({ kind, ...project })));
+			if (response.kind !== kind) throw new Error(`Expected ${kind}`);
+			expect(response.tasks.map(({ branch, baseRef, shared }) => [branch, baseRef, shared])).toEqual([
+				["feature/launch", undefined, true],
+				[undefined, "origin/main", true],
+				[undefined, undefined, undefined],
+				[undefined, "main", undefined],
+				[undefined, undefined, undefined],
+			]);
+			for (const privateValue of [f.project.repoPath, "private prompt", "unrelated-project-branch"]) {
+				// The existing snapshot workspace base is separate from read-only task labels.
+				expect(JSON.stringify(response.tasks)).not.toContain(privateValue);
+			}
+		}
+		expect(f.getTerminalManager).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["snapshot", 180, "x".repeat(200)],
+		["trashList", 450, "€".repeat(100)],
+	] as const)("keeps near-budget %s rows and previews when adding refs", async (kind, count, title) => {
+		const f = fixture();
+		const column = f.state.board.columns[kind === "snapshot" ? 0 : 1];
+		if (!column) throw new Error("Expected column");
+		for (let i = 0; i < count; i++) {
+			const id = `task-${i}`;
+			column.cards.push({ id, title, prompt: "", baseRef: "", createdAt: i, updatedAt: i });
+			if (kind === "snapshot") {
+				f.state.sessions[id] = createTestTaskSessionSummary({
+					taskId: id,
+					taskCreatedAt: i,
+					completedResponses: [{ text: "p".repeat(500), sessionIndex: 0, capturedAt: i }],
+				});
+			}
+		}
+		const grant = f.domain.createGrant();
+		const project = await listedProject(f, grant);
+		const request = parseMobileRequest({ kind, ...project });
+		const baseline = parseMobileResponse(await f.domain.dispatch(grant, request));
+		if (baseline.kind !== kind) throw new Error(`Expected ${kind}`);
+		const branch = "界".repeat(128);
+		expect(
+			mobileResponseSchema.safeParse({ ...baseline, tasks: baseline.tasks.map((task) => ({ ...task, branch })) })
+				.success,
+		).toBe(false);
+		for (const card of column.cards) card.branch = branch;
+		const decorated = parseMobileResponse(await f.domain.dispatch(grant, request));
+		if (decorated.kind !== kind) throw new Error(`Expected ${kind}`);
+		expect(decorated.tasks[0]?.branch).toBe(branch);
+		expect(decorated.tasks.at(-1)).not.toHaveProperty("branch");
+		expect(decorated.tasks.map(({ branch: _branch, ...task }) => task)).toEqual(baseline.tasks);
 	});
 
 	it("rejects an Activity response when its grant is revoked during a project read", async () => {

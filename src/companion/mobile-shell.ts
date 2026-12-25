@@ -58,7 +58,7 @@ export const mobileHtml = `<!doctype html>
   <button id="task-actions" type="button" aria-label="Task actions" aria-haspopup="dialog" aria-controls="task-actions-dialog">${icon('<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="4"/>')}</button>
   <dialog id="task-actions-dialog" aria-labelledby="actions-title">
     <header><h2 id="actions-title">Task actions</h2><button type="button" id="close-task-actions" aria-label="Close task actions">${icon('<path d="M6 6l12 12M6 18 18 6"/>')}</button></header>
-    <p class="phone-task-card task-reference"><span class="phone-task-mark phone-task-mark--neutral" aria-hidden="true">${mobileTaskIcon}</span><span class="phone-task-title" id="actions-task-name"></span></p>
+    <p class="phone-task-card task-reference"><span class="phone-task-mark phone-task-mark--neutral" aria-hidden="true">${mobileTaskIcon}</span><span class="phone-task-content"><span id="actions-task-name" class="phone-task-title"></span><span id="actions-task-workspace" class="phone-task-workspace"></span></span></p>
     ${mobileLaunchSummaryHtml}
     <button id="stop-task" type="button" aria-expanded="false" aria-controls="stop-confirm" disabled hidden>${stop} Stop agent</button>
     ${mobileTrashActionHtml}

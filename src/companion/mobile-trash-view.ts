@@ -1,5 +1,6 @@
 import { mobileProjectIcon } from "./mobile-project-icon.js";
 import { mobileTaskIcon } from "./mobile-task-icon.js";
+import { buildMobileWorkspaceViewJs } from "./mobile-workspace-view.js";
 
 // Relay-only Trash controls. The runtime owns lifecycle effects and durable task state.
 const trashIcon = `<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v6m4-6v6"/></svg>`;
@@ -24,7 +25,7 @@ export const mobileTrashDialogHtml = `<dialog id="trash-dialog" aria-labelledby=
     <p id="trash-status" role="status" aria-live="polite"></p>
     <div id="trash-list-panel"><ul id="trash-list" class="phone-task-list" aria-label="Trashed tasks"></ul><p id="trash-empty"></p></div>
     <div id="trash-confirm-panel" hidden>
-      <p class="phone-task-card task-reference"><span class="phone-task-mark phone-task-mark--neutral" aria-hidden="true">${mobileTaskIcon}</span><span id="trash-confirm-title" class="phone-task-title"></span></p>
+      <p class="phone-task-card task-reference"><span class="phone-task-mark phone-task-mark--neutral" aria-hidden="true">${mobileTaskIcon}</span><span class="phone-task-content"><span id="trash-confirm-title" class="phone-task-title"></span><span id="trash-confirm-workspace" class="phone-task-workspace"></span></span></p>
       <div class="trash-dialog-actions"><button id="cancel-trash-action" type="button">Cancel</button><button id="confirm-trash-action" type="button"></button></div>
     </div>
   </div>
@@ -60,8 +61,10 @@ export const mobileTrashCss = `
 #trash-content .phone-task-card { column-gap:12px }
 #trash-content .phone-task-mark--neutral { width:16px }
 #trash-list .phone-task-title {
-  flex:1; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden;
+  height:2.8em; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden;
 }
+/* Reserve a second slot on every row only when the list has workspace metadata. */
+#trash-list:has(.phone-task-workspace:not(:empty)) .phone-task-workspace:empty { display:block }
 #trash-list button { flex:none; padding-inline:6px; margin-right:-6px; color:var(--phone-accent); white-space:nowrap }
 #trash-empty { padding:16px 0 }
 #trash-dialog:has(#trash-list-panel[hidden]) {
@@ -88,8 +91,9 @@ export const mobileTrashCss = `
 `;
 
 /** Inject inside buildMobileUiJs's ui closure; call syncTrashControls on snapshot/selection/busy changes. */
-export function buildMobileTrashViewJs(): string {
+export function buildMobileTrashViewJs({ includeWorkspaceView = true } = {}): string {
 	return `
+    ${includeWorkspaceView ? buildMobileWorkspaceViewJs() : ""}
     const openTrash = byId('open-trash');
     const trashTask = byId('trash-task');
     const trashDialog = byId('trash-dialog');
@@ -142,6 +146,7 @@ export function buildMobileTrashViewJs(): string {
       trashScope = null; trashRevision = null; trashEntries = []; trashTarget = null;
       trashList.replaceChildren(); trashStatus.textContent = ''; trashEmpty.textContent = '';
       byId('trash-confirm-title').textContent = '';
+      renderTaskWorkspace(byId('trash-confirm-workspace'), null);
       confirmTrashAction.textContent = '';
       showTrashList();
       if (trashDialog.open) trashDialog.close();
@@ -185,10 +190,14 @@ export function buildMobileTrashViewJs(): string {
         const row = node('li'); row.className = 'phone-task-card';
         const marker = node('span'); marker.className = 'phone-task-mark phone-task-mark--neutral'; marker.setAttribute('aria-hidden', 'true');
         marker.innerHTML = ${JSON.stringify(mobileTaskIcon)};
+        const content = node('span'); content.className = 'phone-task-content';
         const title = node('span', entry.title || 'Untitled task'); title.className = 'phone-task-title';
+        const workspace = node('span');
+        const workspaceLabels = renderTaskWorkspace(workspace, entry);
+        content.append(title, workspace);
         const button = node('button', 'Restore');
         button.type = 'button';
-        button.setAttribute('aria-label', 'Restore ' + (entry.title || 'Untitled task'));
+        button.setAttribute('aria-label', ['Restore ' + title.textContent, ...workspaceLabels].join(', '));
         button.onclick = () => {
           const scope = trashScope;
           if (!scope || trashRevision === null || !sameTrashScope(scope) ||
@@ -202,10 +211,11 @@ export function buildMobileTrashViewJs(): string {
           trashListPanel.hidden = true; trashConfirmPanel.hidden = false;
           byId('close-trash').hidden = true;
           byId('trash-title').textContent = 'Restore task?';
-          byId('trash-confirm-title').textContent = entry.title || 'Untitled task';
+          byId('trash-confirm-title').textContent = title.textContent;
+          renderTaskWorkspace(byId('trash-confirm-workspace'), entry);
           confirmTrashAction.dataset.kind = 'restore'; confirmTrashAction.textContent = 'Restore task'; byId('cancel-trash-action').focus();
         };
-        row.append(marker, title, button); trashList.append(row);
+        row.append(marker, content, button); trashList.append(row);
       }
     }
     async function loadTrashList() {
@@ -249,6 +259,7 @@ export function buildMobileTrashViewJs(): string {
       byId('close-trash').hidden = true;
       byId('trash-title').textContent = 'Move to Trash?';
       byId('trash-confirm-title').textContent = task.title || 'Untitled task';
+      renderTaskWorkspace(byId('trash-confirm-workspace'), task);
       confirmTrashAction.dataset.kind = 'trash'; confirmTrashAction.textContent = 'Move to Trash';
       trashDialog.showModal(); byId('cancel-trash-action').focus();
     };

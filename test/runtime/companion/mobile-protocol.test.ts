@@ -88,6 +88,49 @@ describe("mobile relay protocol", () => {
 		expect(mobileResponseSchema.safeParse({ ...activity, partial: undefined }).success).toBe(false);
 	});
 
+	it("accepts optional task identity hints on all lists and rejects invalid or ambiguous hints", () => {
+		const activityTask = {
+			...project,
+			...task,
+			projectName: "Project",
+			title: "Saved",
+			columnId: "review",
+			indicator: null,
+			state: "review",
+			preview: null,
+		};
+		for (const [response, row] of [
+			[{ kind: "activity", partial: false }, activityTask],
+			[{ kind: "snapshot", ...project, projectName: "Project", revision: 2 }, card],
+			[
+				{ kind: "trashList", ...project, revision: 2 },
+				{ ...task, title: "Saved" },
+			],
+		] as const) {
+			for (const fields of [{}, { branch: "feature/翻訳", shared: true }, { baseRef: "origin/main" }]) {
+				const valid = { ...response, tasks: [{ ...row, ...fields }] };
+				expect(parseMobileResponse(valid)).toEqual(valid);
+			}
+			for (const invalid of [
+				{ branch: "topic", baseRef: "main" },
+				{ baseRef: "\u001b[2Jmain" },
+				{ branch: "main\u202espoof" },
+				{ branch: "/private/root" },
+				{ branch: "C:\\private\\root" },
+				{ branch: "../root" },
+				{ branch: "topic//child" },
+				{ branch: "" },
+				{ branch: "x".repeat(129) },
+				{ shared: false },
+				{ workingDirectory: "/private/root" },
+			]) {
+				expect(mobileResponseSchema.safeParse({ ...response, tasks: [{ ...row, ...invalid }] }).success).toBe(
+					false,
+				);
+			}
+		}
+	});
+
 	it("accepts the authenticated push opt-in only on a strict projects request", () => {
 		expect(parseMobileRequest({ kind: "projects", push: true })).toEqual({ kind: "projects", push: true });
 		expect(mobileRequestSchema.safeParse({ kind: "projects", push: false }).success).toBe(false);

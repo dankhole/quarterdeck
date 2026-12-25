@@ -78,6 +78,36 @@ describe("mobile Activity projection", () => {
 		expect(projectMobileActivity([scope])).toEqual(projectMobileActivity([scope]));
 	});
 
+	it("drops new identity labels before sacrificing existing Activity previews or rows", () => {
+		const state = fixture();
+		const review = state.board.columns[1];
+		if (!review) throw new Error("Missing Review");
+		for (let i = 0; i < 64; i++) {
+			const id = `task-${i}`;
+			review.cards.push({ id, title: "Title", prompt: "", baseRef: "", createdAt: i, updatedAt: i });
+			state.sessions[id] = createTestTaskSessionSummary({
+				taskId: id,
+				taskCreatedAt: i,
+				state: "awaiting_review",
+				reviewReason: "hook",
+				completedResponses: [{ text: "\0".repeat(365) + "🙂".repeat(63), capturedAt: i, sessionIndex: 0 }],
+			});
+		}
+		const scope = { projectId: "p", projectToken: "t".repeat(43), projectName: "Test", state };
+		const baseline = projectMobileActivity([scope]);
+		expect(baseline).toMatchObject({ partial: false });
+		const branch = "界".repeat(128);
+		const oversized = { ...baseline, tasks: baseline.tasks.map((task) => ({ ...task, branch })) };
+		expect(Buffer.byteLength(JSON.stringify(oversized))).toBeGreaterThan(MOBILE_MAX_SNAPSHOT_BYTES);
+		for (const card of review.cards) card.branch = branch;
+		const decorated = projectMobileActivity([scope]);
+		expect(parseMobileResponse(decorated)).toEqual(decorated);
+		expect(decorated.partial).toBe(false);
+		expect(decorated.tasks[0]?.branch).toBe(branch);
+		expect(decorated.tasks.at(-1)).not.toHaveProperty("branch");
+		expect(decorated.tasks.map(({ branch: _branch, ...task }) => task)).toEqual(baseline.tasks);
+	});
+
 	it("truncates oversized UTF-8 and escaped JSON responses, marking omissions partial", () => {
 		const state = fixture();
 		const review = state.board.columns[1];

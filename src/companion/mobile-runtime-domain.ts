@@ -27,6 +27,7 @@ import {
 	resolveMobileLaunchChoice,
 } from "./mobile-launch-options.js";
 import type { MobileOperation, MobileProject, MobileRequest, MobileResponse, MobileTask } from "./mobile-protocol.js";
+import { fitMobileTaskIdentityBudget, projectMobileTaskIdentity } from "./mobile-task-identity-projection.js";
 
 interface Project {
 	projectId: string;
@@ -281,6 +282,7 @@ function taskView(grant: MobileGrant, project: Project, state: RuntimeProjectSta
 				canInput: canSendMobileTaskInput(summary),
 				...(savedLaunch.success ? { launch: savedLaunch.data } : {}),
 				...(delegation ? { delegation } : {}),
+				...projectMobileTaskIdentity(card, state.repoPath),
 			});
 		}
 	}
@@ -403,7 +405,7 @@ export class MobileRuntimeDomain {
 			projectId: string;
 			projectToken: string;
 			projectName: string;
-			state: Pick<RuntimeProjectStateResponse, "board" | "sessions">;
+			state: Pick<RuntimeProjectStateResponse, "repoPath" | "board" | "sessions">;
 		}> = [];
 		for (const entry of projects.slice(0, MOBILE_ACTIVITY_MAX_PROJECTS)) {
 			this.assertGrant(grant);
@@ -443,7 +445,7 @@ export class MobileRuntimeDomain {
 			const state = await this.readAvailable(project);
 			const launchAgentId = await this.deps.mobileLaunchCatalog?.getDefaultAgentId(scope).catch(() => undefined);
 			this.assertGrant(grant);
-			return {
+			return fitMobileTaskIdentityBudget<Extract<MobileResponse, { kind: "snapshot" }>>({
 				kind: "snapshot",
 				projectId: project.projectId,
 				projectToken: request.projectToken,
@@ -453,7 +455,7 @@ export class MobileRuntimeDomain {
 				...(launchAgentId ? { launchAgentId } : {}),
 				trashEnabled: true,
 				tasks: taskView(grant, project, state),
-			};
+			});
 		});
 	}
 
@@ -477,7 +479,7 @@ export class MobileRuntimeDomain {
 		return await this.withProject(grant, request, async (project) => {
 			const state = await this.readAvailable(project);
 			this.assertGrant(grant);
-			return {
+			return fitMobileTaskIdentityBudget<Extract<MobileResponse, { kind: "trashList" }>>({
 				kind: "trashList",
 				projectId: project.projectId,
 				projectToken: request.projectToken,
@@ -486,8 +488,9 @@ export class MobileRuntimeDomain {
 					taskId: card.id,
 					taskCreatedAt: card.createdAt,
 					title: card.title?.trim().slice(0, 200) || "Untitled task",
+					...projectMobileTaskIdentity(card, state.repoPath),
 				})),
-			};
+			});
 		});
 	}
 

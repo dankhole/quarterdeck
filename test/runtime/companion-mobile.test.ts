@@ -1,10 +1,12 @@
 import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 import { buildMobileJs, mobileCss, mobileHtml } from "../../src/companion/mobile.js";
+import { mobileProjectIcon } from "../../src/companion/mobile-project-icon.js";
 
 class NodeStub {
 	private valueText = "";
 	className = "";
+	innerHTML = "";
 	hidden = false;
 	disabled = false;
 	selected = false;
@@ -46,11 +48,14 @@ class NodeStub {
 		return this.querySelectorAll(selector)[0] ?? null;
 	}
 	querySelectorAll(selector: string): NodeStub[] {
-		return this.children.flatMap((child) =>
-			(selector === "[data-entry-id]" ? child.dataset.entryId !== undefined : child.tag === selector)
-				? [child, ...child.querySelectorAll(selector)]
-				: child.querySelectorAll(selector),
-		);
+		return this.children.flatMap((child) => {
+			const matches = selector.startsWith(".")
+				? child.className.split(" ").includes(selector.slice(1))
+				: selector === "[data-entry-id]"
+					? child.dataset.entryId !== undefined
+					: child.tag === selector;
+			return matches ? [child, ...child.querySelectorAll(selector)] : child.querySelectorAll(selector);
+		});
 	}
 	getBoundingClientRect() {
 		return { top: 0, bottom: 50 };
@@ -308,6 +313,48 @@ describe("mobile Activity home", () => {
 		indicator: task.indicator,
 		state: task.state,
 		preview: task.preview,
+	});
+
+	it("shows read-only workspace metadata beside project and state, with full accessible labels", async () => {
+		const branch = `feature/${"long-".repeat(28)}<img src=x>`;
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(
+				snapshot([
+					{ ...saved, baseRef: "release/next" },
+					{ ...saved, taskId: "legacy" },
+				]),
+			)
+			.mockResolvedValueOnce(conversation([]));
+		const activityRequest = vi
+			.fn()
+			.mockResolvedValue(activity([{ ...row(other, otherTask), branch, baseRef: "ignored", shared: true }]));
+		const page = relayPage(request, {}, activityRequest);
+		await ready(page, "activity");
+		const activityList = page.nodes["activity-list"];
+		await vi.waitFor(() => expect(activityList.querySelectorAll("button")).toHaveLength(1));
+		const button = activityList.querySelectorAll("button")[0];
+		const badge = button.querySelector(".phone-project-badge");
+		expect(badge?.textContent).toBe(other.name);
+		expect(badge?.innerHTML).toBe(mobileProjectIcon);
+		expect(button.querySelector(".conversation-status-label")?.textContent).toBe("Running");
+		const branchIndicator = button.querySelector(".phone-task-branch");
+		expect(branchIndicator?.innerHTML).toMatch(/^<svg aria-hidden="true"/);
+		expect(branchIndicator?.textContent).toBe(branch);
+		expect(branchIndicator?.innerHTML).not.toContain(branch);
+		expect(button.querySelector(".phone-task-shared")?.textContent).toBe("Shared");
+		expect(button.attributes["aria-label"]).toBe(`${other.name}, ${otherTask.title}, Running, ${branch}, Shared`);
+
+		page.nodes["show-project"].onclick?.();
+		const [projectRow, olderRow] = page.nodes["conversation-list"].querySelectorAll("button");
+		expect(projectRow.querySelector(".phone-task-branch-label")?.textContent).toBe("from release/next");
+		expect(projectRow.attributes["aria-label"]).toBe(`${saved.title}, Saved, from release/next`);
+		expect(olderRow.querySelector(".phone-task-workspace")).toBeNull();
+		expect(olderRow.attributes["aria-label"]).toBe(`${saved.title}, Saved`);
+		projectRow.onclick?.();
+		expect(page.nodes["actions-task-workspace"].textContent).toBe("from release/next");
 	});
 
 	it("defaults to grouped cross-project activity and opens the exact project incarnation despite overlapping task IDs", async () => {
@@ -1444,7 +1491,7 @@ describe("mobile companion phone UI", () => {
 			.fn()
 			.mockResolvedValueOnce(reply({ ok: true }))
 			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
-			.mockResolvedValueOnce(snapshot([running], 3, { trashEnabled: true }))
+			.mockResolvedValueOnce(snapshot([{ ...running, shared: true }], 3, { trashEnabled: true }))
 			.mockResolvedValueOnce(conversation([]))
 			.mockReturnValueOnce(pending.promise)
 			.mockResolvedValueOnce(snapshot([nextTask], 4, { trashEnabled: true }))
@@ -1462,6 +1509,7 @@ describe("mobile companion phone UI", () => {
 		await vi.waitFor(() => expect(page.nodes["trash-task"].disabled).toBe(false));
 		page.nodes["trash-task"].onclick?.();
 		expect(page.nodes["trash-confirm-panel"].hidden).toBe(false);
+		expect(page.nodes["trash-confirm-workspace"].textContent).toBe("Shared");
 		expect(request.mock.calls.filter(([, payload]) => payload?.kind === "trash")).toHaveLength(0);
 		page.nodes["cancel-trash-action"].onclick?.();
 		expect(page.nodes["trash-dialog"].open).toBe(false);
@@ -1562,7 +1610,12 @@ describe("mobile companion phone UI", () => {
 	});
 
 	it("uses a fresh confirmed Trash list for restore and keeps unknown receipts for status reconciliation", async () => {
-		const entry = { taskId: "old-task", taskCreatedAt: 20, title: "Old task" };
+		const entry = {
+			taskId: "old-task",
+			taskCreatedAt: 20,
+			title: `A deliberately long title ${"that remains intact in confirmation ".repeat(4)}with <b>plain text</b>`,
+			branch: "restore/prior-work",
+		};
 		const request = vi
 			.fn()
 			.mockResolvedValueOnce(reply({ ok: true }))
@@ -1577,8 +1630,11 @@ describe("mobile companion phone UI", () => {
 		const restore = page.nodes["trash-list"]
 			.querySelectorAll("button")
 			.find((button) => button.textContent === "Restore");
-		expect(restore).toBeDefined();
+		expect(restore?.attributes["aria-label"]).toBe(`Restore ${entry.title}, ${entry.branch}`);
+		expect(page.nodes["trash-list"].querySelector(".phone-task-branch-label")?.textContent).toBe(entry.branch);
 		restore?.onclick?.();
+		expect(page.nodes["trash-confirm-title"].textContent).toBe(entry.title);
+		expect(page.nodes["trash-confirm-workspace"].textContent).toBe(entry.branch);
 		page.nodes["confirm-trash-action"].onclick?.();
 		await vi.waitFor(() => expect(request.mock.calls.some(([, payload]) => payload?.kind === "restore")).toBe(true));
 		const payload = request.mock.calls.find(([, candidate]) => candidate?.kind === "restore")?.[1];
