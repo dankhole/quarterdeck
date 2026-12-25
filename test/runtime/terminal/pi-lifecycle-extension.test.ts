@@ -132,13 +132,17 @@ async function captureLifecycleHooks(
 	await harness.boot();
 	try {
 		emit(harness.handlers, harness.context, harness.bus);
-		await vi.waitFor(() => expect(harness.calls).toHaveLength(expectedCount), { timeout: 10_000 });
+		// Count observations are an independent metadata-only lane; these legacy
+		// assertions intentionally describe the foreground lifecycle hooks.
+		const lifecycleCalls = () =>
+			harness.calls.filter((args) => flagValue(args, "--hook-event-name") !== "BackgroundSubagentCount");
+		await vi.waitFor(() => expect(lifecycleCalls()).toHaveLength(expectedCount), { timeout: 10_000 });
 		if (options.verifyNoFurtherHookForMs) {
 			await new Promise((resolve) => setTimeout(resolve, options.verifyNoFurtherHookForMs));
-			expect(harness.calls).toHaveLength(expectedCount);
+			expect(lifecycleCalls()).toHaveLength(expectedCount);
 		}
 		await options.afterCapture?.();
-		return [...harness.calls];
+		return lifecycleCalls();
 	} finally {
 		await harness.dispose();
 	}

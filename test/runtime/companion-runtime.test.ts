@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { RelayGateway } from "../../src/companion/relay-gateway";
 import { RelayProjectionTooLarge } from "../../src/companion/relay-projection-budget";
 import { createCompanionRuntime } from "../../src/companion/runtime";
 import {
@@ -8,7 +9,7 @@ import {
 } from "../../src/core";
 import { createTestTaskOutstandingInteraction, createTestTaskSessionSummary } from "../utilities/task-session-factory";
 
-function fixture() {
+function fixture(subscribeMobileChanges?: (notify: () => void) => () => void) {
 	const project = { projectId: "saved", repoPath: "/private/project", displayName: "Shared project" };
 	const card = {
 		id: "board-id",
@@ -43,6 +44,7 @@ function fixture() {
 		lifecycle: { execute },
 		operationStore: { get },
 		isClosing,
+		subscribeMobileChanges,
 	});
 	const snapshot = () => runtime.adapter.snapshot(project.projectId);
 	async function startRequest() {
@@ -75,6 +77,25 @@ function fixture() {
 }
 
 describe("companion runtime adapter", () => {
+	it("wires runtime-owned changes to the relay and detaches on shutdown", async () => {
+		let notify: (() => void) | undefined;
+		const unsubscribe = vi.fn();
+		const subscribe = vi.fn((callback: () => void) => {
+			notify = callback;
+			return unsubscribe;
+		});
+		const relayNotify = vi.spyOn(RelayGateway.prototype, "notifyMobileChange");
+		try {
+			const f = fixture(subscribe);
+			expect(subscribe).toHaveBeenCalledOnce();
+			notify?.();
+			expect(relayNotify).toHaveBeenCalledOnce();
+			await f.shutdown();
+			expect(unsubscribe).toHaveBeenCalledOnce();
+		} finally {
+			relayNotify.mockRestore();
+		}
+	});
 	it("projects only the mobile allowlist, excludes Trash, never falls back to the prompt", async () => {
 		const f = fixture();
 		const dto = await f.snapshot();

@@ -14,6 +14,7 @@ import type { ProjectBoardCommandService } from "../../../src/state";
 import type { TerminalSessionManager } from "../../../src/terminal";
 import { handleSendTaskSessionInput } from "../../../src/trpc/handlers/send-task-session-input";
 import {
+	createTestTaskNativeWorkEvidence,
 	createTestTaskOutstandingInteraction,
 	createTestTaskSessionSummary,
 } from "../../utilities/task-session-factory";
@@ -132,6 +133,26 @@ async function listedProject(f: ReturnType<typeof fixture>, grant: ReturnType<Mo
 	return { projectId: f.project.projectId, projectToken: listed.projects[0]?.projectToken };
 }
 
+function availableConversation(text: string): ConversationReadResult {
+	return {
+		status: "available",
+		reason: null,
+		hasOlder: false,
+		incomplete: false,
+		requestedMessages: 24,
+		entries: [{ type: "message", id: `native-${text}`, role: "assistant", text }],
+		diagnostics: {
+			sourceBytesExamined: 1,
+			recordsExamined: 1,
+			lookupEntriesExamined: 0,
+			returnedMessages: 1,
+			returnedBoundaries: 0,
+			durationMs: 1,
+			issues: [],
+		},
+	};
+}
+
 function activeTask(
 	f: ReturnType<typeof fixture>,
 	taskId = "active-task",
@@ -230,6 +251,85 @@ describe("mobile runtime domain", () => {
 		);
 		expect(f.readRecent).toHaveBeenCalledTimes(3);
 		expect(f.attach).not.toHaveBeenCalled();
+	});
+
+	it("refreshes ordinary open-thread polls after the short coalescing window and preserves ended fallback", async () => {
+		const f = fixture();
+		activeTask(f);
+		const summary = f.state.sessions["active-task"];
+		if (!summary) throw new Error("Expected summary");
+		summary.resumeSessionId = "provider-session";
+		let revision = 0;
+		f.readRecent.mockImplementation(async () => availableConversation(`provider update ${++revision}`));
+		const grant = f.domain.createGrant();
+		const project = await listedProject(f, grant);
+		const request = parseMobileRequest({ kind: "conversation", ...project, taskId: "active-task", taskCreatedAt: 4 });
+
+		const initial = await f.domain.dispatch(grant, request);
+		expect(initial).toMatchObject({ entries: [{ text: "provider update 1" }] });
+		// Concurrent/retry-like ordinary reads still reuse the bounded recent result.
+		expect(await f.domain.dispatch(grant, request)).toMatchObject({ entries: [{ text: "provider update 1" }] });
+		expect(f.readRecent).toHaveBeenCalledTimes(1);
+
+		vi.useFakeTimers();
+		try {
+			// Open-thread polling is 3–5 seconds: its ordinary request must observe the
+			// provider's late write without requiring the manual refresh flag.
+			await vi.advanceTimersByTimeAsync(2_001);
+			// Review/ready does not change the launch identity, so this specifically
+			// exercises a previously stale cache key.
+			expect(await f.domain.dispatch(grant, request)).toMatchObject({ entries: [{ text: "provider update 2" }] });
+			await vi.advanceTimersByTimeAsync(2_001);
+			summary.state = "running";
+			expect(await f.domain.dispatch(grant, request)).toMatchObject({ entries: [{ text: "provider update 3" }] });
+			await vi.advanceTimersByTimeAsync(2_001);
+			summary.state = "awaiting_review";
+			summary.reviewReason = "interrupted";
+			expect(await f.domain.dispatch(grant, request)).toMatchObject({ entries: [{ text: "provider update 4" }] });
+			expect(f.readRecent).toHaveBeenCalledTimes(4);
+
+			// Once the native launch ended, the trusted reader is intentionally unavailable.
+			// The authoritative fallback itself is not cached and immediately reflects a
+			// newly saved final reply without weakening the launch-identity fence.
+			summary.pid = null;
+			summary.completedResponses = [{ text: "Saved after end", capturedAt: 5, sessionIndex: 0 }];
+			f.readRecent.mockResolvedValueOnce({
+				status: "source_missing",
+				reason: "source_not_found",
+				entries: [],
+				hasOlder: false,
+				incomplete: true,
+				requestedMessages: 24,
+				diagnostics: {
+					sourceBytesExamined: 0,
+					recordsExamined: 0,
+					lookupEntriesExamined: 0,
+					returnedMessages: 0,
+					returnedBoundaries: 0,
+					durationMs: 0,
+					issues: [],
+				},
+			});
+			const ended = await f.domain.dispatch(grant, request);
+			expect(ended).toMatchObject({
+				availability: "unavailable",
+				entries: [],
+				fallback: [
+					{ label: "task_prompt", text: "Prompt" },
+					{ label: "saved_reply", text: "Saved after end" },
+				],
+			});
+			summary.completedResponses = [{ text: "Later saved reply", capturedAt: 6, sessionIndex: 0 }];
+			expect(await f.domain.dispatch(grant, request)).toMatchObject({
+				availability: "unavailable",
+				fallback: [
+					{ label: "task_prompt", text: "Prompt" },
+					{ label: "saved_reply", text: "Later saved reply" },
+				],
+			});
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("rejects stale card identity and fences delayed history across revocation and session replacement", async () => {
@@ -632,6 +732,79 @@ describe("mobile runtime domain", () => {
 		expect(f.sendInput).toHaveBeenCalledOnce();
 	});
 
+	it("projects delegation only for exact current Pi work or Claude/Codex user waits", async () => {
+		const f = fixture();
+		activeTask(f);
+		const summary = f.state.sessions["active-task"];
+		if (!summary?.sessionInstanceId) throw new Error("Expected active summary");
+		const grant = f.domain.createGrant();
+		const project = await listedProject(f, grant);
+		const snapshot = async () => {
+			const response = await f.domain.dispatch(grant, parseMobileRequest({ kind: "snapshot", ...project }));
+			if (response.kind !== "snapshot") throw new Error("Expected snapshot");
+			return response.tasks[0];
+		};
+
+		summary.agentId = "pi";
+		summary.state = "running";
+		summary.reviewReason = null;
+		summary.nativeWorkEvidence = createTestTaskNativeWorkEvidence({
+			provider: "pi",
+			sessionInstanceId: summary.sessionInstanceId,
+		});
+		summary.backgroundSubagentCount = 4;
+		expect((await snapshot())?.delegation).toEqual({ activeBackgroundCount: 4, waitingForUserCount: 0 });
+
+		// A zero/unknown native observation clears the aggregate rather than advertising stale work.
+		summary.backgroundSubagentCount = null;
+		const cleared = await snapshot();
+		expect(cleared).not.toHaveProperty("delegation");
+		delete summary.backgroundSubagentCount;
+		expect((await snapshot())?.delegation).toBeUndefined();
+		summary.backgroundSubagentCount = 4;
+		summary.nativeWorkEvidence = createTestTaskNativeWorkEvidence({
+			provider: "pi",
+			sessionInstanceId: "previous-launch",
+		});
+		expect((await snapshot())?.delegation).toBeUndefined();
+
+		for (const agentId of ["claude", "codex"] as const) {
+			summary.agentId = agentId;
+			summary.nativeWorkEvidence = createTestTaskNativeWorkEvidence({
+				provider: agentId,
+				sessionInstanceId: summary.sessionInstanceId,
+			});
+			summary.subagentInteractions = [
+				createTestTaskOutstandingInteraction({
+					provider: agentId,
+					status: "waiting",
+					sessionInstanceId: summary.sessionInstanceId,
+				}),
+				createTestTaskOutstandingInteraction({
+					provider: agentId,
+					status: "response_submitted",
+					sessionInstanceId: summary.sessionInstanceId,
+				}),
+				createTestTaskOutstandingInteraction({
+					provider: agentId,
+					status: "waiting",
+					sessionInstanceId: "previous-launch",
+				}),
+			];
+			expect((await snapshot())?.delegation).toEqual({ activeBackgroundCount: null, waitingForUserCount: 1 });
+		}
+
+		// Resolved and prior-launch interactions do not leave an input notification behind.
+		summary.subagentInteractions = [
+			createTestTaskOutstandingInteraction({
+				provider: "codex",
+				status: "response_submitted",
+				sessionInstanceId: summary.sessionInstanceId,
+			}),
+		];
+		expect((await snapshot())?.delegation).toBeUndefined();
+	});
+
 	it("offers plain chat only for an authoritative ready launch while Stop remains available", async () => {
 		const f = fixture();
 		activeTask(f);
@@ -682,20 +855,57 @@ describe("mobile runtime domain", () => {
 		}
 		summary.outstandingInteraction = null;
 		summary.state = "running";
-		expect(await snapshot()).toMatchObject({ canInput: false, canStop: true });
-		expect(await f.domain.dispatch(grant, reply("write"))).toMatchObject({
+		// An optimistic fresh start does not establish provider work.
+		summary.initialWorkConfirmation = { sessionInstanceId: ready.sessionInstanceId, deadlineAt: Date.now() + 45_000 };
+		expect(await snapshot()).toMatchObject({ canInput: false, canStop: true, indicator: "running" });
+		expect(await f.domain.dispatch(grant, reply("submit"))).toMatchObject({
 			operation: { status: "failed", outcomeCode: "invalid_transition" },
 		});
-		expect(f.sendInput).toHaveBeenCalledTimes(2);
+		summary.initialWorkConfirmation = null;
+		summary.nativeWorkEvidence = createTestTaskNativeWorkEvidence({
+			provider: "claude",
+			sessionInstanceId: ready.sessionInstanceId,
+		});
+		expect(await snapshot()).toMatchObject({ canInput: true, canStop: true, indicator: "running" });
+		expect(await f.domain.dispatch(grant, reply("submit"))).toMatchObject({
+			operation: { status: "completed" },
+		});
+		expect(f.sendInput).toHaveBeenCalledTimes(3);
+		summary.subagentInteractions = [createTestTaskOutstandingInteraction({ kind: "permission", status: "waiting" })];
+		expect(await snapshot()).toMatchObject({ canInput: false, indicator: "approval_required" });
+		expect(await f.domain.dispatch(grant, reply("submit"))).toMatchObject({
+			operation: { status: "failed", outcomeCode: "invalid_transition" },
+		});
+		summary.subagentInteractions = [];
+		summary.nativeWorkEvidence = createTestTaskNativeWorkEvidence({
+			provider: "claude",
+			sessionInstanceId: "previous-launch",
+		});
+		expect(await snapshot()).toMatchObject({ canInput: false, indicator: "unconfirmed" });
+		summary.nativeWorkEvidence = null;
 		summary.state = "awaiting_review";
+		summary.reviewReason = "interrupted";
+		expect(await snapshot()).toMatchObject({ canInput: false, indicator: "interrupted" });
+		expect(await f.domain.dispatch(grant, reply("submit"))).toMatchObject({
+			operation: { status: "failed", outcomeCode: "invalid_transition" },
+		});
+		expect(f.sendInput).toHaveBeenCalledTimes(3);
+		summary.reviewReason = "hook";
 		expect(await snapshot()).toMatchObject({ canInput: true, canStop: true });
 	});
 
-	it.each(["approval", "replacement"])(
-		"blocks %s transitions at the final native write even when admission saw a ready launch",
+	it.each(["approval", "replacement", "unconfirmed", "interrupted"])(
+		"blocks %s transitions at the final native write even when admission saw a working launch",
 		async (transition) => {
 			const f = fixture();
 			activeTask(f);
+			const working = f.state.sessions["active-task"];
+			if (!working?.sessionInstanceId) throw new Error("Expected live summary");
+			working.state = "running";
+			working.nativeWorkEvidence = createTestTaskNativeWorkEvidence({
+				provider: "claude",
+				sessionInstanceId: working.sessionInstanceId,
+			});
 			const grant = f.domain.createGrant();
 			const project = await listedProject(f, grant);
 			const snapshot = await f.domain.dispatch(grant, parseMobileRequest({ kind: "snapshot", ...project }));
@@ -717,6 +927,7 @@ describe("mobile runtime domain", () => {
 					await handleSendTaskSessionInput(scope, input, {
 						getScopedTerminalManager: f.getTerminalManager,
 						taskResourceOperations: new TaskResourceOperationCoordinator(),
+						allowMobileWorkingReply: true,
 						assertNativeInputAllowed: async () => {
 							entered?.();
 							await blocked;
@@ -743,8 +954,13 @@ describe("mobile runtime domain", () => {
 			if (!summary) throw new Error("Expected summary");
 			if (transition === "approval") {
 				summary.outstandingInteraction = createTestTaskOutstandingInteraction({ kind: "permission" });
-			} else {
+			} else if (transition === "replacement") {
 				activeTask(f, ready.taskId, ready.taskCreatedAt, "replacement");
+			} else if (transition === "interrupted") {
+				summary.state = "awaiting_review";
+				summary.reviewReason = "interrupted";
+			} else {
+				summary.nativeWorkEvidence = null;
 			}
 			release?.();
 			expect(await pending).toMatchObject({ kind: "mutation", operation: { status: "unknown" } });

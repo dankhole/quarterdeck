@@ -7,6 +7,7 @@ class NodeStub {
 	className = "";
 	hidden = false;
 	disabled = false;
+	selected = false;
 	value = "";
 	children: NodeStub[] = [];
 	dataset: Record<string, string> = {};
@@ -43,6 +44,9 @@ class NodeStub {
 	}
 	getBoundingClientRect() {
 		return { top: 0, bottom: 50 };
+	}
+	contains(target: NodeStub): boolean {
+		return this === target || this.children.some((child) => child.contains(target));
 	}
 	setAttribute(name: string, value: string) {
 		this.attributes[name] = value;
@@ -125,10 +129,19 @@ function relayPage(request: ReturnType<typeof vi.fn>, formValues: Record<string,
 		nodes["inbox-filters"].append(button);
 	}
 	const location = { hash: "#pairing-secret", pathname: "/", search: "" };
-	const listeners = new Map<string, Array<() => void>>();
-	const addListener = (name: string, callback: () => void) =>
+	const listeners = new Map<string, Array<(event?: { target?: NodeStub; key?: string }) => void>>();
+	const addListener = (name: string, callback: (event?: { target?: NodeStub; key?: string }) => void) =>
 		listeners.set(name, [...(listeners.get(name) ?? []), callback]);
-	const timers: Array<() => unknown> = [];
+	const timers: Array<{ callback: () => unknown; delay: number; canceled: boolean }> = [];
+	let clock = 100_000;
+	const runTimer = async (delay: number, position = 0) => {
+		const timer = timers.filter((entry) => entry.delay === delay && !entry.canceled).at(position);
+		expect(timer, `Expected a scheduled ${delay}ms timer`).toBeDefined();
+		if (timer) {
+			timer.canceled = true;
+			await timer.callback();
+		}
+	};
 	const history = {
 		state: null as null | { companionThread: boolean },
 		replaceState: vi.fn(() => {
@@ -142,9 +155,9 @@ function relayPage(request: ReturnType<typeof vi.fn>, formValues: Record<string,
 			emit("popstate");
 		}),
 	};
-	const emit = (name: string) =>
+	const emit = (name: string, event?: { target?: NodeStub; key?: string }) =>
 		listeners.get(name)?.forEach((listener) => {
-			listener();
+			listener(event);
 		});
 	const document = {
 		hidden: false,
@@ -159,23 +172,27 @@ function relayPage(request: ReturnType<typeof vi.fn>, formValues: Record<string,
 		createDocumentFragment: () => new NodeStub("fragment"),
 		addEventListener: addListener,
 	};
-	const transport = { request, close: vi.fn(), disconnect: () => {} };
+	const transport = { request, close: vi.fn(), disconnect: () => {}, dirty: () => {}, resumed: () => {} };
 	const sessionStorage = { getItem: vi.fn(() => null), setItem: vi.fn() };
 	runInNewContext(buildMobileJs("relay"), {
 		RELAY_ORIGIN: "https://relay.example",
-		createPhoneTransport: vi.fn((_origin, onClose: () => void) => {
-			transport.disconnect = onClose;
+		createPhoneTransport: vi.fn((_origin, options: { onClose(): void; onDirty(): void; onResumed(): void }) => {
+			transport.disconnect = options.onClose;
+			transport.dirty = options.onDirty;
+			transport.resumed = options.onResumed;
 			return transport;
 		}),
 		document,
 		location,
 		history,
 		window: { addEventListener: addListener, confirm: vi.fn(() => true) },
-		setTimeout: (callback: () => unknown) => {
-			timers.push(callback);
+		setTimeout: (callback: () => unknown, delay: number) => {
+			timers.push({ callback, delay, canceled: false });
 			return timers.length;
 		},
-		clearTimeout: vi.fn(),
+		clearTimeout: (id: number) => {
+			if (timers[id - 1]) timers[id - 1].canceled = true;
+		},
 		sessionStorage,
 		FormData: class {
 			get(name: string) {
@@ -185,8 +202,22 @@ function relayPage(request: ReturnType<typeof vi.fn>, formValues: Record<string,
 		AbortController,
 		AbortSignal,
 		crypto,
+		Date: { now: () => clock },
 	});
-	return { nodes, request, timers, emit, history, transport, sessionStorage };
+	return {
+		nodes,
+		request,
+		timers,
+		runTimer,
+		advanceTime: (ms: number) => {
+			clock += ms;
+		},
+		emit,
+		document,
+		history,
+		transport,
+		sessionStorage,
+	};
 }
 
 async function ready(page: ReturnType<typeof relayPage>) {
@@ -224,7 +255,7 @@ describe("mobile companion phone UI", () => {
 		expect(page.nodes.inbox.hidden).toBe(false);
 	});
 
-	it("shows an empty project state and lets Refresh discover a new project", async () => {
+	it("keeps an empty inbox discovering new projects without a Refresh control", async () => {
 		const request = vi
 			.fn()
 			.mockResolvedValueOnce(reply({ ok: true }))
@@ -234,8 +265,276 @@ describe("mobile companion phone UI", () => {
 		const page = relayPage(request);
 		await ready(page);
 		expect(page.nodes["inbox-empty"].textContent).toContain("No projects yet");
-		page.nodes["relay-refresh"].onclick?.();
+		await page.runTimer(30000);
 		await vi.waitFor(() => expect(page.nodes["conversation-list"].textContent).toContain("Saved task"));
+	});
+
+	it.each([400, 403])("falls back exactly once to plain projects after legacy %i read rejection", async (status) => {
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "error", code: "unsupported_request" }, status))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([running]));
+		const page = relayPage(request);
+		await ready(page);
+		expect(request.mock.calls.slice(1, 3).map(([, payload]) => payload)).toEqual([
+			{ kind: "projects", push: true },
+			{ kind: "projects" },
+		]);
+		expect(page.timers.some((timer) => !timer.canceled && timer.delay === 5000)).toBe(true);
+		open(page);
+		await vi.waitFor(() => expect(page.timers.some((timer) => !timer.canceled && timer.delay === 4000)).toBe(true));
+	});
+
+	it("does not downgrade an explicitly revoked pairing to the legacy projects read", async () => {
+		const expired = Object.assign(new Error("revoked"), { code: "PHONE_PAIRING_ENDED", status: 403 });
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockRejectedValueOnce(expired);
+		const page = relayPage(request);
+		await vi.waitFor(() => expect(page.nodes["relay-connection-status"].dataset.state).toBe("ended"));
+		expect(request.mock.calls.filter(([, payload]) => payload?.kind === "projects")).toHaveLength(1);
+		expect(page.timers.filter((timer) => !timer.canceled && timer.delay === 5000)).toHaveLength(0);
+	});
+
+	it("reconciles missed hints slowly without repeatedly polling an idle inbox", async () => {
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([saved]))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([saved], 2));
+		const page = relayPage(request);
+		await ready(page);
+		expect(request.mock.calls[1][1]).toEqual({ kind: "projects", push: true });
+		expect(page.timers.filter((timer) => !timer.canceled && timer.delay === 5000)).toHaveLength(0);
+		await page.runTimer(30000);
+		await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(5));
+		expect(page.nodes["conversation-list"].textContent).toContain("Saved task");
+	});
+
+	it("coalesces dirty bursts, bypasses conversation cache, and catches a late provider write", async () => {
+		const first = conversation([{ id: "a1", role: "assistant", text: "First" }]);
+		const updated = conversation([
+			{ id: "a1", role: "assistant", text: "First" },
+			{ id: "a2", role: "assistant", text: "Later" },
+		]);
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([running]))
+			.mockResolvedValueOnce(first)
+			.mockResolvedValueOnce(snapshot([running]))
+			.mockResolvedValueOnce(first)
+			.mockResolvedValueOnce(updated);
+		const page = relayPage(request);
+		await ready(page);
+		open(page);
+		await vi.waitFor(() => expect(page.nodes["conversation-messages"].textContent).toContain("First"));
+		page.nodes["thread-scroller"].scrollTop = 5;
+		for (let i = 0; i < 10; i++) page.transport.dirty();
+		expect(page.timers.filter((timer) => !timer.canceled && timer.delay === 80)).toHaveLength(1);
+		await page.runTimer(80);
+		await vi.waitFor(() =>
+			expect(request.mock.calls.filter(([, payload]) => payload?.kind === "conversation")).toHaveLength(2),
+		);
+		expect(request.mock.calls[5][1]).toMatchObject({ kind: "conversation", refresh: true });
+		for (let i = 0; i < 10; i++) page.transport.dirty();
+		expect(page.timers.filter((timer) => !timer.canceled && timer.delay === 80)).toHaveLength(0);
+		page.advanceTime(2500);
+		await page.runTimer(2500);
+		await vi.waitFor(() => expect(page.nodes["conversation-messages"].textContent).toContain("Later"));
+		expect(page.nodes["thread-scroller"].scrollTop).toBe(5);
+		expect(request.mock.calls.filter(([, payload]) => payload?.kind === "conversation")).toHaveLength(3);
+		expect(request.mock.calls[6][1]).toMatchObject({ kind: "conversation", refresh: true });
+		expect(request.mock.calls.filter(([, payload]) => payload?.kind === "projects")).toHaveLength(1);
+		expect(request.mock.calls.filter(([, payload]) => payload?.kind === "snapshot")).toHaveLength(2);
+	});
+
+	it("discovers the first project from a dirty hint without changing the selected inbox", async () => {
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [] }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([saved]));
+		const page = relayPage(request);
+		await ready(page);
+		expect(page.nodes["inbox-empty"].textContent).toContain("No projects yet");
+		page.transport.dirty();
+		await page.runTimer(80);
+		await vi.waitFor(() => expect(page.nodes["conversation-list"].textContent).toContain("Saved task"));
+		expect(page.nodes["project-select"].children).toHaveLength(1);
+		expect(page.nodes.inbox.hidden).toBe(false);
+	});
+
+	it("refreshes the selected snapshot on a hint, and discovers projects on the periodic read", async () => {
+		const another = { projectId: "project-b", projectToken: "token-b", name: "Beta" };
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([running]))
+			.mockResolvedValueOnce(conversation([]))
+			.mockResolvedValueOnce(snapshot([running]))
+			.mockResolvedValueOnce(conversation([]))
+			.mockResolvedValueOnce(conversation([]))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project, another] }))
+			.mockResolvedValueOnce(snapshot([running]));
+		const page = relayPage(request);
+		await ready(page);
+		open(page);
+		page.nodes["task-input-text"].value = "draft";
+		page.nodes["task-input-text"].oninput?.();
+		page.transport.dirty();
+		await page.runTimer(80);
+		await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(6));
+		expect(page.nodes["project-select"].children).toHaveLength(1);
+		page.advanceTime(2500);
+		await page.runTimer(2500);
+		await page.runTimer(30000);
+		await vi.waitFor(() => expect(page.nodes["project-select"].children).toHaveLength(2));
+		expect(page.nodes["project-select"].children[0].value).toBe(project.projectId);
+		expect(page.nodes["task-detail"].hidden).toBe(false);
+		expect(page.nodes["task-input-text"].value).toBe("draft");
+	});
+
+	it("keeps the foreground project and draft when discovery temporarily omits it, then recovers safely", async () => {
+		const another = { projectId: "project-b", projectToken: "token-b", name: "Beta" };
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project, another] }))
+			.mockResolvedValueOnce(snapshot([running]))
+			.mockResolvedValueOnce(conversation([]))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [another] }))
+			.mockResolvedValueOnce(reply({ kind: "error", code: "project_unavailable" }, 409))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project, another] }))
+			.mockResolvedValueOnce(snapshot([running]))
+			.mockResolvedValueOnce(conversation([]));
+		const page = relayPage(request);
+		await ready(page);
+		open(page);
+		page.nodes["task-input-text"].value = "unsent draft";
+		page.nodes["task-input-text"].oninput?.();
+		await page.runTimer(30000);
+		await vi.waitFor(() => expect(page.nodes["relay-connection-status"].dataset.state).toBe("reconnecting"));
+		expect(page.nodes["task-detail"].hidden).toBe(false);
+		expect(page.nodes["project-select"].children.map((option) => option.value)).toEqual([
+			project.projectId,
+			another.projectId,
+		]);
+		expect(page.nodes["project-select"].children[0].selected).toBe(true);
+		expect(page.nodes["task-input-text"].value).toBe("unsent draft");
+		expect(page.nodes["task-input-text"].disabled).toBe(true);
+		expect(page.nodes["stop-task"].disabled).toBe(true);
+		page.nodes["task-input"].onsubmit?.({ preventDefault() {} });
+		expect(request.mock.calls.some(([, payload]) => payload?.kind === "input")).toBe(false);
+		await page.runTimer(1000);
+		await ready(page);
+		expect(page.nodes["project-select"].children[0].value).toBe(project.projectId);
+		expect(page.nodes["task-detail"].hidden).toBe(false);
+		expect(page.nodes["task-input-text"].value).toBe("unsent draft");
+		expect(page.nodes["task-input-text"].disabled).toBe(false);
+	});
+
+	it("allows an explicit switch to another available project while the selected project is unavailable", async () => {
+		const another = { projectId: "project-b", projectToken: "token-b", name: "Beta" };
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project, another] }))
+			.mockResolvedValueOnce(snapshot([running]))
+			.mockResolvedValueOnce(conversation([]))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [another] }))
+			.mockResolvedValueOnce(reply({ kind: "error", code: "project_unavailable" }, 409))
+			.mockResolvedValueOnce(reply({ kind: "snapshot", ...another, projectName: "Beta", revision: 2, tasks: [] }));
+		const page = relayPage(request);
+		await ready(page);
+		open(page);
+		page.nodes["task-input-text"].value = "private draft";
+		page.nodes["task-input-text"].oninput?.();
+		await page.runTimer(30000);
+		await vi.waitFor(() => expect(page.nodes["relay-connection-status"].dataset.state).toBe("reconnecting"));
+		expect(page.nodes["project-select"].disabled).toBe(false);
+		page.nodes["project-select"].value = another.projectId;
+		await page.nodes["project-select"].onchange?.();
+		await ready(page);
+		expect(page.nodes["project-select"].children.find((option) => option.value === another.projectId)?.selected).toBe(
+			true,
+		);
+		expect(page.nodes["task-detail"].hidden).toBe(true);
+		expect(page.nodes["conversation-list"].textContent).not.toContain("Saved task");
+		expect(page.timers.filter((timer) => !timer.canceled && timer.delay === 1000)).toHaveLength(0);
+	});
+
+	it("rate-bounds forced thread reads from unrelated hints while retaining a trailing reply check", async () => {
+		let transcriptReads = 0;
+		const request = vi.fn(async (_path: string, payload?: { kind: string }) => {
+			if (!payload || payload.kind === "projects") return reply({ kind: "projects", projects: [project] });
+			if (payload.kind === "snapshot") return snapshot([running]);
+			if (payload.kind === "conversation") {
+				transcriptReads++;
+				return conversation([
+					{ id: "reply", role: "assistant", text: transcriptReads >= 4 ? "Late reply" : "Earlier" },
+				]);
+			}
+			return reply({ ok: true });
+		});
+		const page = relayPage(request);
+		await ready(page);
+		open(page);
+		await vi.waitFor(() => expect(transcriptReads).toBe(1));
+		page.transport.dirty();
+		await page.runTimer(80);
+		await vi.waitFor(() => expect(transcriptReads).toBe(2));
+		page.advanceTime(2500);
+		await page.runTimer(2500);
+		await vi.waitFor(() => expect(transcriptReads).toBe(3));
+		page.transport.dirty();
+		await page.runTimer(80);
+		await vi.waitFor(() =>
+			expect(request.mock.calls.filter(([, payload]) => payload?.kind === "snapshot")).toHaveLength(3),
+		);
+		await vi.waitFor(() => expect(page.timers.some((timer) => !timer.canceled && timer.delay === 2500)).toBe(true));
+		page.advanceTime(2500);
+		await page.runTimer(2500);
+		expect(transcriptReads).toBe(3);
+		expect(request.mock.calls.filter(([, payload]) => payload?.kind === "projects")).toHaveLength(1);
+		expect(request.mock.calls.filter(([, payload]) => payload?.kind === "snapshot")).toHaveLength(3);
+		page.advanceTime(2500);
+		await page.runTimer(5000);
+		await vi.waitFor(() => expect(page.nodes["conversation-messages"].textContent).toContain("Late reply"));
+		expect(transcriptReads).toBe(4);
+		expect(request.mock.calls.filter(([, payload]) => payload?.kind === "snapshot")).toHaveLength(3);
+	});
+
+	it("ignores a stale dirty read after switching projects", async () => {
+		const pending = deferred<ReturnType<typeof reply>>();
+		const another = { projectId: "project-b", projectToken: "token-b", name: "Beta" };
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project, another] }))
+			.mockResolvedValueOnce(snapshot([running]))
+			.mockReturnValueOnce(pending.promise)
+			.mockResolvedValueOnce(reply({ kind: "snapshot", ...another, projectName: "Beta", revision: 1, tasks: [] }));
+		const page = relayPage(request);
+		await ready(page);
+		page.transport.dirty();
+		await page.runTimer(80);
+		await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(4));
+		page.nodes["project-select"].value = another.projectId;
+		const change = page.nodes["project-select"].onchange?.();
+		pending.resolve(snapshot([running]));
+		await change;
+		expect(page.nodes["project-select"].children).toHaveLength(2);
+		expect(page.nodes["conversation-list"].textContent).not.toContain("Saved task");
+		expect(request.mock.calls.at(-1)?.[1]).toMatchObject({ projectId: another.projectId, kind: "snapshot" });
 	});
 
 	it("opens full-screen thread, reads structured turns, and restores inbox focus and scroll on Back", async () => {
@@ -256,7 +555,7 @@ describe("mobile companion phone UI", () => {
 		await vi.waitFor(() => expect(page.nodes["conversation-messages"].textContent).toContain("Completed review."));
 		expect(page.nodes.inbox.hidden).toBe(true);
 		expect(page.nodes["task-detail"].hidden).toBe(false);
-		expect(page.nodes["task-detail-state"].textContent).toContain("Running");
+		expect(page.nodes["working-indicator"].hidden).toBe(false);
 		expect(request.mock.calls[3][1]).toEqual({
 			kind: "conversation",
 			projectId: project.projectId,
@@ -271,7 +570,7 @@ describe("mobile companion phone UI", () => {
 		expect(row.focus).toHaveBeenCalled();
 	});
 
-	it("does not rescan history on a two-second timer, and does not force scroll while reading older messages", async () => {
+	it("reconciles a push-enabled thread slowly without forcing scroll while reading older messages", async () => {
 		const request = vi
 			.fn()
 			.mockResolvedValueOnce(reply({ ok: true }))
@@ -289,32 +588,29 @@ describe("mobile companion phone UI", () => {
 		open(page);
 		await vi.waitFor(() => expect(page.nodes["conversation-messages"].textContent).toContain("Hello"));
 		page.nodes["thread-scroller"].scrollTop = 5;
-		await page.timers.at(-1)?.();
+		await page.runTimer(30000, -1);
 		await vi.waitFor(() => expect(page.nodes["conversation-messages"].textContent).toContain("New reply"));
 		expect(page.nodes["thread-scroller"].scrollTop).toBe(5);
 		expect(page.nodes["jump-latest"].hidden).toBe(false);
-		expect(buildMobileJs("relay")).toContain("15000 : 45000");
+		expect(buildMobileJs("relay")).toContain("pushEnabled ? 30000 : 4000");
 	});
 
-	it("manual thread Refresh requests a source refresh without changing command eligibility", async () => {
+	it("automatically refreshes a visible thread without replacing unchanged messages or changing command eligibility", async () => {
 		const request = vi
 			.fn()
 			.mockResolvedValueOnce(reply({ ok: true }))
 			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
 			.mockResolvedValueOnce(snapshot([running]))
 			.mockResolvedValueOnce(conversation([{ id: "a1", role: "assistant", text: "First" }]))
-			.mockResolvedValueOnce(snapshot([running]))
 			.mockResolvedValueOnce(conversation([{ id: "a1", role: "assistant", text: "First" }]));
 		const page = relayPage(request);
 		await ready(page);
 		open(page);
 		await vi.waitFor(() => expect(page.nodes["conversation-messages"].textContent).toContain("First"));
 		const message = page.nodes["conversation-messages"].children[0];
-		page.nodes["thread-refresh"].onclick?.();
+		await page.runTimer(30000, -1);
 		await vi.waitFor(() =>
-			expect(
-				request.mock.calls.some(([, payload]) => payload?.kind === "conversation" && payload?.refresh === true),
-			).toBe(true),
+			expect(request.mock.calls.filter(([, payload]) => payload?.kind === "conversation")).toHaveLength(2),
 		);
 		await vi.waitFor(() => expect(page.nodes["conversation-messages"].children).toHaveLength(1));
 		expect(page.nodes["conversation-messages"].children[0]).toBe(message);
@@ -444,7 +740,7 @@ describe("mobile companion phone UI", () => {
 		await vi.waitFor(() => expect(page.nodes["conversation-messages"].textContent).toContain("Sensitive"));
 		page.transport.disconnect();
 		expect(page.nodes["conversation-messages"].textContent).toContain("Sensitive");
-		page.nodes["thread-refresh"].onclick?.();
+		await page.runTimer(1000);
 		await vi.waitFor(() => expect(page.nodes["relay-connection-status"].dataset.state).toBe("ended"));
 		expect(page.nodes["conversation-messages"].textContent).toBe("");
 		expect(page.nodes["task-detail"].hidden).toBe(true);
@@ -458,6 +754,7 @@ describe("mobile companion phone UI", () => {
 			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
 			.mockResolvedValueOnce(snapshot([running]))
 			.mockResolvedValueOnce(conversation([]))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
 			.mockResolvedValueOnce(snapshot([next], 2))
 			.mockResolvedValueOnce(conversation([], { generation: "generation-2" }));
 		const page = relayPage(request);
@@ -466,13 +763,310 @@ describe("mobile companion phone UI", () => {
 		await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(4));
 		page.nodes["task-input-text"].value = "my draft";
 		page.nodes["task-input-text"].oninput?.();
-		page.nodes["relay-refresh"].onclick?.();
+		await page.runTimer(30000);
 		await vi.waitFor(() => expect(page.nodes["review-draft"].hidden).toBe(false));
 		expect(page.nodes["task-input-text"].value).toBe("");
 		expect(page.nodes["task-input-text"].disabled).toBe(true);
 		page.nodes["review-draft"].onclick?.();
 		expect(page.nodes["task-input-text"].value).toBe("my draft");
 		expect(request.mock.calls.filter(([, payload]) => payload?.kind === "input")).toHaveLength(0);
+	});
+
+	it("shows authoritative working state and permits a reply while the agent is working", async () => {
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([running]))
+			.mockResolvedValueOnce(conversation([{ id: "a1", role: "assistant", text: "First" }]))
+			.mockImplementationOnce((_path, payload) => receipt(payload))
+			.mockResolvedValueOnce(snapshot([running], 2));
+		const page = relayPage(request);
+		await ready(page);
+		open(page);
+		await vi.waitFor(() => expect(page.nodes["conversation-messages"].textContent).toContain("First"));
+		expect(page.nodes["working-indicator"].hidden).toBe(false);
+		expect(page.nodes["task-detail-state"].textContent).not.toContain("Running");
+		expect(page.nodes["task-input-text"].disabled).toBe(false);
+		expect(page.nodes["composer-help"].textContent).toBe("");
+		expect(mobileCss).toContain("li:is(.message-user,.message-assistant) + li:is(.message-user,.message-assistant)");
+		page.nodes["task-input-text"].value = "A short reply";
+		page.nodes["task-input-text"].oninput?.();
+		await page.nodes["task-input"].onsubmit?.({ preventDefault() {} });
+		expect(request.mock.calls.find(([, payload]) => payload?.kind === "input")?.[1]).toMatchObject({
+			text: "A short reply",
+			sessionInstanceId: "session-1",
+			launchId: "launch-1",
+		});
+		expect(page.nodes["task-input-text"].value).toBe("");
+	});
+
+	it("shows only positive projected subagent counts and prioritizes needs-input state", async () => {
+		const withBackground = { ...running, delegation: { activeBackgroundCount: 2, waitingForUserCount: 0 } };
+		const withWait = {
+			...running,
+			indicator: "needs_input",
+			delegation: { activeBackgroundCount: 2, waitingForUserCount: 1 },
+		};
+		const withNoCounts = { ...running, delegation: { activeBackgroundCount: 0, waitingForUserCount: null } };
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([withBackground]))
+			.mockResolvedValueOnce(conversation([]))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([withWait], 2))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([withNoCounts], 3));
+		const page = relayPage(request);
+		await ready(page);
+		open(page);
+		expect(page.nodes["working-indicator"].hidden).toBe(false);
+		expect(page.nodes["working-label"].textContent).toBe("Working · 2 subagents");
+		await page.runTimer(30000);
+		await vi.waitFor(() => expect(page.nodes["working-label"].textContent).toBe("1 subagent needs input"));
+		expect(page.nodes["task-detail-state"].textContent).toBe("Demo");
+		await page.runTimer(30000);
+		await vi.waitFor(() => expect(page.nodes["working-label"].textContent).toBe("Working"));
+	});
+
+	it("keeps Stop compact, confirms in-app, and rejects a replaced session before sending", async () => {
+		const replaced = { ...running, sessionInstanceId: "session-2", launchId: "launch-2" };
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([running]))
+			.mockResolvedValueOnce(conversation([]))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([replaced], 2))
+			.mockImplementationOnce((_path, payload) => receipt(payload))
+			.mockResolvedValueOnce(snapshot([saved], 3));
+		const page = relayPage(request);
+		await ready(page);
+		open(page);
+		await vi.waitFor(() => expect(page.nodes["stop-task"].disabled).toBe(false));
+		expect(mobileHtml).not.toContain('id="thread-refresh"');
+		expect(mobileHtml).not.toContain('id="relay-refresh"');
+		page.nodes["stop-task"].onclick?.();
+		expect(page.nodes["stop-confirm"].hidden).toBe(false);
+		expect(page.nodes["stop-task"].attributes["aria-expanded"]).toBe("true");
+		expect(request.mock.calls.filter(([, payload]) => payload?.kind === "stop")).toHaveLength(0);
+		await page.runTimer(30000);
+		await vi.waitFor(() => expect(page.nodes["stop-confirm"].hidden).toBe(true));
+		page.nodes["confirm-stop"].onclick?.();
+		expect(request.mock.calls.filter(([, payload]) => payload?.kind === "stop")).toHaveLength(0);
+		page.nodes["stop-task"].onclick?.();
+		page.nodes["cancel-stop"].onclick?.();
+		expect(page.nodes["stop-confirm"].hidden).toBe(true);
+		page.nodes["stop-task"].onclick?.();
+		page.emit("keydown", { key: "Escape" });
+		expect(page.nodes["stop-confirm"].hidden).toBe(true);
+		page.nodes["stop-task"].onclick?.();
+		page.emit("pointerdown", { target: page.nodes["thread-scroller"] });
+		expect(page.nodes["stop-confirm"].hidden).toBe(true);
+		page.nodes["stop-task"].onclick?.();
+		page.nodes["confirm-stop"].onclick?.();
+		await vi.waitFor(() =>
+			expect(request.mock.calls.find(([, payload]) => payload?.kind === "stop")?.[1]).toMatchObject({
+				sessionInstanceId: "session-2",
+				launchId: "launch-2",
+				taskCreatedAt: running.taskCreatedAt,
+			}),
+		);
+	});
+
+	it("presents interrupted disabled input as one actionable message without guessing its cause", async () => {
+		const interrupted = { ...running, indicator: "interrupted", canInput: false };
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([interrupted]))
+			.mockResolvedValueOnce(
+				conversation([], {
+					availability: "unavailable",
+					fallback: [{ label: "task_prompt", text: "Initial task" }],
+				}),
+			);
+		const page = relayPage(request);
+		await ready(page);
+		open(page);
+		await vi.waitFor(() => expect(page.nodes["thread-note"].textContent).toBe("History unavailable"));
+		expect(page.nodes["composer-help"].textContent).toBe("Open this task on desktop to reply.");
+		expect(page.nodes["task-detail-state"].textContent).toContain("Interrupted");
+		expect(page.nodes["conversation-messages"].textContent).toContain("Task prompt");
+		expect(page.nodes["stop-task"].hidden).toBe(false);
+		expect(page.nodes["stop-task"].disabled).toBe(false);
+	});
+
+	it("shows Retry only for an actual conversation read failure", async () => {
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([running]))
+			.mockRejectedValueOnce(new Error("read failed"))
+			.mockResolvedValueOnce(conversation([{ id: "a1", role: "assistant", text: "Recovered" }]));
+		const page = relayPage(request);
+		await ready(page);
+		open(page);
+		await vi.waitFor(() => expect(page.nodes["thread-retry"].hidden).toBe(false));
+		expect(page.nodes["thread-note"].textContent).toBe("Could not load messages.");
+		page.nodes["thread-retry"].onclick?.();
+		await vi.waitFor(() => expect(page.nodes["conversation-messages"].textContent).toContain("Recovered"));
+		expect(page.nodes["thread-retry"].hidden).toBe(true);
+	});
+
+	it("re-subscribes after transparent socket resume and forces the open conversation read", async () => {
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([running]))
+			.mockResolvedValueOnce(conversation([{ id: "a1", role: "assistant", text: "Before" }]))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([running]))
+			.mockResolvedValueOnce(conversation([{ id: "a1", role: "assistant", text: "After" }]));
+		const page = relayPage(request);
+		await ready(page);
+		open(page);
+		await vi.waitFor(() => expect(page.nodes["conversation-messages"].textContent).toContain("Before"));
+		page.transport.resumed();
+		await vi.waitFor(() => expect(page.nodes["conversation-messages"].textContent).toContain("After"));
+		expect(request.mock.calls[4][1]).toEqual({ kind: "projects", push: true });
+		expect(request.mock.calls[6][1]).toMatchObject({ kind: "conversation", refresh: true });
+		expect(request.mock.calls.filter(([, payload]) => payload?.kind === "input")).toHaveLength(0);
+	});
+
+	it("ignores hints while hidden and re-subscribes with safe reads when shown", async () => {
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([running]))
+			.mockResolvedValueOnce(conversation([{ id: "a1", role: "assistant", text: "Before" }]))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([running]))
+			.mockResolvedValueOnce(conversation([{ id: "a1", role: "assistant", text: "After" }]));
+		const page = relayPage(request);
+		await ready(page);
+		open(page);
+		await vi.waitFor(() => expect(page.nodes["conversation-messages"].textContent).toContain("Before"));
+		page.document.hidden = true;
+		page.emit("visibilitychange");
+		page.transport.dirty();
+		expect(page.timers.filter((timer) => !timer.canceled && [80, 2500, 30000].includes(timer.delay))).toHaveLength(0);
+		page.document.hidden = false;
+		page.emit("visibilitychange");
+		await vi.waitFor(() => expect(page.nodes["conversation-messages"].textContent).toContain("After"));
+		expect(request.mock.calls[4][1]).toEqual({ kind: "projects", push: true });
+		expect(request.mock.calls[6][1]).toMatchObject({ kind: "conversation", refresh: true });
+	});
+
+	it("re-arms the open thread after reconnect while keeping scroll and an unsent draft", async () => {
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([running]))
+			.mockResolvedValueOnce(conversation([{ id: "a1", role: "assistant", text: "Before" }]))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([running]))
+			.mockResolvedValueOnce(conversation([{ id: "a1", role: "assistant", text: "After" }]));
+		const page = relayPage(request);
+		await ready(page);
+		open(page);
+		await vi.waitFor(() => expect(page.nodes["conversation-messages"].textContent).toContain("Before"));
+		page.nodes["thread-scroller"].scrollTop = 5;
+		page.nodes["task-input-text"].value = "unsent draft";
+		page.nodes["task-input-text"].oninput?.();
+		page.transport.disconnect();
+		expect(page.nodes["relay-retry"].hidden).toBe(false);
+		await page.runTimer(1000);
+		expect(request.mock.calls[4][1]).toEqual({ kind: "projects", push: true });
+		await vi.waitFor(() => expect(page.timers.some((timer) => !timer.canceled && timer.delay === 0)).toBe(true));
+		await page.runTimer(0);
+		await vi.waitFor(() => expect(page.nodes["conversation-messages"].textContent).toContain("After"));
+		expect(page.nodes["thread-scroller"].scrollTop).toBe(5);
+		expect(page.nodes["task-input-text"].value).toBe("unsent draft");
+		expect(page.nodes["relay-retry"].hidden).toBe(true);
+		expect(request.mock.calls.some(([, payload]) => payload?.kind === "input")).toBe(false);
+	});
+
+	it("fences a stale read across pagehide/pageshow and resumes foreground polling without a second send", async () => {
+		const pending = deferred<ReturnType<typeof reply>>();
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([running]))
+			.mockReturnValueOnce(pending.promise)
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([running]))
+			.mockResolvedValueOnce(conversation([{ id: "new", role: "assistant", text: "Fresh" }]));
+		const page = relayPage(request);
+		await ready(page);
+		open(page);
+		await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(4));
+		page.nodes["task-input-text"].value = "keep draft";
+		page.nodes["task-input-text"].oninput?.();
+		page.emit("pagehide");
+		expect(page.timers.filter((timer) => !timer.canceled && [4000, 5000].includes(timer.delay))).toHaveLength(0);
+		page.emit("pageshow");
+		pending.resolve(conversation([{ id: "old", role: "assistant", text: "Stale" }]));
+		await vi.waitFor(() => expect(page.nodes["conversation-messages"].textContent).toContain("Fresh"));
+		expect(page.nodes["conversation-messages"].textContent).not.toContain("Stale");
+		expect(page.nodes["task-input-text"].value).toBe("keep draft");
+		expect(request.mock.calls.filter(([, payload]) => payload?.kind === "input")).toHaveLength(0);
+	});
+
+	it("offers Retry on a connection failure without needing a routine Refresh button", async () => {
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockRejectedValueOnce(new Error("offline"))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([saved]));
+		const page = relayPage(request);
+		await vi.waitFor(() => expect(page.timers.some((timer) => !timer.canceled && timer.delay === 1000)).toBe(true));
+		expect(page.nodes["relay-retry"].hidden).toBe(false);
+		page.nodes["relay-retry"].onclick?.();
+		await ready(page);
+		expect(page.nodes["relay-retry"].hidden).toBe(true);
+		expect(page.timers.filter((timer) => !timer.canceled && timer.delay === 1000)).toHaveLength(0);
+	});
+
+	it("keeps retrying visible read failures with capped backoff instead of a permanent manual wall", async () => {
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockRejectedValueOnce(new Error("offline"))
+			.mockRejectedValueOnce(new Error("offline"))
+			.mockRejectedValueOnce(new Error("offline"))
+			.mockRejectedValueOnce(new Error("offline"))
+			.mockRejectedValueOnce(new Error("offline"))
+			.mockRejectedValueOnce(new Error("offline"))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([saved]));
+		const page = relayPage(request);
+		await vi.waitFor(() => expect(page.timers.some((timer) => !timer.canceled && timer.delay === 1000)).toBe(true));
+		for (const delay of [1000, 2000, 4000, 8000, 15000]) {
+			await page.runTimer(delay);
+			await vi.waitFor(() =>
+				expect(
+					page.timers.some(
+						(timer) => !timer.canceled && timer.delay === (delay === 15000 ? 15000 : Math.min(delay * 2, 15000)),
+					),
+					`after ${delay}ms`,
+				).toBe(true),
+			);
+		}
+		await page.runTimer(15000);
+		await ready(page);
+		expect(page.nodes["relay-retry"].hidden).toBe(true);
+		expect(page.nodes["conversation-list"].textContent).toContain("Saved task");
 	});
 
 	it("offers an update hint for explicit unsupported history without blocking Stop", async () => {

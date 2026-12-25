@@ -468,6 +468,9 @@ function emitQuarterdeckHook(event, metadata, ctx) {
 	const [binary, ...baseArgs] = commandParts;
 	const args = [...baseArgs, "--event", event, "--source", "pi"];
 	appendFlag(args, "--activity-text", metadata.activityText);
+	if (metadata.backgroundSubagentCount !== undefined) {
+		appendFlag(args, "--background-subagent-count", String(metadata.backgroundSubagentCount));
+	}
 	appendFlag(args, "--tool-name", metadata.toolName);
 	appendFlag(args, "--tool-input-summary", metadata.toolInputSummary);
 	const finalMessage = truncateReply(metadata.finalMessage);
@@ -611,6 +614,9 @@ function shutdownLifecycle() {
 	unsubscribeBackgroundEvents?.();
 	unsubscribeBackgroundEvents = null;
 	const settlementPublication = flushDeferredSettlement(true);
+	const countPublication = observedBackgroundCount > 0
+		? enqueueDurableHook("activity", { hookEventName: "BackgroundSubagentCount", backgroundSubagentCount: 0, turnId: null }, undefined, true)
+		: undefined;
 	clearBackgroundTracking();
 	toolInputsById.clear();
 	lastCtx = null;
@@ -626,7 +632,7 @@ function shutdownLifecycle() {
 	const retryPublication = deliveryState.publicationQueue.then(() => publishThrough(retryTarget));
 	deliveryState.publicationQueue = retryPublication.catch(() => {});
 	shutdownPromise = (async () => {
-		await Promise.allSettled([retryPublication, settlementPublication]);
+		await Promise.allSettled([retryPublication, settlementPublication, countPublication]);
 		await deliveryState.durableHookQueue.catch(() => {
 			throw new Error("Quarterdeck could not finish Pi lifecycle replay handoff.");
 		});
@@ -799,6 +805,21 @@ function countDisplayableBackgroundRuns() {
 	return count;
 }
 
+let observedBackgroundCount = 0;
+function publishBackgroundCountIfChanged() {
+	if (shuttingDown) return;
+	const count = Math.min(999, countDisplayableBackgroundRuns());
+	if (count === observedBackgroundCount) return;
+	observedBackgroundCount = count;
+	// Child work may outlive the root turn. Use the durable outbox without a
+	// foreground run identity; never turn this observation into work evidence.
+	void enqueueDurableHook("activity", {
+		hookEventName: "BackgroundSubagentCount",
+		backgroundSubagentCount: count,
+		turnId: null,
+	}, lastCtx);
+}
+
 // A final message (e.g. a question the agent asked before background work
 // finishes) must stay visible alongside the pending-background notice rather
 // than being replaced by it.
@@ -831,6 +852,7 @@ function armBackgroundHoldTimer() {
 		// saw finish, or a wake turn that never arrived): forget tracked runs
 		// and flush today's Review rather than hold the task Running forever.
 		backgroundRuns.clear();
+		publishBackgroundCountIfChanged();
 		clearTintinwebReconcileTimer();
 		clearBackgroundWakeGraceTimer();
 		flushDeferredSettlement();
@@ -886,6 +908,7 @@ function clearTintinwebReconcileTimer() {
 
 function clearBackgroundTracking() {
 	backgroundRuns.clear();
+	observedBackgroundCount = 0;
 	for (const id of observedTintinwebIds) {
 		retiredTintinwebIds.add(id);
 	}
@@ -985,6 +1008,7 @@ function reconcileTintinwebRuns() {
 		clearTintinwebReconcileTimer();
 	}
 	if (changed) {
+		publishBackgroundCountIfChanged();
 		backgroundRunsCompleted();
 	}
 }
@@ -1038,6 +1062,7 @@ function observeTintinwebEvent(kind, payload) {
 			return;
 		}
 		if (backgroundRuns.delete(key)) {
+			publishBackgroundCountIfChanged();
 			if (!hasTintinwebQueuedRuns()) clearTintinwebReconcileTimer();
 			backgroundRunsCompleted();
 		}
@@ -1060,6 +1085,7 @@ function observeTintinwebEvent(kind, payload) {
 	} else {
 		run.started = started;
 	}
+	publishBackgroundCountIfChanged();
 	if (!run || kind === "started" || newQueuedGeneration) {
 		clearBackgroundWakeGraceTimer();
 		armBackgroundHoldTimer();
@@ -1096,6 +1122,7 @@ function subscribeToBackgroundSubagentEvents(pi) {
 			mode: normalizeText(payload.mode),
 			parentWorkflowRunId: normalizeText(payload.parentWorkflowRunId),
 		});
+		publishBackgroundCountIfChanged();
 		clearBackgroundWakeGraceTimer();
 		armBackgroundHoldTimer();
 	});
@@ -1115,6 +1142,7 @@ function subscribeToBackgroundSubagentEvents(pi) {
 			}
 		}
 		if (changed) {
+			publishBackgroundCountIfChanged();
 			const noWakeComing = payload.awaitedByWorkflow !== true &&
 				(payload.triggerTurn === false || payload.intercomDelivered === true);
 			backgroundRunsCompleted(noWakeComing);
@@ -1202,6 +1230,7 @@ export default function quarterdeckLifecycle(pi) {
 			{
 				hookEventName: "session_meta",
 				sessionId: currentSessionId,
+				backgroundSubagentCount: 0,
 			},
 			ctx,
 		)]);
@@ -1266,6 +1295,7 @@ export default function quarterdeckLifecycle(pi) {
 			{
 				hookEventName: "AgentStart",
 				activityText: "Pi is working",
+				backgroundSubagentCount: Math.min(999, countDisplayableBackgroundRuns()),
 			},
 			ctx,
 		);
@@ -1302,6 +1332,7 @@ export default function quarterdeckLifecycle(pi) {
 		// Reconcile only not-yet-started queued cancellations/startup failures
 		// that have no terminal event before deciding whether work remains.
 		reconcileTintinwebRuns();
+		publishBackgroundCountIfChanged();
 		// Interruption/failure must surface immediately even with background
 		// work pending; only a clean settle can be deferred.
 		if (!aborted && !failed && backgroundRuns.size > 0) {

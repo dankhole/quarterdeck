@@ -3,7 +3,13 @@ import { once } from "node:events";
 import { afterEach, expect, it, vi } from "vitest";
 import { type ClientOptions, WebSocket, WebSocketServer } from "ws";
 import { z } from "zod";
-import { openRelay, sealRelay } from "../../../src/companion/relay-crypto";
+import type { MobileRequest, MobileResponse } from "../../../src/companion/mobile-protocol";
+import {
+	deriveRelayChallengeKey,
+	deriveRelaySessionKey,
+	openRelay,
+	sealRelay,
+} from "../../../src/companion/relay-crypto";
 import { RelayGateway } from "../../../src/companion/relay-gateway";
 import { RelayProjectionTooLarge } from "../../../src/companion/relay-projection-budget";
 
@@ -21,9 +27,12 @@ async function fixture() {
 		check();
 		return { ok: true, hidden: "private" };
 	});
+	const request = vi.fn(
+		async (_request: MobileRequest): Promise<MobileResponse> => ({ kind: "projects", projects: [] }),
+	);
 	const dial = vi.fn((_url: string, options: ClientOptions) => new WebSocket(`ws://127.0.0.1:${addr.port}`, options));
 	const gateway = new RelayGateway(
-		{ snapshot, action },
+		{ snapshot, action, request },
 		{ phone: "https://phone.example", relay: "https://relay.example" },
 		dial,
 	);
@@ -58,7 +67,20 @@ async function fixture() {
 	const pair = await exchange(inviteReplay);
 	key = z.object({ ok: z.literal(true), key: z.string().length(43) }).parse(pair.body).key;
 	expect(gateway.status().paired).toBe(false);
-	return { gateway, peer, socket: dial.mock.results[0].value, seal, exchange, inviteReplay, snapshot, action };
+	return {
+		gateway,
+		peer,
+		socket: dial.mock.results[0].value,
+		seal,
+		exchange,
+		inviteReplay,
+		snapshot,
+		action,
+		request,
+		room,
+		getKey: () => key,
+		server,
+	};
 }
 const cmd = { taskId: "card", sessionInstanceId: null, kind: "start", operationId: randomUUID() };
 
@@ -82,6 +104,116 @@ it("requires session-key confirmation, filters responses and rejects replay and 
 	await vi.waitFor(() => expect(f.gateway.status().paired).toBe(true));
 	f.gateway.revoke(prior);
 	expect(f.gateway.status().paired).toBe(false);
+});
+
+it("requires a successful extended projects read on this socket before sending bounded encrypted hints", async () => {
+	const f = await fixture();
+	const unsolicited: unknown[] = [];
+	f.peer.on("message", (bytes: Buffer) => {
+		void openRelay(f.getKey(), f.room, "response", bytes).then((value) => {
+			if (typeof value === "object" && value !== null && "type" in value) unsolicited.push(value);
+		});
+	});
+	await f.exchange(await f.seal("/mobile", { kind: "projects" }));
+	f.gateway.notifyMobileChange();
+	await new Promise((resolve) => setTimeout(resolve, 60));
+	expect(unsolicited).toEqual([]);
+	f.request.mockResolvedValueOnce({ kind: "error", code: "unavailable" });
+	expect((await f.exchange(await f.seal("/mobile", { kind: "projects", push: true }))).body).toMatchObject({
+		kind: "error",
+	});
+	f.gateway.notifyMobileChange();
+	await new Promise((resolve) => setTimeout(resolve, 60));
+	expect(unsolicited).toEqual([]);
+	const optIn = await f.exchange(await f.seal("/mobile", { kind: "projects", push: true }));
+	expect(optIn).toMatchObject({ status: 200, body: { kind: "projects" } });
+	const hint = once(f.peer, "message");
+	for (let i = 0; i < 30; i++) f.gateway.notifyMobileChange();
+	const [first] = (await hint) as [Buffer];
+	expect(await openRelay(f.getKey(), f.room, "response", first)).toEqual({ type: "dirty", seq: 1 });
+	await vi.waitFor(() => expect(unsolicited).toEqual([{ type: "dirty", seq: 1 }]));
+	await new Promise((resolve) => setTimeout(resolve, 80));
+	expect(unsolicited).toHaveLength(1);
+	const next = once(f.peer, "message");
+	f.gateway.notifyMobileChange();
+	const [second] = (await next) as [Buffer];
+	expect(await openRelay(f.getKey(), f.room, "response", second)).toEqual({ type: "dirty", seq: 2 });
+	f.gateway.revoke(f.gateway.status());
+	f.gateway.notifyMobileChange();
+	await new Promise((resolve) => setTimeout(resolve, 60));
+	expect(unsolicited).toHaveLength(2);
+});
+
+it("allows the authenticated confirming projects read to opt in without a second round trip", async () => {
+	const f = await fixture();
+	expect(f.gateway.status().paired).toBe(false);
+	expect(await f.exchange(await f.seal("/mobile", { kind: "projects", push: true }))).toMatchObject({
+		status: 200,
+		body: { kind: "projects" },
+	});
+	const hint = once(f.peer, "message");
+	f.gateway.notifyMobileChange();
+	const [bytes] = (await hint) as [Buffer];
+	expect(await openRelay(f.getKey(), f.room, "response", bytes)).toEqual({ type: "dirty", seq: 1 });
+});
+
+it("keeps the prior strict projects reader rejecting the extension, so old desktops cannot silently opt in", () => {
+	const previousProjectsRequest = z.strictObject({ kind: z.literal("projects") });
+	expect(previousProjectsRequest.safeParse({ kind: "projects", push: true }).success).toBe(false);
+	expect(previousProjectsRequest.safeParse({ kind: "projects" }).success).toBe(true);
+});
+
+it("drops optional hints at the transport cap without closing the grant", async () => {
+	const f = await fixture();
+	await f.exchange(await f.seal("/mobile", { kind: "projects", push: true }));
+	const send = vi.spyOn(f.socket, "send");
+	const buffer = vi.spyOn(f.socket, "bufferedAmount", "get").mockReturnValue(256 * 1024 - 1);
+	f.gateway.notifyMobileChange();
+	await new Promise((resolve) => setTimeout(resolve, 60));
+	expect(send).not.toHaveBeenCalled();
+	expect(f.gateway.status().paired).toBe(true);
+	buffer.mockRestore();
+	const hint = once(f.peer, "message");
+	f.gateway.notifyMobileChange();
+	const [bytes] = (await hint) as [Buffer];
+	expect(await openRelay(f.getKey(), f.room, "response", bytes)).toEqual({ type: "dirty", seq: 1 });
+});
+
+it("drops queued hints on reconnect and requires a fresh extended read with a new traffic key", async () => {
+	const f = await fixture();
+	await f.exchange(await f.seal("/mobile", { kind: "projects", push: true }));
+	const grantKey = f.getKey();
+	const connected = once(f.server, "connection");
+	f.peer.terminate();
+	const [peer] = (await connected) as [WebSocket];
+	const nonce = Buffer.alloc(16, 7).toString("base64url");
+	const challenge = once(peer, "message");
+	peer.send(Buffer.from(JSON.stringify({ type: "resume", nonce })));
+	const [challengeBytes] = (await challenge) as [Buffer];
+	const decoded = await openRelay(await deriveRelayChallengeKey(grantKey, f.room), f.room, "response", challengeBytes);
+	const confirmation = z
+		.object({ type: z.literal("challenge"), phoneNonce: z.string(), desktopNonce: z.string() })
+		.parse(decoded);
+	expect(confirmation.phoneNonce).toBe(nonce);
+	const key = await deriveRelaySessionKey(grantKey, f.room, nonce, confirmation.desktopNonce);
+	const exchange = async (path: string, payload?: unknown) => {
+		const reply = once(peer, "message");
+		peer.send(await sealRelay(key, f.room, "request", { id: randomUUID(), at: Date.now(), path, payload }));
+		const [bytes] = (await reply) as [Buffer];
+		return openRelay(key, f.room, "response", bytes);
+	};
+	expect(await exchange("/resume")).toMatchObject({ status: 200 });
+	expect(await exchange("/mobile", { kind: "projects" })).toMatchObject({ status: 200 });
+	f.gateway.notifyMobileChange();
+	const received = vi.fn();
+	peer.on("message", received);
+	await new Promise((resolve) => setTimeout(resolve, 60));
+	expect(received).not.toHaveBeenCalled();
+	expect(await exchange("/mobile", { kind: "projects", push: true })).toMatchObject({ status: 200 });
+	const hint = once(peer, "message");
+	f.gateway.notifyMobileChange();
+	const [bytes] = (await hint) as [Buffer];
+	expect(await openRelay(key, f.room, "response", bytes)).toEqual({ type: "dirty", seq: 1 });
 });
 
 it("closes an inbound frame beyond the bounded request cap before dispatch", async () => {

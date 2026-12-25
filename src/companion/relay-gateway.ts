@@ -10,6 +10,7 @@ import {
 	mobileResponseSchema,
 } from "./mobile-protocol.js";
 import { deriveRelayChallengeKey, deriveRelaySessionKey, openRelay, sealRelay } from "./relay-crypto.js";
+import { isRelayDirtyHint, type RelayDirtyHint } from "./relay-dirty-hint.js";
 import { RelayProjectionTooLarge } from "./relay-projection-budget.js";
 
 function httpsOrigin(input?: string) {
@@ -41,6 +42,7 @@ const maxResponse = 256 * 1024;
 const maxRemembered = 1024;
 const inviteLifetime = 120_000;
 const sessionLifetime = 24 * 3600_000;
+const dirtyInterval = 500;
 const connect = (url: string, options: ClientOptions) => new WebSocket(url, options);
 type Adapter = ConstructorParameters<typeof CompanionGateway>[0] & {
 	/** Optional mobile protocol dispatcher. The grant ID is stable across socket reconnects. */
@@ -65,6 +67,14 @@ interface Room {
 	lastAdmission: number;
 	budget: MinuteBudget;
 	inFlight: number;
+	/** Serializes encrypted response-direction writes, including unsolicited hints. */
+	sendTail: Promise<void>;
+	hintSubscriber: WebSocket | null;
+	hintTimer: NodeJS.Timeout | null;
+	hintPending: boolean;
+	hintSending: boolean;
+	nextHintAt: number;
+	hintSeq: number;
 }
 
 export class RelayGateway {
@@ -115,11 +125,20 @@ export class RelayGateway {
 		this.enabled = false;
 		this.projectId = null;
 	}
+	private clearHints(room: Room) {
+		if (room.hintTimer) clearTimeout(room.hintTimer);
+		room.hintTimer = null;
+		room.hintSubscriber = null;
+		room.hintPending = false;
+		room.hintSending = false;
+		room.nextHintAt = 0;
+	}
 	private invalidate() {
 		const prior = this.room;
 		this.room = null;
 		this.generation = randomUUID();
 		if (prior) {
+			this.clearHints(prior);
 			clearTimeout(prior.timer);
 			if (prior.retry) clearTimeout(prior.retry);
 			prior.socket?.terminate();
@@ -159,6 +178,8 @@ export class RelayGateway {
 			maxPayload: maxRequest,
 		});
 		room.socket = socket;
+		this.clearHints(room);
+		room.sendTail = Promise.resolve();
 		// A grant survives loss of a relay room, but no previous connection's traffic key does.
 		if (room.phase === "paired") {
 			room.key = "";
@@ -167,6 +188,7 @@ export class RelayGateway {
 		const gone = () => {
 			if (this.room !== room || room.socket !== socket) return;
 			room.socket = null;
+			this.clearHints(room);
 			if (socket.readyState !== WebSocket.CLOSED) socket.terminate();
 			if (room.phase === "paired") {
 				room.key = "";
@@ -252,6 +274,13 @@ export class RelayGateway {
 			lastAdmission: 0,
 			budget: new MinuteBudget(240),
 			inFlight: 0,
+			sendTail: Promise.resolve(),
+			hintSubscriber: null,
+			hintTimer: null,
+			hintPending: false,
+			hintSending: false,
+			nextHintAt: 0,
+			hintSeq: 0,
 		};
 		room.timer = this.expiry(room, inviteLifetime);
 		this.room = room;
@@ -259,19 +288,107 @@ export class RelayGateway {
 		if (this.room !== room) throw new Error("Relay connection unavailable.");
 		return { url: `${this.config.phone}/#room=${id}&key=${key}`, generation: this.generation };
 	}
-	private async send(room: Room, socket: WebSocket, key: string, body: unknown) {
-		const encoded = await sealRelay(key, room.id, "response", body);
+	private send(room: Room, socket: WebSocket, key: string, body: unknown, optional = false): Promise<boolean> {
+		const send = async () => {
+			if (
+				this.room !== room ||
+				room.socket !== socket ||
+				socket.readyState !== WebSocket.OPEN ||
+				Date.now() >= room.expires ||
+				(room.phase === "paired" && room.key !== "" && room.key !== key)
+			)
+				return false;
+			const encoded = await sealRelay(key, room.id, "response", body);
+			if (
+				this.room !== room ||
+				room.socket !== socket ||
+				socket.readyState !== WebSocket.OPEN ||
+				Date.now() >= room.expires ||
+				(room.phase === "paired" && room.key !== "" && room.key !== key)
+			)
+				return false;
+			if (socket.bufferedAmount + encoded.byteLength > maxResponse) {
+				if (optional) return false;
+				throw new Error("Relay transport limit.");
+			}
+			await new Promise<void>((resolve, reject) =>
+				socket.send(encoded, (error) => (error ? reject(error) : resolve())),
+			);
+			return true;
+		};
+		const result = room.sendTail.then(send);
+		room.sendTail = result.then(
+			() => {},
+			() => {},
+		);
+		return result;
+	}
+	/** A best-effort invalidation, never a task update or a command receipt. */
+	notifyMobileChange() {
+		const room = this.room;
 		if (
-			this.room !== room ||
-			room.socket !== socket ||
-			socket.readyState !== WebSocket.OPEN ||
+			!room?.hintSubscriber ||
+			room.hintSubscriber !== room.socket ||
+			!room.ready ||
+			!room.key ||
+			room.phase !== "paired" ||
 			Date.now() >= room.expires
 		)
 			return;
-		if (socket.bufferedAmount + encoded.byteLength > maxResponse) throw new Error("Relay transport limit.");
-		await new Promise<void>((resolve, reject) =>
-			socket.send(encoded, (error) => (error ? reject(error) : resolve())),
-		);
+		room.hintPending = true;
+		this.scheduleHint(room, room.hintSubscriber);
+	}
+	private scheduleHint(room: Room, socket: WebSocket) {
+		if (
+			!room.hintPending ||
+			room.hintTimer ||
+			room.hintSending ||
+			this.room !== room ||
+			room.hintSubscriber !== socket ||
+			room.socket !== socket
+		)
+			return;
+		room.hintTimer = setTimeout(
+			() => {
+				room.hintTimer = null;
+				if (
+					!room.hintPending ||
+					this.room !== room ||
+					room.hintSubscriber !== socket ||
+					room.socket !== socket ||
+					!room.ready ||
+					!room.key ||
+					Date.now() >= room.expires
+				)
+					return;
+				room.hintPending = false;
+				room.hintSending = true;
+				room.nextHintAt = Date.now() + dirtyInterval;
+				const key = room.key;
+				const seq = room.hintSeq + 1;
+				if (!Number.isSafeInteger(seq)) {
+					this.clearHints(room);
+					return;
+				}
+				const hint: RelayDirtyHint = { type: "dirty", seq };
+				if (!isRelayDirtyHint(hint)) throw new Error("Invalid relay dirty hint");
+				void this.send(room, socket, key, hint, true)
+					.then(
+						(sent) => {
+							if (sent && this.room === room && room.hintSubscriber === socket) room.hintSeq = seq;
+						},
+						() => {
+							// Optional hints never close a room or supersede an authenticated read.
+						},
+					)
+					.finally(() => {
+						if (this.room !== room || room.hintSubscriber !== socket) return;
+						room.hintSending = false;
+						this.scheduleHint(room, socket);
+					});
+			},
+			Math.max(0, room.nextHintAt - Date.now()),
+		).unref();
 	}
 	private async handle(room: Room, socket: WebSocket, bytes: Uint8Array) {
 		if (this.room !== room || room.socket !== socket || Date.now() >= room.expires) return;
@@ -332,6 +449,8 @@ export class RelayGateway {
 		room.seen.set(id, at + maxClockSkew);
 		let status = 200;
 		let body: unknown;
+		let optIn = false;
+		const mobileRead = path === "/mobile" ? mobileRequestSchema.safeParse(payload) : null;
 		if (path === "/pair" && room.phase === "invite" && payload === undefined) {
 			room.grantKey = freshKey();
 			room.key = room.grantKey;
@@ -361,13 +480,16 @@ export class RelayGateway {
 			room.phase === "confirm" &&
 			path === "/mobile" &&
 			this.adapter.request &&
-			mobileRequestSchema.safeParse(payload).data?.kind === "projects"
+			mobileRead?.success &&
+			mobileRead.data.kind === "projects"
 		) {
 			this.confirm(room, now);
 			try {
-				body = mobileResponseSchema.parse(
-					await this.adapter.request({ kind: "projects" }, assertAdmission, room.grantId),
+				const response = mobileResponseSchema.parse(
+					await this.adapter.request(mobileRead.data, assertAdmission, room.grantId),
 				);
+				body = response;
+				optIn = "push" in mobileRead.data && mobileRead.data.push === true && response.kind === "projects";
 			} catch (error) {
 				status = error instanceof RelayProjectionTooLarge ? 413 : 409;
 			}
@@ -376,14 +498,19 @@ export class RelayGateway {
 		} else if (!room.ready) {
 			status = 403;
 		} else if (path === "/mobile") {
-			const request = mobileRequestSchema.safeParse(payload);
-			if (!request.success) status = 400;
+			if (!mobileRead?.success) status = 400;
 			else if (!this.adapter.request) status = 404;
 			else
 				try {
-					body = mobileResponseSchema.parse(
-						await this.adapter.request(request.data, assertAdmission, room.grantId),
+					const response = mobileResponseSchema.parse(
+						await this.adapter.request(mobileRead.data, assertAdmission, room.grantId),
 					);
+					body = response;
+					optIn =
+						mobileRead.data.kind === "projects" &&
+						"push" in mobileRead.data &&
+						mobileRead.data.push === true &&
+						response.kind === "projects";
 				} catch (error) {
 					status = error instanceof RelayProjectionTooLarge ? 413 : 409;
 				}
@@ -406,11 +533,13 @@ export class RelayGateway {
 		if (!current() && !(path === "/pair" && room.phase === "confirm" && this.room === room && room.socket === socket))
 			return;
 		try {
-			await this.send(room, socket, key, {
+			const sent = await this.send(room, socket, key, {
 				id,
 				status,
 				body: body ?? { error: status === 413 ? "Response too large" : "Request rejected" },
 			});
+			if (sent && optIn && status >= 200 && status < 300 && current() && room.ready && room.phase === "paired")
+				room.hintSubscriber = socket;
 		} catch (error) {
 			if (!(error instanceof RangeError)) throw error;
 			await this.send(room, socket, key, { id, status: 413, body: { error: "Response too large" } });

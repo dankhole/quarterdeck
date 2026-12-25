@@ -4,11 +4,12 @@ import type { ConversationReadResult } from "../conversation/contracts.js";
 import type { ConversationReadService } from "../conversation/conversation-read-service.js";
 import type { RuntimeProjectBoardCommand } from "../core";
 import {
-	canSendTaskQuickReply,
+	canSendMobileTaskInput,
 	deriveTaskIndicatorState,
 	type RuntimeProjectStateResponse,
 	type RuntimeTaskLifecycleCommand,
 	type RuntimeTaskLifecycleResult,
+	type RuntimeTaskSessionSummary,
 	sessionSummaryMatchesTask,
 } from "../core";
 import { hasTaskSessionEvidence } from "../core/task-session-capabilities";
@@ -96,8 +97,9 @@ const OUTPUT_MAX_BYTES = 32 * 1024;
 const OUTPUT_MAX_CHUNKS = 32;
 const OUTPUT_IDLE_MS = 30_000;
 // Freshness policy, not authorization: scope/identity/grant are checked on every request.
-// Periodic UI refreshes do not rescan full provider files on each active-thread poll.
-const CONVERSATION_CACHE_MS = 30_000;
+// An open mobile thread polls every few seconds. Keep only a small coalescing window so
+// late provider writes arrive on its next ordinary poll while bounding read amplification.
+const CONVERSATION_CACHE_MS = 2_000;
 
 interface CachedConversationRead {
 	generation: string;
@@ -179,6 +181,35 @@ function safeOutput(text: string): string {
 	);
 }
 
+function delegationView(
+	summary: RuntimeTaskSessionSummary | undefined,
+	indicator: ReturnType<typeof deriveTaskIndicatorState> | null,
+): MobileTask["delegation"] {
+	if (!summary?.sessionInstanceId || summary.pid == null) return undefined;
+	const sessionInstanceId = summary.sessionInstanceId;
+
+	const activeBackgroundCount =
+		summary.agentId === "pi" &&
+		indicator?.publicStatus === "running" &&
+		summary.nativeWorkEvidence?.provider === "pi" &&
+		summary.nativeWorkEvidence.sessionInstanceId === sessionInstanceId
+			? (summary.backgroundSubagentCount ?? null)
+			: null;
+	const waitingForUserCount =
+		(summary.agentId === "claude" || summary.agentId === "codex") && indicator?.publicStatus === "needs_input"
+			? (summary.subagentInteractions?.filter(
+					(interaction) =>
+						interaction.status === "waiting" &&
+						interaction.provider === summary.agentId &&
+						interaction.sessionInstanceId === sessionInstanceId,
+				).length ?? 0)
+			: 0;
+
+	return activeBackgroundCount !== null || waitingForUserCount > 0
+		? { activeBackgroundCount, waitingForUserCount }
+		: undefined;
+}
+
 function getCurrentTask(state: RuntimeProjectStateResponse, taskId: string, taskCreatedAt: number) {
 	for (const column of state.board.columns) {
 		if (column.id !== "review" && column.id !== "in_progress") continue;
@@ -207,6 +238,7 @@ function taskView(grant: MobileGrant, project: Project, state: RuntimeProjectSta
 			const launched = Boolean(sessionInstanceId && summary?.pid != null);
 			const progress = indicator?.publicStatus === "running" ? summary?.progressMessage?.trim() : null;
 			const completed = summary?.latestHookActivity?.finalMessage || summary?.completedResponses.at(-1)?.text;
+			const delegation = delegationView(summary, indicator);
 			tasks.push({
 				taskId: card.id,
 				taskCreatedAt: card.createdAt,
@@ -222,7 +254,8 @@ function taskView(grant: MobileGrant, project: Project, state: RuntimeProjectSta
 						: null,
 				canStart: column.id === "review" && !hasTaskSessionEvidence(summary) && summary?.pid == null,
 				canStop: launched,
-				canInput: canSendTaskQuickReply(summary),
+				canInput: canSendMobileTaskInput(summary),
+				...(delegation ? { delegation } : {}),
 			});
 		}
 	}
@@ -563,7 +596,7 @@ export class MobileRuntimeDomain {
 			const canReplyToCurrentLaunch = () => {
 				const current = manager.store.getSummary(task.card.id);
 				return (
-					canSendTaskQuickReply(current) &&
+					canSendMobileTaskInput(current) &&
 					current?.taskCreatedAt === task.card.createdAt &&
 					current.sessionInstanceId === request.sessionInstanceId &&
 					manager.getTaskSessionProcessIdentity(task.card.id)?.sessionInstanceId === request.sessionInstanceId

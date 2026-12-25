@@ -124,6 +124,13 @@ describe("bounded Pi conversation via ConversationReadService", () => {
 		expect(limited.entries[0]).toMatchObject({ type: "boundary", kind: "history_gap" });
 	});
 
+	it("observes a complete late append on the next bounded read", async () => {
+		const h = await harness({ history: [message("u", null, "user", "Initial prompt")] });
+		expect(messages(await h.read()).map((entry) => entry.text)).toEqual(["Initial prompt"]);
+		await appendFile(h.path, `${message("a", "u", "assistant", text("Late saved reply"))}\n`);
+		expect(messages(await h.read()).map((entry) => entry.text)).toEqual(["Initial prompt", "Late saved reply"]);
+	});
+
 	it("requires matching current launch hint, exact session header and launch checkout", async () => {
 		const h = await harness({ history: [message("u", null, "user", "allowed")] });
 		const wrongInstance = await harness({ instance: "previous-launch", history: [message("u", null, "user", "no")] });

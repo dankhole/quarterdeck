@@ -212,6 +212,7 @@ export function parseHookIngestRequest(value: unknown): RuntimeHookIngestRequest
 	const metadata = parsed.metadata
 		? {
 				activityText: parsed.metadata.activityText?.trim(),
+				backgroundSubagentCount: parsed.metadata.backgroundSubagentCount,
 				toolName: parsed.metadata.toolName?.trim(),
 				toolInputSummary: parsed.metadata.toolInputSummary?.trim() ?? null,
 				finalMessage: parsed.metadata.finalMessage?.trim(),

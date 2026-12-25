@@ -71,6 +71,16 @@ describe("mobile conversation session identity", () => {
 				reason: "session_identity_unavailable",
 				entries: [],
 			});
+			// An ended launch remains intentionally unavailable even though its saved
+			// provider ID and file still exist; mobile must not re-open historical Pi
+			// paths after the native identity fence has gone away.
+			active.sessionInstanceId = "current-launch";
+			summary.pid = null;
+			expect(await reads.readRecent(request)).toMatchObject({
+				status: "unavailable",
+				reason: "session_identity_unavailable",
+				entries: [],
+			});
 			summary.agentId = "codex";
 			expect(await resolver.resolveTaskSession("project", "task")).toEqual({
 				projectId: "project",

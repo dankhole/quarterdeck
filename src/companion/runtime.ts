@@ -50,6 +50,8 @@ interface Dependencies {
 		> | null>;
 	};
 	isClosing(): boolean;
+	/** Runtime-owned presentation changes; a hint only asks the phone to read again. */
+	subscribeMobileChanges?: (notify: () => void) => () => void;
 	/** Full relay workflow dependencies. Omitted only by legacy Serve-focused unit fixtures. */
 	listProjects?(): Promise<readonly Project[]>;
 	boardCommands?: Pick<ProjectBoardCommandService, "execute">;
@@ -284,6 +286,7 @@ export function createCompanionRuntime(deps: Dependencies) {
 			mobileGrants.delete(relayGrantId);
 		},
 	});
+	const unsubscribeMobileChanges = deps.subscribeMobileChanges?.(() => relay.notifyMobileChange());
 	let gateway: CompanionGateway | RelayGateway = serve;
 	const status = () => {
 		const value = gateway.status();
@@ -365,6 +368,7 @@ export function createCompanionRuntime(deps: Dependencies) {
 	const shutdown = async () => {
 		closing = true;
 		epoch++;
+		unsubscribeMobileChanges?.();
 		mobile?.close();
 		mobileGrants.clear();
 		await serialize(async () => {

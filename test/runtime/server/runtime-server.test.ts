@@ -4,6 +4,7 @@ import * as http from "node:http";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import * as companion from "../../../src/companion/runtime";
 import type { ConversationProgressCursor, ConversationProgressReadResult } from "../../../src/conversation";
 import type { TaskResourceOperationCoordinator } from "../../../src/core";
 import {
@@ -23,9 +24,14 @@ import { type CreateRuntimeServerDependencies, createRuntimeServer } from "../..
 import * as taskProgress from "../../../src/server/task-progress-preview";
 import * as state from "../../../src/state";
 import * as relocationJournal from "../../../src/state/project-relocation-journal";
+import type { TerminalSessionManager } from "../../../src/terminal";
 import * as terminal from "../../../src/terminal";
 import * as trpc from "../../../src/trpc";
-import { createTestTaskNativeWorkEvidence, createTestTaskSessionSummary } from "../../utilities/task-session-factory";
+import {
+	createTestTaskNativeWorkEvidence,
+	createTestTaskOutstandingInteraction,
+	createTestTaskSessionSummary,
+} from "../../utilities/task-session-factory";
 
 vi.mock("node:http", async (importOriginal) => ({
 	...(await importOriginal<typeof http>()),
@@ -45,6 +51,7 @@ function createDependencies() {
 			getActiveProjectId: () => null,
 			getActiveRuntimeConfig: () => ({ workEnabled: false }),
 			listManagedProjects: () => [],
+			subscribeToTerminalManagerChanges: () => () => {},
 		} as unknown as CreateRuntimeServerDependencies["projectRegistry"],
 		runtimeStateHub: { close: hubClose } as unknown as CreateRuntimeServerDependencies["runtimeStateHub"],
 		runtimeSessionPersistence: {
@@ -56,6 +63,7 @@ function createDependencies() {
 		boardCommands: {
 			setProjectOperationRunner: vi.fn(),
 			subscribeToPostCommitEffects: () => () => {},
+			subscribeToCommittedBoardChanges: () => () => {},
 		} as unknown as CreateRuntimeServerDependencies["boardCommands"],
 		diagnostics: {
 			quarterdeckVersion: "test",
@@ -142,6 +150,77 @@ describe("runtime server composition", () => {
 		vi.restoreAllMocks();
 		vi.useRealTimers();
 		setQuarterdeckRuntimePort(configuredPort);
+	});
+
+	it("opts only companion submits into the shared native-work reply gate", async () => {
+		stubRuntimeBoundaries();
+		const { deps } = createDependencies();
+		const scope = { projectId: "synthetic-project", projectPath: "/synthetic/project" };
+		const summary = createTestTaskSessionSummary({
+			taskId: "task",
+			taskCreatedAt: 1,
+			agentId: "codex",
+			state: "running",
+			pid: 123,
+			sessionInstanceId: "native-a",
+			nativeWorkEvidence: createTestTaskNativeWorkEvidence({ provider: "codex", sessionInstanceId: "native-a" }),
+		});
+		const writeInput = vi.fn(() => summary);
+		const manager = {
+			store: { getSummary: () => summary, onChange: () => () => {} },
+			getTaskSessionProcessIdentity: () => ({ pid: 123, agentId: "codex", sessionInstanceId: "native-a" }),
+			writeInput,
+		} as unknown as TerminalSessionManager;
+		deps.projectRegistry.getTerminalManagerForProject = () => manager;
+		vi.spyOn(state.ProjectExecutionOwnershipStore.prototype, "getOwnership").mockResolvedValue(null);
+		const createCompanion = companion.createCompanionRuntime;
+		const companionFactory = vi
+			.spyOn(companion, "createCompanionRuntime")
+			.mockImplementation((input) => createCompanion(input));
+		const createApi = trpc.createRuntimeApi;
+		const apiFactory = vi.spyOn(trpc, "createRuntimeApi").mockImplementation((input) => createApi(input));
+		const server = await createRuntimeServer(deps);
+		try {
+			const sendInput = companionFactory.mock.lastCall?.[0].sendInput;
+			const desktop = apiFactory.mock.results.at(-1)?.value;
+			if (!sendInput || !desktop) throw new Error("Missing composed native input callers.");
+			const request = {
+				taskId: "task",
+				sessionInstanceId: "native-a",
+				text: "continue",
+				appendNewline: true,
+				intent: "submit" as const,
+			};
+			// An optimistic first-launch Running summary is not native foreground proof.
+			summary.nativeWorkEvidence = null;
+			expect(await sendInput(scope, request, () => {})).toMatchObject({ ok: false });
+			expect(writeInput).not.toHaveBeenCalled();
+			summary.nativeWorkEvidence = createTestTaskNativeWorkEvidence({
+				provider: "codex",
+				sessionInstanceId: "native-a",
+			});
+			const desktopReply = { ...request, replyToSessionInstanceId: "native-a" };
+			expect(await desktop.sendTaskSessionInput(scope, desktopReply)).toMatchObject({ ok: false });
+			expect(writeInput).not.toHaveBeenCalled();
+			const sent = await sendInput(scope, request, () => {});
+			expect(sent, JSON.stringify(sent)).toMatchObject({ ok: true });
+			expect(writeInput).toHaveBeenCalledOnce();
+			expect(writeInput).toHaveBeenCalledWith("task", Buffer.from("\x1b[200~continue\x1b[201~\r"), {
+				explicitUserSubmission: true,
+			});
+
+			// A permission wait supersedes even the same proven native launch. Both
+			// callers must reject before the final PTY write, not just hide a phone button.
+			summary.outstandingInteraction = createTestTaskOutstandingInteraction({
+				provider: "codex",
+				kind: "permission",
+				sessionInstanceId: "native-a",
+			});
+			expect(await sendInput(scope, request, () => {})).toMatchObject({ ok: false });
+			expect(writeInput).toHaveBeenCalledOnce();
+		} finally {
+			await server.close();
+		}
 	});
 
 	it("serves Electron renderer HTML only after explicit desktop admission", async () => {

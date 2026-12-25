@@ -15,6 +15,16 @@ const task = { taskId: id, taskCreatedAt: z.number().int().nonnegative() };
 const sessionInstanceId = id;
 const revision = z.number().int().nonnegative();
 const cursor = z.string().min(1).max(512);
+const mobileTaskDelegationSchema = z
+	.strictObject({
+		// null is deliberate for a user-blocking Claude/Codex subagent wait: active
+		// background work is unknown/not applicable, not reported as zero.
+		activeBackgroundCount: z.number().int().min(1).max(999).nullable(),
+		waitingForUserCount: z.number().int().min(0).max(32),
+	})
+	.refine((value) => value.activeBackgroundCount !== null || value.waitingForUserCount > 0, {
+		message: "Mobile delegation is present only for positive activity",
+	});
 const boundedSnapshot = <T extends z.ZodType>(schema: T) =>
 	schema.refine((value) => new TextEncoder().encode(JSON.stringify(value)).byteLength <= MOBILE_MAX_SNAPSHOT_BYTES, {
 		message: "Mobile snapshot exceeds the relay projection budget",
@@ -53,6 +63,8 @@ export const mobileTaskSchema = z.strictObject({
 	canStart: z.boolean(),
 	canStop: z.boolean(),
 	canInput: z.boolean(),
+	/** Opaque aggregate activity only; provider text, hook details, and IDs never cross this boundary. */
+	delegation: mobileTaskDelegationSchema.optional(),
 });
 export type MobileProject = z.infer<typeof mobileProjectSchema>;
 export type MobileTask = z.infer<typeof mobileTaskSchema>;
@@ -60,7 +72,8 @@ export type MobileTask = z.infer<typeof mobileTaskSchema>;
 /** Reuse operationId and the exact payload after a lost acknowledgement; never generate a second ID to retry. */
 export const mobileRequestSchema = z
 	.discriminatedUnion("kind", [
-		z.strictObject({ kind: z.literal("projects") }),
+		// Authenticated relay transport may opt into push after this bounded read.
+		z.strictObject({ kind: z.literal("projects"), push: z.literal(true).optional() }),
 		z.strictObject({ kind: z.literal("snapshot"), ...project }),
 		/** Read-only: exact card incarnation; unlike Start, inactive conversations need no revision or operation ID. */
 		z.strictObject({ kind: z.literal("conversation"), ...project, ...task, refresh: z.boolean().optional() }),

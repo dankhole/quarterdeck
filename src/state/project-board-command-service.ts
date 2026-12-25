@@ -84,6 +84,14 @@ export interface ProjectBoardPostCommitEvent {
 
 export type ProjectBoardPostCommitListener = (event: ProjectBoardPostCommitEvent) => Promise<void> | void;
 
+/** Content-free signal for a board mutation committed by this service. */
+export interface ProjectBoardCommittedChange {
+	projectId: string;
+	revision: number;
+}
+
+export type ProjectBoardCommittedChangeListener = (change: ProjectBoardCommittedChange) => Promise<void> | void;
+
 export type ExecuteProjectBoardCommandInput = RuntimeProjectBoardCommandEnvelope;
 export type ExecuteProjectBoardCommandBatchInput = RuntimeProjectBoardCommandBatchEnvelope;
 
@@ -162,6 +170,7 @@ export class ProjectBoardLifecycleCommandRequiredError extends Error {
  */
 export class ProjectBoardCommandService {
 	private readonly postCommitListeners = new Set<ProjectBoardPostCommitListener>();
+	private readonly committedChangeListeners = new Set<ProjectBoardCommittedChangeListener>();
 	private runProjectOperation = <T>(_scope: ProjectBoardCommandScope, operation: () => Promise<T>): Promise<T> =>
 		operation();
 
@@ -177,6 +186,14 @@ export class ProjectBoardCommandService {
 		this.postCommitListeners.add(listener);
 		return () => {
 			this.postCommitListeners.delete(listener);
+		};
+	}
+
+	/** Fires only after a real board change, never on a receipt replay or session-only write. */
+	subscribeToCommittedBoardChanges(listener: ProjectBoardCommittedChangeListener): () => void {
+		this.committedChangeListeners.add(listener);
+		return () => {
+			this.committedChangeListeners.delete(listener);
 		};
 	}
 
@@ -337,6 +354,7 @@ export class ProjectBoardCommandService {
 				},
 			});
 			this.requestPublication(scope, result, "authoritative board state publication failed", envelope.commandId);
+			this.publishCommittedBoardChange(scope.projectId, result);
 			this.publishPostCommitEffects(scope, envelope.commandId, envelope.commands, result);
 			return result;
 		});
@@ -387,7 +405,7 @@ export class ProjectBoardCommandService {
 				},
 			]),
 		);
-		return await applyProjectBoardMutationById(projectId, {
+		const result = await applyProjectBoardMutationById(projectId, {
 			sessions,
 			persistSessionsOnNoop: true,
 			mutate: (board) => {
@@ -406,6 +424,8 @@ export class ProjectBoardCommandService {
 				return { board: changed ? { ...board, columns } : board, changed };
 			},
 		});
+		this.publishCommittedBoardChange(projectId, result);
+		return result;
 	}
 
 	/** Record a prepared task workspace, without giving its terminal board or agent lifecycle authority. */
@@ -547,6 +567,26 @@ export class ProjectBoardCommandService {
 		});
 	}
 
+	private publishCommittedBoardChange(projectId: string, result: ApplyProjectBoardMutationResult): void {
+		if (!result.changed) return;
+		const change: ProjectBoardCommittedChange = { projectId, revision: result.state.revision };
+		for (const listener of this.committedChangeListeners) {
+			try {
+				void Promise.resolve(listener(change)).catch((error) => {
+					log.warn("board committed-change listener failed", {
+						projectId,
+						error: toErrorMessage(error),
+					});
+				});
+			} catch (error) {
+				log.warn("board committed-change listener failed", {
+					projectId,
+					error: toErrorMessage(error),
+				});
+			}
+		}
+	}
+
 	private publishPostCommitEffects(
 		scope: ProjectBoardCommandScope,
 		commandId: string,
@@ -634,6 +674,7 @@ export class ProjectBoardCommandService {
 		});
 		if (result.changed) {
 			this.requestPublication(scope, result, "authoritative runtime projection publication failed");
+			this.publishCommittedBoardChange(scope.projectId, result);
 		}
 		return result;
 	}

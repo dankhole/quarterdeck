@@ -1,6 +1,11 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createPhoneTransport, PhonePairingEndedError } from "../../../src/companion/phone-transport.js";
-import { openRelay, sealRelay } from "../../../src/companion/relay-crypto.js";
+import {
+	deriveRelayChallengeKey,
+	deriveRelaySessionKey,
+	openRelay,
+	sealRelay,
+} from "../../../src/companion/relay-crypto.js";
 
 const room = "f".repeat(32);
 const invite = Buffer.alloc(32, 1).toString("base64url");
@@ -21,13 +26,32 @@ class Socket {
 	}
 }
 afterEach(() => {
+	vi.restoreAllMocks();
 	vi.unstubAllGlobals();
 	Socket.all = [];
 });
-function setup() {
+function setup(callbacks: { onDirty?: () => void; onResumed?: () => void } = {}) {
 	vi.stubGlobal("WebSocket", Socket);
 	const close = vi.fn();
-	return { transport: createPhoneTransport("https://relay.example", close), close };
+	return { transport: createPhoneTransport("https://relay.example", { onClose: close, ...callbacks }), close };
+}
+async function pairedTransport(callbacks: { onDirty?: () => void; onResumed?: () => void } = {}) {
+	const result = setup(callbacks);
+	const pair = result.transport.request("/pair", { token });
+	await vi.waitFor(() => expect(Socket.all).toHaveLength(1));
+	const socket = Socket.all[0];
+	socket.readyState = Socket.OPEN;
+	socket.onopen?.();
+	await vi.waitFor(() => expect(socket.send).toHaveBeenCalledOnce());
+	const request = (await openRelay(invite, room, "request", socket.send.mock.calls[0][0])) as { id: string };
+	const bytes = await sealRelay(invite, room, "response", {
+		id: request.id,
+		status: 200,
+		body: { ok: true, key: sessionKey, expires: Date.now() + 3600_000 },
+	});
+	socket.onmessage?.({ data: new Uint8Array(bytes).buffer });
+	await pair;
+	return { ...result, socket };
 }
 it("pairs once without disclosing the invite, rotates the key, and never retries an uncertain action", async () => {
 	const { transport, close } = setup();
@@ -61,6 +85,133 @@ it("pairs once without disclosing the invite, rotates the key, and never retries
 	expect(close).toHaveBeenCalledTimes(1);
 	await expect(transport.request("/action", { kind: "start" })).rejects.toThrow();
 	expect(Socket.all).toHaveLength(1);
+	expect(socket.send).toHaveBeenCalledTimes(2);
+});
+
+it("dispatches encrypted dirty hints during an exchange without consuming its response", async () => {
+	const onDirty = vi.fn();
+	const { transport, socket } = await pairedTransport({ onDirty });
+	const action = transport.request("/action", { kind: "start" });
+	await vi.waitFor(() => expect(socket.send).toHaveBeenCalledTimes(2));
+	const request = (await openRelay(sessionKey, room, "request", socket.send.mock.calls[1][0])) as { id: string };
+	const hint = await sealRelay(sessionKey, room, "response", { type: "dirty", seq: 1 });
+	socket.onmessage?.({ data: new Uint8Array(hint).buffer });
+	await vi.waitFor(() => expect(onDirty).toHaveBeenCalledOnce());
+	const response = await sealRelay(sessionKey, room, "response", { id: request.id, status: 200, body: { ok: true } });
+	socket.onmessage?.({ data: new Uint8Array(response).buffer });
+	await expect(action).resolves.toMatchObject({ ok: true });
+	expect(onDirty).toHaveBeenCalledTimes(1);
+});
+
+it("accepts idle dirty hints but rejects a replayed sequence", async () => {
+	const onDirty = vi.fn();
+	const { socket } = await pairedTransport({ onDirty });
+	const hint = await sealRelay(sessionKey, room, "response", { type: "dirty", seq: 1 });
+	socket.onmessage?.({ data: new Uint8Array(hint).buffer });
+	await vi.waitFor(() => expect(onDirty).toHaveBeenCalledOnce());
+	socket.onmessage?.({ data: new Uint8Array(hint).buffer });
+	await vi.waitFor(() => expect(socket.close).toHaveBeenCalledOnce());
+	expect(onDirty).toHaveBeenCalledOnce();
+});
+
+it("rejects a malformed idle dirty hint without exposing its content", async () => {
+	const onDirty = vi.fn();
+	const { socket } = await pairedTransport({ onDirty });
+	const malformed = await sealRelay(sessionKey, room, "response", { type: "dirty", seq: 1, projectId: "nope" });
+	socket.onmessage?.({ data: new Uint8Array(malformed).buffer });
+	await vi.waitFor(() => expect(socket.close).toHaveBeenCalledOnce());
+	expect(onDirty).not.toHaveBeenCalled();
+});
+
+it("preserves dirty fencing across reconnect and reports a completed transparent resume", async () => {
+	const onDirty = vi.fn();
+	const onResumed = vi.fn();
+	const { transport, socket } = await pairedTransport({ onDirty, onResumed });
+	const staleMessage = socket.onmessage;
+	socket.onclose?.();
+	const read = transport.request("/tasks");
+	await vi.waitFor(() => expect(Socket.all).toHaveLength(2));
+	const replacement = Socket.all[1];
+	const staleHint = await sealRelay(sessionKey, room, "response", { type: "dirty", seq: 1 });
+	staleMessage?.({ data: new Uint8Array(staleHint).buffer });
+	expect(onDirty).not.toHaveBeenCalled();
+	expect(replacement.close).not.toHaveBeenCalled();
+
+	replacement.readyState = Socket.OPEN;
+	replacement.onopen?.();
+	await vi.waitFor(() => expect(replacement.send).toHaveBeenCalledOnce());
+	const hello = JSON.parse(new TextDecoder().decode(replacement.send.mock.calls[0][0])) as { nonce: string };
+	const desktopNonce = Buffer.alloc(16, 3).toString("base64url");
+	const challenge = await sealRelay(await deriveRelayChallengeKey(sessionKey, room), room, "response", {
+		type: "challenge",
+		phoneNonce: hello.nonce,
+		desktopNonce,
+	});
+	replacement.onmessage?.({ data: new Uint8Array(challenge).buffer });
+	await vi.waitFor(() => expect(replacement.send).toHaveBeenCalledTimes(2));
+	const resumedKey = await deriveRelaySessionKey(sessionKey, room, hello.nonce, desktopNonce);
+	const resume = (await openRelay(resumedKey, room, "request", replacement.send.mock.calls[1][0])) as { id: string };
+	const resumeReply = await sealRelay(resumedKey, room, "response", {
+		id: resume.id,
+		status: 200,
+		body: { ok: true, expires: Date.now() + 3600_000 },
+	});
+	replacement.onmessage?.({ data: new Uint8Array(resumeReply).buffer });
+	await vi.waitFor(() => expect(replacement.send).toHaveBeenCalledTimes(3));
+	const request = (await openRelay(resumedKey, room, "request", replacement.send.mock.calls[2][0])) as { id: string };
+	const response = await sealRelay(resumedKey, room, "response", { id: request.id, status: 200, body: {} });
+	replacement.onmessage?.({ data: new Uint8Array(response).buffer });
+	await expect(read).resolves.toMatchObject({ ok: true });
+	await vi.waitFor(() => expect(onResumed).toHaveBeenCalledOnce());
+	expect(onDirty).not.toHaveBeenCalled();
+});
+
+it("times out a missing action reply even with a non-aborted caller signal, without replaying it", async () => {
+	const { transport, close, socket } = await pairedTransport();
+	const caller = new AbortController();
+	const deadline = new AbortController();
+	const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+	const action = transport.request("/action", { kind: "start" }, caller.signal);
+	const rejected = expect(action).rejects.toThrow("Pairing ended");
+	await vi.waitFor(() => expect(socket.send).toHaveBeenCalledTimes(2));
+	expect(timeout).toHaveBeenCalledWith(15_000);
+	deadline.abort();
+	await rejected;
+	expect(caller.signal.aborted).toBe(false);
+	expect(close).toHaveBeenCalledOnce();
+	expect(socket.close).toHaveBeenCalledOnce();
+	await expect(transport.request("/action", { kind: "start" }, caller.signal)).rejects.toThrow();
+	expect(Socket.all).toHaveLength(1);
+	expect(socket.send).toHaveBeenCalledTimes(2);
+});
+
+it("bounds read-only resume retries with a caller signal that stays live", async () => {
+	const { transport, socket } = await pairedTransport();
+	socket.onclose?.();
+	const caller = new AbortController();
+	const deadline = new AbortController();
+	const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+	const read = transport.request("/tasks", undefined, caller.signal);
+	const rejected = expect(read).rejects.toThrow("Pairing ended");
+	await vi.waitFor(() => expect(Socket.all).toHaveLength(2));
+	expect(timeout).toHaveBeenCalledWith(15_000);
+	deadline.abort();
+	await rejected;
+	expect(caller.signal.aborted).toBe(false);
+	expect(Socket.all).toHaveLength(2);
+	expect(Socket.all[1].close).toHaveBeenCalledOnce();
+});
+
+it("honors caller abort before the deadline for a missing reply", async () => {
+	const { transport, close, socket } = await pairedTransport();
+	const caller = new AbortController();
+	const action = transport.request("/action", { kind: "stop" }, caller.signal);
+	const rejected = expect(action).rejects.toThrow("Pairing ended");
+	await vi.waitFor(() => expect(socket.send).toHaveBeenCalledTimes(2));
+	caller.abort();
+	await rejected;
+	expect(close).toHaveBeenCalledOnce();
+	expect(socket.close).toHaveBeenCalledOnce();
 	expect(socket.send).toHaveBeenCalledTimes(2);
 });
 
@@ -123,7 +274,11 @@ it("keeps an opaque room loss transient rather than declaring the grant revoked"
 	socket.onopen?.();
 	await vi.waitFor(() => expect(socket.send).toHaveBeenCalledOnce());
 	const request = (await openRelay(invite, room, "request", socket.send.mock.calls[0][0])) as { id: string };
-	const bytes = await sealRelay(invite, room, "response", { id: request.id, status: 200, body: { ok: true, key: sessionKey, expires: Date.now() + 3600_000 } });
+	const bytes = await sealRelay(invite, room, "response", {
+		id: request.id,
+		status: 200,
+		body: { ok: true, key: sessionKey, expires: Date.now() + 3600_000 },
+	});
 	socket.onmessage?.({ data: new Uint8Array(bytes).buffer });
 	await pair;
 	socket.onclose?.();

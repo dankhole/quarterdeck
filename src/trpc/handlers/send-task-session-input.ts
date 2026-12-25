@@ -1,4 +1,5 @@
 import {
+	canSendMobileTaskInput,
 	canSendTaskQuickReply,
 	getRuntimeTerminalResourceTaskId,
 	isRuntimeManualTerminalTaskId,
@@ -18,6 +19,8 @@ export interface SendTaskSessionInputDeps {
 	assertNativeInputAllowed?: (scope: RuntimeTrpcProjectScope, taskId: string) => Promise<void>;
 	/** Optional caller admission fence, checked synchronously at the final PTY write. */
 	beforeWrite?: () => void;
+	/** Companion-only opt-in; ordinary desktop board replies remain review-ready only. */
+	allowMobileWorkingReply?: boolean;
 }
 
 function getTerminalSubmitTerminator(): "\r" | "\n" {
@@ -77,7 +80,7 @@ export async function handleSendTaskSessionInput(
 					const current = terminalManager.store.getSummary(body.taskId);
 					const identity = terminalManager.getTaskSessionProcessIdentity(body.taskId);
 					if (
-						!canSendTaskQuickReply(current) ||
+						!(deps.allowMobileWorkingReply ? canSendMobileTaskInput(current) : canSendTaskQuickReply(current)) ||
 						current?.sessionInstanceId !== body.replyToSessionInstanceId ||
 						identity?.sessionInstanceId !== body.replyToSessionInstanceId
 					) {

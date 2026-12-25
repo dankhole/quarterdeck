@@ -266,6 +266,10 @@ export interface ProjectRegistry
 		projectPath: string | null;
 		terminalManager: TerminalSessionManager;
 	}>;
+	/** Observe manager readiness and retirement without creating a manager or subscribing to its data. */
+	subscribeToTerminalManagerChanges: (
+		listener: (projectId: string, manager: TerminalSessionManager | null) => void,
+	) => () => void;
 }
 
 export type ProjectOperationRunner = <T>(projectId: string, operation: () => Promise<T>) => Promise<T>;
@@ -351,6 +355,9 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 	const projectStateDiagnostics = new ProjectStateDiagnosticTracker();
 	const executionOwnershipStore = new ProjectExecutionOwnershipStore();
 	const terminalManagersByProjectId = new Map<string, TerminalSessionManager>();
+	const terminalManagerChangeListeners = new Set<
+		(projectId: string, manager: TerminalSessionManager | null) => void
+	>();
 	const terminalManagerLoadPromises = new Map<string, Promise<TerminalSessionManager>>();
 	const summaryCache = new ProjectSummaryCache();
 	const projectSummaryRefreshes = new Map<string, CoalescedRefresh<RuntimeProjectSummary>>();
@@ -453,8 +460,21 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 	): Promise<{ ok: boolean; error?: string }> =>
 		projectRemovalPreparationHandler ? await projectRemovalPreparationHandler(projectId, projectPath) : { ok: true };
 
+	const publishTerminalManagerChange = (projectId: string, manager: TerminalSessionManager | null): void => {
+		for (const listener of terminalManagerChangeListeners) {
+			try {
+				listener(projectId, manager);
+			} catch (error) {
+				registryLog.warn("terminal manager observer failed", {
+					projectId,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}
+		}
+	};
 	const notifyTerminalManagerReady = (projectId: string, manager: TerminalSessionManager): void => {
 		deps.onTerminalManagerReady?.(projectId, manager);
+		publishTerminalManagerChange(projectId, manager);
 	};
 
 	const getTerminalManagerForProject = (projectId: string): TerminalSessionManager | null => {
@@ -611,6 +631,7 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 			}
 			terminalManagersByProjectId.delete(projectId);
 			terminalManagerLoadPromises.delete(projectId);
+			publishTerminalManagerChange(projectId, null);
 		}
 		projectStateDiagnostics.remove(projectId);
 		const projectPath = projectPathsById.get(projectId) ?? null;
@@ -650,6 +671,7 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 			await manager.waitForShutdownQuiescence();
 			manager.stopReconciliation();
 			terminalManagersByProjectId.delete(projectId);
+			publishTerminalManagerChange(projectId, null);
 		}
 		terminalManagerLoadPromises.delete(projectId);
 		for (const [key, deferred] of deferredStartupRecoveries) {
@@ -1401,6 +1423,12 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 					projectPath: projectPathsById.get(projectId) ?? null,
 					terminalManager,
 				}));
+			},
+			subscribeToTerminalManagerChanges: (listener) => {
+				terminalManagerChangeListeners.add(listener);
+				return () => {
+					terminalManagerChangeListeners.delete(listener);
+				};
 			},
 		};
 	} catch (error) {

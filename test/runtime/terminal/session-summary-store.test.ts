@@ -8,6 +8,94 @@ import {
 } from "../../utilities/task-session-factory";
 
 describe("InMemorySessionSummaryStore interaction persistence", () => {
+	it("projects only current-launch Pi worker counts without changing foreground lifecycle", () => {
+		const store = new InMemorySessionSummaryStore();
+		store.ensureEntry("task-1");
+		store.update("task-1", {
+			state: "running",
+			latestHookActivity: {
+				activityText: "Root is working",
+				toolName: null,
+				toolInputSummary: null,
+				finalMessage: "Root answer",
+				hookEventName: "AgentSettledBackgroundPending",
+				notificationType: null,
+				source: "pi",
+			},
+			agentId: "pi",
+			pid: 123,
+			sessionInstanceId: "process-1",
+			resumeSessionId: "session-1",
+			nativeWorkEvidence: createTestTaskNativeWorkEvidence({ provider: "pi" }),
+		});
+		const observe = (count: number, sessionInstanceId = "process-1", source = "pi") =>
+			store.applySessionEvent("task-1", {
+				type: "provider.hook",
+				event: "activity",
+				sessionEvidence: "live",
+				occurredAt: Date.now(),
+				metadata: {
+					source,
+					sessionInstanceId,
+					sessionId: "session-1",
+					hookEventName: "BackgroundSubagentCount",
+					backgroundSubagentCount: count,
+				},
+			});
+		observe(2);
+		expect(store.getSummary("task-1")).toMatchObject({
+			state: "running",
+			backgroundSubagentCount: 2,
+			latestHookActivity: {
+				activityText: "Root is working",
+				finalMessage: "Root answer",
+				hookEventName: "AgentSettledBackgroundPending",
+			},
+		});
+		observe(3, "old-process");
+		observe(3, "process-1", "claude");
+		expect(store.getSummary("task-1")?.backgroundSubagentCount).toBe(2);
+		observe(0);
+		expect(store.getSummary("task-1")).toMatchObject({ state: "running", backgroundSubagentCount: null });
+		observe(2);
+		store.applySessionEvent("task-1", {
+			type: "provider.hook",
+			event: "activity",
+			sessionEvidence: "live",
+			occurredAt: Date.now(),
+			metadata: {
+				source: "pi",
+				sessionInstanceId: "process-1",
+				sessionId: "replacement",
+				hookEventName: "session_meta",
+				backgroundSubagentCount: 0,
+			},
+		});
+		expect(store.getSummary("task-1")?.backgroundSubagentCount).toBeNull();
+		store.update("task-1", { state: "awaiting_review", nativeWorkEvidence: null });
+		expect(store.getSummary("task-1")?.backgroundSubagentCount).toBeNull();
+		observe(4);
+		expect(store.getSummary("task-1")?.backgroundSubagentCount).toBeNull();
+		store.update("task-1", {
+			state: "running",
+			nativeWorkEvidence: createTestTaskNativeWorkEvidence({ provider: "pi" }),
+		});
+		observe(1);
+		store.update("task-1", { sessionInstanceId: "process-2", nativeWorkEvidence: null });
+		expect(store.getSummary("task-1")?.backgroundSubagentCount).toBeNull();
+		const hydrated = new InMemorySessionSummaryStore();
+		hydrated.hydrateFromRecord({
+			"task-1": createTestTaskSessionSummary({
+				state: "running",
+				agentId: "pi",
+				pid: 123,
+				sessionInstanceId: "process-1",
+				backgroundSubagentCount: 2,
+				nativeWorkEvidence: createTestTaskNativeWorkEvidence({ provider: "pi" }),
+			}),
+		});
+		expect(hydrated.getSummary("task-1")?.backgroundSubagentCount).toBeNull();
+	});
 	it("normalizes contradictory direct writes instead of exposing false Running", () => {
 		const store = new InMemorySessionSummaryStore();
 		store.hydrateFromRecord({

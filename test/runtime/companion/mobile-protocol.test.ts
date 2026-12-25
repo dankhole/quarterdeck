@@ -47,6 +47,40 @@ describe("mobile relay protocol", () => {
 		).toBe(false);
 	});
 
+	it("accepts the authenticated push opt-in only on a strict projects request", () => {
+		expect(parseMobileRequest({ kind: "projects", push: true })).toEqual({ kind: "projects", push: true });
+		expect(mobileRequestSchema.safeParse({ kind: "projects", push: false }).success).toBe(false);
+		expect(mobileRequestSchema.safeParse({ kind: "projects", push: true, projectId: "not-allowed" }).success).toBe(
+			false,
+		);
+	});
+
+	it("projects only bounded opaque delegation aggregates and omits inactive values", () => {
+		const active = { ...card, delegation: { activeBackgroundCount: 4, waitingForUserCount: 0 } };
+		const waiting = { ...card, delegation: { activeBackgroundCount: null, waitingForUserCount: 2 } };
+		const snapshot = { kind: "snapshot", ...project, projectName: "Project", revision: 2, tasks: [active, waiting] };
+		expect(parseMobileResponse(snapshot)).toEqual(snapshot);
+		for (const delegation of [
+			{ activeBackgroundCount: null, waitingForUserCount: 0 },
+			{ activeBackgroundCount: 0, waitingForUserCount: 0 },
+			{ activeBackgroundCount: 1000, waitingForUserCount: 0 },
+			{ activeBackgroundCount: null, waitingForUserCount: 33 },
+			{ activeBackgroundCount: 1, waitingForUserCount: 0, providerAgentId: "private" },
+		]) {
+			expect(mobileResponseSchema.safeParse({ ...snapshot, tasks: [{ ...card, delegation }] }).success).toBe(false);
+		}
+		const budgeted = {
+			...snapshot,
+			tasks: Array.from({ length: 512 }, (_, index) => ({
+				...active,
+				taskId: `delegated-${index}`,
+				preview: "x".repeat(500),
+			})),
+		};
+		expect(new TextEncoder().encode(JSON.stringify(budgeted)).byteLength).toBeGreaterThan(MOBILE_MAX_SNAPSHOT_BYTES);
+		expect(mobileResponseSchema.safeParse(budgeted).success).toBe(false);
+	});
+
 	it("scopes read-only conversations to an exact card without a launch or operation ID", () => {
 		const request = { kind: "conversation", ...project, ...task };
 		expect(parseMobileRequest(request)).toEqual(request);

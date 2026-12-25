@@ -62,6 +62,26 @@ const MARKDOWN_REPLY = [
 ].join("\n");
 
 describe("hook metadata", () => {
+	it("round-trips bounded Pi worker count flags including zero and rejects invalid counts", () => {
+		for (const count of ["0", "1", "999"]) {
+			const metadata = parseMetadataFromOptions({
+				source: "pi",
+				hookEventName: "BackgroundSubagentCount",
+				backgroundSubagentCount: count,
+			});
+			expect(appendMetadataFlags([], metadata)).toContain(count);
+			expect(normalizeHookMetadata("activity", null, metadata)?.backgroundSubagentCount).toBe(Number(count));
+		}
+		for (const count of ["-1", "1000", "1.5", "NaN", "01", "secret"]) {
+			expect(() => parseMetadataFromOptions({ backgroundSubagentCount: count })).toThrow(
+				"Invalid background subagent count",
+			);
+		}
+		expect(
+			normalizeHookMetadata("activity", null, { source: "claude", backgroundSubagentCount: 3 })
+				?.backgroundSubagentCount,
+		).toBeUndefined();
+	});
 	it("preserves Markdown in final-message flags without changing compact activity, tool, or identity flags", () => {
 		const metadata = parseMetadataFromOptions({
 			source: " pi\n ",

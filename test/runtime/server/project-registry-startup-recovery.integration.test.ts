@@ -233,6 +233,39 @@ describe("project registry startup recovery integration", () => {
 		expect(registry.getActiveProjectId()).toBeNull();
 	});
 
+	it("observes managers created outside mobile and detaches on relocation and removal", async () => {
+		const config = createRuntimeConfig();
+		registry = await createProjectRegistry({
+			cwd: "/synthetic/home",
+			registerCwdProject: false,
+			loadGlobalRuntimeConfig: async () => config,
+			loadRuntimeConfig: async () => config,
+			probeGitRepository: async () => "repository",
+			pathIsDirectory: async () => true,
+		});
+		const listener = vi.fn();
+		const unsubscribe = registry.subscribeToTerminalManagerChanges(listener);
+		const old = await registry.ensureTerminalManagerForProject("project-1", "/tmp/project");
+		expect(listener).toHaveBeenCalledWith("project-1", old);
+		await registry.rebindProjectLocation("project-1", "/tmp/project");
+		const rebound = registry.getTerminalManagerForProject("project-1");
+		expect(rebound).not.toBeNull();
+		expect(rebound).not.toBe(old);
+		expect(listener.mock.calls).toEqual([
+			["project-1", old],
+			["project-1", null],
+			["project-1", rebound],
+		]);
+		old.stopReconciliation();
+		manager = rebound;
+		registry.disposeProject("project-1", { stopTerminalSessions: false });
+		expect(listener).toHaveBeenLastCalledWith("project-1", null);
+		unsubscribe();
+		await registry.ensureTerminalManagerForProject("project-1", "/tmp/project");
+		expect(listener).toHaveBeenCalledTimes(4);
+		registry.disposeProject("project-1", { stopTerminalSessions: false });
+	});
+
 	it("stops and drains local maintenance when diagnostic setup fails before the registry returns", async () => {
 		const config = createRuntimeConfig();
 		stateMocks.listProjectIndexEntries.mockResolvedValue([

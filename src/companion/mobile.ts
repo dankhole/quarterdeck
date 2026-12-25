@@ -21,11 +21,14 @@ function buildRelayMobileJs(): string {
   };
   ${buildMobileMessageRendererJs()}
   ${buildMobileUiJs()}
-  relay = createPhoneTransport(RELAY_ORIGIN, () => {
-    // The transport deliberately drops a broken socket. The UI retries safe reads with
-    // bounded backoff; retained mutation IDs are observed, never replayed here.
-    connection.state = 'reconnecting';
-    ui.disconnected('Connection interrupted. Reconnecting to Quarterdeck…', 'reconnecting');
+  relay = createPhoneTransport(RELAY_ORIGIN, {
+    onClose: () => {
+      // Retained mutation IDs are observed, never replayed after a broken socket.
+      connection.state = 'reconnecting';
+      ui.disconnected('Connection interrupted. Reconnecting to Quarterdeck…', 'reconnecting');
+    },
+    onDirty: () => ui.dirty(),
+    onResumed: () => ui.resumed(),
   });
   window.addEventListener('pagehide', () => relay.close());
   async function pairOrResume() {

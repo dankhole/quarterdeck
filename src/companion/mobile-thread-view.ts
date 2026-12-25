@@ -31,10 +31,12 @@ export function buildMobileThreadViewJs(): string {
           element.textContent = ({ started:'Conversation started', resumed:'Conversation resumed', restarted:'New session', compacted:'History compacted', interrupted:'Interrupted', history_gap:'Earlier history unavailable' })[entry.kind] || 'Conversation boundary';
         } else {
           element.className = entry.role === 'user' ? 'message-user' : 'message-assistant';
-          const author = document.createElement('p'); author.className = 'message-author'; author.textContent = entry.role === 'user' ? 'You' : 'Agent';
+          if (entry.role !== 'user') {
+            const author = document.createElement('p'); author.className = 'message-author'; author.textContent = 'Agent'; element.append(author);
+          }
           const content = document.createElement('div'); content.className = 'message-content';
           try { window.renderMobileMessage(content, entry); } catch { content.textContent = String(entry.text ?? ''); }
-          element.append(author, content);
+          element.append(content);
         }
         if (!existing.has(entry.id)) appended++;
       }

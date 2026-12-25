@@ -86,6 +86,7 @@ import { createAutomaticTaskTitlePostCommitListener } from "./automatic-task-tit
 import { createClaudeTaskTitleMonitor } from "./claude-task-title-monitor";
 import { createHookHttpEndpoint } from "./hook-http-endpoint";
 import { handleHttpRequest, handleSocketUpgrade } from "./middleware";
+import { createMobileChangeSubscription } from "./mobile-change-subscription";
 import { stopRuntimeOwnedProcessTrees } from "./owned-process-shutdown";
 import { ProjectLocationService } from "./project-location-service";
 import { normalizeProjectMetadataClientId } from "./project-metadata-visibility";
@@ -344,6 +345,10 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			conversationReads,
 			mobileConversationReads,
 		} = createRuntimeConversationReaders(deps.projectRegistry);
+		const mobileChanges = createMobileChangeSubscription({
+			projectRegistry: deps.projectRegistry,
+			boardCommands: deps.boardCommands,
+		});
 		const progressPreviews = createTaskProgressPreview({
 			hints: conversationSourceHints,
 			isCurrentStore: (projectId, store) =>
@@ -896,18 +901,24 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			runProjectOperation,
 			loadState: deps.projectRegistry.buildProjectStateSnapshot,
 			conversationReads: mobileConversationReads,
+			subscribeMobileChanges: mobileChanges.subscribe,
 			boardCommands: deps.boardCommands,
 			lifecycle: taskLifecycle,
 			operationStore,
 			getTerminalManager: getScopedTerminalManager,
 			sendInput: async (scope, input, assertGrant) =>
-				await handleSendTaskSessionInput(scope, input, {
-					getScopedTerminalManager,
-					taskResourceOperations,
-					beforeWrite: assertGrant,
-					assertNativeInputAllowed: async (inputScope, taskId) =>
-						await executionOwnership.assertNativeStartAllowed(inputScope, taskId),
-				}),
+				await handleSendTaskSessionInput(
+					scope,
+					input.intent === "submit" ? { ...input, replyToSessionInstanceId: input.sessionInstanceId } : input,
+					{
+						getScopedTerminalManager,
+						taskResourceOperations,
+						allowMobileWorkingReply: true,
+						beforeWrite: assertGrant,
+						assertNativeInputAllowed: async (inputScope, taskId) =>
+							await executionOwnership.assertNativeStartAllowed(inputScope, taskId),
+					},
+				),
 			isClosing: () => shuttingDown,
 		});
 		guardProjectChange = withProjectChange;
