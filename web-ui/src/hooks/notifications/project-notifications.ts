@@ -1,5 +1,8 @@
 import { deriveTaskIndicatorState } from "@runtime-contract";
-import type { RuntimeProjectNotificationStateMap } from "@/runtime/runtime-notification-projects";
+import {
+	getActionableNotificationSession,
+	type RuntimeProjectNotificationStateMap,
+} from "@/runtime/runtime-notification-projects";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
 
 export interface FlattenedProjectNotificationTask {
@@ -47,8 +50,10 @@ export function buildProjectNotificationProjection(
 	let currentProjectHasNeedsInput = false;
 	let otherProjectsHaveNeedsInput = false;
 
-	for (const [projectId, projectState] of Object.entries(notificationProjects)) {
-		for (const summary of Object.values(projectState.sessions)) {
+	for (const [projectId, { cards, sessions }] of Object.entries(notificationProjects)) {
+		for (const card of Object.values(cards ?? {})) {
+			const summary = getActionableNotificationSession(card, sessions);
+			if (!summary) continue;
 			const indicator = deriveTaskIndicatorState(summary);
 			if (indicator.publicStatus === "error") {
 				errorByProject[projectId] = (errorByProject[projectId] ?? 0) + 1;

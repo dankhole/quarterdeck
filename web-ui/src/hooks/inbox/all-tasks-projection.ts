@@ -1,11 +1,8 @@
-import {
-	getRuntimeSessionWorkColumn,
-	getWaitingSubagentInteraction,
-	sessionSummaryMatchesTask,
-} from "@runtime-contract";
+import { getRuntimeSessionWorkColumn, getWaitingSubagentInteraction } from "@runtime-contract";
 import type { StartingActivityTask } from "@/hooks/inbox/starting-activity-store";
 import { createProjectTaskNotificationKey } from "@/hooks/notifications/project-notifications";
 import {
+	getActionableNotificationSession,
 	indexNotificationCardsFromBoard,
 	type RuntimeProjectNotificationStateMap,
 } from "@/runtime/runtime-notification-projects";
@@ -150,11 +147,9 @@ export function projectAllTasks({
 		if (!cards) continue;
 		for (const card of Object.values(cards)) {
 			if (card.columnId === "trash") continue;
-			const sessions = bucket?.sessions;
-			const summary = sessions && Object.hasOwn(sessions, card.taskId) ? sessions[card.taskId] : undefined;
-			// Ordinary Activity requires a matching agent session. For a newly accepted launch,
-			// only explicit creation identity can prove a canonical handoff, not legacy timing.
-			if (!summary || !sessionSummaryMatchesTask({ id: card.taskId, createdAt: card.createdAt }, summary)) continue;
+			const summary = getActionableNotificationSession(card, bucket?.sessions);
+			if (!summary) continue;
+			// For a newly accepted launch, only explicit creation identity proves handoff, not legacy timing.
 			const key = createProjectTaskNotificationKey(project.id, card.taskId);
 			const starting = startingByKey.get(key);
 			if (starting?.taskCreatedAt === card.createdAt && summary.taskCreatedAt !== card.createdAt) continue;

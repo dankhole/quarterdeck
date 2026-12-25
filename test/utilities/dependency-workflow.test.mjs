@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,6 +15,8 @@ import {
 	linkCheckout,
 	normalizeCheckoutPathForComparison,
 } from "../../scripts/dependency-workflow.mjs";
+import { assertWindowsLinkAdmissionAvailable } from "../../scripts/windows-link-admission.mjs";
+import { formatWindowsAdmissionBlockers } from "../../desktop/scripts/windows-admission-blockers.mjs";
 
 describe("dependency workflow preflight", () => {
 	let checkoutRoot;
@@ -284,6 +286,54 @@ describe("dependency workflow preflight", () => {
 		const calls = [];
 		await expect(linkCheckout(checkoutRoot, desktopLinkOptions(calls, { resolveLinkedCheckout: () => "/other/checkout" }))).rejects.toThrow("does not point to this checkout");
 		expect(calls).toEqual([["run", "desktop:build"], ["link", "--ignore-scripts"]]);
+	});
+
+	it.each([1, 2])("does not relink when Windows admission check %i refuses", async (refusedCheck) => {
+		const calls = [];
+		const checkWindowsLinkAdmission = vi.fn(() => {
+			if (checkWindowsLinkAdmission.mock.calls.length === refusedCheck) throw new Error("Windows desktop installation is not ready.");
+		});
+		await expect(linkCheckout(checkoutRoot, desktopLinkOptions(calls, {
+			platform: "win32", arch: "x64", osRelease: "10.0.0", checkWindowsLinkAdmission,
+		}))).rejects.toThrow("Windows desktop installation is not ready");
+		expect(checkWindowsLinkAdmission).toHaveBeenCalledTimes(refusedCheck);
+		expect(checkWindowsLinkAdmission).toHaveBeenCalledWith({ platform: "win32" });
+		expect(calls).toEqual(refusedCheck === 1 ? [] : [["run", "desktop:build"]]);
+	});
+
+	it("leaves fresh Windows installs to the candidate's admission helper", async () => {
+		const probe = vi.fn();
+		await assertWindowsLinkAdmissionAvailable({ platform: "win32", userHome: checkoutRoot, probe });
+		expect(probe).not.toHaveBeenCalled();
+	});
+
+	it.each([[0, null], [74, "Restart Windows"], [76, "Quit Quarterdeck"], [77, "managed commands to exit"], [null, "could not check admission"]])(
+		"handles installed native admission status %s without changing the installation",
+		async (status, message) => {
+			const bootstrap = join(checkoutRoot, "AppData", "Local", "Programs", "Quarterdeck", "Quarterdeck.exe");
+			await mkdir(dirname(bootstrap), { recursive: true });
+			await writeFile(bootstrap, "synthetic launcher");
+			const probe = vi.fn(() => ({ status }));
+			const result = assertWindowsLinkAdmissionAvailable({ platform: "win32", userHome: checkoutRoot, probe });
+			if (message) await expect(result).rejects.toThrow(message);
+			else await expect(result).resolves.toBeUndefined();
+			expect(probe).toHaveBeenCalledExactlyOnceWith(bootstrap, join(checkoutRoot, "AppData", "Local", "Quarterdeck", "installation", "admission.lock"));
+		},
+	);
+
+	it("reports only the expected native PID snapshot", () => {
+		const valid = { blockers: { pids: [123, 456], incomplete: true } };
+		const message = formatWindowsAdmissionBlockers(JSON.stringify(valid));
+		expect(message).toContain("123, 456");
+		expect(message).toContain("incomplete");
+		for (const unexpected of [
+			{ ...valid, handle: "abc" },
+			{ blockers: { ...valid.blockers, commandLine: "private" } },
+			{ blockers: { ...valid.blockers, pids: [123, 123] } },
+			{ blockers: { ...valid.blockers, pids: ["123"] } },
+		]) {
+			expect(formatWindowsAdmissionBlockers(JSON.stringify(unexpected))).toBe("");
+		}
 	});
 
 	it("checks active linked runtime before desktop preparation", async () => {

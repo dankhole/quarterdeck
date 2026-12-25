@@ -645,9 +645,11 @@ function reduceRuntimeStateStreamDomainAction(
 				},
 			};
 		case "task_notification": {
-			// Notification sessions keep their own ordering. The active project board
-			// updates only the projected card metadata, not the live sessions.
-			const notificationMemory = applyRuntimeNotificationDelta(state.notificationMemory, action);
+			// Session updates and board publications have independent ordering. Once we
+			// have a live board, a notification must not overwrite its card identity or column.
+			const notificationMemory = applyRuntimeNotificationDelta(state.notificationMemory, action, {
+				updateCards: !(state.hasLiveProjectState && state.currentProjectId === action.projectId),
+			});
 			if (notificationMemory === state.notificationMemory) {
 				return state;
 			}

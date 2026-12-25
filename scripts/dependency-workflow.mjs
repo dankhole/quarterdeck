@@ -12,6 +12,7 @@ import { readBuildManifest } from "./build-manifest.mjs";
 import { assertStandaloneBuildIsSafe } from "./managed-installation-guard.mjs";
 import { resolveNpmCommand } from "./npm-command.mjs";
 import { assertLinkedRuntimeIsStopped, normalizeCheckoutPathForComparison } from "./linked-runtime-guard.mjs";
+import { assertWindowsLinkAdmissionAvailable } from "./windows-link-admission.mjs";
 
 export { assertLinkedRuntimeIsStopped, findActiveRuntimePids, normalizeCheckoutPathForComparison, resolveGlobalLinkedCheckout } from "./linked-runtime-guard.mjs";
 
@@ -210,6 +211,8 @@ export async function linkCheckout(checkoutRoot, options = {}) {
 		packageSlot: location.packageSlot,
 		pairedDesktopInstall: true,
 	});
+	const checkAdmission = options.checkWindowsLinkAdmission ?? assertWindowsLinkAdmissionAvailable;
+	await checkAdmission({ platform: options.platform });
 	// Authorization stays in this invocation, never in an inherited environment flag.
 	await (options.buildDesktop ?? buildDesktopCheckout)(checkoutRoot, {
 		...options,
@@ -217,6 +220,9 @@ export async function linkCheckout(checkoutRoot, options = {}) {
 	});
 	const completed = stageTimer();
 	const expectedIdentity = await (options.readBuildIdentity ?? (() => readBuildManifest(join(checkoutRoot, "dist"))))();
+	// An app could have started during packaging. Recheck before changing the
+	// npm slot; the installer must still acquire its own authoritative lease.
+	await checkAdmission({ platform: options.platform });
 	await executeNpm(["link", "--ignore-scripts"]);
 	const resolvedCheckout = await realpath(checkoutRoot);
 	const verifyLink = async () => {

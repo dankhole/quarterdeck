@@ -619,20 +619,24 @@ function isLiveSessionSummary(summary: RuntimeTaskSessionSummary): boolean {
 function pruneUnlinkedBroadcastSessions(
 	sessions: Record<string, RuntimeTaskSessionSummary>,
 	board: RuntimeBoardData,
-	includeTaskWorkspaceTerminals = false,
+	{ includeTaskWorkspaceTerminals = false, excludeTrash = false } = {},
 ): Record<string, RuntimeTaskSessionSummary> {
-	const boardTasks = new Map(board.columns.flatMap((column) => column.cards.map((card) => [card.id, card] as const)));
+	const boardTasks = new Map(
+		board.columns.flatMap((column) => column.cards.map((card) => [card.id, { card, columnId: column.id }] as const)),
+	);
 	const pruned: Record<string, RuntimeTaskSessionSummary> = {};
 	for (const [taskId, summary] of Object.entries(sessions)) {
 		if (isRuntimeManualTerminalTaskId(taskId) && taskId !== RUNTIME_HOME_TERMINAL_TASK_ID) {
 			const parent = boardTasks.get(getRuntimeTerminalResourceTaskId(taskId));
-			if (includeTaskWorkspaceTerminals && parent && summary.taskCreatedAt === parent.createdAt) {
+			if (includeTaskWorkspaceTerminals && parent && summary.taskCreatedAt === parent.card.createdAt) {
 				pruned[taskId] = summary;
 			}
 			continue;
 		}
-		const card = boardTasks.get(taskId);
-		if (card ? sessionSummaryMatchesTask(card, summary) : isLiveSessionSummary(summary)) pruned[taskId] = summary;
+		const entry = boardTasks.get(taskId);
+		if (excludeTrash && entry?.columnId === "trash") continue;
+		if (entry ? sessionSummaryMatchesTask(entry.card, summary) : isLiveSessionSummary(summary))
+			pruned[taskId] = summary;
 	}
 	return pruned;
 }
@@ -642,13 +646,13 @@ function pruneUnlinkedBroadcastSessions(
  * summaries (pid !== null or state === "running") are kept so an in-flight
  * agent process — or a still-open shell terminal — stays visible even if the
  * owning card has briefly left the board. Use for the project-state snapshot
- * broadcast and the cross-project notification snapshot.
+ * broadcast, where Trash still needs its saved sessions.
  */
 export function pruneOrphanSessionsForBroadcast(
 	sessions: Record<string, RuntimeTaskSessionSummary>,
 	board: RuntimeBoardData,
 ): Record<string, RuntimeTaskSessionSummary> {
-	return pruneUnlinkedBroadcastSessions(sessions, board, true);
+	return pruneUnlinkedBroadcastSessions(sessions, board, { includeTaskWorkspaceTerminals: true });
 }
 
 /**
@@ -676,14 +680,14 @@ export function pruneOrphanSessionsForNotification(
  * Lax filter for live notification deltas. Session-store delivery and durable
  * runtime board projection are separately scheduled, so a live delta can arrive
  * while the corresponding authoritative projection is still committing. Keep
- * board-linked and currently live summaries until the next authoritative
- * notification replacement applies the stricter actionable filter.
+ * board-linked and currently live orphan summaries until replacement verifies
+ * eligibility. A known Trash card is already ineligible, even if still live.
  */
 export function pruneOrphanSessionsForNotificationDelta(
 	sessions: Record<string, RuntimeTaskSessionSummary>,
 	board: RuntimeBoardData,
 ): Record<string, RuntimeTaskSessionSummary> {
-	return pruneUnlinkedBroadcastSessions(sessions, board);
+	return pruneUnlinkedBroadcastSessions(sessions, board, { excludeTrash: true });
 }
 
 /**

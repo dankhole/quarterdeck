@@ -140,6 +140,83 @@ describe.skipIf(process.platform !== "win32")("Windows desktop installation tran
 	afterAll(async () => {
 		if (root) await rm(root, { recursive: true, force: true });
 	});
+	it("reports only job PIDs on refusal and never treats a missing named job as drain", async () => {
+		const lock = join(root, "blockers.lock");
+		const finish = `${lock}.finish`;
+		const jobHost = `
+console.log(process.pid);
+setTimeout(() => process.exit(1), 20_000).unref();
+setInterval(() => {
+	if (require('node:fs').existsSync(${JSON.stringify(finish)})) process.exit(0);
+}, 25);`;
+		const launch = execute(native, ["--quarterdeck-test-exec", lock, process.execPath, "-e", jobHost], {
+			timeout: 25000,
+			windowsHide: true,
+		});
+		const done = launch.then(
+			() => undefined,
+			(error: unknown) => error,
+		);
+		const options = { timeout: 10000, maxBuffer: 4096, windowsHide: true };
+		let evidence: Buffer;
+		try {
+			const host = await new Promise<number>((accept, reject) => {
+				launch.child.stdout?.once("data", (chunk: Buffer) => accept(Number(chunk.toString().trim())));
+				launch.child.once("exit", (code) => reject(new Error(`Synthetic host exited before ready (${code}).`)));
+				launch.child.once("error", reject);
+			});
+			const marker = (await readdir(root)).find((name) => name.startsWith("blockers.lock.launch-"));
+			if (!marker) throw new Error("Synthetic launch did not publish a marker.");
+			evidence = await readFile(join(root, marker));
+			const launcher = launch.child.pid;
+			await expect(execute(native, ["--quarterdeck-acquire-mutation", lock], options)).rejects.toMatchObject({
+				code: 76,
+				stdout: expect.stringMatching(
+					new RegExp(
+						`^\\{"blockers":\\{"pids":\\[(?:${host},${launcher}|${launcher},${host})\\],"incomplete":false\\}\\}\\r?\\n$`,
+						"u",
+					),
+				),
+			});
+			await expect(acquireWindowsDesktopMutation(native, lock)).rejects.toMatchObject({
+				code: "installation_in_use",
+				message: expect.stringMatching(new RegExp(`PIDs[^:]+: (?:\\d+, )*${host}(?:,|\\.)`, "u")),
+			});
+		} finally {
+			await writeFile(finish, "");
+			expect(await done).toBeUndefined();
+		}
+		const missingJobLock = join(root, "missing-job.lock");
+		const markerPath = `${missingJobLock}.launch-{${randomUUID().toUpperCase()}}`;
+		await writeFile(markerPath, evidence);
+		await expect(execute(native, ["--quarterdeck-acquire-mutation", missingJobLock], options)).rejects.toMatchObject({
+			code: 74,
+			stdout: expect.stringMatching(/^\{"blockers":\{"pids":\[\],"incomplete":true\}\}\r?\n$/u),
+		});
+		expect(await readFile(markerPath)).toEqual(evidence);
+		await rm(markerPath);
+		await (await acquireWindowsDesktopMutation(native, missingJobLock))();
+		await (await acquireWindowsDesktopMutation(native, lock))();
+	}, 30000);
+
+	it.each(["before", "after"])("recovers a launcher crash %s publication without running the host", async (phase) => {
+		const lock = join(root, `publication-${phase}.lock`);
+		await expect(
+			execute(native, ["--quarterdeck-test-exec", lock, process.execPath, "-e", "console.log('HOST_RAN')"], {
+				windowsHide: true,
+				timeout: 10000,
+				env: { ...process.env, QUARTERDECK_TEST_LAUNCH_CRASH: phase },
+			}),
+		).rejects.toMatchObject({ code: 79, stdout: "" });
+		if (phase === "before") {
+			expect(
+				(await readdir(root)).filter((name) => name.startsWith(`publication-${phase}.lock.pending-launch-`)),
+			).toHaveLength(1);
+		}
+		await (await acquireWindowsDesktopMutation(native, lock))();
+		expect((await readdir(root)).filter((name) => name.startsWith(`publication-${phase}.lock.launch-`))).toEqual([]);
+	});
+
 	it.each([false, true])(
 		"verifies Windows release ZIP and resource provenance (corrupted=%s)",
 		async (corrupted) => {

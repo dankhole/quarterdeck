@@ -126,11 +126,13 @@ export function TaskCardIndicators({
 	dirtyIndicator?: ReactNode;
 	unreadReview?: boolean;
 	placement?: "header" | "footer";
-}): React.ReactElement {
+}): React.ReactElement | null {
 	const { keepSeenTaskReviewIcon, showNewResultNotifications } = useCardListDisplay();
-	const seenReview = visual === "review" && !unreadReview && keepSeenTaskReviewIcon && !inTrash;
+	const seenReview = visual === "review" && !unreadReview && keepSeenTaskReviewIcon;
 	const visibleStatus =
-		showIcon && (visual !== "review" || (showNewResultNotifications && (unreadReview || seenReview)));
+		!inTrash && showIcon && (visual !== "review" || (showNewResultNotifications && (unreadReview || seenReview)));
+	// Trash retains the session for restore, but is not an active status surface.
+	if (inTrash && !pinned && !restart && !dirtyIndicator) return null;
 	return (
 		<span
 			className={cn(
@@ -155,16 +157,18 @@ export function TaskCardIndicators({
 					<TaskCardPin inTrash={inTrash} onUnpin={onUnpin} />
 				</span>
 			)}
-			<span className={visibleStatus ? INDICATOR_SLOT : "sr-only"} data-task-card-indicator="status">
-				<TaskCardStatus
-					visual={visual}
-					label={label}
-					showIcon={Boolean(visibleStatus)}
-					id={statusId}
-					tooltip={tooltip}
-					seen={seenReview}
-				/>
-			</span>
+			{!inTrash && (
+				<span className={visibleStatus ? INDICATOR_SLOT : "sr-only"} data-task-card-indicator="status">
+					<TaskCardStatus
+						visual={visual}
+						label={label}
+						showIcon={Boolean(visibleStatus)}
+						id={statusId}
+						tooltip={tooltip}
+						seen={seenReview}
+					/>
+				</span>
+			)}
 		</span>
 	);
 }

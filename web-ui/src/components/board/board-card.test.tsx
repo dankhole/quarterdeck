@@ -386,6 +386,33 @@ describe("BoardCard", () => {
 		},
 	);
 
+	it.each(["board", "sidebar"] as const)("clears active failure indicators in Trash (%s)", async (layout) => {
+		const card = createCard({ pinned: true });
+		const sessionSummary = createSummary("awaiting_review", { reviewReason: "error" });
+		const render = (columnId: "review" | "trash") =>
+			act(async () => {
+				root.render(
+					<Providers>
+						<BoardCard
+							card={card}
+							columnId={columnId}
+							layout={layout}
+							sessionSummary={sessionSummary}
+							onRestoreFromTrash={vi.fn()}
+						/>
+					</Providers>,
+				);
+			});
+		await render("review");
+		expect(container.querySelector('[data-attention="failed"]')).not.toBeNull();
+		await render("trash");
+		expect(container.querySelector('[data-attention="failed"], [data-task-card-indicator="status"]')).toBeNull();
+		expect(container.querySelector('[aria-label="Restore task from trash"]')).not.toBeNull();
+		expect(container.querySelector('[aria-label="Pinned in Trash"]')).not.toBeNull();
+		await render("review");
+		expect(container.querySelector('[data-attention="failed"]')).not.toBeNull();
+	});
+
 	it("lets trash tasks be pinned and hides permanent delete until unpinned", async () => {
 		const onTogglePin = vi.fn();
 		for (const pinned of [false, true, false]) {

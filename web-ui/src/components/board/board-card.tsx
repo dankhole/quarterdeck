@@ -105,7 +105,8 @@ export const BoardCard = memo(function BoardCard({
 	const opensCard = !readOnly && isCardInteractive && Boolean(onClick);
 	const currentSummary = sessionSummary && sessionSummaryMatchesTask(card, sessionSummary) ? sessionSummary : null;
 	const status = presentTaskStatus(currentSummary);
-	const attention = status.visual === "needs_input" || status.visual === "failed" ? status.visual : undefined;
+	const attention =
+		!isTrashCard && (status.visual === "needs_input" || status.visual === "failed") ? status.visual : undefined;
 	const agent = showAgent ? agentBadge : null;
 	const sharedLabel = isSharedCheckout
 		? canStart
@@ -414,7 +415,7 @@ export const BoardCard = memo(function BoardCard({
 						<CompactTaskCard
 							status={status.visual}
 							unreadReview={!isTrashCard && unreadReview}
-							statusLabel={status.label}
+							statusLabel={isTrashCard ? "In Trash" : status.label}
 							title={displayTitle}
 							agentLabel={agentBadge?.label ?? ""}
 							agentTooltip={agentBadge?.tooltip}
