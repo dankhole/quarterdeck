@@ -83,6 +83,7 @@ export function CompactTaskCard({
 		: undefined;
 	const visibleAgent = showAgent && agentLabel;
 	const visibleStatus =
+		!inTrash &&
 		status !== "starting" &&
 		showStatusIcons &&
 		(status !== "review" || (showNewResultNotifications && (keepSeenTaskReviewIcon || unreadReview)));
@@ -114,7 +115,7 @@ export function CompactTaskCard({
 			<span className="truncate">{projectLabel}</span>
 		</span>
 	);
-	const attention = status === "needs_input" || status === "failed" ? status : undefined;
+	const attention = !inTrash && (status === "needs_input" || status === "failed") ? status : undefined;
 	const startingStatus = status === "starting" && (
 		<span role="status" className="shrink-0">
 			{statusLabel}
@@ -165,7 +166,7 @@ export function CompactTaskCard({
 					)}
 				</div>
 				<ClassicTaskCardChips
-					status={status === "starting" ? null : status}
+					status={inTrash || status === "starting" ? null : status}
 					statusLabel={statusLabel}
 					showStatus={showStatusIcons}
 					agent={visibleAgent ? { label: visibleAgent, tooltip: agentTooltip } : null}

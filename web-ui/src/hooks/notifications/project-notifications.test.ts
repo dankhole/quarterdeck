@@ -28,6 +28,23 @@ function createSummary(taskId: string, overrides: Partial<RuntimeTaskSessionSumm
 	});
 }
 
+function withCards(projects: RuntimeProjectNotificationStateMap): RuntimeProjectNotificationStateMap {
+	return Object.fromEntries(
+		Object.entries(projects).map(([projectId, { sessions }]) => [
+			projectId,
+			{
+				sessions,
+				cards: Object.fromEntries(
+					Object.keys(sessions).map((taskId) => [
+						taskId,
+						{ taskId, createdAt: 1, title: taskId, promptPreview: taskId, columnId: "review" as const },
+					]),
+				),
+			},
+		]),
+	);
+}
+
 function createNotificationProjects(): RuntimeProjectNotificationStateMap {
 	return {
 		"project-a": {
@@ -61,7 +78,7 @@ function createNotificationProjects(): RuntimeProjectNotificationStateMap {
 
 describe("project-notifications", () => {
 	it("builds per-project needs-input counts and current-project flags", () => {
-		const projection = buildProjectNotificationProjection(createNotificationProjects(), "project-a");
+		const projection = buildProjectNotificationProjection(withCards(createNotificationProjects()), "project-a");
 
 		expect(projection.needsInputByProject).toEqual({
 			"project-a": 1,
@@ -106,10 +123,10 @@ describe("project-notifications", () => {
 		},
 	])("derives exclusive counts from the shared classifier: $name", ({ summary, error, needsInput }) => {
 		const projection = buildProjectNotificationProjection(
-			{
+			withCards({
 				"project-a": { sessions: { shared: summary } },
 				"project-b": { sessions: { shared: createSummary("shared", { state: "awaiting_review" }) } },
-			},
+			}),
 			"project-b",
 		);
 		expect(projection.errorByProject).toEqual(error ? { "project-a": error } : {});
@@ -135,7 +152,12 @@ describe("project-notifications", () => {
 				}),
 			]),
 		);
-		const projects = seedRuntimeProjectNotificationStateMapFromProjectState({}, "project-a", projectState);
+		const projects = seedRuntimeProjectNotificationStateMapFromProjectState(
+			{ "project-a": { sessions: projectState.sessions } },
+			"project-a",
+			projectState,
+			false,
+		);
 		expect(buildProjectNotificationProjection(projects, "project-a").errorByProject).toEqual({ "project-a": 1 });
 	});
 
@@ -162,7 +184,7 @@ describe("project-notifications", () => {
 
 	it("counts a structured Claude attention wait as needs input", () => {
 		const projection = buildProjectNotificationProjection(
-			{
+			withCards({
 				"project-a": {
 					sessions: {
 						"task-question": createSummary("task-question", {
@@ -172,7 +194,7 @@ describe("project-notifications", () => {
 						}),
 					},
 				},
-			},
+			}),
 			"project-a",
 		);
 
@@ -182,7 +204,7 @@ describe("project-notifications", () => {
 
 	it("does not count an unproven legacy attention reason as needs input", () => {
 		const projection = buildProjectNotificationProjection(
-			{
+			withCards({
 				"project-a": {
 					sessions: {
 						"task-interrupted": createSummary("task-interrupted", {
@@ -191,7 +213,7 @@ describe("project-notifications", () => {
 						}),
 					},
 				},
-			},
+			}),
 			"project-a",
 		);
 

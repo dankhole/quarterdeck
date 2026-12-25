@@ -917,13 +917,10 @@ describe("RuntimeStateHub", () => {
 		}
 	});
 
-	it("reuses a warm board to attach Trash cards to deltas and omits cards on a read failure", async () => {
+	it("reuses a warm board to remove Trash notifications and omits cards on a read failure", async () => {
 		await withTemporaryHome(async () => {
 			const projectId = "project-1";
 			const board = createReviewBoard("unrelated-task", "Unrelated task", "task-1");
-			const card = board.columns.find((column) => column.id === "trash")?.cards[0];
-			if (!card) throw new Error("Expected a Trash card in the fixture");
-			card.colorIndex = 65;
 			await mkdir(getProjectDirectoryPath(projectId), { recursive: true });
 			await writeFile(getProjectBoardPath(projectId), JSON.stringify(board));
 			state.projectBoardReadCache.forget(projectId);
@@ -964,16 +961,12 @@ describe("RuntimeStateHub", () => {
 					);
 					expect(await cachedBoardRead.mock.results[index]?.value).toBe(warmBoard);
 					const notification = client.messages.filter((message) => message.type === "task_notification")[index];
-					expect(notification?.cards).toEqual([
-						{
-							taskId: "task-1",
-							createdAt: card.createdAt,
-							title: null,
-							promptPreview: "Already trashed task",
-							colorIndex: 65,
-							columnId: "trash",
-						},
-					]);
+					expect(notification).toMatchObject({
+						projectId,
+						summaries: [],
+						removedTaskIds: ["task-1"],
+						cards: [],
+					});
 				}
 				expect(cachedBoardRead).toHaveBeenCalledTimes(2);
 				expect(lockedBoardRead).not.toHaveBeenCalled();

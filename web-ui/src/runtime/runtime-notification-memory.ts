@@ -48,6 +48,7 @@ export function resetRuntimeNotificationOrdering(memory: RuntimeNotificationMemo
 export function applyRuntimeNotificationDelta(
 	memory: RuntimeNotificationMemory,
 	delta: RuntimeNotificationDelta,
+	{ updateCards = true }: { updateCards?: boolean } = {},
 ): RuntimeNotificationMemory {
 	const currentRevision = memory.revisionsByProject[delta.projectId] ?? 0;
 	if (delta.notificationRevision < currentRevision) {
@@ -61,6 +62,7 @@ export function applyRuntimeNotificationDelta(
 		delta.removedTaskIds ?? [],
 		delta.cards,
 		delta.replace,
+		updateCards,
 	);
 
 	if (projects === memory.projects && delta.notificationRevision === currentRevision) {
