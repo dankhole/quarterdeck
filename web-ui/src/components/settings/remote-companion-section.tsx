@@ -52,20 +52,44 @@ export function RemoteCompanionSection() {
 				/>
 			)}
 			<section aria-labelledby="companion-access-heading" className="space-y-3">
-				<div className="flex items-center gap-2.5">
-					<h3 id="companion-access-heading" className="font-semibold">
-						Mobile companion
-					</h3>
-					{status && (
-						<span
-							role="status"
-							className="rounded-full bg-surface-2 px-2 py-0.5 text-xs font-medium text-text-secondary"
-						>
-							{statusLabel(status)}
-						</span>
-					)}
+				<div className="flex flex-wrap items-center gap-x-2.5 gap-y-2">
+					<div className="flex flex-wrap items-center gap-2.5">
+						<h3 id="companion-access-heading" className="font-semibold">
+							Mobile companion
+						</h3>
+						{status && (
+							<span
+								role="status"
+								className="rounded-full bg-surface-2 px-2 py-0.5 text-xs font-medium text-text-secondary"
+							>
+								{statusLabel(status)}
+							</span>
+						)}
+					</div>
+					<div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+						{status?.enabled && !status.paired && !ticket && (
+							<Button
+								variant="primary"
+								size="dialog"
+								disabled={locked || !status.relayAvailable}
+								onClick={() => {
+									scrollOnInvitation.current = true;
+									void act("pair");
+								}}
+							>
+								{status.pairingRoomUnavailable
+									? "Retry pairing"
+									: status.invitationPending
+										? "Replace pairing code"
+										: "Pair phone"}
+							</Button>
+						)}
+						<Button variant="ghost" size="dialog" disabled={loading} onClick={refresh}>
+							Refresh status
+						</Button>
+					</div>
 				</div>
-				<p className="max-w-[58ch] text-text-secondary">
+				<p className="text-text-secondary [max-inline-size:none]!">
 					A paired phone can read prompts and replies for{" "}
 					<strong className="font-semibold text-text-primary">all saved projects</strong>, including projects added
 					later. It can control agents, move tasks to Trash, and restore tasks (which may resume an agent). It can
@@ -99,28 +123,6 @@ export function RemoteCompanionSection() {
 						relay capacity.
 					</p>
 				)}
-				<div className="flex flex-wrap items-center gap-2">
-					{status?.enabled && !status.paired && !ticket && (
-						<Button
-							variant="primary"
-							size="dialog"
-							disabled={locked || !status.relayAvailable}
-							onClick={() => {
-								scrollOnInvitation.current = true;
-								void act("pair");
-							}}
-						>
-							{status.pairingRoomUnavailable
-								? "Retry pairing"
-								: status.invitationPending
-									? "Replace pairing code"
-									: "Pair phone"}
-						</Button>
-					)}
-					<Button variant="ghost" disabled={loading} onClick={refresh}>
-						Refresh status
-					</Button>
-				</div>
 			</section>
 			{ticket && (
 				<section

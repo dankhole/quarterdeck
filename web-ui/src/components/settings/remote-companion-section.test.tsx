@@ -123,6 +123,22 @@ describe("remote companion settings", () => {
 		expect(methods.clientScope).toHaveBeenCalledWith(null);
 	});
 
+	it("uses the full section width and keeps pairing controls with the heading until they need to wrap", async () => {
+		methods.status.mockResolvedValue(relay);
+		await render();
+		const heading = container.querySelector("#companion-access-heading")!;
+		const headingRow = heading.parentElement!.parentElement!;
+		const explanation = Array.from(container.querySelectorAll("p")).find((paragraph) =>
+			paragraph.textContent?.startsWith("A paired phone can read prompts and replies"),
+		);
+		expect(headingRow.className).toContain("flex-wrap");
+		expect(headingRow).toContain(button("Pair phone"));
+		expect(headingRow).toContain(button("Refresh status"));
+		expect(button("Pair phone").className).toContain("h-7");
+		expect(button("Refresh status").className).toContain("h-7");
+		expect(explanation?.className).toContain("[max-inline-size:none]!");
+	});
+
 	it("saves opt-in independently; only an explicit Pair phone request mints a QR", async () => {
 		methods.enable.mockImplementation(async () => {
 			methods.status.mockResolvedValue(relay);
@@ -194,8 +210,12 @@ describe("remote companion settings", () => {
 		expect(container.textContent?.match(/expires in 2 minutes/gi)).toHaveLength(1);
 		expect(container.textContent).toContain("Keep it and the pairing link private");
 		expect(container.querySelector("svg title")?.textContent).toBe("Phone pairing QR code");
-		expect(container.querySelector("svg")?.getAttribute("width")).toBe("256");
-		expect(container.querySelector("svg")?.getAttribute("height")).toBe("256");
+		const qr = container.querySelector("svg")!;
+		const pairingCard = container.querySelector('[aria-labelledby="companion-pairing-heading"]')!;
+		expect(qr.getAttribute("width")).toBe("256");
+		expect(qr.getAttribute("height")).toBe("256");
+		expect(qr.getAttribute("class")).toContain("max-w-full");
+		expect(pairingCard.getAttribute("class")).toContain("grid-cols-[minmax(0,1fr)_auto]");
 		expect(container.querySelector("img")).toBeNull();
 		expect(container.innerHTML).not.toContain(url);
 		expect(methods.copy).not.toHaveBeenCalled();
