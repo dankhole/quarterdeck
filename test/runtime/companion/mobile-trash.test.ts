@@ -108,8 +108,10 @@ describe("relay-only mobile Trash", () => {
 		expect(mobileTrashCss).toContain("height:100dvh");
 		expect(mobileTrashCss).toContain("#trash-dialog:has(#trash-list-panel[hidden])");
 		expect(mobileTrashCss).toContain("min-height:44px");
-		expect(mobileTrashCss).toContain("height:2.8em");
-		expect(mobileTrashCss).toContain("-webkit-line-clamp:2");
+		expect(mobileTrashCss).toMatch(/#trash-list\s*\{\s*grid-auto-rows:1fr\s*\}/);
+		expect(mobileTrashCss).toMatch(/#trash-list \.phone-task-title\s*\{[^}]*-webkit-line-clamp:2[^}]*\}/);
+		expect(mobileTrashCss).not.toMatch(/#trash-list \.phone-task-title\s*\{[^}]*height:/);
+		expect(mobileTrashDialogHtml).toContain('<span class="sr-only">Project: </span>');
 	});
 
 	it("renders workspace indicators when the Trash script is mounted on its own", () => {

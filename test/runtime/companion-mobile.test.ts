@@ -509,6 +509,13 @@ describe("mobile companion phone UI", () => {
 		expect(buildMobileJs()).not.toContain("'/tasks'");
 	});
 
+	it("constrains all task grids to the available width and hides screen-reader text in the Trash dialog", () => {
+		expect(mobileHtml.match(/class="phone-task-list"/g)).toHaveLength(3);
+		expect(mobileCss).toMatch(/(?:^|\n)\.phone-task-list\s*\{[^}]*grid-template-columns:minmax\(0,1fr\)/);
+		expect(mobileCss).toMatch(/(?:^|\n)\.phone-task-list > li\s*\{\s*min-width:0\s*\}/);
+		expect(mobileCss).toMatch(/(?:^|\n)\.sr-only\s*\{[^}]*clip:rect\(0,0,0,0\)/);
+	});
+
 	it("builds executable relay JavaScript and strips the pairing fragment", async () => {
 		const request = vi
 			.fn()

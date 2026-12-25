@@ -55,7 +55,7 @@ export const mobileInboxStylesCss = `
 #conversation-list .conversation-section-count {
   color:var(--phone-muted); font-size:12px; font-variant-numeric:tabular-nums;
 }
-.conversation-row { width:100%; min-height:84px }
+.conversation-row { width:100%; min-height:84px; column-gap:8px }
 #conversation-list .conversation-content, #activity-list .conversation-content { display:block; flex:1; min-width:0 }
 #conversation-list .conversation-title, #activity-list .conversation-title {
   display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
@@ -66,14 +66,14 @@ export const mobileInboxStylesCss = `
   overflow:hidden; margin-top:4px; color:var(--phone-muted);
   font-size:13px; font-weight:400; line-height:1.4; white-space:pre-line;
 }
-.conversation-meta { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; margin-top:5px }
-.conversation-identity { display:flex; align-items:center; gap:8px; min-width:0; max-width:100% }
-.conversation-meta .phone-project-badge { flex:0 1 auto; max-width:22ch; padding-block:2px; font-size:12px }
+.conversation-meta { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; margin-top:5px }
+.conversation-identity { display:flex; align-items:center; gap:6px; min-width:0; max-width:100% }
+.conversation-meta .phone-project-badge { flex:0 1 auto; gap:4px; max-width:22ch; padding:2px 6px; font-size:12px }
 .conversation-meta .phone-project-badge svg { width:14px; height:14px }
 .conversation-project-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-/* Give the branch a little reading space, then let it take the remaining width or wrap as one group. */
-.conversation-meta .phone-task-workspace:has(.phone-task-branch) { flex:1 1 6ch; max-width:max-content }
-.conversation-meta .phone-task-workspace:has(.phone-task-branch):has(.phone-task-shared) { flex-basis:12ch }
+/* Fit short labels at their natural width; wrap before squeezing longer workspace labels. */
+.conversation-meta .phone-task-workspace:has(.phone-task-branch) { flex:1 1 min(100%,14ch); max-width:max-content }
+.conversation-meta .phone-task-workspace:has(.phone-task-branch):has(.phone-task-shared) { flex-basis:min(100%,19ch) }
 #conversation-list .conversation-status-label, #activity-list .conversation-status-label {
   color:var(--phone-muted); font-size:12px; font-weight:600; line-height:1.25;
 }

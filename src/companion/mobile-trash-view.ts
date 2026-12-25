@@ -60,11 +60,11 @@ export const mobileTrashCss = `
 }
 #trash-content .phone-task-card { column-gap:12px }
 #trash-content .phone-task-mark--neutral { width:16px }
+/* Size every row to the tallest card, without reserving blank lines inside short cards. */
+#trash-list { grid-auto-rows:1fr }
 #trash-list .phone-task-title {
-  height:2.8em; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden;
+  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden;
 }
-/* Reserve a second slot on every row only when the list has workspace metadata. */
-#trash-list:has(.phone-task-workspace:not(:empty)) .phone-task-workspace:empty { display:block }
 #trash-list button { flex:none; padding-inline:6px; margin-right:-6px; color:var(--phone-accent); white-space:nowrap }
 #trash-empty { padding:16px 0 }
 #trash-dialog:has(#trash-list-panel[hidden]) {

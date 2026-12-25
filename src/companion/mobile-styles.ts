@@ -30,7 +30,7 @@ button:enabled:active { filter:brightness(.85) }
 :focus-visible { outline:2px solid var(--phone-accent); outline-offset:2px }
 .relay-shell [hidden] { display:none!important }
 .relay-shell { min-height:0; display:flex; flex-direction:column; flex:1 }
-.relay-shell .sr-only {
+.sr-only {
   position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden;
   clip:rect(0,0,0,0); white-space:nowrap; border:0;
 }
@@ -74,7 +74,9 @@ button:enabled:active { filter:brightness(.85) }
   color:var(--phone-muted); font-size:13px; font-weight:600; line-height:1.3;
 }
 .phone-project-badge svg { flex:none }
-.phone-task-list { display:grid; gap:8px; margin:0; padding:0; list-style:none }
+/* Long task metadata must shrink within its card, not widen the list's only track. */
+.phone-task-list { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; margin:0; padding:0; list-style:none }
+.phone-task-list > li { min-width:0 }
 /* Only tasks get this shared shaded surface. Navigation and actions keep their own treatment. */
 .phone-task-card {
   display:flex; align-items:center; gap:10px; min-width:0; min-height:64px; padding:10px 12px;
