@@ -1,0 +1,358 @@
+import { describe, expect, it, vi } from "vitest";
+import { mobileRequestSchema, parseMobileRequest, parseMobileResponse } from "../../../src/companion/mobile-protocol";
+import { MobileRuntimeDomain } from "../../../src/companion/mobile-runtime-domain";
+import { type RuntimeTaskLifecycleResult, runtimeProjectStateResponseSchema } from "../../../src/core";
+import type { TerminalSessionManager } from "../../../src/terminal";
+import { createTestTaskSessionSummary } from "../../utilities/task-session-factory";
+
+const project = { projectId: "project-a", repoPath: "/private/a", displayName: "Project A" };
+const taskId = "task-a";
+const taskCreatedAt = 4;
+const card = (id: string, title: string, createdAt = taskCreatedAt) => ({
+	id,
+	title,
+	prompt: "Private prompt never shown in Trash",
+	baseRef: "",
+	createdAt,
+	updatedAt: createdAt,
+});
+
+function fixture() {
+	const state = runtimeProjectStateResponseSchema.parse({
+		repoPath: project.repoPath,
+		statePath: "/private/state",
+		git: { currentBranch: null, defaultBranch: null, branches: [] },
+		availability: { status: "available" },
+		revision: 4,
+		board: {
+			columns: [
+				{ id: "in_progress", title: "In Progress", cards: [card(taskId, "Working")] },
+				{ id: "review", title: "Review", cards: [card("review-task", "Saved", 5)] },
+				{ id: "trash", title: "Trash", cards: [card("discarded", "Discarded", 6)] },
+			],
+		},
+		sessions: {
+			[taskId]: createTestTaskSessionSummary({
+				taskId,
+				taskCreatedAt,
+				sessionInstanceId: "session-1",
+				pid: 42,
+				agentId: "claude",
+				state: "awaiting_review",
+				reviewReason: "hook",
+			}),
+		},
+	});
+	const execute = vi.fn(
+		async () =>
+			({
+				ok: true,
+				operation: { status: "completed", outcomeCode: "completed" },
+			}) as unknown as RuntimeTaskLifecycleResult,
+	);
+	const getOperation = vi.fn(async () => null as RuntimeTaskLifecycleResult | null);
+	const loadState = vi.fn(async () => state);
+	const identity = vi.fn((id: string) => (id === taskId ? { sessionInstanceId: "session-1" } : null));
+	const manager = { getTaskSessionProcessIdentity: identity } as unknown as TerminalSessionManager;
+	const domain = new MobileRuntimeDomain({
+		listProjects: async () => [project],
+		loadProject: async (id) => (id === project.projectId ? project : null),
+		runProjectOperation: async (_scope, work) => await work(),
+		loadState,
+		boardCommands: { execute: vi.fn() },
+		findBoardReceipt: vi.fn(async () => null),
+		lifecycle: { execute, getOperation },
+		getTerminalManager: vi.fn(async () => manager),
+		sendInput: vi.fn(),
+		isClosing: () => false,
+	});
+	return { domain, state, execute, getOperation, loadState, identity };
+}
+
+async function paired(f: ReturnType<typeof fixture>) {
+	const grant = f.domain.createGrant();
+	const listed = await f.domain.dispatch(grant, parseMobileRequest({ kind: "projects" }));
+	if (listed.kind !== "projects" || !listed.projects[0]) throw new Error("Expected paired project");
+	return { grant, scope: { projectId: project.projectId, projectToken: listed.projects[0].projectToken } };
+}
+
+const mutation = (scope: { projectId: string; projectToken: string }, kind: "trash" | "restore", task = taskId) => ({
+	kind,
+	...scope,
+	operationId: crypto.randomUUID(),
+	taskId: task,
+	taskCreatedAt: task === taskId ? taskCreatedAt : task === "discarded" ? 6 : 5,
+	expectedRevision: 4,
+});
+
+async function snapshot(
+	f: ReturnType<typeof fixture>,
+	grant: ReturnType<MobileRuntimeDomain["createGrant"]>,
+	scope: { projectId: string; projectToken: string },
+) {
+	return parseMobileResponse(await f.domain.dispatch(grant, parseMobileRequest({ kind: "snapshot", ...scope })));
+}
+
+describe("relay-only mobile Trash", () => {
+	it("advertises Trash without leaking its rows in the ordinary snapshot; lists only minimal trashed identities", async () => {
+		const f = fixture();
+		const { grant, scope } = await paired(f);
+		const ordinary = await snapshot(f, grant, scope);
+		if (ordinary.kind !== "snapshot") throw new Error("Expected snapshot");
+		expect(ordinary.trashEnabled).toBe(true);
+		expect(ordinary.tasks.map((task) => task.taskId)).toEqual([taskId, "review-task"]);
+		expect(JSON.stringify(ordinary)).not.toContain("discarded");
+		const listed = parseMobileResponse(
+			await f.domain.dispatch(grant, parseMobileRequest({ kind: "trashList", ...scope })),
+		);
+		expect(listed).toEqual({
+			kind: "trashList",
+			...scope,
+			revision: 4,
+			tasks: [{ taskId: "discarded", taskCreatedAt: 6, title: "Discarded" }],
+		});
+		expect(JSON.stringify(listed)).not.toMatch(/Private prompt|session-1|resumeSessionId|launchId|preview/);
+	});
+
+	it("accepts only the narrow Trash grammar; exposes neither permanent delete nor other task access", async () => {
+		const f = fixture();
+		const { grant, scope } = await paired(f);
+		const list = { kind: "trashList", ...scope };
+		expect(mobileRequestSchema.safeParse(list).success).toBe(true);
+		for (const extra of [{ taskId: "discarded" }, { prompt: "leak" }, { cursor: null }]) {
+			expect(mobileRequestSchema.safeParse({ ...list, ...extra }).success).toBe(false);
+		}
+		expect(mobileRequestSchema.safeParse({ kind: "delete", ...scope, taskId: "discarded" }).success).toBe(false);
+		expect(
+			mobileRequestSchema.safeParse({ ...mutation(scope, "restore", "discarded"), sourceColumnId: "trash" }).success,
+		).toBe(false);
+		expect(
+			mobileRequestSchema.safeParse({
+				...mutation(scope, "trash"),
+				sourceColumnId: "trash",
+				sessionInstanceId: null,
+				launchId: null,
+			}).success,
+		).toBe(false);
+		for (const kind of ["conversation", "start"] as const) {
+			const request = parseMobileRequest({
+				kind,
+				...scope,
+				taskId: "discarded",
+				taskCreatedAt: 6,
+				...(kind === "start" ? { operationId: crypto.randomUUID(), expectedRevision: 4 } : {}),
+			});
+			expect(await f.domain.dispatch(grant, request)).toMatchObject(
+				kind === "conversation"
+					? { kind: "error", code: "task_changed" }
+					: { kind: "mutation", operation: { status: "failed", outcomeCode: "stale_task" } },
+			);
+		}
+		for (const kind of ["stop", "input", "output"] as const) {
+			const request = parseMobileRequest({
+				kind,
+				...scope,
+				taskId: "discarded",
+				taskCreatedAt: 6,
+				sessionInstanceId: "session-1",
+				launchId: "opaque-launch",
+				...(kind === "output" ? { cursor: null } : { operationId: crypto.randomUUID() }),
+				...(kind === "input" ? { text: "hello", intent: "submit" } : {}),
+			});
+			expect(await f.domain.dispatch(grant, request)).toMatchObject(
+				kind === "output"
+					? { kind: "output", status: "unavailable", chunks: [] }
+					: { kind: "mutation", operation: { status: "failed" } },
+			);
+		}
+		expect(f.execute).not.toHaveBeenCalled();
+	});
+
+	it("trashes only the exact source and current launch via lifecycle, and retries by receipt without a second effect", async () => {
+		const f = fixture();
+		const { grant, scope } = await paired(f);
+		const view = await snapshot(f, grant, scope);
+		if (view.kind !== "snapshot") throw new Error("Expected snapshot");
+		const working = view.tasks.find((task) => task.taskId === taskId);
+		if (!working?.launchId || !working.sessionInstanceId) throw new Error("Expected live launch");
+		const request = parseMobileRequest({
+			...mutation(scope, "trash"),
+			sourceColumnId: "in_progress",
+			sessionInstanceId: working.sessionInstanceId,
+			launchId: working.launchId,
+		});
+		expect(await f.domain.dispatch(grant, request)).toMatchObject({
+			kind: "mutation",
+			operation: { status: "completed" },
+		});
+		expect(f.execute).toHaveBeenCalledExactlyOnceWith(
+			{ projectId: project.projectId, projectPath: project.repoPath },
+			expect.objectContaining({
+				kind: "trash",
+				taskId,
+				taskCreatedAt,
+				sourceColumnId: "in_progress",
+				expectedRevision: 4,
+			}),
+		);
+		expect(await f.domain.dispatch(grant, request)).toMatchObject({
+			kind: "mutation",
+			operation: { status: "completed" },
+		});
+		expect(f.execute).toHaveBeenCalledTimes(1);
+		expect(await f.domain.dispatch(grant, parseMobileRequest({ ...request, sourceColumnId: "review" }))).toEqual({
+			kind: "error",
+			code: "operation_conflict",
+		});
+	});
+
+	it("fails closed on stale revision, wrong source/card incarnation, and replacement launch", async () => {
+		const f = fixture();
+		const { grant, scope } = await paired(f);
+		const view = await snapshot(f, grant, scope);
+		if (view.kind !== "snapshot") throw new Error("Expected snapshot");
+		const working = view.tasks.find((task) => task.taskId === taskId);
+		if (!working?.launchId || !working.sessionInstanceId) throw new Error("Expected live launch");
+		const valid = {
+			...mutation(scope, "trash"),
+			sourceColumnId: "in_progress",
+			sessionInstanceId: working.sessionInstanceId,
+			launchId: working.launchId,
+		};
+		const failed = async (changes: Record<string, unknown>, outcomeCode: string) => {
+			expect(
+				await f.domain.dispatch(
+					grant,
+					parseMobileRequest({ ...valid, ...changes, operationId: crypto.randomUUID() }),
+				),
+			).toMatchObject({ kind: "mutation", operation: { status: "failed", outcomeCode } });
+		};
+		await failed({ expectedRevision: 3 }, "revision_conflict");
+		await failed({ sourceColumnId: "review" }, "invalid_transition");
+		await failed({ taskCreatedAt: 99 }, "stale_task");
+		f.state.sessions[taskId] = createTestTaskSessionSummary({
+			taskId,
+			taskCreatedAt,
+			sessionInstanceId: "replacement",
+			pid: 43,
+		});
+		await failed({}, "invalid_transition");
+		expect(f.execute).not.toHaveBeenCalled();
+	});
+
+	it("rejects a replaced live manager process even when the persisted launch still matches", async () => {
+		const f = fixture();
+		const { grant, scope } = await paired(f);
+		const view = await snapshot(f, grant, scope);
+		if (view.kind !== "snapshot") throw new Error("Expected snapshot");
+		const working = view.tasks.find((task) => task.taskId === taskId);
+		if (!working?.launchId || !working.sessionInstanceId) throw new Error("Expected live launch");
+		f.identity.mockReturnValue({ sessionInstanceId: "replacement" });
+		expect(
+			await f.domain.dispatch(
+				grant,
+				parseMobileRequest({
+					...mutation(scope, "trash"),
+					sourceColumnId: "in_progress",
+					sessionInstanceId: working.sessionInstanceId,
+					launchId: working.launchId,
+				}),
+			),
+		).toMatchObject({ kind: "mutation", operation: { status: "failed", outcomeCode: "invalid_transition" } });
+		expect(f.execute).not.toHaveBeenCalled();
+	});
+
+	it("trashes a stopped task with retained session identity but no live launch ID", async () => {
+		const f = fixture();
+		const summary = f.state.sessions[taskId];
+		if (!summary) throw new Error("Expected saved summary");
+		summary.pid = null;
+		f.identity.mockReturnValue(null);
+		const { grant, scope } = await paired(f);
+		const view = await snapshot(f, grant, scope);
+		if (view.kind !== "snapshot") throw new Error("Expected snapshot");
+		const stopped = view.tasks.find((task) => task.taskId === taskId);
+		expect(stopped).toMatchObject({ sessionInstanceId: "session-1", launchId: null });
+		const request = {
+			...mutation(scope, "trash"),
+			sourceColumnId: "in_progress",
+			sessionInstanceId: stopped?.sessionInstanceId,
+			launchId: null,
+		};
+		expect(await f.domain.dispatch(grant, parseMobileRequest(request))).toMatchObject({
+			kind: "mutation",
+			operation: { status: "completed" },
+		});
+		expect(f.execute).toHaveBeenCalledOnce();
+		// A retained provider identity is not a live PTY: a fabricated launch is rejected.
+		expect(
+			await f.domain.dispatch(
+				grant,
+				parseMobileRequest({ ...request, launchId: "fabricated", operationId: crypto.randomUUID() }),
+			),
+		).toMatchObject({ kind: "mutation", operation: { status: "failed", outcomeCode: "invalid_transition" } });
+		expect(f.execute).toHaveBeenCalledOnce();
+	});
+
+	it("restores only the exact trashed card at the observed revision, without launch credentials", async () => {
+		const f = fixture();
+		const { grant, scope } = await paired(f);
+		const request = parseMobileRequest(mutation(scope, "restore", "discarded"));
+		expect(await f.domain.dispatch(grant, request)).toMatchObject({
+			kind: "mutation",
+			operation: { status: "completed" },
+		});
+		expect(f.execute).toHaveBeenCalledExactlyOnceWith(
+			{ projectId: project.projectId, projectPath: project.repoPath },
+			expect.objectContaining({
+				kind: "restore",
+				taskId: "discarded",
+				taskCreatedAt: 6,
+				expectedRevision: 4,
+			}),
+		);
+		expect(await f.domain.dispatch(grant, request)).toMatchObject({
+			kind: "mutation",
+			operation: { status: "completed" },
+		});
+		expect(f.execute).toHaveBeenCalledTimes(1);
+		for (const changes of [
+			{ expectedRevision: 3 },
+			{ taskCreatedAt: 99 },
+			{ taskId: "review-task", taskCreatedAt: 5 },
+		]) {
+			expect(
+				await f.domain.dispatch(
+					grant,
+					parseMobileRequest({ ...request, ...changes, operationId: crypto.randomUUID() }),
+				),
+			).toMatchObject({ kind: "mutation", operation: { status: "failed" } });
+		}
+		expect(f.execute).toHaveBeenCalledTimes(1);
+	});
+
+	it("requires the current grant and project token for listing and effects", async () => {
+		const f = fixture();
+		const { grant, scope } = await paired(f);
+		const wrong = { ...scope, projectToken: "another-token" };
+		expect(await f.domain.dispatch(grant, parseMobileRequest({ kind: "trashList", ...wrong }))).toEqual({
+			kind: "error",
+			code: "project_changed",
+		});
+		const other = f.domain.createGrant();
+		expect(await f.domain.dispatch(other, parseMobileRequest({ kind: "trashList", ...scope }))).toEqual({
+			kind: "error",
+			code: "project_changed",
+		});
+		f.domain.revokeGrant(grant);
+		expect(await f.domain.dispatch(grant, parseMobileRequest({ kind: "trashList", ...scope }))).toEqual({
+			kind: "error",
+			code: "not_paired",
+		});
+		expect(await f.domain.dispatch(grant, parseMobileRequest(mutation(scope, "restore", "discarded")))).toEqual({
+			kind: "error",
+			code: "not_paired",
+		});
+		expect(f.execute).not.toHaveBeenCalled();
+	});
+});

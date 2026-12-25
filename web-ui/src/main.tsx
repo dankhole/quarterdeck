@@ -54,6 +54,7 @@ ReactDOM.createRoot(root).render(
 			<Toaster
 				theme="dark"
 				position="bottom-right"
+				expand
 				icons={{
 					success: <CircleCheck size={16} className="text-status-green" aria-hidden="true" />,
 					warning: <TriangleAlert size={16} className="text-status-orange" aria-hidden="true" />,

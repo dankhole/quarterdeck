@@ -1,14 +1,14 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { TaskInlineCreateCard } from "@/components/task/task-inline-create-card";
+import { TaskInlineEditCard } from "@/components/task/task-inline-edit-card";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
 vi.mock("@/components/task/task-prompt-composer", () => ({ TaskPromptComposer: () => null }));
 
 const actEnvironment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
 
-describe("TaskInlineCreateCard", () => {
+describe("TaskInlineEditCard", () => {
 	let container: HTMLDivElement;
 	let root: Root;
 	let previousActEnvironment: boolean | undefined;
@@ -33,13 +33,12 @@ describe("TaskInlineCreateCard", () => {
 		const onCancel = vi.fn();
 		await act(async () =>
 			root.render(
-				<TaskInlineCreateCard
-					mode="edit"
+				<TaskInlineEditCard
 					prompt="Updated prompt"
 					onPromptChange={() => {}}
 					projectId="project-1"
-					onCreate={onSave}
-					onCreateAndStart={onSaveAndStart}
+					onSave={onSave}
+					onSaveAndStart={onSaveAndStart}
 					onCancel={onCancel}
 				/>,
 			),
@@ -68,10 +67,10 @@ describe("TaskInlineCreateCard", () => {
 			await act(async () =>
 				root.render(
 					<TooltipProvider>
-						<TaskInlineCreateCard
+						<TaskInlineEditCard
 							prompt="Task"
 							onPromptChange={() => {}}
-							onCreate={() => {}}
+							onSave={() => {}}
 							projectId="project-1"
 							branchRef="feature/nested/a"
 							branchOptions={[{ value: "feature/nested/a", label: "feature/nested/a (current)" }]}

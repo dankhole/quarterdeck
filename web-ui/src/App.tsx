@@ -16,7 +16,7 @@ import { FileEditorDraftsDialog } from "@/components/git/file-editor-drafts-dial
 import { CommitPanel } from "@/components/git/panels";
 import { FileFinderOverlay } from "@/components/search/file-finder-overlay";
 import { TextSearchOverlay } from "@/components/search/text-search-overlay";
-import { CardDetailView, TaskInlineCreateCard } from "@/components/task";
+import { CardDetailView, TaskInlineEditCard } from "@/components/task";
 import { DetailToolbar } from "@/components/terminal";
 import { Spinner } from "@/components/ui/spinner";
 import { WorkView } from "@/components/work/work-view";
@@ -449,13 +449,13 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 
 	const inlineTaskEditor =
 		editingTaskId && !isProjectUnavailable ? (
-			<TaskInlineCreateCard
+			<TaskInlineEditCard
 				prompt={editTaskPrompt}
 				onPromptChange={setEditTaskPrompt}
 				images={editTaskImages}
 				onImagesChange={setEditTaskImages}
-				onCreate={handleSaveEditedTask}
-				onCreateAndStart={canStartEditedTask ? handleSaveAndStartEditedTask : undefined}
+				onSave={handleSaveEditedTask}
+				onSaveAndStart={canStartEditedTask ? handleSaveAndStartEditedTask : undefined}
 				onCancel={handleCancelEditTask}
 				projectId={projectNavigation.currentProjectId}
 				branchRef={editTaskBaseRef}
@@ -463,7 +463,6 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 				onBranchRefChange={canChangeEditedTaskBaseRef ? setEditTaskBaseRef : undefined}
 				groupBranchesByFolder={projectRuntime.runtimeProjectConfig?.groupBranchesByFolder ?? false}
 				defaultBaseRef={projectRuntime.configDefaultBaseRef}
-				mode="edit"
 				idPrefix={`inline-edit-task-${editingTaskId}`}
 			/>
 		) : undefined;

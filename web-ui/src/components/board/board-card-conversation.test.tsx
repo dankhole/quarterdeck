@@ -153,7 +153,7 @@ describe("board card conversation", () => {
 		});
 	});
 
-	it("emphasizes a plain agent lead sentence, but does not reformat the saved prompt", async () => {
+	it("keeps plain agent responses and saved prompts at regular weight", async () => {
 		const text = "The new layout is ready. The actions now fit.";
 		const summary = { ...ready, latestHookActivity: { ...ready.latestHookActivity!, finalMessage: text } };
 		const render = (value?: RuntimeTaskSessionSummary) =>
@@ -161,10 +161,7 @@ describe("board card conversation", () => {
 				root.render(<BoardCardConversation card={{ ...card, prompt: text }} columnId="review" summary={value} />);
 			});
 		await render(summary);
-		const lead = preview().querySelector("strong");
-		expect(lead?.textContent).toBe("The new layout is ready.");
-		expect(lead?.classList.contains("font-semibold")).toBe(true);
-		expect(lead?.classList.contains("text-text-primary")).toBe(true);
+		expect(preview().querySelector("strong")).toBeNull();
 		expect(preview().classList.contains("text-[13px]")).toBe(true);
 		expect(preview().classList.contains("leading-[1.55]")).toBe(true);
 		expect(preview().classList.contains("font-normal")).toBe(true);

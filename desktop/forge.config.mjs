@@ -13,7 +13,10 @@ import { releaseBuildSettings } from "./scripts/release-policy.mjs";
 import { copyRuntimeResource } from "./scripts/runtime-resources.mjs";
 import { deferAdmissionExecutableToBundle, signingOptionsForFile } from "./scripts/signing-entitlements.mjs";
 import { windowsDesktopIcon } from "./scripts/windows-icon.mjs";
-import { installWindowsNativeAdmission } from "./scripts/windows-native-admission.mjs";
+import {
+	compileWindowsPackagingAdmission,
+	installWindowsNativeAdmission,
+} from "./scripts/windows-native-admission.mjs";
 
 const desktopPackage = JSON.parse(await readFile(join(desktopRoot, "package.json"), "utf8"));
 const electronChecksums = JSON.parse(
@@ -23,11 +26,14 @@ const arch = resolveTargetArch(process.env.QUARTERDECK_DESKTOP_ARCH);
 const windows = process.platform === "win32";
 const runtimePath = stagedRuntimePath(arch);
 let finishForgePackage;
+let localWindowsAdmission;
 
 // Public ad-hoc builds need no Apple credentials. Developer ID builds retain
 // the protected temporary keychain/notarization lane; local candidates are
 // resealed after packaging and may enable the isolated lab inspector.
 const releaseSettings = releaseBuildSettings(process.env, desktopPackage.version);
+const deferWindowsRuntime =
+	windows && releaseSettings.distributionMode === "local" && process.env.QUARTERDECK_DESKTOP_LOCAL_PACKAGE === "1";
 const signing = releaseSettings.signedDistribution;
 const notarizing = process.env.QUARTERDECK_DESKTOP_NOTARIZE === "1";
 if (notarizing && !signing) throw new Error("Notarization requires explicit desktop signing.");
@@ -46,7 +52,7 @@ export default {
 		appCopyright: "Copyright © 2026 Quarterdeck contributors",
 		icon: windows ? await windowsDesktopIcon() : join(desktopRoot, "assets", "quarterdeck.icns"),
 		asar: true,
-		afterCopy: [async ({ buildPath }) => copyRuntimeResource(runtimePath, buildPath)],
+		afterCopy: deferWindowsRuntime ? [] : [async ({ buildPath }) => copyRuntimeResource(runtimePath, buildPath)],
 		// Packager renames Electron and applies fuses before this hook, then signs
 		// the completed app. An empty extraResource list still enables the hook.
 		extraResource: [],
@@ -140,7 +146,9 @@ export default {
 	publishers: [],
 	hooks: {
 		prePackage: async (_config, platform, targetArch) => {
-			finishForgePackage = startPackagingTimer("Forge package (includes runtime resource copy)");
+			finishForgePackage = startPackagingTimer(
+				deferWindowsRuntime ? "Forge shell package" : "Forge package (includes runtime resource copy)",
+			);
 			requireNativeDesktopTarget(targetArch);
 			if (platform !== process.platform || targetArch !== arch)
 				throw new Error(
@@ -153,16 +161,35 @@ export default {
 				if (manifest[key] !== value)
 					throw new Error("Staged release policy differs from the signing configuration.");
 			}
+			if (deferWindowsRuntime) {
+				const compiled = startPackagingTimer("Compile Windows native admission alongside Forge");
+				// Start independent work now, but consume the result only after Forge
+				// has edited, renamed and fused the Electron host. Failures still abort.
+				localWindowsAdmission = compileWindowsPackagingAdmission().then(
+					(path) => {
+						compiled();
+						return { path };
+					},
+					(error) => ({ error }),
+				);
+			}
 		},
 		postPackage: async (_config, result) => {
 			finishForgePackage?.();
+			const admission = await localWindowsAdmission;
+			if (admission && "error" in admission) throw admission.error;
 			for (const outputPath of result.outputPaths) {
+				// The Windows runtime is outside ASAR and the local shell is unsigned.
+				// Copy it only after Forge moves the shell out of its temporary directory,
+				// avoiding a second copy (and delete) across volumes. Verification and
+				// native admission below still see exactly the same complete candidate.
+				if (deferWindowsRuntime) await copyRuntimeResource(runtimePath, join(outputPath, "resources", "app"));
 				// Windows version resources must be edited on Electron's real PE
 				// before it is renamed and the OS-only admission entrypoint is installed.
 				const admissionReady = startPackagingTimer(
 					windows ? "Install Windows native admission" : "Finalize macOS signature",
 				);
-				if (windows) await installWindowsNativeAdmission(outputPath);
+				if (windows) await installWindowsNativeAdmission(outputPath, admission?.path);
 				if (!windows)
 					finalizeLocalAppSignature(
 						join(outputPath, "Quarterdeck.app"),
@@ -170,7 +197,11 @@ export default {
 					);
 				admissionReady();
 				const artifactVerified = startPackagingTimer("Verify packaged app and record artifact manifest");
-				await recordPackagedApp(outputPath, result.arch);
+				if (deferWindowsRuntime) {
+					await recordPackagedApp(outputPath, result.arch, { parallelWindowsPtyProbes: true });
+				} else {
+					await recordPackagedApp(outputPath, result.arch);
+				}
 				artifactVerified();
 			}
 		},

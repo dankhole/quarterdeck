@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { RuntimeTaskIndicatorKind } from "../core/api/task-indicators.js";
+import { mobileLaunchCatalogSchema, mobileLaunchChoiceSchema } from "./mobile-launch-options.js";
 
 /** Relay-only mobile workflow v1. Serve keeps its existing project-bound HTTP contract. */
 export const MOBILE_PROTOCOL_VERSION = 1;
@@ -15,6 +16,13 @@ const task = { taskId: id, taskCreatedAt: z.number().int().nonnegative() };
 const sessionInstanceId = id;
 const revision = z.number().int().nonnegative();
 const cursor = z.string().min(1).max(512);
+const workspaceBaseRef = z
+	.string()
+	.min(1)
+	.refine((ref) => ref.trim().length > 0)
+	.nullable();
+const mobileWorkspaceSchema = z.strictObject({ baseRef: workspaceBaseRef });
+const mobileCreateWorkspaceSchema = z.strictObject({ useWorktree: z.boolean(), baseRef: workspaceBaseRef });
 const mobileTaskDelegationSchema = z
 	.strictObject({
 		// null is deliberate for a user-blocking Claude/Codex subagent wait: active
@@ -63,6 +71,8 @@ export const mobileTaskSchema = z.strictObject({
 	canStart: z.boolean(),
 	canStop: z.boolean(),
 	canInput: z.boolean(),
+	/** Saved starting preferences, never a live model/status report. */
+	launch: mobileLaunchChoiceSchema.optional(),
 	/** Opaque aggregate activity only; provider text, hook details, and IDs never cross this boundary. */
 	delegation: mobileTaskDelegationSchema.optional(),
 });
@@ -75,6 +85,8 @@ export const mobileRequestSchema = z
 		// Authenticated relay transport may opt into push after this bounded read.
 		z.strictObject({ kind: z.literal("projects"), push: z.literal(true).optional() }),
 		z.strictObject({ kind: z.literal("snapshot"), ...project }),
+		z.strictObject({ kind: z.literal("models"), ...project, agentId: mobileLaunchCatalogSchema.shape.agentId }),
+		z.strictObject({ kind: z.literal("trashList"), ...project }),
 		/** Read-only: exact card incarnation; unlike Start, inactive conversations need no revision or operation ID. */
 		z.strictObject({ kind: z.literal("conversation"), ...project, ...task, refresh: z.boolean().optional() }),
 		z.strictObject({
@@ -87,7 +99,21 @@ export const mobileRequestSchema = z
 			expectedRevision: revision,
 			prompt: z.string().min(1).max(4096),
 			title: z.string().max(200).nullable(),
+			launch: mobileLaunchChoiceSchema.optional(),
+			/** Omitted by legacy phones: save in the shared checkout. */
+			workspace: mobileCreateWorkspaceSchema.optional(),
 		}),
+		z.strictObject({
+			kind: z.literal("trash"),
+			...project,
+			operationId,
+			...task,
+			expectedRevision: revision,
+			sourceColumnId: z.enum(["in_progress", "review"]),
+			sessionInstanceId: sessionInstanceId.nullable(),
+			launchId: id.nullable(),
+		}),
+		z.strictObject({ kind: z.literal("restore"), ...project, operationId, ...task, expectedRevision: revision }),
 		z.strictObject({ kind: z.literal("start"), ...project, operationId, ...task, expectedRevision: revision }),
 		z.strictObject({
 			kind: z.literal("stop"),
@@ -105,21 +131,35 @@ export const mobileRequestSchema = z
 			launchId: id,
 			cursor: cursor.nullable(),
 		}),
-		z.strictObject({
-			kind: z.literal("input"),
-			...project,
-			operationId,
-			...task,
-			sessionInstanceId,
-			launchId: id,
-			// Text only: no Escape, Enter, Ctrl-C, DEL, or encoded terminal protocol commands.
-			text: z
-				.string()
-				.min(1)
-				.max(4096)
-				.refine((text) => !/[\p{Cc}\p{Cf}]/u.test(text)),
-			intent: z.enum(["write", "submit"]),
-		}),
+		z
+			.strictObject({
+				kind: z.literal("input"),
+				...project,
+				operationId,
+				...task,
+				sessionInstanceId,
+				launchId: id,
+				// Only LF may separate pasted lines. CR (an Enter keystroke), Escape,
+				// DEL, format controls and terminal protocols are never phone input.
+				text: z
+					.string()
+					.min(1)
+					.max(4096)
+					.refine((text) => !/[\p{Cc}\p{Cf}]/u.test(text.replaceAll("\n", ""))),
+				intent: z.enum(["write", "submit"]),
+				// Old desktops reject unknown fields in this strict request. This marker
+				// prevents a new phone's multiline text reaching an older raw-input path.
+				multiline: z.literal(true).optional(),
+			})
+			.refine(
+				(input) =>
+					input.multiline === true
+						? input.intent === "submit" && input.text.includes("\n")
+						: !input.text.includes("\n"),
+				{
+					message: "Multiline input requires an explicit paste-capable submit",
+				},
+			),
 		z.strictObject({ kind: z.literal("operation"), ...project, operationId }),
 	])
 	.refine((value) => new TextEncoder().encode(JSON.stringify(value)).byteLength <= MOBILE_MAX_REQUEST_BYTES, {
@@ -261,7 +301,20 @@ export const mobileResponseSchema = z.union([
 			...project,
 			projectName: z.string().min(1).max(120),
 			revision,
+			/** Only the desktop's current usable Git base; never a phone-supplied arbitrary ref. */
+			workspace: mobileWorkspaceSchema.optional(),
+			launchAgentId: mobileLaunchCatalogSchema.shape.agentId.optional(),
+			trashEnabled: z.literal(true).optional(),
 			tasks: z.array(mobileTaskSchema).max(512),
+		}),
+	),
+	boundedSnapshot(z.strictObject({ kind: z.literal("models"), ...project, ...mobileLaunchCatalogSchema.shape })),
+	boundedSnapshot(
+		z.strictObject({
+			kind: z.literal("trashList"),
+			...project,
+			revision,
+			tasks: z.array(z.strictObject({ ...task, title: z.string().max(200) })).max(512),
 		}),
 	),
 	z.strictObject({ kind: z.literal("mutation"), ...project, operation: mobileOperationSchema }),

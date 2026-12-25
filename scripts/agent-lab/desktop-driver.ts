@@ -810,18 +810,20 @@ export class DesktopLabDriver {
 		}
 	}
 
-	stop(failure?: unknown): Promise<void> {
+	stop(failure?: unknown, via?: "window_close"): Promise<void> {
 		if (this.retired) return this.stopPromise ?? Promise.resolve();
 		if (!this.stopPromise) {
 			if (this.retirementPromise) {
 				this.retirementCancelled = true;
-				this.stopPromise = this.retirementPromise.catch(() => undefined).then(() => this.stopApplication(failure));
-			} else this.stopPromise = this.stopApplication(failure);
+				this.stopPromise = this.retirementPromise
+					.catch(() => undefined)
+					.then(() => this.stopApplication(failure, via));
+			} else this.stopPromise = this.stopApplication(failure, via);
 		}
 		return this.stopPromise;
 	}
 
-	private async stopApplication(failure?: unknown): Promise<void> {
+	private async stopApplication(failure: unknown, via?: "window_close"): Promise<void> {
 		this.stopped = true;
 		// Installer writes and bounded secondary process proof leaves must actually
 		// settle before cleanup can remove their fixture or stop its primary helper.
@@ -888,12 +890,24 @@ export class DesktopLabDriver {
 			} catch (error) {
 				remember(error);
 			}
-			shutdown.gracefulQuit = { attempted: true, outcome: "unconfirmed" };
+			shutdown.gracefulQuit = { attempted: true, outcome: "unconfirmed", ...(via && { via }) };
 			const attemptedAt = new Date().toISOString();
 			try {
-				await withDesktopDeadline(this.application.close(), "Electron graceful close", 15_000);
-				// Installed Playwright invokes app.quit and awaits application Close.
-				// This records that SDK boundary, not a typed runtime shutdown receipt.
+				const application = this.application;
+				const exited = this.applicationClosed;
+				const close = async () => {
+					if (via !== "window_close") return application.close(); // Playwright sends app.quit().
+					if (process.platform !== "win32" || !exited)
+						throw new Error("Window Close requires the Windows SDK shutdown observation.");
+					await application.evaluate(({ BrowserWindow }: DesktopEvaluationModule) => {
+						const windows = BrowserWindow.getAllWindows();
+						if (windows.length !== 1) throw new Error("Window Close requires a single workspace window.");
+						windows[0]?.close();
+					});
+					await exited;
+				};
+				await withDesktopDeadline(close(), "Electron graceful close", 15_000);
+				// This records the SDK exit boundary, not a typed runtime shutdown receipt.
 				shutdown.gracefulQuit.outcome = "sdk_close_completed";
 			} catch (error) {
 				remember(error);

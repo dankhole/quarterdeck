@@ -1,5 +1,7 @@
 import type { RuntimeTaskIndicatorKind } from "../core/api/task-indicators.js";
+import { buildMobileLaunchViewJs } from "./mobile-launch-view.js";
 import { buildMobileThreadViewJs } from "./mobile-thread-view.js";
+import { buildMobileTrashViewJs } from "./mobile-trash-view.js";
 
 const badges = {
 	idle: ["Idle", "neutral", "○"],
@@ -27,8 +29,11 @@ export function buildMobileUiJs(): string {
   const ui = (() => {
     const byId = id => document.getElementById(id);
     const columns = ['in_progress', 'review'];
-    const project = byId('inbox-title');
     const projectSelect = byId('project-select');
+    const createProject = byId('new-task-project');
+    const taskActions = byId('task-actions-dialog');
+    const moreActions = byId('task-actions');
+    let createScope = null;
     const board = byId('inbox');
     const conversationList = byId('conversation-list');
     const inboxHeader = byId('inbox-header');
@@ -91,7 +96,6 @@ export function buildMobileUiJs(): string {
     let conversationGeneration = null;
     let conversationPoll = 0;
     let conversationInFlight = null;
-    let selectedFilter = 'all';
     let returnRow = null;
     let inboxScroll = 0;
     let mutationInFlight = false;
@@ -102,6 +106,8 @@ export function buildMobileUiJs(): string {
     let pendingOperations = readPendingOperations();
     // Only this page's memory holds draft text; sessionStorage holds operation IDs alone.
     const pendingInputDrafts = new Map();
+    let pendingTrash = null;
+    let pendingThreadBack = null;
 
     function id() { return crypto.randomUUID(); }
     function text(value) { const node = document.createTextNode(String(value ?? '')); return node; }
@@ -129,6 +135,9 @@ export function buildMobileUiJs(): string {
       else if (message) setTimeout(() => { if (operationStatus.textContent === message && !pendingOperations.length) operationStatus.textContent = ''; }, 4000);
     }
     function sameScope(captured) { return captured === epoch && active(); }
+    function sameProjectScope(captured, projectId, projectToken) {
+      return sameScope(captured) && snapshotProjectId(currentSnapshot) === projectId && snapshotProjectToken(currentSnapshot) === projectToken;
+    }
     function clearTimer(name) {
       if (name === 'refresh') { clearTimeout(refreshTimer); refreshTimer = undefined; }
       else if (name === 'conversation') { clearTimeout(conversationTimer); conversationTimer = undefined; }
@@ -211,6 +220,8 @@ export function buildMobileUiJs(): string {
       return await queued;
     }
     function stale() { const error = new Error('stale'); error.stale = true; return error; }
+    ${buildMobileLaunchViewJs()}
+    ${buildMobileTrashViewJs()}
     function projectList(snapshot) {
       const candidates = snapshot && (snapshot.projects || snapshot.availableProjects || snapshot.projectList);
       return Array.isArray(candidates) ? candidates.map(value => ({ id: value && (value.id || value.projectId), token: value && value.projectToken, name: value && (value.name || value.displayName || value.projectName) })).filter(value => typeof value.id === 'string' && typeof value.token === 'string') : [];
@@ -222,7 +233,7 @@ export function buildMobileUiJs(): string {
     function taskCreatedAt(task) { return task && task.taskCreatedAt; }
     function taskSession(task) { return task && (task.sessionInstanceId || task.sessionId || null); }
     function taskLaunch(task) { return task && (task.launchId || null); }
-    function taskColumn(task) { return task && (task.columnId || task.column || 'review'); }
+    function taskColumn(task) { return task && task.columnId; }
     function canStart(task) { return !!(task && (task.canStart || task.actions && task.actions.start)); }
     function canStop(task) { return !!(task && (task.canStop || task.actions && task.actions.stop)); }
     function positiveCount(value) { return Number.isSafeInteger(value) && value > 0 ? value : 0; }
@@ -230,43 +241,54 @@ export function buildMobileUiJs(): string {
     function renderProjectPicker(snapshot) {
       const projects = availableProjects.length ? [...availableProjects] : projectList(snapshot);
       const selectedId = snapshotProjectId(snapshot) || currentProject && currentProject.id;
-      projectSelect.replaceChildren();
       if (selectedId && !projects.some(entry => entry.id === selectedId) && currentProject) projects.unshift(currentProject);
-      for (const entry of projects) {
-        const option = node('option', entry.name || entry.id);
-        option.value = entry.id;
-        option.selected = entry.id === selectedId;
-        projectSelect.append(option);
+      for (const picker of [projectSelect, createProject]) {
+        const options = projects.map(entry => {
+          const option = node('option', entry.name || entry.id);
+          option.value = entry.id;
+          option.selected = entry.id === selectedId;
+          return option;
+        });
+        picker.replaceChildren(...options);
+        picker.value = selectedId || '';
+        picker.disabled = mutationInFlight || !availableProjects.length;
       }
-      projectSelect.disabled = !availableProjects.length;
     }
     function clearBoard() {
       currentSnapshot = null;
       board.hidden = true;
-      project.textContent = 'Conversations';
       projectSelect.disabled = true;
       projectSelect.replaceChildren(node('option', 'Connecting…'));
+      createProject.disabled = true;
+      createProject.replaceChildren(node('option', 'Loading…'));
       newTask.disabled = true;
       conversationList.replaceChildren(); inboxEmpty.textContent = '';
-    }
-    function filtered(task) {
-      if (selectedFilter === 'running') return task.indicator === 'running';
-      if (selectedFilter === 'attention') return ['approval_required', 'needs_input', 'interaction_unknown', 'error'].includes(task.indicator);
-      return true;
+      syncTrashControls();
     }
     function renderRows() {
-      const tasks = snapshotTasks(currentSnapshot).filter(filtered);
+      const tasks = snapshotTasks(currentSnapshot);
       const fragment = document.createDocumentFragment();
-      for (const task of tasks) fragment.append(taskRow(task));
+      let visibleCount = 0;
+      for (const [column, label] of [['in_progress', 'In Progress'], ['review', 'Review']]) {
+        const sectionTasks = tasks.filter(task => taskColumn(task) === column);
+        if (!sectionTasks.length) continue;
+        const section = node('li'); section.className = 'conversation-section'; section.setAttribute('role', 'presentation');
+        const heading = node('h3', label); heading.className = 'conversation-section-heading';
+        const count = node('span', String(sectionTasks.length)); count.className = 'conversation-section-count'; count.setAttribute('aria-label', sectionTasks.length + ' tasks');
+        heading.append(count); section.append(heading); fragment.append(section);
+        for (const task of sectionTasks) fragment.append(taskRow(task));
+        visibleCount += sectionTasks.length;
+      }
       conversationList.replaceChildren(fragment);
-      inboxEmpty.textContent = tasks.length ? '' : selectedFilter === 'all' ? 'No conversations yet. Create a saved task to begin.' : 'No conversations match this filter.';
+      inboxEmpty.textContent = visibleCount ? '' : 'No tasks yet. Tap New task to begin.';
     }
     function render(snapshot) {
       currentSnapshot = snapshot;
-      project.textContent = 'Conversations';
       renderProjectPicker(snapshot);
+      if (newTaskDialog.open && !createScope) prepareCreateScope();
       newTask.disabled = !projectCommandsAvailable() || !snapshotProjectId(snapshot) || !snapshotProjectToken(snapshot);
       renderRows();
+      syncTrashControls();
       board.hidden = !!selectedTask;
       if (selectedTask) syncSelectedTask(snapshot);
     }
@@ -277,12 +299,17 @@ export function buildMobileUiJs(): string {
       title.dataset.taskKey = JSON.stringify([snapshotProjectId(currentSnapshot), taskId(task), taskCreatedAt(task)]);
       title.onclick = () => selectTask(task, true);
       const presentation = task.indicator && PHONE_BADGES[task.indicator];
-      const headingRow = node('span'); headingRow.className = 'conversation-row-heading';
-      const heading = node('span', task.title || 'Untitled task'); heading.className = 'conversation-title'; headingRow.append(heading);
-      if (presentation) { const [label, tone] = presentation; const badge = node('span', label); badge.className = 'badge ' + tone; headingRow.append(badge); }
+      const [label, tone, symbol] = presentation || ['Saved', 'neutral', '○'];
+      const status = node('span', symbol); status.className = 'conversation-status ' + tone;
+      status.setAttribute('aria-hidden', 'true');
+      const content = node('span'); content.className = 'conversation-content';
+      const heading = node('span', task.title || 'Untitled task'); heading.className = 'conversation-title';
       const preview = node('span', task.preview || 'No response yet'); preview.className = 'conversation-preview';
-      title.append(headingRow, preview);
-      title.setAttribute('aria-label', (task.title || 'Untitled task') + (presentation ? ', ' + presentation[0] : ''));
+      const badge = node('span', label); badge.className = 'conversation-status-label ' + tone;
+      content.append(heading, preview, badge);
+      const chevron = node('span', '›'); chevron.className = 'conversation-chevron'; chevron.setAttribute('aria-hidden', 'true');
+      title.append(status, content, chevron);
+      title.setAttribute('aria-label', (task.title || 'Untitled task') + ', ' + label);
       row.append(title); return row;
     }
     function closeStopConfirmation(restoreFocus = false) {
@@ -291,7 +318,7 @@ export function buildMobileUiJs(): string {
       stopConfirm.hidden = true;
       stopTask.setAttribute('aria-expanded', 'false');
       if (stopConfirm.contains(document.activeElement)) {
-        if (restoreFocus && !stopTask.hidden) stopTask.focus();
+        if (restoreFocus && !stopTask.hidden) moreActions.focus();
         else detailTitle.focus();
       }
     }
@@ -307,6 +334,7 @@ export function buildMobileUiJs(): string {
       const blocked = value || mutationInFlight;
       newTask.disabled = blocked || !projectCommandsAvailable() || !snapshotProjectId(currentSnapshot) || !snapshotProjectToken(currentSnapshot);
       projectSelect.disabled = blocked || !availableProjects.length;
+      syncTrashControls();
       if (!value) syncSelectedTask(currentSnapshot);
     }
     async function loadSnapshot(projectId, quiet = false) {
@@ -371,8 +399,8 @@ export function buildMobileUiJs(): string {
     function unresolvedSend() { return pendingOperations.some(item => item.projectId === snapshotProjectId(currentSnapshot) && (item.label === 'Send message' || item.label === 'Send input')); }
     function selectTask(task, pushHistory = false) {
       saveDraft(); closeStopConfirmation(); clearHintThread();
-      const next = { id: taskId(task), taskCreatedAt: taskCreatedAt(task), sessionInstanceId: taskSession(task), launchId: taskLaunch(task), title: task.title || 'Untitled task' };
-      if (pushHistory) { inboxScroll = board.scrollTop; returnRow = JSON.stringify([snapshotProjectId(currentSnapshot), next.id, next.taskCreatedAt]); history.pushState({ companionThread: true }, '', location.pathname + location.search); }
+      const next = { id: taskId(task), taskCreatedAt: taskCreatedAt(task), sessionInstanceId: taskSession(task), launchId: taskLaunch(task), title: task.title || 'Untitled task', historyToken: pushHistory ? id() : null };
+      if (pushHistory) { inboxScroll = board.scrollTop; returnRow = JSON.stringify([snapshotProjectId(currentSnapshot), next.id, next.taskCreatedAt]); history.pushState({ companionThread: true, companionThreadToken:next.historyToken }, '', location.pathname + location.search); }
       selectedTask = next; replacedDraft = false;
       inputText.value = drafts.get(draftKey(next)) || '';
       conversationGeneration = null; conversationPoll++; conversationInFlight = null; conversationForcePending = false; clearTimer('conversation');
@@ -384,7 +412,18 @@ export function buildMobileUiJs(): string {
     function syncSelectedTask(snapshot) {
       if (!selectedTask || !snapshot) return;
       const task = snapshotTasks(snapshot).find(candidate => taskId(candidate) === selectedTask.id && taskCreatedAt(candidate) === selectedTask.taskCreatedAt);
-      if (!task) { closeSelectedTask(); announceOperation('This task is no longer available.'); return; }
+      if (!task) {
+        if (pendingTrash && pendingTrash.projectId === snapshotProjectId(snapshot) &&
+            pendingTrash.projectToken === snapshotProjectToken(snapshot) && pendingTrash.id === selectedTask.id &&
+            pendingTrash.createdAt === selectedTask.taskCreatedAt) {
+          // A missing task cannot remain actionable while its Trash receipt is uncertain.
+          closeSelectedTask(); announceOperation('Task moved or unavailable. Check action status before trying again.', true); return;
+        }
+        closeSelectedTask(); announceOperation('This task is no longer available.'); return;
+      }
+      renderLaunchSummary(task);
+      byId('actions-task-name').textContent = task.title || 'Untitled task';
+      byId('task-model-help').hidden = !taskSession(task);
       const sessionInstanceId = taskSession(task);
       detailTitle.textContent = task.title || 'Untitled task';
       const presentation = task.indicator && PHONE_BADGES[task.indicator];
@@ -402,7 +441,7 @@ export function buildMobileUiJs(): string {
       detailState.dataset.tone = presentation ? presentation[1] : 'neutral';
       if (sessionInstanceId !== selectedTask.sessionInstanceId || taskLaunch(task) !== selectedTask.launchId) {
         saveDraft(); previousDraft = inputText.value; replacedDraft = !!previousDraft;
-        selectedTask = { id: taskId(task), taskCreatedAt: taskCreatedAt(task), sessionInstanceId, launchId: taskLaunch(task), title: task.title || 'Untitled task' };
+        selectedTask = { id: taskId(task), taskCreatedAt: taskCreatedAt(task), sessionInstanceId, launchId: taskLaunch(task), title: task.title || 'Untitled task', historyToken:selectedTask.historyToken };
         inputText.value = drafts.get(draftKey(selectedTask)) || '';
         conversationGeneration = null; conversationPoll++; conversationInFlight = null; conversationForcePending = false; clearTimer('conversation'); conversationMessages.replaceChildren();
         threadNote.textContent = replacedDraft ? '' : 'New session'; retryThread.hidden = true;
@@ -417,12 +456,15 @@ export function buildMobileUiJs(): string {
       threadActions.hidden = reviewDraft.hidden && startTask.hidden;
       if (stopTarget && !sameStopTarget(stopTarget, currentStopTarget())) closeStopConfirmation();
       else if (stopTask.hidden) closeStopConfirmation();
-      const help = replacedDraft ? 'Session changed. Review your draft.' : unresolvedSend() ? 'Check send status.' : !currentProjectAvailable ? 'Project temporarily unavailable. Retrying…' : !commandsAvailable() ? '' : !liveSession ? canStart(task) ? '' : 'Open this task on desktop to reply.' : task.canInput !== true ? 'Open this task on desktop to reply.' : inputText.value && !safeInput(inputText.value) ? 'Use one line of plain text.' : '';
+      const help = replacedDraft ? 'Session changed. Review your draft.' : unresolvedSend() ? 'Check send status.' : !currentProjectAvailable ? 'Project temporarily unavailable. Retrying…' : !commandsAvailable() ? '' : !liveSession ? canStart(task) ? '' : 'Open this task on desktop to reply.' : task.canInput !== true ? 'Open this task on desktop to reply.' : inputText.value && !safeInput(inputText.value) ? 'Use plain text without control characters (up to 4,096 characters).' : '';
       if (composerHelp.textContent !== help) composerHelp.textContent = help;
+      syncTrashControls();
     }
     function closeSelectedTask() {
+      if (taskActions.open) taskActions.close();
       saveDraft(); closeStopConfirmation(); clearHintThread(); selectedTask = null; conversationPoll++; conversationInFlight = null; conversationForcePending = false; clearTimer('conversation'); detail.hidden = true;
       inboxHeader.hidden = false; board.hidden = !currentSnapshot; inputText.value = '';
+      renderLaunchSummary(null); syncTrashControls();
       board.scrollTop = inboxScroll;
       if (returnRow) { const row = Array.from(conversationList.querySelectorAll('button')).find(item => item.dataset.taskKey === returnRow); row?.focus?.({ preventScroll:true }); }
     }
@@ -488,49 +530,87 @@ export function buildMobileUiJs(): string {
         }
       }
     }
-    function operationLabel(kind) { return ({ create: 'Save task', start: 'Start', stop: 'Stop agent', input: 'Send message' })[kind] || 'Request'; }
+    function operationLabel(kind) { return ({ create: 'Save task', start: 'Start', stop: 'Stop agent', input: 'Send message', trash: 'Move to Trash', restore: 'Restore task' })[kind] || 'Request'; }
+    function closeTrashedTask(target) {
+      if (!sameProjectScope(target.epoch, target.projectId, target.projectToken)) return;
+      if (selectedTask) {
+        if (selectedTask.id !== target.id || selectedTask.taskCreatedAt !== target.createdAt ||
+            selectedTask.historyToken !== target.historyToken) return;
+        // Close synchronously: the authoritative snapshot may arrive before async popstate.
+        closeSelectedTask();
+      }
+      if (target.historyToken && history.state?.companionThreadToken === target.historyToken) {
+        pendingThreadBack = target.historyToken;
+        history.back();
+      }
+    }
     async function performAction(kind, task, extra) {
       if (!currentSnapshot || !snapshotProjectId(currentSnapshot) || !snapshotProjectToken(currentSnapshot) || !projectCommandsAvailable() || mutationInFlight) return;
+      const captured = epoch, projectId = snapshotProjectId(currentSnapshot), projectToken = snapshotProjectToken(currentSnapshot);
+      if (kind === 'trash' || kind === 'restore') {
+        if (!currentSnapshot.trashEnabled || !extra || !Number.isSafeInteger(extra.expectedRevision) ||
+            extra.expectedRevision !== currentSnapshot.revision || !taskId(task) || !Number.isSafeInteger(taskCreatedAt(task)) ||
+            pendingOperations.some(item => item.projectId === projectId &&
+              (item.label === operationLabel('trash') || item.label === operationLabel('restore')))) return;
+        if (kind === 'trash') {
+          const current = snapshotTasks(currentSnapshot).find(item => taskId(item) === taskId(task) && taskCreatedAt(item) === taskCreatedAt(task));
+          if (!current || !['in_progress', 'review'].includes(taskColumn(current)) || taskColumn(current) !== taskColumn(task) ||
+              taskSession(current) !== taskSession(task) || taskLaunch(current) !== taskLaunch(task) ||
+              !selectedTask || selectedTask.id !== taskId(task) || selectedTask.taskCreatedAt !== taskCreatedAt(task)) return;
+        }
+      }
       const operationId = id();
-      const entry = { id: operationId, projectId: snapshotProjectId(currentSnapshot), label: operationLabel(kind), at: Date.now() };
+      const entry = { id: operationId, projectId, label: operationLabel(kind), at: Date.now() };
+      if (kind === 'trash') pendingTrash = { epoch:captured, projectId, projectToken, id:taskId(task), createdAt:taskCreatedAt(task), historyToken:selectedTask.historyToken, operationId };
       rememberOperation(entry);
       if (kind === 'input') pendingInputDrafts.set(operationId, { projectId: entry.projectId, task, text: extra.text });
-      const captured = epoch;
       mutationInFlight = true;
       setBusy(true); syncSelectedTask(currentSnapshot); announceOperation(entry.label + '…');
       try {
-        const common = { kind, projectId: snapshotProjectId(currentSnapshot), projectToken: snapshotProjectToken(currentSnapshot), operationId };
+        const common = { kind, projectId, projectToken, operationId };
         const exactTask = { taskId: taskId(task), taskCreatedAt: taskCreatedAt(task) };
         const payload = kind === 'create'
-          ? { ...common, taskId: extra.taskId, taskCreatedAt: extra.taskCreatedAt, expectedRevision: currentSnapshot.revision, title: extra.title || null, prompt: extra.prompt }
+          ? { ...common, ...exactTask, expectedRevision: currentSnapshot.revision, title: task.title || null, prompt: task.prompt, ...(task.launch ? { launch:task.launch } : {}), ...(task.workspace ? { workspace:task.workspace } : {}) }
           : kind === 'start'
             ? { ...common, ...exactTask, expectedRevision: currentSnapshot.revision }
-            : kind === 'stop'
-              ? { ...common, ...exactTask, sessionInstanceId: taskSession(task), launchId: taskLaunch(task) }
-              : { ...common, ...exactTask, sessionInstanceId: taskSession(task), launchId: taskLaunch(task), text: extra.text, intent: 'submit' };
+            : kind === 'trash'
+              ? { ...common, ...exactTask, expectedRevision: extra.expectedRevision, sourceColumnId:task.columnId, sessionInstanceId:taskSession(task), launchId:taskLaunch(task) }
+              : kind === 'restore'
+                ? { ...common, ...exactTask, expectedRevision: extra.expectedRevision }
+                : kind === 'stop'
+                  ? { ...common, ...exactTask, sessionInstanceId: taskSession(task), launchId: taskLaunch(task) }
+                  : { ...common, ...exactTask, sessionInstanceId: taskSession(task), launchId: taskLaunch(task), text: extra.text, intent: 'submit', ...(extra.text.includes('\\n') ? { multiline: true } : {}) };
         const result = await request('/mobile', payload, captured);
-        if (!sameScope(captured)) return;
-        if (!matchesOperationResponse(result.body, 'mutation', common.projectId, common.projectToken, operationId)) throw unexpectedResponse();
+        if (!sameProjectScope(captured, projectId, projectToken)) return;
+        if (!matchesOperationResponse(result.body, 'mutation', projectId, projectToken, operationId)) throw unexpectedResponse();
         const operation = result.body.operation;
         const status = operation.status;
         if (status === 'unknown') { announceOperation(entry.label + ' status unknown. Check status before retrying.', true); return; }
         if (status === 'pending') { announceOperation(entry.label + ' is still pending (operation ' + operationId.slice(0, 8) + '). Its operation ID is retained for a status check.'); return; }
-        if (status === 'failed' || status === 'superseded') { forgetOperation(operationId); announceOperation(entry.label + ' was not completed. Check the task before trying again.'); return; }
+        if (status === 'failed' || status === 'superseded') {
+          forgetOperation(operationId);
+          if (pendingTrash?.operationId === operationId) pendingTrash = null;
+          announceOperation(entry.label + ' was not completed. Check the task before trying again.'); return;
+        }
         if (status !== 'completed' && status !== 'completed_with_warning') throw unexpectedResponse();
         forgetOperation(operationId);
+        if (kind === 'trash' && pendingTrash?.operationId === operationId) { closeTrashedTask(pendingTrash); pendingTrash = null; }
         announceOperation(entry.label + ' accepted.');
+        operationStatus.className = 'operation-confirmed';
         // A confirmed receipt, not the later snapshot, permits clearing this exact draft.
         if (kind === 'input' && selectedTask && draftKey(selectedTask) === draftKey(task) && inputText.value === extra.text) { inputText.value = ''; saveDraft(); }
-        await loadSnapshot(snapshotProjectId(currentSnapshot), true);
+        const refreshed = await loadSnapshot(common.projectId, true);
         if (selectedTask) scheduleConversation(0);
-        return 'completed';
+        return { status, refreshed };
       } catch (error) {
         if (error && error.stale) {
           if (error.notSent) forgetOperation(operationId);
+          if (pendingTrash?.operationId === operationId && error.notSent) pendingTrash = null;
           return;
         }
         if (error && error.notSent) {
           forgetOperation(operationId);
+          if (pendingTrash?.operationId === operationId) pendingTrash = null;
           announceOperation(entry.label + ' was not sent. You can try again.', false);
           if (pairingEnded(error)) endPairing();
           return;
@@ -545,27 +625,60 @@ export function buildMobileUiJs(): string {
       }
     }
     function safeInput(value) {
-      if (!value || !value.trim() || value.length > 4096 || /[\\p{Cc}\\p{Cf}]/u.test(value)) return null;
+      if (!value || !value.trim() || value.length > 4096 || /[\\p{Cc}\\p{Cf}]/u.test(value.replaceAll('\\n', ''))) return null;
       return value;
     }
     async function sendSessionInput(event) {
       event.preventDefault();
       const target = selectedTask;
       const content = safeInput(inputText.value);
-      if (!target || !target.sessionInstanceId || !content) { announceOperation('Enter one line of plain text to send. Newlines and control sequences are not supported.'); return; }
+      if (!target || !target.sessionInstanceId || !content) { announceOperation('Enter plain text without control characters to send.'); return; }
       if (unresolvedSend()) { announceOperation('Check the earlier send status.', true); return; }
       await performAction('input', target, { text: content });
       if (selectedTask === target) syncSelectedTask(currentSnapshot);
     }
     async function createTask(event) {
       event.preventDefault();
+      if (mutationInFlight) return;
+      const feedback = byId('create-status');
+      if (!projectCommandsAvailable() || !currentSnapshot) { feedback.textContent = 'Waiting for the project to reconnect.'; return; }
+      if (pendingOperations.some(item => item.projectId === snapshotProjectId(currentSnapshot) && item.label === operationLabel('create'))) {
+        feedback.textContent = 'Check the previous save on desktop before creating another task.'; return;
+      }
+      const startNow = event.submitter === byId('create-task');
       const form = new FormData(newTaskForm);
       const title = String(form.get('title') || '').trim();
       const prompt = String(form.get('prompt') || '').trim();
-      if (!title || !prompt || !currentSnapshot) return;
-      const taskCreatedAt = Date.now();
-      const operation = await performAction('create', { taskId: null, taskCreatedAt, title, sessionInstanceId: null }, { taskId: id(), taskCreatedAt, title, prompt });
-      if (operation === 'completed') { newTaskDialog.close(); newTaskForm.reset(); }
+      if (!title || !prompt) { feedback.textContent = 'Enter a title and instructions.'; return; }
+      if (createScope && (!sameProjectScope(createScope.epoch, createScope.id, createScope.token) || createProject.value !== createScope.id)) {
+        feedback.textContent = 'Project changed. Close and reopen New task to review the settings.'; return;
+      }
+      const workspace = readWorkspaceChoice();
+      if (workspace === null) { feedback.textContent = 'Check the project and workspace before saving.'; return; }
+      const launch = readLaunchChoice();
+      if (launch === null) { feedback.textContent = 'Choose an available agent, model and thinking level before saving.'; return; }
+      const captured = epoch;
+      const projectId = snapshotProjectId(currentSnapshot), token = snapshotProjectToken(currentSnapshot);
+      const revision = currentSnapshot.revision;
+      const created = { taskId:id(), taskCreatedAt:Date.now(), title, prompt, ...(launch ? { launch } : {}), ...(workspace ? { workspace } : {}) };
+      const controls = ['create-task','save-task','cancel-new-task','new-task-name','new-task-prompt','new-task-project'].map(byId);
+      feedback.textContent = 'Saving…';
+      for (const control of controls) control.disabled = true;
+      let receipt;
+      try { receipt = await performAction('create', created); }
+      finally { for (const control of controls) control.disabled = false; }
+      if (!sameScope(captured) || !receipt) { feedback.textContent = 'Save not confirmed. Check the task on desktop before trying again.'; return; }
+      newTaskDialog.close(); newTaskForm.reset(); resetLaunchOptions(); feedback.textContent = '';
+      if (!startNow) return;
+      // A later status reconciliation must never trigger Start. Even an intervening edit
+      // to the same card could change the instructions, so require the exact next revision.
+      const task = snapshotTasks(currentSnapshot).find(item => taskId(item) === created.taskId && taskCreatedAt(item) === created.taskCreatedAt);
+      if (receipt.status !== 'completed' || !receipt.refreshed || !pageVisible || !projectCommandsAvailable() ||
+          !sameProjectScope(captured, projectId, token) ||
+          currentSnapshot.revision !== revision + 1 || !canStart(task)) {
+        announceOperation('Task saved. Start was not sent. Check the task before starting it.'); return;
+      }
+      await performAction('start', task);
     }
     async function reconcileOperations() {
       const projectId = snapshotProjectId(currentSnapshot);
@@ -575,7 +688,7 @@ export function buildMobileUiJs(): string {
         const captured = epoch;
         try {
           const result = await request('/mobile', { kind: 'operation', projectId, projectToken, operationId: item.id }, captured);
-          if (!sameScope(captured)) return;
+          if (!sameProjectScope(captured, projectId, projectToken)) return;
           if (!matchesOperationResponse(result.body, 'operation', projectId, projectToken, item.id)) throw unexpectedResponse();
           const status = result.body.operation.status;
           const inputDraft = pendingInputDrafts.get(item.id);
@@ -584,8 +697,13 @@ export function buildMobileUiJs(): string {
               selectedTask.taskCreatedAt === inputDraft.task.taskCreatedAt &&
               selectedTask.sessionInstanceId === inputDraft.task.sessionInstanceId && selectedTask.launchId === inputDraft.task.launchId &&
               inputText.value === inputDraft.text) { inputText.value = ''; saveDraft(); }
-          if (status === 'completed' || status === 'completed_with_warning' || status === 'failed' || status === 'superseded') forgetOperation(item.id);
-          else announceOperation(item.label + ' status unknown. Check status before retrying.', true);
+          if (status === 'completed' || status === 'completed_with_warning' || status === 'failed' || status === 'superseded') {
+            forgetOperation(item.id);
+            if (pendingTrash?.operationId === item.id) {
+              if (status === 'completed' || status === 'completed_with_warning') closeTrashedTask(pendingTrash);
+              pendingTrash = null;
+            }
+          } else announceOperation(item.label + ' status unknown. Check status before retrying.', true);
         } catch (error) {
           if (!(error && error.stale)) announceOperation(item.label + ' status unknown. Check status before retrying.', true);
           if (pairingEnded(error)) { endPairing(); return; }
@@ -594,11 +712,19 @@ export function buildMobileUiJs(): string {
       if (!pendingOperations.some(item => item.projectId === projectId) && operationStatus.className === 'operation-unknown') announceOperation('');
       syncSelectedTask(currentSnapshot);
     }
-    async function switchProject() {
-      if (!projectSelect.value || projectSelect.value === snapshotProjectId(currentSnapshot)) return;
-      const target = availableProjects.find(entry => entry.id === projectSelect.value);
+    function prepareCreateScope() {
+      createScope = { epoch, id:snapshotProjectId(currentSnapshot), token:snapshotProjectToken(currentSnapshot) };
+      createProject.value = createScope.id;
+      byId('create-status').textContent = '';
+      openLaunchOptions();
+    }
+    async function switchProject(picker) {
+      if (mutationInFlight || !picker.value || picker.value === snapshotProjectId(currentSnapshot)) return;
+      const target = availableProjects.find(entry => entry.id === picker.value);
       if (!target) return;
-      epoch++; abortOutstanding(); clearHintCycle(); closeSelectedTask(); pendingInputDrafts.clear(); currentProject = target; currentProjectAvailable = false; clearBoard(); announceOperation('Switching projects…');
+      createScope = null;
+      if (newTaskDialog.open) byId('create-status').textContent = 'Loading project…';
+      epoch++; abortOutstanding(); clearHintCycle(); closeSelectedTask(); pendingInputDrafts.clear(); pendingTrash = null; resetLaunchOptions(); resetTrashView(); currentProject = target; currentProjectAvailable = false; clearBoard(); announceOperation('Switching projects…');
       if (await loadSnapshot(target.id)) await reconcileOperations();
     }
     function disconnected(message, state = 'ended') {
@@ -606,7 +732,8 @@ export function buildMobileUiJs(): string {
       conversationInFlight = null; conversationForcePending = false; conversationPoll++; reconcileOnResume = false;
       pushEnabled = false; clearHintCycle(); clearHintThread();
       clearTimer('refresh'); clearTimer('conversation'); clearTimer('reconnect'); closeStopConfirmation();
-      if (state === 'ended') { currentProjectAvailable = false; drafts.clear(); previousDraft = ''; inputText.value = ''; newTaskForm.reset(); if (newTaskDialog.open) newTaskDialog.close(); selectedTask = null; conversationMessages.replaceChildren(); detail.hidden = true; currentSnapshot = null; board.hidden = true; availableProjects = []; clearBoard(); }
+      if (taskActions.open) taskActions.close();
+      if (state === 'ended') { currentProjectAvailable = false; drafts.clear(); previousDraft = ''; inputText.value = ''; newTaskForm.reset(); resetLaunchOptions(); resetTrashView(); pendingTrash = null; if (newTaskDialog.open) newTaskDialog.close(); selectedTask = null; conversationMessages.replaceChildren(); detail.hidden = true; currentSnapshot = null; board.hidden = true; availableProjects = []; clearBoard(); }
       else { saveDraft(); announceConnection(message, state); if (state === 'reconnecting') scheduleReadRecovery(); syncSelectedTask(currentSnapshot); return; }
       announceConnection(message, state);
       warnPending('Pairing ended. Scan a new code.');
@@ -644,6 +771,7 @@ export function buildMobileUiJs(): string {
       currentProjectAvailable = false;
       if (currentProject) return true;
       closeSelectedTask(); clearBoard(); board.hidden = false;
+      projectSelect.replaceChildren(node('option', 'No projects available'));
       inboxEmpty.textContent = 'No projects yet. Add one on desktop.';
       return false;
     }
@@ -773,13 +901,16 @@ export function buildMobileUiJs(): string {
     }
     function connected() { reconnectAttempt = 0; void bootstrap(); }
     retryConnection.onclick = () => { if (active() && pageVisible) { reconnectAttempt = 0; void bootstrap(); } };
-    projectSelect.onchange = switchProject;
-    newTask.onclick = () => newTaskDialog.showModal();
+    projectSelect.onchange = () => switchProject(projectSelect);
+    createProject.onchange = () => switchProject(createProject);
+    newTask.onclick = () => { prepareCreateScope(); newTaskDialog.showModal(); };
+    moreActions.onclick = () => { if (selectedTask && !taskActions.open) taskActions.showModal(); };
+    byId('close-task-actions').onclick = () => taskActions.close();
+    newTaskDialog.oncancel = event => { if (mutationInFlight) event.preventDefault(); };
     cancelNewTask.onclick = () => newTaskDialog.close();
     newTaskForm.onsubmit = createTask;
     inputForm.onsubmit = sendSessionInput;
     inputText.oninput = () => { saveDraft(); syncSelectedTask(currentSnapshot); };
-    inputText.onkeydown = event => { if (event.key === 'Enter') { event.preventDefault(); announceOperation('Messages must be one line. Tap Send to submit.'); } };
     threadScroller.onscroll = () => { if (atEnd(threadScroller)) jumpLatest.hidden = true; };
     jumpLatest.onclick = () => { threadScroller.scrollTop = threadScroller.scrollHeight; jumpLatest.hidden = true; };
     document.addEventListener('pointerdown', event => {
@@ -789,11 +920,11 @@ export function buildMobileUiJs(): string {
     retryThread.onclick = () => { retryThread.hidden = true; void pollConversation(); };
     reviewDraft.onclick = () => { if (!replacedDraft) return; replacedDraft = false; inputText.value = previousDraft; saveDraft(); previousDraft = ''; syncSelectedTask(currentSnapshot); inputText.focus?.(); };
     startTask.onclick = () => { const task = selectedTask && snapshotTasks(currentSnapshot).find(item => taskId(item) === selectedTask.id); if (task) void performAction('start', task); };
-    for (const filter of Array.from(byId('inbox-filters').querySelectorAll('button'))) filter.onclick = () => { selectedFilter = filter.dataset.filter; for (const button of byId('inbox-filters').querySelectorAll('button')) button.setAttribute('aria-pressed', String(button === filter)); renderRows(); };
     stopTask.onclick = () => {
       if (stopTask.disabled) return;
       stopTarget = currentStopTarget();
       if (!stopTarget) { closeStopConfirmation(true); return; }
+      if (taskActions.open) taskActions.close();
       stopConfirm.hidden = false;
       stopTask.setAttribute('aria-expanded', 'true');
       cancelStop.focus();
@@ -806,7 +937,10 @@ export function buildMobileUiJs(): string {
       if (allowed) void performAction('stop', target.task);
     };
     closeTask.onclick = () => { if (history.state && history.state.companionThread) history.back(); else closeSelectedTask(); };
-    window.addEventListener('popstate', () => { if (selectedTask) closeSelectedTask(); });
+    window.addEventListener('popstate', () => {
+      if (pendingThreadBack !== null) { pendingThreadBack = null; return; }
+      if (selectedTask) closeSelectedTask();
+    });
     async function restoreSafeReads() {
       pageVisible = !document.hidden;
       if (!pageVisible || !active()) return;

@@ -9,6 +9,8 @@
     "noUncheckedIndexedAccess": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
+    "incremental": true,
+    "tsBuildInfoFile": "../.cache/web-ui.tsbuildinfo",
     "resolveJsonModule": true,
     "paths": {
       "@/*": ["./src/*"],

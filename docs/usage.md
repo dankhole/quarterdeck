@@ -160,11 +160,11 @@ Enable **Settings → All projects → Git branches → Group branches by folder
 
 ## Everyday Workflow
 
-Quarterdeck opens to the current project’s **Board** with **Activity** beside it. Selecting **Board** opens **Projects**, even when the Board is already visible. Activity shows agent sessions across projects. Both sections start expanded and remember your choices. Pins come first. **In progress** shows the newest tasks first. **Review** groups tasks by priority: needs input, failed, unread results, then viewed results. Within each group the most recent activity comes first. Tasks in Trash and tasks saved without starting stay on their project’s Board. The project name on each card tells you where it lives.
+Quarterdeck opens to the current project’s **Board** with **Activity** beside it. Selecting **Board** opens **Projects**, even when the Board is already visible. Activity shows agent sessions across projects. Both sections start expanded and remember your choices. Pins come first. **In progress** shows the newest tasks first. **Review** groups tasks by priority: needs input, failed, unread results, then viewed results. Within each group the most recent activity comes first. Tasks in Trash stay on their project’s Board. The project name on each card tells you where it lives.
 
 Use the project name at the top of an open side panel to search for and switch projects. Selecting a project there or in **Projects** opens its **Board**, even if it’s already the current project. **Activity** still lists tasks across projects.
 
-**Create task** defaults to that workspace. To send a task elsewhere, choose **Project** in the New task dialog. Your prompt and attachments stay in place, and the branch, worktree and model options follow the destination. **Create** saves to that project’s Board under **Review**, not Activity. **Start task** runs it there without switching your workspace. When starting in another project, the dialog can close as soon as the runtime accepts the task, while preparation continues. **Start and open** takes you to the new terminal. If preparation takes a moment, Activity shows the accepted task as **Starting…** until its session is available or startup fails. This does not mean the agent is already working. With **Create more** on, the dialog stays open on the chosen project instead.
+**Create task** defaults to that workspace. To send a task elsewhere, choose **Project** in the New task dialog. Your prompt and attachments stay in place, and the branch, worktree and model options follow the destination. **Start task** runs it there without switching your workspace. When starting in another project, the dialog can close as soon as the runtime accepts the task, while preparation continues. **Start and open** takes you to the new terminal. If preparation takes a moment, Activity shows the accepted task as **Starting…** until its session is available or startup fails. This does not mean the agent is already working. With **Create more** on, the dialog stays open on the chosen project instead.
 
 To rename a task on the Board or in either task sidebar, choose the text-cursor icon (**Rename task**). Press **Enter** to save or **Escape** to cancel. In **Activity**, Rename, Pin and Move to Trash act on the task’s own project without switching projects. Restore trashed tasks from that project’s Board. The pencil edits a saved prompt instead. Task cards follow their status automatically. Hover over a card or focus it with the keyboard to reveal **Pin to top**. A filled pin stays visible on pinned tasks. In Trash, pinning protects a task from permanent deletion.
 
@@ -182,21 +182,21 @@ Press **Cmd+Shift+J** on macOS or **Ctrl+Shift+J** on Windows to jump to the lon
 
    Folder projects keep task agents and the file browser, but disable Git controls and new isolated worktrees. New tasks run directly in the folder. Conversion preserves existing files, Git history, and task workspaces; it does not delete `.git` or restrict Git commands an agent runs itself. Choose **Enable Git** from the same menu to switch back.
 
-2. Create task cards.
+2. Write a task prompt.
 
-   Add cards manually or paste prompts into the sidebar. You can split a list into multiple cards. Saving puts them in Review without starting an agent. Open any Review card to view its task. Use **Edit prompt** to update the saved prompt and attachments, or choose **Start** when you’re ready. Click an attachment to preview it. Escape closes the preview; the × next to its filename removes it. **Save & Start** launches the accepted edit. Closing the editor with **Cancel** or Escape discards the draft.
+   Open **Create task**, enter a prompt, and choose an agent. Nothing is added to the Board until you choose **Start task** or **Start and open**. Click an attachment to preview it. Escape closes the preview; the × next to its filename removes it. Closing the editor with **Cancel** or Escape discards the draft.
 
    In **Settings → Project: _name_ → Task creation**, choose **Default task workspace**: **Shared project checkout** or **Isolated worktree**, then **Save changes**. Git projects start with isolated worktrees selected. This seeds new tasks only; override **Use isolated worktree** on an individual task without changing the project default. Existing tasks are unchanged, and folder projects always run directly in their folder. Without isolation, concurrent tasks share the main checkout and may cause file conflicts.
 
 3. Start agents.
 
-   Starting a card launches the configured agent. New Git-project tasks use isolated worktrees by default: Quarterdeck copies ignored files selected by `.worktreeinclude`, runs the project’s optional setup script, and injects worktree context. Configure **Worktree setup script** in project Settings to install task-local dependencies automatically. Tasks using the project folder directly skip that preparation. See [worktree setup](./worktree-setup.md) for include patterns, script behavior, and failure recovery.
+   Starting launches the configured agent. If startup fails after the task was created, open it in **Review** to retry. Use **Edit prompt** to update the existing task’s prompt and attachments, or **Save & Start** to launch with the edit. New Git-project tasks use isolated worktrees by default: Quarterdeck copies ignored files selected by `.worktreeinclude`, runs the project’s optional setup script, and injects worktree context. Configure **Worktree setup script** in project Settings to install task-local dependencies automatically. Tasks using the project folder directly skip that preparation. See [worktree setup](./worktree-setup.md) for include patterns, script behavior, and failure recovery.
 
 4. Monitor progress.
 
    Cards show task state, latest agent activity, review readiness, permission/input needs, and Git change indicators. Opening a card shows the saved prompt or its agent terminal. **Resume chat** continues an existing session without sending the original prompt again.
 
-   In **Tasks**, hover over a card or focus it with the keyboard. Use **Start task** for a saved prompt or **Restart session** for an existing chat. **Force restart session** interrupts the current run before reopening the chat. Failed tasks keep their retry arrow visible even when you move away.
+   In **Tasks**, hover over a card or focus it with the keyboard. Use **Start task** to retry a task that never launched or **Restart session** for an existing chat. **Force restart session** interrupts the current run before reopening the chat. Failed tasks keep their retry arrow visible even when you move away.
 
    The Board saves up to 800 characters of each new completed reply for previews, with a total budget of 2,000 characters per task. Narrow cards show fewer lines. Older previews stay as saved. Restart existing Pi sessions after upgrading to use the longer previews.
 
@@ -236,7 +236,7 @@ Press **Cmd+Shift+J** on macOS or **Ctrl+Shift+J** on Windows to jump to the lon
 
    If an unfinished Git operation or a worktree verification failure prevents safe detachment, Trash preserves the checkout and reports a warning. Its branch can remain occupied until the issue is resolved or the task is permanently deleted. Existing Trash worktrees are not automatically detached during an upgrade.
 
-Existing saved tasks appear in the same Review list after upgrading; there’s nothing to move or recreate. To roll back to an older version, restore a backup from before the upgrade rather than reuse upgraded task state.
+The option to create a task without starting it is gone. Tasks previously created that way stay in Review and can still be started, edited, or trashed. No migration is needed. To roll back to an older version, restore a backup from before the upgrade rather than reuse upgraded task state.
 
 ## Task terminals, commands, and previews
 

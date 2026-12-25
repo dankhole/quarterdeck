@@ -47,21 +47,22 @@ export const mobileMessageRendererCss = `
 .mobile-message-inline-code {
 	padding: .08em .28em;
 	border-radius: .25rem;
-	background: var(--color-surface-2, #2D3339);
+	background: #293743;
+	color: var(--phone-text, #eaf0f5);
 	font: .9em/1.45 ui-monospace, SFMono-Regular, Consolas, monospace;
 }
 
 .mobile-message-link {
-	color: var(--color-status-blue, #4C9AFF);
+	color: var(--phone-accent, #a8f0cf);
 	text-decoration-thickness: .08em;
-	text-underline-offset: .14em;
+	text-underline-offset: .18em;
 }
 
 .mobile-message-code-block {
 	overflow: hidden;
-	border: 1px solid var(--color-border-bright, #444C56);
-	border-radius: var(--radius-sm, 4px);
-	background: #11161A;
+	border: 1px solid var(--phone-line, #34414e);
+	border-radius: 13px;
+	background: #111923;
 }
 
 .mobile-message-code-toolbar {
@@ -69,20 +70,20 @@ export const mobileMessageRendererCss = `
 	align-items: center;
 	justify-content: space-between;
 	gap: .5rem;
-	min-height: 2.4rem;
-	padding: .35rem .5rem .35rem .7rem;
-	border-bottom: 1px solid var(--color-border-bright, #444C56);
-	color: var(--color-text-secondary, #8B949E);
-	font-size: .78rem;
+	min-height: 44px;
+	padding: 4px 7px 4px 13px;
+	border-bottom: 1px solid var(--phone-line, #34414e);
+	color: var(--phone-muted, #a8b5c2);
+	font-size: 12px;
 }
 
 .mobile-message-copy {
-	min-height: 2rem;
-	padding: .2rem .5rem;
-	border: 1px solid var(--color-border-bright, #444C56);
-	border-radius: var(--radius-sm, 4px);
-	color: inherit;
-	background: var(--color-surface-2, #2D3339);
+	min-height: 44px;
+	padding: 6px 12px;
+	border: 1px solid var(--phone-line, #34414e);
+	border-radius: 9px;
+	color: var(--phone-accent, #a8f0cf);
+	background: #263440;
 	font: inherit;
 	cursor: pointer;
 }
@@ -91,8 +92,9 @@ export const mobileMessageRendererCss = `
 	max-width: 100%;
 	margin: 0;
 	overflow: auto;
-	padding: .75rem;
+	padding: 13px;
 	tab-size: 2;
+	color: var(--phone-text, #eaf0f5);
 }
 
 .mobile-message-code-block code {

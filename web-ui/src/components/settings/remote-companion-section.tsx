@@ -42,7 +42,7 @@ function CompanionSettings({ projectId }: ProjectScope) {
 	const useRelay = status?.enabled ? relayEnabled : status?.relayAvailable === true && !advanced;
 	const relayOffline = useRelay && !online;
 	const epoch = useRef(0);
-	// Serve invitations and pending actions remain scoped to the selection. Relay ones survive navigation.
+	// Private-proxy invitations and pending actions remain scoped to the selection. Relay ones survive navigation.
 	const previousProject = useRef(projectId);
 	useLayoutEffect(() => {
 		if (previousProject.current !== projectId && !useRelay) {
@@ -190,32 +190,30 @@ function CompanionSettings({ projectId }: ProjectScope) {
 					)}
 				</div>
 				{useRelay ? (
-					<p className="text-text-secondary">All projects · Chats and controls</p>
+					<p className="text-text-secondary">All projects · Tasks and controls</p>
 				) : (
 					status && (
 						<p className="text-text-secondary">
-							Selected project ·{" "}
-							<a
-								href="https://tailscale.com/kb/1312/serve"
-								target="_blank"
-								rel="noreferrer noopener"
-								className="text-accent underline"
-							>
-								Tailscale Serve
-							</a>{" "}
-							→ <code>127.0.0.1:{status?.port ?? (port || "43921")}</code>
+							Selected project · Private HTTPS proxy → <code>127.0.0.1:{status?.port ?? (port || "43921")}</code>
 						</p>
 					)
 				)}
 			</section>
+			{useRelay && (
+				<p className="text-text-secondary">
+					A paired phone can read prompts and replies for all saved projects, control agents, move tasks to Trash,
+					and restore tasks (which may resume an agent). It can choose an agent, model, and thinking level for new
+					tasks.
+				</p>
+			)}
 			{relayOffline && <p role="status">Computer is offline. Reconnect to pair a phone.</p>}
-			{!projectId && !useRelay && <p>Select a saved project to use Tailscale Serve.</p>}
+			{!projectId && !useRelay && <p>Select a saved project to use a private HTTPS proxy.</p>}
 			{isError && <p role="alert">Could not read companion status.</p>}
 			{status && (
 				<>
 					<p role="status">
 						{status.enabled
-							? `${relayEnabled ? "Relay enabled" : "Tailscale Serve enabled"}. ${status.paired ? "Phone paired." : "Ready to pair."}`
+							? `${relayEnabled ? "Relay enabled" : "Private HTTPS proxy enabled"}. ${status.paired ? "Phone paired." : "Ready to pair."}`
 							: "Mobile access is off."}
 					</p>
 					{useRelay ? null : status.enabled ? (
@@ -225,11 +223,11 @@ function CompanionSettings({ projectId }: ProjectScope) {
 					) : (
 						<>
 							<label className="block">
-								Tailscale Serve HTTPS URL
+								Private HTTPS proxy URL
 								<input
 									className={fieldClass}
 									type="url"
-									placeholder="https://your-pc.your-tailnet.ts.net"
+									placeholder="https://companion.example.test"
 									value={origin}
 									disabled={locked || !projectId}
 									onChange={(e) => setOrigin(e.target.value)}
@@ -278,7 +276,7 @@ function CompanionSettings({ projectId }: ProjectScope) {
 					))}
 				{status && !status.enabled && status.relayAvailable && (
 					<Button disabled={locked} onClick={() => setAdvanced(!advanced)}>
-						{advanced ? "Use relay pairing" : "Advanced: use Tailscale Serve"}
+						{advanced ? "Use relay pairing" : "Advanced: use private HTTPS proxy"}
 					</Button>
 				)}
 				<Button

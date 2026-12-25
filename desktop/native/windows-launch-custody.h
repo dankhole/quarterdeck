@@ -5,6 +5,7 @@ typedef struct {
     HANDLE job;
     HANDLE marker;
     HANDLE watcher;
+    HANDLE drained;
 } QuarterdeckLaunchCustody;
 
 typedef enum {
@@ -19,6 +20,6 @@ int quarterdeck_safe_ancestors(const wchar_t *path, int protected_parent);
 /* Emits a bounded PID-only snapshot; never evidence of admission or drain. */
 void quarterdeck_report_launch_blockers(const wchar_t *lock);
 QuarterdeckLaunchDrain quarterdeck_launches_drained(const wchar_t *lock);
-int quarterdeck_watch_launch(const wchar_t *launcher, const wchar_t *job, const wchar_t *marker);
+int quarterdeck_watch_launch(const wchar_t *launcher, const wchar_t *job, const wchar_t *marker, const wchar_t *drained);
 int quarterdeck_begin_launch(const wchar_t *lock, QuarterdeckLaunchCustody *custody);
 int quarterdeck_end_launch(QuarterdeckLaunchCustody *custody);

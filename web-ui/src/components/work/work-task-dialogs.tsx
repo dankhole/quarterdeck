@@ -188,11 +188,7 @@ export function WorkStartTaskDialog({
 				...draft,
 				projectId: confirmedId,
 				// The runtime owns preparing remote refs. Keep its exact base ref in the prefill.
-				openEditor:
-					draft.openEditor ||
-					!routedId ||
-					requireFallback ||
-					(draft.containsUntrustedContent !== false && draft.startAgent),
+				openEditor: draft.openEditor || !routedId || requireFallback || draft.containsUntrustedContent !== false,
 			}}
 			project={project.data}
 			paused={paused}
@@ -245,7 +241,7 @@ function WorkTaskEditor({
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(() =>
 		getWorkTaskAttempt(draft.itemId)
-			? "A previous task save has not been confirmed. Retry the same save to finish it without creating another task."
+			? "The previous task creation could not be confirmed. Retry to finish the same handoff without creating a duplicate."
 			: null,
 	);
 	const [forceEditor, setForceEditor] = useState(false);
@@ -277,21 +273,21 @@ function WorkTaskEditor({
 		void startWorkTaskAttempt(pending, keepOpen, handoff)
 			.then((result) => {
 				onCreated(result);
-				if (!keepOpen || result.warnings.length > 0) onClose();
+				if (!keepOpen || result.warning) onClose();
 				else {
 					setPrompt("");
 					setImages([]);
 				}
 			})
 			.catch((cause: unknown) => {
-				setError(cause instanceof Error ? cause.message : "Could not confirm the task save.");
+				setError(cause instanceof Error ? cause.message : "Could not confirm task creation.");
 			})
 			.finally(() => {
 				inFlight.current = false;
 				setBusy(false);
 			});
 	};
-	const submit = (start: boolean, prompts: string[], keepOpen = false, sourceContentReviewed = false) => {
+	const submit = (keepOpen = false, sourceContentReviewed = false) => {
 		if (pausedRef.current || inFlight.current || getWorkTaskAttempt(draft.itemId)) return;
 		if (requireExplicitBaseRef && !branchRef) return;
 		try {
@@ -303,7 +299,6 @@ function WorkTaskEditor({
 						baseRef: branchRef || null,
 						branch: createBranch ? branchName : null,
 						useWorktree,
-						startAgent: start,
 						agent:
 							agentId === "claude" || agentId === "codex" || agentId === "pi"
 								? { agentId, claudeOptions, codexOptions, piOptions }
@@ -312,7 +307,6 @@ function WorkTaskEditor({
 					agentId,
 					defaultBranchRef: requireExplicitBaseRef ? "" : defaultTaskBranchRef,
 					images,
-					prompts,
 					sourceContentReviewed,
 				},
 				state,
@@ -325,10 +319,10 @@ function WorkTaskEditor({
 	useEffect(() => {
 		if (draft.openEditor || attempted.current || forceEditor || error) return;
 		attempted.current = true;
-		// A pause that interrupts a template's automatic save turns it into a draft.
+		// A pause that interrupts a template's automatic start turns it into a draft.
 		// Resuming must not submit or launch it without a fresh user action.
 		if (paused) setForceEditor(true);
-		else submit(draft.startAgent, [prompt]);
+		else submit();
 	});
 	// Keep the task editor mounted behind errors so draft text and local inputs survive.
 	return (
@@ -351,17 +345,9 @@ function WorkTaskEditor({
 				onCodexOptionsChange={setCodexOptions}
 				piOptions={piOptions}
 				onPiOptionsChange={setPiOptions}
-				onCreate={(options) => {
-					submit(false, [prompt], options?.keepDialogOpen);
-					return null;
-				}}
 				onCreateAndStart={(options) => {
-					submit(true, [prompt], options?.keepDialogOpen, true);
+					submit(options?.keepDialogOpen, true);
 					return null;
-				}}
-				onCreateMultiple={(prompts, options) => {
-					submit(false, prompts, options?.keepDialogOpen);
-					return [];
 				}}
 				folderOnly={folderOnly}
 				useWorktree={useWorktree}
@@ -392,7 +378,7 @@ function WorkTaskEditor({
 					<DialogHeader title={error ? "Task could not be confirmed" : "Creating task"} />
 					<DialogBody>
 						<p className="text-sm text-text-secondary">
-							{error ?? "Saving the task and linking it to the work item."}
+							{error ?? "Creating the task, linking it to the work item, and starting the agent."}
 						</p>
 					</DialogBody>
 					{error && (
@@ -411,15 +397,14 @@ function WorkTaskEditor({
 									}
 								}}
 							>
-								{getWorkTaskAttempt(draft.itemId) ? "Retry same task save" : "Return to draft"}
+								{getWorkTaskAttempt(draft.itemId) ? "Retry task handoff" : "Return to draft"}
 							</Button>
 						</DialogFooter>
 					)}
 				</Dialog>
 			)}
 			{paused && (
-				// Leave the editor mounted and open behind this modal. Closing it would
-				// reset its split-task drafts; the submit guard also fences editor hotkeys.
+				// Leave the editor open behind this modal; the submit guard also fences editor hotkeys.
 				<Dialog open onOpenChange={() => {}}>
 					<DialogHeader title="Work profile paused" />
 					<DialogBody>

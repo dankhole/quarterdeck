@@ -13,7 +13,7 @@ function caller() {
 }
 
 describe("companion management admission", () => {
-	it("accepts a desktop-wide relay enable with no selected project or Serve placeholders", async () => {
+	it("accepts a desktop-wide relay enable with no selected project or private-proxy placeholders", async () => {
 		const { runtime, enable } = caller();
 		const input = { transport: "relay" as const, generation: "observed" };
 		expect(await runtime.companionEnable(input)).toEqual(input);
@@ -39,9 +39,14 @@ describe("companion management admission", () => {
 		expect(enable).not.toHaveBeenCalled();
 	});
 
-	it("keeps Serve bound to a saved project and valid HTTPS listener port", async () => {
+	it("keeps private-proxy access bound to a saved project and valid HTTPS listener port", async () => {
 		const { runtime, enable } = caller();
-		const input = { generation: "observed", origin: "https://pc.example.ts.net", port: 43921, projectId: "atlas" };
+		const input = {
+			generation: "observed",
+			origin: "https://companion.example.test",
+			port: 43921,
+			projectId: "atlas",
+		};
 		expect(await runtime.companionEnable(input)).toEqual(input);
 		expect(enable).toHaveBeenCalledExactlyOnceWith(input);
 		await expect(runtime.companionEnable({ ...input, projectId: "" })).rejects.toMatchObject({ code: "BAD_REQUEST" });

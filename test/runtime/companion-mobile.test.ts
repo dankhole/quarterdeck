@@ -8,6 +8,7 @@ class NodeStub {
 	hidden = false;
 	disabled = false;
 	selected = false;
+	open = false;
 	value = "";
 	children: NodeStub[] = [];
 	dataset: Record<string, string> = {};
@@ -16,10 +17,16 @@ class NodeStub {
 	scrollHeight = 400;
 	clientHeight = 200;
 	onclick: (() => unknown) | null = null;
+	onclose: (() => unknown) | null = null;
 	onchange: (() => unknown) | null = null;
 	oninput: (() => unknown) | null = null;
-	onsubmit: ((event: { preventDefault(): void }) => unknown) | null = null;
+	onkeydown: ((event: { key: string; preventDefault(): void }) => unknown) | null = null;
+	onsubmit: ((event: { preventDefault(): void; submitter?: NodeStub }) => unknown) | null = null;
+	private listeners = new Map<string, Array<() => void>>();
 	constructor(readonly tag = "") {}
+	addEventListener(name: string, callback: () => void) {
+		this.listeners.set(name, [...(this.listeners.get(name) ?? []), callback]);
+	}
 	get textContent(): string {
 		return this.valueText + this.children.map((child) => child.textContent).join("");
 	}
@@ -34,6 +41,9 @@ class NodeStub {
 		this.valueText = "";
 		this.children = [];
 		this.append(...nodes);
+	}
+	querySelector(selector: string): NodeStub | null {
+		return this.querySelectorAll(selector)[0] ?? null;
 	}
 	querySelectorAll(selector: string): NodeStub[] {
 		return this.children.flatMap((child) =>
@@ -53,8 +63,14 @@ class NodeStub {
 		if (name.startsWith("data-")) this.dataset[name.slice(5)] = value;
 	}
 	focus = vi.fn();
-	showModal = vi.fn();
-	close = vi.fn();
+	showModal = vi.fn(() => {
+		this.open = true;
+	});
+	close = vi.fn(() => {
+		this.open = false;
+		this.onclose?.();
+		for (const listener of this.listeners.get("close") ?? []) listener();
+	});
 	reset = vi.fn();
 }
 
@@ -85,8 +101,8 @@ const running = {
 	canInput: true,
 };
 const reply = (body: unknown, status = 200) => ({ status, ok: status >= 200 && status < 300, json: async () => body });
-const snapshot = (tasks: unknown[], revision = 1) =>
-	reply({ kind: "snapshot", ...project, projectName: "Demo", revision, tasks });
+const snapshot = (tasks: unknown[], revision = 1, capabilities: Record<string, unknown> = {}) =>
+	reply({ kind: "snapshot", ...project, projectName: "Demo", revision, tasks, ...capabilities });
 const conversation = (entries: unknown[], options: Record<string, unknown> = {}) =>
 	reply({
 		kind: "conversation",
@@ -116,18 +132,22 @@ function deferred<T>() {
 
 function relayPage(request: ReturnType<typeof vi.fn>, formValues: Record<string, string> = {}) {
 	const nodes = Object.fromEntries(
-		Array.from(mobileHtml.matchAll(/\bid="([^"]+)"/g), ([, id]) => [id, new NodeStub()]),
+		Array.from(mobileHtml.matchAll(/\bid="([^"]+)"/g), ([, id]) => [
+			id,
+			new NodeStub(id === "new-task-project" ? "select" : ""),
+		]),
 	) as Record<string, NodeStub>;
-	for (const [name, label] of [
-		["all", "All"],
-		["attention", "Needs attention"],
-		["running", "Running"],
+	// Keep the harness ready for controls introduced alongside the mobile UI changes.
+	for (const id of [
+		"toggle-model-settings",
+		"new-task-workspace",
+		"task-actions",
+		"task-actions-dialog",
+		"close-task-actions",
 	]) {
-		const button = new NodeStub("button");
-		button.dataset.filter = name;
-		button.textContent = label;
-		nodes["inbox-filters"].append(button);
+		nodes[id] ??= new NodeStub();
 	}
+	for (const id of ["mobile-launch-options", "mobile-launch-summary", "trash-confirm-panel"]) nodes[id].hidden = true;
 	const location = { hash: "#pairing-secret", pathname: "/", search: "" };
 	const listeners = new Map<string, Array<(event?: { target?: NodeStub; key?: string }) => void>>();
 	const addListener = (name: string, callback: (event?: { target?: NodeStub; key?: string }) => void) =>
@@ -235,7 +255,9 @@ describe("mobile companion phone UI", () => {
 		expect(mobileHtml).toContain('id="board"');
 		expect(mobileHtml).toContain('class="serve-shell"');
 		expect(mobileHtml).toContain('class="relay-shell"');
-		expect(mobileHtml).toContain("<h1>Chats</h1>");
+		expect(mobileHtml).toContain("<h1>Tasks</h1>");
+		expect(mobileHtml.indexOf('id="create-task"')).toBeLessThan(mobileHtml.indexOf('id="save-task"'));
+		expect(mobileHtml.indexOf('id="working-indicator"')).toBeLessThan(mobileHtml.indexOf('id="thread-scroller"'));
 		expect(mobileHtml.indexOf('id="composer-help"')).toBeLessThan(mobileHtml.indexOf('id="task-input"'));
 		expect(mobileCss).toContain("body:not([data-companion-mode=relay]) .relay-shell");
 		expect(buildMobileJs("serve")).toContain("fetch(path");
@@ -251,8 +273,40 @@ describe("mobile companion phone UI", () => {
 		const page = relayPage(request);
 		await ready(page);
 		expect(page.history.replaceState).toHaveBeenCalled();
+		expect(page.nodes["new-task-project"].textContent).toBe("Demo");
 		expect(page.nodes["conversation-list"].textContent).toContain("Saved task");
 		expect(page.nodes.inbox.hidden).toBe(false);
+	});
+
+	it("groups mixed canonical columns in one inbox without filtering by indicator", async () => {
+		const nonrunningProgress = {
+			...saved,
+			taskId: "task-2",
+			title: "Queued progress task",
+			columnId: "in_progress",
+			indicator: null,
+		};
+		const review = {
+			...saved,
+			taskId: "task-3",
+			title: "Review task",
+			columnId: "review",
+			indicator: "approval_required",
+		};
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([running, nonrunningProgress, review]));
+		const page = relayPage(request);
+		await ready(page);
+		const inboxText = page.nodes["conversation-list"].textContent;
+		expect(inboxText).toContain("In Progress2");
+		expect(inboxText).toContain("Queued progress task");
+		expect(inboxText).toContain("Review1");
+		expect(inboxText.indexOf("Queued progress task")).toBeLessThan(inboxText.indexOf("Review1"));
+		expect(page.nodes["conversation-list"].querySelectorAll("button")).toHaveLength(3);
+		expect(mobileHtml).not.toContain('id="inbox-filters"');
 	});
 
 	it("keeps an empty inbox discovering new projects without a Refresh control", async () => {
@@ -267,6 +321,7 @@ describe("mobile companion phone UI", () => {
 		expect(page.nodes["inbox-empty"].textContent).toContain("No projects yet");
 		await page.runTimer(30000);
 		await vi.waitFor(() => expect(page.nodes["conversation-list"].textContent).toContain("Saved task"));
+		expect(page.nodes["new-task-dialog"].open).toBe(false);
 	});
 
 	it.each([400, 403])("falls back exactly once to plain projects after legacy %i read rejection", async (status) => {
@@ -664,6 +719,237 @@ describe("mobile companion phone UI", () => {
 		);
 	});
 
+	it.each(["start", "save only", "edited", "replaced", "ineligible", "warning", "offline"])(
+		"starts only the confirmed, unchanged new task: %s",
+		async (scenario) => {
+			let created = saved;
+			const request = vi
+				.fn()
+				.mockResolvedValueOnce(reply({ ok: true }))
+				.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+				.mockResolvedValueOnce(snapshot([], 7))
+				.mockImplementationOnce((_path, payload) => {
+					created = {
+						...saved,
+						taskId: payload.taskId,
+						taskCreatedAt: payload.taskCreatedAt,
+						canStart: scenario !== "ineligible",
+					};
+					return receipt(payload, scenario === "warning" ? "completed_with_warning" : "completed");
+				})
+				.mockImplementationOnce(() => {
+					if (scenario === "offline") throw new Error("disconnected");
+					if (scenario === "replaced") created.taskCreatedAt++;
+					return snapshot([saved, created], scenario === "edited" ? 9 : 8);
+				})
+				.mockImplementationOnce((_path, payload) => receipt(payload))
+				.mockResolvedValueOnce(snapshot([running], 9));
+			const page = relayPage(request, { title: "Phone task", prompt: "Do work" });
+			await ready(page);
+			await page.nodes["new-task-form"].onsubmit?.({
+				preventDefault() {},
+				submitter: page.nodes[scenario === "save only" ? "save-task" : "create-task"],
+			});
+			expect(request.mock.calls[3][1]).toMatchObject({
+				kind: "create",
+				expectedRevision: 7,
+				title: "Phone task",
+				prompt: "Do work",
+			});
+			const starts = request.mock.calls.filter(([, payload]) => payload?.kind === "start");
+			expect(page.nodes["new-task-form"].reset).toHaveBeenCalledOnce();
+			expect(starts).toHaveLength(scenario === "start" ? 1 : 0);
+			if (scenario === "start") {
+				expect(starts[0][1]).toMatchObject({
+					projectId: project.projectId,
+					projectToken: project.projectToken,
+					taskId: created.taskId,
+					taskCreatedAt: created.taskCreatedAt,
+					expectedRevision: 8,
+				});
+				expect(starts[0][1].operationId).not.toBe(request.mock.calls[3][1].operationId);
+			}
+		},
+	);
+
+	it("switches project inside New task without carrying over a worktree or saving in the previous project", async () => {
+		const other = { projectId: "project-2", projectToken: "token-2", name: "Other" };
+		const destination = snapshot([], 9, { ...other, workspace: { baseRef: "stable" } });
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project, other] }))
+			.mockResolvedValueOnce(snapshot([], 7, { workspace: { baseRef: "main" } }))
+			.mockResolvedValueOnce(destination)
+			.mockImplementationOnce((_path, payload) => receipt(payload))
+			.mockResolvedValueOnce(destination);
+		const page = relayPage(request, { title: "Draft", prompt: "Do work" });
+		await ready(page);
+		page.nodes["new-task"].onclick?.();
+		page.nodes["new-task-workspace"].value = "worktree";
+		page.nodes["new-task-project"].value = other.projectId;
+		await page.nodes["new-task-project"].onchange?.();
+		expect(page.nodes["new-task-workspace"].value).toBe("shared");
+		await page.nodes["new-task-form"].onsubmit?.({ preventDefault() {}, submitter: page.nodes["save-task"] });
+		expect(request.mock.calls.find(([, payload]) => payload?.kind === "create")?.[1]).toMatchObject({
+			projectId: other.projectId,
+			projectToken: other.projectToken,
+			expectedRevision: 9,
+			title: "Draft",
+			workspace: { baseRef: "stable", useWorktree: false },
+		});
+	});
+
+	it("sends selected workspace preferences on create", async () => {
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([], 7, { workspace: { baseRef: "main" } }))
+			.mockImplementationOnce((_path, payload) => receipt(payload))
+			.mockResolvedValueOnce(snapshot([saved], 8, { workspace: { baseRef: "main" } }));
+		const page = relayPage(request, { title: "Worktree task", prompt: "Do work" });
+		await ready(page);
+		page.nodes["new-task"].onclick?.();
+		expect(mobileHtml).toContain('<select id="new-task-project"');
+		expect(page.nodes["new-task-project"].tag).toBe("select");
+		expect(page.nodes["new-task-project"].value).toBe(project.projectId);
+		page.nodes["new-task-workspace"].value = "worktree";
+		await page.nodes["new-task-form"].onsubmit?.({ preventDefault() {}, submitter: page.nodes["save-task"] });
+		expect(request.mock.calls.find(([, payload]) => payload?.kind === "create")?.[1]).toMatchObject({
+			workspace: { baseRef: "main", useWorktree: true },
+		});
+	});
+
+	it("sends selected launch preferences on create and retains them until confirmation, then shows the saved summary", async () => {
+		const pending = deferred<ReturnType<typeof reply>>();
+		const catalog = {
+			kind: "models",
+			...project,
+			agentId: "pi",
+			models: [{ id: "model-a", provider: "provider-a", label: "A", levels: ["high"] }],
+			levels: ["low"],
+		};
+		let created = { ...saved, launch: { agentId: "pi", model: "model-a", provider: "provider-a", thinking: "high" } };
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([], 7, { launchAgentId: "pi" }))
+			.mockResolvedValueOnce(reply(catalog))
+			.mockResolvedValueOnce(snapshot([], 8, { launchAgentId: "pi" }))
+			.mockImplementationOnce((_path, payload) => {
+				created = { ...created, taskId: payload.taskId, taskCreatedAt: payload.taskCreatedAt };
+				return pending.promise;
+			})
+			.mockImplementationOnce(() => snapshot([created], 9, { launchAgentId: "pi" }))
+			.mockImplementationOnce(() =>
+				conversation([], { taskId: created.taskId, taskCreatedAt: created.taskCreatedAt }),
+			);
+		const page = relayPage(request, { title: "Phone task", prompt: "Do work" });
+		await ready(page);
+		page.nodes["new-task"].onclick?.();
+		expect(request.mock.calls.some(([, payload]) => payload?.kind === "models")).toBe(false);
+		page.nodes["toggle-model-settings"].onclick?.();
+		await vi.waitFor(() =>
+			expect(request.mock.calls.find(([, payload]) => payload?.kind === "models")).toBeDefined(),
+		);
+		await vi.waitFor(() => expect(page.nodes["mobile-launch-model"].children).toHaveLength(2));
+		page.nodes["mobile-launch-model"].value = JSON.stringify(["model-a", "provider-a"]);
+		page.nodes["mobile-launch-model"].onchange?.();
+		page.nodes["mobile-launch-thinking"].value = "high";
+		page.transport.dirty();
+		await page.runTimer(80);
+		await vi.waitFor(() =>
+			expect(request.mock.calls.filter(([, payload]) => payload?.kind === "snapshot")).toHaveLength(2),
+		);
+		await vi.waitFor(() => expect(page.timers.some((timer) => !timer.canceled && timer.delay === 2500)).toBe(true));
+		expect(page.nodes["mobile-launch-model"].value).toBe(JSON.stringify(["model-a", "provider-a"]));
+		expect(page.nodes["mobile-launch-thinking"].value).toBe("high");
+		const save = page.nodes["new-task-form"].onsubmit?.({ preventDefault() {}, submitter: page.nodes["save-task"] });
+		await vi.waitFor(() => expect(request.mock.calls.some(([, payload]) => payload?.kind === "create")).toBe(true));
+		expect(request.mock.calls.find(([, payload]) => payload?.kind === "create")?.[1]).toMatchObject({
+			expectedRevision: 8,
+			launch: created.launch,
+		});
+		expect(page.nodes["mobile-launch-model"].value).toBe(JSON.stringify(["model-a", "provider-a"]));
+		expect(page.nodes["mobile-launch-thinking"].value).toBe("high");
+		pending.resolve(receipt(request.mock.calls.find(([, payload]) => payload?.kind === "create")?.[1]));
+		await save;
+		expect(page.nodes["mobile-launch-options"].hidden).toBe(true);
+		expect(page.nodes["mobile-launch-model"].value).toBe("");
+		open(page);
+		await vi.waitFor(() => expect(page.nodes["mobile-launch-summary"].textContent).toContain("model-a"));
+		expect(page.nodes["mobile-launch-summary"].textContent).toContain("high");
+	});
+
+	it("hides launch choices on older snapshots and blocks unverified model choices without losing the draft", async () => {
+		const catalog = {
+			kind: "models",
+			...project,
+			agentId: "pi",
+			models: [{ id: "valid", provider: "provider-a", label: "Valid", levels: ["low"] }],
+			levels: ["low"],
+		};
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([], 1, { launchAgentId: "pi" }))
+			.mockResolvedValueOnce(reply(catalog));
+		const page = relayPage(request, { title: "Draft", prompt: "Keep me" });
+		await ready(page);
+		page.nodes["new-task"].onclick?.();
+		expect(request.mock.calls.some(([, payload]) => payload?.kind === "models")).toBe(false);
+		page.nodes["toggle-model-settings"].onclick?.();
+		await vi.waitFor(() => expect(page.nodes["mobile-launch-model"].children).toHaveLength(2));
+		page.nodes["mobile-launch-model"].value = JSON.stringify(["unknown", "provider-a"]);
+		await page.nodes["new-task-form"].onsubmit?.({ preventDefault() {}, submitter: page.nodes["save-task"] });
+		expect(page.nodes["create-status"].textContent).toContain("Choose an available");
+		expect(page.nodes["mobile-launch-model"].value).toContain("unknown");
+		expect(request.mock.calls.some(([, payload]) => payload?.kind === "create")).toBe(false);
+		const older = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([]))
+			.mockImplementationOnce((_path, payload) => receipt(payload))
+			.mockResolvedValueOnce(snapshot([saved], 2));
+		const legacy = relayPage(older, { title: "Draft", prompt: "Keep me" });
+		await ready(legacy);
+		legacy.nodes["new-task"].onclick?.();
+		expect(legacy.nodes["mobile-launch-options"].hidden).toBe(true);
+		await legacy.nodes["new-task-form"].onsubmit?.({ preventDefault() {}, submitter: legacy.nodes["save-task"] });
+		expect(older.mock.calls.some(([, payload]) => payload?.kind === "models")).toBe(false);
+		expect(older.mock.calls.find(([, payload]) => payload?.kind === "create")?.[1].launch).toBeUndefined();
+	});
+
+	it("allows agent-only launch choices when the optional model catalog is unavailable", async () => {
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([], 1, { launchAgentId: "pi" }))
+			.mockResolvedValueOnce(reply({ kind: "error", code: "not_supported" }, 400))
+			.mockResolvedValueOnce(reply({ kind: "error", code: "not_supported" }, 400))
+			.mockImplementationOnce((_path, payload) => receipt(payload))
+			.mockResolvedValueOnce(snapshot([saved], 2, { launchAgentId: "pi" }));
+		const page = relayPage(request, { title: "Another agent", prompt: "Do work" });
+		await ready(page);
+		page.nodes["new-task"].onclick?.();
+		page.nodes["toggle-model-settings"].onclick?.();
+		await vi.waitFor(() => expect(page.nodes["mobile-launch-note"].textContent).toContain("Defaults still work"));
+		page.nodes["mobile-launch-agent"].value = "claude";
+		page.nodes["mobile-launch-agent"].onchange?.();
+		await vi.waitFor(() =>
+			expect(request.mock.calls.filter(([, payload]) => payload?.kind === "models")).toHaveLength(2),
+		);
+		await page.nodes["new-task-form"].onsubmit?.({ preventDefault() {}, submitter: page.nodes["save-task"] });
+		expect(request.mock.calls.find(([, payload]) => payload?.kind === "create")?.[1].launch).toEqual({
+			agentId: "claude",
+		});
+	});
+
 	it("retains a create draft when receipt is unknown and clears it only on confirmation", async () => {
 		const request = vi
 			.fn()
@@ -673,10 +959,12 @@ describe("mobile companion phone UI", () => {
 			.mockImplementationOnce((_path, payload) => receipt(payload, "unknown"));
 		const page = relayPage(request, { title: "Phone task", prompt: "Do work" });
 		await ready(page);
-		await page.nodes["new-task-form"].onsubmit?.({ preventDefault() {} });
+		await page.nodes["new-task-form"].onsubmit?.({ preventDefault() {}, submitter: page.nodes["create-task"] });
+		expect(request.mock.calls.some(([, payload]) => payload?.kind === "start")).toBe(false);
 		expect(page.nodes["new-task-dialog"].close).not.toHaveBeenCalled();
 		expect(page.nodes["new-task-form"].reset).not.toHaveBeenCalled();
 		expect(page.nodes["relay-operation-status"].textContent).toContain("Check status");
+		await page.nodes["new-task-form"].onsubmit?.({ preventDefault() {}, submitter: page.nodes["create-task"] });
 		expect(request.mock.calls.filter(([, payload]) => payload?.kind === "create")).toHaveLength(1);
 	});
 
@@ -789,7 +1077,7 @@ describe("mobile companion phone UI", () => {
 		expect(page.nodes["task-detail-state"].textContent).not.toContain("Running");
 		expect(page.nodes["task-input-text"].disabled).toBe(false);
 		expect(page.nodes["composer-help"].textContent).toBe("");
-		expect(mobileCss).toContain("li:is(.message-user,.message-assistant) + li:is(.message-user,.message-assistant)");
+		expect(mobileCss).toContain("li.message-assistant + li.message-assistant");
 		page.nodes["task-input-text"].value = "A short reply";
 		page.nodes["task-input-text"].oninput?.();
 		await page.nodes["task-input"].onsubmit?.({ preventDefault() {} });
@@ -800,6 +1088,59 @@ describe("mobile companion phone UI", () => {
 		});
 		expect(page.nodes["task-input-text"].value).toBe("");
 	});
+
+	it("keeps Enter as a newline and submits a multiline draft only from Send", async () => {
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([running]))
+			.mockResolvedValueOnce(conversation([]))
+			.mockImplementationOnce((_path, payload) => receipt(payload))
+			.mockResolvedValueOnce(snapshot([running], 2));
+		const page = relayPage(request);
+		await ready(page);
+		open(page);
+		await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(4));
+		const input = page.nodes["task-input-text"];
+		expect(input.onkeydown).toBeNull(); // Native textarea Enter inserts a newline; no keyboard submit handler.
+		input.value = "First line\n\nSecond 🌱 line";
+		input.oninput?.();
+		expect(page.nodes["send-input"].disabled).toBe(false);
+		expect(request.mock.calls.filter(([, payload]) => payload?.kind === "input")).toHaveLength(0);
+		await page.nodes["task-input"].onsubmit?.({ preventDefault() {} });
+		expect(request.mock.calls.find(([, payload]) => payload?.kind === "input")?.[1]).toMatchObject({
+			text: "First line\n\nSecond 🌱 line",
+			intent: "submit",
+			multiline: true,
+			sessionInstanceId: "session-1",
+			launchId: "launch-1",
+		});
+		expect(input.value).toBe("");
+	});
+
+	it.each(["one\r\ntwo", "one\rreturn", "one\u001b[201~two", "one\n\u200btwo"])(
+		"never sends drafts containing terminal controls: %j",
+		async (text) => {
+			const request = vi
+				.fn()
+				.mockResolvedValueOnce(reply({ ok: true }))
+				.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+				.mockResolvedValueOnce(snapshot([running]))
+				.mockResolvedValueOnce(conversation([]));
+			const page = relayPage(request);
+			await ready(page);
+			open(page);
+			await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(4));
+			const input = page.nodes["task-input-text"];
+			input.value = text;
+			input.oninput?.();
+			expect(page.nodes["send-input"].disabled).toBe(true);
+			await page.nodes["task-input"].onsubmit?.({ preventDefault() {} });
+			expect(request.mock.calls.filter(([, payload]) => payload?.kind === "input")).toHaveLength(0);
+			expect(input.value).toBe(text);
+		},
+	);
 
 	it("shows only positive projected subagent counts and prioritizes needs-input state", async () => {
 		const withBackground = { ...running, delegation: { activeBackgroundCount: 2, waitingForUserCount: 0 } };
@@ -875,6 +1216,183 @@ describe("mobile companion phone UI", () => {
 				taskCreatedAt: running.taskCreatedAt,
 			}),
 		);
+	});
+
+	it("opens task actions in a dialog and closes them without changing the thread", async () => {
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([running]))
+			.mockResolvedValueOnce(conversation([]));
+		const page = relayPage(request);
+		await ready(page);
+		open(page);
+		expect(mobileHtml).toContain('<dialog id="task-actions-dialog"');
+		expect(mobileHtml).toContain('id="trash-task"');
+		expect(mobileHtml).toContain('id="stop-task"');
+		page.nodes["task-actions"].onclick?.();
+		expect(page.nodes["task-actions-dialog"].showModal).toHaveBeenCalledOnce();
+		expect(page.nodes["task-actions-dialog"].open).toBe(true);
+		page.nodes["close-task-actions"].onclick?.();
+		expect(page.nodes["task-actions-dialog"].close).toHaveBeenCalledOnce();
+		expect(page.nodes["task-actions-dialog"].open).toBe(false);
+	});
+
+	it("confirms a scoped Trash gesture without losing the thread to stale snapshots or leaving a Back entry", async () => {
+		const pending = deferred<ReturnType<typeof reply>>();
+		const nextTask = { ...saved, taskId: "next-task", title: "Next task" };
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([running], 3, { trashEnabled: true }))
+			.mockResolvedValueOnce(conversation([]))
+			.mockReturnValueOnce(pending.promise)
+			.mockResolvedValueOnce(snapshot([nextTask], 4, { trashEnabled: true }))
+			.mockResolvedValueOnce(conversation([], { taskId: nextTask.taskId }));
+		const page = relayPage(request);
+		await ready(page);
+		open(page);
+		const delayedBack: Array<() => void> = [];
+		page.history.back.mockImplementation(() =>
+			delayedBack.push(() => {
+				page.history.state = null;
+				page.emit("popstate");
+			}),
+		);
+		await vi.waitFor(() => expect(page.nodes["trash-task"].disabled).toBe(false));
+		page.nodes["trash-task"].onclick?.();
+		expect(page.nodes["trash-confirm-panel"].hidden).toBe(false);
+		expect(request.mock.calls.filter(([, payload]) => payload?.kind === "trash")).toHaveLength(0);
+		page.nodes["cancel-trash-action"].onclick?.();
+		expect(page.nodes["trash-dialog"].open).toBe(false);
+		page.nodes["trash-task"].onclick?.();
+		page.nodes["confirm-trash-action"].onclick?.();
+		await vi.waitFor(() => expect(request.mock.calls.some(([, payload]) => payload?.kind === "trash")).toBe(true));
+		const payload = request.mock.calls.find(([, candidate]) => candidate?.kind === "trash")?.[1];
+		expect(payload).toMatchObject({
+			kind: "trash",
+			projectId: project.projectId,
+			projectToken: project.projectToken,
+			taskId: running.taskId,
+			taskCreatedAt: running.taskCreatedAt,
+			expectedRevision: 3,
+			sourceColumnId: "in_progress",
+			sessionInstanceId: "session-1",
+			launchId: "launch-1",
+		});
+		expect(page.nodes["task-detail"].hidden).toBe(false);
+		pending.resolve(receipt(payload));
+		await vi.waitFor(() => expect(page.nodes["task-detail"].hidden).toBe(true));
+		expect(page.history.back).toHaveBeenCalledOnce();
+		await vi.waitFor(() => expect(page.nodes["conversation-list"].textContent).toContain("Next task"));
+		expect(page.nodes["relay-operation-status"].textContent).not.toContain("no longer available");
+		open(page);
+		delayedBack[0]();
+		expect(page.nodes["task-detail"].hidden).toBe(false);
+		expect(page.nodes["task-detail-title"].textContent).toBe("Next task");
+	});
+
+	it("closes a missing task while its Trash receipt is unknown, then reconciles the original operation ID", async () => {
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([running], 3, { trashEnabled: true }))
+			.mockResolvedValueOnce(conversation([]))
+			.mockImplementationOnce((_path, payload) => receipt(payload, "unknown"))
+			.mockResolvedValueOnce(snapshot([], 4, { trashEnabled: true }))
+			.mockImplementationOnce((_path, payload) =>
+				reply({
+					kind: "operation",
+					...project,
+					operation: { operationId: payload.operationId, status: "completed", outcomeCode: "completed" },
+				}),
+			);
+		const page = relayPage(request);
+		await ready(page);
+		open(page);
+		page.nodes["trash-task"].onclick?.();
+		page.nodes["confirm-trash-action"].onclick?.();
+		await vi.waitFor(() => expect(page.nodes["relay-operation-status"].textContent).toContain("Check status"));
+		page.transport.dirty();
+		await page.runTimer(80);
+		await vi.waitFor(() => expect(page.nodes["task-detail"].hidden).toBe(true));
+		expect(page.nodes["relay-operation-status"].textContent).not.toContain("no longer available");
+		page.nodes["relay-operation-status"].children[0].onclick?.();
+		await vi.waitFor(() => expect(page.history.back).toHaveBeenCalledOnce());
+		const mutation = request.mock.calls.find(([, payload]) => payload?.kind === "trash")?.[1];
+		expect(request.mock.calls.find(([, payload]) => payload?.kind === "operation")?.[1].operationId).toBe(
+			mutation.operationId,
+		);
+		expect(request.mock.calls.filter(([, payload]) => payload?.kind === "trash")).toHaveLength(1);
+	});
+
+	it("restores only a fresh Trash-list identity and refuses stale confirmations after a snapshot revision changes", async () => {
+		const list = reply({
+			kind: "trashList",
+			...project,
+			revision: 3,
+			tasks: [{ taskId: "old-task", taskCreatedAt: 20, title: "Old task" }],
+		});
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([saved], 3, { trashEnabled: true }))
+			.mockResolvedValueOnce(list)
+			.mockResolvedValueOnce(snapshot([saved], 4, { trashEnabled: true }));
+		const page = relayPage(request);
+		await ready(page);
+		page.nodes["open-trash"].onclick?.();
+		await vi.waitFor(() => expect(page.nodes["trash-list"].children).toHaveLength(1));
+		const restore = () =>
+			page.nodes["trash-list"].querySelectorAll("button").find((button) => button.textContent === "Restore");
+		expect(restore()).toBeDefined();
+		restore()?.onclick?.();
+		page.nodes["cancel-trash-action"].onclick?.();
+		restore()?.onclick?.();
+		page.transport.dirty();
+		await page.runTimer(80);
+		await vi.waitFor(() => expect(page.nodes["trash-confirm-panel"].hidden).toBe(true));
+		page.nodes["confirm-trash-action"].onclick?.();
+		expect(request.mock.calls.filter(([, payload]) => payload?.kind === "restore")).toHaveLength(0);
+		expect(page.nodes["trash-list"].children).toHaveLength(0);
+	});
+
+	it("uses a fresh confirmed Trash list for restore and keeps unknown receipts for status reconciliation", async () => {
+		const entry = { taskId: "old-task", taskCreatedAt: 20, title: "Old task" };
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([saved], 3, { trashEnabled: true }))
+			.mockResolvedValueOnce(reply({ kind: "trashList", ...project, revision: 3, tasks: [entry] }))
+			.mockImplementationOnce((_path, payload) => receipt(payload, "unknown"));
+		const page = relayPage(request);
+		await ready(page);
+		page.nodes["open-trash"].onclick?.();
+		await vi.waitFor(() => expect(page.nodes["trash-list"].children).toHaveLength(1));
+		const restore = page.nodes["trash-list"]
+			.querySelectorAll("button")
+			.find((button) => button.textContent === "Restore");
+		expect(restore).toBeDefined();
+		restore?.onclick?.();
+		page.nodes["confirm-trash-action"].onclick?.();
+		await vi.waitFor(() => expect(request.mock.calls.some(([, payload]) => payload?.kind === "restore")).toBe(true));
+		const payload = request.mock.calls.find(([, candidate]) => candidate?.kind === "restore")?.[1];
+		expect(payload).toMatchObject({
+			kind: "restore",
+			projectId: project.projectId,
+			projectToken: project.projectToken,
+			taskId: entry.taskId,
+			taskCreatedAt: entry.taskCreatedAt,
+			expectedRevision: 3,
+		});
+		await vi.waitFor(() => expect(page.nodes["relay-operation-status"].textContent).toContain("Check status"));
+		expect(page.nodes["open-trash"].disabled).toBe(true);
+		expect(request.mock.calls.filter(([, candidate]) => candidate?.kind === "restore")).toHaveLength(1);
 	});
 
 	it("presents interrupted disabled input as one actionable message without guessing its cause", async () => {

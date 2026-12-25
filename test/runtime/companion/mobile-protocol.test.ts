@@ -152,11 +152,72 @@ describe("mobile relay protocol", () => {
 		expect(mobileRequestSchema.safeParse({ ...stop, projectToken: undefined }).success).toBe(false);
 	});
 
-	it("only permits intentional text or submit on the exact launch; no raw terminal control input", () => {
+	it("accepts a bounded workspace choice without allowing arbitrary snapshot or Create fields", () => {
+		const snapshot = {
+			kind: "snapshot",
+			...project,
+			projectName: "Project",
+			revision: 4,
+			tasks: [card],
+			workspace: { baseRef: "feature/current" },
+		};
+		expect(parseMobileResponse(snapshot)).toEqual(snapshot);
+		expect(parseMobileResponse({ ...snapshot, workspace: { baseRef: null } })).toMatchObject({
+			workspace: { baseRef: null },
+		});
+		const create = {
+			kind: "create",
+			...project,
+			operationId,
+			taskId: randomUUID(),
+			taskCreatedAt: 1234,
+			expectedRevision: 4,
+			prompt: "Create",
+			title: null,
+			workspace: { useWorktree: true, baseRef: "feature/current" },
+		};
+		expect(parseMobileRequest(create)).toEqual(create);
+		expect(parseMobileRequest({ ...create, workspace: { useWorktree: false, baseRef: null } })).toMatchObject({
+			workspace: { useWorktree: false, baseRef: null },
+		});
+		for (const workspace of [
+			{},
+			{ baseRef: "main", useWorktree: "true" },
+			{ baseRef: "main", useWorktree: true, branch: "injected" },
+			{ baseRef: "", useWorktree: true },
+			{ baseRef: "   ", useWorktree: true },
+		]) {
+			expect(mobileRequestSchema.safeParse({ ...create, workspace }).success).toBe(false);
+		}
+		expect(
+			mobileResponseSchema.safeParse({ ...snapshot, workspace: { baseRef: "main", path: "/secret" } }).success,
+		).toBe(false);
+	});
+
+	it("permits LF only in an explicit submit to the exact launch; rejects terminal controls and raw multiline writes", () => {
 		const input = { kind: "input", ...project, ...task, ...launch, operationId, text: "hello 🌱", intent: "submit" };
 		expect(parseMobileRequest(input)).toEqual(input);
-		for (const text of ["\u001b[31m", "hello\n", "\u0003", "\r", "\u007f", "\u200b", "x".repeat(4097)]) {
+		for (const text of ["first\nsecond", "first\n\n🌱 second", "first\nsecond\n"]) {
+			expect(parseMobileRequest({ ...input, text, multiline: true })).toEqual({ ...input, text, multiline: true });
 			expect(mobileRequestSchema.safeParse({ ...input, text }).success).toBe(false);
+			expect(mobileRequestSchema.safeParse({ ...input, text, multiline: true, intent: "write" }).success).toBe(
+				false,
+			);
+		}
+		expect(mobileRequestSchema.safeParse({ ...input, multiline: true }).success).toBe(false);
+		for (const text of [
+			"\u001b[31m",
+			"first\n\u001b[201~second",
+			"\u0003",
+			"\r",
+			"first\r\nsecond",
+			"\u007f",
+			"\u200b",
+			"x".repeat(4097),
+		]) {
+			expect(
+				mobileRequestSchema.safeParse({ ...input, text, multiline: text.includes("\n") || undefined }).success,
+			).toBe(false);
 		}
 		expect(mobileRequestSchema.safeParse({ ...input, intent: "raw" }).success).toBe(false);
 		expect(mobileRequestSchema.safeParse({ ...input, launchId: undefined }).success).toBe(false);

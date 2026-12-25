@@ -392,25 +392,32 @@ export const workWatchSchema = z.object({
 });
 export type WorkWatch = z.infer<typeof workWatchSchema>;
 
-export const workTaskTemplateSchema = z.object({
-	id: idSchema,
-	name: z.string().trim().min(1).max(120),
-	/** Item kinds this template is offered for (see workItemKindSchema). Empty = all. */
-	appliesTo: z.array(z.string().max(64)).max(30).default([]),
-	/** Null = use the item's routed project, or ask. */
-	projectId: idSchema.nullable().default(null),
-	/** Null = project default base branch. */
-	baseRef: z.string().max(255).nullable().default(null),
-	/** Placeholders: {issueKey} {shortTitle} {prNumber} {sourceBranch} {date}. Null = no new branch. */
-	branchPattern: z.string().max(255).nullable().default(null),
-	useWorktree: z.boolean().default(true),
-	/** Placeholders: {title} {url} {body} {summary} {findings} {key} {author} {notes}. */
-	promptTemplate: z.string().max(50_000),
-	agent: workAgentSettingsSchema.nullable().default(null),
-	startAgent: z.boolean().default(false),
-	/** Open the prefilled task editor before creating (false = one click). */
-	openEditor: z.boolean().default(true),
-});
+export const workTaskTemplateSchema = z
+	.object({
+		id: idSchema,
+		name: z.string().trim().min(1).max(120),
+		/** Item kinds this template is offered for (see workItemKindSchema). Empty = all. */
+		appliesTo: z.array(z.string().max(64)).max(30).default([]),
+		/** Null = use the item's routed project, or ask. */
+		projectId: idSchema.nullable().default(null),
+		/** Null = project default base branch. */
+		baseRef: z.string().max(255).nullable().default(null),
+		/** Placeholders: {issueKey} {shortTitle} {prNumber} {sourceBranch} {date}. Null = no new branch. */
+		branchPattern: z.string().max(255).nullable().default(null),
+		useWorktree: z.boolean().default(true),
+		/** Placeholders: {title} {url} {body} {summary} {findings} {key} {author} {notes}. */
+		promptTemplate: z.string().max(50_000),
+		agent: workAgentSettingsSchema.nullable().default(null),
+		/** Allow one-click start only when no prompt review is required. */
+		startDirectly: z.boolean().optional(),
+		startAgent: z.boolean().optional(),
+		openEditor: z.boolean().optional(),
+	})
+	.transform(({ startDirectly, startAgent, openEditor, ...template }) => ({
+		...template,
+		// Previously both flags had to opt in; never turn a legacy save-only template into a direct start.
+		startDirectly: startDirectly ?? (startAgent === true && openEditor === false),
+	}));
 export type WorkTaskTemplate = z.infer<typeof workTaskTemplateSchema>;
 
 export const workQuietHoursSchema = z.object({
@@ -1190,7 +1197,6 @@ export const workTaskDraftSchema = z.object({
 	branch: z.string().max(255).nullable(),
 	useWorktree: z.boolean(),
 	agent: workAgentSettingsSchema.nullable(),
-	startAgent: z.boolean(),
 	openEditor: z.boolean(),
 	pullRequestLink: runtimeTaskPullRequestLinkSchema.nullable(),
 	jiraLink: runtimeTaskJiraLinkSchema.nullable(),

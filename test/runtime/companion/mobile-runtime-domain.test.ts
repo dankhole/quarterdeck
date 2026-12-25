@@ -46,14 +46,23 @@ function fixture() {
 		async (
 			_scope: unknown,
 			input: {
-				command: { kind: "create_task"; taskId: string; title?: string | null; prompt: string; createdAt: number };
+				command: {
+					kind: "create_task";
+					taskId: string;
+					title?: string | null;
+					prompt: string;
+					baseRef: string;
+					useWorktree?: boolean;
+					createdAt: number;
+				};
 			},
 		) => {
 			state.board.columns[0]?.cards.push({
 				id: input.command.taskId,
 				title: input.command.title ?? "Untitled task",
 				prompt: input.command.prompt,
-				baseRef: "",
+				baseRef: input.command.baseRef,
+				useWorktree: input.command.useWorktree,
 				createdAt: input.command.createdAt,
 				updatedAt: input.command.createdAt,
 			});
@@ -466,6 +475,148 @@ describe("mobile runtime domain", () => {
 		expect(f.boardExecute).toHaveBeenCalledOnce();
 		expect(f.execute).not.toHaveBeenCalled();
 		expect(f.state.board.columns[0]?.cards[0]).toMatchObject({ id: "967a8f88-4871-4547-9530-a4c42cc51120" });
+	});
+
+	it("offers the current Git branch (or default on a detached checkout) and saves the selected workspace without launching", async () => {
+		const f = fixture();
+		f.state.git.currentBranch = "feature/phone";
+		f.state.git.defaultBranch = "main";
+		const grant = f.domain.createGrant();
+		const project = await listedProject(f, grant);
+		const snapshot = await f.domain.dispatch(grant, parseMobileRequest({ kind: "snapshot", ...project }));
+		expect(snapshot).toMatchObject({ workspace: { baseRef: "feature/phone" } });
+		if (snapshot.kind !== "snapshot") throw new Error("Expected snapshot");
+		const create = {
+			kind: "create" as const,
+			...project,
+			operationId: crypto.randomUUID(),
+			taskId: crypto.randomUUID(),
+			taskCreatedAt: 25,
+			expectedRevision: snapshot.revision,
+			title: "Isolated",
+			prompt: "Save an isolated task",
+			workspace: { useWorktree: true, baseRef: snapshot.workspace?.baseRef },
+		};
+		expect(await f.domain.dispatch(grant, parseMobileRequest(create))).toMatchObject({
+			kind: "mutation",
+			operation: { status: "completed" },
+		});
+		expect(f.boardExecute.mock.calls[0]?.[1].command).toMatchObject({
+			kind: "create_task",
+			columnId: "review",
+			baseRef: "feature/phone",
+			useWorktree: true,
+		});
+		expect(f.state.board.columns[0]?.cards[0]).toMatchObject({ baseRef: "feature/phone", useWorktree: true });
+		expect(f.execute).not.toHaveBeenCalled();
+		// Start uses the saved card; the lifecycle service owns worktree setup and launch.
+		expect(
+			await f.domain.dispatch(
+				grant,
+				parseMobileRequest({
+					kind: "start",
+					...project,
+					operationId: crypto.randomUUID(),
+					taskId: create.taskId,
+					taskCreatedAt: create.taskCreatedAt,
+					expectedRevision: f.state.revision,
+				}),
+			),
+		).toMatchObject({ operation: { status: "completed" } });
+		expect(f.execute).toHaveBeenCalledWith(
+			{ projectId: f.project.projectId, projectPath: f.project.repoPath },
+			expect.objectContaining({ kind: "start", taskId: create.taskId, requireExactRevision: true }),
+		);
+
+		f.state.git.currentBranch = null;
+		const detached = await f.domain.dispatch(grant, parseMobileRequest({ kind: "snapshot", ...project }));
+		expect(detached).toMatchObject({ workspace: { baseRef: "main" } });
+		const shared = parseMobileRequest({
+			...create,
+			operationId: crypto.randomUUID(),
+			taskId: crypto.randomUUID(),
+			expectedRevision: f.state.revision,
+			workspace: { useWorktree: false, baseRef: "main" },
+		});
+		expect(await f.domain.dispatch(grant, shared)).toMatchObject({ operation: { status: "completed" } });
+		expect(f.boardExecute.mock.calls[1]?.[1].command).toMatchObject({ baseRef: "main", useWorktree: false });
+	});
+
+	it("rejects stale or fabricated bases even when the board revision did not change", async () => {
+		const f = fixture();
+		f.state.git.currentBranch = "main";
+		const grant = f.domain.createGrant();
+		const project = await listedProject(f, grant);
+		const request = {
+			kind: "create" as const,
+			...project,
+			operationId: crypto.randomUUID(),
+			taskId: crypto.randomUUID(),
+			taskCreatedAt: 26,
+			expectedRevision: f.state.revision,
+			title: null,
+			prompt: "Never save on a different branch",
+			workspace: { useWorktree: true, baseRef: "main" },
+		};
+		f.state.git.currentBranch = "new-branch";
+		for (const workspace of [
+			request.workspace,
+			{ useWorktree: false, baseRef: "other-branch" },
+			{ useWorktree: true, baseRef: "new-branch" },
+		]) {
+			if (workspace.baseRef === "new-branch") {
+				f.state.git.folderOnly = true;
+			}
+			expect(
+				await f.domain.dispatch(
+					grant,
+					parseMobileRequest({ ...request, operationId: crypto.randomUUID(), workspace }),
+				),
+			).toMatchObject({
+				operation: { status: "failed", outcomeCode: "invalid_transition" },
+			});
+		}
+		expect(f.boardExecute).not.toHaveBeenCalled();
+		const folder = await f.domain.dispatch(grant, parseMobileRequest({ kind: "snapshot", ...project }));
+		expect(folder).toMatchObject({ workspace: { baseRef: null } });
+	});
+
+	it("keeps no-branch projects shared and rejects isolated work without a usable base", async () => {
+		const f = fixture();
+		const grant = f.domain.createGrant();
+		const project = await listedProject(f, grant);
+		const snapshot = await f.domain.dispatch(grant, parseMobileRequest({ kind: "snapshot", ...project }));
+		expect(snapshot).toMatchObject({ workspace: { baseRef: null } });
+		const request = {
+			kind: "create" as const,
+			...project,
+			operationId: crypto.randomUUID(),
+			taskId: crypto.randomUUID(),
+			taskCreatedAt: 27,
+			expectedRevision: f.state.revision,
+			title: null,
+			prompt: "Save without Git",
+		};
+		expect(
+			await f.domain.dispatch(
+				grant,
+				parseMobileRequest({ ...request, workspace: { useWorktree: true, baseRef: null } }),
+			),
+		).toMatchObject({
+			operation: { status: "failed", outcomeCode: "invalid_transition" },
+		});
+		expect(f.boardExecute).not.toHaveBeenCalled();
+		expect(
+			await f.domain.dispatch(
+				grant,
+				parseMobileRequest({
+					...request,
+					operationId: crypto.randomUUID(),
+					workspace: { useWorktree: false, baseRef: null },
+				}),
+			),
+		).toMatchObject({ operation: { status: "completed" } });
+		expect(f.boardExecute.mock.calls[0]?.[1].command).toMatchObject({ baseRef: "", useWorktree: false });
 	});
 
 	it("retains grant-scoped operation receipts without replaying an accepted mutation", async () => {
@@ -893,6 +1044,85 @@ describe("mobile runtime domain", () => {
 		summary.reviewReason = "hook";
 		expect(await snapshot()).toMatchObject({ canInput: true, canStop: true });
 	});
+
+	it.each(["claude", "codex", "pi"] as const)(
+		"delivers a multiline %s message as one guarded bracketed paste and never raw Enter bytes",
+		async (agentId) => {
+			const f = fixture();
+			activeTask(f);
+			const summary = f.state.sessions["active-task"];
+			if (!summary?.sessionInstanceId) throw new Error("Expected live summary");
+			summary.agentId = agentId;
+			const grant = f.domain.createGrant();
+			const project = await listedProject(f, grant);
+			const view = await f.domain.dispatch(grant, parseMobileRequest({ kind: "snapshot", ...project }));
+			if (view.kind !== "snapshot") throw new Error("Expected snapshot");
+			const task = view.tasks[0];
+			if (!task?.launchId || !task.sessionInstanceId) throw new Error("Expected live launch");
+			const writeInput = vi.fn(() => summary);
+			f.manager.writeInput = writeInput;
+			f.sendInput.mockImplementation(
+				async (scope, input, beforeWrite) =>
+					await handleSendTaskSessionInput(
+						scope,
+						{ ...input, replyToSessionInstanceId: input.sessionInstanceId },
+						{
+							getScopedTerminalManager: f.getTerminalManager,
+							taskResourceOperations: new TaskResourceOperationCoordinator(),
+							allowMobileWorkingReply: true,
+							beforeWrite,
+						},
+					),
+			);
+			const input = {
+				kind: "input" as const,
+				...project,
+				taskId: task.taskId,
+				taskCreatedAt: task.taskCreatedAt,
+				sessionInstanceId: task.sessionInstanceId,
+				launchId: task.launchId,
+				operationId: crypto.randomUUID(),
+				text: "First line\n\nSecond 🌱 line",
+				intent: "submit" as const,
+				multiline: true as const,
+			};
+			expect(await f.domain.dispatch(grant, parseMobileRequest(input))).toMatchObject({
+				kind: "mutation",
+				operation: { status: "completed" },
+			});
+			expect(f.sendInput).toHaveBeenCalledExactlyOnceWith(
+				{ projectId: f.project.projectId, projectPath: f.project.repoPath },
+				{
+					taskId: task.taskId,
+					text: input.text,
+					appendNewline: true,
+					intent: "submit",
+					sessionInstanceId: task.sessionInstanceId,
+				},
+				expect.any(Function),
+			);
+			expect(writeInput).toHaveBeenCalledExactlyOnceWith(
+				task.taskId,
+				Buffer.from("\x1b[200~First line\n\nSecond 🌱 line\x1b[201~\r"),
+				{ explicitUserSubmission: true },
+			);
+			// A repeated operation ID is a receipt lookup, never a second native write.
+			expect(await f.domain.dispatch(grant, parseMobileRequest(input))).toMatchObject({
+				operation: { status: "completed" },
+			});
+			expect(writeInput).toHaveBeenCalledTimes(1);
+			const unsafeWrite = { ...input, operationId: crypto.randomUUID(), intent: "write" as const };
+			expect(await f.domain.dispatch(grant, unsafeWrite)).toMatchObject({
+				operation: { status: "failed", outcomeCode: "invalid_transition" },
+			});
+			expect(writeInput).toHaveBeenCalledTimes(1);
+			const unmarkedSubmit = { ...input, operationId: crypto.randomUUID(), multiline: undefined };
+			expect(await f.domain.dispatch(grant, unmarkedSubmit)).toMatchObject({
+				operation: { status: "failed", outcomeCode: "invalid_transition" },
+			});
+			expect(writeInput).toHaveBeenCalledTimes(1);
+		},
+	);
 
 	it.each(["approval", "replacement", "unconfirmed", "interrupted"])(
 		"blocks %s transitions at the final native write even when admission saw a working launch",

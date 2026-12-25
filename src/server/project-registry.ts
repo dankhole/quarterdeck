@@ -985,8 +985,8 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 	};
 
 	/**
-	 * Resume only persisted work-column sessions that were interrupted by the
-	 * previous runtime. Each eligible task enters the global recovery
+	 * Reopen eligible saved chats from In Progress and Review, independently of
+	 * which project or task opens in the window. Each enters the global recovery
 	 * coordinator, which waits for orphan cleanup, serializes launches, confirms
 	 * a launch-scoped hook, and permits one exact-target retry.
 	 */
@@ -1095,7 +1095,9 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 				}
 				deferredStartupRecoveries.delete(JSON.stringify([projectId, card.id]));
 				const recoveryPolicy = deriveStartupRecoveryPolicy(summary);
-				if (!recoveryPolicy.required) {
+				// Hydration already removed old PIDs. A PID here belongs to this runtime,
+				// for example if the user opened the chat while a provider hook was deferred.
+				if (summary.pid !== null || !recoveryPolicy.required) {
 					scanStats.skippedNotInterruptedCount += 1;
 					recordStartupResumeSkip(scanStats, {
 						taskId: card.id,
@@ -1152,7 +1154,7 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 		});
 		if (resumable.length === 0) {
 			if (scanStats.consideredTaskCount > 0) {
-				registryLog.warn("startup resume found work-column sessions but no resumable interrupted tasks", {
+				registryLog.warn("startup resume found work-column tasks but no eligible chats to reopen", {
 					projectId,
 					hasProjectPath: projectPath.length > 0,
 					...scanStats,

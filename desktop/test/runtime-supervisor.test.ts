@@ -296,7 +296,7 @@ describe("private bundled runtime supervision", () => {
 		expect(owner.isRunning()).toBe(true);
 		expect(confirmForce).toHaveBeenCalledOnce();
 		expect(await quit.request("quit")).toEqual({ kind: "clean" });
-		expect(getSummary).toHaveBeenCalledOnce();
+		expect(getSummary).not.toHaveBeenCalled();
 		expect(owner.isRunning()).toBe(false);
 	});
 

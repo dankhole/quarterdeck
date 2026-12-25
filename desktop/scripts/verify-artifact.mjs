@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { dirname, extname, isAbsolute, join, resolve, sep } from "node:path";
@@ -10,6 +11,7 @@ import { verifyAppSignature } from "./app-signature.mjs";
 import { readPairedBuildIdentity } from "./build-identity.mjs";
 import { sha256File } from "./checksums.mjs";
 import { desktopResourcePathsForPlatform } from "./desktop-resource-paths.mjs";
+import { startPackagingTimer } from "./packaging-timing.mjs";
 import { requireNativeDesktopTarget } from "./paths.mjs";
 import { run } from "./process.mjs";
 import { distributionModeFor, validateReleasePolicy } from "./release-policy.mjs";
@@ -180,7 +182,42 @@ terminal.onExit(({exitCode}) => {
 });
 `;
 
-export async function verifyRuntime(runtimePath) {
+function runPtyProbeAsync(command, args, { cwd, env, timeout, stdio }) {
+	return new Promise((resolveProbe, reject) => {
+		const child = spawn(command, args, {
+			cwd,
+			env,
+			timeout,
+			stdio: stdio === "pipe" ? ["ignore", "pipe", "pipe"] : stdio,
+		});
+		const stdout = [];
+		let failure;
+		// Match spawnSync's default limit on each captured pipe. Windows probes
+		// that inherit stderr still stream their diagnostics directly.
+		for (const stream of [child.stdout, child.stderr]) {
+			if (!stream) continue;
+			let bytes = 0;
+			stream.on("data", (chunk) => {
+				if (failure) return;
+				bytes += chunk.length;
+				if (bytes > 1024 * 1024) {
+					failure = new Error(`${command} exceeded the PTY probe output limit.`);
+					child.kill();
+				} else if (stream === child.stdout) stdout.push(chunk);
+			});
+		}
+		child.on("error", (error) => {
+			failure ??= error;
+		});
+		child.on("close", (code, signal) => {
+			if (failure) reject(failure);
+			else if (code !== 0) reject(new Error(`${command} exited with ${signal ?? `code ${code ?? "unknown"}`}.`));
+			else resolveProbe({ stdout: Buffer.concat(stdout).toString("utf8") });
+		});
+	});
+}
+
+export async function verifyRuntime(runtimePath, { parallelWindowsPtyProbes = false } = {}) {
 	const manifest = JSON.parse(await readFile(join(runtimePath, "bundle-manifest.json"), "utf8"));
 	requireNativeDesktopTarget(manifest.arch);
 	if (
@@ -249,21 +286,48 @@ export async function verifyRuntime(runtimePath) {
 	for (const key of ["version", "buildId", "sourceSha", "sourceDirty"]) {
 		if (build[key] !== manifest[key]) throw new Error(`Bundled root build provenance differs: ${key}.`);
 	}
-	const ptyOutput = run(nodeBin, ["-e", nativeSmoke], options).stdout.trim();
-	if (ptyOutput !== "quarterdeck-bundled-pty-ok") throw new Error("Bundled native PTY did not pass its smoke check.");
-	if (windows) {
-		const inputOutput = run(nodeBin, ["-e", windowsTerminalInputSmoke], {
-			...options,
-			stdio: ["ignore", "pipe", "inherit"],
-		}).stdout.trim();
-		if (inputOutput !== "quarterdeck-windows-terminal-input-ok")
-			throw new Error("Bundled Windows PTY did not pass its terminal input smoke check.");
-		const mouseOutput = run(nodeBin, ["-e", windowsBundledConptyMouseSmoke], {
-			...options,
-			stdio: ["ignore", "pipe", "inherit"],
-		}).stdout.trim();
-		if (mouseOutput !== "quarterdeck-bundled-conpty-mouse-ok")
-			throw new Error("Bundled ConPTY did not pass its Windows fullscreen mouse smoke check.");
+	const parallel = windows && parallelWindowsPtyProbes && distributionModeFor(manifest) === "local";
+	const windowsOptions = { ...options, stdio: ["ignore", "pipe", "inherit"] };
+	const probes = [
+		[
+			"Verify bundled PTY shell and Node resolution",
+			nativeSmoke,
+			options,
+			"quarterdeck-bundled-pty-ok",
+			"Bundled native PTY did not pass its smoke check.",
+		],
+	];
+	if (windows)
+		probes.push(
+			[
+				"Verify Windows PTY mode transitions and terminal input",
+				windowsTerminalInputSmoke,
+				windowsOptions,
+				"quarterdeck-windows-terminal-input-ok",
+				"Bundled Windows PTY did not pass its terminal input smoke check.",
+			],
+			[
+				"Verify bundled Windows ConPTY fullscreen mouse",
+				windowsBundledConptyMouseSmoke,
+				windowsOptions,
+				"quarterdeck-bundled-conpty-mouse-ok",
+				"Bundled ConPTY did not pass its Windows fullscreen mouse smoke check.",
+			],
+		);
+	async function verifyProbe([label, script, probeOptions, token, message]) {
+		const finish = startPackagingTimer(label);
+		const result = await (parallel ? runPtyProbeAsync : run)(nodeBin, ["-e", script], probeOptions);
+		if (result.stdout.trim() !== token) throw new Error(message);
+		finish();
+	}
+	if (parallel) {
+		// Each synthetic child owns a separate PTY. Keep CLI/provenance I/O out
+		// of this batch and never return while a sibling probe is still running.
+		const outcomes = await Promise.allSettled(probes.map(verifyProbe));
+		const failed = outcomes.find((outcome) => outcome.status === "rejected");
+		if (failed) throw failed.reason;
+	} else {
+		for (const probe of probes) await verifyProbe(probe);
 	}
 	return manifest;
 }
@@ -305,6 +369,11 @@ function verifyMarkdownEditor(appPath, resources) {
 }
 
 export async function verifyApp(appPath) {
+	return (await inspectVerifiedApp(appPath)).manifest;
+}
+
+/** Return observations that manifest recording would otherwise read a second time. */
+export async function inspectVerifiedApp(appPath, options) {
 	const windows = process.platform === "win32";
 	if (!windows && !appPath.endsWith(".app")) throw new Error("Pass the packaged .app path.");
 	if (!windows) verifyAppSignature(appPath);
@@ -313,7 +382,8 @@ export async function verifyApp(appPath) {
 		throw new Error("Desktop shell must be packaged in app.asar.");
 	const runtimePath = join(resources, "runtime");
 	if (!(await lstat(runtimePath)).isDirectory()) throw new Error("Bundled helper must be outside app.asar.");
-	const manifest = await verifyRuntime(runtimePath);
+	const manifest = await verifyRuntime(runtimePath, options);
+	let windowsDigests;
 	if (windows) {
 		if (!["local", "windows-unsigned"].includes(distributionModeFor(manifest)))
 			throw new Error("Invalid Windows desktop distribution.");
@@ -328,12 +398,14 @@ export async function verifyApp(appPath) {
 			if (!info.isFile() || info.isSymbolicLink() || (await windowsPeArchitecture(path)) !== manifest.arch)
 				throw new Error("Windows desktop binaries do not match the native target.");
 		}
-		const bootstrap = await sha256File(join(runtimePath, "installation-admission.exe"));
-		if (
-			(await sha256File(join(appPath, "Quarterdeck.exe"))) !== bootstrap ||
-			(await sha256File(join(runtimePath, "bin", "node.exe"))) === bootstrap
-		)
+		const [bootstrap, launcher, node] = await Promise.all([
+			sha256File(join(runtimePath, "installation-admission.exe")),
+			sha256File(join(appPath, "Quarterdeck.exe")),
+			sha256File(join(runtimePath, "bin", "node.exe")),
+		]);
+		if (launcher !== bootstrap || node === bootstrap)
 			throw new Error("Windows launcher must match admission and bundled Node must be a separate executable.");
+		windowsDigests = { launcher, bootstrap, node };
 		const shell = JSON.parse(extractFile(join(resources, "app.asar"), "package.json").toString("utf8"));
 		if (shell.name !== "quarterdeck-desktop" || shell.version !== manifest.version)
 			throw new Error("Windows shell and runtime product identities differ.");
@@ -376,7 +448,7 @@ export async function verifyApp(appPath) {
 	} else if (distributionModeFor(manifest) === "ad-hoc") {
 		await verifyAdHocAppEntitlements(appPath);
 	}
-	return manifest;
+	return { manifest, wire, windowsDigests };
 }
 
 async function containedArtifactPath(directory, path) {

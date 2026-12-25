@@ -61,7 +61,7 @@ const badges = {
 	interrupted: ["Interrupted", "neutral", "■"],
 } satisfies Record<RuntimeTaskIndicatorKind, [string, string, string]>;
 
-// Serve retains the established project-bound HTTP companion while relay builds use the desktop-paired workflow.
+// The private-proxy transport retains the established project-bound HTTP companion while relay builds use the desktop-paired workflow.
 export function buildMobileJs(mode: "serve" | "relay"): string {
 	if (mode === "relay") return buildRelayMobileJs();
 	const hosted = false;
@@ -134,7 +134,7 @@ export function buildMobileJs(mode: "serve" | "relay"): string {
     if (response.type === 'opaqueredirect' || ((response.ok || response.status === 401 || response.status === 403) && response.headers?.get('content-type')?.includes('text/html'))) {
       paused = true;
       clear();
-      announce('Unexpected response. Check your Tailscale connection and reload this page.');
+      announce('Unexpected response. Check your private network connection and reload this page.');
       return true;
     }
     if (response.status !== 401 && response.status !== 403) return false;
@@ -153,7 +153,7 @@ export function buildMobileJs(mode: "serve" | "relay"): string {
       return;
     }
     if (!response.ok) {
-      ${hosted ? "" : "// A Serve proxy outage is not a snapshot rejection from Quarterdeck.\n      if ([502, 503, 504].includes(response.status) && !response.headers?.get('content-type')?.includes('application/json')) throw new Error();"}
+      ${hosted ? "" : "// A private-proxy outage is not a snapshot rejection from Quarterdeck.\n      if ([502, 503, 504].includes(response.status) && !response.headers?.get('content-type')?.includes('application/json')) throw new Error();"}
       clear();
       paused = true;
       announce('Quarterdeck could not provide current tasks. Refresh to check again.');

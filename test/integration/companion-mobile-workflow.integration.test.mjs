@@ -170,6 +170,11 @@ it("runs desktop-wide relay pairing and a two-project phone workflow through run
 					attach,
 				}),
 				sendInput,
+				mobileLaunchCatalog: {
+					getDefaultAgentId: async () => "claude",
+					piModels: async () => null,
+					codexModels: async () => null,
+				},
 			});
 			localRelay.server.listen(0, "127.0.0.1");
 			await once(localRelay.server, "listening");
@@ -215,6 +220,13 @@ it("runs desktop-wide relay pairing and a two-project phone workflow through run
 			const gitListed = (await response(first, { kind: "projects" })).projects.find((project) => project.projectId === gitProject.projectId);
 			expect(gitListed).toBeDefined();
 			const gitBefore = await response(first, projectRequest(gitListed, "snapshot"));
+			expect(gitBefore.launchAgentId).toBe("claude");
+			expect(await response(first, projectRequest(gitListed, "models", { agentId: "claude" }))).toMatchObject({
+				kind: "models",
+				agentId: "claude",
+				models: expect.arrayContaining([{ id: "sonnet", label: "Sonnet", levels: ["low", "medium", "high", "xhigh", "max"] }]),
+				levels: ["low", "medium", "high", "xhigh", "max"],
+			});
 			const gitTaskId = randomUUID();
 			expect(await response(first, projectRequest(gitListed, "create", {
 				operationId: randomUUID(), taskId: gitTaskId, taskCreatedAt: Date.now(),
@@ -232,6 +244,7 @@ it("runs desktop-wide relay pairing and a two-project phone workflow through run
 			const create = projectRequest(beacon, "create", {
 				operationId: randomUUID(), taskId: createdId, taskCreatedAt: Date.now(),
 				expectedRevision: beaconBefore.revision, title: "From phone", prompt: "Synthetic safe prompt",
+				launch: { agentId: "claude", model: "sonnet", thinking: "high" },
 			});
 			// Simulate publication failing after the board journal committed. The phone
 			// must reconcile the exact durable receipt, never replay Create.
@@ -249,11 +262,45 @@ it("runs desktop-wide relay pairing and a two-project phone workflow through run
 			expect(starts).not.toHaveBeenCalled();
 			expect(getTaskColumnId((await loadProjectStateById(beacon.projectId)).board, createdId)).toBe("review");
 			const folderCard = (await loadProjectStateById(beacon.projectId)).board.columns.flatMap((column) => column.cards).find((card) => card.id === createdId);
-			expect(folderCard).toMatchObject({ baseRef: "" });
+			expect(folderCard).toMatchObject({ baseRef: "", agentId: "claude", claudeOptions: { model: "sonnet", effort: "high" } });
 			expect(folderCard?.workingDirectory).toBeUndefined();
 			expect((await response(first, projectRequest(atlas, "snapshot"))).tasks).toEqual([]);
 			const saved = await response(first, projectRequest(beacon, "snapshot"));
-			expect(saved.tasks).toMatchObject([{ taskId: createdId, canStart: true }]);
+			expect(saved.tasks).toMatchObject([{
+				taskId: createdId,
+				canStart: true,
+				launch: { agentId: "claude", model: "sonnet", thinking: "high" },
+			}]);
+
+			// Trash is a reversible lifecycle transition. Exercise it against the unused,
+			// saved Git card so this recovery path neither starts nor stops the live Beacon task.
+			const gitSaved = await response(first, projectRequest(gitListed, "snapshot"));
+			const gitSavedCard = gitSaved.tasks.find((task) => task.taskId === gitTaskId);
+			expect(gitSavedCard).toMatchObject({ taskId: gitTaskId, canStart: true, sessionInstanceId: null, launchId: null });
+			expect(await response(first, projectRequest(gitListed, "trash", {
+				operationId: randomUUID(), taskId: gitTaskId, taskCreatedAt: gitSavedCard.taskCreatedAt,
+				expectedRevision: gitSaved.revision, sourceColumnId: "review", sessionInstanceId: null, launchId: null,
+			}))).toMatchObject({ kind: "mutation", operation: { status: "completed" } });
+			expect(boardExecute).toHaveBeenCalledTimes(2); // Trash goes through lifecycle steps, not direct board writes.
+			// Lifecycle checks both terminal slots even for a saved card with no active session.
+			const gitTerminalChecks = [
+				[expect.objectContaining({ projectId: gitProject.projectId }), gitTaskId, undefined],
+				[expect.objectContaining({ projectId: gitProject.projectId }), `__detail_terminal__:${gitTaskId}`, undefined],
+			];
+			expect(stops.mock.calls).toEqual(gitTerminalChecks);
+			stops.mockClear();
+			expect(getTaskColumnId((await loadProjectStateById(gitProject.projectId)).board, gitTaskId)).toBe("trash");
+			const trashed = await response(first, projectRequest(gitListed, "trashList"));
+			expect(trashed).toMatchObject({ revision: expect.any(Number), tasks: [{ taskId: gitTaskId, taskCreatedAt: gitSavedCard.taskCreatedAt, title: "Shared checkout" }] });
+			expect(await response(first, projectRequest(gitListed, "restore", {
+				operationId: randomUUID(), taskId: gitTaskId, taskCreatedAt: gitSavedCard.taskCreatedAt, expectedRevision: trashed.revision,
+			}))).toMatchObject({ kind: "mutation", operation: { status: "completed" } });
+			expect(boardExecute).toHaveBeenCalledTimes(2);
+			expect(stops.mock.calls).toEqual(gitTerminalChecks);
+			stops.mockClear();
+			expect(getTaskColumnId((await loadProjectStateById(gitProject.projectId)).board, gitTaskId)).toBe("review");
+			expect((await response(first, projectRequest(gitListed, "snapshot"))).tasks).toMatchObject([{ taskId: gitTaskId, canStart: true }]);
+
 			const card = saved.tasks[0];
 			const start = projectRequest(beacon, "start", {
 				operationId: randomUUID(), taskId: card.taskId, taskCreatedAt: card.taskCreatedAt, expectedRevision: saved.revision,
@@ -262,7 +309,7 @@ it("runs desktop-wide relay pairing and a two-project phone workflow through run
 			expect(starts).toHaveBeenCalledExactlyOnceWith(
 				{ projectId: beacon.projectId, projectPath: projects[1].repoPath },
 				expect.objectContaining({ taskId: createdId, prompt: "Synthetic safe prompt", resumeConversation: false }),
-				card.taskCreatedAt, expect.objectContaining({ id: createdId }),
+				card.taskCreatedAt, expect.objectContaining({ id: createdId, agentId: "claude", claudeOptions: { model: "sonnet", effort: "high" } }),
 			);
 			expect(getTaskColumnId((await loadProjectStateById(beacon.projectId)).board, createdId)).toBe("in_progress");
 			const active = (await response(first, projectRequest(beacon, "snapshot"))).tasks[0];
@@ -278,6 +325,15 @@ it("runs desktop-wide relay pairing and a two-project phone workflow through run
 				{ taskId: createdId, text: "Safe follow-up", appendNewline: true, intent: "submit", sessionInstanceId: active.sessionInstanceId },
 				expect.any(Function),
 			);
+			const multiline = projectRequest(beacon, "input", {
+				...exact, operationId: randomUUID(), text: "First line\n\nSecond line", intent: "submit", multiline: true,
+			});
+			expect(await response(first, multiline)).toMatchObject({ kind: "mutation", operation: { status: "completed" } });
+			expect(sendInput).toHaveBeenNthCalledWith(2,
+				{ projectId: beacon.projectId, projectPath: projects[1].repoPath },
+				{ taskId: createdId, text: "First line\n\nSecond line", appendNewline: true, intent: "submit", sessionInstanceId: active.sessionInstanceId },
+				expect.any(Function),
+			);
 			// Closing the browser drops the relay room; a newly constructed phone reads its
 			// durable device grant and resumes without rescanning or replaying input.
 			first.close();
@@ -286,7 +342,7 @@ it("runs desktop-wide relay pairing and a two-project phone workflow through run
 			phones.push(reloaded);
 			expect(await response(reloaded, { kind: "projects" })).toMatchObject({ kind: "projects", projects: [...currentProjects.projects, gitListed] });
 			expect((await response(reloaded, projectRequest(beacon, "output", { ...exact, cursor: null }))).chunks).toContain("synthetic output\n");
-			expect(sendInput).toHaveBeenCalledTimes(1);
+			expect(sendInput).toHaveBeenCalledTimes(2);
 			// An approval can arrive after the phone observed a ready chat. Keep Stop,
 			// but neither advertise nor accept input for the same live PTY.
 			sessions.get(beacon.projectId)[createdId].outstandingInteraction = createTestTaskOutstandingInteraction({
@@ -299,7 +355,7 @@ it("runs desktop-wide relay pairing and a two-project phone workflow through run
 			expect(await response(reloaded, projectRequest(beacon, "input", {
 				...exact, operationId: randomUUID(), text: "not approval", intent: "submit",
 			}))).toMatchObject({ kind: "mutation", operation: { status: "failed", outcomeCode: "invalid_transition" } });
-			expect(sendInput).toHaveBeenCalledTimes(1);
+			expect(sendInput).toHaveBeenCalledTimes(2);
 			const stop = projectRequest(beacon, "stop", { ...exact, operationId: randomUUID() });
 			expect(await response(reloaded, stop)).toMatchObject({ kind: "mutation", operation: { status: "completed" } });
 			expect(stops).toHaveBeenCalledExactlyOnceWith(

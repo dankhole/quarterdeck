@@ -23,8 +23,8 @@ import { requestJson } from "../utilities/trpc-request";
 
 useProcessTestBudget();
 
-// Model Serve preserving the HTTPS host and browser Origin without using a live tailnet.
-const origin = "https://test-pc.example-tailnet.ts.net";
+// Model a private HTTPS reverse proxy while preserving its HTTPS host and browser Origin.
+const origin = "https://companion.example.test";
 function phone(port: number, path: string, cookie?: string, body?: unknown) {
 	return new Promise<{ status?: number; headers: IncomingHttpHeaders; text: string }>((resolve, reject) => {
 		const req = request(

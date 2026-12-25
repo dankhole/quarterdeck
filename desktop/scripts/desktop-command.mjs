@@ -6,7 +6,7 @@ import { stageRuntime } from "./stage-runtime.mjs";
 
 const { values, positionals } = parseArgs({
 	allowPositionals: true,
-	options: { arch: { type: "string", default: process.arch } },
+	options: { arch: { type: "string", default: process.arch }, "reuse-local-inputs": { type: "boolean" } },
 });
 const command = positionals[0];
 if (!["start", "package", "make"].includes(command) || positionals.length !== 1) {
@@ -17,11 +17,12 @@ if (command === "start" && !process.env.QUARTERDECK_DESKTOP_LAB_CONFIG) {
 	throw new Error("Desktop prototype start requires an isolated Agent Lab launch configuration.");
 }
 run(process.execPath, [join(desktopRoot, "scripts", "build.mjs")]);
-const runtimePath = await stageRuntime(values.arch);
+const runtimePath = await stageRuntime(values.arch, { command, reuseLocalInputs: values["reuse-local-inputs"] });
 const env = {
 	...process.env,
 	QUARTERDECK_DESKTOP_ARCH: values.arch,
 	QUARTERDECK_DESKTOP_RUNTIME_PATH: runtimePath,
+	QUARTERDECK_DESKTOP_LOCAL_PACKAGE: command === "package" && values["reuse-local-inputs"] ? "1" : "",
 };
 if (command === "start") run(process.execPath, [join(desktopRoot, "node_modules", "electron", "install.js")], { env });
 const targetArguments = command === "start" ? [] : [`--platform=${process.platform}`, `--arch=${values.arch}`];

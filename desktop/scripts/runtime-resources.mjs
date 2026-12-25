@@ -15,10 +15,12 @@ export async function validateRuntimeDependencyLinks(runtimePath) {
 	if (!modulesInfo.isDirectory() || modulesInfo.isSymbolicLink())
 		throw new Error("Bundled runtime node_modules must be a real directory.");
 	const root = await realpath(modulesPath);
+	let hasLinks = false;
 	async function visit(directory) {
 		for (const entry of await readdir(directory, { withFileTypes: true })) {
 			const path = join(directory, entry.name);
 			if (entry.isSymbolicLink()) {
+				hasLinks = true;
 				if (basename(directory) !== ".bin" || basename(dirname(directory)) !== "node_modules")
 					throw new Error(`Bundle contains a dependency symlink outside an npm .bin directory: ${path}`);
 				const targetText = await readlink(path);
@@ -36,10 +38,12 @@ export async function validateRuntimeDependencyLinks(runtimePath) {
 		}
 	}
 	await visit(root);
+	return hasLinks;
 }
 
-async function containsLinks(path) {
+async function containsLinks(path, alreadyValidated) {
 	for (const entry of await readdir(path, { withFileTypes: true })) {
+		if (entry.name === alreadyValidated) continue;
 		if (entry.isSymbolicLink() || (entry.isDirectory() && (await containsLinks(join(path, entry.name))))) return true;
 	}
 	return false;
@@ -51,7 +55,7 @@ export async function copyRuntimeResource(runtimePath, buildPath) {
 	if (!sourceInfo.isDirectory() || sourceInfo.isSymbolicLink())
 		throw new Error("The staged runtime resource must be a real directory.");
 	const sourceValidated = startPackagingTimer("Validate staged runtime dependency links");
-	await validateRuntimeDependencyLinks(runtimePath);
+	const hasDependencyLinks = await validateRuntimeDependencyLinks(runtimePath);
 	sourceValidated();
 	const destination = join(dirname(buildPath), "runtime");
 	const existing = await lstat(destination).catch((error) => {
@@ -64,7 +68,8 @@ export async function copyRuntimeResource(runtimePath, buildPath) {
 	const copied = startPackagingTimer("Copy runtime into Electron package");
 	// The normal Windows npm tree is link-free (.bin uses command shims).
 	// Keep the portable verbatim copy for any runtime that does contain links.
-	const useNativeCopy = process.platform === "win32" && !(await containsLinks(runtimePath));
+	const useNativeCopy =
+		process.platform === "win32" && !hasDependencyLinks && !(await containsLinks(runtimePath, "node_modules"));
 	if (useNativeCopy) {
 		// Reserve a new destination before Robocopy, which otherwise merges trees.
 		await mkdir(destination);

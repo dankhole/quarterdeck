@@ -25,7 +25,7 @@ beforeEach(() => {
 	state.failure = false;
 });
 
-describe("packaged signature admission", () => {
+describe.runIf(process.platform === "darwin")("packaged signature admission", () => {
 	it("reseals each finished local app before recording its artifact", async () => {
 		await forgeConfig.hooks.postPackage({}, { outputPaths: ["/first", "/second"], arch: process.arch });
 		expect(state.events).toEqual([

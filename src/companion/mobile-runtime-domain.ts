@@ -12,11 +12,19 @@ import {
 	type RuntimeTaskSessionSummary,
 	sessionSummaryMatchesTask,
 } from "../core";
+import { runtimeProjectBoardCommandSchema } from "../core/api/project-board-command.js";
 import { hasTaskSessionEvidence } from "../core/task-session-capabilities";
 import type { ProjectBoardCommandService } from "../state";
 import type { TerminalSessionManager } from "../terminal";
 import type { RuntimeTrpcProjectScope } from "../trpc/app-router-context";
 import { conversationGeneration, projectMobileConversation } from "./mobile-conversation-projection.js";
+import {
+	type MobileLaunchCatalogSource,
+	mobileLaunchChoiceSchema,
+	projectMobileSavedLaunch,
+	readMobileLaunchCatalog,
+	resolveMobileLaunchChoice,
+} from "./mobile-launch-options.js";
 import type { MobileOperation, MobileProject, MobileRequest, MobileResponse, MobileTask } from "./mobile-protocol.js";
 
 interface Project {
@@ -32,6 +40,8 @@ export interface MobileRuntimeDomainDependencies {
 	loadState(id: string): Promise<RuntimeProjectStateResponse>;
 	/** Validated, bounded provider history. No terminal output is used as a message source. */
 	conversationReads?: Pick<ConversationReadService, "readRecent">;
+	/** Explicit model reads only; snapshot reads the configured default without discovery. */
+	mobileLaunchCatalog?: MobileLaunchCatalogSource;
 	boardCommands: Pick<ProjectBoardCommandService, "execute">;
 	/** Read an exact committed board receipt without replaying the command. */
 	findBoardReceipt(
@@ -210,6 +220,14 @@ function delegationView(
 		: undefined;
 }
 
+function mobileWorkspaceBaseRef(state: RuntimeProjectStateResponse): string | null {
+	if (state.git.folderOnly) return null;
+	const current = state.git.currentBranch;
+	if (current?.trim()) return current;
+	const fallback = state.git.defaultBranch;
+	return fallback?.trim() ? fallback : null;
+}
+
 function getCurrentTask(state: RuntimeProjectStateResponse, taskId: string, taskCreatedAt: number) {
 	for (const column of state.board.columns) {
 		if (column.id !== "review" && column.id !== "in_progress") continue;
@@ -239,6 +257,7 @@ function taskView(grant: MobileGrant, project: Project, state: RuntimeProjectSta
 			const progress = indicator?.publicStatus === "running" ? summary?.progressMessage?.trim() : null;
 			const completed = summary?.latestHookActivity?.finalMessage || summary?.completedResponses.at(-1)?.text;
 			const delegation = delegationView(summary, indicator);
+			const savedLaunch = mobileLaunchChoiceSchema.safeParse(projectMobileSavedLaunch(card));
 			tasks.push({
 				taskId: card.id,
 				taskCreatedAt: card.createdAt,
@@ -255,6 +274,7 @@ function taskView(grant: MobileGrant, project: Project, state: RuntimeProjectSta
 				canStart: column.id === "review" && !hasTaskSessionEvidence(summary) && summary?.pid == null,
 				canStop: launched,
 				canInput: canSendMobileTaskInput(summary),
+				...(savedLaunch.success ? { launch: savedLaunch.data } : {}),
 				...(delegation ? { delegation } : {}),
 			});
 		}
@@ -305,12 +325,20 @@ export class MobileRuntimeDomain {
 					return await this.projects(grant);
 				case "snapshot":
 					return await this.snapshot(grant, request);
+				case "models":
+					return await this.models(grant, request);
+				case "trashList":
+					return await this.trashList(grant, request);
 				case "conversation":
 					return await this.conversation(grant, request);
 				case "create":
 					return await this.create(grant, request);
 				case "start":
 					return await this.start(grant, request);
+				case "trash":
+					return await this.trash(grant, request);
+				case "restore":
+					return await this.restore(grant, request);
 				case "stop":
 					return await this.stop(grant, request);
 				case "input":
@@ -363,15 +391,54 @@ export class MobileRuntimeDomain {
 		grant: MobileGrant,
 		request: Extract<MobileRequest, { kind: "snapshot" }>,
 	): Promise<MobileResponse> {
-		return await this.withProject(grant, request, async (project) => {
+		return await this.withProject(grant, request, async (project, scope) => {
 			const state = await this.readAvailable(project);
+			const launchAgentId = await this.deps.mobileLaunchCatalog?.getDefaultAgentId(scope).catch(() => undefined);
+			this.assertGrant(grant);
 			return {
 				kind: "snapshot",
 				projectId: project.projectId,
 				projectToken: request.projectToken,
 				projectName: (project.displayName || basename(project.repoPath) || "Project").slice(0, 120),
 				revision: state.revision,
+				workspace: { baseRef: mobileWorkspaceBaseRef(state) },
+				...(launchAgentId ? { launchAgentId } : {}),
+				trashEnabled: true,
 				tasks: taskView(grant, project, state),
+			};
+		});
+	}
+
+	private async models(
+		grant: MobileGrant,
+		request: Extract<MobileRequest, { kind: "models" }>,
+	): Promise<MobileResponse> {
+		return await this.withProject(grant, request, async (project, scope) => {
+			if (!this.deps.mobileLaunchCatalog) return { kind: "error", code: "not_supported" };
+			const catalog = await readMobileLaunchCatalog(this.deps.mobileLaunchCatalog, scope, request.agentId, true);
+			this.assertGrant(grant);
+			if (!catalog) return { kind: "error", code: "unavailable" };
+			return { kind: "models", projectId: project.projectId, projectToken: request.projectToken, ...catalog };
+		});
+	}
+
+	private async trashList(
+		grant: MobileGrant,
+		request: Extract<MobileRequest, { kind: "trashList" }>,
+	): Promise<MobileResponse> {
+		return await this.withProject(grant, request, async (project) => {
+			const state = await this.readAvailable(project);
+			this.assertGrant(grant);
+			return {
+				kind: "trashList",
+				projectId: project.projectId,
+				projectToken: request.projectToken,
+				revision: state.revision,
+				tasks: (state.board.columns.find((column) => column.id === "trash")?.cards ?? []).map((card) => ({
+					taskId: card.id,
+					taskCreatedAt: card.createdAt,
+					title: card.title?.trim().slice(0, 200) || "Untitled task",
+				})),
 			};
 		});
 	}
@@ -475,19 +542,55 @@ export class MobileRuntimeDomain {
 			this.assertGrant(grant);
 			if (state.revision !== request.expectedRevision)
 				return { operationId: request.operationId, status: "failed", outcomeCode: "revision_conflict" };
-			const command: RuntimeProjectBoardCommand = {
+			const baseRef = mobileWorkspaceBaseRef(state);
+			if (
+				request.workspace &&
+				(request.workspace.baseRef !== baseRef || (request.workspace.useWorktree && baseRef === null))
+			)
+				return { operationId: request.operationId, status: "failed", outcomeCode: "invalid_transition" };
+			// Explicit launch preferences must be resolved against the current trusted catalog
+			// before the board command is attempted. A stale/fabricated option cannot reach an agent.
+			let launchOptions = {};
+			if (request.launch) {
+				const customChoice = Boolean(
+					request.launch.model ||
+						request.launch.thinking ||
+						("provider" in request.launch && request.launch.provider),
+				);
+				const source = this.deps.mobileLaunchCatalog;
+				// Agent-only selection inherits native defaults. Custom choices must match
+				// the latest desktop-cached catalog; Create never triggers discovery.
+				let catalog = null;
+				if (customChoice && source) {
+					try {
+						catalog = await readMobileLaunchCatalog(source, scope, request.launch.agentId, false);
+					} catch {
+						this.assertGrant(grant);
+						return { operationId: request.operationId, status: "failed", outcomeCode: "invalid_transition" };
+					}
+					this.assertGrant(grant);
+				}
+				try {
+					launchOptions = resolveMobileLaunchChoice(request.launch, catalog);
+				} catch {
+					return { operationId: request.operationId, status: "failed", outcomeCode: "invalid_transition" };
+				}
+			}
+			// The durable receipt fingerprints the schema-parsed command, including field order.
+			// Use that same shape for reconciliation after an interrupted acknowledgement.
+			const command = runtimeProjectBoardCommandSchema.parse({
 				kind: "create_task",
+				...launchOptions,
 				columnId: "review",
 				taskId: request.taskId,
 				title: request.title,
 				prompt: request.prompt,
-				// Phone Create has no branch/worktree selector. Save a shared-checkout task
-				// deliberately rather than assuming a base ref that may not exist (folder-only
-				// projects have neither a current nor a default Git branch).
-				baseRef: state.git.currentBranch ?? state.git.defaultBranch ?? "",
-				useWorktree: false,
+				// The selected base is the same authoritative ref the phone observed;
+				// legacy requests still deliberately save in the shared checkout.
+				baseRef: baseRef ?? "",
+				useWorktree: request.workspace?.useWorktree ?? false,
 				createdAt: request.taskCreatedAt,
-			};
+			});
 			const commandId = boardOperationId(grant, request.operationId);
 			attempt(async () => {
 				const receipt = await this.deps.findBoardReceipt(scope, commandId, command);
@@ -544,6 +647,89 @@ export class MobileRuntimeDomain {
 		});
 	}
 
+	private async trash(
+		grant: MobileGrant,
+		request: Extract<MobileRequest, { kind: "trash" }>,
+	): Promise<MobileResponse> {
+		return await this.mutate(grant, request, async (project, scope, attempt) => {
+			const state = await this.readAvailable(project);
+			this.assertGrant(grant);
+			const task = getCurrentTask(state, request.taskId, request.taskCreatedAt);
+			if (!task) return { operationId: request.operationId, status: "failed", outcomeCode: "stale_task" };
+			if (state.revision !== request.expectedRevision)
+				return { operationId: request.operationId, status: "failed", outcomeCode: "revision_conflict" };
+			if (task.column.id !== request.sourceColumnId)
+				return { operationId: request.operationId, status: "failed", outcomeCode: "invalid_transition" };
+			const live = task.summary?.pid != null;
+			if (live) {
+				if (
+					request.sessionInstanceId === null ||
+					request.launchId === null ||
+					!this.matchesLaunch(grant, project, task.card, task.summary, request.sessionInstanceId, request.launchId)
+				)
+					return { operationId: request.operationId, status: "failed", outcomeCode: "invalid_transition" };
+			} else if (
+				request.launchId !== null ||
+				request.sessionInstanceId !== (task.summary?.sessionInstanceId ?? null)
+			) {
+				// Stopped tasks may retain a provider session identity, but have no live launch ID.
+				return { operationId: request.operationId, status: "failed", outcomeCode: "invalid_transition" };
+			}
+			const manager = await this.deps.getTerminalManager(scope);
+			this.assertGrant(grant);
+			const liveSession = manager.getTaskSessionProcessIdentity(task.card.id)?.sessionInstanceId ?? null;
+			if (liveSession !== (live ? request.sessionInstanceId : null))
+				return { operationId: request.operationId, status: "failed", outcomeCode: "invalid_transition" };
+			const operationId = lifecycleOperationId(grant, request.operationId);
+			attempt(async () => {
+				const receipt = await this.deps.lifecycle.getOperation?.(scope, operationId);
+				return receipt ? mobileOperation(request.operationId, receipt) : null;
+			});
+			return mobileOperation(
+				request.operationId,
+				await this.deps.lifecycle.execute(scope, {
+					kind: "trash",
+					operationId,
+					taskId: task.card.id,
+					taskCreatedAt: task.card.createdAt,
+					expectedRevision: state.revision,
+					sourceColumnId: request.sourceColumnId,
+				}),
+			);
+		});
+	}
+
+	private async restore(
+		grant: MobileGrant,
+		request: Extract<MobileRequest, { kind: "restore" }>,
+	): Promise<MobileResponse> {
+		return await this.mutate(grant, request, async (project, scope, attempt) => {
+			const state = await this.readAvailable(project);
+			this.assertGrant(grant);
+			const card = state.board.columns
+				.find((column) => column.id === "trash")
+				?.cards.find((card) => card.id === request.taskId && card.createdAt === request.taskCreatedAt);
+			if (!card) return { operationId: request.operationId, status: "failed", outcomeCode: "stale_task" };
+			if (state.revision !== request.expectedRevision)
+				return { operationId: request.operationId, status: "failed", outcomeCode: "revision_conflict" };
+			const operationId = lifecycleOperationId(grant, request.operationId);
+			attempt(async () => {
+				const receipt = await this.deps.lifecycle.getOperation?.(scope, operationId);
+				return receipt ? mobileOperation(request.operationId, receipt) : null;
+			});
+			return mobileOperation(
+				request.operationId,
+				await this.deps.lifecycle.execute(scope, {
+					kind: "restore",
+					operationId,
+					taskId: card.id,
+					taskCreatedAt: card.createdAt,
+					expectedRevision: state.revision,
+				}),
+			);
+		});
+	}
+
 	private async stop(grant: MobileGrant, request: Extract<MobileRequest, { kind: "stop" }>): Promise<MobileResponse> {
 		return await this.mutate(grant, request, async (project, scope, attempt) => {
 			const state = await this.readAvailable(project);
@@ -586,6 +772,10 @@ export class MobileRuntimeDomain {
 			const task = getCurrentTask(state, request.taskId, request.taskCreatedAt);
 			if (!task) return { operationId: request.operationId, status: "failed", outcomeCode: "stale_task" };
 			if (!this.matchesLaunch(grant, project, task.card, task.summary, request.sessionInstanceId, request.launchId))
+				return { operationId: request.operationId, status: "failed", outcomeCode: "invalid_transition" };
+			// "write" uses raw terminal text in older runtimes. Require the
+			// multiline marker before any LF can reach the guarded paste path.
+			if (request.text.includes("\n") && (request.intent !== "submit" || request.multiline !== true))
 				return { operationId: request.operationId, status: "failed", outcomeCode: "invalid_transition" };
 			const manager = await this.deps.getTerminalManager(scope);
 			this.assertGrant(grant);
@@ -805,7 +995,8 @@ export class MobileRuntimeDomain {
 			}
 		}
 		if (
-			request.kind === "stop" &&
+			(request.kind === "stop" || request.kind === "trash") &&
+			request.sessionInstanceId &&
 			(stored.operation.status === "completed" || stored.operation.status === "completed_with_warning")
 		) {
 			this.discardOutput(

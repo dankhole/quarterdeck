@@ -1,10 +1,9 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { copyFile, mkdir, readdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { desktopRoot, requireNativeDesktopTarget } from "./paths.mjs";
-import { run } from "./process.mjs";
 import { windowsDesktopIcon } from "./windows-icon.mjs";
 
 /** Compile with the installed native MSVC toolchain, without depending on shell profile setup. */
@@ -84,19 +83,34 @@ export async function buildWindowsAdmission(output, { test = false, gui = false,
 		batch,
 		`@echo off\r\ncall ${batchPath(toolchain)} ${process.arch === "arm64" ? "arm64" : "x64"} >nul\r\nif errorlevel 1 exit /b 1\r\nrc.exe /nologo /fo admission.res admission.rc\r\nif errorlevel 1 exit /b 1\r\ncl.exe @windows-admission.rsp${gui ? " /link /SUBSYSTEM:WINDOWS /ENTRY:wmainCRTStartup" : ""}\r\nexit /b %errorlevel%\r\n`,
 	);
-	run(
-		join(process.env.SystemRoot ?? "C:\\Windows", "System32", "cmd.exe"),
-		// An unqualified name can skip cwd (NoDefaultCurrentDirectoryInExePath).
-		["/d", "/s", "/c", ".\\build-windows-admission.cmd"],
-		{ cwd: directory, windowsHide: true, timeout: 120000 },
-	);
+	const command = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "cmd.exe");
+	await new Promise((resolve, reject) => {
+		const compiler = spawn(command, ["/d", "/s", "/c", ".\\build-windows-admission.cmd"], {
+			cwd: directory,
+			windowsHide: true,
+			stdio: "inherit",
+		});
+		const timeout = setTimeout(() => compiler.kill(), 120_000);
+		compiler.once("error", (error) => {
+			clearTimeout(timeout);
+			reject(error);
+		});
+		compiler.once("close", (code, signal) => {
+			clearTimeout(timeout);
+			if (code === 0) resolve();
+			else reject(new Error(`${command} exited with code ${code ?? signal ?? "unknown"}.`));
+		});
+	});
 	return resolve(output);
 }
 
+export function compileWindowsPackagingAdmission() {
+	return buildWindowsAdmission(join(desktopRoot, ".cache", "native", process.arch, "admission.exe"), { gui: true });
+}
+
 /** Wrap the renamed, fused hosts; compile products stay outside the app's resource tree. */
-export async function installWindowsNativeAdmission(appPath) {
-	const bootstrap = join(desktopRoot, ".cache", "native", process.arch, "admission.exe");
-	await buildWindowsAdmission(bootstrap, { gui: true });
+export async function installWindowsNativeAdmission(appPath, bootstrap) {
+	bootstrap ??= await compileWindowsPackagingAdmission();
 	const entries = await readdir(appPath);
 	const hostDirectory = join(appPath, "host");
 	await mkdir(hostDirectory);

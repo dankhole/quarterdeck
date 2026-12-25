@@ -1,6 +1,5 @@
-import { ArrowBigUp, Command, CornerDownLeft, Option } from "lucide-react";
+import { ArrowBigUp, Command, CornerDownLeft } from "lucide-react";
 import type { CSSProperties, ReactElement } from "react";
-import { isMacPlatform } from "@/utils/platform";
 
 export const DIALOG_STYLE: CSSProperties = {
 	width: "944px",
@@ -21,46 +20,10 @@ export function normalizeStoredTaskCreateStartAction(value: string): TaskCreateS
 	return null;
 }
 
-export function parseListItems(text: string): string[] {
-	const lines = text.split("\n");
-	const nonEmptyLines = lines.filter((line) => line.trim().length > 0);
-
-	if (nonEmptyLines.length < 2) {
-		return [];
-	}
-
-	const numberedRegex = /^\s*\d+[.)]\s+(.+)$/;
-	const numberedItems = nonEmptyLines.map((line) => numberedRegex.exec(line));
-	if (numberedItems.every((match) => match !== null)) {
-		return numberedItems.map((match) => match[1]!.trim());
-	}
-
-	const bulletRegex = /^\s*[-*+•]\s+(.+)$/;
-	const bulletItems = nonEmptyLines.map((line) => bulletRegex.exec(line));
-	if (bulletItems.every((match) => match !== null)) {
-		return bulletItems.map((match) => match[1]!.trim());
-	}
-
-	return [];
-}
-
-export function ButtonShortcut({
-	includeShift = false,
-	includeAlt = false,
-}: {
-	includeShift?: boolean;
-	includeAlt?: boolean;
-}): ReactElement {
+export function ButtonShortcut({ includeShift = false }: { includeShift?: boolean }): ReactElement {
 	return (
 		<span className="inline-flex items-center gap-0.5 ml-1.5" aria-hidden>
 			<Command size={12} />
-			{includeAlt ? (
-				isMacPlatform ? (
-					<Option size={12} />
-				) : (
-					<span className="text-[10px] font-medium leading-none">Alt</span>
-				)
-			) : null}
 			{includeShift ? <ArrowBigUp size={12} /> : null}
 			<CornerDownLeft size={12} />
 		</span>

@@ -1,21 +1,81 @@
+import { mobileLaunchFormHtml, mobileLaunchSummaryHtml } from "./mobile-launch-view.js";
 import { mobileStylesCss } from "./mobile-styles.js";
+import { mobileTrashActionHtml, mobileTrashButtonHtml, mobileTrashDialogHtml } from "./mobile-trash-view.js";
 import { companionThemeCss } from "./theme.js";
 
 function section(id: string, title: string): string {
 	return `<section id="${id}" class="task-section" aria-labelledby="${id}-title"><div class="section-heading"><span class="dot" aria-hidden="true"></span><h2 id="${id}-title">${title}</h2><span class="count" id="${id}-count"></span></div><ul id="${id}-tasks" aria-labelledby="${id}-title"></ul><p class="empty" id="${id}-empty"></p></section>`;
 }
 
+function icon(paths: string): string {
+	return `<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
+}
+
+const mark = icon('<circle cx="11" cy="11" r="8"/><path d="m14 14 7 7M7 11l4-4 4 4"/>');
+const add = icon('<path d="M12 5v14M5 12h14"/>');
+const folder = icon('<path d="M3 7V5a1 1 0 0 1 1-1h5l3 3h8a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>');
+const expand = icon('<path d="m6 9 6 6 6-6"/>');
+const back = icon('<path d="m15 5-7 7 7 7"/>');
+const stop = icon('<rect x="5" y="5" width="14" height="14" rx="3" fill="currentColor"/>');
+const send = icon('<path d="M12 20V4m-7 7 7-7 7 7"/>');
+
 export const mobileHtml = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="color-scheme" content="dark"><title>Quarterdeck Companion</title><link rel="stylesheet" href="/mobile.css"><script defer src="/mobile.js"></script></head>
 <body><main><div class="serve-shell"><header class="app-header"><div><p class="brand"><span aria-hidden="true" class="mark">Q</span> Quarterdeck Companion</p><h1 id="project">Project tasks</h1></div><button id="refresh" type="button"><span aria-hidden="true">↻</span> Refresh</button></header>
 <p id="connection-status" class="connection-status" role="status" aria-live="polite">Not paired</p>
 <div id="board" hidden>${section("in_progress", "In Progress")}${section("review", "Review")}</div></div>
-<div class="relay-shell"><header id="inbox-header" class="relay-header"><div class="header-label"><p class="brand">Quarterdeck</p><h1>Chats</h1></div><button id="new-task" class="header-action" type="button" disabled>New task</button></header>
+<div class="relay-shell">
+<header id="inbox-header" class="relay-header">
+  <div class="header-label"><h1>Tasks</h1></div>
+  <button id="new-task" type="button" disabled>${add} New task</button>
+</header>
+<div id="pairing-guide"><span aria-hidden="true">${mark}</span><h1>Pair with Quarterdeck</h1>
+  <p>On your desktop, open <strong>Settings → Remote companion</strong> and choose <strong>Pair phone</strong>. Scan the QR code with your phone’s camera.</p>
+</div>
 <p id="relay-connection-status" role="status" aria-live="polite">Connecting to desktop…</p><button id="relay-retry" type="button" hidden>Retry connection</button><div id="relay-operation-status" role="status" aria-live="polite"></div>
-<div id="inbox"><label class="project-picker" for="project-select"><span>Project</span><select id="project-select" disabled><option>Connecting…</option></select></label><h2 id="inbox-title">Conversations</h2><div id="inbox-filters" role="group" aria-label="Filter conversations"><button type="button" data-filter="all" aria-pressed="true">All</button><button type="button" data-filter="attention" aria-pressed="false">Needs attention</button><button type="button" data-filter="running" aria-pressed="false">Running</button></div><ul id="conversation-list" aria-labelledby="inbox-title"></ul><p id="inbox-empty"></p></div>
-<section id="task-detail" hidden aria-labelledby="task-detail-title"><header class="relay-header"><button id="close-task" type="button" aria-label="Back to conversations"><span aria-hidden="true">‹</span> Chats</button><div class="header-label"><h1 id="task-detail-title" tabindex="-1"></h1><p id="task-detail-state"></p></div><button id="stop-task" class="icon-action" type="button" aria-label="Stop agent" title="Stop agent" aria-expanded="false" aria-controls="stop-confirm" disabled hidden><span aria-hidden="true">■</span></button><div id="stop-confirm" hidden role="group" aria-label="Confirm stop agent"><p>Stop this agent?</p><div><button id="cancel-stop" type="button">Cancel</button><button id="confirm-stop" type="button">Stop</button></div></div></header><div id="thread-scroller" tabindex="0" role="region" aria-label="Conversation messages"><div class="thread-note-wrap"><p id="thread-note"></p><button id="thread-retry" type="button" hidden>Retry</button></div><ol id="conversation-messages" aria-label="Messages"></ol></div><button id="jump-latest" type="button" hidden>New messages · Jump to latest</button><p id="working-indicator" hidden role="status" aria-live="polite"><span class="working-dot" aria-hidden="true"></span><span id="working-label"></span></p><div id="thread-actions"><button id="review-draft" type="button" hidden>Review previous draft</button><button id="start-task" type="button" hidden>Start agent</button></div><p id="composer-help" role="status" aria-live="polite"></p><form id="task-input"><label for="task-input-text"><span class="sr-only">Message agent</span><textarea id="task-input-text" rows="1" maxlength="4096" placeholder="Message agent…" disabled></textarea></label><button id="send-input" type="submit" disabled>Send</button></form></section></div>
-<dialog id="new-task-dialog" aria-labelledby="new-task-title"><form id="new-task-form" method="dialog"><h2 id="new-task-title">New task</h2><label for="new-task-name">Title <input id="new-task-name" name="title" maxlength="200" required></label><label for="new-task-prompt">Task <textarea id="new-task-prompt" name="prompt" rows="6" maxlength="4096" required></textarea></label><p class="dialog-help">Save now. Start the agent when ready.</p><div class="dialog-actions"><button id="cancel-new-task" value="cancel" type="button">Cancel</button><button id="create-task" value="create" type="submit">Save task</button></div></form></dialog>
+<div id="inbox" hidden>
+  <label class="project-picker" for="project-select">
+    <span class="sr-only">Project</span>${folder}
+    <select id="project-select" disabled><option>Connecting…</option></select>${expand}
+  </label>
+  <h2 id="inbox-title" class="sr-only">Project tasks</h2>
+  <ul id="conversation-list" aria-labelledby="inbox-title"></ul><p id="inbox-empty" role="status"></p>
+  ${mobileTrashButtonHtml}
+</div>
+<section id="task-detail" hidden aria-labelledby="task-detail-title"><header class="relay-header"><button id="close-task" type="button" aria-label="Back to tasks">${back}</button>
+  <div class="header-label">
+    <h1 id="task-detail-title" tabindex="-1"></h1>
+    <div class="task-meta">
+      <p id="task-detail-state"></p>
+      <p id="working-indicator" hidden role="status" aria-live="polite"><span id="working-label"></span></p>
+    </div>
+  </div>
+  <button id="task-actions" type="button" aria-label="Task actions" aria-haspopup="dialog" aria-controls="task-actions-dialog">${icon('<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="4"/>')}</button>
+  <dialog id="task-actions-dialog" aria-labelledby="actions-title">
+    <header><h2 id="actions-title">Task actions</h2><button type="button" id="close-task-actions" aria-label="Close task actions">${icon('<path d="M6 6l12 12M6 18 18 6"/>')}</button></header>
+    <p class="task-reference" id="actions-task-name"></p>
+    ${mobileLaunchSummaryHtml}
+    <p id="task-model-help">To change the model or thinking level for this session, use the agent’s controls on desktop.</p>
+    <button id="stop-task" type="button" aria-expanded="false" aria-controls="stop-confirm" disabled hidden>${stop} Stop agent</button>
+    ${mobileTrashActionHtml}
+  </dialog>
+  <div id="stop-confirm" hidden role="group" aria-label="Confirm stop agent"><p>Stop this agent?</p><div><button id="cancel-stop" type="button">Cancel</button><button id="confirm-stop" type="button">Stop</button></div></div></header><div id="thread-scroller" tabindex="0" role="region" aria-label="Conversation messages"><div class="thread-note-wrap"><p id="thread-note"></p><button id="thread-retry" type="button" hidden>Retry</button></div><ol id="conversation-messages" aria-label="Messages"></ol></div><button id="jump-latest" type="button" hidden>New messages · Jump to latest</button><div id="thread-actions"><button id="review-draft" type="button" hidden>Review previous draft</button><button id="start-task" type="button" hidden>Start agent</button></div><p id="composer-help" role="status" aria-live="polite"></p><form id="task-input"><label for="task-input-text"><span class="sr-only">Message agent</span><textarea id="task-input-text" rows="1" maxlength="4096" placeholder="Message agent…" disabled></textarea></label><button id="send-input" type="submit" aria-label="Send message" disabled>${send}</button></form></section></div>
+${mobileTrashDialogHtml}
+<dialog id="new-task-dialog" aria-labelledby="new-task-title">
+  <form id="new-task-form" method="dialog">
+    <header><h2 id="new-task-title">New task</h2><select id="new-task-project" aria-label="Project"></select></header>
+    <label for="new-task-name">Title<input id="new-task-name" name="title" placeholder="Give your task a name" maxlength="200" required></label>
+    ${mobileLaunchFormHtml}
+    <label for="new-task-prompt">Instructions<textarea id="new-task-prompt" name="prompt" placeholder="What should the agent do?" rows="10" maxlength="4096" required></textarea></label>
+    <p id="create-status" role="status"></p>
+    <div class="dialog-actions">
+      <button id="cancel-new-task" type="button">Cancel</button>
+      <button id="create-task" type="submit">Create &amp; start</button>
+      <button id="save-task" type="submit">Save only</button>
+    </div>
+  </form>
+</dialog>
 <noscript>Enable JavaScript to pair and view your tasks.</noscript></main></body></html>`;
 
 export const mobileCss = `${companionThemeCss}

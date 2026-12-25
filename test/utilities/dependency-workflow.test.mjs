@@ -191,7 +191,7 @@ describe("dependency workflow preflight", () => {
 		vi.stubEnv("npm_config_userconfig", join(checkoutRoot, ".cache", "user-npmrc"));
 		vi.stubEnv("npm_config_globalconfig", join(checkoutRoot, ".cache", "global-npmrc"));
 		git("init", "--quiet");
-		await writeFile(join(checkoutRoot, ".gitignore"), "node_modules\n/dist/\n/.cache/\n/.env.local\n");
+		await writeFile(join(checkoutRoot, ".gitignore"), "node_modules\ndist\n/.cache/\n.env.local\n/docs/*.local.md\n");
 		for (const dir of ["", "web-ui", "desktop"]) await installFixture(dir, { zod: "4.6.2" });
 		git("add", ".");
 		git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--quiet", "-m", "Fixture");
@@ -204,7 +204,7 @@ describe("dependency workflow preflight", () => {
 			platform: "win32", arch: "x64", osRelease: "10.0.0",
 			checkWindowsLinkAdmission: vi.fn(),
 			resolveGlobalPackageLocation: () => ({ packageSlot, prefix }),
-			readBuildIdentity: () => ({ ...desktopLinkOptions([]).readBuildIdentity(), sourceSha }),
+			readBuildIdentity: () => ({ ...desktopLinkOptions([]).readBuildIdentity(), sourceSha, sourceDirty: Boolean(git("status", "--porcelain")) }),
 			readDesktopStatus: vi.fn(() => ({
 				...originalStatus,
 				installation: { ...originalStatus.installation, owner: { ...originalStatus.installation.owner, packageSlot, prefix } },
@@ -235,6 +235,34 @@ describe("dependency workflow preflight", () => {
 		expect(calls).toEqual([]);
 		expect(options.checkWindowsLinkAdmission).toHaveBeenCalledOnce();
 		expect(options.readDesktopStatus).toHaveBeenCalledOnce();
+	});
+
+	it("reuses the installed bytes of unchanged in-place tracked edits, not a new edit", async () => {
+		const calls = [];
+		const options = await reusableLinkFixture(calls);
+		const file = join(checkoutRoot, "web-ui/package.json");
+		const original = await readFile(file, "utf8");
+		await writeFile(file, `${original}\n`);
+		await linkCheckout(checkoutRoot, options);
+		expect(calls[0]).toEqual(["build"]);
+		calls.length = 0;
+		await linkCheckout(checkoutRoot, options);
+		expect(calls).toEqual([]);
+		await writeFile(file, `${original}\n\n`);
+		await linkCheckout(checkoutRoot, options);
+		expect(calls[0]).toEqual(["build"]);
+	});
+
+	it("reuses a verified pair alongside separate companion outputs and local notes", async () => {
+		const calls = [];
+		const options = await reusableLinkFixture(calls);
+		for (const path of ["hosted-companion/dist/index.html", "relay/node_modules/stub/index.js", "docs/fixture.local.md"]) {
+			const file = join(checkoutRoot, path);
+			await mkdir(dirname(file), { recursive: true });
+			await writeFile(file, "unrelated to the desktop build");
+		}
+		await linkCheckout(checkoutRoot, options);
+		expect(calls).toEqual([]);
 	});
 
 	it.each([

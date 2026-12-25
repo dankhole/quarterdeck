@@ -891,11 +891,22 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			},
 			loadState: async (scope) => await deps.projectRegistry.buildProjectStateSnapshot(scope.projectId),
 		});
+		// The companion is constructed before runtimeApi. These callbacks run only after startup.
+		let mobileCatalogApi: ReturnType<typeof createRuntimeApi> | undefined;
 		const {
 			management: companion,
 			shutdown: closeCompanion,
 			withProjectChange,
 		} = createCompanionRuntime({
+			mobileLaunchCatalog: {
+				getDefaultAgentId: async (scope) =>
+					(await deps.projectRegistry.loadScopedRuntimeConfig(scope)).selectedAgentId,
+				codexModels: async (scope, explicit) =>
+					explicit
+						? (mobileCatalogApi?.codexModels(scope) ?? null)
+						: (mobileCatalogApi?.peekCodexModels(scope) ?? null),
+				piModels: async (scope, explicit) => mobileCatalogApi?.piModels(scope, !explicit) ?? null,
+			},
 			loadProject: loadProjectScopeById,
 			listProjects: listProjectIndexEntries,
 			runProjectOperation,
@@ -1084,6 +1095,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			stopTaskSession: async (scope, taskId, sessionInstanceId) =>
 				await stopCurrentOwner(scope, taskId, sessionInstanceId),
 		});
+		mobileCatalogApi = runtimeApi;
 		startupPreparation.push(() => runtimeApi.closePiModelDiscovery());
 		const createTrpcContext = async (req: IncomingMessage): Promise<RuntimeTrpcContext> => {
 			const requestUrl = new URL(req.url ?? "/", "http://localhost");

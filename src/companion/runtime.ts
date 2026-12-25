@@ -16,6 +16,7 @@ import type { TerminalSessionManager } from "../terminal";
 import type { RuntimeTrpcContext, RuntimeTrpcProjectScope } from "../trpc/app-router-context";
 import { CompanionGateway } from "./gateway";
 import type { CompanionCommand } from "./gateway-http";
+import type { MobileLaunchCatalogSource } from "./mobile-launch-options.js";
 import { type MobileGrant, MobileRuntimeDomain } from "./mobile-runtime-domain.js";
 import { RelayGateway } from "./relay-gateway.js";
 import { RelayProjectionBudget } from "./relay-projection-budget.js";
@@ -35,6 +36,8 @@ interface Dependencies {
 	runProjectOperation: RuntimeTrpcContext["runProjectOperation"];
 	loadState(id: string): Promise<RuntimeProjectStateResponse>;
 	conversationReads?: Pick<ConversationReadService, "readRecent">;
+	/** Project-scoped picker metadata; passive reads must not spawn a provider. */
+	mobileLaunchCatalog?: MobileLaunchCatalogSource;
 	lifecycle: {
 		execute(...args: Parameters<ProjectTaskLifecycleService["execute"]>): Promise<{ ok: boolean }>;
 		getOperation?(
@@ -123,6 +126,7 @@ export function createCompanionRuntime(deps: Dependencies) {
 					runProjectOperation: deps.runProjectOperation,
 					loadState: deps.loadState,
 					conversationReads: deps.conversationReads,
+					mobileLaunchCatalog: deps.mobileLaunchCatalog,
 					boardCommands: deps.boardCommands,
 					findBoardReceipt: async (scope, commandId, command) => {
 						const state = await deps.loadState(scope.projectId);

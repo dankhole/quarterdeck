@@ -33,7 +33,7 @@ const disabled = { generation: "off", enabled: false, origin: null, port: null, 
 const enabled = {
 	generation: "listener",
 	enabled: true,
-	origin: "https://test-pc.example-tailnet.ts.net",
+	origin: "https://companion.example.test",
 	port: 43921,
 	projectId: "atlas",
 	paired: false,
@@ -86,13 +86,13 @@ describe("remote companion settings", () => {
 	it("keeps the settings surface focused on the selected route", async () => {
 		await render();
 		expect(container.querySelector("h3")?.textContent).toBe("Mobile companion");
-		expect(container.querySelector("a")?.textContent).toBe("Tailscale Serve");
+		expect(container.textContent).toContain("Private HTTPS proxy");
 		expect(container.textContent).toContain("Selected project");
 		expect(container.textContent).toContain("127.0.0.1:43921");
 		expect(container.textContent).not.toContain("local account permissions");
-		expect(container.querySelector("input")?.placeholder).toBe("https://your-pc.your-tailnet.ts.net");
+		expect(container.querySelector("input")?.placeholder).toBe("https://companion.example.test");
 	});
-	it("pairs this desktop through the relay without a selected project or Serve address", async () => {
+	it("pairs this desktop through the relay without a selected project or private-proxy address", async () => {
 		const relay = { ...enabled, transport: "relay", relayAvailable: true, projectId: null, port: null };
 		methods.status.mockResolvedValue({ ...disabled, relayAvailable: true });
 		methods.enable.mockResolvedValue(relay);
@@ -101,10 +101,14 @@ describe("remote companion settings", () => {
 			return { url, generation: invited.generation };
 		});
 		await render(null);
-		expect(container.textContent).toContain("All projects · Chats and controls");
+		expect(container.textContent).toContain("All projects · Tasks and controls");
+		expect(container.textContent).toContain("read prompts and replies for all saved projects");
+		expect(container.textContent).toContain("move tasks to Trash");
+		expect(container.textContent).toContain("may resume an agent");
+		expect(container.textContent).toContain("agent, model, and thinking level for new tasks");
 		expect(container.textContent).not.toContain("local account permissions");
 		expect(container.querySelector("input")).toBeNull();
-		await click("Advanced: use Tailscale Serve");
+		await click("Advanced: use private HTTPS proxy");
 		await input(0, "https://ignored.example");
 		await input(1, "4444");
 		await click("Use relay pairing");
@@ -197,7 +201,7 @@ describe("remote companion settings", () => {
 			port: 49000,
 		});
 	});
-	it("hides a Serve invitation when its selected project changes", async () => {
+	it("hides a private-proxy invitation when its selected project changes", async () => {
 		methods.status.mockResolvedValue(enabled);
 		await render();
 		await click("Generate pairing link");
@@ -237,7 +241,7 @@ describe("remote companion settings", () => {
 		await click("Pair Phone");
 		expect(methods.pair).toHaveBeenCalledExactlyOnceWith({ generation: "disconnected" });
 	});
-	it("allows Serve pairing and preserves its QR even when the browser reports offline", async () => {
+	it("allows private-proxy pairing and preserves its QR even when the browser reports offline", async () => {
 		const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
 		try {
 			methods.status.mockResolvedValue(enabled);

@@ -1,20 +1,12 @@
 import type { Dispatch, SetStateAction } from "react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
 import {
 	DEFAULT_PRIMARY_START_ACTION,
 	normalizeStoredTaskCreateStartAction,
-	parseListItems,
 	type TaskCreateStartAction,
 } from "@/components/task/task-create-dialog-utils";
-import {
-	getValidTaskPrompts,
-	joinTaskPromptsForSingleMode,
-	resolveEffectivePrimaryStartAction,
-	resolveTaskCreateDialogCopy,
-	resolveTaskCreateHotkeyAction,
-	type TaskCreateMode,
-} from "@/hooks/board/task-create-dialog";
+import { resolveEffectivePrimaryStartAction, resolveTaskCreateDialogCopy } from "@/hooks/board/task-create-dialog";
 import { LocalStorageKey } from "@/storage/local-storage-store";
 import type { TaskImage } from "@/types";
 import { useRawLocalStorageValue } from "@/utils/react-use";
@@ -26,156 +18,80 @@ interface CreateTaskOptions {
 interface UseTaskCreateDialogInput {
 	open: boolean;
 	canSubmit?: boolean;
-	prompt: string;
 	onPromptChange: (value: string) => void;
 	onImagesChange: Dispatch<SetStateAction<TaskImage[]>>;
-	onCreate: (options?: CreateTaskOptions) => string | null | Promise<string | null>;
 	onCreateAndStart?: (options?: CreateTaskOptions) => string | null | Promise<string | null>;
-	onCreateMultiple: (prompts: string[], options?: CreateTaskOptions) => string[] | Promise<string[]>;
 	onCreateStartAndOpen?: (options?: CreateTaskOptions) => string | null | Promise<string | null>;
 }
 
 interface UseTaskCreateDialogResult {
-	mode: TaskCreateMode;
 	createMore: boolean;
 	setCreateMore: Dispatch<SetStateAction<boolean>>;
 	composerResetKey: number;
-	taskPrompts: string[];
-	setTaskPrompts: Dispatch<SetStateAction<string[]>>;
-	detectedItems: string[];
-	validTaskCount: number;
-	dialogTitle: string;
-	taskCountLabel: string;
 	primaryStartAction: TaskCreateStartAction;
 	primaryStartLabel: string;
 	primaryStartIncludesShift: boolean;
 	secondaryStartAction: TaskCreateStartAction;
 	secondaryStartLabel: string;
 	secondaryStartIncludesShift: boolean;
-	handleSplitIntoTasks: () => void;
-	handleBackToSingle: () => void;
-	handleCreateSingle: () => void;
 	handleRunSingleStartAction: (action: TaskCreateStartAction) => void;
-	handleCreateAll: () => void;
 }
 
 export function useTaskCreateDialog({
 	open,
 	canSubmit = true,
-	prompt,
 	onPromptChange,
 	onImagesChange,
-	onCreate,
 	onCreateAndStart,
-	onCreateMultiple,
 	onCreateStartAndOpen,
 }: UseTaskCreateDialogInput): UseTaskCreateDialogResult {
-	const [mode, setMode] = useState<TaskCreateMode>("single");
 	const [createMore, setCreateMore] = useState(false);
 	const [composerResetKey, setComposerResetKey] = useState(0);
-	const [taskPrompts, setTaskPrompts] = useState<string[]>([]);
 	const [storedPrimaryStartAction, setStoredPrimaryStartAction] = useRawLocalStorageValue<TaskCreateStartAction>(
 		LocalStorageKey.TaskCreatePrimaryStartAction,
 		DEFAULT_PRIMARY_START_ACTION,
 		normalizeStoredTaskCreateStartAction,
 	);
 
-	const detectedItems = useMemo(() => parseListItems(prompt), [prompt]);
-	const validTaskPrompts = useMemo(() => getValidTaskPrompts(taskPrompts), [taskPrompts]);
-	const validTaskCount = validTaskPrompts.length;
-	const primaryStartAction = useMemo(
-		() => resolveEffectivePrimaryStartAction(storedPrimaryStartAction, !!onCreateStartAndOpen),
-		[onCreateStartAndOpen, storedPrimaryStartAction],
-	);
-	const dialogCopy = useMemo(
-		() => resolveTaskCreateDialogCopy(mode, validTaskCount, primaryStartAction),
-		[mode, primaryStartAction, validTaskCount],
-	);
+	const primaryStartAction = resolveEffectivePrimaryStartAction(storedPrimaryStartAction, !!onCreateStartAndOpen);
+	const dialogCopy = resolveTaskCreateDialogCopy(primaryStartAction);
 
 	useEffect(() => {
 		if (!open) {
-			setMode("single");
 			setCreateMore(false);
 			setComposerResetKey(0);
-			setTaskPrompts([]);
 		}
 	}, [open]);
-
-	const resetForCreateMore = useCallback(() => {
-		onPromptChange("");
-		onImagesChange([]);
-		setMode("single");
-		setTaskPrompts([]);
-		setComposerResetKey((current) => current + 1);
-	}, [onImagesChange, onPromptChange]);
-
-	const resetAfterSuccessfulCreate = useCallback(
-		(createdTaskCount: number) => {
-			if (createMore && createdTaskCount > 0) {
-				resetForCreateMore();
-			}
-		},
-		[createMore, resetForCreateMore],
-	);
-
-	const handleSplitIntoTasks = useCallback(() => {
-		setTaskPrompts(detectedItems);
-		setMode("multi");
-	}, [detectedItems]);
-
-	const handleBackToSingle = useCallback(() => {
-		onPromptChange(joinTaskPromptsForSingleMode(taskPrompts));
-		setMode("single");
-		setTaskPrompts([]);
-	}, [onPromptChange, taskPrompts]);
-
-	const handleCreateSingle = useCallback(async () => {
-		if (!canSubmit) return;
-		const created = await onCreate({ keepDialogOpen: createMore });
-		resetAfterSuccessfulCreate(created ? 1 : 0);
-	}, [canSubmit, createMore, onCreate, resetAfterSuccessfulCreate]);
 
 	const handleRunSingleStartAction = useCallback(
 		async (action: TaskCreateStartAction) => {
 			if (!canSubmit) return;
-			setStoredPrimaryStartAction(action);
 			const start = action === "start_and_open" ? onCreateStartAndOpen : onCreateAndStart;
-			const created = await start?.({ keepDialogOpen: createMore });
-			resetAfterSuccessfulCreate(created ? 1 : 0);
+			if (!start) return;
+			setStoredPrimaryStartAction(action);
+			const created = await start({ keepDialogOpen: createMore });
+			if (createMore && created) {
+				onPromptChange("");
+				onImagesChange([]);
+				setComposerResetKey((current) => current + 1);
+			}
 		},
 		[
 			canSubmit,
 			createMore,
 			onCreateStartAndOpen,
 			onCreateAndStart,
-			resetAfterSuccessfulCreate,
+			onImagesChange,
+			onPromptChange,
 			setStoredPrimaryStartAction,
 		],
 	);
 
-	const handleCreateAll = useCallback(async () => {
-		if (!canSubmit || validTaskPrompts.length === 0) return;
-		const created = await onCreateMultiple(validTaskPrompts, { keepDialogOpen: createMore });
-		resetAfterSuccessfulCreate(created.length);
-	}, [canSubmit, createMore, onCreateMultiple, resetAfterSuccessfulCreate, validTaskPrompts]);
-
 	useHotkeys(
-		"mod+enter, mod+shift+enter, mod+alt+enter",
+		"mod+enter, mod+shift+enter",
 		(event) => {
-			switch (resolveTaskCreateHotkeyAction(mode, event)) {
-				case "create_all":
-					handleCreateAll();
-					return;
-				case "create_single":
-					handleCreateSingle();
-					return;
-				case "start_and_open_single":
-					handleRunSingleStartAction("start_and_open");
-					return;
-				case "start_single":
-					handleRunSingleStartAction("start");
-					return;
-			}
+			if (event.altKey) return;
+			void handleRunSingleStartAction(event.shiftKey ? "start_and_open" : "start");
 		},
 		{
 			enabled: open,
@@ -188,30 +104,19 @@ export function useTaskCreateDialog({
 			},
 			preventDefault: true,
 		},
-		[open, mode, handleCreateAll, handleCreateSingle, handleRunSingleStartAction],
+		[open, handleRunSingleStartAction],
 	);
 
 	return {
-		mode,
 		createMore,
 		setCreateMore,
 		composerResetKey,
-		taskPrompts,
-		setTaskPrompts,
-		detectedItems,
-		validTaskCount,
-		dialogTitle: dialogCopy.dialogTitle,
-		taskCountLabel: dialogCopy.taskCountLabel,
 		primaryStartAction,
 		primaryStartLabel: dialogCopy.primaryStartLabel,
 		primaryStartIncludesShift: dialogCopy.primaryStartIncludesShift,
 		secondaryStartAction: dialogCopy.secondaryStartAction,
 		secondaryStartLabel: dialogCopy.secondaryStartLabel,
 		secondaryStartIncludesShift: dialogCopy.secondaryStartIncludesShift,
-		handleSplitIntoTasks,
-		handleBackToSingle,
-		handleCreateSingle,
 		handleRunSingleStartAction,
-		handleCreateAll,
 	};
 }

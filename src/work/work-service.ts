@@ -357,10 +357,7 @@ export class WorkService {
 				const { settings } = exportWorkProfile(profile);
 				Object.assign(profile, settings);
 				profile.paused = true;
-				for (const template of profile.templates) {
-					template.openEditor = true;
-					template.startAgent = false;
-				}
+				for (const template of profile.templates) template.startDirectly = false;
 				for (const feature of Object.values(profile.ai.features)) feature.mode = "off";
 			}
 			await this.store.updateCatalog((catalog) => {

@@ -164,7 +164,10 @@ export async function buildDesktopCheckout(checkoutRoot, options = {}) {
 	const identity = await (options.buildCheckout ?? buildRuntimeCheckout)(checkoutRoot, { ...options, compactBuild: true });
 	completed("Web UI and runtime");
 	const executeNpm = options.executeNpm ?? ((args) => runNpm(args, checkoutRoot));
-	await executeNpm(["--prefix", "desktop", "run", "package", "--", `--arch=${process.arch}`]);
+	const packageArgs = ["--prefix", "desktop", "run", "package", "--", `--arch=${process.arch}`];
+	if (process.platform === "win32" && options.pairedDesktopInstall && !options.forceRebuild)
+		packageArgs.push("--reuse-local-inputs");
+	await executeNpm(packageArgs);
 	completed("Desktop packaging and verification");
 	const appPath = packagedDesktopPath(checkoutRoot);
 	console.log(`Built desktop app: ${appPath}`);
@@ -252,13 +255,13 @@ export async function linkCheckout(checkoutRoot, options = {}) {
 			const identity = await readIdentity();
 			const trees = await Promise.all(["", "web-ui", "desktop"].map((dir) => dependencyTreeMatchesLockfile(join(checkoutRoot, dir))));
 			if (
-				identity.buildId === memo.buildId && identity.sourceSha === inputs.sourceSha && !identity.sourceDirty &&
+				identity.buildId === memo.buildId && identity.sourceSha === inputs.sourceSha && identity.sourceDirty === inputs.sourceDirty &&
 				trees.every(Boolean) && await linkedBuildOutputsMatch(resolvedCheckout, location.prefix, platform, memo)
 			) {
 				await verifyPair(identity.buildId);
 				if ((await readInputs())?.inputs === inputs.inputs) {
 					await verifyLink();
-					linkStarted("Verified unchanged linked pair");
+					linkStarted("Total unchanged link (verified existing pair)");
 					console.log("Quarterdeck is already up to date. Use npm run link -- --rebuild to force a fresh build.");
 					return;
 				}
@@ -284,9 +287,13 @@ export async function linkCheckout(checkoutRoot, options = {}) {
 	completed("App installation");
 	await verifyPair(expectedIdentity.buildId);
 	completed("Installed pair verification");
-	if (inputs && expectedIdentity.sourceSha === inputs.sourceSha && !expectedIdentity.sourceDirty && (await readInputs())?.inputs === inputs.inputs) {
+	if (
+		inputs && expectedIdentity.sourceSha === inputs.sourceSha && expectedIdentity.sourceDirty === inputs.sourceDirty &&
+		(await readInputs())?.inputs === inputs.inputs
+	) {
 		await rememberLinkedBuild(resolvedCheckout, location.prefix, platform, inputs.inputs, expectedIdentity.buildId);
 	}
+	linkStarted("Total build, link and install");
 	console.log("Linked CLI and desktop app installation completed for this checkout.");
 }
 
