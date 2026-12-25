@@ -569,6 +569,19 @@ describe("mobile companion phone UI", () => {
 		expect(buildMobileJs()).not.toContain("'/tasks'");
 	});
 
+	it("matches home toolbar surfaces without shrinking the native project picker hit area", () => {
+		expect(mobileHtml).toMatch(/<label class="project-picker"[^>]*>.*?<select id="project-select"/s);
+		expect(mobileCss).toContain("--phone-control-target:44px; --phone-toolbar-paint:36px;");
+		expect(mobileCss).toMatch(/#home-navigation::before\s*\{[^}]*inset:var\(--phone-toolbar-inset\) 0/);
+		expect(mobileCss).toMatch(/#new-task, #create-task\s*\{[^}]*border-block:var\(--phone-toolbar-inset\)/);
+		expect(mobileCss).toMatch(
+			/\.project-picker::before\s*\{[^}]*inset:var\(--phone-toolbar-inset\) 0[^}]*pointer-events:none/,
+		);
+		expect(mobileCss).toMatch(
+			/#project-select\s*\{[^}]*height:var\(--phone-control-target\)[^}]*background:transparent/,
+		);
+	});
+
 	it("constrains all task grids to the available width and hides screen-reader text in the Trash dialog", () => {
 		expect(mobileHtml.match(/class="phone-task-list"/g)).toHaveLength(3);
 		expect(mobileCss).toMatch(/(?:^|\n)\.phone-task-list\s*\{[^}]*grid-template-columns:minmax\(0,1fr\)/);
@@ -578,7 +591,9 @@ describe("mobile companion phone UI", () => {
 
 	it("reserves two title lines and one nonwrapping metadata line on all list cards", () => {
 		expect(mobileCss).toMatch(/\.phone-task-card--list \.phone-task-content\s*\{[^}]*grid-template-rows:2\.8em 20px/);
-		expect(mobileCss).toMatch(/\.phone-task-card--list \.phone-task-title\s*\{[^}]*-webkit-line-clamp:2/);
+		expect(mobileCss).toMatch(
+			/\.phone-task-card--list \.phone-task-title\s*\{[^}]*-webkit-line-clamp:2[^}]*align-self:center/,
+		);
 		expect(mobileCss).toMatch(/\.phone-task-meta\s*\{[^}]*flex-wrap:nowrap[^}]*white-space:nowrap/);
 		expect(mobileCss).toMatch(/\.phone-task-branch-label\s*\{[^}]*text-overflow:ellipsis/);
 		expect(mobileCss).toContain(".phone-task-branch svg, .phone-task-shared { flex:none }");

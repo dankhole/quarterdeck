@@ -86,12 +86,10 @@ export const mobileThreadStylesCss = `
 }
 .message-fallback > p:first-child { margin:0 0 7px; color:var(--phone-muted); font-size:12px; font-weight:650 }
 .thread-note-wrap { display:flex; align-items:center; gap:8px; color:var(--phone-muted); font-size:12px }
-#thread-note { margin:0 0 16px; line-height:1.5 }
+.thread-note-wrap:has(#thread-note:not(:empty), #thread-retry:not([hidden])) { margin-block-end:16px }
+#thread-note { min-width:0; line-height:1.5 }
 #thread-note:empty { display:none }
-#thread-retry {
-  min-height:44px; padding:4px 12px; margin:-12px 0 4px; color:var(--phone-accent);
-  background:var(--phone-chrome);
-}
+#thread-retry { flex:none; padding:4px 12px; color:var(--phone-accent); background:var(--phone-chrome) }
 #jump-latest {
   align-self:center; flex:none; z-index:1; margin:-56px 0 10px; padding:0 16px;
   color:var(--phone-accent); background:#263440; border:1px solid var(--phone-line);
@@ -122,7 +120,7 @@ export const mobileThreadStylesCss = `
 #composer-help:not(:empty) + #task-input { border-top:0; padding-top:7px }
 #task-input label { flex:1; min-width:0 }
 #task-input-text {
-  display:block; width:100%; min-height:44px; max-height:120px; padding:10px 14px;
+  display:block; width:100%; min-height:var(--phone-control-target); max-height:120px; padding:9px 14px;
   field-sizing:content; resize:none; border:1px solid #40505d; border-radius:18px; background:var(--phone-surface);
   color:var(--phone-text); font-size:16px; line-height:1.4; font-family:inherit;
 }
@@ -130,7 +128,7 @@ export const mobileThreadStylesCss = `
 #task-input-text:disabled { opacity:.65 }
 #task-input-text:focus { border-color:var(--phone-accent) }
 #send-input {
-  display:grid; place-items:center; flex:none; width:44px; min-width:44px; height:44px;
+  display:grid; place-items:center; flex:none; width:var(--phone-control-target); height:var(--phone-control-target);
   padding:0; border-radius:14px; border:1px solid var(--phone-accent);
   color:var(--phone-ink); background:var(--phone-accent);
 }

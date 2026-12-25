@@ -37,7 +37,7 @@ export const mobileLaunchCss = `
 #mobile-launch-options #new-task-workspace { background:transparent; color:var(--phone-muted); font-weight:400; border:0; padding:0; text-align:right; font-size:16px }
 #new-task-workspace option { background:var(--phone-chrome) }
 #mobile-launch-options select {
-  width:100%; min-width:0; min-height:44px; padding:6px 9px; border:1px solid var(--phone-line);
+  width:100%; min-width:0; min-height:var(--phone-control-target); padding:6px 9px; border:1px solid var(--phone-line);
   border-radius:9px; color:var(--phone-text); background:var(--phone-canvas); font-size:16px; text-overflow:ellipsis;
 }
 #mobile-launch-fields { display:grid; grid-template-columns:minmax(0,1fr); gap:9px; padding:12px; border:1px solid var(--phone-line); border-radius:12px; background:var(--phone-canvas) }
@@ -48,7 +48,7 @@ export const mobileLaunchCss = `
 #mobile-launch-summary { color:var(--phone-muted); font-size:12px; line-height:1.3; overflow-x:auto; scrollbar-width:none; white-space:nowrap }
 #new-task-form:has(#mobile-launch-options:not([hidden])) { max-height:calc(92dvh - 2px); grid-template-rows:auto auto auto minmax(104px,1fr) auto auto }
 #new-task-form:has(#mobile-launch-options:not([hidden])) label[for=new-task-prompt] { min-height:0; grid-template-rows:auto minmax(0,1fr) }
-#new-task-form:has(#mobile-launch-options:not([hidden])) #new-task-prompt { min-height:0; height:100%; max-height:38dvh }
+#new-task-form:has(#mobile-launch-options:not([hidden])) #new-task-prompt { height:100%; max-height:38dvh }
 #new-task-form:has(#mobile-launch-fields:not([hidden])) #new-task-prompt { max-height:22dvh }
 @media (max-height:620px) { #new-task-form:has(#mobile-launch-options:not([hidden])) { gap:7px } }
 `;

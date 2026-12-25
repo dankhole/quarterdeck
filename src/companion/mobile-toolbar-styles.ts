@@ -4,11 +4,12 @@ export const mobileToolbarStylesCss = `
   position:relative; isolation:isolate; display:flex; flex:none; gap:2px; padding-inline:2px;
 }
 #home-navigation::before {
-  content:''; position:absolute; inset:4px 0; z-index:-1; border:1px solid var(--phone-line);
-  border-radius:14px; background:var(--phone-chrome);
+  content:''; position:absolute; inset:var(--phone-toolbar-inset) 0; z-index:-1; border:1px solid var(--phone-line);
+  border-radius:14px; background:var(--phone-chrome); pointer-events:none;
 }
 #home-navigation button {
-  min-width:44px; padding-inline:clamp(6px,1.7vw,9px); border:0; border-block:7px solid transparent;
+  min-width:var(--phone-control-target); padding-inline:clamp(6px,1.7vw,9px); border:0;
+  border-block:calc(var(--phone-toolbar-inset) + 3px) solid transparent;
   background:transparent; background-clip:padding-box; color:var(--phone-muted); font-size:13px; white-space:nowrap;
 }
 #home-navigation button[aria-current=page] { background-color:var(--phone-user); color:var(--phone-accent) }
@@ -21,18 +22,25 @@ export const mobileToolbarStylesCss = `
 #inbox-header:has(~ #activity:not([hidden])) #refresh-activity { display:grid }
 #inbox-header:has(~ #inbox:not([hidden])):not(:has(~ #activity:not([hidden]))) .project-picker { display:block }
 #refresh-activity {
-  flex:none; place-items:center; width:44px; height:44px; padding:0;
+  flex:none; place-items:center; width:var(--phone-control-target); height:var(--phone-control-target); padding:0;
   background:transparent; border:0; color:var(--phone-accent);
 }
-#inbox-header .project-picker { position:relative; flex:1; min-width:0; max-width:22rem; color:var(--phone-muted) }
+#inbox-header .project-picker {
+  position:relative; isolation:isolate; flex:1; min-width:var(--phone-control-target); max-width:22rem; color:var(--phone-muted);
+}
+/* Paint the field behind the full-height native select, without intercepting taps. */
+#inbox-header .project-picker::before {
+  content:''; position:absolute; inset:var(--phone-toolbar-inset) 0; z-index:-1; pointer-events:none;
+  border:1px solid var(--phone-line); border-radius:12px; background:var(--phone-chrome);
+}
 #inbox-header .project-picker svg {
   position:absolute; inset-block-start:50%; transform:translateY(-50%); width:14px; height:14px; pointer-events:none;
 }
 #inbox-header .project-picker svg:first-of-type { inset-inline-start:5px }
 #inbox-header .project-picker svg:last-of-type { inset-inline-end:4px }
 #project-select {
-  appearance:none; display:block; width:100%; min-width:0; min-height:44px; padding:0 18px 0 22px;
-  border:1px solid var(--phone-line); border-radius:12px; background:var(--phone-chrome); color:var(--phone-text);
+  appearance:none; display:block; width:100%; min-width:0; height:var(--phone-control-target); padding:0 19px 0 23px;
+  border:0; border-radius:12px; background:transparent; color:var(--phone-text);
   font-size:14px; font-weight:600; text-overflow:ellipsis;
 }
 #project-select:disabled { opacity:.6 }

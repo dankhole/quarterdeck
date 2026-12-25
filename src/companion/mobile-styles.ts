@@ -13,6 +13,8 @@ body {
   --phone-user:#254a49; --phone-text:#f2f5fa; --phone-muted:#a7b4c6;
   --phone-line:#2a3544; --phone-accent:#78efd1; --phone-ink:#052720;
   --phone-good:#9dc3ff; --phone-warn:#ffca77; --phone-error:#ff9b9b;
+  --phone-control-target:44px; --phone-toolbar-paint:36px;
+  --phone-toolbar-inset:calc((var(--phone-control-target) - var(--phone-toolbar-paint)) / 2);
   margin:0; min-width:0; background:var(--phone-canvas); color:var(--phone-text);
   font:15px/1.48 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
 }
@@ -22,7 +24,7 @@ main {
   background:var(--phone-canvas);
 }
 button {
-  min-height:44px; border-radius:12px; color:var(--phone-text); background:var(--phone-surface);
+  min-height:var(--phone-control-target); border-radius:12px; color:var(--phone-text); background:var(--phone-surface);
   border:1px solid var(--phone-line); font-size:14px; font-weight:600; touch-action:manipulation;
 }
 button:disabled { opacity:.5 }
@@ -44,7 +46,7 @@ button:enabled:active { filter:brightness(.85) }
 #new-task, #create-task {
   display:flex; align-items:center; justify-content:center; gap:4px; padding:0 12px;
   color:var(--phone-ink); background:var(--phone-accent); border:0; font-weight:650;
-  border-block:4px solid transparent; background-clip:padding-box; border-radius:14px;
+  border-block:var(--phone-toolbar-inset) solid transparent; background-clip:padding-box; border-radius:14px;
 }
 #pairing-guide { display:none }
 .relay-shell:has(#relay-connection-status[data-state=ended]) { overflow:auto; padding:24px 20px max(24px,env(safe-area-inset-bottom)) }
@@ -92,7 +94,7 @@ button:enabled:active { filter:brightness(.85) }
   row-gap:3px; font-size:15px;
 }
 .phone-task-card--list .phone-task-title {
-  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden;
+  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; align-self:center;
 }
 .phone-task-meta { display:flex; flex-wrap:nowrap; align-items:center; gap:8px; min-width:0; white-space:nowrap }
 .phone-task-content > .phone-task-workspace { margin-top:3px }
@@ -111,7 +113,7 @@ button:enabled:active { filter:brightness(.85) }
 }
 .task-reference { min-height:0; padding-block:10px }
 #relay-operation-status.operation-unknown { color:var(--phone-error)!important }
-#check-status { margin-left:8px; color:var(--phone-accent) }
+#check-status { margin-inline-start:8px; vertical-align:middle; color:var(--phone-accent) }
 #new-task-dialog {
   width:min(calc(100% - 24px),32rem); max-height:92dvh; border-radius:22px; border-color:var(--phone-line); background:var(--phone-chrome);
   color:var(--phone-text); box-shadow:0 24px 64px #0008; overscroll-behavior:contain;
@@ -120,7 +122,7 @@ button:enabled:active { filter:brightness(.85) }
 #new-task-form { gap:12px; padding:16px; overflow-wrap:anywhere; grid-template-columns:minmax(0,1fr) }
 #new-task-form header { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-block:-6px }
 #new-task-title { flex:none; font-size:20px; letter-spacing:-.03em }
-#new-task-project { min-width:0; min-height:44px; background:transparent; color:var(--phone-accent); border:0; font-size:16px; font-weight:550; text-align:right; text-overflow:ellipsis }
+#new-task-project { min-width:var(--phone-control-target); min-height:var(--phone-control-target); background:transparent; color:var(--phone-accent); border:0; font-size:16px; font-weight:550; text-align:right; text-overflow:ellipsis }
 #new-task-project option { color:var(--phone-text); background:var(--phone-chrome) }
 #new-task-form label { display:grid; min-width:0; gap:7px; color:var(--phone-text); font-size:14px; font-weight:600 }
 #new-task-form label[for=new-task-name] { grid-template-columns:auto minmax(0,1fr); align-items:center; gap:12px }
@@ -128,6 +130,8 @@ button:enabled:active { filter:brightness(.85) }
   width:100%; min-width:0; padding:12px; border-radius:12px; border-color:var(--phone-line); background:var(--phone-canvas);
   color:var(--phone-text); font-size:16px; font-weight:400; resize:none;
 }
+#new-task-form :is(input, textarea) { min-height:var(--phone-control-target) }
+#new-task-form #new-task-name { padding-block:8px }
 #new-task-form ::placeholder { color:var(--phone-muted); opacity:1 }
 #new-task-prompt { height:clamp(120px, 92dvh - 250px, 48dvh) }
 #create-status { color:var(--phone-warn); font-size:13px }
