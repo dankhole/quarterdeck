@@ -90,7 +90,7 @@ export function ConfirmationDialog({
 				<AlertDialogTitle
 					title={title}
 					aria-label={project ? `${title} — ${project.name}` : undefined}
-					className={project ? "min-w-0 flex-1" : undefined}
+					className={project ? "min-w-0 flex-1 line-clamp-none" : undefined}
 				>
 					{title}
 				</AlertDialogTitle>
