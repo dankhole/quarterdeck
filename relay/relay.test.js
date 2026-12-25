@@ -41,6 +41,32 @@ test('strict routing, origin and role admission; no HTTP content', async t => {
   await denied(phone, { origin });
 });
 
+test('readiness is a bounded, origin-checked upgrade without an application session', async t => {
+  const { base, open } = await setup(t, { roomsMax: 0 });
+  assert.equal((await fetch(`http://${base}/v1/ready`)).status, 404);
+  for (const path of ['/v1/ready/', '/v1/ready?x', '/v1/READY', '/v1/ready/secret']) {
+    await assert.rejects(open(path, { origin }), /403/);
+  }
+  for (const options of [{}, { origin: 'null' }, { origin: origin + '.evil' },
+    { headers: { Origin: [origin, origin] } }, { origin, headers: { 'Sec-WebSocket-Protocol': 'custom' } }]) {
+    await assert.rejects(open('/v1/ready', options), /403/);
+  }
+  // No room capacity, no pairing ID or payload needed. Upgrade and close normally without sending data.
+  const probe = new WebSocket(`ws://${base}/v1/ready`, { origin });
+  const messages = t.mock.fn();
+  probe.on('message', messages);
+  const [, [code, reason]] = await Promise.all([once(probe, 'open'), once(probe, 'close')]);
+  assert.equal(code, 1000);
+  assert.equal(reason.length, 0);
+  assert.equal(messages.mock.callCount(), 0);
+});
+
+test('readiness counts against TCP admission even when it creates no room', async t => {
+  const { open } = await setup(t, { attempts: 1 });
+  await open('/v1/ready', { origin });
+  await assert.rejects(open('/v1/ready', { origin }), /socket hang up|ECONNRESET/);
+});
+
 test('forwards opaque binary in both directions, without replaying early data', async t => {
   const { open } = await setup(t);
   const d = await open(desktop);

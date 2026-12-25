@@ -37,7 +37,7 @@ vi.mock("../../src/companion/relay-gateway.js", async (importOriginal) => {
 		...original,
 		RelayGateway: class extends original.RelayGateway {
 			constructor(adapter) {
-				super(adapter, { phone: phoneOrigin, relay: relayOrigin }, (url) => new WebSocket(loopback(url)));
+				super(adapter, { phone: phoneOrigin, relay: relayOrigin }, (url, options) => new WebSocket(loopback(url), options));
 			}
 		},
 	};
@@ -149,6 +149,7 @@ it("runs desktop-wide relay pairing and a two-project phone workflow through run
 			});
 			const sendInput = vi.fn(async (_scope, _input, assertGrant) => { assertGrant(); return { ok: true }; });
 			runtime = createCompanionRuntime({
+				preference: { enabled: false, save: vi.fn() },
 				loadProject: loadProjectScopeById,
 				listProjects: async () => projects,
 				boardCommands,
@@ -183,7 +184,8 @@ it("runs desktop-wide relay pairing and a two-project phone workflow through run
 			vi.stubGlobal("WebSocket", BrowserSocket);
 			const savedGrant = stubPhoneStorage();
 			const manage = runtime.management;
-			const enabled = await manage.enable({ transport: "relay", generation: manage.status().generation });
+			const enabled = await manage.enable({ transport: "relay", generation: manage.status().preferenceGeneration });
+			await vi.waitFor(() => expect(manage.status().relayAvailable).toBe(true));
 			expect(enabled).toMatchObject({ enabled: true, transport: "relay", paired: false });
 			expect(enabled).not.toHaveProperty("projectId");
 			expect(enabled).not.toHaveProperty("port");

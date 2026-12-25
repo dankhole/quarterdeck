@@ -21,7 +21,7 @@ it("pairs a phone through the relay, confirms the rotated key, and closes access
 		expect(remote.origin).toBe("wss://relay.invalid");
 		return `ws://127.0.0.1:${relay.server.address().port}${remote.pathname}${remote.search}`;
 	}
-	const gateway = new RelayGateway(adapter, config, (url) => new WebSocket(loopback(url)));
+	const gateway = new RelayGateway(adapter, config, (url, options) => new WebSocket(loopback(url), options));
 	const closed = Promise.withResolvers();
 	const phone = createPhoneTransport(config.relay, closed.resolve);
 	try {
@@ -34,6 +34,7 @@ it("pairs a phone through the relay, confirms the rotated key, and closes access
 		}
 		vi.stubGlobal("WebSocket", BrowserSocket);
 		gateway.enable({ generation: gateway.status().generation });
+		await vi.waitFor(() => expect(gateway.status().relayAvailable).toBe(true));
 		const invite = await gateway.pair({ generation: gateway.status().generation });
 		const url = new URL(invite.url);
 		expect(url.origin).toBe(config.phone);
@@ -137,7 +138,7 @@ it("reconnects a reloaded phone with its nonextractable device grant, and revoca
 		expect(remote.origin).toBe("wss://relay.invalid");
 		return `ws://127.0.0.1:${relay.server.address().port}${remote.pathname}`;
 	}
-	const gateway = new RelayGateway(adapter, config, (url) => new WebSocket(loopback(url)));
+	const gateway = new RelayGateway(adapter, config, (url, options) => new WebSocket(loopback(url), options));
 	class BrowserSocket extends WebSocket {
 		constructor(url) { super(loopback(url), { origin: config.phone }); }
 	}
@@ -149,6 +150,7 @@ it("reconnects a reloaded phone with its nonextractable device grant, and revoca
 		await once(relay.server, "listening");
 		vi.stubGlobal("WebSocket", BrowserSocket);
 		gateway.enable({ generation: gateway.status().generation });
+		await vi.waitFor(() => expect(gateway.status().relayAvailable).toBe(true));
 		expect(gateway.status()).toMatchObject({ enabled: true, origin: config.phone });
 		expect(gateway.status()).not.toHaveProperty("projectId");
 		expect(gateway.status()).not.toHaveProperty("port");
@@ -212,7 +214,7 @@ it("accepts the largest multibyte mobile request through the phone and gateway, 
 		expect(remote.origin).toBe("wss://relay.invalid");
 		return `ws://127.0.0.1:${relay.server.address().port}${remote.pathname}`;
 	}
-	const gateway = new RelayGateway(adapter, config, (url) => new WebSocket(loopback(url)));
+	const gateway = new RelayGateway(adapter, config, (url, options) => new WebSocket(loopback(url), options));
 	const sent = [];
 	class BrowserSocket extends WebSocket {
 		constructor(url) { super(loopback(url), { origin: config.phone }); }
@@ -227,6 +229,7 @@ it("accepts the largest multibyte mobile request through the phone and gateway, 
 		await once(relay.server, "listening");
 		vi.stubGlobal("WebSocket", BrowserSocket);
 		gateway.enable(gateway.status());
+		await vi.waitFor(() => expect(gateway.status().relayAvailable).toBe(true));
 		const invite = await gateway.pair(gateway.status());
 		phone = createPhoneTransport(config.relay, () => {});
 		await phone.request("/pair", { token: new URL(invite.url).hash.slice(1) });

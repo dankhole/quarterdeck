@@ -4,7 +4,9 @@ The mobile companion is a small web page paired with your desktop through a rela
 
 ## Pair through a hosted relay (no VPN)
 
-On a desktop with relay support configured, open **Settings → Remote companion** and choose **Pair phone**. No project selection is required. Selecting **Pair Phone** is explicit consent for that paired phone to read recent, structured task conversations — including user prompts and assistant replies — for **all available saved projects**, including projects added while access is active. Scan the QR code with the phone camera and open it in the browser. No app, VPN, separate account, or router configuration is needed on the phone. The desktop must stay awake and online. Review those projects, their prompts, and their agents before pairing.
+On a desktop with relay support configured, open **Settings → Remote companion** and enable the companion. It is off by default and does not contact the relay until enabled. The desktop remembers your choice and checks the relay at startup when enabled; enabling does not create an invitation or grant phone access.
+
+When the relay is ready, choose **Pair phone**, scan the QR code and open it in your phone browser. No project selection, app, VPN, separate account, or router configuration is needed on the phone. This grants access to recent structured conversations and task actions for **all available saved projects**, including projects added while access is active. Review the projects and agent permissions first. The desktop must stay awake and online.
 
 The QR code is a secret, not just a link to the web app. It expires after two minutes and authorizes one pairing. The phone and desktop connect outbound to a relay; only the endpoints have the keys to read the task data. The relay can observe addresses, timing, traffic sizes and room identifiers, or interrupt a connection. The **hosted phone page is trusted**: whoever controls its scripts controls what happens to the pairing secret. Keep it on a separate, dedicated HTTPS origin with no analytics, third-party scripts, unrelated applications, or service workers. Don't share the QR or include it in diagnostics. The fragment is removed from the browser address after it is consumed, but that does not make screenshots or copied pairing URLs safe. Pairing uses a random secret in the QR fragment; `jose` encrypts each message with a standard AES-GCM JWE and distinct request/response keys derived for the room. This version does not provide forward secrecy: disclosure of the original QR secret can expose a recorded session, even after the invite expires.
 
@@ -43,12 +45,13 @@ The phone can also create saved tasks, start eligible agents, send plain-text in
 
 Input is multiline plain text: **Enter** inserts a newline, and only the explicit **Send** button submits it. The phone rejects terminal control sequences. For multiline messages, the desktop wraps the text as a single paste before submitting it. It is admitted only to the exact current live session: a phone may type ahead during a provider-confirmed foreground turn or reply at its ordinary prompt, but cannot send to an unconfirmed, replaced, interrupted, or approval/question wait. A lost acknowledgement is not replayed; check the desktop before retrying. The phone cannot approve permissions or answer provider approval dialogs—use the desktop for those safeguards. Conversation and task content may contain sensitive information. Phone input, Stop, and agent launches act under your local account; an agent can indirectly use tools, setup scripts, files and connected services. Review projects, prompts, and agent permissions before pairing. The phone cannot directly open a shell, browse files or edit desktop settings.
 
-To remove phone access, revoke it in desktop Settings or disable the companion to end its relay connection. Neither action stops tasks already running or reverses an action already accepted. Sharing and pairing are held in memory: after a runtime restart, enable the companion and pair again.
+To remove phone access, revoke it in desktop Settings. To stop relay contact as well, turn the companion off. Neither action stops tasks already running or reverses an accepted action. The opt-in is saved, but phone grants are held in memory: after a desktop runtime restart, wait for the relay to become ready and pair again.
 
 ## Mobile design principles
 
 - Keep the primary job visible: scan tasks, read and reply, or write instructions. Give secondary actions a labeled place under **…** or a settings disclosure instead of adding permanent toolbar controls.
 - Follow desktop names and grouping. A task gets the same shaded card in Activity, Project, and Trash. A confirmation repeats the card so it’s clear which task the action affects. Keep navigation and actions visually separate: **Trash** is a destination; **Move to Trash** is a command.
+- Use the width before adding rows. Keep short, related items together, such as the logo, view switcher, and New task in the toolbar. Put read-only project identity in a labeled badge with the desktop project icon; keep it distinct from navigation and task cards. Let long labels wrap, and keep full task names in confirmations even when list rows show only two lines.
 - Keep project, task and status easy to identify. Skip explanatory taglines that repeat headings or actions. The Trash and Restore confirmations need only the action, task card, and buttons. Keep actual errors, blockers, and uncertain outcomes visible.
 - Preserve 44px touch targets even for small icons. Check 320px layouts with long titles, model names, multiline drafts and the keyboard open. Let secondary settings scroll rather than crowding the default view.
 
@@ -111,9 +114,9 @@ The foreground phone page opts into encrypted, content-free change hints. Hints 
 
 The candidate also permits multiline phone input during a provider-confirmed working turn or ordinary ready prompt, but only for the exact live session and launch identity; the final native write checks that identity again. Interrupted sessions and approval/question waits remain ineligible. The compact status and Stop control are present; Stop still requires confirmation and cancels if the exact session changes. Pi worker counts remain observed activity only, while Claude/Codex user-blocking subagent waits remain attention safeguards rather than worker counts.
 
-**Real-device acceptance is still open.** The previously observed intermittent `ECONNRESET` is unresolved and has only been exercised in test/retry paths; do not treat the reconnect changes as proof that it is fixed. Earlier screenshots showed an **Interrupted** task; the cause and whether earlier input was delivered remain unknown. Likewise, earlier pairing confirmation and Windows helper/deployment checks do not prove live input, live chat updates, or a locally linked/symlinked installed feature build.
+**Real-device acceptance is still open.** The operator reported that phone smoke tests generally worked. That does not cover the full checklist or verify this release's reconnect and upgrade behavior. Record results against the desktop, relay, and phone builds being released. An earlier intermittent `ECONNRESET` is not a verified fix.
 
-Use matching desktop renderer/runtime and hosted assets from the same revision; the desktop runtime uses protocol 23 and the relay uses protocol 1. Fully reload the phone page after its configured origin receives updated assets. Older desktop or phone assets can lack structured conversations or push subscription support and must fall back to ordinary reads or desktop history, not be mistaken for a complete conversation or working live updates.
+Use a matching desktop renderer and runtime. The relay's pairing wire still uses `/v1`; update a self-hosted relay to a build that provides `/v1/ready` before using the new desktop settings. The relay upgrade does not change the phone origin or require a rebuild if assets are unchanged. Fully reload the phone page after updating its hosted assets. Older desktop or phone assets can lack structured conversations or push subscription support and must fall back to ordinary reads or desktop history, not be mistaken for a complete conversation or working live updates.
 
 ### Next safe real-device check
 
@@ -125,7 +128,7 @@ Use matching desktop renderer/runtime and hosted assets from the same revision; 
 
 ### Disposable relay test deployment
 
-Keep the split deployment: Netlify serves the dedicated trusted static phone origin and a separate Node relay serves WebSockets. The two origins must stay distinct. For local testing, take down any old Quick Tunnel before switching to the stable ngrok address; you do not need both.
+For the Windows development setup, Netlify serves the dedicated phone origin and ngrok exposes the loopback relay. The two origins must stay distinct. This helper is not the production launcher; see [relay operation](../relay/README.md) for self-hosting on Windows, macOS, or Linux.
 
 With ngrok installed and authenticated on the test PC, save `phoneOrigin`, `netlifySiteId`, and `ngrokOrigin` in the ignored `docs/mobile-companion.local.json` file. The first two values identify the existing Netlify site. `ngrokOrigin` is the assigned HTTPS development domain, not an authtoken. From the checkout, run `.\scripts\start-companion-test.ps1 -Deploy`. The helper starts the loopback relay and ngrok, verifies public reachability, and deploys only if the current assets or headers differ. Keep that window open while testing. Ctrl+C stops the processes started by this run; it leaves the stable desktop URLs configured. Restart Quarterdeck after changing those URLs, not after every relay restart.
 
@@ -133,22 +136,7 @@ Use ngrok for disposable testing with synthetic data, not as a production defaul
 
 For a relay you host elsewhere, run the [relay](../relay/README.md) and its tunnel or TLS proxy separately. On the Windows test desktop, pass `-ExistingRelayOrigin 'https://relay.example.test'` to the helper along with `-PhoneOrigin`. The helper checks the existing service without starting or stopping it. Tunnel credentials stay on the relay host. The helper skips publishing when the public phone assets and security headers already match. Moving the relay behind the same hostname does not require a new phone build or desktop configuration; keep only one relay active.
 
-**Preserving the current environment:** Do not run the disposable setup for a frontend-only check. The external review directory’s `frontend.ps1 -VerifyOnly` checks the existing site. A prior publish reported failure even though the intended files were live; verify before retrying. A frontend-only publish cannot enable the new runtime capabilities.
-
-1. For an authorized fresh setup, first verify the checkout contains the intended changes. With Node 22+, Cloudflared, and the signed-in Netlify CLI available, use [`scripts/start-companion-test.ps1`](../scripts/start-companion-test.ps1) with the operator-local phone origin and existing site ID. Stop only a relay or tunnel you started for an earlier test. Keep those values in ignored local notes, never in this guide, logs, screenshots, or handoffs.
-
-   ```powershell
-   .\scripts\start-companion-test.ps1 `
-     -PhoneOrigin 'https://your-test-site.netlify.app' `
-     -Deploy -NetlifySiteId '<existing-project-id>'
-   ```
-
-   Without `-Deploy`, the helper pauses for manual upload to the same site. The site must load without a hosting login, serve the generated files unchanged, and apply `_headers`; publish only `hosted-companion/dist/`, not the repository or desktop runtime. `-VerifyOnly` leaves Windows user settings unchanged; it does not cancel `-Deploy`, which publishes (and consumes Netlify credits) if the current public assets or headers differ.
-2. Keep the helper open after `Verified`: it owns the loopback relay and tunnel. A bare relay `404` is expected; a `502` usually means Cloudflared cannot reach loopback. The helper retries one unreachable Quick Tunnel before publishing. If it fails, inspect only its final status, curl exit code, and per-attempt tunnel logs.
-3. A restarted Quick Tunnel changes `QUARTERDECK_RELAY_ORIGIN`; rebuild/redeploy the phone assets and update that setting together. Fully quit and reopen the installed feature build from the normal Windows shortcut—shell-only environment changes do not reach it. A helper check is not proof that a locally linked/symlinked install has the feature build. If installation is necessary, confirm first: [the paired link workflow](../DEVELOPMENT.md#development-and-internal-runtimes) replaces the linked CLI and installed desktop.
-4. After the check, revoke the grant and use **Ctrl+C** to stop the helper's relay and tunnel. Its Windows user environment values persist; remove them when retiring the disposable setup. Never share QR codes, pairing URLs, tunnel tokens, CLI credentials, or local-site values.
-
-Before broader rollout, review relay admission/abuse limits, hosting-log privacy, and restart/update behavior. Always-on hosting does not keep a desktop or its agents running; managed default and packaged self-host options are not implemented.
+Without `-Deploy`, the helper pauses for manual upload. `-VerifyOnly` leaves Windows user settings unchanged; it does not cancel a separately specified `-Deploy`. If the helper reports a publish failure, verify the live assets before retrying. A successful frontend-only publish does not update the desktop runtime. Use the [paired link workflow](../DEVELOPMENT.md#development-and-internal-runtimes) only when you intend to replace the installed development build. After the check, revoke the phone grant and stop the test helper. Remove its saved Windows user environment values if you retire the test setup.
 
 **Where to start in the code:**
 
@@ -161,7 +149,8 @@ For local validation, select affected cases from `test/runtime/companion-mobile.
 
 ## Troubleshooting
 
-- **Relay pairing stalls:** Check that the PC and phone clocks are set automatically, the desktop is awake, and the phone's static host permits WebSocket connections to the configured relay. A request stamped more than a minute away from desktop time is rejected. Scan a fresh QR after fixing connectivity.
+- **Relay unavailable:** Check that the desktop has both configured origins and that the relay version and reverse proxy support the WebSocket readiness route. A working phone site or an empty HTTP 404 from the relay does not prove readiness. After correcting a desktop origin, restart the desktop so it picks up the new value.
+- **Relay pairing stalls:** Check that the desktop is awake, the phone site's policy allows the pinned relay, and the desktop and phone clocks are set automatically. A request stamped more than a minute away from desktop time is rejected. Scan a fresh QR after fixing connectivity.
 - **Project too large:** Relay mode rejects oversized snapshots rather than sending a partial board. Switch to a smaller available project; the desktop pairing remains active.
 - **Unexpected host or denied request:** Use the exact configured HTTPS origin, not an IP address, custom alias, or HTTP URL. If the QR expired, generate a fresh link and open it in the phone browser, not an embedded QR preview.
 - **Connection lost after a tap:** Check the task state before acting again. A missing acknowledgement does not mean the task command failed.

@@ -32,6 +32,19 @@ function Assert-Running {
     if ($Process.HasExited) { throw "$Name exited. See logs in $logDir." }
 }
 
+function Wait-ForOwnedRelayBind {
+    param($Process, [string] $StandardOut)
+    for ($attempt = 0; $attempt -lt 120; $attempt++) {
+        Assert-Running $Process 'Local relay'
+        if ((Get-Content -LiteralPath $StandardOut -ErrorAction SilentlyContinue) -ccontains 'Relay ready.') {
+            Assert-Running $Process 'Local relay'
+            return
+        }
+        Start-Sleep -Seconds 1
+    }
+    throw "The relay started by this script did not bind. See logs in $logDir."
+}
+
 function Test-PhoneAsset {
     param([string] $ExpectedPath, [string] $DownloadedPath, [guid] $SiteId)
     if ((Get-FileHash -LiteralPath $DownloadedPath).Hash -eq (Get-FileHash -LiteralPath $ExpectedPath).Hash) {
@@ -101,25 +114,32 @@ function Test-PublicHttpsOrigin {
 
 function Wait-ForRelay {
     param([string] $Url, $Process, [string] $Name)
-    for ($attempt = 0; $attempt -lt 30; $attempt++) {
+    $ready = [UriBuilder]::new([Uri]$Url)
+    $ready.Scheme = if ($ready.Scheme -eq 'https') { 'wss' } else { 'ws' }
+    $ready.Path = '/v1/ready'
+    for ($attempt = 0; $attempt -lt 10; $attempt++) {
         if ($null -ne $Process) { Assert-Running $Process $Name }
-        $result = & $curl --silent --max-time 3 --output NUL --write-out '%{http_code} %{size_download}' $Url
-        $curlExit = $LASTEXITCODE
-        if ($curlExit -eq 0 -and $result -eq '404 0') { return }
-        Start-Sleep -Seconds 1
+        $socket = [Net.WebSockets.ClientWebSocket]::new()
+        $timeout = [Threading.CancellationTokenSource]::new(3000)
+        try {
+            $socket.Options.SetRequestHeader('Origin', $PhoneOrigin)
+            $null = $socket.ConnectAsync($ready.Uri, $timeout.Token).GetAwaiter().GetResult()
+            $buffer = [ArraySegment[byte]]::new([byte[]]::new(1))
+            $response = $socket.ReceiveAsync($buffer, $timeout.Token).GetAwaiter().GetResult()
+            if ($response.MessageType -ne 'Close' -or $response.CloseStatus -ne 'NormalClosure') {
+                throw 'The relay returned an unexpected readiness response.'
+            }
+            $null = $socket.CloseOutputAsync('NormalClosure', '', $timeout.Token).GetAwaiter().GetResult()
+            return
+        } catch {
+            $failure = $_.Exception.GetBaseException().GetType().Name
+        } finally {
+            $socket.Dispose()
+            $timeout.Dispose()
+        }
+        if ($attempt -lt 9) { Start-Sleep -Seconds 1 }
     }
-    throw "$Name did not return the expected empty HTTP 404 (last probe: curl exit $curlExit, HTTP status and bytes '$result'). See logs in $logDir."
-}
-
-function Get-QuickTunnelOrigin {
-    param($Process, [string] $StandardOut, [string] $StandardError)
-    for ($attempt = 0; $attempt -lt 60; $attempt++) {
-        Assert-Running $Process 'Cloudflare tunnel'
-        $logs = (Get-Content -LiteralPath @($StandardOut, $StandardError) -ErrorAction SilentlyContinue) -join "`n"
-        if ($logs -match 'https://[a-z0-9-]+\.trycloudflare\.com(?=\s|$)') { return $Matches[0] }
-        Start-Sleep -Seconds 1
-    }
-    throw "No Quick Tunnel URL was printed. See logs in $logDir."
+    throw "$Name failed the WebSocket readiness check ($failure). Check the relay version, phone origin, and WebSocket forwarding. See logs in $logDir."
 }
 
 try {
@@ -148,6 +168,7 @@ try {
         throw 'PhoneOrigin must be the public HTTPS origin, without a trailing slash, credentials, or path.'
     }
     if ($useExisting -and $useNgrok) { throw 'Use either -ExistingRelayOrigin or -NgrokOrigin, not both.' }
+    if (-not $useExisting -and -not $useNgrok) { throw 'Pass -NgrokOrigin for a local tunnel or -ExistingRelayOrigin for a running relay.' }
     if ($useExisting -and $PSBoundParameters.ContainsKey('Port')) { throw '-Port is only for a locally started relay.' }
     if ($useExisting -and ((-not (Test-PublicHttpsOrigin $ExistingRelayOrigin)) -or $ExistingRelayOrigin -ceq $PhoneOrigin)) {
         throw 'ExistingRelayOrigin must be a separate public HTTPS origin, without a trailing slash, credentials, or path.'
@@ -166,7 +187,6 @@ try {
     $node = (Get-Command node.exe -ErrorAction Stop).Source
     $npm = (Get-Command npm.cmd -ErrorAction Stop).Source
     if ($useNgrok) { $ngrok = (Get-Command ngrok.exe -ErrorAction Stop).Source }
-    elseif (-not $useExisting) { $cloudflared = (Get-Command cloudflared.exe -ErrorAction Stop).Source }
     $curl = (Get-Command curl.exe -ErrorAction Stop).Source
     $nodeVersion = & $node --version
     if ($LASTEXITCODE -ne 0 -or $nodeVersion -notmatch '^v(\d+)\.' -or [int]$Matches[1] -lt 22) {
@@ -199,9 +219,8 @@ try {
         if ($listeners | Where-Object Port -eq $Port) {
             throw "TCP port $Port is already in use. Stop the old relay yourself or pass a different -Port."
         }
-        Push-Location $relayDir
-        try { Invoke-Checked $npm @('ci', '--omit=dev', '--ignore-scripts') } finally { Pop-Location }
         $localUrl = "http://127.0.0.1:$Port"
+        $relayOut = Join-Path $logDir 'relay.out'
         # Scope the relay's environment to its child process, not the shell or Windows user settings.
         $oldRelayEnv = @{}
         $relayEnv = @{ HOST = '127.0.0.1'; PORT = "$Port"; PHONE_ORIGIN = $PhoneOrigin }
@@ -211,44 +230,21 @@ try {
                 [Environment]::SetEnvironmentVariable($name, $relayEnv[$name], 'Process')
             }
             $relay = Start-Process $node -ArgumentList 'start.js' -WorkingDirectory $relayDir -NoNewWindow -PassThru `
-                -RedirectStandardOutput (Join-Path $logDir 'relay.out') -RedirectStandardError (Join-Path $logDir 'relay.err')
+                -RedirectStandardOutput $relayOut -RedirectStandardError (Join-Path $logDir 'relay.err')
         } finally {
             foreach ($name in $oldRelayEnv.Keys) { [Environment]::SetEnvironmentVariable($name, $oldRelayEnv[$name], 'Process') }
         }
+        Wait-ForOwnedRelayBind $relay $relayOut
         Wait-ForRelay $localUrl $relay 'Local relay'
 
-        if ($useNgrok) {
-            # The agent uses its own saved credential. Never pass or print a token.
-            $relayOrigin = $NgrokOrigin
-            $tunnel = Start-Process $ngrok -ArgumentList @('http', $localUrl, '--url', $relayOrigin, '--inspect=false') `
-                -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path $logDir 'ngrok.out') `
-                -RedirectStandardError (Join-Path $logDir 'ngrok.err')
-            Wait-ForRelay $relayOrigin $tunnel 'ngrok relay tunnel'
-        } else {
-            # A Quick Tunnel may register but never become reachable. Retry once before publishing its URL.
-            for ($tunnelAttempt = 1; $tunnelAttempt -le 2; $tunnelAttempt++) {
-                $tunnelOut = Join-Path $logDir "tunnel-$tunnelAttempt.out"
-                $tunnelErr = Join-Path $logDir "tunnel-$tunnelAttempt.err"
-                $tunnel = Start-Process $cloudflared -ArgumentList @('tunnel', '--url', $localUrl) -NoNewWindow -PassThru `
-                    -RedirectStandardOutput $tunnelOut -RedirectStandardError $tunnelErr
-                try {
-                    $relayOrigin = Get-QuickTunnelOrigin $tunnel $tunnelOut $tunnelErr
-                    Wait-ForRelay $relayOrigin $tunnel 'Public relay tunnel'
-                    break
-                } catch {
-                    if ($tunnelAttempt -eq 2) { throw }
-                    Write-Warning "$($_.Exception.Message) Starting one fresh Quick Tunnel before deployment."
-                    if (-not $tunnel.HasExited) {
-                        Stop-Process -InputObject $tunnel -ErrorAction SilentlyContinue
-                        if (-not $tunnel.WaitForExit(5000)) { throw 'Could not stop the first Quick Tunnel; retry aborted.' }
-                    }
-                    Wait-ForRelay $localUrl $relay 'Local relay'
-                }
-            }
-        }
+        # The agent uses its own saved credential. Never pass or print a token.
+        $relayOrigin = $NgrokOrigin
+        $tunnel = Start-Process $ngrok -ArgumentList @('http', $localUrl, '--url', $relayOrigin, '--inspect=false') `
+            -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path $logDir 'ngrok.out') `
+            -RedirectStandardError (Join-Path $logDir 'ngrok.err')
+        Wait-ForRelay $relayOrigin $tunnel 'ngrok relay tunnel'
     }
-    if ($relayOrigin -ceq $PhoneOrigin) { throw 'The relay and phone page must use different origins.' }
-    Write-Host "Relay reachable at $relayOrigin (empty HTTP 404 is expected)."
+    Write-Host "Relay WebSocket ready at $relayOrigin."
 
     $env:QUARTERDECK_RELAY_ORIGIN = $relayOrigin
     Push-Location $root
@@ -262,6 +258,9 @@ try {
     } else {
         Write-Host $mismatch
         if ($Deploy) {
+            Wait-ForRelay $relayOrigin $tunnel 'Public relay endpoint'
+            if ($null -ne $relay) { Assert-Running $relay 'Local relay' }
+            if ($null -ne $tunnel) { Assert-Running $tunnel 'Relay tunnel' }
             # Run from the generated directory, not the source tree or an existing linked Netlify project.
             Push-Location $dist
             try { Invoke-Checked $netlify @('deploy', '--prod', '--no-build', '--site', $NetlifySiteId.ToString(), '--dir', '.') }
@@ -307,7 +306,9 @@ try {
     }
 } finally {
     foreach ($child in @($tunnel, $relay)) {
-        if ($null -ne $child -and -not $child.HasExited) { Stop-Process -InputObject $child -ErrorAction SilentlyContinue }
+        if ($null -eq $child -or $child.HasExited) { continue }
+        Stop-Process -InputObject $child -ErrorAction SilentlyContinue
+        if (-not $child.WaitForExit(5000)) { Write-Warning 'An owned test process did not exit. Check its logs before retrying.' }
     }
     $env:QUARTERDECK_RELAY_ORIGIN = $oldProcessOrigin
     if ($locked) { $mutex.ReleaseMutex() }

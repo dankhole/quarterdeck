@@ -1,8 +1,18 @@
 // The inbox shell/header and thread keep their own presentation.
 export const mobileInboxStylesCss = `
-#home-navigation { display:flex; gap:8px; flex:none; padding:12px max(16px,env(safe-area-inset-right)) 0 max(16px,env(safe-area-inset-left)) }
-#home-navigation button { flex:1; min-width:0; background:transparent; color:var(--phone-muted) }
-#home-navigation button[aria-current=page] { background:var(--phone-surface); border-color:var(--phone-accent); color:var(--phone-text) }
+#home-brand { flex:none; display:grid; place-items:center; margin:0 }
+#home-brand svg { width:28px; height:28px }
+#home-navigation { position:relative; isolation:isolate; display:flex; flex:none; gap:2px; padding-inline:3px }
+#home-navigation::before {
+  content:''; position:absolute; inset:4px 0; z-index:-1;
+  border:1px solid var(--phone-line); border-radius:14px; background:var(--phone-chrome);
+}
+#home-navigation button {
+  min-width:44px; padding-inline:9px; border:0; border-block:7px solid transparent;
+  background:transparent; background-clip:padding-box; color:var(--phone-muted); font-size:13px;
+}
+#home-navigation button[aria-current=page] { background-color:var(--phone-user); color:var(--phone-accent) }
+#inbox-header #new-task { flex:none; margin-inline-start:auto }
 #activity, #inbox {
   flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain;
   padding:18px max(16px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));
@@ -13,7 +23,6 @@ export const mobileInboxStylesCss = `
 #refresh-activity { flex:none; min-height:44px; padding-inline:12px; background:transparent; color:var(--phone-accent) }
 #activity-list .activity-section { padding:16px 3px 0; font-size:13px; text-transform:uppercase; font-weight:700 }
 #activity-list .activity-section span { margin-left:8px; color:var(--phone-muted); font-size:12px }
-#activity-list .activity-project { display:block; margin-bottom:3px; color:var(--phone-muted); font-size:12px; font-weight:600 }
 #activity-empty:not(:empty) { margin:24px 0; padding:24px 16px; border:1px solid var(--phone-line); border-radius:12px; color:var(--phone-muted); text-align:center }
 #inbox .project-picker {
   position:relative; display:block; min-width:0; margin:0 0 12px; padding:0;
@@ -57,9 +66,11 @@ export const mobileInboxStylesCss = `
   overflow:hidden; margin-top:4px; color:var(--phone-muted);
   font-size:13px; font-weight:400; line-height:1.4; white-space:pre-line;
 }
+.conversation-meta { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; margin-top:5px }
+.conversation-meta .phone-project-badge { padding-block:2px; font-size:12px }
+.conversation-meta .phone-project-badge svg { width:14px; height:14px }
 #conversation-list .conversation-status-label, #activity-list .conversation-status-label {
-  display:block; margin-top:5px; color:var(--phone-muted);
-  font-size:12px; font-weight:600; line-height:1.25;
+  color:var(--phone-muted); font-size:12px; font-weight:600; line-height:1.25;
 }
 #conversation-list .conversation-status-label.running, #activity-list .conversation-status-label.running { color:var(--phone-accent) }
 #conversation-list .conversation-status-label.attention, #activity-list .conversation-status-label.attention { color:var(--phone-warn) }

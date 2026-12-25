@@ -39,7 +39,9 @@ async function fixture() {
 		for (const client of server.clients) client.terminate();
 		await new Promise<void>((resolve) => server.close(() => resolve()));
 	});
+	server.once("connection", (probe) => probe.close(1000));
 	gateway.enable({ generation: gateway.status().generation });
+	await vi.waitFor(() => expect(gateway.status().relayAvailable).toBe(true));
 	const pending = once(server, "connection");
 	const invite = await gateway.pair(gateway.status());
 	const [peer] = (await pending) as [WebSocket];
@@ -68,7 +70,8 @@ async function fixture() {
 	return {
 		gateway,
 		peer,
-		socket: dial.mock.results[0].value,
+		dial,
+		socket: dial.mock.results[1].value,
 		seal,
 		exchange,
 		inviteReplay,
@@ -103,6 +106,30 @@ it("confirms with a projects read, rejects stale or invalid requests, and keeps 
 	await vi.waitFor(() => expect(f.gateway.status().paired).toBe(true));
 	f.gateway.revoke(prior);
 	expect(f.gateway.status().paired).toBe(false);
+});
+
+it("reports the live paired socket despite a failed spare probe, and distinguishes waiting for phone resume", async () => {
+	vi.useFakeTimers();
+	try {
+		const f = await fixture();
+		await f.exchange(await f.seal("/mobile", { kind: "projects" }));
+		f.server.once("connection", (probe) => probe.terminate());
+		await vi.advanceTimersByTimeAsync(30_000);
+		await vi.waitFor(() => expect(f.dial.mock.results[2]?.value.readyState).toBe(WebSocket.CLOSED));
+		expect(f.gateway.status()).toMatchObject({ paired: true, relayAvailable: true, awaitingPhoneResume: false });
+		expect((await f.exchange(await f.seal("/mobile", { kind: "projects" }))).status).toBe(200);
+		f.peer.terminate();
+		await vi.waitFor(() => expect(f.socket.readyState).toBe(WebSocket.CLOSED));
+		await vi.advanceTimersByTimeAsync(100);
+		await vi.waitFor(() =>
+			expect(f.gateway.status()).toMatchObject({ paired: true, relayAvailable: true, awaitingPhoneResume: true }),
+		);
+		f.gateway.revoke(f.gateway.status());
+		// Without the room, the failed probe is authoritative again.
+		expect(f.gateway.status().relayAvailable).toBe(false);
+	} finally {
+		vi.useRealTimers();
+	}
 });
 
 it("requires a successful extended projects read on this socket before sending bounded encrypted hints", async () => {

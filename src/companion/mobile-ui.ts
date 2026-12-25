@@ -1,5 +1,7 @@
 import type { RuntimeTaskIndicatorKind } from "../core/api/task-indicators.js";
 import { buildMobileLaunchViewJs } from "./mobile-launch-view.js";
+import { mobileProjectIcon } from "./mobile-project-icon.js";
+import { mobileTaskIcon } from "./mobile-task-icon.js";
 import { buildMobileThreadViewJs } from "./mobile-thread-view.js";
 import { buildMobileTrashViewJs } from "./mobile-trash-view.js";
 
@@ -39,7 +41,6 @@ export function buildMobileUiJs(): string {
     const activityStatus = byId('activity-status');
     const activityEmpty = byId('activity-empty');
     const homeNavigation = byId('home-navigation');
-    const homeTitle = byId('home-title');
     const showActivity = byId('show-activity');
     const showProject = byId('show-project');
     const refreshActivity = byId('refresh-activity');
@@ -322,13 +323,21 @@ export function buildMobileUiJs(): string {
       const presentation = task.indicator && PHONE_BADGES[task.indicator];
       const [label, tone, symbol] = presentation || ['Saved', 'neutral', ''];
       const status = node('span', symbol); status.className = 'phone-task-mark ' + (presentation ? tone : 'phone-task-mark--neutral');
+      if (!presentation) status.innerHTML = ${JSON.stringify(mobileTaskIcon)};
       status.setAttribute('aria-hidden', 'true');
       const content = node('span'); content.className = 'conversation-content';
-      if (activity) { const projectLabel = node('span', activity.projectName); projectLabel.className = 'activity-project'; content.append(projectLabel); }
       const heading = node('span', task.title || 'Untitled task'); heading.className = 'phone-task-title conversation-title';
       const preview = node('span', task.preview || 'No response yet'); preview.className = 'conversation-preview';
       const badge = node('span', label); badge.className = 'conversation-status-label ' + tone;
-      content.append(heading, preview, badge);
+      const meta = node('span'); meta.className = 'conversation-meta';
+      if (activity) {
+        const projectLabel = node('span'); projectLabel.className = 'phone-project-badge';
+        projectLabel.innerHTML = ${JSON.stringify(mobileProjectIcon)};
+        projectLabel.append(node('span', activity.projectName));
+        meta.append(projectLabel);
+      }
+      meta.append(badge);
+      content.append(heading, preview, meta);
       const chevron = node('span', '›'); chevron.className = 'conversation-chevron'; chevron.setAttribute('aria-hidden', 'true');
       title.append(status, content, chevron);
       title.setAttribute('aria-label', (activity ? activity.projectName + ', ' : '') + (task.title || 'Untitled task') + ', ' + label);
@@ -340,7 +349,6 @@ export function buildMobileUiJs(): string {
       activityView.hidden = inThread || !activitySupported || homeScreen !== 'activity';
       board.hidden = inThread || !currentSnapshot || (activitySupported && homeScreen !== 'project');
       inboxHeader.hidden = inThread;
-      homeTitle.textContent = homeScreen === 'activity' && activitySupported ? 'Activity' : 'Project tasks';
       showActivity.setAttribute('aria-current', homeScreen === 'activity' ? 'page' : 'false');
       showProject.setAttribute('aria-current', homeScreen === 'project' ? 'page' : 'false');
     }

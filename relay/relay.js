@@ -1,5 +1,8 @@
 import http from 'node:http';
-import { WebSocketServer, WebSocket } from 'ws';
+import { createRequire } from 'node:module';
+import { assertPhoneOrigin } from './config.js';
+
+const require = createRequire(import.meta.url);
 
 const KiB = 1024;
 const payload = 256 * KiB;
@@ -15,9 +18,9 @@ function budget(period) {
   };
 }
 
-export function createRelay(phoneOrigin, limits = {}) {
-  const url = new URL(phoneOrigin);
-  if (url.protocol !== 'https:' || url.origin !== phoneOrigin) throw new Error('Expected canonical HTTPS origin');
+// Library callers use their installed ws. The launcher passes its verified, directory-local module.
+export function createRelay(phoneOrigin, limits = {}, { WebSocketServer, WebSocket } = require('ws')) {
+  assertPhoneOrigin(phoneOrigin);
   const {
     connections = 256, perIp = 32, attempts = 120, roomsMax = 128,
     messages = 128, bytes = 4 * 1024 * KiB, heartbeat = 30_000, wait = 120_000,
@@ -69,12 +72,21 @@ export function createRelay(phoneOrigin, limits = {}) {
 
   server.on('upgrade', (req, socket, head) => {
     if (socket.destroyed || !sockets.has(socket)) return socket.destroy();
-    const route = /^\/v1\/(desktop|phone)\/([0-9a-f]{32})$/.exec(req.url);
     const deny = () => socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
-    if (!route || req.headers['sec-websocket-version'] !== '13' || req.headers['sec-websocket-protocol'] !== undefined) return deny();
-    const [, role, id] = route;
+    if (req.headers['sec-websocket-version'] !== '13' || req.headers['sec-websocket-protocol'] !== undefined) return deny();
     const origins = req.headersDistinct.origin ?? [];
-    if (role === 'desktop' ? origins.length !== 0 : origins.length !== 1 || origins[0] !== phoneOrigin) return deny();
+    const exactPhoneOrigin = origins.length === 1 && origins[0] === phoneOrigin;
+    if (req.url === '/v1/ready') {
+      if (!exactPhoneOrigin) return deny();
+      return wss.handleUpgrade(req, socket, head, ws => {
+        ws.on('error', () => ws.terminate());
+        ws.close(1000); // The upgrade itself is the answer; never allocate or join a room.
+      });
+    }
+    const route = /^\/v1\/(desktop|phone)\/([0-9a-f]{32})$/.exec(req.url);
+    if (!route) return deny();
+    const [, role, id] = route;
+    if (role === 'desktop' ? origins.length !== 0 : !exactPhoneOrigin) return deny();
     let room = rooms.get(id);
     if (role === 'desktop' ? room || rooms.size >= roomsMax : !room || room.phone || room.desktop.ws.readyState !== WebSocket.OPEN) return deny();
     wss.handleUpgrade(req, socket, head, (ws) => {

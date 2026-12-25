@@ -111,6 +111,9 @@ export const GLOBAL_CONFIG_FIELDS = {
 	fileEditorAutosaveMode: enumField<FileEditorAutosaveMode>("off", FILE_EDITOR_AUTOSAVE_MODES),
 	codeNavigationEnabled: boolField(false),
 	workEnabled: boolField(false),
+	// Immediate, generation-fenced network opt-in. Unlike draft preferences this is
+	// written only by companion management, never by the generic Settings save API.
+	remoteCompanionEnabled: boolField(false),
 	showGeneratedWorktrees: boolField(false),
 	groupBranchesByFolder: boolField(false),
 	lspServers: {

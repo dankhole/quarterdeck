@@ -10,6 +10,7 @@ import {
 import { deriveRelayChallengeKey, deriveRelaySessionKey, openRelay, sealRelay } from "./relay-crypto.js";
 import { isRelayDirtyHint, type RelayDirtyHint } from "./relay-dirty-hint.js";
 import { RelayProjectionTooLarge } from "./relay-projection-budget.js";
+import { RelayReadinessMonitor } from "./relay-readiness.js";
 
 function httpsOrigin(input?: string) {
 	if (!input || !URL.canParse(input)) return null;
@@ -93,23 +94,33 @@ interface Room {
 
 export class RelayGateway {
 	private generation = randomUUID();
-	private enabled = false;
+	private readonly readiness: RelayReadinessMonitor;
+	private pairingRoomUnavailable = false;
 	private room: Room | null = null;
 	constructor(
 		private readonly adapter: Adapter,
 		private readonly config = operatorRelayConfig(),
 		private readonly dial = connect,
-	) {}
-	get available() {
-		return this.config !== null;
+	) {
+		this.readiness = new RelayReadinessMonitor(config, dial);
 	}
 	status() {
 		if (this.room && Date.now() >= this.room.expires) this.invalidate();
+		const paired = this.room?.phase === "paired";
+		const roomOpen = this.room?.socket?.readyState === WebSocket.OPEN;
+		// Once paired, the actual room is stronger evidence than a separate probe
+		// that could be refused because the proxy has no spare connections.
+		const readiness = paired ? (roomOpen ? "ready" : "unavailable") : this.readiness.state;
 		return {
 			generation: this.generation,
-			enabled: this.enabled,
-			origin: this.enabled ? (this.config?.phone ?? null) : null,
-			paired: this.room?.phase === "paired",
+			enabled: readiness !== "off",
+			origin: readiness !== "off" ? (this.config?.phone ?? null) : null,
+			readiness,
+			relayAvailable: readiness === "ready",
+			paired,
+			invitationPending: this.room !== null && !paired,
+			pairingRoomUnavailable: this.pairingRoomUnavailable,
+			awaitingPhoneResume: paired && roomOpen && !this.room?.ready,
 		};
 	}
 	private guard(input: { generation: string }) {
@@ -118,21 +129,16 @@ export class RelayGateway {
 	}
 	enable(input: { generation: string }) {
 		this.guard(input);
-		if (!this.config) throw new Error("Relay origins are not configured.");
 		this.invalidate();
-		this.enabled = true;
+		this.readiness.start();
 	}
 	revoke(input: { generation: string }) {
 		this.guard(input);
 		this.invalidate();
 	}
-	disable(input: { generation: string }) {
-		this.guard(input);
-		this.shutdown();
-	}
 	shutdown() {
 		this.invalidate();
-		this.enabled = false;
+		this.readiness.stop();
 	}
 	private clearHints(room: Room) {
 		if (room.hintTimer) clearTimeout(room.hintTimer);
@@ -142,7 +148,8 @@ export class RelayGateway {
 		room.hintSending = false;
 		room.nextHintAt = 0;
 	}
-	private invalidate() {
+	private invalidate(pairingRoomUnavailable = false) {
+		this.pairingRoomUnavailable = pairingRoomUnavailable;
 		const prior = this.room;
 		this.room = null;
 		this.generation = randomUUID();
@@ -194,6 +201,7 @@ export class RelayGateway {
 			room.key = "";
 			room.ready = false;
 		}
+		let opened = false;
 		const gone = () => {
 			if (this.room !== room || room.socket !== socket) return;
 			room.socket = null;
@@ -203,7 +211,7 @@ export class RelayGateway {
 				room.key = "";
 				room.ready = false;
 				this.reconnect(room);
-			} else this.invalidate();
+			} else this.invalidate(!opened);
 		};
 		const controlBudget = new MinuteBudget(32);
 		const allowControl = () =>
@@ -253,6 +261,7 @@ export class RelayGateway {
 			socket.once("close", failed);
 			socket.once("error", failed);
 			socket.once("open", () => {
+				opened = true;
 				socket.off("close", failed);
 				socket.off("error", failed);
 				room.attempt = 0;
@@ -262,7 +271,8 @@ export class RelayGateway {
 	}
 	async pair(input: { generation: string }) {
 		this.guard(input);
-		if (!this.enabled || !this.config) throw new Error("Companion disabled.");
+		if (!this.config || !this.status().relayAvailable) throw new Error("Relay not ready for pairing.");
+		if (this.room?.phase === "paired") throw new Error("Revoke phone access before pairing again.");
 		this.invalidate();
 		const id = randomBytes(16).toString("hex");
 		const key = freshKey();
@@ -292,7 +302,12 @@ export class RelayGateway {
 		};
 		room.timer = this.expiry(room, inviteLifetime);
 		this.room = room;
-		await this.open(room);
+		try {
+			await this.open(room);
+		} catch (error) {
+			if (this.room === room) this.invalidate(true);
+			throw error;
+		}
 		if (this.room !== room) throw new Error("Relay connection unavailable.");
 		return { url: `${this.config.phone}/#room=${id}&key=${key}`, generation: this.generation };
 	}

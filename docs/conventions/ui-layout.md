@@ -32,6 +32,8 @@ Use these names consistently in specs, code comments, and conversation:
 
 ### Toolbar and tab bar alignment
 
+Use the available width before adding rows. Put compact, related context and controls side by side when they fit at normal text size. Keep content that needs width (long titles, paths, editable text or important warnings) readable; wrap or stack when the actual pane gets narrow rather than shrinking touch targets or burying actions.
+
 Anchor tabs, context and navigation on the left. Keep related actions together on the right. Leave **one flexible gap** between the groups, not one on each side of a third group. On wrapped rows, keep actions right-aligned. Center controls vertically within each row.
 
 For example, Compare keeps the revision range on the left. The source selector (when comparing the working copy), options, layout picker and Refresh share the right group. Let the parent position that group; a second auto margin on the layout picker would leave the options floating in the middle.

@@ -5,6 +5,7 @@ import * as http from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import * as companion from "../../../src/companion/runtime";
+import * as config from "../../../src/config";
 import type { ConversationProgressCursor, ConversationProgressReadResult } from "../../../src/conversation";
 import type { TaskResourceOperationCoordinator } from "../../../src/core";
 import {
@@ -27,6 +28,7 @@ import * as relocationJournal from "../../../src/state/project-relocation-journa
 import type { TerminalSessionManager } from "../../../src/terminal";
 import * as terminal from "../../../src/terminal";
 import * as trpc from "../../../src/trpc";
+import { createDefaultMockConfig } from "../../utilities/runtime-config-factory";
 import {
 	createTestTaskNativeWorkEvidence,
 	createTestTaskOutstandingInteraction,
@@ -150,6 +152,48 @@ describe("runtime server composition", () => {
 		vi.restoreAllMocks();
 		vi.useRealTimers();
 		setQuarterdeckRuntimePort(configuredPort);
+	});
+
+	it("publishes only the committed companion preference into the current active project config", async () => {
+		stubRuntimeBoundaries();
+		const { deps } = createDependencies();
+		let active = createDefaultMockConfig();
+		deps.projectRegistry.getActiveRuntimeConfig = () => active;
+		deps.projectRegistry.setActiveRuntimeConfig = (next) => {
+			active = next;
+		};
+		const otherProject = createDefaultMockConfig({
+			projectConfigPath: "/synthetic/other/config.json",
+			defaultBaseRef: "new-base",
+			groupBranchesByFolder: true,
+		});
+		const locked = deferred();
+		const writer = vi.spyOn(config, "updateRuntimeConfig").mockImplementation(async (_id, updates, onUpdated) => {
+			await locked.promise;
+			const previous = createDefaultMockConfig({ projectConfigPath: null });
+			const next = { ...previous, remoteCompanionEnabled: updates.remoteCompanionEnabled === true };
+			onUpdated?.(previous, next);
+			expect(active).toEqual({ ...otherProject, remoteCompanionEnabled: true });
+			return next;
+		});
+		const factory = vi.spyOn(companion, "createCompanionRuntime");
+		const server = await createRuntimeServer(deps);
+		try {
+			const preference = factory.mock.lastCall?.[0].preference;
+			if (!preference) throw Error("Missing composed preference");
+			const saving = preference.save(true);
+			expect(active.remoteCompanionEnabled).toBe(false);
+			active = otherProject;
+			locked.resolve();
+			await saving;
+			expect(writer).toHaveBeenCalledWith(null, { remoteCompanionEnabled: true }, expect.any(Function));
+			expect(deps.projectRegistry.getActiveRuntimeConfig()).toEqual({
+				...otherProject,
+				remoteCompanionEnabled: true,
+			});
+		} finally {
+			await server.close();
+		}
 	});
 
 	it("opts only companion submits into the shared native-work reply gate", async () => {

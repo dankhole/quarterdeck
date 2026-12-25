@@ -68,6 +68,12 @@ button:enabled:active { filter:brightness(.85) }
 #relay-operation-status.operation-confirmed:not(:empty) {
   position:absolute; clip-path:inset(50%); width:1px; height:1px; padding:0; overflow:hidden;
 }
+.phone-project-badge {
+  display:inline-flex; align-items:center; gap:6px; min-width:0; margin:0; padding:4px 8px;
+  border:1px solid var(--phone-line); border-radius:8px; background:var(--phone-chrome);
+  color:var(--phone-muted); font-size:13px; font-weight:600; line-height:1.3;
+}
+.phone-project-badge svg { flex:none }
 .phone-task-list { display:grid; gap:8px; margin:0; padding:0; list-style:none }
 /* Only tasks get this shared shaded surface. Navigation and actions keep their own treatment. */
 .phone-task-card {
@@ -84,7 +90,6 @@ button:enabled:active { filter:brightness(.85) }
 .phone-task-mark.attention { color:var(--phone-warn) }
 .phone-task-mark.error { color:var(--phone-error) }
 .phone-task-mark.review { color:var(--phone-good) }
-.phone-task-mark--neutral::before { content:''; width:12px; height:12px; border:1.5px solid currentColor; border-radius:4px }
 .task-reference { min-height:0; padding-block:10px }
 #relay-operation-status.operation-unknown { color:var(--phone-error)!important }
 #check-status { margin-left:8px; color:var(--phone-accent) }
@@ -99,6 +104,7 @@ button:enabled:active { filter:brightness(.85) }
 #new-task-project { min-width:0; min-height:44px; background:transparent; color:var(--phone-accent); border:0; font-size:16px; font-weight:550; text-align:right; text-overflow:ellipsis }
 #new-task-project option { color:var(--phone-text); background:var(--phone-chrome) }
 #new-task-form label { display:grid; min-width:0; gap:7px; color:var(--phone-text); font-size:14px; font-weight:600 }
+#new-task-form label[for=new-task-name] { grid-template-columns:auto minmax(0,1fr); align-items:center; gap:12px }
 #new-task-form input, #new-task-form textarea {
   width:100%; min-width:0; padding:12px; border-radius:12px; border-color:var(--phone-line); background:var(--phone-canvas);
   color:var(--phone-text); font-size:16px; font-weight:400; resize:none;

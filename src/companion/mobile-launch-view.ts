@@ -42,6 +42,8 @@ export const mobileLaunchCss = `
 }
 #mobile-launch-fields { display:grid; grid-template-columns:minmax(0,1fr); gap:9px; padding:12px; border:1px solid var(--phone-line); border-radius:12px; background:var(--phone-canvas) }
 #mobile-launch-fields select { background:var(--phone-chrome) }
+#mobile-launch-fields label { grid-template-columns:4.5em minmax(0,1fr); align-items:center; gap:8px }
+@media (max-width:360px) { #mobile-launch-fields label[for=mobile-launch-model] { grid-template-columns:minmax(0,1fr); gap:3px } }
 #mobile-launch-note, #new-task-workspace-base { font-size:12px; line-height:1.4; color:var(--phone-muted); overflow-wrap:anywhere }
 #mobile-launch-summary { color:var(--phone-muted); font-size:12px; line-height:1.3; overflow-x:auto; scrollbar-width:none; white-space:nowrap }
 #new-task-form:has(#mobile-launch-options:not([hidden])) { max-height:calc(92dvh - 2px); grid-template-rows:auto auto auto minmax(104px,1fr) auto auto }

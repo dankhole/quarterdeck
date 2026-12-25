@@ -25,7 +25,7 @@ vi.mock("../../src/companion/relay-gateway.js", async (importOriginal) => {
 		...original,
 		RelayGateway: class extends original.RelayGateway {
 			constructor(adapter) {
-				super(adapter, { phone: phoneOrigin, relay: relayOrigin }, (url) => new WebSocket(loopback(url)));
+				super(adapter, { phone: phoneOrigin, relay: relayOrigin }, (url, options) => new WebSocket(loopback(url), options));
 			}
 		},
 	};
@@ -131,6 +131,7 @@ it("routes runtime mobile changes as opt-in, encrypted content-free hints and re
 		stubPhoneStorage();
 
 		runtime = createCompanionRuntime({
+			preference: { enabled: false, save: vi.fn() },
 			loadProject: async (id) => (id === project.projectId ? project : null),
 			listProjects: async () => [project],
 			boardCommands,
@@ -150,7 +151,8 @@ it("routes runtime mobile changes as opt-in, encrypted content-free hints and re
 		expect(boardCommands.subscribeToCommittedBoardChanges).toHaveBeenCalledOnce();
 
 		const manage = runtime.management;
-		await manage.enable({ transport: "relay", generation: manage.status().generation });
+		await manage.enable({ transport: "relay", generation: manage.status().preferenceGeneration });
+		await vi.waitFor(() => expect(manage.status().relayAvailable).toBe(true));
 		const invite = await manage.pair({ generation: manage.status().generation });
 		phone = createPhoneTransport(relayOrigin, { onDirty: dirty, onResumed: resumed });
 		expect((await phone.request("/pair", { token: new URL(invite.url).hash.slice(1) })).status).toBe(200);

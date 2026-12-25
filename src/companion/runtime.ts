@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { ConversationReadService } from "../conversation/conversation-read-service.js";
 import { KeyedOperationCoordinator, type RuntimeProjectStateResponse } from "../core";
 import type { ProjectTaskLifecycleService } from "../server/project-task-lifecycle-service";
@@ -9,6 +10,7 @@ import type { RuntimeTrpcContext, RuntimeTrpcProjectScope } from "../trpc/app-ro
 import type { MobileLaunchCatalogSource } from "./mobile-launch-options.js";
 import { type MobileGrant, MobileRuntimeDomain } from "./mobile-runtime-domain.js";
 import { RelayGateway } from "./relay-gateway.js";
+import type { RelayDial } from "./relay-readiness.js";
 
 interface Project {
 	projectId: string;
@@ -16,6 +18,8 @@ interface Project {
 	displayName?: string;
 }
 interface Dependencies {
+	preference: { enabled: boolean; save(enabled: boolean): Promise<void> };
+	relayDial?: RelayDial;
 	loadProject(id: string): Promise<Project | null>;
 	listProjects(): Promise<readonly Project[]>;
 	runProjectOperation: RuntimeTrpcContext["runProjectOperation"];
@@ -51,7 +55,10 @@ interface Dependencies {
 }
 
 export function createCompanionRuntime(deps: Dependencies) {
-	let epoch = 0;
+	// Pairing generations change with ephemeral rooms; an observed preference must
+	// still be safe to switch off while a Pair request is opening its socket.
+	let preferenceGeneration = randomUUID();
+	let preferenceSaveFailed = false;
 	let closing = false;
 	const mobile = new MobileRuntimeDomain({
 		listProjects: deps.listProjects,
@@ -80,79 +87,94 @@ export function createCompanionRuntime(deps: Dependencies) {
 		isClosing: deps.isClosing,
 	});
 	const mobileGrants = new Map<string, MobileGrant>();
-	const relay = new RelayGateway({
-		request: async (request, assertPhone, relayGrantId) => {
-			assertPhone();
-			let grant = mobileGrants.get(relayGrantId);
-			if (!grant) {
-				grant = mobile.createGrant();
-				mobileGrants.set(relayGrantId, grant);
-			}
-			const response = await mobile.dispatch({ ...grant, assertAdmission: assertPhone }, request);
-			assertPhone();
-			return response;
+	const relay = new RelayGateway(
+		{
+			request: async (request, assertPhone, relayGrantId) => {
+				assertPhone();
+				let grant = mobileGrants.get(relayGrantId);
+				if (!grant) {
+					grant = mobile.createGrant();
+					mobileGrants.set(relayGrantId, grant);
+				}
+				const response = await mobile.dispatch({ ...grant, assertAdmission: assertPhone }, request);
+				assertPhone();
+				return response;
+			},
+			onGrantInvalidated: (relayGrantId) => {
+				const grant = mobileGrants.get(relayGrantId);
+				if (grant) mobile.revokeGrant(grant);
+				mobileGrants.delete(relayGrantId);
+			},
 		},
-		onGrantInvalidated: (relayGrantId) => {
-			const grant = mobileGrants.get(relayGrantId);
-			if (grant) mobile.revokeGrant(grant);
-			mobileGrants.delete(relayGrantId);
-		},
-	});
+		undefined,
+		deps.relayDial,
+	);
 	const unsubscribeMobileChanges = deps.subscribeMobileChanges?.(() => relay.notifyMobileChange());
 	const coordinator = new KeyedOperationCoordinator();
-	const serialize = <T>(operation: () => Promise<T>) => coordinator.run("companion", operation);
-	function assertCurrent(expected: number) {
-		if (expected !== epoch || closing || deps.isClosing()) throw new Error("Companion request expired.");
+	function assertOpen() {
+		if (closing || deps.isClosing()) throw new Error("Companion request expired.");
 	}
+	if (deps.preference.enabled) relay.enable(relay.status());
 	const status = () => {
 		const value = relay.status();
-		return { ...value, transport: value.enabled ? ("relay" as const) : undefined, relayAvailable: relay.available };
+		return {
+			...value,
+			preferenceGeneration,
+			preferenceSaveFailed,
+			transport: value.enabled ? ("relay" as const) : undefined,
+		};
 	};
-	const fenceManagement = (input: { generation: string }) => {
-		assertCurrent(epoch);
-		if (input.generation !== relay.status().generation)
-			throw new Error("Companion settings changed. Refresh and try again.");
-		epoch++;
-	};
+	async function setPreference(enabled: boolean, generation: string) {
+		assertOpen();
+		if (generation !== preferenceGeneration) throw new Error("Companion preference changed. Refresh and try again.");
+		const requested = randomUUID();
+		preferenceGeneration = requested;
+		preferenceSaveFailed = false;
+		// Off takes effect before any disk or network await, even if an earlier write is pending.
+		if (!enabled) relay.shutdown();
+		await coordinator.run("preference", async () => {
+			try {
+				await deps.preference.save(enabled);
+			} catch {
+				if (requested === preferenceGeneration) {
+					preferenceSaveFailed = true;
+					relay.shutdown();
+				}
+				throw new Error("Could not save the companion preference. Companion is off for this runtime.");
+			}
+			if (requested !== preferenceGeneration || closing || deps.isClosing()) return;
+			if (enabled && !relay.status().enabled) relay.enable(relay.status());
+		});
+		return status();
+	}
 	const management = {
 		status,
-		enable: (input: { generation: string; transport: "relay" }) =>
-			serialize(async () => {
-				if (
-					input.transport !== "relay" ||
-					Object.keys(input).some((key) => key !== "transport" && key !== "generation")
-				)
-					throw new Error("Unsupported companion transport or configuration.");
-				fenceManagement(input);
-				if (!relay.available) throw new Error("Relay origins are not configured.");
-				relay.enable({ generation: relay.status().generation });
-				return status();
-			}),
-		pair: (input: { generation: string }) =>
-			serialize(async () => {
-				fenceManagement(input);
-				return await relay.pair(input);
-			}),
-		revoke: (input: { generation: string }) =>
-			serialize(async () => {
-				fenceManagement(input);
-				relay.revoke(input);
-				return status();
-			}),
-		disable: (input: { generation: string }) =>
-			serialize(async () => {
-				fenceManagement(input);
-				relay.disable(input);
-				return status();
-			}),
+		enable: async (input: { generation: string; transport: "relay" }) => {
+			if (
+				input.transport !== "relay" ||
+				Object.keys(input).some((key) => key !== "transport" && key !== "generation")
+			)
+				throw new Error("Unsupported companion transport or configuration.");
+			return await setPreference(true, input.generation);
+		},
+		pair: async (input: { generation: string }) => {
+			assertOpen();
+			return await relay.pair(input);
+		},
+		revoke: async (input: { generation: string }) => {
+			assertOpen();
+			relay.revoke(input);
+			return status();
+		},
+		disable: (input: { generation: string }) => setPreference(false, input.generation),
 	};
 	const shutdown = async () => {
 		closing = true;
-		epoch++;
+		relay.shutdown();
 		unsubscribeMobileChanges?.();
 		mobile.close();
 		mobileGrants.clear();
-		await serialize(async () => relay.shutdown());
+		await coordinator.waitForIdle();
 	};
 	return { management, mobile, shutdown };
 }

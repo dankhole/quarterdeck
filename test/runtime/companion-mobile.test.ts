@@ -451,7 +451,8 @@ describe("mobile companion phone UI", () => {
 		expect(mobileHtml).toContain('class="relay-shell"');
 		expect(mobileHtml).not.toContain('class="serve-shell"');
 		expect(mobileHtml).not.toContain('id="board"');
-		expect(mobileHtml).toContain('<h1 id="home-title">Activity</h1>');
+		const homeToolbar = mobileHtml.match(/<header id="inbox-header"[^>]*>(.*?)<\/header>/su)?.[1] ?? "";
+		expect(homeToolbar).toMatch(/id="home-brand".*Quarterdeck.*<svg.*id="home-navigation".*id="new-task"/su);
 		expect(mobileHtml.indexOf('id="create-task"')).toBeLessThan(mobileHtml.indexOf('id="save-task"'));
 		expect(mobileHtml.indexOf('id="working-indicator"')).toBeLessThan(mobileHtml.indexOf('id="thread-scroller"'));
 		expect(mobileHtml.indexOf('id="composer-help"')).toBeLessThan(mobileHtml.indexOf('id="task-input"'));

@@ -1,5 +1,7 @@
 import { mobileLaunchFormHtml, mobileLaunchSummaryHtml } from "./mobile-launch-view.js";
+import { mobileProjectIcon } from "./mobile-project-icon.js";
 import { mobileStylesCss } from "./mobile-styles.js";
+import { mobileTaskIcon } from "./mobile-task-icon.js";
 import { mobileTrashActionHtml, mobileTrashButtonHtml, mobileTrashDialogHtml } from "./mobile-trash-view.js";
 
 function icon(paths: string): string {
@@ -7,8 +9,11 @@ function icon(paths: string): string {
 }
 
 const mark = icon('<circle cx="11" cy="11" r="8"/><path d="m14 14 7 7M7 11l4-4 4 4"/>');
+// Sailboat mark from the Quarterdeck app icon.
+const quarterdeckMark = icon(
+	'<path d="M3.2 11.6 9.4 2.8a1 1 0 0 1 1.5-.2l9.9 9.1a1 1 0 0 1-.7 1.8H4a1 1 0 0 1-.8-1.9ZM10.3 3v14.5M4 17.5h16a1 1 0 0 1 1 1 4 4 0 0 1-4 4H7a4 4 0 0 1-4-4 1 1 0 0 1 1-1Z"/>',
+);
 const add = icon('<path d="M12 5v14M5 12h14"/>');
-const folder = icon('<path d="M3 7V5a1 1 0 0 1 1-1h5l3 3h8a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>');
 const expand = icon('<path d="m6 9 6 6 6-6"/>');
 const back = icon('<path d="m15 5-7 7 7 7"/>');
 const stop = icon('<rect x="5" y="5" width="14" height="14" rx="3" fill="currentColor"/>');
@@ -19,14 +24,14 @@ export const mobileHtml = `<!doctype html>
 <meta name="color-scheme" content="dark"><title>Quarterdeck Companion</title><link rel="stylesheet" href="/mobile.css"><script defer src="/mobile.js"></script></head>
 <body><main><div class="relay-shell">
 <header id="inbox-header" class="relay-header">
-  <div class="header-label"><h1 id="home-title">Activity</h1></div>
+  <h1 id="home-brand"><span class="sr-only">Quarterdeck</span>${quarterdeckMark}</h1>
+  <nav id="home-navigation" aria-label="Task views" hidden><button id="show-activity" type="button" aria-current="page">Activity</button><button id="show-project" type="button">Project</button></nav>
   <button id="new-task" type="button" disabled>${add} New task</button>
 </header>
 <div id="pairing-guide"><span aria-hidden="true">${mark}</span><h1>Pair with Quarterdeck</h1>
   <p>On your desktop, open <strong>Settings → Remote companion</strong> and choose <strong>Pair phone</strong>. Scan the QR code with your phone’s camera.</p>
 </div>
 <p id="relay-connection-status" role="status" aria-live="polite">Connecting to desktop…</p><button id="relay-retry" type="button" hidden>Retry connection</button><div id="relay-operation-status" role="status" aria-live="polite"></div>
-<nav id="home-navigation" aria-label="Task views" hidden><button id="show-activity" type="button" aria-current="page">Activity</button><button id="show-project" type="button">Project</button></nav>
 <div id="activity" hidden aria-labelledby="activity-title">
   <h2 id="activity-title" class="sr-only">Activity across projects</h2>
   <div class="activity-heading"><p id="activity-status" role="status" aria-live="polite">Loading activity…</p><button id="refresh-activity" type="button">Refresh</button></div>
@@ -35,7 +40,7 @@ export const mobileHtml = `<!doctype html>
 </div>
 <div id="inbox" hidden>
   <label class="project-picker" for="project-select">
-    <span class="sr-only">Project</span>${folder}
+    <span class="sr-only">Project</span>${mobileProjectIcon}
     <select id="project-select" disabled><option>Connecting…</option></select>${expand}
   </label>
   <h2 id="inbox-title" class="sr-only">Project tasks</h2>
@@ -53,7 +58,7 @@ export const mobileHtml = `<!doctype html>
   <button id="task-actions" type="button" aria-label="Task actions" aria-haspopup="dialog" aria-controls="task-actions-dialog">${icon('<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="4"/>')}</button>
   <dialog id="task-actions-dialog" aria-labelledby="actions-title">
     <header><h2 id="actions-title">Task actions</h2><button type="button" id="close-task-actions" aria-label="Close task actions">${icon('<path d="M6 6l12 12M6 18 18 6"/>')}</button></header>
-    <p class="phone-task-card task-reference"><span class="phone-task-mark phone-task-mark--neutral" aria-hidden="true"></span><span class="phone-task-title" id="actions-task-name"></span></p>
+    <p class="phone-task-card task-reference"><span class="phone-task-mark phone-task-mark--neutral" aria-hidden="true">${mobileTaskIcon}</span><span class="phone-task-title" id="actions-task-name"></span></p>
     ${mobileLaunchSummaryHtml}
     <button id="stop-task" type="button" aria-expanded="false" aria-controls="stop-confirm" disabled hidden>${stop} Stop agent</button>
     ${mobileTrashActionHtml}

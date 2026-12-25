@@ -29,16 +29,26 @@ vi.mock("@/runtime/trpc-client", () => ({
 vi.mock("@/runtime/browser-host-integrations", () => ({
 	browserHostIntegrations: { writeClipboardText: methods.copy },
 }));
-const disabled = { generation: "off", enabled: false, origin: null, paired: false, relayAvailable: true };
+const disabled = {
+	generation: "off",
+	preferenceGeneration: "pref-off",
+	enabled: false,
+	origin: null,
+	paired: false,
+	relayAvailable: false,
+	readiness: "off",
+};
 const relay = {
 	generation: "listener",
+	preferenceGeneration: "pref-on",
+	readiness: "ready",
 	enabled: true,
 	origin: "https://companion.example.test",
 	paired: false,
 	transport: "relay",
 	relayAvailable: true,
 };
-const invited = { ...relay, generation: "invited" };
+const invited = { ...relay, generation: "invited", invitationPending: true };
 const url = `${relay.origin}/#pair=synthetic-test-invite`;
 const reactGlobal = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
 
@@ -77,6 +87,9 @@ describe("remote companion settings", () => {
 		if (!result) throw Error(`Missing button: ${text}`);
 		return result;
 	}
+	function toggle() {
+		return container.querySelector<HTMLButtonElement>('[role="switch"]')!;
+	}
 	async function click(text: string) {
 		await act(async () => button(text).click());
 	}
@@ -91,7 +104,8 @@ describe("remote companion settings", () => {
 		expect(container.textContent).toContain("move tasks to Trash");
 		expect(container.textContent).toContain("may resume an agent");
 		expect(container.textContent).toContain("agent, model, and thinking level for new tasks");
-		expect(button("Pair phone").disabled).toBe(false);
+		expect(findButton("Pair phone")).toBeUndefined();
+		expect(toggle().getAttribute("aria-checked")).toBe("false");
 		expect(container.querySelector("#companion-management-heading")).toBeNull();
 		expect(container.textContent).not.toContain("Enable companion");
 		expect(container.textContent).not.toContain("Generate pairing link");
@@ -99,33 +113,60 @@ describe("remote companion settings", () => {
 		expect(methods.clientScope).toHaveBeenCalledWith(null);
 	});
 
-	it("enables and pairs only through the relay with the generation-fenced request", async () => {
-		methods.enable.mockResolvedValue(relay);
+	it("saves opt-in independently; only an explicit Pair phone request mints a QR", async () => {
+		methods.enable.mockImplementation(async () => {
+			methods.status.mockResolvedValue(relay);
+			return relay;
+		});
 		methods.pair.mockImplementation(async () => {
 			methods.status.mockResolvedValue(invited);
 			return { url, generation: invited.generation };
 		});
 		await render();
+		await act(async () => toggle().click());
+		expect(methods.enable).toHaveBeenCalledExactlyOnceWith({
+			generation: disabled.preferenceGeneration,
+			transport: "relay",
+		});
+		expect(methods.pair).not.toHaveBeenCalled();
+		expect(container.querySelector("svg title")).toBeNull();
 		await click("Pair phone");
-		expect(methods.enable).toHaveBeenCalledExactlyOnceWith({ generation: disabled.generation, transport: "relay" });
 		expect(methods.pair).toHaveBeenCalledExactlyOnceWith({ generation: relay.generation });
 		expect(container.querySelector("svg title")?.textContent).toBe("Phone pairing QR code");
 		expect(container.innerHTML).not.toContain(url);
 		expect(container.textContent).not.toContain(relay.origin);
 	});
 
-	it("does not mint an invitation when the desktop goes offline during relay enable", async () => {
-		let finish!: (value: typeof relay) => void;
-		methods.enable.mockReturnValue(
-			new Promise<typeof relay>((resolve) => {
-				finish = resolve;
+	it.each(["connecting", "unavailable"])(
+		"never treats configured origins or browser online as ready: %s",
+		async (readiness) => {
+			methods.status.mockResolvedValue({ ...relay, relayAvailable: false, readiness });
+			await render();
+			expect(button("Pair phone").disabled).toBe(true);
+			await click("Pair phone");
+			expect(methods.pair).not.toHaveBeenCalled();
+			expect(toggle().disabled).toBe(false);
+		},
+	);
+
+	it("lets Off interrupt a pending Pair and discards its late result", async () => {
+		methods.status.mockResolvedValue(relay);
+		let finish!: () => void;
+		methods.pair.mockReturnValue(
+			new Promise((resolve) => {
+				finish = () => resolve({ url, generation: invited.generation });
 			}),
 		);
+		methods.disable.mockImplementation(async () => {
+			methods.status.mockResolvedValue(disabled);
+			return disabled;
+		});
 		await render();
 		await click("Pair phone");
-		await act(async () => window.dispatchEvent(new Event("offline")));
-		await act(async () => finish(relay));
-		expect(methods.pair).not.toHaveBeenCalled();
+		await act(async () => toggle().click());
+		expect(methods.disable).toHaveBeenCalledExactlyOnceWith({ generation: relay.preferenceGeneration });
+		await act(async () => finish());
+		expect(toggle().getAttribute("aria-checked")).toBe("false");
 		expect(container.querySelector("svg title")).toBeNull();
 	});
 
@@ -148,9 +189,32 @@ describe("remote companion settings", () => {
 		expect(methods.copy).not.toHaveBeenCalled();
 		await click("Copy pairing link");
 		expect(methods.copy).toHaveBeenCalledWith(url);
+		methods.status.mockResolvedValue(relay);
 		await act(async () => vi.advanceTimersByTime(120000));
 		expect(container.querySelector("svg title")).toBeNull();
 		expect(button("Pair phone").disabled).toBe(false);
+	});
+
+	it("discards delayed clipboard feedback when Off supersedes the invitation", async () => {
+		methods.status.mockResolvedValue(relay);
+		let finish!: () => void;
+		methods.copy.mockReturnValue(
+			new Promise<void>((resolve) => {
+				finish = resolve;
+			}),
+		);
+		methods.disable.mockImplementation(async () => {
+			methods.status.mockResolvedValue(disabled);
+			return disabled;
+		});
+		await render();
+		await click("Pair phone");
+		await click("Copy pairing link");
+		await act(async () => toggle().click());
+		await act(async () => finish());
+		expect(container.textContent).not.toContain("Pairing link copied.");
+		expect(container.querySelector("svg title")).toBeNull();
+		expect(toggle().getAttribute("aria-checked")).toBe("false");
 	});
 
 	it("generates a new code only on request and copies only the latest link", async () => {
@@ -190,17 +254,86 @@ describe("remote companion settings", () => {
 		expect(methods.pair).toHaveBeenCalledExactlyOnceWith({ generation: "disconnected" });
 	});
 
-	it("requires an explicit refresh after a rejected action rather than retrying on fresh state", async () => {
-		methods.status.mockResolvedValue(relay);
-		methods.disable.mockRejectedValueOnce(new Error("stale"));
+	it("distinguishes an offline grant from an unpaired relay and keeps revocation available", async () => {
+		methods.status.mockResolvedValue({ ...relay, paired: true, readiness: "unavailable", relayAvailable: false });
 		await render();
-		await click("Disable companion");
-		expect(button("Disable companion").disabled).toBe(true);
-		expect(container.textContent).toContain("Refresh status and review");
-		methods.status.mockResolvedValue({ ...relay, generation: "replacement" });
+		expect(container.textContent).toContain("Phone paired · relay unavailable");
+		expect(container.textContent).toContain("/v1/ready");
+		expect(button("Revoke access").disabled).toBe(false);
+		expect(findButton("Pair phone")).toBeUndefined();
+	});
+
+	it("shows unknown, not Off, when reading a paired grant fails, then recovers", async () => {
+		methods.status.mockResolvedValue({ ...relay, paired: true });
+		await render();
+		expect(button("Revoke access").disabled).toBe(false);
+		methods.status.mockRejectedValueOnce(new Error("runtime disconnected"));
 		await click("Refresh status");
-		expect(methods.disable).toHaveBeenCalledTimes(1);
-		await click("Disable companion");
-		expect(methods.disable).toHaveBeenLastCalledWith({ generation: "replacement" });
+		expect(container.querySelector('[role="switch"]')).toBeNull();
+		expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+			"Phone access is unknown. Refresh status",
+		);
+		await click("Refresh status");
+		expect(toggle().getAttribute("aria-checked")).toBe("true");
+		expect(button("Revoke access").disabled).toBe(false);
+		expect(methods.revoke).not.toHaveBeenCalled();
+	});
+
+	it("shows a specific room failure while the relay is reachable and retries only on request", async () => {
+		methods.status.mockResolvedValue(relay);
+		methods.pair.mockImplementationOnce(async () => {
+			methods.status.mockResolvedValue({ ...relay, generation: "refused", pairingRoomUnavailable: true });
+			throw new Error("room unavailable");
+		});
+		await render();
+		await click("Pair phone");
+		expect(container.textContent).toContain("Relay reachable");
+		expect(container.textContent).toContain("didn’t open a pairing room");
+		expect(container.textContent).not.toContain("Ready to pair");
+		expect(methods.pair).toHaveBeenCalledTimes(1);
+		await click("Retry pairing");
+		expect(methods.pair).toHaveBeenLastCalledWith({ generation: "refused" });
+		expect(container.querySelector("svg title")).not.toBeNull();
+		expect(container.textContent).not.toContain("didn’t open a pairing room");
+	});
+
+	it("warns when Off was not saved and offers to save Off without enabling", async () => {
+		methods.status.mockResolvedValue({ ...disabled, preferenceSaveFailed: true });
+		await render();
+		expect(container.textContent).toContain("previous setting may return after restart");
+		expect(toggle().getAttribute("aria-checked")).toBe("false");
+		await click("Save Off");
+		expect(methods.disable).toHaveBeenCalledExactlyOnceWith({ generation: disabled.preferenceGeneration });
+		expect(methods.enable).not.toHaveBeenCalled();
+	});
+
+	it("can cancel an invitation after reopening Settings without retrieving its link", async () => {
+		methods.status.mockResolvedValue(invited);
+		methods.revoke.mockImplementation(async () => {
+			methods.status.mockResolvedValue(relay);
+			return relay;
+		});
+		await render();
+		expect(button("Replace pairing code").disabled).toBe(false);
+		expect(container.querySelector("svg title")).toBeNull();
+		await click("Cancel invitation");
+		expect(methods.revoke).toHaveBeenCalledExactlyOnceWith({ generation: invited.generation });
+		expect(container.querySelector("#companion-management-heading")).toBeNull();
+		expect(methods.pair).not.toHaveBeenCalled();
+	});
+
+	it("requires an explicit refresh after a rejected action rather than retrying on fresh state", async () => {
+		methods.status.mockResolvedValue({ ...relay, paired: true });
+		methods.revoke.mockRejectedValueOnce(new Error("stale"));
+		await render();
+		await click("Revoke access");
+		expect(button("Revoke access").disabled).toBe(true);
+		expect(container.textContent).toContain("Refresh status and review");
+		methods.status.mockResolvedValue({ ...relay, paired: true, generation: "replacement" });
+		await click("Refresh status");
+		expect(methods.revoke).toHaveBeenCalledTimes(1);
+		await click("Revoke access");
+		expect(methods.revoke).toHaveBeenLastCalledWith({ generation: "replacement" });
+		expect(methods.disable).not.toHaveBeenCalled();
 	});
 });

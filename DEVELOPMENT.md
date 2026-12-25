@@ -98,6 +98,8 @@ The heading remains a stable documentation anchor; this is now the **renderer/ru
 
 `QUARTERDECK_RUNTIME_PROTOCOL_VERSION` in [`src/core/api/runtime-protocol.ts`](src/core/api/runtime-protocol.ts) declares the shared renderer/runtime contract. Increment it when compatibility breaks in either direction: removed/changed APIs, WebSocket shapes or meaning, or newly required fields/endpoints without a fallback. Optional compatible additions do not require a bump. Do not derive this version from package semver or generate it during builds.
 
+Protocol 24 separates the saved **Remote companion** opt-in from pairing. Management mutations use distinct preference and invitation generations, and relay readiness is no longer inferred from configured origins. Use a matching renderer and runtime. Update a self-hosted relay to a build with `/v1/ready` before enabling the companion.
+
 Protocol 23 makes **Remote companion** relay-only. Use a matching desktop renderer and runtime. The desktop no longer accepts a project, origin or port when enabling phone access. Remove any previous private proxy mapping and pair again through **Pair Phone** only if you want to share all available projects, not just one.
 
 Protocol 22 removes the save-only `startAgent` field from the Work task draft response and uses `startDirectly` for the template’s one-click start option. Stored templates are normalized on read: only legacy templates that explicitly opted into one-click starts keep that behavior. Use a matching renderer and runtime. Existing tasks are retained; no manual migration is needed.

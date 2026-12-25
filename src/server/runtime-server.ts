@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { TRPCError } from "@trpc/server";
 import { createHTTPHandler } from "@trpc/server/adapters/standalone";
 import { createCompanionRuntime } from "../companion/runtime";
-import { getAgentAvailability, waitForPendingAgentAvailabilityProbes } from "../config";
+import { getAgentAvailability, updateRuntimeConfig, waitForPendingAgentAvailabilityProbes } from "../config";
 import {
 	ConversationSourceHintStore,
 	type ConversationTaskSessionResolver,
@@ -893,6 +893,19 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 		// The companion is constructed before runtimeApi. These callbacks run only after startup.
 		let mobileCatalogApi: ReturnType<typeof createRuntimeApi> | undefined;
 		const { management: companion, shutdown: closeCompanion } = createCompanionRuntime({
+			preference: {
+				enabled: deps.projectRegistry.getActiveRuntimeConfig().remoteCompanionEnabled,
+				save: async (enabled) => {
+					await updateRuntimeConfig(null, { remoteCompanionEnabled: enabled }, (_previous, next) => {
+						// Publish only this committed global field, under the same lock as other
+						// config saves. The active project may have changed while acquiring it.
+						deps.projectRegistry.setActiveRuntimeConfig({
+							...deps.projectRegistry.getActiveRuntimeConfig(),
+							remoteCompanionEnabled: next.remoteCompanionEnabled,
+						});
+					});
+				},
+			},
 			mobileLaunchCatalog: {
 				getDefaultAgentId: async (scope) =>
 					(await deps.projectRegistry.loadScopedRuntimeConfig(scope)).selectedAgentId,

@@ -35,7 +35,7 @@ vi.mock("../../src/companion/relay-gateway.js", async (importOriginal) => {
 		...original,
 		RelayGateway: class extends original.RelayGateway {
 			constructor(adapter) {
-				super(adapter, { phone: phoneOrigin, relay: relayOrigin }, (url) => new WebSocket(loopback(url)));
+				super(adapter, { phone: phoneOrigin, relay: relayOrigin }, (url, options) => new WebSocket(loopback(url), options));
 			}
 		},
 	};
@@ -172,6 +172,7 @@ it.each(["claude", "codex", "pi"])("reads a synthetic %s conversation across des
 			runtime = createCompanionRuntime({
 				loadProject: loadProjectScopeById,
 				listProjects: async () => [{ projectId: project.projectId, repoPath: project.repoPath, displayName: "Synthetic" }],
+				preference: { enabled: false, save: vi.fn() },
 				boardCommands, lifecycle,
 				conversationReads: reads,
 				isClosing: () => false,
@@ -192,7 +193,8 @@ it.each(["claude", "codex", "pi"])("reads a synthetic %s conversation across des
 			vi.stubGlobal("WebSocket", BrowserSocket);
 			stubPhoneStorage();
 			const manage = runtime.management;
-			await manage.enable({ transport: "relay", generation: manage.status().generation });
+			await manage.enable({ transport: "relay", generation: manage.status().preferenceGeneration });
+			await vi.waitFor(() => expect(manage.status().relayAvailable).toBe(true));
 			const invite = await manage.pair({ generation: manage.status().generation });
 			const first = createPhoneTransport(relayOrigin, () => {});
 			phones.push(first);
@@ -340,6 +342,7 @@ it.each(["pi", "claude", "codex"])("routes the production %s launch conversation
 				listProjects: async () => [{ projectId: project.projectId, repoPath: project.repoPath, displayName: "Synthetic" }],
 				boardCommands,
 				lifecycle: { execute: vi.fn() },
+				preference: { enabled: false, save: vi.fn() },
 				conversationReads: mobileConversationReads,
 				isClosing: () => false,
 				runProjectOperation: (_scope, work) => work(),
@@ -360,7 +363,8 @@ it.each(["pi", "claude", "codex"])("routes the production %s launch conversation
 			vi.stubGlobal("WebSocket", BrowserSocket);
 			stubPhoneStorage();
 			const manage = runtime.management;
-			await manage.enable({ transport: "relay", generation: manage.status().generation });
+			await manage.enable({ transport: "relay", generation: manage.status().preferenceGeneration });
+			await vi.waitFor(() => expect(manage.status().relayAvailable).toBe(true));
 			const invite = await manage.pair({ generation: manage.status().generation });
 			const phone = createPhoneTransport(relayOrigin, () => {});
 			phones.push(phone);
