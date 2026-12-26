@@ -58,6 +58,8 @@ export async function withDesktopDeadline<T>(operation: Promise<T>, label: strin
 	}
 }
 
+const MAX_LOG_BYTES = 256_000;
+
 export class DesktopLabDriver {
 	readonly sockets = new DesktopSocketObserver();
 	readonly configEvidence = new DesktopConfigObserver();
@@ -70,6 +72,8 @@ export class DesktopLabDriver {
 	private trackingTimer: ReturnType<typeof setInterval> | null = null;
 	private tracking: Promise<void> = Promise.resolve();
 	private logSizes = new Map<string, number>();
+	private queuedLogs = new Map<string, string[]>();
+	private activeLog: string | null = null;
 	private debugEndpoint: DesktopDebugEndpoint | null = null;
 	private originalMain: DesktopLabProcess | null = null;
 	private rendererObserver: Browser | null = null;
@@ -90,16 +94,41 @@ export class DesktopLabDriver {
 	constructor(
 		readonly fixture: DesktopLabFixture,
 		private readonly cleanupPollWait: (milliseconds: number) => Promise<void> = wait,
+		private readonly appendLog: (path: string, text: string) => Promise<void> = appendFile,
 	) {}
 
 	private log(name: string, value: string): void {
-		if (this.logsClosed) return;
-		// Serialize bounded synthetic log writes; cleanup awaits their completion.
+		if (this.logsClosed || !value) return;
 		const previousSize = this.logSizes.get(name) ?? 0;
-		const bounded = value.slice(0, Math.max(0, 256_000 - previousSize));
-		if (!bounded) return;
-		this.logSizes.set(name, previousSize + bounded.length);
-		this.logWrites = this.logWrites.then(() => appendFile(join(this.fixture.manifest.artifactDir, name), bounded));
+		const remaining = MAX_LOG_BYTES - previousSize;
+		if (remaining <= 0) return;
+		const bytes = Buffer.byteLength(value);
+		this.logSizes.set(name, previousSize + Math.min(bytes, remaining));
+		if (bytes > remaining) {
+			// Keep a valid UTF-8 prefix and seal this file even if the last character didn't fit.
+			const prefix = Buffer.alloc(remaining);
+			value = prefix.toString("utf8", 0, prefix.write(value));
+			if (!value) return;
+		}
+
+		// Queue one append per filename behind the current write. Detach its batch
+		// before awaiting I/O so later messages for the same file form the next batch.
+		const queued = this.queuedLogs.get(name);
+		if (queued) {
+			queued.push(value);
+			return;
+		}
+		const batch = [value];
+		this.queuedLogs.set(name, batch);
+		this.logWrites = this.logWrites.then(async () => {
+			this.queuedLogs.delete(name);
+			this.activeLog = name;
+			try {
+				await this.appendLog(join(this.fixture.manifest.artifactDir, name), batch.join(""));
+			} finally {
+				this.activeLog = null;
+			}
+		});
 		void this.logWrites.catch(() => {});
 	}
 
@@ -976,9 +1005,13 @@ export class DesktopLabDriver {
 		// Never delete its fixture or publish a final manifest while that old writer remains admitted.
 		this.logsClosed = true;
 		let capturesSettled = false;
+		let configPending = true;
 		try {
+			const config = this.configEvidence.snapshot().finally(() => {
+				configPending = false;
+			});
 			const outcomes = await withDesktopDeadline(
-				Promise.allSettled([...this.captures, this.tracking, this.configEvidence.snapshot(), this.logWrites]),
+				Promise.allSettled([...this.captures, this.tracking, config, this.logWrites]),
 				"Desktop admitted capture drain",
 				5_000,
 			);
@@ -986,7 +1019,14 @@ export class DesktopLabDriver {
 			for (const outcome of outcomes) if (outcome.status === "rejected") remember(outcome.reason);
 		} catch {
 			this.fixture.keepTemp = true;
-			remember(new Error("Desktop admitted capture drain was not confirmed; fixture retained."));
+			const queued = [...this.queuedLogs].map(([name, chunks]) => `${name}:${chunks.length}`).join(", ");
+			remember(
+				new Error(
+					"Desktop admitted capture drain was not confirmed; fixture retained. " +
+						`Pending captures=${this.captures.size}, configPending=${configPending}, ` +
+						`activeLog=${this.activeLog ?? "none"}, queuedLogChunks=${queued || "none"}.`,
+				),
+			);
 		}
 		manifest.stoppedAt = new Date().toISOString();
 		try {

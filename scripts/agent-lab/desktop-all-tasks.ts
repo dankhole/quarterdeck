@@ -8,6 +8,7 @@ import { isFileSystemPathWithin } from "../../src/core/path-comparison";
 import { createEmptyBoard, ensureProjectEntry } from "../../src/state/project-state-index";
 import { LIFECYCLE_OPERATIONS_FILENAME } from "../../src/state/project-state-utils";
 import { DesktopLabDriver, withDesktopDeadline } from "./desktop-driver";
+import { selectDesktopFakeHarness } from "./desktop-fake-harness";
 import { type DesktopLabFixture, prepareDesktopLabFixture } from "./desktop-fixture";
 import {
 	captureDesktopCssScreenshot,
@@ -376,8 +377,7 @@ async function exerciseAcceptedStart(
 	await dialog
 		.getByPlaceholder("Describe the task")
 		.fill(`${STARTING_TASK_PROMPT}${background ? " in the other project" : ""}`);
-	await dialog.getByRole("button", { name: "Task harness", exact: true }).click();
-	await page.getByRole("menuitem", { name: /Codex/ }).click();
+	await selectDesktopFakeHarness(dialog, "codex");
 	const startingRow = panel.locator('[data-all-tasks-key][data-task-status="starting"]').filter({
 		has: page.getByText("Starting…", { exact: true }),
 	});

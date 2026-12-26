@@ -14,6 +14,7 @@ import type {
 	DesktopEvaluationModule,
 	DesktopMenuEvaluationModule,
 } from "./desktop-evaluation-types";
+import { selectDesktopFakeHarness } from "./desktop-fake-harness";
 import { readDesktopFakeHistory } from "./desktop-fake-history";
 import {
 	assertDesktopFakeProcessOwnership,
@@ -150,9 +151,8 @@ export async function exerciseFakeAgent(
 	await page.getByRole("button", { name: "Create task", exact: true }).first().click();
 	const dialog = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "New task" }) });
 	await dialog.getByPlaceholder("Describe the task").fill("[agent-lab:idle] packaged desktop smoke");
-	await dialog.getByRole("button", { name: "Task harness", exact: true }).click();
 	await driver.inspect("agent-options");
-	await page.getByRole("menuitem", { name: provider === "pi" ? /^Pi\b/ : /Codex/ }).click();
+	await selectDesktopFakeHarness(dialog, provider);
 	await driver.inspect("task-dialog");
 	await dialog.getByRole("button", { name: "Start task", exact: true }).click();
 	await dialog.waitFor({ state: "hidden" });
