@@ -19,7 +19,10 @@ import {
 } from "../../src/hook-transition-outbox";
 import { normalizeHookTransitionReplayMetadata } from "../../src/hook-transition-outbox-core";
 import { prepareHookTransitionOutboxDirectoryCapability } from "../../src/hook-transition-outbox-private-directory";
+import { deriveStartupRecoveryPolicy, InMemorySessionSummaryStore, TerminalSessionManager } from "../../src/terminal";
 import { QUARTERDECK_HOOK_PRIVATE_OUTBOX_ENV } from "../../src/terminal/hook-runtime-context";
+import { createHooksApi } from "../../src/trpc";
+import { createTestTaskSessionSummary } from "../utilities/task-session-factory";
 
 vi.mock("node:fs/promises", { spy: true });
 
@@ -569,6 +572,64 @@ describe("hook transition outbox", () => {
 			"00000000-0000-4000-8000-000000000001",
 			"00000000-0000-4000-8000-000000000002",
 		]);
+	});
+
+	it("keeps the open Pi chat recoverable when shutdown settlement replays before startup selection", async () => {
+		const taskId = "task-1";
+		const previous = new InMemorySessionSummaryStore();
+		previous.hydrateFromRecord({
+			[taskId]: createTestTaskSessionSummary({
+				taskId,
+				agentId: "pi",
+				state: "running",
+				pid: 4321,
+				sessionInstanceId: "process-1",
+				resumeSessionId: "resume-session",
+			}),
+		});
+		const [saved] = previous.markAllInterrupted([taskId]);
+		if (!saved) throw new Error("Missing shutdown summary");
+		expect(saved.startupRecoveryRequired).toBe(true);
+		const nextId = createHookDeliveryIdGenerator();
+		for (const hookEventName of ["AgentEnd", "Interrupt"]) {
+			await enqueueHookTransition({
+				taskId,
+				projectId: "project-1",
+				event: hookEventName === "Interrupt" ? "to_review" : "activity",
+				metadata: {
+					source: "pi",
+					hookEventName,
+					sessionInstanceId: "process-1",
+					sessionId: "resume-session",
+					turnId: "run-1",
+				},
+				delivery: { id: nextId(), occurredAt: Date.now() },
+			});
+		}
+		const manager = new TerminalSessionManager(new InMemorySessionSummaryStore());
+		manager.hydrateFromRecord({ [taskId]: saved });
+		const api = createHooksApi({
+			projects: { getProjectPathById: () => stateHome },
+			terminals: {
+				getTerminalManagerForProject: () => manager,
+				ensureTerminalManagerForProject: async () => manager,
+			},
+		});
+		const replayer = createHookTransitionOutboxReplayer({ ingest: api.ingest });
+		try {
+			await replayer.replayOnce();
+			expect(await loadPendingHookTransitions()).toEqual([]);
+			const summary = manager.store.getSummary(taskId);
+			if (!summary) throw new Error("Missing replayed summary");
+			expect(summary.recentProviderHookOrderObservations.at(-1)?.hookEventName).toBe("Interrupt");
+			expect(summary).toMatchObject({ pid: null, resumeSessionId: "resume-session", nativeWorkEvidence: null });
+			expect(deriveStartupRecoveryPolicy(summary)).toMatchObject({
+				required: true,
+				semanticState: { state: "awaiting_review", reviewReason: "interrupted" },
+			});
+		} finally {
+			await replayer.close();
+		}
 	});
 
 	it("replays same-millisecond Pi settlement before the next start across hexadecimal carries", async () => {

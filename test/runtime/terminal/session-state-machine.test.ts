@@ -68,22 +68,28 @@ describe("reduceSessionTransition", () => {
 			},
 		);
 
-		it.each(["startup_replay", "exited_replay"] as const)(
-			"preserves an existing chat handoff only on startup, not after exit (%s)",
-			(sessionEvidence) => {
+		it.each([
+			["startup_replay", true, true],
+			["startup_replay", false, false],
+			["exited_replay", true, false],
+		] as const)(
+			"%s with handoff %s leaves recovery %s without resuming the turn",
+			(sessionEvidence, required, expected) => {
 				const summary = createSummary({
 					agentId: provider,
 					state: "awaiting_review",
 					reviewReason: "interrupted",
 					pid: null,
-					startupRecoveryRequired: true,
+					resumeSessionId: "session-1",
+					startupRecoveryRequired: required,
 				});
 				const result = reduceSessionTransition(summary, { ...interrupt, sessionEvidence });
 				expect(result.patch).toMatchObject({
 					state: "awaiting_review",
 					reviewReason: "interrupted",
 					pid: null,
-					startupRecoveryRequired: sessionEvidence === "startup_replay",
+					nativeWorkEvidence: null,
+					startupRecoveryRequired: expected,
 				});
 			},
 		);
