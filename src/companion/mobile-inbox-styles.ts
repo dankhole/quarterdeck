@@ -28,14 +28,19 @@ export const mobileInboxStylesCss = `
 }
 .conversation-row { --phone-task-icon-size:14px; width:100% }
 .phone-task-title-row { display:block }
-.phone-task-meta .phone-project-badge { flex:0 0 auto; max-width:22ch }
-.phone-task-meta:has(.phone-task-workspace) .phone-project-badge { max-width:min(22ch,46%) }
-/* Center the glyph group in the full painted channel, independent of title and metadata height. */
+.phone-task-meta .phone-project-badge { flex:none; max-width:22ch; color:inherit }
+.phone-task-meta .phone-project-badge svg { color:inherit }
+.phone-task-meta:has(.phone-task-workspace) .phone-project-badge { max-width:min(22ch,50%) }
+/* A short, bordered shelf hugs the visible glyphs at the lower right, like
+   desktop's vertical shelf; the status stays centered when it stands alone. */
 .phone-task-title-icons {
-  position:absolute; top:50%; right:-1px; transform:translateY(-50%);
-  display:grid; justify-items:center; grid-auto-rows:var(--phone-task-icon-size); row-gap:6px;
-  width:var(--phone-task-dock-width); line-height:1;
+  position:absolute; right:-1px; bottom:-1px;
+  display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px;
+  box-sizing:border-box; width:var(--phone-task-shelf-width); padding:4px 5px;
+  border:1px solid var(--phone-task-edge); border-radius:9px 0 4px 0;
+  background:color-mix(in srgb,var(--phone-canvas) 82%,var(--phone-task-surface)); line-height:1;
 }
+.phone-task-title-icons:empty { display:none }
 .phone-task-title-icons svg { display:block }
 .phone-task-uncommitted { color:color-mix(in srgb, #f85149 34%, var(--phone-text)) }
 /* Match the default desktop TaskStatusIcon colors without changing thread or action tones. */
@@ -48,6 +53,9 @@ export const mobileInboxStylesCss = `
   .phone-task-status[data-task-status=running] svg { animation:phone-task-status-spin 1s linear infinite }
 }
 @keyframes phone-task-status-spin { to { transform:rotate(360deg) } }
+@media (forced-colors:active) {
+  .phone-task-title-icons { background:Canvas; border-color:CanvasText }
+}
 #inbox-empty:not(:empty) {
   margin:24px 0; padding:38px 20px; border:1px solid var(--phone-line);
   border-radius:16px; background:var(--phone-chrome);

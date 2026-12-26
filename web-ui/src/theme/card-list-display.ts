@@ -9,7 +9,7 @@ export type ProjectActivityPlacement = "beside" | "below";
 export const TASK_CARD_STYLES = ["standard", "wash", "cast", "dock"] as const;
 export type TaskCardStyle = (typeof TASK_CARD_STYLES)[number];
 
-export const SIDEBAR_CARD_STYLES = ["vertical-shelf", "corner-cap", "inset-pair"] as const;
+export const SIDEBAR_CARD_STYLES = ["vertical-shelf", "horizontal-shelf", "corner-cap", "inset-pair"] as const;
 export type SidebarCardStyle = (typeof SIDEBAR_CARD_STYLES)[number];
 
 export function normalizeSidebarCardStyle(value: unknown): SidebarCardStyle {

@@ -27,11 +27,14 @@
 }
 
 :root:not([data-ui-style="classic"]) [data-sidebar-card-style="vertical-shelf"]::after {
+	/* A clipped box shadow alone leaves the diagonal edge open. */
+	background: linear-gradient(225deg, var(--sidebar-card-edge) 10.3px, transparent 10.9px), var(--sidebar-card-face);
 	clip-path: polygon(0 0, calc(100% - 13px) 0, 100% 13px, 100% 100%, 0 100%);
 }
 
 :root:not([data-ui-style="classic"]) [data-sidebar-card-style][data-selected="true"]::after {
-	box-shadow: inset 0 0 0 2px var(--color-card-selection);
+	--sidebar-card-edge: var(--color-card-selection);
+	box-shadow: inset 0 0 0 2px var(--sidebar-card-edge);
 }
 
 :root:not([data-ui-style="classic"]) [data-sidebar-card-style] .kb-compact-task-body,
@@ -56,17 +59,36 @@
 }
 
 /* Activity owns the finish on the body itself; Tasks owns it on the outer shell. */
-[data-sidebar-card-style="vertical-shelf"] { --sidebar-shelf-width: 28px; }
-[data-sidebar-signal-count="1"] { --sidebar-signal-width: 32px; }
-[data-sidebar-signal-count="2"] { --sidebar-signal-width: 51px; }
-[data-sidebar-signal-count="3"] { --sidebar-signal-width: 70px; }
+[data-sidebar-signal-count="1"] { --sidebar-icons: 16px; }
+[data-sidebar-signal-count="2"] { --sidebar-icons: 35px; }
+[data-sidebar-signal-count="3"] { --sidebar-icons: 54px; }
+
+/* Include the carrier padding and a 5px gap, less the trigger's 10px inset. */
+[data-sidebar-card-style="inset-pair"] { --sidebar-inset: 12px; }
+[data-sidebar-card-style="vertical-shelf"] { --sidebar-reserve: 22px; }
+[data-sidebar-card-style="horizontal-shelf"] { --sidebar-title-above-shelf: 0px; }
+[data-sidebar-signal-count="1"] { --sidebar-title-above-shelf: 0px; }
 
 [data-sidebar-signal-count] .kb-compact-task-title-row {
-	padding-inline-end: var(--sidebar-shelf-width, var(--sidebar-signal-width));
+	padding-inline-end: var(--sidebar-reserve, calc(var(--sidebar-icons) + var(--sidebar-inset, 4px)));
 }
 
-[data-sidebar-signal-count] .kb-compact-task-trigger > .kb-meta-text {
-	padding-inline-end: var(--sidebar-shelf-width, 0px);
+/* A title above metadata clears a bottom shelf with a single row of icons. */
+[data-sidebar-card-style$="-shelf"] {
+	& [data-sidebar-signal-count],
+	&[data-sidebar-signal-count] {
+		&[data-task-card-meta] .kb-compact-task-title-row {
+			padding-inline-end: var(--sidebar-title-above-shelf, var(--sidebar-reserve));
+		}
+		& .kb-compact-task-trigger > .kb-meta-text {
+			padding-inline-end: var(--sidebar-reserve, calc(var(--sidebar-icons) + 4px));
+		}
+	}
+}
+
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style] .kb-compact-task-trigger > .kb-meta-text {
+	color: var(--color-card-details);
+	& :is(.kb-card-meta, .kb-card-shared, .text-card-icon) { color: inherit; }
 }
 
 /* Keep the signals at the outer card's foot even when the body is shortened
@@ -101,6 +123,12 @@
 	min-block-size: 30px;
 	border-radius: 0 6px 0 10px;
 	border-width: 0 0 1px 1px;
+}
+
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style="horizontal-shelf"] .kb-task-card-status-stack {
+	inset: auto 0 0 auto;
+	border-radius: 9px 0 5px 0;
+	border-width: 1px 0 0 1px;
 }
 
 :root:not([data-ui-style="classic"]) [data-sidebar-card-style="inset-pair"] .kb-task-card-status-stack {
@@ -156,6 +184,7 @@
 	min-inline-size: 0;
 	max-inline-size: 100%;
 	inline-size: auto;
+	transition-property: opacity;
 	overflow-x: auto;
 	pointer-events: inherit;
 }

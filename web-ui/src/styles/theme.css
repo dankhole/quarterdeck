@@ -62,6 +62,7 @@
 	--color-readable-status-orange: color-mix(in srgb, var(--color-status-orange) 60%, var(--color-text-primary));
 	--color-readable-status-red: color-mix(in srgb, var(--color-status-red) 34%, var(--color-text-primary));
 	--color-readable-danger: color-mix(in srgb, var(--color-status-red) 60%, var(--color-text-primary));
+	--color-card-details: #b9c4cf;
 	--color-card-icon: color-mix(in srgb, var(--color-text-secondary) 85%, var(--color-text-primary));
 	--color-card-error-icon: color-mix(in srgb, var(--color-status-red) 75%, var(--color-text-primary));
 

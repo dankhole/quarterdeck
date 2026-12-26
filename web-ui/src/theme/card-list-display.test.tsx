@@ -164,6 +164,18 @@ describe("card and list display preferences", () => {
 		);
 		mount();
 		expectDisplay({ ...defaults, taskCardStyle: "cast", tintSidebarCards: false });
+		act(() => expect(setCardListDisplay("sidebarCardStyle", "horizontal-shelf")).toBe(true));
+		expectDisplay({
+			...defaults,
+			taskCardStyle: "cast",
+			sidebarCardStyle: "horizontal-shelf",
+			tintSidebarCards: false,
+		});
+		expect(JSON.parse(window.localStorage.getItem(CARD_LIST_DISPLAY_STORAGE_KEY) ?? "{}")).toMatchObject({
+			taskCardStyle: "cast",
+			sidebarCardStyle: "horizontal-shelf",
+			tintSidebarCards: false,
+		});
 		act(() => expect(setCardListDisplay("sidebarCardStyle", "corner-cap")).toBe(true));
 		expectDisplay({ ...defaults, taskCardStyle: "cast", sidebarCardStyle: "corner-cap", tintSidebarCards: false });
 		act(() => expect(setCardListDisplay("sidebarCardStyle", "inset-pair")).toBe(true));
@@ -172,6 +184,15 @@ describe("card and list display preferences", () => {
 			sidebarCardStyle: "inset-pair",
 			tintSidebarCards: false,
 		});
+	});
+
+	it("restores a saved Horizontal shelf selection on mount", () => {
+		window.localStorage.setItem(
+			CARD_LIST_DISPLAY_STORAGE_KEY,
+			JSON.stringify({ sidebarCardStyle: "horizontal-shelf", taskCardStyle: "wash" }),
+		);
+		mount();
+		expectDisplay({ ...defaults, sidebarCardStyle: "horizontal-shelf", taskCardStyle: "wash" });
 	});
 
 	it("falls back to Vertical shelf for an unknown sidebar style", () => {

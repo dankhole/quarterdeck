@@ -1,5 +1,5 @@
 import { resolveTaskCardColor } from "@runtime-contract";
-import { PinOff } from "lucide-react";
+import { GitBranch, PinOff } from "lucide-react";
 import { type CSSProperties, type MouseEventHandler, type ReactNode, useId } from "react";
 import { TaskAction } from "@/components/board/board-card-actions";
 import { ClassicTaskCardChips } from "@/components/board/classic-task-card-chips";
@@ -17,6 +17,8 @@ export interface CompactTaskCardProps {
 	agentLabel: string;
 	agentTooltip?: string;
 	sharedLabel?: string | null;
+	/** Activity-only branch metadata; Classic keeps its existing presentation. */
+	branch?: string | null;
 	project?: ProjectIdentityValue;
 	tintIdentity?: { id: string; colorIndex?: number };
 	selected?: boolean;
@@ -45,6 +47,7 @@ export function CompactTaskCard({
 	agentLabel,
 	agentTooltip,
 	sharedLabel,
+	branch,
 	project,
 	tintIdentity,
 	selected,
@@ -174,7 +177,7 @@ export function CompactTaskCard({
 		);
 	}
 
-	const hasMetadata = Boolean(project || sharedLabel || meta || visibleAgent || startingStatus);
+	const hasMetadata = Boolean(project || sharedLabel || branch || meta || visibleAgent || startingStatus);
 	const hasActions = Boolean(actions || restart || (pinned && onUnpin));
 	const content = (
 		<>
@@ -209,6 +212,15 @@ export function CompactTaskCard({
 					)}
 					{meta}
 					{startingStatus}
+					{branch && (
+						<span
+							className="kb-card-meta ml-auto hidden min-w-0 max-w-[45%] items-center gap-1 @[180px]/task-meta:inline-flex"
+							title={branch}
+						>
+							<GitBranch size={12} className="shrink-0 text-card-icon" aria-hidden="true" />
+							<span className="truncate">{branch}</span>
+						</span>
+					)}
 					{visibleAgent && (
 						<span className="kb-card-meta ml-auto min-w-0 max-w-[40%] truncate" title={agentLabel}>
 							{agentLabel}

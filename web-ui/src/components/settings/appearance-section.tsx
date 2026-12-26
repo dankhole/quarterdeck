@@ -23,6 +23,7 @@ const TASK_CARD_STYLE_LABELS: Record<TaskCardStyle, string> = {
 
 const SIDEBAR_CARD_STYLE_LABELS: Record<SidebarCardStyle, string> = {
 	"vertical-shelf": "Vertical shelf",
+	"horizontal-shelf": "Horizontal shelf",
 	"corner-cap": "Corner cap",
 	"inset-pair": "Inset pair",
 };
@@ -86,7 +87,11 @@ const CARD_LIST_OPTIONS = [
 		label: "Show lines changed",
 		description: "Show changed files, additions, and deletions on the Board and in the Tasks sidebar.",
 	},
-	{ id: "showAgent", label: "Show agent", description: "Show the agent name on task cards, including Trash." },
+	{
+		id: "showAgent",
+		label: "Show agent",
+		description: "Show agent names on Board and Tasks cards, including Trash. Classic also shows them in Activity.",
+	},
 	{
 		id: "showStatusIcons",
 		label: "Show status icons",
@@ -315,7 +320,7 @@ export function AppearanceSection(): ReactElement {
 				<CardStyleRow
 					id={sidebarCardStyleId}
 					label="Sidebar card style"
-					help="In Tasks and Activity, hover over a card or focus it to show actions in a dark tray."
+					help="Choose a card style for Tasks and Activity. Hover or focus a card to show actions in a dark tray."
 					classic={classicStyle}
 					value={cardListDisplay.sidebarCardStyle}
 					styles={SIDEBAR_CARD_STYLES}

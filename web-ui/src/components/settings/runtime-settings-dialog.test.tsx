@@ -287,6 +287,23 @@ describe("RuntimeSettingsDialog", () => {
 			});
 			expect(taskCardStyle.selectedOptions[0]?.textContent).toBe("Dock");
 			expect(JSON.parse(window.localStorage.getItem(key) ?? "")).toMatchObject({ taskCardStyle: "dock" });
+			const sidebarCardStyle = findSelectByLabel(group!, "Sidebar card style");
+			expect(sidebarCardStyle.value).toBe("vertical-shelf");
+			expect(Array.from(sidebarCardStyle.options, (option) => option.label)).toEqual([
+				"Vertical shelf",
+				"Horizontal shelf",
+				"Corner cap",
+				"Inset pair",
+			]);
+			await act(async () => {
+				sidebarCardStyle.value = "horizontal-shelf";
+				sidebarCardStyle.dispatchEvent(new Event("change", { bubbles: true }));
+			});
+			expect(sidebarCardStyle.selectedOptions[0]?.textContent).toBe("Horizontal shelf");
+			expect(JSON.parse(window.localStorage.getItem(key) ?? "")).toMatchObject({
+				taskCardStyle: "dock",
+				sidebarCardStyle: "horizontal-shelf",
+			});
 
 			for (const [label, defaultChecked] of [
 				["Show lines changed", false],
@@ -339,7 +356,7 @@ describe("RuntimeSettingsDialog", () => {
 			expect(placement.selectedOptions[0]?.textContent).toBe("Below the name");
 			expect(JSON.parse(window.localStorage.getItem(key) ?? "")).toEqual({
 				taskCardStyle: "dock",
-				sidebarCardStyle: "vertical-shelf",
+				sidebarCardStyle: "horizontal-shelf",
 				showLineCounts: true,
 				showAgent: true,
 				showStatusIcons: false,

@@ -70,6 +70,10 @@ function AllTasksCard({
 	const snapshot = useTaskWorktreeSnapshotValue(activeCard?.id, activeCard?.baseRef);
 	const hasProjectMetadata = !entry.projectUnavailable && getProjectMetadataProjectId() === entry.projectId;
 	const changedFiles = hasProjectMetadata ? snapshot?.changedFiles : undefined;
+	const branch =
+		hasProjectMetadata && snapshot?.isDetached
+			? null
+			: ((hasProjectMetadata ? snapshot?.branch : null) ?? activeCard?.branch ?? entry.branch);
 	const shared =
 		entry.useWorktree === false ||
 		(activeCard &&
@@ -100,7 +104,8 @@ function AllTasksCard({
 				statusLabel={entry.statusLabel}
 				project={{ id: entry.projectId, name: entry.projectName }}
 				tintIdentity={{ id: entry.taskId, colorIndex: entry.colorIndex }}
-				agentLabel={entry.agentId ? getTaskAgentShortLabel(entry.agentId) : ""}
+				agentLabel={classic && entry.agentId ? getTaskAgentShortLabel(entry.agentId) : ""}
+				branch={branch}
 				sharedLabel={shared ? "Shared project folder (not isolated)" : undefined}
 				selected={selected}
 				actions={
@@ -156,6 +161,7 @@ function AllTasksCard({
 
 export function AllTasksPanel({ onOpenEntry, onRestartEntry, onCreateTask }: AllTasksPanelProps): ReactElement {
 	const { columns } = useAllTasksContext();
+	const classic = useClassicStyle();
 	const expanded = {
 		in_progress: useBooleanLocalStorageValue(LocalStorageKey.ActivityInProgressExpanded, true),
 		review: useBooleanLocalStorageValue(LocalStorageKey.ActivityReviewExpanded, true),
@@ -218,7 +224,10 @@ export function AllTasksPanel({ onOpenEntry, onRestartEntry, onCreateTask }: All
 														statusLabel={entry.statusLabel}
 														project={{ id: entry.projectId, name: entry.projectName }}
 														tintIdentity={{ id: entry.taskId, colorIndex: entry.colorIndex }}
-														agentLabel={entry.agentId ? getTaskAgentShortLabel(entry.agentId) : ""}
+														agentLabel={
+															classic && entry.agentId ? getTaskAgentShortLabel(entry.agentId) : ""
+														}
+														branch={entry.branch}
 														sharedLabel={
 															entry.useWorktree === false
 																? "Shared project folder (not isolated)"

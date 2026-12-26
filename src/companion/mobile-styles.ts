@@ -95,7 +95,7 @@ button:enabled:active { filter:brightness(.85) }
 .phone-task-card {
   --phone-task-tint:initial;
   --phone-task-padding-block:10px; --phone-task-padding-inline:12px;
-  --phone-task-cut:9px; --phone-task-dock-width:34px;
+  --phone-task-cut:13px; --phone-task-shelf-width:29px;
   --phone-task-edge:color-mix(in srgb,var(--phone-task-tint,var(--phone-line)) 28%,var(--phone-line));
   --phone-task-face:linear-gradient(112deg,
     color-mix(in srgb,var(--phone-task-tint,var(--phone-task-surface)) 19%,var(--phone-task-surface)),
@@ -115,40 +115,41 @@ button:enabled:active { filter:brightness(.85) }
 .phone-task-card--list .phone-task-title {
   display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; font-weight:400;
 }
-.phone-task-meta { display:flex; flex-wrap:nowrap; align-items:center; gap:8px; min-width:0; overflow:hidden; white-space:nowrap }
-.phone-task-meta .phone-task-workspace { color:#c7d3df }
+.phone-task-meta { display:flex; flex-wrap:nowrap; align-items:center; gap:6px; min-width:0; overflow:hidden; white-space:nowrap; color:#b9c4cf }
+.phone-task-meta .phone-task-workspace { flex:0 1 auto; color:inherit }
+.phone-task-meta:has(.phone-project-badge) .phone-task-workspace { margin-inline-start:auto }
 .phone-task-meta:empty { display:none }
 .phone-task-content > .phone-task-workspace { margin-top:3px }
 .phone-task-workspace {
-  display:flex; align-items:center; gap:8px; min-width:0; min-height:1.3em;
+  display:flex; align-items:center; gap:6px; min-width:0; min-height:1.3em;
   color:var(--phone-muted); font-size:12px; font-weight:500; line-height:1.3;
 }
 .phone-task-workspace:empty { display:none }
 .phone-task-branch { display:flex; align-items:center; gap:4px; min-width:0 }
 .phone-task-branch svg, .phone-task-shared { flex:none }
 .phone-task-branch-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:monospace }
-.phone-task-shared { white-space:nowrap }
+.phone-task-shared { padding:0 4px; border:1px solid color-mix(in srgb,currentColor 20%,transparent); border-radius:3px; line-height:1.2; white-space:nowrap }
 .phone-task-mark {
   flex:none; display:grid; place-items:center; width:26px; height:26px;
   color:var(--phone-muted); font-size:18px; line-height:1;
 }
-/* Dock paint stays behind the card's full-size hit area and focus outline. */
+/* Keep the diagonally clipped frame behind the full-size hit area and focus outline. */
 .phone-task-card::before {
   content:""; position:absolute; z-index:-1; inset:-1px; pointer-events:none;
   border-radius:inherit;
   clip-path:polygon(0 0,calc(100% - var(--phone-task-cut)) 0,100% var(--phone-task-cut),100% 100%,0 100%);
   background:
     linear-gradient(-135deg,var(--phone-task-edge) calc(var(--phone-task-cut) * .7071 + 1px),transparent 0),
-    var(--phone-task-recess,linear-gradient(transparent,transparent)),var(--phone-task-face);
+    var(--phone-task-face);
   box-shadow:inset 0 0 0 1px var(--phone-task-edge);
 }
-.conversation-row {
-  --phone-task-recess:linear-gradient(90deg,
-    transparent calc(100% - var(--phone-task-dock-width)),
-    color-mix(in srgb,var(--phone-task-edge) 60%,var(--phone-task-surface)) calc(100% - var(--phone-task-dock-width)),
-    color-mix(in srgb,var(--phone-canvas) 78%,var(--phone-task-surface)) calc(100% - var(--phone-task-dock-width) + 1px));
-  /* The border takes 1px; leave exactly 8px between content and the painted channel. */
-  padding-inline-end:calc(var(--phone-task-dock-width) + 7px);
+/* The lower metadata line meets the shelf; a two-glyph stack can reach the
+   title. When there is no metadata, a centered two-line title can meet even a
+   single glyph. Do not narrow the whole card or reserve for empty signals. */
+.conversation-row:has(.phone-task-title-icons:not(:empty)) .phone-task-meta,
+.conversation-row:has(.phone-task-uncommitted) .phone-task-title,
+.conversation-row:has(.phone-task-meta:empty):has(.phone-task-title-icons:not(:empty)) .phone-task-title {
+  padding-inline-end:calc(var(--phone-task-shelf-width) - var(--phone-task-padding-inline) + 5px);
 }
 @media (forced-colors:active) {
   .phone-task-card { border-color:CanvasText }

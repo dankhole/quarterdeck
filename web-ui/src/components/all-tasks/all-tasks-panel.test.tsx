@@ -488,6 +488,79 @@ describe("AllTasksPanel", () => {
 		},
 	);
 
+	it.for([true, false])(
+		"shows saved branches for inactive projects and preserves Classic (Classic=%s)",
+		(classic, { onTestFinished }) => {
+			onTestFinished(installTestClassicStyle(classic).dispose);
+			const previous = notificationProjects;
+			onTestFinished(() => {
+				notificationProjects = previous;
+			});
+			notificationProjects = {
+				...notificationProjects,
+				[otherProjectId]: {
+					...notificationProjects[otherProjectId]!,
+					cards: {
+						...notificationProjects[otherProjectId]!.cards,
+						task: { ...notificationProjects[otherProjectId]!.cards!.task!, branch: "feature/remote-task" },
+					},
+				},
+			};
+			render();
+			const row = findButton(container, "Answer question").closest("li")!;
+			expect(row.querySelector(".kb-project-identity")?.getAttribute("title")).toBe("Other");
+			expect(row.textContent).toContain("Shared");
+			expect(row.querySelector(".lucide-git-branch") !== null).toBe(!classic);
+			expect(row.textContent?.includes("feature/remote-task")).toBe(!classic);
+			expect(actions.fetchProjectState).not.toHaveBeenCalled();
+		},
+	);
+
+	it("prefers current-project worktree branch over the saved card and never shows an invented base", () => {
+		fixture.board = { columns: [{ id: "review", title: "Review", cards: [{ ...card, branch: "stale-branch" }] }] };
+		fixture.authoritativeBoardProjectId = projectId;
+		resetProjectMetadataStore(projectId);
+		setTaskWorktreeSnapshot(projectId, {
+			taskId: card.id,
+			path: "/tmp/worktree",
+			baseRef: card.baseRef,
+			branch: "feature/live-task",
+			isDetached: false,
+			headCommit: null,
+			changedFiles: 0,
+			additions: 0,
+			deletions: 0,
+			hasUnmergedChanges: false,
+			behindBaseCount: null,
+			behindRemoteBaseCount: null,
+			conflictState: null,
+		});
+		render();
+		const row = findButton(container, "Review checkout").closest("li")!;
+		expect(row.querySelector(".kb-card-meta[title='feature/live-task'] .lucide-git-branch")).not.toBeNull();
+		expect(row.textContent).not.toContain("stale-branch");
+		expect(row.textContent).not.toContain("from main");
+		act(() => {
+			setTaskWorktreeSnapshot(projectId, {
+				taskId: card.id,
+				path: "/tmp/worktree",
+				baseRef: card.baseRef,
+				branch: null,
+				isDetached: true,
+				headCommit: "deadbeef",
+				changedFiles: 0,
+				additions: 0,
+				deletions: 0,
+				hasUnmergedChanges: false,
+				behindBaseCount: null,
+				behindRemoteBaseCount: null,
+				conflictState: null,
+			});
+		});
+		expect(row.querySelector(".lucide-git-branch")).toBeNull();
+		expect(row.textContent).not.toContain("stale-branch");
+	});
+
 	it("uses each project’s saved card tint without loading the other project’s board", () => {
 		fixture.board = { columns: [{ id: "review", title: "Review", cards: [{ ...card, colorIndex: 48 }] }] };
 		fixture.authoritativeBoardProjectId = projectId;
@@ -649,8 +722,8 @@ describe("AllTasksPanel", () => {
 			setCardListDisplay("showAgent", true);
 		});
 		expect(local.textContent).not.toContain("3 files");
-		expect(local.textContent).toContain("Codex");
-		expect(remote.textContent).toContain("Pi");
+		expect(local.textContent).not.toContain("Codex");
+		expect(remote.textContent).not.toContain("Pi");
 		const marker = local.closest("li")?.querySelector(dirtyDot);
 		const stack = marker?.closest("[data-task-card-status-stack]");
 		expect(stack?.firstElementChild?.getAttribute("data-task-card-indicator")).toBe("status");

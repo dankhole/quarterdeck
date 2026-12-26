@@ -137,11 +137,11 @@ Turn on **Classic style** next to the theme choices to bring back larger, border
 
 Classic defaults to showing agents, project paths, and recessed Board previews where no choice has been saved. Lines changed are off by default in every style; you can opt in or out independently of style and control card tints. **Show status icons** also controls Classic status chips and project counts. The eye options still control new or viewed results on task cards; Classic’s **R** project badge counts tasks ready for review, not just unseen results. Classic keeps titles on one line and project badges below the name. Your two-line and placement choices return when you switch back.
 
-In the default style, **Appearance → Cards and lists → Show agent** and **Show project location** start off. Turn them on to show agent names on task cards or folder paths under project names. A hidden folder path is still available from the project row’s tooltip and to screen readers. Folder-unavailable warnings still show.
+In the default style, **Appearance → Cards and lists → Show agent** and **Show project location** start off. Turn them on to show agent names on Board and Tasks cards or folder paths under project names. A hidden folder path is still available from the project row’s tooltip and to screen readers. Folder-unavailable warnings still show.
 
 Under **Settings → This desktop → Appearance → Cards and lists → Board card style**, **Dock** is the default for Board cards, including Board Trash, and uses a narrow status channel. **Standard** keeps the original card look, **Color Wash** uses a soft tint, and **Cast** gives cards a raised face and shaded footer. Your existing Board choice is kept. Classic keeps its own card style.
 
-Tasks and Activity have an independent non-Classic **Sidebar card style**: **Vertical shelf** is the default, with **Corner cap** and **Inset pair** also available. These styles respect card tint choices.
+Tasks and Activity have an independent non-Classic **Sidebar card style**: **Vertical shelf** is the default, with **Horizontal shelf**, **Corner cap** and **Inset pair** also available. These styles respect card tint choices. Activity shows a branch instead of the agent when there’s room. It uses the current checkout when known, otherwise the saved task branch.
 
 The green eye marks a new result until you view the agent chat in a visible, focused window. A later result brings back the green eye. In **Appearance → Cards and lists**, choose separately where to show a grey eye after viewing:
 

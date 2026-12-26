@@ -28,7 +28,11 @@ export function ProjectIdentity({
 			style={color}
 			title={project.name}
 		>
-			<FolderKanban size={12} aria-hidden="true" className="shrink-0 text-[color:var(--project-identity-color)]" />
+			<FolderKanban
+				size={12}
+				aria-hidden="true"
+				className={cn("shrink-0", variant === "badge" && "text-[color:var(--project-identity-color)]")}
+			/>
 			<span className="min-w-0 truncate">{project.name}</span>
 		</span>
 	);
