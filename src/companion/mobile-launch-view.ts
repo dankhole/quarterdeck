@@ -1,13 +1,11 @@
 // Optional relay-phone controls. Older runtimes omit snapshot.launchAgentId entirely.
-export const mobileLaunchFormHtml = `<div id="mobile-launch-options" class="mobile-launch-options" hidden>
-  <div class="mobile-launch-row">
-    <button id="toggle-model-settings" type="button" aria-expanded="false" aria-controls="mobile-launch-fields" hidden><span>Model settings</span><span id="mobile-launch-choice-summary">Default</span><svg class="mobile-launch-chevron" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.7"/></svg></button>
-    <label id="new-task-workspace-label" for="new-task-workspace" hidden>Workspace
-      <select id="new-task-workspace" name="workspace"><option value="shared">Shared checkout</option><option id="worktree-option" value="worktree">Worktree</option></select>
-    </label>
-  </div>
+export const mobileLaunchFormHtml = `<div id="mobile-launch-options" class="phone-setting-rows" hidden>
+  <label id="new-task-workspace-label" for="new-task-workspace" hidden>Workspace
+    <select id="new-task-workspace" name="workspace"><option value="shared">Shared checkout</option><option id="worktree-option" value="worktree">Worktree</option></select>
+  </label>
   <p id="new-task-workspace-base" hidden></p>
-  <div id="mobile-launch-fields" hidden>
+  <button id="toggle-model-settings" type="button" aria-expanded="false" aria-controls="mobile-launch-fields" hidden><span>Model settings</span><span id="mobile-launch-choice-summary">Default</span><svg class="mobile-launch-chevron" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.7"/></svg></button>
+  <div id="mobile-launch-fields" class="phone-setting-rows" hidden>
     <label for="mobile-launch-agent">Agent
       <select id="mobile-launch-agent"><option value="">Project default</option><option value="claude">Claude</option><option value="codex">Codex</option><option value="pi">Pi</option></select>
     </label>
@@ -24,33 +22,27 @@ export const mobileLaunchFormHtml = `<div id="mobile-launch-options" class="mobi
 export const mobileLaunchSummaryHtml = `<p id="mobile-launch-summary" class="mobile-launch-summary" hidden></p>`;
 
 export const mobileLaunchCss = `
-#mobile-launch-options { display:grid; gap:7px; min-width:0 }
 #mobile-launch-options[hidden], #mobile-launch-options [hidden], #mobile-launch-summary[hidden] { display:none!important }
-.mobile-launch-row { display:grid; grid-template-columns:minmax(0,1fr); border-block:1px solid var(--phone-line) }
-#toggle-model-settings { min-width:0; display:flex; align-items:center; gap:6px; padding:0; background:transparent; border:0; font-size:14px; font-weight:600 }
+#mobile-launch-options { min-width:0 }
+/* The disclosure and expanded fields remain part of the same compact settings surface. */
+#mobile-launch-options #toggle-model-settings {
+  display:flex; align-items:center; gap:6px; width:100%; min-width:0; min-height:52px;
+  padding:0; border:0; border-radius:0; background:transparent; color:var(--phone-muted);
+  text-align:left; font-size:14px; font-weight:600;
+}
+#new-task-workspace-label:not([hidden]) ~ #toggle-model-settings { border-top:1px solid var(--phone-line) }
 #toggle-model-settings > span:first-child { flex:none }
-#mobile-launch-choice-summary { margin-left:auto; color:var(--phone-muted); font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:400 }
+#mobile-launch-choice-summary { margin-left:auto; color:var(--phone-text); font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:400 }
 .mobile-launch-chevron { flex:none; color:var(--phone-muted) }
 #toggle-model-settings[aria-expanded=true] .mobile-launch-chevron { transform:rotate(180deg) }
-#mobile-launch-options label { min-width:0; display:grid; gap:3px; font-size:12px; color:var(--phone-muted) }
-#mobile-launch-options #new-task-workspace-label { grid-template-columns:auto minmax(0,1fr); align-items:center; color:var(--phone-text); font-size:14px; font-weight:600; order:-1 }
-#mobile-launch-options #new-task-workspace { background:transparent; color:var(--phone-muted); font-weight:400; border:0; padding:0; text-align:right; font-size:16px }
-#new-task-workspace option { background:var(--phone-chrome) }
-#mobile-launch-options select {
-  width:100%; min-width:0; min-height:var(--phone-control-target); padding:6px 9px; border:1px solid var(--phone-line);
-  border-radius:9px; color:var(--phone-text); background:var(--phone-canvas); font-size:16px; text-overflow:ellipsis;
+#new-task-form #mobile-launch-options label { display:flex; color:var(--phone-muted); font-weight:400 }
+#mobile-launch-fields { min-width:0; padding-inline:0; border-radius:0; background:transparent }
+#mobile-launch-fields label:first-child { border-top:1px solid var(--phone-line) }
+#mobile-launch-note, #new-task-workspace-base {
+  margin:0; padding:4px 14px 10px; font-size:12px; line-height:1.4; color:var(--phone-muted); overflow-wrap:anywhere;
 }
-#mobile-launch-fields { display:grid; grid-template-columns:minmax(0,1fr); gap:9px; padding:12px; border:1px solid var(--phone-line); border-radius:12px; background:var(--phone-canvas) }
-#mobile-launch-fields select { background:var(--phone-chrome) }
-#mobile-launch-fields label { grid-template-columns:4.5em minmax(0,1fr); align-items:center; gap:8px }
-@media (max-width:360px) { #mobile-launch-fields label[for=mobile-launch-model] { grid-template-columns:minmax(0,1fr); gap:3px } }
-#mobile-launch-note, #new-task-workspace-base { font-size:12px; line-height:1.4; color:var(--phone-muted); overflow-wrap:anywhere }
+#mobile-launch-note { border-top:1px solid var(--phone-line) }
 #mobile-launch-summary { color:var(--phone-muted); font-size:12px; line-height:1.3; overflow-x:auto; scrollbar-width:none; white-space:nowrap }
-#new-task-form:has(#mobile-launch-options:not([hidden])) { max-height:calc(92dvh - 2px); grid-template-rows:auto auto auto minmax(104px,1fr) auto auto }
-#new-task-form:has(#mobile-launch-options:not([hidden])) label[for=new-task-prompt] { min-height:0; grid-template-rows:auto minmax(0,1fr) }
-#new-task-form:has(#mobile-launch-options:not([hidden])) #new-task-prompt { height:100%; max-height:38dvh }
-#new-task-form:has(#mobile-launch-fields:not([hidden])) #new-task-prompt { max-height:22dvh }
-@media (max-height:620px) { #new-task-form:has(#mobile-launch-options:not([hidden])) { gap:7px } }
 `;
 
 /** Insert inside buildMobileUiJs's ui closure, after its scope/request helpers. */

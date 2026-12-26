@@ -4,6 +4,7 @@ import { mobileRequestSchema, parseMobileRequest, parseMobileResponse } from "..
 import { mobileRefreshIcon } from "../../../src/companion/mobile-refresh-icon";
 import { MobileRuntimeDomain } from "../../../src/companion/mobile-runtime-domain";
 import { mobileCss } from "../../../src/companion/mobile-shell";
+import { mobileThreadStylesCss } from "../../../src/companion/mobile-thread-styles";
 import {
 	buildMobileTrashViewJs,
 	mobileTrashCss,
@@ -118,6 +119,37 @@ describe("relay-only mobile Trash", () => {
 			/#trash-list \.phone-task-mark--neutral\s*\{[^}]*margin-inline-start:-4px;[^}]*margin-inline-end:4px/,
 		);
 		expect(mobileTrashDialogHtml).not.toContain('class="phone-task-card phone-task-card--list"');
+	});
+
+	it("shares bottom-sheet confirmation layout with Stop without changing the full-screen Trash list", () => {
+		expect(mobileTrashCss).toMatch(/#trash-dialog\s*\{[^}]*height:100dvh/);
+		expect(mobileTrashDialogHtml).toContain('id="trash-list-panel"');
+		expect(mobileTrashDialogHtml).toContain('id="cancel-trash-action" type="button">Cancel</button>');
+		expect(mobileTrashDialogHtml).toContain('id="confirm-trash-action" type="button"');
+		expect(mobileTrashDialogHtml).toContain('id="trash-confirm-title" class="phone-task-title"');
+		expect(mobileTrashDialogHtml).toContain('id="trash-project-badge"');
+		expect(mobileThreadStylesCss).toMatch(
+			/:is\(#stop-confirm,#trash-dialog:has\(#trash-list-panel\[hidden\]\)\)\s*\{[^}]*width:min\(420px,calc\(100% - 24px\)\);[^}]*margin:0 auto max\(12px,env\(safe-area-inset-bottom\)\);[^}]*border-radius:20px/,
+		);
+		expect(mobileThreadStylesCss).toMatch(
+			/:is\(#stop-confirm h2,#trash-dialog:has\(#trash-list-panel\[hidden\]\) #trash-title\)\s*\{[^}]*font-size:18px/,
+		);
+		expect(mobileTrashCss).toMatch(
+			/#trash-dialog:has\(#trash-list-panel\[hidden\]\) #trash-heading\s*\{[^}]*padding:16px/,
+		);
+		expect(mobileThreadStylesCss).toMatch(
+			/:is\(#stop-confirm \.stop-confirm-actions,#trash-dialog \.trash-dialog-actions\)\s*\{[^}]*grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/,
+		);
+		expect(mobileThreadStylesCss).toMatch(
+			/:is\(#stop-confirm \.stop-confirm-actions button,#trash-dialog \.trash-dialog-actions button\)\s*\{[^}]*min-height:48px/,
+		);
+		expect(mobileThreadStylesCss).toMatch(
+			/#trash-dialog #confirm-trash-action\[data-kind=restore\]\s*\{[^}]*background:var\(--phone-accent\)/,
+		);
+		expect(mobileThreadStylesCss).toMatch(
+			/:is\(#stop-confirm #confirm-stop,#trash-dialog #confirm-trash-action\)\s*\{[^}]*color:var\(--phone-error\)/,
+		);
+		expect(mobileTrashCss).toContain(":is(#close-trash,#refresh-trash) { display:none }");
 	});
 
 	it("keeps navigation, the title, raised project identity and icon-only refresh in one header", () => {

@@ -1,30 +1,33 @@
 // Live controls are deliberately separate from the saved, read-only Launch summary.
-export const mobileLiveSettingsActionHtml = `<button id="open-live-settings" type="button" disabled>Model &amp; thinking</button>`;
+export const mobileLiveSettingsActionHtml = `<button id="open-live-settings" type="button" aria-haspopup="dialog" aria-controls="live-settings-dialog" disabled>Model &amp; thinking</button>`;
 export const mobileLiveSettingsDialogHtml = `<dialog id="live-settings-dialog" aria-labelledby="live-settings-title">
   <div class="live-settings-content">
-    <header><h2 id="live-settings-title">Model &amp; thinking</h2><button id="close-live-settings" type="button" aria-label="Close model and thinking">Close</button></header>
+    <header><h2 id="live-settings-title" tabindex="-1" autofocus>Model &amp; thinking</h2><button id="close-live-settings" type="button" aria-label="Close model and thinking"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M6 18 18 6"/></svg></button></header>
     <p id="live-settings-status" role="status" aria-live="polite"></p>
-    <label id="live-settings-model-field" for="live-settings-model" hidden>Model<select id="live-settings-model"></select></label>
-    <label id="live-settings-thinking-field" for="live-settings-thinking" hidden>Thinking<select id="live-settings-thinking"></select></label>
-    <div class="live-settings-actions"><button id="apply-live-settings" type="button" disabled>Apply</button></div>
+    <div class="phone-setting-rows">
+      <label id="live-settings-model-field" for="live-settings-model" hidden>Model<select id="live-settings-model"></select></label>
+      <label id="live-settings-thinking-field" for="live-settings-thinking" hidden>Thinking<select id="live-settings-thinking"></select></label>
+    </div>
+    <button id="apply-live-settings" type="button" disabled>Apply</button>
   </div>
 </dialog>`;
 
 export const mobileLiveSettingsCss = `
-#task-actions-dialog #open-live-settings { justify-content:space-between; min-height:44px; text-align:left }
-#live-settings-dialog { width:min(420px,calc(100% - 24px)); max-height:88dvh; margin:auto; overflow-y:auto; overscroll-behavior:contain; border:1px solid var(--phone-line); border-radius:20px; background:var(--phone-chrome); color:var(--phone-text) }
-#live-settings-dialog .live-settings-content { display:grid; gap:12px; min-width:0; padding:16px }
-#live-settings-dialog header, #live-settings-dialog .live-settings-actions { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap }
-#live-settings-dialog h2 { font-size:18px }
-#live-settings-dialog p { overflow-wrap:anywhere; line-height:1.45 }
-#live-settings-status { color:var(--phone-muted); font-size:13px }
-#live-settings-dialog [hidden] { display:none }
-#live-settings-dialog label { display:grid; gap:4px; min-width:0; color:var(--phone-muted); font-size:13px }
-#live-settings-dialog select { width:100%; min-width:0; min-height:44px; padding:6px 9px; text-overflow:ellipsis; color:var(--phone-text); background:var(--phone-canvas); border:1px solid var(--phone-line); border-radius:9px; font-size:16px }
-#live-settings-dialog button { min-height:44px; min-width:0; padding:6px 10px; border:1px solid var(--phone-line); border-radius:9px; background:var(--phone-surface); color:var(--phone-text) }
-#live-settings-dialog button:disabled { opacity:.55 }
-#live-settings-dialog #apply-live-settings:not(:disabled) { border-color:var(--phone-accent); color:var(--phone-accent) }
-@media (max-width:360px) { #live-settings-dialog .live-settings-actions button { flex:1 1 100% } }
+#live-settings-dialog {
+  width:min(420px,calc(100% - 24px)); max-height:88dvh; margin:auto auto max(12px,env(safe-area-inset-bottom));
+  padding:0; overflow-y:auto; overscroll-behavior:contain; border:1px solid var(--phone-line); border-radius:20px;
+  background:var(--phone-chrome); color:var(--phone-text);
+}
+#live-settings-dialog::backdrop { background:#05070bbf }
+#live-settings-dialog .live-settings-content { display:grid; gap:14px; padding:8px 16px 16px }
+#live-settings-dialog header { display:flex; align-items:center; justify-content:space-between; margin-bottom:-6px }
+#live-settings-title { font-size:18px; letter-spacing:-.025em }
+#close-live-settings { display:grid; place-items:center; width:44px; height:44px; margin-right:-10px; padding:0; border:0; background:transparent; color:var(--phone-muted) }
+#live-settings-status { overflow-wrap:anywhere; line-height:1.45; color:var(--phone-muted); font-size:14px }
+#live-settings-status:empty, #live-settings-dialog [hidden],
+.live-settings-content:not(:has(label:not([hidden]))) :is(.phone-setting-rows,#apply-live-settings) { display:none }
+#apply-live-settings { width:100%; min-height:46px; border:0; border-radius:12px; background:var(--phone-accent); color:var(--phone-ink); font-size:15px; font-weight:650 }
+#apply-live-settings:disabled { opacity:1; color:var(--phone-muted); background:var(--phone-surface) }
 `;
 
 /** Insert in the mobile UI closure, after request and snapshot helpers. Never poll live settings. */

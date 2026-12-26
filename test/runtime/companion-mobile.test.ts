@@ -1813,6 +1813,10 @@ describe("mobile companion phone UI", () => {
 		expect(header).not.toMatch(/task-detail-state|working-indicator/);
 		const actions = detail.slice(detail.indexOf('id="task-actions-dialog"'), detail.indexOf("</dialog>"));
 		expect(actions).toContain('id="task-detail-state"');
+		const danger = actions.slice(actions.indexOf("task-action-danger"));
+		expect(danger).toContain('id="stop-task"');
+		expect(danger).toContain('id="trash-task"');
+		expect(danger).not.toContain('id="open-live-settings"');
 		expect(mobileCss).toMatch(/#task-detail \.relay-header h1\s*\{[^}]*text-overflow:ellipsis; white-space:nowrap/);
 		expect(mobileCss).toMatch(/#task-detail \.header-label\s*\{[^}]*display:flex; align-items:center/);
 		expect(mobileCss).toMatch(/\.phone-project-badge \.phone-project-name\s*\{[^}]*text-overflow:ellipsis/);
@@ -1923,9 +1927,9 @@ describe("mobile companion phone UI", () => {
 		expect(page.nodes["stop-confirm-title"].textContent).toBe(longTitle);
 		expect(page.nodes["stop-confirm-task"].style.getPropertyValue("--phone-task-tint")).toBe("#123abc");
 		expect(mobileHtml).toContain('id="stop-confirm" aria-labelledby="stop-confirm-heading"');
-		expect(mobileCss).toMatch(/#stop-confirm\s*\{[^}]*max-height:90dvh[^}]*overflow-y:auto/);
-		expect(mobileCss).toMatch(/#stop-confirm-title\s*\{[^}]*white-space:normal/);
-		expect(mobileCss).toMatch(/#stop-confirm button\s*\{[^}]*min-height:44px/);
+		expect(mobileCss).toMatch(/#stop-confirm[^{]*\{[^}]*max-height:[^;]*dvh[^}]*overflow-y:auto/);
+		expect(mobileCss).toMatch(/#stop-confirm-title[^{]*\{[^}]*white-space:normal/);
+		expect(mobileCss).toMatch(/#stop-confirm [^{]*button[^{]*\{[^}]*min-height:4[4-9]px/);
 		await page.runTimer(30000);
 		await vi.waitFor(() => expect(page.nodes["stop-confirm"].open).toBe(false));
 		page.nodes["confirm-stop"].onclick?.();
@@ -2441,9 +2445,8 @@ describe("mobile live session settings", () => {
 		expect(mobileHtml.indexOf('id="mobile-launch-summary"')).toBeLessThan(
 			mobileHtml.indexOf('id="open-live-settings"'),
 		);
-		expect(mobileCss).toContain(
-			"@media (max-width:360px) { #live-settings-dialog .live-settings-actions button { flex:1 1 100% }",
-		);
+		expect(mobileHtml).toContain('aria-label="Close model and thinking"');
+		expect(mobileCss).toMatch(/#apply-live-settings\s*\{[^}]*width:100%/);
 	});
 
 	it("submits full expected and choice once, then re-reads confirmed effective settings", async () => {

@@ -56,26 +56,32 @@ ${mobileIconNotices}
   </div>
   <button id="task-actions" type="button" aria-label="Task actions" aria-haspopup="dialog" aria-controls="task-actions-dialog">${icon('<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="4"/>')}</button>
   <dialog id="task-actions-dialog" aria-labelledby="actions-title">
-    <header><h2 id="actions-title">Task actions</h2><div class="phone-identity-end">${mobileProjectBadgeHtml("actions-project")}<button type="button" id="close-task-actions" aria-label="Close task actions">${icon('<path d="M6 6l12 12M6 18 18 6"/>')}</button></div></header>
+    <header><h2 id="actions-title" tabindex="-1" autofocus>Task actions</h2><div class="phone-identity-end">${mobileProjectBadgeHtml("actions-project")}<button type="button" id="close-task-actions" aria-label="Close task actions">${icon('<path d="M6 6l12 12M6 18 18 6"/>')}</button></div></header>
     <p id="actions-task-reference" class="phone-task-card task-reference"><span class="phone-task-mark phone-task-mark--neutral" aria-hidden="true">${mobileTaskIcon}</span><span class="phone-task-content"><span id="actions-task-name" class="phone-task-title"></span><span id="actions-task-workspace" class="phone-task-workspace"></span></span></p>
-    <p id="task-detail-state" role="status" aria-live="polite"></p>
-    ${mobileLaunchSummaryHtml}
-    ${mobileLiveSettingsActionHtml}
-    <button id="stop-task" type="button" aria-expanded="false" aria-controls="stop-confirm" disabled hidden>${stop} Stop agent</button>
-    ${mobileTrashActionHtml}
+    <div class="task-action-group">
+      <div class="task-action-details">
+        <p id="task-detail-state" role="status" aria-live="polite"></p>
+        ${mobileLaunchSummaryHtml}
+      </div>
+      ${mobileLiveSettingsActionHtml}
+    </div>
+    <div class="task-action-group task-action-danger">
+      <button id="stop-task" type="button" aria-expanded="false" aria-controls="stop-confirm" disabled hidden>${stop} Stop agent</button>
+      ${mobileTrashActionHtml}
+    </div>
   </dialog>
 </header>${mobileLiveSettingsDialogHtml}<dialog id="stop-confirm" aria-labelledby="stop-confirm-heading" aria-describedby="stop-confirm-project stop-confirm-title" role="alertdialog"><div class="stop-confirm-content"><div class="phone-identity-heading"><h2 id="stop-confirm-heading">Stop agent?</h2>${mobileProjectBadgeHtml("stop-confirm-project")}</div><p id="stop-confirm-task" class="phone-task-card task-reference"><span class="phone-task-mark phone-task-mark--neutral" aria-hidden="true">${mobileTaskIcon}</span><span class="phone-task-content"><span id="stop-confirm-title" class="phone-task-title"></span></span></p><div class="stop-confirm-actions"><button id="cancel-stop" type="button">Cancel</button><button id="confirm-stop" type="button">Stop agent</button></div></div></dialog><div id="thread-scroller" tabindex="0" role="region" aria-label="Conversation messages"><div class="thread-note-wrap"><p id="thread-note"></p><button id="thread-retry" type="button" hidden>Retry</button></div><ol id="conversation-messages" aria-label="Messages"></ol></div><button id="jump-latest" type="button" hidden>New messages · Jump to latest</button><div id="thread-actions"><button id="review-draft" type="button" hidden>Review previous draft</button><button id="start-task" type="button" hidden>Start agent</button></div><p id="working-indicator" hidden role="status" aria-live="polite"><span id="working-label"></span></p><p id="composer-help" role="status" aria-live="polite"></p><form id="task-input"><label for="task-input-text"><span class="sr-only">Message agent</span><textarea id="task-input-text" rows="1" maxlength="4096" placeholder="Message agent…" disabled></textarea></label><button id="send-input" type="submit" aria-label="Send message" disabled>${send}</button></form></section></div>
 ${mobileTrashDialogHtml}
 <dialog id="new-task-dialog" aria-labelledby="new-task-title">
   <form id="new-task-form" method="dialog">
-    <header><h2 id="new-task-title">New task</h2><select id="new-task-project" aria-label="Project"></select></header>
+    <header><h2 id="new-task-title" tabindex="-1" autofocus>New task</h2><select id="new-task-project" aria-label="Project"></select></header>
     <label for="new-task-name">Title<input id="new-task-name" name="title" placeholder="Give your task a name" maxlength="200" required></label>
     ${mobileLaunchFormHtml}
     <label for="new-task-prompt">Instructions<textarea id="new-task-prompt" name="prompt" placeholder="What should the agent do?" rows="10" maxlength="4096" required></textarea></label>
     <p id="create-status" role="status"></p>
     <div class="dialog-actions">
-      <button id="cancel-new-task" type="button">Cancel</button>
       <button id="create-task" type="submit">Create &amp; start</button>
+      <button id="cancel-new-task" type="button">Cancel</button>
       <button id="save-task" type="submit">Save only</button>
     </div>
   </form>

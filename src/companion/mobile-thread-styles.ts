@@ -18,7 +18,7 @@ ${mobileLiveSettingsCss}
 }
 #task-detail .header-label { display:flex; align-items:center; gap:10px; min-width:0 }
 #task-detail-project { min-width:0; overflow:hidden; margin-inline-start:auto; flex:none; max-width:36%; color:var(--phone-muted) }
-#task-detail-state { margin:0 0 8px; color:var(--phone-muted); font-size:14px }
+#task-detail-state { color:var(--phone-text); font-size:14px }
 #task-detail-state::before {
   content:""; display:inline-block; width:7px; height:7px; margin:0 7px 1px 0;
   border-radius:50%; background:#8b949e;
@@ -38,34 +38,56 @@ ${mobileLiveSettingsCss}
 #task-detail #close-task svg, #task-detail #stop-task svg, #send-input svg { width:20px; height:20px; display:block }
 #task-actions-dialog {
   width:min(420px, calc(100% - 24px)); margin:auto auto max(12px,env(safe-area-inset-bottom));
-  padding:8px 16px 14px; max-height:88dvh; border:1px solid var(--phone-line); border-radius:20px;
+  padding:8px 16px 16px; max-height:88dvh; border:1px solid var(--phone-line); border-radius:20px;
   background:var(--phone-chrome); color:var(--phone-text); overscroll-behavior:contain;
 }
 #task-actions-dialog::backdrop { background:#05070bbf }
 #task-actions-dialog header { display:flex; align-items:center; justify-content:space-between; margin-bottom:6px }
 #task-actions-dialog header h2 { font-size:18px; letter-spacing:-.025em }
-#task-actions-dialog button { display:flex; align-items:center; gap:12px; width:100%; padding:0 4px; background:transparent; border:0; border-radius:0; border-top:1px solid var(--phone-line) }
-#task-actions-dialog #close-task-actions { flex:none; width:44px; justify-content:center; color:var(--phone-muted); border:0; margin-right:-8px }
-#task-actions-dialog #trash-task { color:var(--phone-error) }
-#task-actions-dialog .task-reference { margin-bottom:12px }
-#task-actions-dialog #mobile-launch-summary { color:var(--phone-text); font-size:14px; white-space:normal; overflow-wrap:anywhere; margin:0 0 8px }
-#stop-confirm {
-  width:min(420px,calc(100% - 24px)); max-height:90dvh; margin:auto;
+#task-actions-dialog button { display:flex; align-items:center; gap:10px; width:100%; padding:0; background:transparent; border:0; border-radius:0; font-size:15px; font-weight:500 }
+#task-actions-dialog #close-task-actions { flex:none; width:44px; justify-content:center; color:var(--phone-muted); margin-right:-8px }
+.task-action-group { margin-top:12px; padding-inline:14px; background:var(--phone-surface); border-radius:13px }
+.task-action-details { display:grid; gap:4px; padding-block:12px }
+#task-actions-dialog #mobile-launch-summary { color:var(--phone-muted); font-size:13px; white-space:normal; overflow-wrap:anywhere }
+#task-actions-dialog .task-action-group button { min-height:50px; text-align:left }
+#task-actions-dialog .task-action-group :not([hidden]) + button { border-top:1px solid var(--phone-line) }
+#open-live-settings::after {
+  content:""; margin-inline-start:auto; margin-right:4px; width:7px; height:7px; color:var(--phone-muted);
+  border:solid currentColor; border-width:1.5px 1.5px 0 0; transform:rotate(45deg);
+}
+.task-action-danger:not(:has(button:not([hidden]))) { display:none }
+#task-actions-dialog .task-action-danger button { color:var(--phone-error) }
+/* Stop and Trash/Restore use the same two-choice bottom sheet; Trash's list stays full-screen. */
+:is(#stop-confirm,#trash-dialog:has(#trash-list-panel[hidden])) {
+  inset:auto 0 0; width:min(420px,calc(100% - 24px)); height:fit-content;
+  max-height:calc(100dvh - max(24px,env(safe-area-inset-bottom))); margin:0 auto max(12px,env(safe-area-inset-bottom));
   padding:0; overflow-y:auto; overscroll-behavior:contain;
   background:var(--phone-chrome); color:var(--phone-text);
-  border:1px solid var(--phone-line); border-radius:20px; box-shadow:0 16px 40px #000a;
+  border:1px solid var(--phone-line); border-radius:20px;
+  box-shadow:0 16px 40px #000a;
 }
-#stop-confirm::backdrop { background:#05070bd9 }
-#stop-confirm .stop-confirm-content { display:grid; gap:12px; padding:16px; min-width:0 }
-#stop-confirm h2 { font-size:20px; line-height:1.25 }
-#stop-confirm-task { min-width:0; margin:0 }
-#stop-confirm-title { white-space:normal; overflow-wrap:anywhere }
-#stop-confirm .stop-confirm-actions {
-  position:sticky; bottom:0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
-  gap:8px; padding-block:4px 0; background:var(--phone-chrome);
+:is(#stop-confirm,#trash-dialog:has(#trash-list-panel[hidden]))::backdrop { background:#05070bd9 }
+#stop-confirm .stop-confirm-content, #trash-dialog #trash-confirm-panel {
+  display:grid; gap:12px; min-width:0; padding:0 16px 16px;
 }
-#stop-confirm button { min-width:0; min-height:44px; background:transparent; border:1px solid var(--phone-line) }
-#stop-confirm #confirm-stop { color:var(--phone-error); border-color:var(--phone-error) }
+#stop-confirm .stop-confirm-content { padding-top:16px }
+:is(#stop-confirm h2,#trash-dialog:has(#trash-list-panel[hidden]) #trash-title) {
+  margin:0; font-size:18px; line-height:1.25; letter-spacing:-.025em;
+}
+:is(#stop-confirm-task,#trash-confirm-task) { min-width:0; margin:0 }
+:is(#stop-confirm-title,#trash-confirm-title) { white-space:normal; overflow-wrap:anywhere }
+:is(#stop-confirm .stop-confirm-actions,#trash-dialog .trash-dialog-actions) {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px;
+}
+:is(#stop-confirm .stop-confirm-actions button,#trash-dialog .trash-dialog-actions button) {
+  min-width:0; min-height:48px; padding-inline:8px; background:transparent; border:1px solid var(--phone-line);
+}
+:is(#stop-confirm #confirm-stop,#trash-dialog #confirm-trash-action) {
+  color:var(--phone-error); border-color:var(--phone-error);
+}
+#trash-dialog #confirm-trash-action[data-kind=restore] {
+  color:var(--phone-ink); background:var(--phone-accent); border-color:transparent;
+}
 #thread-scroller {
   flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; overflow-anchor:none;
   padding:20px max(16px,env(safe-area-inset-right)) 28px max(16px,env(safe-area-inset-left));
