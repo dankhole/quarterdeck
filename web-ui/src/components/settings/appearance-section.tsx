@@ -2,7 +2,10 @@ import { type ReactElement, useId, useState, useSyncExternalStore } from "react"
 import { SettingsSwitch } from "@/components/ui/settings-controls";
 import { getAppTheme, setAppTheme, subscribeAppTheme } from "@/theme/app-theme";
 import {
+	normalizeSidebarCardStyle,
 	normalizeTaskCardStyle,
+	SIDEBAR_CARD_STYLES,
+	type SidebarCardStyle,
 	setCardListDisplay,
 	TASK_CARD_STYLES,
 	type TaskCardStyle,
@@ -17,6 +20,62 @@ const TASK_CARD_STYLE_LABELS: Record<TaskCardStyle, string> = {
 	cast: "Cast",
 	dock: "Dock",
 };
+
+const SIDEBAR_CARD_STYLE_LABELS: Record<SidebarCardStyle, string> = {
+	"vertical-shelf": "Vertical shelf",
+	"corner-cap": "Corner cap",
+	"inset-pair": "Inset pair",
+};
+
+function CardStyleRow<Style extends string>({
+	id,
+	label,
+	help,
+	classic,
+	value,
+	styles,
+	labels,
+	normalize,
+	onSelect,
+}: {
+	id: string;
+	label: string;
+	help: string;
+	classic: boolean;
+	value: Style;
+	styles: readonly Style[];
+	labels: Record<Style, string>;
+	normalize: (value: unknown) => Style;
+	onSelect: (style: Style) => void;
+}): ReactElement {
+	const helpId = `${id}-help`;
+	return (
+		<div className="settings-control-row flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border py-3">
+			<div className="min-w-0 flex-1 basis-40">
+				<label htmlFor={id} className="block text-[13.5px] leading-5 text-text-primary">
+					{label}
+				</label>
+				<p id={helpId} className="m-0 text-xs leading-[18px] text-text-secondary">
+					{classic ? "Classic style uses its own card layout. Turn off Classic style to use this setting." : help}
+				</p>
+			</div>
+			<select
+				id={id}
+				aria-describedby={helpId}
+				value={value}
+				disabled={classic}
+				onChange={(event) => onSelect(normalize(event.currentTarget.value))}
+				className={SELECT_CLASS}
+			>
+				{styles.map((style) => (
+					<option key={style} value={style}>
+						{labels[style]}
+					</option>
+				))}
+			</select>
+		</div>
+	);
+}
 
 const SELECT_CLASS =
 	"h-7 max-w-full rounded-md border border-border-bright bg-surface-2 px-2 text-[13px] text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus";
@@ -113,7 +172,7 @@ export function AppearanceSection(): ReactElement {
 	const errorId = `${id}-theme-error`;
 	const displayErrorId = `${id}-card-list-error`;
 	const taskCardStyleId = `${id}-task-card-style`;
-	const taskCardStyleHelpId = `${taskCardStyleId}-help`;
+	const sidebarCardStyleId = `${id}-sidebar-card-style`;
 	const placementId = `${id}-project-activity-placement`;
 	const placementHelpId = `${placementId}-help`;
 	const renderSwitches = (options: typeof CARD_LIST_OPTIONS | typeof TOOLBAR_AND_TAB_OPTIONS) =>
@@ -238,37 +297,32 @@ export function AppearanceSection(): ReactElement {
 				aria-describedby={displaySaveFailed ? displayErrorId : undefined}
 			>
 				<legend className="p-0 text-sm font-semibold text-text-primary">Cards and lists</legend>
-				<div className="settings-control-row flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border py-3">
-					<div className="min-w-0 flex-1 basis-40">
-						<label htmlFor={taskCardStyleId} className="block text-[13.5px] leading-5 text-text-primary">
-							Task card style
-						</label>
-						<p id={taskCardStyleHelpId} className="m-0 text-xs leading-[18px] text-text-secondary">
-							{classicStyle
-								? "Classic style uses its own task card layout. Turn off Classic style to use this setting."
-								: cardListDisplay.tintCardsByTask
-									? "Task colors follow the tint settings below."
-									: "Task colors are off. Turn on Tint cards by task to see them."}
-						</p>
-					</div>
-					<select
-						id={taskCardStyleId}
-						aria-describedby={taskCardStyleHelpId}
-						value={cardListDisplay.taskCardStyle}
-						disabled={classicStyle}
-						onChange={(event) => {
-							const style = normalizeTaskCardStyle(event.currentTarget.value);
-							setDisplaySaveFailed(!setCardListDisplay("taskCardStyle", style));
-						}}
-						className={SELECT_CLASS}
-					>
-						{TASK_CARD_STYLES.map((style) => (
-							<option key={style} value={style}>
-								{TASK_CARD_STYLE_LABELS[style]}
-							</option>
-						))}
-					</select>
-				</div>
+				<CardStyleRow
+					id={taskCardStyleId}
+					label="Board card style"
+					help={
+						cardListDisplay.tintCardsByTask
+							? "Board cards, including Board Trash, use this style. Task colors follow the tint settings below."
+							: "Board cards, including Board Trash, use this style. Task colors are off. Turn on Tint cards by task to see them."
+					}
+					classic={classicStyle}
+					value={cardListDisplay.taskCardStyle}
+					styles={TASK_CARD_STYLES}
+					labels={TASK_CARD_STYLE_LABELS}
+					normalize={normalizeTaskCardStyle}
+					onSelect={(style) => setDisplaySaveFailed(!setCardListDisplay("taskCardStyle", style))}
+				/>
+				<CardStyleRow
+					id={sidebarCardStyleId}
+					label="Sidebar card style"
+					help="In Tasks and Activity, hover over a card or focus it to show actions in a dark tray."
+					classic={classicStyle}
+					value={cardListDisplay.sidebarCardStyle}
+					styles={SIDEBAR_CARD_STYLES}
+					labels={SIDEBAR_CARD_STYLE_LABELS}
+					normalize={normalizeSidebarCardStyle}
+					onSelect={(style) => setDisplaySaveFailed(!setCardListDisplay("sidebarCardStyle", style))}
+				/>
 				{renderSwitches(CARD_LIST_OPTIONS)}
 				<div className="settings-control-row flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border py-3">
 					<div className="min-w-0 flex-1 basis-40">

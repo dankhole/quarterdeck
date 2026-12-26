@@ -183,7 +183,7 @@ describe("BoardCard", () => {
 		expect(onClick).toHaveBeenCalledExactlyOnceWith(card.id);
 	});
 
-	it("applies the live card finish to Board, Tasks and Trash but leaves Classic alone", async ({ onTestFinished }) => {
+	it("applies independent finishes to Board and sidebar while leaving Classic alone", async ({ onTestFinished }) => {
 		const classic = installTestClassicStyle(false);
 		onTestFinished(classic.dispose);
 		await act(async () => {
@@ -195,16 +195,25 @@ describe("BoardCard", () => {
 				</Providers>,
 			);
 		});
-		expect(container.querySelectorAll('[data-task-card-style="dock"]')).toHaveLength(3);
+		expect(container.querySelectorAll('[data-task-card-style="dock"]')).toHaveLength(2);
+		expect(
+			container.querySelector('.kb-board-card-shell-compact[data-sidebar-card-style="vertical-shelf"]'),
+		).not.toBeNull();
 		for (const finish of ["standard", "wash", "cast", "dock"] as const) {
 			await act(async () => setCardListDisplay("taskCardStyle", finish));
-			expect(container.querySelectorAll(`[data-task-card-style="${finish}"]`)).toHaveLength(3);
-			expect(container.querySelectorAll("[data-task-card-status-stack]")).toHaveLength(
-				finish === "standard" ? 0 : 2,
-			);
+			expect(container.querySelectorAll(`[data-task-card-style="${finish}"]`)).toHaveLength(2);
+		}
+		for (const sidebar of ["vertical-shelf", "corner-cap", "inset-pair"] as const) {
+			await act(async () => setCardListDisplay("sidebarCardStyle", sidebar));
+			expect(
+				container.querySelector(`.kb-board-card-shell-compact[data-sidebar-card-style="${sidebar}"]`),
+			).not.toBeNull();
+			expect(container.querySelectorAll('[data-task-card-style="dock"]')).toHaveLength(2);
 		}
 		await act(async () => classic.set(true));
-		expect(container.querySelector("[data-task-card-style], [data-task-card-status-stack]")).toBeNull();
+		expect(
+			container.querySelector("[data-task-card-style], [data-sidebar-card-style], [data-task-card-status-stack]"),
+		).toBeNull();
 		expect(container.querySelectorAll(".kb-classic-card-header")).toHaveLength(2);
 	});
 
@@ -295,13 +304,12 @@ describe("BoardCard", () => {
 			),
 		);
 		const card = container.querySelector(".kb-board-card-shell-compact");
-		const footer = card?.querySelector("[data-board-card-footer]");
-		const compactCard = footer?.parentElement;
+		const compactCard = card?.querySelector(".kb-compact-task-body");
+		const footer = compactCard?.querySelector("[data-board-card-footer]");
 		const links = compactCard?.nextElementSibling;
-		expect(footer?.querySelector('[data-task-status="running"]')).not.toBeNull();
+		expect(compactCard?.querySelector('[data-task-status="running"]')).not.toBeNull();
 		expect(footer?.querySelector("[data-board-card-action-rail]")).not.toBeNull();
-		expect(compactCard?.classList.contains("pb-0")).toBe(true);
-		expect(compactCard?.classList.contains("pb-2")).toBe(false);
+		expect(compactCard?.hasAttribute("data-task-card-links-follow")).toBe(true);
 		expect(links?.querySelector('[aria-label="Open Jira issue PROJ-5"]')).not.toBeNull();
 		expect(links?.classList.contains("mt-[3px]")).toBe(true);
 		expect(links?.classList.contains("pb-2")).toBe(true);
@@ -587,15 +595,16 @@ describe("BoardCard", () => {
 			);
 			for (const task of container.querySelectorAll("[data-task-id]")) {
 				const slot = task.querySelector('[data-task-card-indicator="pin"]');
-				const unpin = slot?.querySelector<HTMLButtonElement>('button[aria-label="Unpin task"]');
+				const unpin = task.querySelector<HTMLButtonElement>('button[aria-label="Unpin task"]');
 				expect(unpin).toBeInstanceOf(HTMLButtonElement);
 				expect(unpin?.tabIndex).toBe(0);
 				expect(unpin?.parentElement?.closest("button")).toBeNull();
 				expect(slot?.querySelector(".lucide-pin")).not.toBeNull();
 				expect(task.querySelector('[data-board-card-action-rail] button[aria-label*="pin task" i]')).toBeNull();
+				expect(Boolean(unpin?.closest(".kb-compact-task-tray"))).toBe(!classic);
 				await act(async () => unpin?.focus());
 				expect(document.activeElement).toBe(unpin);
-				expect(document.querySelector('[role="tooltip"]')?.textContent).toBe("Unpin");
+				expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(classic ? "Unpin" : "Unpin task");
 				await act(async () => {
 					unpin?.click();
 					unpin?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
@@ -894,10 +903,11 @@ describe("BoardCard", () => {
 			expect(restart?.querySelector("svg")?.getAttribute("width")).toBe("14");
 			expect(restart?.classList.contains("text-text-primary!")).toBe(true);
 			const cluster = restart?.closest("[data-task-card-indicators]");
-			expect(Array.from(cluster?.children ?? [], (item) => item.getAttribute("data-task-card-indicator"))).toEqual([
-				"restart",
-				"status",
-			]);
+			if (rich)
+				expect(
+					Array.from(cluster?.children ?? [], (item) => item.getAttribute("data-task-card-indicator")),
+				).toEqual(["restart", "status"]);
+			else expect(cluster).toBeNull();
 			expect(restart?.classList.contains("bg-transparent")).toBe(true);
 			if (rich) {
 				const footer = restart?.closest("[data-board-card-footer]");
@@ -910,8 +920,8 @@ describe("BoardCard", () => {
 				expect(footer?.classList.contains("has-[form]:flex-wrap")).toBe(true);
 				expect(footer?.contains(statusIcon ?? null)).toBe(true);
 			} else {
-				expect(cluster?.parentElement?.classList.contains("row-start-2")).toBe(true);
-				expect(restart?.closest("[data-board-card-footer]")).toBe(cluster?.parentElement);
+				expect(restart?.closest(".kb-compact-task-tray")).not.toBeNull();
+				expect(restart?.closest("[data-board-card-footer]")).not.toBeNull();
 				expect(shell?.querySelector("button[title=Failed]")?.contains(restart ?? null)).toBe(false);
 			}
 			expect(restart?.closest("[data-board-card-action-rail]")).toBeNull();

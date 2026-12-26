@@ -279,7 +279,7 @@ describe("RuntimeSettingsDialog", () => {
 		expect(toolbar).toBeDefined();
 		const key = "quarterdeck.card-list-display";
 		try {
-			const taskCardStyle = findSelectByLabel(group!, "Task card style");
+			const taskCardStyle = findSelectByLabel(group!, "Board card style");
 			expect(taskCardStyle.selectedOptions[0]?.textContent).toBe("Dock");
 			await act(async () => {
 				taskCardStyle.value = "dock";
@@ -339,6 +339,7 @@ describe("RuntimeSettingsDialog", () => {
 			expect(placement.selectedOptions[0]?.textContent).toBe("Below the name");
 			expect(JSON.parse(window.localStorage.getItem(key) ?? "")).toEqual({
 				taskCardStyle: "dock",
+				sidebarCardStyle: "vertical-shelf",
 				showLineCounts: true,
 				showAgent: true,
 				showStatusIcons: false,

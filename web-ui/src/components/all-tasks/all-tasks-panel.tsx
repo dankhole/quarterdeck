@@ -133,6 +133,7 @@ function AllTasksCard({
 					)
 				}
 				restart={
+					!entry.projectUnavailable &&
 					entry.visual === "failed" &&
 					onRestartEntry && (
 						<RestartSessionAction cardId={entry.taskId} onRestartSession={() => onRestartEntry(entry)} failed />

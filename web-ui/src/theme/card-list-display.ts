@@ -9,12 +9,20 @@ export type ProjectActivityPlacement = "beside" | "below";
 export const TASK_CARD_STYLES = ["standard", "wash", "cast", "dock"] as const;
 export type TaskCardStyle = (typeof TASK_CARD_STYLES)[number];
 
+export const SIDEBAR_CARD_STYLES = ["vertical-shelf", "corner-cap", "inset-pair"] as const;
+export type SidebarCardStyle = (typeof SIDEBAR_CARD_STYLES)[number];
+
+export function normalizeSidebarCardStyle(value: unknown): SidebarCardStyle {
+	return SIDEBAR_CARD_STYLES.find((style) => style === value) ?? "vertical-shelf";
+}
+
 export function normalizeTaskCardStyle(value: unknown): TaskCardStyle {
 	return TASK_CARD_STYLES.find((style) => style === value) ?? "dock";
 }
 
 interface CardListDisplay {
 	readonly taskCardStyle: TaskCardStyle;
+	readonly sidebarCardStyle: SidebarCardStyle;
 	readonly showLineCounts: boolean;
 	readonly showAgent: boolean;
 	readonly showStatusIcons: boolean;
@@ -39,6 +47,7 @@ type StoredDisplay = Omit<CardListDisplay, StyleDefaultOption> & Partial<Pick<Ca
 
 const DEFAULT_DISPLAY: StoredDisplay = {
 	taskCardStyle: "dock",
+	sidebarCardStyle: "vertical-shelf",
 	showStatusIcons: true,
 	showNewResultNotifications: true,
 	keepSeenTaskReviewIcon: false,
@@ -66,6 +75,7 @@ function readStoredDisplay(storage: Storage): StoredDisplay {
 		const value: (Partial<CardListDisplay> & { keepSeenReviewIcon?: unknown }) | null = JSON.parse(raw);
 		return {
 			taskCardStyle: normalizeTaskCardStyle(value?.taskCardStyle),
+			sidebarCardStyle: normalizeSidebarCardStyle(value?.sidebarCardStyle),
 			// The legacy showLinesChanged field included a default-on value, not a user opt-in.
 			showLineCounts: optionalBoolean(value?.showLineCounts),
 			showAgent: optionalBoolean(value?.showAgent),
@@ -96,6 +106,7 @@ function applyDisplay(display: StoredDisplay): void {
 	if (
 		currentDisplay &&
 		currentDisplay.taskCardStyle === display.taskCardStyle &&
+		currentDisplay.sidebarCardStyle === display.sidebarCardStyle &&
 		currentDisplay.showLineCounts === display.showLineCounts &&
 		currentDisplay.showAgent === display.showAgent &&
 		currentDisplay.showStatusIcons === display.showStatusIcons &&

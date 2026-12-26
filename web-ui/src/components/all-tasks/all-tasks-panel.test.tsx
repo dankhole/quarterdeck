@@ -608,9 +608,7 @@ describe("AllTasksPanel", () => {
 		render();
 		const task = findButton(container, "Failed remote task");
 		const restart = task.closest("li")?.querySelector<HTMLButtonElement>('button[aria-label="Restart"]');
-		expect(restart?.closest("[data-task-card-indicators]")?.parentElement?.classList.contains("row-start-2")).toBe(
-			true,
-		);
+		expect(restart?.closest(".kb-compact-task-tray")).not.toBeNull();
 		expect(task.contains(restart ?? null)).toBe(false);
 		act(() => restart?.click());
 		expect(onOpenEntry).not.toHaveBeenCalled();
@@ -662,9 +660,9 @@ describe("AllTasksPanel", () => {
 		expect(marker?.querySelector(".lucide-file-diff")).not.toBeNull();
 		expect(marker?.getAttribute("tabindex")).toBe("0");
 		expect(local.contains(marker ?? null)).toBe(false);
-		act(() => setCardListDisplay("taskCardStyle", "dock"));
-		expect(marker?.closest('[data-task-card-style="dock"]')).not.toBeNull();
-		expect(remote.closest('[data-task-card-style="dock"]')).not.toBeNull();
+		act(() => setCardListDisplay("sidebarCardStyle", "inset-pair"));
+		expect(marker?.closest('[data-sidebar-card-style="inset-pair"]')).not.toBeNull();
+		expect(remote.closest('[data-sidebar-card-style="inset-pair"]')).not.toBeNull();
 	});
 
 	it("routes Create task in the current project and disables opening unavailable projects", () => {
@@ -674,6 +672,9 @@ describe("AllTasksPanel", () => {
 		const unavailable = findButton(container, "Offline task");
 		expect(unavailable.matches(":disabled")).toBe(true);
 		expect(unavailable.textContent).toContain("Folder unavailable");
+		expect(unavailable.closest("[data-sidebar-card-actions]")).toBeNull();
+		expect(unavailable.closest("li")?.querySelector(".kb-compact-task-tray")).toBeNull();
+		expect(unavailable.getAttribute("aria-describedby")).not.toBeNull();
 		act(() => unavailable.click());
 		expect(onOpenEntry).not.toHaveBeenCalled();
 		render(false);

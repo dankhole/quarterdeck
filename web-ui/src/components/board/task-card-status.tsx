@@ -139,6 +139,7 @@ export function TaskCardIndicators({
 	dirtyIndicator,
 	unreadReview,
 	placement = "footer",
+	sidebar = false,
 }: {
 	visual: TaskStatusVisual;
 	label: string;
@@ -152,6 +153,7 @@ export function TaskCardIndicators({
 	dirtyIndicator?: ReactNode;
 	unreadReview?: boolean;
 	placement?: "header" | "footer";
+	sidebar?: boolean;
 }): React.ReactElement | null {
 	const { visibleStatus, seenReview, stacked } = useTaskCardIndicatorLayout({
 		visual,
@@ -193,19 +195,33 @@ export function TaskCardIndicators({
 					{restart}
 				</span>
 			)}
-			{!stacked && dirtySlot}
-			{pinned && (
-				<span className={INDICATOR_SLOT} data-task-card-indicator="pin">
-					<TaskCardPin inTrash={inTrash} onUnpin={onUnpin} />
-				</span>
-			)}
-			{stacked ? (
+			{sidebar ? (
 				<span className="kb-task-card-status-stack" data-task-card-status-stack>
+					{pinned && (
+						<span className={INDICATOR_SLOT} data-task-card-indicator="pin">
+							<TaskCardPin inTrash={inTrash} />
+						</span>
+					)}
 					{statusSlot}
 					{dirtySlot}
 				</span>
 			) : (
-				statusSlot
+				<>
+					{!stacked && dirtySlot}
+					{pinned && (
+						<span className={INDICATOR_SLOT} data-task-card-indicator="pin">
+							<TaskCardPin inTrash={inTrash} onUnpin={onUnpin} />
+						</span>
+					)}
+					{stacked ? (
+						<span className="kb-task-card-status-stack" data-task-card-status-stack>
+							{statusSlot}
+							{dirtySlot}
+						</span>
+					) : (
+						statusSlot
+					)}
+				</>
 			)}
 		</span>
 	);

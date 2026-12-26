@@ -6,6 +6,7 @@ import { CARD_LIST_DISPLAY_STORAGE_KEY, setCardListDisplay, useCardListDisplay }
 
 const defaults: ReturnType<typeof useCardListDisplay> = {
 	taskCardStyle: "dock",
+	sidebarCardStyle: "vertical-shelf",
 	showLineCounts: false,
 	showAgent: false,
 	showStatusIcons: true,
@@ -154,6 +155,32 @@ describe("card and list display preferences", () => {
 		expectDisplay(next);
 		const { showLineCounts: _, ...explicit } = next;
 		expect(JSON.parse(window.localStorage.getItem(CARD_LIST_DISPLAY_STORAGE_KEY) ?? "{}")).toEqual(explicit);
+	});
+
+	it("persists sidebar style independently of Board style and tint", () => {
+		window.localStorage.setItem(
+			CARD_LIST_DISPLAY_STORAGE_KEY,
+			JSON.stringify({ taskCardStyle: "cast", tintSidebarCards: false }),
+		);
+		mount();
+		expectDisplay({ ...defaults, taskCardStyle: "cast", tintSidebarCards: false });
+		act(() => expect(setCardListDisplay("sidebarCardStyle", "corner-cap")).toBe(true));
+		expectDisplay({ ...defaults, taskCardStyle: "cast", sidebarCardStyle: "corner-cap", tintSidebarCards: false });
+		act(() => expect(setCardListDisplay("sidebarCardStyle", "inset-pair")).toBe(true));
+		expect(JSON.parse(window.localStorage.getItem(CARD_LIST_DISPLAY_STORAGE_KEY) ?? "{}")).toMatchObject({
+			taskCardStyle: "cast",
+			sidebarCardStyle: "inset-pair",
+			tintSidebarCards: false,
+		});
+	});
+
+	it("falls back to Vertical shelf for an unknown sidebar style", () => {
+		window.localStorage.setItem(
+			CARD_LIST_DISPLAY_STORAGE_KEY,
+			JSON.stringify({ sidebarCardStyle: "unknown", taskCardStyle: "wash" }),
+		);
+		mount();
+		expectDisplay({ ...defaults, taskCardStyle: "wash" });
 	});
 
 	it("falls back to Dock for an unknown saved card style without resetting other preferences", () => {

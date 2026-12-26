@@ -103,6 +103,7 @@ export const BoardCard = memo(function BoardCard({
 		showStatusIcons,
 		showNewResultNotifications,
 		taskCardStyle,
+		sidebarCardStyle,
 		tintCardsByTask,
 		tintSidebarCards,
 	} = useCardListDisplay();
@@ -252,6 +253,15 @@ export const BoardCard = memo(function BoardCard({
 		/>
 	);
 	const unpin = !readOnly && !isEditingTitle && onTogglePin ? () => onTogglePin(card.id) : undefined;
+	const hasCompactActions = Boolean(
+		(!isEditingTitle && (onUpdateTitle || (canStart && actions.onEdit) || (!card.pinned && onTogglePin))) ||
+			startAction ||
+			(columnId === "trash" && actions.onRestoreFromTrash) ||
+			failedRestart ||
+			restartAction ||
+			actions.onMoveToTrash ||
+			isMoveToTrashLoading,
+	);
 	const cardActions = !readOnly && (
 		<BoardCardActions
 			{...actions}
@@ -303,7 +313,13 @@ export const BoardCard = memo(function BoardCard({
 				cardTint && "kb-board-card-tinted",
 			)}
 			style={cardTint ? tintStyle : undefined}
-			data-task-card-style={classic ? undefined : taskCardStyle}
+			data-task-card-style={classic || layout === "sidebar" ? undefined : taskCardStyle}
+			data-sidebar-card-style={!classic && layout === "sidebar" ? sidebarCardStyle : undefined}
+			data-sidebar-card-actions={
+				!classic && layout === "sidebar" && !readOnly && !isEditingTitle && (hasCompactActions || unpin)
+					? "true"
+					: undefined
+			}
 			data-task-id={card.id}
 			data-column-id={columnId}
 			data-selected={selected}
@@ -443,7 +459,7 @@ export const BoardCard = memo(function BoardCard({
 							onUnpin={unpin}
 							restart={failedRestart}
 							dirtyIndicator={uncommitted}
-							actions={cardActions}
+							actions={classic || hasCompactActions ? cardActions : undefined}
 							titleAccessory={launchWarning}
 							meta={
 								classic

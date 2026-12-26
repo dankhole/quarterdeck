@@ -61,13 +61,15 @@ describe("Appearance settings", () => {
 		);
 	}
 
-	function taskCardStyleSelect(): HTMLSelectElement {
-		const label = Array.from(container.querySelectorAll("label")).find(
-			(label) => label.textContent === "Task card style",
-		);
+	function styleSelect(labelText: string): HTMLSelectElement {
+		const label = Array.from(container.querySelectorAll("label")).find((label) => label.textContent === labelText);
 		const control = label?.control;
-		if (!(control instanceof HTMLSelectElement)) throw new Error("Task card style selector not found");
+		if (!(control instanceof HTMLSelectElement)) throw new Error(`${labelText} selector not found`);
 		return control;
+	}
+
+	function taskCardStyleSelect(): HTMLSelectElement {
+		return styleSelect("Board card style");
 	}
 
 	function selectDescription(control: HTMLSelectElement): string | null | undefined {
@@ -107,17 +109,49 @@ describe("Appearance settings", () => {
 		});
 	});
 
-	it("explains why the task card style is unavailable in Classic and keeps the saved selection", async () => {
-		const prefs = JSON.stringify({ taskCardStyle: "cast" });
+	it("lists sidebar styles and saves a selection without changing Board style or tint", () => {
+		window.localStorage.setItem(
+			CARD_LIST_DISPLAY_STORAGE_KEY,
+			JSON.stringify({ taskCardStyle: "cast", tintSidebarCards: false }),
+		);
+		mount();
+		const sidebar = styleSelect("Sidebar card style");
+		expect(Array.from(sidebar.options, (option) => option.label)).toEqual([
+			"Vertical shelf",
+			"Corner cap",
+			"Inset pair",
+		]);
+		expect(sidebar.value).toBe("vertical-shelf");
+		expect(selectDescription(sidebar)).toContain("hover over a card or focus it to show actions in a dark tray");
+		expect(selectDescription(sidebar)).toContain("Tasks and Activity");
+		expect(selectDescription(taskCardStyleSelect())).toContain("Board Trash");
+		act(() => {
+			sidebar.value = "inset-pair";
+			sidebar.dispatchEvent(new Event("change", { bubbles: true }));
+		});
+		expect(JSON.parse(window.localStorage.getItem(CARD_LIST_DISPLAY_STORAGE_KEY) ?? "{}")).toMatchObject({
+			sidebarCardStyle: "inset-pair",
+			taskCardStyle: "cast",
+			tintSidebarCards: false,
+		});
+	});
+
+	it("explains why the card styles are unavailable in Classic and keeps both saved selections", async () => {
+		const prefs = JSON.stringify({ taskCardStyle: "cast", sidebarCardStyle: "corner-cap" });
 		window.localStorage.setItem(CARD_LIST_DISPLAY_STORAGE_KEY, prefs);
 		fakeAppearance(true);
 		const toggle = mount();
 		const control = taskCardStyleSelect();
 		expect(control.disabled).toBe(true);
-		expect(selectDescription(control)).toContain("Classic style uses its own task card layout");
+		expect(selectDescription(control)).toContain("Classic style uses its own card layout");
+		const sidebar = styleSelect("Sidebar card style");
+		expect(sidebar.disabled).toBe(true);
+		expect(selectDescription(sidebar)).toBe(selectDescription(control));
 		await act(async () => toggle?.click());
 		expect(control.disabled).toBe(false);
 		expect(control.value).toBe("cast");
+		expect(sidebar.disabled).toBe(false);
+		expect(sidebar.value).toBe("corner-cap");
 		expect(window.localStorage.getItem(CARD_LIST_DISPLAY_STORAGE_KEY)).toBe(prefs);
 	});
 

@@ -1,5 +1,7 @@
 import { resolveTaskCardColor } from "@runtime-contract";
+import { PinOff } from "lucide-react";
 import { type CSSProperties, type MouseEventHandler, type ReactNode, useId } from "react";
+import { TaskAction } from "@/components/board/board-card-actions";
 import { ClassicTaskCardChips } from "@/components/board/classic-task-card-chips";
 import { TaskCardIndicators, useTaskCardIndicatorLayout } from "@/components/board/task-card-status";
 import { ProjectIdentity, type ProjectIdentityValue } from "@/components/shared/project-identity";
@@ -62,10 +64,12 @@ export function CompactTaskCard({
 	onClick,
 	onDoubleClick,
 }: CompactTaskCardProps): React.ReactElement {
-	const { showAgent, showStatusIcons, taskCardStyle, tintCardsByTask, tintSidebarCards, twoLineTitles } =
+	const { showAgent, showStatusIcons, sidebarCardStyle, tintCardsByTask, tintSidebarCards, twoLineTitles } =
 		useCardListDisplay();
 	const classic = useClassicStyle();
 	const metadataId = useId();
+	const statusId = useId();
+	const dirtyId = useId();
 	// Embedded cards are painted by the BoardCard shell, including the link row.
 	const tint =
 		!embedded && tintCardsByTask && tintSidebarCards && tintIdentity
@@ -75,19 +79,22 @@ export function CompactTaskCard({
 		? { "--task-card-tint": tint }
 		: undefined;
 	const visibleAgent = showAgent && agentLabel;
-	const { visibleStatus, stacked } = useTaskCardIndicatorLayout({
+	const { visibleStatus } = useTaskCardIndicatorLayout({
 		visual: status,
 		showIcon: showStatusIcons,
 		inTrash,
 		unreadReview,
 		dirtyIndicator,
 	});
-	const visibleFooterIndicators = Boolean(pinned || restart || (!stacked && (visibleStatus || dirtyIndicator)));
-	const hasActions = Boolean(actions);
-	const hasMetadata = Boolean(project || sharedLabel || meta || visibleAgent || status === "starting");
-	// Keep interactive controls outside the task button, and the stack outside the clipped metadata.
-	const separateCluster = stacked || hasActions || Boolean(onClick && (restart || (pinned && onUnpin)));
-	const surfaceStyle = embedded || classic ? undefined : taskCardStyle;
+	const signalCount =
+		status === "starting" ? 0 : Number(Boolean(pinned)) + Number(visibleStatus) + Number(Boolean(dirtyIndicator));
+	const projectMetadata = project && <ProjectIdentity project={project} />;
+	const attention = !inTrash && (status === "needs_input" || status === "failed") ? status : undefined;
+	const startingStatus = status === "starting" && (
+		<span role="status" className="shrink-0">
+			{statusLabel}
+		</span>
+	);
 	const indicators = status !== "starting" && (
 		<TaskCardIndicators
 			visual={status}
@@ -97,18 +104,12 @@ export function CompactTaskCard({
 			tooltip={!onClick}
 			pinned={pinned}
 			inTrash={inTrash}
-			onUnpin={onUnpin}
-			restart={restart}
+			onUnpin={classic ? onUnpin : undefined}
+			restart={classic ? restart : undefined}
 			dirtyIndicator={dirtyIndicator}
 			placement={classic ? "header" : "footer"}
+			sidebar={!classic}
 		/>
-	);
-	const projectMetadata = project && <ProjectIdentity project={project} />;
-	const attention = !inTrash && (status === "needs_input" || status === "failed") ? status : undefined;
-	const startingStatus = status === "starting" && (
-		<span role="status" className="shrink-0">
-			{statusLabel}
-		</span>
 	);
 	if (classic) {
 		const caption = (
@@ -172,12 +173,12 @@ export function CompactTaskCard({
 			</div>
 		);
 	}
+
+	const hasMetadata = Boolean(project || sharedLabel || meta || visibleAgent || startingStatus);
+	const hasActions = Boolean(actions || restart || (pinned && onUnpin));
 	const content = (
 		<>
-			<span
-				className="kb-compact-task-title-row col-span-2 flex min-w-0 items-center gap-1.5"
-				data-board-card-header
-			>
+			<span className="kb-compact-task-title-row flex min-w-0 items-center gap-1.5" data-board-card-header>
 				<span
 					className={cn(
 						"kb-task-card-title min-w-0 flex-1 text-[13px] leading-4 font-medium text-text-primary",
@@ -189,166 +190,93 @@ export function CompactTaskCard({
 				</span>
 				{titleAccessory}
 			</span>
-			<span
-				className={cn(
-					"kb-meta-text @container/task-meta mt-1 flex min-h-5 min-w-0 items-center gap-2 overflow-hidden text-xs",
-					!hasMetadata && (!visibleStatus || separateCluster) && "sr-only",
-				)}
-			>
-				{projectMetadata}
-				{sharedLabel && (
-					<span
-						className={cn(
-							"kb-card-shared hidden shrink-0 items-center rounded-sm border border-current/20 px-1 leading-4",
-							project ? "@[112px]/task-meta:inline-flex" : "@[76px]/task-meta:inline-flex",
-						)}
-						title={sharedLabel}
-					>
-						Shared
-					</span>
-				)}
-				{meta}
-				{startingStatus}
-				{visibleAgent && (
-					<span className="kb-card-meta ml-auto min-w-0 max-w-[40%] truncate" title={agentLabel}>
-						{agentLabel}
-					</span>
-				)}
-				{!separateCluster && indicators}
-			</span>
-		</>
-	);
-	const rootClassName = cn(
-		"kb-compact-task-body relative block w-full min-w-0 px-3 text-left",
-		followedByLinks ? "pb-0" : "pb-2",
-		embedded
-			? "rounded-[6px] focus-visible:outline-offset-[-1px]"
-			: "kb-compact-task-card task-card-attention rounded-[7px] border border-border focus-visible:outline-offset-2",
-		tint && "kb-board-card-tinted",
-		onClick &&
-			!separateCluster &&
-			"kb-compact-task-trigger focus-visible:outline-2 focus-visible:outline-border-focus",
-		className,
-	);
-	const surfaceAttributes = {
-		"data-task-card-style": surfaceStyle,
-		"data-task-card-meta": hasMetadata ? "true" : undefined,
-		"data-task-card-title-accessory": titleAccessory ? "true" : undefined,
-		"data-task-card-links-follow": followedByLinks ? "true" : undefined,
-	};
-	const focusStatus = (
-		<span className="kb-card-status-on-focus kb-meta-text col-span-2 mt-0.5 text-xs" aria-hidden="true">
-			{statusLabel}
-		</span>
-	);
-	const footerControls = (
-		<>
-			{hasActions && <div className="kb-board-card-action-reveal">{actions}</div>}
-			{indicators}
-		</>
-	);
-	if (twoLineTitles && !hasMetadata && !titleAccessory) {
-		// Keep the controls outside the open button. Only line two flows around their actual width.
-		return (
-			<div
-				{...surfaceAttributes}
-				className={rootClassName}
-				data-attention={attention}
-				data-selected={selected || undefined}
-				style={tintStyle}
-			>
-				{onClick && (
-					<button
-						type="button"
-						className="kb-compact-task-trigger absolute inset-0 w-full cursor-pointer rounded-[inherit] focus-visible:outline-2 focus-visible:outline-border-focus"
-						aria-current={selected || undefined}
-						aria-label={title}
-						aria-description={statusLabel}
-						title={title}
-						onClick={onClick}
-						onDoubleClick={onDoubleClick}
-					>
-						{focusStatus}
-					</button>
-				)}
-				<div
-					className="kb-compact-task-title-row kb-task-card-title line-clamp-2 min-h-10 text-[13px] leading-5 font-medium wrap-anywhere text-text-primary"
-					data-board-card-header
+			{hasMetadata && (
+				<span
+					id={metadataId}
+					className="kb-meta-text @container/task-meta mt-1 flex min-h-5 min-w-0 items-center gap-2 overflow-hidden text-xs"
 				>
-					<div className="kb-compact-task-footer kb-compact-task-inline-controls" data-board-card-footer>
-						{footerControls}
-					</div>
-					<span aria-hidden={onClick ? true : undefined} title={title}>
-						{title}
-					</span>
-				</div>
-			</div>
-		);
-	}
-	if (separateCluster) {
-		const taskGrid = "col-span-2 col-start-1 row-span-3 row-start-1 grid grid-cols-subgrid grid-rows-subgrid";
-		return (
-			<div
-				{...surfaceAttributes}
-				className={cn(
-					rootClassName,
-					"grid grid-cols-[minmax(0,1fr)_minmax(0,max-content)] grid-rows-[auto_auto_auto]",
-					visibleFooterIndicators && "gap-x-1",
-				)}
-				data-attention={attention}
-				data-selected={selected || undefined}
-				style={tintStyle}
-			>
-				{onClick ? (
-					<button
-						type="button"
-						title={statusLabel}
-						aria-current={selected || undefined}
-						className={cn(
-							taskGrid,
-							"kb-compact-task-trigger rounded-[inherit] text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-focus",
-						)}
-						onClick={onClick}
-						onDoubleClick={onDoubleClick}
-					>
-						{content}
-						{focusStatus}
-					</button>
-				) : (
-					<div className={taskGrid}>{content}</div>
-				)}
-				<div
-					className={cn(
-						"kb-compact-task-footer relative z-1 col-start-2 row-start-2 mt-1 flex items-center",
-						hasActions && "h-5",
+					{projectMetadata}
+					{sharedLabel && (
+						<span
+							className={cn(
+								"kb-card-shared hidden shrink-0 items-center rounded-sm border border-current/20 px-1 leading-4",
+								project ? "@[112px]/task-meta:inline-flex" : "@[76px]/task-meta:inline-flex",
+							)}
+							title={sharedLabel}
+						>
+							Shared
+						</span>
 					)}
-					data-board-card-footer
-				>
-					{footerControls}
-				</div>
-			</div>
-		);
-	}
-	if (!onClick)
-		return (
-			<div {...surfaceAttributes} className={rootClassName} data-attention={attention} style={tintStyle}>
-				{content}
-			</div>
-		);
+					{meta}
+					{startingStatus}
+					{visibleAgent && (
+						<span className="kb-card-meta ml-auto min-w-0 max-w-[40%] truncate" title={agentLabel}>
+							{agentLabel}
+						</span>
+					)}
+				</span>
+			)}
+		</>
+	);
 	return (
-		<button
-			{...surfaceAttributes}
-			type="button"
-			title={statusLabel}
-			aria-current={selected || undefined}
+		<div
+			className={cn(
+				"kb-compact-task-body relative flex w-full min-w-0 flex-col justify-center px-3 text-left",
+				embedded
+					? "rounded-[inherit] focus-visible:outline-offset-[-1px]"
+					: "kb-compact-task-card task-card-attention rounded-[7px] border border-border",
+				tint && "kb-board-card-tinted",
+				className,
+			)}
+			data-sidebar-card-style={embedded ? undefined : sidebarCardStyle}
+			data-sidebar-card-actions={hasActions ? "true" : undefined}
+			data-sidebar-signal-count={signalCount || undefined}
+			data-task-card-meta={hasMetadata ? "true" : undefined}
+			data-task-card-links-follow={followedByLinks ? "true" : undefined}
 			data-attention={attention}
-			className={rootClassName}
+			data-selected={selected || undefined}
 			style={tintStyle}
-			onClick={onClick}
-			onDoubleClick={onDoubleClick}
 		>
-			{content}
-			{focusStatus}
-		</button>
+			{onClick ? (
+				<button
+					type="button"
+					className="kb-compact-task-trigger flex min-w-0 flex-col justify-center rounded-[inherit] text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-focus"
+					aria-current={selected || undefined}
+					aria-describedby={[hasMetadata && metadataId, statusId, dirtyIndicator && dirtyId]
+						.filter(Boolean)
+						.join(" ")}
+					title={statusLabel}
+					onClick={onClick}
+					onDoubleClick={onDoubleClick}
+				>
+					{content}
+					<span id={statusId} className="sr-only">
+						{statusLabel}
+					</span>
+					{dirtyIndicator && (
+						<span id={dirtyId} className="sr-only">
+							Uncommitted changes
+						</span>
+					)}
+					<span className="kb-card-status-on-focus kb-meta-text text-xs" aria-hidden="true">
+						{statusLabel}
+					</span>
+				</button>
+			) : (
+				<div className="kb-compact-task-trigger flex min-w-0 flex-col justify-center">{content}</div>
+			)}
+			<div className="kb-compact-task-signals">{indicators}</div>
+			{hasActions && (
+				<div className="kb-compact-task-tray kb-compact-task-footer" data-board-card-footer>
+					<div className="kb-board-card-action-reveal">
+						{actions}
+						{restart && <span className="relative flex size-6 shrink-0">{restart}</span>}
+						{pinned && onUnpin && (
+							<TaskAction label="Unpin task" icon={<PinOff size={14} aria-hidden="true" />} onClick={onUnpin} />
+						)}
+					</div>
+				</div>
+			)}
+		</div>
 	);
 }
