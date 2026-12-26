@@ -80,7 +80,7 @@ describe("runtime executable aliases", () => {
 			await realpath(join(copiedRuntime, "node_modules", "typescript", "bin", "tsc")),
 		);
 		expect(await readFile(link, "utf8")).toBe("synthetic compiler");
-		await expect(validateRuntimeDependencyLinks(copiedRuntime)).resolves.toBeUndefined();
+		await expect(validateRuntimeDependencyLinks(copiedRuntime)).resolves.toBe(true);
 	});
 
 	it.each(["absolute", "external", "dangling", "directory"])("rejects invalid npm aliases: %s", async (kind) => {

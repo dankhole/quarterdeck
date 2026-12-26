@@ -30,7 +30,7 @@ describe("narrow mobile Activity state", { concurrent: false }, () => {
 			expect(registry.listManagedProjects()).toHaveLength(0);
 			const state = await registry.loadActivityState(project.projectId);
 			expect(state).toMatchObject({
-				repoPath: projectPath,
+				repoPath: project.repoPath,
 				metadataRevision: project.metadataRevision ?? 0,
 				availability: { status: "available" },
 				sessions: {},

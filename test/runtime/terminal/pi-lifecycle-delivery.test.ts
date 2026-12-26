@@ -209,17 +209,28 @@ describe("Pi reliable publication and shutdown", () => {
 		expect(h.listenerCount()).toBe(0);
 		publication.resolve();
 		await shutdown;
-		expect(h.publications.at(-1)).toMatchObject({
-			event: "to_review",
-			metadata: {
-				hookEventName: "AgentSettled",
-				turnId: "turn-1",
-				sessionId: "pi-session-1",
-				transcriptPath: "/sessions/pi-session-1.json",
-				finalMessage: "**Synthetic final**\n\n- retained",
+		expect(h.publications).toHaveLength(7);
+		expect(h.publications.slice(-2)).toMatchObject([
+			{
+				event: "to_review",
+				metadata: {
+					hookEventName: "AgentSettled",
+					turnId: "turn-1",
+					sessionId: "pi-session-1",
+					transcriptPath: "/sessions/pi-session-1.json",
+					finalMessage: "**Synthetic final**\n\n- retained",
+				},
 			},
-		});
-		expect(h.abandoned).toHaveLength(5);
+			{
+				event: "activity",
+				metadata: {
+					hookEventName: "BackgroundSubagentCount",
+					backgroundSubagentCount: 0,
+					turnId: null,
+				},
+			},
+		]);
+		expect(h.abandoned).toEqual(h.publications);
 		expect(h.deliveries).toHaveLength(0);
 		await h.dispose();
 	});
