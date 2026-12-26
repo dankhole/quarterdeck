@@ -161,6 +161,7 @@ test("real hosted build is deterministic and never overwrites an existing operat
 	const root = await scratch(t, join(process.cwd(), ".companion-policy-test-"));
 	await cp("scripts/build-hosted-companion.mjs", join(root, "scripts/build-hosted-companion.mjs"));
 	await cp("src/companion", join(root, "src/companion"), { recursive: true });
+	await cp("src/core/task-card-colors.ts", join(root, "src/core/task-card-colors.ts"));
 	const data = JSON.parse(await buildPhoneTwice(root, identity, fixtureOrigins, true));
 	assert.equal(data.relayOrigin, fixtureOrigins.relayOrigin);
 	await mkdir(join(root, "hosted-companion", "dist"));
