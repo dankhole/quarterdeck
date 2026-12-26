@@ -90,17 +90,11 @@ export function EditTaskTitleAction({ onClick }: { onClick: () => void }): React
 	);
 }
 
-export function PinTaskAction({
-	inTrash = false,
-	onClick,
-}: {
-	inTrash?: boolean;
-	onClick: () => void;
-}): React.ReactElement {
+export function PinTaskAction({ onClick }: { onClick: () => void }): React.ReactElement {
 	return (
 		<TaskAction
-			label={inTrash ? "Pin task in trash" : "Pin task to top"}
-			tooltip={inTrash ? "Keep in Trash" : "Pin to top"}
+			label="Pin task"
+			tooltip="Pin to prevent permanent deletion"
 			icon={<Pin size={14} aria-hidden="true" />}
 			className="kb-task-pin-action text-card-icon!"
 			onClick={onClick}
@@ -229,9 +223,7 @@ export function BoardCardActions({
 				/>
 			)}
 			{(!compact || classicSidebar) && !isEditingTitle && !isTrash && <BoardTaskLinksMenu card={card} />}
-			{!isEditingTitle && !pinned && onTogglePin && (
-				<PinTaskAction inTrash={isTrash} onClick={() => onTogglePin(id)} />
-			)}
+			{!isEditingTitle && !pinned && onTogglePin && <PinTaskAction onClick={() => onTogglePin(id)} />}
 			{!isEditingTitle && richTray && pinned && onTogglePin && (
 				<TaskAction
 					label="Unpin task"

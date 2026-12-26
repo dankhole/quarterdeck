@@ -9,7 +9,7 @@ import { useCardListDisplay } from "@/theme/card-list-display";
 import { useClassicStyle } from "@/theme/classic-style";
 import type { TaskStatusVisual } from "@/utils/task-status-presentation";
 
-function TaskCardPin({ inTrash, onUnpin }: { inTrash?: boolean; onUnpin?: () => void }): React.ReactElement {
+function TaskCardPin({ onUnpin }: { onUnpin?: () => void }): React.ReactElement {
 	if (onUnpin) {
 		return (
 			<Tooltip content="Unpin">
@@ -46,8 +46,8 @@ function TaskCardPin({ inTrash, onUnpin }: { inTrash?: boolean; onUnpin?: () => 
 	return (
 		<span
 			role="img"
-			aria-label={inTrash ? "Pinned in Trash" : "Pinned to top"}
-			title={inTrash ? "Pinned in Trash" : "Pinned"}
+			aria-label="Pinned"
+			title="Protected from permanent deletion"
 			className="inline-flex shrink-0 text-card-icon"
 		>
 			<Pin size={14} fill="currentColor" aria-hidden="true" />
@@ -199,7 +199,7 @@ export function TaskCardIndicators({
 				<span className="kb-task-card-status-stack" data-task-card-status-stack>
 					{pinned && (
 						<span className={INDICATOR_SLOT} data-task-card-indicator="pin">
-							<TaskCardPin inTrash={inTrash} />
+							<TaskCardPin />
 						</span>
 					)}
 					{statusSlot}
@@ -210,7 +210,7 @@ export function TaskCardIndicators({
 					{!stacked && dirtySlot}
 					{pinned && (
 						<span className={INDICATOR_SLOT} data-task-card-indicator="pin">
-							<TaskCardPin inTrash={inTrash} onUnpin={onUnpin} />
+							<TaskCardPin onUnpin={onUnpin} />
 						</span>
 					)}
 					{stacked ? (

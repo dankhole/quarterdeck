@@ -269,7 +269,7 @@ export async function exerciseDesktopProductCoverage(page: Page, driver: Desktop
 	await sideCard.and(page.locator('[data-selected="true"]')).waitFor({ state: "visible" });
 	await driver.inspect("task-action-layout-ready");
 	const rail = sideCard.locator("[data-board-card-footer] .kb-board-card-action-reveal");
-	const pin = rail.getByRole("button", { name: "Pin task to top", exact: true });
+	const pin = rail.getByRole("button", { name: "Pin task", exact: true });
 	const checkOpacity = (opacity: string, state: string) =>
 		waitFor(
 			() =>

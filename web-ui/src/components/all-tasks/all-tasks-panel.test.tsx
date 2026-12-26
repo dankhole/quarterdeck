@@ -449,7 +449,7 @@ describe("AllTasksPanel", () => {
 			render();
 			const local = findButton(container, "Review checkout").closest("li")!;
 			const remote = findButton(container, "Answer question").closest("li")!;
-			expect(local.querySelector('[aria-label="Pin task to top"]')).toBeNull();
+			expect(local.querySelector('[aria-label="Pin task"]')).toBeNull();
 			expect(remote.querySelector('[data-task-card-indicator="pin"]')).toBeNull();
 			act(() => local.querySelector<HTMLButtonElement>('[aria-label="Unpin task"]')!.click());
 			act(() => local.querySelector<HTMLButtonElement>('[aria-label="Move task to trash"]')!.click());
@@ -479,12 +479,12 @@ describe("AllTasksPanel", () => {
 		render();
 		const row = findButton(container, "Answer question").closest("li")!;
 		const trash = row.querySelector<HTMLButtonElement>('[aria-label="Move task to trash"]')!;
-		await act(async () => row.querySelector<HTMLButtonElement>('[aria-label="Pin task to top"]')!.click());
+		await act(async () => row.querySelector<HTMLButtonElement>('[aria-label="Pin task"]')!.click());
 		expect(actions.fetchProjectState).toHaveBeenCalledWith(otherProjectId);
 		expect(actions.applyProjectBoardCommands).toHaveBeenCalledExactlyOnceWith(otherProjectId, {
 			commandId: expect.any(String),
 			expectedRevision: 27,
-			commands: [{ kind: "patch_task", taskId: card.id, pinned: true, updatedAt: expect.any(Number) }],
+			commands: [{ kind: "patch_task", taskId: card.id, pinned: true, updatedAt: card.updatedAt }],
 		});
 		await act(async () => trash.click());
 		const dialog = document.querySelector<HTMLElement>('[role="alertdialog"]')!;
@@ -532,10 +532,10 @@ describe("AllTasksPanel", () => {
 		render();
 		for (const title of ["Offline task", "Review checkout"]) {
 			const row = findButton(container, title).closest("li")!;
-			expect(row.querySelector('[aria-label="Pin task to top"], [aria-label="Move task to trash"]')).toBeNull();
+			expect(row.querySelector('[aria-label="Pin task"], [aria-label="Move task to trash"]')).toBeNull();
 		}
 		const remote = findButton(container, "Answer question").closest("li")!;
-		for (const label of ["Pin task to top", "Move task to trash"]) {
+		for (const label of ["Pin task", "Move task to trash"]) {
 			await act(async () => remote.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click());
 		}
 		expect(actions.notifyError).toHaveBeenCalledTimes(2);

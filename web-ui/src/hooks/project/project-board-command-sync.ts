@@ -70,8 +70,7 @@ function hasEditableTaskChange(before: BoardCard, after: BoardCard): boolean {
 		before.prompt !== after.prompt ||
 		!areRuntimeTaskImagesEqual(before.images, after.images) ||
 		before.baseRef !== after.baseRef ||
-		before.useWorktree !== after.useWorktree ||
-		Boolean(before.pinned) !== Boolean(after.pinned)
+		before.useWorktree !== after.useWorktree
 	);
 }
 
@@ -157,6 +156,7 @@ export function deriveProjectBoardCommands(before: BoardData, after: BoardData):
 		if (!previousLocation) {
 			continue;
 		}
+		const pinChanged = Boolean(previousLocation.card.pinned) !== Boolean(nextLocation.card.pinned);
 		if (hasEditableTaskChange(previousLocation.card, nextLocation.card)) {
 			commands.push({
 				kind: "update_task",
@@ -168,7 +168,14 @@ export function deriveProjectBoardCommands(before: BoardData, after: BoardData):
 				images: nextLocation.card.images ?? [],
 				baseRef: nextLocation.card.baseRef,
 				useWorktree: nextLocation.card.useWorktree,
-				pinned: nextLocation.card.pinned ?? false,
+				...(pinChanged ? { pinned: Boolean(nextLocation.card.pinned) } : {}),
+				updatedAt: nextLocation.card.updatedAt,
+			});
+		} else if (pinChanged) {
+			commands.push({
+				kind: "patch_task",
+				taskId,
+				pinned: Boolean(nextLocation.card.pinned),
 				updatedAt: nextLocation.card.updatedAt,
 			});
 		}

@@ -85,10 +85,6 @@ export interface AllTasksProjection {
 	nextWaitingEntry: AllTasksSessionEntry | null;
 }
 
-function comparePinnedFirst(a: AllTasksEntry, b: AllTasksEntry): number {
-	return Number(b.pinned === true) - Number(a.pinned === true);
-}
-
 function compareIdentity(a: AllTasksEntry, b: AllTasksEntry): number {
 	return a.projectName.localeCompare(b.projectName) || a.title.localeCompare(b.title) || a.key.localeCompare(b.key);
 }
@@ -212,14 +208,10 @@ export function projectAllTasks({
 
 	// Next Waiting Agent serves the oldest outstanding request, regardless of display order.
 	waitingEntries.sort((a, b) => a.waitingSince - b.waitingSince || compareIdentity(a, b));
-	columns.in_progress.sort(
-		(a, b) => comparePinnedFirst(a, b) || b.taskCreatedAt - a.taskCreatedAt || compareIdentity(a, b),
-	);
+	columns.in_progress.sort((a, b) => b.taskCreatedAt - a.taskCreatedAt || compareIdentity(a, b));
 	columns.review.sort(
 		(a, b) =>
-			comparePinnedFirst(a, b) ||
 			TASK_STATUS_ATTENTION_ORDER[a.visual] - TASK_STATUS_ATTENTION_ORDER[b.visual] ||
-			Number(b.unread) - Number(a.unread) ||
 			b.waitingSince - a.waitingSince ||
 			compareIdentity(a, b),
 	);

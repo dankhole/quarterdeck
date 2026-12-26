@@ -519,11 +519,11 @@ describe("BoardCard", () => {
 			expect(getComputedStyle(footer).blockSize).toBe("28px");
 			const rail = footer.querySelector(".kb-board-card-action-reveal")!;
 			expect(getComputedStyle(rail).marginBlock).toBe("-2px");
-			expect(rail.querySelector('[aria-label="Pin task to top"]')?.classList.contains("size-6!")).toBe(true);
+			expect(rail.querySelector('[aria-label="Pin task"]')?.classList.contains("size-6!")).toBe(true);
 		} finally {
 			style.remove();
 		}
-		expect(footer.querySelector('[data-board-card-action-rail] button[aria-label="Pin task to top"]')).not.toBeNull();
+		expect(footer.querySelector('[data-board-card-action-rail] button[aria-label="Pin task"]')).not.toBeNull();
 		expect(footer.textContent).not.toContain("Reply");
 		await act(async () => {
 			footer.click();
@@ -585,7 +585,7 @@ describe("BoardCard", () => {
 		await render("trash");
 		expect(container.querySelector('[data-attention="failed"], [data-task-card-indicator="status"]')).toBeNull();
 		expect(container.querySelector('[aria-label="Restore task from trash"]')).not.toBeNull();
-		expect(container.querySelector('[aria-label="Pinned in Trash"]')).not.toBeNull();
+		expect(container.querySelector('[aria-label="Pinned"]')).not.toBeNull();
 		await render("review");
 		expect(container.querySelector('[data-attention="failed"]')).not.toBeNull();
 	});
@@ -609,7 +609,7 @@ describe("BoardCard", () => {
 			});
 			expect(Boolean(container.querySelector('button[aria-label="Delete task permanently"]'))).toBe(!pinned);
 			const pin = container.querySelector<HTMLButtonElement>(
-				`button[aria-label="${pinned ? "Unpin task" : "Pin task in trash"}"]`,
+				`button[aria-label="${pinned ? "Unpin task" : "Pin task"}"]`,
 			);
 			expect(pin).toBeInstanceOf(HTMLButtonElement);
 			const controls = container.querySelector("[data-board-card-footer] > .ml-auto");
@@ -864,12 +864,7 @@ describe("BoardCard", () => {
 		const rail = container.querySelector("[data-board-card-footer] [data-board-card-action-rail]")!;
 		expect(rail.closest("[data-board-card-header], button")).toBeNull();
 		const labels = Array.from(rail.querySelectorAll("button"), (action) => action.getAttribute("aria-label"));
-		expect(labels).toEqual([
-			"Edit title",
-			"Pin task to top",
-			"Force restart agent session",
-			"Force move task to trash",
-		]);
+		expect(labels).toEqual(["Edit title", "Pin task", "Force restart agent session", "Force move task to trash"]);
 		for (const label of labels) {
 			const action = rail.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
 			expect(action.tabIndex).toBe(0);

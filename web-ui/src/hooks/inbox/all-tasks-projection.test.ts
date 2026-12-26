@@ -256,15 +256,19 @@ describe("Activity projection", () => {
 		expect(project([review("exit", { reviewReason: "exit", exitCode: 1 })]).hasUrgent).toBe(false);
 	});
 
-	it("sorts unread and viewed results separately, newest activity first across projects", () => {
+	it("keeps reviews in event order across projects when marked seen", () => {
 		const reply = (id: string, capturedAt: number) =>
 			review(id, { completedResponses: [{ text: "Ready", sessionIndex: 1, capturedAt }] });
-		const result = project([], {
+		const input = {
 			projects: [...projects, { id: "b", name: "Beta" }],
 			notificationProjects: {
 				a: bucket([reply("new-seen", 90), reply("old-unread", 10)]),
 				b: bucket([reply("old-seen", 60), reply("new-unread", 40)]),
 			},
+		};
+		const before = project([], input);
+		const result = project([], {
+			...input,
 			seenReviews: {
 				[createProjectTaskNotificationKey("a", "new-seen")]: { taskCreatedAt: 1, marker: "hook::1:90", seenAt: 91 },
 				[createProjectTaskNotificationKey("b", "old-seen")]: {
@@ -274,15 +278,19 @@ describe("Activity projection", () => {
 				},
 			},
 		});
-		expect(result.columns.review.map((entry) => entry.taskId)).toEqual([
-			"new-unread",
-			"old-unread",
-			"new-seen",
-			"old-seen",
-		]);
+		expect(before.unreadReviewCount).toBe(4);
+		expect(result.unreadReviewCount).toBe(2);
+		for (const projection of [before, result]) {
+			expect(projection.columns.review.map((entry) => entry.taskId)).toEqual([
+				"new-seen",
+				"old-seen",
+				"new-unread",
+				"old-unread",
+			]);
+		}
 	});
 
-	it("puts pinned Review cards first without changing waiting shortcuts or Seen marks", () => {
+	it("shows pins without changing Review priority, waiting shortcuts or seen marks", () => {
 		const notificationProjects = {
 			a: bucket([waiting("oldest-wait", 10), review("unseen", { lastHookAt: 15 })], {
 				"oldest-wait": { pinned: false },
@@ -301,8 +309,8 @@ describe("Activity projection", () => {
 		});
 		expect(result.columns.review.map(({ taskId, pinned, unread }) => [taskId, pinned, unread])).toEqual([
 			["newer-wait", true, false],
-			["seen", true, false],
 			["oldest-wait", false, false],
+			["seen", true, false],
 			["unseen", undefined, true],
 		]);
 		expect(result.waitingEntries.map(({ taskId }) => taskId)).toEqual(["oldest-wait", "newer-wait"]);
@@ -311,7 +319,7 @@ describe("Activity projection", () => {
 		expect(result.attentionCount).toBe(3);
 	});
 
-	it("orders In progress by newest creation within each pin group", () => {
+	it("orders In progress by newest creation regardless of pins", () => {
 		const task = (id: string, createdAt: number) => review(id, { taskCreatedAt: createdAt, state: "idle" });
 		const notificationProjects = {
 			a: bucket(
@@ -326,8 +334,8 @@ describe("Activity projection", () => {
 		};
 		expect(project([], { notificationProjects }).columns.in_progress.map(({ taskId }) => taskId)).toEqual([
 			"pinned-later",
-			"pinned-first",
 			"unpinned-later",
+			"pinned-first",
 			"unpinned-first",
 		]);
 	});

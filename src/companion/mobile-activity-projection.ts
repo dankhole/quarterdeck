@@ -81,7 +81,6 @@ export function projectMobileActivity(
 			y = b.task;
 		return (
 			(x.columnId === "in_progress" ? 0 : 1) - (y.columnId === "in_progress" ? 0 : 1) ||
-			Number(y.pinned === true) - Number(x.pinned === true) ||
 			(x.columnId === "review"
 				? a.priority - b.priority || b.eventAt - a.eventAt
 				: y.taskCreatedAt - x.taskCreatedAt) ||

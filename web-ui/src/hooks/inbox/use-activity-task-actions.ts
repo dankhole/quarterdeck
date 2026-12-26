@@ -99,7 +99,7 @@ export function useActivityTaskActions() {
 			await applyProjectBoardCommands(projectId, {
 				commandId: createRandomId("activity-pin"),
 				expectedRevision: revision,
-				commands: [{ kind: "patch_task", taskId, pinned, updatedAt: Date.now() }],
+				commands: [{ kind: "patch_task", taskId, pinned, updatedAt: card.updatedAt }],
 			});
 		} catch {
 			notifyError(

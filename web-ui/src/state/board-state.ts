@@ -325,12 +325,7 @@ export function toggleTaskPinned(board: BoardData, taskId: string): { board: Boa
 	if (!selection) {
 		return { board, toggled: false };
 	}
-	const updated = runtimeTaskState.updateTask(
-		board,
-		taskId,
-		createRuntimeTaskUpdateInput(selection.card, {
-			pinned: !selection.card.pinned,
-		}),
-	);
+	const { pinned, updatedAt } = selection.card;
+	const updated = runtimeTaskState.patchTask(board, taskId, { pinned: !pinned }, updatedAt);
 	return { board: updated.board, toggled: updated.updated };
 }

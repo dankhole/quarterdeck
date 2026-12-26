@@ -226,6 +226,7 @@ describe("mobile runtime domain", () => {
 		f.state.board.columns[1]?.cards.push(card("trashed", 40));
 		otherState.board.columns[0]?.cards.push({
 			...card("shared", 10),
+			pinned: true,
 			baseRef: "origin/main",
 			workingDirectory: f.project.repoPath,
 		});
@@ -258,7 +259,7 @@ describe("mobile runtime domain", () => {
 		]);
 		expect(response.tasks[0]).toMatchObject({ branch: "feature/first", shared: true });
 		expect(response.tasks[0]).not.toHaveProperty("baseRef");
-		expect(response.tasks[1]).toHaveProperty("baseRef", "origin/main");
+		expect(response.tasks[1]).toMatchObject({ baseRef: "origin/main", pinned: true });
 		expect(response.tasks[1]).not.toHaveProperty("branch");
 		expect(response.tasks[1]).not.toHaveProperty("shared");
 		expect(response.tasks[0]?.projectToken).not.toBe(response.tasks[1]?.projectToken);

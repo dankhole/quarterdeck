@@ -9,7 +9,7 @@ function task(id: string, overrides: Partial<BoardCard> = {}): BoardCard {
 }
 
 describe("sortColumnCards", () => {
-	it("keeps pinned Review cards ahead, preserving manual order within each group", () => {
+	it("preserves manual Review order regardless of pins or timestamps", () => {
 		const cards = [
 			task("draft", { updatedAt: 100 }),
 			task("completed"),
@@ -17,13 +17,12 @@ describe("sortColumnCards", () => {
 			task("completed-pinned", { pinned: true, updatedAt: 400 }),
 			task("later", { updatedAt: 200 }),
 		];
-		expect(sortColumnCards(cards, "review").map((card) => card.id)).toEqual([
-			"draft-pinned",
-			"completed-pinned",
-			"draft",
-			"completed",
-			"later",
-		]);
-		expect(cards[0]?.id).toBe("draft");
+		expect(sortColumnCards(cards, "review")).toEqual(cards);
+	});
+
+	it.each(["in_progress", "trash"] as const)("orders %s by recency regardless of pins", (column) => {
+		const older = task("older", { pinned: true });
+		const newer = task("newer", { updatedAt: 2 });
+		expect(sortColumnCards([older, newer], column)).toEqual([newer, older]);
 	});
 });

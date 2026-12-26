@@ -250,7 +250,7 @@ describe("project board command sync", () => {
 		);
 
 		expect(envelope.commands).toEqual([
-			expect.objectContaining({ kind: "update_task", taskId: created.task.id, pinned: false }),
+			{ kind: "patch_task", taskId: created.task.id, pinned: false, updatedAt: created.task.updatedAt },
 		]);
 		expect(applyProjectBoardCommands(pinned.board, envelope.commands).board).toEqual(unpinned.board);
 		expect(applyPendingProjectBoardCommands(pinned.board, [commands])).toEqual(unpinned.board);
