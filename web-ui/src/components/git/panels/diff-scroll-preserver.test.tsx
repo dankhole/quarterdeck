@@ -69,6 +69,7 @@ describe("live DiffViewerPanel scroll preservation", () => {
 	let previousActEnvironment: boolean | undefined;
 	const comments = new Map<string, DiffLineComment>();
 	const onSelectedPathChange = vi.fn();
+	const onVisiblePathsChange = vi.fn();
 	const onCommentsChange = vi.fn();
 	let mode: DiffViewMode;
 	let pinnedHeaders: boolean;
@@ -123,6 +124,7 @@ describe("live DiffViewerPanel scroll preservation", () => {
 						}}
 						selectedPath={selectedPath}
 						onSelectedPathChange={onSelectedPathChange}
+						onVisiblePathsChange={onVisiblePathsChange}
 						comments={comments}
 						onCommentsChange={onCommentsChange}
 						viewMode={mode}
@@ -212,6 +214,56 @@ describe("live DiffViewerPanel scroll preservation", () => {
 			expect(viewport().scrollTop).toBe(previousScroll + 2 * ROW_HEIGHT);
 		},
 	);
+
+	it("bounds combined section and row geometry reads for a real viewer scroll event", async () => {
+		const files = Array.from({ length: 256 }, (_, index) => ({
+			...file(`file-${String(index).padStart(3, "0")}.ts`, []),
+			oldText: null,
+			newText: null,
+		}));
+		const target = file("file-220.ts", lines(320));
+		await render(files.map((entry) => (entry.path === target.path ? target : entry)));
+		await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+		const scroller = viewport();
+		const scrollTop = relativeTop(row(target.path, 250)) + 7;
+		const geometry = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
+		geometry.mockClear();
+		onSelectedPathChange.mockClear();
+		onVisiblePathsChange.mockClear();
+		await act(async () => {
+			scroller.scrollTop = scrollTop;
+			scroller.dispatchEvent(new Event("scroll"));
+			await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+		});
+
+		expect(onSelectedPathChange).toHaveBeenCalledExactlyOnceWith(target.path);
+		expect(onVisiblePathsChange).toHaveBeenCalledExactlyOnceWith([target.path]);
+		const measured = geometry.mock.contexts as HTMLElement[];
+		expect(measured.filter((element) => element.hasAttribute("data-diff-path")).length).toBeLessThan(32);
+		expect(measured.filter((element) => element.hasAttribute("data-diff-line")).length).toBeLessThan(14);
+		expect(measured.filter((element) => element.hasAttribute("data-diff-scroll-container"))).toHaveLength(2);
+	});
+
+	it("anchors initial navigation before a child layout change can precede the native scroll event", async () => {
+		mode = "resulting";
+		await render([file("a.ts", lines(12), lines(12, "old")), file("b.ts", lines(20))], "b.ts");
+		expect(relativeTop(section("b.ts"))).toBe(12);
+		// jsdom doesn't emit scroll for scrollTop writes. Grow a preceding file
+		// while the preserver still hasn't received the browser's scroll event.
+		const toggle = section("a.ts").querySelector<HTMLButtonElement>('button[aria-label^="Show modification"]')!;
+		await act(async () => toggle.click());
+		expect(relativeTop(section("b.ts"))).toBe(12);
+	});
+
+	it("navigates once when an initially selected file arrives and retains later reading progress", async () => {
+		await render([], "b.ts");
+		const files = [file("a.ts", lines(12)), file("b.ts", lines(20))];
+		await render(files, "b.ts");
+		expect(relativeTop(section("b.ts"))).toBe(12);
+		await scrollTo(row("b.ts", 9), -6);
+		await render([...files], "b.ts");
+		expect(relativeTop(row("b.ts", 9))).toBe(-6);
+	});
 
 	it("restores the line within the selected file after leaving and returning to the review", async () => {
 		const files = [file("a.ts", lines(12)), file("b.ts", lines(20))];

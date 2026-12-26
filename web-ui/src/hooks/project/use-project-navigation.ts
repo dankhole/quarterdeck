@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { notifyError, showAppToast } from "@/components/app-toaster";
 import type { TaskNavigationAction } from "@/hooks/app/task-navigation";
+import { isNavigationScopeSettled } from "@/hooks/app/use-navigation-preload";
 import {
 	guardFileEditorScopes,
 	reconcileFileEditorProjects,
@@ -18,7 +19,11 @@ import type {
 	RuntimeProjectSummary,
 	RuntimeStateStreamTaskReadyForReviewMessage,
 } from "@/runtime/types";
-import type { TaskBaseRefUpdate, TaskTitleUpdate } from "@/runtime/use-runtime-state-stream";
+import type {
+	TaskBaseRefUpdate,
+	TaskTitleUpdate,
+	UseRuntimeStateStreamResult,
+} from "@/runtime/use-runtime-state-stream";
 import { useRuntimeStateStream } from "@/runtime/use-runtime-state-stream";
 import { parseProjectIdFromPathname } from "@/utils/app-utils";
 import { useLoadingGuard, useWindowEvent } from "@/utils/react-use";
@@ -62,6 +67,7 @@ export interface UseProjectNavigationResult {
 	hasReceivedSnapshot: boolean;
 	isRuntimeReady: boolean;
 	hasLiveProjectState: boolean;
+	destinationRefresh: UseRuntimeStateStreamResult["destinationRefresh"];
 	hasNoProjects: boolean;
 	isProjectSwitching: boolean;
 	/** Only actual project navigation, not the initial URL's resolution. */
@@ -69,7 +75,7 @@ export interface UseProjectNavigationResult {
 	handleSelectProject: (projectId: string) => void;
 	loadTaskDestinationProject: (request: TaskNavigationAction, projectId: string) => void;
 	returnFromTaskDestinationProject: (request: TaskNavigationAction, sourceProjectId: string | null) => void;
-	handlePreloadProject: (projectId: string) => void;
+	handlePreloadProject: ((projectId: string) => void) | undefined;
 	handleAddProject: (groupId?: string) => Promise<void>;
 	handleOpenProjectByPath: (path: string, canNavigate: () => boolean) => Promise<void>;
 	handleConfirmManualProjectPath: (path: string) => Promise<void>;
@@ -117,7 +123,10 @@ export function useProjectNavigation({
 		hasReceivedSnapshot,
 		isRuntimeReady,
 		hasLiveProjectState,
-	} = useRuntimeStateStream(requestedProjectId);
+		destinationRefresh,
+	} = useRuntimeStateStream(requestedProjectId, {
+		taskDestination: projectSwitch?.kind === "task-destination" && projectSwitch.projectId === requestedProjectId,
+	});
 
 	useEffect(() => {
 		if (hasReceivedSnapshot) reconcileFileEditorProjects(projects);
@@ -192,15 +201,17 @@ export function useProjectNavigation({
 		[projectSwitch, projects, requestedProjectId, startProjectSwitch],
 	);
 
-	const handlePreloadProject = useCallback(
+	const preloadProject = useCallback(
 		(projectId: string) => {
-			if (!projectId || projectId === currentProjectId) {
-				return;
-			}
+			if (!projectId || projectId === currentProjectId || projectId === removingProjectId) return;
 			preloadProjectState(projectId);
 		},
-		[currentProjectId],
+		[currentProjectId, removingProjectId],
 	);
+	// A missing callback also cancels a dwell already pending on a Projects row.
+	const handlePreloadProject = isNavigationScopeSettled({ isRuntimeDisconnected, isProjectSwitching })
+		? preloadProject
+		: undefined;
 
 	const addProjectByPath = useCallback(
 		async (path: string, initializeGit = false, folderOnly?: boolean, canNavigate?: () => boolean) => {
@@ -437,6 +448,7 @@ export function useProjectNavigation({
 		hasReceivedSnapshot,
 		isRuntimeReady,
 		hasLiveProjectState,
+		destinationRefresh,
 		hasNoProjects,
 		isProjectSwitching,
 		projectSwitch,

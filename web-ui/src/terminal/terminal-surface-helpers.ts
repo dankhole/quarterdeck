@@ -12,7 +12,7 @@ interface TerminalSurfaceLogger {
 
 export interface TerminalSurfaceProvider {
 	getPoolSlots: () => readonly TerminalSlot[];
-	getPooledSlotForTask: (taskId: string) => TerminalSlot | null;
+	getPooledSlotForTask: (taskId: string, projectId: string) => TerminalSlot | null;
 	log: TerminalSurfaceLogger;
 }
 
@@ -65,7 +65,7 @@ export function writeToTerminalBuffer(
 	taskId: string,
 	text: string,
 ): void {
-	const poolSlot = provider.getPooledSlotForTask(taskId);
+	const poolSlot = provider.getPooledSlotForTask(taskId, projectId);
 	if (poolSlot) {
 		poolSlot.writeText(text);
 		return;
@@ -84,7 +84,7 @@ export function isTerminalSessionRunning(
 	projectId: string,
 	taskId: string,
 ): boolean {
-	const poolSlot = provider.getPooledSlotForTask(taskId);
+	const poolSlot = provider.getPooledSlotForTask(taskId, projectId);
 	if (poolSlot) {
 		return poolSlot.sessionState === "running";
 	}

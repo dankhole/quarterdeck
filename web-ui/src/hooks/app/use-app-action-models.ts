@@ -2,16 +2,20 @@ import { useCallback, useMemo } from "react";
 import { useTitleActions } from "@/hooks/board";
 import type { BoardContextValue } from "@/providers/board-provider";
 import type { InteractionsContextValue } from "@/providers/interactions-provider";
-import type { ProjectNavigationContextValue, ProjectNotificationContextValue } from "@/providers/project-provider";
+import {
+	type ProjectNavigationContextValue,
+	type ProjectNotificationContextValue,
+	useProjectSyncContext,
+} from "@/providers/project-provider";
 import type { ProjectRuntimeContextValue } from "@/providers/project-runtime-provider";
 import type { SurfaceNavigationContextValue } from "@/providers/surface-navigation-provider";
 import type { MainViewId } from "@/resize/use-card-detail-layout";
 import { toggleTaskPinned } from "@/state/board-state";
-import type { ReactiveCardState, StableCardActions } from "@/state/card-actions-context";
+import type { ReactiveCardState, StableCardActions, TaskCardScope } from "@/state/card-actions-context";
 import { getTerminalController } from "@/terminal/terminal-controller-registry";
-import { getTerminalPrewarmPolicy } from "@/terminal/terminal-prewarm-policy";
 import { createIdleTaskSession } from "@/utils/app-utils";
 import type { TaskNavigationStore } from "./task-navigation-store";
+import { isNavigationScopeSettled } from "./use-navigation-preload";
 
 interface UseAppActionModelsInput {
 	taskNavigation: TaskNavigationStore;
@@ -46,23 +50,18 @@ export function useAppActionModels({
 }: UseAppActionModelsInput): UseAppActionModelsResult {
 	const isProjectUnavailable = projectNavigation.currentProjectAvailability?.status === "unavailable";
 	const currentProjectId = projectNavigation.currentProjectId;
-	const terminalPrewarmPolicy = getTerminalPrewarmPolicy();
-	const handleTerminalWarmup = useCallback(
-		(taskId: string) => {
-			if (!isProjectUnavailable && projectNavigation.currentProjectId) {
-				terminalPrewarmPolicy.requestTaskHoverPrewarm(taskId, projectNavigation.currentProjectId);
-			}
-		},
-		[isProjectUnavailable, projectNavigation.currentProjectId, terminalPrewarmPolicy],
-	);
-
-	const handleTerminalCancelWarmup = useCallback(
-		(taskId: string) => {
-			if (projectNavigation.currentProjectId) {
-				terminalPrewarmPolicy.cancelTaskHoverPrewarm(taskId);
-			}
-		},
-		[projectNavigation.currentProjectId, terminalPrewarmPolicy],
+	const { authoritativeBoardProjectId } = useProjectSyncContext();
+	const { removingProjectId } = projectNavigation;
+	const navigationSettled = isNavigationScopeSettled(projectNavigation);
+	const canUseCurrentBoard =
+		navigationSettled &&
+		currentProjectId !== null &&
+		currentProjectId === authoritativeBoardProjectId &&
+		currentProjectId !== removingProjectId &&
+		!isProjectUnavailable;
+	const taskCardScope = useMemo<TaskCardScope>(
+		() => ({ currentProjectId, canUseCurrentBoard, canPrepareRenderer: navigationSettled, removingProjectId }),
+		[currentProjectId, canUseCurrentBoard, navigationSettled, removingProjectId],
 	);
 
 	const { handleRegenerateTitleTask, handleUpdateTaskTitle } = useTitleActions({
@@ -87,29 +86,30 @@ export function useAppActionModels({
 	const opensTasks = navigation.mainView === "board";
 	const handleOpenTaskTerminal = useCallback(
 		(taskId: string) => {
-			if (isProjectUnavailable) return;
+			if (!canUseCurrentBoard) return;
 			navigation.closeGitHistory();
 			navigation.setMainView("terminal", { showTasks: opensTasks });
 			// New viewers focus on attachment. A reselected chat already has a mounted viewer.
 			if (currentProjectId)
 				requestAnimationFrame(() => getTerminalController(taskId, { projectId: currentProjectId })?.focus?.());
 		},
-		[currentProjectId, isProjectUnavailable, navigation.closeGitHistory, navigation.setMainView, opensTasks],
+		[canUseCurrentBoard, currentProjectId, navigation.closeGitHistory, navigation.setMainView, opensTasks],
 	);
 
 	const handleCardSelectWithFocus = useCallback(
 		(taskId: string) => {
+			if (!canUseCurrentBoard) return;
 			taskNavigation.cancel();
-			if (isProjectUnavailable) return;
 			interactions.handleCardSelect(taskId);
 			// A new selection auto-couples in the layout hook; reselecting the same task does not.
 			if (opensTasks && board.selectedTaskId === taskId) handleOpenTaskTerminal(taskId);
-			else if (opensTasks || navigation.mainView === "terminal") {
-				requestAnimationFrame(() => getTerminalController(taskId)?.focus?.());
+			else if (currentProjectId && (opensTasks || navigation.mainView === "terminal")) {
+				requestAnimationFrame(() => getTerminalController(taskId, { projectId: currentProjectId })?.focus?.());
 			}
 		},
 		[
-			isProjectUnavailable,
+			canUseCurrentBoard,
+			currentProjectId,
 			navigation.mainView,
 			interactions.handleCardSelect,
 			handleOpenTaskTerminal,
@@ -121,18 +121,18 @@ export function useAppActionModels({
 
 	const handleCardDoubleClick = useCallback(
 		(taskId: string) => {
+			if (!canUseCurrentBoard) return;
 			taskNavigation.cancel();
-			if (isProjectUnavailable) return;
 			interactions.handleCardSelect(taskId);
 			handleOpenTaskTerminal(taskId);
 		},
-		[isProjectUnavailable, interactions.handleCardSelect, handleOpenTaskTerminal, taskNavigation],
+		[canUseCurrentBoard, interactions.handleCardSelect, handleOpenTaskTerminal, taskNavigation],
 	);
 
 	const stableCardActions = useMemo<StableCardActions>(
 		() =>
-			isProjectUnavailable
-				? {}
+			!canUseCurrentBoard
+				? { taskCardScope }
 				: {
 						onStartTask: interactions.handleStartTask,
 						onRestartSessionTask: interactions.handleRestartTaskSession,
@@ -142,14 +142,12 @@ export function useAppActionModels({
 						onRegenerateTitleTask: handleRegenerateTitleTask,
 						onUpdateTaskTitle: handleUpdateTaskTitle,
 						onTogglePinTask: handleToggleTaskPinned,
-						onTerminalWarmup: handleTerminalWarmup,
-						onTerminalCancelWarmup: handleTerminalCancelWarmup,
+						taskCardScope,
 					},
 		[
-			isProjectUnavailable,
+			canUseCurrentBoard,
+			taskCardScope,
 			handleRegenerateTitleTask,
-			handleTerminalCancelWarmup,
-			handleTerminalWarmup,
 			handleToggleTaskPinned,
 			handleUpdateTaskTitle,
 			interactions.handleHardDeleteTrashTask,

@@ -104,7 +104,8 @@ export class TerminalAttachmentController {
 			notifyOutputText: (text) => this.session.publishOutputText(text),
 			reportGeometry: reportTerminalGeometry,
 			sendControlMessage: (msg) => this.session.sendControl(msg),
-			sendIoData: (data) => this.session.sendIo(data),
+			sendIoData: (data) => this.visibleContainer !== null && this.session.sendIo(data),
+			canAccessClipboard: () => this.visibleContainer !== null,
 		});
 	}
 
@@ -134,6 +135,8 @@ export class TerminalAttachmentController {
 			onExit: (code) => {
 				this.handleSessionExit(code);
 			},
+			onSocketPairReplaced: (reason) =>
+				this.viewport.resetBuffer({ preserveContent: reason === "socket_pair_disconnected" }),
 			ensureVisible: () => this.viewport.ensureVisible(),
 			revealTerminal: () => this.viewport.revealAfterLayout(),
 			invalidateResize: () => this.viewport.invalidateResize(),
@@ -152,7 +155,9 @@ export class TerminalAttachmentController {
 		const previousState = previousSummary?.state;
 		const sessionInstanceChanged =
 			previousSummary !== null &&
-			(summary.startedAt !== previousSummary.startedAt || summary.pid !== previousSummary.pid);
+			(summary.startedAt !== previousSummary.startedAt ||
+				summary.pid !== previousSummary.pid ||
+				summary.sessionInstanceId !== previousSummary.sessionInstanceId);
 
 		if (
 			(this.visibleContainer ?? this.stageContainer) &&
@@ -207,23 +212,24 @@ export class TerminalAttachmentController {
 		this.session.connectToTask(taskId, projectId, taskCreatedAt);
 	}
 
+	reconnectAfterRelocation(): void {
+		this.session.reconnect("project_relocated");
+	}
+
 	async disconnectFromTask(): Promise<void> {
 		const previousTaskId = this.session.disconnectFromTask();
 		if (!previousTaskId) {
 			return;
 		}
-		clearTerminalGeometry(previousTaskId);
+		if (this.visibleContainer) clearTerminalGeometry(previousTaskId);
 		this.showTimestamp = null;
 		this.viewport.hide();
+		this.viewport.park();
 		// Queue the reset before returning control to the pool. A slot can be
 		// rebound synchronously while old writes are still draining; the reset
 		// must separate those writes from the new task's output in either case.
 		this.viewport.resetBuffer();
 		await this.viewport.drainWrites();
-	}
-
-	onceConnectionReady(callback: () => void): void {
-		this.session.onceConnectionReady(callback);
 	}
 
 	subscribe(subscriber: PersistentTerminalSubscriber): () => void {
@@ -259,10 +265,6 @@ export class TerminalAttachmentController {
 		this.viewport.hide();
 	}
 
-	park(): void {
-		this.viewport.park();
-	}
-
 	writeText(text: string): void {
 		this.viewport.writeText(text);
 	}
@@ -272,7 +274,7 @@ export class TerminalAttachmentController {
 	}
 
 	input(text: string): boolean {
-		if (!this.session.isIoOpen) {
+		if (!this.visibleContainer || !this.session.isIoOpen) {
 			return false;
 		}
 		this.viewport.input(text);
@@ -280,7 +282,7 @@ export class TerminalAttachmentController {
 	}
 
 	paste(text: string, options?: TerminalPasteOptions): boolean {
-		return this.session.isIoOpen && this.viewport.paste(text, options);
+		return !!this.visibleContainer && this.session.isIoOpen && this.viewport.paste(text, options);
 	}
 
 	clear(): void {
@@ -330,7 +332,7 @@ export class TerminalAttachmentController {
 
 	dispose(): void {
 		this.hide();
-		this.park();
+		this.viewport.park();
 		this.session.dispose();
 		this.viewport.dispose();
 	}

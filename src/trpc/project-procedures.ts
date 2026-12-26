@@ -75,6 +75,7 @@ import {
 	runtimeWorktreeEnsureResponseSchema,
 } from "../core";
 import { toBrowserProjectSessionResponse, toBrowserProjectStateResponse } from "../server/runtime-state-messages";
+import { loadSavedProjectPreview } from "../state";
 import { buildCommitMessageTaskContext, generateBranchName, generateCommitMessage } from "../title";
 import { projectGitProcedure, projectProcedure, savedProjectProcedure, t } from "./app-router-init";
 import { codeNavigationRouter } from "./code-navigation-router";
@@ -275,6 +276,11 @@ export const projectRouter = t.router({
 		.mutation(async ({ ctx, input }) => {
 			return await ctx.projectApi.deleteWorkdirEntry(ctx.projectScope, input);
 		}),
+	getPreview: savedProjectProcedure.output(runtimeProjectStateResponseSchema).query(async ({ ctx }) => {
+		const { projectId, projectPath } = ctx.projectScope;
+		const response = await loadSavedProjectPreview(projectId, projectPath);
+		return toBrowserProjectStateResponse(ctx.projectStateForClient(projectId, response));
+	}),
 	getState: savedProjectProcedure.output(runtimeProjectStateResponseSchema).query(async ({ ctx }) => {
 		const response = await ctx.projectApi.loadState(ctx.projectScope);
 		return toBrowserProjectStateResponse(ctx.projectStateForClient(ctx.projectScope.projectId, response));

@@ -19,7 +19,7 @@ async function copyText(text: string): Promise<void> {
 	}
 }
 
-const clipboardProvider: IClipboardProvider = {
+const clipboardProvider = {
 	async readText(selection) {
 		if (selection !== "c") return "";
 		try {
@@ -34,17 +34,19 @@ const clipboardProvider: IClipboardProvider = {
 	async writeText(selection, text) {
 		if (selection === "c") await copyText(text);
 	},
-};
+} satisfies IClipboardProvider;
 
 /** Owns browser input effects; xterm retains text paste, encoding, and IME handling. */
 export class TerminalBrowserInput {
 	private readonly wheel: TerminalWheelInput;
 	private readonly disposeLinks: () => void;
+	private releaseClipboardWait: (() => void) | null = null;
 	constructor(
 		terminal: Terminal,
 		private readonly host: HTMLElement,
 		private readonly callbacks: {
 			getSessionAgentId: () => RuntimeAgentId | null;
+			canAccessClipboard?: () => boolean;
 			getConnectedTaskId: () => string | null;
 			beginImagePaste: () => TerminalImagePasteWriter | null;
 			batchWheelReports?: (dispatch: () => void) => void;
@@ -52,7 +54,20 @@ export class TerminalBrowserInput {
 	) {
 		this.wheel = new TerminalWheelInput(terminal, callbacks);
 		this.disposeLinks = configureTerminalLinks(terminal, host, callbacks);
-		terminal.loadAddon(new ClipboardAddon(undefined, clipboardProvider));
+		const canAccessClipboard = () => callbacks.canAccessClipboard?.() !== false;
+		terminal.loadAddon(
+			new ClipboardAddon(undefined, {
+				readText: async (selection) => {
+					if (!canAccessClipboard()) return "";
+					const text = await this.waitForClipboard(clipboardProvider.readText(selection), "");
+					return canAccessClipboard() ? text : "";
+				},
+				writeText: (selection, text) => {
+					if (canAccessClipboard())
+						return this.waitForClipboard(clipboardProvider.writeText(selection, text), undefined);
+				},
+			}),
+		);
 		terminal.attachCustomKeyEventHandler((event) => {
 			const action = resolveTerminalKey(event, {
 				isMac: isMacPlatform,
@@ -71,6 +86,23 @@ export class TerminalBrowserInput {
 		});
 		// Capture before xterm's text-only paste listener consumes an image event.
 		host.addEventListener("paste", this.onPaste, true);
+	}
+
+	// xterm serializes OSC handlers and awaits their promises. A host permission
+	// prompt for the previous viewer must not stall parsing on a new socket pair.
+	private async waitForClipboard<T>(request: Promise<T>, cancelled: T): Promise<T> {
+		const release = new Promise<T>((resolve) => {
+			this.releaseClipboardWait = () => resolve(cancelled);
+		});
+		try {
+			return await Promise.race([request, release]);
+		} finally {
+			this.releaseClipboardWait = null;
+		}
+	}
+
+	cancelClipboardWait(): void {
+		this.releaseClipboardWait?.();
 	}
 
 	private readonly onPaste = (event: ClipboardEvent): void => {
@@ -106,6 +138,7 @@ export class TerminalBrowserInput {
 	}
 
 	dispose(): void {
+		this.cancelClipboardWait();
 		this.wheel.dispose();
 		this.disposeLinks();
 		this.host.removeEventListener("paste", this.onPaste, true);

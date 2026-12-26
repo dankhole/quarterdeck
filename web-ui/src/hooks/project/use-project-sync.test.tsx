@@ -703,13 +703,13 @@ describe("useProjectSync", () => {
 		assertSnapshot(latestSnapshot, "Expected the project C authoritative handoff.");
 		const authoritativeSnapshot: HookSnapshot = latestSnapshot;
 		expect(authoritativeSnapshot.board.columns.find((column) => column.id === "review")?.cards[0]?.id).toBe(
-			"cached-c-task",
+			"authoritative-c-task",
 		);
 		expect(authoritativeSnapshot.boardProjectId).toBe("project-c");
 		expect(authoritativeSnapshot.isServedFromBoardCache).toBe(false);
 	});
 
-	it("treats a restored cached board as non-authoritative until matching project state arrives", async () => {
+	it("replaces a restored cached board with the first live board, even at the same revision", async () => {
 		stashProjectBoard("project-b", {
 			board: createBoard("cached-task"),
 			sessions: {},
@@ -768,7 +768,7 @@ describe("useProjectSync", () => {
 		assertSnapshot(latestSnapshot, "Expected an authoritative hook snapshot.");
 		const authoritativeSnapshot: HookSnapshot = latestSnapshot;
 		expect(authoritativeSnapshot.board.columns.find((column) => column.id === "review")?.cards[0]?.id).toBe(
-			"cached-task",
+			"authoritative-task",
 		);
 		expect(authoritativeSnapshot.boardProjectId).toBe("project-b");
 		expect(authoritativeSnapshot.isServedFromBoardCache).toBe(false);

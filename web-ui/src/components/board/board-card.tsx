@@ -19,6 +19,7 @@ import { cn } from "@/components/ui/cn";
 import { Tooltip, TruncateTooltip } from "@/components/ui/tooltip";
 import { WorkTaskMetadata } from "@/components/work/work-task-indicator";
 import { useBoardCard } from "@/hooks/board/use-board-card";
+import { useTaskInteraction } from "@/hooks/board/use-task-interaction";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
 import { useCardListDisplay } from "@/theme/card-list-display";
 import { useClassicStyle } from "@/theme/classic-style";
@@ -38,8 +39,6 @@ interface BoardCardProps extends BoardCardActionCallbacks {
 	onRegenerateTitle?: (taskId: string) => void;
 	onUpdateTitle?: (taskId: string, title: string) => void;
 	isMoveToTrashLoading?: boolean;
-	onTerminalWarmup?: (taskId: string) => void;
-	onTerminalCancelWarmup?: (taskId: string) => void;
 	readOnly?: boolean;
 }
 
@@ -63,8 +62,6 @@ export const BoardCard = memo(function BoardCard({
 	onRegenerateTitle,
 	onUpdateTitle,
 	isMoveToTrashLoading = false,
-	onTerminalWarmup,
-	onTerminalCancelWarmup,
 	readOnly = false,
 	...actions
 }: BoardCardProps): React.ReactElement {
@@ -79,7 +76,6 @@ export const BoardCard = memo(function BoardCard({
 		isSessionPathDiverged,
 		displayTitle,
 		canStart,
-		canAttachTerminal,
 		isSessionDead,
 		isSessionRestartable,
 		showProjectStatus,
@@ -108,6 +104,11 @@ export const BoardCard = memo(function BoardCard({
 	const cardDescriptionId = useId();
 	const metaDescriptionId = useId();
 	const opensCard = !readOnly && isCardInteractive && Boolean(onClick);
+	const interaction = useTaskInteraction({
+		card,
+		sessionSummary,
+		disabled: !opensCard || isEditingTitle,
+	});
 	const currentSummary = sessionSummary && sessionSummaryMatchesTask(card, sessionSummary) ? sessionSummary : null;
 	const status = presentTaskStatus(currentSummary);
 	const attention =
@@ -376,10 +377,7 @@ export const BoardCard = memo(function BoardCard({
 						},
 					}
 				: {})}
-			onMouseEnter={() => {
-				if (!readOnly && canAttachTerminal) onTerminalWarmup?.(card.id);
-			}}
-			onMouseLeave={() => onTerminalCancelWarmup?.(card.id)}
+			{...interaction}
 		>
 			{rich ? (
 				<>

@@ -4,6 +4,7 @@ import type { RuntimeProjectStateResponse } from "@/runtime/types";
 interface PreloadCacheEntry {
 	projectState: RuntimeProjectStateResponse;
 	fetchedAt: number;
+	expiry: ReturnType<typeof setTimeout>;
 }
 
 const PRELOAD_TTL_MS = 15_000;
@@ -11,8 +12,27 @@ const PRELOAD_TTL_MS = 15_000;
  * project rows cannot flood the runtime alongside the selected project's
  * own fetch. */
 const MAX_CONCURRENT_PRELOADS = 3;
+// A sweep across Projects can touch many full boards. Retain only the
+// most recent completions, and release them even when navigation stops.
+const MAX_RETAINED_PRELOADS = 3;
 const cache = new Map<string, PreloadCacheEntry>();
-const inflight = new Map<string, object>();
+
+function discardPreload(projectId: string): void {
+	const entry = cache.get(projectId);
+	if (!entry) return;
+	clearTimeout(entry.expiry);
+	cache.delete(projectId);
+}
+
+const inflight = new Map<string, { controller: AbortController; deadline: ReturnType<typeof setTimeout> }>();
+
+function retireRequest(projectId: string): void {
+	const request = inflight.get(projectId);
+	if (!request) return;
+	inflight.delete(projectId);
+	clearTimeout(request.deadline);
+	request.controller.abort();
+}
 
 /** The exact project ID whose own stream/fetch is still hydrating, or `null`
  * when none is. Hover preload is purely opportunistic and must yield to that
@@ -46,27 +66,37 @@ export function preloadProjectState(projectId: string): void {
 	if (inflight.size >= MAX_CONCURRENT_PRELOADS) {
 		return;
 	}
-	const request = {};
+	const controller = new AbortController();
+	const deadline = setTimeout(() => retireRequest(projectId), PRELOAD_TTL_MS);
+	const request = { controller, deadline };
 	inflight.set(projectId, request);
 	const client = getRuntimeTrpcClient(projectId);
-	client.project.getState
-		.query()
+	// No getState fallback: a full read can start session reconciliation.
+	client.project.getPreview
+		.query(undefined, { signal: controller.signal })
 		.then((projectState) => {
 			if (inflight.get(projectId) !== request) return;
-			cache.set(projectId, { projectState, fetchedAt: Date.now() });
+			discardPreload(projectId);
+			if (cache.size >= MAX_RETAINED_PRELOADS) {
+				const oldest = cache.keys().next();
+				if (!oldest.done) discardPreload(oldest.value);
+			}
+			const expiry = setTimeout(() => discardPreload(projectId), PRELOAD_TTL_MS);
+			cache.set(projectId, { projectState, fetchedAt: Date.now(), expiry });
 		})
 		.catch(() => {
 			// Preload is opportunistic — swallow errors silently.
 		})
 		.finally(() => {
+			clearTimeout(deadline);
 			if (inflight.get(projectId) === request) inflight.delete(projectId);
 		});
 }
 
 /** Retire both stored data and its producer when a project's location changes. */
 export function invalidateProjectPreload(projectId: string): void {
-	cache.delete(projectId);
-	inflight.delete(projectId);
+	discardPreload(projectId);
+	retireRequest(projectId);
 }
 
 /**
@@ -74,12 +104,14 @@ export function invalidateProjectPreload(projectId: string): void {
  * Returns null if no entry exists or the entry has expired.
  */
 export function consumeProjectPreload(projectId: string): RuntimeProjectStateResponse | null {
+	// Explicit navigation needs a fresh read; never race it with a late preview.
+	retireRequest(projectId);
 	const entry = cache.get(projectId);
 	if (!entry) {
 		return null;
 	}
-	cache.delete(projectId);
-	if (Date.now() - entry.fetchedAt > PRELOAD_TTL_MS) {
+	discardPreload(projectId);
+	if (Date.now() - entry.fetchedAt >= PRELOAD_TTL_MS) {
 		return null;
 	}
 	return entry.projectState;
@@ -89,7 +121,7 @@ export function consumeProjectPreload(projectId: string): RuntimeProjectStateRes
  * trackers, and the hydrating-project gate) so tests do not leak state
  * across cases or files. */
 export function resetProjectPreloadCacheForTests(): void {
-	cache.clear();
-	inflight.clear();
+	for (const projectId of cache.keys()) discardPreload(projectId);
+	for (const projectId of inflight.keys()) retireRequest(projectId);
 	hydratingProjectId = null;
 }

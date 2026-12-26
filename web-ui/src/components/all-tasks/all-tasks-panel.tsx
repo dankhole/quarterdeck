@@ -16,12 +16,14 @@ import { CreateTaskButton } from "@/components/task/create-task-button";
 import { InlineTitleEditor } from "@/components/task/inline-title-editor";
 import { TaskTrashWarningDialog } from "@/components/task/task-trash-warning-dialog";
 import { ColumnIndicator } from "@/components/ui/column-indicator";
+import { useTaskInteraction } from "@/hooks/board/use-task-interaction";
 import { useTitleActions } from "@/hooks/board/use-title-actions";
 import type { AllTasksColumnId, AllTasksEntry, AllTasksSessionEntry } from "@/hooks/inbox/all-tasks-projection";
 import { useActivityTaskActions } from "@/hooks/inbox/use-activity-task-actions";
 import { useAllTasksContext } from "@/providers/all-tasks-provider";
 import { useBoardContext } from "@/providers/board-provider";
 import { useProjectNavigationContext, useProjectSyncContext } from "@/providers/project-provider";
+import type { RuntimeTaskSessionSummary } from "@/runtime/types";
 import { LocalStorageKey } from "@/storage/local-storage-store";
 import {
 	getProjectMetadataProjectId,
@@ -50,6 +52,7 @@ type AllTasksPanelProps = ActivityTaskCallbacks &
 function AllTasksCard({
 	entry,
 	card,
+	sessionSummary,
 	actions,
 	canManage,
 	selected,
@@ -58,6 +61,7 @@ function AllTasksCard({
 }: {
 	entry: AllTasksSessionEntry;
 	card?: BoardCard;
+	sessionSummary?: RuntimeTaskSessionSummary;
 	actions: ReturnType<typeof useActivityTaskActions>;
 	canManage: boolean;
 	selected: boolean;
@@ -69,6 +73,12 @@ function AllTasksCard({
 	// Activity may show identical task IDs from different projects. Edit the row's project, not the open one.
 	const { handleUpdateTaskTitle } = useTitleActions({ currentProjectId: entry.projectId });
 	const activeCard = card?.createdAt === entry.taskCreatedAt ? card : undefined;
+	const interaction = useTaskInteraction({
+		destination: entry,
+		card: activeCard,
+		sessionSummary,
+		disabled: editingTitle || entry.projectUnavailable,
+	});
 	const snapshot = useTaskWorktreeSnapshotValue(activeCard?.id, activeCard?.baseRef);
 	const hasProjectMetadata = !entry.projectUnavailable && getProjectMetadataProjectId() === entry.projectId;
 	const changedFiles = hasProjectMetadata ? snapshot?.changedFiles : undefined;
@@ -100,7 +110,7 @@ function AllTasksCard({
 		);
 	}
 	return (
-		<fieldset disabled={entry.projectUnavailable} className="min-w-0 disabled:opacity-60">
+		<fieldset {...interaction} disabled={entry.projectUnavailable} className="min-w-0 disabled:opacity-60">
 			<CompactTaskCard
 				title={entry.title}
 				status={entry.visual}
@@ -177,7 +187,7 @@ export function AllTasksPanel({
 		review: useBooleanLocalStorageValue(LocalStorageKey.ActivityReviewExpanded, true),
 	};
 	const actions = useActivityTaskActions();
-	const { board, isInitialRuntimeLoad, selectedCard } = useBoardContext();
+	const { board, isInitialRuntimeLoad, selectedCard, sessions } = useBoardContext();
 	const { currentProjectId } = useProjectNavigationContext();
 	const { authoritativeBoardProjectId } = useProjectSyncContext();
 	// Activity can reuse live worktree metadata only for the currently loaded project.
@@ -276,6 +286,7 @@ export function AllTasksPanel({
 													<AllTasksCard
 														entry={entry}
 														card={activeCard}
+														sessionSummary={activeCard ? sessions[activeCard.id] : undefined}
 														actions={actions}
 														canManage={
 															!entry.projectUnavailable &&

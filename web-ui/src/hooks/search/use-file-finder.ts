@@ -4,6 +4,7 @@ import { getRuntimeTrpcClient } from "@/runtime/trpc-client";
 import type { RuntimeWorkdirFileSearchMatch } from "@/runtime/types";
 import { useDebouncedEffect } from "@/utils/react-use";
 import type { WorkdirSearchScope } from "./search-scope";
+import { useSearchSelection } from "./use-search-selection";
 
 const SEARCH_DEBOUNCE_MS = 150;
 const SEARCH_RESULT_LIMIT = 50;
@@ -16,7 +17,8 @@ export interface UseFileFinderResult {
 	truncated: boolean;
 	error: string | null;
 	selectedIndex: number;
-	setSelectedIndex: (i: number) => void;
+	isHoverSelection: boolean;
+	hoverIndex: (index: number) => void;
 	handleKeyDown: (e: KeyboardEvent) => void;
 	confirmSelection: () => void;
 }
@@ -34,7 +36,7 @@ export function useFileFinder(options: {
 	const [query, setQuery] = useState(initialQuery);
 	const [results, setResults] = useState<RuntimeWorkdirFileSearchMatch[]>([]);
 	const [isLoading, setIsLoading] = useState(Boolean(initialQuery.trim() && projectId));
-	const [selectedIndex, setSelectedIndex] = useState(0);
+	const { selectedIndex, setSelectedIndex, isHoverSelection, hoverIndex } = useSearchSelection(0);
 	const requestIdRef = useRef(0);
 	const trimmedQuery = query.trim();
 
@@ -87,7 +89,7 @@ export function useFileFinder(options: {
 			})();
 		},
 		SEARCH_DEBOUNCE_MS,
-		[query, trimmedQuery, projectId, searchScope],
+		[query, trimmedQuery, projectId, searchScope, setSelectedIndex],
 	);
 
 	const confirmSelection = useCallback(() => {
@@ -115,7 +117,7 @@ export function useFileFinder(options: {
 				return;
 			}
 		},
-		[results.length, confirmSelection],
+		[results.length, confirmSelection, setSelectedIndex],
 	);
 
 	return {
@@ -126,7 +128,8 @@ export function useFileFinder(options: {
 		truncated,
 		error,
 		selectedIndex,
-		setSelectedIndex,
+		isHoverSelection,
+		hoverIndex,
 		handleKeyDown,
 		confirmSelection,
 	};

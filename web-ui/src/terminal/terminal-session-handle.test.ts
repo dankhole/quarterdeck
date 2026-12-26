@@ -95,16 +95,18 @@ function createHandle(callbacks?: {
 }) {
 	const ensureVisible: () => void = callbacks?.ensureVisible ?? vi.fn();
 	const revealTerminal: () => Promise<boolean> = callbacks?.revealTerminal ?? vi.fn(async () => true);
+	const container = document.createElement("div");
 	const handle = new TerminalSessionHandle(1, {
 		enqueueWrite: vi.fn(),
 		applyRestore: vi.fn(async () => {}),
 		onSummaryStateChange: vi.fn(),
+		onSocketPairReplaced: vi.fn(),
 		onExit: vi.fn(),
 		ensureVisible,
 		revealTerminal,
 		invalidateResize: vi.fn(),
 		requestResize: vi.fn(),
-		getVisibleContainer: vi.fn(() => document.createElement("div")),
+		getVisibleContainer: vi.fn(() => container),
 		getStageContainer: vi.fn(() => document.createElement("div")),
 		hasRenderedContent: callbacks?.hasRenderedContent ?? (() => false),
 		isDisposed: vi.fn(() => false),
@@ -221,6 +223,26 @@ describe("TerminalSessionHandle", () => {
 		sockets.emitState(
 			createTestTaskSessionSummary({ taskId: "task-1", agentId: "codex", sessionInstanceId: "replacement" }),
 		);
+		await expect(writer!([])).rejects.toThrow("Terminal session changed");
+		expect(getRuntimeTrpcClient).not.toHaveBeenCalled();
+		handle.dispose();
+	});
+
+	it("rejects an image paste after reopening the same launch in the same element", async () => {
+		const { handle } = createHandle();
+		const sockets = socketInstances[0]!;
+		const open = () => {
+			handle.connectToTask("task-1", "project-1", 1);
+			sockets.isIoOpen = true;
+			sockets.emitState(
+				createTestTaskSessionSummary({ taskId: "task-1", agentId: "codex", sessionInstanceId: "same" }),
+			);
+		};
+		open();
+		const writer = handle.beginImagePaste();
+		expect(writer).not.toBeNull();
+		handle.disconnectFromTask();
+		open();
 		await expect(writer!([])).rejects.toThrow("Terminal session changed");
 		expect(getRuntimeTrpcClient).not.toHaveBeenCalled();
 		handle.dispose();

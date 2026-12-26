@@ -50,6 +50,7 @@ type Scope = {
 	authoritativeBoardProjectId: string | null;
 	board: BoardData;
 	projectSwitch: ProjectSwitch | null;
+	streamPending?: boolean;
 };
 
 const initial: Scope = {
@@ -71,7 +72,7 @@ describe("task destination presentation", () => {
 		window.history.replaceState({}, "", "/");
 	});
 
-	it.each(["cold", "warm"])(
+	it.each(["cold", "warm", "direct-read-first"])(
 		"never commits a wrong-scope detail or home surface while crossing a %s project",
 		async (temperature) => {
 			const store = createTaskNavigationStore();
@@ -117,10 +118,10 @@ describe("task destination presentation", () => {
 				const pending = useSyncExternalStore(store.subscribe, store.getPending, store.getPending);
 				const selection = useDetailTaskNavigation({
 					board: scope.board,
-					boardProjectId: scope.boardProjectId,
+					boardProjectId: scope.authoritativeBoardProjectId,
 					currentProjectId: scope.projectId,
 					navigationProjectId: scope.requestedProjectId,
-					hasReceivedSnapshot: scope.authoritativeBoardProjectId !== null,
+					hasReceivedSnapshot: !scope.streamPending && scope.authoritativeBoardProjectId !== null,
 					isProjectMetadataPending: scope.boardProjectId !== scope.projectId,
 					isTaskDestinationPending: pending !== null,
 				});
@@ -168,14 +169,20 @@ describe("task destination presentation", () => {
 				});
 				expect(window.location.pathname).toBe(buildProjectPathname("first"));
 				expect(commits).toEqual(["first:loading:all_tasks", "second:loading:all_tasks"]);
-				await render({
+				const confirmed: Scope = {
 					projectId: "second",
 					requestedProjectId: "second",
 					boardProjectId: "second",
 					authoritativeBoardProjectId: "second",
 					board: destinationBoard,
 					projectSwitch: switchToSecond,
-				});
+				};
+				if (temperature === "direct-read-first") {
+					await render({ ...confirmed, streamPending: true });
+					expect(commits.at(-1)).toBe("second:terminal:2:all_tasks");
+					expect(window.location.pathname).toBe(buildProjectPathname("second"));
+				}
+				await render(confirmed);
 				expect(commits).toEqual([
 					"first:loading:all_tasks",
 					"second:loading:all_tasks",

@@ -97,7 +97,7 @@ export function BoardProvider({
 	const currentProjectName = currentProject?.displayName ?? currentProject?.name ?? null;
 	const { streamedProjectState, hasReceivedSnapshot, streamError } = useProjectRuntimeStreamContext();
 	const {
-		boardProjectId,
+		authoritativeBoardProjectId,
 		setBoard,
 		presentLifecycleBoard,
 		flushBoardCommands,
@@ -112,7 +112,8 @@ export function BoardProvider({
 		board,
 		currentProjectId,
 		navigationProjectId: navigationCurrentProjectId,
-		boardProjectId,
+		// A history entry is intent, not permission to attach a preview's terminal.
+		boardProjectId: authoritativeBoardProjectId,
 		hasReceivedSnapshot,
 		isProjectMetadataPending,
 		isTaskDestinationPending: pendingTaskDestination !== null || isReturningToTaskSource,
@@ -179,7 +180,7 @@ export function BoardProvider({
 		<BoardContext.Provider value={value}>
 			<TaskIntegrationStatusProvider
 				board={board}
-				projectId={boardProjectId === availableProjectId ? availableProjectId : null}
+				projectId={authoritativeBoardProjectId === availableProjectId ? availableProjectId : null}
 			>
 				{children}
 			</TaskIntegrationStatusProvider>

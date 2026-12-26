@@ -34,8 +34,13 @@ export function getRuntimeTrpcClient(projectId: string | null): RuntimeTrpcClien
 		links: [
 			// Integration and Work calls can wait on remote hosts; keep them out of shared
 			// batches so board, Git, and session requests never wait behind a slow host.
+			// Retiring a destination or preview must abort its fetch independently of other calls.
 			splitLink({
-				condition: (operation) => operation.path.startsWith("integrations.") || operation.path.startsWith("work."),
+				condition: ({ path }) =>
+					path === "project.getState" ||
+					path === "project.getPreview" ||
+					path.startsWith("integrations.") ||
+					path.startsWith("work."),
 				true: httpLink(linkOptions),
 				false: httpBatchLink(linkOptions),
 			}),

@@ -60,6 +60,34 @@ describe("ProjectRow face and action reveal", () => {
 		return container.querySelector<HTMLElement>(".kb-project-row")!;
 	}
 
+	it("preloads only on mouse dwell and cancels a pending hint when admission is withdrawn", ({ onTestFinished }) => {
+		vi.useFakeTimers();
+		onTestFinished(() => {
+			vi.useRealTimers();
+		});
+		const onPreload = vi.fn();
+		const row = renderRow({ onPreload });
+		act(() => {
+			row.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+			vi.advanceTimersByTime(30);
+		});
+		renderRow();
+		vi.advanceTimersByTime(200);
+		expect(onPreload).not.toHaveBeenCalled();
+		renderRow({ onPreload });
+		act(() => {
+			row.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+			row.querySelector<HTMLButtonElement>("[data-project-id]")!.focus();
+			vi.advanceTimersByTime(200);
+		});
+		expect(onPreload).not.toHaveBeenCalled();
+		act(() => {
+			row.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+			vi.advanceTimersByTime(200);
+		});
+		expect(onPreload).toHaveBeenCalledExactlyOnceWith(project.id);
+	});
+
 	it("uses project ID for a persistent tinted face regardless of task-card tint settings", () => {
 		const row = renderRow();
 		expect(row.classList.contains("kb-project-row-cast")).toBe(true);

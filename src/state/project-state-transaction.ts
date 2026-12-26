@@ -1,4 +1,4 @@
-import { access, open, readFile, unlink } from "node:fs/promises";
+import { access, open, readFile, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 
@@ -86,7 +86,18 @@ export function getProjectStateTransactionPath(projectId: string): string {
 	return join(getProjectDirectoryPath(projectId), "state-transaction.json");
 }
 
-/** Requires the project directory lock. True while a commit record awaits installation. */
+export async function readProjectStateFileToken(path: string): Promise<string> {
+	try {
+		// Committed files are replaced by atomic rename. Include ctime for in-place edits.
+		const info = await stat(path, { bigint: true });
+		return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":");
+	} catch (error) {
+		if (isNodeError(error, "ENOENT")) return "absent";
+		throw error;
+	}
+}
+
+/** True while a commit record awaits installation. */
 export async function hasPendingProjectStateTransaction(projectId: string): Promise<boolean> {
 	try {
 		await access(getProjectStateTransactionPath(projectId));
@@ -174,6 +185,32 @@ export async function recoverProjectStateTransaction(projectId: string): Promise
 	const transaction = recoveredProjectStateTransactionSchema.parse(JSON.parse(raw));
 	advanceProjectStateInstallGeneration(projectId);
 	await installProjectStateTransaction(projectId, transaction);
+}
+
+/**
+ * A hover must not even create a lock directory. Optimistically serialize its
+ * read at the journal check: all three files must retain their identities from
+ * before that check through the entire read. Never recover, retry or return a
+ * result that could straddle an install. Only for side-effect-free previews.
+ */
+export async function readStablePreview<T>(projectId: string, read: () => Promise<T>): Promise<T> {
+	const paths = [getProjectBoardPath(projectId), getProjectSessionsPath(projectId), getProjectMetaPath(projectId)];
+	const generation = getProjectStateInstallGeneration(projectId);
+	const before = await Promise.all(paths.map(readProjectStateFileToken));
+	const { lockfilePath } = getProjectDirectoryLockRequest(projectId);
+	if (
+		!lockfilePath ||
+		(await readProjectStateFileToken(lockfilePath)) !== "absent" ||
+		(await hasPendingProjectStateTransaction(projectId))
+	) {
+		throw new Error("Project state is busy.");
+	}
+	const result = await read();
+	const after = await Promise.all(paths.map(readProjectStateFileToken));
+	if (generation !== getProjectStateInstallGeneration(projectId) || before.some((token, i) => token !== after[i])) {
+		throw new Error("Project state changed during preview.");
+	}
+	return result;
 }
 
 /** Serializes reads, repairs, and writes across processes, recovering first. */

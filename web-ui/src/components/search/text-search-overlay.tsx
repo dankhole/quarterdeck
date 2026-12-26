@@ -190,7 +190,7 @@ function TextSearchOverlayContent({
 								flatIndexStart={flatIndexStarts[fileIdx] ?? 0}
 								selectedRowRef={selectedRowRef}
 								onClickMatch={onSelect}
-								onHoverMatch={search.setSelectedIndex}
+								onHoverMatch={search.hoverIndex}
 							/>
 						))}
 					</div>
@@ -199,6 +199,7 @@ function TextSearchOverlayContent({
 					projectId={projectId}
 					searchScope={searchScope}
 					path={selected?.path ?? null}
+					defer={search.isHoverSelection}
 					line={selected?.line}
 					previewSearch={previewSearch}
 					match={selected && firstRange ? { lineText: selected.content, range: firstRange } : undefined}

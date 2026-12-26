@@ -7,7 +7,7 @@ import { cn } from "@/components/ui/cn";
 import { ColumnIndicator } from "@/components/ui/column-indicator";
 import { useCurrentProjectUnreadReviews } from "@/providers/all-tasks-provider";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
-import { useReactiveCardState, useStableCardActions } from "@/state/card-actions-context";
+import { useReactiveCardState, useStableCardActions, useTaskCardScope } from "@/state/card-actions-context";
 import { sortColumnCards } from "@/state/sort-column-cards";
 import type { BoardColumn, CardSelection } from "@/types";
 
@@ -15,6 +15,7 @@ function ColumnSection({
 	column,
 	selectedCardId,
 	defaultOpen,
+	readOnly,
 	onCardSelect,
 	onCardDoubleClick,
 	taskSessions,
@@ -23,6 +24,7 @@ function ColumnSection({
 	column: BoardColumn;
 	selectedCardId: string;
 	defaultOpen: boolean;
+	readOnly: boolean;
 	onCardSelect: (taskId: string) => void;
 	onCardDoubleClick?: (taskId: string) => void;
 	taskSessions: Record<string, RuntimeTaskSessionSummary>;
@@ -37,14 +39,12 @@ function ColumnSection({
 		onRegenerateTitleTask,
 		onUpdateTaskTitle,
 		onTogglePinTask,
-		onTerminalWarmup,
-		onTerminalCancelWarmup,
 	} = useStableCardActions();
 	const unreadReviews = useCurrentProjectUnreadReviews();
 	const { moveToTrashLoadingById } = useReactiveCardState();
 	const [open, setOpen] = useState(defaultOpen);
 	const contentId = useId();
-	const canClearTrash = column.id === "trash" && onClearTrash;
+	const canClearTrash = !readOnly && column.id === "trash" && onClearTrash;
 
 	useEffect(() => {
 		if (!column.cards.some((card) => card.id === selectedCardId)) {
@@ -92,6 +92,7 @@ function ColumnSection({
 					{sortColumnCards(column.cards, column.id).map((card) => (
 						<BoardCard
 							key={card.id}
+							readOnly={readOnly}
 							card={card}
 							columnId={column.id}
 							sessionSummary={taskSessions[card.id]}
@@ -106,8 +107,6 @@ function ColumnSection({
 							onRegenerateTitle={onRegenerateTitleTask}
 							onUpdateTitle={onUpdateTaskTitle}
 							onTogglePin={onTogglePinTask}
-							onTerminalWarmup={onTerminalWarmup}
-							onTerminalCancelWarmup={onTerminalCancelWarmup}
 							onClick={onCardSelect}
 							onDoubleClick={onCardDoubleClick ? () => onCardDoubleClick(card.id) : undefined}
 						/>
@@ -144,6 +143,7 @@ export function ColumnContextPanel({
 	onClearTrash?: () => void;
 	panelWidth?: string;
 }): React.ReactElement {
+	const readOnly = useTaskCardScope()?.canUseCurrentBoard === false;
 	const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
 	useEffect(() => {
@@ -170,7 +170,7 @@ export function ColumnContextPanel({
 
 	return (
 		<div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-panel" style={{ width: panelWidth ?? "20%" }}>
-			{onCreateTask ? <CreateTaskButton onClick={onCreateTask} /> : null}
+			{onCreateTask ? <CreateTaskButton onClick={onCreateTask} disabled={readOnly} /> : null}
 			<div
 				ref={scrollContainerRef}
 				className="kb-task-sidebar-scroll flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-1.5 pt-1.5 pb-2 [overflow-anchor:none]"
@@ -181,6 +181,7 @@ export function ColumnContextPanel({
 						column={column}
 						selectedCardId={selection.card.id}
 						defaultOpen={column.id !== "trash"}
+						readOnly={readOnly}
 						onCardSelect={onCardSelect}
 						onCardDoubleClick={onCardDoubleClick}
 						taskSessions={taskSessions}

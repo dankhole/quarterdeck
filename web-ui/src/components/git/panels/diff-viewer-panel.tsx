@@ -2,7 +2,7 @@ import * as ContextMenu from "@radix-ui/react-context-menu";
 import { TASK_QUICK_REPLY_MAX_LENGTH } from "@runtime-contract";
 import { ChevronDown, ChevronRight, Command, CornerDownLeft, Undo2 } from "lucide-react";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
 import { ReviewDocumentDiff } from "@/components/editor/review-document-diff";
 import { CONTEXT_MENU_ITEM_CLASS, FileContextMenuItems } from "@/components/git/panels/context-menu-utils";
@@ -42,7 +42,6 @@ import {
 	type DiffViewMode,
 	type FileDiffGroup,
 	flattenFilePathsForDisplay,
-	getVisibleDiffGroupPaths,
 	InlineComment,
 	isCommentAnchorValid,
 } from "./diff-viewer-utils";
@@ -50,12 +49,6 @@ import { FileDiffLoadError } from "./file-diff-load-error";
 import { FocusedReviewPanel } from "./focused-review-panel";
 
 export type { DiffLineComment, DiffViewMode } from "./diff-viewer-utils";
-
-const VISIBLE_DIFF_PATH_OVERSCAN_PX = 360;
-
-function arePathListsEqual(previous: readonly string[], next: readonly string[]): boolean {
-	return previous.length === next.length && previous.every((path, index) => path === next[index]);
-}
 
 export interface DiffViewerPanelProps {
 	projectFiles: RuntimeWorkdirFileChange[] | null;
@@ -110,7 +103,6 @@ function InlineDiffViewerPanel({
 }: DiffViewerPanelProps): React.ReactElement {
 	const [expandedPaths, setExpandedPaths] = useState<Record<string, boolean>>({});
 	const [confirmClear, setConfirmClear] = useState(false);
-	const lastReportedVisiblePathsRef = useRef<string[]>([]);
 	const hasTaskAgent = useTaskAgentContext() !== null;
 
 	const fileByPath = useMemo(() => {
@@ -174,45 +166,22 @@ function InlineDiffViewerPanel({
 
 	const groupsByPath = useMemo(() => new Map(groupedByPath.map((group) => [group.path, group])), [groupedByPath]);
 
-	const { scrollContainerRef, sectionElementsRef, handleDiffScroll, suppressScrollSyncUntilRef } = useDiffScrollSync({
-		groupedByPath,
-		selectedPath,
-		onSelectedPathChange,
-	});
-
-	const reportVisiblePaths = useCallback(() => {
-		if (!onVisiblePathsChange) {
-			return;
-		}
-		const container = scrollContainerRef.current;
-		if (!container) {
-			return;
-		}
-		const visiblePaths = getVisibleDiffGroupPaths({
-			container,
-			groupedByPath,
-			sectionElements: sectionElementsRef.current,
-			overscanPx: VISIBLE_DIFF_PATH_OVERSCAN_PX,
-		});
-		if (arePathListsEqual(lastReportedVisiblePathsRef.current, visiblePaths)) {
-			return;
-		}
-		lastReportedVisiblePathsRef.current = visiblePaths;
-		onVisiblePathsChange(visiblePaths);
-	}, [groupedByPath, onVisiblePathsChange, scrollContainerRef, sectionElementsRef]);
-
-	const handlePanelScroll = useCallback(() => {
-		handleDiffScroll();
-		reportVisiblePaths();
-	}, [handleDiffScroll, reportVisiblePaths]);
-
-	useEffect(() => {
-		reportVisiblePaths();
-		const frame = window.requestAnimationFrame(reportVisiblePaths);
-		return () => {
-			window.cancelAnimationFrame(frame);
-		};
-	}, [reportVisiblePaths, selectedPath]);
+	const scopeKey = JSON.stringify([
+		createFileBrowserContentScopeKey(reviewScope.repository),
+		reviewScope.revisions.kind,
+		reviewScope.revisions.base,
+		reviewScope.revisions.head,
+		reviewScope.revisions.mode,
+	]);
+	const {
+		scrollPreserverRef,
+		scrollContainerRef,
+		sectionElementsRef,
+		getOrderedSections,
+		handleDiffScroll,
+		reportDiffLayoutChange,
+		suppressScrollSyncUntilRef,
+	} = useDiffScrollSync({ scopeKey, groupedByPath, selectedPath, onSelectedPathChange, onVisiblePathsChange });
 
 	const {
 		editorFocusRequest,
@@ -382,23 +351,19 @@ function InlineDiffViewerPanel({
 			}}
 		>
 			<DiffScrollPreserver
+				ref={scrollPreserverRef}
 				containerRef={scrollContainerRef}
 				groups={groupedByPath}
+				getOrderedSections={getOrderedSections}
 				viewMode={viewMode}
-				onLayoutChange={reportVisiblePaths}
+				onLayoutChange={reportDiffLayoutChange}
 				selectedPath={selectedPath}
-				scopeKey={JSON.stringify([
-					createFileBrowserContentScopeKey(reviewScope.repository),
-					reviewScope.revisions.kind,
-					reviewScope.revisions.base,
-					reviewScope.revisions.head,
-					reviewScope.revisions.mode,
-				])}
+				scopeKey={scopeKey}
 			>
 				<div
 					ref={scrollContainerRef}
 					data-diff-scroll-container
-					onScroll={handlePanelScroll}
+					onScroll={handleDiffScroll}
 					className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 pb-4"
 				>
 					{groupedByPath.length === 0 ? (
@@ -461,7 +426,8 @@ function InlineDiffViewerPanel({
 								key={group.path}
 								data-diff-path={group.path}
 								ref={(node) => {
-									sectionElementsRef.current[group.path] = node;
+									if (node) sectionElementsRef.current.set(group.path, node);
+									else sectionElementsRef.current.delete(group.path);
 								}}
 								style={{ marginTop: 12 }}
 							>
@@ -480,7 +446,7 @@ function InlineDiffViewerPanel({
 												aria-current={selectedPath === group.path ? "true" : undefined}
 												onClick={() => {
 													const container = scrollContainerRef.current;
-													const sectionEl = sectionElementsRef.current[group.path];
+													const sectionEl = sectionElementsRef.current.get(group.path);
 													const previousTop = sectionEl?.getBoundingClientRect().top ?? null;
 													const nextExpanded = !(expandedPaths[group.path] ?? true);
 													suppressScrollSyncUntilRef.current = Date.now() + 250;
@@ -494,6 +460,7 @@ function InlineDiffViewerPanel({
 														}
 														const nextTop = sectionEl.getBoundingClientRect().top;
 														container.scrollTop += nextTop - previousTop;
+														reportDiffLayoutChange();
 													});
 												}}
 											>

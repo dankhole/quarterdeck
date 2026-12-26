@@ -7,7 +7,69 @@ import { useAppActionModels } from "./use-app-action-models";
 
 vi.mock("@/hooks/board", () => ({ useTitleActions: () => ({}) }));
 vi.mock("@/terminal/terminal-controller-registry", () => ({ getTerminalController: vi.fn() }));
-vi.mock("@/terminal/terminal-prewarm-policy", () => ({ getTerminalPrewarmPolicy: () => ({}) }));
+vi.mock("@/providers/project-provider", () => ({
+	useProjectSyncContext: () => ({ authoritativeBoardProjectId: "example" }),
+}));
+
+it("blocks preview card actions until the current board is live and suppresses hints when navigation is unsettled", () => {
+	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	const root = createRoot(document.createElement("div"));
+	type Input = Parameters<typeof useAppActionModels>[0];
+	const handleCardSelect = vi.fn();
+	const handleStartTask = vi.fn();
+	const setMainView = vi.fn();
+	const closeGitHistory = vi.fn();
+	const taskNavigation = createTaskNavigationStore();
+	let model!: ReturnType<typeof useAppActionModels>;
+	function Harness({ project }: { project: Partial<Input["projectNavigation"]> }) {
+		model = useAppActionModels({
+			taskNavigation,
+			projectNavigation: { currentProjectId: "example", ...project } as Input["projectNavigation"],
+			projectNotifications: {} as Input["projectNotifications"],
+			projectRuntime: {} as Input["projectRuntime"],
+			board: {} as Input["board"],
+			navigation: { setMainView, closeGitHistory } as unknown as Input["navigation"],
+			interactions: { handleCardSelect, handleStartTask } as unknown as Input["interactions"],
+		});
+		return null;
+	}
+	try {
+		act(() => root.render(<Harness project={{ currentProjectId: "unconfirmed" }} />));
+		expect(model.stableCardActions.taskCardScope).toMatchObject({
+			canUseCurrentBoard: false,
+			canPrepareRenderer: true,
+		});
+		expect(model.stableCardActions.onStartTask).toBeUndefined();
+		act(() => {
+			model.handleCardSelectWithFocus("task");
+			model.handleCardDoubleClick("task");
+		});
+		expect(handleCardSelect).not.toHaveBeenCalled();
+		expect(setMainView).not.toHaveBeenCalled();
+		expect(closeGitHistory).not.toHaveBeenCalled();
+		act(() => root.render(<Harness project={{}} />));
+		expect(model.stableCardActions.taskCardScope).toMatchObject({
+			canUseCurrentBoard: true,
+			canPrepareRenderer: true,
+		});
+		expect(model.stableCardActions.onStartTask).toBe(handleStartTask);
+		act(() => model.handleCardSelectWithFocus("task"));
+		expect(handleCardSelect).toHaveBeenCalledExactlyOnceWith("task");
+		act(() => root.render(<Harness project={{ isProjectSwitching: true }} />));
+		expect(model.stableCardActions.taskCardScope).toMatchObject({
+			canUseCurrentBoard: false,
+			canPrepareRenderer: false,
+		});
+		act(() => root.render(<Harness project={{ isRuntimeDisconnected: true }} />));
+		expect(model.stableCardActions.taskCardScope).toMatchObject({
+			canUseCurrentBoard: false,
+			canPrepareRenderer: false,
+		});
+	} finally {
+		act(() => root.unmount());
+		vi.unstubAllGlobals();
+	}
+});
 
 it("opens the chat from Board on double-click, with Tasks open and the terminal focused", async () => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

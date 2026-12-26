@@ -11,6 +11,7 @@ import type {
 	RuntimeTaskSessionSummary,
 } from "../core";
 import {
+	areFileSystemPathsEqual,
 	createTaggedLogger,
 	pruneOrphanSessionsForPersist,
 	runtimeBoardDataSchema,
@@ -33,6 +34,7 @@ import {
 	readProjectIndex,
 	readProjectMetaUnderLock,
 	readProjectSessionsUnderLock,
+	readStableProjectPreview,
 	writeProjectIndexSafe,
 } from "./project-state-index";
 import { type ProjectStateMeta, withProjectStateLock, writeProjectStateTransaction } from "./project-state-transaction";
@@ -335,7 +337,7 @@ export async function loadProjectContext(
 export async function loadProjectScopeById(projectId: string): Promise<RuntimeProjectScopeContext | null> {
 	const index = await readProjectIndex();
 	const entry = index.entries[projectId];
-	if (!entry) {
+	if (!Object.hasOwn(index.entries, projectId) || !entry) {
 		return null;
 	}
 	return toProjectScopeContext(entry);
@@ -399,6 +401,21 @@ export async function loadProjectStateById(projectId: string): Promise<RuntimePr
 export async function loadSavedProjectStateById(projectId: string): Promise<RuntimeProjectStateResponse | null> {
 	const scope = await loadProjectScopeById(projectId);
 	return scope ? await loadProjectStateFromContext(toSavedProjectContext(scope)) : null;
+}
+
+/** Non-authoritative, saved-only read. Never visit the repository or repair saved state on hover. */
+export async function loadSavedProjectPreview(
+	projectId: string,
+	projectPath: string,
+): Promise<RuntimeProjectStateResponse> {
+	const scope = await loadProjectScopeById(projectId);
+	if (!scope || !areFileSystemPathsEqual(scope.repoPath, projectPath)) throw new Error("Project location changed.");
+	const { board, sessions, revision } = await readStableProjectPreview(projectId);
+	const current = await loadProjectScopeById(projectId);
+	if (current?.repoPath !== scope.repoPath || current.metadataRevision !== scope.metadataRevision) {
+		throw new Error("Project changed during preview.");
+	}
+	return toProjectStateResponse(toSavedProjectContext(scope), board, sessions, revision);
 }
 
 /** Reads the count-bearing board and its revision under the same project lock. */

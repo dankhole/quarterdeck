@@ -1,6 +1,7 @@
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { browserHostIntegrations } from "@/runtime/browser-host-integrations";
 import { SlotRenderer } from "@/terminal/slot-renderer";
 import { SlotResizeManager } from "@/terminal/slot-resize-manager";
 import { SlotWriteQueue } from "@/terminal/slot-write-queue";
@@ -18,12 +19,14 @@ describe("TerminalViewport pending autofocus", () => {
 	let frames: Map<number, FrameRequestCallback>;
 	let openRenderer: () => void;
 	const focus = vi.fn();
+	const sendIoData = vi.fn(() => true);
 
 	beforeEach(() => {
 		disposed = false;
 		nextFrame = 0;
 		frames = new Map();
 		focus.mockClear();
+		sendIoData.mockClear();
 		vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
 			const id = ++nextFrame;
 			frames.set(id, callback);
@@ -47,7 +50,7 @@ describe("TerminalViewport pending autofocus", () => {
 			notifyOutputText: vi.fn(),
 			reportGeometry: vi.fn(),
 			sendControlMessage: () => true,
-			sendIoData: () => true,
+			sendIoData,
 		});
 		container = document.createElement("div");
 		outside = document.createElement("input");
@@ -85,6 +88,25 @@ describe("TerminalViewport pending autofocus", () => {
 		await advanceFrame();
 		expect(await completed).toBe(true);
 	}
+
+	it("keeps parked output passive through asynchronous parsing and rapid reactivation", async () => {
+		const read = vi.spyOn(browserHostIntegrations, "readClipboardText").mockResolvedValue("clipboard");
+		const write = vi.spyOn(browserHostIntegrations, "writeClipboardText").mockResolvedValue(undefined);
+		show();
+		viewport.hide();
+		viewport.park();
+		const pending = viewport.enqueueWrite("\x1b[6n\x1b]52;c;aGk=\x07\x1b]52;c;?\x07");
+		viewport.attachToStageContainer(container);
+		show(false);
+		await pending;
+		await viewport.drainWrites();
+		expect(read).not.toHaveBeenCalled();
+		expect(write).not.toHaveBeenCalled();
+		expect(sendIoData).not.toHaveBeenCalled();
+		expect(focus).not.toHaveBeenCalled();
+		await viewport.enqueueWrite("\x1b[6n");
+		expect(sendIoData).toHaveBeenCalledOnce();
+	});
 
 	it("focuses once only after both layout frames and queued writes settle", async () => {
 		let releaseWrites: () => void = () => {};

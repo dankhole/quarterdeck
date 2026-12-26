@@ -32,6 +32,7 @@ export function updateGlobalTerminalFontWeight(weight: number): void {
 
 interface TerminalViewportCallbacks {
 	clearGeometry: (taskId: string) => void;
+	canAccessClipboard?: () => boolean;
 	getConnectedTaskId: () => string | null;
 	getSessionAgentId: () => RuntimeAgentId | null;
 	beginImagePaste: () => TerminalImagePasteWriter | null;
@@ -60,6 +61,7 @@ export class TerminalViewport {
 	private rendererOpened = false;
 	private revealSequence = 0;
 	private bufferGeneration = 0;
+	private suppressOutputEffects = false;
 	private appearance: PersistentTerminalAppearance;
 
 	constructor(
@@ -68,13 +70,17 @@ export class TerminalViewport {
 		private readonly callbacks: TerminalViewportCallbacks,
 	) {
 		this.appearance = appearance;
-		this.wheelTransport = new TerminalWheelTransport((data) => this.callbacks.sendIoData(data));
+		this.wheelTransport = new TerminalWheelTransport(
+			(data) => !this.suppressOutputEffects && this.writeQueue.canReply && this.callbacks.sendIoData(data),
+		);
 		this.terminal = this.createTerminal();
 		this.writeQueue = this.createWriteQueue();
 		this.initializeTerminalAddons();
 		this.configureTerminalIoForwarding();
 		this.browserInput = new TerminalBrowserInput(this.terminal, this.domHost.hostElement, {
 			...callbacks,
+			canAccessClipboard: () =>
+				!this.suppressOutputEffects && this.writeQueue.canReply && callbacks.canAccessClipboard?.() !== false,
 			batchWheelReports: (dispatch) => this.wheelTransport.batchWheelReports(dispatch),
 		});
 		this.renderer = this.createRenderer();
@@ -325,6 +331,12 @@ export class TerminalViewport {
 		// The dock can change focus eligibility while this viewer is already
 		// open. Keep its current scrollback position instead of revealing it again.
 		if (this.visibleContainer !== null && this.visibleContainer === this.stageContainer) return;
+		if (this.suppressOutputEffects) {
+			// xterm parses queued bytes asynchronously. A parked DSR/OSC 52 must not
+			// reply or touch the clipboard after promotion or a synchronous rebind.
+			this.writeQueue.beginReplyScope();
+			this.suppressOutputEffects = false;
+		}
 		this.terminal.refresh(0, this.terminal.rows - 1);
 		this.domHost.markVisible();
 		if (this.stageContainer) {
@@ -345,12 +357,13 @@ export class TerminalViewport {
 		if (this.callbacks.isDisposed() && this.visibleContainer === null) {
 			return;
 		}
+		this.suppressOutputEffects = true;
 		this.cancelPendingReveal();
 		this.resizer.disconnect();
 		this.renderer.clearDprListener();
 		this.autoFocus.setVisible(false, false);
 		const taskId = this.callbacks.getConnectedTaskId();
-		if (taskId) {
+		if (taskId && this.visibleContainer) {
 			this.callbacks.clearGeometry(taskId);
 		}
 		this.domHost.hide();
@@ -380,11 +393,13 @@ export class TerminalViewport {
 		void this.writeQueue.enqueue(text);
 	}
 
-	resetBuffer(): void {
-		// An old control restore may still be awaiting its write drain when the
-		// attachment changes. It must not repopulate this buffer after the reset.
+	resetBuffer(options?: { preserveContent: boolean }): void {
+		// An old control restore may still be awaiting its write drain or reveal
+		// when the socket pair changes. Only a same-session reconnect keeps text.
+		this.cancelPendingReveal();
 		this.bufferGeneration += 1;
-		this.writeQueue.reset();
+		this.writeQueue.reset(options);
+		this.browserInput.cancelClipboardWait();
 	}
 
 	input(text: string): void {

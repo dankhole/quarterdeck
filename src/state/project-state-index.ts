@@ -23,7 +23,13 @@ import { lockedFileSystem } from "../fs/locked-file-system";
 import { isNodeError } from "../fs/node-error";
 import { type ProjectDirectoryIdentity, projectDirectoryIdentitySchema } from "../fs/project-directory-identity";
 import { migrateLegacyBacklog } from "./legacy-backlog-migration";
-import { type ProjectStateMeta, projectStateMetaSchema, withProjectStateLock } from "./project-state-transaction";
+import { readProjectRelocationJournal } from "./project-relocation-journal";
+import {
+	type ProjectStateMeta,
+	projectStateMetaSchema,
+	readStablePreview,
+	withProjectStateLock,
+} from "./project-state-transaction";
 import {
 	getProjectBoardPath,
 	getProjectIndexLockRequest,
@@ -389,8 +395,7 @@ export function parseProjectStateSavePayload<T>(payload: T, schema: z.ZodType<T>
 	return parsed.data;
 }
 
-/** Requires withProjectStateLock; never read a partial transaction. */
-export async function readProjectBoardUnderLock(projectId: string): Promise<RuntimeBoardData> {
+async function readProjectBoardFile(projectId: string): Promise<RuntimeBoardData> {
 	const boardPath = getProjectBoardPath(projectId);
 	const rawBoard = await readJsonFile(boardPath);
 	const board = parsePersistedStateFile(
@@ -400,6 +405,12 @@ export async function readProjectBoardUnderLock(projectId: string): Promise<Runt
 		runtimeBoardDataSchema,
 		createEmptyBoard(),
 	);
+	return assignMissingTaskColors(board);
+}
+
+/** Requires withProjectStateLock; never read a partial transaction. */
+export async function readProjectBoardUnderLock(projectId: string): Promise<RuntimeBoardData> {
+	const board = await readProjectBoardFile(projectId);
 	// JSON cannot contain explicit undefined; a present key with that value was dropped by the read schema.
 	const hasInvalidLinks = board.columns.some(({ cards }) =>
 		cards.some(
@@ -414,20 +425,16 @@ export async function readProjectBoardUnderLock(projectId: string): Promise<Runt
 		warnedInvalidLinks.add(projectId);
 		projectStateLog.warn("Ignored invalid task links in board.json.", { projectId });
 	}
-	return assignMissingTaskColors(board);
+	return board;
 }
 
 export async function loadProjectBoardById(projectId: string): Promise<RuntimeBoardData> {
 	return await withProjectStateLock(projectId, async () => await readProjectBoardUnderLock(projectId));
 }
 
-/** Requires withProjectStateLock; never read a partial transaction. */
-export async function readProjectSessionsUnderLock(projectId: string): Promise<ReadProjectSessionsResult> {
-	const sessionsPath = getProjectSessionsPath(projectId);
+async function readProjectSessionsFile(sessionsPath: string): Promise<ReturnType<typeof parseSessionsLeniently>> {
 	const rawSessions = await readJsonFile(sessionsPath);
-	if (rawSessions === null) {
-		return { sessions: {}, droppedCount: 0, warnings: [], backupPath: null };
-	}
+	if (rawSessions === null) return { sessions: {}, warnings: [], migratedCount: 0 };
 	const outer = projectSessionsOuterSchema.safeParse(rawSessions);
 	if (!outer.success) {
 		throw new Error(
@@ -435,7 +442,13 @@ export async function readProjectSessionsUnderLock(projectId: string): Promise<R
 				`Fix or remove the file. Validation errors: ${formatSchemaIssues(outer.error)}`,
 		);
 	}
-	const { sessions, warnings, migratedCount } = parseSessionsLeniently(outer.data);
+	return parseSessionsLeniently(outer.data);
+}
+
+/** Requires withProjectStateLock; never read a partial transaction. */
+export async function readProjectSessionsUnderLock(projectId: string): Promise<ReadProjectSessionsResult> {
+	const sessionsPath = getProjectSessionsPath(projectId);
+	const { sessions, warnings, migratedCount } = await readProjectSessionsFile(sessionsPath);
 	let backupPath: string | null = null;
 	let repaired = false;
 	if (warnings.length > 0) {
@@ -467,14 +480,27 @@ export async function readProjectSessionsUnderLock(projectId: string): Promise<R
 	};
 }
 
-/** Requires withProjectStateLock; never read a partial transaction. */
-export async function readProjectMetaUnderLock(projectId: string): Promise<ProjectStateMeta> {
+async function readProjectMetaFile(projectId: string): Promise<ProjectStateMeta> {
 	const metaPath = getProjectMetaPath(projectId);
 	const rawMeta = await readJsonFile(metaPath);
 	return parsePersistedStateFile(metaPath, "meta.json", rawMeta, projectStateMetaSchema, {
 		revision: 0,
 		updatedAt: 0,
 		recentBoardCommands: [],
+	});
+}
+
+/** Requires withProjectStateLock; never read a partial transaction. */
+export { readProjectMetaFile as readProjectMetaUnderLock };
+
+/** Hover is the only unlocked reader of these files. Never perform repairs or recovery here. */
+export async function readStableProjectPreview(projectId: string) {
+	return await readStablePreview(projectId, async () => {
+		if (await readProjectRelocationJournal(projectId)) throw new Error("Project relocation is pending.");
+		const board = await readProjectBoardFile(projectId);
+		const meta = await readProjectMetaFile(projectId);
+		const { sessions } = await readProjectSessionsFile(getProjectSessionsPath(projectId));
+		return { board, sessions, revision: meta.revision };
 	});
 }
 

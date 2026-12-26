@@ -34,7 +34,6 @@ describe("resolveBoardCardViewModel", () => {
 		});
 		expect(result).toMatchObject({
 			canStart: true,
-			canAttachTerminal: false,
 			isSessionRestartable: false,
 			showProjectStatus: false,
 		});

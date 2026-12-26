@@ -24,6 +24,8 @@ export interface PersistentTerminalSubscriber {
 	onExit?: (taskId: string, exitCode: number | null) => void;
 }
 
+type ReconnectReason = "session_instance_changed" | "socket_pair_disconnected" | "project_relocated";
+
 interface TerminalSessionHandleCallbacks {
 	enqueueWrite: (data: string | Uint8Array, options?: TerminalWriteOptions) => void;
 	applyRestore: (snapshot: string, cols: number | null | undefined, rows: number | null | undefined) => Promise<void>;
@@ -32,6 +34,7 @@ interface TerminalSessionHandleCallbacks {
 		previousSummary: RuntimeTaskSessionSummary | null,
 	) => void;
 	onExit: (code: number | null) => void;
+	onSocketPairReplaced: (reason: ReconnectReason) => void;
 	ensureVisible: () => void;
 	revealTerminal: () => Promise<boolean>;
 	invalidateResize: () => void;
@@ -44,7 +47,6 @@ interface TerminalSessionHandleCallbacks {
 
 export class TerminalSessionHandle {
 	private readonly subscribers = new Set<PersistentTerminalSubscriber>();
-	private readonly clientId = generateTerminalClientId();
 	private readonly sockets: SlotSocketManager;
 	private taskId: string | null = null;
 	private projectId: string | null = null;
@@ -53,7 +55,6 @@ export class TerminalSessionHandle {
 	private summaryConnectionVersion = -1;
 	private lastError: string | null = null;
 	private contentPending = false;
-	private onceConnectionReadyCallback: (() => void) | null = null;
 	private connectTimestamp: number | null = null;
 	private restoreRequestTimestamp: number | null = null;
 	private connectionReadyFallbackTimer: ReturnType<typeof setTimeout> | null = null;
@@ -63,7 +64,7 @@ export class TerminalSessionHandle {
 		private readonly slotId: number,
 		private readonly callbacks: TerminalSessionHandleCallbacks,
 	) {
-		this.sockets = new SlotSocketManager(this.slotId, this.clientId, {
+		this.sockets = new SlotSocketManager(this.slotId, generateTerminalClientId(), {
 			enqueueWrite: (data, options) => {
 				this.callbacks.enqueueWrite(data, options);
 			},
@@ -140,10 +141,15 @@ export class TerminalSessionHandle {
 	beginImagePaste(): TerminalImagePasteWriter | null {
 		const { taskId, projectId } = this;
 		const sessionInstanceId = this.latestSummary?.sessionInstanceId;
-		if (!taskId || !projectId || !sessionInstanceId || !this.sessionAgentId || !this.isIoOpen) return null;
+		const container = this.callbacks.getVisibleContainer();
+		if (!container || !taskId || !projectId || !sessionInstanceId || !this.sessionAgentId || !this.isIoOpen)
+			return null;
+		const generation = this.connectionGeneration;
 		return async (images) => {
 			if (
 				this.callbacks.isDisposed() ||
+				this.callbacks.getVisibleContainer() !== container ||
+				generation !== this.connectionGeneration ||
 				this.taskId !== taskId ||
 				this.projectId !== projectId ||
 				this.latestSummary?.sessionInstanceId !== sessionInstanceId ||
@@ -202,7 +208,7 @@ export class TerminalSessionHandle {
 		}
 	}
 
-	reconnect(reason: "session_instance_changed" | "socket_pair_disconnected"): void {
+	reconnect(reason: ReconnectReason): void {
 		if (this.callbacks.isDisposed() || !this.taskId || !this.projectId) {
 			return;
 		}
@@ -223,6 +229,11 @@ export class TerminalSessionHandle {
 		this.sockets.closeAll();
 		this.sockets.resetConnectionState();
 		this.connectionVersion++;
+		if (reason === "project_relocated") {
+			this.latestSummary = null;
+			this.setContentPending(false);
+		}
+		this.callbacks.onSocketPairReplaced(reason);
 		this.notifyInputSessionChange();
 		this.connectTimestamp = performance.now();
 		this.restoreRequestTimestamp = null;
@@ -243,9 +254,7 @@ export class TerminalSessionHandle {
 			this.ensureConnected();
 			return;
 		}
-		if (this.taskId) {
-			this.sockets.closeAll();
-		}
+		if (this.taskId) this.disconnectFromTask();
 		this.taskId = taskId;
 		this.projectId = projectId;
 		this.taskCreatedAt = taskCreatedAt;
@@ -272,12 +281,7 @@ export class TerminalSessionHandle {
 		this.projectId = null;
 		this.taskCreatedAt = undefined;
 		this.subscribers.clear();
-		this.onceConnectionReadyCallback = null;
 		return previousTaskId;
-	}
-
-	onceConnectionReady(callback: () => void): void {
-		this.onceConnectionReadyCallback = callback;
 	}
 
 	subscribe(subscriber: PersistentTerminalSubscriber): () => void {
@@ -332,7 +336,6 @@ export class TerminalSessionHandle {
 		this.notifyInputSessionChange();
 		this.clearConnectionReadyFallback();
 		this.subscribers.clear();
-		this.onceConnectionReadyCallback = null;
 	}
 
 	private clearConnectionReadyFallback(): void {
@@ -404,7 +407,9 @@ export class TerminalSessionHandle {
 		rows: number | null | undefined,
 	): Promise<void> {
 		const startTime = performance.now();
+		const generation = this.connectionGeneration;
 		await this.callbacks.applyRestore(snapshot, cols, rows);
+		if (this.connectionGeneration !== generation) return;
 		this.resolveContentPending();
 		log.debug(`[perf] slot ${this.slotId} restore applied`, {
 			elapsedMs: (performance.now() - startTime).toFixed(1),
@@ -456,6 +461,9 @@ export class TerminalSessionHandle {
 	}
 
 	private handleExit(code: number | null): void {
+		this.summaryConnectionVersion = -1;
+		this.notifyInputSessionChange();
+		if (!this.taskId) return;
 		this.setContentPending(false);
 		this.callbacks.onExit(code);
 		if (!this.taskId) {
@@ -517,11 +525,6 @@ export class TerminalSessionHandle {
 			subscriber.onConnectionReady?.(taskId);
 		}
 		this.notifyInputSessionChange();
-		if (this.onceConnectionReadyCallback) {
-			const callback = this.onceConnectionReadyCallback;
-			this.onceConnectionReadyCallback = null;
-			callback();
-		}
 	}
 
 	notifyInteractiveShown(showTimestamp: number | null): void {

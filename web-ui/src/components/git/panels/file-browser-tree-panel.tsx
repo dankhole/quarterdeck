@@ -577,6 +577,7 @@ export function FileBrowserTreePanel({
 							if (item.kind === "status") {
 								const page = directoryPages[item.directory];
 								const name = item.directory || "root";
+								const isLoadingVisible = Boolean(page?.loading && page.loadingVisible);
 								return (
 									<div
 										key={`status:${item.directory}`}
@@ -604,17 +605,21 @@ export function FileBrowserTreePanel({
 													{page.loading ? "Retrying…" : "Retry"}
 												</button>
 											</>
-										) : !page || (page.loading && (!page.data || page.loadingVisible)) ? (
-											<span role="status">Loading {name}…</span>
-										) : page.data?.nextCursor ? (
+										) : page?.data?.nextCursor ? (
 											<button
 												type="button"
-												className="text-accent"
-												onClick={() => void onLoadDirectory(item.directory, true)}
+												className="text-accent aria-disabled:text-text-secondary"
+												onClick={() => {
+													if (!isLoadingVisible) void onLoadDirectory(item.directory, true);
+												}}
 												aria-label={`Load more ${name}`}
+												aria-disabled={isLoadingVisible}
+												aria-busy={isLoadingVisible}
 											>
-												Load more
+												{isLoadingVisible ? "Loading…" : "Load more"}
 											</button>
+										) : !page || (page.loading && (!page.data || isLoadingVisible)) ? (
+											<span role="status">Loading {name}…</span>
 										) : (
 											<span className="truncate">
 												Hidden entries ({page.data?.hiddenCount} in loaded pages)

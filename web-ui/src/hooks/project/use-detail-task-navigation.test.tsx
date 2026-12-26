@@ -92,6 +92,26 @@ describe("useDetailTaskNavigation", () => {
 		});
 	}
 
+	it("keeps a history target pending even when a preview contains a matching card", () => {
+		const preview = {
+			board: createBoardWithTask("task-1"),
+			currentProjectId: "project",
+			boardProjectId: null,
+			hasReceivedSnapshot: true,
+			isProjectMetadataPending: false,
+		};
+		render(preview);
+		act(() => {
+			window.history.replaceState(null, "", "/project?task=task-1");
+			window.dispatchEvent(new PopStateEvent("popstate"));
+		});
+		expect(latestResult?.selectedTaskId).toBe("task-1");
+		expect(latestResult?.selectedCard).toBeNull();
+		render({ ...preview, boardProjectId: "project", board: createInitialBoardData() });
+		expect(latestResult?.selectedTaskId).toBeNull();
+		expect(window.location.search).toBe("");
+	});
+
 	it("preserves a task deep link while the initial project hydrates", () => {
 		window.history.replaceState(null, "", "/project?task=task-1");
 		render({

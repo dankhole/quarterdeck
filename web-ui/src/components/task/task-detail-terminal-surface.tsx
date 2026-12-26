@@ -156,6 +156,7 @@ export function TaskDetailTerminalSurface({
 							) : null}
 							<AgentTerminalPanel
 								taskId={card.id}
+								taskCreatedAt={card.createdAt}
 								projectId={currentProjectId}
 								terminalEnabled={terminalState.isTaskTerminalEnabled}
 								summary={currentSummary}

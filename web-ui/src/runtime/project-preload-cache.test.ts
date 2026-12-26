@@ -12,7 +12,7 @@ import {
 } from "./project-preload-cache";
 
 const query = vi.hoisted(() => vi.fn());
-vi.mock("@/runtime/trpc-client", () => ({ getRuntimeTrpcClient: () => ({ project: { getState: { query } } }) }));
+vi.mock("@/runtime/trpc-client", () => ({ getRuntimeTrpcClient: () => ({ project: { getPreview: { query } } }) }));
 
 function deferred() {
 	let resolve!: (state: RuntimeProjectStateResponse) => void;
@@ -24,10 +24,21 @@ function deferred() {
 
 afterEach(() => {
 	resetProjectPreloadCacheForTests();
+	vi.useRealTimers();
 	query.mockReset();
 });
 
 describe("project preload location changes", () => {
+	it("does not cache a late preview after activation retires its request", async () => {
+		const preview = deferred();
+		query.mockReturnValueOnce(preview.promise);
+		preloadProjectState("project-a");
+		expect(consumeProjectPreload("project-a")).toBeNull();
+		preview.resolve(createTestProjectStateResponse());
+		await preview.promise;
+		expect(consumeProjectPreload("project-a")).toBeNull();
+	});
+
 	it("fences old-path responses and preserves a replacement in-flight request", async () => {
 		const oldRequest = deferred();
 		const newRequest = deferred();
@@ -38,7 +49,7 @@ describe("project preload location changes", () => {
 		oldRequest.resolve(createTestProjectStateResponse({ repoPath: "/old" }));
 		await oldRequest.promise;
 		await Promise.resolve();
-		expect(consumeProjectPreload("project-a")).toBeNull();
+		// A second hover must still join the replacement, not cancel it like activation does.
 		preloadProjectState("project-a");
 		expect(query).toHaveBeenCalledTimes(2);
 		newRequest.resolve(createTestProjectStateResponse({ repoPath: "/new" }));
@@ -48,6 +59,44 @@ describe("project preload location changes", () => {
 });
 
 describe("project preload concurrency and hydration pause", () => {
+	it("bounds completed boards and releases unused entries without another hover", async () => {
+		vi.useFakeTimers();
+		query.mockResolvedValue(createTestProjectStateResponse());
+		for (const id of ["a", "b", "c", "d"]) {
+			preloadProjectState(id);
+			await vi.advanceTimersByTimeAsync(1);
+		}
+		expect(consumeProjectPreload("a")).toBeNull();
+		expect(consumeProjectPreload("b")).not.toBeNull();
+		expect(vi.getTimerCount()).toBe(2);
+		await vi.advanceTimersByTimeAsync(15_000);
+		expect(vi.getTimerCount()).toBe(0);
+		expect(consumeProjectPreload("c")).toBeNull();
+		expect(consumeProjectPreload("d")).toBeNull();
+	});
+
+	it("aborts retired reads and frees slots even if a transport never settles", async () => {
+		vi.useFakeTimers();
+		const active = new Set<AbortSignal>();
+		query.mockImplementation((_input, { signal }: { signal: AbortSignal }) => {
+			active.add(signal);
+			signal.addEventListener("abort", () => active.delete(signal));
+			return deferred().promise;
+		});
+		for (const id of ["a", "b", "c", "d"]) preloadProjectState(id);
+		expect(active.size).toBe(3);
+		invalidateProjectPreload("a");
+		expect(consumeProjectPreload("b")).toBeNull();
+		expect(active.size).toBe(1);
+		preloadProjectState("a");
+		preloadProjectState("d");
+		expect(active.size).toBe(3);
+		await vi.advanceTimersByTimeAsync(15_000);
+		expect(active.size).toBe(0);
+		preloadProjectState("a");
+		expect(active.size).toBe(1);
+	});
+
 	it("caps total concurrent preload fetches across projects and resumes once a slot frees up", async () => {
 		const requests = [deferred(), deferred(), deferred(), deferred()];
 		query

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getRuntimeTrpcClient } from "@/runtime/trpc-client.js";
 import type { RuntimeWorkdirTextSearchFile, RuntimeWorkdirTextSearchMatch } from "@/runtime/types";
 import type { WorkdirSearchScope } from "./search-scope";
+import { useSearchSelection } from "./use-search-selection";
 
 export interface FlatMatch extends RuntimeWorkdirTextSearchMatch {
 	path: string;
@@ -25,7 +26,8 @@ export interface UseTextSearchResult {
 	isLoading: boolean;
 	hasSearched: boolean;
 	selectedIndex: number;
-	setSelectedIndex: (i: number) => void;
+	isHoverSelection: boolean;
+	hoverIndex: (index: number) => void;
 	flatMatches: FlatMatch[];
 	handleKeyDown: (e: React.KeyboardEvent) => void;
 	confirmSelection: () => void;
@@ -49,7 +51,7 @@ export function useTextSearch({ projectId, searchScope, onSelect }: UseTextSearc
 	const [truncated, setTruncated] = useState(false);
 	const [isLoading, setIsLoading] = useState(false);
 	const [hasSearched, setHasSearched] = useState(false);
-	const [selectedIndex, setSelectedIndex] = useState(-1);
+	const { selectedIndex, setSelectedIndex, isHoverSelection, hoverIndex } = useSearchSelection(-1);
 	const requestIdRef = useRef(0);
 	const hasRequestedRef = useRef(false);
 	const scopeKey = JSON.stringify([projectId, searchScope.taskId, searchScope.baseRef, searchScope.ref]);
@@ -70,7 +72,7 @@ export function useTextSearch({ projectId, searchScope, onSelect }: UseTextSearc
 		return () => {
 			requestIdRef.current += 1;
 		};
-	}, [scopeKey]);
+	}, [scopeKey, setSelectedIndex]);
 
 	const onSelectRef = useRef(onSelect);
 	onSelectRef.current = onSelect;
@@ -144,7 +146,7 @@ export function useTextSearch({ projectId, searchScope, onSelect }: UseTextSearc
 				}
 			}
 		},
-		[query, projectId, caseSensitive, isRegex, ignoreComments, searchScope, requestKey],
+		[query, projectId, caseSensitive, isRegex, ignoreComments, searchScope, requestKey, setSelectedIndex],
 	);
 
 	const executeSearchRef = useRef(executeSearch);
@@ -166,7 +168,7 @@ export function useTextSearch({ projectId, searchScope, onSelect }: UseTextSearc
 			setError(null);
 			setHasSearched(false);
 		}
-	}, [query]);
+	}, [query, setSelectedIndex]);
 
 	useEffect(() => {
 		if (hasRequestedRef.current && queryRef.current.length >= 2) {
@@ -213,7 +215,7 @@ export function useTextSearch({ projectId, searchScope, onSelect }: UseTextSearc
 				}
 			}
 		},
-		[flatMatches, selectedIndex, confirmSelection, executeSearch],
+		[flatMatches, selectedIndex, confirmSelection, executeSearch, setSelectedIndex],
 	);
 
 	return {
@@ -232,7 +234,8 @@ export function useTextSearch({ projectId, searchScope, onSelect }: UseTextSearc
 		isLoading,
 		hasSearched,
 		selectedIndex,
-		setSelectedIndex,
+		isHoverSelection,
+		hoverIndex,
 		flatMatches,
 		handleKeyDown,
 		confirmSelection,

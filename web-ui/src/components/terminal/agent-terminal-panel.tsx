@@ -9,6 +9,7 @@ import { usePersistentTerminalSession } from "@/terminal/use-persistent-terminal
 
 export interface AgentTerminalPanelProps {
 	taskId: string;
+	taskCreatedAt: number;
 	projectId: string | null;
 	terminalEnabled?: boolean;
 	summary: RuntimeTaskSessionSummary | null;
@@ -36,7 +37,9 @@ export function AgentTerminalPanel(props: AgentTerminalPanelProps): ReactElement
 	// Only enable the viewer when the task detail can use a terminal connection.
 	const sessionControls: PersistentTerminalSessionControls = usePersistentTerminalSession({
 		taskId: props.taskId,
+		taskCreatedAt: props.taskCreatedAt,
 		projectId: props.projectId,
+		sessionPid: props.summary?.pid ?? null,
 		enabled: props.terminalEnabled ?? true,
 		onSummary: props.onSummary,
 		onConnectionReady: props.onConnectionReady,

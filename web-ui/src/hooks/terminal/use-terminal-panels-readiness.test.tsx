@@ -32,8 +32,6 @@ vi.mock("@/terminal/terminal-pool", () => ({
 }));
 vi.mock("@/terminal/terminal-reuse-manager", () => ({
 	acquireTaskTerminal: vi.fn(),
-	releaseTaskTerminal: vi.fn(),
-	stageTaskTerminalContainer: vi.fn(),
 }));
 vi.mock("@/terminal/terminal-geometry-registry", () => ({
 	getTerminalGeometry: mocks.geometry,

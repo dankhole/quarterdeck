@@ -20,6 +20,13 @@ import { CARD_LIST_DISPLAY_STORAGE_KEY, setCardListDisplay } from "@/theme/card-
 import type { ReviewTaskWorktreeSnapshot } from "@/types";
 
 let mockWorktreeSnapshot: ReviewTaskWorktreeSnapshot | undefined;
+const prepareRenderer = vi.hoisted(() => vi.fn());
+vi.mock("@/state/card-actions-context", () => ({
+	useTaskCardScope: () => ({ currentProjectId: "current", canUseCurrentBoard: true, canPrepareRenderer: true }),
+}));
+vi.mock("@/terminal/terminal-prewarm-policy", () => ({
+	getTerminalPrewarmPolicy: () => ({ requestTaskHoverPrewarm: prepareRenderer }),
+}));
 
 vi.mock("@/stores/project-metadata-store", () => ({
 	useTaskWorktreeSnapshotValue: () => mockWorktreeSnapshot,
@@ -717,26 +724,25 @@ describe("BoardCard", () => {
 		expect(onClick).not.toHaveBeenCalled();
 	});
 
-	it("opens compact Review cards through a native button and only prewarms a live matched session", async () => {
+	it("opens compact Review cards and only prewarms a live matched session", async ({ onTestFinished }) => {
+		vi.useFakeTimers();
+		onTestFinished(() => {
+			vi.useRealTimers();
+		});
 		const onClick = vi.fn();
-		const onTerminalWarmup = vi.fn();
+		prepareRenderer.mockClear();
 		const render = (sessionSummary?: RuntimeTaskSessionSummary) =>
 			act(async () => {
 				root.render(
 					<Providers>
-						<BoardCard
-							card={createCard()}
-							columnId="review"
-							sessionSummary={sessionSummary}
-							onTerminalWarmup={onTerminalWarmup}
-							onClick={onClick}
-						/>
+						<BoardCard card={createCard()} columnId="review" sessionSummary={sessionSummary} onClick={onClick} />
 					</Providers>,
 				);
 			});
 		const hover = (task: HTMLElement) =>
 			act(async () => {
 				task.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+				vi.advanceTimersByTime(200);
 				task.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
 			});
 		await render();
@@ -749,10 +755,10 @@ describe("BoardCard", () => {
 		await hover(task);
 		await render(createSummary("awaiting_review", { pid: 1234, startedAt: 0 }));
 		await hover(task);
-		expect(onTerminalWarmup).not.toHaveBeenCalled();
+		expect(prepareRenderer).not.toHaveBeenCalled();
 		await render(createSummary("awaiting_review", { pid: 1234 }));
 		await hover(task);
-		expect(onTerminalWarmup).toHaveBeenCalledExactlyOnceWith("task-1");
+		expect(prepareRenderer).toHaveBeenCalledExactlyOnceWith("task-1", "current");
 	});
 
 	it("lets a task without a chat move directly to trash", async () => {

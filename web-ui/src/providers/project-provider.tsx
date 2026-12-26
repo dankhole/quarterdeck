@@ -191,6 +191,7 @@ export function ProjectProvider({
 		hasReceivedSnapshot,
 		isRuntimeReady,
 		hasLiveProjectState,
+		destinationRefresh,
 		navigationCurrentProjectId,
 		removingProjectId,
 		hasNoProjects,
@@ -229,6 +230,7 @@ export function ProjectProvider({
 
 	const {
 		boardProjectId,
+		appliedLiveProjectState,
 		authoritativeBoardProjectId,
 		projectPath,
 		projectGit,
@@ -246,6 +248,8 @@ export function ProjectProvider({
 		currentProjectId,
 		streamedProjectState,
 		hasLiveProjectState,
+		destinationRefresh,
+		isRuntimeReady,
 		hasNoProjects,
 		hasReceivedSnapshot,
 		isDocumentVisible,
@@ -261,10 +265,16 @@ export function ProjectProvider({
 	const projectRevision = getAuthoritativeRevision();
 	const currentProject = projects.find((project) => project.id === currentProjectId);
 	const navigationProjectName = projects.find((project) => project.id === navigationCurrentProjectId)?.name;
+	// When a snapshot has no live board, hydration recovery may be the only
+	// current observation of availability. It must gate the task in this render.
+	const observedState = hasLiveProjectState ? streamedProjectState : appliedLiveProjectState;
+	const observedRevision = observedState?.metadataRevision ?? 0;
+	const listRevision = currentProject?.metadataRevision ?? 0;
 	const currentProjectAvailability =
-		(streamedProjectState?.metadataRevision ?? 0) > (currentProject?.metadataRevision ?? 0)
-			? streamedProjectState?.availability
-			: (currentProject?.availability ?? streamedProjectState?.availability);
+		observedRevision > listRevision ||
+		(observedRevision === listRevision && observedState?.availability?.status === "unavailable")
+			? observedState?.availability
+			: (currentProject?.availability ?? observedState?.availability);
 	const management = useProjectManagement({
 		currentProjectId,
 		projects,

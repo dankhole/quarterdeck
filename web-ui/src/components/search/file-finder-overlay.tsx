@@ -46,8 +46,18 @@ function FileFinderOverlayContent({
 	onSelect,
 	onDismiss,
 }: FileFinderOverlayProps): ReactElement {
-	const { query, setQuery, results, isLoading, truncated, error, selectedIndex, setSelectedIndex, handleKeyDown } =
-		useFileFinder({ projectId, searchScope, initialQuery, onSelect });
+	const {
+		query,
+		setQuery,
+		results,
+		isLoading,
+		truncated,
+		error,
+		selectedIndex,
+		isHoverSelection,
+		hoverIndex,
+		handleKeyDown,
+	} = useFileFinder({ projectId, searchScope, initialQuery, onSelect });
 	const resultsId = useId();
 	const selectedRowRef = useRef<HTMLButtonElement>(null);
 
@@ -115,7 +125,7 @@ function FileFinderOverlayContent({
 										selected && "kb-search-result-selected",
 									)}
 									onClick={() => onSelect(file.path)}
-									onMouseEnter={() => setSelectedIndex(index)}
+									onMouseEnter={() => hoverIndex(index)}
 								>
 									<FileText aria-hidden size={14} className="shrink-0" />
 									<span className="flex min-w-0 flex-1 flex-col">
@@ -148,6 +158,7 @@ function FileFinderOverlayContent({
 					projectId={projectId}
 					searchScope={searchScope}
 					path={results[selectedIndex]?.path ?? null}
+					defer={isHoverSelection}
 				/>
 			</div>
 		</SearchOverlayShell>

@@ -4,12 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
 import { registerTerminalController } from "@/terminal/terminal-controller-registry";
 import { disposeDedicatedTerminal, ensureDedicatedTerminal, isDedicatedTerminalTaskId } from "@/terminal/terminal-pool";
-import {
-	acquireTaskTerminal,
-	releaseTaskTerminal,
-	stageTaskTerminalContainer,
-	type TaskTerminalHandle,
-} from "@/terminal/terminal-reuse-manager";
+import { acquireTaskTerminal, type TaskTerminalHandle } from "@/terminal/terminal-reuse-manager";
 import { createClientLogger } from "@/utils/client-logger";
 
 const log = createClientLogger("persistent-terminal-session");
@@ -25,6 +20,7 @@ interface UsePersistentTerminalSessionInput {
 	autoFocus?: boolean;
 	isVisible?: boolean;
 	sessionStartedAt?: number | null;
+	sessionPid?: number | null;
 	sessionInstanceId?: string | null;
 	terminalBackgroundColor: string;
 	cursorColor: string;
@@ -49,6 +45,7 @@ export function usePersistentTerminalSession({
 	autoFocus = false,
 	isVisible = true,
 	sessionStartedAt = null,
+	sessionPid,
 	sessionInstanceId = null,
 	terminalBackgroundColor,
 	cursorColor,
@@ -64,7 +61,9 @@ export function usePersistentTerminalSession({
 		onConnectionReady,
 		onExit,
 	});
-	const previousAgentStartRef = useRef<number | null | undefined>(undefined);
+	const previousAgentStartRef = useRef<{ sessionStartedAt: number | null; sessionInstanceId: string | null } | null>(
+		null,
+	);
 	const [lastError, setLastError] = useState<string | null>(null);
 	const [isLoading, setIsLoading] = useState(true);
 	const [isContentPending, setIsContentPending] = useState(false);
@@ -143,10 +142,9 @@ export function usePersistentTerminalSession({
 		}
 		setIsContentPending(false);
 
-		// Shared task terminals are the pooled agent-terminal path.
-		if (!enabled || !projectId) {
-			releaseTaskTerminal(taskId);
-			setLastError(enabled ? "No project selected." : null);
+		// A hidden renderer must not remain a terminal listener for the runtime.
+		if (!enabled || !isVisible || !projectId) {
+			setLastError(enabled && isVisible && !projectId ? "No project selected." : null);
 			setIsLoading(false);
 			return;
 		}
@@ -155,10 +153,7 @@ export function usePersistentTerminalSession({
 			return;
 		}
 
-		// Ensure pooled task terminals are staged in this container.
-		stageTaskTerminalContainer(container);
-
-		const terminal = acquireTaskTerminal(taskId, projectId);
+		const { terminal, release } = acquireTaskTerminal(taskId, projectId, taskCreatedAt, container);
 		terminalRef.current = terminal;
 		setLastError(null);
 		setIsLoading(true);
@@ -178,19 +173,19 @@ export function usePersistentTerminalSession({
 		});
 		return () => {
 			unsubscribe();
-			terminal.hide();
-			previousAgentStartRef.current = undefined;
+			release();
+			previousAgentStartRef.current = null;
 			if (terminalRef.current === terminal) {
 				terminalRef.current = null;
 			}
 		};
-	}, [enabled, projectId, taskId]);
+	}, [enabled, isVisible, projectId, taskCreatedAt, taskId]);
 
 	useEffect(() => {
 		if (!isDedicatedTerminalTaskId(taskId)) {
 			terminalRef.current?.show(appearanceRef.current, { autoFocus, isVisible });
 		}
-	}, [autoFocus, enabled, isVisible, projectId, taskId]);
+	}, [autoFocus, enabled, isVisible, projectId, taskCreatedAt, taskId]);
 
 	useEffect(() => {
 		if (!isDedicatedTerminalTaskId(taskId)) {
@@ -204,18 +199,22 @@ export function usePersistentTerminalSession({
 			return;
 		}
 		const previousStart = previousAgentStartRef.current;
-		previousAgentStartRef.current = sessionStartedAt;
-		if (previousStart !== undefined && previousStart !== sessionStartedAt) {
+		previousAgentStartRef.current = { sessionStartedAt, sessionInstanceId };
+		if (
+			previousStart &&
+			(previousStart.sessionStartedAt !== sessionStartedAt ||
+				(sessionInstanceId !== null && previousStart.sessionInstanceId !== sessionInstanceId))
+		) {
 			// The socket may already have restored the replacement PTY. Follow a
 			// late React reset with an authoritative restore, without hiding the
 			// viewer or replaying its activation autofocus.
 			terminal.reset();
 			terminal.requestRestore();
 		}
-	}, [enabled, projectId, sessionStartedAt, taskId]);
+	}, [enabled, isVisible, projectId, sessionInstanceId, sessionStartedAt, taskCreatedAt, taskId]);
 
 	useEffect(() => {
-		if (!projectId || !sessionInstanceId || !enabled || (isDedicatedTerminalTaskId(taskId) && !isVisible)) {
+		if (!projectId || !sessionInstanceId || !enabled || !isVisible) {
 			return;
 		}
 		const terminal = terminalRef.current;
@@ -239,7 +238,12 @@ export function usePersistentTerminalSession({
 			(onReadyChange) =>
 				terminal.subscribe({
 					onInputSessionChange: (summary) => {
-						ready = summary?.sessionInstanceId === sessionInstanceId && summary.startedAt === sessionStartedAt;
+						ready =
+							summary?.taskId === taskId &&
+							summary.sessionInstanceId === sessionInstanceId &&
+							summary.startedAt === sessionStartedAt &&
+							(sessionPid === undefined || summary.pid === sessionPid) &&
+							(taskCreatedAt === undefined || summary.taskCreatedAt === taskCreatedAt);
 						onReadyChange(ready);
 					},
 				}),
@@ -248,7 +252,7 @@ export function usePersistentTerminalSession({
 			active = false;
 			unregister();
 		};
-	}, [enabled, isVisible, projectId, sessionInstanceId, sessionStartedAt, taskCreatedAt, taskId]);
+	}, [enabled, isVisible, projectId, sessionInstanceId, sessionPid, sessionStartedAt, taskCreatedAt, taskId]);
 
 	const clearTerminal = useCallback(() => {
 		terminalRef.current?.clear();

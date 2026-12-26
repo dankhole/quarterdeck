@@ -6,6 +6,7 @@ import type { AllTasksEntry } from "@/hooks/inbox/all-tasks-projection";
 import type { StartingActivityTask } from "@/hooks/inbox/starting-activity-store";
 import { AllTasksProvider, useAllTasksContext } from "@/providers/all-tasks-provider";
 import type { RuntimeProjectNotificationStateMap } from "@/runtime/runtime-notification-projects";
+import type { RuntimeTaskSessionSummary } from "@/runtime/types";
 import { LocalStorageKey } from "@/storage/local-storage-store";
 import { collectLegacyUiPreferences, sharedUiPreferences } from "@/storage/shared-ui-preferences";
 import { resetProjectMetadataStore, setTaskWorktreeSnapshot } from "@/stores/project-metadata-store";
@@ -22,12 +23,15 @@ import { AllTasksPanel } from "./all-tasks-panel";
 const fixture = vi.hoisted(() => ({
 	selectedCard: null as { card: BoardCard } | null,
 	board: { columns: [] } as BoardData,
+	sessions: {} as Record<string, RuntimeTaskSessionSummary>,
 	authoritativeBoardProjectId: null as string | null,
 	startingTasks: [] as StartingActivityTask[],
 }));
 const rename = vi.hoisted(() => vi.fn());
 const actions = vi.hoisted(() => ({
 	onTogglePinTask: vi.fn(),
+	onTerminalWarmup: vi.fn(),
+	preloadProjectState: vi.fn(),
 	onMoveToTrashTask: vi.fn(),
 	executeTaskLifecycle: vi.fn(),
 	fetchProjectState: vi.fn(),
@@ -35,7 +39,19 @@ const actions = vi.hoisted(() => ({
 	notifyError: vi.fn(),
 	flushBoardCommands: vi.fn(async () => ({ ok: true })),
 }));
-vi.mock("@/state/card-actions-context", () => ({ useStableCardActions: () => actions }));
+vi.mock("@/state/card-actions-context", () => ({
+	useStableCardActions: () => actions,
+	useTaskCardScope: () => ({
+		currentProjectId: projectId,
+		canUseCurrentBoard: fixture.authoritativeBoardProjectId === projectId,
+		canPrepareRenderer: true,
+		removingProjectId: null,
+	}),
+}));
+vi.mock("@/terminal/terminal-prewarm-policy", () => ({
+	getTerminalPrewarmPolicy: () => ({ requestTaskHoverPrewarm: actions.onTerminalWarmup }),
+}));
+vi.mock("@/runtime/project-preload-cache", () => ({ preloadProjectState: actions.preloadProjectState }));
 vi.mock("@/runtime/project-state-query", () => ({
 	fetchProjectState: actions.fetchProjectState,
 	applyProjectBoardCommands: actions.applyProjectBoardCommands,
@@ -141,6 +157,7 @@ vi.mock("@/providers/board-provider", () => ({
 		isInitialRuntimeLoad: false,
 		selectedCard: fixture.selectedCard,
 		board: fixture.board,
+		sessions: fixture.sessions,
 	}),
 }));
 vi.mock("@/providers/project-provider", () => ({
@@ -188,6 +205,7 @@ describe("AllTasksPanel", () => {
 		vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 		fixture.selectedCard = null;
 		fixture.board = { columns: [] };
+		fixture.sessions = {};
 		fixture.authoritativeBoardProjectId = null;
 		fixture.startingTasks = [];
 		window.localStorage.removeItem(CARD_LIST_DISPLAY_STORAGE_KEY);
@@ -201,6 +219,67 @@ describe("AllTasksPanel", () => {
 		resetProjectMetadataStore(null);
 		vi.unstubAllGlobals();
 		vi.clearAllMocks();
+	});
+
+	it("prepares only a local renderer for an available inactive task despite matching IDs", () => {
+		vi.useFakeTimers();
+		try {
+			fixture.authoritativeBoardProjectId = projectId;
+			fixture.board = { columns: [{ id: "review", title: "Review", cards: [card] }] };
+			fixture.sessions.task = createTestTaskSessionSummary({ taskId: card.id, taskCreatedAt: 1, pid: 42 });
+			render();
+			const other = findButton(container, "Answer question");
+			act(() => {
+				other.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+				vi.advanceTimersByTime(25);
+				other.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+				vi.advanceTimersByTime(200);
+			});
+			expect(actions.onTerminalWarmup).not.toHaveBeenCalled();
+			act(() => {
+				other.focus();
+				vi.advanceTimersByTime(200);
+				findButton(container, "Offline task").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+				vi.advanceTimersByTime(200);
+			});
+			expect(actions.onTerminalWarmup).toHaveBeenCalledExactlyOnceWith(card.id, otherProjectId);
+			expect(actions.preloadProjectState).not.toHaveBeenCalled();
+			expect(actions.fetchProjectState).not.toHaveBeenCalled();
+			expect(onOpenEntry).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("requires an authoritative matching live session for a current-project Activity hint", () => {
+		vi.useFakeTimers();
+		try {
+			fixture.board = { columns: [{ id: "review", title: "Review", cards: [card] }] };
+			fixture.sessions.task = createTestTaskSessionSummary({ taskId: card.id, taskCreatedAt: 1, pid: 42 });
+			const hover = () => {
+				render();
+				const button = findButton(container, "Review checkout");
+				act(() => {
+					button.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+					vi.advanceTimersByTime(200);
+					button.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+				});
+			};
+			hover();
+			fixture.authoritativeBoardProjectId = projectId;
+			fixture.sessions.task = { ...fixture.sessions.task, taskCreatedAt: 2 };
+			hover();
+			fixture.sessions.task = { ...fixture.sessions.task, taskCreatedAt: 1, pid: null };
+			hover();
+			expect(actions.onTerminalWarmup).not.toHaveBeenCalled();
+			fixture.sessions.task = { ...fixture.sessions.task, pid: 42 };
+			hover();
+			expect(actions.onTerminalWarmup).toHaveBeenCalledExactlyOnceWith(card.id, projectId);
+			expect(actions.fetchProjectState).not.toHaveBeenCalled();
+			expect(onOpenEntry).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("renders the same ordered cross-project entries in the Activity board grid", () => {

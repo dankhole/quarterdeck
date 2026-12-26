@@ -1,6 +1,7 @@
 import type { RuntimeTerminalWsClientMessage, RuntimeTerminalWsServerMessage } from "@/runtime/types";
 import {
 	decodeTerminalSocketChunk,
+	generateTerminalClientId,
 	getTerminalSocketChunkByteLength,
 	getTerminalSocketWriteData,
 	getTerminalWebSocketUrl,
@@ -43,7 +44,7 @@ export class SlotSocketManager {
 
 	constructor(
 		private readonly slotId: number,
-		private readonly clientId: string,
+		private clientId: string,
 		private readonly callbacks: SlotSocketCallbacks,
 	) {}
 
@@ -276,6 +277,9 @@ export class SlotSocketManager {
 	}
 
 	resetConnectionState(): void {
+		// A new IO/control pair must not join a still-closing viewer on the
+		// server, even when reopening the exact same task on this renderer.
+		this.clientId = generateTerminalClientId();
 		this.connectionReady = false;
 		this.restoreCompleted = false;
 		this.pendingRestoreRequest = false;

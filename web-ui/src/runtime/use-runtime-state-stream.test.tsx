@@ -144,6 +144,22 @@ describe("runtime state stream", () => {
 		expect(invalidatePreload).not.toHaveBeenCalled();
 	});
 
+	it("retires a removed project's hover preload and cached board without touching retained projects", async () => {
+		const invalidatePreload = vi.spyOn(preloadCache, "invalidateProjectPreload");
+		const invalidateBoard = vi.spyOn(boardCache, "invalidateProjectBoardCache");
+		const projects = ["retained", "removed"].map((id) => ({
+			id,
+			name: id,
+			path: `/${id}`,
+			boardRevision: 1,
+			taskCounts: { in_progress: 0, review: 1, trash: 0 },
+		}));
+		await act(async () => callbacks.onMessage(snapshot({ projects })));
+		await act(async () => callbacks.onMessage(snapshot({ projects: projects.slice(0, 1) })));
+		expect(invalidatePreload).toHaveBeenCalledExactlyOnceWith("removed");
+		expect(invalidateBoard).toHaveBeenCalledExactlyOnceWith("removed");
+	});
+
 	it("invalidates runtime config on the first snapshot and after a genuine reconnect, but not on an in-between snapshot", async () => {
 		const invalidateConfig = vi.spyOn(runtimeConfigInvalidation, "invalidateRuntimeConfig");
 

@@ -16,9 +16,9 @@ export class ProjectStateConflictError extends Error {
 	}
 }
 
-export async function fetchProjectState(projectId: string): Promise<RuntimeProjectStateResponse> {
+export async function fetchProjectState(projectId: string, signal?: AbortSignal): Promise<RuntimeProjectStateResponse> {
 	const trpcClient = createProjectTrpcClient(projectId);
-	return await trpcClient.project.getState.query();
+	return await trpcClient.project.getState.query(undefined, signal ? { signal } : undefined);
 }
 
 export async function applyProjectBoardCommands(

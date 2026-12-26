@@ -148,6 +148,8 @@ Same-socket snapshot restoration first flushes existing IO batches and waits for
 
 Queued resizes must be evaluated in operation order, not against dimensions read before earlier resizes apply. Returning to the original dimensions is still a real resize when a different size is queued ahead of it. Snapshot capture and resize boundaries must also close pending output groups so later writes cannot move ahead of them.
 
+Reuse local task renderers, not parked agent connections. A connected output listener changes both the runtime mirror’s terminal-query replies and crash recovery eligibility even if the browser ignores all input. Detach the sockets when leaving a task, fence delayed output and clipboard work by viewer identity, and restore from the runtime on return. Task IDs are board-local; include project and card generation when binding a viewer. Dedicated manual terminals keep their separate viewer lifecycle.
+
 Terminal restore has several distinct races:
 
 - If a new task session instance (`startedAt` / `pid`) appears before the first control-socket restore finishes, `web-ui/src/terminal/slot-socket-manager.ts` queues the follow-up `request_restore` and replays it from `markRestoreCompleted()`.

@@ -1,11 +1,19 @@
 import type { RuntimeListFilesResponse } from "@/runtime/types";
 import { type FileTreeDirectoryPages, mergeDirectoryPage } from "./file-tree-pages";
 
+type DirectoryResult = RuntimeListFilesResponse | null;
+type DirectoryRequestKind = "load" | "append";
+
 interface DirectoryRequest {
 	directory: string;
-	cursor?: string;
+	kind: DirectoryRequestKind;
 	allowCollapsed: boolean;
-	resolve: (data: RuntimeListFilesResponse | null) => void;
+	resolve: (data: DirectoryResult) => void;
+}
+
+interface LoadedDirectory {
+	data: RuntimeListFilesResponse;
+	count: number;
 }
 
 /** Serializes each directory and caps active-scope listing fanout at two requests. */
@@ -13,8 +21,8 @@ export class FileTreeLoader {
 	pages: FileTreeDirectoryPages = {};
 	visible = new Set([""]);
 	private queue: DirectoryRequest[] = [];
-	private pending = new Map<string, Promise<RuntimeListFilesResponse | null>>();
-	private inFlight = 0;
+	private pending = new Map<string, Partial<Record<DirectoryRequestKind, Promise<DirectoryResult>>>>();
+	private inFlight = new Set<string>();
 	private generation = 0;
 	private active = false;
 	private loadedPageCounts = new Map<string, number>();
@@ -34,21 +42,28 @@ export class FileTreeLoader {
 		for (const request of this.queue) request.resolve(null);
 		this.queue = [];
 		this.pending.clear();
+		// Stopped requests may still finish, but only the current generation owns these slots.
+		this.inFlight.clear();
 		this.pages = Object.fromEntries(
 			Object.entries(this.pages).map(([directory, page]) => [directory, { ...page, loading: false }]),
 		);
 	}
 
-	load(directory: string, append = false, allowCollapsed = false): Promise<RuntimeListFilesResponse | null> {
+	load(directory: string, append = false, allowCollapsed = false): Promise<DirectoryResult> {
 		if (!this.active) return Promise.resolve(null);
-		const pending = this.pending.get(directory);
-		if (pending) return pending;
-		const cursor = append ? this.pages[directory]?.data?.nextCursor : undefined;
-		if (append && !cursor) return Promise.resolve(null);
-		const promise = new Promise<RuntimeListFilesResponse | null>((resolve) => {
-			this.queue.push({ directory, allowCollapsed, ...(cursor ? { cursor } : {}), resolve });
+		const pending = this.pending.get(directory) ?? {};
+		// A poll can use either pending result, but a poll cannot satisfy Load more.
+		const existing = pending.append ?? (!append ? pending.load : undefined);
+		if (existing) return existing;
+		if (append && !this.pages[directory]?.data?.nextCursor) return Promise.resolve(null);
+		const kind = append ? "append" : "load";
+		const promise = new Promise<DirectoryResult>((resolve) => {
+			const request: DirectoryRequest = { directory, kind, allowCollapsed, resolve };
+			if (append) this.queue.unshift(request);
+			else this.queue.push(request);
 		});
-		this.pending.set(directory, promise);
+		pending[kind] = promise;
+		this.pending.set(directory, pending);
 		const previous = this.pages[directory] ?? { data: null, loading: false, error: null };
 		this.pages = {
 			...this.pages,
@@ -63,23 +78,31 @@ export class FileTreeLoader {
 		return promise;
 	}
 
-	async refresh(directory: string): Promise<RuntimeListFilesResponse | null> {
+	async refresh(directory: string): Promise<DirectoryResult> {
+		const generation = this.generation;
 		const pending = this.pending.get(directory);
-		if (pending) await pending;
+		let outstanding = pending?.append ?? pending?.load;
+		while (outstanding) {
+			await outstanding;
+			if (generation !== this.generation) return null;
+			// A continuation queued while the refresh was waiting may follow the first request.
+			outstanding = this.pending.get(directory)?.append;
+		}
 		return await this.load(directory, false, true);
 	}
 
 	private async fetchDirectory(
 		request: DirectoryRequest,
-		previous: RuntimeListFilesResponse | null,
+		previous: DirectoryResult,
+		cursor: string | undefined,
 		generation: number,
-	): Promise<{ data: RuntimeListFilesResponse; count: number } | null> {
+	): Promise<LoadedDirectory | null> {
 		const previousCount = this.loadedPageCounts.get(request.directory) ?? 1;
-		const desiredCount = previousCount + (request.cursor ? 1 : 0);
-		let page = await this.fetchPage(request.directory, request.cursor);
+		const desiredCount = previousCount + (cursor ? 1 : 0);
+		let page = await this.fetchPage(request.directory, cursor);
 		if (!this.active || generation !== this.generation) return null;
 		if (previous?.snapshotId === page.snapshotId) {
-			return { data: mergeDirectoryPage(previous, page, Boolean(request.cursor)), count: desiredCount };
+			return { data: mergeDirectoryPage(previous, page, Boolean(cursor)), count: desiredCount };
 		}
 		// Restore only the depth the user already requested. Keep the old projection
 		// visible until this bounded replacement is complete, including empty pages.
@@ -104,58 +127,58 @@ export class FileTreeLoader {
 	}
 
 	private drain(): void {
-		while (this.active && this.inFlight < 2 && this.queue.length > 0) {
-			const request = this.queue.shift()!;
-			if (!request.allowCollapsed && !this.visible.has(request.directory)) {
-				this.pending.delete(request.directory);
-				this.pages = { ...this.pages, [request.directory]: { ...this.pages[request.directory]!, loading: false } };
-				this.publish();
+		while (this.active && this.inFlight.size < 2) {
+			const index = this.queue.findIndex(({ directory, kind }) => {
+				if (this.inFlight.has(directory)) return false;
+				return kind !== "append" || !this.pending.get(directory)?.load;
+			});
+			if (index < 0) return;
+			const request = this.queue.splice(index, 1)[0]!;
+			const { directory, kind } = request;
+			const previous = this.pages[directory]!;
+			// Use the current cursor after any pending poll has restored the loaded pages.
+			const cursor = kind === "append" ? (previous.data?.nextCursor ?? undefined) : undefined;
+			if ((!request.allowCollapsed && !this.visible.has(directory)) || (kind === "append" && !cursor)) {
+				this.complete(request, previous.data, previous.error);
 				request.resolve(null);
 				continue;
 			}
-			this.inFlight += 1;
-			const generation = this.generation;
-			const previous = this.pages[request.directory] ?? { data: null, loading: false, error: null };
-			void this.fetchDirectory(request, previous.data, generation)
-				.then((result) => {
-					if (!this.active || generation !== this.generation) return null;
-					if (!result) {
-						this.pages = { ...this.pages, [request.directory]: { ...previous, loading: false } };
-						return null;
-					}
-					this.loadedPageCounts.set(request.directory, result.count);
-					this.pages = {
-						...this.pages,
-						[request.directory]: {
-							data: result.data,
-							loading: false,
-							error: null,
-						},
-					};
-					return result.data;
-				})
-				.catch((error: unknown) => {
-					if (this.active && generation === this.generation) {
-						this.pages = {
-							...this.pages,
-							[request.directory]: {
-								...previous,
-								loading: false,
-								error: error instanceof Error ? error : new Error(String(error)),
-							},
-						};
-					}
-					return null;
-				})
-				.then((page) => {
-					this.inFlight -= 1;
-					if (generation === this.generation) {
-						this.pending.delete(request.directory);
-						if (this.active) this.publish();
-					}
-					request.resolve(page);
-					this.drain();
-				});
+			this.inFlight.add(directory);
+			void this.run(request, cursor, this.generation);
 		}
+	}
+
+	private async run(request: DirectoryRequest, cursor: string | undefined, generation: number): Promise<void> {
+		const { directory } = request;
+		let result: LoadedDirectory | null = null;
+		let error = this.pages[directory]?.error ?? null;
+		try {
+			result = await this.fetchDirectory(request, this.pages[directory]?.data ?? null, cursor, generation);
+			if (result) error = null;
+		} catch (cause) {
+			error = cause instanceof Error ? cause : new Error(String(cause));
+		}
+		if (!this.active || generation !== this.generation) {
+			request.resolve(null);
+			return;
+		}
+		this.inFlight.delete(directory);
+		if (result) this.loadedPageCounts.set(directory, result.count);
+		this.complete(request, result?.data ?? this.pages[directory]?.data ?? null, error);
+		request.resolve(result?.data ?? null);
+		this.drain();
+	}
+
+	private complete(request: DirectoryRequest, data: DirectoryResult, error: Error | null): void {
+		const { directory, kind } = request;
+		const pending = this.pending.get(directory)!;
+		delete pending[kind];
+		const appending = Boolean(pending.append);
+		if (!appending && !pending.load) this.pending.delete(directory);
+		this.pages = {
+			...this.pages,
+			[directory]: { data, error, loading: appending, loadingVisible: appending },
+		};
+		this.publish();
 	}
 }

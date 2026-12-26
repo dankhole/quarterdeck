@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Page } from "playwright-core";
+import type { Locator, Page } from "playwright-core";
 import { runtimePersistedBoardDataSchema } from "../../src/core/api/board";
 import { runtimeTaskLifecycleOperationSchema } from "../../src/core/api/task-lifecycle";
 import { isFileSystemPathWithin } from "../../src/core/path-comparison";
@@ -102,6 +102,68 @@ async function selectProject(page: Page, projectId: string): Promise<void> {
 		await page.waitForURL((url) => selectedProjectId(url) === projectId);
 		await rail.getByRole("button", { name: "Board", exact: true, pressed: true }).waitFor();
 	});
+}
+
+// Measure in the renderer so Playwright's click preparation and locator polling
+// don't dominate short switches. Focus without a loading overlay is a UI
+// milestone, not proof of PTY delivery or a hardware key-to-paint measurement.
+async function timeActivityOpen(page: Page, card: Locator, projectId: string, taskId: string) {
+	const watch = await card.evaluateHandle(
+		(node, target) => {
+			const doc = node.ownerDocument;
+			const view = doc.defaultView;
+			if (!view) throw new Error("Missing Activity window");
+			const timing = { selectedMs: -1, focusedMs: -1 };
+			let started = 0;
+			// Method syntax avoids TSX injecting Node-only function-name helpers
+			// into the callback Playwright serializes into the isolated renderer.
+			const observer = {
+				start() {
+					started = view.performance.now();
+					mutations.observe(doc.body, { subtree: true, childList: true });
+					doc.addEventListener("focusin", observer.sample);
+				},
+				sample() {
+					if (timing.focusedMs >= 0) return;
+					const elapsed = Math.round(view.performance.now() - started);
+					const url = new URL(view.location.href);
+					if (
+						decodeURIComponent(url.pathname.split("/").filter(Boolean)[0] ?? "") === target.projectId &&
+						url.searchParams.get("task") === target.taskId
+					) {
+						if (timing.selectedMs < 0) timing.selectedMs = elapsed;
+						const container = doc.activeElement?.closest(".kb-terminal-container");
+						if (
+							container?.closest('[aria-label="Agent terminal"]') &&
+							!container.querySelector('[role="status"]')
+						) {
+							timing.focusedMs = elapsed;
+						}
+					}
+				},
+			};
+			const mutations = new view.MutationObserver(observer.sample);
+			node.addEventListener("click", observer.start, { capture: true, once: true });
+			return {
+				timing,
+				stop() {
+					node.removeEventListener("click", observer.start, true);
+					doc.removeEventListener("focusin", observer.sample);
+					mutations.disconnect();
+				},
+			};
+		},
+		{ projectId, taskId },
+	);
+	try {
+		await card.click({ position: { x: 8, y: 8 } });
+		await page.waitForURL((url) => selectedProjectId(url) === projectId && url.searchParams.get("task") === taskId);
+		await page.waitForFunction((sample) => sample.timing.focusedMs >= 0, watch, { timeout: 10_000, polling: 50 });
+		return await watch.evaluate((sample) => sample.timing);
+	} finally {
+		await watch.evaluate((sample) => sample.stop()).catch(() => undefined);
+		await watch.dispose();
+	}
 }
 
 async function exerciseAllTasks(page: Page, driver: DesktopLabDriver, primaryId: string, secondaryId: string) {
@@ -361,7 +423,7 @@ async function exerciseAcceptedStart(
 	secondaryId: string,
 	setupReleasePath: string,
 	background: boolean,
-): Promise<void> {
+): Promise<string> {
 	const sourceProjectId = background ? secondaryId : primaryId;
 	await selectProject(page, sourceProjectId);
 	const rail = page.getByRole("navigation", { name: "Views", exact: true });
@@ -446,6 +508,26 @@ async function exerciseAcceptedStart(
 		taskCreatedAt,
 		canonicalSessionReplacedPendingRow: true,
 	});
+	return taskId;
+}
+
+async function exerciseTaskSwitches(page: Page, primaryId: string, secondaryId: string, first: string, second: string) {
+	const panel = page.getByRole("region", { name: "Activity", exact: true });
+	const open = (projectId: string, taskId: string) => {
+		const key = JSON.stringify([projectId, taskId]);
+		const card = panel.locator(`[data-all-tasks-key=${JSON.stringify(key)}] button.kb-compact-task-trigger`);
+		return timeActivityOpen(page, card, projectId, taskId);
+	};
+	await open(primaryId, first);
+	const samples = [];
+	for (let round = 0; round < 3; round++) {
+		const sameProject = await open(primaryId, second);
+		const crossProject = await open(secondaryId, TASK_ID);
+		const switchBack = await open(primaryId, second);
+		const sameProjectReturn = await open(primaryId, first);
+		samples.push({ sameProject, crossProject, switchBack, sameProjectReturn });
+	}
+	return samples;
 }
 
 /** Hidden semantic check, using only synthetic projects and the bundled fake provider. */
@@ -476,17 +558,23 @@ export async function runDesktopAllTasks(appPath: string) {
 		await assertRendererIsolation(page);
 		await driver.markReady();
 		await withDesktopDeadline(exerciseAllTasks(page, driver, primaryId, secondaryId), "Activity navigation", 70_000);
-		await withDesktopDeadline(
+		const first = await withDesktopDeadline(
 			exerciseAcceptedStart(page, driver, primaryId, secondaryId, setupReleasePath, false),
 			"Activity accepted start",
 			55_000,
 		);
 		await rm(setupReleasePath);
-		await withDesktopDeadline(
+		const second = await withDesktopDeadline(
 			exerciseAcceptedStart(page, driver, primaryId, secondaryId, setupReleasePath, true),
 			"Activity background accepted start",
 			55_000,
 		);
+		const switches = await withDesktopDeadline(
+			exerciseTaskSwitches(page, primaryId, secondaryId, first, second),
+			"Activity task switches",
+			120_000,
+		);
+		await writeJsonAtomic(join(manifest.artifactDir, "activity-switch-timings.json"), { first, second, switches });
 		await driver.inspect("completed");
 	} catch (error) {
 		failure ??= error;
