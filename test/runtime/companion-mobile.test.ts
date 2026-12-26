@@ -16,6 +16,17 @@ it("uses the desktop project hue for ordinary and astral project IDs", () => {
 	expect(colors).toEqual(ids.map((id) => resolveTaskCardColor(id)));
 });
 
+it("assembles the offline phone HTML, CSS, and JavaScript with separate live controls", () => {
+	const js = buildMobileJs();
+	expect(() => new Function(js)).not.toThrow();
+	expect(mobileHtml).toContain('id="task-actions-dialog"');
+	expect(mobileHtml).toContain('id="mobile-launch-summary"');
+	expect(mobileHtml).toContain('id="open-live-settings"');
+	expect(mobileHtml).toContain('id="live-settings-dialog"');
+	expect(mobileCss).toContain("#live-settings-dialog");
+	expect(js).toContain("kind:'changeLiveSettings'");
+});
+
 it("uses one project badge structure for static headers and dynamic identities", () => {
 	for (const id of ["actions-project", "stop-confirm-project", "trash-project-badge"]) {
 		const html =
@@ -710,7 +721,8 @@ describe("mobile companion phone UI", () => {
 		expect(homeToolbar).toMatch(/id="home-navigation".*id="refresh-activity".*id="project-select".*id="new-task"/s);
 		expect(homeToolbar).toMatch(/<button id="new-task"[^>]*>New task<\/button>/);
 		expect(mobileHtml.indexOf('id="create-task"')).toBeLessThan(mobileHtml.indexOf('id="save-task"'));
-		expect(mobileHtml.indexOf('id="working-indicator"')).toBeLessThan(mobileHtml.indexOf('id="thread-scroller"'));
+		expect(mobileHtml.indexOf('id="thread-scroller"')).toBeLessThan(mobileHtml.indexOf('id="working-indicator"'));
+		expect(mobileHtml.indexOf('id="working-indicator"')).toBeLessThan(mobileHtml.indexOf('id="composer-help"'));
 		expect(mobileHtml.indexOf('id="composer-help"')).toBeLessThan(mobileHtml.indexOf('id="task-input"'));
 		expect(mobileCss).not.toContain("data-companion-mode");
 		expect(buildMobileJs()).toContain("createPhoneTransport(RELAY_ORIGIN");
@@ -773,14 +785,8 @@ describe("mobile companion phone UI", () => {
 		);
 	});
 
-	it("vertically centers the truncating project identity with status in the thread header", () => {
-		expect(mobileCss).toMatch(
-			/\.task-meta\s*\{[^}]*grid-template-columns:minmax\(0,1fr\) auto; align-items:center[^}]*white-space:nowrap/,
-		);
-		expect(mobileCss).toMatch(/#task-detail-project\s*\{[^}]*min-width:0; overflow:hidden/);
-		expect(mobileCss).toMatch(
-			/@media \(min-width:520px\)\s*\{\s*\.task-meta:has\(#working-indicator:not\(\[hidden\]\)\)\s*\{[^}]*grid-template-columns:minmax\(0,1fr\) auto auto/,
-		);
+	it("bounds the project identity beside the title at every phone width", () => {
+		expect(mobileCss).toMatch(/#task-detail-project\s*\{[^}]*min-width:0; overflow:hidden[^}]*max-width:36%/);
 	});
 
 	it("uses a short desktop-style top cut cap and reserves only the title it overlaps", () => {
@@ -1768,14 +1774,15 @@ describe("mobile companion phone UI", () => {
 		expect(page.nodes["task-detail-state"].textContent).toBe("Running");
 	});
 
-	it("preserves the full header identity and exact list-aligned status tones", async () => {
-		const title = "A very long task title that must wrap in the header without taking space from its status";
-		const longProject = "A long project name that should be truncated before the status";
+	it("keeps Chat identity on one row and moves the exact status to Task actions", async () => {
+		const title = "A very long task title that must not wrap in the header";
+		const longProject = "A long project name that should truncate beside the title";
 		const cases = [
 			["running", "Running", "running", "#4c9aff"],
 			["needs_input", "Waiting for input", "attention", "#d29922"],
 			["error", "Failed", "error", "#f85149"],
 			["review_ready", "Ready for review", "review", "#3fb950"],
+			["completed", "Completed", "review", "#3fb950"],
 			["idle", "Idle", "neutral", "#8b949e"],
 		] as const;
 		for (const [indicator, label, tone, color] of cases) {
@@ -1792,7 +1799,6 @@ describe("mobile companion phone UI", () => {
 			expect(page.nodes["task-detail-title"].textContent).toBe(title);
 			expect(page.nodes["task-detail-title"].title).toBe(title);
 			expect(page.nodes["task-detail-project"].title).toBe(longProject);
-			expect(page.nodes["task-detail-project"].title).toBe(longProject);
 			expect(page.nodes["task-detail-state"].textContent).toBe(label);
 			expect(page.nodes["task-detail-state"].dataset.tone).toBe(tone);
 			expect(mobileCss).toContain(
@@ -1801,11 +1807,14 @@ describe("mobile companion phone UI", () => {
 					: `#task-detail-state[data-tone=${tone}]::before { background:${color} }`,
 			);
 		}
-		expect(mobileCss).toMatch(/#task-detail \.relay-header h1\s*\{[^}]*-webkit-line-clamp:2/);
-		expect(mobileCss).toMatch(/\.task-meta\s*\{[^}]*grid-template-columns:minmax\(0,1fr\) auto/);
-		expect(mobileCss).toMatch(
-			/@media \(min-width:520px\)\s*\{\s*\.task-meta:has\(#working-indicator:not\(\[hidden\]\)\)/,
-		);
+		const detail = mobileHtml.slice(mobileHtml.indexOf('id="task-detail"'));
+		const header = detail.slice(0, detail.indexOf('id="task-actions"'));
+		expect(header).toContain('id="task-detail-project"');
+		expect(header).not.toMatch(/task-detail-state|working-indicator/);
+		const actions = detail.slice(detail.indexOf('id="task-actions-dialog"'), detail.indexOf("</dialog>"));
+		expect(actions).toContain('id="task-detail-state"');
+		expect(mobileCss).toMatch(/#task-detail \.relay-header h1\s*\{[^}]*text-overflow:ellipsis; white-space:nowrap/);
+		expect(mobileCss).toMatch(/#task-detail \.header-label\s*\{[^}]*display:flex; align-items:center/);
 		expect(mobileCss).toMatch(/\.phone-project-badge \.phone-project-name\s*\{[^}]*text-overflow:ellipsis/);
 		expect(mobileCss).toMatch(/#task-detail #close-task, #task-detail #task-actions\s*\{[^}]*width:44px/);
 	});
@@ -2347,5 +2356,306 @@ describe("mobile companion phone UI", () => {
 		await vi.waitFor(() => expect(page.nodes["thread-note"].textContent).toContain("Update Quarterdeck"));
 		expect(page.nodes["conversation-messages"].textContent).toContain("Saved preview");
 		expect(page.nodes["stop-task"].disabled).toBe(false);
+	});
+});
+
+describe("mobile live session settings", () => {
+	const current = { agentId: "pi", model: "model-a", provider: "provider-a", thinking: "low" };
+	const catalog = {
+		agentId: "pi",
+		models: [
+			{ id: "model-a", provider: "provider-a", label: "Current", levels: ["low", "high"] },
+			{ id: "model-b", provider: "provider-b", label: "Long model name ".repeat(16), levels: ["low", "high"] },
+		],
+		levels: ["low", "high"],
+	};
+	const read = (payload: Record<string, unknown>, overrides: Record<string, unknown> = {}) =>
+		reply({
+			kind: "liveSettings",
+			...project,
+			taskId: running.taskId,
+			taskCreatedAt: running.taskCreatedAt,
+			sessionInstanceId: running.sessionInstanceId,
+			launchId: running.launchId,
+			status: "ready",
+			current,
+			catalog,
+			...payload,
+			...overrides,
+		});
+	function livePage(readResponse: (payload: Record<string, unknown>) => Promise<ReturnType<typeof reply>>) {
+		const request = vi.fn(async (_path: string, payload: Record<string, unknown>) => {
+			if (payload.kind === "projects") return reply({ kind: "projects", projects: [project] });
+			if (payload.kind === "snapshot")
+				return snapshot([{ ...running, launch: { agentId: "pi", model: "saved-model", thinking: "high" } }], 1, {
+					launchAgentId: "pi",
+				});
+			if (payload.kind === "conversation") return conversation([]);
+			if (payload.kind === "liveSettings") return readResponse(payload);
+			if (payload.kind === "changeLiveSettings")
+				return reply({
+					kind: "mutation",
+					...project,
+					operation: { operationId: payload.operationId, status: "completed", outcomeCode: "completed" },
+				});
+			return reply({ ok: true });
+		});
+		const page = relayPage(request);
+		return { page, request };
+	}
+	async function enter(page: ReturnType<typeof relayPage>) {
+		await ready(page);
+		open(page);
+		page.nodes["task-actions"].onclick?.();
+		page.nodes["open-live-settings"].onclick?.();
+		await vi.waitFor(() => expect(page.nodes["live-settings-dialog"].open).toBe(true));
+	}
+
+	it("keeps saved Launch read-only and fetches effective settings only on explicit opening", async () => {
+		const { page, request } = livePage(async (payload) => read(payload));
+		await ready(page);
+		open(page);
+		expect(page.nodes["mobile-launch-summary"].textContent).toContain("saved-model");
+		expect(request.mock.calls.filter(([, payload]) => payload.kind === "liveSettings")).toHaveLength(0);
+		page.nodes["task-actions"].onclick?.();
+		page.nodes["open-live-settings"].onclick?.();
+		await vi.waitFor(() =>
+			expect(page.nodes["live-settings-model"].value).toBe(JSON.stringify(["model-a", "provider-a"])),
+		);
+		expect(page.nodes["live-settings-thinking"].value).toBe("low");
+		expect(page.nodes["live-settings-status"].textContent).toBe("");
+		expect(page.nodes["live-settings-model-field"].hidden).toBe(false);
+		expect(page.nodes["mobile-launch-summary"].textContent).toContain("saved-model");
+		expect(request.mock.calls.filter(([, payload]) => payload.kind === "liveSettings")[0]?.[1]).toMatchObject({
+			projectId: project.projectId,
+			projectToken: project.projectToken,
+			taskId: running.taskId,
+			taskCreatedAt: running.taskCreatedAt,
+			sessionInstanceId: running.sessionInstanceId,
+			launchId: running.launchId,
+		});
+		expect(page.nodes["live-settings-model"].children).toHaveLength(2);
+		expect(mobileHtml).not.toContain('id="refresh-live-settings"');
+		expect(mobileHtml).not.toContain('id="live-settings-current"');
+		expect(mobileHtml).not.toContain('id="live-settings-task"');
+		expect(mobileHtml.indexOf('id="mobile-launch-summary"')).toBeLessThan(
+			mobileHtml.indexOf('id="open-live-settings"'),
+		);
+		expect(mobileCss).toContain(
+			"@media (max-width:360px) { #live-settings-dialog .live-settings-actions button { flex:1 1 100% }",
+		);
+	});
+
+	it("submits full expected and choice once, then re-reads confirmed effective settings", async () => {
+		let effective = current;
+		const { page, request } = livePage(async (payload) => read(payload, { current: effective }));
+		request.mockImplementation(async (_path, payload: Record<string, unknown>) => {
+			if (payload.kind === "projects") return reply({ kind: "projects", projects: [project] });
+			if (payload.kind === "snapshot")
+				return snapshot([{ ...running, launch: { agentId: "pi", model: "saved-model" } }], 1, {
+					launchAgentId: "pi",
+				});
+			if (payload.kind === "conversation") return conversation([]);
+			if (payload.kind === "liveSettings") return read(payload, { current: effective });
+			if (payload.kind === "changeLiveSettings") {
+				effective = payload.choice as typeof current;
+				return reply({
+					kind: "mutation",
+					...project,
+					operation: { operationId: payload.operationId, status: "completed", outcomeCode: "completed" },
+				});
+			}
+			return reply({ ok: true });
+		});
+		await enter(page);
+		await vi.waitFor(() =>
+			expect(page.nodes["live-settings-model"].value).toBe(JSON.stringify(["model-a", "provider-a"])),
+		);
+		page.nodes["live-settings-model"].value = JSON.stringify(["model-b", "provider-b"]);
+		page.nodes["live-settings-model"].onchange?.();
+		page.nodes["live-settings-thinking"].value = "high";
+		page.nodes["live-settings-thinking"].onchange?.();
+		expect(page.nodes["apply-live-settings"].disabled).toBe(false);
+		page.nodes["apply-live-settings"].onclick?.();
+		await vi.waitFor(() =>
+			expect(page.nodes["live-settings-model"].value).toBe(JSON.stringify(["model-b", "provider-b"])),
+		);
+		expect(page.nodes["live-settings-thinking"].value).toBe("high");
+		expect(page.nodes["live-settings-status"].textContent).toBe("");
+		const mutations = request.mock.calls.filter(([, payload]) => payload.kind === "changeLiveSettings");
+		expect(mutations).toHaveLength(1);
+		expect(mutations[0]?.[1]).toMatchObject({
+			projectId: project.projectId,
+			projectToken: project.projectToken,
+			taskId: running.taskId,
+			taskCreatedAt: running.taskCreatedAt,
+			sessionInstanceId: running.sessionInstanceId,
+			launchId: running.launchId,
+			expected: current,
+			choice: { agentId: "pi", model: "model-b", provider: "provider-b", thinking: "high" },
+		});
+		expect(request.mock.calls.filter(([, payload]) => payload.kind === "liveSettings")).toHaveLength(2);
+		expect(page.nodes["mobile-launch-summary"].textContent).toContain("saved-model");
+	});
+
+	it.each(["busy", "unsupported", "unknown"])("does not offer Apply for %s read results", async (status) => {
+		const { page, request } = livePage(async (payload) =>
+			read(payload, { status, current: undefined, catalog: undefined }),
+		);
+		await enter(page);
+		await vi.waitFor(() => expect(page.nodes["live-settings-status"].textContent).not.toContain("Reading"));
+		expect(page.nodes["live-settings-model-field"].hidden).toBe(true);
+		expect(page.nodes["apply-live-settings"].disabled).toBe(true);
+		expect(request.mock.calls.filter(([, payload]) => payload.kind === "changeLiveSettings")).toHaveLength(0);
+		if (status === "unsupported") expect(page.nodes["open-live-settings"].hidden).toBe(true);
+	});
+
+	it("hides the action for a known non-Pi launch without requesting settings", async () => {
+		const { page, request } = livePage(async (payload) => read(payload));
+		request.mockImplementation(async (_path, payload: Record<string, unknown>) => {
+			if (payload.kind === "projects") return reply({ kind: "projects", projects: [project] });
+			if (payload.kind === "snapshot") return snapshot([{ ...running, launch: { agentId: "codex" } }]);
+			if (payload.kind === "conversation") return conversation([]);
+			if (payload.kind === "liveSettings") return read(payload);
+			return reply({ ok: true });
+		});
+		await ready(page);
+		open(page);
+		expect(page.nodes["open-live-settings"].hidden).toBe(true);
+		page.nodes["open-live-settings"].onclick?.();
+		expect(request.mock.calls.filter(([, payload]) => payload.kind === "liveSettings")).toHaveLength(0);
+	});
+
+	it("automatically reads once when a busy selected task becomes ready", async () => {
+		let finished = false;
+		const { page, request } = livePage(async (payload) =>
+			read(payload, finished ? {} : { status: "busy", current: undefined, catalog: undefined }),
+		);
+		request.mockImplementation(async (_path, payload: Record<string, unknown>) => {
+			if (payload.kind === "projects") return reply({ kind: "projects", projects: [project] });
+			if (payload.kind === "snapshot")
+				return snapshot([
+					{
+						...running,
+						launch: { agentId: "pi" },
+						...(finished ? { state: "review", indicator: "completed" } : {}),
+					},
+				]);
+			if (payload.kind === "conversation") return conversation([]);
+			if (payload.kind === "liveSettings")
+				return read(payload, finished ? {} : { status: "busy", current: undefined, catalog: undefined });
+			return reply({ ok: true });
+		});
+		await enter(page);
+		await vi.waitFor(() => expect(page.nodes["live-settings-status"].textContent).toContain("Waiting until ready"));
+		expect(page.nodes["live-settings-model-field"].hidden).toBe(true);
+		finished = true;
+		await page.runTimer(30000);
+		await vi.waitFor(() =>
+			expect(page.nodes["live-settings-model"].value).toBe(JSON.stringify(["model-a", "provider-a"])),
+		);
+		expect(page.nodes["live-settings-status"].textContent).toBe("");
+		expect(request.mock.calls.filter(([, payload]) => payload.kind === "liveSettings")).toHaveLength(2);
+		await page.runTimer(30000);
+		expect(request.mock.calls.filter(([, payload]) => payload.kind === "liveSettings")).toHaveLength(2);
+	});
+
+	it("does not expose controls for a non-Pi agent even if a runtime reports ready", async () => {
+		const { page, request } = livePage(async (payload) =>
+			read(payload, {
+				current: { agentId: "codex", model: "codex-model", thinking: "medium" },
+				catalog: {
+					agentId: "codex",
+					models: [{ id: "codex-model", label: "Codex", levels: ["medium"] }],
+					levels: ["medium"],
+				},
+			}),
+		);
+		await enter(page);
+		await vi.waitFor(() => expect(page.nodes["open-live-settings"].hidden).toBe(true));
+		expect(page.nodes["live-settings-model-field"].hidden).toBe(true);
+		expect(page.nodes["apply-live-settings"].disabled).toBe(true);
+		expect(request.mock.calls.filter(([, payload]) => payload.kind === "changeLiveSettings")).toHaveLength(0);
+	});
+
+	it("discards an in-flight read after closing the dialog", async () => {
+		const pending = deferred<ReturnType<typeof reply>>();
+		const { page, request } = livePage(async () => pending.promise);
+		await enter(page);
+		await vi.waitFor(() =>
+			expect(request.mock.calls.some(([, payload]) => payload.kind === "liveSettings")).toBe(true),
+		);
+		page.nodes["close-live-settings"].onclick?.();
+		pending.resolve(read({}));
+		await vi.waitFor(() => expect(page.nodes["live-settings-dialog"].open).toBe(false));
+		expect(page.nodes["live-settings-model-field"].hidden).toBe(true);
+		expect(page.nodes["apply-live-settings"].disabled).toBe(true);
+	});
+
+	it("labels an older runtime unavailable without exposing raw errors", async () => {
+		const { page } = livePage(async () => reply({ kind: "error", code: "not_supported", details: "secret" }, 400));
+		await enter(page);
+		await vi.waitFor(() => expect(page.nodes["live-settings-status"].textContent).toContain("Update Quarterdeck"));
+		expect(page.nodes["live-settings-status"].textContent).not.toContain("secret");
+		expect(page.nodes["apply-live-settings"].disabled).toBe(true);
+	});
+
+	it("ignores stale reads and closes on exact-session replacement without sending", async () => {
+		const pending = deferred<ReturnType<typeof reply>>();
+		let replacement = false;
+		const { page, request } = livePage(async () => pending.promise);
+		request.mockImplementation(async (_path, payload: Record<string, unknown>) => {
+			if (payload.kind === "projects") return reply({ kind: "projects", projects: [project] });
+			if (payload.kind === "snapshot")
+				return snapshot([
+					replacement ? { ...running, sessionInstanceId: "session-2", launchId: "launch-2" } : running,
+				]);
+			if (payload.kind === "conversation") return conversation([]);
+			if (payload.kind === "liveSettings") return pending.promise;
+			return reply({ ok: true });
+		});
+		await enter(page);
+		await vi.waitFor(() =>
+			expect(request.mock.calls.some(([, payload]) => payload.kind === "liveSettings")).toBe(true),
+		);
+		replacement = true;
+		// The transport serializes reads: resolve the first request before the snapshot.
+		const timer = page.runTimer(30000);
+		pending.resolve(read({}, { sessionInstanceId: "wrong-session" }));
+		await timer;
+		await vi.waitFor(() => expect(page.nodes["live-settings-dialog"].open).toBe(false));
+		page.nodes["apply-live-settings"].onclick?.();
+		expect(request.mock.calls.filter(([, payload]) => payload.kind === "changeLiveSettings")).toHaveLength(0);
+	});
+
+	it.each(["unknown", "lost acknowledgement"])("re-reads but never retries after %s", async (outcome) => {
+		const { page, request } = livePage(async (payload) => read(payload));
+		request.mockImplementation(async (_path, payload: Record<string, unknown>) => {
+			if (payload.kind === "projects") return reply({ kind: "projects", projects: [project] });
+			if (payload.kind === "snapshot") return snapshot([running]);
+			if (payload.kind === "conversation") return conversation([]);
+			if (payload.kind === "liveSettings") return read(payload);
+			if (payload.kind === "changeLiveSettings") {
+				if (outcome === "lost acknowledgement") throw new Error("private transport details");
+				return reply({
+					kind: "mutation",
+					...project,
+					operation: { operationId: payload.operationId, status: "unknown" },
+				});
+			}
+			return reply({ ok: true });
+		});
+		await enter(page);
+		await vi.waitFor(() =>
+			expect(page.nodes["live-settings-model"].value).toBe(JSON.stringify(["model-a", "provider-a"])),
+		);
+		page.nodes["live-settings-model"].value = JSON.stringify(["model-b", "provider-b"]);
+		page.nodes["live-settings-model"].onchange?.();
+		page.nodes["apply-live-settings"].onclick?.();
+		await vi.waitFor(() => expect(page.nodes["live-settings-status"].textContent).toContain("Outcome uncertain"));
+		expect(page.nodes["live-settings-status"].textContent).not.toContain("private transport");
+		expect(page.nodes["apply-live-settings"].disabled).toBe(true);
+		expect(request.mock.calls.filter(([, payload]) => payload.kind === "changeLiveSettings")).toHaveLength(1);
+		expect(request.mock.calls.filter(([, payload]) => payload.kind === "liveSettings")).toHaveLength(2);
 	});
 });

@@ -34,6 +34,7 @@ import {
 	QUARTERDECK_PI_HOOK_HTTP_URL_ENV,
 	QUARTERDECK_PI_WORKTREE_TRUST_SCOPE_ENV,
 } from "./pi-lifecycle-extension";
+import { PI_LIVE_SETTINGS_ENV } from "./pi-live-settings";
 import { preparePiPromptDelivery } from "./pi-prompt-delivery";
 import { resolvePiWorktreeTrustScope } from "./pi-worktree-trust";
 import { canApplyCodexRenderedTurnInterruption, type SessionTransitionEvent } from "./session-state-machine";
@@ -645,6 +646,7 @@ const piAdapter: AgentSessionAdapter = {
 			PI_HYPERLINKS: "1",
 			// Always override process/request inheritance, including unmanaged launches.
 			[QUARTERDECK_PI_WORKTREE_TRUST_SCOPE_ENV]: undefined,
+			[PI_LIVE_SETTINGS_ENV]: undefined,
 		};
 		const hooks = resolveHookContext(input);
 		if (hooks) {
@@ -691,6 +693,9 @@ const piAdapter: AgentSessionAdapter = {
 			if (separatorIndex >= 0 || delivery.args.length > 0) args.push("--", ...positionalArgs);
 			args.push(...delivery.args);
 		}
+		const channel = getActiveHookHttpChannel();
+		const live = hooks && channel?.getNotifyUrl() ? await channel.piLiveSettings.prepare(hooks) : undefined;
+		if (live) env[PI_LIVE_SETTINGS_ENV] = live.env;
 		log.debug("pi adapter prepared launch", {
 			taskId: input.taskId,
 			argCount: args.length,
@@ -701,7 +706,12 @@ const piAdapter: AgentSessionAdapter = {
 			binary: input.binary,
 			args,
 			env,
-			cleanup: delivery.cleanup,
+			cleanup: live
+				? async () => {
+						live.close();
+						await delivery.cleanup?.();
+					}
+				: delivery.cleanup,
 		};
 	},
 };

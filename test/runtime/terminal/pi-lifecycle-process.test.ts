@@ -130,7 +130,7 @@ describe("Pi static asset resolution and process-exit publication", () => {
 			expect(report).toEqual({
 				spawned: 0,
 				swallowed: scenario === "transient" ? 1 : 0,
-				expectedRecords: scenario === "transient" ? 1 : 16,
+				expectedRecords: scenario === "transient" ? 1 : 18,
 				idempotent: true,
 				protectedShutdown: true,
 			});
@@ -138,7 +138,9 @@ describe("Pi static asset resolution and process-exit publication", () => {
 			expect(stderr).not.toContain("Synthetic final");
 			expect(stderr).not.toContain("blocked outbox");
 			const records = await loadPendingHookTransitions();
-			expect(records).toHaveLength(scenario === "transient" ? 1 : 16);
+			expect(records).toHaveLength(scenario === "transient" ? 1 : 18);
+			const counts = records.filter(({ request }) => request.metadata?.hookEventName === "BackgroundSubagentCount");
+			expect(counts).toHaveLength(scenario === "transient" ? 0 : 2);
 			expect(records.every((record) => typeof record.abandonedAt === "number")).toBe(true);
 			expect(new Set(records.map((record) => record.request.delivery.id)).size).toBe(records.length);
 			expect(JSON.stringify(records)).not.toContain("private-session.jsonl");

@@ -163,6 +163,10 @@ describe("Pi lifecycle extension source", () => {
 				.replace(HOOK_HTTP_URL_ENV_PLACEHOLDER, QUARTERDECK_PI_HOOK_HTTP_URL_ENV)
 				.replace(WORKTREE_TRUST_SCOPE_ENV_PLACEHOLDER, QUARTERDECK_PI_WORKTREE_TRUST_SCOPE_ENV)
 				.replace(
+					'from "./pi-live-settings.runtime.js"',
+					`from ${JSON.stringify(new URL("../../../src/terminal/pi-live-settings.runtime.js", import.meta.url).href)}`,
+				)
+				.replace(
 					'from "../commands/hook-metadata.js"',
 					`from ${JSON.stringify(new URL("../../../src/commands/hook-metadata.ts", import.meta.url).href)}`,
 				)

@@ -360,6 +360,41 @@ describe("mobile relay protocol", () => {
 		expect(mobileRequestSchema.safeParse({ ...input, launchId: undefined }).success).toBe(false);
 	});
 
+	it("requires exact launch and full effective settings for live reads and changes", () => {
+		const live = { kind: "liveSettings", ...project, ...task, ...launch };
+		expect(parseMobileRequest(live)).toEqual(live);
+		for (const key of ["projectToken", "taskCreatedAt", "sessionInstanceId", "launchId"] as const)
+			expect(mobileRequestSchema.safeParse({ ...live, [key]: undefined }).success).toBe(false);
+		const current = { agentId: "pi", model: "model-a", provider: "test", thinking: "low" };
+		const change = {
+			...live,
+			kind: "changeLiveSettings",
+			operationId,
+			expected: current,
+			choice: { ...current, thinking: "high" },
+		};
+		expect(parseMobileRequest(change)).toEqual(change);
+		expect(mobileRequestSchema.safeParse({ ...change, expected: { agentId: "pi", model: "model-a" } }).success).toBe(
+			false,
+		);
+		expect(mobileRequestSchema.safeParse({ ...change, choice: { ...current, secret: "private" } }).success).toBe(
+			false,
+		);
+		const catalog = {
+			agentId: "pi",
+			levels: ["low"],
+			models: [{ id: "model-a", provider: "test", label: "Model A", levels: ["low", "high"] }],
+		};
+		expect(parseMobileResponse({ ...live, status: "ready", current, catalog })).toMatchObject({ current });
+		expect(mobileResponseSchema.safeParse({ ...live, status: "ready", current }).success).toBe(false);
+		expect(mobileResponseSchema.safeParse({ ...live, status: "ready", catalog }).success).toBe(false);
+		expect(mobileResponseSchema.safeParse({ ...live, status: "busy" }).success).toBe(true);
+		for (const detail of [{ resumeSessionId: "private" }, { rawResponse: "secret" }, { path: "/private" }])
+			expect(mobileResponseSchema.safeParse({ ...live, status: "ready", current, catalog, ...detail }).success).toBe(
+				false,
+			);
+	});
+
 	it("models bounded output pages and an explicit replacement after a cursor gap", () => {
 		const read = { kind: "output", ...project, ...task, ...launch, cursor: "opaque-cursor" };
 		expect(parseMobileRequest(read)).toEqual(read);

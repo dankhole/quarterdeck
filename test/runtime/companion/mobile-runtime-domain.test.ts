@@ -20,7 +20,12 @@ import {
 	createTestTaskSessionSummary,
 } from "../../utilities/task-session-factory";
 
-function fixture(options?: Pick<MobileRuntimeDomainDependencies, "peekTaskUncommittedChanges" | "loadActivityState">) {
+function fixture(
+	options?: Pick<
+		MobileRuntimeDomainDependencies,
+		"peekTaskUncommittedChanges" | "loadActivityState" | "liveSettings" | "mobileLaunchCatalog"
+	>,
+) {
 	const project = { projectId: "project-a", repoPath: "/private/a", displayName: "Project A" };
 	const state = runtimeProjectStateResponseSchema.parse({
 		repoPath: project.repoPath,
@@ -191,7 +196,7 @@ function activeTask(
 		state: "awaiting_review",
 		reviewReason: "hook",
 	});
-	f.identity.mockImplementation(() => ({ sessionInstanceId }));
+	f.identity.mockImplementation(() => ({ sessionInstanceId, agentId: f.state.sessions[taskId]?.agentId }));
 }
 
 describe("mobile runtime domain", () => {
@@ -1579,5 +1584,303 @@ describe("mobile runtime domain", () => {
 			vi.useRealTimers();
 			f.domain.close();
 		}
+	});
+});
+
+describe("exact live settings", () => {
+	const current = { agentId: "pi" as const, provider: "test", model: "model-a", thinking: "low" };
+	const choice = { ...current, model: "model-b", thinking: "high" };
+	const catalog = () => ({
+		getDefaultAgentId: vi.fn(async () => "pi" as const),
+		codexModels: vi.fn(async () => null),
+		piModels: vi.fn<NonNullable<MobileRuntimeDomainDependencies["mobileLaunchCatalog"]>["piModels"]>(
+			async (_scope, _explicit) => ({
+				models: [
+					{ provider: "test", id: "model-a", thinkingLevels: ["low", "high"] as ("low" | "high")[] },
+					{ provider: "test", id: "model-b", thinkingLevels: ["low", "high"] as ("low" | "high")[] },
+				],
+				defaultModel: { provider: "test", id: "model-a" },
+			}),
+		),
+	});
+	async function setup(status: "ready" | "busy" | "unknown" | "rejected" = "ready") {
+		const models = catalog();
+		const control = vi.fn(async (_target: unknown, change: unknown, beforeDispatch: () => void) => {
+			beforeDispatch();
+			return { status, current: change ? choice : current };
+		});
+		const f = fixture({ mobileLaunchCatalog: models, liveSettings: control });
+		activeTask(f);
+		const summary = f.state.sessions["active-task"];
+		if (!summary) throw new Error("Missing summary");
+		summary.agentId = "pi";
+		summary.resumeSessionId = "provider-uuid";
+		const grant = f.domain.createGrant();
+		const project = await listedProject(f, grant);
+		const snapshot = await f.domain.dispatch(grant, parseMobileRequest({ kind: "snapshot", ...project }));
+		if (snapshot.kind !== "snapshot") throw new Error("Expected snapshot");
+		const row = snapshot.tasks[0];
+		if (!row?.launchId || !row.sessionInstanceId) throw new Error("Expected exact launch");
+		const identity = {
+			...project,
+			taskId: row.taskId,
+			taskCreatedAt: row.taskCreatedAt,
+			launchId: row.launchId,
+			sessionInstanceId: row.sessionInstanceId,
+		};
+		return { f, models, control, grant, identity };
+	}
+
+	it("projects only catalog-validated effective settings; unsupported providers never invoke the bridge", async () => {
+		const { f, models, control, grant, identity } = await setup();
+		const read = await f.domain.dispatch(grant, parseMobileRequest({ kind: "liveSettings", ...identity }));
+		expect(read).toMatchObject({
+			kind: "liveSettings",
+			status: "ready",
+			current,
+			catalog: { agentId: "pi", models: [{ id: "model-a" }, { id: "model-b" }] },
+		});
+		expect(parseMobileResponse(read)).toEqual(read);
+		expect(models.piModels).toHaveBeenCalledWith(expect.anything(), true);
+		expect(control.mock.calls[0]?.[0]).toMatchObject({
+			projectPath: f.project.repoPath,
+			resumeSessionId: "provider-uuid",
+			sessionInstanceId: identity.sessionInstanceId,
+		});
+		const summary = f.state.sessions[identity.taskId];
+		if (!summary) throw new Error("Missing summary");
+		summary.agentId = "claude";
+		summary.resumeSessionId = null;
+		expect(await f.domain.dispatch(grant, parseMobileRequest({ kind: "liveSettings", ...identity }))).toMatchObject({
+			kind: "liveSettings",
+			status: "unsupported",
+		});
+		expect(control).toHaveBeenCalledTimes(1);
+	});
+
+	it("fails closed on stale identity, busy state and revoked grants", async () => {
+		const { f, control, grant, identity } = await setup("busy");
+		expect(await f.domain.dispatch(grant, parseMobileRequest({ kind: "liveSettings", ...identity }))).toMatchObject({
+			status: "busy",
+		});
+		const mutate = (operationId = crypto.randomUUID()) =>
+			parseMobileRequest({
+				kind: "changeLiveSettings",
+				...identity,
+				operationId,
+				expected: current,
+				choice,
+			});
+		expect(await f.domain.dispatch(grant, mutate())).toMatchObject({
+			operation: { status: "failed", outcomeCode: "busy" },
+		});
+		const summary = f.state.sessions[identity.taskId];
+		if (!summary) throw new Error("Missing summary");
+		summary.resumeSessionId = "different-provider-uuid";
+		expect(await f.domain.dispatch(grant, mutate())).toMatchObject({ operation: { status: "failed" } });
+		summary.resumeSessionId = "provider-uuid";
+		f.identity.mockReturnValue({ sessionInstanceId: "replacement" });
+		expect(await f.domain.dispatch(grant, mutate())).toMatchObject({ operation: { status: "failed" } });
+		f.domain.revokeGrant(grant);
+		expect(await f.domain.dispatch(grant, mutate())).toEqual({ kind: "error", code: "not_paired" });
+		expect(control).toHaveBeenCalledTimes(3);
+	});
+
+	it("does not dispatch after identity/revocation changes during fresh discovery", async () => {
+		const { f, models, control, grant, identity } = await setup();
+		let release: (() => void) | undefined;
+		models.piModels.mockImplementationOnce(
+			async () =>
+				await new Promise((resolve) => {
+					release = () =>
+						resolve({
+							models: [{ provider: "test", id: "model-a", thinkingLevels: ["low"] }],
+							defaultModel: { provider: "test", id: "model-a" },
+						});
+				}),
+		);
+		const request = parseMobileRequest({
+			kind: "changeLiveSettings",
+			...identity,
+			operationId: crypto.randomUUID(),
+			expected: current,
+			choice,
+		});
+		const pending = f.domain.dispatch(grant, request);
+		await vi.waitFor(() => expect(models.piModels).toHaveBeenCalledOnce());
+		const summary = f.state.sessions[identity.taskId];
+		if (!summary) throw new Error("Missing summary");
+		summary.sessionInstanceId = "replacement";
+		release?.();
+		expect(await pending).toMatchObject({ operation: { status: "failed" } });
+		expect(control).not.toHaveBeenCalled();
+		summary.sessionInstanceId = identity.sessionInstanceId;
+		models.piModels.mockImplementationOnce(
+			async () =>
+				await new Promise((resolve) => {
+					release = () =>
+						resolve({
+							models: [{ provider: "test", id: "model-a", thinkingLevels: ["low"] }],
+							defaultModel: { provider: "test", id: "model-a" },
+						});
+				}),
+		);
+		const revoked = f.domain.dispatch(grant, parseMobileRequest({ ...request, operationId: crypto.randomUUID() }));
+		await vi.waitFor(() => expect(models.piModels).toHaveBeenCalledTimes(2));
+		f.domain.revokeGrant(grant);
+		release?.();
+		expect(await revoked).toEqual({ kind: "error", code: "not_paired" });
+		expect(control).not.toHaveBeenCalled();
+	});
+
+	it("does not retarget a provider UUID replaced during catalog discovery on the same PTY", async () => {
+		const { f, models, control, grant, identity } = await setup();
+		const summary = f.state.sessions[identity.taskId];
+		if (!summary) throw new Error("Missing summary");
+		let release: (() => void) | undefined;
+		models.piModels.mockImplementationOnce(
+			async () =>
+				await new Promise((resolve) => {
+					release = () =>
+						resolve({
+							models: [
+								{ provider: "test", id: "model-a", thinkingLevels: ["low", "high"] },
+								{ provider: "test", id: "model-b", thinkingLevels: ["low", "high"] },
+							],
+						});
+				}),
+		);
+		const request = parseMobileRequest({
+			kind: "changeLiveSettings",
+			...identity,
+			operationId: crypto.randomUUID(),
+			expected: current,
+			choice,
+		});
+		const pending = f.domain.dispatch(grant, request);
+		await vi.waitFor(() => expect(models.piModels).toHaveBeenCalledOnce());
+		summary.resumeSessionId = "replacement-uuid";
+		release?.();
+		expect(await pending).toMatchObject({ operation: { status: "failed" } });
+		expect(control).not.toHaveBeenCalled();
+	});
+
+	it("blocks working turns and fallback catalogs before any native write", async () => {
+		const { f, models, control, grant, identity } = await setup();
+		const summary = f.state.sessions[identity.taskId];
+		if (!summary) throw new Error("Missing summary");
+		const request = parseMobileRequest({
+			kind: "changeLiveSettings",
+			...identity,
+			operationId: crypto.randomUUID(),
+			expected: current,
+			choice,
+		});
+		summary.state = "running";
+		expect(await f.domain.dispatch(grant, request)).toMatchObject({
+			operation: { status: "failed", outcomeCode: "busy" },
+		});
+		expect(control).not.toHaveBeenCalled();
+		summary.state = "awaiting_review";
+		models.piModels.mockResolvedValueOnce({
+			models: [{ provider: "test", id: "model-a", thinkingLevels: ["low"] }],
+			defaultModel: { provider: "test", id: "model-a" },
+			usingCachedModels: true,
+		});
+		expect(
+			await f.domain.dispatch(grant, parseMobileRequest({ ...request, operationId: crypto.randomUUID() })),
+		).toMatchObject({ operation: { status: "unknown" } });
+		expect(control).not.toHaveBeenCalled();
+	});
+
+	it("rejects a stale expected value before native mutation without retrying it", async () => {
+		const { f, control, grant, identity } = await setup();
+		const stale = parseMobileRequest({
+			kind: "changeLiveSettings",
+			...identity,
+			operationId: crypto.randomUUID(),
+			expected: choice,
+			choice: current,
+		});
+		expect(await f.domain.dispatch(grant, stale)).toMatchObject({
+			operation: { status: "failed", outcomeCode: "invalid_transition" },
+		});
+		expect(control).toHaveBeenCalledOnce();
+		expect(control.mock.calls[0]?.[1]).toBeUndefined();
+		expect(await f.domain.dispatch(grant, stale)).toMatchObject({ operation: { status: "failed" } });
+		expect(control).toHaveBeenCalledOnce();
+	});
+
+	it("does not claim completion after native ownership changes during acknowledgement", async () => {
+		const { f, control, grant, identity } = await setup();
+		const summary = f.state.sessions[identity.taskId];
+		if (!summary) throw new Error("Missing summary");
+		control.mockImplementationOnce(async (_target, _change, beforeDispatch) => {
+			beforeDispatch();
+			return { status: "ready", current };
+		});
+		control.mockImplementationOnce(async (_target, _change, beforeDispatch) => {
+			beforeDispatch();
+			summary.resumeSessionId = "new-provider-uuid";
+			return { status: "ready", current: choice };
+		});
+		const request = parseMobileRequest({
+			kind: "changeLiveSettings",
+			...identity,
+			operationId: crypto.randomUUID(),
+			expected: current,
+			choice,
+		});
+		expect(await f.domain.dispatch(grant, request)).toMatchObject({ operation: { status: "unknown" } });
+		expect(await f.domain.dispatch(grant, request)).toMatchObject({ operation: { status: "unknown" } });
+		expect(control).toHaveBeenCalledTimes(2);
+	});
+
+	it("rejects unadvertised settings, retains unknown readback and never replays an operation", async () => {
+		const { f, control, grant, identity } = await setup();
+		const request = parseMobileRequest({
+			kind: "changeLiveSettings",
+			...identity,
+			operationId: crypto.randomUUID(),
+			expected: current,
+			choice,
+		});
+		const invalid = parseMobileRequest({
+			...request,
+			operationId: crypto.randomUUID(),
+			choice: { ...choice, provider: "forged" },
+		});
+		expect(await f.domain.dispatch(grant, invalid)).toMatchObject({ operation: { status: "failed" } });
+		expect(control).not.toHaveBeenCalled();
+		control.mockImplementationOnce(async (_target, _change, beforeDispatch) => {
+			beforeDispatch();
+			return { status: "ready", current }; // Preflight confirms the expected value.
+		});
+		control.mockImplementationOnce(async (_target, _change, beforeDispatch) => {
+			beforeDispatch();
+			return { status: "ready", current }; // Positive readback, but not the chosen effective value.
+		});
+		expect(await f.domain.dispatch(grant, request)).toMatchObject({ operation: { status: "unknown" } });
+		expect(await f.domain.dispatch(grant, request)).toMatchObject({ operation: { status: "unknown" } });
+		if (request.kind !== "changeLiveSettings") throw new Error("Expected live change");
+		expect(
+			await f.domain.dispatch(
+				grant,
+				parseMobileRequest({
+					kind: "operation",
+					projectId: identity.projectId,
+					projectToken: identity.projectToken,
+					operationId: request.operationId,
+				}),
+			),
+		).toMatchObject({ operation: { status: "unknown" } });
+		expect(await f.domain.dispatch(grant, { ...request, expected: choice })).toEqual({
+			kind: "error",
+			code: "operation_conflict",
+		});
+		expect(control).toHaveBeenCalledTimes(2);
+		const next = parseMobileRequest({ ...request, operationId: crypto.randomUUID() });
+		expect(await f.domain.dispatch(grant, next)).toMatchObject({ operation: { status: "completed" } });
+		expect(control).toHaveBeenCalledTimes(4);
 	});
 });

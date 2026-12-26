@@ -33,6 +33,7 @@ interface Dependencies {
 	conversationReads?: Pick<ConversationReadService, "readRecent">;
 	/** Project-scoped picker metadata; passive reads must not spawn a provider. */
 	mobileLaunchCatalog?: MobileLaunchCatalogSource;
+	liveSettings?: MobileRuntimeDomainDependencies["liveSettings"];
 	boardCommands: Pick<ProjectBoardCommandService, "execute">;
 	lifecycle: {
 		execute(...args: Parameters<ProjectTaskLifecycleService["execute"]>): Promise<{ ok: boolean }>;
@@ -72,6 +73,7 @@ export function createCompanionRuntime(deps: Dependencies) {
 		peekTaskUncommittedChanges: deps.peekTaskUncommittedChanges,
 		conversationReads: deps.conversationReads,
 		mobileLaunchCatalog: deps.mobileLaunchCatalog,
+		liveSettings: deps.liveSettings,
 		boardCommands: deps.boardCommands,
 		findBoardReceipt: async (scope, commandId, command) => {
 			const state = await deps.loadState(scope.projectId);

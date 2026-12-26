@@ -1,24 +1,24 @@
+import { mobileLiveSettingsCss } from "./mobile-live-settings-view.js";
+
 // Thread presentation. The inbox and shared phone chrome are owned elsewhere.
 export const mobileThreadStylesCss = `
+${mobileLiveSettingsCss}
 #task-detail {
   flex:1; min-height:0; display:flex; flex-direction:column; margin:0; padding:0;
   border:0; border-radius:0; background:var(--phone-canvas);
 }
 #task-detail .relay-header {
-  min-height:60px; gap:2px; padding-top:max(8px,env(safe-area-inset-top));
+  min-height:52px; gap:2px; padding-top:max(4px,env(safe-area-inset-top));
   padding-inline:max(2px,env(safe-area-inset-left)) max(6px,env(safe-area-inset-right));
-  padding-bottom:8px; background:var(--phone-chrome); border-bottom:1px solid var(--phone-line);
+  padding-bottom:4px; background:var(--phone-chrome); border-bottom:1px solid var(--phone-line);
 }
 #task-detail .relay-header h1 {
-  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
-  overflow:hidden; overflow-wrap:anywhere; white-space:normal; font-size:16px; line-height:1.25;
+  min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:16px; line-height:1.25;
   letter-spacing:-.02em; font-weight:680;
 }
-#task-detail .header-label { min-width:0 }
-.task-meta { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; column-gap:5px; margin-top:3px; font-size:12px; line-height:1.3; white-space:nowrap }
-#task-detail-project { min-width:0; overflow:hidden; color:var(--phone-muted) }
-#task-detail-state { white-space:nowrap }
-#task-detail-state { color:var(--phone-muted) }
+#task-detail .header-label { display:flex; align-items:center; gap:10px; min-width:0 }
+#task-detail-project { min-width:0; overflow:hidden; margin-inline-start:auto; flex:none; max-width:36%; color:var(--phone-muted) }
+#task-detail-state { margin:0 0 8px; color:var(--phone-muted); font-size:14px }
 #task-detail-state::before {
   content:""; display:inline-block; width:7px; height:7px; margin:0 7px 1px 0;
   border-radius:50%; background:#8b949e;
@@ -108,12 +108,8 @@ export const mobileThreadStylesCss = `
   color:var(--phone-accent); background:#263440; border:1px solid var(--phone-line);
   border-radius:100px; box-shadow:0 6px 20px #0009;
 }
-#working-indicator { grid-column:1 / -1; min-width:0; overflow:hidden; text-overflow:ellipsis; color:var(--phone-accent); font-weight:600 }
+#working-indicator { flex:none; padding:4px 16px; color:var(--phone-accent); font-size:12px; font-weight:600 }
 #working-indicator[data-attention=true] { color:var(--phone-warn) }
-@media (min-width:520px) {
-  .task-meta:has(#working-indicator:not([hidden])) { grid-template-columns:minmax(0,1fr) auto auto }
-  #working-indicator:not([hidden]) { grid-column:3 }
-}
 #thread-actions {
   display:flex; align-items:center; gap:8px; flex:none;
   padding:8px max(16px,env(safe-area-inset-right)) 8px max(16px,env(safe-area-inset-left));

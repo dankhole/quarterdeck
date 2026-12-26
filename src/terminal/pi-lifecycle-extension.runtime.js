@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import http from "node:http";
 import { isAbsolute } from "node:path";
+import { activatePiLiveSettings } from "./pi-live-settings.runtime.js";
 import { boundHookReplyText, buildHookIngestRequest } from "../commands/hook-metadata.js";
 import { createHookDeliveryIdGenerator } from "../hook-delivery-order.js";
 import { abandonPublishedHook, deliverPublishedHook, HookPublicationUnavailableError, publishReliableHook } from "../hook-reliable-delivery.js";
@@ -1165,6 +1166,9 @@ function subscribeToBackgroundSubagentEvents(pi) {
 }
 
 export default function quarterdeckLifecycle(pi) {
+	// The optional live-settings capability is consumed before any lifecycle hook
+	// can spawn a subprocess. Failure must not affect lifecycle delivery.
+	try { activatePiLiveSettings(pi); } catch { delete process.env.QUARTERDECK_PI_LIVE_SETTINGS; }
 	// Freeze launch authority at initialization so later environment changes cannot
 	// move it. The adapter supplies one verified canonical checkout.
 	const trustScope = process.env[WORKTREE_TRUST_SCOPE_ENV];

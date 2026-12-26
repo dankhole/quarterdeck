@@ -1,5 +1,6 @@
 import type { RuntimeTaskIndicatorKind } from "../core/api/task-indicators.js";
 import { buildMobileLaunchViewJs } from "./mobile-launch-view.js";
+import { buildMobileLiveSettingsJs } from "./mobile-live-settings-view.js";
 import { buildMobileProjectIdentityJs } from "./mobile-project-icon.js";
 import { buildMobileTaskCardColorJs } from "./mobile-task-card-color.js";
 import { buildMobileTaskStatusIconsJs } from "./mobile-task-status-icons.js";
@@ -264,6 +265,7 @@ export function buildMobileUiJs(): string {
     function canStop(task) { return !!(task && (task.canStop || task.actions && task.actions.stop)); }
     function positiveCount(value) { return Number.isSafeInteger(value) && value > 0 ? value : 0; }
     function snapshotTasks(snapshot) { return Array.isArray(snapshot && snapshot.tasks) ? snapshot.tasks : []; }
+    ${buildMobileLiveSettingsJs()}
     function renderProjectPicker(snapshot) {
       const projects = availableProjects.length ? [...availableProjects] : projectList(snapshot);
       const selectedId = snapshotProjectId(snapshot) || currentProject && currentProject.id;
@@ -572,6 +574,7 @@ export function buildMobileUiJs(): string {
       detailState.dataset.tone = presentation ? presentation[1] : 'neutral';
       if (sessionInstanceId !== selectedTask.sessionInstanceId || taskLaunch(task) !== selectedTask.launchId) {
         saveDraft(); previousDraft = inputText.value; replacedDraft = !!previousDraft;
+        closeLiveSettings();
         selectedTask = { id: taskId(task), taskCreatedAt: taskCreatedAt(task), sessionInstanceId, launchId: taskLaunch(task), title: task.title || 'Untitled task', historyToken:selectedTask.historyToken };
         inputText.value = drafts.get(draftKey(selectedTask)) || '';
         conversationGeneration = null; conversationPoll++; conversationInFlight = null; conversationForcePending = false; clearTimer('conversation'); conversationMessages.replaceChildren();
@@ -588,6 +591,7 @@ export function buildMobileUiJs(): string {
       reviewDraft.hidden = !replacedDraft;
       startTask.hidden = !canStart(task); startTask.disabled = !canStart(task) || !projectCommandsAvailable() || mutationInFlight;
       stopTask.hidden = !canStop(task); stopTask.disabled = !(liveSession && canStop(task) && !mutationInFlight);
+      syncLiveSettings();
       threadActions.hidden = reviewDraft.hidden && startTask.hidden;
       if (stopTarget && !sameStopTarget(stopTarget, currentStopTarget())) closeStopConfirmation();
       else if (stopTask.hidden) closeStopConfirmation();
@@ -597,6 +601,7 @@ export function buildMobileUiJs(): string {
     }
     function closeSelectedTask() {
       if (taskActions.open) taskActions.close();
+      closeLiveSettings();
       const wasThread = !!selectedTask;
       saveDraft(); closeStopConfirmation(); clearHintThread(); selectedTask = null; conversationPoll++; conversationInFlight = null; conversationForcePending = false; clearTimer('conversation'); detail.hidden = true;
       if (wasThread) homeScreen = returnScreen;
@@ -874,6 +879,7 @@ export function buildMobileUiJs(): string {
       pushEnabled = false; clearHintCycle(); clearHintThread();
       clearTimer('refresh'); clearTimer('conversation'); clearTimer('reconnect'); closeStopConfirmation();
       if (taskActions.open) taskActions.close();
+      closeLiveSettings();
       if (state === 'ended') { activityRows = []; activityRead++; activityPending = false; activityList.replaceChildren(); activityView.hidden = true; homeNavigation.hidden = true; currentProjectAvailable = false; drafts.clear(); previousDraft = ''; inputText.value = ''; newTaskForm.reset(); resetLaunchOptions(); resetTrashView(); pendingTrash = null; if (newTaskDialog.open) newTaskDialog.close(); selectedTask = null; conversationMessages.replaceChildren(); detail.hidden = true; currentSnapshot = null; board.hidden = true; availableProjects = []; clearBoard(); }
       else { saveDraft(); announceConnection(message, state); if (state === 'reconnecting') scheduleReadRecovery(); syncSelectedTask(currentSnapshot); return; }
       announceConnection(message, state);
@@ -1120,7 +1126,7 @@ export function buildMobileUiJs(): string {
     window.addEventListener('pagehide', () => {
       pageVisible = false; epoch++; abortOutstanding(); bootstrapInFlight = null; bootstrapNegotiating = false;
       resubscribePending = false; reconcileOnResume = false; conversationInFlight = null; conversationForcePending = false; conversationPoll++;
-      pushEnabled = false; activityRead++; activityPending = false; clearHintCycle(); clearHintThread(); closeStopConfirmation();
+      pushEnabled = false; activityRead++; activityPending = false; clearHintCycle(); clearHintThread(); closeStopConfirmation(); closeLiveSettings();
       clearTimer('refresh'); clearTimer('conversation'); clearTimer('reconnect');
     });
     // pageshow fires when a bfcache entry is restored after pagehide. Reconnect only through

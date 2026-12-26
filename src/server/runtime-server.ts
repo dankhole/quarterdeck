@@ -926,6 +926,12 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			boardCommands: deps.boardCommands,
 			lifecycle: taskLifecycle,
 			getTerminalManager: getScopedTerminalManager,
+			liveSettings: (target, change, beforeDispatch) =>
+				taskResourceOperations.run(target.projectId, target.taskId, async () => {
+					const scope = { projectId: target.projectId, projectPath: target.projectPath };
+					await executionOwnership.assertNativeStartAllowed(scope, target.taskId);
+					return hookHttpEndpoint.channel.piLiveSettings.control(target, change, beforeDispatch);
+				}),
 			sendInput: async (scope, input, assertGrant) =>
 				await handleSendTaskSessionInput(
 					scope,

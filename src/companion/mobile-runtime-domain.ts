@@ -16,17 +16,27 @@ import { runtimeProjectBoardCommandSchema } from "../core/api/project-board-comm
 import { hasTaskSessionEvidence } from "../core/task-session-capabilities";
 import type { ProjectBoardCommandService } from "../state";
 import type { TerminalSessionManager } from "../terminal";
+import type { LiveSettingsControl, LiveSettingsValue } from "../terminal/live-settings.js";
 import type { RuntimeTrpcProjectScope } from "../trpc/app-router-context";
 import { MOBILE_ACTIVITY_MAX_PROJECTS, projectMobileActivity } from "./mobile-activity-projection.js";
 import { conversationGeneration, projectMobileConversation } from "./mobile-conversation-projection.js";
 import {
+	type MobileLaunchCatalog,
 	type MobileLaunchCatalogSource,
+	mobileLaunchCatalogSchema,
 	mobileLaunchChoiceSchema,
 	projectMobileSavedLaunch,
 	readMobileLaunchCatalog,
 	resolveMobileLaunchChoice,
 } from "./mobile-launch-options.js";
-import type { MobileOperation, MobileProject, MobileRequest, MobileResponse, MobileTask } from "./mobile-protocol.js";
+import {
+	type MobileOperation,
+	type MobileProject,
+	type MobileRequest,
+	type MobileResponse,
+	type MobileTask,
+	mobileLiveSettingsValueSchema,
+} from "./mobile-protocol.js";
 import {
 	fitMobileTaskIdentityBudget,
 	type PeekTaskUncommittedChanges,
@@ -55,6 +65,8 @@ export interface MobileRuntimeDomainDependencies {
 	conversationReads?: Pick<ConversationReadService, "readRecent">;
 	/** Explicit model reads only; snapshot reads the configured default without discovery. */
 	mobileLaunchCatalog?: MobileLaunchCatalogSource;
+	/** Exact-session native live control. No terminal commands or launch-preference fallback. */
+	liveSettings?: LiveSettingsControl;
 	boardCommands: Pick<ProjectBoardCommandService, "execute">;
 	/** Read an exact committed board receipt without replaying the command. */
 	findBoardReceipt(
@@ -175,6 +187,45 @@ function mobileOperation(operationId: string, result: RuntimeTaskLifecycleResult
 
 function unknownOperation(operationId: string): MobileOperation {
 	return { operationId, status: "unknown", outcomeCode: null };
+}
+
+/** Compare full effective settings, including Pi's provider. Never infer an omitted field from launch preferences. */
+function sameLiveSettings(left: LiveSettingsValue, right: LiveSettingsValue): boolean {
+	return (
+		left.agentId === right.agentId &&
+		left.model === right.model &&
+		left.provider === right.provider &&
+		left.thinking === right.thinking
+	);
+}
+
+async function readFreshLiveCatalog(source: MobileLaunchCatalogSource, scope: RuntimeTrpcProjectScope) {
+	// Explicit discovery may fall back to the last successful catalog on failure.
+	// A fallback cannot authorize a change or claim a fresh effective settings view.
+	return await readMobileLaunchCatalog(
+		{
+			...source,
+			piModels: async (projectScope, explicit) => {
+				const response = await source.piModels(projectScope, explicit);
+				return response?.usingCachedModels || response?.unavailableReason ? null : response;
+			},
+		},
+		scope,
+		"pi",
+		true,
+	);
+}
+
+function authorizedLiveValue(value: LiveSettingsValue, catalog: MobileLaunchCatalog, agentId: string): boolean {
+	if (
+		!mobileLiveSettingsValueSchema.safeParse(value).success ||
+		catalog.agentId !== agentId ||
+		value.agentId !== agentId
+	)
+		return false;
+	return catalog.models.some(
+		(model) => model.id === value.model && model.provider === value.provider && model.levels.includes(value.thinking),
+	);
 }
 
 /** Retain the newest text up to the byte limit without splitting Unicode code points. */
@@ -351,6 +402,10 @@ export class MobileRuntimeDomain {
 					return await this.snapshot(grant, request);
 				case "models":
 					return await this.models(grant, request);
+				case "liveSettings":
+					return await this.liveSettings(grant, request);
+				case "changeLiveSettings":
+					return await this.changeLiveSettings(grant, request);
 				case "trashList":
 					return await this.trashList(grant, request);
 				case "conversation":
@@ -484,6 +539,230 @@ export class MobileRuntimeDomain {
 			this.assertGrant(grant);
 			if (!catalog) return { kind: "error", code: "unavailable" };
 			return { kind: "models", projectId: project.projectId, projectToken: request.projectToken, ...catalog };
+		});
+	}
+
+	/** Identity is checked against both the authoritative card and the native process. */
+	private async liveTarget(
+		grant: MobileGrant,
+		project: Project,
+		scope: RuntimeTrpcProjectScope,
+		request: Extract<MobileRequest, { kind: "liveSettings" | "changeLiveSettings" }>,
+	) {
+		this.assertGrant(grant);
+		const state = await this.readAvailable(project);
+		this.assertGrant(grant);
+		const currentProject = await this.deps.loadProject(project.projectId);
+		this.assertGrant(grant);
+		if (!currentProject || currentProject.repoPath !== project.repoPath) throw new Error("project_changed");
+		const task = getCurrentTask(state, request.taskId, request.taskCreatedAt);
+		if (!task) throw new Error("task_changed");
+		if (!this.matchesLaunch(grant, project, task.card, task.summary, request.sessionInstanceId, request.launchId))
+			throw new Error("stale_session");
+		const manager = await this.deps.getTerminalManager(scope);
+		this.assertGrant(grant);
+		const expectedResumeSessionId = task.summary?.resumeSessionId;
+		const expectedAgentId = task.summary?.agentId;
+		const assertCurrent = () => {
+			this.assertGrant(grant);
+			const summary = manager.store.getSummary(request.taskId);
+			const process = manager.getTaskSessionProcessIdentity(request.taskId);
+			if (
+				!summary ||
+				summary.taskCreatedAt !== request.taskCreatedAt ||
+				!this.matchesLaunch(grant, project, task.card, summary, request.sessionInstanceId, request.launchId) ||
+				!summary.resumeSessionId ||
+				summary.resumeSessionId !== expectedResumeSessionId ||
+				!summary.agentId ||
+				summary.agentId !== expectedAgentId ||
+				process?.sessionInstanceId !== request.sessionInstanceId ||
+				process.agentId !== summary.agentId
+			)
+				throw new Error("stale_session");
+			// Native live changes are idle-only. A working turn or interaction wait is busy,
+			// never a claim that the saved launch settings are the effective values.
+			if (summary.state !== "awaiting_review" || summary.reviewReason !== "hook" || !canSendMobileTaskInput(summary))
+				throw new Error("live_busy");
+		};
+		if (!task.summary?.agentId || (task.summary.agentId === "pi" && !task.summary.resumeSessionId))
+			throw new Error("stale_session");
+		return {
+			agentId: task.summary.agentId,
+			target: {
+				projectId: project.projectId,
+				projectPath: scope.projectPath,
+				taskId: request.taskId,
+				sessionInstanceId: request.sessionInstanceId,
+				// Non-Pi providers are unsupported; this target is never dispatched for them.
+				resumeSessionId: task.summary.resumeSessionId ?? "",
+				agentId: task.summary.agentId,
+			},
+			assertCurrent,
+		};
+	}
+
+	private async liveSettings(
+		grant: MobileGrant,
+		request: Extract<MobileRequest, { kind: "liveSettings" }>,
+	): Promise<MobileResponse> {
+		return await this.withProject(grant, request, async (project, scope) => {
+			const response = (
+				status: "ready" | "busy" | "unsupported" | "unknown",
+				current?: LiveSettingsValue,
+				catalog?: MobileLaunchCatalog,
+			): MobileResponse => ({
+				kind: "liveSettings",
+				projectId: request.projectId,
+				projectToken: request.projectToken,
+				taskId: request.taskId,
+				taskCreatedAt: request.taskCreatedAt,
+				sessionInstanceId: request.sessionInstanceId,
+				launchId: request.launchId,
+				status,
+				...(status === "ready" && current && catalog ? { current, catalog } : {}),
+			});
+			const active = await this.liveTarget(grant, project, scope, request);
+			if (active.agentId !== "pi" || !this.deps.liveSettings) return response("unsupported");
+			try {
+				active.assertCurrent();
+			} catch (error) {
+				if (error instanceof Error && error.message === "live_busy") return response("busy");
+				throw error;
+			}
+			let read: Awaited<ReturnType<LiveSettingsControl>>;
+			try {
+				read = await this.deps.liveSettings(active.target, undefined, active.assertCurrent);
+			} catch {
+				this.assertGrant(grant);
+				return response("unknown");
+			}
+			this.assertGrant(grant);
+			try {
+				active.assertCurrent();
+			} catch (error) {
+				if (error instanceof Error && error.message === "live_busy") return response("busy");
+				throw error;
+			}
+			if (read.status !== "ready") return response(read.status === "rejected" ? "unknown" : read.status);
+			if (!read.current || !this.deps.mobileLaunchCatalog) return response("unknown");
+			let catalog: MobileLaunchCatalog | null;
+			try {
+				catalog = await readFreshLiveCatalog(this.deps.mobileLaunchCatalog, scope);
+			} catch {
+				this.assertGrant(grant);
+				return response("unknown");
+			}
+			this.assertGrant(grant);
+			// Discovery is asynchronous: never publish settings for a replaced card or provider session.
+			await this.liveTarget(grant, project, scope, request);
+			try {
+				active.assertCurrent();
+			} catch (error) {
+				if (error instanceof Error && error.message === "live_busy") return response("busy");
+				throw error;
+			}
+			if (
+				!catalog ||
+				!mobileLaunchCatalogSchema.safeParse(catalog).success ||
+				!authorizedLiveValue(read.current, catalog, active.agentId)
+			)
+				return response("unknown");
+			return response("ready", read.current, catalog);
+		});
+	}
+
+	private async changeLiveSettings(
+		grant: MobileGrant,
+		request: Extract<MobileRequest, { kind: "changeLiveSettings" }>,
+	): Promise<MobileResponse> {
+		return await this.mutate(grant, request, async (project, scope, attempt) => {
+			const fail = (outcomeCode: MobileOperation["outcomeCode"]): MobileOperation => ({
+				operationId: request.operationId,
+				status: "failed",
+				outcomeCode,
+			});
+			let active: Awaited<ReturnType<typeof this.liveTarget>>;
+			try {
+				active = await this.liveTarget(grant, project, scope, request);
+			} catch (error) {
+				this.assertGrant(grant);
+				if (error instanceof Error && error.message === "project_changed") throw error;
+				return fail("invalid_transition");
+			}
+			if (active.agentId !== "pi" || !this.deps.liveSettings || !this.deps.mobileLaunchCatalog)
+				return fail("invalid_transition");
+			let catalog: MobileLaunchCatalog | null;
+			try {
+				catalog = await readFreshLiveCatalog(this.deps.mobileLaunchCatalog, scope);
+			} catch {
+				this.assertGrant(grant);
+				return unknownOperation(request.operationId);
+			}
+			this.assertGrant(grant);
+			if (!catalog || !mobileLaunchCatalogSchema.safeParse(catalog).success)
+				return unknownOperation(request.operationId);
+			if (
+				!authorizedLiveValue(request.expected, catalog, active.agentId) ||
+				!authorizedLiveValue(request.choice, catalog, active.agentId)
+			)
+				return fail("invalid_transition");
+			// Recheck project, card, process and provider UUID after discovery, before any native effect.
+			const initial = active;
+			active = await this.liveTarget(grant, project, scope, request);
+			try {
+				initial.assertCurrent();
+				active.assertCurrent();
+			} catch (error) {
+				return fail(error instanceof Error && error.message === "live_busy" ? "busy" : "invalid_transition");
+			}
+			const assertDispatch = () => {
+				initial.assertCurrent();
+				active.assertCurrent();
+			};
+			// The phone's expected value is not authority. Confirm it against this exact
+			// live provider before the write; the native bridge must still compare-and-set
+			// immediately before its own dispatch to close the read/write race.
+			const observed = await this.deps.liveSettings(active.target, undefined, assertDispatch);
+			if (observed.status === "busy") return fail("busy");
+			if (observed.status === "rejected" || observed.status === "unsupported") return fail("invalid_transition");
+			if (
+				observed.status !== "ready" ||
+				!observed.current ||
+				!authorizedLiveValue(observed.current, catalog, active.agentId)
+			)
+				return unknownOperation(request.operationId);
+			if (!sameLiveSettings(observed.current, request.expected)) return fail("invalid_transition");
+			// Recheck after the preflight await; never retarget a changed provider UUID.
+			active = await this.liveTarget(grant, project, scope, request);
+			try {
+				assertDispatch();
+			} catch (error) {
+				return fail(error instanceof Error && error.message === "live_busy" ? "busy" : "invalid_transition");
+			}
+			attempt(); // No durable provider receipt: a lost or partial acknowledgement is never replayed.
+			const result = await this.deps.liveSettings(
+				active.target,
+				{ expected: request.expected, choice: request.choice },
+				assertDispatch,
+			);
+			// The response may arrive after a native replacement, resume switch, or grant loss.
+			// Never report completion for a different conversation owner.
+			try {
+				initial.assertCurrent();
+				active.assertCurrent();
+			} catch {
+				return unknownOperation(request.operationId);
+			}
+			if (
+				result.status === "ready" &&
+				result.current &&
+				authorizedLiveValue(result.current, catalog, active.agentId) &&
+				sameLiveSettings(result.current, request.choice)
+			)
+				return { operationId: request.operationId, status: "completed", outcomeCode: "completed" };
+			if (result.status === "rejected") return fail("invalid_transition");
+			if (result.status === "busy") return fail("busy");
+			return unknownOperation(request.operationId);
 		});
 	}
 

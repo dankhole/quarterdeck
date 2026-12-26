@@ -15,6 +15,18 @@ const operationId = z.uuid();
 const project = { projectId: id, projectToken: id };
 const task = { taskId: id, taskCreatedAt: z.number().int().nonnegative() };
 const sessionInstanceId = id;
+/** Effective settings are full values, not optional saved launch defaults or provider-native payloads. */
+export const mobileLiveSettingsValueSchema = z.discriminatedUnion("agentId", [
+	z.strictObject({
+		agentId: z.literal("pi"),
+		model: z.string().min(1).max(256),
+		provider: id.optional(),
+		thinking: id,
+	}),
+	z.strictObject({ agentId: z.literal("claude"), model: z.string().min(1).max(256), thinking: id }),
+	z.strictObject({ agentId: z.literal("codex"), model: z.string().min(1).max(256), thinking: id }),
+]);
+const liveSession = { ...project, ...task, sessionInstanceId, launchId: id };
 const revision = z.number().int().nonnegative();
 const cursor = z.string().min(1).max(512);
 const workspaceBaseRef = z
@@ -140,6 +152,14 @@ export const mobileRequestSchema = z
 		z.strictObject({ kind: z.literal("activity") }),
 		z.strictObject({ kind: z.literal("snapshot"), ...project }),
 		z.strictObject({ kind: z.literal("models"), ...project, agentId: mobileLaunchCatalogSchema.shape.agentId }),
+		z.strictObject({ kind: z.literal("liveSettings"), ...liveSession }),
+		z.strictObject({
+			kind: z.literal("changeLiveSettings"),
+			...liveSession,
+			operationId,
+			expected: mobileLiveSettingsValueSchema,
+			choice: mobileLiveSettingsValueSchema,
+		}),
 		z.strictObject({ kind: z.literal("trashList"), ...project }),
 		/** Read-only: exact card incarnation; unlike Start, inactive conversations need no revision or operation ID. */
 		z.strictObject({ kind: z.literal("conversation"), ...project, ...task, refresh: z.boolean().optional() }),
@@ -370,6 +390,25 @@ export const mobileResponseSchema = z.union([
 		}),
 	),
 	boundedSnapshot(z.strictObject({ kind: z.literal("models"), ...project, ...mobileLaunchCatalogSchema.shape })),
+	boundedSnapshot(
+		z
+			.strictObject({
+				kind: z.literal("liveSettings"),
+				...liveSession,
+				status: z.enum(["ready", "busy", "unsupported", "unknown"]),
+				current: mobileLiveSettingsValueSchema.optional(),
+				catalog: mobileLaunchCatalogSchema.optional(),
+			})
+			.refine(
+				(value) =>
+					value.status === "ready"
+						? value.current !== undefined && value.catalog !== undefined
+						: value.current === undefined && value.catalog === undefined,
+				{
+					message: "Only ready live settings carry confirmed current settings and catalog",
+				},
+			),
+	),
 	boundedSnapshot(
 		z.strictObject({
 			kind: z.literal("trashList"),
