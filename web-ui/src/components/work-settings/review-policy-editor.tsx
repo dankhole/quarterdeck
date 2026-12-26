@@ -90,7 +90,7 @@ export function ReviewPolicyEditor({
 							onChange={(mode) => update({ mode })}
 						/>
 						<fieldset className="m-0 min-w-0 space-y-1.5 border-0 p-0">
-							<legend className="mb-1.5 text-[13px] font-medium text-text-primary">Exclude from review</legend>
+							<legend className="mb-1.5 text-[13px] font-ui text-muted-label">Exclude from review</legend>
 							{exclusions.map(({ key, label }) => (
 								<CheckField
 									key={key}

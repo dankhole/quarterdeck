@@ -3,7 +3,7 @@ import { Link } from "lucide-react";
 import { useId, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogDescription, DialogFooter, DialogHeader } from "@/components/ui/dialog";
-import { DIALOG_FIELD_LABEL_CLASS, DIALOG_INPUT_CLASS } from "@/components/ui/dialog-form-styles";
+import { FloatingInput } from "@/components/ui/floating-field";
 import {
 	type IntegrationLinkKind,
 	type TaskLinkChange,
@@ -72,27 +72,22 @@ export function LinkTaskDialog({
 					else void requestPreview();
 				}}
 			>
-				<DialogBody className="flex flex-col gap-3 px-[18px] pt-1.5 pb-4 text-[13.5px] leading-5 text-text-secondary">
+				<DialogBody className="flex flex-col gap-3 px-[18px] pt-1.5 pb-4 text-[13.5px] leading-5 text-readable-gray">
 					<DialogDescription id={`${id}-description`} className="m-0">
 						Preview the link before saving it to this task.
 					</DialogDescription>
-					<div className="space-y-[5px]">
-						<label htmlFor={id} className={DIALOG_FIELD_LABEL_CLASS}>
-							{pr ? "Pull request URL" : "Jira issue URL or key"}
-						</label>
-						<input
-							id={id}
-							ref={inputRef}
-							type="text"
-							maxLength={RUNTIME_INTEGRATION_URL_MAX_LENGTH}
-							value={input}
-							onChange={(event) => setInput(event.target.value)}
-							aria-invalid={!!error}
-							autoComplete="off"
-							spellCheck={false}
-							className={DIALOG_INPUT_CLASS}
-						/>
-					</div>
+					<FloatingInput
+						label={pr ? "Pull request URL" : "Jira issue URL or key"}
+						id={id}
+						ref={inputRef}
+						type="text"
+						maxLength={RUNTIME_INTEGRATION_URL_MAX_LENGTH}
+						value={input}
+						onChange={(event) => setInput(event.target.value)}
+						aria-invalid={!!error}
+						autoComplete="off"
+						spellCheck={false}
+					/>
 					{error ? (
 						<p role="alert" className="m-0 text-sm text-readable-status-red">
 							{error}
@@ -103,7 +98,7 @@ export function LinkTaskDialog({
 							role="status"
 							className="flex min-w-0 flex-col gap-0.5 border-t border-border pt-2.5 text-[13px]"
 						>
-							<p className="m-0 font-semibold text-text-primary">
+							<p className="m-0 font-ui text-text-primary">
 								{preview.kind === "pull_request"
 									? `${preview.result.link.namespace}/${preview.result.link.repo} · PR #${preview.result.link.number}`
 									: preview.result.link.key}
@@ -113,7 +108,7 @@ export function LinkTaskDialog({
 								{result.link.url}
 							</p>
 							{!result.tracked ? (
-								<p className="m-0 text-text-secondary">
+								<p className="m-0 text-readable-gray">
 									The link will open, but Quarterdeck won’t fetch its status.
 								</p>
 							) : result.outcome !== "ok" ? (

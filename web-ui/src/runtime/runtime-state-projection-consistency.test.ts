@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { resolveProjectNavigationTaskCounts } from "@/components/app/project-navigation-counts";
 import { createInitialBoardData } from "@/data/board-data";
 import { buildProjectNotificationProjection } from "@/hooks/notifications/project-notifications";
+import { indexNotificationCardsFromBoard } from "@/runtime/runtime-notification-projects";
 import { createInitialRuntimeStateStreamStore, runtimeStateStreamReducer } from "@/runtime/runtime-state-stream-store";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
 import { createTestProjectStateResponse, createTestTaskSessionSummary } from "@/test-utils/task-session-factory";
@@ -150,6 +151,89 @@ describe("runtime state projection consistency", () => {
 				deriveAudibleTaskNotificationState(submitted),
 			),
 		).toBe(false);
+	});
+
+	it("clears project attention when the board moves a task to Trash before notification replacement", () => {
+		const card = {
+			id: "failed",
+			createdAt: 1,
+			updatedAt: 1,
+			title: "Failed task",
+			prompt: "Prompt",
+			baseRef: "main",
+		};
+		const boardIn = (columnId: "review" | "trash") => {
+			const board = createInitialBoardData();
+			board.columns.find((column) => column.id === columnId)!.cards = [card];
+			return board;
+		};
+		const failed = createTestTaskSessionSummary({
+			taskId: card.id,
+			taskCreatedAt: card.createdAt,
+			state: "awaiting_review",
+			reviewReason: "error",
+		});
+		const stateIn = (columnId: "review" | "trash", revision: number) =>
+			createTestProjectStateResponse({ board: boardIn(columnId), sessions: { [card.id]: failed }, revision });
+		const initial = runtimeStateStreamReducer(createInitialRuntimeStateStreamStore("a"), {
+			type: "snapshot",
+			payload: {
+				type: "snapshot",
+				runtimeBuildId: "test",
+				currentProjectId: "a",
+				projects: [
+					{
+						id: "a",
+						path: "/tmp/a",
+						name: "A",
+						boardRevision: 1,
+						taskCounts: { in_progress: 0, review: 1, trash: 0 },
+					},
+					{
+						id: "b",
+						path: "/tmp/b",
+						name: "B",
+						boardRevision: 1,
+						taskCounts: { in_progress: 0, review: 1, trash: 0 },
+					},
+				],
+				projectState: stateIn("review", 1),
+				projectMetadata: null,
+				notificationSummariesByProject: { a: [failed], b: [failed] },
+				notificationCardsByProject: { b: Object.values(indexNotificationCardsFromBoard(boardIn("review"))) },
+			},
+		});
+		const errors = (state: typeof initial) =>
+			buildProjectNotificationProjection(state.notificationMemory.projects, "a").errorByProject;
+		expect(errors(initial)).toEqual({ a: 1, b: 1 });
+		const trashed = runtimeStateStreamReducer(initial, {
+			type: "project_state_updated",
+			projectId: "a",
+			projectState: stateIn("trash", 2),
+		});
+		expect(trashed.notificationMemory.projects.a?.sessions[card.id]).toEqual(failed);
+		expect(errors(trashed)).toEqual({ b: 1 });
+		const withoutCards = runtimeStateStreamReducer(trashed, {
+			type: "task_notification",
+			projectId: "a",
+			notificationRevision: 1,
+			summaries: [failed],
+		});
+		expect(errors(withoutCards)).toEqual({ b: 1 });
+		const delayed = runtimeStateStreamReducer(withoutCards, {
+			type: "task_notification",
+			projectId: "a",
+			notificationRevision: 2,
+			summaries: [failed],
+			cards: Object.values(indexNotificationCardsFromBoard(boardIn("review"))),
+		});
+		expect(errors(delayed)).toEqual({ b: 1 });
+		const restored = runtimeStateStreamReducer(delayed, {
+			type: "project_state_updated",
+			projectId: "a",
+			projectState: stateIn("review", 3),
+		});
+		expect(errors(restored)).toEqual({ a: 1, b: 1 });
 	});
 
 	it("keeps three unproven Codex attention tasks in Review without fabricating Needs Input", () => {

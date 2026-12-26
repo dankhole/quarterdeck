@@ -1,0 +1,9 @@
+{
+  "name": "quarterdeck-companion-relay",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": { "start": "node start.js", "test": "node --test" },
+  "dependencies": { "ws": "8.23.2" }
+}

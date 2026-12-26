@@ -1,8 +1,9 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { stopRuntimeOwnedProcessTrees } from "../../src/server/owned-process-shutdown.js";
 import { queryOwnedProcessSnapshot } from "../../src/server/owned-process-snapshot.js";
@@ -130,6 +131,60 @@ describe("exact-owned synthetic process shutdown", () => {
 			await dispose(owned);
 		}
 	}, 10_000);
+
+	it.runIf(process.platform === "win32")(
+		"drains a real bundled ConPTY tree before its runtime siblings with fresh Windows observations",
+		async () => {
+			// Never enable includeRuntimeChildren on the Vitest worker. The isolated
+			// runtime has only synthetic children; all expire even on test failure.
+			const command = `
+				const depth = Number(process.env.TEST_DEPTH);
+				if (depth > 0) {
+					require('node:child_process').spawn(process.execPath, ['-e', process.env.TEST_SCRIPT], {
+						env: { ...process.env, TEST_DEPTH: String(depth - 1) }, stdio: 'inherit', windowsHide: true,
+					});
+				} else console.log('TREE_READY');
+				setTimeout(() => {}, 20000);
+			`;
+			const fixture = `
+				const assert = require('node:assert/strict');
+				const { createRuntimeOwnedProcessShutdown } = require('./src/server/owned-process-shutdown.ts');
+				const script = ${JSON.stringify(command)};
+				const root = require('node-pty').spawn(process.execPath, ['-e', script], {
+					cwd: process.cwd(), useConptyDll: true, env: { ...process.env, TEST_SCRIPT: script, TEST_DEPTH: '4' },
+				});
+				const ready = new Promise((resolve, reject) => {
+					let output = '';
+					root.onData(data => {
+						output += data;
+						if (output.includes('TREE_READY')) resolve();
+					});
+					root.onExit(() => reject(new Error('ConPTY exited before readiness.')));
+				});
+				ready.then(async () => {
+					const pid = root.pid;
+					const signals = [];
+					const shutdown = createRuntimeOwnedProcessShutdown({
+						includeRuntimeChildren: true,
+						getRootPids: () => [pid],
+						signal: (target, name) => {
+							signals.push(target);
+							process.kill(target, name);
+						},
+					});
+					assert.equal((await shutdown(() => {})).status, 'stopped');
+					const targets = shutdown.getEvidence().targets;
+					const chain = [pid];
+					for (let depth = 0; depth < 4; depth++) {
+						chain.push(targets.find(row => row.parentPid === chain.at(-1)).pid);
+					}
+					assert.deepEqual(signals.slice(0, chain.length), chain.reverse());
+				}).then(() => process.exit(0), error => { console.error(error); process.exit(1); });
+			`;
+			await promisify(execFile)(process.execPath, ["--import", "tsx", "-e", fixture], { timeout: 25_000 });
+		},
+		30_000,
+	);
 
 	it.skipIf(process.platform !== "darwin")(
 		"confirms a reparented BSD descendant after it exits",

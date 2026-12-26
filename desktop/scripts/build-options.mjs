@@ -12,6 +12,8 @@ const shared = {
 export const mainBuildOptions = {
 	...shared,
 	external: [...shared.external, "original-fs"],
+	// Startup and installation windows render before the runtime can serve assets.
+	loader: { ".woff2": "dataurl" },
 	entryPoints: ["src/main.ts"],
 	outfile: "dist/main.js",
 	format: "esm",

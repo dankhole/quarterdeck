@@ -111,7 +111,7 @@ export function GitProvider({ children }: GitProviderProps): ReactNode {
 	const { runtimeProjectConfig } = useProjectRuntimeContext();
 
 	const { board, selectedCard, sendTaskSessionInput, fetchTaskWorktreeInfo } = useBoardContext();
-	const { isGitHistoryOpen, mainView, navigateToGitView } = useSurfaceNavigationContext();
+	const { isGitHistoryOpen, isTaskDestinationPending, mainView, navigateToGitView } = useSurfaceNavigationContext();
 
 	// Store subscriptions — duplicate calls are cheap (useSyncExternalStore).
 	const selectedTaskRepositoryInfo = useTaskRepositoryInfoValue(selectedCard?.card.id, selectedCard?.card.baseRef);
@@ -148,9 +148,11 @@ export function GitProvider({ children }: GitProviderProps): ReactNode {
 		if (projectGit?.folderOnly) fileBrowserReturnToContextual();
 	}, [projectGit?.folderOnly, fileBrowserReturnToContextual]);
 
+	// Don't retarget a previously requested refs query during task navigation.
+	const branchActionsProjectId = isTaskDestinationPending || projectGit?.folderOnly ? null : availableProjectId;
 	// --- useBranchActions (file browser) ---
 	const fileBrowserBranchActions = useBranchActions({
-		projectId: projectGit?.folderOnly ? null : availableProjectId,
+		projectId: branchActionsProjectId,
 		board,
 		selectBranchView: fileBrowserSelectBranchView,
 		homeGitSummary,
@@ -160,7 +162,7 @@ export function GitProvider({ children }: GitProviderProps): ReactNode {
 
 	// --- useBranchActions (topbar) ---
 	const topbarBranchActions = useBranchActions({
-		projectId: projectGit?.folderOnly ? null : availableProjectId,
+		projectId: branchActionsProjectId,
 		board,
 		selectBranchView: topbarBranchViewNoop,
 		homeGitSummary,
@@ -199,7 +201,7 @@ export function GitProvider({ children }: GitProviderProps): ReactNode {
 		taskId: fileBrowserResolvedScope?.type === "task" ? fileBrowserResolvedScope.taskId : null,
 		baseRef: fileBrowserResolvedScope?.type === "task" ? fileBrowserResolvedScope.baseRef : undefined,
 		ref: fileBrowserResolvedScope?.type === "branch_view" ? fileBrowserResolvedScope.ref : undefined,
-		enabled: !isProjectUnavailable && selectedCard === null && mainView === "files",
+		enabled: !isTaskDestinationPending && !isProjectUnavailable && selectedCard === null && mainView === "files",
 	});
 
 	// --- useGitActions ---

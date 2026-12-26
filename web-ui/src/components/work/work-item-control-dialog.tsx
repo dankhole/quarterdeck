@@ -1,8 +1,7 @@
 import type { WorkNoiseRule, WorkTaskTemplate } from "@runtime-contract";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/components/ui/cn";
 import { Dialog, DialogBody, DialogFooter, DialogHeader } from "@/components/ui/dialog";
-import { DIALOG_INPUT_CLASS } from "@/components/ui/dialog-form-styles";
+import { FloatingSelect, FloatingTextarea } from "@/components/ui/floating-field";
 
 export type WorkItemPanel = "task" | "ask" | "snooze" | "mute";
 export interface WorkMuteOption {
@@ -58,69 +57,44 @@ export function WorkItemControlDialog({
 			/>
 			<DialogBody className="space-y-3 text-sm">
 				{panel === "task" && (
-					<label className="block space-y-1">
-						Template
-						<select
-							aria-label="Template"
-							className={DIALOG_INPUT_CLASS}
-							value={option}
-							onChange={(event) => setOption(event.target.value)}
-						>
-							{templates.map((template) => (
-								<option key={template.id} value={template.id}>
-									{template.name}
-									{template.openEditor ? "" : template.startAgent ? " (create and start)" : " (create now)"}
-								</option>
-							))}
-							<option value="">No template</option>
-						</select>
-					</label>
+					<FloatingSelect label="Template" value={option} onChange={(event) => setOption(event.target.value)}>
+						{templates.map((template) => (
+							<option key={template.id} value={template.id}>
+								{template.name}
+								{template.startDirectly ? " (one-click start when safe)" : ""}
+							</option>
+						))}
+						<option value="">No template</option>
+					</FloatingSelect>
 				)}
 				{panel === "ask" && (
-					<label className="block space-y-1">
-						Question
-						<textarea
-							className={cn(DIALOG_INPUT_CLASS, "h-auto py-2")}
-							value={question}
-							maxLength={5000}
-							rows={4}
-							onChange={(event) => setQuestion(event.target.value)}
-						/>
-					</label>
+					<FloatingTextarea
+						label="Question"
+						value={question}
+						maxLength={5000}
+						rows={4}
+						onChange={(event) => setQuestion(event.target.value)}
+					/>
 				)}
 				{panel === "snooze" && (
-					<label className="block space-y-1">
-						Until
-						<select
-							className={DIALOG_INPUT_CLASS}
-							value={option}
-							onChange={(event) => setOption(event.target.value)}
-						>
-							<option value="hour">In one hour</option>
-							<option value="tomorrow">In 24 hours</option>
-							<option value="change">Something changes</option>
-						</select>
-					</label>
+					<FloatingSelect label="Until" value={option} onChange={(event) => setOption(event.target.value)}>
+						<option value="hour">In one hour</option>
+						<option value="tomorrow">In 24 hours</option>
+						<option value="change">Something changes</option>
+					</FloatingSelect>
 				)}
 				{panel === "mute" && (
-					<label className="block space-y-1">
-						What to hide
-						<select
-							className={DIALOG_INPUT_CLASS}
-							value={option}
-							onChange={(event) => setOption(event.target.value)}
-						>
-							<option value="item">Only this item</option>
-							{options.map((entry, index) => (
-								<option key={`${entry.kind}:${entry.value}`} value={index}>
-									{entry.label}
-								</option>
-							))}
-						</select>
-					</label>
+					<FloatingSelect label="What to hide" value={option} onChange={(event) => setOption(event.target.value)}>
+						<option value="item">Only this item</option>
+						{options.map((entry, index) => (
+							<option key={`${entry.kind}:${entry.value}`} value={index}>
+								{entry.label}
+							</option>
+						))}
+					</FloatingSelect>
 				)}
 				{blockedReason && (
-					<p role="status" className="text-text-secondary">
+					<p role="status" className="text-readable-gray">
 						{blockedReason}
 					</p>
 				)}

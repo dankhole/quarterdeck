@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { chmod, lstat, mkdir, readdir, rename, rm } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { type DesktopInstallationOwner, desktopBuildsMatch } from "../shared/desktop-installation-contract.js";
 import {
@@ -47,6 +48,7 @@ import type {
 	EnsureDesktopInstallationOptions,
 } from "./types.js";
 import { updateWindowsDesktopShortcut } from "./windows-shortcut.js";
+import { timeWindowsDesktopPhase } from "./windows-timing.js";
 import { windowsDesktopTreeFingerprint } from "./windows-tree-fingerprint.js";
 
 export type { DesktopInstallationOwner } from "../shared/desktop-installation-contract.js";
@@ -72,6 +74,15 @@ const journalSchema = z.strictObject({
 		.optional(),
 });
 type Journal = z.infer<typeof journalSchema>;
+
+function assertJournalOwner(journal: Journal, owner: DesktopInstallationOwner, replaceOwner?: boolean): void {
+	const pendingOwner = journal.newReceipt?.owner ?? journal.oldReceipt?.owner;
+	if (!pendingOwner || (!sameDesktopOwner(pendingOwner, owner) && !replaceOwner))
+		throw new DesktopInstallationError(
+			"owner_conflict",
+			"Another npm prefix owns the interrupted installation. Use desktop install --replace-owner to transfer it explicitly.",
+		);
+}
 
 export interface DesktopInstallationStatus {
 	state: "missing" | "ready" | "incomplete" | "owner_conflict" | "changed";
@@ -112,6 +123,7 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 	async function readReceipt(): Promise<ManagedDesktopInstallationReceipt | null> {
 		await validateDesktopDirectoryAncestors(root);
 		if (!(await desktopPathExists(receiptPath))) return null;
+		await validateDesktopDirectoryAncestors(dirname(appPath));
 		const parsed = managedDesktopInstallationReceiptSchema.safeParse(await readDesktopJson(receiptPath));
 		if (!parsed.success || parsed.data.appPath !== appPath)
 			throw new DesktopInstallationError(
@@ -126,6 +138,7 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 		const parsed = journalSchema.safeParse(await readDesktopJson(journalPath));
 		if (
 			!parsed.success ||
+			(!parsed.data.oldReceipt && !parsed.data.newReceipt) ||
 			parsed.data.stage !== join(dirname(appPath), `.Quarterdeck-install-${parsed.data.id}`) ||
 			[parsed.data.oldReceipt, parsed.data.newReceipt].some((receipt) => receipt && receipt.appPath !== appPath)
 		)
@@ -143,11 +156,16 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 		await assertDesktopPrivateDirectory(parsed.data.stage);
 		return parsed.data;
 	}
+	function timeWindows<T>(phase: string, run: () => Promise<T>): Promise<T> {
+		return dependencies.platform === "win32" ? timeWindowsDesktopPhase(phase, run) : run();
+	}
 	async function matches(path: string, receipt: ManagedDesktopInstallationReceipt | null): Promise<boolean> {
 		if (!receipt || !(await desktopPathExists(path))) return false;
 		const info = await lstat(path);
 		return (
-			info.isDirectory() && !info.isSymbolicLink() && (await desktopAppTreeSha256(path)) === receipt.appTreeSha256
+			info.isDirectory() &&
+			!info.isSymbolicLink() &&
+			(await desktopAppTreeSha256(path, dependencies.platform)) === receipt.appTreeSha256
 		);
 	}
 	async function removeAuthorized(
@@ -171,7 +189,7 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 						"The backup directory changed during cleanup; it was retained.",
 					);
 			} else {
-				if (!(await matches(path, receipt)))
+				if (!(await timeWindows(`verify ${field} bytes before deletion`, () => matches(path, receipt))))
 					throw new DesktopInstallationError(
 						"installation_changed",
 						"An owned app changed before cleanup; it was retained.",
@@ -180,8 +198,12 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 				await writeDesktopJson(journalPath, journal);
 				await dependencies.checkpoint?.("cleanup_authorized");
 			}
-			await setDesktopTreeWritable(path, true);
-			await rm(path, { recursive: true });
+			await timeWindows(`remove ${field} tree`, async () => {
+				// Windows fs.rm retries read-only entries after clearing the attribute.
+				// Only POSIX needs a separate pass for non-writable directories.
+				if (process.platform !== "win32") await setDesktopTreeWritable(path, true);
+				await rm(path, { recursive: true });
+			});
 		}
 	}
 	async function storeBootstrap(stage: string, source: string): Promise<NonNullable<Journal["bootstrap"]>> {
@@ -280,14 +302,42 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 		await syncDesktopDirectory(root);
 		await rm(journal.stage, { recursive: true, force: true });
 	}
-	async function recoverPending(): Promise<void> {
+	async function recoverPending(
+		owner: DesktopInstallationOwner,
+		replaceOwner?: boolean,
+		uninstall?: { expectedJournal: Journal | null },
+	): Promise<string | undefined> {
 		const journal = await readJournal();
+		if (uninstall && !isDeepStrictEqual(journal, uninstall.expectedJournal))
+			throw new DesktopInstallationError(
+				"installation_changed",
+				"The pending installation changed during admission.",
+			);
 		if (!journal) return;
+		// A different installer may have published a transaction while we were waiting for admission.
+		assertJournalOwner(journal, owner, replaceOwner);
+		const current = await readReceipt();
+		if (current && !isDeepStrictEqual(current, journal.oldReceipt) && !isDeepStrictEqual(current, journal.newReceipt))
+			throw new DesktopInstallationError(
+				"installation_changed",
+				"The installed receipt does not belong to the pending transaction. Recovery retained both records.",
+			);
 		const backup = join(journal.stage, "backup.app");
-		if (!journal.newReceipt && !(await desktopPathExists(appPath)) && !(await desktopPathExists(receiptPath))) {
+		const staged = await desktopPathExists(join(journal.stage, "Quarterdeck.app"));
+		if (
+			((!journal.oldReceipt || journal.oldAppPresent === false) && (await desktopPathExists(backup))) ||
+			(!journal.newReceipt && staged)
+		)
+			throw new DesktopInstallationError(
+				"installation_changed",
+				"The pending transaction contains an unrecognized app. Recovery retained the stage.",
+			);
+		if (!journal.newReceipt && !(await desktopPathExists(appPath)) && !current) {
 			// Receipt removal commits uninstall. Its cleanup may have removed any amount of the backup.
 			await rm(join(root, "release-manifest.json"), { force: true });
-		} else if (journal.newReceipt && (await matches(appPath, journal.newReceipt))) {
+		} else if (!staged && journal.newReceipt && (await matches(appPath, journal.newReceipt))) {
+			// Promotion consumes the stage by rename. A byte-identical reinstall can otherwise
+			// publish a new receipt and ownership before the old app was ever moved.
 			await restoreManifest(journal.newReceipt, join(journal.stage, "release-manifest.json"));
 			await writeDesktopJson(receiptPath, journal.newReceipt);
 		} else if (journal.oldReceipt && (await matches(appPath, journal.oldReceipt))) {
@@ -315,9 +365,15 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 				"incomplete_installation",
 				"The interrupted installation contains an unrecognized app. Recovery retained every candidate; repair or inspect it before retrying.",
 			);
-		if (await desktopPathExists(appPath)) await dependencies.presentation?.install(appPath);
-		else await dependencies.presentation?.uninstall(await journalBootstrap(journal));
+		const restored = (await desktopPathExists(appPath)) ? await readReceipt() : null;
+		if (restored) {
+			// An unrelated link may have prevented publication. An admitted uninstall can remove
+			// only our own link without first requiring that we can publish over the unrelated one.
+			if (!uninstall || (!replaceOwner && !sameDesktopOwner(owner, restored.owner)))
+				await dependencies.presentation?.install(appPath);
+		} else await dependencies.presentation?.uninstall(await journalBootstrap(journal));
 		await cleanup(journal);
+		return restored?.installId;
 	}
 	async function validate(
 		options: DesktopValidationOptions = {},
@@ -364,7 +420,9 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 			(await windowsDesktopTreeFingerprint(appPath)) === receipt.windowsAppFingerprint &&
 			(await desktopFileSha256(join(appPath, "Quarterdeck.exe"))) === receipt.windowsLauncherSha256;
 		if (!unchanged) {
-			const identity = await inspectDesktopApp(appPath, receipt.version, receipt.arch, dependencies);
+			const identity = await timeWindows(`verify ${purpose} app bytes`, () =>
+				inspectDesktopApp(appPath, receipt.version, receipt.arch, dependencies),
+			);
 			if (
 				identity.appTreeSha256 !== receipt.appTreeSha256 ||
 				identity.appAsarSha256 !== receipt.appAsarSha256 ||
@@ -463,16 +521,12 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 				"The Applications directory must be a real user-owned directory.",
 			);
 		const pending = await readJournal();
+		let recoveredInstallId: string | undefined;
 		if (pending) {
-			const pendingOwner = pending.newReceipt?.owner ?? pending.oldReceipt?.owner;
-			if (pendingOwner && !sameDesktopOwner(pendingOwner, owner) && !options.replaceOwner)
-				throw new DesktopInstallationError(
-					"owner_conflict",
-					"Another npm prefix owns the interrupted installation. Use --replace-owner to transfer it explicitly.",
-				);
+			assertJournalOwner(pending, owner, options.replaceOwner);
 			const release = await acquire(await journalBootstrap(pending), lockPath);
 			try {
-				await recoverPending();
+				recoveredInstallId = await recoverPending(owner, options.replaceOwner);
 				await reapDesktopStages(appPath, null);
 			} finally {
 				await release();
@@ -481,8 +535,22 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 		if (!options.from && !(await desktopPathExists(journalPath))) {
 			const current = await status({ owner });
 			if (current.state === "ready" && current.installation?.version === options.version) {
-				await dependencies.presentation?.install(appPath);
-				return current.installation;
+				if (!dependencies.presentation || current.installation.installId === recoveredInstallId)
+					return current.installation;
+				// Shortcut repair executes the installed helper and mutates the same link as uninstall.
+				const release = await acquire(desktopBootstrapPath(appPath, dependencies.platform), lockPath);
+				try {
+					const admitted = await validate({ owner, version: options.version });
+					if (admitted.installId !== current.installation.installId)
+						throw new DesktopInstallationError(
+							"installation_changed",
+							"The installation changed while shortcut repair was being admitted.",
+						);
+					await dependencies.presentation.install(appPath);
+					return admitted;
+				} finally {
+					await release();
+				}
 			}
 		}
 		const stagedCount = (await readdir(dirname(appPath))).filter((name) =>
@@ -492,8 +560,10 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 			const pending = await readJournal();
 			const existing = await readReceipt();
 			let bootstrap: string | undefined;
-			if (pending?.bootstrap) bootstrap = await journalBootstrap(pending);
-			else if (existing && (await matches(appPath, existing)))
+			if (pending?.bootstrap) {
+				assertJournalOwner(pending, owner, options.replaceOwner);
+				bootstrap = await journalBootstrap(pending);
+			} else if (existing && (await matches(appPath, existing)))
 				bootstrap = desktopBootstrapPath(appPath, dependencies.platform);
 			else if (options.from) {
 				const source = await inspectDesktopApp(
@@ -508,7 +578,7 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 			if (bootstrap) {
 				const release = await acquire(bootstrap, lockPath);
 				try {
-					await recoverPending();
+					await recoverPending(owner, options.replaceOwner);
 					await reapDesktopStages(appPath, null);
 				} finally {
 					await release();
@@ -539,8 +609,8 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 				dependencies.arch as DesktopInstallationArchitecture,
 				dependencies,
 			);
-			releaseLock = await acquire(prepared.bootstrap, lockPath);
-			await recoverPending();
+			releaseLock = await timeWindows("acquire installation admission", () => acquire(prepared.bootstrap, lockPath));
+			await recoverPending(owner, options.replaceOwner);
 			await reapDesktopStages(appPath, stage);
 			const oldReceipt = await readReceipt();
 			const oldAppPresent = await desktopPathExists(appPath);
@@ -549,7 +619,11 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 					"owner_conflict",
 					"A different npm package slot owns Quarterdeck. Use --replace-owner to transfer it explicitly.",
 				);
-			if (oldReceipt && oldAppPresent && !(await matches(appPath, oldReceipt)))
+			if (
+				oldReceipt &&
+				oldAppPresent &&
+				!(await timeWindows("verify current app before backup", () => matches(appPath, oldReceipt)))
+			)
 				throw new DesktopInstallationError(
 					"installation_changed",
 					"The current app changed. It was retained; inspect the installation before replacement.",
@@ -593,17 +667,18 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 			committed = true;
 			let cleanupPending = false;
 			try {
-				await dependencies.presentation?.install(appPath);
+				await timeWindows("install presentation", async () => dependencies.presentation?.install(appPath));
 				await dependencies.checkpoint?.("receipt_committed");
 				await cleanup(journal);
 			} catch {
 				cleanupPending = true;
 			}
 			try {
-				options.onProgress?.({
-					phase: "installed",
-					message: "The npm CLI and desktop app are installed as one pair.",
-				});
+				if (!cleanupPending)
+					options.onProgress?.({
+						phase: "installed",
+						message: "The npm CLI and desktop app are installed as one pair.",
+					});
 			} catch {
 				/* Commit already completed. */
 			}
@@ -638,39 +713,38 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 		options: { owner?: DesktopInstallationOwner; replaceOwner?: boolean } = {},
 	): Promise<{ removed: boolean; message: string; cleanupPending?: boolean }> {
 		const pending = await readJournal();
-		if (pending) {
-			const pendingOwner = pending.newReceipt?.owner ?? pending.oldReceipt?.owner;
-			const invokingOwner = options.owner ?? dependencies.owner ?? (await resolveDesktopInstallationOwner());
-			if (pendingOwner && !sameDesktopOwner(invokingOwner, pendingOwner) && !options.replaceOwner)
+		const receipt = await readReceipt();
+		const missing = { removed: false, message: "No managed desktop app is installed." };
+		if (!pending && !receipt) return missing;
+		const owner = options.owner ?? dependencies.owner ?? (await resolveDesktopInstallationOwner());
+		function assertUninstallOwner(receipt: ManagedDesktopInstallationReceipt): void {
+			if (!sameDesktopOwner(owner, receipt.owner) && !options.replaceOwner)
 				throw new DesktopInstallationError(
 					"owner_conflict",
-					"Another npm prefix owns the interrupted transaction; use --replace-owner for an explicit uninstall.",
+					"Another npm prefix owns this app; use desktop install --replace-owner to transfer it explicitly.",
 				);
-			const release = await acquire(await journalBootstrap(pending), lockPath);
-			try {
-				await recoverPending();
-			} finally {
-				await release();
-			}
 		}
-		const receipt = await readReceipt();
-		if (!receipt) return { removed: false, message: "No managed desktop app is installed." };
-		const owner = options.owner ?? dependencies.owner ?? (await resolveDesktopInstallationOwner());
-		if (!sameDesktopOwner(owner, receipt.owner) && !options.replaceOwner)
-			throw new DesktopInstallationError(
-				"owner_conflict",
-				"Another npm prefix owns this app; use --replace-owner for an explicit uninstall.",
-			);
-		if (!(await matches(appPath, receipt)))
-			throw new DesktopInstallationError(
-				"installation_changed",
-				"The app changed and was retained. No user state was removed.",
-			);
-		const release = await acquire(desktopBootstrapPath(appPath, dependencies.platform), lockPath);
+		if (pending) assertJournalOwner(pending, owner, options.replaceOwner);
+		else if (receipt) {
+			assertUninstallOwner(receipt);
+			if (!(await matches(appPath, receipt)))
+				throw new DesktopInstallationError(
+					"installation_changed",
+					"The app changed and was retained. No user state was removed.",
+				);
+		}
+		const bootstrap = pending
+			? await journalBootstrap(pending)
+			: desktopBootstrapPath(appPath, dependencies.platform);
+		const release = await acquire(bootstrap, lockPath);
 		try {
-			await recoverPending();
+			// Keep recovery and removal under the same lease. Never uninstall a replacement
+			// that completed while we waited, even if it has the same owner and app bytes.
+			await recoverPending(owner, options.replaceOwner, { expectedJournal: pending });
 			const current = await readReceipt();
-			if (!current || current.installId !== receipt.installId || !(await matches(appPath, current)))
+			if (pending && !current) return missing;
+			if (current) assertUninstallOwner(current);
+			if (!current || (!pending && !isDeepStrictEqual(current, receipt)) || !(await matches(appPath, current)))
 				throw new DesktopInstallationError(
 					"installation_changed",
 					"The installation changed while uninstall was being admitted.",

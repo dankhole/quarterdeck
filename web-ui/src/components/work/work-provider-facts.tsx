@@ -14,7 +14,7 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 	if (children == null || children === "") return null;
 	return (
 		<div className="grid grid-cols-[minmax(5.5rem,auto)_minmax(0,1fr)] gap-3 wrap-anywhere">
-			<dt className="text-text-secondary">{label}</dt>
+			<dt className="text-readable-gray">{label}</dt>
 			<dd>{children}</dd>
 		</div>
 	);
@@ -118,7 +118,7 @@ function OutlookFacts({ facet }: { facet: WorkOutlookFacet }) {
 								? mailboxLabel(sender)
 								: "Unknown sender"}
 					{facet.externalSender && (
-						<span className="block font-medium text-readable-status-orange">External sender</span>
+						<span className="block font-ui text-readable-status-orange">External sender</span>
 					)}
 				</Fact>
 				<Fact label="Received">{date(facet.receivedAt)}</Fact>
@@ -169,7 +169,7 @@ export function WorkProviderFacts({ facet }: { facet: WorkItem["facet"] }) {
 					label={`Join meeting on ${joinHost}`}
 					className="rounded-md border border-border px-2.5 py-1.5"
 				>
-					Join <span className="text-text-secondary">· {joinHost}</span>
+					Join <span className="text-readable-gray">· {joinHost}</span>
 				</IntegrationExternalLink>
 			)}
 		</div>

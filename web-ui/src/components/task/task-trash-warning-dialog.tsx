@@ -1,5 +1,6 @@
 import { Trash2 } from "lucide-react";
 import type { ReactElement } from "react";
+import type { ProjectIdentityValue } from "@/components/shared/project-identity";
 import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
 import { AlertDialogDescription } from "@/components/ui/dialog";
 import type { RuntimeTaskRepositoryInfoResponse } from "@/runtime/types";
@@ -7,7 +8,7 @@ import { formatPathForDisplay } from "@/utils/path-display";
 
 export interface TaskTrashWarningViewModel {
 	taskTitle: string;
-	projectName?: string;
+	project?: ProjectIdentityValue;
 	fileCount: number;
 	worktreeInfo: RuntimeTaskRepositoryInfoResponse | null;
 	isNonIsolated: boolean;
@@ -30,7 +31,8 @@ export function TaskTrashWarningDialog({
 	return (
 		<ConfirmationDialog
 			open={open}
-			title={warning?.projectName ? `${title} in ${warning.projectName}?` : `${title}?`}
+			title={`${title}?`}
+			project={warning?.project}
 			warning
 			confirmLabel="Move to Trash"
 			confirmIcon={<Trash2 size={13} aria-hidden />}
@@ -53,7 +55,7 @@ export function TaskTrashWarningDialog({
 						worktree and its changes are kept, so you can restore the task later.
 					</AlertDialogDescription>
 					{warning.worktreeInfo?.path ? (
-						<pre className="overflow-auto rounded-md bg-surface-0 p-3 font-mono text-xs text-text-secondary whitespace-pre-wrap">
+						<pre className="overflow-auto rounded-md bg-surface-0 p-3 font-mono text-xs text-readable-gray whitespace-pre-wrap">
 							{formatPathForDisplay(warning.worktreeInfo.path)}
 						</pre>
 					) : null}

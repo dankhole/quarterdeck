@@ -132,13 +132,17 @@ async function captureLifecycleHooks(
 	await harness.boot();
 	try {
 		emit(harness.handlers, harness.context, harness.bus);
-		await vi.waitFor(() => expect(harness.calls).toHaveLength(expectedCount), { timeout: 10_000 });
+		// Count observations are an independent metadata-only lane; these legacy
+		// assertions intentionally describe the foreground lifecycle hooks.
+		const lifecycleCalls = () =>
+			harness.calls.filter((args) => flagValue(args, "--hook-event-name") !== "BackgroundSubagentCount");
+		await vi.waitFor(() => expect(lifecycleCalls()).toHaveLength(expectedCount), { timeout: 10_000 });
 		if (options.verifyNoFurtherHookForMs) {
 			await new Promise((resolve) => setTimeout(resolve, options.verifyNoFurtherHookForMs));
-			expect(harness.calls).toHaveLength(expectedCount);
+			expect(lifecycleCalls()).toHaveLength(expectedCount);
 		}
 		await options.afterCapture?.();
-		return [...harness.calls];
+		return lifecycleCalls();
 	} finally {
 		await harness.dispose();
 	}
@@ -158,6 +162,10 @@ describe("Pi lifecycle extension source", () => {
 				.replace(HOOK_COMMAND_ENV_PLACEHOLDER, QUARTERDECK_PI_HOOK_COMMAND_ENV)
 				.replace(HOOK_HTTP_URL_ENV_PLACEHOLDER, QUARTERDECK_PI_HOOK_HTTP_URL_ENV)
 				.replace(WORKTREE_TRUST_SCOPE_ENV_PLACEHOLDER, QUARTERDECK_PI_WORKTREE_TRUST_SCOPE_ENV)
+				.replace(
+					'from "./pi-live-settings.runtime.js"',
+					`from ${JSON.stringify(new URL("../../../src/terminal/pi-live-settings.runtime.js", import.meta.url).href)}`,
+				)
 				.replace(
 					'from "../commands/hook-metadata.js"',
 					`from ${JSON.stringify(new URL("../../../src/commands/hook-metadata.ts", import.meta.url).href)}`,

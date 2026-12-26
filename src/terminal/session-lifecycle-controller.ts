@@ -565,7 +565,7 @@ export class SessionLifecycleController {
 		taskId: string,
 		timeoutMs = isTaskWorkspaceTerminal(taskId) ? WORKSPACE_PROCESS_STOP_TIMEOUT_MS : 3_000,
 		requestedSessionInstanceId?: string,
-		options?: { preserveStartupRecovery?: boolean },
+		options?: { preserveStartupRecovery?: boolean; onStopAdmitted?: () => void },
 	): Promise<StopTaskSessionResult> {
 		const pendingShellStart = this.inFlightShellStarts.get(taskId);
 		if (pendingShellStart) {
@@ -596,7 +596,9 @@ export class SessionLifecycleController {
 				);
 			});
 			if (!settled) {
-				if (!isTaskWorkspaceTerminal(taskId)) pendingShellStart.cancelled = true;
+				// Only an untargeted stop may cancel a pending legacy shell. Workspace stops
+				// must wait for registration so they can account for the whole process tree.
+				if (!requestedSessionInstanceId && !isTaskWorkspaceTerminal(taskId)) pendingShellStart.cancelled = true;
 				return {
 					summary: this.store.getSummary(taskId),
 					requestedSessionInstanceId: requestedSessionInstanceId ?? null,
@@ -616,6 +618,7 @@ export class SessionLifecycleController {
 			isTaskWorkspaceTerminal(taskId) &&
 			(!requestedSessionInstanceId || requestedSessionInstanceId === workspaceSessionInstanceId)
 		) {
+			options?.onStopAdmitted?.();
 			this.requestStop(taskId, options);
 			if (entry.workspaceProcessStop)
 				return await this.stopWorkspaceProcesses(entry, entry.workspaceProcessStop, timeoutMs);
@@ -640,6 +643,7 @@ export class SessionLifecycleController {
 					error: "The requested session was replaced before it could be stopped.",
 				};
 			}
+			options?.onStopAdmitted?.();
 			sessionLog.debug("stopTaskSessionAndWaitForExit no-op — no active entry", {
 				taskId,
 				hasEntry: Boolean(entry),
@@ -670,6 +674,7 @@ export class SessionLifecycleController {
 				error: message,
 			};
 		}
+		options?.onStopAdmitted?.();
 		const stoppedSessionInstanceId = entry.active.sessionInstanceId;
 		sessionLog.debug("stopTaskSessionAndWaitForExit starting", {
 			taskId,

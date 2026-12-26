@@ -66,7 +66,7 @@ export function WorkSourceHealthList({
 	const warning = visible.some((entry) => entry.status !== "checking" && sourceHealthMayHaveGaps(entry));
 	const coverage = showPrCoverage ? visible.find(({ source }) => source === "pull_request")?.prCoverage : null;
 	return (
-		<details className="mx-4 my-2 text-xs text-text-secondary" open={warning || undefined}>
+		<details className="mx-4 my-2 text-xs text-readable-gray" open={warning || undefined}>
 			<summary className="cursor-pointer">
 				Source health{warning ? " · Some results may be missing" : ""}
 				{coverage && (
@@ -136,18 +136,19 @@ function ItemRow({
 	if (item.unread) indicators.push({ Icon: BellDot, label: "Unread", tone: "text-status-blue" });
 	if (approval) indicators.push({ Icon: ClipboardCheck, label: approval, tone: "text-status-orange" });
 	if (item.sourceClosed || closedPr) {
-		indicators.push({ Icon: CircleCheck, label: "Closed at source", tone: "kb-meta-text" });
+		indicators.push({ Icon: CircleCheck, label: "Closed at source", tone: "text-readable-gray" });
 	}
 	if (pr && !closedPr) {
 		const openTasks = pr.blockers.find(({ kind }) => kind === "open_tasks");
 		const { awaitingYou, awaitingOthers } = workPullRequestReplyLabels(pr);
 		if (openTasks) indicators.push({ Icon: ListTodo, label: openTasks.summary, tone: "text-readable-status-orange" });
-		if (pr.commentedByMe) indicators.push({ Icon: MessageCircle, label: "You commented", tone: "kb-meta-text" });
+		if (pr.commentedByMe)
+			indicators.push({ Icon: MessageCircle, label: "You commented", tone: "text-readable-gray" });
 		if (item.kind === "pr_reply_needed" && awaitingYou && !pr.queues.includes("excluded")) {
 			indicators.push({ Icon: MessageCircleReply, label: awaitingYou, tone: "text-readable-status-orange" });
 		}
 		if (awaitingOthers && (item.kind === "pr_reply_needed" || pr.queues.includes("waiting_for_replies"))) {
-			indicators.push({ Icon: Clock3, label: awaitingOthers, tone: "kb-meta-text" });
+			indicators.push({ Icon: Clock3, label: awaitingOthers, tone: "text-readable-gray" });
 		}
 	}
 	const descriptions = [`${id}-meta`];
@@ -168,21 +169,19 @@ function ItemRow({
 				onClick={onSelect}
 				className="grid min-w-0 flex-1 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 self-stretch rounded-[inherit] py-1.5 pr-2.5 pl-[11px] text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus"
 			>
-				<span id={`${id}-title`} className="col-span-2 truncate text-[13px] font-semibold" title={item.title}>
+				<span id={`${id}-title`} className="col-span-2 truncate text-[13px] font-ui" title={item.title}>
 					{item.title}
 				</span>
 				<span
 					id={`${id}-meta`}
-					className="kb-meta-text min-w-0 text-xs"
+					className="text-readable-gray min-w-0 text-xs"
 					title={closedPr ? reference : `${reference} · ${item.reason}`}
 				>
 					{showBlocker && (
-						<span className="line-clamp-2 font-medium text-readable-status-orange wrap-anywhere">
-							{item.reason}
-						</span>
+						<span className="line-clamp-2 font-ui text-readable-status-orange wrap-anywhere">{item.reason}</span>
 					)}
 					<span className="flex min-w-0 items-baseline gap-1">
-						{decision && !showBlocker && <span className="shrink-0 font-medium">{decision} · </span>}
+						{decision && !showBlocker && <span className="shrink-0 font-ui">{decision} · </span>}
 						<span className={wrapReason && !pr ? "line-clamp-2 wrap-anywhere" : "truncate"}>
 							{pr ? reference : `${reference} · ${item.reason}`}
 						</span>
@@ -204,7 +203,7 @@ function ItemRow({
 				{exclusionReason && (
 					<span
 						id={`${id}-exclusion`}
-						className="kb-meta-text col-span-2 truncate text-xs"
+						className="text-readable-gray col-span-2 truncate text-xs"
 						title={exclusionReason}
 					>
 						{showBlocker && "Excluded from review · "}
@@ -280,10 +279,10 @@ export function WorkJiraBoard({
 		<div role="region" aria-label="Jira board" className="flex min-w-0 gap-4 overflow-x-auto p-3">
 			{[...columns].map(([name, issues]) => (
 				<section key={name} className="w-60 shrink-0">
-					<h3 className="mb-2.5 flex items-baseline gap-2 text-sm font-semibold wrap-anywhere">
+					<h3 className="mb-2.5 flex items-baseline gap-2 text-sm font-ui wrap-anywhere">
 						{name}
 						{issues.length > 0 && (
-							<span className="kb-meta-text font-mono text-xs font-normal tabular-nums">{issues.length}</span>
+							<span className="text-readable-gray font-mono text-xs font-ui tabular-nums">{issues.length}</span>
 						)}
 					</h3>
 					<ul className="space-y-1.5">

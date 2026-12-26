@@ -39,6 +39,16 @@ function expectRejectedLaunch(
 }
 
 describe("CLI launch mode routing", () => {
+	it("accepts the retired update notifier flag without advertising it in help", () => {
+		const child = spawnSync(process.execPath, [...resolveIntegrationNodeArgs(), "--no-update-notifier", "--help"], {
+			encoding: "utf8",
+			timeout: 10_000,
+		});
+		expect(child.error).toBeUndefined();
+		expect(child.status).toBe(0);
+		expect(child.stdout).toContain("Usage: quarterdeck");
+		expect(child.stdout).not.toContain("--no-update-notifier");
+	});
 	it.each([
 		{ args: ["--desktop", "--browser"], message: "unknown option '--browser'" },
 		{ args: ["--no-open"], message: "unknown option '--no-open'" },

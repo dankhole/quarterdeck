@@ -1,6 +1,10 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { setProjectMetadataScope } from "@/stores/project-metadata-store";
-import { disposeAllDedicatedTerminalsForProject, releaseAll } from "@/terminal/terminal-pool";
+import {
+	disposeAllDedicatedTerminalsForProject,
+	reconnectTaskTerminalForProject,
+	releaseAll,
+} from "@/terminal/terminal-pool";
 
 interface UseProjectSwitchCleanupInput {
 	currentProjectId: string | null;
@@ -8,6 +12,7 @@ interface UseProjectSwitchCleanupInput {
 	isProjectUnavailable?: boolean;
 	navigationCurrentProjectId: string | null;
 	isProjectSwitching: boolean;
+	requestedSwitchProjectId?: string | null;
 	resetTaskEditorWorkflow: () => void;
 	setIsClearTrashDialogOpen: (open: boolean) => void;
 	resetGitActionState: () => void;
@@ -26,6 +31,7 @@ export function useProjectSwitchCleanup({
 	isProjectUnavailable = false,
 	navigationCurrentProjectId,
 	isProjectSwitching,
+	requestedSwitchProjectId,
 	resetTaskEditorWorkflow,
 	setIsClearTrashDialogOpen,
 	resetGitActionState,
@@ -33,30 +39,34 @@ export function useProjectSwitchCleanup({
 	resetTerminalPanelsState,
 	resetProjectSyncState,
 }: UseProjectSwitchCleanupInput): void {
-	// Dispose persistent terminal instances for the previous project.
-	// These hold xterm instances, WebGL contexts, and WebSocket connections that
-	// are no longer reachable once the project changes.
-	const previousProjectRef = useRef({
-		projectId: currentProjectId,
-		path: projectPath,
-		unavailable: isProjectUnavailable,
-	});
-	useEffect(() => {
+	// Sync can install a cached destination path before the runtime changes its
+	// current project ID. Follow the navigation target, before any passive viewer
+	// acquisition, and never interpret the destination's path as a source move.
+	const previousProjectRef = useRef<{
+		projectId: string | null;
+		path: string | null;
+		unavailable: boolean;
+	} | null>(null);
+	useLayoutEffect(() => {
 		const previous = previousProjectRef.current;
-		previousProjectRef.current = {
-			projectId: currentProjectId,
-			path: projectPath,
-			unavailable: isProjectUnavailable,
+		const settled = currentProjectId === navigationCurrentProjectId;
+		const next = {
+			projectId: navigationCurrentProjectId,
+			path: settled ? projectPath : null,
+			unavailable: settled && isProjectUnavailable,
 		};
-		const locationChanged = previous.path !== null && previous.path !== projectPath;
-		if (
-			previous.projectId &&
-			(previous.projectId !== currentProjectId || locationChanged || (!previous.unavailable && isProjectUnavailable))
-		) {
+		previousProjectRef.current = next;
+		if (!previous?.projectId) return;
+		if (previous.projectId !== next.projectId || previous.unavailable !== next.unavailable) {
+			// An unavailable project unmounts task detail. Returning mounts a new viewer.
 			releaseAll();
-			disposeAllDedicatedTerminalsForProject(previous.projectId);
-		}
-	}, [currentProjectId, projectPath, isProjectUnavailable]);
+		} else if (previous.path !== null && previous.path !== next.path) {
+			// Relocation can preserve the card and the mounted React effect. Keep
+			// that viewer's DOM and subscribers, replacing only its transport and buffer.
+			reconnectTaskTerminalForProject(previous.projectId);
+		} else return;
+		disposeAllDedicatedTerminalsForProject(previous.projectId);
+	}, [currentProjectId, navigationCurrentProjectId, projectPath, isProjectUnavailable]);
 
 	// Scope the shared Git/task metadata read model to the navigation target
 	// before paint. Late async results for the previous project are rejected by
@@ -65,14 +75,12 @@ export function useProjectSwitchCleanup({
 		setProjectMetadataScope(navigationCurrentProjectId);
 	}, [navigationCurrentProjectId]);
 
-	// Reset project sync state when switching projects — pass the target project
-	// so the board cache can restore its data immediately (stale-while-revalidate).
+	// The project-selection action already retargeted sync. Handle only a
+	// runtime redirect (for example, the requested project was removed).
 	useEffect(() => {
-		if (!isProjectSwitching) {
-			return;
-		}
+		if (!isProjectSwitching || navigationCurrentProjectId === requestedSwitchProjectId) return;
 		resetProjectSyncState(navigationCurrentProjectId);
-	}, [isProjectSwitching, navigationCurrentProjectId, resetProjectSyncState]);
+	}, [isProjectSwitching, navigationCurrentProjectId, requestedSwitchProjectId, resetProjectSyncState]);
 
 	// Reset task editor state when switching projects.
 	const previousSwitchingRef = useRef({ active: false, target: navigationCurrentProjectId });
@@ -83,7 +91,7 @@ export function useProjectSwitchCleanup({
 			resetTaskEditorWorkflow();
 	}, [isProjectSwitching, navigationCurrentProjectId, resetTaskEditorWorkflow]);
 
-	// Track transient ownership separately from the passive terminal cleanup.
+	// Track transient ownership separately from terminal cleanup.
 	// Resolving the initial path for the same project is hydration, not a switch.
 	const previousTransientScopeRef = useRef<{
 		projectId: string | null;

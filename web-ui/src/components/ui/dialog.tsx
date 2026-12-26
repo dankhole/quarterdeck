@@ -12,9 +12,9 @@ import { cn } from "@/components/ui/cn";
 const VIEWPORT_DIALOG_WIDTH = "calc(100vw - 2rem)";
 const DEFAULT_ALERT_DIALOG_WIDTH = "500px";
 const DIALOG_FRAME =
-	"fixed inset-0 z-50 m-auto flex flex-col rounded-lg border border-border-bright bg-dialog shadow-2xl focus:outline-none";
+	"kb-dialog-frame fixed inset-0 z-50 m-auto flex flex-col rounded-lg border border-border-bright bg-dialog shadow-2xl focus:outline-none";
 const DIALOG_FOOTER =
-	"flex shrink-0 flex-wrap items-center justify-end gap-2 rounded-b-lg border-t border-border bg-dialog-chrome px-4 py-3";
+	"kb-dialog-footer flex shrink-0 flex-wrap items-center justify-end gap-2 rounded-b-lg border-t border-border bg-dialog-chrome px-4 py-3";
 
 function clampDialogWidth(maxWidth?: CSSProperties["maxWidth"]): string {
 	if (maxWidth == null) return VIEWPORT_DIALOG_WIDTH;
@@ -56,7 +56,7 @@ export function Dialog({
 			<RadixDialog.Portal>
 				<RadixDialog.Overlay
 					data-window-no-drag
-					className="fixed inset-0 z-50 bg-scrim"
+					className="kb-dialog-overlay fixed inset-0 z-50 bg-scrim"
 					style={{ animation: "kb-overlay-show 150ms ease" }}
 				/>
 				<RadixDialog.Content
@@ -95,12 +95,12 @@ export function DialogHeader({
 	return (
 		<div
 			className={cn(
-				"flex min-h-10 shrink-0 items-center gap-2 rounded-t-[inherit] border-b border-border bg-dialog-chrome px-2 py-2",
+				"kb-dialog-header flex min-h-10 shrink-0 items-center gap-2 rounded-t-[inherit] border-b border-border bg-dialog-chrome px-2 py-2",
 				variant === "plain" && "border-b-0",
 				className,
 			)}
 		>
-			<RadixDialog.Title className="flex min-w-0 flex-1 items-center gap-2 text-sm font-semibold text-text-primary">
+			<RadixDialog.Title className="kb-dialog-title flex min-w-0 flex-1 items-center gap-2 text-sm font-ui text-text-primary">
 				{icon ? (
 					<span className="shrink-0 text-text-secondary [&>svg]:size-3.5" aria-hidden>
 						{icon}
@@ -157,7 +157,7 @@ export function AlertDialog({
 			<RadixAlertDialog.Portal>
 				<RadixAlertDialog.Overlay
 					data-window-no-drag
-					className="fixed inset-0 z-50 bg-scrim"
+					className="kb-dialog-overlay fixed inset-0 z-50 bg-scrim"
 					style={{ animation: "kb-overlay-show 150ms ease" }}
 				/>
 				<RadixAlertDialog.Content
@@ -181,7 +181,7 @@ export function AlertDialogHeader({
 	return (
 		<div
 			className={cn(
-				"flex min-h-10 min-w-0 shrink-0 items-center rounded-t-xl bg-dialog-chrome px-4 py-2 [&_svg]:size-3.5",
+				"kb-dialog-header flex min-h-10 min-w-0 shrink-0 items-center rounded-t-xl bg-dialog-chrome px-4 py-2 [&_svg]:size-3.5",
 				className,
 			)}
 		>
@@ -200,7 +200,7 @@ export function AlertDialogBody({
 	return (
 		<div
 			className={cn(
-				"kb-alert-dialog-body flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto wrap-anywhere px-4 pt-1 pb-6 text-[13.5px] leading-5 text-text-secondary [&_strong]:font-semibold [&_strong]:text-text-primary",
+				"kb-alert-dialog-body flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto wrap-anywhere px-4 pt-1 pb-6 text-[13.5px] leading-5 text-readable-gray [&_strong]:font-emphasis [&_strong]:text-text-primary",
 				className,
 			)}
 		>
@@ -226,7 +226,10 @@ export const AlertDialogTitle = forwardRef<
 	return (
 		<RadixAlertDialog.Title
 			ref={ref}
-			className={cn("line-clamp-2 min-w-0 wrap-anywhere text-sm font-semibold text-text-primary", className)}
+			className={cn(
+				"kb-dialog-title line-clamp-2 min-w-0 wrap-anywhere text-sm font-ui text-text-primary",
+				className,
+			)}
 			{...props}
 		/>
 	);

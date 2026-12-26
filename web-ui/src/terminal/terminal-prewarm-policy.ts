@@ -1,29 +1,14 @@
-import { cancelTaskTerminalPrewarmRequest, requestTaskTerminalPrewarm } from "@/terminal/terminal-reuse-manager";
+import { warmup } from "@/terminal/terminal-pool";
 
 export interface TerminalPrewarmPolicy {
-	cancelTaskHoverPrewarm: (taskId: string) => void;
 	requestTaskHoverPrewarm: (taskId: string, projectId: string) => void;
 }
 
-class EnabledTerminalPrewarmPolicy implements TerminalPrewarmPolicy {
-	requestTaskHoverPrewarm(taskId: string, projectId: string): void {
-		requestTaskTerminalPrewarm(taskId, projectId);
-	}
-
-	cancelTaskHoverPrewarm(taskId: string): void {
-		cancelTaskTerminalPrewarmRequest(taskId);
-	}
-}
-
-class DisabledTerminalPrewarmPolicy implements TerminalPrewarmPolicy {
-	requestTaskHoverPrewarm(): void {}
-
-	cancelTaskHoverPrewarm(): void {}
-}
-
-const enabledTerminalPrewarmPolicy = new EnabledTerminalPrewarmPolicy();
-const disabledTerminalPrewarmPolicy = new DisabledTerminalPrewarmPolicy();
-let currentTerminalPrewarmPolicy: TerminalPrewarmPolicy = enabledTerminalPrewarmPolicy;
+// The shared interaction owner handles dwell and cancellation. Only prepare local
+// renderers here: even a read-only socket attachment can trigger session recovery.
+const enabledTerminalPrewarmPolicy: TerminalPrewarmPolicy = { requestTaskHoverPrewarm: warmup };
+const disabledTerminalPrewarmPolicy: TerminalPrewarmPolicy = { requestTaskHoverPrewarm: () => {} };
+let currentTerminalPrewarmPolicy = enabledTerminalPrewarmPolicy;
 
 export function getTerminalPrewarmPolicy(): TerminalPrewarmPolicy {
 	return currentTerminalPrewarmPolicy;

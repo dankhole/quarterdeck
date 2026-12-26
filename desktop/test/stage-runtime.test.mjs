@@ -3,7 +3,10 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { downloadNode } from "../scripts/stage-runtime.mjs";
+import runtimePackage from "../../package.json" with { type: "json" };
+import runtimeLock from "../../package-lock.json" with { type: "json" };
+import { QUARTERDECK_ESBUILD_EXTERNAL } from "../../scripts/esbuild-shared-options.mjs";
+import { downloadNode, stagedRuntimeInstall } from "../scripts/stage-runtime.mjs";
 
 const { delay } = vi.hoisted(() => ({ delay: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("node:timers/promises", () => ({ setTimeout: delay }));
@@ -32,6 +35,47 @@ afterEach(async () => {
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
 	await rm(root, { recursive: true, force: true });
+});
+
+describe("staged runtime dependency roots", () => {
+	it("stages the actual external packages for local Windows builds, including native PTY loading", () => {
+		const { manifest: staged, installArgs } = stagedRuntimeInstall(runtimePackage, "package", "win32", "local");
+		expect(installArgs).toContain("--omit=peer");
+		for (const name of QUARTERDECK_ESBUILD_EXTERNAL) {
+			const entry = runtimeLock.packages[`node_modules/${name}`];
+			for (const peer of Object.keys(entry.peerDependencies ?? {})) {
+				if (entry.peerDependenciesMeta?.[peer]?.optional || peer === "typescript") continue;
+				expect(staged.dependencies[peer], `${name} requires ${peer}`).toBeDefined();
+			}
+		}
+		expect(Object.keys(staged.dependencies)).toEqual(QUARTERDECK_ESBUILD_EXTERNAL);
+		expect(staged.dependencies["node-pty"]).toBe(runtimePackage.dependencies["node-pty"]);
+		expect(staged.dependencies).not.toHaveProperty("@anthropic-ai/claude-agent-sdk");
+		expect(runtimePackage.dependencies).toMatchObject(staged.dependencies);
+		expect(staged.devDependencies).toEqual({});
+		expect(staged.scripts).toEqual({});
+		expect(staged.version).toBe(runtimePackage.version);
+	});
+
+	it("fails before staging an undeclared external", () => {
+		expect(() => stagedRuntimeInstall({ dependencies: {} }, "package", "win32", "local")).toThrow(
+			"Missing production dependency",
+		);
+	});
+
+	it.each([
+		["make", "win32", "local"],
+		["package", "win32", "windows-unsigned"],
+		["package", "darwin", "local"],
+		["start", "win32", "local"],
+	])("keeps the full manifest for %s / %s / %s", (command, platform, distribution) => {
+		const { manifest, installArgs } = stagedRuntimeInstall(runtimePackage, command, platform, distribution);
+		expect(installArgs).not.toContain("--omit=peer");
+		expect(manifest).toEqual({
+			...runtimePackage,
+			scripts: {},
+		});
+	});
 });
 
 describe("pinned bundled Node archive", () => {

@@ -221,7 +221,7 @@ describe("ProjectNavigationPanel", () => {
 		const restingLayout = select.className;
 		expect(restingLayout).not.toContain("sr-only");
 		expect(activity.getAttribute("aria-label")).toBe(
-			"3 in progress, 1 needs input, 1 failed, 2 ready for review, already viewed",
+			"3 in progress, 1 needs input, 1 failed, 0 unread of 2 ready for review",
 		);
 		act(() => grip.focus());
 		expect(document.activeElement).toBe(grip);
@@ -280,11 +280,12 @@ describe("ProjectNavigationPanel", () => {
 		expect(onSelectProject).toHaveBeenCalledWith("project-1");
 	});
 
-	it("counts only unseen reviews and respects both icon settings", () => {
+	it("shows unread review attention before a board snapshot and respects both icon settings", () => {
 		const unreadReviewsByProject = new Map([["project-1", new Map([["task-a", 10]])]]);
 		renderPanel({ unreadReviewsByProject, needsInputByProject: { "project-1": 1 } });
-		const eye = () => container.querySelector('[aria-label="1 new result to review"] .lucide-eye');
+		const eye = () => container.querySelector('[aria-label="1 unread of 1 ready for review"] .lucide-eye');
 		expect(eye()).not.toBeNull();
+		expect(eye()?.closest("[title]")?.textContent).toBe("1");
 		act(() => {
 			setCardListDisplay("showNewResultNotifications", false);
 		});
@@ -300,6 +301,23 @@ describe("ProjectNavigationPanel", () => {
 		});
 		renderPanel({ unreadReviewsByProject: new Map() });
 		expect(eye()).toBeNull();
+	});
+
+	it("keeps a project row's review total when some results are unread", () => {
+		const project = { ...PROJECTS[0]!, taskCounts: { in_progress: 0, review: 4, trash: 0 } };
+		const unreadReviews = new Map([
+			["task-a", 10],
+			["task-b", 11],
+		]);
+		renderPanel({
+			projects: [project],
+			needsInputByProject: { [project.id]: 1 },
+			unreadReviewsByProject: new Map([[project.id, unreadReviews]]),
+		});
+		const row = container.querySelector('[aria-label="Open Quarterdeck"]');
+		const eye = row?.querySelector('[title="2 unread of 3 ready for review"]');
+		expect(eye?.textContent).toBe("3");
+		expect(eye?.classList.contains("text-readable-status-green")).toBe(true);
 	});
 
 	it("can hide viewed reviews without hiding needs-input", () => {
@@ -339,14 +357,14 @@ describe("ProjectNavigationPanel", () => {
 		const row = container.querySelector('[aria-label="Open Quarterdeck"]');
 		const [activityDescription] = row?.getAttribute("aria-describedby")?.split(" ") ?? [];
 		expect(document.getElementById(activityDescription ?? "")?.getAttribute("aria-label")).toBe(
-			"1 in progress, 1 needs input, 2 failed, 1 ready for review, already viewed",
+			"1 in progress, 1 needs input, 2 failed, 0 unread of 1 ready for review",
 		);
 		act(() => {
 			setCardListDisplay("showStatusIcons", false);
 		});
 		const description = document.getElementById(activityDescription ?? "");
 		expect(description?.getAttribute("aria-label")).toBe(
-			"1 in progress, 1 needs input, 2 failed, 1 ready for review, already viewed",
+			"1 in progress, 1 needs input, 2 failed, 0 unread of 1 ready for review",
 		);
 		expect(description?.querySelector("svg")).toBeNull();
 	});
@@ -404,14 +422,15 @@ describe("ProjectNavigationPanel", () => {
 		expect(activity?.classList.contains("kb-project-section-activity-beside")).toBe(false);
 		expect(disclosure.nextElementSibling).toBe(activity);
 		expect(activity?.querySelector('[aria-label="3 in progress"] [data-task-status="running"]')).not.toBeNull();
-		expect(activity?.querySelector('[aria-label="2 ready for review, already viewed"]')?.textContent).toBe("2");
+		expect(activity?.querySelector('[aria-label="0 unread of 2 ready for review"]')?.textContent).toBe("2");
 		expect(activity?.querySelector('[aria-label="2 failed"]')?.textContent).toBe("2");
 		expect(activity?.querySelector('[aria-label="1 needs input"] [data-task-status="needs_input"]')).not.toBeNull();
 		act(() => setCardListDisplay("keepSeenProjectReviewIcon", false));
-		expect(activity?.querySelector('[aria-label="2 ready for review, already viewed"]')).toBeNull();
+		expect(activity?.querySelector('[aria-label="0 unread of 2 ready for review"]')).toBeNull();
 		expect(activity?.querySelector('[aria-label="2 failed"]')?.textContent).toBe("2");
 		renderPanel({ ...props, unreadReviewsByProject: new Map([["project-2", new Map([["task-a", 10]])]]) });
-		expect(activity?.querySelector('[aria-label="1 new result to review"] .lucide-eye')).not.toBeNull();
+		expect(activity?.querySelector('[aria-label="1 unread of 2 ready for review"] .lucide-eye')).not.toBeNull();
+		expect(activity?.querySelector('[aria-label="1 unread of 2 ready for review"]')?.textContent).toBe("2");
 		renderPanel({ ...props, currentProjectId: "project-2" });
 		expect(container.querySelector("#project-group-work")?.hasAttribute("hidden")).toBe(false);
 		expect(onSelectProject).not.toHaveBeenCalled();

@@ -85,6 +85,7 @@ export class DesktopMarkdownWindows {
 			options.session,
 			options.assetsPath,
 			(id) => this.documents.get(id)?.window.webContents,
+			!options.synthetic,
 		);
 		options.ipc.handle(channels.load, (event, ...args: unknown[]): MarkdownDocumentLoadResult => {
 			const entry = this.sender(event);

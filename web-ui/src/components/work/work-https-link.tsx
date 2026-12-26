@@ -17,7 +17,7 @@ export function WorkHttpsLink({ url, children }: { url: string; children: ReactN
 	if (secureUrl) return <IntegrationExternalLink url={secureUrl}>{children}</IntegrationExternalLink>;
 	const httpUrl = displayHttpUrl(url);
 	return (
-		<span className="block wrap-anywhere text-text-secondary">
+		<span className="block wrap-anywhere text-readable-gray">
 			{httpUrl ?? "Link unavailable: the source did not provide a secure URL."}
 		</span>
 	);

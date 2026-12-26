@@ -30,8 +30,8 @@ describe("app theme", () => {
 		expect(document.documentElement.dataset.theme).toBe(expected);
 	});
 
-	it("migrates a persisted Quarterdeck Grey theme to Quarterdeck", () => {
-		window.localStorage.setItem(STORAGE_KEY, "quarterdeck-grey");
+	it.each(["quarterdeck-grey", "quarterdeck-deep"])("migrates a persisted %s theme to Quarterdeck", (stored) => {
+		window.localStorage.setItem(STORAGE_KEY, stored);
 		initializeAppTheme();
 		expect(getAppTheme()).toBe("quarterdeck");
 		expect(document.documentElement.dataset.theme).toBe("quarterdeck");

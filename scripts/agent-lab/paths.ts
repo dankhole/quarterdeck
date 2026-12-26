@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { lstatSync } from "node:fs";
-import { mkdir, rename, writeFile } from "node:fs/promises";
+import { mkdir, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { isFileSystemPathWithin } from "../../src/core/path-comparison.js";
@@ -59,11 +60,42 @@ export function resolveRunArtifactDir(runId: string, artifactRoot = getAgentLabA
 	return artifactDir;
 }
 
+const WINDOWS_RENAME_RETRY_DELAYS_MS = [25, 50, 100, 200] as const;
+const WINDOWS_TRANSIENT_RENAME_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
+
+async function publishLabEvidence(temporaryPath: string, path: string): Promise<void> {
+	// Windows scanners can briefly hold the target (or the new temp file). Retry
+	// only the same atomic rename, never rewrite or remove the published evidence.
+	for (const waitMs of WINDOWS_RENAME_RETRY_DELAYS_MS) {
+		try {
+			await rename(temporaryPath, path);
+			return;
+		} catch (error) {
+			if (
+				process.platform !== "win32" ||
+				typeof error !== "object" ||
+				error === null ||
+				!("code" in error) ||
+				!WINDOWS_TRANSIENT_RENAME_CODES.has(String(error.code))
+			)
+				throw error;
+		}
+		await delay(waitMs);
+	}
+	await rename(temporaryPath, path);
+}
+
 export async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
 	await mkdir(dirname(path), { recursive: true, mode: 0o700 });
 	const temporaryPath = `${path}.tmp-${process.pid}-${randomBytes(3).toString("hex")}`;
-	await writeFile(temporaryPath, `${JSON.stringify(value, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
-	await rename(temporaryPath, path);
+	try {
+		await writeFile(temporaryPath, `${JSON.stringify(value, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+		await publishLabEvidence(temporaryPath, path);
+	} catch (error) {
+		// A failed publication must leave the last complete manifest in place.
+		await unlink(temporaryPath).catch(() => undefined);
+		throw error;
+	}
 }
 
 export function isProcessAlive(pid: number): boolean {

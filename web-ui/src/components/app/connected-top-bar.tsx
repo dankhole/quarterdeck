@@ -271,7 +271,7 @@ export function ConnectedTopBar({
 										// Reserve the compact branch width before sizing the title, then use spare space up to the full name.
 										<BranchPillTrigger
 											label={git.topbarBranchLabel}
-											className={`${topBarControlFillClass} h-6 min-w-16 max-w-max grow shrink-0 basis-40 gap-[5px] rounded-md border-border! px-2 font-medium text-text-primary focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus [&>svg]:size-[13px] [&>svg]:text-top-bar-icon @max-[1000px]/top-bar:basis-26 @max-[1000px]/top-bar:gap-1 @max-[1000px]/top-bar:px-[3px] @max-[1000px]/top-bar:[&>svg:last-child]:hidden`}
+											className={`${topBarControlFillClass} h-6 min-w-16 max-w-max grow shrink-0 basis-40 gap-[5px] rounded-md border-border! px-2 font-ui text-text-primary focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus [&>svg]:size-[13px] [&>svg]:text-top-bar-icon @max-[1000px]/top-bar:basis-26 @max-[1000px]/top-bar:gap-1 @max-[1000px]/top-bar:px-[3px] @max-[1000px]/top-bar:[&>svg:last-child]:hidden`}
 											aheadCount={showHomeBranchTracking ? homeGitSummary?.aheadCount : undefined}
 											behindCount={showHomeBranchTracking ? homeGitSummary?.behindCount : undefined}
 											detachedWorktreeBaseRef={git.topbarDetachedWorktree?.baseRef}

@@ -1,5 +1,6 @@
 import pLimit from "p-limit";
-import type { DiagnosticCaptureScope, RuntimeBoardData, RuntimeProjectMetadata } from "../core";
+import type { DiagnosticCaptureScope, RuntimeBoardCard, RuntimeBoardData, RuntimeProjectMetadata } from "../core";
+import { areFileSystemPathsEqual } from "../core/path-comparison.js";
 import {
 	ProjectMetadataController,
 	type ProjectMetadataControllerDiagnosticSnapshot,
@@ -44,7 +45,14 @@ export interface ProjectMetadataMonitorDiagnosticSnapshot {
 	projects: Array<ProjectMetadataControllerDiagnosticSnapshot & { probeLimit: MetadataProbeLimitDiagnosticSnapshot }>;
 }
 
+interface CachedProjectMetadataScope {
+	projectId: string;
+	repoPath: string;
+	metadataRevision?: number;
+}
+
 export interface ProjectMetadataMonitor {
+	peekTaskUncommittedChanges: (scope: CachedProjectMetadataScope, card: RuntimeBoardCard) => true | undefined;
 	connectProject: (input: {
 		projectId: string;
 		projectPath: string;
@@ -242,6 +250,12 @@ export function createProjectMetadataMonitor(deps: CreateProjectMetadataMonitorD
 		return connections;
 	};
 	return {
+		peekTaskUncommittedChanges: ({ projectId, repoPath, metadataRevision }, card) => {
+			const scope = projectScopes.get(projectId);
+			if (!scope || scope.revision !== metadataRevision || !areFileSystemPathsEqual(scope.path, repoPath))
+				return undefined;
+			return projects.get(projectId)?.peekTaskUncommittedChanges(card);
+		},
 		connectProject: async ({
 			projectId,
 			projectPath,

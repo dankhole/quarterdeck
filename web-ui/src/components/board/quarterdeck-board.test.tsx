@@ -5,7 +5,6 @@ import { QuarterdeckBoard } from "@/components/board/quarterdeck-board";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useBoardCard } from "@/hooks/board/use-board-card";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
-import { BoardReplyDrafts } from "@/state/board-reply-drafts";
 import { CardActionsProvider, type ReactiveCardState } from "@/state/card-actions-context";
 import { createTestTaskSessionSummary } from "@/test-utils/task-session-factory";
 import type { BoardData } from "@/types";
@@ -18,6 +17,11 @@ vi.mock("@/hooks/board/use-board-card", async () => {
 	const actual = await vi.importActual<typeof import("@/hooks/board/use-board-card")>("@/hooks/board/use-board-card");
 	return { ...actual, useBoardCard: vi.fn(actual.useBoardCard) };
 });
+
+const prepareRenderer = vi.hoisted(() => vi.fn());
+vi.mock("@/terminal/terminal-prewarm-policy", () => ({
+	getTerminalPrewarmPolicy: () => ({ requestTaskHoverPrewarm: prepareRenderer }),
+}));
 
 const reactive: ReactiveCardState = {
 	moveToTrashLoadingById: {},
@@ -108,6 +112,36 @@ describe("QuarterdeckBoard grid", () => {
 		expect(counts).toEqual(["1", "2"]);
 	});
 
+	it("prepares an actionable Board card on keyboard focus without opening it", ({ onTestFinished }) => {
+		vi.useFakeTimers();
+		onTestFinished(() => {
+			vi.useRealTimers();
+		});
+		const taskCardScope = {
+			currentProjectId: "live",
+			canUseCurrentBoard: true,
+			canPrepareRenderer: true,
+			removingProjectId: null,
+		};
+		const onCardSelect = vi.fn();
+		const taskSessions = { working: createTestTaskSessionSummary({ taskId: "working", taskCreatedAt: 1, pid: 42 }) };
+		act(() =>
+			root.render(
+				<TooltipProvider>
+					<CardActionsProvider stable={{ taskCardScope }} reactive={reactive}>
+						<QuarterdeckBoard data={data} taskSessions={taskSessions} onCardSelect={onCardSelect} />
+					</CardActionsProvider>
+				</TooltipProvider>,
+			),
+		);
+		act(() => {
+			container.querySelector<HTMLElement>('[aria-label="Open working"]')!.focus();
+			vi.advanceTimersByTime(200);
+		});
+		expect(prepareRenderer).toHaveBeenCalledExactlyOnceWith("working", "live");
+		expect(onCardSelect).not.toHaveBeenCalled();
+	});
+
 	it("opens a Review card on click or Enter and only edits via its explicit action", async () => {
 		const onCardSelect = vi.fn();
 		const onEditTask = vi.fn();
@@ -131,50 +165,60 @@ describe("QuarterdeckBoard grid", () => {
 		expect(onCardSelect).toHaveBeenCalledTimes(2);
 	});
 
-	it("keeps saved cards and previews readable while removing every task action from a read-only board", async () => {
-		const onAction = vi.fn();
-		await act(async () =>
-			root.render(
-				<TooltipProvider>
-					<CardActionsProvider
-						stable={{
-							onStartTask: onAction,
-							onRestartSessionTask: onAction,
-							onMoveToTrashTask: onAction,
-							onRestoreFromTrashTask: onAction,
-							onHardDeleteTrashTask: onAction,
-							onRegenerateTitleTask: onAction,
-							onUpdateTaskTitle: onAction,
-							onTogglePinTask: onAction,
-						}}
-						reactive={reactive}
-					>
-						<QuarterdeckBoard
-							readOnly
-							data={data}
-							taskSessions={{}}
-							replyScope={{ projectId: "saved-project", drafts: new BoardReplyDrafts(), sendInput: onAction }}
-							onCardSelect={onAction}
-							onEditTask={onAction}
-							onClearTrash={onAction}
-						/>
-					</CardActionsProvider>
-				</TooltipProvider>,
-			),
-		);
-		expect(container.textContent).toContain("Prompt for working");
-		expect(container.textContent).toContain("Prompt for draft");
-		await act(async () => {
-			container.querySelector<HTMLElement>('[data-task-id="working"]')!.click();
-			container.querySelector<HTMLElement>('[data-task-id="draft"]')!.click();
-			container.querySelector<HTMLButtonElement>('[aria-controls="board-trash-cards"]')!.click();
-		});
-		expect(container.querySelector('[data-task-id="archived"]')).not.toBeNull();
-		expect(container.querySelectorAll("button")).toHaveLength(1);
-		expect(container.querySelector('[role="link"]')).toBeNull();
-		expect(container.querySelector("textarea")).toBeNull();
-		expect(onAction).not.toHaveBeenCalled();
-	});
+	it.each(["unavailable", "preview"])(
+		"keeps %s board cards readable while removing every task action",
+		async (mode) => {
+			const onAction = vi.fn();
+			await act(async () =>
+				root.render(
+					<TooltipProvider>
+						<CardActionsProvider
+							stable={{
+								taskCardScope: {
+									currentProjectId: "project",
+									canUseCurrentBoard: mode !== "preview",
+									canPrepareRenderer: true,
+									removingProjectId: null,
+								},
+								onStartTask: onAction,
+								onRestartSessionTask: onAction,
+								onMoveToTrashTask: onAction,
+								onRestoreFromTrashTask: onAction,
+								onHardDeleteTrashTask: onAction,
+								onRegenerateTitleTask: onAction,
+								onUpdateTaskTitle: onAction,
+								onTogglePinTask: onAction,
+							}}
+							reactive={reactive}
+						>
+							<QuarterdeckBoard
+								readOnly={mode === "unavailable"}
+								data={data}
+								taskSessions={{}}
+								onCardSelect={onAction}
+								onEditTask={onAction}
+								onClearTrash={onAction}
+							/>
+						</CardActionsProvider>
+					</TooltipProvider>,
+				),
+			);
+			expect(container.textContent).toContain("Prompt for working");
+			expect(container.textContent).toContain("Prompt for draft");
+			await act(async () => {
+				const working = container.querySelector<HTMLElement>('[data-task-id="working"]')!;
+				working.click();
+				working.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+				container.querySelector<HTMLElement>('[data-task-id="draft"]')!.click();
+				container.querySelector<HTMLButtonElement>('[aria-controls="board-trash-cards"]')!.click();
+			});
+			expect(container.querySelector('[data-task-id="archived"]')).not.toBeNull();
+			expect(container.querySelectorAll("button")).toHaveLength(1);
+			expect(container.querySelector('[role="link"]')).toBeNull();
+			expect(container.querySelector("textarea")).toBeNull();
+			expect(onAction).not.toHaveBeenCalled();
+		},
+	);
 
 	it("does not re-render an unrelated card when only one task's session summary changes", async () => {
 		// Stable (module-scope) no-ops: a fresh inline closure passed as

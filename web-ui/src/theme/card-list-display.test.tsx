@@ -4,7 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installTestClassicStyle } from "@/test-utils/classic-style";
 import { CARD_LIST_DISPLAY_STORAGE_KEY, setCardListDisplay, useCardListDisplay } from "@/theme/card-list-display";
 
-const defaults = {
+const defaults: ReturnType<typeof useCardListDisplay> = {
+	taskCardStyle: "wash",
+	sidebarCardStyle: "corner-cap",
 	showLineCounts: false,
 	showAgent: false,
 	showStatusIcons: true,
@@ -60,25 +62,41 @@ describe("card and list display preferences", () => {
 		mount();
 		expectDisplay(defaults);
 		act(() => style.set(true));
-		expectDisplay({
-			...defaults,
-			showLineCounts: true,
-			showAgent: true,
-			recessedCardText: true,
-			showProjectLocation: true,
-		});
+		expectDisplay({ ...defaults, showAgent: true, recessedCardText: true, showProjectLocation: true });
 		expect(window.localStorage.getItem(CARD_LIST_DISPLAY_STORAGE_KEY)).toBeNull();
 		act(() => {
 			setCardListDisplay("showAgent", false);
 		});
-		expectDisplay({ ...defaults, showLineCounts: true, recessedCardText: true, showProjectLocation: true });
+		expectDisplay({ ...defaults, recessedCardText: true, showProjectLocation: true });
 		const stored = JSON.parse(window.localStorage.getItem(CARD_LIST_DISPLAY_STORAGE_KEY) ?? "{}");
 		expect(stored.showAgent).toBe(false);
 		expect(stored).not.toHaveProperty("showLineCounts");
 		act(() => style.set(false));
 		expectDisplay(defaults);
 		act(() => style.set(true));
-		expectDisplay({ ...defaults, showLineCounts: true, recessedCardText: true, showProjectLocation: true });
+		expectDisplay({ ...defaults, recessedCardText: true, showProjectLocation: true });
+	});
+
+	it.each([false, true])("keeps explicit line-count choices across styles (enabled=%s)", (enabled) => {
+		const style = installTestClassicStyle(false);
+		try {
+			mount();
+			act(() => expect(setCardListDisplay("showLineCounts", enabled)).toBe(true));
+			expectDisplay({ ...defaults, showLineCounts: enabled });
+			act(() => style.set(true));
+			expectDisplay({
+				...defaults,
+				showLineCounts: enabled,
+				showAgent: true,
+				recessedCardText: true,
+				showProjectLocation: true,
+			});
+			act(() => style.set(false));
+			expectDisplay({ ...defaults, showLineCounts: enabled });
+			act(() => expect(setCardListDisplay("showLineCounts", false)).toBe(true));
+		} finally {
+			style.dispose();
+		}
 	});
 
 	it("uses the default display when local storage is unavailable", () => {
@@ -109,6 +127,7 @@ describe("card and list display preferences", () => {
 		window.localStorage.setItem(
 			CARD_LIST_DISPLAY_STORAGE_KEY,
 			JSON.stringify({
+				taskCardStyle: "dock",
 				showAgent: true,
 				showProjectLocation: true,
 				showStatusIcons: false,
@@ -119,8 +138,9 @@ describe("card and list display preferences", () => {
 			}),
 		);
 		mount();
-		const saved = {
+		const saved: typeof defaults = {
 			...defaults,
+			taskCardStyle: "dock",
 			showAgent: true,
 			showProjectLocation: true,
 			showStatusIcons: false,
@@ -131,10 +151,85 @@ describe("card and list display preferences", () => {
 		};
 		expectDisplay(saved);
 		act(() => expect(setCardListDisplay("projectActivityPlacement", "below")).toBe(true));
-		const next = { ...saved, projectActivityPlacement: "below" };
+		const next: typeof defaults = { ...saved, projectActivityPlacement: "below" };
 		expectDisplay(next);
 		const { showLineCounts: _, ...explicit } = next;
 		expect(JSON.parse(window.localStorage.getItem(CARD_LIST_DISPLAY_STORAGE_KEY) ?? "{}")).toEqual(explicit);
+	});
+
+	it("persists sidebar style independently of Board style and tint", () => {
+		window.localStorage.setItem(
+			CARD_LIST_DISPLAY_STORAGE_KEY,
+			JSON.stringify({ taskCardStyle: "cast", tintSidebarCards: false }),
+		);
+		mount();
+		expectDisplay({ ...defaults, taskCardStyle: "cast", tintSidebarCards: false });
+		act(() => expect(setCardListDisplay("sidebarCardStyle", "horizontal-shelf")).toBe(true));
+		expectDisplay({
+			...defaults,
+			taskCardStyle: "cast",
+			sidebarCardStyle: "horizontal-shelf",
+			tintSidebarCards: false,
+		});
+		expect(JSON.parse(window.localStorage.getItem(CARD_LIST_DISPLAY_STORAGE_KEY) ?? "{}")).toMatchObject({
+			taskCardStyle: "cast",
+			sidebarCardStyle: "horizontal-shelf",
+			tintSidebarCards: false,
+		});
+		act(() => expect(setCardListDisplay("sidebarCardStyle", "vertical-shelf")).toBe(true));
+		expectDisplay({
+			...defaults,
+			taskCardStyle: "cast",
+			sidebarCardStyle: "vertical-shelf",
+			tintSidebarCards: false,
+		});
+		act(() => expect(setCardListDisplay("sidebarCardStyle", "inset-pair")).toBe(true));
+		expect(JSON.parse(window.localStorage.getItem(CARD_LIST_DISPLAY_STORAGE_KEY) ?? "{}")).toMatchObject({
+			taskCardStyle: "cast",
+			sidebarCardStyle: "inset-pair",
+			tintSidebarCards: false,
+		});
+	});
+
+	it("restores a saved Horizontal shelf selection on mount", () => {
+		window.localStorage.setItem(
+			CARD_LIST_DISPLAY_STORAGE_KEY,
+			JSON.stringify({ sidebarCardStyle: "horizontal-shelf", taskCardStyle: "wash" }),
+		);
+		mount();
+		expectDisplay({ ...defaults, sidebarCardStyle: "horizontal-shelf", taskCardStyle: "wash" });
+	});
+
+	it("falls back to Cut cap for an unknown sidebar style", () => {
+		window.localStorage.setItem(
+			CARD_LIST_DISPLAY_STORAGE_KEY,
+			JSON.stringify({ sidebarCardStyle: "unknown", taskCardStyle: "wash" }),
+		);
+		mount();
+		expectDisplay({ ...defaults, taskCardStyle: "wash" });
+	});
+
+	it("falls back to Color Wash for an unknown saved card style without resetting other preferences", () => {
+		window.localStorage.setItem(
+			CARD_LIST_DISPLAY_STORAGE_KEY,
+			JSON.stringify({ taskCardStyle: "unknown", tintCardsByTask: false }),
+		);
+		mount();
+		expectDisplay({ ...defaults, tintCardsByTask: false });
+	});
+
+	it("preserves an explicitly saved Standard selection when changing other preferences", () => {
+		window.localStorage.setItem(
+			CARD_LIST_DISPLAY_STORAGE_KEY,
+			JSON.stringify({ taskCardStyle: "standard", tintCardsByTask: false }),
+		);
+		mount();
+		expectDisplay({ ...defaults, taskCardStyle: "standard", tintCardsByTask: false });
+		act(() => expect(setCardListDisplay("showAgent", true)).toBe(true));
+		expectDisplay({ ...defaults, taskCardStyle: "standard", tintCardsByTask: false, showAgent: true });
+		expect(JSON.parse(window.localStorage.getItem(CARD_LIST_DISPLAY_STORAGE_KEY) ?? "{}").taskCardStyle).toBe(
+			"standard",
+		);
 	});
 
 	it.each([false, true])("uses legacy grey eye value %s for projects only", (legacy) => {
@@ -163,13 +258,15 @@ describe("card and list display preferences", () => {
 		expectDisplay({ ...defaults, keepSeenProjectReviewIcon: false });
 	});
 
-	it("ignores the legacy default-on field but keeps other saved preferences", () => {
+	it("ignores the legacy default-on field in Classic but keeps other saved preferences", ({ onTestFinished }) => {
+		const style = installTestClassicStyle(true);
+		onTestFinished(style.dispose);
 		window.localStorage.setItem(
 			CARD_LIST_DISPLAY_STORAGE_KEY,
 			JSON.stringify({ showLinesChanged: true, showAgent: true }),
 		);
 		mount();
-		expectDisplay({ ...defaults, showAgent: true });
+		expectDisplay({ ...defaults, showAgent: true, recessedCardText: true, showProjectLocation: true });
 	});
 
 	it("keeps the current value when a write fails", () => {
@@ -183,7 +280,7 @@ describe("card and list display preferences", () => {
 
 	it("reads the latest local storage values on another window's write or clear", () => {
 		mount();
-		window.localStorage.setItem(CARD_LIST_DISPLAY_STORAGE_KEY, JSON.stringify({ showLineCounts: true }));
+		window.localStorage.setItem(CARD_LIST_DISPLAY_STORAGE_KEY, JSON.stringify({ taskCardStyle: "cast" }));
 		act(() =>
 			window.dispatchEvent(
 				new StorageEvent("storage", {
@@ -202,7 +299,7 @@ describe("card and list display preferences", () => {
 				}),
 			),
 		);
-		expectDisplay({ ...defaults, showLineCounts: true });
+		expectDisplay({ ...defaults, taskCardStyle: "cast" });
 		window.localStorage.clear();
 		act(() => window.dispatchEvent(new StorageEvent("storage", { storageArea: window.localStorage })));
 		expectDisplay(defaults);

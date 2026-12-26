@@ -1,5 +1,7 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { realpath } from "node:fs/promises";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	resolveDesktopInstallationOwner,
@@ -11,7 +13,14 @@ import { hasGitRepository } from "../../src/server/runtime-startup-paths.js";
 import { readDesktopLaunchRequest } from "../../src/shared/desktop-launch-contract.js";
 import { isUnderWorktreesHome } from "../../src/state/project-state-utils.js";
 
-vi.mock("node:child_process", () => ({ execFile: vi.fn() }));
+vi.mock("node:child_process", () => ({
+	execFile: vi.fn(),
+	spawn: vi.fn(() => {
+		const child = Object.assign(new EventEmitter(), { unref: vi.fn() });
+		queueMicrotask(() => child.emit("spawn"));
+		return child;
+	}),
+}));
 vi.mock("node:fs/promises", () => ({ realpath: vi.fn() }));
 vi.mock("../../src/desktop-install/index.js", () => ({
 	resolveDesktopInstallationOwner: vi.fn(),
@@ -96,6 +105,28 @@ describe("optional desktop launch", () => {
 		});
 		expect(console.log).toHaveBeenCalledWith(expect.stringContaining("launch requested"));
 	});
+	it.each([false, true])(
+		"starts Windows outside both the verified app and the project (managed worktree: %s)",
+		async (managed) => {
+			Object.defineProperty(process, "platform", { value: "win32" });
+			const appPath = "C:/synthetic/Programs/Quarterdeck";
+			const cwd = "C:/synthetic/repo Ω";
+			vi.mocked(validateDesktopInstallationForLaunch).mockResolvedValue({ ...installation, appPath });
+			vi.mocked(realpath).mockResolvedValue(cwd);
+			vi.mocked(isUnderWorktreesHome).mockReturnValue(managed);
+			await launchDesktop("0.12.8");
+			expect(spawn).toHaveBeenCalledWith(join(appPath, "Quarterdeck.exe"), expect.any(Array), {
+				cwd: "/synthetic/installation",
+				detached: true,
+				stdio: "ignore",
+				windowsHide: true,
+			});
+			const args = vi.mocked(spawn).mock.calls[0]?.[1];
+			if (!Array.isArray(args)) throw new Error("Missing launch arguments");
+			expect(readDesktopLaunchRequest(args)?.projectPath).toBe(managed ? undefined : cwd);
+			expect(vi.mocked(spawn).mock.results[0]?.value.unref).toHaveBeenCalledOnce();
+		},
+	);
 	it.each(["outside Git", "managed worktree"])("does not open a project for %s", async (kind) => {
 		vi.mocked(hasGitRepository).mockResolvedValue(kind !== "outside Git");
 		vi.mocked(isUnderWorktreesHome).mockReturnValue(kind === "managed worktree");

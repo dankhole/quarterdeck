@@ -1,6 +1,7 @@
 @import "tailwindcss" source(none);
 @import "../styles/theme.css";
 @import "../styles/base.css";
+@import "../styles/dialog-controls.css";
 @import "../styles/markdown.css";
 @import "../styles/syntax-highlighting.css";
 

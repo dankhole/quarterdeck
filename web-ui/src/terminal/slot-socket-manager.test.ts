@@ -91,6 +91,7 @@ function createSessionHandle() {
 		enqueueWrite: vi.fn(),
 		applyRestore,
 		onSummaryStateChange,
+		onSocketPairReplaced: vi.fn(),
 		onExit: vi.fn(),
 		ensureVisible: vi.fn(),
 		revealTerminal: vi.fn(async () => true),
@@ -372,6 +373,9 @@ describe("SlotSocketManager", () => {
 		manager.connectIo("task-1", "project-1");
 		manager.connectControl("task-1", "project-1");
 
+		const replacementClient = new URL(getSocket(2).url).searchParams.get("clientId");
+		expect(replacementClient).not.toBe("client-1");
+		expect(new URL(getSocket(3).url).searchParams.get("clientId")).toBe(replacementClient);
 		oldIo.emitMessage("obsolete output");
 		oldControl.emitMessage(JSON.stringify({ type: "restore", snapshot: "obsolete snapshot" }));
 		oldControl.emitMessage(JSON.stringify({ type: "state", summary: {} }));

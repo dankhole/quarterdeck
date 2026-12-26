@@ -255,9 +255,9 @@ function ResultingFileSnapshot({
 				{quarterdeckHighlightStyle.module?.getRules()}
 			</style>
 			{isDeleted ? (
-				<div className="px-3 py-2 text-xs text-text-secondary">Deleted file</div>
+				<div className="px-3 py-2 text-xs text-readable-gray">Deleted file</div>
 			) : rows.length === 0 ? (
-				<div className="px-3 py-2 text-xs text-text-secondary">Empty file</div>
+				<div className="px-3 py-2 text-xs text-readable-gray">Empty file</div>
 			) : null}
 			<DeferredDiffRows
 				rows={items}

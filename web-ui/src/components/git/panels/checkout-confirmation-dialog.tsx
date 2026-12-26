@@ -66,7 +66,7 @@ export function CheckoutConfirmationDialog({
 					<AlertDialogDescription>
 						<code>{state.branch}</code> is checked out by <strong>Task: {state.taskTitle}</strong>.
 					</AlertDialogDescription>
-					<p className="text-text-secondary text-xs">
+					<p className="text-readable-gray text-xs">
 						Git does not allow the same branch to be checked out in multiple worktrees.
 					</p>
 				</AlertDialogBody>

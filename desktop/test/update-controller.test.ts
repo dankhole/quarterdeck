@@ -315,22 +315,35 @@ describe("native npm update controller", () => {
 			expect(options.quit).not.toHaveBeenCalled();
 			expect(controller.isBusy()).toBe(false);
 			expect(controller.getSnapshot().phase).toBe("available");
+			expect(options.dialogs.message).toHaveBeenCalledOnce();
 		},
 	);
 
 	it("cancels after a post-clean authorization error and retains a usable native controller", async () => {
 		const quitting = quitFixture();
+		const recover = vi.fn();
+		const dialogs = { message: vi.fn().mockResolvedValueOnce(2).mockResolvedValueOnce(1).mockResolvedValue(0) };
 		const { controller, runner, options } = fixture({
-			dialogs: { message: vi.fn(async () => 2) },
+			dialogs,
 			requestQuit: (authorize) => quitting.coordinator.request("update", authorize),
+			onCancelledQuit: recover,
 		});
-		runner.authorize.mockRejectedValueOnce(new Error("authorization refused"));
+		runner.authorize.mockRejectedValueOnce(new Error("private transport failure"));
 		await controller.request("check");
 		expect(quitting.options.stop).toHaveBeenCalledOnce();
 		expect(runner.cancel).toHaveBeenCalledOnce();
 		expect(options.quit).not.toHaveBeenCalled();
 		expect(controller.isBusy()).toBe(false);
-		expect(controller.getSnapshot().phase).toBe("available");
+		expect(controller.getSnapshot().phase).toBe("failed");
+		expect(recover).toHaveBeenCalledOnce();
+		expect(recover.mock.invocationCallOrder[0]).toBeLessThan(dialogs.message.mock.invocationCallOrder[1]);
+		expect(dialogs.message).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				detail: expect.stringContaining("quarterdeck@0.12.9"),
+			}),
+		);
+		expect(JSON.stringify(dialogs.message.mock.calls)).not.toContain("private transport failure");
+		expect(options.clipboard.writeText).toHaveBeenCalledWith(expect.stringContaining("quarterdeck@0.12.9"));
 		await controller.request("check");
 		expect(options.check).toHaveBeenCalledTimes(2);
 	});

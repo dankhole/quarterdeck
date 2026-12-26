@@ -26,15 +26,15 @@ export function RuntimeDisconnectedFallback({
 						<Unplug size={18} />
 					</div>
 					<div>
-						<h1 className="text-lg font-semibold">
+						<h1 className="text-lg font-ui">
 							{requiresAdmission ? "Reopen Quarterdeck to connect" : "Disconnected from Quarterdeck"}
 						</h1>
-						<p className="mt-1 text-sm text-text-secondary">
+						<p className="mt-1 text-sm text-readable-gray">
 							{message ?? "Waiting for the runtime to reconnect."}
 						</p>
 					</div>
 				</div>
-				<p className="mt-5 text-sm text-text-secondary">
+				<p className="mt-5 text-sm text-readable-gray">
 					Local drafts remain available to review or save a copy. Use File &gt; Restart Runtime when the runtime is
 					unavailable. View &gt; Reload Window becomes available after it reconnects and checks drafts before
 					reloading.

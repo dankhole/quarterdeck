@@ -2,11 +2,19 @@ import type { RuntimeOwnedProcessShutdownOutcome } from "../core/api/runtime-shu
 import {
 	compareOwnedProcessBirth,
 	type OwnedProcessSnapshot,
+	OwnedProcessSnapshotSession,
 	queryOwnedProcessSnapshot,
 } from "./owned-process-snapshot.js";
 
+interface RootVerifier {
+	pid: number;
+	matches(identity: string): boolean;
+}
+
 export interface StopRuntimeOwnedProcessTreesOptions {
 	getRootPids: () => readonly number[];
+	/** Captured before the first asynchronous snapshot. Automatic children cannot override a PTY mismatch. */
+	getRootVerifiers?: () => readonly RootVerifier[];
 	/** Stronger launch-scoped admission when available (e.g. registered ConPTY creation identity). */
 	verifyRoot?: (root: OwnedProcessSnapshot) => boolean;
 	/** Previously captured identities are not rediscovered from surviving parents. */
@@ -90,14 +98,50 @@ function selectForest(
 	};
 }
 
+async function checkedSnapshot(query: () => Promise<OwnedProcessSnapshot[]>): Promise<OwnedProcessSnapshot[]> {
+	const rows = await query();
+	// Never let the first row admit a root while a different row for the same
+	// PID supplies its ancestry or authorizes a signal.
+	if (new Set(rows.map((row) => row.pid)).size !== rows.length) throw new Error("Ambiguous process identities.");
+	return rows;
+}
+
+/**
+ * Windows preserves the creator PID after exit. A child first seen across that
+ * boundary could be ours, but the stale PPID can never grant signal authority.
+ */
+function hasUncapturedWindowsOrphan(
+	targets: readonly OwnedProcessSnapshot[],
+	current: ReadonlyMap<number, OwnedProcessSnapshot>,
+): boolean {
+	const departed = new Map<number, OwnedProcessSnapshot>();
+	for (const target of targets) {
+		if (target.birthTime?.clock !== "windows") continue;
+		const replacement = current.get(target.pid);
+		if (replacement && sameIdentity(target, replacement)) continue;
+		const earlier = departed.get(target.pid);
+		if (!earlier || compareOwnedProcessBirth(target, earlier) === -1) departed.set(target.pid, target);
+	}
+	if (departed.size === 0) return false;
+	for (const row of current.values()) {
+		const parent = departed.get(row.parentPid);
+		if (!parent || row.zombie || ancestry(parent, row) === "foreign") continue;
+		const replacement = current.get(row.parentPid);
+		if (replacement && compareOwnedProcessBirth(replacement, row) === -1) continue;
+		if (!targets.some((target) => sameIdentity(target, row))) return true;
+	}
+	return false;
+}
+
 /** One lifetime owner: retries retain the original identities and coverage gaps. */
 export function createRuntimeOwnedProcessShutdown(
 	options: Omit<StopRuntimeOwnedProcessTreesOptions, "stopSessions">,
 ): OwnedProcessTreeStop {
-	const snapshot = options.snapshot ?? queryOwnedProcessSnapshot;
+	const windowsSiblingRoots = new Set<OwnedProcessSnapshot>();
 	const signal = options.signal ?? ((pid, name) => process.kill(pid, name));
 	const runtimePid = options.runtimePid ?? process.pid;
 	let originalRoots: Set<number> | undefined;
+	let verifiers: readonly RootVerifier[] = [];
 	let uncertain = false;
 	let targets: OwnedProcessSnapshot[] | undefined;
 	let inFlight: Promise<RuntimeOwnedProcessShutdownOutcome> | undefined;
@@ -159,26 +203,31 @@ export function createRuntimeOwnedProcessShutdown(
 		return { status: "unconfirmed" };
 	};
 	const attempt = async (
+		snapshot: () => Promise<OwnedProcessSnapshot[]>,
 		stopSessions: () => void,
 		timeoutOverride?: number,
 	): Promise<RuntimeOwnedProcessShutdownOutcome> => {
 		const requestedAt = Date.now();
 		if (!originalRoots) {
+			verifiers = options.getRootVerifiers?.() ?? [];
 			originalRoots = new Set(options.getRootPids());
 			uncertain = options.hasPendingLaunches?.() ?? false;
 		}
 		if (!targets) {
 			try {
-				const rows = await snapshot();
+				const rows = await checkedSnapshot(snapshot);
 				const currentRoots = new Set(options.getRootPids());
 				if (currentRoots.size !== originalRoots.size || [...currentRoots].some((pid) => !originalRoots?.has(pid))) {
 					uncertain = true;
 				}
-				const runtime = rows.find((row) => row.pid === runtimePid);
+				const byPid = new Map(rows.map((row) => [row.pid, row]));
+				const runtime = byPid.get(runtimePid);
 				if (options.includeRuntimeChildren) {
 					if (!runtime?.creationIdentity || !runtime.birthTime) uncertain = true;
 					for (const row of rows) {
-						if (row.parentPid === runtimePid && ancestry(runtime, row) !== "foreign") originalRoots.add(row.pid);
+						if (row.parentPid !== runtimePid || ancestry(runtime, row) === "foreign") continue;
+						if (row.birthTime?.clock === "windows" && !originalRoots.has(row.pid)) windowsSiblingRoots.add(row);
+						originalRoots.add(row.pid);
 					}
 				}
 				const retainedEvidence = options.getRetainedEvidence?.() ?? [];
@@ -187,7 +236,7 @@ export function createRuntimeOwnedProcessShutdown(
 				if (retainedEvidence.some(({ coverageUncertain }) => coverageUncertain)) uncertain = true;
 				const verifiedRoots = new Set<number>();
 				for (const pid of originalRoots) {
-					const root = rows.find((row) => row.pid === pid);
+					const root = byPid.get(pid);
 					// An absent captured root does not erase its descendants. But a
 					// current root with a recycled PID must be independently admitted.
 					if (!root && retainedRoots.has(pid)) continue;
@@ -195,6 +244,7 @@ export function createRuntimeOwnedProcessShutdown(
 						!root ||
 						pid === runtimePid ||
 						ancestry(runtime, root) !== "verified" ||
+						verifiers.some((check) => check.pid === pid && !check.matches(root.creationIdentity)) ||
 						options.verifyRoot?.(root) === false
 					) {
 						uncertain = true;
@@ -209,6 +259,7 @@ export function createRuntimeOwnedProcessShutdown(
 					if (!targets.some((target) => sameIdentity(target, row))) targets.push(row);
 				}
 				if (forest.possible.length !== forest.owned.length) uncertain = true;
+				if (retainedTargets.length > 0 && hasUncapturedWindowsOrphan(targets, byPid)) uncertain = true;
 				observed = new Map(targets.map((row) => [row.pid, row]));
 			} catch {
 				// Without a full initial snapshot even unknown direct runtime children
@@ -229,7 +280,7 @@ export function createRuntimeOwnedProcessShutdown(
 		while (true) {
 			let rows: OwnedProcessSnapshot[];
 			try {
-				rows = await snapshot();
+				rows = await checkedSnapshot(snapshot);
 			} catch {
 				return unconfirmed("snapshot_failed");
 			}
@@ -253,6 +304,22 @@ export function createRuntimeOwnedProcessShutdown(
 			for (const row of forest.owned) {
 				if (!targets.some((target) => sameIdentity(target, row))) targets.push(row);
 			}
+			if (hasUncapturedWindowsOrphan(targets, byPid)) uncertain = true;
+			// ConPTY hosts can be siblings of managed PTYs, not their ancestors.
+			// Closing one can tear down the console before the PTY tree drains.
+			// Defer automatic Windows roots without guessing an executable name.
+			const deferSiblings =
+				windowsSiblingRoots.size > 0 &&
+				(unverifiedRoots.size > 0 ||
+					targets.some((target) => {
+						const current = byPid.get(target.pid);
+						return (
+							!windowsSiblingRoots.has(target) &&
+							current &&
+							!current.zombie &&
+							(!current.creationIdentity || sameIdentity(target, current))
+						);
+					}));
 			observed = new Map(
 				targets.flatMap((target) => {
 					const current = byPid.get(target.pid);
@@ -269,6 +336,7 @@ export function createRuntimeOwnedProcessShutdown(
 				}
 				if (!current || !sameIdentity(target, current) || current.zombie) continue;
 				remaining = true;
+				if (deferSiblings && windowsSiblingRoots.has(target)) continue;
 				if (timeoutOverride !== undefined && Date.now() - startedAt >= timeoutMs) continue;
 				// Coarse BSD birth times cannot safely authorize a reparented/recycled PID.
 				if (!target.preciseIdentity && current.parentPid !== target.parentPid) {
@@ -307,7 +375,18 @@ export function createRuntimeOwnedProcessShutdown(
 	const stop: OwnedProcessTreeStop = (stopSessions, timeoutMs) => {
 		if (stopped) return Promise.resolve({ status: "stopped" });
 		inFlight ??= Promise.resolve()
-			.then(() => attempt(stopSessions, timeoutMs))
+			.then(async () => {
+				const session = new OwnedProcessSnapshotSession();
+				try {
+					return await attempt(
+						options.snapshot ?? (() => queryOwnedProcessSnapshot(session)),
+						stopSessions,
+						timeoutMs,
+					);
+				} finally {
+					await session.close();
+				}
+			})
 			.then(
 				(result) => {
 					stopped = result.status === "stopped";

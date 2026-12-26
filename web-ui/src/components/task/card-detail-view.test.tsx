@@ -6,7 +6,6 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { BoardContext, type BoardContextValue } from "@/providers/board-provider";
 import { GitContext, type GitContextValue } from "@/providers/git-provider";
 import { SurfaceNavigationContext, type SurfaceNavigationContextValue } from "@/providers/surface-navigation-provider";
-import { BoardReplyDrafts } from "@/state/board-reply-drafts";
 import { CardActionsProvider, type ReactiveCardState, type StableCardActions } from "@/state/card-actions-context";
 import { TERMINAL_THEME_COLORS } from "@/terminal/theme-colors";
 import { createTestTaskSessionSummary } from "@/test-utils/task-session-factory";
@@ -166,7 +165,6 @@ const noopReactiveState: ReactiveCardState = {
 };
 
 const noopBoardContext: BoardContextValue = {
-	replyDrafts: new BoardReplyDrafts(),
 	board: { columns: [] },
 	setBoard: () => {},
 	presentLifecycleBoard: () => {},
@@ -174,6 +172,7 @@ const noopBoardContext: BoardContextValue = {
 	upsertSession: () => {},
 	selectedTaskId: null,
 	selectedCard: null,
+	pendingTaskDestination: null,
 	setSelectedTaskId: () => {},
 	setSessions: () => {},
 	fetchTaskWorktreeInfo: async () => null,
@@ -365,6 +364,8 @@ const noopSurfaceNavigationContext: SurfaceNavigationContextValue = {
 	navigateToGitView: () => {},
 	activeFileSearchScope: { taskId: null },
 	setActiveFileSearchScope: () => {},
+	isTaskDestinationPending: false,
+	commitTaskDestination: () => {},
 	mainView: "board",
 	sidebar: null,
 	setMainView: () => {},

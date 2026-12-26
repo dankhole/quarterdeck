@@ -1,15 +1,17 @@
-import { QUARTERDECK_RUNTIME_PROTOCOL_VERSION } from "@runtime-contract";
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef } from "react";
+import { normalizeDiagnosticErrorClass, QUARTERDECK_RUNTIME_PROTOCOL_VERSION } from "@runtime-contract";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useReducer, useRef } from "react";
 import { handleBrowserDiagnosticsStreamMessage, recordBrowserEvent } from "@/diagnostics";
 import { useStreamErrorHandler } from "@/hooks/notifications/use-stream-error-handler";
 import { invalidateProjectBoardCache } from "@/runtime/project-board-cache";
 import { consumeProjectPreload, invalidateProjectPreload } from "@/runtime/project-preload-cache";
+import { fetchProjectState } from "@/runtime/project-state-query";
 import { invalidateRuntimeConfig } from "@/runtime/runtime-config-invalidation";
 import type { RuntimeProjectNotificationStateMap } from "@/runtime/runtime-notification-projects";
 import { resolveRuntimeProtocolCompatibility } from "@/runtime/runtime-protocol-compatibility";
 import {
 	createInitialRuntimeStateStreamStore,
 	type RuntimeStateStreamDomainAction,
+	type RuntimeStateStreamStore,
 	runtimeStateStreamReducer,
 	type TaskBaseRefUpdate,
 	type TaskTitleUpdate,
@@ -27,8 +29,49 @@ import type {
 	RuntimeStateStreamTaskReadyForReviewMessage,
 } from "@/runtime/types";
 import { sharedUiPreferences } from "@/storage/shared-ui-preferences";
+import { followDesktopTheme } from "@/theme/companion-theme";
 
 export type { TaskBaseRefUpdate, TaskTitleUpdate } from "@/runtime/runtime-state-stream-store";
+
+const DESTINATION_REFRESH_TIMEOUT_MS = 5_000;
+
+function startDestinationRefresh(
+	projectId: string,
+	finish: (projectState: RuntimeProjectStateResponse | null) => void,
+): () => boolean {
+	const controller = new AbortController();
+	let pending = true;
+	const end = () => {
+		if (!pending) return false;
+		pending = false;
+		window.clearTimeout(timeout);
+		return true;
+	};
+	const retire = () => {
+		if (!end()) return false;
+		controller.abort();
+		return true;
+	};
+	const timeout = window.setTimeout(() => {
+		if (retire()) finish(null);
+	}, DESTINATION_REFRESH_TIMEOUT_MS);
+	void fetchProjectState(projectId, controller.signal).then(
+		(projectState) => {
+			if (end()) finish(projectState);
+		},
+		(error: unknown) => {
+			if (!end()) return;
+			recordBrowserEvent(
+				"browser.project_refresh_failed",
+				{ errorClass: error instanceof Error ? normalizeDiagnosticErrorClass(error.name) : "UnknownError" },
+				{ projectId },
+				{ level: "warn", essential: true },
+			);
+			finish(null);
+		},
+	);
+	return retire;
+}
 
 export interface UseRuntimeStateStreamResult {
 	currentProjectId: string | null;
@@ -47,9 +90,13 @@ export interface UseRuntimeStateStreamResult {
 	hasReceivedSnapshot: boolean;
 	isRuntimeReady: boolean;
 	hasLiveProjectState: boolean;
+	destinationRefresh?: RuntimeStateStreamStore["destinationRefresh"];
 }
 
-export function useRuntimeStateStream(requestedProjectId: string | null): UseRuntimeStateStreamResult {
+export function useRuntimeStateStream(
+	requestedProjectId: string | null,
+	{ taskDestination = false }: { taskDestination?: boolean } = {},
+): UseRuntimeStateStreamResult {
 	const handleStreamError = useStreamErrorHandler();
 	const streamGenerationRef = useRef(0);
 	// invalidateRuntimeConfig() is for config that may actually have changed:
@@ -66,6 +113,9 @@ export function useRuntimeStateStream(requestedProjectId: string | null): UseRun
 		requestedProjectId,
 		createInitialRuntimeStateStreamStore,
 	);
+	useEffect(() => {
+		if (state.isRuntimeReady) return followDesktopTheme();
+	}, [state.isRuntimeReady]);
 	const previousProjects = useRef<RuntimeProjectSummary[]>([]);
 	useLayoutEffect(() => {
 		const previousById = new Map(previousProjects.current.map((project) => [project.id, project]));
@@ -74,11 +124,12 @@ export function useRuntimeStateStream(requestedProjectId: string | null): UseRun
 			if (!previous) {
 				continue;
 			}
+			previousById.delete(project.id);
 			const pathChanged = previous.path !== project.path;
 			const availabilityChanged =
 				(previous.availability?.status ?? "available") !== (project.availability?.status ?? "available");
 			if (pathChanged || availabilityChanged) {
-				// Preload snapshots are consumed as authoritative state, so refresh them on path or availability changes.
+				// A hover preview must not show a previous location or availability.
 				invalidateProjectPreload(project.id);
 			}
 			// The board cache is project-owned presentation reused for unavailable projects; only a path change stales its path/git fields.
@@ -86,9 +137,16 @@ export function useRuntimeStateStream(requestedProjectId: string | null): UseRun
 				invalidateProjectBoardCache(project.id);
 			}
 		}
+		for (const removedProjectId of previousById.keys()) {
+			invalidateProjectPreload(removedProjectId);
+			invalidateProjectBoardCache(removedProjectId);
+		}
 		previousProjects.current = state.projects;
 	}, [state.projects]);
 
+	// Read navigation intent once when opening the socket. A later change of
+	// surface ownership for the same project must not restart the transport.
+	const shouldRefreshDestination = useEffectEvent(() => taskDestination && state.isRuntimeReady);
 	useEffect(() => {
 		const streamGeneration = streamGenerationRef.current + 1;
 		streamGenerationRef.current = streamGeneration;
@@ -98,18 +156,33 @@ export function useRuntimeStateStream(requestedProjectId: string | null): UseRun
 			dispatch({ type: "stream_action", streamGeneration, action });
 		};
 
+		const refreshDestination = requestedProjectId !== null && shouldRefreshDestination();
 		dispatch({
 			type: "stream_generation_changed",
 			streamGeneration,
+			refreshDestination,
 			preloadedProjectState: requestedProjectId ? consumeProjectPreload(requestedProjectId) : null,
 			requestedProjectId,
 		});
+
+		// Move the switch's usual getState ahead of the cross-project snapshot.
+		// A failed read leaves the socket and normal hydration recovery in charge.
+		const retireDestinationRefresh = refreshDestination
+			? startDestinationRefresh(requestedProjectId, (projectState) => {
+					dispatchStreamAction({
+						type: "destination_refresh_finished",
+						projectId: requestedProjectId,
+						projectState,
+					});
+				})
+			: undefined;
 
 		transport = startRuntimeStateStreamTransport(requestedProjectId, {
 			onConnected: () => {
 				dispatchStreamAction({ type: "stream_connected" });
 			},
 			onDisconnected: (message) => {
+				retireDestinationRefresh?.();
 				// A genuine disconnect (network drop, server error) — unlike a
 				// deliberate project switch — means config may have changed while
 				// this client could not hear about it. Invalidate once on reconnect.
@@ -138,6 +211,7 @@ export function useRuntimeStateStream(requestedProjectId: string | null): UseRun
 							{},
 							{ level: "error", essential: true },
 						);
+						retireDestinationRefresh?.();
 						transport?.dispose();
 						dispatchStreamAction({
 							type: "stream_disconnected",
@@ -147,6 +221,15 @@ export function useRuntimeStateStream(requestedProjectId: string | null): UseRun
 						return;
 					}
 					transport?.acceptCurrentConnection();
+					// A real missing board hands off to hydration recovery. An HTTP
+					// result that started before that recovery cannot supersede it.
+					if (payload.projectState === null && retireDestinationRefresh?.() && requestedProjectId !== null) {
+						dispatchStreamAction({
+							type: "destination_refresh_finished",
+							projectId: requestedProjectId,
+							projectState: null,
+						});
+					}
 					if (payload.uiPreferences) sharedUiPreferences.apply(payload.uiPreferences);
 					if (shouldInvalidateConfigOnNextSnapshotRef.current) {
 						shouldInvalidateConfigOnNextSnapshotRef.current = false;
@@ -171,6 +254,7 @@ export function useRuntimeStateStream(requestedProjectId: string | null): UseRun
 				const result = resolveStreamMessage(payload, {
 					activeProjectId,
 				});
+				if (activeProjectId !== result.nextActiveProjectId) retireDestinationRefresh?.();
 				activeProjectId = result.nextActiveProjectId;
 				for (const action of result.actions) {
 					dispatchStreamAction(action);
@@ -187,6 +271,7 @@ export function useRuntimeStateStream(requestedProjectId: string | null): UseRun
 		});
 
 		return () => {
+			retireDestinationRefresh?.();
 			transport?.dispose();
 		};
 	}, [handleStreamError, requestedProjectId]);
@@ -218,5 +303,6 @@ export function useRuntimeStateStream(requestedProjectId: string | null): UseRun
 		hasReceivedSnapshot: state.hasReceivedSnapshot,
 		isRuntimeReady: state.isRuntimeReady,
 		hasLiveProjectState: state.hasLiveProjectState,
+		destinationRefresh: state.destinationRefresh,
 	};
 }

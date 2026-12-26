@@ -16,13 +16,13 @@ export function ClassicTaskCardChips({
 	agent,
 	sharedLabel,
 }: {
-	status: TaskStatusVisual;
+	status: TaskStatusVisual | null;
 	statusLabel: string;
 	showStatus: boolean;
 	agent?: { label: string; tooltip?: string } | null;
 	sharedLabel?: string | null;
 }): React.ReactElement | null {
-	const chip = showStatus ? STATUS_CHIPS[status] : undefined;
+	const chip = showStatus && status ? STATUS_CHIPS[status] : undefined;
 	if (!chip && !agent && !sharedLabel) return null;
 	return (
 		<div data-board-card-status-row className="kb-classic-task-chips flex min-w-0 flex-wrap items-center gap-1">

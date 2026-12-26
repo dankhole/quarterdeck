@@ -59,7 +59,7 @@ function BaseRefSection({
 
 	return (
 		<>
-			<div className="px-3 py-1 text-xs font-semibold uppercase tracking-wider text-text-secondary">{title}</div>
+			<div className="px-3 py-1 text-xs font-ui uppercase tracking-wider text-muted-label">{title}</div>
 			{rows.map((row) =>
 				row.kind === "folder" ? (
 					<FolderSelectRowButton key={row.key} row={row} onToggle={() => onToggleFolder?.(row.key)} />
@@ -184,7 +184,7 @@ export function BaseRefLabel({
 					>
 						Base branch
 						{baseRefState.isPinned && <Lock size={12} aria-label="Pinned base ref" />}
-						<span className="ml-auto min-w-0 truncate font-mono text-text-secondary">{baseRefState.baseRef}</span>
+						<span className="ml-auto min-w-0 truncate font-mono text-text-primary">{baseRefState.baseRef}</span>
 						<ChevronRight size={13} className="shrink-0" aria-hidden />
 					</button>
 				) : (
@@ -273,10 +273,10 @@ export function BaseRefLabel({
 							{isLoadingBranches && !branches ? (
 								<div className="flex items-center justify-center gap-1.5 px-3 py-3">
 									<Spinner size={12} />
-									<span className="text-xs text-text-secondary">Loading refs...</span>
+									<span className="text-xs text-readable-gray">Loading refs...</span>
 								</div>
 							) : !hasMatchingRefs ? (
-								<div className="px-3 py-2 text-xs text-text-secondary">No matching refs</div>
+								<div className="px-3 py-2 text-xs text-readable-gray">No matching refs</div>
 							) : (
 								<>
 									<BaseRefSection

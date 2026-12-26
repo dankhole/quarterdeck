@@ -14,7 +14,7 @@ interface Submission {
 }
 const submissions = new WeakMap<PreparedWorkTaskHandoff, Submission>();
 
-export async function savePreparedWorkTasks(
+export async function stagePreparedWorkTask(
 	prepared: PreparedWorkTaskHandoff,
 	deps: {
 		write: typeof applyProjectBoardCommands;
@@ -22,7 +22,7 @@ export async function savePreparedWorkTasks(
 		apply: (state: RuntimeProjectStateResponse) => void;
 	},
 ): Promise<RuntimeProjectStateResponse> {
-	const { projectId, created } = prepared;
+	const { projectId, task } = prepared;
 	const submission = submissions.get(prepared) ?? { batch: prepared.batch, mayHaveCommitted: false };
 	submissions.set(prepared, submission);
 	const send = async () => {
@@ -40,11 +40,11 @@ export async function savePreparedWorkTasks(
 	} catch (error) {
 		if (!(error instanceof ProjectStateConflictError)) throw error;
 		const current = await deps.read(projectId);
-		if (created.every((task) => matchPreparedWorkTask(current, task))) {
+		if (matchPreparedWorkTask(current, task)) {
 			accepted = current;
-		} else if (submission.mayHaveCommitted || created.some((task) => findCardSelection(current.board, task.id))) {
+		} else if (submission.mayHaveCommitted || findCardSelection(current.board, task.id)) {
 			throw new Error(
-				"The original save may have completed, but its tasks could not all be verified. Check the project board before creating replacements.",
+				"The original creation may have completed, but the task could not be verified. Check the project board before creating a replacement.",
 			);
 		} else {
 			// Only a definitive revision rejection allows a new revision precondition.
@@ -79,7 +79,7 @@ export function useWorkTaskHandoff(): WorkTaskHandoffDeps {
 			if (!flushed.ok) throw new Error(flushed.message ?? "Could not save pending board changes.");
 			if (!isActive(prepared.projectId) || getAuthoritativeRevision() === null)
 				throw new Error("The task’s project is still syncing. Try again in a moment.");
-			return savePreparedWorkTasks(prepared, {
+			return stagePreparedWorkTask(prepared, {
 				write: applyProjectBoardCommands,
 				read: fetchProjectState,
 				apply: (state) => {
@@ -89,8 +89,8 @@ export function useWorkTaskHandoff(): WorkTaskHandoffDeps {
 		},
 		link: (target) => getWorkApi().linkTask.mutate(target),
 		async start(target, revision) {
-			const warning = "The task is saved and linked. Check the task before starting it again.";
-			if (!isActive(target.projectId)) return { revision, warning };
+			const warning = "The task was created and linked. Check the task before starting it again.";
+			if (!isActive(target.projectId)) return warning;
 			const result = await executeTaskLifecycle(
 				{
 					kind: "start",
@@ -100,13 +100,8 @@ export function useWorkTaskHandoff(): WorkTaskHandoffDeps {
 				},
 				{ startAtRevision: { projectId: target.projectId, revision } },
 			);
-			if (!result) return { revision, warning };
-			return {
-				revision: result.state.revision,
-				warning: result.ok
-					? result.warning
-					: getTaskLifecycleFailureMessage(result.operation.outcomeCode, result.error),
-			};
+			if (!result) return warning;
+			return result.ok ? result.warning : getTaskLifecycleFailureMessage(result.operation.outcomeCode, result.error);
 		},
 	};
 }

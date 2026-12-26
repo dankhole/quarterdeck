@@ -136,7 +136,7 @@ export function OutlookSignIn({
 											want Work to read.
 										</p>
 										<p>
-											<code className="select-all rounded-md bg-field px-2 py-1 font-mono text-lg font-semibold tracking-wide">
+											<code className="select-all rounded-md bg-field px-2 py-1 font-mono text-lg font-ui tracking-wide">
 												{state.code}
 											</code>
 										</p>

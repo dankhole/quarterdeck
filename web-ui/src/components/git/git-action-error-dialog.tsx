@@ -56,7 +56,7 @@ export function GitActionErrorDialog({
 							role="region"
 							tabIndex={0}
 							aria-label="Git command output"
-							className="mt-2 max-h-[220px] overflow-auto rounded-md bg-surface-0 p-3 font-mono text-xs text-text-secondary whitespace-pre-wrap [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-border-focus"
+							className="mt-2 max-h-[220px] overflow-auto rounded-md bg-surface-0 p-3 font-mono text-xs text-readable-gray whitespace-pre-wrap [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-border-focus"
 						>
 							{details}
 						</pre>

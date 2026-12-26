@@ -23,6 +23,7 @@ const LOGIN_SHELLS = new Set([
 const SAFE_PATH = ["/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 const ENVIRONMENT_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 const HELPER_INJECTION_VARIABLES = new Set([
+	"QUARTERDECK_COMPANION_ASSETS_DIR",
 	"NODE_OPTIONS",
 	"NODE_PATH",
 	"NODE_REPL_EXTERNAL_MODULE",

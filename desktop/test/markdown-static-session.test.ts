@@ -32,12 +32,40 @@ function fixture() {
 }
 
 describe("standalone Markdown session", () => {
+	it("only permits a focused, registered, non-synthetic document to write sanitized text", () => {
+		const contents = {
+			id: 1,
+			mainFrame: { url: documentUrl },
+			isDestroyed: () => false,
+			isFocused: vi.fn(() => true),
+		};
+		const sender = contents as unknown as WebContents;
+		for (const allow of [true, false]) {
+			const f = fixture();
+			contents.isFocused.mockReturnValue(true);
+			installMarkdownStaticSession(f.session, "unused", (id) => (id === 1 ? sender : undefined), allow);
+			const check = f.permissions.setPermissionCheckHandler.mock.calls[0][0];
+			if (!check) throw new Error("Expected permission check handler");
+			const details = { isMainFrame: true, requestingUrl: documentUrl };
+			expect(check(sender, "clipboard-sanitized-write", origin, details)).toBe(allow);
+			expect(check(sender, "clipboard-read", origin, details)).toBe(false);
+			expect(check(sender, "clipboard-sanitized-write", origin, { ...details, isMainFrame: false })).toBe(false);
+			expect(check(sender, "clipboard-sanitized-write", "https://example.org", details)).toBe(false);
+			expect(check(null, "clipboard-sanitized-write", origin, details)).toBe(false);
+			contents.isFocused.mockReturnValue(false);
+			expect(check(sender, "clipboard-sanitized-write", origin, details)).toBe(false);
+		}
+	});
+
 	it("serves only the packaged entry and known JavaScript/styles and denies requests, permissions and downloads outside that surface", async () => {
 		const path = await mkdtemp(join(tmpdir(), "markdown-static-"));
 		const f = fixture();
 		const contents = { mainFrame: { url: documentUrl }, isDestroyed: () => false } as unknown as WebContents;
 		try {
-			await mkdir(join(path, "assets"));
+			await mkdir(join(path, "assets/fonts"), { recursive: true });
+			const font = "assets/fonts/inter-latin-wght-normal.woff2";
+			await writeFile(join(path, font), "woff2");
+			await writeFile(join(path, "assets/fonts/other.woff2"), "other");
 			await writeFile(join(path, "index.html"), "<!doctype html>");
 			await writeFile(join(path, "assets/entry-abc.js"), "export {};");
 			await writeFile(join(path, "assets/entry-abc.css"), "body {}");
@@ -54,6 +82,8 @@ describe("standalone Markdown session", () => {
 			expect(entry.headers.get("Content-Security-Policy")).toContain("default-src 'none'");
 			expect(entry.headers.get("Content-Security-Policy")).toContain("connect-src 'none'");
 			expect(await entry.text()).toBe("<!doctype html>");
+			expect(entry.headers.get("Content-Security-Policy")).toContain("font-src 'self'");
+			expect((await handler(new Request(`${origin}/${font}`))).headers.get("Content-Type")).toBe("font/woff2");
 			for (const [url, type] of [
 				[resource, "text/javascript"],
 				[css, "text/css"],
@@ -67,6 +97,7 @@ describe("standalone Markdown session", () => {
 				`${resource}#other`,
 				`${origin}/assets/alias.js`,
 				`${origin}/assets/notes.md`,
+				`${origin}/assets/fonts/other.woff2`,
 				`${origin}/assets/%65ntry-abc.js`,
 				"app://quarterdeck/index.html",
 				`${origin}/api/trpc/projects.list`,
@@ -94,6 +125,8 @@ describe("standalone Markdown session", () => {
 				return callback.mock.calls[0][0].cancel;
 			};
 			expect(intercept({})).toBe(false);
+			expect(intercept({ url: `${origin}/${font}`, resourceType: "font" })).toBe(false);
+			expect(intercept({ url: `${origin}/${font}` })).toBe(true);
 			expect(
 				intercept({ url: documentUrl, resourceType: "mainFrame", frame: null, initiatorOrigin: undefined }),
 			).toBe(false);

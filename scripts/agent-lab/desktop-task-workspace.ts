@@ -112,30 +112,18 @@ async function openTask(page: Page, taskId: string): Promise<void> {
 	await waitFor("selected task", async () => (new URL(page.url()).searchParams.get("task") === taskId ? true : null));
 }
 
-async function saveTask(page: Page, projectId: string, label: string) {
-	const original = await readProject(page, projectId);
-	const originalIds = new Set(original.board.columns.flatMap((column) => column.cards.map((card) => card.id)));
+async function openStoppedTask(page: Page, projectId: string, taskId: string) {
 	await taskBoard(page).waitFor({ state: "visible" });
-	await page.getByRole("button", { name: "Create task", exact: true }).first().click();
-	const dialog = page
-		.getByRole("dialog")
-		.filter({ has: page.getByRole("heading", { name: "New task", exact: true }) });
-	await dialog.getByPlaceholder("Describe the task").fill(`[agent-lab:idle] Lab workspace checkout ${label}`);
-	await dialog.getByRole("button", { name: "Create", exact: true }).click();
-	await dialog.waitFor({ state: "hidden" });
-	const card = await waitFor(
-		`saved task ${label}`,
-		async () =>
-			(await readProject(page, projectId)).board.columns
-				.find((column) => column.id === "review")
-				?.cards.find((entry) => !originalIds.has(entry.id)) ?? null,
-	);
-	if (!card.useWorktree) throw new Error("The saved task did not opt in to an isolated worktree.");
-	await openTask(page, card.id);
-	return { taskId: card.id, baseRef: card.baseRef, createdAt: card.createdAt };
+	const { board, sessions } = await readProject(page, projectId);
+	const card = board.columns.find(({ id }) => id === "review")?.cards.find(({ id }) => id === taskId);
+	if (!card?.useWorktree || sessions[taskId]?.pid != null) {
+		throw new Error(`Expected stopped Review fixture ${taskId} with an isolated worktree.`);
+	}
+	await openTask(page, taskId);
+	return { taskId, baseRef: card.baseRef, createdAt: card.createdAt };
 }
 
-type SavedTask = Awaited<ReturnType<typeof saveTask>>;
+type StoppedTask = Awaited<ReturnType<typeof openStoppedTask>>;
 
 async function expectTerminalOutput(
 	driver: DesktopLabDriver,
@@ -198,7 +186,7 @@ async function readServer(url: string) {
 	return workspacePreviewReceiptSchema.parse(await response.json());
 }
 
-async function startTaskServer(page: Page, driver: DesktopLabDriver, projectId: string, task: SavedTask) {
+async function startTaskServer(page: Page, driver: DesktopLabDriver, projectId: string, task: StoppedTask) {
 	const terminalId = getRuntimeTaskWorkspaceTerminalId(task.taskId, "command", LAB_WORKSPACE_COMMANDS.run.id);
 	const initialOutput = await expectTerminalOutput(driver, projectId, terminalId, "DEV-READY:lab-[a-f0-9]{12}", () =>
 		launchSavedCommand(page, "run"),
@@ -602,12 +590,16 @@ export async function exerciseDesktopTaskWorkspace(
 	driver: DesktopLabDriver,
 	fixture: DesktopTaskWorkspaceFixture,
 ): Promise<void> {
-	const { projectId, secondaryProjectId } = fixture;
+	const {
+		projectId,
+		secondaryProjectId,
+		taskIds: [primaryId, siblingId],
+	} = fixture;
 	if (selectedProjectId(page) !== projectId) await navigateProject(page, projectId);
-	const primary = await saveTask(page, projectId, "A");
+	const primary = await openStoppedTask(page, projectId, primaryId);
 	const first = await startTaskServer(page, driver, projectId, primary);
 	await page.getByRole("button", { name: "Board", exact: true }).click();
-	const sibling = await saveTask(page, projectId, "B");
+	const sibling = await openStoppedTask(page, projectId, siblingId);
 	const second = await startTaskServer(page, driver, projectId, sibling);
 	await driver.inspect("task-workspace-listeners");
 	if (

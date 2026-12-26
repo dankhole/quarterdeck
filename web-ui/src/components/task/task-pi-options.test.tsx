@@ -65,7 +65,8 @@ async function openMenu(label: string): Promise<void> {
 		: document.querySelector(`button[aria-label="${label}"]`);
 	if (!trigger) throw new Error(`Missing ${label}`);
 	await act(async () => {
-		if (labelElement) trigger.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
+		if (trigger.getAttribute("aria-haspopup") !== "menu")
+			trigger.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
 		else trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
 	});
 }
@@ -146,9 +147,17 @@ describe("TaskPiOptions", () => {
 		expect(level()).toBe("Default · high");
 		expect(onChange).not.toHaveBeenCalled();
 		await openMenu("Starting model");
+		const modelChoices = Array.from(document.querySelectorAll("[data-radix-popper-content-wrapper] button"));
+		expect(modelChoices.filter((item) => item.textContent?.includes("alpha/shared-model"))).toHaveLength(1);
 		await choose("beta/shared-model");
 		expect(onChange).toHaveBeenLastCalledWith({ model: models[1] });
 		expect(level()).toBe("Default · low");
+		await openMenu("Thinking level");
+		expect(Array.from(document.querySelectorAll('[role="menuitem"]'), (item) => item.textContent)).not.toContain(
+			"low",
+		);
+		await choose("Default · low");
+		expect(onChange).toHaveBeenLastCalledWith({ model: models[1] });
 		await openMenu("Starting model");
 		await choose("openai/gpt-6.3-astra");
 		expect(level()).toBe("Pi default");
@@ -157,38 +166,34 @@ describe("TaskPiOptions", () => {
 		expect(onChange).toHaveBeenLastCalledWith(undefined);
 		expect(level()).toBe("Default · high");
 		await openMenu("Thinking level");
+		expect(Array.from(document.querySelectorAll('[role="menuitem"]'), (item) => item.textContent)).not.toContain(
+			"high",
+		);
 		await choose("low");
 		expect(onChange).toHaveBeenLastCalledWith({ thinkingLevel: "low" });
 		await openMenu("Thinking level");
 		await choose("Default · high");
 		expect(onChange).toHaveBeenLastCalledWith(undefined);
 	});
-	it("lists each inherited value once unless it is also the explicit choice", async () => {
+	it("lets existing overrides that match Pi defaults return to inheritance", async () => {
 		query.mockResolvedValue({
-			models: models.map((model) => ({ ...model, defaultThinkingLevel: "high" })),
+			models: [{ ...models[0], defaultThinkingLevel: "high" }, models[1]],
 			defaultModel: models[0],
 			defaultThinkingLevel: "high",
 		});
-		const choices = () =>
-			Array.from(
-				document.querySelectorAll('[role="menuitem"], [data-radix-popper-content-wrapper] button'),
-				(item) => item.textContent,
-			);
-		await act(async () => root.render(<Harness key="inherited" onChange={vi.fn()} />));
-		await openMenu("Starting model");
-		expect(choices()).toEqual(["Default · alpha/shared-model", "beta/shared-model"]);
-		await choose("Default");
-		await openMenu("Thinking level");
-		expect(choices()).toContain("Default · high");
-		expect(choices()).not.toContain("high");
-		await choose("Default");
+		const onChange = vi.fn();
 		await act(async () =>
-			root.render(
-				<Harness key="explicit" onChange={vi.fn()} initial={{ model: models[0], thinkingLevel: "high" }} />,
-			),
+			root.render(<Harness onChange={onChange} initial={{ model: models[0], thinkingLevel: "high" }} />),
 		);
 		expect(document.querySelector('[aria-label="Starting model"]')?.textContent).toBe("alpha/shared-model");
 		expect(document.querySelector('[aria-label="Thinking level"]')?.textContent).toBe("high");
+		expect(onChange).not.toHaveBeenCalled();
+		await openMenu("Thinking level");
+		await choose("Pi default");
+		expect(onChange).toHaveBeenLastCalledWith({ model: models[0] });
+		await openMenu("Starting model");
+		await choose("Pi default");
+		expect(onChange).toHaveBeenLastCalledWith(undefined);
 	});
 	it("does not advertise cached Pi settings as current defaults", async () => {
 		query.mockResolvedValue({

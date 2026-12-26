@@ -60,6 +60,8 @@ export interface RuntimeStateStreamStore {
 	isRuntimeReady: boolean;
 	/** The active project state came from the runtime, not the hover preload. */
 	hasLiveProjectState: boolean;
+	/** The initial getState for this switch started alongside the socket, not after its snapshot. */
+	destinationRefresh?: "pending" | "settled";
 }
 
 export type RuntimeStateStreamDomainAction =
@@ -68,6 +70,7 @@ export type RuntimeStateStreamDomainAction =
 			preloadedProjectState: RuntimeProjectStateResponse | null;
 			requestedProjectId: string | null;
 	  }
+	| { type: "destination_refresh_finished"; projectId: string; projectState: RuntimeProjectStateResponse | null }
 	| { type: "stream_connected" }
 	| { type: "organization_updated"; organization: ProjectOrganization }
 	| { type: "snapshot"; payload: RuntimeStateStreamSnapshotMessage }
@@ -100,6 +103,7 @@ export type RuntimeStateStreamAction =
 	| {
 			type: "stream_generation_changed";
 			streamGeneration: number;
+			refreshDestination?: boolean;
 			preloadedProjectState: RuntimeProjectStateResponse | null;
 			requestedProjectId: string | null;
 	  }
@@ -250,10 +254,18 @@ function applyKnownProjectLocation(
 	projects: readonly RuntimeProjectSummary[],
 	projectId: string | null,
 	projectState: RuntimeProjectStateResponse | null,
+	{ preload = false } = {},
 ): RuntimeProjectStateResponse | null {
 	if (!projectState) return null;
 	const project = projects.find((candidate) => candidate.id === projectId);
-	if (!project || (project.metadataRevision ?? 0) <= (projectState.metadataRevision ?? 0)) return projectState;
+	if (!project) return projectState;
+	const knownRevision = project.metadataRevision ?? 0;
+	const incomingRevision = projectState.metadataRevision ?? 0;
+	// An equal-revision board (or any preview) cannot overturn a list
+	// observation that the folder is unavailable.
+	const unavailable =
+		project.availability?.status === "unavailable" && (preload || knownRevision === incomingRevision);
+	if (knownRevision <= incomingRevision && !unavailable) return projectState;
 	return {
 		...projectState,
 		repoPath: project.path,
@@ -280,8 +292,12 @@ function applyRequestedProjectChange(
 	state: RuntimeStateStreamStore,
 	preloadedProjectState: RuntimeProjectStateResponse | null,
 	requestedProjectId: string | null,
+	refreshDestination = false,
 ): RuntimeStateStreamStore {
-	preloadedProjectState = applyKnownProjectLocation(state.projects, requestedProjectId, preloadedProjectState);
+	const destinationRefresh = refreshDestination && state.isRuntimeReady ? "pending" : undefined;
+	preloadedProjectState = applyKnownProjectLocation(state.projects, requestedProjectId, preloadedProjectState, {
+		preload: true,
+	});
 	const didProjectChange = requestedProjectId !== state.currentProjectId;
 	// Serve the last-known metadata for the target project immediately instead
 	// of nulling it: the server resends current metadata for a reconnecting
@@ -291,6 +307,7 @@ function applyRequestedProjectChange(
 		return {
 			...state,
 			currentProjectId: requestedProjectId,
+			destinationRefresh,
 			projectState: null,
 			projectMetadata: getCachedProjectMetadata(
 				state.projectMetadataByProjectId,
@@ -314,6 +331,7 @@ function applyRequestedProjectChange(
 	return {
 		...state,
 		currentProjectId: requestedProjectId,
+		destinationRefresh,
 		projects: mergeProjectStateSummary(state.projects, requestedProjectId, preloadedProjectState),
 		exactBoardRevisionsByProject: recordExactBoardRevision(
 			state.exactBoardRevisionsByProject,
@@ -362,15 +380,24 @@ function applySnapshot(
 		payload.projects,
 		state.exactBoardRevisionsByProject,
 	);
+	// A failed snapshot board read cannot revoke a successful read for this
+	// connection. Never promote a hover preload or a previous connection here.
+	const retainedLiveState = !didProjectChange && state.hasLiveProjectState ? currentProjectState : null;
 	const nextProjectState = applyKnownProjectLocation(
 		summaries,
 		payload.currentProjectId,
-		payload.projectState ? reconcileProjectStateSessions(currentProjectState, payload.projectState) : null,
+		payload.projectState
+			? reconcileProjectStateSessions(currentProjectState, payload.projectState)
+			: retainedLiveState,
 	);
+	const destinationRevision =
+		state.destinationRefresh && !didProjectChange
+			? (summaries.find(({ id }) => id === payload.currentProjectId)?.boardRevision ?? 0)
+			: 0;
 	const hasLiveProjectState =
-		payload.projectState !== null &&
-		(payload.projectState.revision >= (currentProjectState?.revision ?? 0) ||
-			(!didProjectChange && state.hasLiveProjectState));
+		retainedLiveState !== null ||
+		(payload.projectState !== null &&
+			payload.projectState.revision >= Math.max(currentProjectState?.revision ?? 0, destinationRevision));
 	const projects = mergeProjectStateSummary(summaries, payload.currentProjectId, nextProjectState);
 	const exactBoardRevisionsByProject = recordExactBoardRevision(
 		pruneExactBoardRevisions(state.exactBoardRevisionsByProject, payload.projects),
@@ -396,6 +423,7 @@ function applySnapshot(
 	return {
 		...state,
 		currentProjectId: payload.currentProjectId,
+		destinationRefresh: didProjectChange ? undefined : state.destinationRefresh,
 		projects,
 		organization: payload.organization ?? state.organization,
 		exactBoardRevisionsByProject,
@@ -445,6 +473,7 @@ export function createInitialRuntimeStateStreamStore(requestedProjectId: string 
 /** Returns the active-project fence for actions that must never cross project boundaries. */
 function getProjectScopedActionProjectId(action: RuntimeStateStreamDomainAction): string | null {
 	switch (action.type) {
+		case "destination_refresh_finished":
 		case "project_metadata_updated":
 		case "task_title_updated":
 		case "task_base_ref_updated":
@@ -470,6 +499,36 @@ function reduceRuntimeStateStreamDomainAction(
 	switch (action.type) {
 		case "requested_project_changed":
 			return applyRequestedProjectChange(state, action.preloadedProjectState, action.requestedProjectId);
+		case "destination_refresh_finished": {
+			if (state.destinationRefresh !== "pending" || !state.isRuntimeReady) return state;
+			const settled = { ...state, destinationRefresh: "settled" as const };
+			const project = state.projects.find(({ id }) => id === action.projectId);
+			const incoming = action.projectState;
+			if (!project || !incoming) return settled;
+			const current = state.projectState;
+			if (Math.max(current?.revision ?? 0, incoming.revision) < project.boardRevision) return settled;
+			// A stream observation can have newer session membership without a new
+			// board revision (e.g. a manual shell). An equal/older HTTP board cannot
+			// roll this back, but its independently newer location metadata can apply.
+			let projectState = incoming;
+			if (state.hasLiveProjectState && current && incoming.revision <= current.revision) {
+				if ((incoming.metadataRevision ?? 0) <= (current.metadataRevision ?? 0)) return settled;
+				projectState = {
+					...current,
+					repoPath: incoming.repoPath,
+					statePath: incoming.statePath,
+					git: incoming.git,
+					metadataRevision: incoming.metadataRevision,
+					availability: incoming.availability,
+				};
+			}
+			// Use the same location and notification fences as a stream update.
+			return reduceRuntimeStateStreamDomainAction(settled, {
+				type: "project_state_updated",
+				projectId: action.projectId,
+				projectState,
+			});
+		}
 		case "stream_connected":
 			return {
 				...state,
@@ -510,6 +569,7 @@ function reduceRuntimeStateStreamDomainAction(
 			return {
 				...state,
 				currentProjectId: action.nextProjectId,
+				destinationRefresh: didProjectChange ? undefined : state.destinationRefresh,
 				organization: action.payload.organization ?? state.organization,
 				projects,
 				exactBoardRevisionsByProject: pruneExactBoardRevisions(
@@ -645,9 +705,11 @@ function reduceRuntimeStateStreamDomainAction(
 				},
 			};
 		case "task_notification": {
-			// Notification sessions keep their own ordering. The active project board
-			// updates only the projected card metadata, not the live sessions.
-			const notificationMemory = applyRuntimeNotificationDelta(state.notificationMemory, action);
+			// Session updates and board publications have independent ordering. Once we
+			// have a live board, a notification must not overwrite its card identity or column.
+			const notificationMemory = applyRuntimeNotificationDelta(state.notificationMemory, action, {
+				updateCards: !(state.hasLiveProjectState && state.currentProjectId === action.projectId),
+			});
 			if (notificationMemory === state.notificationMemory) {
 				return state;
 			}
@@ -667,6 +729,7 @@ function reduceRuntimeStateStreamDomainAction(
 				...state,
 				streamError: action.message,
 				isRuntimeDisconnected: true,
+				destinationRefresh: undefined,
 				isRuntimeReady: false,
 				hasLiveProjectState: false,
 			};
@@ -686,6 +749,7 @@ export function runtimeStateStreamReducer(
 				},
 				action.preloadedProjectState,
 				action.requestedProjectId,
+				action.refreshDestination,
 			);
 		case "stream_action":
 			return action.streamGeneration === state.streamGeneration

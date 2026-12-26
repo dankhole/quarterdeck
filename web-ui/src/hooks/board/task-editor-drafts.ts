@@ -83,14 +83,9 @@ export function createTaskOnBoard({
 	codexOptions?: BoardCard["codexOptions"];
 	piOptions?: BoardCard["piOptions"];
 	claudeOptions?: BoardCard["claudeOptions"];
-}): { board: BoardData; createdTaskId: string | null; createdTask: BoardCard | null; baseRef: string } {
+}): { board: BoardData; createdTask: BoardCard | null } {
 	if (!isTaskSaveValid(prompt, branchRef, defaultBranchRef, useWorktree)) {
-		return {
-			board,
-			createdTaskId: null,
-			createdTask: null,
-			baseRef: resolveEffectiveBaseRef(branchRef, defaultBranchRef),
-		};
+		return { board, createdTask: null };
 	}
 
 	const trimmedPrompt = prompt.trim();
@@ -107,66 +102,5 @@ export function createTaskOnBoard({
 		branchName: createFeatureBranch && branchName ? branchName : undefined,
 	});
 
-	return {
-		board: created.board,
-		createdTaskId: created.task.id,
-		createdTask: created.task,
-		baseRef,
-	};
-}
-
-export function createTasksOnBoard({
-	board,
-	prompts,
-	images,
-	branchRef,
-	defaultBranchRef,
-	useWorktree,
-	agentId,
-	codexOptions,
-	piOptions,
-	claudeOptions,
-}: {
-	board: BoardData;
-	prompts: string[];
-	images: TaskImage[];
-	branchRef: string;
-	defaultBranchRef: string;
-	useWorktree: boolean;
-	agentId: RuntimeAgentId;
-	codexOptions?: BoardCard["codexOptions"];
-	piOptions?: BoardCard["piOptions"];
-	claudeOptions?: BoardCard["claudeOptions"];
-}): { board: BoardData; createdTaskIds: string[]; createdTasks: BoardCard[]; baseRef: string } {
-	const validPrompts = prompts.map((prompt) => prompt.trim()).filter(Boolean);
-	const baseRef = resolveEffectiveBaseRef(branchRef, defaultBranchRef);
-	if (validPrompts.length === 0 || (useWorktree && !baseRef)) {
-		return { board, createdTaskIds: [], createdTasks: [], baseRef };
-	}
-
-	let updatedBoard = board;
-	const createdTaskIds: string[] = [];
-	const createdTasks: BoardCard[] = [];
-	for (const prompt of validPrompts) {
-		const created = addTaskToColumnWithResult(updatedBoard, "review", {
-			prompt,
-			images,
-			baseRef,
-			agentId,
-			...(agentId === "codex" && codexOptions ? { codexOptions } : {}),
-			...(agentId === "pi" && piOptions ? { piOptions } : {}),
-			...(agentId === "claude" && claudeOptions ? { claudeOptions } : {}),
-			useWorktree,
-		});
-		updatedBoard = created.board;
-		createdTaskIds.push(created.task.id);
-		createdTasks.push(created.task);
-	}
-
-	return {
-		board: updatedBoard,
-		createdTaskIds,
-		createdTasks,
-		baseRef,
-	};
+	return { board: created.board, createdTask: created.task };
 }

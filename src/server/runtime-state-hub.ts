@@ -120,6 +120,7 @@ export interface CreateRuntimeStateHubDependencies {
 }
 
 export interface RuntimeStateHub extends IRuntimeBroadcaster {
+	peekTaskUncommittedChanges: ReturnType<typeof createProjectMetadataMonitor>["peekTaskUncommittedChanges"];
 	configureNotificationPresentation?: (runtimeGeneration: string) => void;
 	publishWorkNotification: (event: RuntimeWorkNotification) => void;
 	trackTerminalManager: (projectId: string, manager: TerminalSessionManager) => void;
@@ -318,6 +319,11 @@ export class RuntimeStateHubImpl extends Disposable implements RuntimeStateHub {
 	}
 
 	// ── Public API (arrow fields for stable `this` when passed as refs) ──
+	peekTaskUncommittedChanges: RuntimeStateHub["peekTaskUncommittedChanges"] = (scope, card) => {
+		if (this.suspendedProjects.has(scope.projectId)) return undefined;
+		return this.metadataMonitor.peekTaskUncommittedChanges(scope, card);
+	};
+
 	configureNotificationPresentation = (runtimeGeneration: string): void => {
 		if (this.notificationPresentation) throw new Error("Notification presentation is already configured");
 		this.notificationPresentation = new RuntimeNotificationPresentationLease(runtimeGeneration, (state) => {

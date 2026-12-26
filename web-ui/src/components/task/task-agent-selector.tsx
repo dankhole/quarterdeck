@@ -59,7 +59,7 @@ export function TaskAgentSelector({
 	const selectedUnavailable = selectedAgent.installed === false;
 
 	return (
-		<div ref={setLocalPortalContainer} className="w-full">
+		<div ref={setLocalPortalContainer} className="kb-agent-picker w-full">
 			<DropdownMenu.Root modal={false}>
 				<DropdownMenu.Trigger asChild>
 					<button
@@ -67,7 +67,6 @@ export function TaskAgentSelector({
 						disabled={disabled}
 						className={cn(
 							DIALOG_SELECT_TRIGGER_CLASS,
-							"font-medium",
 							selectedUnavailable && "border-status-orange/40 text-status-orange!",
 						)}
 						aria-label="Task harness"
@@ -113,13 +112,13 @@ export function TaskAgentSelector({
 										)}
 										<span className="min-w-0">
 											<span className="flex flex-wrap items-center gap-1.5">
-												<span className="font-medium">{agent.label}</span>
+												<span className="font-ui">{agent.label}</span>
 											</span>
 											{statusText ? (
 												<span
 													className={cn(
 														"mt-0.5 block truncate text-[11px]",
-														isUnavailable ? "text-status-orange" : "font-mono text-text-secondary",
+														isUnavailable ? "text-status-orange" : "font-mono text-readable-gray",
 													)}
 												>
 													{statusText}

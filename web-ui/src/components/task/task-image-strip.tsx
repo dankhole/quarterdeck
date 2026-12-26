@@ -49,7 +49,7 @@ export function TaskImageStrip({
 	return (
 		<div className={cn("min-w-0", className)} onKeyDownCapture={blockTaskSubmitShortcut}>
 			{label ? (
-				<div className="mb-1.5 text-xs font-medium uppercase tracking-[0.08em] text-text-secondary">{label}</div>
+				<div className="mb-1.5 text-xs font-ui uppercase tracking-[0.08em] text-muted-label">{label}</div>
 			) : null}
 			<div ref={list} className="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto pr-1">
 				{images.map((image, index) => (

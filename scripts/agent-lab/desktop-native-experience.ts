@@ -496,6 +496,32 @@ export async function exerciseDesktopNativeExperience(page: Page, driver: Deskto
 				captures.push(await nativeScreenshot(screenshots[0] ?? ""));
 				await record();
 				step = "board_actions";
+				const settingsInOverflow = !(await settings.isVisible());
+				const moreActions = page.getByRole("button", { name: "More toolbar actions", exact: true });
+				if (process.platform === "win32") {
+					const caption = await (settingsInOverflow ? moreActions : settings).evaluate((button) => {
+						const overlay = (
+							navigator as Navigator & {
+								windowControlsOverlay?: { visible: boolean; getTitlebarAreaRect(): { right: number } };
+							}
+						).windowControlsOverlay;
+						return {
+							visible: overlay?.visible,
+							safeRight: overlay?.getTitlebarAreaRect().right ?? 0,
+							actionRight: button.getBoundingClientRect().right,
+						};
+					});
+					await writeFile(
+						join(fixture.manifest.artifactDir, `${prefix}-caption.json`),
+						JSON.stringify(caption, null, 2),
+					);
+					if (!caption.visible || caption.actionRight > caption.safeRight)
+						throw new Error("Windows caption controls lack safe toolbar space.");
+				}
+				if (settingsInOverflow) {
+					await moreActions.focus();
+					await page.keyboard.press("Enter");
+				}
 				await check("Settings", settings);
 				await check("Create task", create);
 				step = "settings_enter";

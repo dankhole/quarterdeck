@@ -16,7 +16,7 @@ import {
 } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { ensurePrivateDirectory } from "../../src/core/private-directory.js";
@@ -34,7 +34,7 @@ import {
 	type NpmUpdateRequest,
 	npmUpdateRequestSchema,
 	npmUpdateRetryCommand,
-	readUpdateJson,
+	readNpmVersion,
 	shellArgument,
 	updateEnvironment,
 	validateUpdateDirectory,
@@ -59,6 +59,7 @@ export interface PrepareNpmUpdateOptions {
 /** Native main/testing dependencies. None can be supplied by the renderer. */
 export interface NpmUpdatePreparationServices {
 	workerPath?: string;
+	windowsLauncherPid?: number;
 	temporaryRoot?: string;
 	launchTerminal?: (commandPath: string, nodePath: string, workerPath: string, directory: string) => Promise<void>;
 	readinessTimeoutMs?: number;
@@ -69,7 +70,12 @@ export interface NpmUpdatePreparationServices {
 }
 
 export class NpmUpdatePreparationError extends Error {
-	constructor(reason: string, installation: DesktopInstallation, targetVersion: string, options?: ErrorOptions) {
+	constructor(
+		readonly reason: string,
+		installation: DesktopInstallation,
+		targetVersion: string,
+		options?: ErrorOptions,
+	) {
 		super(
 			`${reason}\n\nQuit Quarterdeck, then run:\n${npmUpdateRetryCommand(installation.owner.prefix, targetVersion)}`,
 			options,
@@ -118,7 +124,9 @@ async function executableFromPath(
 	throw new NpmUpdateCheckError(`A usable external ${name} was not found in the desktop launch PATH.`);
 }
 
-async function resolveToolchain(options: PrepareNpmUpdateOptions): Promise<Pick<NpmUpdateRequest, "node" | "npm">> {
+async function resolveToolchain(
+	options: PrepareNpmUpdateOptions,
+): Promise<Pick<NpmUpdateRequest, "node" | "npm" | "npmVersion">> {
 	const roots = [await realpath(options.installation.appPath), await realpath(options.installation.owner.packageRoot)];
 	const windows = process.platform === "win32";
 	const nodePath = await executableFromPath(windows ? "node.exe" : "node", options.environment, roots);
@@ -126,13 +134,12 @@ async function resolveToolchain(options: PrepareNpmUpdateOptions): Promise<Pick<
 	const npmPath = windows
 		? await realpath(join(dirname(npmExecutable), "node_modules/npm/bin/npm-cli.js"))
 		: npmExecutable;
-	if (!windows && !npmPath.endsWith("/bin/npm-cli.js"))
+	// On Windows npm.cmd is just a locator. Check the actual CLI after resolving
+	// junctions, before executing even the version probe.
+	if (!npmPath.endsWith(`${sep}bin${sep}npm-cli.js`) || roots.some((root) => isWithin(root, npmPath)))
 		throw new NpmUpdateCheckError("The desktop launch PATH does not select a standard external npm installation.");
-	const metadata = z
-		.object({ name: z.literal("npm"), version: z.string().regex(/^\d+\.\d+\.\d+$/u) })
-		.parse(await readUpdateJson(join(dirname(npmPath), "../package.json")));
-	if (Number(metadata.version.split(".")[0]) < 10)
-		throw new NpmUpdateCheckError("External npm 10 or newer is required.");
+	const npmVersion = await readNpmVersion(npmPath);
+	if (Number(npmVersion.split(".")[0]) < 10) throw new NpmUpdateCheckError("External npm 10 or newer is required.");
 	const environment = updateEnvironment(options.environment, nodePath);
 	const nodeVersion = await captureUpdateCommand(nodePath, ["--version"], environment);
 	const version = /^v(\d+)\.(\d+)\.(\d+)$/u.exec(nodeVersion);
@@ -142,11 +149,11 @@ async function resolveToolchain(options: PrepareNpmUpdateOptions): Promise<Pick<
 		(Number(version[1]) === 22 && (Number(version[2]) < 22 || (Number(version[2]) === 22 && Number(version[3]) < 2)))
 	)
 		throw new NpmUpdateCheckError("External Node 22.22.2 or newer is required.");
-	if ((await captureUpdateCommand(nodePath, [npmPath, "--version"], environment)) !== metadata.version)
+	if ((await captureUpdateCommand(nodePath, [npmPath, "--version"], environment)) !== npmVersion)
 		throw new NpmUpdateCheckError("The external npm executable does not match its package identity.");
 	if ((await captureUpdateCommand(nodePath, ["-p", "process.arch"], environment)) !== options.installation.arch)
 		throw new NpmUpdateCheckError("External Node must use the same architecture as the installed desktop app.");
-	return { node: await identifyUpdateFile(nodePath), npm: await identifyUpdateFile(npmPath) };
+	return { node: await identifyUpdateFile(nodePath), npm: await identifyUpdateFile(npmPath), npmVersion };
 }
 
 async function openTerminal(commandPath: string): Promise<void> {
@@ -204,11 +211,13 @@ export async function prepareNpmUpdate(
 		)
 			throw new NpmUpdateCheckError("This installation cannot use an app-driven npm update.");
 		const tools = await resolveToolchain(options);
+		const windows = process.platform === "win32";
 		const request = npmUpdateRequestSchema.parse({
 			schemaVersion: 1,
 			token: randomBytes(32).toString("hex"),
 			createdAt: Date.now(),
 			parentPid: options.parentPid ?? process.pid,
+			windowsLauncherPid: windows ? (services.windowsLauncherPid ?? process.ppid) : null,
 			authorizationTimeoutMs: services.authorizationTimeoutMs ?? 300_000,
 			parentExitTimeoutMs: services.parentExitTimeoutMs ?? 60_000,
 			// Full signed-app status includes hashing and macOS signature/Gatekeeper verification.
@@ -230,7 +239,6 @@ export async function prepareNpmUpdate(
 		directory = await allocateDirectory(options, services.temporaryRoot);
 		const handoff = directory;
 		const workerPath = join(handoff, "worker.mjs");
-		const windows = process.platform === "win32";
 		const commandPath = join(handoff, windows ? "Update.ps1" : "Update.command");
 		const sourceWorker = services.workerPath ?? fileURLToPath(new URL("./npm-update-worker.mjs", import.meta.url));
 		if (windows) await writeFile(workerPath, await readFile(sourceWorker), { flag: "wx", mode: 0o600 });
@@ -366,7 +374,7 @@ export async function prepareNpmUpdate(
 				} catch {
 					await cancel();
 					throw new NpmUpdatePreparationError(
-						"Terminal did not acknowledge a ready update worker. npm was not run.",
+						`${windows ? "PowerShell" : "Terminal"} did not acknowledge a ready update worker. npm was not run.`,
 						options.installation,
 						options.targetVersion,
 					);

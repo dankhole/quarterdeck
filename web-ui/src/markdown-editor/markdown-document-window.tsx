@@ -53,7 +53,7 @@ export function MarkdownDocumentWindow({ bridge }: { bridge: MarkdownDocumentBri
 	return (
 		<main className="flex h-full min-w-0 flex-col bg-surface-1">
 			<header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-surface-0 px-3 py-2">
-				<h1 className="min-w-32 flex-1 truncate text-sm font-medium" title={buffer?.document.name}>
+				<h1 className="min-w-32 flex-1 truncate text-sm font-ui" title={buffer?.document.name}>
 					{buffer?.document.name ?? "Markdown Document"}
 				</h1>
 				{buffer && (
@@ -136,7 +136,7 @@ export function MarkdownDocumentWindow({ bridge }: { bridge: MarkdownDocumentBri
 			)}
 			<footer
 				role="status"
-				className="min-h-7 border-t border-border bg-surface-0 px-3 py-1 text-xs text-text-secondary"
+				className="min-h-7 border-t border-border bg-surface-0 px-3 py-1 text-xs text-readable-gray"
 			>
 				{status}
 			</footer>

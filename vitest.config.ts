@@ -25,6 +25,7 @@ export default defineConfig(({ mode }) => ({
 		exclude: [
 			".github/**", // Release policy checks use Node's test runner, not Vitest.
 			"scripts/agent-lab/windows-native-paste-probe.test.mjs", // Desktop CI runs this directly with node --test.
+			"relay/**", // Standalone Node service runs with npm run test:companion:relay.
 			"apps/**",
 			"desktop/**",
 			"web-ui/**",

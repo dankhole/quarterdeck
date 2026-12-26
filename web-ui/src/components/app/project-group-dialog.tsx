@@ -2,6 +2,7 @@ import { projectGroupNameSchema } from "@runtime-contract";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogFooter, DialogHeader } from "@/components/ui/dialog";
+import { FloatingInput } from "@/components/ui/floating-field";
 import type { ProjectGroupDialogState } from "@/hooks/project/project-groups";
 import type { ProjectOrganization, ProjectOrganizationCommand, RuntimeProjectSummary } from "@/runtime/types";
 
@@ -98,28 +99,25 @@ export function ProjectGroupDialog({
 				<DialogBody className="space-y-4">
 					{state.type === "create" || state.type === "rename" ? (
 						<>
-							<label className="block text-sm font-medium">
-								Group name
-								<input
-									ref={initialFocus}
-									value={name}
-									maxLength={60}
-									disabled={pending}
-									onChange={(event) => {
-										setName(event.target.value);
-										setError(null);
-									}}
-									aria-invalid={Boolean(error)}
-									aria-describedby={error ? "group-error" : undefined}
-									className="mt-2 w-full rounded-md border border-border-bright bg-surface-2 px-3 py-2 text-sm outline-none focus:border-border-focus"
-									placeholder="e.g. Work, Personal, Tools"
-								/>
-							</label>
+							<FloatingInput
+								label="Group name"
+								ref={initialFocus}
+								value={name}
+								maxLength={60}
+								disabled={pending}
+								onChange={(event) => {
+									setName(event.target.value);
+									setError(null);
+								}}
+								aria-invalid={Boolean(error)}
+								aria-describedby={error ? "group-error" : undefined}
+								placeholder="e.g. Work, Personal, Tools"
+							/>
 							{state.type === "create" && projects.length > 0 ? (
 								<fieldset disabled={pending} className="space-y-2">
-									<legend className="text-sm text-text-secondary mb-2">
+									<legend className="text-sm text-muted-label mb-2">
 										Projects{" "}
-										<span className="text-text-tertiary">
+										<span className="text-readable-gray">
 											· optional{selected.length ? ` · ${selected.length} selected` : ""}
 										</span>
 									</legend>
@@ -150,7 +148,7 @@ export function ProjectGroupDialog({
 												/>
 												<span className="min-w-0">
 													<span className="block text-sm truncate">{project.name}</span>
-													<span className="block text-xs text-text-secondary truncate">
+													<span className="block text-xs text-readable-gray truncate">
 														{groups.find((group) => group.id === organization?.membership[project.id])
 															?.name ?? project.path}
 													</span>
@@ -158,7 +156,7 @@ export function ProjectGroupDialog({
 											</label>
 										))}
 										{filtered.length === 0 ? (
-											<p className="py-3 text-sm text-text-secondary">No matching projects.</p>
+											<p className="py-3 text-sm text-readable-gray">No matching projects.</p>
 										) : null}
 									</div>
 								</fieldset>
@@ -166,7 +164,7 @@ export function ProjectGroupDialog({
 						</>
 					) : null}
 					{state.type === "remove" ? (
-						<p className="text-sm text-text-secondary">
+						<p className="text-sm text-readable-gray">
 							Its {projects.filter((project) => organization?.membership[project.id] === state.group.id).length}{" "}
 							projects will move to Ungrouped. Projects and tasks will be kept.
 						</p>
@@ -207,7 +205,7 @@ export function ProjectGroupDialog({
 												}}
 											>
 												<span className="truncate">{group.name}</span>
-												{current ? <span className="text-xs text-text-secondary">Current</span> : null}
+												{current ? <span className="text-xs text-muted-label">Current</span> : null}
 											</button>
 										);
 									})}

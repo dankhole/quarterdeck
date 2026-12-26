@@ -1,0 +1,2 @@
+// A task list, not an interactive checkbox. Live status glyphs are rendered separately.
+export const mobileTaskIcon = `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><rect x="2.5" y="1.5" width="11" height="13" rx="2"/><path d="M5.5 5.5h.01m2.5 0h2.5m-5 2.5h.01m2.5 0h2.5m-5 2.5h.01m2.5 0h2.5"/></svg>`;

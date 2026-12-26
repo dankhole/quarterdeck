@@ -128,8 +128,9 @@ describe("Pi Dankhole model stalls", () => {
 		h.bus.emit(channel, { ...main, state: "recovered" });
 		rootEnd(h);
 		await h.drain();
-		expect(h.deliveries[2]?.metadata?.activityText).toContain("+1 more");
-		for (const request of h.deliveries.slice(3)) {
+		const activity = h.deliveries.filter((request) => request.metadata?.hookEventName !== "BackgroundSubagentCount");
+		expect(activity[2]?.metadata?.activityText).toContain("+1 more");
+		for (const request of activity.slice(3)) {
 			expect(request.metadata?.activityText).toContain("(worker: Trace delay) · may still be thinking");
 		}
 		expect(h.hooks()).not.toContain("ModelResumed");
@@ -659,7 +660,9 @@ describe("Pi optional integrations: emitted asset with isolated clock and transp
 		created(child, "same");
 		started(child, "same");
 		await child.drain();
-		expect(child.calls).toEqual([]);
+		expect(child.calls.map((args) => hookFlag(args, "--hook-event-name"))).toEqual(["BackgroundSubagentCount"]);
+		expect(hookFlag(child.calls[0] ?? [], "--background-subagent-count")).toBe("1");
+		expect(child.calls.some((args) => hookFlag(args, "--event") === "to_in_progress")).toBe(false);
 		root.fire("agent_start");
 		rootEnd(root);
 		await root.drain();
@@ -667,6 +670,30 @@ describe("Pi optional integrations: emitted asset with isolated clock and transp
 		expect(root.manager.getRecord).not.toHaveBeenCalled();
 		await child.dispose();
 		expect(child.timerCount()).toBe(0);
+	});
+
+	it("publishes bounded worker counts through durable metadata, excluding workflow coordinators and clearing on completion", async () => {
+		const h = await setup();
+		h.fire("agent_start");
+		h.bus.emit(NICO_START, { id: "coordinator", mode: "workflow", sessionId: "pi-session-1" });
+		h.bus.emit(NICO_START, {
+			id: "leaf",
+			mode: "background",
+			parentWorkflowRunId: "coordinator",
+			sessionId: "pi-session-1",
+			description: "private child",
+		});
+		created(h, "tintinweb-leaf");
+		await h.drain();
+		const counts = () =>
+			h.publications.filter((request) => request.metadata?.hookEventName === "BackgroundSubagentCount");
+		expect(counts().map((request) => request.metadata?.backgroundSubagentCount)).toEqual([1, 2]);
+		expect(counts().every((request) => request.event === "activity" && request.metadata?.turnId === null)).toBe(true);
+		expect(counts().every((request) => !JSON.stringify(request.metadata).includes("private child"))).toBe(true);
+		finish(h, "tintinweb-leaf");
+		h.bus.emit(NICO_COMPLETE, { id: "coordinator", mode: "workflow", sessionId: "pi-session-1", triggerTurn: false });
+		await h.drain();
+		expect(counts().map((request) => request.metadata?.backgroundSubagentCount)).toEqual([1, 2, 1, 0]);
 	});
 
 	it("keeps Nico and Tintinweb identities separate even when IDs collide", async () => {

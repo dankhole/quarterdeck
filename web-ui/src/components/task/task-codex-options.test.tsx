@@ -137,6 +137,37 @@ describe("TaskCodexOptions", () => {
 		expect(document.querySelector('[role="dialog"]')).not.toBeNull();
 	});
 
+	it("previews model availability on hover or focus, pins on click and dismisses on Escape", async () => {
+		query.mockResolvedValue({ models: [] });
+		await act(async () => root.render(<Harness onChange={vi.fn()} />));
+		const info = document.querySelector<HTMLButtonElement>('[aria-label="Starting model availability"]');
+		if (!info) throw new Error("Missing model availability");
+		const disclosure = () => document.querySelector('[aria-label="Model availability"]');
+		expect(document.getElementById(info.getAttribute("aria-describedby") ?? "")?.classList.contains("sr-only")).toBe(
+			true,
+		);
+		expect(disclosure()).toBeNull();
+		await act(async () => {
+			info.dispatchEvent(new MouseEvent("pointerover", { bubbles: true }));
+		});
+		expect(disclosure()?.textContent).toContain("Codex default");
+		await act(async () => {
+			info.dispatchEvent(new MouseEvent("pointerout", { bubbles: true }));
+		});
+		expect(disclosure()).toBeNull();
+		await act(async () => info.focus());
+		expect(disclosure()).not.toBeNull();
+		await act(async () => {
+			info.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+		});
+		expect(disclosure()).toBeNull();
+		expect(document.activeElement).toBe(info);
+		await act(async () => info.click());
+		expect(disclosure()).not.toBeNull();
+		await act(async () => info.click());
+		expect(disclosure()).toBeNull();
+	});
+
 	it("lets saved overrides be cleared when model discovery fails", async () => {
 		query.mockRejectedValue(new Error("Unavailable"));
 		const onChange = vi.fn();

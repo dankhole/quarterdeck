@@ -8,7 +8,7 @@ const ROW_HEIGHT = 42;
 const ROW_OVERSCAN = 20;
 
 const LEVEL_COLORS: Record<BrowserDiagnosticTimelineRecord["level"], string> = {
-	debug: "text-text-tertiary",
+	debug: "text-muted-label",
 	info: "text-status-blue",
 	warn: "text-status-orange",
 	error: "text-readable-status-red",
@@ -35,7 +35,7 @@ const DiagnosticTimelineRow = memo(function DiagnosticTimelineRow({
 	return (
 		<div className="border-b border-border/60 px-2 py-1 font-mono text-[11px] leading-4 hover:bg-surface-2/50">
 			<div className="flex min-w-0 items-center gap-2">
-				<span className="shrink-0 text-text-tertiary">{formatTimestamp(record.timestamp)}</span>
+				<span className="shrink-0 text-readable-gray">{formatTimestamp(record.timestamp)}</span>
 				<span className={`w-[3ch] shrink-0 uppercase ${LEVEL_COLORS[record.level]}`}>
 					{record.level.slice(0, 3)}
 				</span>
@@ -51,10 +51,10 @@ const DiagnosticTimelineRow = memo(function DiagnosticTimelineRow({
 			</div>
 			{context || payload ? (
 				<div
-					className="mt-0.5 min-w-0 truncate pl-[13.1rem] text-text-tertiary"
+					className="mt-0.5 min-w-0 truncate pl-[13.1rem] text-readable-gray"
 					title={[context, payload].filter(Boolean).join(" ")}
 				>
-					{context ? <span className="mr-1 text-text-secondary">{context}</span> : null}
+					{context ? <span className="mr-1">{context}</span> : null}
 					{payload}
 				</div>
 			) : null}
@@ -82,7 +82,7 @@ export function DiagnosticsTimeline({
 	return (
 		<div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain">
 			{records.length === 0 ? (
-				<div className="flex h-full items-center justify-center px-5 text-center text-xs text-text-tertiary">
+				<div className="flex h-full items-center justify-center px-5 text-center text-xs text-readable-gray">
 					{emptyMessage}
 				</div>
 			) : (

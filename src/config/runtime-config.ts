@@ -47,12 +47,7 @@ export {
 	pickBestInstalledAgentIdFromDetected,
 	toGlobalRuntimeConfigState,
 } from "./runtime-config-normalizers";
-export {
-	getLegacyProjectConfigPath,
-	getRuntimeGlobalConfigPath,
-	getRuntimeProjectConfigPath,
-	migrateLegacyProjectConfig,
-} from "./runtime-config-persistence";
+export { getRuntimeGlobalConfigPath, getRuntimeProjectConfigPath } from "./runtime-config-persistence";
 
 // --- Internal helpers ---
 

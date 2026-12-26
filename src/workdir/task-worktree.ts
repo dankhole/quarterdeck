@@ -1,6 +1,5 @@
 export {
 	archiveTaskWorktreeForTrash,
-	deleteTaskWorktree,
 	ensureTaskWorktreeIfDoesntExist,
 	getTaskWorktreePath,
 	purgeTaskWorkspaceForDelete,

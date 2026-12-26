@@ -52,6 +52,97 @@ describe("FileTreeLoader", () => {
 		expect(loader.pages[""]).toMatchObject({ error: null, data: { files: ["one"], nextCursor: "another" } });
 		loader.stop();
 	});
+	it("serializes one continuation behind a poll and uses the restored snapshot's cursor", async () => {
+		const poll = deferred();
+		const fetch = vi
+			.fn()
+			.mockResolvedValueOnce(fileTreePage({ files: ["old"], nextCursor: "old2" }))
+			.mockResolvedValueOnce(fileTreePage({ files: ["later"], nextCursor: "old3" }))
+			.mockReturnValueOnce(poll.promise)
+			.mockResolvedValueOnce(fileTreePage({ snapshotId: "new", files: ["restored"], nextCursor: "new3" }))
+			.mockResolvedValueOnce(fileTreePage({ snapshotId: "new", files: ["appended"], nextCursor: "new4" }));
+		const loader = new FileTreeLoader(fetch, vi.fn());
+		loader.start();
+		await loader.load("");
+		await loader.load("", true);
+		const polling = loader.load("");
+		const more = loader.load("", true);
+		expect(more).not.toBe(polling);
+		expect(loader.load("", true)).toBe(more);
+		expect(fetch).toHaveBeenCalledTimes(3);
+		expect(loader.pages[""]).toMatchObject({ loading: true, loadingVisible: true });
+		poll.resolve(fileTreePage({ snapshotId: "new", files: ["fresh"], nextCursor: "new2" }));
+		await more;
+		expect(fetch.mock.calls.slice(2)).toEqual([
+			["", undefined],
+			["", "new2"],
+			["", "new3"],
+		]);
+		expect(loader.pages[""]).toMatchObject({
+			data: { files: ["fresh", "restored", "appended"], nextCursor: "new4" },
+			loading: false,
+		});
+		loader.stop();
+	});
+
+	it.each(["snapshot ends", "directory collapses", "scope stops"])(
+		"skips a queued continuation when the %s",
+		async (reason) => {
+			const poll = deferred();
+			const fetch = vi
+				.fn()
+				.mockResolvedValueOnce(fileTreePage({ directory: "src", nextCursor: "old2" }))
+				.mockReturnValueOnce(poll.promise);
+			const loader = new FileTreeLoader(fetch, vi.fn());
+			loader.start();
+			loader.visible.add("src");
+			await loader.load("src");
+			const polling = loader.load("src");
+			const more = loader.load("src", true);
+			if (reason === "directory collapses") loader.visible.delete("src");
+			if (reason === "scope stops") loader.stop();
+			poll.resolve(
+				fileTreePage({
+					directory: "src",
+					snapshotId: "new",
+					nextCursor: reason === "snapshot ends" ? null : "new2",
+				}),
+			);
+			await polling;
+			await expect(more).resolves.toBeNull();
+			expect(fetch).toHaveBeenCalledTimes(2);
+			expect(loader.pages.src?.loading).toBe(false);
+			loader.stop();
+		},
+	);
+
+	it("refreshes after a continuation that was queued during the same poll", async () => {
+		const poll = deferred();
+		const append = deferred();
+		const fetch = vi
+			.fn()
+			.mockResolvedValueOnce(fileTreePage({ files: ["initial"], nextCursor: "more" }))
+			.mockReturnValueOnce(poll.promise)
+			.mockReturnValueOnce(append.promise)
+			.mockResolvedValueOnce(fileTreePage());
+		const loader = new FileTreeLoader(fetch, vi.fn());
+		loader.start();
+		await loader.load("");
+		const polling = loader.load("");
+		const refresh = loader.refresh("");
+		const more = loader.load("", true);
+		poll.resolve(fileTreePage({ nextCursor: "more" }));
+		await polling;
+		expect(fetch).toHaveBeenCalledTimes(3);
+		expect(fetch).toHaveBeenLastCalledWith("", "more");
+		append.resolve(fileTreePage({ files: ["added"] }));
+		await Promise.all([more, refresh]);
+		expect(fetch).toHaveBeenCalledTimes(4);
+		expect(fetch).toHaveBeenLastCalledWith("", undefined);
+		expect(loader.pages[""]?.data?.files).toEqual(["initial", "added"]);
+		loader.stop();
+	});
+
 	it("fences stopped generations and waits for pending work before mutation refresh", async () => {
 		const stale = deferred();
 		const fetch = vi
@@ -74,6 +165,47 @@ describe("FileTreeLoader", () => {
 		await stopped;
 		expect(loader.pages[""]?.data?.files).toEqual(["new"]);
 	});
+	it("starts a new generation immediately and ignores stale completions when counting active requests", async () => {
+		const stale = deferred();
+		const root = deferred();
+		const a = deferred();
+		const fetch = vi
+			.fn()
+			.mockReturnValueOnce(stale.promise)
+			.mockReturnValueOnce(root.promise)
+			.mockReturnValueOnce(a.promise)
+			.mockResolvedValueOnce(fileTreePage({ directory: "b" }));
+		const loader = new FileTreeLoader(fetch, vi.fn());
+		loader.visible = new Set(["", "a", "b"]);
+		loader.start();
+		const previous = loader.load("");
+		loader.stop();
+
+		loader.start();
+		const current = loader.load("");
+		expect(fetch.mock.calls).toEqual([
+			["", undefined],
+			["", undefined],
+		]);
+		const firstChild = loader.load("a");
+		const nextChild = loader.load("b");
+		expect(fetch).toHaveBeenCalledTimes(3);
+
+		stale.resolve(fileTreePage({ files: ["stale"] }));
+		await expect(previous).resolves.toBeNull();
+		expect(fetch).toHaveBeenCalledTimes(3);
+		expect(loader.pages[""]).toMatchObject({ data: null, loading: true });
+		expect(loader.load("")).toBe(current);
+
+		root.resolve(fileTreePage({ files: ["fresh"] }));
+		await Promise.all([current, nextChild]);
+		expect(fetch).toHaveBeenLastCalledWith("b", undefined);
+		expect(loader.pages[""]?.data?.files).toEqual(["fresh"]);
+		a.resolve(fileTreePage({ directory: "a" }));
+		await firstChild;
+		loader.stop();
+	});
+
 	it("stages bounded depth restoration including empty pages and continuation deduplication", async () => {
 		const last = deferred();
 		const fetch = vi

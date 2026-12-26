@@ -14,7 +14,7 @@ const getBranchPath = (option: BranchSelectOption): readonly string[] => getBran
 
 /**
  * Simple branch select dropdown for choosing a branch by name, used in task
- * creation flows (task-create-dialog, task-inline-create-card). Wraps the
+ * creation and editing flows. Wraps the
  * generic SearchSelectDropdown with a git branch icon.
  *
  * For the full-featured branch picker with local/remote grouping, checkout

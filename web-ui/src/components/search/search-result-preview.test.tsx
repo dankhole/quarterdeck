@@ -17,7 +17,10 @@ const { getContent, searchFiles, searchText, editor, pane } = vi.hoisted(() => (
 }));
 vi.mock("@/utils/react-use", async (original) => ({
 	...(await original<typeof import("@/utils/react-use")>()),
-	useMeasure: () => [undefined, pane],
+	useMeasure: () => {
+		const [target, setTarget] = useState<Element | null>(null);
+		return [setTarget, { width: target?.tagName === "SECTION" ? pane.width : 0 }];
+	},
 }));
 vi.mock("@/runtime/trpc-client", () => ({
 	getRuntimeTrpcClient: () => ({
@@ -55,7 +58,7 @@ describe("search preview", () => {
 		document.body.appendChild(container);
 		root = createRoot(container);
 		getContent.mockResolvedValue(content("preview"));
-		pane.width = 0;
+		pane.width = 800;
 		Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { value: vi.fn(), configurable: true });
 	});
 	afterEach(async () => {
@@ -94,6 +97,52 @@ describe("search preview", () => {
 		);
 		await render(400);
 		expect(editor).toHaveBeenLastCalledWith(expect.objectContaining({ wordWrap: false }));
+	});
+
+	it("skips reads and the editor while hidden, then loads the current highlight when visible", async () => {
+		const hidden = deferred<RuntimeFileContentResponse>();
+		getContent.mockReturnValueOnce(hidden.promise);
+		const render = (width: number, path: string) =>
+			act(async () => {
+				pane.width = width;
+				root.render(<SearchResultPreview projectId="p" searchScope={scope} path={path} />);
+			});
+		await render(0, "a.ts");
+		await render(0, "b.ts");
+		expect(getContent).not.toHaveBeenCalled();
+		expect(editor).not.toHaveBeenCalled();
+		await render(400, "b.ts");
+		expect(getContent).toHaveBeenCalledWith(expect.objectContaining({ path: "b.ts" }), expect.anything());
+		const signal = getContent.mock.calls[0]?.[1].signal as AbortSignal;
+		await render(0, "b.ts");
+		expect(signal.aborted).toBe(true);
+		await act(async () => hidden.resolve(content("stale hidden response")));
+		expect(editor).not.toHaveBeenCalled();
+		await render(400, "c.ts");
+		expect(editor).toHaveBeenLastCalledWith(expect.objectContaining({ path: "c.ts", value: "preview" }));
+		await render(0, "c.ts");
+		expect(container.querySelector('[data-testid="preview-source"]')).toBeNull();
+		expect(getContent).toHaveBeenCalledTimes(2);
+	});
+
+	it("restarts the hover delay when returning to a previously ready file", async () => {
+		vi.useFakeTimers();
+		const render = (path: string, defer: boolean) =>
+			act(async () => {
+				root.render(<SearchResultPreview projectId="p" searchScope={scope} path={path} defer={defer} />);
+			});
+		await render("a.ts", false);
+		expect(getContent).toHaveBeenCalledTimes(1);
+		for (let i = 0; i < 2; i += 1) {
+			await render("b.ts", true);
+			await act(async () => vi.advanceTimersByTimeAsync(30));
+			await render("a.ts", true);
+			await act(async () => vi.advanceTimersByTimeAsync(30));
+			expect(getContent).toHaveBeenCalledTimes(1);
+		}
+		await act(async () => vi.advanceTimersByTimeAsync(50));
+		expect(getContent.mock.calls.map(([request]) => request.path)).toEqual(["a.ts", "a.ts"]);
+		expect(editor).toHaveBeenLastCalledWith(expect.objectContaining({ path: "a.ts" }));
 	});
 
 	it("fences stale responses and aborts when path or scope changes", async () => {
@@ -187,6 +236,8 @@ describe("search preview", () => {
 		expect(onSelect).not.toHaveBeenCalled();
 		const first = [...container.querySelectorAll("span")].find((node) => node.textContent === "a.ts")!;
 		await act(async () => first.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+		expect(getContent).toHaveBeenCalledTimes(2);
+		await act(async () => vi.advanceTimersByTimeAsync(100));
 		expect(editor).toHaveBeenLastCalledWith(expect.objectContaining({ path: "a.ts" }));
 		await key(input, "Enter");
 		expect(onSelect).toHaveBeenCalledWith("a.ts");
@@ -204,6 +255,48 @@ describe("search preview", () => {
 		expect(container.querySelector("input")?.value).toBe("");
 		expect(container.querySelector('[data-testid="preview-source"]')).toBeNull();
 	});
+	it("reads only the settled mouse highlight while keeping keyboard selection and reads immediate", async () => {
+		vi.useFakeTimers();
+		searchFiles.mockResolvedValue({ files: ["a.ts", "b.ts", "c.ts", "d.ts"].map((path) => ({ name: path, path })) });
+		const onSelect = vi.fn();
+		await act(async () =>
+			root.render(
+				<FileFinderOverlay
+					projectId="p"
+					searchScope={scope}
+					workspaceLabel="p / Project files"
+					initialQuery="ts"
+					onSelect={onSelect}
+					onDismiss={() => {}}
+				/>,
+			),
+		);
+		await act(async () => vi.advanceTimersByTimeAsync(150));
+		const input = container.querySelector("input")!;
+		const hover = (path: string) =>
+			act(async () =>
+				container
+					.querySelector(`[aria-label="${path}"]`)
+					?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })),
+			);
+		await hover("b.ts");
+		await act(async () => vi.advanceTimersByTimeAsync(40));
+		await hover("c.ts");
+		expect(container.querySelector('[aria-selected="true"]')?.getAttribute("aria-label")).toBe("c.ts");
+		await act(async () => vi.advanceTimersByTimeAsync(40));
+		expect(getContent).toHaveBeenCalledTimes(1);
+		await act(async () => vi.advanceTimersByTimeAsync(40));
+		expect(getContent.mock.calls.map(([request]) => request.path)).toEqual(["a.ts", "c.ts"]);
+		await hover("a.ts");
+		await key(input, "ArrowDown");
+		expect(getContent.mock.calls.map(([request]) => request.path)).toEqual(["a.ts", "c.ts", "b.ts"]);
+		await hover("d.ts");
+		await key(input, "Enter");
+		expect(onSelect).toHaveBeenCalledWith("d.ts");
+		expect(getContent).toHaveBeenCalledTimes(3);
+		expect(document.activeElement).toBe(input);
+	});
+
 	it("focuses the query and restores the opener when Escape dismisses search", async () => {
 		function Fixture() {
 			const [open, setOpen] = useState(false);
@@ -330,5 +423,9 @@ describe("search preview", () => {
 		expect(document.activeElement).toBe(input);
 		await key(input, "Enter");
 		expect(onSelect).toHaveBeenCalledWith("a.ts", 30);
+		const earlierMatch = container.querySelector('[role="option"][aria-selected="false"]');
+		await act(async () => earlierMatch?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+		expect(container.querySelector("[data-match-line]")?.getAttribute("data-match-line")).toBe("12");
+		expect(getContent).toHaveBeenCalledTimes(1);
 	});
 });

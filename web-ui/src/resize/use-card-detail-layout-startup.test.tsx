@@ -12,7 +12,7 @@ let root: Root;
 let latest: Layout | null = null;
 
 function Probe({ selectedTaskId }: { selectedTaskId: string | null }) {
-	latest = useCardDetailLayout({ selectedTaskId, projectSwitchCount: 0, isAllTasksSwitchPending: () => false });
+	latest = useCardDetailLayout({ selectedTaskId, projectSwitch: null, isTaskDestinationPending: false });
 	return null;
 }
 

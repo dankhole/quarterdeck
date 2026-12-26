@@ -7,7 +7,6 @@ import { usePersistentTerminalSession } from "@/terminal/use-persistent-terminal
 import { createTestTaskSessionSummary } from "@/test-utils/task-session-factory";
 
 const acquireTaskTerminalMock = vi.hoisted(() => vi.fn());
-const stageTaskTerminalContainerMock = vi.hoisted(() => vi.fn());
 const releaseTaskTerminalMock = vi.hoisted(() => vi.fn());
 const isDedicatedTerminalTaskIdMock = vi.hoisted(() => vi.fn());
 const ensureDedicatedTerminalMock = vi.hoisted(() => vi.fn());
@@ -15,9 +14,10 @@ const disposeDedicatedTerminalMock = vi.hoisted(() => vi.fn());
 const registerTerminalControllerMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/terminal/terminal-reuse-manager", () => ({
-	acquireTaskTerminal: acquireTaskTerminalMock,
-	stageTaskTerminalContainer: stageTaskTerminalContainerMock,
-	releaseTaskTerminal: releaseTaskTerminalMock,
+	acquireTaskTerminal: (...args: unknown[]) => ({
+		terminal: acquireTaskTerminalMock(...args),
+		release: releaseTaskTerminalMock,
+	}),
 }));
 
 vi.mock("@/terminal/terminal-pool", () => ({
@@ -52,6 +52,7 @@ function HookHarness({
 	autoFocus,
 	taskId,
 	projectId,
+	taskCreatedAt,
 	sessionStartedAt,
 	enabled = true,
 	isVisible = true,
@@ -62,6 +63,7 @@ function HookHarness({
 	autoFocus?: boolean;
 	taskId: string;
 	projectId: string | null;
+	taskCreatedAt?: number;
 	sessionStartedAt: number | null;
 	enabled?: boolean;
 	isVisible?: boolean;
@@ -77,7 +79,9 @@ function HookHarness({
 		isVisible,
 		onSummary,
 		onConnectionReady,
+		taskCreatedAt,
 		sessionStartedAt,
+		sessionPid: 999,
 		sessionInstanceId: "session-1",
 		terminalBackgroundColor: "terminal-background",
 		cursorColor,
@@ -98,7 +102,6 @@ describe("usePersistentTerminalSession", () => {
 
 	beforeEach(() => {
 		acquireTaskTerminalMock.mockReset();
-		stageTaskTerminalContainerMock.mockReset();
 		releaseTaskTerminalMock.mockReset();
 		isDedicatedTerminalTaskIdMock.mockReset();
 		ensureDedicatedTerminalMock.mockReset();
@@ -175,7 +178,25 @@ describe("usePersistentTerminalSession", () => {
 		});
 
 		expect(acquireTaskTerminalMock).toHaveBeenCalledTimes(1);
-		expect(acquireTaskTerminalMock).toHaveBeenCalledWith("task-a", "project-1");
+		expect(acquireTaskTerminalMock).toHaveBeenCalledWith(
+			"task-a",
+			"project-1",
+			undefined,
+			expect.any(HTMLDivElement),
+		);
+	});
+
+	it("releases the previous card generation and acquires a fresh viewer for a recreated task", async () => {
+		for (const createdAt of [1, 2]) {
+			await act(async () =>
+				root.render(
+					<HookHarness taskId="task-a" projectId="project-1" sessionStartedAt={100} taskCreatedAt={createdAt} />,
+				),
+			);
+		}
+		expect(releaseTaskTerminalMock).toHaveBeenCalledOnce();
+		expect(acquireTaskTerminalMock).toHaveBeenLastCalledWith("task-a", "project-1", 2, expect.any(HTMLDivElement));
+		expect(acquireTaskTerminalMock.mock.results.at(-1)?.value.show).toHaveBeenCalledOnce();
 	});
 
 	it("keeps agent startup presentation separate from input connection readiness", async () => {
@@ -205,7 +226,7 @@ describe("usePersistentTerminalSession", () => {
 		expect(terminal.show).toHaveBeenCalledTimes(1);
 	});
 
-	it("does not dispose slot on task switch (pool manages lifecycle)", async () => {
+	it("releases the previous agent attachment before a same-project task switch", async () => {
 		await act(async () => {
 			root.render(<HookHarness taskId="task-a" projectId="project-1" sessionStartedAt={100} />);
 		});
@@ -214,8 +235,11 @@ describe("usePersistentTerminalSession", () => {
 			root.render(<HookHarness taskId="task-b" projectId="project-1" sessionStartedAt={200} />);
 		});
 
-		expect(releaseTaskTerminalMock).not.toHaveBeenCalled();
+		expect(releaseTaskTerminalMock).toHaveBeenCalledOnce();
 		expect(acquireTaskTerminalMock).toHaveBeenCalledTimes(2);
+		expect(releaseTaskTerminalMock.mock.invocationCallOrder[0]).toBeLessThan(
+			acquireTaskTerminalMock.mock.invocationCallOrder[1]!,
+		);
 	});
 
 	it("releases task when disabled", async () => {
@@ -230,7 +254,26 @@ describe("usePersistentTerminalSession", () => {
 		});
 
 		expect(releaseTaskTerminalMock).toHaveBeenCalledTimes(1);
-		expect(releaseTaskTerminalMock).toHaveBeenCalledWith("task-a");
+		expect(acquireTaskTerminalMock).toHaveBeenCalledOnce();
+	});
+
+	it("keeps only a visible agent attached and reconnects after hiding the same task", async () => {
+		const render = (visible: boolean) =>
+			act(async () =>
+				root.render(
+					<HookHarness taskId="task-a" projectId="project-1" sessionStartedAt={100} isVisible={visible} />,
+				),
+			);
+		await render(false);
+		expect(acquireTaskTerminalMock).not.toHaveBeenCalled();
+		expect(registerTerminalControllerMock).not.toHaveBeenCalled();
+		await render(true);
+		await render(false);
+		expect(releaseTaskTerminalMock).toHaveBeenCalledOnce();
+		await render(true);
+		expect(acquireTaskTerminalMock).toHaveBeenCalledTimes(2);
+		expect(registerTerminalControllerMock).toHaveBeenCalledTimes(2);
+		expect(container.querySelector("output")?.textContent).toBe("connecting");
 	});
 
 	it("does not remount when callback props change", async () => {
@@ -359,7 +402,7 @@ describe("usePersistentTerminalSession", () => {
 		expect(controller.input("not yet connected")).toBe(false);
 		const subscriber = acquireTaskTerminalMock.mock.results.at(-1)?.value.subscribe.mock.calls.at(-1)?.[0];
 		subscriber.onInputSessionChange(
-			createTestTaskSessionSummary({ taskId: "task-a", sessionInstanceId: "session-1", startedAt: 100 }),
+			createTestTaskSessionSummary({ taskId: "task-a", sessionInstanceId: "session-1", startedAt: 100, pid: 999 }),
 		);
 		expect(controller.input("current project")).toBe(true);
 	});
@@ -377,7 +420,11 @@ describe("usePersistentTerminalSession", () => {
 		expect(controller.input("wrong session")).toBe(false);
 		expect(controller.paste("wrong session", draftOptions)).toBe(false);
 		subscriber?.onInputSessionChange?.(
-			createTestTaskSessionSummary({ taskId: "task-a", sessionInstanceId: "session-1", startedAt: 100 }),
+			createTestTaskSessionSummary({ taskId: "task-a", sessionInstanceId: "session-1", startedAt: 100, pid: 888 }),
+		);
+		expect(controller.input("wrong pid")).toBe(false);
+		subscriber?.onInputSessionChange?.(
+			createTestTaskSessionSummary({ taskId: "task-a", sessionInstanceId: "session-1", startedAt: 100, pid: 999 }),
 		);
 		expect(controller.input("current session")).toBe(true);
 		expect(controller.paste("first\nsecond", draftOptions)).toBe(true);

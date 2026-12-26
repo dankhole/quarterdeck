@@ -1,12 +1,7 @@
 // @vitest-environment node
 
 import { describe, expect, it } from "vitest";
-import {
-	createResetTaskCreateDraft,
-	createTaskEditDraft,
-	createTaskOnBoard,
-	createTasksOnBoard,
-} from "@/hooks/board/task-editor-drafts";
+import { createResetTaskCreateDraft, createTaskEditDraft, createTaskOnBoard } from "@/hooks/board/task-editor-drafts";
 import type { BoardCard, BoardData } from "@/types";
 
 function createTask(id: string, prompt: string, overrides: Partial<BoardCard> = {}): BoardCard {
@@ -37,7 +32,6 @@ describe("task-editor-drafts", () => {
 		const options = {
 			board: createBoard(),
 			prompt: "Parent work",
-			prompts: ["One", "Two"],
 			images: [],
 			branchRef: "",
 			defaultBranchRef: "",
@@ -48,14 +42,12 @@ describe("task-editor-drafts", () => {
 		};
 		const single = createTaskOnBoard(options);
 		expect(single.createdTask).toMatchObject({ baseRef: "", useWorktree: false });
-		expect(createTasksOnBoard(options).createdTasks).toHaveLength(2);
 		expect(createTaskOnBoard({ ...options, useWorktree: true }).createdTask).toBeNull();
 	});
-	it("keeps Codex starting options on single and bulk tasks and drops them for other harnesses", () => {
+	it("keeps Codex starting options only for Codex", () => {
 		const options = {
 			board: createBoard(),
 			prompt: "Single task",
-			prompts: ["First", "Second"],
 			images: [],
 			branchRef: "main",
 			defaultBranchRef: "main",
@@ -67,19 +59,13 @@ describe("task-editor-drafts", () => {
 		expect(createTaskOnBoard({ ...options, agentId: "codex" }).createdTask?.codexOptions).toEqual(
 			options.codexOptions,
 		);
-		for (const task of createTasksOnBoard({ ...options, agentId: "codex" }).createdTasks) {
-			expect(task.codexOptions).toEqual(options.codexOptions);
-		}
 		expect(createTaskOnBoard({ ...options, agentId: "claude" }).createdTask?.codexOptions).toBeUndefined();
-		for (const task of createTasksOnBoard({ ...options, agentId: "pi" }).createdTasks) {
-			expect(task.codexOptions).toBeUndefined();
-		}
+		expect(createTaskOnBoard({ ...options, agentId: "pi" }).createdTask?.codexOptions).toBeUndefined();
 	});
-	it("keeps Pi starting options on single and bulk tasks and drops them for other harnesses", () => {
+	it("keeps Pi starting options only for Pi", () => {
 		const options = {
 			board: createBoard(),
 			prompt: "Single task",
-			prompts: ["First", "Second"],
 			images: [],
 			branchRef: "main",
 			defaultBranchRef: "main",
@@ -89,19 +75,13 @@ describe("task-editor-drafts", () => {
 			piOptions: { model: { provider: "alpha", id: "test-model" } },
 		};
 		expect(createTaskOnBoard({ ...options, agentId: "pi" }).createdTask?.piOptions).toEqual(options.piOptions);
-		for (const task of createTasksOnBoard({ ...options, agentId: "pi" }).createdTasks) {
-			expect(task.piOptions).toEqual(options.piOptions);
-		}
 		expect(createTaskOnBoard({ ...options, agentId: "claude" }).createdTask?.piOptions).toBeUndefined();
-		for (const task of createTasksOnBoard({ ...options, agentId: "codex" }).createdTasks) {
-			expect(task.piOptions).toBeUndefined();
-		}
+		expect(createTaskOnBoard({ ...options, agentId: "codex" }).createdTask?.piOptions).toBeUndefined();
 	});
-	it("keeps Claude starting options on single and bulk tasks and drops them for other harnesses", () => {
+	it("keeps Claude starting options only for Claude", () => {
 		const options = {
 			board: createBoard(),
 			prompt: "Single task",
-			prompts: ["First", "Second"],
 			images: [],
 			branchRef: "main",
 			defaultBranchRef: "main",
@@ -113,13 +93,8 @@ describe("task-editor-drafts", () => {
 		expect(createTaskOnBoard({ ...options, agentId: "claude" }).createdTask?.claudeOptions).toEqual(
 			options.claudeOptions,
 		);
-		for (const task of createTasksOnBoard({ ...options, agentId: "claude" }).createdTasks) {
-			expect(task.claudeOptions).toEqual(options.claudeOptions);
-		}
 		expect(createTaskOnBoard({ ...options, agentId: "codex" }).createdTask?.claudeOptions).toBeUndefined();
-		for (const task of createTasksOnBoard({ ...options, agentId: "pi" }).createdTasks) {
-			expect(task.claudeOptions).toBeUndefined();
-		}
+		expect(createTaskOnBoard({ ...options, agentId: "pi" }).createdTask?.claudeOptions).toBeUndefined();
 	});
 
 	it("returns a stable reset draft for the create flow", () => {
@@ -150,7 +125,7 @@ describe("task-editor-drafts", () => {
 		expect(draft.images[0]).not.toBe(task.images?.[0]);
 	});
 
-	it("creates single and multiple backlog tasks from the draft inputs", () => {
+	it("prepares a new task with the requested feature branch", () => {
 		const single = createTaskOnBoard({
 			board: createBoard(),
 			prompt: "Ship release",
@@ -162,22 +137,13 @@ describe("task-editor-drafts", () => {
 			branchName: "feature/ship-release",
 			createFeatureBranch: true,
 		});
-		expect(single.createdTaskId).toBeTruthy();
-		expect(single.baseRef).toBe("main");
-		expect(single.board.columns[0]?.cards[0]?.prompt).toBe("Ship release");
-		expect(single.board.columns[0]?.cards[0]?.agentId).toBe("codex");
-
-		const multi = createTasksOnBoard({
-			board: createBoard(),
-			prompts: ["One", "  ", "Two"],
-			images: [],
-			branchRef: "develop",
-			defaultBranchRef: "main",
-			agentId: "claude",
-			useWorktree: true,
+		expect(single.createdTask).toMatchObject({
+			id: expect.any(String),
+			prompt: "Ship release",
+			agentId: "codex",
+			baseRef: "main",
+			branch: "feature/ship-release",
 		});
-		expect(multi.createdTaskIds).toHaveLength(2);
-		expect(multi.baseRef).toBe("develop");
-		expect(multi.board.columns[0]?.cards.map((card) => card.prompt)).toEqual(["Two", "One"]);
+		expect(single.board.columns[0]?.cards).toEqual([single.createdTask]);
 	});
 });

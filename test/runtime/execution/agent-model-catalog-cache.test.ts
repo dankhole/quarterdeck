@@ -118,6 +118,18 @@ describe("Agent model catalog cache", () => {
 		expect(f.load).toHaveBeenCalledTimes(102);
 	});
 
+	it("peeks by resolved path without loading config or scheduling stale refresh", async () => {
+		const f = fixture();
+		expect(f.cache.peek("/project")).toBeNull();
+		expect(f.config).not.toHaveBeenCalled();
+		await f.cache.get(f.config, "/project");
+		f.advance(300_000);
+		expect(f.cache.peek("/project/../project")).toEqual(catalog("initial"));
+		expect(f.cache.peek("/other")).toBeNull();
+		expect(f.config).toHaveBeenCalledOnce();
+		expect(f.load).toHaveBeenCalledOnce();
+	});
+
 	it("serves a cached catalog without loading config, and loads config only to refresh", async () => {
 		const f = fixture();
 		await f.cache.get(f.config, "/project");

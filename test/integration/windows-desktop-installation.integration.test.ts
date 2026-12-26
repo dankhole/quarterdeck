@@ -1,6 +1,20 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFile, copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import {
+	appendFile,
+	chmod,
+	copyFile,
+	mkdir,
+	mkdtemp,
+	readdir,
+	readFile,
+	realpath,
+	rename,
+	rm,
+	stat,
+	utimes,
+	writeFile,
+} from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -98,7 +112,13 @@ async function fixture(name: string, existingRoot?: string, legacy = false) {
 		JSON.stringify({ name: "quarterdeck", version: identity.version }),
 	);
 	await writeFile(join(packageSlot, "dist/build-manifest.json"), JSON.stringify(identity));
-	const owner: DesktopInstallationOwner = { kind: "npm", packageSlot, packageRoot: packageSlot, prefix, identity };
+	const owner: DesktopInstallationOwner = {
+		kind: "npm",
+		packageSlot,
+		packageRoot: await realpath(packageSlot),
+		prefix,
+		identity,
+	};
 	const dependencies: DesktopInstallationDependencies = {
 		platform: "win32",
 		arch: process.arch,
@@ -140,6 +160,136 @@ describe.skipIf(process.platform !== "win32")("Windows desktop installation tran
 	afterAll(async () => {
 		if (root) await rm(root, { recursive: true, force: true });
 	});
+	it("reports only job PIDs on refusal and never treats a missing named job as drain", async () => {
+		const lock = join(root, "blockers.lock");
+		const finish = `${lock}.finish`;
+		const jobHost = `
+console.log(process.pid);
+setTimeout(() => process.exit(1), 20_000).unref();
+setInterval(() => {
+	if (require('node:fs').existsSync(${JSON.stringify(finish)})) process.exit(0);
+}, 25);`;
+		const launch = execute(native, ["--quarterdeck-test-exec", lock, process.execPath, "-e", jobHost], {
+			timeout: 25000,
+			windowsHide: true,
+		});
+		const done = launch.then(
+			() => undefined,
+			(error: unknown) => error,
+		);
+		const options = { timeout: 10000, maxBuffer: 4096, windowsHide: true };
+		let evidence: Buffer;
+		try {
+			const host = await new Promise<number>((accept, reject) => {
+				launch.child.stdout?.once("data", (chunk: Buffer) => accept(Number(chunk.toString().trim())));
+				launch.child.once("exit", (code) => reject(new Error(`Synthetic host exited before ready (${code}).`)));
+				launch.child.once("error", reject);
+			});
+			const marker = (await readdir(root)).find((name) => name.startsWith("blockers.lock.launch-"));
+			if (!marker) throw new Error("Synthetic launch did not publish a marker.");
+			evidence = await readFile(join(root, marker));
+			const launcher = launch.child.pid;
+			await expect(execute(native, ["--quarterdeck-acquire-mutation", lock], options)).rejects.toMatchObject({
+				code: 76,
+				stdout: expect.stringMatching(
+					new RegExp(
+						`^\\{"blockers":\\{"pids":\\[(?:${host},${launcher}|${launcher},${host})\\],"incomplete":false\\}\\}\\r?\\n$`,
+						"u",
+					),
+				),
+			});
+			await expect(acquireWindowsDesktopMutation(native, lock)).rejects.toMatchObject({
+				code: "installation_in_use",
+				message: expect.stringMatching(new RegExp(`PIDs[^:]+: (?:\\d+, )*${host}(?:,|\\.)`, "u")),
+			});
+		} finally {
+			await writeFile(finish, "");
+			expect(await done).toBeUndefined();
+		}
+		const missingJobLock = join(root, "missing-job.lock");
+		const markerPath = `${missingJobLock}.launch-{${randomUUID().toUpperCase()}}`;
+		await writeFile(markerPath, evidence);
+		await expect(execute(native, ["--quarterdeck-acquire-mutation", missingJobLock], options)).rejects.toMatchObject({
+			code: 74,
+			stdout: expect.stringMatching(/^\{"blockers":\{"pids":\[\],"incomplete":true\}\}\r?\n$/u),
+		});
+		expect(await readFile(markerPath)).toEqual(evidence);
+		await rm(markerPath);
+		await (await acquireWindowsDesktopMutation(native, missingJobLock))();
+		await (await acquireWindowsDesktopMutation(native, lock))();
+	}, 30000);
+
+	it.each(["exit", "stall"])(
+		"refuses publication and host execution on watcher startup %s",
+		async (fault) => {
+			const name = `watcher-${fault}.lock`;
+			const lock = join(root, name);
+			await expect(
+				execute(native, ["--quarterdeck-test-exec", lock, process.execPath, "-e", "console.log('HOST_RAN')"], {
+					windowsHide: true,
+					timeout: 12000,
+					// Reaching publication would exit 79, even if the host never ran.
+					env: { ...process.env, QUARTERDECK_TEST_WATCHER: fault, QUARTERDECK_TEST_LAUNCH_CRASH: "after" },
+				}),
+			).rejects.toMatchObject({ code: 73, stdout: "", stderr: expect.stringContaining("descendant custody") });
+			await vi.waitFor(async () =>
+				expect((await readdir(root)).filter((file) => file.startsWith(`${name}.`))).toEqual([]),
+			);
+			await (await acquireWindowsDesktopMutation(native, lock))();
+		},
+		20000,
+	);
+
+	it("does not pin the invoking worktree while the launcher, watcher and host are running", async () => {
+		const cwd = join(root, "task worktree");
+		await mkdir(cwd);
+		const lock = join(root, "worktree.lock");
+		const ready = `${lock}.ready`,
+			finish = `${lock}.finish`;
+		const host = `
+const fs = require('node:fs');
+fs.writeFileSync(${JSON.stringify(ready)}, process.cwd());
+setTimeout(() => process.exit(1), 20_000).unref();
+setInterval(() => { if (fs.existsSync(${JSON.stringify(finish)})) process.exit(0); }, 25);`;
+		const launch = execute(native, ["--quarterdeck-test-exec", lock, process.execPath, "-e", host], {
+			cwd,
+			windowsHide: true,
+			timeout: 25000,
+		});
+		const done = launch.then(
+			() => undefined,
+			(error: unknown) => error,
+		);
+		try {
+			await vi.waitFor(async () => expect(await readFile(ready, "utf8")).toBe(dirname(lock)), {
+				timeout: 10000,
+			});
+			await rename(cwd, `${cwd}-moved`);
+			expect(launch.child.exitCode).toBeNull();
+		} finally {
+			await writeFile(finish, "");
+			expect(await done).toBeUndefined();
+		}
+	}, 30000);
+
+	it.each(["before", "after"])("recovers a launcher crash %s publication without running the host", async (phase) => {
+		const lock = join(root, `publication-${phase}.lock`);
+		await expect(
+			execute(native, ["--quarterdeck-test-exec", lock, process.execPath, "-e", "console.log('HOST_RAN')"], {
+				windowsHide: true,
+				timeout: 10000,
+				env: { ...process.env, QUARTERDECK_TEST_LAUNCH_CRASH: phase },
+			}),
+		).rejects.toMatchObject({ code: 79, stdout: "" });
+		if (phase === "before") {
+			expect(
+				(await readdir(root)).filter((name) => name.startsWith(`publication-${phase}.lock.pending-launch-`)),
+			).toHaveLength(1);
+		}
+		await (await acquireWindowsDesktopMutation(native, lock))();
+		expect((await readdir(root)).filter((name) => name.startsWith(`publication-${phase}.lock.launch-`))).toEqual([]);
+	});
+
 	it.each([false, true])(
 		"verifies Windows release ZIP and resource provenance (corrupted=%s)",
 		async (corrupted) => {
@@ -284,6 +434,22 @@ describe.skipIf(process.platform !== "win32")("Windows desktop installation tran
 		} finally {
 			inspect.mockRestore();
 		}
+	}, 30000);
+	it("replaces an exact app with a read-only file without leaving cleanup pending", async () => {
+		const first = await fixture("read-only-backup");
+		const installed = await first.service.ensureDesktopInstallation({
+			version: first.identity.version,
+			from: first.source,
+		});
+		await chmod(join(installed.appPath, "host/resources/runtime/dist/cli.js"), 0o444);
+		const second = await fixture("unused", first.directory);
+		const replaced = await second.service.ensureDesktopInstallation({
+			version: second.identity.version,
+			from: second.source,
+		});
+		expect(replaced.installId).not.toBe(installed.installId);
+		expect(replaced.cleanupPending).toBe(false);
+		expect((await second.service.getDesktopInstallationStatus()).state).toBe("ready");
 	}, 30000);
 	it("rolls back a failed promotion and retains the previous exact pair", async () => {
 		const first = await fixture("rollback", undefined, true);

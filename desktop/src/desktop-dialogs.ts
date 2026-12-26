@@ -1,6 +1,6 @@
 import { type BrowserWindow, dialog, type MessageBoxOptions, type OpenDialogOptions } from "electron";
 import type { DesktopDraftSaveRequest } from "../../src/shared/desktop-bridge-contract.js";
-import type { DesktopQuitReason, DesktopQuitSummary } from "./quit-coordinator.js";
+import type { DesktopQuitSummary, DesktopSessionConfirmationReason } from "./quit-coordinator.js";
 
 export class DesktopDialogs {
 	constructor(
@@ -9,18 +9,11 @@ export class DesktopDialogs {
 		private readonly getMessageWindow: () => BrowserWindow | null = getWindow,
 	) {}
 
-	async confirmSessions(summary: DesktopQuitSummary, reason: DesktopQuitReason): Promise<boolean> {
+	async confirmSessions(summary: DesktopQuitSummary, reason: DesktopSessionConfirmationReason): Promise<boolean> {
 		if (this.synthetic) return true;
 		const response = await this.message({
 			type: "warning",
-			buttons: [
-				"Cancel",
-				reason === "restart"
-					? "Stop Sessions and Restart"
-					: reason === "update"
-						? "Stop Sessions and Update"
-						: "Stop Sessions and Quit",
-			],
+			buttons: ["Cancel", reason === "restart" ? "Stop Sessions and Restart" : "Stop Sessions and Update"],
 			defaultId: 0,
 			cancelId: 0,
 			message: "Stop app-owned sessions?",
@@ -39,7 +32,7 @@ export class DesktopDialogs {
 				cancelId: 0,
 				message: "Runtime cleanup is unconfirmed",
 				detail:
-					"Quarterdeck could not confirm a clean runtime shutdown. Some agents or background commands may still be running. Force Quit closes this app without confirming cleanup and preserves the unclean shutdown record; it does not authorize an update or restart. If reopening remains blocked, check that prior agents and background commands have stopped, then choose Recover sessions. Restart the Mac if you cannot confirm cleanup.",
+					"Quarterdeck could not confirm a clean runtime shutdown. Some agents or background commands may still be running. Force Quit closes this app without confirming cleanup and preserves the unclean shutdown record; it does not authorize an update or restart. If reopening remains blocked, check that prior agents and background commands have stopped, then choose Recover sessions. Restart your computer if you cannot confirm cleanup.",
 			})) === 1
 		);
 	}

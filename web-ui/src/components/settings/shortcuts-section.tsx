@@ -12,6 +12,7 @@ import {
 } from "@/components/shared/runtime-shortcut-icons";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
+import { FloatingInput, FloatingSelect } from "@/components/ui/floating-field";
 import { getNextShortcutLabel, PROJECT_SHORTCUT_LABEL_GUIDANCE } from "@/hooks/settings/shortcut-actions";
 import type { RuntimeProjectShortcut } from "@/runtime/types";
 import type { SettingsSectionProps } from "./settings-section-props";
@@ -43,17 +44,20 @@ function ShortcutIconPicker({
 
 	return (
 		<RadixPopover.Root open={open} onOpenChange={setOpen}>
-			<RadixPopover.Trigger asChild>
-				<button
-					type="button"
-					aria-label={`Shortcut icon: ${selectedOption.label}`}
-					disabled={disabled}
-					className="inline-flex items-center gap-1 h-9 px-2 rounded-md border border-border bg-surface-2 text-text-primary hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus disabled:opacity-40"
-				>
-					<ShortcutIconComponent icon={value} size={14} />
-					<ChevronDown size={12} />
-				</button>
-			</RadixPopover.Trigger>
+			<div className="kb-floating-field kb-floating-picker w-20">
+				<span className="kb-floating-label">Icon</span>
+				<RadixPopover.Trigger asChild>
+					<button
+						type="button"
+						aria-label={`Shortcut icon: ${selectedOption.label}`}
+						disabled={disabled}
+						className="inline-flex items-center justify-between gap-1 rounded-md border border-border bg-surface-2 text-text-primary hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus disabled:opacity-40"
+					>
+						<ShortcutIconComponent icon={value} size={14} />
+						<ChevronDown size={12} />
+					</button>
+				</RadixPopover.Trigger>
+			</div>
 			<RadixPopover.Portal>
 				<RadixPopover.Content
 					side="bottom"
@@ -90,9 +94,9 @@ function ShortcutIconPicker({
 	);
 }
 
-const controlClass =
-	"mt-1 h-9 w-full rounded-md border border-border bg-field px-2 text-sm font-normal text-text-primary kb-meta-placeholder focus:border-border-focus focus:outline-none disabled:opacity-40";
-const labelClass = "min-w-0 text-sm font-medium leading-5 text-text-primary";
+const classicControlClass =
+	"mt-1 h-9 w-full rounded-md border border-border bg-field px-2 text-sm font-ui text-text-primary kb-meta-placeholder focus:border-border-focus focus:outline-none disabled:opacity-40";
+const labelClass = "min-w-0 text-sm font-ui leading-5 text-text-primary";
 const defaultPreviewPort = 3000;
 
 function ShortcutPreviewFields({
@@ -117,58 +121,56 @@ function ShortcutPreviewFields({
 			</label>
 			{preview ? (
 				<div className="space-y-3 border-l border-border pl-3">
-					<div className="flex flex-wrap gap-3">
-						<label className={cn(labelClass, "w-full sm:w-40")}>
-							Port assignment
-							<select
-								value={preview.taskPort ? "allocate" : "fixed"}
-								disabled={disabled}
-								className={controlClass}
-								onChange={(event) => {
-									const taskPort = event.target.value === "allocate";
-									const portIsValid = runtimeProjectShortcutPreviewSchema.shape.port.safeParse(
-										preview.port,
-									).success;
-									onChange({
-										...preview,
-										port: taskPort && !portIsValid ? defaultPreviewPort : preview.port,
-										taskPort: taskPort || undefined,
-									});
-								}}
-							>
-								<option value="fixed">Fixed port</option>
-								<option value="allocate">Allocate a port</option>
-							</select>
-						</label>
+					<div className="flex flex-wrap items-end gap-3">
+						<FloatingSelect
+							label="Port assignment"
+							wrapperClassName="min-w-0 w-full sm:w-44"
+							value={preview.taskPort ? "allocate" : "fixed"}
+							disabled={disabled}
+							onChange={(event) => {
+								const taskPort = event.target.value === "allocate";
+								const portIsValid = runtimeProjectShortcutPreviewSchema.shape.port.safeParse(
+									preview.port,
+								).success;
+								onChange({
+									...preview,
+									port: taskPort && !portIsValid ? defaultPreviewPort : preview.port,
+									taskPort: taskPort || undefined,
+								});
+							}}
+						>
+							<option value="fixed">Fixed port</option>
+							<option value="allocate">Allocate a port</option>
+						</FloatingSelect>
 						{!preview.taskPort ? (
-							<label className={cn(labelClass, "w-24")}>
-								Port
-								<input
-									type="number"
-									min={1}
-									max={65535}
-									value={Number.isNaN(preview.port) ? "" : preview.port}
-									disabled={disabled}
-									className={controlClass}
-									onChange={(event) => onChange({ ...preview, port: event.target.valueAsNumber })}
-								/>
-							</label>
-						) : null}
-						<label className={cn(labelClass, "flex-1 basis-32")}>
-							Path (optional)
-							<input
-								value={preview.path ?? ""}
-								placeholder="/"
+							<FloatingInput
+								label="Port"
+								wrapperClassName="w-28"
+								classic={{ wrapperClassName: cn(labelClass, "w-24"), className: classicControlClass }}
+								type="number"
+								min={1}
+								max={65535}
+								value={Number.isNaN(preview.port) ? "" : preview.port}
 								disabled={disabled}
-								className={cn(controlClass, "font-mono")}
-								onChange={(event) => onChange({ ...preview, path: event.target.value || undefined })}
+								onChange={(event) => onChange({ ...preview, port: event.target.valueAsNumber })}
 							/>
-						</label>
+						) : null}
+						<FloatingInput
+							label="Path (optional)"
+							wrapperClassName="flex-1 basis-36"
+							classic={{
+								wrapperClassName: cn(labelClass, "flex-1 basis-32"),
+								className: cn(classicControlClass, "font-mono"),
+							}}
+							value={preview.path ?? ""}
+							placeholder="/"
+							disabled={disabled}
+							className="font-mono"
+							onChange={(event) => onChange({ ...preview, path: event.target.value || undefined })}
+						/>
 					</div>
 					<details className="max-w-prose text-sm leading-5 text-text-secondary [overflow-wrap:anywhere]">
-						<summary className="cursor-pointer font-medium text-text-primary">
-							What your app must implement
-						</summary>
+						<summary className="cursor-pointer font-ui text-text-primary">What your app must implement</summary>
 						<p className="mt-2 mb-0">
 							Listen on <code>127.0.0.1</code> at <code>QUARTERDECK_PREVIEW_PORT</code>. On that server, handle{" "}
 							<code>GET /.well-known/quarterdeck-preview?nonce=…</code>.
@@ -224,7 +226,7 @@ export function ShortcutsSection({ fields, setField, disabled }: SettingsSection
 	return (
 		<section aria-labelledby="settings-command-shortcuts-heading" className="space-y-4">
 			<div className="flex flex-wrap items-center justify-between gap-3">
-				<h3 id="settings-command-shortcuts-heading" className="kb-meta-text text-[13px] font-semibold m-0">
+				<h3 id="settings-command-shortcuts-heading" className="kb-meta-text text-[13px] font-ui m-0">
 					Shell command shortcuts
 				</h3>
 				<Button
@@ -262,6 +264,14 @@ export function ShortcutsSection({ fields, setField, disabled }: SettingsSection
 					allLabels.filter((_, i) => i !== index),
 				);
 				const labelErrorId = `${hintId}-error-${index}`;
+				const commandProps = {
+					name: `project-shortcut-command-${index}`,
+					disabled,
+					value: shortcut.command,
+					onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
+						updateShortcut(index, { command: event.target.value }),
+					placeholder: "e.g. npm run dev",
+				};
 				return (
 					<div
 						key={rowKey}
@@ -279,33 +289,33 @@ export function ShortcutsSection({ fields, setField, disabled }: SettingsSection
 								disabled={disabled}
 								onSelect={(icon) => updateShortcut(index, { icon })}
 							/>
-							<label className={cn(labelClass, "flex-1 basis-36")}>
-								Button label
-								<input
-									name={`project-shortcut-label-${index}`}
-									disabled={disabled}
-									value={shortcut.label}
-									aria-invalid={Boolean(labelError)}
-									aria-describedby={labelError ? `${hintId} ${labelErrorId}` : hintId}
-									onChange={(event) => updateShortcut(index, { label: event.target.value })}
-									className={controlClass}
-								/>
-							</label>
-							<label className={cn(labelClass, "w-24")}>
-								Kind
-								<select
-									value={shortcut.kind ?? "run"}
-									disabled={disabled}
-									className={controlClass}
-									onChange={(event) => {
-										const kind = runtimeProjectShortcutKindSchema.parse(event.target.value);
-										updateShortcut(index, { kind });
-									}}
-								>
-									<option value="run">Run</option>
-									<option value="test">Test</option>
-								</select>
-							</label>
+							<FloatingInput
+								label="Button label"
+								wrapperClassName="flex-1 basis-36"
+								classic={{
+									wrapperClassName: cn(labelClass, "flex-1 basis-36"),
+									className: classicControlClass,
+								}}
+								name={`project-shortcut-label-${index}`}
+								disabled={disabled}
+								value={shortcut.label}
+								aria-invalid={Boolean(labelError)}
+								aria-describedby={labelError ? `${hintId} ${labelErrorId}` : hintId}
+								onChange={(event) => updateShortcut(index, { label: event.target.value })}
+							/>
+							<FloatingSelect
+								label="Kind"
+								wrapperClassName="min-w-0 w-24"
+								value={shortcut.kind ?? "run"}
+								disabled={disabled}
+								onChange={(event) => {
+									const kind = runtimeProjectShortcutKindSchema.parse(event.target.value);
+									updateShortcut(index, { kind });
+								}}
+							>
+								<option value="run">Run</option>
+								<option value="test">Test</option>
+							</FloatingSelect>
 							<div className="ml-auto flex h-9 items-center gap-1">
 								{shortcuts.length > 1 ? (
 									<>
@@ -347,17 +357,16 @@ export function ShortcutsSection({ fields, setField, disabled }: SettingsSection
 								{labelError}
 							</p>
 						) : null}
-						<label className={cn(labelClass, "block")}>
-							Shell command
-							<input
-								name={`project-shortcut-command-${index}`}
-								disabled={disabled}
-								value={shortcut.command}
-								onChange={(event) => updateShortcut(index, { command: event.target.value })}
-								placeholder="e.g. npm run dev"
-								className={cn(controlClass, "kb-search-code font-mono")}
-							/>
-						</label>
+						<FloatingInput
+							classic={{
+								wrapperClassName: cn(labelClass, "block"),
+								className: cn(classicControlClass, "kb-search-code font-mono"),
+							}}
+							{...commandProps}
+							label="Shell command"
+							wrapperClassName="mt-5"
+							className="kb-search-code font-mono"
+						/>
 						<ShortcutPreviewFields
 							preview={shortcut.preview}
 							disabled={disabled}

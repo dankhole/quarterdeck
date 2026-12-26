@@ -8,6 +8,8 @@ import {
 } from "../terminal/managed-process-ownership.js";
 import { type OwnedProcessSnapshot, queryOwnedProcessSnapshot } from "./owned-process-snapshot.js";
 
+import { differentBoot } from "./runtime-boot-evidence.js";
+
 export interface PriorRuntimeProcessCustody {
 	claim: RuntimeOwnershipClaim;
 	released: boolean;
@@ -35,22 +37,6 @@ export class RuntimeRecoveryAdmissionError extends Error {
 		);
 		this.name = "RuntimeRecoveryAdmissionError";
 	}
-}
-
-export function bootIdentityKind(identity: string | null | undefined): string | null {
-	if (!identity) return null;
-	if (
-		/^(linux|darwin|windows):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(identity) &&
-		!identity.endsWith(":00000000-0000-0000-0000-000000000000")
-	) {
-		return identity.split(":")[0] ?? null;
-	}
-	return null;
-}
-
-export function differentBoot(prior: string | null | undefined, current: string | null): boolean {
-	const kind = bootIdentityKind(prior);
-	return kind !== null && kind === bootIdentityKind(current) && prior !== current;
 }
 
 /** History is validated by ownership admission and ordered from oldest to newest. */

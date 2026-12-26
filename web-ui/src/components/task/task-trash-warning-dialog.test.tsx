@@ -1,3 +1,4 @@
+import { resolveTaskCardColor } from "@runtime-contract";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
@@ -24,6 +25,7 @@ it("opens the compact warning and explains that uncommitted work is kept", async
 		expect(dialog.style.maxWidth).toContain("500px");
 		expect(dialog.querySelector(".lucide-triangle-alert")?.getAttribute("aria-hidden")).toBe("true");
 		expect(dialog.querySelector("h2")?.textContent).toBe("Trash task with uncommitted changes?");
+		expect(document.getElementById(dialog.getAttribute("aria-labelledby")!)?.getAttribute("aria-label")).toBeNull();
 		expect(dialog.querySelector("strong")?.textContent).toBe("Review search layout");
 		expect(dialog.textContent).toContain("has 2 uncommitted files");
 		expect(dialog.textContent).toContain(
@@ -32,6 +34,52 @@ it("opens the compact warning and explains that uncommitted work is kept", async
 		const confirm = [...dialog.querySelectorAll("button")].find((button) => button.textContent === "Move to Trash");
 		await act(async () => confirm?.click());
 		expect(onConfirm).toHaveBeenCalledOnce();
+	} finally {
+		await act(async () => root.unmount());
+		container.remove();
+		vi.unstubAllGlobals();
+	}
+});
+
+it("shows the actual project as a right-hand scoped badge without changing the action title", async () => {
+	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	const container = document.createElement("div");
+	document.body.append(container);
+	const root = createRoot(container);
+	const project = {
+		id: "unrelated-id",
+		name: "A very long project display name that should truncate in this narrow dialog",
+	};
+	try {
+		await act(async () =>
+			root.render(
+				<TaskTrashWarningDialog
+					open
+					warning={{
+						taskTitle: "Review search layout",
+						fileCount: 0,
+						worktreeInfo: null,
+						isNonIsolated: true,
+						project,
+					}}
+					onConfirm={vi.fn()}
+					onCancel={vi.fn()}
+				/>,
+			),
+		);
+		const dialog = document.querySelector<HTMLElement>('[role="alertdialog"]')!;
+		const header = dialog.querySelector(".rounded-t-xl")!;
+		const badge = header.querySelector<HTMLElement>(".kb-project-identity")!;
+		expect(header.querySelector("h2")?.textContent).toBe("Trash task?");
+		const accessibleTitle = document.getElementById(dialog.getAttribute("aria-labelledby")!)!;
+		expect(accessibleTitle.textContent).toBe("Trash task?");
+		expect(accessibleTitle.getAttribute("aria-label")).toBe(`Trash task? — ${project.name}`);
+		expect(header.lastElementChild).toBe(badge);
+		expect(badge.title).toBe(project.name);
+		expect(badge.querySelector("span")?.classList.contains("truncate")).toBe(true);
+		expect(badge.style.getPropertyValue("--project-identity-color")).toBe(resolveTaskCardColor(project.id));
+		expect(dialog.textContent).toContain("Review search layout");
+		expect(dialog.textContent).toContain("Restore the task to resume it.");
 	} finally {
 		await act(async () => root.unmount());
 		container.remove();

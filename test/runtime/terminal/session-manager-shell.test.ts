@@ -488,6 +488,11 @@ describe("TerminalSessionManager shell sessions", () => {
 		const manager = new TerminalSessionManager(new InMemorySessionSummaryStore());
 		const starting = manager.startShellSession({ taskId: "shell-1", cwd: "/tmp/project", binary: "/bin/sh" });
 		await spawned.promise;
+		// Reject an obsolete identity without cancelling the replacement that's still registering.
+		await expect(manager.stopTaskSessionAndWaitForExit("shell-1", 1, "obsolete")).resolves.toMatchObject({
+			didExit: false,
+			outcome: "failed",
+		});
 		const stopping = manager.stopTaskSessionAndWaitForExit("shell-1");
 		expect(spawnedSessions[0]?.stop).not.toHaveBeenCalled();
 		registration.resolve();

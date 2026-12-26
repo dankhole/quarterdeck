@@ -24,7 +24,7 @@ export function WorkTaskMetadata({
 	const suffix = closed > 0 ? (links.length === 1 ? " · Closed at source" : ` · ${closed} closed at source`) : "";
 	const url = workSourceRequiresHttps(first.source) ? safeWorkHttpsUrl(first.url) : first.url;
 	return (
-		<div className="kb-meta-text mt-2 flex min-w-0 flex-wrap items-baseline gap-x-3.5 gap-y-0.5 text-xs [&>div]:mt-0">
+		<div className="text-readable-gray mt-2 flex min-w-0 flex-wrap items-baseline gap-x-3.5 gap-y-0.5 text-xs [&>div]:mt-0">
 			{children}
 			{links.length === 1 && url ? (
 				<IntegrationExternalLink url={url} className="kb-task-link-key" label={`${label}${suffix}: ${first.title}`}>

@@ -43,7 +43,7 @@ export function TopBarScopeSection({
 			) : null}
 			{scopeType === "task" && taskTitle ? (
 				<span
-					className="min-w-0 truncate text-[13.5px] font-medium text-accent-hover"
+					className="min-w-0 truncate text-[13.5px] font-ui text-accent-hover"
 					data-window-no-drag
 					title={taskTitle}
 				>
@@ -52,7 +52,7 @@ export function TopBarScopeSection({
 			) : null}
 			{projectHint ? (
 				<span
-					className="max-w-48 min-w-0 shrink-[12] truncate rounded-md border border-border px-1.5 py-0.5 text-xs text-text-secondary"
+					className="max-w-48 min-w-0 shrink-[12] truncate rounded-md border border-border px-1.5 py-0.5 text-xs text-text-primary"
 					title={projectHint}
 				>
 					{projectHint}

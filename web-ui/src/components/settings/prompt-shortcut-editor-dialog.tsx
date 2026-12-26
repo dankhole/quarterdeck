@@ -14,8 +14,10 @@ import {
 	DialogFooter,
 	DialogHeader,
 } from "@/components/ui/dialog";
+import { FloatingInput, FloatingTextarea } from "@/components/ui/floating-field";
 import { useDesktopDraftProtection } from "@/hooks/app";
 import type { PromptShortcut } from "@/runtime/types";
+import { useClassicStyle } from "@/theme/classic-style";
 
 interface PromptShortcutEditorDialogProps {
 	open: boolean;
@@ -61,6 +63,7 @@ function PromptShortcutEditorSession({
 	onSave,
 	onCloseAutoFocus,
 }: PromptShortcutEditorDialogProps): React.ReactElement {
+	const classic = useClassicStyle();
 	const [initial] = useState(() => ({ shortcuts, hiddenDefaults: hiddenDefaultPromptShortcuts }));
 	const [editedShortcuts, setEditedShortcuts] = useState(initial.shortcuts);
 	const [hiddenDefaults, setHiddenDefaults] = useState(initial.hiddenDefaults);
@@ -195,6 +198,25 @@ function PromptShortcutEditorSession({
 										const isDuplicate = duplicateLabels.has(shortcut.label.trim().toLowerCase());
 										const isDefault = findDefault(shortcut.label) !== undefined;
 										const isUnmodified = isUnmodifiedDefault(shortcut);
+										const nameProps = {
+											name: `prompt-shortcut-label-${index}`,
+											disabled: isSaving,
+											value: shortcut.label,
+											onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
+												updateShortcut(index, "label", event.target.value),
+											"aria-label": `Prompt shortcut ${index + 1} name`,
+											maxLength: 30,
+										};
+										const promptProps = {
+											name: `prompt-shortcut-prompt-${index}`,
+											disabled: isSaving,
+											value: shortcut.prompt,
+											onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) =>
+												updateShortcut(index, "prompt", event.target.value),
+											"aria-label": `Prompt shortcut ${index + 1} text`,
+											placeholder: "Prompt text...",
+											rows: 5,
+										};
 										return (
 											<Draggable
 												key={index}
@@ -217,17 +239,22 @@ function PromptShortcutEditorSession({
 															<GripVertical size={14} />
 														</div>
 														<div className="flex flex-col gap-1">
-															<input
-																name={`prompt-shortcut-label-${index}`}
-																disabled={isSaving}
-																type="text"
-																value={shortcut.label}
-																onChange={(e) => updateShortcut(index, "label", e.target.value)}
-																aria-label={`Prompt shortcut ${index + 1} name`}
-																placeholder="Name"
-																maxLength={30}
-																className="h-8 w-40 max-w-full rounded-md border border-border bg-surface-2 px-2 text-[13px] text-text-primary placeholder:text-text-secondary focus:border-border-focus focus:outline-none"
-															/>
+															{classic ? (
+																<input
+																	{...nameProps}
+																	type="text"
+																	placeholder="Name"
+																	className="h-8 w-40 max-w-full rounded-md border border-border bg-surface-2 px-2 text-[13px] text-text-primary placeholder:text-text-secondary focus:border-border-focus focus:outline-none"
+																/>
+															) : (
+																<FloatingInput
+																	{...nameProps}
+																	type="text"
+																	label="Name"
+																	compact
+																	wrapperClassName="w-40 max-w-full"
+																/>
+															)}
 															{isDuplicate ? (
 																<span className="text-readable-status-red text-[11px]">
 																	Duplicate name
@@ -238,16 +265,19 @@ function PromptShortcutEditorSession({
 																<span className="text-status-blue text-[11px]">Modified</span>
 															) : null}
 														</div>
-														<textarea
-															name={`prompt-shortcut-prompt-${index}`}
-															disabled={isSaving}
-															value={shortcut.prompt}
-															onChange={(e) => updateShortcut(index, "prompt", e.target.value)}
-															aria-label={`Prompt shortcut ${index + 1} text`}
-															placeholder="Prompt text..."
-															rows={5}
-															className="min-w-0 flex-1 rounded-md border border-border bg-field kb-search-code font-mono px-2 py-1.5 text-[13px] text-text-primary kb-meta-placeholder resize-y focus:border-border-focus focus:outline-none"
-														/>
+														{classic ? (
+															<textarea
+																{...promptProps}
+																className="min-w-0 flex-1 rounded-md border border-border bg-field kb-search-code font-mono px-2 py-1.5 text-[13px] text-text-primary kb-meta-placeholder resize-y focus:border-border-focus focus:outline-none"
+															/>
+														) : (
+															<FloatingTextarea
+																{...promptProps}
+																label="Prompt text"
+																wrapperClassName="flex-1"
+																className="kb-search-code font-mono"
+															/>
+														)}
 														<div className="flex flex-col gap-1 shrink-0 mt-1">
 															<Button
 																variant="ghost"

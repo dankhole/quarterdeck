@@ -20,7 +20,7 @@ import {
 
 export type OpenCreatedTask = (target: { projectId: string; taskId: string; taskCreatedAt: number }) => void;
 type DialogProps = ComponentProps<typeof TaskCreateDialog>;
-type CreateMode = "save" | "start" | "open";
+type CreateMode = "start" | "open";
 interface WorkspaceDraft extends Pick<DialogProps, "codexOptions" | "piOptions" | "claudeOptions"> {
 	branchRef?: string;
 	useWorktree?: boolean;
@@ -103,13 +103,13 @@ export function useTaskCreationDestination(onOpenCreatedTask: OpenCreatedTask) {
 	else if (!destination) picker.status = "Loading project settings…";
 	else picker.error = error;
 
-	async function submit(mode: CreateMode, prompts: string[], keepOpen = false, split = false): Promise<string[]> {
-		if (!destination || !project || pending.current) return [];
+	async function submit(mode: CreateMode, keepOpen = false): Promise<string | null> {
+		if (!destination || !project || pending.current) return null;
 		const id = destination.projectId;
 		const scope = generation.current;
 		const input = {
 			projectId: id,
-			prompts,
+			prompt: editor.newTaskPrompt,
 			images: editor.newTaskImages,
 			agentId,
 			codexOptions: draft.codexOptions,
@@ -119,36 +119,47 @@ export function useTaskCreationDestination(onOpenCreatedTask: OpenCreatedTask) {
 			defaultBranchRef: folderOnly ? "" : defaultTaskBranchRef,
 			useWorktree,
 			branchName: draft.branchName ?? "",
-			createFeatureBranch: !split && useWorktree && !!draft.createFeatureBranch,
-			start: mode !== "save",
+			createFeatureBranch: useWorktree && !!draft.createFeatureBranch,
 		};
 		// An ambiguous delivery can only be retried with the original immutable intent.
 		// Upload IDs are per attachment; don't retain or serialize a second copy of image bytes.
 		const key = JSON.stringify({ ...input, images: input.images.map((image) => image.id) });
 		if (uncertain.current?.scope === scope && uncertain.current.key !== key) {
 			setError(
-				"The previous save is unconfirmed. Restore the original draft to retry, or close this dialog and check the destination board before creating a different task.",
+				"The previous Start is unconfirmed. Restore the original draft to retry, or close this dialog and check the destination board before creating a different task.",
 			);
-			return [];
+			return null;
 		}
 		pending.current = true;
 		setSubmitting(true);
 		setError(undefined);
+		let dismissedOnAcceptance = false;
+		const onAccepted = () => {
+			if (scope !== generation.current || dismissedOnAcceptance) return;
+			dismissedOnAcceptance = true;
+			editor.handleCancelCreateTask();
+		};
 		try {
 			let prepared = uncertain.current?.key === key ? uncertain.current.prepared : undefined;
 			if (!prepared) {
 				const flushed = await flushBoardCommands(id);
 				if (!flushed.ok) throw new Error(flushed.message ?? "Could not save pending changes.");
 				const state = await fetchProjectState(id);
-				if (scope !== generation.current) return [];
+				if (scope !== generation.current) return null;
 				if (!!state.git.folderOnly !== folderOnly)
 					throw new Error("The project type changed. Reopen New task to reload it.");
 				prepared = prepareBackgroundTaskCreation({ ...input, state });
 			}
 			uncertain.current = { key, prepared, scope };
-			const { taskIds, warning } = await submitBackgroundTaskCreation(prepared);
+			// Ordinary Start can release the dialog once the runtime owns the task.
+			// Keep the immutable submission until its result, including on ambiguity.
+			const submission =
+				mode === "start" && !keepOpen
+					? submitBackgroundTaskCreation(prepared, { onAccepted })
+					: submitBackgroundTaskCreation(prepared);
+			const { taskId, warning } = await submission;
 			uncertain.current = null;
-			const stillOpen = scope === generation.current;
+			const stillOpen = !dismissedOnAcceptance && scope === generation.current;
 			if (stillOpen) {
 				if (keepOpen)
 					setDraft({
@@ -159,32 +170,27 @@ export function useTaskCreationDestination(onOpenCreatedTask: OpenCreatedTask) {
 				else editor.handleCancelCreateTask();
 			}
 			if (warning) showAppToast({ intent: "warning", message: `${projectName(project)}: ${warning}` });
-			else if (stillOpen && mode === "open" && !keepOpen && prepared.kind === "start") {
-				const { taskId, createdAt } = prepared.command.task;
-				onOpenCreatedTask({ projectId: id, taskId, taskCreatedAt: createdAt });
+			else if (stillOpen && mode === "open" && !keepOpen) {
+				onOpenCreatedTask({ projectId: id, taskId, taskCreatedAt: prepared.command.task.createdAt });
 			} else {
-				const action =
-					mode === "save"
-						? `Saved ${taskIds.length === 1 ? "task" : `${taskIds.length} tasks`} to Review`
-						: "Started task";
-				showAppToast({ intent: "success", message: `${action} in ${projectName(project)}.` });
+				showAppToast({ intent: "success", message: `Started task in ${projectName(project)}.` });
 			}
-			return stillOpen ? taskIds : [];
+			return stillOpen || dismissedOnAcceptance ? taskId : null;
 		} catch (cause) {
 			if (uncertain.current?.key === key && !(cause instanceof BackgroundTaskCreationUnconfirmedError))
 				uncertain.current = null;
-			const message = cause instanceof Error ? cause.message : "Could not create the task. Try again.";
-			if (scope === generation.current) setError(message);
+			const message = cause instanceof Error ? cause.message : "Could not start the task. Try again.";
+			if (!dismissedOnAcceptance && scope === generation.current) setError(message);
 			else notifyError(`${projectName(project)}: ${message}`);
-			return [];
+			return null;
 		} finally {
 			pending.current = false;
 			setSubmitting(false);
 		}
 	}
 
-	const single = (mode: CreateMode) => async (options?: { keepDialogOpen?: boolean }) =>
-		(await submit(mode, [editor.newTaskPrompt], options?.keepDialogOpen))[0] ?? null;
+	const start = (mode: CreateMode) => (options?: { keepDialogOpen?: boolean }) =>
+		submit(mode, options?.keepDialogOpen);
 	return {
 		projectPicker: picker,
 		projectId,
@@ -198,10 +204,8 @@ export function useTaskCreationDestination(onOpenCreatedTask: OpenCreatedTask) {
 		onCodexOptionsChange: (codexOptions) => setDraft((previous) => ({ ...previous, codexOptions })),
 		onPiOptionsChange: (piOptions) => setDraft((previous) => ({ ...previous, piOptions })),
 		onClaudeOptionsChange: (claudeOptions) => setDraft((previous) => ({ ...previous, claudeOptions })),
-		onCreate: single("save"),
-		onCreateAndStart: single("start"),
-		onCreateStartAndOpen: single("open"),
-		onCreateMultiple: (prompts, options) => submit("save", prompts, options?.keepDialogOpen, true),
+		onCreateAndStart: start("start"),
+		onCreateStartAndOpen: start("open"),
 		folderOnly,
 		useWorktree,
 		currentBranch: git?.currentBranch ?? null,

@@ -8,7 +8,7 @@ import { useInterval } from "@/utils/react-use";
 function Section({ title, children }: { title: string; children: ReactNode }): ReactElement {
 	return (
 		<section className="rounded-md border border-border bg-surface-1 p-3">
-			<h3 className="mb-2 text-xs font-semibold text-text-primary">{title}</h3>
+			<h3 className="mb-2 text-xs font-ui text-text-primary">{title}</h3>
 			{children}
 		</section>
 	);
@@ -17,8 +17,8 @@ function Section({ title, children }: { title: string; children: ReactNode }): R
 function ValueRow({ label, value }: { label: string; value: ReactNode }): ReactElement {
 	return (
 		<div className="flex items-start justify-between gap-3 py-0.5 text-xs">
-			<span className="text-text-tertiary">{label}</span>
-			<span className="break-all text-right font-mono text-text-secondary">{value}</span>
+			<span className="text-muted-label">{label}</span>
+			<span className="break-all text-right font-mono text-text-primary">{value}</span>
 		</div>
 	);
 }
@@ -45,7 +45,7 @@ export function DiagnosticsHealth({ state }: { state: BrowserDiagnosticsState })
 						<ValueRow label="Rejected browser records" value={data.health.rejectedBrowserRecords} />
 					</>
 				) : (
-					<p className="text-xs text-text-tertiary">Refresh to collect a live recorder health snapshot.</p>
+					<p className="text-xs text-readable-gray">Refresh to collect a live recorder health snapshot.</p>
 				)}
 			</Section>
 			<Section title={`Doctor findings${data ? ` (${data.findings.length})` : ""}`}>
@@ -68,15 +68,15 @@ export function DiagnosticsHealth({ state }: { state: BrowserDiagnosticsState })
 									>
 										{finding.severity.toUpperCase()}
 									</span>
-									<span className="font-mono text-[10px] text-text-tertiary">{finding.code}</span>
+									<span className="font-mono text-[10px] text-readable-gray">{finding.code}</span>
 								</div>
-								<p className="mt-1 text-xs font-medium text-text-primary">{finding.summary}</p>
-								<p className="mt-1 text-xs text-text-secondary">{finding.explanation}</p>
+								<p className="mt-1 text-xs font-ui text-text-primary">{finding.summary}</p>
+								<p className="mt-1 text-xs text-readable-gray">{finding.explanation}</p>
 							</div>
 						))}
 					</div>
 				) : (
-					<p className="text-xs text-text-tertiary">
+					<p className="text-xs text-readable-gray">
 						{data ? "No current findings." : "Refresh to run the diagnostic checks."}
 					</p>
 				)}
@@ -96,14 +96,14 @@ export function DiagnosticsSystem({ state }: { state: BrowserDiagnosticsState })
 						<ValueRow label="Duration" value={`${Math.round(provider.durationMs)} ms`} />
 						{provider.error ? <p className="mt-2 text-xs text-readable-status-red">{provider.error}</p> : null}
 						{provider.data !== undefined ? (
-							<pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded bg-surface-0 p-2 text-[10px] text-text-secondary">
+							<pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded bg-surface-0 p-2 text-[10px] text-text-primary">
 								{JSON.stringify(provider.data, null, 2)}
 							</pre>
 						) : null}
 					</Section>
 				))
 			) : (
-				<div className="flex h-full items-center justify-center text-xs text-text-tertiary">
+				<div className="flex h-full items-center justify-center text-xs text-readable-gray">
 					Refresh to collect live subsystem snapshots.
 				</div>
 			)}
@@ -136,14 +136,14 @@ export function DiagnosticsCapture({
 	return (
 		<div className="flex flex-col gap-2 overflow-y-auto p-3">
 			<Section title="Always-on flight recorder">
-				<p className="text-xs leading-relaxed text-text-secondary">
+				<p className="text-xs leading-relaxed text-readable-gray">
 					Quarterdeck continuously retains a bounded, redacted diagnostic timeline and runtime snapshots. It does
 					not capture terminal text, task text, file contents, Git diffs, credentials, or historical pixels by
 					default.
 				</p>
 			</Section>
 			<Section title="Deep recording">
-				<p className="mb-3 text-xs leading-relaxed text-text-secondary">
+				<p className="mb-3 text-xs leading-relaxed text-readable-gray">
 					Temporarily admits higher-volume diagnostic events for a bounded two-minute window. This is independent
 					of console verbosity and automatically expires.
 				</p>
@@ -159,7 +159,7 @@ export function DiagnosticsCapture({
 				/>
 				<div className="mt-3">
 					{isAgentLabRecording ? (
-						<p className="text-xs text-text-tertiary">
+						<p className="text-xs text-readable-gray">
 							Rich capture ends automatically when the disposable lab stops.
 						</p>
 					) : recording.active ? (
@@ -186,7 +186,7 @@ export function DiagnosticsCapture({
 				</div>
 			</Section>
 			<Section title="Export bundle">
-				<p className="mb-3 text-xs leading-relaxed text-text-secondary">
+				<p className="mb-3 text-xs leading-relaxed text-readable-gray">
 					Writes an atomic, checksummed bundle containing the timeline, doctor findings, runtime health, and a
 					fresh metadata-only browser snapshot. The bundle remains local to this machine.
 				</p>

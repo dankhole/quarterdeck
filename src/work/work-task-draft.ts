@@ -329,15 +329,9 @@ export function buildWorkTaskDraft(
 		branch: !pr && !buildCommit && template?.branchPattern ? sanitizeWorkBranch(fill(template.branchPattern)) : null,
 		useWorktree: pr || buildCommit ? true : (template?.useWorktree ?? true),
 		agent: template?.agent ?? null,
-		startAgent:
-			!containsUntrustedContent &&
-			!buildCommit &&
-			!buildCommitMissing &&
-			(!pr || !!pinnedCommit) &&
-			(template?.startAgent ?? false),
 		openEditor:
 			containsUntrustedContent ||
-			(template?.openEditor ?? true) ||
+			template?.startDirectly !== true ||
 			!projectId ||
 			!!buildCommit ||
 			buildCommitMissing ||

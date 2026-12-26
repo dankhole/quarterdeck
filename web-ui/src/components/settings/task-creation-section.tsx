@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { FloatingTextarea } from "@/components/ui/floating-field";
 import type { SettingsSectionProps } from "./settings-section-props";
 
 export function TaskCreationSection({
@@ -22,7 +23,7 @@ export function TaskCreationSection({
 				aria-describedby={workspaceDescriptionId}
 				className="settings-group m-0 min-w-0 border-0 p-0"
 			>
-				<legend className="p-0 text-base font-semibold text-text-primary">Default task workspace</legend>
+				<legend className="p-0 text-base font-ui text-text-primary">Default task workspace</legend>
 				<p id={workspaceDescriptionId} className="mt-1 mb-4 text-sm leading-6 text-text-secondary">
 					{folderOnly ? (
 						<>New tasks in {projectName} always use this project’s folder. Existing tasks are unchanged.</>
@@ -35,7 +36,7 @@ export function TaskCreationSection({
 				</p>
 				{folderOnly ? (
 					<div className="rounded-md border border-border bg-surface-1 p-3">
-						<p className="m-0 text-sm font-medium text-text-primary">Shared project folder (fixed)</p>
+						<p className="m-0 text-sm font-ui text-text-primary">Shared project folder (fixed)</p>
 						<p className="mt-1 mb-0 text-sm leading-6 text-text-secondary">
 							This folder project does not support isolated Git worktrees. Its saved worktree preference is
 							unchanged.
@@ -57,7 +58,7 @@ export function TaskCreationSection({
 								className="mt-1 h-4 w-4 shrink-0 accent-accent focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-border-focus disabled:opacity-40"
 							/>
 							<span className="min-w-0">
-								<span id={`${id}-shared-label`} className="block text-sm font-medium text-text-primary">
+								<span id={`${id}-shared-label`} className="block text-sm font-ui text-text-primary">
 									Shared project checkout
 								</span>
 								<span id={sharedDescriptionId} className="mt-1 block text-sm leading-6 text-text-secondary">
@@ -78,7 +79,7 @@ export function TaskCreationSection({
 								className="mt-1 h-4 w-4 shrink-0 accent-accent focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-border-focus disabled:opacity-40"
 							/>
 							<span className="min-w-0">
-								<span id={`${id}-isolated-label`} className="block text-sm font-medium text-text-primary">
+								<span id={`${id}-isolated-label`} className="block text-sm font-ui text-text-primary">
 									Isolated worktree
 								</span>
 								<span id={isolatedDescriptionId} className="mt-1 block text-sm leading-6 text-text-secondary">
@@ -93,14 +94,15 @@ export function TaskCreationSection({
 						id={warningId}
 						className="mt-4 mb-0 rounded-md border border-status-orange/40 p-3 text-sm leading-6 text-text-secondary"
 					>
-						<strong className="font-medium text-text-primary">Shared workspace warning:</strong> Concurrent tasks
-						can overwrite each other’s changes or cause file conflicts when they use the same checkout or folder.
+						<strong className="font-emphasis text-text-primary">Shared workspace warning:</strong> Concurrent
+						tasks can overwrite each other’s changes or cause file conflicts when they use the same checkout or
+						folder.
 					</p>
 				) : null}
 			</fieldset>
 
 			<section aria-labelledby={`${id}-setup-heading`} className="settings-group">
-				<h3 id={`${id}-setup-heading`} className="mt-0 mb-1 kb-meta-text text-[13px] font-semibold">
+				<h3 id={`${id}-setup-heading`} className="mt-0 mb-1 kb-meta-text text-[13px] font-ui">
 					Worktree setup
 				</h3>
 				{folderOnly ? (
@@ -120,13 +122,8 @@ export function TaskCreationSection({
 						starts. Use it to install local dependencies. Leave blank to skip setup.
 					</p>
 				)}
-				<label
-					htmlFor="runtime-settings-worktree-setup"
-					className="mb-1 block text-sm font-medium text-text-primary"
-				>
-					Worktree setup script
-				</label>
-				<textarea
+				<FloatingTextarea
+					label="Worktree setup script"
 					id="runtime-settings-worktree-setup"
 					aria-describedby="runtime-settings-worktree-setup-description"
 					value={fields.worktreeSetupScript}
@@ -135,7 +132,12 @@ export function TaskCreationSection({
 					rows={4}
 					spellCheck={false}
 					placeholder="npm ci"
-					className="w-full rounded-md border border-border bg-field kb-search-code kb-meta-placeholder px-3 py-2 font-mono text-sm leading-6 text-text-primary focus:border-border-focus focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-border-focus disabled:opacity-40"
+					className="kb-search-code font-mono leading-6"
+					classic={{
+						wrapperClassName: "block text-sm font-emphasis text-text-primary",
+						className:
+							"mt-1 w-full rounded-md border border-border bg-field kb-search-code kb-meta-placeholder px-3 py-2 font-mono text-sm font-normal leading-6 text-text-primary focus:border-border-focus focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-border-focus disabled:opacity-40",
+					}}
 				/>
 				<details className="mt-3 text-sm leading-6 text-text-secondary">
 					<summary className="cursor-pointer text-text-primary">How worktree setup runs</summary>

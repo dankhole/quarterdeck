@@ -1,8 +1,8 @@
 import { FolderOpen } from "lucide-react";
 import { type FormEvent, type ReactElement, useEffect, useId, useState } from "react";
-
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogDescription, DialogFooter, DialogHeader } from "@/components/ui/dialog";
+import { FloatingInput } from "@/components/ui/floating-field";
 
 export function ManualProjectPathDialog({
 	open,
@@ -45,14 +45,12 @@ export function ManualProjectPathDialog({
 			<DialogHeader title="Add project by path" icon={<FolderOpen size={16} />} />
 			<form onSubmit={handleSubmit} className="contents">
 				<DialogBody className="space-y-3">
-					<DialogDescription className="text-[13px] text-text-secondary">
+					<DialogDescription className="text-[13px] text-readable-gray">
 						This Quarterdeck runtime cannot open a native folder picker. Enter the absolute path to the project
 						folder on the machine running Quarterdeck.
 					</DialogDescription>
-					<label htmlFor={inputId} className="block text-xs font-medium text-text-primary">
-						Project path
-					</label>
-					<input
+					<FloatingInput
+						label="Project path"
 						id={inputId}
 						type="text"
 						value={path}
@@ -61,7 +59,7 @@ export function ManualProjectPathDialog({
 						autoComplete="off"
 						autoFocus
 						disabled={isAdding}
-						className="h-9 w-full rounded-md border border-border bg-surface-2 px-3 font-mono text-[13px] text-text-primary placeholder:text-text-tertiary focus:border-border-focus focus:outline-none disabled:opacity-50"
+						className="font-mono"
 					/>
 				</DialogBody>
 				<DialogFooter>

@@ -170,23 +170,26 @@ function mainLossProof(
 	} as unknown as DesktopMainLossProof;
 }
 
-async function prepareRetirement() {
+async function prepareRetirement(appendLog?: (path: string, text: string) => Promise<void>) {
 	const fixture = await createFixture();
 	const main = markedMain(fixture);
 	const quit = vi.fn(async () => {
 		vi.mocked(listDesktopProcesses).mockResolvedValue([]);
 	});
 	const application = mockApplication(main.pid, quit);
+	const stdout = new EventEmitter();
+	const stderr = new EventEmitter();
+	Object.defineProperties(application.process(), { stdout: { value: stdout }, stderr: { value: stderr } });
 	const events = new EventEmitter();
 	Reflect.set(application, "once", events.once.bind(events));
 	vi.mocked(_electron.launch).mockResolvedValue(application);
 	vi.mocked(listDesktopProcesses).mockResolvedValue([main]);
-	const driver = new DesktopLabDriver(fixture, cleanupPollWait);
+	const driver = new DesktopLabDriver(fixture, cleanupPollWait, appendLog);
 	await driver.launch();
 	const proof = mainLossProof(fixture, main);
 	vi.mocked(listDesktopProcesses).mockResolvedValue([]);
 	events.emit("close");
-	return { driver, fixture, main, proof, application, quit };
+	return { driver, fixture, main, proof, application, quit, stdout, stderr };
 }
 
 async function removeFixture(fixture: DesktopLabFixture): Promise<void> {
@@ -1409,6 +1412,89 @@ describe("desktop main-loss retirement and admitted writer drain", () => {
 				windows: [],
 			});
 			await Promise.allSettled([inspection, stopping]);
+			await removeFixture(fixture);
+		}
+	});
+
+	it("coalesces a burst behind a slow append by filename and drains every admitted chunk in order", async () => {
+		const held = deferred<void>();
+		const appendLog = vi.fn(async (_path: string, _text: string) => held.promise);
+		const { fixture, driver, stdout, stderr } = await prepareRetirement(appendLog);
+		const lines = Array.from({ length: 635 }, (_, index) => `line ${index}\n`);
+		try {
+			stdout.emit("data", Buffer.from("first\n"));
+			await Promise.resolve();
+			expect(appendLog).toHaveBeenCalledOnce();
+			for (const line of lines) {
+				stdout.emit("data", Buffer.from(line));
+				stderr.emit("data", Buffer.from(`error ${line}`));
+			}
+			const stopping = driver.stop();
+			while (!Reflect.get(driver, "logsClosed")) await new Promise((resolve) => setImmediate(resolve));
+			stdout.emit("data", Buffer.from("late\n"));
+			expect(appendLog).toHaveBeenCalledOnce();
+			expect(fixture.manifest.status).toBe("stopping");
+			await access(fixture.config.tempRoot);
+			held.resolve();
+			await stopping;
+			const outPath = join(fixture.manifest.artifactDir, "electron.stdout.log");
+			const errPath = join(fixture.manifest.artifactDir, "electron.stderr.log");
+			expect(appendLog.mock.calls).toEqual([
+				[outPath, "first\n"],
+				[outPath, lines.join("")],
+				[errPath, lines.map((line) => `error ${line}`).join("")],
+			]);
+			expect(fixture.manifest.status).toBe("stopped");
+			await expect(access(fixture.config.tempRoot)).rejects.toThrow();
+		} finally {
+			held.resolve();
+			await driver.stop().catch(() => {});
+			await removeFixture(fixture);
+		}
+	});
+
+	it("bounds each log in UTF-8 bytes without splitting a character or admitting a later suffix", async () => {
+		const { fixture, driver, stdout, stderr } = await prepareRetirement();
+		try {
+			const prefix = "é".repeat(127_998);
+			stdout.emit("data", Buffer.from(prefix));
+			stdout.emit("data", Buffer.from("abcé"));
+			stdout.emit("data", Buffer.from("x"));
+			stderr.emit("data", Buffer.from("y".repeat(256_001)));
+			await driver.stop();
+			expect(await readFile(join(fixture.manifest.artifactDir, "electron.stdout.log"), "utf8")).toBe(`${prefix}abc`);
+			expect(await readFile(join(fixture.manifest.artifactDir, "electron.stderr.log"), "utf8")).toBe(
+				"y".repeat(256_000),
+			);
+		} finally {
+			await driver.stop().catch(() => {});
+			await removeFixture(fixture);
+		}
+	});
+
+	it("identifies an overdue log append and queued chunks without publishing success or log content", async () => {
+		const held = deferred<void>();
+		const { fixture, driver, stdout, stderr } = await prepareRetirement(() => held.promise);
+		vi.useFakeTimers({ toFake: ["setTimeout"] });
+		try {
+			stdout.emit("data", Buffer.from("private message"));
+			stderr.emit("data", Buffer.from("private detail"));
+			stderr.emit("data", Buffer.from("private detail"));
+			const failed = expect(driver.stop()).rejects.toThrow("capture drain was not confirmed");
+			while (!Reflect.get(driver, "logsClosed")) await new Promise((resolve) => setImmediate(resolve));
+			await vi.advanceTimersByTimeAsync(5_001);
+			await failed;
+			expect(fixture.manifest.failure).toContain("Pending captures=0, configPending=false");
+			expect(fixture.manifest.failure).toContain(
+				"activeLog=electron.stdout.log, queuedLogChunks=electron.stderr.log:2",
+			);
+			expect(fixture.manifest.failure).not.toContain("private");
+			expect(fixture.keepTemp).toBe(true);
+			await access(fixture.config.tempRoot);
+			expect(JSON.parse(await readFile(fixture.manifestPath, "utf8")).status).not.toBe("stopped");
+		} finally {
+			held.resolve();
+			vi.useRealTimers();
 			await removeFixture(fixture);
 		}
 	});

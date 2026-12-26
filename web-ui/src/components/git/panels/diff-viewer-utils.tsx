@@ -121,41 +121,6 @@ export function getSectionTopWithinScrollContainer(container: HTMLElement, secti
 	return container.scrollTop + sectionRect.top - (containerRect.top + container.clientTop);
 }
 
-export function getVisibleDiffGroupPaths({
-	container,
-	groupedByPath,
-	sectionElements,
-	overscanPx = 0,
-}: {
-	container: HTMLElement;
-	groupedByPath: readonly FileDiffGroup[];
-	sectionElements: Readonly<Record<string, HTMLElement | null>>;
-	overscanPx?: number;
-}): string[] {
-	const containerRect = container.getBoundingClientRect();
-	const viewportHeight = container.clientHeight || Math.max(0, containerRect.height);
-	if (viewportHeight <= 0) {
-		return [];
-	}
-
-	const visibleTop = containerRect.top - overscanPx;
-	const visibleBottom = containerRect.top + viewportHeight + overscanPx;
-	const visiblePaths: string[] = [];
-
-	for (const group of groupedByPath) {
-		const section = sectionElements[group.path];
-		if (!section) {
-			continue;
-		}
-		const sectionRect = section.getBoundingClientRect();
-		if (sectionRect.bottom >= visibleTop && sectionRect.top <= visibleBottom) {
-			visiblePaths.push(group.path);
-		}
-	}
-
-	return visiblePaths;
-}
-
 export interface DiffCommentCallbacks {
 	anchorLookup?: DiffAnchorLookup;
 	onAddComment: (
@@ -330,12 +295,10 @@ export function InlineComment({
 				</>
 			) : (
 				<div className="@container/comment mx-1.5 my-0.5 rounded-lg border border-border-bright bg-surface-1 text-[13px] leading-normal">
-					<div className="flex items-center gap-1 pl-2.5 pr-1.5 pt-1.5 text-xs text-text-secondary @[260px]/comment:gap-2">
-						<strong className="text-text-primary">You</strong>
+					<div className="flex items-center gap-1 pl-2.5 pr-1.5 pt-1.5 text-xs text-muted-label @[260px]/comment:gap-2">
+						<strong className="font-ui text-text-primary">You</strong>
 						<span className="hidden whitespace-nowrap @[260px]/comment:inline">on line {comment.lineNumber}</span>
-						<span className="rounded-sm border border-border-bright px-1.5 text-[11.5px] font-medium">
-							Unsent
-						</span>
+						<span className="rounded-sm border border-border-bright px-1.5 text-[11.5px] font-ui">Unsent</span>
 						<div className="flex-1" />
 						<button
 							type="button"

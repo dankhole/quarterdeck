@@ -55,7 +55,7 @@ if (mode === "transient") {
 			.catch(() => { swallowed += 1; });
 	}
 	handlers.get("agent_settled")({ aborted: false }, context).catch(() => { swallowed += 1; });
-	expectedRecords = 16; // metadata + start + 12 ends + pending + shutdown settlement
+	expectedRecords = 18; // metadata + start + 12 ends + pending + shutdown settlement + 2 background count changes
 }
 const shutdown = handlers.get("session_shutdown")({}, context);
 const idempotent = shutdown === handlers.get("session_shutdown")({}, context);

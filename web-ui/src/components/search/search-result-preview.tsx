@@ -12,6 +12,7 @@ export function SearchResultPreview({
 	projectId,
 	searchScope,
 	path,
+	defer = false,
 	line,
 	match,
 	previewSearch,
@@ -19,13 +20,15 @@ export function SearchResultPreview({
 	projectId: string | null;
 	searchScope: WorkdirSearchScope;
 	path: string | null;
+	defer?: boolean;
 	line?: number;
 	previewSearch?: SearchQuery;
 	match?: { lineText: string; range: TextMatchRange };
 }): ReactElement {
 	const [paneRef, { width }] = useMeasure<HTMLElement>();
 	const wrap = previewSearch !== undefined && width > 0 && width < 720;
-	const { content, isLoading, isError } = useSearchPreview(projectId, searchScope, path);
+	// The CSS-hidden preview has no measured width. Let layout decide eligibility at the shared pane.
+	const { content, isLoading, isError } = useSearchPreview(projectId, searchScope, width > 0 ? path : null, defer);
 	const lineText = match?.lineText;
 	const matchStart = match?.range.start;
 	const matchEnd = match?.range.end;
@@ -63,7 +66,7 @@ export function SearchResultPreview({
 					{path ?? "Preview"}
 					{line ? `:${line}` : ""}
 				</span>
-				<span className="shrink-0 rounded-sm border border-search-border px-1.5 py-px text-[11.5px] font-medium leading-4">
+				<span className="shrink-0 rounded-sm border border-search-border px-1.5 py-px text-[11.5px] font-ui leading-4">
 					Read-only
 				</span>
 			</div>

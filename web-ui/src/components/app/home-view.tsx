@@ -1,7 +1,7 @@
 import { CONFIG_DEFAULTS } from "@runtime-config-defaults";
 import type { WorkTaskLinksResponse } from "@runtime-contract";
 import { FolderOpen, FolderSearch, RefreshCw } from "lucide-react";
-import { type ReactElement, type ReactNode, useEffect, useMemo } from "react";
+import { type ReactElement, type ReactNode, useEffect } from "react";
 import { GitChangeCount } from "@/components/app/git-branch-status-control";
 import { GitBranchStatusControl } from "@/components/app/top-bar";
 import { QuarterdeckBoard } from "@/components/board";
@@ -34,6 +34,7 @@ interface HomeViewProps {
 	inlineTaskEditor: ReactNode | undefined;
 	handleOpenEditTask: (task: BoardCard, options?: { preserveDetailSelection?: boolean }) => void;
 	homeGitSummary: RuntimeGitSyncSummary | null;
+	activityBoard: ReactNode;
 	workSurface?: ReactNode;
 	workTaskLinks?: WorkTaskLinksResponse["links"] | null;
 }
@@ -47,6 +48,7 @@ export function HomeView({
 	inlineTaskEditor,
 	handleOpenEditTask,
 	homeGitSummary,
+	activityBoard,
 	workSurface,
 	workTaskLinks = null,
 }: HomeViewProps): ReactElement {
@@ -58,18 +60,7 @@ export function HomeView({
 	const { boardProjectId, projectPath, projectGit } = useProjectSyncContext();
 	const hasRetainedBoard = boardProjectId === projectNavigation.currentProjectId;
 	const projectRuntime = useProjectRuntimeContext();
-	const { board, sessions, upsertSession, selectedTaskId, replyDrafts, sendTaskSessionInput } = useBoardContext();
-	const replyScope = useMemo(
-		() =>
-			projectNavigation.currentProjectId
-				? {
-						projectId: projectNavigation.currentProjectId,
-						drafts: replyDrafts,
-						sendInput: sendTaskSessionInput,
-					}
-				: undefined,
-		[projectNavigation.currentProjectId, replyDrafts, sendTaskSessionInput],
-	);
+	const { board, sessions, upsertSession, selectedTaskId } = useBoardContext();
 	const git = useGitContext();
 	const navigation = useSurfaceNavigationContext();
 	const terminal = useTerminalContext();
@@ -84,6 +75,7 @@ export function HomeView({
 	}, [git.homeFileBrowserData.searchScope, navigation.setActiveFileSearchScope]);
 
 	const isWorkView = !!workSurface && navigation.mainView === "work";
+	const isActivityBoard = navigation.mainView === "board" && navigation.sidebar === "all_tasks";
 
 	return (
 		<div className="flex flex-col flex-1 min-w-0 overflow-hidden">
@@ -94,7 +86,7 @@ export function HomeView({
 			<div className="flex flex-1 flex-col min-h-0 min-w-0 overflow-hidden">
 				{isWorkView ? (
 					workSurface
-				) : shouldShowProjectLoadingState && !isProjectUnavailable ? (
+				) : shouldShowProjectLoadingState && !isProjectUnavailable && !isActivityBoard ? (
 					<div className="flex flex-1 min-h-0 items-center justify-center bg-surface-0">
 						<Spinner size={30} />
 					</div>
@@ -102,8 +94,8 @@ export function HomeView({
 					<div className="flex flex-1 min-h-0 items-center justify-center bg-surface-0 p-6">
 						<div className="flex flex-col items-center justify-center gap-3 text-text-tertiary">
 							<FolderOpen size={48} strokeWidth={1} />
-							<h3 className="text-sm font-semibold text-text-primary">No projects yet</h3>
-							<p className="text-[13px] text-text-secondary">Add a git repository to start using Quarterdeck.</p>
+							<h3 className="text-sm font-ui text-text-primary">No projects yet</h3>
+							<p className="text-[13px] text-readable-gray">Add a git repository to start using Quarterdeck.</p>
 							<Button
 								variant="primary"
 								onClick={() => {
@@ -122,12 +114,12 @@ export function HomeView({
 								className="flex flex-wrap items-center justify-between gap-3 border-b border-status-orange/30 bg-status-orange/10 px-5 py-4"
 							>
 								<div className="min-w-0">
-									<h2 className="text-sm font-semibold text-text-primary">Folder unavailable</h2>
-									<p className="mt-1 text-sm text-text-secondary">
+									<h2 className="text-sm font-ui text-text-primary">Folder unavailable</h2>
+									<p className="mt-1 text-sm text-readable-gray">
 										Your saved tasks and session history are preserved. Locate the folder to continue working.
 									</p>
 									{projectPath ? (
-										<p className="mt-1 break-all font-mono text-xs text-text-tertiary">{projectPath}</p>
+										<p className="mt-1 break-all font-mono text-xs text-readable-gray">{projectPath}</p>
 									) : null}
 								</div>
 								<div className="flex shrink-0 items-center gap-2">
@@ -156,7 +148,9 @@ export function HomeView({
 							</section>
 						) : null}
 						<div className="flex flex-1 min-h-0 min-w-0">
-							{!isProjectUnavailable && navigation.mainView === "git" ? (
+							{isActivityBoard ? (
+								activityBoard
+							) : !isProjectUnavailable && navigation.mainView === "git" ? (
 								<GitView
 									groupBranchesByFolder={projectRuntime.runtimeProjectConfig?.groupBranchesByFolder ?? false}
 									codeNavigationConfig={projectRuntime.runtimeProjectConfig}
@@ -332,7 +326,6 @@ export function HomeView({
 									<QuarterdeckBoard
 										key={projectNavigation.currentProjectId}
 										readOnly={isProjectUnavailable}
-										replyScope={replyScope}
 										data={board}
 										taskSessions={sessions}
 										onCardSelect={onSelectTask}

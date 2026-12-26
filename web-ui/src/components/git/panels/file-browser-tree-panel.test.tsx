@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { FileTreeDirectoryPages } from "@/hooks/git/file-tree-pages";
 import { useFileBrowserData } from "@/hooks/git/use-file-browser-data";
-import type { RuntimeListFilesRequest } from "@/runtime/types";
+import type { RuntimeListFilesRequest, RuntimeListFilesResponse } from "@/runtime/types";
 import { fileTreePage } from "@/test-utils/file-tree";
 import { FileBrowserTreePanel } from "./file-browser-tree-panel";
 
@@ -126,6 +126,44 @@ describe("FileBrowserTreePanel", () => {
 		await act(async () => button("Retry root").click());
 		expect(load).toHaveBeenLastCalledWith("", false);
 	});
+	it("acts on Load more during polling and coalesces repeated activations", async () => {
+		vi.useFakeTimers();
+		let finishPoll!: (page: RuntimeListFilesResponse) => void;
+		query
+			.mockResolvedValueOnce(fileTreePage({ files: ["old.ts"], nextCursor: "old2" }))
+			.mockReturnValueOnce(
+				new Promise<RuntimeListFilesResponse>((resolve) => {
+					finishPoll = resolve;
+				}),
+			)
+			.mockResolvedValueOnce(fileTreePage({ snapshotId: "new", files: ["more.ts"], nextCursor: "new3" }));
+		await act(async () =>
+			root.render(
+				<TooltipProvider>
+					<Harness />
+				</TooltipProvider>,
+			),
+		);
+		await act(async () => vi.advanceTimersByTimeAsync(5_000));
+		const more = button("Load more root");
+		expect(more.getAttribute("aria-disabled")).toBe("false");
+		more.focus();
+		await act(async () => {
+			more.click();
+			more.click();
+		});
+		expect(more.getAttribute("aria-disabled")).toBe("true");
+		expect(query).toHaveBeenCalledTimes(2);
+		await act(async () => finishPoll(fileTreePage({ snapshotId: "new", files: ["fresh.ts"], nextCursor: "new2" })));
+		expect(query).toHaveBeenCalledTimes(3);
+		expect(query.mock.lastCall?.[0]).toMatchObject({ directory: "", cursor: "new2" });
+		expect(container.textContent).toContain("more.ts");
+		expect(container.textContent).not.toContain("old.ts");
+		expect(button("Load more root")).toBe(more);
+		expect(document.activeElement).toBe(more);
+		expect(more.getAttribute("aria-disabled")).toBe("false");
+	});
+
 	it("filters loaded paths without fetching and expand-loaded never recursively floods new directories", async () => {
 		vi.useFakeTimers();
 		query.mockImplementation(async ({ directory = "" }: RuntimeListFilesRequest) =>

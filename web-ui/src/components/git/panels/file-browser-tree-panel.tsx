@@ -44,6 +44,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
 import { AlertDialogDescription, Dialog, DialogBody, DialogFooter, DialogHeader } from "@/components/ui/dialog";
+import { FloatingInput } from "@/components/ui/floating-field";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { FileTreeDirectoryPages } from "@/hooks/git/file-tree-pages";
 import type {
@@ -415,21 +416,17 @@ export function FileBrowserTreePanel({
 				/>
 				<form onSubmit={(event) => void handleEntryFormSubmit(event)}>
 					<DialogBody className="flex flex-col gap-2">
-						<label className="flex flex-col gap-1 text-xs text-text-secondary">
-							Path
-							<input
-								name="workdir-entry-path"
-								value={entryFormDialog?.value ?? ""}
-								onChange={(event) =>
-									setEntryFormDialog((current) =>
-										current ? { ...current, value: event.target.value } : current,
-									)
-								}
-								disabled={isMutatingEntry}
-								autoFocus
-								className="rounded-md border border-border bg-surface-2 px-2 py-1.5 font-mono text-sm text-text-primary outline-none focus:border-border-focus"
-							/>
-						</label>
+						<FloatingInput
+							label="Path"
+							name="workdir-entry-path"
+							value={entryFormDialog?.value ?? ""}
+							onChange={(event) =>
+								setEntryFormDialog((current) => (current ? { ...current, value: event.target.value } : current))
+							}
+							disabled={isMutatingEntry}
+							autoFocus
+							className="font-mono"
+						/>
 					</DialogBody>
 					<DialogFooter>
 						<Button
@@ -548,7 +545,7 @@ export function FileBrowserTreePanel({
 			<div ref={scrollContainerRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-1.5 pt-1.5 pb-2">
 				{showNoMatches ? (
 					<div className="flex flex-col items-start gap-2 px-2 py-3">
-						<p role="status" className="text-sm text-text-secondary">
+						<p role="status" className="text-sm text-readable-gray">
 							No matching loaded files
 						</p>
 						{onFindInProject ? (
@@ -566,7 +563,7 @@ export function FileBrowserTreePanel({
 					<div className="kb-empty-state-center">
 						<div className="flex flex-col items-center justify-center gap-3 py-12 text-text-secondary">
 							<FolderOpen size={40} aria-hidden />
-							<span className="text-sm">No files</span>
+							<span className="text-sm text-readable-gray">No files</span>
 						</div>
 					</div>
 				) : null}
@@ -577,10 +574,11 @@ export function FileBrowserTreePanel({
 							if (item.kind === "status") {
 								const page = directoryPages[item.directory];
 								const name = item.directory || "root";
+								const isLoadingVisible = Boolean(page?.loading && page.loadingVisible);
 								return (
 									<div
 										key={`status:${item.directory}`}
-										className="absolute top-0 left-0 w-full flex items-center gap-2 text-xs text-text-secondary"
+										className="absolute top-0 left-0 w-full flex items-center gap-2 text-xs text-readable-gray"
 										style={{
 											height: ROW_HEIGHT,
 											transform: `translateY(${virtualItem.start}px)`,
@@ -604,17 +602,21 @@ export function FileBrowserTreePanel({
 													{page.loading ? "Retrying…" : "Retry"}
 												</button>
 											</>
-										) : !page || (page.loading && (!page.data || page.loadingVisible)) ? (
-											<span role="status">Loading {name}…</span>
-										) : page.data?.nextCursor ? (
+										) : page?.data?.nextCursor ? (
 											<button
 												type="button"
-												className="text-accent"
-												onClick={() => void onLoadDirectory(item.directory, true)}
+												className="text-accent aria-disabled:text-text-secondary"
+												onClick={() => {
+													if (!isLoadingVisible) void onLoadDirectory(item.directory, true);
+												}}
 												aria-label={`Load more ${name}`}
+												aria-disabled={isLoadingVisible}
+												aria-busy={isLoadingVisible}
 											>
-												Load more
+												{isLoadingVisible ? "Loading…" : "Load more"}
 											</button>
+										) : !page || (page.loading && (!page.data || isLoadingVisible)) ? (
+											<span role="status">Loading {name}…</span>
 										) : (
 											<span className="truncate">
 												Hidden entries ({page.data?.hiddenCount} in loaded pages)

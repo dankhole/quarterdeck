@@ -68,7 +68,7 @@ describe("New task destination", () => {
 			createTestRuntimeConfigResponse({ defaultUseWorktree: true, defaultBaseRef: "trunk" }),
 		);
 		f.flush.mockResolvedValue({ ok: true });
-		submit.mockResolvedValue({ taskIds: ["saved"] });
+		submit.mockImplementation(async (prepared) => ({ taskId: prepared.command.task.taskId }));
 		root = createRoot(document.createElement("div"));
 		await render();
 	});
@@ -78,7 +78,7 @@ describe("New task destination", () => {
 	});
 
 	it("does not override current-board creation, and drops stale project loads without moving the draft", async () => {
-		expect(props.onCreate).toBeUndefined();
+		expect(props.onCreateAndStart).toBeUndefined();
 		expect(f.read).not.toHaveBeenCalled();
 		let finish!: (next: ReturnType<typeof state>) => void;
 		f.read.mockReturnValueOnce(
@@ -98,13 +98,13 @@ describe("New task destination", () => {
 			submissionDisabled: false,
 		});
 		await act(async () => {
-			await props.onCreate!({ keepDialogOpen: true });
+			await props.onCreateAndStart!({ keepDialogOpen: true });
 		});
 		expect(submit).toHaveBeenCalledWith(
 			expect.objectContaining({
 				projectId: "folder",
-				envelope: expect.objectContaining({
-					commands: [expect.objectContaining({ useWorktree: false, prompt: "Write checks" })],
+				command: expect.objectContaining({
+					task: expect.objectContaining({ useWorktree: false, prompt: "Write checks" }),
 				}),
 			}),
 		);
@@ -112,7 +112,7 @@ describe("New task destination", () => {
 		expect(f.editor.handleCancelCreateTask).not.toHaveBeenCalled();
 		expect(props.projectId).toBe("folder");
 		await select("here");
-		expect(props.onCreate).toBeUndefined();
+		expect(props.onCreateAndStart).toBeUndefined();
 	});
 
 	it.each([false, true])("starts on the chosen project, navigating only on explicit open (%s)", async (open) => {
@@ -123,7 +123,6 @@ describe("New task destination", () => {
 		});
 		expect(f.flush).toHaveBeenCalledExactlyOnceWith("there");
 		const prepared = submit.mock.calls[0]![0];
-		if (prepared.kind !== "start") throw new Error("Expected Start");
 		expect(prepared.projectId).toBe("there");
 		expect(prepared.command.task).toMatchObject({ baseRef: "trunk", useWorktree: true });
 		if (open)
@@ -136,23 +135,148 @@ describe("New task destination", () => {
 		expect(f.editor.handleCancelCreateTask).toHaveBeenCalledOnce();
 	});
 
+	it.each(["success", "unconfirmed"] as const)(
+		"dismisses ordinary Start on acceptance and reports its %s outcome outside the dialog",
+		async (outcome) => {
+			await select("there");
+			let accept!: () => void;
+			let finish!: () => void;
+			submit.mockImplementationOnce((_prepared, options) => {
+				if (!options?.onAccepted) throw new Error("Expected an acceptance callback.");
+				accept = options.onAccepted;
+				return new Promise((resolve, reject) => {
+					finish = () =>
+						outcome === "success"
+							? resolve({ taskId: "created" })
+							: reject(new importService.BackgroundTaskCreationUnconfirmedError("Not confirmed"));
+				});
+			});
+			let result!: ReturnType<NonNullable<typeof props.onCreateAndStart>>;
+			await act(async () => {
+				result = props.onCreateAndStart!();
+			});
+			expect(props.submitting).toBe(true);
+			expect(f.editor.handleCancelCreateTask).not.toHaveBeenCalled();
+			act(() => {
+				accept();
+				accept();
+			});
+			expect(f.editor.handleCancelCreateTask).toHaveBeenCalledTimes(1);
+			expect(f.toast).not.toHaveBeenCalled();
+			await act(async () => {
+				finish();
+				await result;
+			});
+			expect(f.editor.handleCancelCreateTask).toHaveBeenCalledTimes(1);
+			expect(f.openTask).not.toHaveBeenCalled();
+			if (outcome === "success") {
+				expect(f.toast).toHaveBeenCalledWith(expect.objectContaining({ message: "Started task in There." }));
+			} else {
+				expect(props.projectPicker?.error).toBeUndefined();
+				expect(f.failure).toHaveBeenCalledWith("There: Not confirmed");
+				f.editor.isInlineTaskCreateOpen = false;
+				await render();
+				f.editor.isInlineTaskCreateOpen = true;
+				await render();
+				await select("there");
+				await act(async () => {
+					await props.onCreateAndStart!();
+				});
+				expect(submit.mock.calls[1]![0]).toBe(submit.mock.calls[0]![0]);
+			}
+		},
+	);
+
+	it.each(["open", "create more"] as const)("does not dismiss %s on an in-flight Start", async (mode) => {
+		await select("there");
+		let finish!: () => void;
+		submit.mockImplementationOnce(
+			() =>
+				new Promise((resolve) => {
+					finish = () => resolve({ taskId: "created" });
+				}),
+		);
+		let result!: ReturnType<NonNullable<typeof props.onCreateAndStart>>;
+		await act(async () => {
+			result = mode === "open" ? props.onCreateStartAndOpen!() : props.onCreateAndStart!({ keepDialogOpen: true });
+		});
+		expect(submit.mock.calls[0]).toHaveLength(1);
+		expect(f.editor.handleCancelCreateTask).not.toHaveBeenCalled();
+		expect(f.openTask).not.toHaveBeenCalled();
+		await act(async () => {
+			finish();
+			await result;
+		});
+		expect(f.editor.handleCancelCreateTask).toHaveBeenCalledTimes(mode === "open" ? 1 : 0);
+		expect(f.openTask).toHaveBeenCalledTimes(mode === "open" ? 1 : 0);
+	});
+
+	it("does not dismiss a newer modal when an earlier Start is accepted late", async () => {
+		await select("there");
+		let accept!: () => void;
+		let finish!: () => void;
+		submit.mockImplementationOnce((_prepared, options) => {
+			if (!options?.onAccepted) throw new Error("Expected an acceptance callback.");
+			accept = options.onAccepted;
+			return new Promise((resolve) => {
+				finish = () => resolve({ taskId: "created", warning: "Task was created, but Start failed." });
+			});
+		});
+		let result!: ReturnType<NonNullable<typeof props.onCreateAndStart>>;
+		await act(async () => {
+			result = props.onCreateAndStart!();
+		});
+		f.editor.isInlineTaskCreateOpen = false;
+		await render();
+		f.editor.isInlineTaskCreateOpen = true;
+		await render();
+		act(accept);
+		expect(f.editor.handleCancelCreateTask).not.toHaveBeenCalled();
+		await act(async () => {
+			finish();
+			await result;
+		});
+		expect(f.editor.handleCancelCreateTask).not.toHaveBeenCalled();
+		expect(f.toast).toHaveBeenCalledWith({
+			intent: "warning",
+			message: "There: Task was created, but Start failed.",
+		});
+	});
+
 	it("blocks duplicate submits and retries only the same failed intent", async () => {
 		await select("there");
 		submit.mockRejectedValueOnce(new importService.BackgroundTaskCreationUnconfirmedError("Not confirmed"));
 		await act(async () => {
-			await Promise.all([props.onCreate!(), props.onCreate!()]);
+			await Promise.all([props.onCreateAndStart!(), props.onCreateAndStart!()]);
 		});
 		expect(submit).toHaveBeenCalledOnce();
 		expect(props.projectPicker?.error).toBe("Not confirmed");
 		expect(f.editor.handleCancelCreateTask).not.toHaveBeenCalled();
+		f.editor.newTaskPrompt = "A different prompt";
+		await render();
 		await act(async () => {
 			await props.onCreateAndStart!();
 		});
 		expect(submit).toHaveBeenCalledOnce();
+		expect(props.projectPicker?.error).toContain("The previous Start is unconfirmed");
+		f.editor.newTaskPrompt = "Write checks";
+		await render();
 		await act(async () => {
-			await props.onCreate!();
+			await props.onCreateStartAndOpen!();
 		});
 		expect(submit.mock.calls[1]![0]).toBe(submit.mock.calls[0]![0]);
+	});
+
+	it("reports recovery in Review without opening a failed Start and open", async () => {
+		await select("there");
+		const warning = "Task was created, but Start failed. Open the task in Review and use Start to try again.";
+		submit.mockImplementationOnce(async (prepared) => ({ taskId: prepared.command.task.taskId, warning }));
+		await act(async () => {
+			await props.onCreateStartAndOpen!();
+		});
+		expect(f.editor.handleCancelCreateTask).toHaveBeenCalledOnce();
+		expect(f.openTask).not.toHaveBeenCalled();
+		expect(f.toast).toHaveBeenCalledExactlyOnceWith({ intent: "warning", message: `There: ${warning}` });
 	});
 
 	it("scopes model choices to the destination instead of carrying an override across catalogs", async () => {
@@ -166,7 +290,6 @@ describe("New task destination", () => {
 			await props.onCreateAndStart!();
 		});
 		const submitted = submit.mock.calls[0]![0];
-		if (submitted.kind !== "start") throw new Error("Expected Start");
 		expect(submitted.command.task.codexOptions).toBeUndefined();
 		expect(f.editor.newTaskCodexOptions.model).toBe("original-only");
 	});
@@ -182,7 +305,7 @@ describe("New task destination", () => {
 						finish = () =>
 							failed
 								? reject(new importService.BackgroundTaskCreationUnconfirmedError("Unconfirmed"))
-								: resolve({ taskIds: ["saved"] });
+								: resolve({ taskId: "created" });
 					}),
 			);
 			let result!: ReturnType<NonNullable<typeof props.onCreateStartAndOpen>>;
@@ -217,13 +340,13 @@ describe("New task destination", () => {
 		expect(props.projectPicker?.error).toBeTruthy();
 		expect(props.submissionDisabled).toBe(true);
 		await act(async () => {
-			await props.onCreate!();
+			await props.onCreateAndStart!();
 		});
 		expect(submit).not.toHaveBeenCalled();
 		f.editor.isInlineTaskCreateOpen = false;
 		await render();
 		f.editor.isInlineTaskCreateOpen = true;
 		await render();
-		expect(props.onCreate).toBeUndefined();
+		expect(props.onCreateAndStart).toBeUndefined();
 	});
 });

@@ -68,7 +68,7 @@ function ConflictDetailPane({
 	if (selectedPath === null) {
 		return (
 			<div className="flex flex-col flex-1 min-w-0 items-center justify-center">
-				<span className="text-[13px] text-text-secondary">Select a file to view conflict details</span>
+				<span className="text-[13px] text-readable-gray">Select a file to view conflict details</span>
 			</div>
 		);
 	}
@@ -78,8 +78,8 @@ function ConflictDetailPane({
 		return (
 			<div className="flex flex-col flex-1 min-w-0 items-center justify-center gap-2">
 				<CheckCircle size={28} className="text-status-green" />
-				<span className="text-[13px] text-text-primary font-medium">File resolved</span>
-				<span className="text-[12px] text-text-secondary">{getBasename(selectedPath)}</span>
+				<span className="text-[13px] text-text-primary font-ui">File resolved</span>
+				<span className="text-[12px] text-text-primary">{getBasename(selectedPath)}</span>
 			</div>
 		);
 	}
@@ -93,8 +93,8 @@ function ConflictDetailPane({
 			<div className="flex flex-col flex-1 min-w-0 min-h-0">
 				{/* Header */}
 				<div className="flex items-center gap-2 px-3 py-1.5 border-b border-border bg-chrome shrink-0">
-					<span className="text-[12px] text-text-secondary font-medium">Auto-merged changes</span>
-					<span className="text-[11px] text-text-secondary">{selectedPath}</span>
+					<span className="text-[12px] text-text-primary font-ui">Auto-merged changes</span>
+					<span className="text-[11px] text-readable-gray">{selectedPath}</span>
 				</div>
 				{/* Diff */}
 				<div className="flex-1 min-h-0 overflow-auto">
@@ -137,10 +137,10 @@ function ConflictDetailPane({
 				{isLoading ? (
 					<>
 						<Spinner size={20} />
-						<span className="text-[13px] text-text-secondary">Loading conflict data...</span>
+						<span className="text-[13px] text-readable-gray">Loading conflict data...</span>
 					</>
 				) : (
-					<span className="text-[13px] text-text-secondary">Conflict data unavailable for this file</span>
+					<span className="text-[13px] text-readable-gray">Conflict data unavailable for this file</span>
 				)}
 			</div>
 		);
@@ -243,7 +243,7 @@ export function ConflictResolutionPanel({
 			{/* Banner */}
 			<div className="flex items-center gap-2 px-3 py-2 bg-status-orange/10 border-l-2 border-status-orange shrink-0">
 				<OperationIcon size={16} className="text-status-orange shrink-0" />
-				<span className="text-[13px] text-text-primary font-medium">{bannerText}</span>
+				<span className="text-[13px] text-text-primary font-ui">{bannerText}</span>
 			</div>
 
 			{/* Content area */}
@@ -256,7 +256,7 @@ export function ConflictResolutionPanel({
 						return (
 							<div key={file.path}>
 								{showAutoMergedHeader && (
-									<div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-text-secondary border-t border-border mt-1">
+									<div className="px-3 py-1 text-[10px] font-ui uppercase tracking-wide text-muted-label border-t border-border mt-1">
 										Auto-merged
 									</div>
 								)}
@@ -315,7 +315,7 @@ export function ConflictResolutionPanel({
 			)}
 			{/* Action bar */}
 			<div className="flex items-center justify-between px-3 py-2 border-t border-border bg-chrome shrink-0">
-				<div className="text-[12px] text-text-secondary">
+				<div className="text-[12px] text-readable-gray">
 					<div>{progressText}</div>
 					{autoMergedCount > 0 && <div>Reviewing auto-merged files is optional.</div>}
 				</div>

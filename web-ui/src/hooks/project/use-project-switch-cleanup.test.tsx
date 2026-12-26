@@ -6,7 +6,11 @@ import { getProjectMetadataScopeVersion } from "@/stores/project-metadata-store"
 import type { BoardData } from "@/types";
 import { useProjectSwitchCleanup } from "./use-project-switch-cleanup";
 
-const terminals = vi.hoisted(() => ({ releaseAll: vi.fn(), disposeAllDedicatedTerminalsForProject: vi.fn() }));
+const terminals = vi.hoisted(() => ({
+	releaseAll: vi.fn(),
+	reconnectTaskTerminalForProject: vi.fn(),
+	disposeAllDedicatedTerminalsForProject: vi.fn(),
+}));
 vi.mock("@/terminal/terminal-pool", () => terminals);
 
 describe("same-project location cleanup", () => {
@@ -55,11 +59,10 @@ describe("same-project location cleanup", () => {
 		projectId?: string;
 		onEditor: (editor: UseTaskEditorResult) => void;
 	}) {
-		const [board, setBoard] = useState<BoardData>({ columns: [] });
+		const [board] = useState<BoardData>({ columns: [] });
 		const [, setSelectedTaskId] = useState<string | null>(null);
 		const editor = useTaskEditor({
 			board,
-			setBoard,
 			currentProjectId: projectId,
 			createTaskBranchOptions: [{ value: "main", label: "main" }],
 			defaultTaskBranchRef: "main",
@@ -92,11 +95,12 @@ describe("same-project location cleanup", () => {
 			previousActEnvironment;
 	});
 
-	it("disposes old terminals and resets transient views without resetting the saved board", async () => {
+	it("reconnects an unchanged mounted task after relocation and closes dedicated viewers", async () => {
 		await act(async () => root.render(<Harness path="/old" />));
 		vi.clearAllMocks();
 		await act(async () => root.render(<Harness path="/new" />));
-		expect(terminals.releaseAll).toHaveBeenCalledOnce();
+		expect(terminals.releaseAll).not.toHaveBeenCalled();
+		expect(terminals.reconnectTaskTerminalForProject).toHaveBeenCalledExactlyOnceWith("project-a");
 		expect(terminals.disposeAllDedicatedTerminalsForProject).toHaveBeenCalledWith("project-a");
 		expect(callbacks.resetGitActionState).toHaveBeenCalledOnce();
 		expect(callbacks.resetTerminalPanelsState).toHaveBeenCalledOnce();
@@ -140,6 +144,16 @@ describe("same-project location cleanup", () => {
 		expect(callbacks.setIsClearTrashDialogOpen).not.toHaveBeenCalled();
 		expect(callbacks.resetTerminalPanelsState).not.toHaveBeenCalled();
 	});
+	it("releases the source on navigation before the runtime id catches up, without releasing the destination", async () => {
+		await act(async () => root.render(<Harness path="/project-a" />));
+		await act(async () => root.render(<Harness path="/project-b" navigationProjectId="project-b" switching />));
+		expect(terminals.releaseAll).toHaveBeenCalledOnce();
+		expect(terminals.disposeAllDedicatedTerminalsForProject).toHaveBeenCalledExactlyOnceWith("project-a");
+		await act(async () => root.render(<Harness path="/project-b" projectId="project-b" />));
+		expect(terminals.reconnectTaskTerminalForProject).not.toHaveBeenCalled();
+		expect(terminals.releaseAll).toHaveBeenCalledOnce();
+		expect(terminals.disposeAllDedicatedTerminalsForProject).toHaveBeenCalledOnce();
+	});
 	it("resets actual project changes even if their paths are both unresolved", async () => {
 		await act(async () => root.render(<Harness path={null} />));
 		vi.clearAllMocks();
@@ -163,6 +177,8 @@ describe("same-project location cleanup", () => {
 		await act(async () => root.render(<Harness path="/path" unavailable={unavailable} />));
 		expect(callbacks.resetTaskEditorWorkflow).toHaveBeenCalledOnce();
 		expect(callbacks.resetTerminalPanelsState).toHaveBeenCalledOnce();
+		expect(terminals.releaseAll).toHaveBeenCalledOnce();
+		expect(terminals.disposeAllDedicatedTerminalsForProject).toHaveBeenCalledExactlyOnceWith("project-a");
 	});
 	it("resets the task editor on switching entry but not callback churn during the same switch", async () => {
 		await act(async () => root.render(<Harness path="/path" />));

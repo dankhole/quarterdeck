@@ -76,7 +76,7 @@ export function TopBarMoreActions({ children, usage }: { children: ReactNode; us
 									title="Back to toolbar actions"
 									onClick={() => setOpenScope(null)}
 								/>
-								<h2 className="text-sm font-semibold">Usage</h2>
+								<h2 className="text-sm font-ui">Usage</h2>
 							</div>
 							<TaskUsageControl {...usage} />
 						</div>

@@ -5,7 +5,7 @@ import { isAbsolute, join, resolve } from "node:path";
 
 import { desktopDiagnosticRecordDataSchema } from "../../src/core/api/desktop-diagnostics";
 import { diagnosticRecordEnvelopeSchema, runtimeDiagnosticDescriptorSchema } from "../../src/core/api/diagnostics";
-import { isFileSystemPathWithin } from "../../src/core/path-comparison";
+import { areFileSystemPathsEqual, isFileSystemPathWithin } from "../../src/core/path-comparison";
 import type { DesktopLabFixture } from "./desktop-fixture";
 import { sameDesktopProcess } from "./desktop-processes";
 import { type DesktopLabProcess, type DesktopProcessEvidence, DesktopProcessEvidenceSchema } from "./desktop-types";
@@ -196,7 +196,12 @@ export async function captureDesktopShutdownEvidence(
 		try {
 			const temp = await realpath(fixture.config.tempRoot);
 			if (temp !== resolve(fixture.config.tempRoot)) throw new CaptureFailure("outside_fixture");
-			const state = await contained(fixture.config.stateHome, temp);
+			// Windows runtime identity folds case, including the random temp suffix. Read
+			// only through the fixture's original spelling and keep the strict realpath fence.
+			const fixtureState = join(temp, "state");
+			if (!areFileSystemPathsEqual(fixture.config.stateHome, fixtureState))
+				throw new CaptureFailure("outside_fixture");
+			const state = await contained(fixtureState, temp);
 			if (
 				!proof.main ||
 				!options.originalMain ||
@@ -265,7 +270,8 @@ export async function captureDesktopShutdownEvidence(
 							continue;
 						}
 						const journal = join(directory, "journal");
-						if (resolve(descriptor.journalDirectory) !== journal) throw new CaptureFailure("outside_fixture");
+						if (!areFileSystemPathsEqual(descriptor.journalDirectory, journal))
+							throw new CaptureFailure("outside_fixture");
 						const instance: ShutdownInstance = {
 							instanceId: name,
 							pid: descriptor.pid,

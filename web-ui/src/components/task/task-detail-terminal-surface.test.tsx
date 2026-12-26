@@ -178,6 +178,7 @@ describe("TaskDetailTerminalSurface", () => {
 		expect(mockAgentTerminalPanel).toHaveBeenCalledWith(
 			expect.objectContaining({
 				taskId: "task-1",
+				taskCreatedAt: 1,
 				projectId: "project-1",
 				panelBackgroundColor: "var(--color-surface-0)",
 				terminalBackgroundColor: TERMINAL_THEME_COLORS.surfacePrimary,

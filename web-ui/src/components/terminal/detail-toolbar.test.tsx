@@ -42,10 +42,11 @@ describe("DetailToolbar", () => {
 			4,
 		);
 		expect(container.querySelector('[role="group"][aria-label="Views"]')?.querySelectorAll("button")).toHaveLength(4);
+		expect(container.textContent).not.toMatch(/Panels|Views/u);
 		for (const button of buttons) {
 			expect(button.classList.contains("h-11")).toBe(true);
 			expect(button.textContent).toBe(button.getAttribute("aria-label"));
-			expect(button.querySelector("span")?.classList.contains("text-[11px]")).toBe(true);
+			expect(button.querySelector("span")?.classList.contains("whitespace-nowrap")).toBe(true);
 			expect(button.querySelector("svg")?.getAttribute("width")).toBe("18");
 		}
 		expect(
@@ -70,17 +71,16 @@ describe("DetailToolbar", () => {
 		expect(props.onSidebarChange).toHaveBeenNthCalledWith(1, "all_tasks");
 		expect(props.onSidebarChange).toHaveBeenNthCalledWith(2, "task_column");
 	});
-	it("hides captions without dropping headings, active selections, badges or accessible names", () => {
+	it("hides captions while retaining named groups, active selections and badges", () => {
 		const [allTasks, , , , board] = render({ allTasksAttentionCount: 1, allTasksHasUrgent: true });
 		act(() => {
 			setCardListDisplay("showNavigationLabels", false);
 		});
 		expect(container.querySelector("nav")?.dataset.labels).toBe("false");
-		for (const heading of ["Panels", "Views"]) {
-			expect(
-				container.querySelector(`[role="group"][aria-label="${heading}"]`)?.firstElementChild?.textContent,
-			).toBe(heading);
-		}
+		expect(container.textContent).not.toMatch(/Panels|Views/u);
+		expect(
+			[...container.querySelectorAll('[role="group"]')].map((group) => group.getAttribute("aria-label")),
+		).toEqual(["Panels", "Views"]);
 		for (const button of [allTasks, board]) {
 			expect(button?.textContent).toBe("");
 			expect(button?.getAttribute("aria-pressed")).toBe("true");

@@ -3,28 +3,17 @@ import { type ComponentProps, type ReactNode, useId, useState } from "react";
 import type { SettingsProject } from "@/components/settings/settings-navigation";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
-import { DIALOG_FIELD_LABEL_CLASS, DIALOG_INPUT_CLASS } from "@/components/ui/dialog-form-styles";
+import { FloatingInput, FloatingSelect, FloatingTextarea } from "@/components/ui/floating-field";
 
 export const fieldGrid = "grid min-w-0 grid-cols-1 gap-3 lg:grid-cols-2";
 export const rowActions = "flex flex-wrap items-center gap-2";
-export const helpText = "m-0 text-[13px] leading-5 text-text-secondary wrap-anywhere";
+export const helpText = "m-0 text-[13px] leading-5 text-readable-gray wrap-anywhere";
 
 export function WorkError({ children }: { children: ReactNode }) {
 	return (
 		<p role="alert" className="m-0 text-[13px] leading-5 text-readable-status-red wrap-anywhere">
 			{children}
 		</p>
-	);
-}
-
-function Field({ id, label, children }: { id: string; label: string; children: ReactNode }) {
-	return (
-		<div className="min-w-0 space-y-1">
-			<label className={cn(DIALOG_FIELD_LABEL_CLASS, "wrap-anywhere")} htmlFor={id}>
-				{label}
-			</label>
-			{children}
-		</div>
 	);
 }
 
@@ -35,36 +24,47 @@ interface TextProps extends Pick<ComponentProps<"input">, "placeholder" | "maxLe
 	onChange: (value: string) => void;
 }
 
+function FieldHelp({ id, description }: { id: string; description?: string }) {
+	return description ? (
+		<p id={`${id}-description`} className={helpText}>
+			{description}
+		</p>
+	) : null;
+}
+
 export function TextField({ label, description, onChange, ...input }: TextProps) {
 	const id = useId();
-	const descriptionId = description ? `${id}-description` : undefined;
+	const props: ComponentProps<"input"> = {
+		...input,
+		id,
+		"aria-describedby": description ? `${id}-description` : undefined,
+		onChange: (e) => onChange(e.target.value),
+	};
 	return (
-		<Field id={id} label={label}>
-			<input
-				{...input}
-				id={id}
-				aria-describedby={descriptionId}
-				className={DIALOG_INPUT_CLASS}
-				onChange={(e) => onChange(e.target.value)}
-			/>
-			{description && (
-				<p id={descriptionId} className={helpText}>
-					{description}
-				</p>
-			)}
-		</Field>
+		<div className="min-w-0 space-y-1">
+			<FloatingInput {...props} label={label} />
+			<FieldHelp id={id} description={description} />
+		</div>
 	);
 }
 
 export function CommaListField({
 	value,
 	onChange,
+	description = "Separate entries with commas.",
 	...props
 }: Omit<TextProps, "value" | "onChange"> & {
 	value: string[];
 	onChange: (values: string[]) => void;
 }) {
-	return <TextField {...props} value={value.join(",")} onChange={(value) => onChange(value.split(","))} />;
+	return (
+		<TextField
+			{...props}
+			description={description}
+			value={value.join(",")}
+			onChange={(value) => onChange(value.split(","))}
+		/>
+	);
 }
 
 export function TextArea({
@@ -79,8 +79,9 @@ export function TextArea({
 	const id = useId();
 	const descriptionId = description ? `${id}-description` : undefined;
 	return (
-		<Field id={id} label={label}>
-			<textarea
+		<div className="min-w-0 space-y-1">
+			<FloatingTextarea
+				label={label}
 				id={id}
 				rows={3}
 				value={value}
@@ -89,15 +90,11 @@ export function TextArea({
 				maxLength={maxLength}
 				spellCheck={false}
 				aria-describedby={descriptionId}
-				className={cn(DIALOG_INPUT_CLASS, "h-auto min-h-20 py-2")}
+				className="min-h-20"
 				onChange={(e) => onChange(e.target.value)}
 			/>
-			{description && (
-				<p id={descriptionId} className={helpText}>
-					{description}
-				</p>
-			)}
-		</Field>
+			<FieldHelp id={id} description={description} />
+		</div>
 	);
 }
 
@@ -107,6 +104,7 @@ export function NumberField({
 	min,
 	max,
 	step = 1,
+	description,
 	placeholder,
 	onChange,
 }: {
@@ -115,15 +113,18 @@ export function NumberField({
 	min: number;
 	max: number;
 	step?: number;
+	description?: string;
 	placeholder?: string;
 	onChange: (value: number | null) => void;
 }) {
 	const id = useId();
+	const range = max === Number.MAX_SAFE_INTEGER ? `Minimum: ${min}.` : `Range: ${min}–${max}.`;
 	return (
-		<Field id={id} label={label}>
-			<input
+		<div className="min-w-0 space-y-1">
+			<FloatingInput
+				label={label}
 				id={id}
-				className={DIALOG_INPUT_CLASS}
+				aria-describedby={`${id}-description`}
 				type="number"
 				min={min}
 				max={max}
@@ -132,7 +133,8 @@ export function NumberField({
 				value={value === null || Number.isNaN(value) ? "" : value}
 				onChange={(e) => onChange(e.target.value === "" ? null : e.target.valueAsNumber)}
 			/>
-		</Field>
+			<FieldHelp id={id} description={description ? `${description} ${range}` : range} />
+		</div>
 	);
 }
 
@@ -149,26 +151,22 @@ export function SelectField<T extends string>({
 	onChange: (value: T) => void;
 	disabled?: boolean;
 }) {
-	const id = useId();
 	return (
-		<Field id={id} label={label}>
-			<select
-				id={id}
-				className={cn(DIALOG_INPUT_CLASS, "truncate")}
-				value={value}
-				disabled={disabled}
-				onChange={(e) => {
-					const next = choices.find((choice) => choice.value === e.target.value);
-					if (next) onChange(next.value);
-				}}
-			>
-				{choices.map((choice) => (
-					<option key={choice.value} value={choice.value}>
-						{choice.label}
-					</option>
-				))}
-			</select>
-		</Field>
+		<FloatingSelect
+			label={label}
+			value={value}
+			disabled={disabled}
+			onChange={(e) => {
+				const next = choices.find((choice) => choice.value === e.target.value);
+				if (next) onChange(next.value);
+			}}
+		>
+			{choices.map((choice) => (
+				<option key={choice.value} value={choice.value}>
+					{choice.label}
+				</option>
+			))}
+		</FloatingSelect>
 	);
 }
 
@@ -212,7 +210,7 @@ export function CheckField({
 	const id = useId();
 	return (
 		<div>
-			<label className="flex w-fit items-start gap-2 text-[13px] leading-5 text-text-primary" htmlFor={id}>
+			<label className="flex w-fit items-start gap-2 text-[13px] font-ui leading-5 text-muted-label" htmlFor={id}>
 				<input
 					id={id}
 					type="checkbox"
@@ -254,8 +252,8 @@ export function SettingsDisclosure({
 				onOpenChange?.(e.currentTarget.open);
 			}}
 		>
-			<summary className="flex cursor-pointer list-none items-center gap-2 rounded-sm py-2.5 text-sm font-semibold text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus [&::-webkit-details-marker]:hidden">
-				<ChevronRight aria-hidden size={14} className="shrink-0 text-text-secondary" />
+			<summary className="flex cursor-pointer list-none items-center gap-2 rounded-sm py-2.5 text-sm font-ui text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus [&::-webkit-details-marker]:hidden">
+				<ChevronRight aria-hidden size={14} className="shrink-0 text-readable-gray" />
 				<span className="min-w-0 wrap-anywhere">{title}</span>
 			</summary>
 			<div className="space-y-3 pb-4">{children}</div>
@@ -297,7 +295,7 @@ export function WorkGroup({
 	return (
 		<section aria-labelledby={id} className="min-w-0 space-y-2 border-t border-border pt-2">
 			<div className="flex flex-wrap items-baseline justify-between gap-1.5">
-				<h4 id={id} className="m-0 min-w-0 text-[13px] font-semibold text-text-primary wrap-anywhere">
+				<h4 id={id} className="m-0 min-w-0 text-[13px] font-ui text-text-primary wrap-anywhere">
 					{title}
 				</h4>
 				{!removeAfter && remove}

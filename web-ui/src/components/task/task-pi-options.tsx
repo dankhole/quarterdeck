@@ -67,18 +67,14 @@ export function TaskPiOptions({ projectId, value, onValueChange, portalContainer
 	// Display inherited values only after this project's refresh. Never save the preview as an override.
 	const defaults = fresh && fresh !== "error" && !fresh.usingCachedModels && !fresh.unavailableReason ? fresh : null;
 	const defaultModel = defaults?.defaultModel;
-	const defaultModelKey = defaultModel ? `${defaultModel.provider}/${defaultModel.id}` : null;
+	const defaultModelKey = defaultModel ? `${defaultModel.provider}/${defaultModel.id}` : undefined;
 	const defaultThinking =
 		defaults && value?.model ? selectedModel?.defaultThinkingLevel : defaults?.defaultThinkingLevel;
+	// Keep existing explicit overrides selectable, but don't preview the same value twice.
+	const modelPreview = defaultModelKey === modelKey ? undefined : defaultModelKey;
+	const thinkingPreview = defaultThinking === value?.thinkingLevel ? undefined : defaultThinking;
 	const modelThinkingLevels = selectedModel?.thinkingLevels;
 	const thinkingLevels = modelThinkingLevels ?? PI_THINKING_LEVELS;
-	// The Default entry already names the inherited value. List it again only when it is the explicit choice.
-	const modelChoices = models
-		.map((model) => `${model.provider}/${model.id}`)
-		.filter((key) => key !== defaultModelKey || key === modelKey);
-	const thinkingChoices = thinkingLevels.filter(
-		(level) => level !== defaultThinking || level === value?.thinkingLevel,
-	);
 	const savedThinkingUnsupported =
 		value?.thinkingLevel !== undefined && modelThinkingLevels?.includes(value.thinkingLevel) === false;
 	const failure =
@@ -92,14 +88,22 @@ export function TaskPiOptions({ projectId, value, onValueChange, portalContainer
 			<div className={TASK_OPTION_GRID}>
 				<TaskOptionSelector
 					label="Starting model"
+					availability={
+						failure
+							? `${failure}${catalog?.usingCachedModels ? " Showing last loaded models." : ""} You can still start with Pi default.`
+							: null
+					}
 					searchable
 					value={modelKey}
 					options={[
 						{
 							value: "",
-							label: defaultModelKey ? `Default · ${defaultModelKey}` : "Pi default",
+							label: modelPreview ? `Default · ${modelPreview}` : "Pi default",
 						},
-						...modelChoices.map((key) => ({ value: key, label: key })),
+						...models
+							.map(({ provider, id }) => `${provider}/${id}`)
+							.filter((key) => key !== modelPreview)
+							.map((key) => ({ value: key, label: key })),
 					]}
 					onSelect={(selected) => {
 						const model = findModel(selected);
@@ -118,8 +122,10 @@ export function TaskPiOptions({ projectId, value, onValueChange, portalContainer
 					label="Thinking level"
 					value={value?.thinkingLevel ?? ""}
 					options={[
-						{ value: "", label: defaultThinking ? `Default · ${defaultThinking}` : "Pi default" },
-						...thinkingChoices.map((level) => ({ value: level, label: level })),
+						{ value: "", label: thinkingPreview ? `Default · ${thinkingPreview}` : "Pi default" },
+						...thinkingLevels
+							.filter((level) => level !== thinkingPreview)
+							.map((level) => ({ value: level, label: level })),
 					]}
 					onSelect={(thinkingLevel) => {
 						const next = runtimePiOptionsSchema.parse({
@@ -140,12 +146,6 @@ export function TaskPiOptions({ projectId, value, onValueChange, portalContainer
 			{pending ? (
 				<p role="status" className="kb-meta-text text-xs">
 					{catalog ? "Updating Pi models…" : "Loading Pi models…"}
-				</p>
-			) : null}
-			{failure ? (
-				<p role="status" className="kb-meta-text text-xs">
-					{failure}
-					{catalog?.usingCachedModels ? " Showing last loaded models." : ""} You can still start with Pi default.
 				</p>
 			) : null}
 		</div>

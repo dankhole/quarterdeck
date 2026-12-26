@@ -212,10 +212,8 @@ export function GitCommitDiffPanel({
 					style={{ flex: 1 }}
 				>
 					{errorMessage ? <AlertCircle size={48} /> : <GitCommit size={48} />}
-					<h3 className="font-semibold text-text-primary">
-						{errorMessage ? "Could not load diff" : "Select a commit"}
-					</h3>
-					{errorMessage ? <p className="text-text-secondary">{errorMessage}</p> : null}
+					<h3 className="font-ui text-text-primary">{errorMessage ? "Could not load diff" : "Select a commit"}</h3>
+					{errorMessage ? <p className="text-readable-gray">{errorMessage}</p> : null}
 				</div>
 			</div>
 		);
@@ -290,7 +288,7 @@ export function GitCommitDiffPanel({
 					style={{ flex: 1 }}
 				>
 					<GitCompare size={48} />
-					<h3 className="font-semibold text-text-primary">No changes</h3>
+					<h3 className="font-ui text-text-primary">No changes</h3>
 				</div>
 			</div>
 		);

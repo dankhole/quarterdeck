@@ -6,6 +6,7 @@ interface UseEscapeHandlerInput {
 	isGitHistoryOpen: boolean;
 	closeGitHistory: () => void;
 	selectedCard: CardSelection | null;
+	cancelTaskDestination?: () => boolean;
 	setSelectedTaskId: (id: string | null) => void;
 	onNavigate?: () => void;
 }
@@ -19,6 +20,7 @@ export function useEscapeHandler({
 	isGitHistoryOpen,
 	closeGitHistory,
 	selectedCard,
+	cancelTaskDestination,
 	setSelectedTaskId,
 	onNavigate,
 }: UseEscapeHandlerInput): void {
@@ -41,6 +43,11 @@ export function useEscapeHandler({
 				(event.target.tagName === "INPUT" || event.target.tagName === "TEXTAREA" || event.target.isContentEditable);
 			if (isTyping) return;
 
+			if (cancelTaskDestination?.()) {
+				event.preventDefault();
+				return;
+			}
+
 			// 2. Task selected → deselect
 			if (selectedCard) {
 				event.preventDefault();
@@ -49,7 +56,7 @@ export function useEscapeHandler({
 				return;
 			}
 		},
-		[closeGitHistory, isGitHistoryOpen, onNavigate, selectedCard, setSelectedTaskId],
+		[cancelTaskDestination, closeGitHistory, isGitHistoryOpen, onNavigate, selectedCard, setSelectedTaskId],
 	);
 	useWindowEvent("keydown", handleEscapeKeydown);
 }

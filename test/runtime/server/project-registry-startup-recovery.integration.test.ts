@@ -233,6 +233,39 @@ describe("project registry startup recovery integration", () => {
 		expect(registry.getActiveProjectId()).toBeNull();
 	});
 
+	it("observes managers created outside mobile and detaches on relocation and removal", async () => {
+		const config = createRuntimeConfig();
+		registry = await createProjectRegistry({
+			cwd: "/synthetic/home",
+			registerCwdProject: false,
+			loadGlobalRuntimeConfig: async () => config,
+			loadRuntimeConfig: async () => config,
+			probeGitRepository: async () => "repository",
+			pathIsDirectory: async () => true,
+		});
+		const listener = vi.fn();
+		const unsubscribe = registry.subscribeToTerminalManagerChanges(listener);
+		const old = await registry.ensureTerminalManagerForProject("project-1", "/tmp/project");
+		expect(listener).toHaveBeenCalledWith("project-1", old);
+		await registry.rebindProjectLocation("project-1", "/tmp/project");
+		const rebound = registry.getTerminalManagerForProject("project-1");
+		expect(rebound).not.toBeNull();
+		expect(rebound).not.toBe(old);
+		expect(listener.mock.calls).toEqual([
+			["project-1", old],
+			["project-1", null],
+			["project-1", rebound],
+		]);
+		old.stopReconciliation();
+		manager = rebound;
+		registry.disposeProject("project-1", { stopTerminalSessions: false });
+		expect(listener).toHaveBeenLastCalledWith("project-1", null);
+		unsubscribe();
+		await registry.ensureTerminalManagerForProject("project-1", "/tmp/project");
+		expect(listener).toHaveBeenCalledTimes(4);
+		registry.disposeProject("project-1", { stopTerminalSessions: false });
+	});
+
 	it("stops and drains local maintenance when diagnostic setup fails before the registry returns", async () => {
 		const config = createRuntimeConfig();
 		stateMocks.listProjectIndexEntries.mockResolvedValue([
@@ -606,7 +639,7 @@ describe("project registry startup recovery integration", () => {
 		});
 	});
 
-	it("hydrates every indexed project and schedules recovery before any browser selects it", async () => {
+	it("reopens a processless Review chat in an inactive project without a browser selecting it", async () => {
 		const startupCleanup = createDeferred();
 		const projectEntries = [
 			{ projectId: "project-1", repoPath: "/tmp/project-1" },
@@ -615,13 +648,26 @@ describe("project registry startup recovery integration", () => {
 		stateMocks.listProjectIndexEntries.mockResolvedValue(projectEntries);
 		const secondaryState = createProjectState();
 		secondaryState.repoPath = "/tmp/project-2";
+		const [savedCard] = secondaryState.board.columns[0].cards;
+		secondaryState.board.columns[0].cards = [];
+		secondaryState.board.columns[1].cards = [savedCard, { ...savedCard, id: "never-started" }];
+		secondaryState.board.columns[2].cards = [{ ...savedCard, id: "trashed" }];
+		secondaryState.sessions["task-1"] = createTestTaskSessionSummary({
+			taskId: "task-1",
+			agentId: "codex",
+			state: "awaiting_review",
+			reviewReason: "hook",
+			pid: null,
+			resumeSessionId: "session-1",
+		});
+		secondaryState.sessions.trashed = { ...secondaryState.sessions["task-1"], taskId: "trashed" };
 		stateMocks.loadProjectState.mockImplementation(async (projectPath: string) => {
 			if (projectPath === "/tmp/project-2") {
 				return secondaryState;
 			}
 			const primaryState = createProjectState();
 			primaryState.repoPath = "/tmp/project-1";
-			primaryState.board.columns[1] = { id: "in_progress", title: "In Progress", cards: [] };
+			primaryState.board.columns[0].cards = [];
 			primaryState.sessions = {};
 			return primaryState;
 		});
@@ -648,14 +694,28 @@ describe("project registry startup recovery integration", () => {
 		await vi.waitFor(() => expect(prepareAgentLaunchMock).toHaveBeenCalledTimes(1));
 		const launchInput = prepareAgentLaunchMock.mock.calls[0]?.[0] as {
 			hookSessionInstanceId: string;
+			prompt: string;
+			resumeConversation: boolean;
+			resumeSessionId: string;
 		};
+		expect(launchInput.resumeConversation).toBe(true);
+		expect(launchInput.resumeSessionId).toBe("session-1");
+		expect(launchInput.prompt).toBe("");
 		const secondaryManager = managers.get("project-2");
 		secondaryManager?.recordHookReceived("task-1");
 		secondaryManager?.observeTaskSessionLaunchHook("task-1", {
 			sessionInstanceId: launchInput.hookSessionInstanceId,
 			sessionId: "session-1",
 		});
-		await vi.waitFor(() => expect(secondaryManager?.store.getSummary("task-1")?.pid).toBe(1234));
+		await vi.waitFor(() =>
+			expect(secondaryManager?.store.getSummary("task-1")).toMatchObject({
+				pid: 1234,
+				state: "awaiting_review",
+				reviewReason: "hook",
+				resumeSessionId: "session-1",
+			}),
+		);
+		expect(ptySessionSpawnMock).toHaveBeenCalledTimes(1);
 
 		await expect(registry.initializeIndexedProjectsForStartup()).resolves.toBe(2);
 		expect(stateMocks.listProjectIndexEntries).toHaveBeenCalledTimes(2);

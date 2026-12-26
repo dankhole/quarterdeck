@@ -22,8 +22,8 @@ docs/archive
 .quarterdeck
 .pi/
 
-# Keep one local Chit backlog in the primary checkout.
-/docs/qDeck.yaml
+# Operator-local phone site and relay configuration.
+/docs/mobile-companion.local.json
 
 # Keep the checked-in Codex environment bootstrap that symlinks worktree dependencies,
 # but ignore local Codex config/session state spillover.

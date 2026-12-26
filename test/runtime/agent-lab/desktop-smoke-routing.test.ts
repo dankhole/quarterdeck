@@ -221,7 +221,7 @@ describe.skipIf(process.platform !== "darwin")("packaged scenario routing", () =
 		expect(proveDesktopSecondLaunch).not.toHaveBeenCalled();
 		expect(exerciseDesktopMainLoss).not.toHaveBeenCalled();
 		expect(mocks.driver.app.evaluate).not.toHaveBeenCalled();
-		expect(mocks.driver.stop).toHaveBeenCalledExactlyOnceWith(undefined);
+		expect(mocks.driver.stop).toHaveBeenCalledExactlyOnceWith(undefined, undefined);
 	});
 	it.each([
 		{ notifications: true },
@@ -276,7 +276,7 @@ describe.skipIf(process.platform !== "darwin")("packaged scenario routing", () =
 		);
 		expect(mocks.driver.markReady).toHaveBeenCalledOnce();
 		expect(mocks.driver.inspect.mock.calls.at(-1)).toEqual(["completed"]);
-		expect(mocks.driver.stop).toHaveBeenCalledExactlyOnceWith(undefined);
+		expect(mocks.driver.stop).toHaveBeenCalledExactlyOnceWith(undefined, undefined);
 		expect(openDesktopPrimaryProject).not.toHaveBeenCalled();
 		expect(mocks.page.getByRole).not.toHaveBeenCalled();
 		expect(mocks.page.keyboard.press).not.toHaveBeenCalled();
@@ -293,7 +293,7 @@ describe.skipIf(process.platform !== "darwin")("packaged scenario routing", () =
 		);
 		expect(mocks.driver.markReady).toHaveBeenCalledOnce();
 		expect(mocks.driver.inspect.mock.calls).toEqual([["ready"], ["completed"]]);
-		expect(mocks.driver.stop).toHaveBeenCalledExactlyOnceWith(undefined);
+		expect(mocks.driver.stop).toHaveBeenCalledExactlyOnceWith(undefined, undefined);
 		expect(proveDesktopSecondLaunch).not.toHaveBeenCalled();
 		expect(exerciseDesktopRendererRecovery).not.toHaveBeenCalled();
 		expect(exerciseDesktopMainLoss).not.toHaveBeenCalled();
@@ -326,7 +326,7 @@ describe.skipIf(process.platform !== "darwin")("packaged scenario routing", () =
 		await runDesktopSmoke({ appPath: fixture.manifest.appPath, markdownDocument: true, includeAgent: false });
 		expect(exerciseDesktopMarkdown).toHaveBeenCalledExactlyOnceWith(mocks.page, expect.objectContaining({ fixture }));
 		expect(mocks.driver.inspect.mock.calls).toEqual([["ready"], ["completed"]]);
-		expect(mocks.driver.stop).toHaveBeenCalledExactlyOnceWith(undefined);
+		expect(mocks.driver.stop).toHaveBeenCalledExactlyOnceWith(undefined, undefined);
 		expect(proveDesktopSecondLaunch).not.toHaveBeenCalled();
 		expect(exerciseDesktopRendererRecovery).not.toHaveBeenCalled();
 	});
@@ -350,7 +350,7 @@ describe.skipIf(process.platform !== "darwin")("packaged scenario routing", () =
 		await expect(
 			runDesktopSmoke({ appPath: fixture.manifest.appPath, compareWindow: true, includeAgent: false }),
 		).rejects.toThrow(failure.message);
-		expect(mocks.driver.stop).toHaveBeenCalledExactlyOnceWith(failure);
+		expect(mocks.driver.stop).toHaveBeenCalledExactlyOnceWith(failure, undefined);
 		expect(exerciseDesktopRendererRecovery).not.toHaveBeenCalled();
 	});
 
@@ -362,6 +362,6 @@ describe.skipIf(process.platform !== "darwin")("packaged scenario routing", () =
 		).rejects.toThrow(failure.message);
 		expect(mocks.driver.launch).not.toHaveBeenCalled();
 		expect(mocks.driver.markReady).not.toHaveBeenCalled();
-		expect(mocks.driver.stop).toHaveBeenCalledExactlyOnceWith(failure);
+		expect(mocks.driver.stop).toHaveBeenCalledExactlyOnceWith(failure, undefined);
 	});
 });

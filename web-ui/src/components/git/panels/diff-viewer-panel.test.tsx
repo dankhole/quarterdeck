@@ -22,6 +22,10 @@ function createRect(top: number, height = 24): DOMRect {
 	};
 }
 
+async function flushViewportFrame() {
+	await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+}
+
 describe("DiffViewerPanel", () => {
 	let container: HTMLDivElement;
 	let root: Root;
@@ -265,6 +269,7 @@ describe("DiffViewerPanel", () => {
 		await act(async () => {
 			scrollContainer.dispatchEvent(new Event("scroll", { bubbles: true }));
 		});
+		await flushViewportFrame();
 		expect(onVisiblePathsChange).toHaveBeenLastCalledWith(["src/a.ts", "src/b.ts"]);
 
 		sectionARect.mockReturnValue(createRect(-500, 80));
@@ -274,6 +279,7 @@ describe("DiffViewerPanel", () => {
 		await act(async () => {
 			scrollContainer.dispatchEvent(new Event("scroll", { bubbles: true }));
 		});
+		await flushViewportFrame();
 		expect(onVisiblePathsChange).toHaveBeenLastCalledWith(["src/b.ts", "src/c.ts"]);
 	});
 
@@ -317,19 +323,22 @@ describe("DiffViewerPanel", () => {
 			await act(async () => root.render(<DiffViewerPanel {...props} viewMode={initialLayout} />));
 			// Drain the initial report's animation frame before changing geometry;
 			// a stale mount callback must not accidentally make this test pass.
-			await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+			await flushViewportFrame();
 			expect(onVisiblePathsChange).toHaveBeenLastCalledWith(["a.ts"]);
 			const scroller = container.querySelector<HTMLElement>("[data-diff-scroll-container]")!;
 			expect(scroller.scrollTop).toBe(0);
 			await act(async () => root.render(<DiffViewerPanel {...props} viewMode="resulting" />));
+			await flushViewportFrame();
 			expect(onVisiblePathsChange).toHaveBeenLastCalledWith(["a.ts", "b.ts", "c.ts"]);
 			await act(async () =>
 				container.querySelector<HTMLButtonElement>('button[aria-label^="Show modification"]')!.click(),
 			);
+			await flushViewportFrame();
 			expect(onVisiblePathsChange).toHaveBeenLastCalledWith(["a.ts"]);
 			await act(async () =>
 				container.querySelector<HTMLButtonElement>('button[aria-label^="Hide modification"]')!.click(),
 			);
+			await flushViewportFrame();
 			expect(onVisiblePathsChange).toHaveBeenLastCalledWith(["a.ts", "b.ts", "c.ts"]);
 			expect(scroller.scrollTop).toBe(0);
 			expect(props.onSelectedPathChange).not.toHaveBeenCalled();

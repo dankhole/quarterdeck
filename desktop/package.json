@@ -50,14 +50,17 @@
 		"@types/node": "22.20.2",
 		"electron": "44.10.2",
 		"esbuild": "0.28.2",
-		"node-gyp": "12.4.0",
+		"node-gyp": "13.2.0",
 		"typescript": "7.0.2",
 		"vitest": "5.0.3"
 	},
 	"overrides": {
 		"@electron/asar": {
-			"glob": "14.0.3",
-			"minimatch": "11.0.4"
+			"glob": "14.0.6",
+			"minimatch": "11.0.10"
+		},
+		"@electron/rebuild": {
+			"node-gyp": "$node-gyp"
 		}
 	},
 	"allowScripts": {

@@ -72,7 +72,7 @@ describe("useTextSearch comment filtering", () => {
 			search.mockResolvedValue({ ...response, truncated: true });
 			await render();
 			await start();
-			await act(async () => current.setSelectedIndex(0));
+			await act(async () => current.hoverIndex(0));
 			expect(current.totalMatches).toBe(1);
 			await act(async () => current.setQuery(query));
 			await act(async () => current.toggleIgnoreComments());
@@ -132,7 +132,7 @@ describe("useTextSearch comment filtering", () => {
 	it("retains a selected match when toggling and reruns the latest query when changed with the option", async () => {
 		await render();
 		await start();
-		await act(async () => current.setSelectedIndex(0));
+		await act(async () => current.hoverIndex(0));
 		search.mockResolvedValue({ ...response, ignoreComments: true });
 		await act(async () => current.toggleIgnoreComments());
 		expect(current.selectedIndex).toBe(0);

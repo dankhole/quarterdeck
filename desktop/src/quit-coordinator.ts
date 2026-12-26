@@ -2,7 +2,8 @@ import type { DesktopControlResultMessage } from "../../src/core/api/desktop-run
 import type { RuntimeShutdownOutcome } from "../../src/core/api/runtime-shutdown.js";
 import type { DesktopQuitPreflightResponse } from "../../src/shared/desktop-bridge-contract.js";
 
-export type DesktopQuitReason = "quit" | "restart" | "update";
+export type DesktopSessionConfirmationReason = "restart" | "update";
+export type DesktopQuitReason = "quit" | DesktopSessionConfirmationReason;
 export type DesktopQuitResult = { kind: "clean" } | { kind: "forced"; cleanup: "unconfirmed" } | { kind: "cancelled" };
 export type DesktopQuitSummary = Extract<DesktopControlResultMessage["result"], { method: "get-quit-summary" }>;
 
@@ -16,14 +17,14 @@ export interface DesktopQuitOptions {
 	releasePreflight: () => void;
 	getSummary: () => Promise<DesktopQuitSummary | null>;
 	stop: () => Promise<RuntimeShutdownOutcome>;
-	confirmSessions: (summary: DesktopQuitSummary, reason: DesktopQuitReason) => Promise<boolean>;
+	confirmSessions: (summary: DesktopQuitSummary, reason: DesktopSessionConfirmationReason) => Promise<boolean>;
 	confirmUnconfirmedExit: () => Promise<boolean>;
 	inform: (reason: "frontend_unavailable" | "runtime_unavailable" | "shutdown_incomplete") => Promise<void>;
 	onStopping: (stopping: boolean) => void;
 	finalize?: (result: Exclude<DesktopQuitResult, { kind: "cancelled" }>, reason: DesktopQuitReason) => Promise<void>;
 }
 
-/** One lease protects drafts and app-owned sessions across Quit and runtime restart. */
+/** One lease protects drafts and coordinates cleanup across Quit, runtime restart, and update. */
 export class DesktopQuitCoordinator {
 	private pending: Promise<DesktopQuitResult> | null = null;
 	private pendingReason: DesktopQuitReason | null = null;
@@ -52,30 +53,13 @@ export class DesktopQuitCoordinator {
 		if (this.pending) return this.pending;
 		this.pendingReason = reason;
 		this.pending = this.perform(reason)
-			.catch(async () => {
-				try {
-					await this.options.inform("shutdown_incomplete");
-				} catch {
-					/* Presentation cannot authorize exit. */
-				}
-				return { kind: "cancelled" } as const;
-			})
 			.then(async (result) => {
 				// The clean stop is authoritative. Later seals protect drafts while the renderer is offline;
 				// the initial update preflight still requires the frontend's connected-runtime check.
 				const finalSealReason = reason === "update" && result.kind === "clean" ? "quit" : reason;
 				if (result.kind !== "cancelled" && this.options.finalize) {
-					try {
-						await this.options.finalize(result, reason);
-					} catch {
-						/* Evidence cannot reverse verified process cleanup. */
-					}
-					if (
-						this.lastSeal !== true &&
-						(!this.lastSeal || !this.options.isSealValid(this.lastSeal)) &&
-						!(await this.sealFrontend(finalSealReason))
-					)
-						result = { kind: "cancelled" };
+					await this.options.finalize(result, reason);
+					if (!(await this.ensureSeal(finalSealReason))) result = { kind: "cancelled" };
 				}
 				if (reason === "update" && result.kind === "clean" && commitCleanUpdate) {
 					try {
@@ -89,6 +73,17 @@ export class DesktopQuitCoordinator {
 						result = { kind: "cancelled" };
 					}
 				}
+				return result;
+			})
+			.catch(async () => {
+				try {
+					await this.options.inform("shutdown_incomplete");
+				} catch {
+					/* Presentation cannot authorize exit. */
+				}
+				return { kind: "cancelled" } as const;
+			})
+			.then((result) => {
 				if (result.kind === "cancelled") this.options.releasePreflight();
 				return result;
 			})
@@ -114,7 +109,8 @@ export class DesktopQuitCoordinator {
 			if (reason === "quit") return await this.forceQuit();
 			return { kind: "cancelled" };
 		}
-		if (cleanup === "running") {
+		// Ordinary Quit needs no advisory summary; stop owns authoritative cleanup and custody checks.
+		if (reason !== "quit" && cleanup === "running") {
 			const summary = await this.options.getSummary();
 			if (!summary) {
 				await this.options.inform("runtime_unavailable");
@@ -127,18 +123,13 @@ export class DesktopQuitCoordinator {
 			)
 				return { kind: "cancelled" };
 		}
-		// Recheck after asynchronous native confirmation; the frontend holds its transition lease until cancellation/commit.
+		// Seal drafts before shutdown, including after any native session confirmation.
 		const seal = await this.sealFrontend(reason);
 		if (!seal) return { kind: "cancelled" };
 		this.options.onStopping(true);
 		const outcome = await this.options.stop();
 		if (outcome.status === "clean") {
-			if (
-				seal !== true &&
-				!this.options.isSealValid(seal) &&
-				!(await this.sealFrontend(reason === "update" ? "quit" : reason))
-			)
-				return { kind: "cancelled" };
+			if (!(await this.ensureSeal(reason === "update" ? "quit" : reason))) return { kind: "cancelled" };
 			return { kind: "clean" };
 		}
 		// A live helper may deliberately retain custody after incomplete cleanup. Only
@@ -159,11 +150,11 @@ export class DesktopQuitCoordinator {
 	}
 
 	private async ensureSeal(reason: DesktopQuitReason): Promise<boolean> {
-		return (
-			this.lastSeal === true ||
-			(this.lastSeal !== null && this.options.isSealValid(this.lastSeal)) ||
-			Boolean(await this.sealFrontend(reason))
-		);
+		// A startup surface had no drafts to seal. That exemption cannot follow
+		// a product document that finished loading while shutdown was pending.
+		if (this.lastSeal === true && !this.options.needsFrontendPreflight()) return true;
+		if (this.lastSeal && this.lastSeal !== true && this.options.isSealValid(this.lastSeal)) return true;
+		return Boolean(await this.sealFrontend(reason));
 	}
 
 	private async sealFrontend(reason: DesktopQuitReason): Promise<DesktopQuitPreflightResponse | true | null> {

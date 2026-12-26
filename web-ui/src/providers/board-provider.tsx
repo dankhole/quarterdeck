@@ -1,5 +1,7 @@
 import type { Dispatch, ReactNode, SetStateAction } from "react";
-import { createContext, useContext, useMemo, useState } from "react";
+import { createContext, useContext, useMemo, useSyncExternalStore } from "react";
+import type { TaskNavigationAction } from "@/hooks/app/task-navigation";
+import type { TaskNavigationStore } from "@/hooks/app/task-navigation-store";
 import { useTaskLifecycleOperations, useTaskSessions } from "@/hooks/board";
 import { TaskIntegrationStatusProvider } from "@/hooks/integrations/task-integration-status-provider";
 import { useDetailTaskNavigation } from "@/hooks/project";
@@ -9,7 +11,6 @@ import {
 	useProjectSyncContext,
 } from "@/providers/project-provider";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
-import { BoardReplyDrafts } from "@/state/board-reply-drafts";
 import type { SendTerminalInputOptions } from "@/terminal/terminal-input";
 import type { BoardData, CardSelection } from "@/types";
 
@@ -19,7 +20,6 @@ import type { BoardData, CardSelection } from "@/types";
 // ---------------------------------------------------------------------------
 
 export interface BoardContextValue {
-	replyDrafts: BoardReplyDrafts;
 	// --- Board data ---
 	board: BoardData;
 	setBoard: Dispatch<SetStateAction<BoardData>>;
@@ -30,6 +30,7 @@ export interface BoardContextValue {
 	upsertSession: (projectId: string, summary: RuntimeTaskSessionSummary) => void;
 
 	// --- Task selection ---
+	pendingTaskDestination: TaskNavigationAction | null;
 	selectedTaskId: string | null;
 	selectedCard: CardSelection | null;
 	setSelectedTaskId: Dispatch<SetStateAction<string | null>>;
@@ -68,18 +69,35 @@ interface BoardProviderProps {
 	board: BoardData;
 	sessions: Record<string, RuntimeTaskSessionSummary>;
 	setSessions: Dispatch<SetStateAction<Record<string, RuntimeTaskSessionSummary>>>;
+	taskNavigation: TaskNavigationStore;
 	children: ReactNode;
 }
 
-export function BoardProvider({ board, sessions, setSessions, children }: BoardProviderProps): ReactNode {
-	const [replyDrafts] = useState(() => new BoardReplyDrafts());
-	const { currentProjectId, projects, currentProjectAvailability } = useProjectNavigationContext();
+export function BoardProvider({
+	board,
+	sessions,
+	setSessions,
+	taskNavigation,
+	children,
+}: BoardProviderProps): ReactNode {
+	const {
+		currentProjectId,
+		navigationCurrentProjectId,
+		projects,
+		currentProjectAvailability,
+		isReturningToTaskSource,
+	} = useProjectNavigationContext();
+	const pendingTaskDestination = useSyncExternalStore(
+		taskNavigation.subscribe,
+		taskNavigation.getPending,
+		taskNavigation.getPending,
+	);
 	const availableProjectId = currentProjectAvailability?.status === "unavailable" ? null : currentProjectId;
 	const currentProject = projects.find((project) => project.id === currentProjectId) ?? null;
 	const currentProjectName = currentProject?.displayName ?? currentProject?.name ?? null;
 	const { streamedProjectState, hasReceivedSnapshot, streamError } = useProjectRuntimeStreamContext();
 	const {
-		boardProjectId,
+		authoritativeBoardProjectId,
 		setBoard,
 		presentLifecycleBoard,
 		flushBoardCommands,
@@ -93,9 +111,12 @@ export function BoardProvider({ board, sessions, setSessions, children }: BoardP
 	const { selectedTaskId, selectedCard, setSelectedTaskId } = useDetailTaskNavigation({
 		board,
 		currentProjectId,
-		boardProjectId,
+		navigationProjectId: navigationCurrentProjectId,
+		// A history entry is intent, not permission to attach a preview's terminal.
+		boardProjectId: authoritativeBoardProjectId,
 		hasReceivedSnapshot,
 		isProjectMetadataPending,
+		isTaskDestinationPending: pendingTaskDestination !== null || isReturningToTaskSource,
 	});
 
 	// --- Derived loading flags ---
@@ -120,7 +141,7 @@ export function BoardProvider({ board, sessions, setSessions, children }: BoardP
 	// --- Context value ---
 	const value = useMemo<BoardContextValue>(
 		() => ({
-			replyDrafts,
+			pendingTaskDestination,
 			board,
 			setBoard,
 			presentLifecycleBoard,
@@ -137,7 +158,7 @@ export function BoardProvider({ board, sessions, setSessions, children }: BoardP
 			isAwaitingProjectSnapshot,
 		}),
 		[
-			replyDrafts,
+			pendingTaskDestination,
 			board,
 			setBoard,
 			presentLifecycleBoard,
@@ -159,7 +180,7 @@ export function BoardProvider({ board, sessions, setSessions, children }: BoardP
 		<BoardContext.Provider value={value}>
 			<TaskIntegrationStatusProvider
 				board={board}
-				projectId={boardProjectId === availableProjectId ? availableProjectId : null}
+				projectId={authoritativeBoardProjectId === availableProjectId ? availableProjectId : null}
 			>
 				{children}
 			</TaskIntegrationStatusProvider>

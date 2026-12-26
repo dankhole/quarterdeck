@@ -378,6 +378,14 @@ async function launchDesktop(
 		currentProjectId = null;
 		return notificationCleanup;
 	};
+	const retainStoppedBoard = (): void => {
+		// Cleanup can succeed before a final draft check vetoes the transition.
+		// Keep that document intact, but revoke its dead transport and enable Restart.
+		if (runtimeIdentity && loadedGeneration && (!supervisor?.isRunning() || !selection.get())) {
+			surface = "runtime_failed";
+			void clearRuntime();
+		}
+	};
 	const navigate = async (url: string, nextSurface?: DesktopSurface): Promise<void> => {
 		const current = renderer;
 		if (!current || current.contents.isDestroyed() || navigating)
@@ -752,6 +760,7 @@ async function launchDesktop(
 			return "failed";
 		} finally {
 			commands?.releasePreflight();
+			retainStoppedBoard();
 			refreshing = false;
 			rebuildMenu();
 		}
@@ -772,21 +781,27 @@ async function launchDesktop(
 			record({ kind: "shutdown", phase: "requested", intent: "quit" });
 			const result = await coordinator.request("quit");
 			if (result.kind === "cancelled") {
-				coordinator.cancelNormalQuit();
+				retainStoppedBoard();
+				// Startup may have unwound while the shutdown refusal dialog was open.
+				if (surface === "starting" && !starting && !preparation && !refreshing && !navigating)
+					await showSurface("startup_failed").catch(() => undefined);
 				record({ kind: "shutdown", phase: "cancelled", intent: "quit" });
 				// Markdown cancellation returns earlier. The board may now be showing a blocked draft review.
 				restoreWindow();
 				return false;
 			}
 			stopping = true;
-			await clearRuntime();
 			markdownWindows?.commitQuit();
 			shutdownConfirmed = true;
 			rebuildMenu();
 			return true;
 		} finally {
-			if (!shutdownConfirmed) markdownWindows?.cancelQuit();
 			quitRequestPending = false;
+			if (!shutdownConfirmed) {
+				coordinator.cancelNormalQuit();
+				markdownWindows?.cancelQuit();
+				rebuildMenu();
+			}
 		}
 	};
 
@@ -826,14 +841,17 @@ async function launchDesktop(
 		)
 			restoreWindow();
 	});
-	app.on("before-quit", (event) => {
-		if (shutdownConfirmed) return;
-		event.preventDefault();
+	const guardedQuit = (): void => {
 		void requestQuit()
 			.then((allowed) => {
 				if (allowed) app.quit();
 			})
 			.catch(() => undefined);
+	};
+	app.on("before-quit", (event) => {
+		if (shutdownConfirmed) return;
+		event.preventDefault();
+		guardedQuit();
 	});
 	await app.whenReady();
 	app.setAboutPanelOptions({
@@ -920,7 +938,7 @@ async function launchDesktop(
 			preloadPath: join(import.meta.dirname, "preload.cjs"),
 			isSynthetic: launch.synthetic,
 			showWindow: showWindow && !documentLaunch,
-			macInsetTitleBar: !appearance.getClassicStyle(),
+			integratedTitleBar: !appearance.getClassicStyle(),
 			...(launcher && {
 				windowsAppDetails: {
 					appId: desktopApplicationBundleId,
@@ -931,7 +949,7 @@ async function launchDesktop(
 			}),
 			isQuitting: () => shutdownConfirmed,
 			closeBehavior: process.platform === "win32" ? "quit" : "hide",
-			onQuitRequested: () => app.quit(),
+			onQuitRequested: guardedQuit,
 			onSurfaceAction: (action, sender) => {
 				if (
 					sender !== renderer ||
@@ -1063,13 +1081,20 @@ async function launchDesktop(
 		confirmUnconfirmedExit: () => dialogs.confirmUnconfirmedExit(),
 		inform: (reason) => dialogs.inform(reason),
 		finalize: async (result, reason) => {
-			record({
-				kind: "shutdown",
-				phase: "completed",
-				intent: reason === "restart" ? "retry" : reason,
-				exitMode: result.kind === "clean" ? "clean" : "forced_unconfirmed",
-			});
-			await flushEvidence();
+			// Notification teardown may outlast the draft lease. Drain it before
+			// the coordinator's final seal check, not between approval and app.quit().
+			if (reason !== "restart" || coordinator?.isNormalQuitPending()) await clearRuntime();
+			try {
+				record({
+					kind: "shutdown",
+					phase: "completed",
+					intent: reason === "restart" ? "retry" : reason,
+					exitMode: result.kind === "clean" ? "clean" : "forced_unconfirmed",
+				});
+				await flushEvidence();
+			} catch {
+				/* Evidence cannot reverse verified process cleanup. */
+			}
 		},
 		onStopping: (value) => {
 			stopping = value;
@@ -1090,17 +1115,11 @@ async function launchDesktop(
 				return { kind: "cancelled" };
 			if (!canUpdate()) return { kind: "cancelled" };
 			record({ kind: "shutdown", phase: "requested", intent: "update" });
-			const result = await coordinator.request("update", authorize);
-			if (result.kind === "clean") await clearRuntime();
-			return result;
+			return await coordinator.request("update", authorize);
 		},
 		onCancelledQuit: () => {
 			markdownWindows?.cancelQuit();
-			// Clean shutdown can precede a cancelled final seal or commit. Keep runtime recovery reachable.
-			if (runtimeIdentity && !supervisor?.isRunning() && loadedGeneration) {
-				surface = "runtime_failed";
-				clearRuntime();
-			}
+			retainStoppedBoard();
 			try {
 				commands?.releasePreflight();
 			} catch {

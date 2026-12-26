@@ -1,6 +1,6 @@
 import type { TerminalPasteOptions } from "@/terminal/terminal-input";
 import type { PersistentTerminalAppearance } from "@/terminal/terminal-options";
-import { acquireForTask, attachPoolContainer, cancelWarmup, releaseTask, warmup } from "@/terminal/terminal-pool";
+import { acquireForTask } from "@/terminal/terminal-pool";
 import type { PersistentTerminalSubscriber } from "@/terminal/terminal-session-handle";
 
 export type TaskTerminalSubscriber = PersistentTerminalSubscriber;
@@ -17,7 +17,6 @@ export interface TaskTerminalHandle {
 		},
 	) => void;
 	hide: () => void;
-	park: () => void;
 	reset: () => void;
 	requestRestore: () => void;
 	input: (text: string) => boolean;
@@ -28,22 +27,4 @@ export interface TaskTerminalHandle {
 	focus: () => void;
 }
 
-export function stageTaskTerminalContainer(container: HTMLDivElement): void {
-	attachPoolContainer(container);
-}
-
-export function acquireTaskTerminal(taskId: string, projectId: string): TaskTerminalHandle {
-	return acquireForTask(taskId, projectId);
-}
-
-export function releaseTaskTerminal(taskId: string): void {
-	releaseTask(taskId);
-}
-
-export function requestTaskTerminalPrewarm(taskId: string, projectId: string): void {
-	warmup(taskId, projectId);
-}
-
-export function cancelTaskTerminalPrewarmRequest(taskId: string): void {
-	cancelWarmup(taskId);
-}
+export { acquireForTask as acquireTaskTerminal };

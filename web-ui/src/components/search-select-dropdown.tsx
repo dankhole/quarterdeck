@@ -29,7 +29,7 @@ const NO_RECOMMENDED_OPTIONS: readonly string[] = [];
 
 const MATCHED_TEXT_STYLE = {
 	color: "var(--color-text-primary)",
-	fontWeight: 600,
+	fontWeight: "var(--font-weight-ui)",
 } as const;
 
 export function SearchSelectDropdown({
@@ -304,7 +304,7 @@ export function SearchSelectDropdown({
 		const action = getOptionAction?.(option);
 		const activeClass = isActive
 			? "bg-surface-3 text-text-primary"
-			: "text-text-secondary hover:bg-surface-3 hover:text-text-primary";
+			: "text-readable-gray hover:bg-surface-3 hover:text-text-primary";
 		const optionButton = (
 			<button
 				type="button"
@@ -416,7 +416,7 @@ export function SearchSelectDropdown({
 						) : (
 							<>
 								{showRecommendedSection && recommendedItems.length > 0 ? (
-									<div className="px-2.5 py-1.5 text-[11px] font-medium uppercase tracking-[0.02em] kb-meta-text">
+									<div className="px-2.5 py-1.5 text-[11px] font-ui uppercase tracking-[0.02em] kb-meta-text">
 										{recommendedHeading}
 									</div>
 								) : null}
@@ -454,7 +454,7 @@ export function SearchSelectDropdown({
 									<div className="border-t border-border p-1">
 										<button
 											type="button"
-											className="flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-[13px] text-text-secondary hover:bg-surface-3 hover:text-text-primary"
+											className="flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-[13px] text-readable-gray hover:bg-surface-3 hover:text-text-primary"
 											onClick={() => {
 												footerAction.onClick();
 												handleOpenChange(false);
@@ -467,7 +467,7 @@ export function SearchSelectDropdown({
 								{showRecommendedSection && recommendedItems.length > 0 && otherItems.length > 0 ? (
 									<>
 										<div className="my-1 border-t border-border" />
-										<div className="px-2.5 py-1.5 text-[11px] font-medium uppercase tracking-[0.02em] kb-meta-text">
+										<div className="px-2.5 py-1.5 text-[11px] font-ui uppercase tracking-[0.02em] kb-meta-text">
 											All models
 										</div>
 									</>

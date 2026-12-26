@@ -83,7 +83,7 @@ function RailButton({
 							(isActive
 								? cn(
 										"cursor-pointer text-accent before:absolute before:w-0.5 before:rounded-full before:bg-accent",
-										showLabel ? "before:inset-y-[3px] before:left-px" : "before:inset-y-1.5 before:left-0",
+										showLabel ? "before:inset-y-[3px] before:left-0" : "before:inset-y-1.5 before:left-0",
 									)
 								: "cursor-pointer text-text-secondary hover:bg-surface-3 hover:text-text-primary"),
 					)}
@@ -105,7 +105,10 @@ function RailButton({
 					{showLabel && (
 						<span
 							aria-hidden="true"
-							className={cn("text-[11px] leading-[14px]", isActive ? "text-accent-hover" : "kb-meta-text")}
+							className={cn(
+								"text-[10.5px] leading-[14px] tracking-tight whitespace-nowrap",
+								isActive ? "text-accent-hover" : "kb-meta-text",
+							)}
 						>
 							{label}
 						</span>
@@ -155,11 +158,6 @@ export function DetailToolbar({
 		>
 			<div className="flex min-h-0 flex-col items-center overflow-y-auto overscroll-contain [scrollbar-width:none]">
 				<div role="group" aria-label="Panels" className={groupClass}>
-					{!classic && (
-						<span aria-hidden="true" className="kb-meta-text mb-1 text-xs font-semibold">
-							Panels
-						</span>
-					)}
 					<RailButton
 						onClick={() => onSidebarChange("all_tasks")}
 						showLabel={showLabels}
@@ -207,11 +205,6 @@ export function DetailToolbar({
 				</div>
 				<hr className={cn("my-2.5 shrink-0", classic ? "w-5 border-border" : "w-7 border-border-bright")} />
 				<div role="group" aria-label="Views" className={groupClass}>
-					{!classic && (
-						<span aria-hidden="true" className="kb-meta-text mb-1 text-xs font-semibold">
-							Views
-						</span>
-					)}
 					<RailButton
 						onClick={() => onMainViewChange("board")}
 						showLabel={showLabels}

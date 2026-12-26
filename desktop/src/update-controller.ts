@@ -206,6 +206,7 @@ export class DesktopUpdateController {
 		this.publish({ phase: "preparing" });
 		let prepared: PreparedNpmUpdate | null = null;
 		let quitRequested = false;
+		let failureDetail = "";
 		try {
 			const current = await (this.options.validateInstallation ?? validateDesktopInstallation)({
 				appPath: installation.appPath,
@@ -234,13 +235,29 @@ export class DesktopUpdateController {
 			if (this.disposed || epoch !== this.epoch) return;
 			this.publish({ phase: "quitting" });
 			let armed = false;
+			let authorizationFailure: NpmUpdatePreparationError | undefined;
 			const handoff = prepared;
 			quitRequested = true;
 			const result = await this.options.requestQuit(async () => {
 				if (this.disposed || epoch !== this.epoch) throw new Error("Update cancelled");
-				await handoff.authorize();
-				armed = true;
+				try {
+					await handoff.authorize();
+					armed = true;
+				} catch (error) {
+					// The quit coordinator converts callback errors to cancellations. Keep a
+					// lost worker distinct from a user veto after stopping the runtime.
+					authorizationFailure =
+						error instanceof NpmUpdatePreparationError
+							? error
+							: new NpmUpdatePreparationError(
+									"The update worker could not be authorized. npm was not run.",
+									installation,
+									targetVersion,
+								);
+					throw authorizationFailure;
+				}
 			});
+			if (authorizationFailure) throw authorizationFailure;
 			if (this.disposed || result.kind !== "clean" || !armed) {
 				this.publish({ phase: "available" });
 				return;
@@ -249,23 +266,13 @@ export class DesktopUpdateController {
 			handoff.commit();
 			this.committed = true;
 			this.options.quit();
+			return;
 		} catch (error: unknown) {
 			// A committed update remains a quit transaction. Never present it as cancelled or reopen lifecycle work.
 			if (this.disposed || this.committed) return;
 			this.publish({ phase: "failed", availableVersion: null });
-			const guidance = desktopUpdateGuidance(installation.owner, targetVersion);
-			await this.options.dialogs
-				.message({
-					type: "warning",
-					buttons: ["Keep Open", "Copy Command"],
-					defaultId: 0,
-					cancelId: 0,
-					message: "Quarterdeck could not prepare the update",
-					detail: `${error instanceof NpmUpdatePreparationError || error instanceof DesktopInstallationError ? `${error.message}\n\n` : ""}${guidance.detail}`,
-				})
-				.then((choice) => {
-					if (choice === 1 && !this.disposed) this.options.clipboard.writeText(guidance.command);
-				});
+			if (error instanceof NpmUpdatePreparationError) failureDetail = error.reason;
+			else if (error instanceof DesktopInstallationError) failureDetail = error.message;
 		} finally {
 			if (prepared && !this.committed) await prepared.cancel().catch(() => undefined);
 			if (quitRequested && !this.committed) {
@@ -277,5 +284,17 @@ export class DesktopUpdateController {
 			}
 			this.prepared = null;
 		}
+		// Release the quit lease and expose runtime recovery before waiting for a dialog.
+		if (this.disposed) return;
+		const guidance = desktopUpdateGuidance(installation.owner, targetVersion);
+		const choice = await this.options.dialogs.message({
+			type: "warning",
+			buttons: ["Keep Open", "Copy Command"],
+			defaultId: 0,
+			cancelId: 0,
+			message: "Quarterdeck could not prepare the update",
+			detail: failureDetail ? `${failureDetail}\n\n${guidance.detail}` : guidance.detail,
+		});
+		if (choice === 1 && !this.disposed) this.options.clipboard.writeText(guidance.command);
 	}
 }

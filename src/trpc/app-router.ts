@@ -1,7 +1,7 @@
 // Defines the typed TRPC boundary between the browser and the local runtime.
 // Keep request and response contracts plus project-scoped procedures here,
 // and delegate domain behavior to runtime-api.ts and lower-level services.
-import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
+import { type inferRouterInputs, type inferRouterOutputs, TRPCError } from "@trpc/server";
 import { z } from "zod";
 import {
 	runtimeClearTrashRequestSchema,
@@ -52,6 +52,7 @@ import {
 	taskWorkspacePreviewStatusSchema,
 } from "../core/api/task-workspace-preview";
 import { runtimeUiPreferencesPatchSchema, runtimeUiPreferencesSchema } from "../core/api/ui-preferences.js";
+import { APP_THEME_IDS } from "../core/app-themes.js";
 import { runtimeCodexModelsResponseSchema } from "../core/codex-model-contracts";
 import { checkLanguageServerCommand } from "../language-navigation/command";
 import { toBrowserProjectSessionResponse, toBrowserSessionResponse } from "../server/runtime-state-messages";
@@ -70,7 +71,27 @@ import { workRouter } from "./work-router.js";
 // Re-export context types for consumers.
 export type { RuntimeTrpcContext, RuntimeTrpcProjectScope } from "./app-router-context";
 
+// The HTTP admission boundary requires a desktop credential for every runtime.* route.
+const companionProcedure = t.procedure.use(({ ctx, next }) => {
+	if (!ctx.companion) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Companion unavailable." });
+	return next({ ctx: { companion: ctx.companion } });
+});
+const companionChange = z.strictObject({ generation: z.string().min(1).max(128) });
+// Relay grants desktop-wide access. Reject old listener and project-bound enable inputs.
+const companionEnableSchema = companionChange.extend({ transport: z.literal("relay") });
 const runtimeRouter = t.router({
+	companionSetTheme: companionProcedure
+		.input(z.enum(APP_THEME_IDS))
+		.mutation(({ ctx, input }) => ctx.companion.setTheme(input)),
+	companionStatus: companionProcedure.query(({ ctx }) => ctx.companion.status()),
+	companionEnable: companionProcedure
+		.input(companionEnableSchema)
+		.mutation(({ ctx, input }) => ctx.companion.enable(input)),
+	companionPair: companionProcedure.input(companionChange).mutation(({ ctx, input }) => ctx.companion.pair(input)),
+	companionRevoke: companionProcedure.input(companionChange).mutation(({ ctx, input }) => ctx.companion.revoke(input)),
+	companionDisable: companionProcedure
+		.input(companionChange)
+		.mutation(({ ctx, input }) => ctx.companion.disable(input)),
 	getUiPreferences: t.procedure
 		.output(runtimeUiPreferencesSchema)
 		.query(({ ctx }) => ctx.runtimeApi.getUiPreferences()),

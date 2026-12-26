@@ -36,7 +36,6 @@ export function resolveBoardCardViewModel({
 		sessionSummary && sessionSummaryMatchesTask(card, sessionSummary) ? sessionSummary : undefined;
 	const hasSessionEvidence = hasTaskSessionEvidence(currentSummary);
 	const canStart = columnId === "review" && !hasSessionEvidence;
-	const canAttachTerminal = !isTrashCard && currentSummary?.pid != null;
 	const isCardInteractive = !isTrashCard;
 	const taskIdentity = resolveTaskIdentity({
 		projectRootPath: workspacePath,
@@ -82,7 +81,6 @@ export function resolveBoardCardViewModel({
 	return {
 		isTrashCard,
 		canStart,
-		canAttachTerminal,
 		isCardInteractive,
 		isSharedCheckout,
 		isSessionPathDiverged,

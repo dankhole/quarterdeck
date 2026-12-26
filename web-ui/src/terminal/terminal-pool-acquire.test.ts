@@ -1,486 +1,283 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-// ---------------------------------------------------------------------------
-// Mock TerminalSlot
-// ---------------------------------------------------------------------------
-
-interface MockSlot {
-	slotId: number;
-	_taskId: string | null;
-	_projectId: string | null;
-	_sessionState: string | null;
-	connectToTask: ReturnType<typeof vi.fn>;
-	ensureConnected: ReturnType<typeof vi.fn>;
-	disconnectFromTask: ReturnType<typeof vi.fn>;
-	onceConnectionReady: ReturnType<typeof vi.fn>;
-	attachToStageContainer: ReturnType<typeof vi.fn>;
-	show: ReturnType<typeof vi.fn>;
-	hide: ReturnType<typeof vi.fn>;
-	dispose: ReturnType<typeof vi.fn>;
-	resetRenderer: ReturnType<typeof vi.fn>;
-	requestRestore: ReturnType<typeof vi.fn>;
-	setFontWeight: ReturnType<typeof vi.fn>;
-	writeText: ReturnType<typeof vi.fn>;
-	setAppearance: ReturnType<typeof vi.fn>;
-	getBufferDebugInfo: ReturnType<typeof vi.fn>;
-	connectedTaskId: string | null;
-	connectedProjectId: string | null;
-	sessionState: string | null;
-}
-
-vi.mock("@/terminal/terminal-slot", () => {
-	function createMock(slotId: number): MockSlot {
-		const mock: MockSlot = {
-			slotId,
-			_taskId: null,
-			_projectId: null,
-			_sessionState: null,
-			connectToTask: vi.fn((taskId: string, projectId: string) => {
-				mock._taskId = taskId;
-				mock._projectId = projectId;
-			}),
-			ensureConnected: vi.fn(),
-			disconnectFromTask: vi.fn(async () => {
-				mock._taskId = null;
-				mock._projectId = null;
-			}),
-			onceConnectionReady: vi.fn(),
-			attachToStageContainer: vi.fn(),
-			show: vi.fn(),
-			hide: vi.fn(),
-			dispose: vi.fn(),
-			resetRenderer: vi.fn(),
-			requestRestore: vi.fn(),
-			setFontWeight: vi.fn(),
-			writeText: vi.fn(),
-			setAppearance: vi.fn(),
-			getBufferDebugInfo: vi.fn(() => ({
-				activeBuffer: "NORMAL" as const,
-				normalLength: 0,
-				normalBaseY: 0,
-				normalScrollbackLines: 0,
-				alternateLength: 0,
-				viewportRows: 24,
-				scrollbackOption: 3_000,
-				sessionState: null,
-			})),
-			get connectedTaskId() {
-				return mock._taskId;
-			},
-			get connectedProjectId() {
-				return mock._projectId;
-			},
-			get sessionState() {
-				return mock._sessionState;
-			},
-		};
-		return mock;
-	}
-
-	const MockTerminalSlot = vi.fn(function (this: MockSlot, slotId: number) {
-		const mock = createMock(slotId);
-		for (const key of Object.keys(mock)) {
-			(this as unknown as Record<string, unknown>)[key] = (mock as unknown as Record<string, unknown>)[key];
-		}
-		const self = this;
-		Object.defineProperty(this, "connectedTaskId", {
-			get() {
-				return self._taskId;
-			},
-			configurable: true,
-		});
-		Object.defineProperty(this, "connectedProjectId", {
-			get() {
-				return self._projectId;
-			},
-			configurable: true,
-		});
-		Object.defineProperty(this, "sessionState", {
-			get() {
-				return self._sessionState;
-			},
-			configurable: true,
-		});
-		this.connectToTask = vi.fn((taskId: string, projectId: string) => {
-			self._taskId = taskId;
-			self._projectId = projectId;
-		});
-		this.disconnectFromTask = vi.fn(async () => {
-			self._taskId = null;
-			self._projectId = null;
-		});
-	});
-
-	return {
-		TerminalSlot: MockTerminalSlot,
-		updateGlobalTerminalFontWeight: vi.fn(),
-		PersistentTerminalAppearance: undefined,
-	};
-});
-
-vi.mock("@/utils/client-logger", () => ({
-	createClientLogger: () => ({
-		debug: vi.fn(),
-		info: vi.fn(),
-		warn: vi.fn(),
-		error: vi.fn(),
-	}),
-}));
-
-// ---------------------------------------------------------------------------
-// Import pool under test (AFTER mocks are set up)
-// ---------------------------------------------------------------------------
-
+import { browserHostIntegrations } from "@/runtime/browser-host-integrations";
+import { SlotRenderer } from "@/terminal/slot-renderer";
+import { SlotResizeManager } from "@/terminal/slot-resize-manager";
+import { getTerminalGeometry, reportTerminalGeometry } from "@/terminal/terminal-geometry-registry";
 import {
 	_resetPoolForTesting,
 	acquireForTask,
+	collectTerminalDiagnosticState,
 	getSlotForTask,
-	getSlotRole,
-	initPool,
+	isTerminalSessionRunning,
+	reconnectTaskTerminalForProject,
 	releaseAll,
-	releaseTask,
-	type SlotRole,
-	warmup,
+	writeToTerminalBuffer,
 } from "@/terminal/terminal-pool";
 import { TerminalSlot } from "@/terminal/terminal-slot";
+import { createTestTaskSessionSummary } from "@/test-utils/task-session-factory";
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-const TerminalSlotMock = TerminalSlot as unknown as ReturnType<typeof vi.fn>;
-
-function getSlotRoles(poolSlots: MockSlot[]): SlotRole[] {
-	return poolSlots.map((s) => getSlotRole(s as unknown as TerminalSlot));
-}
-
-/** Get all pool slots created during the most recent initPool() call (last 4). */
-function getCurrentPoolSlots(): MockSlot[] {
-	const all = TerminalSlotMock.mock.instances as unknown as MockSlot[];
-	return all.slice(all.length - 4);
-}
-
-const WARMUP_MAX_TTL_MS = 12_000;
-const PREVIOUS_EVICTION_MS = 8_000;
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
-describe("terminal-pool — acquire & release", () => {
-	beforeEach(() => {
-		vi.useFakeTimers();
-		_resetPoolForTesting();
-		TerminalSlotMock.mockClear();
-		initPool();
+// Keep the real socket manager, write queue, xterm parser and clipboard addon.
+// Simulate late browser deliveries even after close() has been requested.
+class TestSocket extends EventTarget {
+	static readonly OPEN = 1;
+	static readonly instances: TestSocket[] = [];
+	readyState = TestSocket.OPEN;
+	onopen?: () => void;
+	onmessage?: (event: MessageEvent) => void;
+	onclose?: () => void;
+	send = vi.fn();
+	close = vi.fn(() => {
+		this.readyState = 3;
+		this.onclose?.();
 	});
+	constructor(readonly url: string) {
+		super();
+		TestSocket.instances.push(this);
+	}
+	emit(data: string) {
+		const event = new MessageEvent("message", { data });
+		this.dispatchEvent(event);
+		this.onmessage?.(event);
+	}
+}
 
+const appearance = { cursorColor: "#fff", terminalBackgroundColor: "#000" };
+const clipboardRequests = "\x1b[6n\x1b]52;c;aGk=\x07\x1b]52;c;?\x07";
+function summary(taskId: string, taskCreatedAt: number, sessionInstanceId = "launch") {
+	return createTestTaskSessionSummary({
+		taskId,
+		taskCreatedAt,
+		sessionInstanceId,
+		agentId: "codex",
+		state: "running",
+		pid: 123,
+		startedAt: 100,
+	});
+}
+
+function open(projectId: string, taskId = "same", taskCreatedAt = 1) {
+	const container = document.createElement("div");
+	document.body.appendChild(container);
+	const attachment = acquireForTask(taskId, projectId, taskCreatedAt, container);
+	const { terminal } = attachment;
+	const io = TestSocket.instances.at(-2)!;
+	const control = TestSocket.instances.at(-1)!;
+	const onSummary = vi.fn();
+	const onInputSessionChange = vi.fn();
+	const onConnectionReady = vi.fn();
+	terminal.subscribe({ onSummary, onInputSessionChange, onConnectionReady });
+	terminal.show(appearance, { isVisible: true });
+	io.onopen?.();
+	control.onopen?.();
+	return {
+		...attachment,
+		io,
+		control,
+		container,
+		onSummary,
+		onInputSessionChange,
+		onConnectionReady,
+		async restore(snapshot: string) {
+			control.emit(JSON.stringify({ type: "state", summary: summary(taskId, taskCreatedAt) }));
+			control.emit(JSON.stringify({ type: "restore", snapshot, cols: 96, rows: 30 }));
+			await vi.waitFor(() =>
+				expect(control.send).toHaveBeenCalledWith(JSON.stringify({ type: "restore_complete" })),
+			);
+		},
+	};
+}
+
+describe("task viewer attachment ownership", () => {
+	beforeEach(() => {
+		vi.stubGlobal("WebSocket", TestSocket);
+		vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
+			window.setTimeout(() => callback(0), 0),
+		);
+		vi.stubGlobal("cancelAnimationFrame", (id: number) => window.clearTimeout(id));
+		vi.spyOn(SlotRenderer.prototype, "openWhenFontsReady").mockImplementation(() => {});
+		vi.spyOn(SlotRenderer.prototype, "listenForDprChange").mockImplementation(() => {});
+		vi.spyOn(SlotResizeManager.prototype, "observe").mockImplementation(() => {});
+		vi.spyOn(browserHostIntegrations, "readClipboardText").mockResolvedValue("clipboard");
+		vi.spyOn(browserHostIntegrations, "writeClipboardText").mockResolvedValue(undefined);
+	});
 	afterEach(() => {
 		_resetPoolForTesting();
-		vi.useRealTimers();
+		TestSocket.instances.length = 0;
+		vi.restoreAllMocks();
+		vi.unstubAllGlobals();
+		document.body.replaceChildren();
 	});
 
-	// -----------------------------------------------------------------------
-	// acquireForTask
-	// -----------------------------------------------------------------------
+	it.each(["a", "b"])(
+		"releases both sockets immediately and restores on a switch from project a to %s",
+		async (project) => {
+			const stop = vi.spyOn(TerminalSlot.prototype, "stop");
+			const first = open("a");
+			await first.restore("first prompt");
+			expect(first.onInputSessionChange).toHaveBeenLastCalledWith(summary("same", 1));
+			reportTerminalGeometry("same", { cols: 90, rows: 31 });
+			first.io.emit(clipboardRequests); // queued, but not parsed yet
+			first.release();
+			expect(first.io.close).toHaveBeenCalledOnce();
+			expect(first.control.close).toHaveBeenCalledOnce();
+			expect(first.control.send).not.toHaveBeenCalledWith(JSON.stringify({ type: "stop" }));
+			expect(stop).not.toHaveBeenCalled();
+			expect(first.container.childElementCount).toBe(0);
+			expect(getTerminalGeometry("same")).toBeNull();
+			expect(getSlotForTask("same", "a")).toBeNull();
+			expect(first.onInputSessionChange).toHaveBeenLastCalledWith(null);
+			expect(first.terminal.input("stale")).toBe(false);
+			expect(first.terminal.paste("stale")).toBe(false);
 
-	describe("acquireForTask", () => {
-		it("returns slot and sets ACTIVE", () => {
-			const slot = acquireForTask("task-1", "ws-1");
-			expect(slot).toBeDefined();
-			expect(getSlotRole(slot)).toBe("ACTIVE");
-			const mockSlot = slot as unknown as MockSlot;
-			expect(mockSlot.connectToTask).toHaveBeenCalledWith("task-1", "ws-1");
-		});
+			const task = project === "a" ? "different" : "same";
+			const next = open(project, task);
+			expect(next.terminal).not.toBe(first.terminal);
+			expect(next.onSummary).not.toHaveBeenCalled();
+			expect(next.onConnectionReady).not.toHaveBeenCalled();
+			expect(next.onInputSessionChange).toHaveBeenCalledExactlyOnceWith(null);
+			first.io.emit(clipboardRequests);
+			first.control.emit(JSON.stringify({ type: "restore", snapshot: "late" }));
+			first.control.emit(JSON.stringify({ type: "exit", code: 1 }));
+			first.release();
+			await next.restore("second prompt");
+			expect(next.terminal.readBufferLines()).toEqual(["second prompt"]);
+			expect(next.onConnectionReady).toHaveBeenCalledExactlyOnceWith(task);
+			expect(next.onInputSessionChange).toHaveBeenLastCalledWith(summary(task, 1));
+			expect(next.terminal.getBufferDebugInfo().viewportRows).toBe(30);
+			expect(browserHostIntegrations.readClipboardText).not.toHaveBeenCalled();
+			expect(browserHostIntegrations.writeClipboardText).not.toHaveBeenCalled();
+			expect(first.io.send).not.toHaveBeenCalled();
+			expect(next.io.send).not.toHaveBeenCalled();
+			expect(isTerminalSessionRunning("a", "same")).toBe(false);
+			expect(isTerminalSessionRunning(project, task)).toBe(true);
+			const write = vi.spyOn(next.terminal, "writeText").mockImplementation(() => {});
+			writeToTerminalBuffer("a", "same", "wrong");
+			writeToTerminalBuffer(project, task, "right");
+			expect(write).toHaveBeenCalledExactlyOnceWith("right");
+			expect(next.terminal.input("hello")).toBe(true);
+			expect(next.io.send).toHaveBeenCalledExactlyOnceWith("hello");
+			next.io.emit("\x1b[6n");
+			await vi.waitFor(() => expect(next.io.send).toHaveBeenLastCalledWith("\x1b[1;14R"));
+		},
+	);
 
-		it("for same task returns same slot and calls ensureConnected", () => {
-			const slot1 = acquireForTask("task-1", "ws-1");
-			const mock = slot1 as unknown as MockSlot;
-			mock.ensureConnected.mockClear();
-			mock.requestRestore.mockClear();
-			const slot2 = acquireForTask("task-1", "ws-1");
-			expect(slot1).toBe(slot2);
-			expect(getSlotRole(slot1)).toBe("ACTIVE");
-			expect(mock.ensureConnected).toHaveBeenCalledOnce();
-			expect(mock.requestRestore).not.toHaveBeenCalled();
-		});
-
-		it("transitions previous ACTIVE to PREVIOUS", () => {
-			const slot1 = acquireForTask("task-1", "ws-1");
-			acquireForTask("task-2", "ws-1");
-			expect(getSlotRole(slot1)).toBe("PREVIOUS");
-		});
-
-		it("evicts old PREVIOUS when new PREVIOUS is set", () => {
-			const slot1 = acquireForTask("task-1", "ws-1");
-			const slot2 = acquireForTask("task-2", "ws-1");
-
-			expect(getSlotRole(slot1)).toBe("PREVIOUS");
-			expect(getSlotRole(slot2)).toBe("ACTIVE");
-
-			const slot3 = acquireForTask("task-3", "ws-1");
-
-			expect(slot3).toBe(slot1); // reused the evicted slot
-			expect(getSlotRole(slot2)).toBe("PREVIOUS");
-			const mockSlot1 = slot1 as unknown as MockSlot;
-			expect(mockSlot1.disconnectFromTask).toHaveBeenCalled();
-		});
-
-		it("evicts PRELOADING before READY", () => {
-			warmup("task-warm-1", "ws-1");
-			vi.advanceTimersByTime(50);
-			warmup("task-warm-2", "ws-1");
-			vi.advanceTimersByTime(50);
-
-			const warmSlot1 = getSlotForTask("task-warm-1")!;
-			const readyCallback1 = (warmSlot1 as unknown as MockSlot).onceConnectionReady.mock.calls[0]?.[0] as
-				| (() => void)
-				| undefined;
-			readyCallback1?.();
-			expect(getSlotRole(warmSlot1)).toBe("READY");
-
-			const warmSlot2 = getSlotForTask("task-warm-2")!;
-			expect(getSlotRole(warmSlot2)).toBe("PRELOADING");
-
-			acquireForTask("task-a", "ws-1");
-			acquireForTask("task-b", "ws-1");
-
+	it.each([1, 2])(
+		"reuses only a clean renderer and never old readiness, parser state or sockets (generation %s)",
+		async (createdAt) => {
+			const first = open("a");
+			await first.restore("first prompt");
+			first.io.emit("\x1b]52;c;aGk="); // unfinished OSC must not be completed by the next stream
+			const disconnect = vi.spyOn(first.terminal, "disconnectFromTask");
 			releaseAll();
-			vi.advanceTimersByTime(100);
-
-			warmup("w1", "ws-1");
-			vi.advanceTimersByTime(50);
-			warmup("w2", "ws-1");
-			vi.advanceTimersByTime(50);
-			warmup("w3", "ws-1");
-			vi.advanceTimersByTime(50);
-			warmup("w4", "ws-1");
-
-			const slotW3 = getSlotForTask("w3")!;
-			const cbW3 = (slotW3 as unknown as MockSlot).onceConnectionReady.mock.calls[0]?.[0] as
-				| (() => void)
-				| undefined;
-			cbW3?.();
-			expect(getSlotRole(slotW3)).toBe("READY");
-
-			const slotW4 = getSlotForTask("w4")!;
-			const cbW4 = (slotW4 as unknown as MockSlot).onceConnectionReady.mock.calls[0]?.[0] as
-				| (() => void)
-				| undefined;
-			cbW4?.();
-			expect(getSlotRole(slotW4)).toBe("READY");
-
-			acquireForTask("new-task", "ws-1");
-			expect(getSlotForTask("w1")).toBeNull();
-			expect(getSlotForTask("w2")).not.toBeNull();
-			expect(getSlotForTask("w3")).not.toBeNull();
-			expect(getSlotForTask("w4")).not.toBeNull();
-		});
-
-		it("evicts oldest READY when multiple exist", () => {
-			warmup("r1", "ws-1");
-			vi.advanceTimersByTime(50);
-			warmup("r2", "ws-1");
-			vi.advanceTimersByTime(50);
-			warmup("r3", "ws-1");
-			vi.advanceTimersByTime(50);
-			warmup("r4", "ws-1");
-
-			for (const tid of ["r1", "r2", "r3", "r4"]) {
-				const slot = getSlotForTask(tid)!;
-				const cb = (slot as unknown as MockSlot).onceConnectionReady.mock.calls[0]?.[0] as (() => void) | undefined;
-				cb?.();
-				expect(getSlotRole(slot)).toBe("READY");
+			await disconnect.mock.results[0]!.value;
+			const next = open("a", "same", createdAt);
+			expect(next.terminal).toBe(first.terminal);
+			expect(next.terminal.readBufferLines()).toEqual([]);
+			expect(next.onSummary).not.toHaveBeenCalled();
+			expect(next.onConnectionReady).not.toHaveBeenCalled();
+			expect(next.onInputSessionChange).toHaveBeenCalledExactlyOnceWith(null);
+			for (const socket of [next.io, next.control]) {
+				const params = new URL(socket.url).searchParams;
+				expect(params.get("clientId")).not.toBe(new URL(first.io.url).searchParams.get("clientId"));
+				expect(params.get("taskCreatedAt")).toBe(String(createdAt));
 			}
+			first.release(); // late React cleanup for the exact same task and renderer
+			first.io.emit(clipboardRequests);
+			first.control.emit(JSON.stringify({ type: "restore", snapshot: "obsolete" }));
+			expect(next.io.close).not.toHaveBeenCalled();
+			expect(next.control.close).not.toHaveBeenCalled();
+			await next.restore("\x07restored");
+			expect(next.terminal.readBufferLines()).toEqual(["restored"]);
+			expect(browserHostIntegrations.writeClipboardText).not.toHaveBeenCalled();
+			expect(browserHostIntegrations.readClipboardText).not.toHaveBeenCalled();
+			expect(next.io.send).not.toHaveBeenCalled();
+			expect(next.control.send).not.toHaveBeenCalledWith(JSON.stringify({ type: "request_restore" }));
+		},
+	);
 
-			acquireForTask("new-task", "ws-1");
-			expect(getSlotForTask("r1")).toBeNull();
-			expect(getSlotForTask("r2")).not.toBeNull();
-			expect(getSlotForTask("r3")).not.toBeNull();
-			expect(getSlotForTask("r4")).not.toBeNull();
-		});
-
-		it("never evicts ACTIVE or PREVIOUS", () => {
-			acquireForTask("task-1", "ws-1");
-			acquireForTask("task-2", "ws-1");
-
-			warmup("task-warm-1", "ws-1");
-			warmup("task-warm-2", "ws-1");
-
-			const activeSlot = getSlotForTask("task-2")!;
-
-			acquireForTask("task-3", "ws-1");
-			expect(getSlotRole(activeSlot)).toBe("PREVIOUS");
-
-			acquireForTask("task-4", "ws-1");
-			const task3Slot = getSlotForTask("task-3")!;
-			expect(getSlotRole(task3Slot)).toBe("PREVIOUS");
-		});
-
-		it("on PRELOADING/READY slot promotes to ACTIVE", () => {
-			warmup("task-1", "ws-1");
-			const slot = getSlotForTask("task-1")!;
-			expect(getSlotRole(slot)).toBe("PRELOADING");
-
-			const acquired = acquireForTask("task-1", "ws-1");
-			expect(acquired).toBe(slot);
-			expect(getSlotRole(slot)).toBe("ACTIVE");
-			const mockSlot = slot as unknown as MockSlot;
-			expect(mockSlot.requestRestore).toHaveBeenCalledOnce();
-		});
-
-		it("demotes the current ACTIVE slot when promoting a warm slot", () => {
-			const activeSlot = acquireForTask("task-active", "ws-1");
-			warmup("task-warm", "ws-1");
-			const warmSlot = getSlotForTask("task-warm")!;
-
-			const acquired = acquireForTask("task-warm", "ws-1");
-
-			expect(acquired).toBe(warmSlot);
-			expect(getSlotRole(warmSlot)).toBe("ACTIVE");
-			expect(getSlotRole(activeSlot)).toBe("PREVIOUS");
-			expect(getSlotRoles(getCurrentPoolSlots()).filter((role) => role === "ACTIVE")).toHaveLength(1);
-
-			vi.advanceTimersByTime(PREVIOUS_EVICTION_MS);
-
-			expect(getSlotForTask("task-active")).toBeNull();
-			expect(getSlotRole(activeSlot)).toBe("FREE");
-		});
-
-		it("reuses a prewarm slot when the user quickly clicks after hover", () => {
-			warmup("task-1", "ws-1");
-			const slot = getSlotForTask("task-1")!;
-			const mockSlot = slot as unknown as MockSlot;
-
-			vi.advanceTimersByTime(500);
-
-			const acquired = acquireForTask("task-1", "ws-1");
-			expect(acquired).toBe(slot);
-			expect(getSlotRole(slot)).toBe("ACTIVE");
-
-			vi.advanceTimersByTime(WARMUP_MAX_TTL_MS);
-
-			expect(getSlotForTask("task-1")).toBe(slot);
-			expect(getSlotRole(slot)).toBe("ACTIVE");
-			expect(mockSlot.disconnectFromTask).not.toHaveBeenCalled();
-		});
-
-		it("re-syncs when reacquiring a PREVIOUS slot", () => {
-			const slot1 = acquireForTask("task-1", "ws-1");
-			acquireForTask("task-2", "ws-1");
-
-			const mockSlot1 = slot1 as unknown as MockSlot;
-			mockSlot1.requestRestore.mockClear();
-
-			const reacquired = acquireForTask("task-1", "ws-1");
-			expect(reacquired).toBe(slot1);
-			expect(getSlotRole(slot1)).toBe("ACTIVE");
-			expect(mockSlot1.requestRestore).toHaveBeenCalledOnce();
-		});
-
-		it("demotes the current ACTIVE slot when reacquiring a PREVIOUS slot", () => {
-			const task1Slot = acquireForTask("task-1", "ws-1");
-			const task2Slot = acquireForTask("task-2", "ws-1");
-
-			const reacquired = acquireForTask("task-1", "ws-1");
-
-			expect(reacquired).toBe(task1Slot);
-			expect(getSlotRole(task1Slot)).toBe("ACTIVE");
-			expect(getSlotRole(task2Slot)).toBe("PREVIOUS");
-			expect(getSlotRoles(getCurrentPoolSlots()).filter((role) => role === "ACTIVE")).toHaveLength(1);
-
-			vi.advanceTimersByTime(PREVIOUS_EVICTION_MS);
-
-			expect(getSlotForTask("task-2")).toBeNull();
-			expect(getSlotRole(task2Slot)).toBe("FREE");
-		});
+	it("keeps a fresh, bounded renderer available even if an old clipboard read has not finished", async () => {
+		let finish!: (value: string) => void;
+		const read = vi.mocked(browserHostIntegrations.readClipboardText).mockReturnValue(
+			new Promise((resolve) => {
+				finish = resolve;
+			}),
+		);
+		const first = open("a");
+		first.io.emit("\x1b]52;c;?\x07");
+		await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+		const second = open("b");
+		const third = open("a");
+		expect(first.io.close).toHaveBeenCalledOnce();
+		expect(second.control.close).toHaveBeenCalledOnce();
+		expect(collectTerminalDiagnosticState().registered.pool).toBe(2);
+		expect(TestSocket.instances.filter((socket) => socket.readyState === TestSocket.OPEN)).toEqual([
+			third.io,
+			third.control,
+		]);
+		await third.restore("fresh");
+		finish("old clipboard");
+		third.io.emit("\x1b[6n");
+		await vi.waitFor(() => expect(third.io.send).toHaveBeenCalledOnce());
+		expect(third.io.send).toHaveBeenCalledWith("\x1b[1;6R");
+		expect(first.io.send).not.toHaveBeenCalled();
+		expect(second.io.send).not.toHaveBeenCalled();
 	});
 
-	// -----------------------------------------------------------------------
-	// releaseTask
-	// -----------------------------------------------------------------------
-
-	describe("releaseTask", () => {
-		it("disconnects slot and sets FREE", () => {
-			const slot = acquireForTask("task-1", "ws-1");
-			expect(getSlotRole(slot)).toBe("ACTIVE");
-
-			releaseTask("task-1");
-
-			expect(getSlotRole(slot)).toBe("FREE");
-			expect(getSlotForTask("task-1")).toBeNull();
-			const mockSlot = slot as unknown as MockSlot;
-			expect(mockSlot.disconnectFromTask).toHaveBeenCalled();
-		});
-
-		it("is no-op for unknown taskId", () => {
-			releaseTask("nonexistent-task");
-		});
+	it("reconnects a relocated project in place without depending on changed task props", async () => {
+		const viewer = open("a");
+		await viewer.restore("old location");
+		reconnectTaskTerminalForProject("other");
+		expect(viewer.io.close).not.toHaveBeenCalled();
+		reconnectTaskTerminalForProject("a");
+		expect(viewer.io.close).toHaveBeenCalledOnce();
+		expect(viewer.control.close).toHaveBeenCalledOnce();
+		expect(viewer.onInputSessionChange).toHaveBeenLastCalledWith(null);
+		expect(getSlotForTask("same", "a")).toBe(viewer.terminal);
+		expect(viewer.container.childElementCount).toBe(1);
+		const io = TestSocket.instances.at(-2)!;
+		const control = TestSocket.instances.at(-1)!;
+		io.onopen?.();
+		control.onopen?.();
+		const replacement = summary("same", 1, "relocated");
+		control.emit(JSON.stringify({ type: "state", summary: replacement }));
+		control.emit(JSON.stringify({ type: "restore", snapshot: "" }));
+		await vi.waitFor(() => expect(viewer.onInputSessionChange).toHaveBeenLastCalledWith(replacement));
+		expect(viewer.terminal.readBufferLines()).toEqual([]);
+		expect(viewer.terminal.input("mounted")).toBe(true);
+		expect(io.send).toHaveBeenCalledExactlyOnceWith("mounted");
+		viewer.release();
+		expect(io.close).toHaveBeenCalledOnce();
 	});
 
-	// -----------------------------------------------------------------------
-	// getSlotForTask
-	// -----------------------------------------------------------------------
-
-	describe("getSlotForTask", () => {
-		it("returns slot or null", () => {
-			expect(getSlotForTask("task-1")).toBeNull();
-
-			const slot = acquireForTask("task-1", "ws-1");
-			expect(getSlotForTask("task-1")).toBe(slot);
-
-			releaseTask("task-1");
-			expect(getSlotForTask("task-1")).toBeNull();
-		});
-	});
-
-	// -----------------------------------------------------------------------
-	// releaseAll
-	// -----------------------------------------------------------------------
-
-	describe("releaseAll", () => {
-		it("disconnects all slots to FREE", () => {
-			acquireForTask("task-1", "ws-1");
-			acquireForTask("task-2", "ws-1");
-			warmup("task-3", "ws-1");
-
-			releaseAll();
-
-			const poolSlots = getCurrentPoolSlots();
-			const roles = getSlotRoles(poolSlots);
-			expect(roles).toEqual(["FREE", "FREE", "FREE", "FREE"]);
-
-			expect(getSlotForTask("task-1")).toBeNull();
-			expect(getSlotForTask("task-2")).toBeNull();
-			expect(getSlotForTask("task-3")).toBeNull();
-		});
-
-		it("clears warmup timers", () => {
-			warmup("task-1", "ws-1");
-			const slot = getSlotForTask("task-1")!;
-			const mockSlot = slot as unknown as MockSlot;
-
-			releaseAll();
-			const disconnectCallsAfterRelease = mockSlot.disconnectFromTask.mock.calls.length;
-
-			vi.advanceTimersByTime(WARMUP_MAX_TTL_MS);
-			expect(getSlotRole(slot)).toBe("FREE");
-			expect(mockSlot.disconnectFromTask.mock.calls.length).toBe(disconnectCallsAfterRelease);
-		});
-	});
-
-	// -----------------------------------------------------------------------
-	// disconnectFromTask on release
-	// -----------------------------------------------------------------------
-
-	describe("disconnectFromTask on release", () => {
-		it("releaseTask calls disconnectFromTask on the slot", () => {
-			const slot = acquireForTask("task-1", "ws-1");
-			const mockSlot = slot as unknown as MockSlot;
-
-			releaseTask("task-1");
-
-			expect(mockSlot.disconnectFromTask).toHaveBeenCalled();
-		});
+	it("does not forward a late clipboard reply or ack to a replacement PTY in the mounted viewer", async () => {
+		vi.spyOn(console, "trace").mockImplementation(() => {});
+		let finish!: (value: string) => void;
+		const read = vi.mocked(browserHostIntegrations.readClipboardText).mockReturnValue(
+			new Promise((resolve) => {
+				finish = resolve;
+			}),
+		);
+		const first = open("a");
+		await first.restore("old");
+		first.io.emit("\x1b]52;c;?\x07");
+		await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+		const replacement = JSON.stringify({ type: "state", summary: summary("same", 1, "replacement") });
+		first.control.emit(replacement);
+		const [io, control] = TestSocket.instances.slice(-2) as [TestSocket, TestSocket];
+		expect(io).not.toBe(first.io);
+		io.onopen?.();
+		control.onopen?.();
+		control.emit(replacement);
+		control.emit(JSON.stringify({ type: "restore", snapshot: "replacement" }));
+		await vi.waitFor(() => expect(control.send).toHaveBeenCalledWith(JSON.stringify({ type: "restore_complete" })));
+		expect(io.send).not.toHaveBeenCalled();
+		expect(control.send).not.toHaveBeenCalledWith(expect.stringContaining("output_ack"));
+		finish("old clipboard");
+		io.emit("\x1b[6n");
+		await vi.waitFor(() => expect(io.send).toHaveBeenCalledExactlyOnceWith("\x1b[1;12R"));
+		expect(control.send).toHaveBeenLastCalledWith(JSON.stringify({ type: "output_ack", bytes: 4 }));
+		expect(first.terminal.readBufferLines()).toEqual(["replacement"]);
+		expect(first.terminal.input("now")).toBe(true);
+		expect(io.send).toHaveBeenLastCalledWith("now");
 	});
 });

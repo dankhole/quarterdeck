@@ -28,8 +28,14 @@ export function AgentSettingsFields({
 	const knownEffort = runtimeClaudeOptionsSchema.shape.effort.safeParse(persistedEffort);
 	return (
 		<div className="space-y-2">
-			<p className={helpText}>Agent</p>
-			<TaskAgentSelector agents={agents} value={value.agentId} onValueChange={(agentId) => onChange({ agentId })} />
+			<div className="kb-floating-field kb-floating-picker min-w-0">
+				<span className="kb-floating-label">Agent</span>
+				<TaskAgentSelector
+					agents={agents}
+					value={value.agentId}
+					onValueChange={(agentId) => onChange({ agentId })}
+				/>
+			</div>
 			{value.agentId === "claude" && (
 				<>
 					<TaskClaudeOptions

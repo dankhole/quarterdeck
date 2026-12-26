@@ -143,20 +143,20 @@ export function FileEditorDraftsDialog(): React.ReactElement | null {
 			>
 				<DialogHeader title="Unsaved files" />
 				<DialogBody className="space-y-4">
-					<DialogDescription id="file-editor-drafts-description" className="text-sm text-text-secondary">
+					<DialogDescription id="file-editor-drafts-description" className="text-sm text-readable-gray">
 						{target === "detached"
 							? "These drafts were recovered after reopening, or belonged to a removed project, task, or worktree. Restore into a matching Files workspace, or save a copy. Recovery never writes the original file automatically. Desktop copies are local to this app profile and expire after 30 days."
 							: "The action was stopped because these files have unsaved changes. Save them in Files, or save a copy and discard the drafts here, then retry the action."}
 					</DialogDescription>
 					{drafts.length === 0 ? (
-						<p className="text-sm text-text-secondary">
+						<p className="text-sm text-readable-gray">
 							All drafts are resolved. Close this dialog and retry the action.
 						</p>
 					) : null}
 					{drafts.map((draft) => (
 						<div key={draft.id} className="space-y-2 rounded-md border border-border p-3">
 							<p className="break-all text-sm text-text-primary">{draft.tab.path}</p>
-							<p className="break-all text-xs text-text-secondary">
+							<p className="break-all text-xs text-text-primary">
 								{draft.scope.rootPath ?? draft.scope.projectId}
 								{draft.scope.taskId ? ` · ${draft.scope.taskId}` : ""}
 							</p>
@@ -215,7 +215,7 @@ export function FileEditorDraftsDialog(): React.ReactElement | null {
 								</Button>
 							</div>
 							{draft.detached && !canRestoreFileEditorDraft(draft) ? (
-								<p className="text-xs text-text-secondary">
+								<p className="text-xs text-readable-gray">
 									Open Files in the original project and worktree to restore. Existing unsaved changes and
 									replaced worktrees are protected; save a copy if the original workspace is unavailable.
 								</p>
@@ -224,7 +224,7 @@ export function FileEditorDraftsDialog(): React.ReactElement | null {
 								<div
 									role="group"
 									aria-label={`Discard draft ${draft.tab.path}`}
-									className="flex flex-wrap items-center gap-2 text-xs text-text-secondary"
+									className="flex flex-wrap items-center gap-2 text-xs text-readable-gray"
 								>
 									<span>Discard this unsaved draft?</span>
 									<Button

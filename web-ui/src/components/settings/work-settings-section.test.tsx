@@ -303,7 +303,7 @@ describe("Work settings", () => {
 		);
 		await renderSettings();
 		await openSection("Connections");
-		const tenant = input("Directory (tenant) ID or domain");
+		const tenant = input("Tenant ID or domain");
 		expect(tenant.closest("details")?.open).toBe(false);
 		await openSection("Outlook mail and calendar");
 		expect(tenant.closest("details")?.open).toBe(true);
@@ -319,9 +319,9 @@ describe("Work settings", () => {
 
 		await openSection("What to watch");
 		await act(async () => button("Add mail rule").click());
-		const from = input("From (comma-separated)");
+		const from = input("From");
 		expect(document.getElementById(from.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
-			"Exact address, or @domain",
+			"Exact address, or @domain. Separate entries with commas.",
 		);
 		await enter(input("Show meetings within (hours)"), "");
 		await act(async () => input("Watch Outlook mail in Messages").click());

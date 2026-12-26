@@ -18,6 +18,36 @@ describe("TaskPromptComposer", () => {
 		vi.unstubAllGlobals();
 	});
 
+	it("routes the two submit shortcuts separately and ignores Alt+Enter", async () => {
+		const onSubmit = vi.fn();
+		const onShiftSubmit = vi.fn();
+		await act(async () =>
+			root.render(
+				<TaskPromptComposer
+					value="Prompt"
+					onValueChange={vi.fn()}
+					onSubmit={onSubmit}
+					onShiftSubmit={onShiftSubmit}
+				/>,
+			),
+		);
+		const prompt = container.querySelector("textarea");
+		if (!prompt) throw new Error("Expected the prompt textarea");
+		const pressEnter = async (modifiers: KeyboardEventInit) =>
+			act(async () => {
+				prompt.dispatchEvent(
+					new KeyboardEvent("keydown", { key: "Enter", bubbles: true, ctrlKey: true, ...modifiers }),
+				);
+			});
+		await pressEnter({});
+		expect(onSubmit).toHaveBeenCalledOnce();
+		expect(onShiftSubmit).not.toHaveBeenCalled();
+		await pressEnter({ shiftKey: true });
+		await pressEnter({ altKey: true });
+		expect(onSubmit).toHaveBeenCalledOnce();
+		expect(onShiftSubmit).toHaveBeenCalledOnce();
+	});
+
 	it("opens the image picker from the toolbar and adds the chosen image", async () => {
 		const onImagesChange = vi.fn();
 		await act(async () =>

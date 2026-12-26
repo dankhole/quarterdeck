@@ -38,6 +38,7 @@ export {
 	loadProjectScopeById,
 	loadProjectState,
 	loadProjectStateById,
+	loadSavedProjectPreview,
 	loadSavedProjectStateById,
 	ProjectBoardCommandIdentityConflictError,
 	type ProjectSessionsPruneResult,

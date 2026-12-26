@@ -53,7 +53,7 @@ function SuggestionOutput({
 			return (
 				<>
 					<p className={PLAIN_TEXT}>{output.text}</p>
-					<p className="text-text-secondary">{output.rationale}</p>
+					<p className="text-readable-gray">{output.rationale}</p>
 				</>
 			);
 		case "pr_review":
@@ -69,11 +69,11 @@ function SuggestionOutput({
 					)}
 					{output.findings.map((finding, index) => (
 						<div key={`${index}:${finding.title}`} className="space-y-1 border-l border-border pl-3">
-							<p className="font-semibold wrap-anywhere">
-								{finding.title} <span className="font-normal text-text-secondary">· {finding.severity}</span>
+							<p className="font-ui wrap-anywhere">
+								{finding.title} <span className="font-ui text-readable-gray">· {finding.severity}</span>
 							</p>
 							{finding.path && (
-								<p className="font-mono text-xs wrap-anywhere text-text-secondary">
+								<p className="font-mono text-xs wrap-anywhere text-readable-gray">
 									{finding.path}
 									{finding.line ? `:${finding.line}` : ""}
 								</p>
@@ -96,7 +96,7 @@ function SuggestionOutput({
 		case "suggested_task":
 			return (
 				<>
-					<p className="font-semibold">{output.title}</p>
+					<p className="font-ui">{output.title}</p>
 					<p className={PLAIN_TEXT}>{output.prompt}</p>
 				</>
 			);
@@ -111,7 +111,7 @@ function SuggestionOutput({
 		case "follow_up":
 			return (
 				<>
-					<p className="font-semibold wrap-anywhere">{output.question}</p>
+					<p className="font-ui wrap-anywhere">{output.question}</p>
 					<p className={PLAIN_TEXT}>{output.answer}</p>
 				</>
 			);
@@ -121,7 +121,7 @@ function SuggestionOutput({
 					<p className={PLAIN_TEXT}>{output.brief}</p>
 					{output.questions.length > 0 && (
 						<div className="space-y-1">
-							<p className="font-semibold">Questions to bring</p>
+							<p className="font-ui">Questions to bring</p>
 							<ul className="list-disc space-y-1 pl-5 wrap-anywhere">
 								{output.questions.map((question, index) => (
 									<li key={`${index}:${question}`}>{question}</li>
@@ -164,14 +164,14 @@ export function WorkSuggestionCard({
 	return (
 		<article className="space-y-2 border-b border-border py-3 text-sm last:border-b-0">
 			<div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-				<h4 className="font-semibold">{SUGGESTION_LABEL[suggestion.feature]}</h4>
+				<h4 className="font-ui">{SUGGESTION_LABEL[suggestion.feature]}</h4>
 				{outdated ? (
 					<span className="text-readable-status-orange">Out of date</span>
 				) : (
-					<span className="text-text-secondary">{SUGGESTION_STATUS[suggestion.status]}</span>
+					<span className="text-readable-gray">{SUGGESTION_STATUS[suggestion.status]}</span>
 				)}
 			</div>
-			<p className="text-xs wrap-anywhere text-text-secondary">
+			<p className="text-xs wrap-anywhere text-readable-gray">
 				{formatWorkDateTime(suggestion.createdAt)} · {agent.agentId}
 				{model ? ` · ${model}` : ""}
 				{suggestion.costUsd === null ? "" : ` · $${suggestion.costUsd.toFixed(3)}`}

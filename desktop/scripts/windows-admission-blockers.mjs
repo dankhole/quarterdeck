@@ -1,0 +1,30 @@
+// The native helper prints this bounded snapshot on selected refusal paths.
+// Never relay arbitrary native output, paths, command lines, or handle values.
+export function formatWindowsAdmissionBlockers(stdout) {
+	if (typeof stdout !== "string" || stdout.length > 256) return "";
+	let report;
+	try {
+		report = JSON.parse(stdout);
+	} catch {
+		return "";
+	}
+	const blockers = report?.blockers;
+	if (
+		!blockers ||
+		Object.keys(report).length !== 1 ||
+		typeof blockers !== "object" ||
+		Object.keys(blockers).length !== 2
+	)
+		return "";
+	const { pids, incomplete } = blockers;
+	if (
+		typeof incomplete !== "boolean" ||
+		!Array.isArray(pids) ||
+		pids.length === 0 ||
+		pids.length > 16 ||
+		!pids.every((pid) => Number.isInteger(pid) && pid >= 1 && pid <= 0xffffffff) ||
+		new Set(pids).size !== pids.length
+	)
+		return "";
+	return ` Windows still sees these PIDs in Quarterdeck launch jobs: ${pids.join(", ")}.${incomplete ? " The list may be incomplete." : ""} Check the Details tab in Task Manager to identify them. PIDs can change, and this list does not prove which process holds the installation lock.`;
+}

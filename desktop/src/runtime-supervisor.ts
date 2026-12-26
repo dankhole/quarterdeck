@@ -183,7 +183,10 @@ export class RuntimeSupervisor {
 			current.exited = true;
 			resolveExit(code);
 			this.evidence(current, code === 0 ? "stopped" : "failed");
-			if (current.ready && !current.shutdown && this.active === current) this.options.onUnexpectedExit();
+			// After a bounded refusal the window is staying open. Retire its runtime
+			// selection even if the helper eventually finishes that original stop.
+			if (current.ready && (!current.shutdown || current.shutdownOutcome === DEADLINE) && this.active === current)
+				this.options.onUnexpectedExit();
 		});
 		child.on("error", () => {
 			if (!child.pid) {
@@ -244,12 +247,14 @@ export class RuntimeSupervisor {
 			});
 		}).catch(async (error: unknown) => {
 			this.evidence(current, "failed");
-			if (!current.exited) await this.stop();
+			if (!current.exited && !current.shutdownOutcome && this.active === current) await this.stop();
 			throw error;
 		});
-		if (current.exited || current.shutdown || this.active !== current)
-			throw new Error("Desktop startup was interrupted.");
+		if (current.exited || this.active !== current) throw new Error("Desktop startup was interrupted.");
+		// A matching handshake can establish ownership for shutdown, but cannot
+		// admit a runtime after a concurrent Quit, even if its deadline elapsed.
 		current.ready = ready;
+		if (current.shutdown || current.shutdownOutcome) throw new Error("Desktop startup was interrupted.");
 		this.evidence(current, "ready");
 		return {
 			origin: ready.runtimeOrigin,
@@ -265,16 +270,25 @@ export class RuntimeSupervisor {
 		const current = this.active;
 		if (!current) return Promise.resolve(CLEAN);
 		if (current.shutdown) return current.shutdown;
-		if (current.exited)
-			return Promise.resolve(!current.child.pid || current.ready?.ownership === "attached" ? CLEAN : UNCONFIRMED);
+		if (current.exited) return Promise.resolve(this.exitCleanupState() === "clean" ? CLEAN : UNCONFIRMED);
 		this.evidence(current, "stopping");
 		// A new attempt may perform persistence again; an earlier receipt cannot
 		// authorize force exit while the retry is in flight.
 		current.persistenceSettled = false;
-		current.shutdown = this.requestShutdown(current).then((outcome) => {
-			current.shutdownOutcome = outcome;
-			if (outcome.status === "incomplete" && !current.exited) current.shutdown = null;
-			return outcome;
+		// Bound the UI response, not the lifetime of the authenticated request.
+		// Keep a single listener and attempt until the helper replies or exits.
+		current.shutdown = new Promise((resolve) => {
+			const timer = setTimeout(() => {
+				current.shutdownOutcome = DEADLINE;
+				resolve(DEADLINE);
+			}, this.options.shutdownDeadlineMs ?? 15_000);
+			const settle = (outcome: RuntimeShutdownOutcome): void => {
+				clearTimeout(timer);
+				current.shutdownOutcome = outcome;
+				current.shutdown = null;
+				resolve(outcome);
+			};
+			void this.requestShutdown(current).then(settle, () => settle(UNCONFIRMED));
 		});
 		return current.shutdown;
 	}
@@ -318,7 +332,14 @@ export class RuntimeSupervisor {
 	sendDiagnostics(payload: DesktopDiagnosticsPayload): boolean {
 		const current = this.active;
 		const parsed = desktopDiagnosticsPayloadSchema.safeParse(payload);
-		if (!parsed.success || !current?.ready || current.exited || current.shutdown || !current.child.connected)
+		if (
+			!parsed.success ||
+			!current?.ready ||
+			current.exited ||
+			current.shutdown ||
+			current.shutdownOutcome ||
+			!current.child.connected
+		)
 			return false;
 		if (current.diagnosticsSending) {
 			const previous = current.diagnosticsQueued;
@@ -360,7 +381,7 @@ export class RuntimeSupervisor {
 		deadlineMs = 5000,
 	): Promise<DesktopControlResultMessage["result"] | null> {
 		const current = this.active;
-		if (!current || current.exited || current.shutdown || !current.ready) return null;
+		if (!current || current.exited || current.shutdown || current.shutdownOutcome || !current.ready) return null;
 		const requestId = randomUUID();
 		return await new Promise((resolve) => {
 			let finished = false;
@@ -409,7 +430,8 @@ export class RuntimeSupervisor {
 			const finish = (outcome: RuntimeShutdownOutcome): void => {
 				if (finished) return;
 				finished = true;
-				clearTimeout(timer);
+				current.child.off("exit", onExit);
+				current.child.off("close", onClose);
 				current.child.off("message", onMessage);
 				resolve(outcome);
 			};
@@ -425,21 +447,33 @@ export class RuntimeSupervisor {
 				result = parsed.data.outcome;
 				current.persistenceSettled = parsed.data.persistenceSettled === true;
 				if (result.status === "incomplete") finish(result);
+				else if (parsed.data.persistenceSettled === false) result = UNCONFIRMED;
 			};
-			const timer = setTimeout(() => finish(DEADLINE), this.options.shutdownDeadlineMs ?? 15_000);
+			const onClose = (code: number | null): void =>
+				finish(result?.status === "clean" && code === 0 ? result : UNCONFIRMED);
+			const onExit = (code: number | null): void => {
+				// Exit can precede the last buffered IPC message. If the receipt
+				// is still missing, wait for channel drain before classifying it.
+				if (result || code !== 0) onClose(code);
+			};
 			current.child.on("message", onMessage);
-			void current.exit.then((code) => finish(result?.status === "clean" && code === 0 ? result : UNCONFIRMED));
-			current.child.send(
-				{
-					type: "quarterdeck:desktop-shutdown",
-					protocolVersion: QUARTERDECK_DESKTOP_RUNTIME_PROTOCOL_VERSION,
-					startupId: current.startupId,
-					requestId,
-				},
-				(error) => {
-					if (error) finish(UNCONFIRMED);
-				},
-			);
+			current.child.once("exit", onExit);
+			current.child.once("close", onClose);
+			try {
+				current.child.send(
+					{
+						type: "quarterdeck:desktop-shutdown",
+						protocolVersion: QUARTERDECK_DESKTOP_RUNTIME_PROTOCOL_VERSION,
+						startupId: current.startupId,
+						requestId,
+					},
+					(error) => {
+						if (error) finish(UNCONFIRMED);
+					},
+				);
+			} catch {
+				finish(UNCONFIRMED);
+			}
 		});
 	}
 

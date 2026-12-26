@@ -1,13 +1,12 @@
 import type { ReactNode } from "react";
 import { BoardColumn } from "@/components/board/board-column";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
-import type { BoardReplyScope } from "@/state/board-reply-drafts";
+import { useTaskCardScope } from "@/state/card-actions-context";
 import type { BoardCard, BoardData } from "@/types";
 
 export function QuarterdeckBoard({
 	data,
-	readOnly = false,
-	replyScope,
+	readOnly: forceReadOnly = false,
 	taskSessions,
 	onCardSelect,
 	onClearTrash,
@@ -17,7 +16,6 @@ export function QuarterdeckBoard({
 }: {
 	data: BoardData;
 	readOnly?: boolean;
-	replyScope?: BoardReplyScope;
 	taskSessions: Record<string, RuntimeTaskSessionSummary>;
 	onCardSelect: (taskId: string) => void;
 	onClearTrash?: () => void;
@@ -25,6 +23,8 @@ export function QuarterdeckBoard({
 	inlineTaskEditor?: ReactNode;
 	onEditTask?: (card: BoardCard) => void;
 }): React.ReactElement {
+	const scope = useTaskCardScope();
+	const readOnly = forceReadOnly || scope?.canUseCurrentBoard === false;
 	const showCreateHint = !readOnly && !data.columns.some(({ id, cards }) => id !== "trash" && cards.length > 0);
 	return (
 		<div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -37,7 +37,6 @@ export function QuarterdeckBoard({
 							readOnly={readOnly}
 							showCreateHint={showCreateHint}
 							taskSessions={taskSessions}
-							replyScope={replyScope}
 							onClearTrash={column.id === "trash" ? onClearTrash : undefined}
 							editingTaskId={editingTaskId}
 							inlineTaskEditor={inlineTaskEditor}

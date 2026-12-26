@@ -18,6 +18,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import { Dialog, DialogBody, DialogFooter, DialogHeader } from "@/components/ui/dialog";
+import { FloatingInput } from "@/components/ui/floating-field";
 import { Spinner } from "@/components/ui/spinner";
 import {
 	findProjectShortcutsByLabel,
@@ -135,33 +136,35 @@ function FirstShortcutDialog({
 		>
 			<DialogHeader title="Set up your first script shortcut" icon={<Play size={16} />} />
 			<DialogBody>
-				<p className="text-text-secondary text-[13px] mt-0 mb-2">
+				<p className="text-readable-gray text-[13px] mt-0 mb-2">
 					Script shortcuts run a command in the bottom terminal so you can quickly run and test your project.
 				</p>
-				<p className="text-text-secondary text-[13px] mt-0 mb-3">
+				<p className="text-readable-gray text-[13px] mt-0 mb-3">
 					You can always open Settings to add and manage more shortcuts later.
 				</p>
 				<div className="grid gap-2" style={{ gridTemplateColumns: "max-content 1fr 2fr" }}>
 					<FirstShortcutIconPicker value={newShortcutIcon} onSelect={setNewShortcutIcon} />
-					<input
+					<FloatingInput
+						compact
+						label="Button label"
 						name="first-shortcut-label"
 						value={newShortcutLabel}
 						onChange={(event) => setNewShortcutLabel(event.target.value)}
 						placeholder="Label"
-						aria-label="Button label"
 						aria-describedby={labelHelpId}
 						aria-invalid={Boolean(labelError)}
 						disabled={isSaving}
-						className="h-8 w-full rounded-md border border-border bg-surface-2 px-2 text-xs text-text-primary placeholder:text-text-secondary focus:border-border-focus focus:outline-none disabled:opacity-60"
+						className="h-8!"
 					/>
-					<input
+					<FloatingInput
+						compact
 						name="first-shortcut-command"
 						value={newShortcutCommand}
 						onChange={(event) => setNewShortcutCommand(event.target.value)}
 						placeholder="npm run dev"
-						aria-label="Shell command"
+						label="Shell command"
 						disabled={isSaving}
-						className="h-8 w-full rounded-md border border-border bg-surface-2 px-2 text-xs text-text-primary placeholder:text-text-secondary focus:border-border-focus focus:outline-none disabled:opacity-60"
+						className="h-8! font-mono"
 					/>
 				</div>
 				<p

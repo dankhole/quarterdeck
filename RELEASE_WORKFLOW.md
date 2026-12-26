@@ -73,7 +73,7 @@ Tags are immutable release inputs. Never move or force-push a release tag. If th
 
 Pushing a version tag matching `v*.*.*` automatically starts the publishing workflow. The tagged commit must include the automatic trigger in `.github/workflows/publish.yml`; merge this configuration before tagging a new release. Ordinary branch pushes do not publish.
 
-Manual dispatch remains available for retries or an existing tag that predates the automatic trigger:
+Manual dispatch remains available for retries, including older tags that satisfy the current desktop release capabilities below. For an older tag that does not satisfy those capabilities, rerun its original tagged workflow if available; do not modify the tag or try to recreate it through the current publisher.
 
 ```bash
 gh workflow run publish.yml \
@@ -111,6 +111,12 @@ gh run watch <run-id> --repo dankhole/quarterdeck --exit-status
 ```
 
 If npm publication fails after desktop publication, rerun the same immutable tag and reuse the public assets. If tagged content or any public artifact needs repair, prepare a new version. Never move the tag, overwrite public desktop bytes, or republish an accepted npm version. Draft assets may be rebuilt only before publication.
+
+## Companion artifacts and rollout
+
+Before publishing the first tag with [companion artifact policy](.github/scripts/companion-release.json), enable **immutable releases** in the GitHub repository settings. Companion-capable tags publish a relay bundle in the same GitHub Release draft as the desktop assets. The publisher verifies the tagged source, uploaded bytes, and GitHub's public immutability status before npm publication. It never adds to or replaces an existing public release. Older eligible tags without the policy keep their original asset contract. The release job does not start or update a self-hosted relay. Operators use the [relay staging and rollback procedure](relay/README.md#stage-and-switch-releases).
+
+CI checks the standalone relay on Windows, macOS and Linux and builds the phone with fixture origins to check its assets and headers. Fixture assets must never be hosted. The tag policy can enable a configured hosted-phone candidate built with distinct HTTPS origins in separate must-review stable and preview environments. Leave it off until those trusted origins are provisioned; even when enabled, artifact publication does not deploy the phone site. Before automating live promotion, verify previous/current desktop and phone compatibility, rehearse relay cutover and rollback, and finish [real-device acceptance](docs/mobile-companion.md#verify-your-installation). Promote a compatible relay before promoting a phone bundle that requires it; keep the previous verified bundle available.
 
 ## Verify the release
 

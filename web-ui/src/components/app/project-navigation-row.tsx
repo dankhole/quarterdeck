@@ -1,13 +1,15 @@
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import { resolveTaskCardColor } from "@runtime-contract";
 import { Ellipsis, GripVertical } from "lucide-react";
-import type { ButtonHTMLAttributes, ReactNode, Ref } from "react";
-import { useEffect, useId, useRef, useState } from "react";
+import type { ButtonHTMLAttributes, CSSProperties, ReactNode, Ref } from "react";
+import { useId, useState } from "react";
 import { ProjectModeDialog } from "@/components/app/project-mode-dialog";
 import { ProjectNavigationActivity } from "@/components/app/project-navigation-activity";
 import { resolveProjectNavigationTaskCounts } from "@/components/app/project-navigation-counts";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import { Spinner } from "@/components/ui/spinner";
+import { useNavigationPreload } from "@/hooks/app/use-navigation-preload";
 import type { ProjectManagementMenuActions } from "@/hooks/project/use-project-management";
 import { useProjectMode } from "@/hooks/project/use-project-mode";
 import type { RuntimeProjectSummary } from "@/runtime/types";
@@ -15,7 +17,6 @@ import { useCardListDisplay } from "@/theme/card-list-display";
 import { useClassicStyle } from "@/theme/classic-style";
 import { formatPathForDisplay } from "@/utils/path-display";
 
-const PRELOAD_HOVER_DELAY_MS = 150;
 const PROJECT_ACTION_REVEAL =
 	"pointer-events-none opacity-0 group-hover/project-row:pointer-events-auto group-hover/project-row:opacity-100 group-focus-within/project-row:pointer-events-auto group-focus-within/project-row:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100";
 
@@ -60,8 +61,11 @@ export function ProjectRow({
 	const mode = useProjectMode(project);
 	const { showProjectLocation, projectActivityPlacement, showStatusIcons } = useCardListDisplay();
 	const classic = useClassicStyle();
+	// Project identity uses the existing stable palette, independently of task-card tint preferences.
+	const projectStyle: (CSSProperties & { "--project-row-color": string }) | undefined = classic
+		? undefined
+		: { "--project-row-color": resolveTaskCardColor(project.id) };
 	const activityBelow = classic || projectActivityPlacement === "below";
-	const hoverTimerRef = useRef<number | null>(null);
 	const [isMenuOpen, setIsMenuOpen] = useState(false);
 	const isRemovingProject = removingProjectId === project.id;
 	const hasAnyProjectRemoval = removingProjectId !== null;
@@ -78,37 +82,24 @@ export function ProjectRow({
 		/>
 	);
 
-	useEffect(() => {
-		return () => {
-			if (hoverTimerRef.current !== null) {
-				window.clearTimeout(hoverTimerRef.current);
-			}
-		};
-	}, []);
+	const preload = useNavigationPreload({
+		id: project.id,
+		includeFocus: false,
+		request: isCurrent || isUnavailable || isRemovingProject || isDragging ? undefined : onPreload,
+	});
 
 	return (
 		<>
 			<div
-				onMouseEnter={() => {
-					if (isCurrent || isUnavailable || !onPreload) {
-						return;
-					}
-					hoverTimerRef.current = window.setTimeout(() => {
-						hoverTimerRef.current = null;
-						onPreload(project.id);
-					}, PRELOAD_HOVER_DELAY_MS);
-				}}
-				onMouseLeave={() => {
-					if (hoverTimerRef.current !== null) {
-						window.clearTimeout(hoverTimerRef.current);
-						hoverTimerRef.current = null;
-					}
-				}}
+				{...preload}
 				className={cn(
 					"kb-project-row group/project-row relative flex items-center rounded-[7px]",
+					!classic && "kb-project-row-cast",
 					isCurrent && "kb-project-row-selected kb-selection-marker",
-					isDragging && "bg-surface-2! shadow-lg",
+					isMenuOpen && "kb-project-row-menu-open",
+					isDragging && "kb-project-row-dragging bg-surface-2! shadow-lg",
 				)}
+				style={projectStyle}
 			>
 				<button
 					title={`${project.name} — ${project.path}`}
@@ -127,7 +118,7 @@ export function ProjectRow({
 					<span className="min-w-0 flex-1">
 						<span
 							className={cn(
-								"kb-project-row-name block truncate text-[13.5px] leading-[20px] font-medium text-text-primary",
+								"kb-project-row-name block truncate text-[13.5px] leading-[20px] font-ui text-text-primary",
 								classic && "mr-[45px]",
 							)}
 						>
@@ -135,9 +126,7 @@ export function ProjectRow({
 								<span className="kb-classic-project-input-dot" aria-hidden="true" />
 							)}
 							{project.name}
-							{project.folderOnly ? (
-								<span className="kb-meta-text ml-1 text-[11px] font-medium">Folder</span>
-							) : null}
+							{project.folderOnly ? <span className="kb-meta-text ml-1 text-[11px] font-ui">Folder</span> : null}
 						</span>
 						{showProjectLocation && (
 							<span

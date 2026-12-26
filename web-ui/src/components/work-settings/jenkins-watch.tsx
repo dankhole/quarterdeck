@@ -66,7 +66,7 @@ function JenkinsJobFields({
 					onChange={(scope) => update({ scope })}
 				/>
 				<CommaListField
-					label="Branches to always watch (comma-separated)"
+					label="Branches to always watch"
 					value={job.branches}
 					placeholder="main"
 					onChange={(branches) => update({ branches })}

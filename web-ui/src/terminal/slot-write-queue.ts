@@ -108,6 +108,19 @@ export class SlotWriteQueue {
 	private batchFrameId: number | null = null;
 	private batchTimeoutId: ReturnType<typeof setTimeout> | null = null;
 	private generation = 0;
+	private replyEpoch = 0;
+	private parsingEpoch: number | null = null;
+
+	/** Suppress parser side effects from earlier visibility scopes, while still
+	 * applying their output and acknowledging it on the original transport. */
+	beginReplyScope(): void {
+		this.flushPendingBatch();
+		this.replyEpoch++;
+	}
+
+	get canReply(): boolean {
+		return this.parsingEpoch === null || this.parsingEpoch === this.replyEpoch;
+	}
 
 	constructor(
 		private readonly terminal: Terminal,
@@ -155,6 +168,7 @@ export class SlotWriteQueue {
 		},
 	): Promise<void> {
 		const generation = this.generation;
+		const replyEpoch = this.replyEpoch;
 		this.queue = this.queue
 			.catch(() => undefined)
 			.then(
@@ -164,7 +178,9 @@ export class SlotWriteQueue {
 							resolve();
 							return;
 						}
+						this.parsingEpoch = replyEpoch;
 						this.terminal.write(data, () => {
+							this.parsingEpoch = null;
 							if (generation !== this.generation || this.callbacks.isDisposed()) {
 								resolve();
 								return;
@@ -228,12 +244,15 @@ export class SlotWriteQueue {
 		await this.queue.catch(() => undefined);
 	}
 
-	reset(): void {
-		this.flushPendingBatch();
-		// Pending old output still drains before the reset, but its completion
-		// cannot acknowledge bytes or publish text into the next attachment.
+	reset(options?: { preserveContent: boolean }): void {
+		// Old writes still drain in order, but cannot reply, access the clipboard,
+		// publish text or acknowledge bytes on a replacement transport.
+		this.beginReplyScope();
 		this.generation += 1;
-		this.chainAction((terminal) => terminal.reset(), this.callbacks.isDisposed);
+		// xterm.reset() clears the buffer, not the parser. Cancel an incomplete
+		// escape sequence (including OSC 52) before the next stream can finish it.
+		void this.enqueue(new Uint8Array([0x18]));
+		if (!options?.preserveContent) this.chainAction((terminal) => terminal.reset(), this.callbacks.isDisposed);
 	}
 
 	chainAction(action: (terminal: Terminal) => void, isDisposed: () => boolean): void {

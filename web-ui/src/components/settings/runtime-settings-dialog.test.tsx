@@ -99,6 +99,14 @@ function findSwitchByLabel(container: ParentNode, label: string): HTMLButtonElem
 	);
 }
 
+function findSelectByLabel(container: ParentNode, label: string): HTMLSelectElement {
+	const control = Array.from(container.querySelectorAll("select")).find((select) =>
+		Array.from(select.labels ?? []).some((element) => element.textContent?.trim() === label),
+	);
+	if (!control) throw new Error(`Missing select labelled ${label}`);
+	return control;
+}
+
 async function navigateTo(title: string): Promise<void> {
 	const nav = document.body.querySelector('nav[aria-label="Settings categories"]');
 	const button = nav && findButtonByText(nav, title);
@@ -203,7 +211,10 @@ describe("RuntimeSettingsDialog", () => {
 		);
 		expect(groupLabels).toEqual(["All projects", "Project: No project selected", "This desktop", "Tools"]);
 		const select = document.getElementById("settings-category") as HTMLSelectElement;
-		expect(document.body.querySelector('label[for="settings-category"]')?.textContent).toBe("Settings category");
+		expect(select.labels?.[0]?.textContent).toBe("Settings category");
+		expect(select.closest(".kb-floating-field.kb-floating-picker")?.querySelector(".kb-floating-label")).toBe(
+			select.labels?.[0],
+		);
 		expect(Array.from(select.querySelectorAll("optgroup")).map((group) => group.label)).toEqual([
 			"All projects",
 			"Project: No project selected",
@@ -254,7 +265,7 @@ describe("RuntimeSettingsDialog", () => {
 		expect(saveMock).not.toHaveBeenCalled();
 	});
 
-	it("saves Cards and lists and Toolbar and file tabs switches immediately using the existing storage keys", async () => {
+	it("saves Cards and lists and Toolbar and file tabs controls immediately using the existing storage key", async () => {
 		await act(async () =>
 			root.render(
 				<RuntimeSettingsDialog open projectId={null} initialConfig={savedConfig} onOpenChange={() => {}} />,
@@ -271,6 +282,32 @@ describe("RuntimeSettingsDialog", () => {
 		expect(toolbar).toBeDefined();
 		const key = "quarterdeck.card-list-display";
 		try {
+			const taskCardStyle = findSelectByLabel(group!, "Board card style");
+			expect(taskCardStyle.selectedOptions[0]?.textContent).toBe("Color Wash");
+			await act(async () => {
+				taskCardStyle.value = "dock";
+				taskCardStyle.dispatchEvent(new Event("change", { bubbles: true }));
+			});
+			expect(taskCardStyle.selectedOptions[0]?.textContent).toBe("Dock");
+			expect(JSON.parse(window.localStorage.getItem(key) ?? "")).toMatchObject({ taskCardStyle: "dock" });
+			const sidebarCardStyle = findSelectByLabel(group!, "Sidebar card style");
+			expect(sidebarCardStyle.value).toBe("corner-cap");
+			expect(Array.from(sidebarCardStyle.options, (option) => option.label)).toEqual([
+				"Cut cap",
+				"Inset pair",
+				"Vertical shelf",
+				"Horizontal shelf",
+			]);
+			await act(async () => {
+				sidebarCardStyle.value = "horizontal-shelf";
+				sidebarCardStyle.dispatchEvent(new Event("change", { bubbles: true }));
+			});
+			expect(sidebarCardStyle.selectedOptions[0]?.textContent).toBe("Horizontal shelf");
+			expect(JSON.parse(window.localStorage.getItem(key) ?? "")).toMatchObject({
+				taskCardStyle: "dock",
+				sidebarCardStyle: "horizontal-shelf",
+			});
+
 			for (const [label, defaultChecked] of [
 				["Show lines changed", false],
 				["Show agent", false],
@@ -290,6 +327,11 @@ describe("RuntimeSettingsDialog", () => {
 				await act(async () => toggle?.click());
 				expect(toggle?.getAttribute("aria-checked")).toBe(String(!defaultChecked));
 			}
+			const notificationToggle = findSwitchByLabel(group!, "Show new-result notifications");
+			const notificationHelp = document.getElementById(notificationToggle?.getAttribute("aria-describedby") ?? "");
+			expect(notificationHelp?.textContent).toBe(
+				"Show an eye for unread results on task cards. In the default style, Projects shows the total ready for review in green if any are unread.",
+			);
 			const sidebarTint = findSwitchByLabel(group!, "Tint sidebar cards");
 			const taskTint = findSwitchByLabel(group!, "Tint cards by task");
 			expect(taskTint?.parentElement?.nextElementSibling).toBe(sidebarTint?.parentElement);
@@ -308,16 +350,16 @@ describe("RuntimeSettingsDialog", () => {
 				await act(async () => toggle?.click());
 				expect(toggle?.getAttribute("aria-checked")).toBe("false");
 			}
-			const placement = group?.querySelector("select");
-			expect(placement?.labels?.[0]?.textContent).toBe("Project activity placement");
-			expect(placement?.selectedOptions[0]?.textContent).toBe("Beside the name");
+			const placement = findSelectByLabel(group!, "Project activity placement");
+			expect(placement.selectedOptions[0]?.textContent).toBe("Beside the name");
 			await act(async () => {
-				if (!placement) throw new Error("Missing project activity placement control");
 				placement.value = "below";
 				placement.dispatchEvent(new Event("change", { bubbles: true }));
 			});
-			expect(placement?.selectedOptions[0]?.textContent).toBe("Below the name");
+			expect(placement.selectedOptions[0]?.textContent).toBe("Below the name");
 			expect(JSON.parse(window.localStorage.getItem(key) ?? "")).toEqual({
+				taskCardStyle: "dock",
+				sidebarCardStyle: "horizontal-shelf",
 				showLineCounts: true,
 				showAgent: true,
 				showStatusIcons: false,
@@ -354,7 +396,7 @@ describe("RuntimeSettingsDialog", () => {
 		const radios = document.querySelectorAll<HTMLInputElement>('#settings-page-appearance input[type="radio"]');
 		expect(Array.from(radios, (radio) => radio.value)).toEqual([
 			"quarterdeck",
-			"quarterdeck-deep",
+			"mobile",
 			"slate",
 			"blue-gray",
 			"catppuccin-mocha",
@@ -709,6 +751,9 @@ describe("RuntimeSettingsDialog", () => {
 			),
 		);
 		const page = document.getElementById("settings-page-shortcuts");
+		const command = page?.querySelector<HTMLInputElement>('input[name="project-shortcut-command-0"]');
+		expect(command?.labels?.[0]?.textContent).toBe("Shell command");
+		expect(command?.value).toBe(savedCommand.command);
 		await act(async () => page?.querySelector<HTMLInputElement>('input[type="checkbox"]')?.click());
 		const path = page?.querySelector<HTMLInputElement>('input[placeholder="/"]');
 		expect(path).toBeDefined();
@@ -1736,7 +1781,9 @@ describe("RuntimeSettingsDialog", () => {
 		const executableLabel = Array.from(document.body.querySelectorAll("label")).find(
 			(label) => label.textContent?.trim() === "Executable",
 		);
-		const executable = executableLabel?.querySelector("input");
+		const executable = executableLabel?.control;
+		expect(executable).toBeInstanceOf(HTMLInputElement);
+		expect(executableLabel?.classList.contains("kb-floating-label")).toBe(true);
 		await act(async () => {
 			Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
 				executable,

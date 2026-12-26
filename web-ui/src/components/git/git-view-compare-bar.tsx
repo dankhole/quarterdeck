@@ -10,7 +10,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import type { RuntimeGitRef } from "@/runtime/types";
 import { useClassicStyle } from "@/theme/classic-style";
 
-const COMPARE_REF_PILL_CLASS = `${topBarControlFillClass} h-6! min-w-16 max-w-max grow basis-36 gap-[5px]! rounded-md! border-border! px-2! font-medium text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus`;
+const COMPARE_REF_PILL_CLASS = `${topBarControlFillClass} h-6! min-w-16 max-w-max grow basis-36 gap-[5px]! rounded-md! border-border! px-2! font-ui text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus`;
 
 export interface CompareBarProps {
 	sourceRef: string | null;
@@ -119,7 +119,7 @@ export function CompareBar({
 				<BranchPillTrigger
 					aria-labelledby={sourceLabelId}
 					label={sourceRef ?? "select branch"}
-					className={cn(refClassName, !classic && !includeUncommitted && "h-7! text-[13px] font-semibold")}
+					className={cn(refClassName, !classic && !includeUncommitted && "h-7! text-[13px] font-ui")}
 				/>
 			}
 		/>
@@ -139,13 +139,13 @@ export function CompareBar({
 				<BranchPillTrigger
 					aria-labelledby={targetLabelId}
 					label={targetRef ?? "select branch"}
-					className={cn(refClassName, !classic && "h-7! text-[13px] font-semibold")}
+					className={cn(refClassName, !classic && "h-7! text-[13px] font-ui")}
 				/>
 			}
 		/>
 	);
 	const browsing = isBrowsing && (
-		<span className={classic ? "text-[11px] font-medium text-status-purple" : "kb-meta-text text-xs"}>Browsing</span>
+		<span className={classic ? "text-[11px] font-ui text-status-purple" : "kb-meta-text text-xs"}>Browsing</span>
 	);
 	const end = includeUncommitted ? "the working copy" : (sourceRef ?? "the source branch");
 	const start = threeDotDiff
@@ -180,9 +180,7 @@ export function CompareBar({
 					{targetPicker}
 					<ArrowRight size={16} aria-hidden className="shrink-0 text-top-bar-icon" />
 					{includeUncommitted ? (
-						<span className="shrink-0 whitespace-nowrap text-[13px] font-semibold text-text-primary">
-							Working copy
-						</span>
+						<span className="shrink-0 whitespace-nowrap text-[13px] font-ui text-text-primary">Working copy</span>
 					) : (
 						sourcePicker
 					)}

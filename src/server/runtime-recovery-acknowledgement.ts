@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import { type RuntimeOwnershipClaim, runtimeOwnershipClaimSchema } from "../core/api/runtime-management.js";
 import { ensurePrivateDirectory } from "../core/private-directory.js";
+import { matchesAcknowledgedBoot, parseBootEvidence } from "./runtime-boot-evidence.js";
 import { readRuntimeBootIdentity } from "./runtime-boot-identity.js";
 import {
 	RuntimeOwnershipError,
@@ -13,7 +14,6 @@ import {
 import {
 	assertPriorRuntimeProcessCustody,
 	assertSavedRuntimeProcessesAbsent,
-	bootIdentityKind,
 	ordinaryRuntimeCustodyCleared,
 	RuntimeRecoveryAdmissionError,
 	readSavedRuntimeProcessEvidence,
@@ -48,7 +48,7 @@ async function readReceipt(path: string, boundary: RuntimeOwnershipClaim): Promi
 	if (
 		boundary.purpose !== "maintenance" ||
 		JSON.stringify(receipt.boundaryClaim) !== JSON.stringify(runtimeOwnershipClaimSchema.parse(boundary)) ||
-		!bootIdentityKind(receipt.bootIdentity) ||
+		!parseBootEvidence(receipt.bootIdentity) ||
 		receipt.bootIdentity !== boundary.bootIdentity
 	)
 		throw new Error("Recovery acknowledgement does not match its immutable claim.");
@@ -83,7 +83,7 @@ export async function readAcknowledgedRuntimeRecoveryBoundary(
 		const boundary = byGeneration.get(entry.endsWith(".json") ? entry.slice(0, -5) : "");
 		if (!boundary) throw new Error("Recovery acknowledgement has no reachable claim.");
 		const boot = await readReceipt(join(directory, entry), boundary.claim);
-		if (boot === currentBootIdentity) latest = Math.max(latest, boundary.index);
+		if (matchesAcknowledgedBoot(boot, currentBootIdentity)) latest = Math.max(latest, boundary.index);
 	}
 	return history[latest]?.generation ?? null;
 }
@@ -112,7 +112,7 @@ async function verifiedCurrentBoot(
 	options: RuntimeRecoveryAcknowledgementOptions,
 ): Promise<string> {
 	const currentBoot = await (options.readBootIdentity ?? readRuntimeBootIdentity)();
-	if (!currentBoot || !bootIdentityKind(currentBoot) || currentBoot !== claim.bootIdentity)
+	if (!currentBoot || !parseBootEvidence(currentBoot) || currentBoot !== claim.bootIdentity)
 		throw new RuntimeRecoveryAdmissionError("boot_identity_unavailable");
 	return currentBoot;
 }

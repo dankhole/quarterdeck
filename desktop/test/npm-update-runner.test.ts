@@ -1,6 +1,18 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import {
+	chmod,
+	copyFile,
+	mkdir,
+	mkdtemp,
+	readdir,
+	readFile,
+	realpath,
+	rename,
+	rm,
+	symlink,
+	writeFile,
+} from "node:fs/promises";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -196,6 +208,7 @@ const result=JSON.parse(readFileSync(process.env.TEST_STATUS,'utf8'));
 if (process.env.TEST_MODE === 'mismatch' || process.env.npm_config_ignore_scripts === 'true') result.installation.version='1.0.0';
 if (process.env.TEST_MODE === 'owner') result.installation.owner.prefix+='/other';
 if (process.env.TEST_MODE === 'pending') result.pending=true;
+if (process.env.TEST_MODE === 'local') result.installation.source='local';
 writeFileSync(process.env.TEST_STATUS,JSON.stringify(result));
 `,
 	);
@@ -227,6 +240,7 @@ writeFileSync(process.env.TEST_STATUS,JSON.stringify(result));
 			{ installation, targetVersion: "1.1.0", environment, parentPid: parent.pid },
 			{
 				workerPath,
+				windowsLauncherPid: parent.pid,
 				temporaryRoot: root,
 				readinessTimeoutMs: 5_000,
 				authorizationTimeoutMs: 5_000,
@@ -302,6 +316,8 @@ async function rawWorker(f: Awaited<ReturnType<typeof fixture>>) {
 		token: "f".repeat(64),
 		createdAt: Date.now(),
 		parentPid: f.parent.pid,
+		windowsLauncherPid: process.platform === "win32" ? f.parent.pid : null,
+		npmVersion: "11.19.1",
 		authorizationTimeoutMs: 5_000,
 		parentExitTimeoutMs: 1_000,
 		verificationTimeoutMs: 5_000,
@@ -472,6 +488,20 @@ describe("private npm update handoff", { timeout: process.platform === "win32" ?
 		expect(await exists(f.tracePath)).toBe(false);
 	});
 
+	it.runIf(process.platform === "win32")(
+		"does not touch the npm slot while the native launcher is still draining",
+		async () => {
+			const f = await fixture();
+			const handoff = await f.prepare({ windowsLauncherPid: process.pid });
+			await handoff.launch();
+			await handoff.authorize();
+			handoff.commit();
+			await stop(f.parent);
+			expect(await f.finished()).toMatchObject({ code: 1, output: expect.stringContaining("launcher") });
+			expect(await exists(f.tracePath)).toBe(false);
+		},
+	);
+
 	it("cannot install after an authorization ACK is lost before commit", async () => {
 		const f = await fixture();
 		const worker = await rawWorker(f);
@@ -497,7 +527,7 @@ describe("private npm update handoff", { timeout: process.platform === "win32" ?
 		expect(await worker.finished).toMatchObject({ code: 0, output: expect.stringContaining("were verified") });
 	});
 
-	it.each(["failure", "mismatch", "owner", "pending"])(
+	it.each(["failure", "mismatch", "owner", "pending", "local"])(
 		"shows visible failure and exact retry guidance for %s",
 		async (mode) => {
 			const f = await fixture(mode);
@@ -579,6 +609,23 @@ describe("private npm update handoff", { timeout: process.platform === "win32" ?
 		expect(await exists(f.tracePath)).toBe(false);
 	});
 
+	it.runIf(process.platform === "win32").each(["bundledBin", "packageBin"] as const)(
+		"rejects an external npm.cmd whose npm CLI resolves inside %s before probing it",
+		async (tree) => {
+			const f = await fixture();
+			const external = dirname(dirname(f.npmPath));
+			const internal = join(f[tree], "npm");
+			await rename(external, internal);
+			await symlink(internal, external, "junction");
+			await writeFile(
+				join(internal, "bin/npm-cli.js"),
+				`import {writeFileSync} from 'node:fs'; writeFileSync(process.env.TEST_TRACE, 'probed'); console.log('11.19.1');`,
+			);
+			await expect(f.prepare()).rejects.toThrow("standard external npm");
+			expect(await exists(f.tracePath)).toBe(false);
+		},
+	);
+
 	it("rejects external Node with a different architecture before preparing a handoff", async () => {
 		const f = await fixture();
 		f.installation.arch = process.arch === "arm64" ? "x64" : "arm64";
@@ -596,6 +643,21 @@ describe("private npm update handoff", { timeout: process.platform === "win32" ?
 		await writeFile(f.npmPath, `${await readFile(f.npmPath, "utf8")}\n// changed\n`);
 		await stop(f.parent);
 		expect(await f.finished()).toMatchObject({ code: 1, output: expect.stringContaining("Node or npm changed") });
+		expect(await exists(f.tracePath)).toBe(false);
+	});
+
+	it("rejects npm package replacement even when its CLI entry point is unchanged", async () => {
+		const f = await fixture();
+		const handoff = await f.prepare();
+		await handoff.launch();
+		await handoff.authorize();
+		handoff.commit();
+		await writeFile(
+			join(dirname(f.npmPath), "../package.json"),
+			JSON.stringify({ name: "npm", version: "11.20.0", type: "module" }),
+		);
+		await stop(f.parent);
+		expect(await f.finished()).toMatchObject({ code: 1, output: expect.stringContaining("npm changed") });
 		expect(await exists(f.tracePath)).toBe(false);
 	});
 

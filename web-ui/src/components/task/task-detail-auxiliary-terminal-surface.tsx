@@ -16,6 +16,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import { Dialog, DialogBody, DialogDescription, DialogFooter, DialogHeader } from "@/components/ui/dialog";
+import { FloatingInput } from "@/components/ui/floating-field";
 import { Tooltip } from "@/components/ui/tooltip";
 import {
 	LEGACY_SHELL_TAB,
@@ -138,8 +139,8 @@ export function TaskDetailAuxiliaryTerminalSurface({
 									className={cn(
 										"flex min-w-0 max-w-max grow shrink-0 basis-52 cursor-pointer items-center gap-[7px] border-b-2 px-2.5 text-[13px] hover:bg-surface-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent @max-[28rem]/workspace-terminals:basis-40",
 										selected
-											? "border-accent font-medium text-text-primary"
-											: "border-transparent text-text-secondary hover:text-text-primary",
+											? "border-accent font-ui text-text-primary"
+											: "border-transparent text-readable-gray hover:text-text-primary",
 									)}
 									onFocus={() => setFocusedTab(key)}
 									onClick={() => workspace.selectTab(key)}
@@ -265,25 +266,27 @@ export function TaskDetailAuxiliaryTerminalSurface({
 					}}
 				>
 					<DialogBody>
-						<DialogDescription id={`${tabsId}-shell-explanation`} className="mb-4 text-sm text-text-secondary">
+						<DialogDescription id={`${tabsId}-shell-explanation`} className="mb-4 text-sm text-readable-gray">
 							{editor?.id
 								? "Renaming does not affect the shell process."
 								: "Give this shell a name. It won’t run until you start it."}
 						</DialogDescription>
-						<label className="flex flex-col gap-2 text-sm font-medium">
-							Shell name
-							<input
-								className="w-full rounded-md border border-border-bright bg-surface-0 px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-accent"
-								value={editor?.name ?? ""}
-								maxLength={MAX_TASK_SHELL_NAME_LENGTH}
-								placeholder="e.g. Database logs"
-								onChange={(event) => {
-									const name = event.target.value;
-									setEditor((value) => (value ? { ...value, name } : null));
-									setEditorError(null);
-								}}
-							/>
-						</label>
+						<FloatingInput
+							label="Shell name"
+							classic={{
+								wrapperClassName: "flex flex-col gap-2 text-sm font-emphasis",
+								className:
+									"w-full rounded-md border border-border-bright bg-surface-0 px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-accent",
+							}}
+							value={editor?.name ?? ""}
+							maxLength={MAX_TASK_SHELL_NAME_LENGTH}
+							placeholder="e.g. Database logs"
+							onChange={(event) => {
+								const name = event.target.value;
+								setEditor((value) => (value ? { ...value, name } : null));
+								setEditorError(null);
+							}}
+						/>
 						{editorError ? (
 							<p role="alert" className="mt-2 text-sm text-readable-status-red">
 								{editorError}
@@ -305,7 +308,7 @@ export function TaskDetailAuxiliaryTerminalSurface({
 function TerminalInputTarget({ tabName }: { tabName: string }): React.ReactElement {
 	return (
 		<span
-			className="kb-terminal-input-target mr-1.5 inline-flex w-32 shrink-0 items-center justify-end gap-1.5 border-r border-border-bright pr-3 text-xs font-medium"
+			className="kb-terminal-input-target mr-1.5 inline-flex w-32 shrink-0 items-center justify-end gap-1.5 border-r border-border-bright pr-3 text-xs font-ui"
 			aria-live="polite"
 			aria-atomic="true"
 		>

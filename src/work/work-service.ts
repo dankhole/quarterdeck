@@ -357,10 +357,7 @@ export class WorkService {
 				const { settings } = exportWorkProfile(profile);
 				Object.assign(profile, settings);
 				profile.paused = true;
-				for (const template of profile.templates) {
-					template.openEditor = true;
-					template.startAgent = false;
-				}
+				for (const template of profile.templates) template.startDirectly = false;
 				for (const feature of Object.values(profile.ai.features)) feature.mode = "off";
 			}
 			await this.store.updateCatalog((catalog) => {
@@ -1105,8 +1102,7 @@ export class WorkService {
 		const query = input.query?.trim().toLowerCase();
 		const matchesFilter = (item: wire.WorkItem) => {
 			const facet = item.facet;
-			const prQueue = input.prQueue ?? input.filter;
-			const jiraBoardId = input.jiraBoardId ?? input.filter;
+			const { prQueue, jiraBoardId } = input;
 			if (facet.source === "pull_request") {
 				const repo = input.prRepository;
 				if (
@@ -1127,19 +1123,9 @@ export class WorkService {
 				text?.toLowerCase().includes(query),
 			);
 		const orderByReview =
-			input.tab === "pull_requests" &&
-			!!profile.watch.pullRequests.reviewPolicies?.length &&
-			!input.prQueue &&
-			!input.filter;
+			input.tab === "pull_requests" && !!profile.watch.pullRequests.reviewPolicies?.length && !input.prQueue;
 		const waiting = (item: wire.WorkItem) => Number(orderByReview && item.kind === "pr_waiting_for_replies");
-		const items = tabRows(
-			data,
-			input.tab,
-			input.includeSnoozed,
-			profile,
-			now,
-			(input.prQueue ?? input.filter) === "excluded",
-		)
+		const items = tabRows(data, input.tab, input.includeSnoozed, profile, now, input.prQueue === "excluded")
 			.filter(
 				(item) =>
 					matchesFilter(item) &&

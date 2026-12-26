@@ -354,11 +354,30 @@ export class RuntimeDiagnostics {
 
 	async markFailed(error: unknown): Promise<void> {
 		const errorClass = getDiagnosticErrorClass(error);
-		this.recordEvent(
-			this.instance.getDescriptor().processKind === "desktop"
+		const descriptor = this.instance.getDescriptor();
+		const event =
+			descriptor.processKind === "desktop"
 				? "desktop.recorder_failed"
-				: "runtime.shutdown_failed",
-			{ errorClass },
+				: descriptor.status === "starting"
+					? "runtime.startup_failed"
+					: "runtime.shutdown_failed";
+		const reason =
+			event === "runtime.startup_failed" &&
+			errorClass === "RuntimeRecoveryAdmissionDenied" &&
+			error instanceof Error &&
+			"reason" in error
+				? error.reason
+				: null;
+		const recoveryReason =
+			reason === "unconfirmed_prior_custody" ||
+			reason === "live_prior_process" ||
+			reason === "unverifiable_evidence" ||
+			reason === "boot_identity_unavailable"
+				? reason
+				: null;
+		this.recordEvent(
+			event,
+			recoveryReason ? { errorClass, recoveryReason } : { errorClass },
 			{},
 			{ level: "error", essential: true },
 		);

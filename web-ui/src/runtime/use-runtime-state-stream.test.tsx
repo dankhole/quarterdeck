@@ -12,6 +12,12 @@ import type { RuntimeStateStreamTransportCallbacks } from "@/runtime/runtime-sta
 import type { RuntimeStateStreamSnapshotMessage } from "@/runtime/types";
 import { type UseRuntimeStateStreamResult, useRuntimeStateStream } from "@/runtime/use-runtime-state-stream";
 
+import { setAppTheme } from "@/theme/app-theme";
+
+const publish = vi.hoisted(() => vi.fn());
+vi.mock("@/runtime/trpc-client", () => ({
+	getRuntimeTrpcClient: () => ({ runtime: { companionSetTheme: { mutate: publish } } }),
+}));
 const transport = vi.hoisted(() => ({
 	acceptCurrentConnection: vi.fn(),
 	switchProject: vi.fn(),
@@ -63,6 +69,22 @@ describe("runtime state stream", () => {
 			...overrides,
 		};
 	}
+
+	it("publishes the current palette at admission, on change and after reconnect", async () => {
+		setAppTheme("mobile");
+		expect(publish).not.toHaveBeenCalled();
+		await act(async () => callbacks.onMessage(snapshot()));
+		expect(publish).toHaveBeenLastCalledWith("mobile");
+		await act(async () => {
+			setAppTheme("slate");
+		});
+		expect(publish).toHaveBeenLastCalledWith("slate");
+		await act(async () => callbacks.onDisconnected("offline"));
+		setAppTheme("quarterdeck");
+		expect(publish).toHaveBeenCalledTimes(2);
+		await act(async () => callbacks.onMessage(snapshot()));
+		expect(publish).toHaveBeenLastCalledWith("quarterdeck");
+	});
 
 	it("accepts different builds with the same protocol and applies their snapshot", async () => {
 		await act(async () => callbacks.onMessage(snapshot()));
@@ -142,6 +164,22 @@ describe("runtime state stream", () => {
 		expect(state.projects[0]?.path).toBe("/new/folder");
 		expect(invalidateBoard).not.toHaveBeenCalled();
 		expect(invalidatePreload).not.toHaveBeenCalled();
+	});
+
+	it("retires a removed project's hover preload and cached board without touching retained projects", async () => {
+		const invalidatePreload = vi.spyOn(preloadCache, "invalidateProjectPreload");
+		const invalidateBoard = vi.spyOn(boardCache, "invalidateProjectBoardCache");
+		const projects = ["retained", "removed"].map((id) => ({
+			id,
+			name: id,
+			path: `/${id}`,
+			boardRevision: 1,
+			taskCounts: { in_progress: 0, review: 1, trash: 0 },
+		}));
+		await act(async () => callbacks.onMessage(snapshot({ projects })));
+		await act(async () => callbacks.onMessage(snapshot({ projects: projects.slice(0, 1) })));
+		expect(invalidatePreload).toHaveBeenCalledExactlyOnceWith("removed");
+		expect(invalidateBoard).toHaveBeenCalledExactlyOnceWith("removed");
 	});
 
 	it("invalidates runtime config on the first snapshot and after a genuine reconnect, but not on an in-between snapshot", async () => {

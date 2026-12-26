@@ -45,7 +45,6 @@ const draft = workTaskDraftSchema.parse({
 	branch: null,
 	useWorktree: true,
 	agent: null,
-	startAgent: false,
 	openEditor: true,
 	fetchRequired: true,
 	projectNote: "Choose the Quarterdeck project where this task belongs.",
@@ -108,6 +107,14 @@ function button(text: string) {
 	return match;
 }
 
+function startButton() {
+	const match = [...document.querySelectorAll("button")].find((node) =>
+		node.textContent?.trim().startsWith("Start task"),
+	);
+	if (!match) throw new Error("Missing Start task button");
+	return match;
+}
+
 function baseRefButton() {
 	const control = Array.from(document.querySelectorAll("label")).find(
 		(label) => label.textContent === "Base ref",
@@ -129,7 +136,7 @@ beforeEach(() => {
 		board: applyProjectBoardCommands(state.board, batch.commands).board,
 	}));
 	mocks.link.mockResolvedValue(undefined);
-	mocks.start.mockResolvedValue({ revision: 1 });
+	mocks.start.mockResolvedValue(undefined);
 });
 
 afterEach(async () => {
@@ -146,9 +153,7 @@ describe("Work PR task editor", () => {
 			Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(prompt, "My edited task");
 			prompt.dispatchEvent(new Event("input", { bubbles: true }));
 		});
-		const start = [...document.querySelectorAll("button")].find((node) =>
-			node.textContent?.trim().startsWith("Start task"),
-		)!;
+		const start = startButton();
 		expect(start.disabled).toBe(false);
 
 		await renderDraft(routed, project.id, true, true);
@@ -174,14 +179,44 @@ describe("Work PR task editor", () => {
 	});
 
 	it("does not auto-submit a template when a pause interrupts it before the editor opens", async () => {
-		const routed = { ...draft, projectId: project.id, baseRef: SHA, fetchRequired: false, openEditor: false };
+		const routed = {
+			...draft,
+			projectId: project.id,
+			baseRef: SHA,
+			fetchRequired: false,
+			openEditor: false,
+			containsUntrustedContent: false,
+		};
 		await renderDraft(routed, project.id, true, true);
 		expect(mocks.save).not.toHaveBeenCalled();
 		await renderDraft(routed, project.id);
 		expect(mocks.save).not.toHaveBeenCalled();
 		expect(document.querySelector<HTMLTextAreaElement>('[aria-label="Draft prompt"]')?.value).toBe(routed.prompt);
 	});
-	it("loads refs for the chosen project and saves the PR link after manual branch selection", async () => {
+	it("requires review of outside content even if the draft asks to skip the editor", async () => {
+		await renderDraft({ ...draft, projectId: project.id, baseRef: SHA, openEditor: false }, project.id);
+		expect(mocks.save).not.toHaveBeenCalled();
+		expect(mocks.start).not.toHaveBeenCalled();
+		expect(document.body.textContent).not.toContain("Split into tasks");
+		expect(document.body.textContent).not.toContain("Save task");
+		await act(async () => startButton().click());
+		expect(mocks.save).toHaveBeenCalledOnce();
+		expect(mocks.link).toHaveBeenCalledBefore(mocks.start);
+		expect(mocks.start).toHaveBeenCalledOnce();
+	});
+
+	it("starts trusted one-click templates without opening the editor", async () => {
+		await renderDraft(
+			{ ...draft, projectId: project.id, baseRef: SHA, openEditor: false, containsUntrustedContent: false },
+			project.id,
+		);
+		expect(document.querySelector('[aria-label="Draft prompt"]')).toBeNull();
+		expect(mocks.save).toHaveBeenCalledOnce();
+		expect(mocks.link).toHaveBeenCalledBefore(mocks.start);
+		expect(mocks.start).toHaveBeenCalledOnce();
+	});
+
+	it("loads refs for the chosen project and links the PR before starting after manual branch selection", async () => {
 		await renderDraft(draft, "project-a");
 		expect(document.body.textContent).toContain(draft.projectNote);
 		const select = document.querySelector("select");
@@ -198,14 +233,13 @@ describe("Work PR task editor", () => {
 		expect(document.body.textContent).not.toContain(draft.projectNote);
 		expect(document.body.textContent).toContain("could not prepare the pull request’s exact commit");
 		expect(baseRefButton().textContent).toBe("Choose a base ref");
-		const create = [...document.querySelectorAll("button")].find(
-			(node) => node.firstElementChild?.firstChild?.textContent === "Create",
-		);
-		expect(create?.disabled).toBe(true);
+		const start = startButton();
+		expect(start.disabled).toBe(true);
 		await act(async () => baseRefButton().click());
 		await act(async () => button("origin/feature").click());
 		expect(baseRefButton().textContent).toBe("origin/feature");
-		await act(async () => create?.click());
+		await act(async () => start.click());
+		expect(mocks.start).toHaveBeenCalledOnce();
 		expect(mocks.save).toHaveBeenCalledWith(
 			expect.objectContaining({
 				batch: expect.objectContaining({
@@ -223,8 +257,7 @@ describe("Work PR task editor", () => {
 			}),
 		);
 		expect(onCreated).toHaveBeenCalledWith({
-			tasks: [expect.objectContaining({ projectId: project.id })],
-			warnings: [],
+			task: expect.objectContaining({ projectId: project.id }),
 		});
 	});
 
@@ -262,9 +295,7 @@ describe("Work PR task editor", () => {
 		);
 		expect(document.body.textContent).toContain(note);
 		expect(baseRefButton().textContent).toBe("Choose a base ref");
-		const create = [...document.querySelectorAll("button")].find(
-			(node) => node.firstElementChild?.firstChild?.textContent === "Create",
-		);
-		expect(create?.disabled).toBe(true);
+		const start = startButton();
+		expect(start.disabled).toBe(true);
 	});
 });

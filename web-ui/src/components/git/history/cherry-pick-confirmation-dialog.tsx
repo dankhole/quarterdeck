@@ -60,23 +60,23 @@ export function CherryPickConfirmationDialog({
 	return (
 		<AlertDialog open onOpenChange={handleCancel}>
 			<AlertDialogHeader>
-				<div className="flex items-center gap-2 text-sm font-medium text-text-primary">
+				<div className="flex items-center gap-2 text-sm font-ui text-text-primary">
 					<GitCommitHorizontal size={16} className="text-accent" />
 					Land commit on branch
 				</div>
 			</AlertDialogHeader>
 			<AlertDialogBody>
-				<p className="text-xs text-text-secondary">
+				<p className="text-xs text-readable-gray">
 					This will cherry-pick the following commit onto{" "}
 					<code className="bg-surface-2 px-1 py-0.5 rounded">{state.targetBranch}</code>:
 				</p>
 				<div className="mt-2 rounded-md bg-surface-2 px-3 py-2 text-xs">
 					<div className="flex items-center gap-2">
-						<code className="font-mono text-text-secondary">{state.shortHash}</code>
+						<code className="font-mono text-text-primary">{state.shortHash}</code>
 						<span className="text-text-primary">{state.commitMessage}</span>
 					</div>
 				</div>
-				<p className="mt-2 text-xs text-text-secondary">
+				<p className="mt-2 text-xs text-readable-gray">
 					A new commit with the same changes will be created on the target branch. If there are conflicts, the
 					operation will be aborted and no changes will be made.
 				</p>

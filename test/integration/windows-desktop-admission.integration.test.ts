@@ -1,7 +1,7 @@
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { copyFile, link, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { ensurePrivateDirectory } from "../../src/core/private-directory.js";
 import { resolveWindowsSystem32ExecutablePath } from "../../src/core/windows-system-paths.js";
 import { acquireDesktopMutation } from "../../src/desktop-install/admission.js";
+import { readRuntimeBootIdentity } from "../../src/server/runtime-boot-identity.js";
 
 const execute = promisify(execFile);
 let root: string;
@@ -18,8 +19,9 @@ interface Lease {
 	handle: string;
 	birth: string;
 }
-async function acquire(lock: string): Promise<Lease> {
+async function acquire(lock: string, otherBoot = false): Promise<Lease> {
 	const { stdout } = await execute(executable, ["--quarterdeck-acquire-mutation", lock], {
+		env: { ...process.env, QUARTERDECK_TEST_OTHER_BOOT: otherBoot ? "1" : "0" },
 		timeout: 10000,
 		windowsHide: true,
 	});
@@ -31,30 +33,16 @@ async function release(lock: string, lease: Lease) {
 		windowsHide: true,
 	});
 }
-async function expectBusy(lock: string, diagnostic?: string): Promise<void> {
+async function expectBusy(lock: string, code: 73 | 74 | 75 | 76 | 77, diagnostic?: string): Promise<void> {
 	let unexpected: Lease;
 	try {
 		unexpected = await acquire(lock);
 	} catch (error) {
-		if (diagnostic) {
-			expect(error).toMatchObject({ code: 73, stderr: expect.stringContaining(diagnostic) });
-		} else {
-			expect([73, 74]).toContain((error as { code: unknown }).code);
-		}
+		expect(error).toMatchObject(diagnostic ? { code, stderr: expect.stringContaining(diagnostic) } : { code });
 		return;
 	}
 	await release(lock, unexpected);
 	throw new Error("Native mutation admission unexpectedly succeeded.");
-}
-async function simulateNewBoot(lock: string): Promise<void> {
-	// Only a synthetic fixture is edited. Production recovery reads the kernel boot GUID.
-	for (const name of await readdir(dirname(lock))) {
-		if (!name.startsWith(`${basename(lock)}.launch-`)) continue;
-		const path = join(dirname(lock), name);
-		const marker = await readFile(path);
-		marker[8] = (marker[8] ?? 0) ^ 0xff;
-		await writeFile(path, marker);
-	}
 }
 function ready(child: ChildProcess): Promise<void> {
 	return new Promise((accept, reject) => {
@@ -84,6 +72,46 @@ function ready(child: ChildProcess): Promise<void> {
 	});
 }
 
+function launchSurvivor(lock: string, inheritsAdmission: boolean) {
+	const finish = `${lock}.finish`;
+	const helper = `
+const fs = require('node:fs');
+${inheritsAdmission ? "fs.fstatSync(4);" : ""}
+const parent = Number(process.argv[1]);
+let announced = false;
+// A watchdog is only a cleanup fallback; the test releases the descendant explicitly.
+setTimeout(() => process.exit(1), 30_000).unref();
+setInterval(() => {
+	if (fs.existsSync(${JSON.stringify(finish)})) process.exit(0);
+	if (announced) return;
+	try {
+		process.kill(parent, 0);
+	} catch (error) {
+		if (error.code !== 'ESRCH') throw error;
+		announced = true;
+		console.log('HELPER_READY');
+	}
+}, 25);`;
+	const main = `
+const child = require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(helper)}, String(process.pid)], {
+	stdio: ${inheritsAdmission ? "['ignore', 'inherit', 'inherit', 'ignore', 198]" : "['ignore', 'inherit', 'inherit']"},
+	detached: true,
+	windowsHide: true,
+});
+child.unref();`;
+	const child = spawn(executable, ["--quarterdeck-test-exec", lock, process.execPath, "-e", main], {
+		stdio: ["ignore", "pipe", "pipe"],
+		windowsHide: true,
+	});
+	const exited = new Promise<void>((accept) => child.once("exit", () => accept()));
+	const closed = new Promise<void>((accept) => child.once("close", () => accept()));
+	const stop = async () => {
+		await writeFile(finish, "");
+		await closed;
+	};
+	return { child, exited, stop };
+}
+
 describe.skipIf(process.platform !== "win32")("native Windows installation admission", () => {
 	beforeAll(async () => {
 		const parent = resolve("desktop/.cache/test-results");
@@ -111,14 +139,14 @@ describe.skipIf(process.platform !== "win32")("native Windows installation admis
 		const lease = await acquire(lock);
 		try {
 			await expect(rm(lock)).rejects.toThrow();
-			await expectBusy(lock);
+			await expectBusy(lock, 76);
 			await expect(release(lock, { ...lease, birth: "1" })).rejects.toThrow();
-			await expectBusy(lock);
+			await expectBusy(lock, 76);
 		} finally {
 			await release(lock, lease);
 		}
 		await release(lock, await acquire(lock));
-	});
+	}, 30_000);
 	it("releases through the shared API after the source helper is moved or removed", async () => {
 		const source = join(root, "source-helper.exe");
 		const moved = join(root, "moved-helper.exe");
@@ -128,7 +156,7 @@ describe.skipIf(process.platform !== "win32")("native Windows installation admis
 		try {
 			await rename(source, moved);
 			await rm(moved);
-			await expectBusy(lock);
+			await expectBusy(lock, 76);
 		} finally {
 			const first = releaseLease();
 			expect(releaseLease()).toBe(first);
@@ -149,13 +177,35 @@ describe.skipIf(process.platform !== "win32")("native Windows installation admis
 		);
 		expect(JSON.parse(stdout)).toEqual(expected);
 	});
+	it("keeps relative driver writes outside the verified host tree and the launching project", async () => {
+		const metadata = join(root, "private-metadata");
+		await ensurePrivateDirectory(metadata);
+		const script = `if(process.cwd().toLowerCase() === ${JSON.stringify(metadata.toLowerCase())}) require('node:fs').mkdirSync('synthetic-driver-log');console.log(process.cwd())`;
+		const { stdout } = await execute(
+			executable,
+			["--quarterdeck-test-exec", join(metadata, "admission.lock"), process.execPath, "-e", script],
+			{ cwd: root, timeout: 10000, windowsHide: true },
+		);
+		expect(stdout.trim().toLowerCase()).toBe(metadata.toLowerCase());
+		expect(await readdir(metadata)).toContain("synthetic-driver-log");
+	});
+
 	it("exposes inherited admission through the production descriptor validator", async () => {
 		const lock = join(root, "descriptor.lock");
 		const module = pathToFileURL(resolve("src/desktop-install/admission.ts")).href;
 		const script = `import {getDesktopAdmissionDescriptor} from ${JSON.stringify(module)}; console.log(JSON.stringify(getDesktopAdmissionDescriptor()));`;
 		const { stdout } = await execute(
 			executable,
-			["--quarterdeck-test-exec", lock, process.execPath, "--import", "tsx", "--input-type=module", "-e", script],
+			[
+				"--quarterdeck-test-exec",
+				lock,
+				process.execPath,
+				"--import",
+				import.meta.resolve("tsx"),
+				"--input-type=module",
+				"-e",
+				script,
+			],
 			{ timeout: 10000, windowsHide: true },
 		);
 		expect(JSON.parse(stdout)).toEqual({ fd: 198, path: lock });
@@ -233,62 +283,86 @@ describe.skipIf(process.platform !== "win32")("native Windows installation admis
 			await closed;
 		}
 	});
-	it.each([false, true])(
-		"protects surviving inherited helpers after launcher exit (killed=%s)",
-		async (killLauncher) => {
-			const lock = join(root, `survivor-${killLauncher}.lock`);
-			const helper =
-				"require('node:fs').fstatSync(4); console.log('HELPER_READY'); setTimeout(()=>process.exit(0),1500);";
-			const main = `require('node:fs').fstatSync(198); const c=require('node:child_process').spawn(process.execPath,['-e',${JSON.stringify(helper)}],{stdio:['ignore','inherit','inherit','ignore',198],windowsHide:true,detached:true}); c.unref(); setTimeout(()=>process.exit(0),200);`;
-			const child = spawn(executable, ["--quarterdeck-test-exec", lock, process.execPath, "-e", main], {
-				stdio: ["ignore", "pipe", "pipe"],
-				windowsHide: true,
-			});
-			const exited = new Promise<void>((accept) => child.once("exit", () => accept()));
-			const closed = new Promise<void>((accept) => child.once("close", () => accept()));
+	it.each([
+		[true, false],
+		[true, true],
+		[false, false],
+		[false, true],
+	])(
+		"protects a surviving descendant (inherits admission=%s, launcher killed=%s)",
+		async (inherits, killed) => {
+			const lock = join(root, `survivor-${inherits}-${killed}.lock`);
+			const { child, exited, stop } = launchSurvivor(lock, inherits);
 			try {
+				// Readiness comes from the descendant only after its admitted parent has exited.
 				await ready(child);
-				if (killLauncher) child.kill();
-				await expectBusy(lock);
-				await exited;
-				await closed;
-				if (killLauncher) {
-					await expectBusy(lock);
-					await simulateNewBoot(lock);
+				if (killed) {
+					expect(child.kill()).toBe(true);
+					await exited;
 				}
-				await release(lock, await acquire(lock));
+				// Only the marker can block mutation after killing the launcher of a descriptor-free descendant.
+				await expectBusy(lock, killed && !inherits ? 77 : 76);
+				if (!killed) expect(child.exitCode).toBeNull();
 			} finally {
-				child.kill();
-				await closed;
+				await stop();
 			}
+			if (!killed) {
+				expect(child.exitCode).toBe(0);
+				// Normal exit must finish the watcher handoff, not leave cleanup running after the launcher exits.
+				expect((await readdir(root)).some((name) => name.startsWith(`${basename(lock)}.launch-`))).toBe(false);
+			}
+			// On launcher loss the same boot must admit mutation once the backup drains the exact job.
+			await release(lock, await acquire(lock));
 		},
+		30_000,
 	);
-	it.each([false, true])("protects descriptor-free native descendants (monitor killed=%s)", async (killMonitor) => {
-		const lock = join(root, `raw-descendant-${killMonitor}.lock`);
-		const helper = "setTimeout(()=>process.exit(0),1200)";
-		const main = `const c=require('node:child_process').spawn(process.execPath,['-e',${JSON.stringify(helper)}],{stdio:'ignore',detached:true,windowsHide:true});c.unref(); console.log('HELPER_READY');setTimeout(()=>process.exit(0),100);`;
-		const child = spawn(executable, ["--quarterdeck-test-exec", lock, process.execPath, "-e", main], {
-			stdio: ["ignore", "pipe", "pipe"],
-			windowsHide: true,
-		});
-		const exited = new Promise<void>((accept) => child.once("exit", () => accept()));
+	it("matches runtime System birth, rejects damaged proof and requires a new kernel for modern and legacy launches", async () => {
+		const lock = join(root, "legacy-marker.lock");
+		const { child, stop } = launchSurvivor(lock, false);
+		let markerPath: string;
+		let marker: Buffer;
 		try {
 			await ready(child);
-			if (killMonitor) child.kill();
-			await new Promise((accept) => setTimeout(accept, 300));
-			await expectBusy(lock);
-			await exited;
-			if (killMonitor) {
-				await new Promise((accept) => setTimeout(accept, 1300));
-				await expectBusy(lock);
-				await simulateNewBoot(lock);
-			}
-			await release(lock, await acquire(lock));
+			const names = (await readdir(root)).filter((name) => name.startsWith(`${basename(lock)}.launch-`));
+			expect(names).toHaveLength(1);
+			markerPath = join(root, names[0]);
+			marker = await readFile(markerPath);
+			expect(marker).toHaveLength(56);
+			expect(marker.subarray(0, 8)).toEqual(Buffer.from("QDLAUNC\x02"));
+			const birth = marker.readBigUInt64LE(24).toString(16).padStart(16, "0");
+			expect((await readRuntimeBootIdentity())?.split(":")[2]).toBe(birth);
 		} finally {
-			child.kill();
-			await exited;
+			await stop();
 		}
-	});
+		expect(child.exitCode).toBe(0);
+		await release(lock, await acquire(lock));
+		// No monitor remains. A flipped GUID or birth byte is damage, not a reboot.
+		for (const offset of [8, 24, 32, 40]) {
+			const damaged = Buffer.from(marker);
+			damaged[offset] ^= 0xff;
+			await writeFile(markerPath, damaged);
+			await expectBusy(lock, 75);
+			expect(await readFile(markerPath)).toEqual(damaged);
+		}
+		await writeFile(markerPath, marker);
+		await expectBusy(lock, 74);
+		expect(await readFile(markerPath)).toEqual(marker);
+		await release(lock, await acquire(lock, true));
+		await expect(readFile(markerPath)).rejects.toMatchObject({ code: "ENOENT" });
+		const legacy = Buffer.from(marker.subarray(0, 24));
+		legacy[7] = 1;
+		await writeFile(markerPath, legacy, { flag: "wx" });
+		await expectBusy(lock, 74);
+		const observed = await readFile(markerPath);
+		expect(observed.subarray(0, 24)).toEqual(legacy);
+		expect(observed.subarray(24)).toEqual(marker.subarray(24));
+		await expectBusy(lock, 74);
+		await writeFile(markerPath, observed.subarray(0, 30));
+		await expectBusy(lock, 75);
+		await writeFile(markerPath, observed);
+		await release(lock, await acquire(lock, true));
+		await expect(readFile(markerPath)).rejects.toMatchObject({ code: "ENOENT" });
+	}, 30_000);
 	it("refuses a reparse-point ancestor and an unprotected metadata directory", async () => {
 		const actual = join(root, "actual");
 		await ensurePrivateDirectory(actual);
@@ -297,11 +371,11 @@ describe.skipIf(process.platform !== "win32")("native Windows installation admis
 		await expect(acquireDesktopMutation(executable, join(alias, "admission.lock"))).rejects.toMatchObject({
 			code: "installation_changed",
 		});
-		await expectBusy(join(alias, "admission.lock"), "parent directory: reparse point refused");
+		await expectBusy(join(alias, "admission.lock"), 73, "parent directory: reparse point refused");
 		// An unprotected parent outside the protected fixture has inherited broad access.
 		const outside = await mkdtemp(join(resolve("desktop/.cache"), "unprotected-admission-"));
 		try {
-			await expectBusy(join(outside, "admission.lock"), "protected metadata directory:");
+			await expectBusy(join(outside, "admission.lock"), 73, "protected metadata directory:");
 		} finally {
 			await rm(outside, { recursive: true, force: true });
 		}
@@ -310,7 +384,7 @@ describe.skipIf(process.platform !== "win32")("native Windows installation admis
 		const lock = join(root, "linked.lock");
 		await writeFile(lock, "");
 		await link(lock, join(root, "second-link.lock"));
-		await expectBusy(lock, "installation lock: not a regular single-link file");
+		await expectBusy(lock, 73, "installation lock: not a regular single-link file");
 	});
 	it("refuses an Administrators access grant even inside protected metadata", async () => {
 		const lock = join(root, "administrators-access.lock");
@@ -322,6 +396,7 @@ describe.skipIf(process.platform !== "win32")("native Windows installation admis
 		});
 		await expectBusy(
 			lock,
+			73,
 			"installation lock: DACL grants access to a principal other than the current user or LocalSystem",
 		);
 	});

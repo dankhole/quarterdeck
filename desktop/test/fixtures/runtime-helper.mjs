@@ -10,8 +10,18 @@ function assertInstallationAdmission() {
 
 assertInstallationAdmission();
 let shutdownAttempts = 0;
+let pendingStartup;
+let pendingShutdown;
 
 process.on("message", (message) => {
+	if (message.type === "fixture:release-shutdown" && pendingShutdown) {
+		process.send(pendingShutdown, () => process.exit(0));
+		return;
+	}
+	if (message.type === "fixture:release-startup" && pendingStartup) {
+		process.send(pendingStartup);
+		return;
+	}
 	if (message.type === "quarterdeck:desktop-startup") {
 		if (process.env.DESKTOP_FIXTURE_MODE === "ownership-failure") {
 			process.send({
@@ -23,7 +33,7 @@ process.on("message", (message) => {
 			});
 			return;
 		}
-		process.send({
+		const ready = {
 			type: "quarterdeck:desktop-ready",
 			protocolVersion: Number(process.env.DESKTOP_FIXTURE_RUNTIME_PROTOCOL),
 			startupId: process.env.DESKTOP_FIXTURE_MODE === "wrong-startup" ? randomUUID() : message.startupId,
@@ -36,7 +46,9 @@ process.on("message", (message) => {
 			desktopBridgeVersion: 1,
 			desktopTransportVersion: 1,
 			ownership: process.env.DESKTOP_FIXTURE_MODE === "attached-exit" ? "attached" : "owned",
-		});
+		};
+		if (process.env.DESKTOP_FIXTURE_MODE === "late-ready") pendingStartup = ready;
+		else process.send(ready);
 		if (["unexpected-exit", "attached-exit"].includes(process.env.DESKTOP_FIXTURE_MODE))
 			setTimeout(() => process.exit(1), 20);
 	}
@@ -67,10 +79,20 @@ process.on("message", (message) => {
 			requestId: message.requestId,
 			outcome: { status: "clean", safeToExit: true, safeToReleaseOwnership: true },
 		};
+		if (process.env.DESKTOP_FIXTURE_MODE === "late-clean") {
+			pendingShutdown = result;
+			process.send({ type: "fixture:pending", shutdownAttempts });
+			return;
+		}
+		if (process.env.DESKTOP_FIXTURE_MODE === "contradictory-clean") result.persistenceSettled = false;
 		if (
-			["incomplete", "incomplete-settled", "incomplete-unsettled", "incomplete-wrong-identity"].includes(
-				process.env.DESKTOP_FIXTURE_MODE,
-			) ||
+			[
+				"incomplete",
+				"incomplete-settled",
+				"incomplete-unsettled",
+				"incomplete-wrong-identity",
+				"late-ready",
+			].includes(process.env.DESKTOP_FIXTURE_MODE) ||
 			(process.env.DESKTOP_FIXTURE_MODE === "retry-clean" && shutdownAttempts === 1)
 		) {
 			result.outcome = {
@@ -79,7 +101,7 @@ process.on("message", (message) => {
 				safeToReleaseOwnership: false,
 				reasons: ["persistence_failed"],
 			};
-			if (["incomplete-settled", "retry-clean"].includes(process.env.DESKTOP_FIXTURE_MODE))
+			if (["incomplete-settled", "retry-clean", "late-ready"].includes(process.env.DESKTOP_FIXTURE_MODE))
 				result.persistenceSettled = true;
 			if (process.env.DESKTOP_FIXTURE_MODE === "incomplete-unsettled") result.persistenceSettled = false;
 			if (process.env.DESKTOP_FIXTURE_MODE === "incomplete-wrong-identity") {

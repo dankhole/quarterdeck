@@ -190,7 +190,7 @@ function TextSearchOverlayContent({
 								flatIndexStart={flatIndexStarts[fileIdx] ?? 0}
 								selectedRowRef={selectedRowRef}
 								onClickMatch={onSelect}
-								onHoverMatch={search.setSelectedIndex}
+								onHoverMatch={search.hoverIndex}
 							/>
 						))}
 					</div>
@@ -199,6 +199,7 @@ function TextSearchOverlayContent({
 					projectId={projectId}
 					searchScope={searchScope}
 					path={selected?.path ?? null}
+					defer={search.isHoverSelection}
 					line={selected?.line}
 					previewSearch={previewSearch}
 					match={selected && firstRange ? { lineText: selected.content, range: firstRange } : undefined}
@@ -231,7 +232,7 @@ function SearchFilter({
 			className={cn(
 				"h-6 min-w-7 cursor-pointer rounded-[5px] px-1.5 text-xs focus-visible:outline-2 focus-visible:outline-border-focus",
 				pressed
-					? "border-search-border-focus! bg-transparent! font-medium text-search-text"
+					? "border-search-border-focus! bg-transparent! font-ui text-search-text"
 					: "text-search-text-secondary hover:bg-search-hover hover:text-search-text-hover",
 			)}
 		>

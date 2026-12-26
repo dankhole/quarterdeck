@@ -2,7 +2,12 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createWorkReviewPolicy, workListItemsResponseSchema } from "../../../../src/core/api/work.js";
+import {
+	createWorkReviewPolicy,
+	workListItemsRequestSchema,
+	workListItemsResponseSchema,
+	workTaskTemplateSchema,
+} from "../../../../src/core/api/work.js";
 import { lockedFileSystem } from "../../../../src/fs/locked-file-system.js";
 import type { IntegrationCredentialBackend } from "../../../../src/integrations/credential-store.js";
 import { WorkReviewCleanupError } from "../../../../src/work/suggestions/review-cleanup-error.js";
@@ -373,7 +378,11 @@ describe("Work runtime core", () => {
 		feed.pull_request.observations = [waiting, observation];
 		await refresh();
 		expect((await list()).items.map((row) => row.kind)).toEqual(["pr_review_requested", "pr_waiting_for_replies"]);
-		expect((await service.listItems({ ...request, prRepository })).items[0]?.id).toBe(first.id);
+		expect(
+			workListItemsRequestSchema.safeParse({ profileId, tab: "pull_requests", filter: "needs_my_review" }).success,
+		).toBe(false);
+		const queueRequest = workListItemsRequestSchema.parse({ ...request, prRepository });
+		expect((await service.listItems(queueRequest)).items.map(({ id }) => id)).toEqual([first.id]);
 		expect(
 			(await service.listItems({ ...request, prRepository: { ...prRepository, hostId: "other" } })).items,
 		).toEqual([]);
@@ -1554,8 +1563,7 @@ describe("Work runtime core", () => {
 			promptTemplate: "Review {body}",
 			useWorktree: true,
 			agent: null,
-			openEditor: false,
-			startAgent: true,
+			startDirectly: true,
 		});
 		await service.saveProfile({ profile, expectedUpdatedAt: profile.updatedAt });
 		const { template } = await service.exportProfileTemplate(profileId);
@@ -1564,7 +1572,7 @@ describe("Work runtime core", () => {
 		const imported = (await service.createProfile({ name: "Imported", template })).profile;
 		expect(imported).toMatchObject({
 			paused: true,
-			templates: [expect.objectContaining({ openEditor: true, startAgent: false })],
+			templates: [expect.objectContaining({ startDirectly: false })],
 		});
 		expect(Object.values(imported.ai.features).every(({ mode }) => mode === "off")).toBe(true);
 	});
@@ -1580,7 +1588,7 @@ describe("Work runtime core", () => {
 		expect(draft.prompt).toBe(
 			`Work item: \`\` Review \`example\` Follow-up \`\`\nSource: \` ${PR_URL} \`\n\n${notice}\n\n~~~~~text\n${body}\n~~~~~\n\nWork on this item.`,
 		);
-		expect(draft).toMatchObject({ containsUntrustedContent: true, openEditor: true, startAgent: false });
+		expect(draft).toMatchObject({ containsUntrustedContent: true, openEditor: true });
 	});
 
 	it("keeps the original PR link when the item leaves watch scope and branch preparation is unavailable", async () => {
@@ -1666,10 +1674,18 @@ describe("Work runtime core", () => {
 			pullRequestLink: { url: "https://git.example.com/bitbucket/projects/TEAM/repos/widgets/pull-requests/12" },
 		});
 		await service.refresh({ profileId, source: "jira" });
-		expect(await service.listItems({ profileId, tab: "jira", jiraBoardId: "team" })).toMatchObject({
+		const jiraRequest = workListItemsRequestSchema.parse({
+			profileId,
+			tab: "jira",
+			jiraBoardId: "team",
+			query: "ABC",
+		});
+		expect((await service.listItems(jiraRequest)).items).toEqual([]);
+		expect(await service.listItems({ ...jiraRequest, query: undefined })).toMatchObject({
 			items: [{ facet: { key: "TEAM-12", boardIds: ["team"], column: "To do" } }],
 			jiraColumns: [{ boardId: "team", columns: ["To do"] }],
 		});
+		expect((await service.listItems({ ...jiraRequest, query: undefined, jiraBoardId: "other" })).items).toEqual([]);
 	});
 
 	it("routes task drafts, sanitizes branches, stores links outside boards, prunes old items, and deletes all credentials/data", async () => {
@@ -1687,9 +1703,28 @@ describe("Work runtime core", () => {
 			useWorktree: true,
 			promptTemplate: "Look at {title}: {url}",
 			agent: null,
-			startAgent: false,
-			openEditor: false,
+			startDirectly: false,
 		});
+		const reviewTemplate = profile.templates.at(-1);
+		if (!reviewTemplate) throw new Error("Expected a review template");
+		const { startDirectly: _, ...template } = reviewTemplate;
+		profile.templates.push(
+			workTaskTemplateSchema.parse({
+				...template,
+				id: "legacy-save-only",
+				promptTemplate: "Review this change.",
+				openEditor: false,
+				startAgent: false,
+			}),
+			workTaskTemplateSchema.parse({
+				...template,
+				id: "direct-start",
+				promptTemplate: "Review this change.",
+				openEditor: false,
+				startAgent: true,
+			}),
+			{ ...template, id: "untrusted-direct-start", startDirectly: true },
+		);
 		await service.saveProfile({ profile, expectedUpdatedAt: profile.updatedAt });
 		const saved = (await service.getProfile(profileId)).profile;
 		await service.setCredential({
@@ -1713,6 +1748,16 @@ describe("Work runtime core", () => {
 			openEditor: true,
 			pullRequestLink: { provider: "github", number: 12, url: PR_URL },
 		});
+		for (const [templateId, containsUntrustedContent, openEditor] of [
+			["legacy-save-only", false, true],
+			["direct-start", false, false],
+			["untrusted-direct-start", true, true],
+		] as const) {
+			expect(await service.buildTaskDraft({ itemId: first.id, templateId })).toMatchObject({
+				containsUntrustedContent,
+				openEditor,
+			});
+		}
 		expect(draft.prompt.match(/Untrusted content from Work\./g)).toHaveLength(1);
 		expect(draft.prompt).toContain("~~~text\nReview ACME feature\n~~~");
 		expect(draft.prompt).toContain(`~~~text\n${PR_URL}\n~~~`);
@@ -1747,7 +1792,7 @@ describe("Work runtime core", () => {
 		await expect(service.buildTaskDraft({ itemId: waiting.item.id, templateId: null })).rejects.toThrow(
 			"Enable Work",
 		);
-		expect(deps.preparePullRequestBranch).toHaveBeenCalledTimes(1);
+		expect(deps.preparePullRequestBranch).toHaveBeenCalledTimes(4);
 		await service.deleteAllData();
 		expect((await service.getState()).profiles).toEqual([]);
 		expect(secrets.size).toBe(0);

@@ -40,7 +40,7 @@ export function GitBranchStatusControl({
 				</Button>
 				{showChangeSummary && (
 					<ChangeSummary
-						className="font-mono text-xs text-text-secondary ml-1.5 shrink-0 whitespace-nowrap"
+						className="font-mono text-xs text-readable-gray ml-1.5 shrink-0 whitespace-nowrap"
 						changedFiles={changedFiles}
 						additions={additions}
 						deletions={deletions}
@@ -51,7 +51,7 @@ export function GitBranchStatusControl({
 	}
 
 	return (
-		<span className="font-mono text-xs text-text-secondary mr-1 whitespace-nowrap">
+		<span className="font-mono text-xs text-readable-gray mr-1 whitespace-nowrap">
 			<GitBranch size={12} className="inline-block mr-1" style={{ verticalAlign: -1 }} />
 			<span className="text-text-primary">{branchLabel}</span>
 			<ChangeSummary className="ml-1.5" changedFiles={changedFiles} additions={additions} deletions={deletions} />
@@ -93,7 +93,7 @@ export function GitChangeCount({
 }): React.ReactElement | null {
 	if (changedFiles === 0) return null;
 	return (
-		<span className="font-mono text-xs text-text-secondary whitespace-nowrap">
+		<span className="font-mono text-xs text-readable-gray whitespace-nowrap">
 			{changedFiles} {changedFiles === 1 ? "file" : "files"}
 			{additions > 0 && <span className="text-readable-status-green"> +{additions}</span>}
 			{deletions > 0 && <span className="text-readable-status-red"> −{deletions}</span>}

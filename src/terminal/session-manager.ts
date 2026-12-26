@@ -801,17 +801,16 @@ export class TerminalSessionManager implements TerminalSessionService {
 		timeoutMs?: number,
 		sessionInstanceId?: string,
 	): Promise<StopTaskSessionResult> {
-		this.clearStartupRecoveryRequirement(taskId);
 		const startedAt = Date.now();
 		this.record(
 			"session.stop_requested",
 			{ waitForExit: true, ...(timeoutMs === undefined ? {} : { timeoutMs }) },
 			taskId,
-			{
-				sessionInstanceId,
-			},
+			{ sessionInstanceId },
 		);
-		const result = await this.lifecycle.stopTaskSessionAndWaitForExit(taskId, timeoutMs, sessionInstanceId);
+		const result = await this.lifecycle.stopTaskSessionAndWaitForExit(taskId, timeoutMs, sessionInstanceId, {
+			onStopAdmitted: () => this.clearStartupRecoveryRequirement(taskId),
+		});
 		const timedOut = result.outcome === "timed_out";
 		this.record(
 			timedOut ? "session.stop_wait_timed_out" : "session.stop_wait_completed",
@@ -866,6 +865,16 @@ export class TerminalSessionManager implements TerminalSessionService {
 	/** Live in-memory PTY roots only; retained session PIDs are never process ownership. */
 	getOwnedProcessRootPids(): number[] {
 		return Array.from(this.entries.values()).flatMap((entry) => (entry.active ? [entry.active.session.pid] : []));
+	}
+
+	/** Bind verification to the original PTY, not whichever entry still has its PID after a snapshot. */
+	getOwnedProcessRootVerifiers() {
+		return Array.from(this.entries.values()).flatMap(({ active }) => {
+			if (!active) return [];
+			const { session } = active;
+			const pid = session.pid;
+			return [{ pid, matches: (identity: string) => session.matchesOwnedProcessRoot(pid, identity) }];
+		});
 	}
 
 	hasPendingOwnedProcessLaunches(): boolean {

@@ -221,7 +221,7 @@ export function GitView({
 		return (
 			<div className="flex min-h-0 min-w-0 flex-1 flex-col bg-surface-0">
 				<div className={REPOSITORY_PANEL_HEADER_CLASS}>
-					<h2 className="shrink-0 text-[13px] font-semibold">Git history</h2>
+					<h2 className="shrink-0 text-[13px] font-ui">Git history</h2>
 					<Tooltip content="Double-click a branch to switch to it. Press Escape to close history.">
 						<button type="button" className={REPOSITORY_SMALL_ICON_BUTTON_CLASS} aria-label="Git history help">
 							<Info size={13} aria-hidden />

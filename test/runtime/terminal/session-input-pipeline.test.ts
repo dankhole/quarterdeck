@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import type { RuntimeAgentId } from "../../../src/core";
 import type { PtySession } from "../../../src/terminal/pty-session";
 import { isTerminalPassiveMouseReport, processSessionInput } from "../../../src/terminal/session-input-pipeline";
 import { createActiveProcessState, createProcessEntry } from "../../../src/terminal/session-manager-types";
@@ -13,7 +14,7 @@ const SGR_MOTION = "\u001b[<35;12;6M";
 const X10_WHEEL = "\u001b[M`!!";
 const BATCH = Buffer.from(SGR_WHEEL.repeat(12));
 
-function fixture() {
+function fixture(agentId: RuntimeAgentId = "codex") {
 	const write = vi.fn();
 	const wasInterrupted = vi.fn(() => false);
 	const session = { write, wasInterrupted } as unknown as PtySession;
@@ -21,15 +22,15 @@ function fixture() {
 	entry.active = createActiveProcessState({
 		session,
 		sessionInstanceId: "launch-1",
-		agentId: "codex",
+		agentId,
 		cols: 80,
 		rows: 24,
 		willAutoTrust: true,
 	});
 	const summary = createTestTaskSessionSummary({
-		agentId: "codex",
+		agentId,
 		state: "awaiting_review",
-		outstandingInteraction: createTestTaskOutstandingInteraction({ provider: "codex", kind: "permission" }),
+		outstandingInteraction: createTestTaskOutstandingInteraction({ provider: agentId, kind: "permission" }),
 	});
 	const deps = {
 		getSummary: vi.fn(() => summary),
@@ -38,6 +39,21 @@ function fixture() {
 	};
 	return { entry, write, wasInterrupted, summary, deps };
 }
+
+it("does not record a response when Ctrl+C reaches Pi during an actionable wait", () => {
+	const { write, entry, deps } = fixture("pi");
+	const data = Buffer.from([0x03]);
+	processSessionInput(entry, entry.taskId, data, deps);
+	expect(write).toHaveBeenCalledExactlyOnceWith(data);
+	expect(deps.applyTransitionEvent).not.toHaveBeenCalled();
+
+	// The same wait does react to Pi's cancellation key.
+	processSessionInput(entry, entry.taskId, Buffer.from([0x1b]), deps);
+	expect(deps.applyTransitionEvent).toHaveBeenCalledExactlyOnceWith(
+		entry,
+		expect.objectContaining({ type: "interaction.response_submitted", responseKind: "cancel" }),
+	);
+});
 
 describe("passive terminal mouse frame classification", () => {
 	it.each([

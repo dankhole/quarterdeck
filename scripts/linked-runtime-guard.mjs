@@ -72,12 +72,15 @@ export async function assertLinkedRuntimeIsStopped(
 	options = {},
 ) {
 	const stateHome = options.stateHome ?? process.env.QUARTERDECK_STATE_HOME ?? join(homedir(), ".quarterdeck");
-	const [activeRuntimePids, linkedCheckout, resolvedCheckout] = await Promise.all([
+	const [activeRuntimePids, resolvedCheckout] = await Promise.all([
 		options.activeRuntimePids ?? findActiveRuntimePids(stateHome),
-		options.linkedCheckout === undefined ? resolveGlobalLinkedCheckout() : options.linkedCheckout,
 		realpath(checkoutRoot),
 	]);
-	if (activeRuntimePids.length === 0 || !linkedCheckout) return;
+	// Recheck live state at every boundary, but only spawn npm to identify
+	// the owning checkout if there is a running instance to protect.
+	if (activeRuntimePids.length === 0) return;
+	const linkedCheckout = options.linkedCheckout === undefined ? await resolveGlobalLinkedCheckout() : options.linkedCheckout;
+	if (!linkedCheckout) return;
 	const resolvedLinkedCheckout = await realpath(linkedCheckout).catch(() => resolve(linkedCheckout));
 	if (normalizeCheckoutPathForComparison(resolvedLinkedCheckout) !== normalizeCheckoutPathForComparison(resolvedCheckout)) {
 		return;

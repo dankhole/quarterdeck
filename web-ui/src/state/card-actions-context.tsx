@@ -10,6 +10,14 @@ import { createContext, type ReactNode, useContext, useMemo } from "react";
 // parent (App.tsx) already stabilises them via useCallback.
 // ---------------------------------------------------------------------------
 
+export interface TaskCardScope {
+	currentProjectId: string | null;
+	/** Preview and retained boards cannot open or mutate tasks. */
+	canUseCurrentBoard: boolean;
+	canPrepareRenderer: boolean;
+	removingProjectId: string | null;
+}
+
 export interface StableCardActions {
 	onStartTask?: (taskId: string) => void;
 	onRestartSessionTask?: (taskId: string) => void;
@@ -19,8 +27,7 @@ export interface StableCardActions {
 	onUpdateTaskTitle?: (taskId: string, title: string) => void;
 	onTogglePinTask?: (taskId: string) => void;
 	onHardDeleteTrashTask?: (taskId: string) => void;
-	onTerminalWarmup?: (taskId: string) => void;
-	onTerminalCancelWarmup?: (taskId: string) => void;
+	taskCardScope?: TaskCardScope;
 }
 
 // ---------------------------------------------------------------------------
@@ -41,6 +48,12 @@ export interface ReactiveCardState {
 
 const StableCardActionsContext = createContext<StableCardActions | null>(null);
 const ReactiveCardStateContext = createContext<ReactiveCardState | null>(null);
+// Memoized cards need only project admission, not every action or project metadata update.
+const TaskCardScopeContext = createContext<TaskCardScope | undefined>(undefined);
+
+export function useTaskCardScope(): TaskCardScope | undefined {
+	return useContext(TaskCardScopeContext);
+}
 
 export function useStableCardActions(): StableCardActions {
 	const ctx = useContext(StableCardActionsContext);
@@ -81,14 +94,15 @@ export function CardActionsProvider({
 			stable.onUpdateTaskTitle,
 			stable.onTogglePinTask,
 			stable.onHardDeleteTrashTask,
-			stable.onTerminalWarmup,
-			stable.onTerminalCancelWarmup,
+			stable.taskCardScope,
 		],
 	);
 
 	return (
 		<StableCardActionsContext.Provider value={stableValue}>
-			<ReactiveCardStateContext.Provider value={reactive}>{children}</ReactiveCardStateContext.Provider>
+			<TaskCardScopeContext.Provider value={stable.taskCardScope}>
+				<ReactiveCardStateContext.Provider value={reactive}>{children}</ReactiveCardStateContext.Provider>
+			</TaskCardScopeContext.Provider>
 		</StableCardActionsContext.Provider>
 	);
 }

@@ -55,6 +55,7 @@ export function useAppSideEffects({
 		navigationCurrentProjectId: projectNavigation.navigationCurrentProjectId,
 		hasNoProjects: projectNavigation.hasNoProjects,
 		isProjectSwitching: projectNavigation.isProjectSwitching,
+		requestedSwitchProjectId: projectNavigation.projectSwitch?.projectId,
 		projectMetadata: projectStream.projectMetadata,
 		selectedCard: board.selectedCard,
 		isHomeTerminalOpen: terminal.isHomeTerminalOpen,

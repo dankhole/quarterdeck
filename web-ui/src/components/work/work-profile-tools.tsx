@@ -2,7 +2,7 @@ import type { WorkCostSummary, WorkSuggestion } from "@runtime-contract";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogFooter, DialogHeader } from "@/components/ui/dialog";
-import { DIALOG_INPUT_CLASS } from "@/components/ui/dialog-form-styles";
+import { FloatingInput } from "@/components/ui/floating-field";
 import { getWorkApi, useWorkActionHistory, useWorkDailySummary } from "@/hooks/work/work-queries";
 import { WorkActionSummary } from "./work-actions";
 import { SUGGESTION_LABEL, WorkSuggestionCard } from "./work-suggestions";
@@ -20,9 +20,9 @@ export function WorkActionHistory({
 	const quarantined = history.data?.quarantinedCount ?? 0;
 	return (
 		<section className="overflow-y-auto p-4 text-sm" aria-label="Action history">
-			<h2 className="mb-3 text-lg font-semibold">Action history</h2>
+			<h2 className="mb-3 text-lg font-ui">Action history</h2>
 			{quarantined > 0 && (
-				<p role="status" className="mb-3 text-text-secondary">
+				<p role="status" className="mb-3 text-readable-gray">
 					{quarantined === 1
 						? "1 damaged action record was set aside; it was not sent again."
 						: `${quarantined} damaged action records were set aside; they were not sent again.`}
@@ -43,7 +43,7 @@ export function WorkActionHistory({
 			) : !history.data ? (
 				<p role="status">Loading actions…</p>
 			) : history.data.actions.length === 0 ? (
-				<p className="text-text-secondary">No actions recorded.</p>
+				<p className="text-readable-gray">No actions recorded.</p>
 			) : (
 				<ul className="divide-y divide-border">
 					{history.data.actions.map((action) => (
@@ -81,13 +81,13 @@ export function WorkDailySummary({
 	const daily = !requested || (latest && latest.createdAt >= requested.createdAt) ? latest : requested;
 	return (
 		<section className="space-y-3 overflow-y-auto p-4 text-sm" aria-label="Daily summary">
-			<h2 className="text-lg font-semibold">Daily summary</h2>
+			<h2 className="text-lg font-ui">Daily summary</h2>
 			{daily ? (
 				<WorkSuggestionCard suggestion={daily} />
 			) : dailyQuery.isLoading ? (
 				<p role="status">Loading summary…</p>
 			) : (
-				<p className="text-text-secondary">No summary prepared yet.</p>
+				<p className="text-readable-gray">No summary prepared yet.</p>
 			)}
 			{error && (
 				<p role="alert" className="text-readable-status-orange">
@@ -127,7 +127,7 @@ export function WorkDailySummary({
 
 export function WorkCostFooter({ cost }: { cost: WorkCostSummary }) {
 	return (
-		<footer className="flex flex-wrap items-baseline gap-x-3 border-t border-border px-4 py-1.5 text-xs text-text-secondary">
+		<footer className="flex flex-wrap items-baseline gap-x-3 border-t border-border px-4 py-1.5 text-xs text-readable-gray">
 			<details>
 				<summary className="cursor-pointer tabular-nums">
 					AI cost today: ${cost.estimatedUsd.toFixed(3)} · {cost.totalRuns} runs
@@ -172,33 +172,24 @@ export function NewWaitingDialog({
 		>
 			<DialogHeader title="Wait for a reply" />
 			<DialogBody className="space-y-2 text-sm">
-				<label className="block">
-					What are you waiting for?
-					<input
-						className={DIALOG_INPUT_CLASS}
-						value={title}
-						maxLength={500}
-						onChange={(event) => setTitle(event.target.value)}
-					/>
-				</label>
-				<label className="block">
-					Waiting on (optional)
-					<input
-						className={DIALOG_INPUT_CLASS}
-						value={askedOf}
-						maxLength={255}
-						onChange={(event) => setAskedOf(event.target.value)}
-					/>
-				</label>
-				<label className="block">
-					Follow up on (optional)
-					<input
-						className={DIALOG_INPUT_CLASS}
-						value={date}
-						type="date"
-						onChange={(event) => setDate(event.target.value)}
-					/>
-				</label>
+				<FloatingInput
+					label="What are you waiting for?"
+					value={title}
+					maxLength={500}
+					onChange={(event) => setTitle(event.target.value)}
+				/>
+				<FloatingInput
+					label="Waiting on (optional)"
+					value={askedOf}
+					maxLength={255}
+					onChange={(event) => setAskedOf(event.target.value)}
+				/>
+				<FloatingInput
+					label="Follow up on (optional)"
+					value={date}
+					type="date"
+					onChange={(event) => setDate(event.target.value)}
+				/>
 				{error && (
 					<p role="alert" className="text-readable-status-orange">
 						{error}

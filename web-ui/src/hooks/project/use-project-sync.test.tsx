@@ -3,7 +3,7 @@ import type {
 	RuntimeProjectBoardCommandBatchEnvelope,
 	RuntimeProjectBoardCommandExecutionResult,
 } from "@runtime-contract";
-import { act, useCallback, useEffect, useRef, useState } from "react";
+import { act, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createInitialBoardData } from "@/data/board-data";
@@ -703,13 +703,13 @@ describe("useProjectSync", () => {
 		assertSnapshot(latestSnapshot, "Expected the project C authoritative handoff.");
 		const authoritativeSnapshot: HookSnapshot = latestSnapshot;
 		expect(authoritativeSnapshot.board.columns.find((column) => column.id === "review")?.cards[0]?.id).toBe(
-			"cached-c-task",
+			"authoritative-c-task",
 		);
 		expect(authoritativeSnapshot.boardProjectId).toBe("project-c");
 		expect(authoritativeSnapshot.isServedFromBoardCache).toBe(false);
 	});
 
-	it("treats a restored cached board as non-authoritative until matching project state arrives", async () => {
+	it("replaces a restored cached board with the first live board, even at the same revision", async () => {
 		stashProjectBoard("project-b", {
 			board: createBoard("cached-task"),
 			sessions: {},
@@ -768,7 +768,7 @@ describe("useProjectSync", () => {
 		assertSnapshot(latestSnapshot, "Expected an authoritative hook snapshot.");
 		const authoritativeSnapshot: HookSnapshot = latestSnapshot;
 		expect(authoritativeSnapshot.board.columns.find((column) => column.id === "review")?.cards[0]?.id).toBe(
-			"cached-task",
+			"authoritative-task",
 		);
 		expect(authoritativeSnapshot.boardProjectId).toBe("project-b");
 		expect(authoritativeSnapshot.isServedFromBoardCache).toBe(false);
@@ -1132,13 +1132,13 @@ describe("useProjectSync", () => {
 				const preload = mode === "hover preload" ? createProjectState(taskId, 2) : null;
 				const accepted = createProjectState(taskId, 4);
 				const store = createTaskNavigationStore();
-				const selectTask = vi.fn();
-				const openTerminal = vi.fn();
+				const commitTaskDestination = vi.fn();
 				if (preload) fetchProjectStateMock.mockResolvedValueOnce(createProjectState("older-task", 1));
 				else fetchProjectStateMock.mockRejectedValueOnce(new Error("Temporary failure"));
 				fetchProjectStateMock.mockResolvedValueOnce(accepted);
 				function PendingNavigation({ snapshot }: { snapshot: HookSnapshot }) {
-					useTaskNavigation(store, {
+					const pending = useSyncExternalStore(store.subscribe, store.getPending, store.getPending);
+					useTaskNavigation(store, pending, {
 						enabled: true,
 						taskDraftCount: 0,
 						projects,
@@ -1147,10 +1147,10 @@ describe("useProjectSync", () => {
 						isProjectSwitching: false,
 						boardProjectId: snapshot.authoritativeBoardProjectId,
 						board: snapshot.board,
-						selectProject: vi.fn(),
-						selectTask,
+						loadTaskProject: vi.fn(),
+						commitTaskDestination,
+						focusTaskDestination: vi.fn(),
 						openBoard: vi.fn(),
-						openTerminal,
 					});
 					return null;
 				}
@@ -1176,14 +1176,17 @@ describe("useProjectSync", () => {
 					store.setPending({
 						target: { projectId, taskId, taskCreatedAt: 1 },
 						source: "all-tasks",
+						sidebar: "all_tasks",
 					});
 				});
-				expect(selectTask).not.toHaveBeenCalled();
+				expect(commitTaskDestination).not.toHaveBeenCalled();
 				expect(store.getPending()).not.toBeNull();
 				await act(async () => vi.advanceTimersByTimeAsync(3_000));
 				expect(fetchProjectStateMock.mock.calls).toEqual([[projectId], [projectId]]);
-				expect(selectTask).toHaveBeenCalledExactlyOnceWith(taskId);
-				expect(openTerminal).toHaveBeenCalledExactlyOnceWith(taskId, "all-tasks");
+				expect(commitTaskDestination).toHaveBeenCalledExactlyOnceWith(
+					{ projectId, taskId, taskCreatedAt: 1, sidebar: "all_tasks" },
+					expect.objectContaining({ source: "all-tasks" }),
+				);
 				expect(store.getPending()).toBeNull();
 			} finally {
 				vi.useRealTimers();

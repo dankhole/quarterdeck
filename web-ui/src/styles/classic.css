@@ -13,7 +13,7 @@
 	--color-top-bar-control-hover: var(--color-surface-2);
 
 	/* Keep the original steps without bringing back their low-contrast labels. */
-	--classic-muted-ink: color-mix(in srgb, var(--color-text-secondary) 70%, var(--color-text-primary));
+	--classic-muted-ink: var(--color-readable-gray);
 	--classic-accent-fill: var(--color-action-primary);
 
 	&, body, #root {
@@ -38,7 +38,7 @@
 	.kb-top-bar .kb-top-bar-action {
 		height: 28px;
 		font-size: 12px;
-		font-weight: 600;
+		font-weight: var(--qd-weight-ui);
 	}
 
 	.kb-top-bar :is(.kb-top-bar-action, .kb-top-bar-action-menu) {
@@ -161,7 +161,7 @@
 		min-height: 100px;
 		padding: 10px;
 		font-size: 13px;
-		font-weight: 600;
+		font-weight: var(--qd-weight-ui);
 
 		.kb-compact-task-trigger::after {
 			content: "";
@@ -230,7 +230,7 @@
 
 	.kb-board-card-meta {
 		flex-wrap: nowrap;
-		font-weight: 400;
+		font-weight: var(--qd-weight-ui);
 		&::before { content: none; }
 	}
 
@@ -252,7 +252,7 @@
 		color: var(--classic-chip-ink);
 		background: var(--classic-chip-fill);
 		font-size: 11.5px;
-		font-weight: 600;
+		font-weight: var(--qd-weight-ui);
 		line-height: 17px;
 		&[data-tone="blue"] { --classic-chip-ink: var(--color-readable-status-blue); }
 		&[data-tone="green"] { --classic-chip-ink: var(--color-readable-status-green); }
@@ -295,11 +295,8 @@
 
 	.kb-task-sidebar-column-header { height: 40px; }
 	.kb-task-sidebar-cards {
-		display: flex;
-		flex-direction: column;
 		gap: 8px;
 		padding: 6px 0 12px;
-		> li { margin: 0; }
 	}
 
 	.kb-task-sidebar-section :is(.kb-board-card-shell-compact:nth-child(even), li:nth-child(even) .kb-compact-task-card):not(.kb-board-card-tinted, :hover, [data-selected="true"]) {
@@ -330,7 +327,7 @@
 			padding: 6px 8px 6px 18px;
 		}
 
-		.kb-project-row-name { font-size: 14px; font-weight: 600; }
+		.kb-project-row-name { font-size: 14px; font-weight: var(--qd-weight-ui); }
 		.kb-project-row-path { font-size: 11.5px; }
 		.kb-project-row-menu { opacity: 1; pointer-events: auto; }
 		:is(.kb-project-row-menu, .kb-project-row-grip) { top: 5px; translate: none; }
@@ -407,7 +404,7 @@
 }
 
 /* White labels require darker accent fills than the old exact blue. Presets with dark accent ink retain their own fill. */
-:root[data-ui-style="classic"]:not(:where([data-theme="blue-gray"], [data-theme="catppuccin-mocha"], [data-theme="gruvbox-dark"])) {
+:root[data-ui-style="classic"]:not(:where([data-theme="mobile"], [data-theme="blue-gray"], [data-theme="catppuccin-mocha"], [data-theme="gruvbox-dark"])) {
 	--classic-accent-fill: color-mix(in srgb, var(--color-action-primary) 76%, var(--color-surface-0));
 }
 

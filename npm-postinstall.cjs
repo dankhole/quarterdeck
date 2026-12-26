@@ -66,7 +66,7 @@ if (require.main === module && isGlobalLifecycle(process.env, existsSync(join(__
 			const result = spawnSync(process.execPath, [entrypoint], { env, stdio: "inherit", timeout: 190_000, killSignal: "SIGTERM" });
 			if (result.error) console.error(`[quarterdeck-install] ${result.error.message}; retry ${retry}.`);
 			process.exitCode = result.status === 0 && !result.error ? 0 : 1;
-			if (process.exitCode === 0 && metadata.quarterdeck?.desktopRelease === "adhoc-v1") {
+			if (process.exitCode === 0 && process.platform === "darwin" && metadata.quarterdeck?.desktopRelease === "adhoc-v1") {
 				console.log("[quarterdeck-install] The app is ad-hoc signed, not Apple-notarized. Before first launch, macOS may require System Settings > Privacy & Security > Open Anyway. Managed Macs may block it.");
 			}
 		}

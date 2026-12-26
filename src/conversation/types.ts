@@ -8,13 +8,18 @@ import type {
 	ConversationReadIssue,
 } from "./contracts.js";
 
-export type ConversationProviderId = "claude" | "codex";
+export type ConversationProviderId = "claude" | "codex" | "pi";
 
 export interface ConversationTaskSessionIdentity {
 	projectId: string;
 	taskId: string;
 	agentId: RuntimeAgentId | null;
 	providerSessionId: string | null;
+	/** Current launch identity required for Pi's native, provider-selected session file. */
+	sessionInstanceId?: string | null;
+	sessionLaunchPath?: string | null;
+	/** Exact launch-owned profile session directories; never supplied by a client. */
+	trustedHistoryRoots?: readonly string[];
 }
 
 export interface ConversationTaskSessionResolver {
@@ -22,7 +27,7 @@ export interface ConversationTaskSessionResolver {
 }
 
 export interface ConversationSourceHint {
-	providerId: ConversationProviderId | "pi";
+	providerId: ConversationProviderId;
 	providerSessionId: string;
 	sourcePath: string;
 	/** Pi exports require a source reported by this exact native launch. */
@@ -40,6 +45,9 @@ export interface ValidatedConversationSource {
 	canonicalRoot: string;
 	fileHandle: FileHandle;
 	fileSize: number;
+	/** Pi-only, server-resolved launch path and original provider-reported filename. */
+	launchPath?: string;
+	reportedPath?: string;
 }
 
 export interface ConversationReadAccounting {
@@ -155,6 +163,9 @@ export interface ConversationSourceLocatorInput {
 	providerSessionId: string;
 	deadlineAt: number;
 	hint: ConversationSourceHint | null;
+	sessionInstanceId?: string | null;
+	sessionLaunchPath?: string | null;
+	trustedHistoryRoots?: readonly string[];
 }
 
 export interface ConversationProviderAdapter {

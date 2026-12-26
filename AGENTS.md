@@ -37,6 +37,7 @@ Claude Code, Codex, and Pi are supported desktop task-agent targets. Pi supports
 Read the referenced document before editing the listed area:
 
 - Frontend work under `web-ui`: `docs/conventions/web-ui.md`. For UI design, review, and screenshots, follow [desktop width priorities](docs/conventions/ui-layout.md#desktop-width-priorities): 1920px+ ideal, 1440px fully supported without compromise, 1280px minimum design target, smaller windows best effort. These are main-window CSS widths, not native resize limits or panel breakpoints.
+- Mobile companion: a paired phone monitors and manages the user’s tasks. The relay forwards encrypted messages; only the desktop authorizes actions under a revocable grant. See `docs/mobile-companion.md#mobile-design-principles` for UI and actions.
 - Browser/runtime API or WebSocket contract changes: the compatibility-version policy in `DEVELOPMENT.md#browserruntime-compatibility`.
 - Hook/domain extraction or provider/context contracts: `docs/conventions/frontend-hooks.md`.
 - Main views, sidebars, toolbar tabs, task-detail routing, or surface navigation: `docs/conventions/ui-layout.md`. Keep toolbar and tab-bar controls anchored left and right with one flexible gap, never floating in the middle.
@@ -47,7 +48,7 @@ Read the referenced document before editing the listed area:
 - Native desktop shell, packaging, preload, runtime admission, process custody, or desktop attachment: `docs/desktop.md`; distribution and updates also require `docs/desktop-release.md`.
 - Test selection, validation scope, or deciding whether a heavier testing lane is justified: `docs/testing.md`.
 - Structured/non-PTY execution or provider-session handoff: `docs/conventions/structured-execution.md`.
-- Current architecture priorities or active refactors: `docs/qDeck.yaml` (the local, gitignored Chit source of truth) and the specific linked plan. Keep the list in the primary checkout; worktrees must use that same file with an explicit `--file` path rather than create copies. Use `chit --file docs/qDeck.yaml read` from the primary checkout before updates, preserve existing IDs, and use expected-value edits. `docs/todo.md` points to the frozen migration snapshot; do not maintain tasks there.
+- Current architecture priorities or active refactors: `docs/qDeck.yaml` is the shared Chit backlog intended for version control. Use the primary checkout's file with an explicit `--file` path, even from task worktrees, so edits don't diverge across branches. Run `chit --file docs/qDeck.yaml read` from the primary checkout before updates, preserve existing IDs, and use expected-value edits. Keep private notes and credentials out of the shared backlog. `docs/todo.md` is a pointer, not a second list.
 
 Tracked historical context lives under `docs/history/`. Read it only when current docs and code do not answer the question or the user explicitly requests archival context.
 
@@ -85,7 +86,7 @@ Follow `docs/maintenance.md#documentation-lifecycle` when adding, moving, or sub
 - Keep the README a concise install/use entry point. Put current behavior, setup, and troubleshooting in the owning guide; update that guide when the behavior changes.
 - PR descriptions and Git history record routine changes and validation; GitHub release notes are generated from merged PRs. Do not maintain a changelog, append implementation-log entries, or create a replacement chronological work diary. Preserve consequential rationale or incidents in the owning guide under the documentation-lifecycle policy.
 - Document required user action for breaking changes or migrations alongside the affected workflow, and call it out in the release PR. Generated release notes do not replace upgrade instructions.
-- Remove a completed active item from the primary checkout's Chit list when accessible and authorized; preserve task IDs and expected-value edits. Completion does not require a new documentation entry. Do not create a worktree task-list copy if the tracker is unavailable.
+- Remove a completed active item from the primary checkout's Chit list when accessible and authorized; preserve task IDs and expected-value edits. Completion does not require a new documentation entry. Do not initialize a replacement list if the tracker is unavailable.
 - Archive completed plans and verbose validation evidence under `docs/history/`; retain current constraints and unresolved gates in their owning guides and preserve reference paths. Archived findings are not current instructions or proof of release readiness.
 
 ## Configuration changes

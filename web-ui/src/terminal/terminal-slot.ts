@@ -63,28 +63,16 @@ export class TerminalSlot {
 		return this.attachment.connectedProjectId;
 	}
 
-	/**
-	 * Re-open IO + control sockets if they have been closed (e.g. after sleep).
-	 * No-op if sockets are already open.
-	 */
-	ensureConnected(): void {
-		this.attachment.ensureConnected();
-	}
-
 	connectToTask(taskId: string, projectId: string, taskCreatedAt?: number): void {
 		this.attachment.connectToTask(taskId, projectId, taskCreatedAt);
 	}
 
-	async disconnectFromTask(): Promise<void> {
-		await this.attachment.disconnectFromTask();
+	reconnectAfterRelocation(): void {
+		this.attachment.reconnectAfterRelocation();
 	}
 
-	/**
-	 * Register a one-shot callback that fires when notifyConnectionReady() runs.
-	 * Cleared by disconnectFromTask().
-	 */
-	onceConnectionReady(callback: () => void): void {
-		this.attachment.onceConnectionReady(callback);
+	async disconnectFromTask(): Promise<void> {
+		await this.attachment.disconnectFromTask();
 	}
 
 	setAppearance(appearance: PersistentTerminalAppearance): void {
@@ -117,16 +105,6 @@ export class TerminalSlot {
 
 	hide(): void {
 		this.attachment.hide();
-	}
-
-	/**
-	 * Move the host element back to the off-screen parking root and clear the
-	 * stage container reference. Call this when the DOM container that held the
-	 * terminal is about to be removed (e.g. dedicated terminal panel unmount)
-	 * so the xterm canvas stays in the live DOM and avoids WebGL context loss.
-	 */
-	park(): void {
-		this.attachment.park();
 	}
 
 	get sessionState(): string | null {

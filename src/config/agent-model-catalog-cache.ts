@@ -27,6 +27,11 @@ export class AgentModelCatalogCache<T> {
 		private readonly now = Date.now,
 	) {}
 
+	/** Passive snapshot: no config read, refresh, or provider launch, even when stale. */
+	peek(cwd: string): T | null {
+		return this.cached.get(resolve(cwd))?.data ?? null;
+	}
+
 	async get(loadConfig: () => Promise<RuntimeConfigState>, cwd: string): Promise<T> {
 		// Agents read project-local configuration, so catalogs cannot be shared across directories.
 		const key = resolve(cwd);

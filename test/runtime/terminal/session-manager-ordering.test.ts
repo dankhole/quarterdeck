@@ -327,6 +327,62 @@ describe("TerminalSessionManager ordering invariants", () => {
 		vi.useRealTimers();
 	});
 
+	it("ingests Pi worker counts as current-launch activity without creating foreground work", async () => {
+		const sessions = setupMockPtySpawn();
+		const manager = new TerminalSessionManager(new InMemorySessionSummaryStore());
+		await manager.startTaskSession({
+			taskId: "count-task",
+			agentId: "pi",
+			binary: "pi",
+			args: [],
+			cwd: "/tmp/count-task",
+			prompt: "Synthetic task",
+		});
+		const sessionInstanceId = manager.store.getSummary("count-task")?.sessionInstanceId;
+		const api = createHooksApi({
+			projects: { getProjectPathById: () => "/tmp/repo" },
+			terminals: {
+				getTerminalManagerForProject: () => manager,
+				ensureTerminalManagerForProject: async () => manager,
+			},
+		});
+		let sequence = 0;
+		const ingest = async (
+			event: "activity" | "to_in_progress",
+			hookEventName: string,
+			count?: number,
+			instance = sessionInstanceId,
+		) => {
+			vi.advanceTimersByTime(1);
+			await api.ingest({
+				taskId: "count-task",
+				projectId: "project-1",
+				event,
+				metadata: {
+					source: "pi",
+					hookEventName,
+					sessionId: "pi-session",
+					sessionInstanceId: instance,
+					turnId: hookEventName === "AgentStart" ? "run-1" : null,
+					...(count === undefined ? {} : { backgroundSubagentCount: count }),
+				},
+				delivery: { id: `00000000-0000-4000-8000-${String(++sequence).padStart(12, "0")}`, occurredAt: Date.now() },
+			});
+		};
+		await ingest("activity", "BackgroundSubagentCount", 1);
+		expect(manager.store.getSummary("count-task")?.backgroundSubagentCount).toBeNull();
+		await ingest("to_in_progress", "AgentStart");
+		await ingest("activity", "BackgroundSubagentCount", 2);
+		expect(manager.store.getSummary("count-task")).toMatchObject({ state: "running", backgroundSubagentCount: 2 });
+		await ingest("activity", "BackgroundSubagentCount", 0);
+		expect(manager.store.getSummary("count-task")).toMatchObject({ state: "running", backgroundSubagentCount: null });
+		await ingest("activity", "BackgroundSubagentCount", 2, "previous-launch");
+		expect(manager.store.getSummary("count-task")?.backgroundSubagentCount).toBeNull();
+		await ingest("activity", "BackgroundSubagentCount", 1);
+		sessions[0]?.triggerExit(0);
+		expect(manager.store.getSummary("count-task")?.backgroundSubagentCount).toBeNull();
+	});
+
 	it.each(["pi", "codex", "claude"] as const)(
 		"selects the bundled Windows console only for Pi (%s)",
 		async (agentId) => {
@@ -1278,6 +1334,8 @@ describe("TerminalSessionManager ordering invariants", () => {
 			prompt: "Fix the bug",
 		});
 
+		const before = manager.store.update("task-stale-stop", { startupRecoveryRequired: true });
+		const update = vi.spyOn(manager.store, "update");
 		const result = await manager.stopTaskSessionAndWaitForExit("task-stale-stop", 1_000, "replaced-session-instance");
 
 		expect(result).toMatchObject({
@@ -1288,7 +1346,25 @@ describe("TerminalSessionManager ordering invariants", () => {
 		expect(result.error).toContain("replaced");
 		expect(summary.sessionInstanceId).not.toBe("replaced-session-instance");
 		expect(spawnedSessions[0]?.stop).not.toHaveBeenCalled();
-		expect(manager.store.getSummary("task-stale-stop")?.pid).toBe(111);
+		expect(update).not.toHaveBeenCalled();
+		expect(manager.store.getSummary("task-stale-stop")).toEqual(before);
+	});
+
+	it("only clears a processless replacement's recovery flag for an admitted stop", async () => {
+		const store = new InMemorySessionSummaryStore();
+		const manager = new TerminalSessionManager(store);
+		store.ensureEntry("task-1");
+		const before = store.update("task-1", { sessionInstanceId: "replacement", startupRecoveryRequired: true });
+		await expect(manager.stopTaskSessionAndWaitForExit("task-1", 1_000, "obsolete")).resolves.toMatchObject({
+			didExit: false,
+			outcome: "failed",
+		});
+		expect(store.getSummary("task-1")).toEqual(before);
+		await expect(manager.stopTaskSessionAndWaitForExit("task-1", 1_000, "replacement")).resolves.toMatchObject({
+			didExit: true,
+			outcome: "not_running",
+			summary: { startupRecoveryRequired: false },
+		});
 	});
 
 	it("reports a clean exit only after the exact stopped PTY exits", async () => {
@@ -1307,7 +1383,9 @@ describe("TerminalSessionManager ordering invariants", () => {
 			throw new Error("Expected a session instance id.");
 		}
 
+		manager.store.update("task-clean-stop", { startupRecoveryRequired: true });
 		const stopped = manager.stopTaskSessionAndWaitForExit("task-clean-stop", 1_000, summary.sessionInstanceId);
+		expect(manager.store.getSummary("task-clean-stop")?.startupRecoveryRequired).toBe(false);
 		expect(spawnedSessions[0]?.stop).toHaveBeenCalledOnce();
 		spawnedSessions[0]?.triggerExit(0);
 

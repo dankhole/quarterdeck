@@ -43,6 +43,27 @@ describe("runtime diagnostics coordination", () => {
 		await rm(stateHome, { recursive: true, force: true });
 	});
 
+	it.each([
+		"unconfirmed_prior_custody",
+		"live_prior_process",
+		"unverifiable_evidence",
+		"boot_identity_unavailable",
+		"private reason",
+	])("separates recovery denials from shutdown and limits recorded reasons: %s", async (reason) => {
+		const errorClass = "RuntimeRecoveryAdmissionDenied";
+		await diagnostics.fail(Object.assign(new Error("private startup text"), { code: errorClass, reason }));
+		expect(diagnostics.getRecords({ name: "runtime.startup_failed" }).map((r) => r.payload)).toEqual([
+			reason === "private reason" ? { errorClass } : { errorClass, recoveryReason: reason },
+		]);
+		expect(diagnostics.getRecords({ name: "runtime.shutdown_failed" })).toHaveLength(0);
+	});
+
+	it("continues to identify shutdown failures after readiness", async () => {
+		await diagnostics.markReady("127.0.0.1", 4242);
+		await diagnostics.markFailed(new Error("private shutdown text"));
+		expect(diagnostics.getRecords({ name: "runtime.shutdown_failed" })).toHaveLength(1);
+	});
+
 	it("records evidence closure without claiming runtime shutdown completed", async () => {
 		await diagnostics.close();
 		await diagnostics.close();

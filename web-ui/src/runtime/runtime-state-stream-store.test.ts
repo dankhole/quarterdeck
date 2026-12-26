@@ -320,6 +320,45 @@ describe("runtimeStateStreamReducer", () => {
 		});
 	});
 
+	it.each([4, 5])("keeps the live session set when the eager read returns revision %i", (revision) => {
+		const boardTaskIds = ["task"];
+		const project = {
+			id: "second",
+			path: "/tmp/project-a",
+			name: "Second",
+			boardRevision: 5,
+			taskCounts: { in_progress: 1, review: 0, trash: 0 },
+		};
+		const ready = { ...createInitialRuntimeStateStreamStore("first"), isRuntimeReady: true, projects: [project] };
+		const pending = runtimeStateStreamReducer(ready, {
+			type: "stream_generation_changed",
+			streamGeneration: 1,
+			requestedProjectId: "second",
+			preloadedProjectState: null,
+			refreshDestination: true,
+		});
+		const homeShell = createSessionSummary("__home_terminal__", 200);
+		const live = runtimeStateStreamReducer(pending, {
+			type: "snapshot",
+			payload: {
+				type: "snapshot",
+				currentProjectId: "second",
+				projects: [project],
+				projectMetadata: null,
+				projectState: createProjectState(5, { [homeShell.taskId]: homeShell }, boardTaskIds),
+			},
+		});
+		const incoming = createProjectState(revision, { task: createSessionSummary("task", 100) }, boardTaskIds);
+		const finishRead = (projectState: RuntimeProjectStateResponse) =>
+			runtimeStateStreamReducer(live, { type: "destination_refresh_finished", projectId: "second", projectState });
+		const settled = finishRead(incoming);
+		expect(settled.destinationRefresh).toBe("settled");
+		expect(settled.projectState).toBe(live.projectState);
+		const withNewerLocation = finishRead({ ...incoming, repoPath: "/new", metadataRevision: 2 });
+		expect(withNewerLocation.projectState).toMatchObject({ revision: 5, repoPath: "/new", metadataRevision: 2 });
+		expect(withNewerLocation.projectState?.sessions).toEqual({ [homeShell.taskId]: homeShell });
+	});
+
 	it("keeps newer preloaded sessions when the initial snapshot replays older data", () => {
 		const preloadedProjectState = createProjectState(3, {
 			"task-1": createSessionSummary("task-1", 200),
@@ -1026,6 +1065,35 @@ describe("project location ordering", () => {
 			project: { ...moved, id: "removed" },
 		});
 		expect(removed).toBe(next);
+	});
+
+	it("keeps a known unavailable folder closed to previews and equal-revision destination reads", () => {
+		const unavailable = { status: "unavailable", reason: "missing" } as const;
+		const initial = {
+			...createInitialRuntimeStateStreamStore(null),
+			isRuntimeReady: true,
+			projects: [{ ...project, availability: unavailable }],
+		};
+		const available = createTestProjectStateResponse({
+			revision: 8,
+			metadataRevision: 1,
+			availability: { status: "available" },
+		});
+		const preview = runtimeStateStreamReducer(initial, {
+			type: "stream_generation_changed",
+			streamGeneration: 1,
+			refreshDestination: true,
+			requestedProjectId: project.id,
+			preloadedProjectState: { ...available, metadataRevision: 2 },
+		});
+		expect(preview.projects[0]?.availability).toEqual(unavailable);
+		const read = runtimeStateStreamReducer(preview, {
+			type: "destination_refresh_finished",
+			projectId: project.id,
+			projectState: available,
+		});
+		expect(read.projectState?.availability).toEqual(unavailable);
+		expect(read.projects[0]?.availability).toEqual(unavailable);
 	});
 
 	it("fences old-path states, snapshots, and Git metadata after a location response", () => {

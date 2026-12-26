@@ -1,11 +1,9 @@
-import { stat } from "node:fs/promises";
-
 import type { RuntimeBoardData } from "../core";
-import { isNodeError } from "../fs/node-error";
 import { readProjectBoardUnderLock, readProjectMetaUnderLock } from "./project-state-index";
 import {
 	getProjectStateInstallGeneration,
 	hasPendingProjectStateTransaction,
+	readProjectStateFileToken,
 	withProjectStateLock,
 } from "./project-state-transaction";
 import { getProjectBoardPath, getProjectMetaPath } from "./project-state-utils";
@@ -17,18 +15,6 @@ interface CachedRead<T> {
 	value: T;
 	fileToken: string;
 	installGeneration: number;
-}
-
-async function readFileToken(path: string): Promise<string> {
-	try {
-		// Every committed state file is replaced by atomic rename (new inode) and the
-		// kernel sets ctime on any write, so a same-size rewrite still changes this.
-		const info = await stat(path, { bigint: true });
-		return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":");
-	} catch (error) {
-		if (isNodeError(error, "ENOENT")) return "absent";
-		throw error;
-	}
 }
 
 function deepFreeze<T>(value: T): T {
@@ -95,14 +81,14 @@ export class ProjectBoardReadCache {
 		if (
 			cached &&
 			!(await hasPendingProjectStateTransaction(projectId)) &&
-			(await readFileToken(path)) === cached.fileToken &&
+			(await readProjectStateFileToken(path)) === cached.fileToken &&
 			getProjectStateInstallGeneration(projectId) === cached.installGeneration
 		) {
 			return cached.value;
 		}
 		return await withProjectStateLock(projectId, async () => {
 			const installGeneration = getProjectStateInstallGeneration(projectId);
-			const fileToken = await readFileToken(path);
+			const fileToken = await readProjectStateFileToken(path);
 			const value = await readUnderLock();
 			entries.set(projectId, { value, fileToken, installGeneration });
 			return value;

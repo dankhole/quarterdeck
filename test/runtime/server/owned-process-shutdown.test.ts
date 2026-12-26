@@ -45,6 +45,25 @@ describe("exact-owned process shutdown", () => {
 		},
 	);
 
+	it("cannot adopt a recycled PTY PID as an automatic child when registration disappears during observation", async () => {
+		const signal = vi.fn();
+		let registered = true;
+		const shutdown = createRuntimeOwnedProcessShutdown({
+			runtimePid: 1,
+			getRootPids: () => (registered ? [10] : []),
+			getRootVerifiers: () => (registered ? [{ pid: 10, matches: (identity) => identity === "original" }] : []),
+			includeRuntimeChildren: true,
+			snapshot: async () => {
+				registered = false;
+				return withRuntime([row(10, 1, "replacement"), row(11, 10)]);
+			},
+			signal,
+		});
+		expect(await shutdown(() => {})).toEqual({ status: "unconfirmed" });
+		expect(await shutdown(() => {})).toEqual({ status: "unconfirmed" });
+		expect(signal).not.toHaveBeenCalled();
+	});
+
 	it("ignores provably older automatic runtime children and their entire foreign subtree", async () => {
 		let rows = [row(10, 1, "old", 200n), row(11, 10, "foreign-child", 500n), row(20, 1, "owned", 600n)];
 		const signal = vi.fn((pid: number) => {
@@ -62,6 +81,104 @@ describe("exact-owned process shutdown", () => {
 		).toEqual({ status: "stopped" });
 		expect(signal.mock.calls.map(([pid]) => pid)).toEqual([20]);
 		expect(rows.map((entry) => entry.pid)).toEqual([10, 11]);
+	});
+
+	it("keeps Windows console siblings alive until managed PTYs and their descendants have exited", async () => {
+		let rows = [row(9, 1), row(10, 1), row(11, 10), row(12, 11)];
+		const signal = vi.fn((pid: number) => {
+			rows = rows.filter((entry) => entry.pid !== pid);
+		});
+		const shutdown = createRuntimeOwnedProcessShutdown({
+			runtimePid: 1,
+			getRootPids: () => [10],
+			includeRuntimeChildren: true,
+			snapshot: async () => withRuntime(rows),
+			signal,
+			timeoutMs: 0,
+		});
+		for (const pid of [12, 11, 10, 9]) {
+			expect(await shutdown(() => {})).toEqual({ status: "unconfirmed" });
+			expect(signal.mock.calls.map(([target]) => target)).toEqual([pid]);
+			signal.mockClear();
+		}
+		expect(await shutdown(() => {})).toEqual({ status: "stopped" });
+	});
+
+	it.each(["missing", "reused", "unknown child birth"])(
+		"retains a coverage gap for a Windows child first seen after its parent is %s",
+		async (phase) => {
+			let rows = [row(10, 1), row(11, 10)];
+			const signal = vi.fn();
+			const shutdown = createRuntimeOwnedProcessShutdown({
+				runtimePid: 1,
+				getRootPids: () => [10],
+				snapshot: async () => withRuntime(rows),
+				signal,
+				timeoutMs: 0,
+			});
+			expect(await shutdown(() => {})).toEqual({ status: "unconfirmed" });
+			expect(signal).toHaveBeenCalledExactlyOnceWith(11, "SIGTERM");
+			const orphan = row(12, 11);
+			if (phase === "unknown child birth") orphan.birthTime = undefined;
+			rows = [orphan];
+			if (phase === "reused") rows.push(row(11, 99, "replacement", 13n));
+			expect(await shutdown(() => {})).toEqual({ status: "unconfirmed" });
+			expect(shutdown.getEvidence()?.coverageUncertain).toBe(true);
+			rows = [];
+			expect(await shutdown(() => {})).toEqual({ status: "unconfirmed" });
+			expect(signal).toHaveBeenCalledOnce();
+		},
+	);
+
+	it("does not forget an ambiguous Windows orphan at the handoff from an earlier targeted Stop", async () => {
+		let rows = [row(11, 10)];
+		const signal = vi.fn();
+		const result = await stopRuntimeOwnedProcessTrees({
+			runtimePid: 1,
+			getRootPids: () => [],
+			getRetainedEvidence: () => [{ rootPids: [10], targets: [row(10, 1)], coverageUncertain: false }],
+			snapshot: async () => withRuntime(rows),
+			stopSessions: () => {
+				rows = [];
+			},
+			signal,
+		});
+		expect(result).toEqual({ status: "unconfirmed" });
+		expect(signal).not.toHaveBeenCalled();
+	});
+
+	it("does not attribute a newer replacement's child or a provably older child to the departed process", async () => {
+		let rows = [row(10, 1)];
+		const signal = vi.fn();
+		const result = await stopRuntimeOwnedProcessTrees({
+			runtimePid: 1,
+			getRootPids: () => [10],
+			snapshot: async () => withRuntime(rows),
+			stopSessions: () => {
+				rows = [row(10, 99, "replacement", 11n), row(12, 10), row(9, 10)];
+			},
+			signal,
+		});
+		expect(result).toEqual({ status: "stopped" });
+		expect(signal).not.toHaveBeenCalled();
+	});
+
+	it.each(["initial", "observation"])("rejects conflicting duplicate PID rows at %s", async (phase) => {
+		const signal = vi.fn();
+		let queries = 0;
+		const result = await stopRuntimeOwnedProcessTrees({
+			runtimePid: 1,
+			getRootPids: () => [10],
+			snapshot: async () =>
+				withRuntime(
+					++queries === 1 && phase === "observation" ? [row(10, 1)] : [row(10, 99, "replacement"), row(10, 1)],
+				),
+			stopSessions: () => {},
+			signal,
+			timeoutMs: 0,
+		});
+		expect(result).toEqual({ status: "unconfirmed" });
+		expect(signal).not.toHaveBeenCalled();
 	});
 
 	it.each(["initial", "late"])("rejects older descendants at every %s ancestry edge", async (phase) => {

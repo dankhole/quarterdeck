@@ -73,6 +73,10 @@ describe("PromptShortcutEditorDialog", () => {
 		expect(labelInputs).toHaveLength(2);
 		expect(promptTextareas).toHaveLength(2);
 
+		expect(labelInputs[0]?.labels?.[0]?.textContent).toBe("Name");
+		expect(labelInputs[0]?.closest(".kb-floating-compact")).not.toBeNull();
+		expect(promptTextareas[0]?.labels?.[0]?.textContent).toBe("Prompt text");
+		expect(promptTextareas[0]?.getAttribute("aria-label")).toBe("Prompt shortcut 1 text");
 		expect(labelInputs[0]?.value).toBe("Docs");
 		expect(promptTextareas[0]?.value).toBe("Write documentation");
 

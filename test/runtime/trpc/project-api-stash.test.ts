@@ -39,7 +39,6 @@ const worktreeMocks = vi.hoisted(() => ({
 		(error: unknown) => error instanceof Error && error.message.startsWith("Task worktree not found for task "),
 	),
 	getTaskWorkingDirectory: vi.fn((): string | null => null),
-	deleteTaskWorktree: vi.fn(),
 }));
 
 const projectStateMocks = vi.hoisted(() => ({
@@ -85,7 +84,6 @@ vi.mock("../../../src/workdir/git-sync.js", () => ({
 }));
 
 vi.mock("../../../src/workdir/task-worktree.js", () => ({
-	deleteTaskWorktree: worktreeMocks.deleteTaskWorktree,
 	ensureTaskWorktreeIfDoesntExist: vi.fn(),
 	getTaskRepositoryInfo: vi.fn(),
 	resolveTaskCwd: worktreeMocks.resolveTaskCwd,

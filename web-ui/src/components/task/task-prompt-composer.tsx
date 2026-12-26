@@ -10,6 +10,7 @@ import {
 import { TaskImageStrip } from "@/components/task/task-image-strip";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
+import { FloatingLabel } from "@/components/ui/floating-field";
 import { getRuntimeTrpcClient } from "@/runtime/trpc-client";
 import type { TaskImage } from "@/types";
 import { useDebouncedEffect } from "@/utils/react-use";
@@ -31,9 +32,10 @@ interface TaskPromptComposerProps {
 	images?: TaskImage[];
 	onImagesChange?: (images: TaskImage[]) => void;
 	onSubmit?: () => void;
-	onSubmitAndStart?: () => void;
+	onShiftSubmit?: () => void;
 	onEscape?: () => void;
 	placeholder?: string;
+	floatingLabel?: string;
 	disabled?: boolean;
 	enabled?: boolean;
 	autoFocus?: boolean;
@@ -51,9 +53,10 @@ export function TaskPromptComposer({
 	images = [],
 	onImagesChange,
 	onSubmit,
-	onSubmitAndStart,
+	onShiftSubmit,
 	onEscape,
 	placeholder,
+	floatingLabel,
 	disabled,
 	enabled = true,
 	autoFocus = false,
@@ -63,6 +66,8 @@ export function TaskPromptComposer({
 	toolbarContent,
 }: TaskPromptComposerProps): ReactElement {
 	const toolbarId = useId();
+	const editorId = useId();
+	const controlId = id ?? (floatingLabel ? editorId : undefined);
 	const hasToolbar = Boolean(toolbarContent);
 	const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 	const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -194,21 +199,11 @@ export function TaskPromptComposer({
 	const handleTextareaKeyDown = useCallback(
 		(event: KeyboardEvent<HTMLTextAreaElement>) => {
 			if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-				// Cmd+Shift+Enter → let bubble to parent (dialog handles "start and open")
-				if (event.shiftKey) {
-					return;
-				}
+				if (event.altKey) return;
+				const submit = event.shiftKey ? onShiftSubmit : onSubmit;
+				if (!submit) return;
 				event.preventDefault();
-				// Cmd+Alt+Enter → create only, Cmd+Enter → start task
-				if (event.altKey) {
-					onSubmit?.();
-					return;
-				}
-				if (onSubmitAndStart) {
-					onSubmitAndStart();
-					return;
-				}
-				onSubmit?.();
+				submit();
 				return;
 			}
 
@@ -254,7 +249,7 @@ export function TaskPromptComposer({
 			isSuggestionPickerOpen,
 			onEscape,
 			onSubmit,
-			onSubmitAndStart,
+			onShiftSubmit,
 			selectedSuggestionIndex,
 			suggestions,
 		],
@@ -369,6 +364,8 @@ export function TaskPromptComposer({
 		<div
 			className={cn(
 				fillHeight && "flex flex-1 flex-col",
+				floatingLabel && "kb-floating-field relative",
+				floatingLabel && !hasToolbar && "kb-inline-prompt",
 				hasToolbar &&
 					"kb-prompt-composer rounded-lg border border-border-bright bg-composer focus-within:border-border-focus focus-within:ring-[3px] focus-within:ring-border-focus/18",
 			)}
@@ -395,7 +392,7 @@ export function TaskPromptComposer({
 					emptyMessage="No matching files."
 				>
 					<textarea
-						id={id}
+						id={controlId}
 						name={fieldName}
 						ref={textareaRef}
 						value={value}
@@ -412,7 +409,7 @@ export function TaskPromptComposer({
 						}
 						onPaste={handlePaste}
 						placeholder={placeholder ?? "Describe the task"}
-						aria-label="Task prompt"
+						aria-label={floatingLabel ? undefined : "Task prompt"}
 						aria-describedby={hasToolbar ? toolbarId : undefined}
 						disabled={disabled}
 						className={cn(
@@ -424,9 +421,10 @@ export function TaskPromptComposer({
 						)}
 					/>
 				</InlineCompletionPicker>
+				{floatingLabel && controlId ? <FloatingLabel htmlFor={controlId}>{floatingLabel}</FloatingLabel> : null}
 				{isDragOver ? (
 					<div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-md bg-accent/5">
-						<div className="flex items-center gap-1.5 text-[12px] text-accent font-medium">
+						<div className="flex items-center gap-1.5 text-[12px] text-accent font-ui">
 							<ImagePlus size={14} />
 							<span>Drop image here</span>
 						</div>

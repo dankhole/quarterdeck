@@ -164,7 +164,7 @@ describe("SlotWriteQueue", () => {
 		await oldOutput;
 		await newOutput;
 
-		expect(writes).toEqual(["old", "<reset>", "new"]);
+		expect(writes).toEqual(["old", new Uint8Array([0x18]), "<reset>", "new"]);
 		expect(sendControlMessage.mock.calls).toEqual([[{ type: "output_ack", bytes: 3 }]]);
 		expect(notifyOutputText.mock.calls).toEqual([["new"]]);
 	});

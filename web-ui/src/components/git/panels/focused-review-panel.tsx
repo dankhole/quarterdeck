@@ -232,7 +232,7 @@ export function FocusedReviewPanel({
 									/>
 								</section>
 							) : !focusedLayout?.notice ? (
-								<p role="status" className="py-8 text-center text-xs text-text-secondary">
+								<p role="status" className="py-8 text-center text-xs text-readable-gray">
 									{projectFiles === null ? "Loading changes…" : "No changes to display."}
 								</p>
 							) : null}

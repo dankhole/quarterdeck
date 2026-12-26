@@ -7,7 +7,7 @@ import type {
 	WorkPullRequestQueue,
 	WorkStateResponse,
 } from "@runtime-contract";
-import { ArrowLeft, Check, Ellipsis, ListFilter, Pause, RefreshCw, Search, Settings } from "lucide-react";
+import { ArrowLeft, Check, Ellipsis, ListFilter, Pause, RefreshCw, Settings } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { topBarControlFillClass } from "@/components/app/top-bar-control-styles";
 import {
@@ -19,7 +19,7 @@ import {
 } from "@/components/git/repository-toolbar-styles";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
-import { DIALOG_INPUT_CLASS } from "@/components/ui/dialog-form-styles";
+import { FloatingInput, FloatingSelect } from "@/components/ui/floating-field";
 import { useDocumentVisibility } from "@/hooks/notifications/use-document-visibility";
 import { useNarrowWorkLayout } from "@/hooks/work/use-narrow-work-layout";
 import { getWorkApi, useWorkItem, useWorkItems, useWorkProfile, useWorkVisibility } from "@/hooks/work/work-queries";
@@ -38,7 +38,12 @@ import {
 import { NewWaitingDialog, WorkActionHistory, WorkCostFooter, WorkDailySummary } from "./work-profile-tools";
 import { getWorkRepositoryOptions, PR_QUEUES } from "./work-pull-request";
 
-const TOOLBAR_SELECT = cn(DIALOG_INPUT_CLASS, "w-auto! max-w-[min(16rem,100%)] truncate");
+// Leave room above the control for the raised label, including wrapped filter rows.
+const FIELD_TOOLBAR = cn(
+	REPOSITORY_PANEL_HEADER_CLASS,
+	"has-[.kb-floating-field]:pt-2.5 has-[.kb-floating-field]:pb-1.5 has-[.kb-floating-field]:gap-y-3",
+);
+const TOOLBAR_PICKER = "w-56 max-w-full [--field-surround:var(--color-chrome)]";
 
 export interface WorkViewProps {
 	state: WorkStateResponse;
@@ -69,13 +74,13 @@ export function WorkView({ state, initialTarget, onState, onOpenSettings, ...pro
 			aria-label="Work"
 			className="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface-0 text-text-primary"
 		>
-			<header className={cn(REPOSITORY_PANEL_HEADER_CLASS, paused && "flex-wrap gap-y-1 py-1.5")}>
-				<div className={cn("flex min-w-0 flex-1 items-center gap-2", paused && "basis-full")}>
-					<h1 className="shrink-0 text-sm font-semibold">Work</h1>
+			<header className={cn(FIELD_TOOLBAR, paused && "flex-wrap gap-y-1 py-1.5")}>
+				<div className={cn("flex min-w-0 flex-1 items-center gap-2", paused && "@min-[850px]:flex-none")}>
+					<h1 className="shrink-0 text-sm font-ui">Work</h1>
 					{current && (
-						<select
-							aria-label="Work profile"
-							className={TOOLBAR_SELECT}
+						<FloatingSelect
+							label="Work profile"
+							wrapperClassName={TOOLBAR_PICKER}
 							disabled={switching}
 							value={current.id}
 							onChange={(event) => {
@@ -96,14 +101,17 @@ export function WorkView({ state, initialTarget, onState, onOpenSettings, ...pro
 									{profile.name}
 								</option>
 							))}
-						</select>
+						</FloatingSelect>
 					)}
 				</div>
 				{paused && (
-					<p role="status" className="flex min-w-0 items-start gap-2 text-xs leading-relaxed text-text-secondary">
+					<p
+						role="status"
+						className="order-last flex min-w-0 basis-full items-start gap-2 text-xs leading-relaxed text-readable-gray @min-[850px]:order-none @min-[850px]:min-w-72 @min-[850px]:flex-1 @min-[850px]:basis-72"
+					>
 						<Pause size={14} aria-hidden="true" className="mt-0.5 shrink-0 text-readable-status-orange" />
 						<span>
-							<strong className="font-semibold text-readable-status-orange">Profile paused.</strong> Resume to
+							<strong className="font-emphasis text-readable-status-orange">Profile paused.</strong> Resume to
 							check sources, run AI, start tasks, or send actions. You can still organize items and link tasks.
 						</span>
 					</p>
@@ -138,8 +146,8 @@ export function WorkView({ state, initialTarget, onState, onOpenSettings, ...pro
 				/>
 			) : (
 				<div className="space-y-2 p-5">
-					<h2 className="font-semibold">Set up a Work profile</h2>
-					<p className="text-sm text-text-secondary">
+					<h2 className="font-ui">Set up a Work profile</h2>
+					<p className="text-sm text-readable-gray">
 						Connect a source in Work settings to see the items you want to track.
 					</p>
 					<Button variant="primary" size="sm" onClick={() => onOpenSettings()}>
@@ -400,29 +408,21 @@ function WorkInbox({
 			aria-label="Work queues and details"
 			role="region"
 		>
-			<div
-				className={cn(
-					REPOSITORY_PANEL_HEADER_CLASS,
-					mode === "inbox" && narrowDetail && selectedId && "@max-[739px]:hidden",
-				)}
-			>
+			<div className={cn(FIELD_TOOLBAR, mode === "inbox" && narrowDetail && selectedId && "@max-[739px]:hidden")}>
 				{mode === "inbox" ? (
 					<>
-						<label className="flex w-48 min-w-0 items-center gap-1.5 text-text-secondary @max-[600px]:flex-1">
-							<Search size={14} aria-hidden />
-							<input
-								aria-label="Search work items"
-								type="search"
-								maxLength={500}
-								placeholder="Search work items"
-								value={search}
-								onChange={(event) => {
-									setSearch(event.target.value);
-									resetSelection();
-								}}
-								className={DIALOG_INPUT_CLASS}
-							/>
-						</label>
+						<FloatingInput
+							wrapperClassName="w-48 @max-[600px]:flex-1 [--field-surround:var(--color-chrome)]"
+							label="Search work items"
+							aria-label="Search work items"
+							type="search"
+							maxLength={500}
+							value={search}
+							onChange={(event) => {
+								setSearch(event.target.value);
+								resetSelection();
+							}}
+						/>
 						{!paused && (
 							<Button
 								size="sm"
@@ -587,7 +587,7 @@ function WorkInbox({
 								aria-current={activeTab === value ? "page" : undefined}
 								className={cn(
 									REPOSITORY_TAB_CLASS,
-									"cursor-pointer whitespace-nowrap aria-[current=page]:bg-surface-3 aria-[current=page]:font-medium aria-[current=page]:text-text-primary",
+									"cursor-pointer whitespace-nowrap aria-[current=page]:bg-surface-3 aria-[current=page]:text-text-primary",
 								)}
 								onClick={() => {
 									setTab(value);
@@ -602,19 +602,13 @@ function WorkInbox({
 						))}
 					</nav>
 					{(prTab || activeTab === "jira") && (
-						<div
-							className={cn(
-								REPOSITORY_PANEL_HEADER_CLASS,
-								"flex-wrap py-1",
-								narrowDetail && selectedId && "@max-[739px]:hidden",
-							)}
-						>
+						<div className={cn(FIELD_TOOLBAR, "flex-wrap", narrowDetail && selectedId && "@max-[739px]:hidden")}>
 							{prTab && (
 								<>
-									<select
-										aria-label="Pull request queue"
+									<FloatingSelect
+										label="Pull request queue"
+										wrapperClassName={TOOLBAR_PICKER}
 										title="The main queue hides excluded pull requests unless they are yours."
-										className={TOOLBAR_SELECT}
 										value={queue ?? ""}
 										onChange={(event) => {
 											setQueue(PR_QUEUES.find(({ value }) => value === event.target.value)?.value);
@@ -627,11 +621,11 @@ function WorkInbox({
 												{label}
 											</option>
 										))}
-									</select>
+									</FloatingSelect>
 									{repositoryOptions.length > 0 && (
-										<select
-											aria-label="Pull request repository"
-											className={TOOLBAR_SELECT}
+										<FloatingSelect
+											label="Pull request repository"
+											wrapperClassName={TOOLBAR_PICKER}
 											title={selectedRepository?.label}
 											value={selectedRepository?.key ?? ""}
 											onChange={(event) => {
@@ -645,14 +639,14 @@ function WorkInbox({
 													{label}
 												</option>
 											))}
-										</select>
+										</FloatingSelect>
 									)}
 								</>
 							)}
 							{activeTab === "jira" && (
-								<select
-									aria-label="Jira board or filter"
-									className={TOOLBAR_SELECT}
+								<FloatingSelect
+									label="Jira board or filter"
+									wrapperClassName={TOOLBAR_PICKER}
 									value={board}
 									onChange={(event) => {
 										setBoard(event.target.value);
@@ -665,7 +659,7 @@ function WorkInbox({
 											{name}
 										</option>
 									))}
-								</select>
+								</FloatingSelect>
 							)}
 						</div>
 					)}
@@ -707,13 +701,13 @@ function WorkInbox({
 							)}
 							{!list.data
 								? !list.isError && (
-										<p role="status" className="p-4 text-sm text-text-secondary">
+										<p role="status" className="p-4 text-sm text-readable-gray">
 											Loading work items…
 										</p>
 									)
 								: items.length === 0 &&
 									!list.isError && (
-										<p className="p-4 text-sm text-text-secondary">
+										<p className="p-4 text-sm text-readable-gray">
 											{list.data.health.some(
 												(entry) => sourceScope.has(entry.source) && sourceHealthMayHaveGaps(entry),
 											)
@@ -837,7 +831,7 @@ function WorkInbox({
 										/>
 									) : (
 										!detail.isError && (
-											<p className="p-4 text-sm text-text-secondary">
+											<p className="p-4 text-sm text-readable-gray">
 												{selectedId ? "Loading work item…" : "Select a work item to see its details."}
 											</p>
 										)

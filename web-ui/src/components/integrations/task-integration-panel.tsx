@@ -15,39 +15,37 @@ import type { IntegrationLinkKind, TaskLinkChange } from "@/hooks/integrations/u
 import type { BoardCard, BoardData, ReviewTaskWorktreeSnapshot } from "@/types";
 import { checkItemLabels, presentJiraIssue, presentPullRequest } from "@/utils/integration-status-presentation";
 
-const OPEN_LINK_CLASS = "shrink-0 text-[12.5px] font-normal! text-accent-hover! [&>svg]:-order-1 [&>svg]:text-current";
-const LINK_ACTION_CLASS = "h-[26px]! border-0! text-[12.5px]! font-normal!";
+const OPEN_LINK_CLASS = "shrink-0 text-[12.5px] font-ui text-accent-hover! [&>svg]:-order-1 [&>svg]:text-current";
+const LINK_ACTION_CLASS = "h-[26px]! border-0! text-[12.5px]! font-ui";
 
 function CheckList({ items, truncated }: { items: RuntimeCheckItem[]; truncated: boolean }) {
 	if (items.length === 0) return null;
 	return (
 		<>
-			<ul aria-label="Checks" className="mt-2 max-w-[380px] list-none p-0 font-mono text-xs">
+			<ul aria-label="Checks" className="mt-2 max-w-[380px] list-none p-0 font-ui text-xs">
 				{items.map((item, index) => (
 					<li key={`${item.name}:${item.url}:${index}`} className="flex min-w-0 items-center gap-2 py-0.5">
 						<span className="flex size-[13px] shrink-0 items-center justify-center" aria-hidden>
 							{item.state === "failed" && <CircleX size={13} className="text-status-red" />}
 							{item.state === "passed" && <Check size={13} className="text-status-green" />}
 						</span>
-						<IntegrationExternalLink url={item.url} className="truncate font-normal! [&>span]:truncate">
+						<IntegrationExternalLink url={item.url} className="truncate font-ui [&>span]:truncate">
 							{item.name || "Unnamed check"}
 						</IntegrationExternalLink>
-						<span className="ml-auto shrink-0 text-[11.5px] text-text-secondary">
+						<span className="ml-auto shrink-0 text-[11.5px] text-readable-gray">
 							{checkItemLabels[item.state]}
 						</span>
 					</li>
 				))}
 			</ul>
-			{truncated && (
-				<p className="m-0 text-xs text-text-secondary">More checks are available on the pull request.</p>
-			)}
+			{truncated && <p className="m-0 text-xs text-readable-gray">More checks are available on the pull request.</p>}
 		</>
 	);
 }
 
 function StatusMeta({ problem, stale }: { problem?: string | null; stale: boolean }) {
 	const text = [problem, stale ? "Stale — last reported status" : null].filter(Boolean).join(" · ");
-	return text ? <p className="m-0 text-xs leading-5 text-text-secondary">{text}</p> : null;
+	return text ? <p className="m-0 text-xs leading-5 text-readable-gray">{text}</p> : null;
 }
 
 function LinkHeading({
@@ -67,18 +65,15 @@ function LinkHeading({
 }) {
 	return (
 		<>
-			<h3 id={id} className="m-0 min-w-0 wrap-anywhere text-[13.5px] font-semibold">
+			<h3 id={id} className="m-0 min-w-0 wrap-anywhere text-[13.5px] font-ui">
 				{inline && url ? (
-					<IntegrationExternalLink
-						url={url}
-						className="min-h-6 items-center font-semibold hover:text-accent-hover"
-					>
+					<IntegrationExternalLink url={url} className="min-h-6 items-center font-ui hover:text-accent-hover">
 						{title}
 					</IntegrationExternalLink>
 				) : (
 					title
 				)}
-				{state && <span className="ml-2 font-mono text-[11.5px] font-normal text-text-secondary">{state}</span>}
+				{state && <span className="ml-2 font-ui text-[11.5px] text-readable-gray">{state}</span>}
 			</h3>
 			{!inline && url && (
 				<IntegrationExternalLink url={url} className={OPEN_LINK_CLASS}>
@@ -264,10 +259,10 @@ export function TaskIntegrationPanel({
 				aria-hidden
 			/>
 			<Link2 size={14} className="shrink-0 text-text-secondary" aria-hidden />
-			<span className="shrink-0 font-semibold">Task links</span>
+			<span className="shrink-0 font-ui">Task links</span>
 			{linkCount > 0 && (
 				<span
-					className="truncate font-mono text-[11.5px] text-text-secondary group-hover/links-summary:text-text-primary"
+					className="truncate font-ui text-[11.5px] text-readable-gray group-hover/links-summary:text-text-primary"
 					title={linkLabels}
 				>
 					{linkLabels}
@@ -318,7 +313,7 @@ export function TaskIntegrationPanel({
 						{pr && pullRequestLink ? (
 							<>
 								{pr.title && <p className="mt-0.5 mb-1.5 wrap-anywhere text-[13px]">{pr.title}</p>}
-								<div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[12.5px] text-text-secondary">
+								<div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[12.5px] text-readable-gray">
 									{pr.checks &&
 										(failedChecks ? (
 											<span className="inline-flex items-center gap-1 text-readable-status-red">
@@ -364,7 +359,7 @@ export function TaskIntegrationPanel({
 							<>
 								{jira.title && <p className="mt-0.5 mb-1.5 wrap-anywhere text-[13px]">{jira.title}</p>}
 								{jira.status && (
-									<p className="m-0 wrap-anywhere text-[12.5px] text-text-secondary">{jira.status}</p>
+									<p className="m-0 wrap-anywhere text-[12.5px] text-readable-gray">{jira.status}</p>
 								)}
 								<StatusMeta {...jira} />
 							</>
@@ -378,7 +373,7 @@ export function TaskIntegrationPanel({
 							compact ? "ml-auto shrink-0" : "mt-2.5 border-t border-border pt-2",
 						)}
 					>
-						{lastChecked && <span className="font-mono text-[11.5px] text-text-secondary">{lastChecked}</span>}
+						{lastChecked && <span className="font-ui text-[11.5px] text-readable-gray">{lastChecked}</span>}
 						{mayRefresh && (
 							<Button
 								size="sm"
@@ -442,7 +437,7 @@ export function TaskIntegrationPanel({
 					aria-hidden
 				/>
 				<Link2 size={14} className="shrink-0" aria-hidden />
-				<span className="shrink-0 text-xs font-semibold text-text-primary @max-[650px]/git-view:hidden" aria-hidden>
+				<span className="shrink-0 text-xs font-ui text-text-primary @max-[650px]/git-view:hidden" aria-hidden>
 					Task links
 				</span>
 				{linkCount > 0 && (

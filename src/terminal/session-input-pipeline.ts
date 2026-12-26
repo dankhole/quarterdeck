@@ -232,17 +232,21 @@ export function processSessionInput(
 			isExplicitUserSubmission(data) ||
 			isImmediateInteractionSubmission(summary, data));
 	const { isCtrlC, isBareEscape } = detectInterruptSignal(data);
+	// Pi binds Ctrl+C to clearing its editor, not aborting the turn. In a shell
+	// the key targets the foreground command, not the managed session either.
+	const { agentId } = entry.active;
+	const isCtrlCInterrupt = isCtrlC && (agentId === "claude" || agentId === "codex");
+	const cancelsInputWait = isCtrlCInterrupt || isBareEscape;
 	// A subagent prompt can need input while the foreground turn is still Running.
 	const waitsForActionableInput = summary ? deriveTaskIndicatorState(summary).needsInput : false;
-	const resolvesInputWait = waitsForActionableInput && (explicitSubmission || isCtrlC || isBareEscape);
+	const resolvesInputWait = waitsForActionableInput && (explicitSubmission || cancelsInputWait);
 	const recordsProviderSubmission =
 		(summary?.agentId === "codex" || summary?.agentId === "claude" || summary?.agentId === "pi") && resolvesInputWait;
 	const responseOccurredAt = resolvesInputWait ? Date.now() : null;
-	// 1. Ctrl+C while running suppresses auto-restart and schedules recovery.
-	//    Escape can dismiss provider UI; only provider evidence may establish
-	//    that it interrupted a turn.
-	// In a manual shell Ctrl+C interrupts the foreground command, not the shell.
-	if (entry.active.agentId !== null && summary?.state === "running" && isCtrlC) {
+	// 1. A Ctrl+C interrupt while running suppresses auto-restart and schedules
+	//    recovery. Escape can dismiss provider UI; only provider evidence may
+	//    establish that it interrupted a turn.
+	if (summary?.state === "running" && isCtrlCInterrupt) {
 		entry.suppressAutoRestartOnExit = true;
 		scheduleInterruptRecovery(entry, "ctrl_c", {
 			getEntry: (id) => deps.getEntry(id),
@@ -291,7 +295,7 @@ export function processSessionInput(
 	if (resolvesInputWait) {
 		deps.applyTransitionEvent(entry, {
 			type: "interaction.response_submitted",
-			responseKind: isCtrlC || isBareEscape ? "cancel" : "submit",
+			responseKind: cancelsInputWait ? "cancel" : "submit",
 			occurredAt: responseOccurredAt ?? Date.now(),
 		});
 	}

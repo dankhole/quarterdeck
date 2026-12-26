@@ -3,13 +3,17 @@
 @import "./theme.css";
 @import "./base.css";
 @import "./board.css";
+@import "./task-card-finishes.css";
+@import "./sidebar-cards.css";
 @import "./diff.css";
 @import "./syntax-highlighting.css";
 @import "./markdown.css";
 @import "./components.css";
+@import "./project-navigation-rows.css";
 @import "./settings.css";
 @import "./animations.css";
 @import "./pwa.css";
 @import "./desktop-window.css";
 @import "./utilities.css";
+@import "./dialog-controls.css";
 @import "./classic.css";

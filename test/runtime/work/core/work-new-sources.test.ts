@@ -134,7 +134,6 @@ it("projects each synthetic source, groups counts, makes safe task drafts, and a
 		baseRef: null,
 		fetchRequired: true,
 		openEditor: true,
-		startAgent: false,
 	});
 	expect(draft.baseRefNote).toContain("isn’t in this project’s local repository");
 	expect(draft.prompt).toContain("Failure: Readiness test");

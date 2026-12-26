@@ -144,7 +144,7 @@ export function ProviderConnections({
 					<p className={helpText}>Use a public-client app registration that your Microsoft tenant allows.</p>
 					<div className={fieldGrid}>
 						<TextField
-							label="Directory (tenant) ID or domain"
+							label="Tenant ID or domain"
 							value={outlook.tenantId}
 							maxLength={255}
 							onChange={(tenantId) => onChange({ ...value, outlook: { ...outlook, tenantId } })}

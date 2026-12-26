@@ -191,6 +191,7 @@ export function evaluateDiagnosticSnapshot(
 					"Crash-surviving journal records remain usable, but current in-memory state and live subsystem snapshots are unavailable.",
 					{},
 					evidenceIds(records, [
+						"runtime.startup_failed",
 						"runtime.shutdown_failed",
 						"runtime.recorder_closing",
 						"runtime.shutdown_requested",

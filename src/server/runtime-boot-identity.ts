@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { mergeProcessEnvironment } from "../core/process-environment.js";
 import { resolveWindowsPowerShellPath } from "../core/windows-system-paths.js";
+import { parseBootEvidence } from "./runtime-boot-evidence.js";
 
 export interface RuntimeBootIdentityOptions {
 	platform?: NodeJS.Platform;
@@ -9,8 +10,9 @@ export interface RuntimeBootIdentityOptions {
 	query?: (binary: string, args: readonly string[]) => Promise<string>;
 }
 
-// SystemBootEnvironmentInformation's first field is the kernel BootIdentifier GUID.
-// Wall-clock boot timestamps cannot prove a reboot after the system clock changes.
+// The loader's BootIdentifier can survive a cold boot. Pair it with the immutable
+// creation FILETIME of the kernel System process, not a wall-clock/uptime estimate.
+// Keep the native query in sync with desktop/native/windows-launch-custody.c.
 const WINDOWS_BOOT_IDENTITY_SCRIPT = [
 	"$ErrorActionPreference = 'Stop'",
 	"Import-Module ([IO.Path]::Combine($PSHOME,'Modules','Microsoft.PowerShell.Utility','Microsoft.PowerShell.Utility.psd1')) -ErrorAction Stop",
@@ -19,15 +21,42 @@ const WINDOWS_BOOT_IDENTITY_SCRIPT = [
 	"using System.Runtime.InteropServices;",
 	"public static class QuarterdeckBootIdentity {",
 	'  [DllImport("ntdll.dll")] private static extern int NtQuerySystemInformation(int infoClass, IntPtr buffer, int length, out int returned);',
+	"  private static long SystemBirth() {",
+	"    if (IntPtr.Size != 8) throw new PlatformNotSupportedException();",
+	"    for (int size = 1024 * 1024; size <= 64 * 1024 * 1024; size *= 2) {",
+	"      IntPtr data = Marshal.AllocHGlobal(size);",
+	"      try {",
+	"        int length;",
+	"        int status = NtQuerySystemInformation(5, data, size, out length);",
+	"        if (status == unchecked((int)0xc0000004)) continue;", // STATUS_INFO_LENGTH_MISMATCH
+	"        if (status != 0 || length > size) break;",
+	// SYSTEM_PROCESS_INFORMATION on x64/ARM64: CreateTime, UniqueProcessId, parent, SessionId.
+	"        for (int offset = 0; offset <= length - 104;) {",
+	"          IntPtr row = IntPtr.Add(data, offset);",
+	"          int next = Marshal.ReadInt32(row);",
+	"          if (next != 0 && (next < 104 || next > length - offset || next % 8 != 0)) break;",
+	"          if (Marshal.ReadInt64(row, 80) == 4) {",
+	"            long birth = Marshal.ReadInt64(row, 32);",
+	"            if (birth <= 0 || Marshal.ReadInt64(row, 88) != 0 || Marshal.ReadInt32(row, 100) != 0) break;",
+	"            return birth;",
+	"          }",
+	"          if (next == 0) break;",
+	"          offset += next;",
+	"        }",
+	"        break;",
+	"      } finally { Marshal.FreeHGlobal(data); }",
+	"    }",
+	'    throw new InvalidOperationException("System process birth unavailable");',
+	"  }",
 	"  public static string Read() {",
 	"    IntPtr buffer = Marshal.AllocHGlobal(64);",
 	"    try {",
 	"      int returned;",
 	"      int status = NtQuerySystemInformation(90, buffer, 64, out returned);",
-	'      if (status != 0 || returned < 16 || returned > 64) throw new InvalidOperationException("Boot identity unavailable");',
+	'      if (status != 0 || returned != 32) throw new InvalidOperationException("Boot identity unavailable");',
 	"      Guid identity = (Guid)Marshal.PtrToStructure(buffer, typeof(Guid));",
 	'      if (identity == Guid.Empty) throw new InvalidOperationException("Empty boot identity");',
-	'      return identity.ToString("D");',
+	'      return identity.ToString("D") + ":" + SystemBirth().ToString("x16");',
 	"    } finally { Marshal.FreeHGlobal(buffer); }",
 	"  }",
 	"}",
@@ -90,8 +119,8 @@ export async function readRuntimeBootIdentity(options: RuntimeBootIdentityOption
 					Buffer.from(WINDOWS_BOOT_IDENTITY_SCRIPT, "utf16le").toString("base64"),
 				])
 			).trim();
-			const uuid = readUuid(identity);
-			return uuid ? `windows:${uuid}` : null;
+			const boot = `windows:${identity.toLowerCase()}`;
+			return parseBootEvidence(boot)?.systemBirth ? boot : null;
 		}
 		return null;
 	} catch {

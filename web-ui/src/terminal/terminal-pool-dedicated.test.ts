@@ -322,7 +322,7 @@ describe("terminal-pool — dedicated terminals", () => {
 
 		it("finds pool terminal", () => {
 			initPool();
-			const slot = acquireForTask("task-1", "ws-1");
+			const { terminal: slot } = acquireForTask("task-1", "ws-1", 1, document.createElement("div"));
 
 			writeToTerminalBuffer("ws-1", "task-1", "pool text");
 

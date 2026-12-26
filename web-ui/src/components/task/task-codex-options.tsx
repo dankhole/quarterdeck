@@ -31,6 +31,11 @@ export function TaskCodexOptions({
 			<div className={TASK_OPTION_GRID}>
 				<TaskOptionSelector
 					label="Starting model"
+					availability={
+						isError || (!isLoading && data && models.length === 0)
+							? "Model choices are unavailable. You can still start with Codex default."
+							: null
+					}
 					value={value?.model ?? ""}
 					options={[defaultOption, ...models.map((model) => ({ value: model.model, label: model.displayName }))]}
 					onSelect={(model) => onValueChange(model ? { model } : {})}
@@ -58,11 +63,6 @@ export function TaskCodexOptions({
 				/>
 			</div>
 			{isLoading ? <p className="kb-meta-text text-xs">Loading Codex models…</p> : null}
-			{isError || (!isLoading && data && models.length === 0) ? (
-				<p role="status" className="kb-meta-text text-xs">
-					Model choices are unavailable. You can still start with Codex default.
-				</p>
-			) : null}
 		</div>
 	);
 }

@@ -1,0 +1,58 @@
+/* Native field state drives labels on both desktop and phone, including restored values. */
+/* Low specificity lets compact fields opt into their toolbar's surface. */
+:where(.kb-floating-field) {
+	--field-surround: var(--color-dialog);
+}
+
+.kb-floating-field {
+	--field-font-size: var(--qd-field-size);
+	--label-inset: 10px;
+	position: relative;
+	min-width: 0;
+
+	.kb-floating-label {
+		position: absolute;
+		z-index: 1;
+		inset-inline-start: var(--label-inset);
+		top: 50%;
+		transform: translateY(-50%);
+		max-width: calc(100% - var(--label-inset) - 10px);
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+		pointer-events: none;
+		padding-inline: 4px;
+		color: var(--color-readable-gray);
+		font: var(--qd-weight-ui) var(--field-font-size) / 1.2 var(--font-sans);
+
+		@media (prefers-reduced-motion: no-preference) {
+			transition: top 160ms ease, font-size 160ms ease, color 160ms ease;
+		}
+	}
+
+	&:has(textarea) .kb-floating-label {
+		top: 22px;
+	}
+
+	:is(textarea, input):not(:focus)::placeholder {
+		color: transparent;
+	}
+
+	:is(textarea, input):focus::placeholder {
+		color: var(--color-readable-gray);
+	}
+
+	/* Pickers always display a value, including a default or empty-option caption. */
+	&.kb-floating-picker .kb-floating-label,
+	&:has(:is(textarea, input:not([type="file"])):is(:focus, :autofill, :not(:placeholder-shown))) .kb-floating-label {
+		top: 0;
+		font-size: var(--raised-label-size, 12px);
+		color: var(--color-muted-label);
+		/* Interrupt the entire outline, including focus rings, with one opaque notch. */
+		background: var(--field-surround);
+	}
+
+	&:has(:is(textarea, input, select, button[aria-haspopup]):focus) .kb-floating-label {
+		color: var(--color-text-primary);
+	}
+}

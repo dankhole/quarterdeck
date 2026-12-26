@@ -106,6 +106,20 @@ describe("Windows process snapshot leaf", () => {
 		},
 	);
 
+	it("never treats empty or conflicting snapshots as evidence of absence or PID reuse", async () => {
+		for (const rows of [
+			[],
+			[
+				{ pid: 100, parentPid: 1, creationTime: "123" },
+				{ pid: 100, parentPid: 2, creationTime: "456" },
+			],
+		]) {
+			await expect(
+				queryWindowsProcessTreeSnapshot(async () => ({ ok: true, stdout: JSON.stringify(rows) })),
+			).rejects.toThrow("incomplete process tree");
+		}
+	});
+
 	it("fails closed without exposing query output", async () => {
 		await expect(
 			queryWindowsProcessTreeSnapshot(async () => ({ ok: false, stdout: "synthetic-secret" })),

@@ -1,5 +1,8 @@
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { browserHostIntegrations } from "@/runtime/browser-host-integrations";
 import { MarkdownPreview } from "./markdown-preview";
 
 function preview(content: string, scope: "project" | "standalone"): DocumentFragment {
@@ -31,6 +34,30 @@ function expectSharedMarkdown(content: DocumentFragment): void {
 }
 
 describe("Markdown preview scopes", () => {
+	it("labels only tagged blocks and copies source rather than highlighted markup", async () => {
+		vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+		const write = vi.spyOn(browserHostIntegrations, "writeClipboardText").mockResolvedValue(undefined);
+		const host = document.createElement("div");
+		const root = createRoot(host);
+		try {
+			const content = "`inline`\n\n```\nplain\n```\n\n```js\n  const a = '<tag>';\n```\n\n```custom-tag\n42\n```";
+			await act(() => root.render(<MarkdownPreview scope="project" content={content} />));
+			const buttons = host.querySelectorAll<HTMLButtonElement>('button[aria-label="Copy code"]');
+			expect(Array.from(buttons, (button) => button.parentElement?.textContent)).toEqual([
+				"Copy",
+				"jsCopy",
+				"custom-tagCopy",
+			]);
+			await act(async () => buttons[1]!.click());
+			expect(write).toHaveBeenCalledWith("  const a = '<tag>';");
+			expect(buttons[1]?.textContent).toBe("Copied");
+		} finally {
+			act(() => root.unmount());
+			write.mockRestore();
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it("renders useful Markdown without raw HTML, navigation, or resource loads in standalone documents", () => {
 		const content = preview(
 			`${commonMarkdown}\n\n[fragment](#heading) [scheme](javascript:alert%281%29) ![data image](data:image/svg+xml,test)\n\n` +

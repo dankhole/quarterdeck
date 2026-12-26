@@ -27,6 +27,7 @@ import {
 	QUARTERDECK_PI_HOOK_COMMAND_ENV,
 	QUARTERDECK_PI_HOOK_HTTP_URL_ENV,
 } from "../../../src/terminal/pi-lifecycle-extension";
+import { PI_LIVE_SETTINGS_ENV } from "../../../src/terminal/pi-live-settings";
 import { PI_FILE_PROMPT_INSTRUCTION, PI_INLINE_PROMPT_MAX_BYTES } from "../../../src/terminal/pi-prompt-delivery";
 import { buildTerminalEnvironment } from "../../../src/terminal/session-manager-types";
 import { createTestTaskSessionSummary } from "../../utilities/task-session-factory";
@@ -1495,6 +1496,9 @@ describe("prepareAgentLaunch hook strategies", () => {
 			const transport = channel.prepareLaunch({ taskId: "task-pi-http", projectId: "project-1" })?.transport;
 			if (!transport) throw new Error("Expected a published hook HTTP channel.");
 			expect(launch.env[QUARTERDECK_PI_HOOK_HTTP_URL_ENV]).toBe(transport.url);
+			expect(launch.env[PI_LIVE_SETTINGS_ENV]).toBeDefined();
+			expect(launch.cleanup).toBeDefined();
+			await launch.cleanup?.();
 			expect(launch.env.NO_PROXY).toBe("corp.example,127.0.0.1,localhost,::1");
 			expect(launch.env.no_proxy).toBe("corp.example,127.0.0.1,localhost,::1");
 			expect(launch.env).toMatchObject({
@@ -1514,6 +1518,7 @@ describe("prepareAgentLaunch hook strategies", () => {
 			const hookCommand = JSON.parse(launch.env[QUARTERDECK_PI_HOOK_COMMAND_ENV] ?? "[]") as string[];
 			expect(hookCommand).toEqual(expect.arrayContaining(["hooks", "notify"]));
 		} finally {
+			channel.withdrawEndpoint();
 			setActiveHookHttpChannel(null);
 			vi.unstubAllEnvs();
 		}

@@ -446,6 +446,3 @@ export async function purgeTaskWorkspaceForDelete(options: {
 		};
 	}
 }
-
-/** @deprecated Use the intent-specific archive or purge operation. */
-export const deleteTaskWorktree = archiveTaskWorktreeForTrash;

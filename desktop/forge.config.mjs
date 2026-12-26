@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { FuseV1Options, FuseVersion } from "@electron/fuses";
 import { FusesPlugin } from "@electron-forge/plugin-fuses";
@@ -7,12 +7,16 @@ import { recordMakeArtifacts, recordPackagedApp } from "./scripts/artifact-manif
 import { MakerDMG } from "./scripts/maker-dmg.mjs";
 import { MakerWindowsZip } from "./scripts/maker-windows-zip.mjs";
 import { installDesktopNativeAdmission } from "./scripts/native-admission.mjs";
+import { startPackagingTimer } from "./scripts/packaging-timing.mjs";
 import { desktopRoot, requireNativeDesktopTarget, resolveTargetArch, stagedRuntimePath } from "./scripts/paths.mjs";
 import { releaseBuildSettings } from "./scripts/release-policy.mjs";
 import { copyRuntimeResource } from "./scripts/runtime-resources.mjs";
 import { deferAdmissionExecutableToBundle, signingOptionsForFile } from "./scripts/signing-entitlements.mjs";
 import { windowsDesktopIcon } from "./scripts/windows-icon.mjs";
-import { installWindowsNativeAdmission } from "./scripts/windows-native-admission.mjs";
+import {
+	compileWindowsPackagingAdmission,
+	installWindowsNativeAdmission,
+} from "./scripts/windows-native-admission.mjs";
 
 const desktopPackage = JSON.parse(await readFile(join(desktopRoot, "package.json"), "utf8"));
 const electronChecksums = JSON.parse(
@@ -21,11 +25,16 @@ const electronChecksums = JSON.parse(
 const arch = resolveTargetArch(process.env.QUARTERDECK_DESKTOP_ARCH);
 const windows = process.platform === "win32";
 const runtimePath = stagedRuntimePath(arch);
+let finishForgePackage;
+let localWindowsPreparation;
 
 // Public ad-hoc builds need no Apple credentials. Developer ID builds retain
 // the protected temporary keychain/notarization lane; local candidates are
 // resealed after packaging and may enable the isolated lab inspector.
 const releaseSettings = releaseBuildSettings(process.env, desktopPackage.version);
+const deferWindowsRuntime =
+	windows && releaseSettings.distributionMode === "local" && process.env.QUARTERDECK_DESKTOP_LOCAL_PACKAGE === "1";
+const scratch = deferWindowsRuntime && process.env.QUARTERDECK_DESKTOP_PACKAGE_SCRATCH;
 const signing = releaseSettings.signedDistribution;
 const notarizing = process.env.QUARTERDECK_DESKTOP_NOTARIZE === "1";
 if (notarizing && !signing) throw new Error("Notarization requires explicit desktop signing.");
@@ -44,7 +53,7 @@ export default {
 		appCopyright: "Copyright © 2026 Quarterdeck contributors",
 		icon: windows ? await windowsDesktopIcon() : join(desktopRoot, "assets", "quarterdeck.icns"),
 		asar: true,
-		afterCopy: [async ({ buildPath }) => copyRuntimeResource(runtimePath, buildPath)],
+		afterCopy: deferWindowsRuntime ? [] : [async ({ buildPath }) => copyRuntimeResource(runtimePath, buildPath)],
 		// Packager renames Electron and applies fuses before this hook, then signs
 		// the completed app. An empty extraResource list still enables the hook.
 		extraResource: [],
@@ -138,6 +147,9 @@ export default {
 	publishers: [],
 	hooks: {
 		prePackage: async (_config, platform, targetArch) => {
+			finishForgePackage = startPackagingTimer(
+				deferWindowsRuntime ? "Forge shell package" : "Forge package (includes runtime resource copy)",
+			);
 			requireNativeDesktopTarget(targetArch);
 			if (platform !== process.platform || targetArch !== arch)
 				throw new Error(
@@ -150,18 +162,52 @@ export default {
 				if (manifest[key] !== value)
 					throw new Error("Staged release policy differs from the signing configuration.");
 			}
+			if (deferWindowsRuntime) {
+				const compiled = startPackagingTimer("Compile Windows native admission alongside Forge");
+				// Start independent work now, but consume the result only after Forge
+				// has edited, renamed and fused the Electron host. Failures still abort.
+				localWindowsPreparation = Promise.allSettled([
+					compileWindowsPackagingAdmission().then((path) => {
+						compiled();
+						return path;
+					}),
+					scratch ? copyRuntimeResource(runtimePath, join(scratch, "app")) : undefined,
+				]);
+			}
 		},
 		postPackage: async (_config, result) => {
+			finishForgePackage?.();
+			const preparation = await localWindowsPreparation;
+			for (const job of preparation ?? []) if (job.status === "rejected") throw job.reason;
+			let pendingRuntime = scratch && join(scratch, "runtime");
 			for (const outputPath of result.outputPaths) {
+				// Attach the independent copy only after Forge moves its unsigned shell.
+				// Never share mutable files with the staged dependency cache.
+				if (pendingRuntime) {
+					await rename(pendingRuntime, join(outputPath, "resources", "runtime"));
+					pendingRuntime = undefined;
+				} else if (deferWindowsRuntime) {
+					await copyRuntimeResource(runtimePath, join(outputPath, "resources", "app"));
+				}
 				// Windows version resources must be edited on Electron's real PE
 				// before it is renamed and the OS-only admission entrypoint is installed.
-				if (windows) await installWindowsNativeAdmission(outputPath);
+				const admissionReady = startPackagingTimer(
+					windows ? "Install Windows native admission" : "Finalize macOS signature",
+				);
+				if (windows) await installWindowsNativeAdmission(outputPath, preparation?.[0].value);
 				if (!windows)
 					finalizeLocalAppSignature(
 						join(outputPath, "Quarterdeck.app"),
 						releaseSettings.distributionMode !== "local",
 					);
-				await recordPackagedApp(outputPath, result.arch);
+				admissionReady();
+				const artifactVerified = startPackagingTimer("Verify packaged app and record artifact manifest");
+				if (deferWindowsRuntime) {
+					await recordPackagedApp(outputPath, result.arch, { parallelWindowsPtyProbes: true });
+				} else {
+					await recordPackagedApp(outputPath, result.arch);
+				}
+				artifactVerified();
 			}
 		},
 		postMake: async (_config, results) => recordMakeArtifacts(results),

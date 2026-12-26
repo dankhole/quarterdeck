@@ -27,14 +27,14 @@ export function ConflictBanner({
 			className="flex items-center gap-2 w-full px-3 py-1.5 bg-status-orange/10 border-0 border-b border-border cursor-pointer hover:bg-status-orange/15 transition-colors shrink-0"
 		>
 			<GitMerge size={14} className="text-status-orange shrink-0" />
-			<span className="text-[12px] text-text-primary font-medium">
+			<span className="text-[12px] text-text-primary font-ui">
 				{conflictState.operation === "merge" ? "Merge" : conflictState.operation === "revert" ? "Revert" : "Rebase"}{" "}
 				in progress
 			</span>
-			<span className="text-[12px] text-text-secondary">
+			<span className="text-[12px] text-readable-gray">
 				&mdash; {remainingCount} {remainingCount === 1 ? "conflict" : "conflicts"} remaining
 			</span>
-			<span className="flex items-center gap-1 ml-auto text-[11px] text-accent font-medium">
+			<span className="flex items-center gap-1 ml-auto text-[11px] text-accent font-ui">
 				Resolve <ArrowRight size={11} />
 			</span>
 		</button>

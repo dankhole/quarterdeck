@@ -7,7 +7,6 @@ import { ColumnIndicator } from "@/components/ui/column-indicator";
 import { Kbd } from "@/components/ui/kbd";
 import { useCurrentProjectUnreadReviews } from "@/providers/all-tasks-provider";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
-import type { BoardReplyScope } from "@/state/board-reply-drafts";
 import { useReactiveCardState, useStableCardActions } from "@/state/card-actions-context";
 import { sortColumnCards } from "@/state/sort-column-cards";
 import type { BoardCard as BoardCardModel, BoardColumn as BoardColumnModel } from "@/types";
@@ -17,7 +16,6 @@ export function BoardColumn({
 	readOnly = false,
 	showCreateHint = false,
 	taskSessions,
-	replyScope,
 	onClearTrash,
 	editingTaskId,
 	inlineTaskEditor,
@@ -28,7 +26,6 @@ export function BoardColumn({
 	readOnly?: boolean;
 	showCreateHint?: boolean;
 	taskSessions: Record<string, RuntimeTaskSessionSummary>;
-	replyScope?: BoardReplyScope;
 	onClearTrash?: () => void;
 	editingTaskId?: string | null;
 	inlineTaskEditor?: ReactNode;
@@ -76,7 +73,7 @@ export function BoardColumn({
 						aria-expanded={open}
 						aria-controls="board-trash-cards"
 						onClick={() => setTrashOpen((value) => !value)}
-						className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md px-0.5 py-2 text-left text-[13.5px] text-text-secondary hover:text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus"
+						className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md px-0.5 py-2 text-left text-[13.5px] font-ui text-[color:var(--color-muted-label)] hover:text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus"
 					>
 						<ChevronRight
 							size={16}
@@ -88,10 +85,10 @@ export function BoardColumn({
 						<span className="font-mono text-xs tabular-nums">{cards.length}</span>
 					</button>
 				) : (
-					<div className="flex items-center gap-[9px]">
+					<div className="flex items-center gap-[9px] font-ui text-[color:var(--color-muted-label)]">
 						<ColumnIndicator columnId={column.id} />
-						<h2 className="text-[15px] font-semibold">{title}</h2>
-						<span className="kb-meta-text font-mono text-xs tabular-nums">{cards.length}</span>
+						<h2 className="text-[15px]">{title}</h2>
+						<span className="font-mono text-xs tabular-nums">{cards.length}</span>
 					</div>
 				)}
 				{canClearTrash ? (
@@ -125,7 +122,6 @@ export function BoardColumn({
 									<BoardCard
 										layout="board"
 										readOnly={readOnly}
-										replyScope={replyScope}
 										card={card}
 										columnId={column.id}
 										sessionSummary={taskSessions[card.id]}
@@ -147,7 +143,7 @@ export function BoardColumn({
 						))}
 					</div>
 					{cards.length === 0 ? (
-						<p className="text-[13.5px] text-text-secondary">
+						<p className="text-[13.5px] text-[color:var(--color-readable-gray)]">
 							{isTrash
 								? "Trash is empty."
 								: column.id === "in_progress"

@@ -3,8 +3,10 @@ import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AllTasksEntry } from "@/hooks/inbox/all-tasks-projection";
+import type { StartingActivityTask } from "@/hooks/inbox/starting-activity-store";
 import { AllTasksProvider, useAllTasksContext } from "@/providers/all-tasks-provider";
 import type { RuntimeProjectNotificationStateMap } from "@/runtime/runtime-notification-projects";
+import type { RuntimeTaskSessionSummary } from "@/runtime/types";
 import { LocalStorageKey } from "@/storage/local-storage-store";
 import { collectLegacyUiPreferences, sharedUiPreferences } from "@/storage/shared-ui-preferences";
 import { resetProjectMetadataStore, setTaskWorktreeSnapshot } from "@/stores/project-metadata-store";
@@ -21,11 +23,15 @@ import { AllTasksPanel } from "./all-tasks-panel";
 const fixture = vi.hoisted(() => ({
 	selectedCard: null as { card: BoardCard } | null,
 	board: { columns: [] } as BoardData,
+	sessions: {} as Record<string, RuntimeTaskSessionSummary>,
 	authoritativeBoardProjectId: null as string | null,
+	startingTasks: [] as StartingActivityTask[],
 }));
 const rename = vi.hoisted(() => vi.fn());
 const actions = vi.hoisted(() => ({
 	onTogglePinTask: vi.fn(),
+	onTerminalWarmup: vi.fn(),
+	preloadProjectState: vi.fn(),
 	onMoveToTrashTask: vi.fn(),
 	executeTaskLifecycle: vi.fn(),
 	fetchProjectState: vi.fn(),
@@ -33,7 +39,19 @@ const actions = vi.hoisted(() => ({
 	notifyError: vi.fn(),
 	flushBoardCommands: vi.fn(async () => ({ ok: true })),
 }));
-vi.mock("@/state/card-actions-context", () => ({ useStableCardActions: () => actions }));
+vi.mock("@/state/card-actions-context", () => ({
+	useStableCardActions: () => actions,
+	useTaskCardScope: () => ({
+		currentProjectId: projectId,
+		canUseCurrentBoard: fixture.authoritativeBoardProjectId === projectId,
+		canPrepareRenderer: true,
+		removingProjectId: null,
+	}),
+}));
+vi.mock("@/terminal/terminal-prewarm-policy", () => ({
+	getTerminalPrewarmPolicy: () => ({ requestTaskHoverPrewarm: actions.onTerminalWarmup }),
+}));
+vi.mock("@/runtime/project-preload-cache", () => ({ preloadProjectState: actions.preloadProjectState }));
 vi.mock("@/runtime/project-state-query", () => ({
 	fetchProjectState: actions.fetchProjectState,
 	applyProjectBoardCommands: actions.applyProjectBoardCommands,
@@ -139,6 +157,7 @@ vi.mock("@/providers/board-provider", () => ({
 		isInitialRuntimeLoad: false,
 		selectedCard: fixture.selectedCard,
 		board: fixture.board,
+		sessions: fixture.sessions,
 	}),
 }));
 vi.mock("@/providers/project-provider", () => ({
@@ -146,10 +165,16 @@ vi.mock("@/providers/project-provider", () => ({
 	useProjectSyncContext: () => ({
 		flushBoardCommands: actions.flushBoardCommands,
 		authoritativeBoardProjectId: fixture.authoritativeBoardProjectId,
+		getAuthoritativeRevision: () => 1,
 	}),
 	useProjectNotificationContext: () => ({ notificationProjects }),
+	useProjectRuntimeStreamContext: () => ({ streamedProjectState: null }),
 }));
 vi.mock("@/components/ui/tooltip", () => ({ Tooltip: ({ children }: { children: ReactElement }) => children }));
+vi.mock("@/hooks/inbox/starting-activity-store", () => ({
+	reconcileStartingActivityTasks: vi.fn(),
+	useStartingActivityTasks: () => fixture.startingTasks,
+}));
 
 function findButton(container: HTMLElement, label: string): HTMLButtonElement {
 	const button = [...container.querySelectorAll("button")].find((node) => node.textContent?.includes(label));
@@ -180,7 +205,9 @@ describe("AllTasksPanel", () => {
 		vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 		fixture.selectedCard = null;
 		fixture.board = { columns: [] };
+		fixture.sessions = {};
 		fixture.authoritativeBoardProjectId = null;
+		fixture.startingTasks = [];
 		window.localStorage.removeItem(CARD_LIST_DISPLAY_STORAGE_KEY);
 		container = document.createElement("div");
 		document.body.appendChild(container);
@@ -193,6 +220,166 @@ describe("AllTasksPanel", () => {
 		vi.unstubAllGlobals();
 		vi.clearAllMocks();
 	});
+
+	it("prepares only a local renderer for an available inactive task despite matching IDs", () => {
+		vi.useFakeTimers();
+		try {
+			fixture.authoritativeBoardProjectId = projectId;
+			fixture.board = { columns: [{ id: "review", title: "Review", cards: [card] }] };
+			fixture.sessions.task = createTestTaskSessionSummary({ taskId: card.id, taskCreatedAt: 1, pid: 42 });
+			render();
+			const other = findButton(container, "Answer question");
+			act(() => {
+				other.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+				vi.advanceTimersByTime(25);
+				other.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+				vi.advanceTimersByTime(200);
+			});
+			expect(actions.onTerminalWarmup).not.toHaveBeenCalled();
+			act(() => {
+				other.focus();
+				vi.advanceTimersByTime(200);
+				findButton(container, "Offline task").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+				vi.advanceTimersByTime(200);
+			});
+			expect(actions.onTerminalWarmup).toHaveBeenCalledExactlyOnceWith(card.id, otherProjectId);
+			expect(actions.preloadProjectState).not.toHaveBeenCalled();
+			expect(actions.fetchProjectState).not.toHaveBeenCalled();
+			expect(onOpenEntry).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("requires an authoritative matching live session for a current-project Activity hint", () => {
+		vi.useFakeTimers();
+		try {
+			fixture.board = { columns: [{ id: "review", title: "Review", cards: [card] }] };
+			fixture.sessions.task = createTestTaskSessionSummary({ taskId: card.id, taskCreatedAt: 1, pid: 42 });
+			const hover = () => {
+				render();
+				const button = findButton(container, "Review checkout");
+				act(() => {
+					button.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+					vi.advanceTimersByTime(200);
+					button.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+				});
+			};
+			hover();
+			fixture.authoritativeBoardProjectId = projectId;
+			fixture.sessions.task = { ...fixture.sessions.task, taskCreatedAt: 2 };
+			hover();
+			fixture.sessions.task = { ...fixture.sessions.task, taskCreatedAt: 1, pid: null };
+			hover();
+			expect(actions.onTerminalWarmup).not.toHaveBeenCalled();
+			fixture.sessions.task = { ...fixture.sessions.task, pid: 42 };
+			hover();
+			expect(actions.onTerminalWarmup).toHaveBeenCalledExactlyOnceWith(card.id, projectId);
+			expect(actions.fetchProjectState).not.toHaveBeenCalled();
+			expect(onOpenEntry).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("renders the same ordered cross-project entries in the Activity board grid", () => {
+		act(() =>
+			root.render(
+				<AllTasksProvider>
+					<AllTasksPanel onOpenEntry={onOpenEntry} />
+					<AllTasksPanel presentation="board" onOpenEntry={onOpenEntry} />
+				</AllTasksProvider>,
+			),
+		);
+		const panel = container.querySelector<HTMLElement>('section[aria-label="Activity"]')!;
+		const board = container.querySelector<HTMLElement>('section[aria-label="Activity board"]')!;
+		const rows = (region: HTMLElement, column: string) =>
+			Array.from(region.querySelectorAll(`ul[aria-label="${column} tasks"] [data-all-tasks-key]`), (row) =>
+				row.getAttribute("data-all-tasks-key"),
+			);
+		expect(board.querySelectorAll(".kb-board-grid")).toHaveLength(2);
+		expect(rows(board, "In progress")).toEqual(rows(panel, "In progress"));
+		expect(rows(board, "Review")).toEqual(rows(panel, "Review"));
+		expect(board.textContent).not.toMatch(/Create task|Private prompt excerpt/);
+		act(() => findButton(board, "Answer question").click());
+		expect(onOpenEntry).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ projectId: otherProjectId, taskId: card.id, taskCreatedAt: card.createdAt }),
+		);
+	});
+
+	it.for([true, false])(
+		"shows Starting… visibly without any task actions (Classic=%s)",
+		(classic, { onTestFinished }) => {
+			onTestFinished(installTestClassicStyle(classic).dispose);
+			fixture.startingTasks = [
+				{
+					projectId: otherProjectId,
+					taskId: "launching",
+					taskCreatedAt: 2,
+					acceptedBoardRevision: 9,
+					operationId: "operation",
+					title: "Launch this new task",
+					agentId: "pi",
+				},
+			];
+			act(() => {
+				setCardListDisplay("showStatusIcons", false);
+			});
+			render();
+			const row = container.querySelector<HTMLElement>('[data-task-status="starting"]')!;
+			expect(row.getAttribute("data-all-tasks-key")).toBe('["other","launching"]');
+			expect(row.closest("ul")?.getAttribute("aria-label")).toBe("In progress tasks");
+			expect(row.textContent).toContain("Launch this new task");
+			const startingProject = row.querySelector<HTMLElement>(".kb-project-identity");
+			expect(startingProject?.title).toBe("Other");
+			expect(startingProject?.style.getPropertyValue("--project-identity-color")).toBe(
+				resolveTaskCardColor(otherProjectId),
+			);
+			expect(startingProject?.querySelector(".lucide-folder-kanban")).not.toBeNull();
+			expect(row.querySelector('[role="status"]')?.textContent).toBe("Starting…");
+			expect(row.querySelector('button, a, input, [role="button"], [tabindex], [data-attention]')).toBeNull();
+			act(() => {
+				row.click();
+				row.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+			});
+			expect(onOpenEntry).not.toHaveBeenCalled();
+			expect(onRestartEntry).not.toHaveBeenCalled();
+
+			const previousNotifications = notificationProjects;
+			onTestFinished(() => {
+				notificationProjects = previousNotifications;
+			});
+			const remote = notificationProjects[otherProjectId]!;
+			notificationProjects = {
+				...notificationProjects,
+				[otherProjectId]: {
+					sessions: {
+						...remote.sessions,
+						launching: createTestTaskSessionSummary({ taskId: "launching", taskCreatedAt: 2, agentId: "pi" }),
+					},
+					cards: {
+						...remote.cards,
+						launching: {
+							taskId: "launching",
+							createdAt: 2,
+							title: "Launch this new task",
+							promptPreview: "",
+							columnId: "in_progress",
+						},
+					},
+				},
+			};
+			render();
+			const canonical = findButton(container, "Launch this new task");
+			expect(canonical.closest("li")).toBe(row);
+			expect(row.hasAttribute("data-task-status")).toBe(false);
+			expect(row.textContent).not.toContain("Starting…");
+			act(() => canonical.click());
+			expect(onOpenEntry).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ projectId: otherProjectId, taskId: "launching", taskCreatedAt: 2 }),
+			);
+		},
+	);
 
 	it.for([true, false])(
 		"renames the task in its own project without switching projects (Classic=%s)",
@@ -248,6 +435,9 @@ describe("AllTasksPanel", () => {
 		act(() => style.set(false));
 		expect(row.querySelector(".kb-classic-sidebar-card")).toBeNull();
 		expect(row.querySelector(".kb-card-meta")?.textContent).toContain("Other");
+		expect(
+			row.querySelector<HTMLElement>(".kb-project-identity")?.style.getPropertyValue("--project-identity-color"),
+		).toBe(resolveTaskCardColor(otherProjectId));
 	});
 
 	it.for([true, false])(
@@ -297,7 +487,12 @@ describe("AllTasksPanel", () => {
 			commands: [{ kind: "patch_task", taskId: card.id, pinned: true, updatedAt: expect.any(Number) }],
 		});
 		await act(async () => trash.click());
-		expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("Trash task in Other?");
+		const dialog = document.querySelector<HTMLElement>('[role="alertdialog"]')!;
+		expect(dialog.querySelector("h2")?.textContent).toBe("Trash task?");
+		expect(dialog.querySelector<HTMLElement>(".kb-project-identity")?.title).toBe("Other");
+		expect(
+			dialog.querySelector<HTMLElement>(".kb-project-identity")?.style.getPropertyValue("--project-identity-color"),
+		).toBe(resolveTaskCardColor(otherProjectId));
 		await act(async () => findButton(document.body, "Cancel").click());
 		expect(actions.executeTaskLifecycle).not.toHaveBeenCalled();
 		await act(async () => trash.click());
@@ -396,6 +591,120 @@ describe("AllTasksPanel", () => {
 			expect(actions.fetchProjectState).not.toHaveBeenCalled();
 		},
 	);
+
+	it.for([true, false])(
+		"shows saved branches for inactive projects and preserves Classic (Classic=%s)",
+		(classic, { onTestFinished }) => {
+			onTestFinished(installTestClassicStyle(classic).dispose);
+			const previous = notificationProjects;
+			onTestFinished(() => {
+				notificationProjects = previous;
+			});
+			notificationProjects = {
+				...notificationProjects,
+				[otherProjectId]: {
+					...notificationProjects[otherProjectId]!,
+					cards: {
+						...notificationProjects[otherProjectId]!.cards,
+						task: {
+							...notificationProjects[otherProjectId]!.cards!.task!,
+							branch: "feature/remote-task",
+							baseRef: "main",
+						},
+					},
+				},
+			};
+			render();
+			const row = findButton(container, "Answer question").closest("li")!;
+			expect(row.querySelector(".kb-project-identity")?.getAttribute("title")).toBe("Other");
+			expect(row.textContent).toContain("Shared");
+			if (!classic) {
+				const meta = row.querySelector(".kb-project-identity")?.parentElement;
+				expect(
+					Array.from(meta?.children ?? []).map((element) =>
+						element.classList.contains("kb-project-identity")
+							? "project"
+							: element.classList.contains("kb-card-shared")
+								? "shared"
+								: "branch",
+					),
+				).toEqual(["project", "branch", "shared"]);
+				expect(row.querySelector(".kb-card-meta[title='feature/remote-task']")?.className).toContain(
+					"@[190px]/task-meta:inline-flex",
+				);
+			}
+			expect(row.querySelector(".lucide-git-branch") !== null).toBe(!classic);
+			expect(row.textContent?.includes("feature/remote-task")).toBe(!classic);
+			expect(actions.fetchProjectState).not.toHaveBeenCalled();
+		},
+	);
+
+	it("prefers current-project worktree branch over the saved card and labels the base when detached", () => {
+		fixture.board = { columns: [{ id: "review", title: "Review", cards: [{ ...card, branch: "stale-branch" }] }] };
+		fixture.authoritativeBoardProjectId = projectId;
+		resetProjectMetadataStore(projectId);
+		setTaskWorktreeSnapshot(projectId, {
+			taskId: card.id,
+			path: "/tmp/worktree",
+			baseRef: card.baseRef,
+			branch: "feature/live-task",
+			isDetached: false,
+			headCommit: null,
+			changedFiles: 0,
+			additions: 0,
+			deletions: 0,
+			hasUnmergedChanges: false,
+			behindBaseCount: null,
+			behindRemoteBaseCount: null,
+			conflictState: null,
+		});
+		render();
+		const row = findButton(container, "Review checkout").closest("li")!;
+		expect(row.querySelector(".kb-card-meta[title='feature/live-task'] .lucide-git-branch")).not.toBeNull();
+		expect(row.textContent).not.toContain("stale-branch");
+		expect(row.textContent).not.toContain("from main");
+		act(() => {
+			setTaskWorktreeSnapshot(projectId, {
+				taskId: card.id,
+				path: "/tmp/worktree",
+				baseRef: card.baseRef,
+				branch: null,
+				isDetached: true,
+				headCommit: "deadbeef",
+				changedFiles: 0,
+				additions: 0,
+				deletions: 0,
+				hasUnmergedChanges: false,
+				behindBaseCount: null,
+				behindRemoteBaseCount: null,
+				conflictState: null,
+			});
+		});
+		expect(row.textContent).not.toContain("stale-branch");
+		expect(row.querySelector(".kb-card-meta[title='from main'] .lucide-git-branch")).not.toBeNull();
+	});
+
+	it("labels known bases without inventing a current branch on inactive Activity rows", () => {
+		const previous = notificationProjects;
+		try {
+			notificationProjects = {
+				...previous,
+				[otherProjectId]: {
+					...previous[otherProjectId]!,
+					cards: {
+						...previous[otherProjectId]!.cards,
+						task: { ...previous[otherProjectId]!.cards!.task!, baseRef: "main" },
+					},
+				},
+			};
+			render();
+			const row = findButton(container, "Answer question").closest("li")!;
+			expect(row.querySelector(".kb-card-meta[title='from main'] .lucide-git-branch")).not.toBeNull();
+			expect(row.querySelector(".kb-card-meta[title='main']")).toBeNull();
+		} finally {
+			notificationProjects = previous;
+		}
+	});
 
 	it("uses each project’s saved card tint without loading the other project’s board", () => {
 		fixture.board = { columns: [{ id: "review", title: "Review", cards: [{ ...card, colorIndex: 48 }] }] };
@@ -517,9 +826,7 @@ describe("AllTasksPanel", () => {
 		render();
 		const task = findButton(container, "Failed remote task");
 		const restart = task.closest("li")?.querySelector<HTMLButtonElement>('button[aria-label="Restart"]');
-		expect(restart?.closest("[data-task-card-indicators]")?.parentElement?.classList.contains("row-start-2")).toBe(
-			true,
-		);
+		expect(restart?.closest(".kb-compact-task-tray")).not.toBeNull();
 		expect(task.contains(restart ?? null)).toBe(false);
 		act(() => restart?.click());
 		expect(onOpenEntry).not.toHaveBeenCalled();
@@ -560,13 +867,20 @@ describe("AllTasksPanel", () => {
 			setCardListDisplay("showAgent", true);
 		});
 		expect(local.textContent).not.toContain("3 files");
-		expect(local.textContent).toContain("Codex");
-		expect(remote.textContent).toContain("Pi");
+		expect(local.textContent).not.toContain("Codex");
+		expect(remote.textContent).not.toContain("Pi");
 		const marker = local.closest("li")?.querySelector(dirtyDot);
+		const stack = marker?.closest("[data-task-card-status-stack]");
+		expect(stack?.firstElementChild?.getAttribute("data-task-card-indicator")).toBe("status");
+		expect(stack?.lastElementChild?.contains(marker ?? null)).toBe(true);
+		expect(remote.closest("li")?.querySelector(dirtyDot)).toBeNull();
 		expect(marker?.getAttribute("aria-description")).toBe("3 uncommitted changes");
 		expect(marker?.querySelector(".lucide-file-diff")).not.toBeNull();
 		expect(marker?.getAttribute("tabindex")).toBe("0");
 		expect(local.contains(marker ?? null)).toBe(false);
+		act(() => setCardListDisplay("sidebarCardStyle", "inset-pair"));
+		expect(marker?.closest('[data-sidebar-card-style="inset-pair"]')).not.toBeNull();
+		expect(remote.closest('[data-sidebar-card-style="inset-pair"]')).not.toBeNull();
 	});
 
 	it("routes Create task in the current project and disables opening unavailable projects", () => {
@@ -576,6 +890,9 @@ describe("AllTasksPanel", () => {
 		const unavailable = findButton(container, "Offline task");
 		expect(unavailable.matches(":disabled")).toBe(true);
 		expect(unavailable.textContent).toContain("Folder unavailable");
+		expect(unavailable.closest("[data-sidebar-card-actions]")).toBeNull();
+		expect(unavailable.closest("li")?.querySelector(".kb-compact-task-tray")).toBeNull();
+		expect(unavailable.getAttribute("aria-describedby")).not.toBeNull();
 		act(() => unavailable.click());
 		expect(onOpenEntry).not.toHaveBeenCalled();
 		render(false);

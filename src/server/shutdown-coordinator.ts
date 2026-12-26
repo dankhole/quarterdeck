@@ -23,7 +23,7 @@ export interface RuntimeShutdownCoordinatorDependencies {
 	};
 	warn: (message: string) => void;
 	closeRuntimeServer: () => Promise<void>;
-	/** Non-signaling terminal fence/drain; always awaited, including failed preparation. */
+	/** Fence/drain automatic writers before final projection, even after failed preparation. */
 	stopPersistenceForShutdown?: () => Promise<void>;
 	/** A prior attempt finalized persistence; retries must not reopen durable writers. */
 	persistenceAlreadyStopped?: boolean;
@@ -38,8 +38,6 @@ export interface RuntimeShutdownCoordinatorDependencies {
 	/** State writers must also enforce this fence at their own mutation boundary. */
 	persistenceAllowed?: () => boolean;
 	skipSessionCleanup?: boolean;
-	/** @deprecated Shutdown never scans unrelated host processes. */
-	skipOrphanProcessCleanup?: boolean;
 	cleanupTimeoutMs?: number;
 }
 
@@ -349,9 +347,22 @@ export async function shutdownRuntimeServer(
 		}
 	})();
 	const cleanup = (async () => {
-		await ownedProcesses;
-		if (deps.skipSessionCleanup) stopSessions();
-		await Promise.all(quiescence);
+		try {
+			await ownedProcesses;
+			if (deps.skipSessionCleanup) stopSessions();
+			await Promise.all(quiescence);
+		} finally {
+			// A previously admitted automatic writer must not overwrite the final
+			// interrupted-session projection. Drain it before even reading that
+			// projection, including when the process owner could not finish.
+			if (!deps.persistenceAlreadyStopped) {
+				try {
+					await deps.stopPersistenceForShutdown?.();
+				} catch (error) {
+					recordFailure("persistence_failed", `Runtime persistence shutdown failed. ${String(error)}`);
+				}
+			}
+		}
 		if (deps.skipSessionCleanup) {
 			reasons.add("session_cleanup_skipped");
 			return;
@@ -362,19 +373,11 @@ export async function shutdownRuntimeServer(
 	})().catch((error) => {
 		recordFailure("persistence_failed", `Runtime shutdown cleanup failed. ${String(error)}`);
 	});
-	const persistenceStop = (async () => {
-		await cleanup;
-		try {
-			await deps.stopPersistenceForShutdown?.();
-		} catch (error) {
-			recordFailure("persistence_failed", `Runtime persistence shutdown failed. ${String(error)}`);
-		}
-	})();
 	// Preparation fences ingress synchronously. A deadline reports incomplete
 	// while cleanup continues; it must never trigger owner signals before the
 	// admitted producer drain and exact process snapshot have completed.
 	const close = (async () => {
-		await persistenceStop;
+		await cleanup;
 		// Owner disposal may signal roots. Never race it against unconfirmed
 		// descendants or discard the live owners needed by a later retry.
 		if (reasons.has("processes_unconfirmed")) return;
@@ -385,7 +388,7 @@ export async function shutdownRuntimeServer(
 		}
 	})();
 	const completion = (async () => {
-		await Promise.allSettled([cleanup, ownedProcesses, persistenceStop, close]);
+		await Promise.allSettled([cleanup, ownedProcesses, close]);
 		checkOwnership();
 		if (deadlineTimer !== undefined) clearTimeout(deadlineTimer);
 		return shutdownOutcome(reasons);

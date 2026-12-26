@@ -51,8 +51,6 @@ interface HookSnapshot {
 	editingTaskId: string | null;
 	editTaskPrompt: string;
 	handleOpenCreateTask: () => void;
-	handleCreateTask: (options?: { keepDialogOpen?: boolean }) => string | null;
-	handleCreateTasks: (prompts: string[], options?: { keepDialogOpen?: boolean }) => string[];
 	setNewTaskPrompt: (value: string) => void;
 	setNewTaskImages: (value: TaskImage[]) => void;
 	setNewTaskAgentId: (value: "claude" | "codex" | "pi") => void;
@@ -103,7 +101,6 @@ function HookHarness({
 	const [, setSelectedTaskId] = useState<string | null>(null);
 	const editor = useTaskEditor({
 		board,
-		setBoard,
 		currentProjectId,
 		createTaskBranchOptions: branchOptions,
 		defaultTaskBranchRef,
@@ -146,8 +143,6 @@ function HookHarness({
 			editingTaskId: editor.editingTaskId,
 			editTaskPrompt: editor.editTaskPrompt,
 			handleOpenCreateTask: editor.handleOpenCreateTask,
-			handleCreateTask: editor.handleCreateTask,
-			handleCreateTasks: editor.handleCreateTasks,
 			setNewTaskPrompt: editor.setNewTaskPrompt,
 			setNewTaskImages: editor.setNewTaskImages,
 			setNewTaskAgentId: editor.setNewTaskAgentId,
@@ -161,8 +156,6 @@ function HookHarness({
 		});
 	}, [
 		board,
-		editor.handleCreateTask,
-		editor.handleCreateTasks,
 		editor.handleOpenCreateTask,
 		editor.editTaskPrompt,
 		editor.editingTaskId,
@@ -193,6 +186,15 @@ function HookHarness({
 	]);
 
 	return null;
+}
+
+async function prepareTask(snapshot: HookSnapshot, keepDialogOpen = false): Promise<BoardCard> {
+	const result: { prepared?: PreparedTaskCreation | null } = {};
+	await act(async () => {
+		result.prepared = snapshot.prepareCreateTaskForLifecycle({ keepDialogOpen });
+	});
+	if (!result.prepared) throw new Error("Expected a task ready to start");
+	return result.prepared.task;
 }
 
 describe("useTaskEditor", () => {
@@ -276,63 +278,38 @@ describe("useTaskEditor", () => {
 		expect(requireSnapshot(snapshot).newTaskUseWorktree).toBe(false);
 	});
 
-	it.each(["single", "bulk", "lifecycle"] as const)(
-		"uses draft overrides for %s creation and resets to the latest default",
-		async (mode) => {
-			let snapshot: HookSnapshot | null = null;
-			const render = async (defaultUseWorktree: boolean) =>
-				act(async () =>
-					root.render(
-						<HookHarness
-							initialBoard={createBoard()}
-							defaultUseWorktree={defaultUseWorktree}
-							onSnapshot={(next) => {
-								snapshot = next;
-							}}
-						/>,
-					),
-				);
-			await render(false);
-			await act(async () => requireSnapshot(snapshot).handleOpenCreateTask());
-			const submit = async (keepDialogOpen: boolean) => {
-				await act(async () => requireSnapshot(snapshot).setNewTaskPrompt("New task"));
-				let tasks: BoardCard[] = [];
-				let createdTaskIds: Array<string | null> = [];
-				await act(async () => {
-					const editor = requireSnapshot(snapshot);
-					if (mode === "lifecycle") {
-						const prepared = editor.prepareCreateTaskForLifecycle({ keepDialogOpen });
-						tasks = prepared ? [prepared.task] : [];
-					} else {
-						createdTaskIds =
-							mode === "single"
-								? [editor.handleCreateTask({ keepDialogOpen })]
-								: editor.handleCreateTasks(["One", "Two"], { keepDialogOpen });
-					}
-				});
-				if (mode !== "lifecycle") {
-					const createdIds = new Set(createdTaskIds);
-					tasks = requireSnapshot(snapshot)
-						.board.columns.flatMap((column) => column.cards)
-						.filter((task) => createdIds.has(task.id));
-				}
-				expect(tasks).toHaveLength(mode === "bulk" ? 2 : 1);
-				return tasks;
-			};
-			// An untouched draft submits the false project default through every creation path.
-			expect((await submit(true)).every((task) => task.useWorktree === false)).toBe(true);
-			expect(requireSnapshot(snapshot).isInlineTaskCreateOpen).toBe(true);
-			expect(requireSnapshot(snapshot).newTaskUseWorktree).toBe(false);
-			await act(async () => requireSnapshot(snapshot).setNewTaskUseWorktree(true));
-			expect((await submit(true)).every((task) => task.useWorktree === true)).toBe(true);
-			expect(requireSnapshot(snapshot).newTaskUseWorktree).toBe(false);
-			await render(true);
-			// Config changes do not replace the current draft, but seed the next one after submission.
-			expect((await submit(false)).every((task) => task.useWorktree === false)).toBe(true);
-			expect(requireSnapshot(snapshot).isInlineTaskCreateOpen).toBe(false);
-			expect(requireSnapshot(snapshot).newTaskUseWorktree).toBe(true);
-		},
-	);
+	it("uses draft overrides when preparing a task and resets to the latest default", async () => {
+		let snapshot: HookSnapshot | null = null;
+		const render = async (defaultUseWorktree: boolean) =>
+			act(async () =>
+				root.render(
+					<HookHarness
+						initialBoard={createBoard()}
+						defaultUseWorktree={defaultUseWorktree}
+						onSnapshot={(next) => {
+							snapshot = next;
+						}}
+					/>,
+				),
+			);
+		await render(false);
+		await act(async () => requireSnapshot(snapshot).handleOpenCreateTask());
+		const submit = async (keepDialogOpen: boolean) => {
+			await act(async () => requireSnapshot(snapshot).setNewTaskPrompt("New task"));
+			return prepareTask(requireSnapshot(snapshot), keepDialogOpen);
+		};
+		expect((await submit(true)).useWorktree).toBe(false);
+		expect(requireSnapshot(snapshot).isInlineTaskCreateOpen).toBe(true);
+		expect(requireSnapshot(snapshot).newTaskUseWorktree).toBe(false);
+		await act(async () => requireSnapshot(snapshot).setNewTaskUseWorktree(true));
+		expect((await submit(true)).useWorktree).toBe(true);
+		expect(requireSnapshot(snapshot).newTaskUseWorktree).toBe(false);
+		await render(true);
+		// Config changes do not replace the current draft, but seed the next one after submission.
+		expect((await submit(false)).useWorktree).toBe(false);
+		expect(requireSnapshot(snapshot).isInlineTaskCreateOpen).toBe(false);
+		expect(requireSnapshot(snapshot).newTaskUseWorktree).toBe(true);
+	});
 
 	it("seeds the new project's default on workflow reset without changing existing tasks", async () => {
 		let snapshot: HookSnapshot | null = null;
@@ -393,8 +370,7 @@ describe("useTaskEditor", () => {
 				requireSnapshot(snapshot).setNewTaskPrompt("Folder task");
 			});
 			expect(requireSnapshot(snapshot).newTaskUseWorktree).toBe(false);
-			await act(async () => requireSnapshot(snapshot).handleCreateTask({ keepDialogOpen: true }));
-			expect(requireSnapshot(snapshot).board.columns[0]?.cards[0]?.useWorktree).toBe(false);
+			expect((await prepareTask(requireSnapshot(snapshot), true)).useWorktree).toBe(false);
 			expect(requireSnapshot(snapshot).newTaskUseWorktree).toBe(false);
 		},
 	);
@@ -447,8 +423,7 @@ describe("useTaskEditor", () => {
 		await act(async () => requireSnapshot(latestSnapshot).handleOpenCreateTask());
 		expect(requireSnapshot(latestSnapshot).newTaskCodexOptions).toBeUndefined();
 		await act(async () => requireSnapshot(latestSnapshot).setNewTaskPrompt("Use configured settings"));
-		await act(async () => requireSnapshot(latestSnapshot).handleCreateTask({ keepDialogOpen: true }));
-		expect(requireSnapshot(latestSnapshot).board.columns[0]?.cards[0]?.codexOptions).toBeUndefined();
+		expect((await prepareTask(requireSnapshot(latestSnapshot), true)).codexOptions).toBeUndefined();
 		await act(async () =>
 			requireSnapshot(latestSnapshot).setNewTaskCodexOptions({ model: "test-model", reasoningEffort: "high" }),
 		);
@@ -456,14 +431,12 @@ describe("useTaskEditor", () => {
 			requireSnapshot(latestSnapshot).setNewTaskCodexOptions(undefined);
 			requireSnapshot(latestSnapshot).setNewTaskPrompt("Overrides disabled");
 		});
-		await act(async () => requireSnapshot(latestSnapshot).handleCreateTask({ keepDialogOpen: true }));
-		expect(requireSnapshot(latestSnapshot).board.columns[0]?.cards[0]?.codexOptions).toBeUndefined();
+		expect((await prepareTask(requireSnapshot(latestSnapshot), true)).codexOptions).toBeUndefined();
 		await act(async () => {
 			requireSnapshot(latestSnapshot).setNewTaskCodexOptions({ model: "test-model" });
 			requireSnapshot(latestSnapshot).setNewTaskPrompt("Use explicit override");
 		});
-		await act(async () => requireSnapshot(latestSnapshot).handleCreateTask());
-		expect(requireSnapshot(latestSnapshot).board.columns[0]?.cards[0]?.codexOptions).toEqual({ model: "test-model" });
+		expect((await prepareTask(requireSnapshot(latestSnapshot))).codexOptions).toEqual({ model: "test-model" });
 		await act(async () => requireSnapshot(latestSnapshot).handleOpenCreateTask());
 		expect(requireSnapshot(latestSnapshot).newTaskCodexOptions).toBeUndefined();
 	});
@@ -484,8 +457,7 @@ describe("useTaskEditor", () => {
 		await act(async () => requireSnapshot(latestSnapshot).handleOpenCreateTask());
 		expect(requireSnapshot(latestSnapshot).newTaskPiOptions).toBeUndefined();
 		await act(async () => requireSnapshot(latestSnapshot).setNewTaskPrompt("Use configured settings"));
-		await act(async () => requireSnapshot(latestSnapshot).handleCreateTask({ keepDialogOpen: true }));
-		expect(requireSnapshot(latestSnapshot).board.columns[0]?.cards[0]?.piOptions).toBeUndefined();
+		expect((await prepareTask(requireSnapshot(latestSnapshot), true)).piOptions).toBeUndefined();
 		await act(async () =>
 			requireSnapshot(latestSnapshot).setNewTaskPiOptions({ model: { provider: "alpha", id: "test-model" } }),
 		);
@@ -493,30 +465,16 @@ describe("useTaskEditor", () => {
 			requireSnapshot(latestSnapshot).setNewTaskPiOptions(undefined);
 			requireSnapshot(latestSnapshot).setNewTaskPrompt("Overrides disabled");
 		});
-		await act(async () => requireSnapshot(latestSnapshot).handleCreateTask({ keepDialogOpen: true }));
-		expect(requireSnapshot(latestSnapshot).board.columns[0]?.cards[0]?.piOptions).toBeUndefined();
+		expect((await prepareTask(requireSnapshot(latestSnapshot), true)).piOptions).toBeUndefined();
 		await act(async () => {
 			requireSnapshot(latestSnapshot).setNewTaskPiOptions({ model: { provider: "alpha", id: "test-model" } });
 			requireSnapshot(latestSnapshot).setNewTaskPrompt("Use explicit override");
 		});
-		await act(async () => requireSnapshot(latestSnapshot).handleCreateTask());
-		expect(requireSnapshot(latestSnapshot).board.columns[0]?.cards[0]?.piOptions).toEqual({
+		expect((await prepareTask(requireSnapshot(latestSnapshot))).piOptions).toEqual({
 			model: { provider: "alpha", id: "test-model" },
 		});
 		await act(async () => requireSnapshot(latestSnapshot).handleOpenCreateTask());
 		expect(requireSnapshot(latestSnapshot).newTaskPiOptions).toBeUndefined();
-		await act(async () =>
-			requireSnapshot(latestSnapshot).setNewTaskPiOptions({ model: { provider: "beta", id: "other" } }),
-		);
-		await act(async () =>
-			requireSnapshot(latestSnapshot).handleCreateTasks(["First Pi", "Second Pi"], { keepDialogOpen: true }),
-		);
-		expect(
-			requireSnapshot(latestSnapshot)
-				.board.columns[0]?.cards.slice(0, 2)
-				.map((task) => task.piOptions),
-		).toEqual([{ model: { provider: "beta", id: "other" } }, { model: { provider: "beta", id: "other" } }]);
-		expect(requireSnapshot(latestSnapshot).newTaskPiOptions).toEqual({ model: { provider: "beta", id: "other" } });
 	});
 
 	it("opens the saved prompt editor even when a Review task already has a workspace", async () => {
@@ -705,17 +663,13 @@ describe("useTaskEditor", () => {
 		expect(requireSnapshot(latestSnapshot).newTaskPrompt).toBe("Create another task");
 		expect(requireSnapshot(latestSnapshot).newTaskBranchRef).toBe("main");
 
-		let createdTaskId: string | null = null;
-		await act(async () => {
-			createdTaskId = requireSnapshot(latestSnapshot).handleCreateTask({ keepDialogOpen: true });
-		});
-
+		const prepared = await prepareTask(requireSnapshot(latestSnapshot), true);
 		const snapshot = requireSnapshot(latestSnapshot);
-		expect(createdTaskId).toBeTruthy();
+		expect(prepared.prompt).toBe("Create another task");
 		expect(snapshot.isInlineTaskCreateOpen).toBe(true);
 		expect(snapshot.newTaskPrompt).toBe("");
 		expect(snapshot.newTaskBranchRef).toBe("main");
-		expect(snapshot.board.columns[0]?.cards.some((card) => card.prompt === "Create another task")).toBe(true);
+		expect(snapshot.board.columns.flatMap(({ cards }) => cards)).toEqual([]);
 	});
 
 	it("resets the create dialog base ref back to the default instead of remembering the last used branch", async () => {
@@ -746,12 +700,10 @@ describe("useTaskEditor", () => {
 			requireSnapshot(latestSnapshot).setNewTaskBranchRef("develop");
 		});
 
-		await act(async () => {
-			requireSnapshot(latestSnapshot).handleCreateTask({ keepDialogOpen: true });
-		});
+		const prepared = await prepareTask(requireSnapshot(latestSnapshot), true);
 
 		const snapshot = requireSnapshot(latestSnapshot);
-		expect(snapshot.board.columns[0]?.cards[0]?.baseRef).toBe("develop");
+		expect(prepared.baseRef).toBe("develop");
 		expect(snapshot.newTaskBranchRef).toBe("main");
 	});
 
@@ -780,14 +732,12 @@ describe("useTaskEditor", () => {
 			requireSnapshot(latestSnapshot).setNewTaskAgentId("codex");
 		});
 
-		await act(async () => {
-			requireSnapshot(latestSnapshot).handleCreateTask({ keepDialogOpen: true });
-		});
+		const prepared = await prepareTask(requireSnapshot(latestSnapshot), true);
 
 		const snapshot = requireSnapshot(latestSnapshot);
-		expect(snapshot.board.columns[0]?.cards[0]?.agentId).toBe("codex");
+		expect(prepared.agentId).toBe("codex");
 		expect(snapshot.newTaskAgentId).toBe("codex");
-		expect(snapshot.board.columns[0]?.cards[0]?.codexOptions).toEqual({
+		expect(prepared.codexOptions).toEqual({
 			model: "test-model",
 			reasoningEffort: "high",
 		});
@@ -831,12 +781,10 @@ describe("useTaskEditor", () => {
 				requireSnapshot(latestSnapshot).setNewTaskAgentId("codex");
 			});
 
-			await act(async () => {
-				requireSnapshot(latestSnapshot).handleCreateTask({ keepDialogOpen: true });
-			});
+			const prepared = await prepareTask(requireSnapshot(latestSnapshot), true);
 
 			const snapshot = requireSnapshot(latestSnapshot);
-			expect(snapshot.board.columns[0]?.cards[0]?.agentId).toBe("codex");
+			expect(prepared.agentId).toBe("codex");
 			expect(snapshot.newTaskAgentId).toBe("codex");
 			expect(unavailableLocalStorage.setItem).toHaveBeenCalledWith(LocalStorageKey.TaskCreateLastAgentId, "codex");
 			expect(unavailableLocalStorage.getItem(LocalStorageKey.TaskCreateLastAgentId)).toBeNull();
@@ -966,8 +914,7 @@ describe("useTaskEditor", () => {
 			expect(await snapshot.handleSaveEditedTask()).toBeNull();
 			await snapshot.handleSaveAndStartEditedTask();
 			snapshot.handleOpenCreateTask();
-			expect(snapshot.handleCreateTask()).toBeNull();
-			expect(snapshot.handleCreateTasks(["Another task"])).toEqual([]);
+			expect(snapshot.prepareCreateTaskForLifecycle()).toBeNull();
 		});
 		expect(requireSnapshot(latestSnapshot).board).toEqual(initialBoard);
 		expect(requireSnapshot(latestSnapshot).isInlineTaskCreateOpen).toBe(false);
@@ -977,10 +924,9 @@ describe("useTaskEditor", () => {
 		expect(requireSnapshot(latestSnapshot).editTaskPrompt).toBe("Unsaved revised prompt");
 	});
 
-	it("copies attached images to each split task and clears the draft images", async () => {
+	it("includes attached images in the launch draft and clears the editor", async () => {
 		let latestSnapshot: HookSnapshot | null = null;
-
-		await act(async () => {
+		await act(async () =>
 			root.render(
 				<HookHarness
 					initialBoard={createBoard()}
@@ -988,47 +934,16 @@ describe("useTaskEditor", () => {
 						latestSnapshot = snapshot;
 					}}
 				/>,
-			);
-		});
-
+			),
+		);
+		await act(async () => requireSnapshot(latestSnapshot).handleOpenCreateTask());
+		const image = { id: "img-1", data: "abc123", mimeType: "image/png" } as const;
 		await act(async () => {
-			requireSnapshot(latestSnapshot).handleOpenCreateTask();
+			requireSnapshot(latestSnapshot).setNewTaskPrompt("Inspect this image");
+			requireSnapshot(latestSnapshot).setNewTaskImages([image]);
 		});
-
-		await act(async () => {
-			latestSnapshot?.setNewTaskImages([
-				{
-					id: "img-1",
-					data: "abc123",
-					mimeType: "image/png",
-				},
-			]);
-		});
-
-		let createdTaskIds: string[] = [];
-		await act(async () => {
-			createdTaskIds = latestSnapshot?.handleCreateTasks(["First task", "Second task"]) ?? [];
-		});
-
-		expect(createdTaskIds).toHaveLength(2);
-		const savedCards = requireSnapshot(latestSnapshot).board.columns[0]?.cards ?? [];
-		expect(savedCards).toHaveLength(2);
-		expect(savedCards.map((card) => card.images)).toEqual([
-			[
-				{
-					id: "img-1",
-					data: "abc123",
-					mimeType: "image/png",
-				},
-			],
-			[
-				{
-					id: "img-1",
-					data: "abc123",
-					mimeType: "image/png",
-				},
-			],
-		]);
+		const prepared = await prepareTask(requireSnapshot(latestSnapshot));
+		expect(prepared.images).toEqual([image]);
 		expect(requireSnapshot(latestSnapshot).newTaskImages).toEqual([]);
 	});
 });

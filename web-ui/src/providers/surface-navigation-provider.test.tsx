@@ -35,7 +35,7 @@ function createProjectNavigationContextValue(
 	return {
 		hasNoProjects: false,
 		isProjectSwitching: false,
-		projectSwitchCount: 0,
+		projectSwitch: null,
 		...overrides,
 	} as unknown as ProjectNavigationContextValue;
 }
@@ -121,6 +121,7 @@ describe("SurfaceNavigationProvider", () => {
 		taskNavigation.setPending({
 			target: { projectId: "second", taskId: "task" },
 			source: "all-tasks",
+			sidebar: "all_tasks",
 		});
 		act(() => latestValue.toggleSidebar("projects"));
 		expect(taskNavigation.getPending()).toBeNull();
@@ -140,22 +141,36 @@ describe("SurfaceNavigationProvider", () => {
 		expect(latestValue.mainView).toBe("git");
 	});
 
-	it("keeps Activity open across a project switch started by one of its cards", () => {
-		renderProvider({ project: { currentProjectId: "first" } });
-		act(() => taskNavigation.setPending({ target: { projectId: "second", taskId: "one" }, source: "all-tasks" }));
+	it("defers the Terminal fallback across task selection loss while loading a task destination", () => {
+		renderProvider({ project: { currentProjectId: "first" }, board: { selectedTaskId: "source" } });
+		const pending = {
+			target: { projectId: "second", taskId: "one" },
+			source: "all-tasks",
+			sidebar: "all_tasks",
+		} as const;
+		const projectSwitch = { projectId: "second", kind: "task-destination" } as const;
 		renderProvider({
 			project: {
-				currentProjectId: "first",
+				currentProjectId: "second",
 				navigationCurrentProjectId: "second",
-				isProjectSwitching: true,
-				projectSwitchCount: 1,
+				projectSwitch,
 			},
+			board: { pendingTaskDestination: pending },
 		});
+		expect(latestValue.mainView).toBe("terminal");
 		expect(latestValue.sidebar).toBe("all_tasks");
-		act(() => latestValue.setMainView("terminal"));
+		expect(latestValue.isTaskDestinationPending).toBe(true);
+		act(() =>
+			latestValue.commitTaskDestination({
+				projectId: "second",
+				taskId: "one",
+				taskCreatedAt: 1,
+				sidebar: "all_tasks",
+			}),
+		);
 		renderProvider({
-			project: { currentProjectId: "second", projectSwitchCount: 1 },
-			board: { selectedTaskId: "one" },
+			project: { currentProjectId: "second", projectSwitch },
+			board: { selectedTaskId: "one", pendingTaskDestination: null },
 		});
 		expect(latestValue.mainView).toBe("terminal");
 		expect(latestValue.sidebar).toBe("all_tasks");
@@ -174,14 +189,14 @@ describe("SurfaceNavigationProvider", () => {
 		expect(window.localStorage.getItem(LocalStorageKey.DetailLastSidebarTab)).toBe("task_column");
 	});
 
-	it("returns to Projects on a project switch not initiated by Activity", () => {
+	it("returns to Projects on a workspace switch", () => {
 		renderProvider({ project: { currentProjectId: "first" } });
 		renderProvider({
 			project: {
 				currentProjectId: "first",
 				navigationCurrentProjectId: "second",
 				isProjectSwitching: true,
-				projectSwitchCount: 1,
+				projectSwitch: { kind: "workspace", projectId: "second" },
 			},
 		});
 		expect(latestValue.mainView).toBe("board");
