@@ -17,7 +17,6 @@ vi.mock("../../../src/title/title-generator.js", () => ({
 
 vi.mock("../../../src/workdir/task-worktree.js", () => ({
 	archiveTaskWorktreeForTrash: vi.fn(),
-	deleteTaskWorktree: vi.fn(),
 	ensureTaskWorktreeIfDoesntExist: vi.fn(),
 	getTaskRepositoryInfo: vi.fn(),
 }));

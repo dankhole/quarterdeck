@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import type { TaskDestinationSidebar } from "@/hooks/app/task-navigation";
+import type { ProjectSwitch } from "@/hooks/project/use-project-navigation";
 import { usePreferenceStorageEffect } from "@/hooks/settings/use-preference-storage-effect";
 import { useNarrowWorkViewport } from "@/hooks/work/use-narrow-work-layout";
 
@@ -45,16 +47,17 @@ function persistTasksSidebarForCompatibility(): void {
 
 export function useCardDetailLayout({
 	selectedTaskId,
-	projectSwitchCount,
-	isAllTasksSwitchPending,
+	projectSwitch,
+	isTaskDestinationPending,
 }: {
 	selectedTaskId: string | null;
-	projectSwitchCount: number;
-	isAllTasksSwitchPending: () => boolean;
+	projectSwitch: ProjectSwitch | null;
+	isTaskDestinationPending: boolean;
 }): {
 	mainView: MainViewId;
 	sidebar: SidebarId | null;
 	setMainView: SetMainView;
+	showTaskDestination: (sidebar: TaskDestinationSidebar) => void;
 	toggleSidebar: (id: SidebarId) => void;
 	visualMainView: MainViewId;
 	visualSidebar: SidebarId | null;
@@ -138,6 +141,18 @@ export function useCardDetailLayout({
 		[setMainViewPersist, setSidebarPersist, showProjectSidebar, showTasks],
 	);
 
+	const showTaskDestination = useCallback(
+		(destinationSidebar: TaskDestinationSidebar) => {
+			setMainViewPersist("terminal");
+			if (destinationSidebar === "task_column") showTasks();
+			else {
+				sidebarBeforeAutoCollapseRef.current = null;
+				if (sidebarRef.current !== "all_tasks") setSidebarPersist("all_tasks");
+			}
+		},
+		[setMainViewPersist, setSidebarPersist, showTasks],
+	);
+
 	/**
 	 * Toggle sidebar. Clicking the active sidebar tab collapses it (null).
 	 * Clicking a different tab switches to it.
@@ -172,7 +187,8 @@ export function useCardDetailLayout({
 	const mainViewRef = useRef(mainView);
 	mainViewRef.current = mainView;
 	const isInitialMountRef = useRef(true);
-	useEffect(() => {
+	useLayoutEffect(() => {
+		if (isTaskDestinationPending) return;
 		if (isInitialMountRef.current) {
 			isInitialMountRef.current = false;
 			if (selectedTaskId && mainViewRef.current === "board") setMainViewPersist("terminal");
@@ -196,24 +212,22 @@ export function useCardDetailLayout({
 				setSidebarPersist("projects");
 			}
 		}
-	}, [selectedTaskId, setMainViewPersist, setSidebarPersist, showProjectSidebar, showTasks]);
+	}, [isTaskDestinationPending, selectedTaskId, setMainViewPersist, setSidebarPersist, showProjectSidebar, showTasks]);
 
-	// Only a switch initiated by an Activity row keeps the Activity panel mounted.
-	const previousSwitch = useRef(projectSwitchCount);
-	useEffect(() => {
-		if (previousSwitch.current === projectSwitchCount) return;
-		previousSwitch.current = projectSwitchCount;
+	// Loading the project for a task destination is not workspace navigation.
+	// That action sets the main view and sidebar only when the task resolves.
+	useLayoutEffect(() => {
+		if (projectSwitch?.kind !== "workspace") return;
 		sidebarBeforeAutoCollapseRef.current = null;
 		if (mainViewRef.current === "work") {
-			// Work project selection (e.g. Start task) must not reopen the narrow panel.
-			if (isAllTasksSwitchPending()) return;
+			// Work's project picker keeps Work visible, including on narrow windows.
 			setSidebarState("projects");
 			setNarrowWorkSidebar(null);
 			return;
 		}
 		setMainViewPersist("board");
-		if (!isAllTasksSwitchPending() || sidebarRef.current !== "all_tasks") setSidebarPersist("projects");
-	}, [projectSwitchCount, isAllTasksSwitchPending, setMainViewPersist, setSidebarPersist]);
+		setSidebarPersist("projects");
+	}, [projectSwitch, setMainViewPersist, setSidebarPersist]);
 
 	const setSidePanelRatio = useCallback((ratio: number) => {
 		setSidePanelRatioState(persistResizePreference(SIDE_PANEL_RATIO_PREFERENCE, ratio));
@@ -227,6 +241,7 @@ export function useCardDetailLayout({
 		mainView,
 		sidebar: visibleSidebar,
 		setMainView,
+		showTaskDestination,
 		toggleSidebar,
 		visualMainView,
 		visualSidebar,

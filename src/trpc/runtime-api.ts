@@ -101,6 +101,10 @@ class RuntimeApiImpl implements RuntimeApi {
 
 	// ── Config ────────────────────────────────────────────────────────────
 
+	peekCodexModels(projectScope: RuntimeTrpcProjectScope) {
+		return this.codexModelCatalog.peek(projectScope.projectPath);
+	}
+
 	async codexModels(projectScope: RuntimeTrpcProjectScope | null) {
 		return this.codexModelCatalog.get(async () => {
 			const config = projectScope

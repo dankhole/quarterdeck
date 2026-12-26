@@ -97,7 +97,6 @@ const mocks = vi.hoisted(() => {
 vi.mock("../../../src/config", () => ({
 	loadGlobalRuntimeConfig: vi.fn(),
 	loadRuntimeConfig: vi.fn(),
-	migrateLegacyProjectConfig: vi.fn(),
 	setAgentAvailabilityDiagnosticSink: vi.fn(),
 	waitForPendingAgentAvailabilityProbes: vi.fn(async () => undefined),
 }));
@@ -238,7 +237,7 @@ describe("runtime bootstrap entry points", () => {
 			persistenceAllowed: true,
 		});
 		expect(mocks.shutdownRuntimeServer).toHaveBeenCalledExactlyOnceWith(
-			expect.objectContaining({ skipSessionCleanup: true, skipOrphanProcessCleanup: true }),
+			expect.objectContaining({ skipSessionCleanup: true }),
 		);
 		expect(mocks.server.close).toHaveBeenCalledTimes(1);
 	});

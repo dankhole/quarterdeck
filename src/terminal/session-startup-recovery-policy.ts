@@ -157,6 +157,7 @@ export function deriveStartupRecoveryPolicy(summary: RuntimeTaskSessionSummary):
 		summary.reviewReason === "attention" &&
 		!indicator.needsInput &&
 		!hasRecoverableInteraction;
+	const hasExactConversation = Boolean(summary.resumeSessionId?.trim());
 	const required =
 		!hasUnprovenAttention &&
 		(summary.startupRecoveryRequired === true ||
@@ -164,7 +165,11 @@ export function deriveStartupRecoveryPolicy(summary: RuntimeTaskSessionSummary):
 			(summary.state === "awaiting_review" &&
 				((summary.reviewReason === "attention" && (indicator.needsInput || hasRecoverableInteraction)) ||
 					(summary.reviewReason === "hook" &&
-						(summary.pid !== null || indicator.needsInput || hasRecoverableInteraction)))));
+						(summary.pid !== null ||
+							hasExactConversation ||
+							indicator.needsInput ||
+							hasRecoverableInteraction)) ||
+					(summary.reviewReason === "interrupted" && summary.pid !== null && hasExactConversation))));
 	const fallbackReviewState: StartupRecoveryReviewState | null =
 		summary.state === "awaiting_review" && indicator.reviewReady
 			? {

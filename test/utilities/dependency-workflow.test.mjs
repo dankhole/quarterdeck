@@ -1,18 +1,22 @@
+import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+	assertDesktopLinkSupported,
 	assertLinkedRuntimeIsStopped,
 	bootstrapDependencies,
 	ensureDependencies,
 	inspectDependencyTrees,
 	linkCheckout,
 	normalizeCheckoutPathForComparison,
-	shouldLinkDesktop,
 } from "../../scripts/dependency-workflow.mjs";
+import { assertWindowsLinkAdmissionAvailable } from "../../scripts/windows-link-admission.mjs";
+import { formatWindowsAdmissionBlockers } from "../../desktop/scripts/windows-admission-blockers.mjs";
 
 describe("dependency workflow preflight", () => {
 	let checkoutRoot;
@@ -22,6 +26,7 @@ describe("dependency workflow preflight", () => {
 	});
 
 	afterEach(async () => {
+		vi.unstubAllEnvs();
 		await rm(checkoutRoot, { recursive: true, force: true });
 	});
 
@@ -128,34 +133,27 @@ describe("dependency workflow preflight", () => {
 		]);
 	});
 
-	it("rejects browser-only linking before building or changing a global link", async () => {
-		await installFixture("", {});
-		await installFixture("web-ui", {});
-		const calls = [];
-		await expect(linkCheckout(checkoutRoot, {
-			browser: true,
-			managedInstallation: { platform: "linux" },
-			runtime: { activeRuntimePids: [], linkedCheckout: null },
-			executeNpm: (args) => calls.push(args),
-			resolveGlobalPackageLocation: () => ({ packageSlot: join(checkoutRoot, "prefix/lib/node_modules/quarterdeck"), prefix: join(checkoutRoot, "prefix") }),
-		})).rejects.toThrow("Browser-only linking is no longer supported");
-		expect(calls).toEqual([]);
+	it.each(["--desktop", "--browser"])("rejects the retired link flag %s at the script entrypoint", (flag) => {
+		const script = fileURLToPath(new URL("../../scripts/dependency-workflow.mjs", import.meta.url));
+		const result = spawnSync(process.execPath, [script, "link", flag], {
+			encoding: "utf8",
+			timeout: 5_000,
+		});
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain("Usage: npm run bootstrap | npm run link [-- --rebuild]");
 	});
 
-	it("requires desktop support and ignores legacy installation preferences", () => {
-		const supported = { platform: "darwin", arch: "arm64", osRelease: "25.0.0", installMode: "" };
-		expect(shouldLinkDesktop(supported)).toBe(true);
-		expect(shouldLinkDesktop({ ...supported, desktop: true })).toBe(true);
-		expect(() => shouldLinkDesktop({ ...supported, browser: true })).toThrow("no longer supported");
-		expect(shouldLinkDesktop({ ...supported, installMode: "browser" })).toBe(true);
-		expect(() => shouldLinkDesktop({ ...supported, platform: "linux" })).toThrow("requires macOS");
-		expect(() => shouldLinkDesktop({ ...supported, osRelease: "21.0" })).toThrow("requires macOS");
+	it("requires a supported desktop host before linking", () => {
+		const supported = { platform: "darwin", arch: "arm64", osRelease: "25.0.0" };
+		expect(() => assertDesktopLinkSupported(supported)).not.toThrow();
+		expect(() => assertDesktopLinkSupported({ ...supported, platform: "linux" })).toThrow("requires macOS");
+		expect(() => assertDesktopLinkSupported({ ...supported, osRelease: "21.0" })).toThrow("requires macOS");
 	});
 
 	function desktopLinkOptions(calls, overrides = {}) {
 		const buildId = "11111111-1111-4111-8111-111111111111";
 		return {
-			desktop: true, platform: "darwin", arch: "arm64", osRelease: "25.0.0",
+			platform: "darwin", arch: "arm64", osRelease: "25.0.0",
 			managedInstallation: { platform: "darwin", userHome: join(checkoutRoot, "synthetic-home") },
 			runtime: { activeRuntimePids: [], linkedCheckout: null },
 			executeNpm: (args) => calls.push(args),
@@ -181,6 +179,143 @@ describe("dependency workflow preflight", () => {
 		await linkCheckout(checkoutRoot, desktopLinkOptions(calls, { resolveLinkedCheckout: () => { inspected += 1; return checkoutRoot; } }));
 		expect(calls).toEqual([["run", "desktop:build"], ["link", "--ignore-scripts"], ["install", "/synthetic/prefix/lib/node_modules/quarterdeck"]]);
 		expect(inspected).toBe(2);
+	});
+
+	async function reusableLinkFixture(calls) {
+		const git = (...args) => {
+			const result = spawnSync("git", args, { cwd: checkoutRoot, encoding: "utf8", windowsHide: true });
+			if (result.status !== 0) throw new Error(result.stderr);
+			return result.stdout.trim();
+		};
+		vi.stubEnv("NODE_ENV", undefined);
+		vi.stubEnv("npm_config_userconfig", join(checkoutRoot, ".cache", "user-npmrc"));
+		vi.stubEnv("npm_config_globalconfig", join(checkoutRoot, ".cache", "global-npmrc"));
+		git("init", "--quiet");
+		await writeFile(join(checkoutRoot, ".gitignore"), "node_modules\ndist\n/.cache/\n.env.local\n/docs/*.local.md\n");
+		for (const dir of ["", "web-ui", "desktop"]) await installFixture(dir, { zod: "4.6.2" });
+		git("add", ".");
+		git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--quiet", "-m", "Fixture");
+		const sourceSha = git("rev-parse", "HEAD");
+		const prefix = join(checkoutRoot, ".cache", "npm");
+		const packageSlot = join(prefix, "node_modules", "quarterdeck");
+		const options = desktopLinkOptions(calls);
+		const originalStatus = options.readDesktopStatus();
+		Object.assign(options, {
+			platform: "win32", arch: "x64", osRelease: "10.0.0",
+			checkWindowsLinkAdmission: vi.fn(),
+			resolveGlobalPackageLocation: () => ({ packageSlot, prefix }),
+			readBuildIdentity: () => ({ ...desktopLinkOptions([]).readBuildIdentity(), sourceSha, sourceDirty: Boolean(git("status", "--porcelain")) }),
+			readDesktopStatus: vi.fn(() => ({
+				...originalStatus,
+				installation: { ...originalStatus.installation, owner: { ...originalStatus.installation.owner, packageSlot, prefix } },
+			})),
+			buildDesktop: async () => {
+				calls.push(["build"]);
+				await mkdir(join(checkoutRoot, "dist"), { recursive: true });
+				await writeFile(join(checkoutRoot, "dist", "cli.js"), "built CLI");
+			},
+			executeNpm: async (args) => {
+				calls.push(args);
+				await mkdir(prefix, { recursive: true });
+				for (const name of ["quarterdeck", "quarterdeck.cmd", "quarterdeck.ps1"]) await writeFile(join(prefix, name), "npm shim");
+			},
+		});
+		await linkCheckout(checkoutRoot, options);
+		expect(calls).toHaveLength(3);
+		calls.length = 0;
+		options.readDesktopStatus.mockClear();
+		return options;
+	}
+
+	it("skips a verified unchanged link without bypassing admission or full app status", async () => {
+		const calls = [];
+		const options = await reusableLinkFixture(calls);
+		options.checkWindowsLinkAdmission.mockClear();
+		await linkCheckout(checkoutRoot, options);
+		expect(calls).toEqual([]);
+		expect(options.checkWindowsLinkAdmission).toHaveBeenCalledOnce();
+		expect(options.readDesktopStatus).toHaveBeenCalledOnce();
+	});
+
+	it("reuses the installed bytes of unchanged in-place tracked edits, not a new edit", async () => {
+		const calls = [];
+		const options = await reusableLinkFixture(calls);
+		const file = join(checkoutRoot, "web-ui/package.json");
+		const original = await readFile(file, "utf8");
+		await writeFile(file, `${original}\n`);
+		await linkCheckout(checkoutRoot, options);
+		expect(calls[0]).toEqual(["build"]);
+		calls.length = 0;
+		await linkCheckout(checkoutRoot, options);
+		expect(calls).toEqual([]);
+		await writeFile(file, `${original}\n\n`);
+		await linkCheckout(checkoutRoot, options);
+		expect(calls[0]).toEqual(["build"]);
+	});
+
+	it("reuses a verified pair alongside separate companion outputs and local notes", async () => {
+		const calls = [];
+		const options = await reusableLinkFixture(calls);
+		for (const path of ["hosted-companion/dist/index.html", "relay/node_modules/stub/index.js", "docs/fixture.local.md"]) {
+			const file = join(checkoutRoot, path);
+			await mkdir(dirname(file), { recursive: true });
+			await writeFile(file, "unrelated to the desktop build");
+		}
+		await linkCheckout(checkoutRoot, options);
+		expect(calls).toEqual([]);
+	});
+
+	it.each([
+		["changed tracked source", (root) => writeFile(join(root, "web-ui/package.json"), "changed")],
+		["untracked source", (root) => writeFile(join(root, "new-file.ts"), "changed")],
+		["an ignored build override", (root) => writeFile(join(root, ".env.local"), "VITE_OVERRIDE=1")],
+		["different built CLI bytes", (root) => writeFile(join(root, "dist/cli.js"), "changed")],
+		["a missing npm shim", (root) => rm(join(root, ".cache/npm/quarterdeck.cmd"))],
+		["missing locked dependencies", (root) => rm(join(root, "node_modules/zod"), { recursive: true })],
+		["an unreadable memo", (root) => writeFile(join(root, ".cache/linked-desktop.json"), "not JSON")],
+		["a changed npm configuration", (root) => writeFile(join(root, ".cache/user-npmrc"), "bin-links=false\n")],
+	])("rebuilds instead of reusing a link with %s", async (_label, invalidate) => {
+		const calls = [];
+		const options = await reusableLinkFixture(calls);
+		await invalidate(checkoutRoot);
+		await linkCheckout(checkoutRoot, options);
+		expect(calls[0]).toEqual(["build"]);
+	});
+
+	it("rebuilds if the desktop pair needs repair, even with matching inputs", async () => {
+		const calls = [];
+		const options = await reusableLinkFixture(calls);
+		options.readDesktopStatus.mockReturnValueOnce({ state: "incomplete", pending: true });
+		await linkCheckout(checkoutRoot, options);
+		expect(calls[0]).toEqual(["build"]);
+		expect(options.readDesktopStatus).toHaveBeenCalledTimes(2);
+	});
+
+	it("does not reuse a pair if source changes during installed app verification", async () => {
+		const calls = [];
+		const options = await reusableLinkFixture(calls);
+		const ready = options.readDesktopStatus.getMockImplementation();
+		options.readDesktopStatus.mockImplementationOnce(async () => {
+			await writeFile(join(checkoutRoot, "added-during-status.ts"), "changed");
+			return ready();
+		});
+		await linkCheckout(checkoutRoot, options);
+		expect(calls[0]).toEqual(["build"]);
+	});
+
+	it("does not reuse a default build when Vite receives an environment override", async () => {
+		const calls = [];
+		const options = await reusableLinkFixture(calls);
+		vi.stubEnv("VITE_QUARTERDECK_AGENT_LAB", "1");
+		await linkCheckout(checkoutRoot, options);
+		expect(calls[0]).toEqual(["build"]);
+	});
+
+	it("rebuilds on request even if the existing pair can be reused", async () => {
+		const calls = [];
+		const options = await reusableLinkFixture(calls);
+		await linkCheckout(checkoutRoot, { ...options, forceRebuild: true });
+		expect(calls[0]).toEqual(["build"]);
 	});
 
 	it("authorizes one paired desktop build and verifies status only after app installation", async () => {
@@ -289,6 +424,54 @@ describe("dependency workflow preflight", () => {
 		const calls = [];
 		await expect(linkCheckout(checkoutRoot, desktopLinkOptions(calls, { resolveLinkedCheckout: () => "/other/checkout" }))).rejects.toThrow("does not point to this checkout");
 		expect(calls).toEqual([["run", "desktop:build"], ["link", "--ignore-scripts"]]);
+	});
+
+	it.each([1, 2])("does not relink when Windows admission check %i refuses", async (refusedCheck) => {
+		const calls = [];
+		const checkWindowsLinkAdmission = vi.fn(() => {
+			if (checkWindowsLinkAdmission.mock.calls.length === refusedCheck) throw new Error("Windows desktop installation is not ready.");
+		});
+		await expect(linkCheckout(checkoutRoot, desktopLinkOptions(calls, {
+			platform: "win32", arch: "x64", osRelease: "10.0.0", checkWindowsLinkAdmission,
+		}))).rejects.toThrow("Windows desktop installation is not ready");
+		expect(checkWindowsLinkAdmission).toHaveBeenCalledTimes(refusedCheck);
+		expect(checkWindowsLinkAdmission).toHaveBeenCalledWith({ platform: "win32" });
+		expect(calls).toEqual(refusedCheck === 1 ? [] : [["run", "desktop:build"]]);
+	});
+
+	it("leaves fresh Windows installs to the candidate's admission helper", async () => {
+		const probe = vi.fn();
+		await assertWindowsLinkAdmissionAvailable({ platform: "win32", userHome: checkoutRoot, probe });
+		expect(probe).not.toHaveBeenCalled();
+	});
+
+	it.each([[0, null], [74, "Restart Windows"], [76, "Quit Quarterdeck"], [77, "managed commands to exit"], [null, "could not check admission"]])(
+		"handles installed native admission status %s without changing the installation",
+		async (status, message) => {
+			const bootstrap = join(checkoutRoot, "AppData", "Local", "Programs", "Quarterdeck", "Quarterdeck.exe");
+			await mkdir(dirname(bootstrap), { recursive: true });
+			await writeFile(bootstrap, "synthetic launcher");
+			const probe = vi.fn(() => ({ status }));
+			const result = assertWindowsLinkAdmissionAvailable({ platform: "win32", userHome: checkoutRoot, probe });
+			if (message) await expect(result).rejects.toThrow(message);
+			else await expect(result).resolves.toBeUndefined();
+			expect(probe).toHaveBeenCalledExactlyOnceWith(bootstrap, join(checkoutRoot, "AppData", "Local", "Quarterdeck", "installation", "admission.lock"));
+		},
+	);
+
+	it("reports only the expected native PID snapshot", () => {
+		const valid = { blockers: { pids: [123, 456], incomplete: true } };
+		const message = formatWindowsAdmissionBlockers(JSON.stringify(valid));
+		expect(message).toContain("123, 456");
+		expect(message).toContain("incomplete");
+		for (const unexpected of [
+			{ ...valid, handle: "abc" },
+			{ blockers: { ...valid.blockers, commandLine: "private" } },
+			{ blockers: { ...valid.blockers, pids: [123, 123] } },
+			{ blockers: { ...valid.blockers, pids: ["123"] } },
+		]) {
+			expect(formatWindowsAdmissionBlockers(JSON.stringify(unexpected))).toBe("");
+		}
 	});
 
 	it("checks active linked runtime before desktop preparation", async () => {

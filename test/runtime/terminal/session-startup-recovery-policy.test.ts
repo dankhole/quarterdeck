@@ -26,11 +26,35 @@ describe("deriveStartupRecoveryPolicy", () => {
 			fallback: "hook",
 		},
 		{
-			label: "processless completed review",
+			label: "processless completed review without a saved conversation",
 			summary: createTestTaskSessionSummary({ state: "awaiting_review", reviewReason: "hook", pid: null }),
 			required: false,
 			semanticState: null,
 			fallback: "hook",
+		},
+		{
+			label: "processless completed review with a saved conversation",
+			summary: createTestTaskSessionSummary({
+				state: "awaiting_review",
+				reviewReason: "hook",
+				pid: null,
+				resumeSessionId: "saved-chat",
+			}),
+			required: true,
+			semanticState: "awaiting_review",
+			fallback: "hook",
+		},
+		{
+			label: "interrupted work with a still-open saved chat",
+			summary: createTestTaskSessionSummary({
+				state: "awaiting_review",
+				reviewReason: "interrupted",
+				pid: 200,
+				resumeSessionId: "saved-chat",
+			}),
+			required: true,
+			semanticState: "awaiting_review",
+			fallback: null,
 		},
 		{
 			label: "genuine permission wait",

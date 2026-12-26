@@ -1,0 +1,86 @@
+/* Default-style project faces: a stable project hue, never a status or task color. */
+.kb-project-row-cast {
+	--project-row-face-light: color-mix(in srgb, var(--project-row-color) 30%, var(--color-surface-2));
+	--project-row-face-dark: color-mix(in srgb, var(--project-row-color) 14%, var(--color-surface-2));
+	--project-row-face: linear-gradient(154deg, var(--project-row-face-light), var(--project-row-face-dark) 88%);
+	--project-row-edge: color-mix(in srgb, var(--project-row-color) 24%, var(--color-border-bright));
+	--project-row-ridge: color-mix(in srgb, var(--project-row-color) 53%, var(--color-border-bright));
+	--project-row-action-inset: 8px;
+	container-type: inline-size;
+	min-width: 0;
+	border: 1px solid var(--project-row-edge);
+	border-top-color: var(--project-row-ridge);
+	border-bottom-color: var(--color-border);
+	background-image: var(--project-row-face);
+	box-shadow: inset 0 1px color-mix(in srgb, var(--color-text-primary) 15%, transparent),
+		inset 0 -1px color-mix(in srgb, var(--color-text-primary) 4%, transparent), 0 2px 3px var(--color-scrim);
+}
+
+.kb-project-row-cast:hover {
+	--project-row-face-light: color-mix(in srgb, var(--project-row-color) 36%, var(--color-surface-3));
+	--project-row-face-dark: color-mix(in srgb, var(--project-row-color) 17%, var(--color-surface-2));
+}
+
+.kb-project-row-cast.kb-project-row-selected {
+	border-color: color-mix(in srgb, var(--color-accent) 75%, var(--color-text-primary));
+	background-image: linear-gradient(color-mix(in srgb, var(--color-accent) 13%, transparent),
+		color-mix(in srgb, var(--color-accent) 13%, transparent)), var(--project-row-face);
+	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-accent) 28%, transparent),
+		inset 0 1px color-mix(in srgb, var(--color-text-primary) 23%, transparent), 0 2px 4px var(--color-scrim);
+}
+
+/* Keep the button and the counts in the same DOM positions as before. The name
+   gives up space to the controls only while those controls are actually exposed. */
+.kb-project-row-cast > [data-project-id] {
+	min-height: 34px;
+	padding-right: var(--project-row-action-inset);
+}
+
+.kb-project-row-cast:is(:hover, :focus-within, .kb-project-row-dragging, .kb-project-row-menu-open) {
+	--project-row-action-inset: 51px;
+}
+
+/* cqi is the row width, not the button's shrinking content box. Four badges
+   therefore wrap identically at rest and on reveal, even in a narrow panel. */
+.kb-project-row-cast > [data-project-id] > [role="group"] {
+	max-width: min(54cqi, max(0px, calc(100cqi - 64px)));
+}
+
+/* Group headers are un-tinted, but their trailing actions use the same reveal
+   policy. Keep the container's content width fixed: changing its padding would
+   shrink cqi and rewrap four-count activity on hover. Only the last in-flow
+   element yields the additional action space. */
+.kb-project-section-compact {
+	--project-section-action-gutter: 0px;
+	container-type: inline-size;
+	padding-right: 8px;
+}
+
+.kb-project-section-compact:is(:hover, :focus-within, .kb-project-section-dragging, :has(.kb-project-section-actions [aria-expanded="true"])) {
+	--project-section-action-gutter: 44px;
+}
+
+.kb-project-section-compact > .kb-project-section-activity-beside:not([hidden]) {
+	max-width: min(54cqi, max(0px, calc(100cqi - 100px)));
+	margin-right: var(--project-section-action-gutter);
+}
+
+.kb-project-section-compact:not(:has(> .kb-project-section-activity-beside:not([hidden]))) > .kb-project-section-disclosure {
+	margin-right: var(--project-section-action-gutter);
+}
+
+@media (hover: none) {
+	.kb-project-row-cast { --project-row-action-inset: 51px; }
+	.kb-project-section-compact { --project-section-action-gutter: 44px; }
+	.kb-project-section-compact .kb-project-section-actions { opacity: 1; pointer-events: auto; }
+}
+
+@media (forced-colors: active) {
+	.kb-project-row-cast {
+		border-color: CanvasText;
+		background-image: none;
+		box-shadow: none;
+	}
+	.kb-project-row-cast.kb-project-row-selected { border-color: Highlight; background-image: none; }
+	.kb-project-row-cast.kb-project-row-selected::before { background-color: Highlight; forced-color-adjust: none; }
+}

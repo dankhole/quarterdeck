@@ -201,7 +201,9 @@ function buildNextHookActivity(
 ): RuntimeTaskHookActivity | null {
 	const normalizedHookEvent = activity.hookEventName?.toLowerCase() ?? "";
 	const isSessionIdentityOnly =
-		(normalizedHookEvent === "session_meta" || normalizedHookEvent === "sessionstart") &&
+		(normalizedHookEvent === "session_meta" ||
+			normalizedHookEvent === "sessionstart" ||
+			normalizedHookEvent === "backgroundsubagentcount") &&
 		typeof activity.activityText !== "string" &&
 		typeof activity.toolName !== "string" &&
 		typeof activity.toolInputSummary !== "string" &&
@@ -285,6 +287,25 @@ function buildHookMetadataPatch(
 	const nextResumeSessionId = normalizedSessionId ?? entry.resumeSessionId ?? null;
 	const activityChanged = didHookActivityChange(previousActivity, nextActivity);
 	const resumeSessionIdChanged = nextResumeSessionId !== (entry.resumeSessionId ?? null);
+	// This count is current-launch Pi observation, never a foreground transition.
+	// A metadata-only start can clear an old session; only a live native Pi run
+	// can acquire a positive count. Foreign/stale provider identities cannot.
+	const count = metadata.backgroundSubagentCount;
+	const countEvent = metadata.hookEventName?.toLowerCase();
+	const acceptsCount =
+		metadata.source?.toLowerCase() === "pi" &&
+		entry.agentId === "pi" &&
+		metadata.sessionInstanceId === entry.sessionInstanceId &&
+		Boolean(entry.sessionInstanceId) &&
+		((countEvent === "session_meta" && count === 0) ||
+			!entry.resumeSessionId ||
+			metadata.sessionId === entry.resumeSessionId) &&
+		(countEvent === "backgroundsubagentcount" ||
+			countEvent === "agentstart" ||
+			(countEvent === "session_meta" && count === 0));
+	const nextCount =
+		acceptsCount && count !== undefined ? (count === 0 ? null : count) : (entry.backgroundSubagentCount ?? null);
+	const countChanged = nextCount !== (entry.backgroundSubagentCount ?? null);
 	if (metadata.sessionId || resumeSessionIdChanged) {
 		storeLog.debug("applyHookMetadata session-id check", {
 			taskId,
@@ -298,7 +319,7 @@ function buildHookMetadataPatch(
 			source: metadata.source ?? null,
 		});
 	}
-	if (!activityChanged && !resumeSessionIdChanged) {
+	if (!activityChanged && !resumeSessionIdChanged && !countChanged) {
 		return null;
 	}
 
@@ -311,6 +332,7 @@ function buildHookMetadataPatch(
 				}
 			: {}),
 		...(resumeSessionIdChanged ? { resumeSessionId: nextResumeSessionId } : {}),
+		...(countChanged ? { backgroundSubagentCount: nextCount } : {}),
 	};
 }
 

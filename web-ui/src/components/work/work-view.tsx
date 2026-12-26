@@ -70,7 +70,7 @@ export function WorkView({ state, initialTarget, onState, onOpenSettings, ...pro
 			className="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface-0 text-text-primary"
 		>
 			<header className={cn(REPOSITORY_PANEL_HEADER_CLASS, paused && "flex-wrap gap-y-1 py-1.5")}>
-				<div className={cn("flex min-w-0 flex-1 items-center gap-2", paused && "basis-full")}>
+				<div className={cn("flex min-w-0 flex-1 items-center gap-2", paused && "@min-[850px]:flex-none")}>
 					<h1 className="shrink-0 text-sm font-semibold">Work</h1>
 					{current && (
 						<select
@@ -100,7 +100,10 @@ export function WorkView({ state, initialTarget, onState, onOpenSettings, ...pro
 					)}
 				</div>
 				{paused && (
-					<p role="status" className="flex min-w-0 items-start gap-2 text-xs leading-relaxed text-text-secondary">
+					<p
+						role="status"
+						className="order-last flex min-w-0 basis-full items-start gap-2 text-xs leading-relaxed text-text-secondary @min-[850px]:order-none @min-[850px]:min-w-72 @min-[850px]:flex-1 @min-[850px]:basis-72"
+					>
 						<Pause size={14} aria-hidden="true" className="mt-0.5 shrink-0 text-readable-status-orange" />
 						<span>
 							<strong className="font-semibold text-readable-status-orange">Profile paused.</strong> Resume to

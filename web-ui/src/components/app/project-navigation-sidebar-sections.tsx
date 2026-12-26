@@ -6,7 +6,7 @@ import { isMacPlatform, modifierKeyLabel } from "@/utils/platform";
 import { useBooleanLocalStorageValue } from "@/utils/react-use";
 
 const ONBOARDING_TIPS = [
-	{ label: "Create tasks", hint: "Save prompts in Review, then start them to spawn isolated agents" },
+	{ label: "Create tasks", hint: "Write a prompt and start an agent" },
 	{ label: "Run in parallel", hint: "Each task gets its own git worktree — agents work simultaneously" },
 	{ label: "Review changes", hint: "When an agent finishes, review its diff and commit or iterate" },
 ] as const;

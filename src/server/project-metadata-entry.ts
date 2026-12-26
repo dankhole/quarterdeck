@@ -6,13 +6,13 @@ import type {
 } from "../core";
 import { areFileSystemPathsEqual } from "../core/path-comparison.js";
 import type { CachedHomeGitMetadata } from "./project-metadata-home";
-import type { TrackedTaskWorktree } from "./project-metadata-paths";
+import type { BoardTrackedTaskWorktree } from "./project-metadata-paths";
 import type { CachedTaskWorktreeMetadata } from "./project-metadata-task-cache";
 import type { ProjectMetadataVisibilityReports } from "./project-metadata-visibility";
 
 export interface ProjectMetadataEntry {
 	projectPath: string;
-	trackedTasks: TrackedTaskWorktree[];
+	trackedTasks: Map<string, BoardTrackedTaskWorktree>;
 	documentVisibilityByClientId: ProjectMetadataVisibilityReports;
 	focusedTaskId: string | null;
 	homeGit: CachedHomeGitMetadata;
@@ -119,7 +119,7 @@ export function createEmptyProjectMetadata(): RuntimeProjectMetadata {
 export function createProjectEntry(projectPath: string): ProjectMetadataEntry {
 	return {
 		projectPath,
-		trackedTasks: [],
+		trackedTasks: new Map(),
 		documentVisibilityByClientId: new Map(),
 		focusedTaskId: null,
 		homeGit: {
@@ -140,8 +140,9 @@ export function buildProjectMetadataSnapshot(entry: ProjectMetadataEntry): Runti
 		homeGitStateVersion: entry.homeGit.stateVersion,
 		homeConflictState: entry.homeGit.conflictState,
 		homeStashCount: entry.homeGit.stashCount,
-		taskWorktrees: entry.trackedTasks
-			.map((task) => entry.taskMetadataByTaskId.get(task.taskId)?.data ?? null)
-			.filter((task): task is RuntimeTaskWorktreeMetadata => task !== null),
+		taskWorktrees: Array.from(
+			entry.trackedTasks.keys(),
+			(taskId) => entry.taskMetadataByTaskId.get(taskId)?.data ?? null,
+		).filter((task): task is RuntimeTaskWorktreeMetadata => task !== null),
 	};
 }

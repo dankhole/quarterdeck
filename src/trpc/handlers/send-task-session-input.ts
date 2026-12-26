@@ -1,4 +1,5 @@
 import {
+	canSendMobileTaskInput,
 	canSendTaskQuickReply,
 	getRuntimeTerminalResourceTaskId,
 	isRuntimeManualTerminalTaskId,
@@ -16,6 +17,10 @@ export interface SendTaskSessionInputDeps {
 	getScopedTerminalManager: (scope: RuntimeTrpcProjectScope) => Promise<TerminalSessionManager>;
 	taskResourceOperations: TaskResourceOperationRunner;
 	assertNativeInputAllowed?: (scope: RuntimeTrpcProjectScope, taskId: string) => Promise<void>;
+	/** Optional caller admission fence, checked synchronously at the final PTY write. */
+	beforeWrite?: () => void;
+	/** Companion-only opt-in; ordinary desktop board replies remain review-ready only. */
+	allowMobileWorkingReply?: boolean;
 }
 
 function getTerminalSubmitTerminator(): "\r" | "\n" {
@@ -60,6 +65,7 @@ export async function handleSendTaskSessionInput(
 						if (current?.sessionInstanceId !== identity.sessionInstanceId || current.pid !== identity.pid) {
 							throw new Error("Task session changed during image paste.");
 						}
+						deps.beforeWrite?.();
 						const result = terminalManager.writeInput(body.taskId, prepared.data, {
 							explicitUserSubmission: false,
 						});
@@ -74,7 +80,7 @@ export async function handleSendTaskSessionInput(
 					const current = terminalManager.store.getSummary(body.taskId);
 					const identity = terminalManager.getTaskSessionProcessIdentity(body.taskId);
 					if (
-						!canSendTaskQuickReply(current) ||
+						!(deps.allowMobileWorkingReply ? canSendMobileTaskInput(current) : canSendTaskQuickReply(current)) ||
 						current?.sessionInstanceId !== body.replyToSessionInstanceId ||
 						identity?.sessionInstanceId !== body.replyToSessionInstanceId
 					) {
@@ -98,6 +104,7 @@ export async function handleSendTaskSessionInput(
 					// Native TUIs accept bracketed paste; multiline text must never become separate submissions.
 					payloadText = `\x1b[200~${replyText}\x1b[201~\r`;
 				}
+				deps.beforeWrite?.();
 				return terminalManager.writeInput(body.taskId, Buffer.from(payloadText, "utf8"), {
 					explicitUserSubmission: body.intent === "submit",
 				});

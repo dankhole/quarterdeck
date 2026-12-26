@@ -43,7 +43,7 @@ function supervisor(
 	throwObserver = false,
 	installationAdmission?: RuntimeSupervisorOptions["installationAdmission"],
 	labConfigPath?: string,
-	threadpoolSize?: string,
+	{ threadpoolSize }: { threadpoolSize?: string } = {},
 ): {
 	owner: RuntimeSupervisor;
 	evidence: RuntimeSupervisorEvidence[];
@@ -82,6 +82,7 @@ function supervisor(
 			QUARTERDECK_INSTALLATION_LOCK_FD: "99",
 			QUARTERDECK_INSTALLATION_LOCK_PATH: "/untrusted/inherited.lock",
 			QUARTERDECK_DESKTOP_LAB_CONFIG: "/untrusted/lab.json",
+			QUARTERDECK_COMPANION_ASSETS_DIR: "/untrusted/assets",
 		},
 		installationAdmission,
 		startupDeadlineMs,
@@ -101,6 +102,7 @@ function supervisor(
 				children.push(child);
 				return child;
 			}
+			expect(options.env?.QUARTERDECK_COMPANION_ASSETS_DIR).toBeUndefined();
 			expect(args.slice(0, 3)).toEqual(["--use-system-ca", cliPath, "--internal-runtime"]);
 			expect(options.env?.UV_THREADPOOL_SIZE).toBe(threadpoolSize ?? "16");
 			expect(args).not.toContain("--no-open");
@@ -135,7 +137,7 @@ function supervisor(
 
 describe("private bundled runtime supervision", () => {
 	it("preserves an explicit Node thread-pool size", async () => {
-		const { owner } = supervisor("normal", false, undefined, undefined, "8");
+		const { owner } = supervisor("normal", false, undefined, undefined, { threadpoolSize: "8" });
 		await owner.start();
 		expect(await owner.stop()).toMatchObject({ status: "clean" });
 	});
@@ -286,7 +288,7 @@ describe("private bundled runtime supervision", () => {
 		expect(owner.isRunning()).toBe(true);
 		expect(confirmForce).toHaveBeenCalledOnce();
 		expect(await quit.request("quit")).toEqual({ kind: "clean" });
-		expect(getSummary).toHaveBeenCalledOnce();
+		expect(getSummary).not.toHaveBeenCalled();
 		expect(owner.isRunning()).toBe(false);
 	});
 

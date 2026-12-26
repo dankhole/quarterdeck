@@ -1,7 +1,7 @@
 // File I/O, path resolution, and locking for runtime config.
 // Depends on normalizers for pure transformations.
-import { readFile, rm, rmdir } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { createTaggedLogger, type PromptShortcut, type RuntimeAgentId, type RuntimeProjectShortcut } from "../core";
 import { runtimeProjectShortcutPreviewSchema } from "../core/api/shared";
 import { type LockRequest, lockedFileSystem } from "../fs";
@@ -52,15 +52,6 @@ export function getRuntimeGlobalConfigPath(): string {
 
 export function getRuntimeProjectConfigPath(projectId: string): string {
 	return join(getProjectDirectoryPath(projectId), CONFIG_FILENAME);
-}
-
-/**
- * Legacy project config path inside the target repo. Used only for one-time
- * migration from the old `{repo}/.quarterdeck/config.json` location to the
- * state-home path.
- */
-export function getLegacyProjectConfigPath(cwd: string): string {
-	return join(resolve(cwd), ".quarterdeck", CONFIG_FILENAME);
 }
 
 export function resolveRuntimeConfigPaths(projectId: string | null): RuntimeConfigPaths {
@@ -334,47 +325,6 @@ export async function writeRuntimeProjectConfigFile(
 	await lockedFileSystem.writeJsonFileAtomic(configPath, payload, {
 		lock: null,
 	});
-}
-
-// --- Legacy migration ---
-
-/**
- * Migrate project config from the old `{repo}/.quarterdeck/config.json`
- * location to the state-home path (`~/.quarterdeck/projects/{id}/config.json`).
- * Runs once per project at startup. Cleans up the old file and directory after
- * a successful migration.
- */
-export async function migrateLegacyProjectConfig(
-	entries: Array<{ projectId: string; repoPath: string }>,
-): Promise<number> {
-	let migrated = 0;
-	for (const { projectId, repoPath } of entries) {
-		try {
-			const newPath = getRuntimeProjectConfigPath(projectId);
-			const existing = await readRuntimeConfigFile<RuntimeProjectConfigFileShape>(newPath);
-			if (existing !== null) {
-				continue;
-			}
-			const legacyPath = getLegacyProjectConfigPath(repoPath);
-			const legacy = await readRuntimeConfigFile<RuntimeProjectConfigFileShape>(legacyPath);
-			if (legacy === null) {
-				continue;
-			}
-			await lockedFileSystem.writeJsonFileAtomic(newPath, legacy, { lock: null });
-			assertRuntimeWriteAdmission(newPath);
-			await rm(legacyPath, { force: true });
-			try {
-				assertRuntimeWriteAdmission(newPath);
-				await rmdir(resolve(repoPath, ".quarterdeck"));
-			} catch {
-				// Directory not empty or already gone — fine.
-			}
-			migrated++;
-		} catch {
-			// Best-effort migration — skip failures.
-		}
-	}
-	return migrated;
 }
 
 // --- Composite read helpers ---

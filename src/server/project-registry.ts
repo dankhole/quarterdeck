@@ -44,7 +44,12 @@ import {
 import { projectBoardReadCache } from "../state/project-board-read-cache.js";
 import { upgradeProjectDirectoryIdentities } from "../state/project-directory-identity-upgrade";
 import { ProjectExecutionOwnershipStore } from "../state/project-execution-ownership-store";
-import { readProjectNavigationIndex } from "../state/project-state-index.js";
+import {
+	readProjectBoardUnderLock,
+	readProjectNavigationIndex,
+	readProjectSessionsUnderLock,
+} from "../state/project-state-index.js";
+import { withProjectStateLock } from "../state/project-state-transaction.js";
 import { detectGitRepositoryInfo, invalidateGitRepositoryInfoCache } from "../state/project-state-utils";
 import {
 	deriveStartupRecoveryPolicy,
@@ -241,6 +246,12 @@ export interface ProjectRegistry
 	checkProjectAvailabilityFreshness: (
 		projectId: string,
 	) => Promise<{ availability: RuntimeProjectAvailability; indeterminate: boolean }>;
+	/** Narrow mobile discovery read; no manager hydration, Git probe or full project snapshot. */
+	loadActivityState: (
+		projectId: string,
+	) => Promise<
+		Pick<RuntimeProjectStateResponse, "repoPath" | "board" | "sessions" | "availability" | "metadataRevision">
+	>;
 	/** Adds the current ephemeral sessions for a client without reading disk or hydrating a manager. */
 	projectStateForClient: (projectId: string, state: RuntimeProjectStateResponse) => RuntimeProjectStateResponse;
 	/** Enriches a committed projection without acquiring admission or hydrating a session manager. */
@@ -266,6 +277,10 @@ export interface ProjectRegistry
 		projectPath: string | null;
 		terminalManager: TerminalSessionManager;
 	}>;
+	/** Observe manager readiness and retirement without creating a manager or subscribing to its data. */
+	subscribeToTerminalManagerChanges: (
+		listener: (projectId: string, manager: TerminalSessionManager | null) => void,
+	) => () => void;
 }
 
 export type ProjectOperationRunner = <T>(projectId: string, operation: () => Promise<T>) => Promise<T>;
@@ -351,6 +366,9 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 	const projectStateDiagnostics = new ProjectStateDiagnosticTracker();
 	const executionOwnershipStore = new ProjectExecutionOwnershipStore();
 	const terminalManagersByProjectId = new Map<string, TerminalSessionManager>();
+	const terminalManagerChangeListeners = new Set<
+		(projectId: string, manager: TerminalSessionManager | null) => void
+	>();
 	const terminalManagerLoadPromises = new Map<string, Promise<TerminalSessionManager>>();
 	const summaryCache = new ProjectSummaryCache();
 	const projectSummaryRefreshes = new Map<string, CoalescedRefresh<RuntimeProjectSummary>>();
@@ -453,8 +471,21 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 	): Promise<{ ok: boolean; error?: string }> =>
 		projectRemovalPreparationHandler ? await projectRemovalPreparationHandler(projectId, projectPath) : { ok: true };
 
+	const publishTerminalManagerChange = (projectId: string, manager: TerminalSessionManager | null): void => {
+		for (const listener of terminalManagerChangeListeners) {
+			try {
+				listener(projectId, manager);
+			} catch (error) {
+				registryLog.warn("terminal manager observer failed", {
+					projectId,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}
+		}
+	};
 	const notifyTerminalManagerReady = (projectId: string, manager: TerminalSessionManager): void => {
 		deps.onTerminalManagerReady?.(projectId, manager);
+		publishTerminalManagerChange(projectId, manager);
 	};
 
 	const getTerminalManagerForProject = (projectId: string): TerminalSessionManager | null => {
@@ -611,6 +642,7 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 			}
 			terminalManagersByProjectId.delete(projectId);
 			terminalManagerLoadPromises.delete(projectId);
+			publishTerminalManagerChange(projectId, null);
 		}
 		projectStateDiagnostics.remove(projectId);
 		const projectPath = projectPathsById.get(projectId) ?? null;
@@ -650,6 +682,7 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 			await manager.waitForShutdownQuiescence();
 			manager.stopReconciliation();
 			terminalManagersByProjectId.delete(projectId);
+			publishTerminalManagerChange(projectId, null);
 		}
 		terminalManagerLoadPromises.delete(projectId);
 		for (const [key, deferred] of deferredStartupRecoveries) {
@@ -782,6 +815,55 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 			),
 		};
 	};
+
+	const loadActivityState: ProjectRegistry["loadActivityState"] = async (projectId) =>
+		await runProjectOperation(projectId, async () => {
+			// Reuse the established identity, relocation and availability guard. Last-known
+			// does not re-probe Git for an observed project, unlike a full snapshot.
+			const availability = await checkProjectAvailability(projectId, "lastKnown");
+			if (availability.status !== "available") throw new Error("Project is unavailable.");
+			const scope = await loadProjectScopeById(projectId);
+			if (!scope) throw new Error("Project is no longer registered.");
+			const { board, sessions } = await withProjectStateLock(projectId, async () => {
+				const board = await readProjectBoardUnderLock(projectId);
+				const stored = await readProjectSessionsUnderLock(projectId);
+				return { board, sessions: stored.sessions };
+			});
+			const current = await loadProjectScopeById(projectId);
+			if (!current || !areFileSystemPathsEqual(current.repoPath, scope.repoPath))
+				throw new Error("Project changed during Activity read.");
+			// A preexisting manager can have newer presentation than sessions.json.
+			// Never create one on behalf of cross-project discovery.
+			if (areFileSystemPathsEqual(projectPathsById.get(projectId) ?? "", scope.repoPath)) {
+				const live = getTerminalManagerForProject(projectId)?.store.listSummaries() ?? [];
+				if (live.length) {
+					// Activity scans at most 1024 non-Trash cards. Do not index
+					// the entire board merely to overlay manager presentation.
+					const cards = new Map<string, (typeof board.columns)[number]["cards"][number]>();
+					let scanned = 0;
+					for (const column of board.columns) {
+						if (column.id === "trash") continue;
+						for (const card of column.cards) {
+							if (scanned++ >= 1024) break;
+							cards.set(card.id, card);
+						}
+						if (scanned > 1024) break;
+					}
+					for (const summary of live) {
+						const card = cards.get(summary.taskId);
+						if (card && sessionSummaryMatchesTask(card, summary)) sessions[summary.taskId] = summary;
+					}
+				}
+			}
+			return {
+				repoPath: scope.repoPath,
+				metadataRevision:
+					current.metadataRevision === scope.metadataRevision ? (scope.metadataRevision ?? 0) : undefined,
+				availability,
+				board,
+				sessions: pruneOrphanSessionsForBroadcast(sessions, board),
+			};
+		});
 
 	const buildProjectStateSnapshot = async (projectId: string): Promise<RuntimeProjectStateResponse> =>
 		await runProjectOperation(projectId, async () => {
@@ -963,8 +1045,8 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 	};
 
 	/**
-	 * Resume only persisted work-column sessions that were interrupted by the
-	 * previous runtime. Each eligible task enters the global recovery
+	 * Reopen eligible saved chats from In Progress and Review, independently of
+	 * which project or task opens in the window. Each enters the global recovery
 	 * coordinator, which waits for orphan cleanup, serializes launches, confirms
 	 * a launch-scoped hook, and permits one exact-target retry.
 	 */
@@ -1073,7 +1155,9 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 				}
 				deferredStartupRecoveries.delete(JSON.stringify([projectId, card.id]));
 				const recoveryPolicy = deriveStartupRecoveryPolicy(summary);
-				if (!recoveryPolicy.required) {
+				// Hydration already removed old PIDs. A PID here belongs to this runtime,
+				// for example if the user opened the chat while a provider hook was deferred.
+				if (summary.pid !== null || !recoveryPolicy.required) {
 					scanStats.skippedNotInterruptedCount += 1;
 					recordStartupResumeSkip(scanStats, {
 						taskId: card.id,
@@ -1130,7 +1214,7 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 		});
 		if (resumable.length === 0) {
 			if (scanStats.consideredTaskCount > 0) {
-				registryLog.warn("startup resume found work-column sessions but no resumable interrupted tasks", {
+				registryLog.warn("startup resume found work-column tasks but no eligible chats to reopen", {
 					projectId,
 					hasProjectPath: projectPath.length > 0,
 					...scanStats,
@@ -1359,6 +1443,7 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 			disposeProject,
 			buildProjectSummary,
 			buildProjectStateSnapshot,
+			loadActivityState,
 			projectStateForClient,
 			buildProjectStatePublication,
 			prepareProjectStatePublication,
@@ -1401,6 +1486,12 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 					projectPath: projectPathsById.get(projectId) ?? null,
 					terminalManager,
 				}));
+			},
+			subscribeToTerminalManagerChanges: (listener) => {
+				terminalManagerChangeListeners.add(listener);
+				return () => {
+					terminalManagerChangeListeners.delete(listener);
+				};
 			},
 		};
 	} catch (error) {

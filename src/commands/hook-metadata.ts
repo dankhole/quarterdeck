@@ -133,6 +133,7 @@ export function parseJsonObject(value: string): Record<string, unknown> | null {
 export interface HookCommandMetadataOptionValues {
 	source?: string;
 	activityText?: string;
+	backgroundSubagentCount?: string;
 	toolName?: string;
 	toolInputSummary?: string;
 	finalMessage?: string;
@@ -169,6 +170,13 @@ export function parseMetadataFromOptions(options: HookCommandMetadataOptionValue
 
 	if (activityText) {
 		metadata.activityText = compactHookMetadataText(activityText);
+	}
+	if (options.backgroundSubagentCount !== undefined) {
+		const count = Number(options.backgroundSubagentCount);
+		if (!/^(0|[1-9]\d{0,2})$/.test(options.backgroundSubagentCount) || count > 999) {
+			throw new Error("Invalid background subagent count.");
+		}
+		metadata.backgroundSubagentCount = count;
 	}
 	if (toolName) {
 		metadata.toolName = normalizeWhitespace(toolName);
@@ -549,6 +557,9 @@ export function normalizeHookMetadata(
 		elicitationId: flagMetadata.elicitationId ?? elicitationId ?? null,
 		providerAgentId: flagMetadata.providerAgentId ?? providerAgentId ?? null,
 		transcriptPath: flagMetadata.transcriptPath ?? transcriptPath ?? null,
+		...(source?.trim().toLowerCase() === "pi" && flagMetadata.backgroundSubagentCount !== undefined
+			? { backgroundSubagentCount: flagMetadata.backgroundSubagentCount }
+			: undefined),
 		...(sessionStartSource ? { sessionStartSource } : undefined),
 		conversationSummaryText: waitingForBackgroundWork
 			? null
@@ -584,6 +595,11 @@ export const HOOK_METADATA_FLAG_SPECS: ReadonlyArray<{
 }> = [
 	{ flag: "--source", key: "source", description: "Hook source." },
 	{ flag: "--activity-text", key: "activityText", description: "Activity summary text." },
+	{
+		flag: "--background-subagent-count",
+		key: "backgroundSubagentCount",
+		description: "Observed Pi background workers (0 clears).",
+	},
 	{ flag: "--tool-name", key: "toolName", description: "Tool name." },
 	{ flag: "--tool-input-summary", key: "toolInputSummary", description: "Tool input summary." },
 	{ flag: "--final-message", key: "finalMessage", description: "Final message." },
@@ -651,6 +667,9 @@ export function appendMetadataFlags(args: string[], metadata?: RuntimeHookMetada
 	}
 	if (metadata.activityText) {
 		args.push("--activity-text", metadata.activityText);
+	}
+	if (metadata.backgroundSubagentCount !== undefined) {
+		args.push("--background-subagent-count", String(metadata.backgroundSubagentCount));
 	}
 	if (metadata.toolName) {
 		args.push("--tool-name", metadata.toolName);

@@ -29,6 +29,13 @@ vi.mock("@/runtime/use-runtime-state-stream", () => ({
 				boardRevision: 1,
 				taskCounts: { in_progress: 0, review: 0, trash: 0 },
 			},
+			{
+				id: "p2",
+				path: "/tmp/second",
+				name: "second",
+				boardRevision: 1,
+				taskCounts: { in_progress: 0, review: 0, trash: 0 },
+			},
 		],
 		projectState: null,
 		projectMetadata: null,
@@ -64,12 +71,12 @@ describe("project navigation intent", () => {
 			expect(snapshots[0]).toMatchObject({
 				requestedProjectId: "removed",
 				navigationCurrentProjectId: "p1",
-				projectSwitchCount: 0,
+				projectSwitch: null,
 			});
 			expect(snapshots.at(-1)).toMatchObject({
 				requestedProjectId: "p1",
 				navigationCurrentProjectId: "p1",
-				projectSwitchCount: 0,
+				projectSwitch: null,
 			});
 			expect(onProjectSwitchStart).not.toHaveBeenCalled();
 			expect(cancelTaskNavigation).not.toHaveBeenCalled();
@@ -99,7 +106,7 @@ describe("project navigation intent", () => {
 			act(() => window.dispatchEvent(new PopStateEvent("popstate")));
 			expect(cancelTaskNavigation).toHaveBeenCalledOnce();
 			expect(onProjectSwitchStart).not.toHaveBeenCalled();
-			expect(snapshots.at(-1)?.projectSwitchCount).toBe(0);
+			expect(snapshots.at(-1)?.projectSwitch).toBeNull();
 		} finally {
 			await act(async () => root.unmount());
 			window.history.replaceState({}, "", previousUrl);
@@ -110,21 +117,64 @@ describe("project navigation intent", () => {
 		const previousUrl = window.location.href;
 		const onProjectSwitchStart = vi.fn();
 		const cancelTaskNavigation = vi.fn();
-		let handleSelectProject: UseProjectNavigationResult["handleSelectProject"] | undefined;
+		let navigation: UseProjectNavigationResult | undefined;
 		function Harness() {
-			handleSelectProject = useProjectNavigation({ onProjectSwitchStart, cancelTaskNavigation }).handleSelectProject;
+			navigation = useProjectNavigation({ onProjectSwitchStart, cancelTaskNavigation });
 			return null;
 		}
 		const root = createRoot(document.createElement("div"));
 		try {
 			await act(async () => root.render(<Harness />));
-			act(() => handleSelectProject?.("p2", "task-navigation"));
-			expect(onProjectSwitchStart).toHaveBeenCalledOnce();
+			act(() =>
+				navigation?.loadTaskDestinationProject(
+					{
+						target: { projectId: "p2", taskId: "one", taskCreatedAt: 1 },
+						source: "all-tasks",
+						sidebar: "all_tasks",
+					},
+					"p2",
+				),
+			);
+			expect(onProjectSwitchStart).toHaveBeenCalledExactlyOnceWith("p2");
+			expect(navigation?.projectSwitch).toEqual({ projectId: "p2", kind: "task-destination" });
 			expect(cancelTaskNavigation).not.toHaveBeenCalled();
-			act(() => window.dispatchEvent(new PopStateEvent("popstate")));
+			act(() => navigation?.handleSelectProject("p2"));
 			expect(cancelTaskNavigation).toHaveBeenCalledOnce();
-			act(() => handleSelectProject?.("p1"));
+			expect(onProjectSwitchStart).toHaveBeenCalledOnce();
+			expect(navigation?.projectSwitch).toEqual({ projectId: "p2", kind: "workspace" });
+			act(() => window.dispatchEvent(new PopStateEvent("popstate")));
 			expect(cancelTaskNavigation).toHaveBeenCalledTimes(2);
+		} finally {
+			await act(async () => root.unmount());
+			window.history.replaceState({}, "", previousUrl);
+		}
+	});
+	it("returns from a task load only while that load owns the requested project", async () => {
+		const previousUrl = window.location.href;
+		window.history.replaceState({}, "", buildProjectPathname("p1"));
+		const startSwitch = vi.fn();
+		const request = {
+			target: { projectId: "p2", taskId: "one", taskCreatedAt: 1 },
+			source: "all-tasks",
+			sidebar: "all_tasks",
+		} as const;
+		let navigation: UseProjectNavigationResult | undefined;
+		function Harness() {
+			navigation = useProjectNavigation({ onProjectSwitchStart: startSwitch });
+			return null;
+		}
+		const root = createRoot(document.createElement("div"));
+		try {
+			await act(async () => root.render(<Harness />));
+			act(() => navigation?.loadTaskDestinationProject(request, "p2"));
+			act(() => navigation?.returnFromTaskDestinationProject(request, "p1"));
+			expect(navigation?.navigationCurrentProjectId).toBe("p1");
+			expect(startSwitch.mock.calls).toEqual([["p2"], ["p1"]]);
+
+			act(() => navigation?.handleSelectProject("p2"));
+			act(() => navigation?.returnFromTaskDestinationProject(request, "p1"));
+			expect(navigation?.navigationCurrentProjectId).toBe("p2");
+			expect(startSwitch).toHaveBeenCalledTimes(3);
 		} finally {
 			await act(async () => root.unmount());
 			window.history.replaceState({}, "", previousUrl);

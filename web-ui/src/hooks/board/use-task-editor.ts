@@ -2,12 +2,7 @@ import type { Dispatch, SetStateAction } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { showAppToast } from "@/components/app-toaster";
 import { isBranchRefValid } from "@/hooks/board/task-editor";
-import {
-	createResetTaskCreateDraft,
-	createTaskEditDraft,
-	createTaskOnBoard,
-	createTasksOnBoard,
-} from "@/hooks/board/task-editor-drafts";
+import { createResetTaskCreateDraft, createTaskEditDraft, createTaskOnBoard } from "@/hooks/board/task-editor-drafts";
 import type { SubmitTaskPromptEdit } from "@/hooks/project/use-project-sync";
 import { usePreferenceStorageEffect } from "@/hooks/settings/use-preference-storage-effect";
 import { getRuntimeTrpcClient } from "@/runtime/trpc-client";
@@ -20,7 +15,6 @@ import { normalizeTaskAgentId, resolveTaskCreateAgentId } from "@/utils/task-age
 
 interface UseTaskEditorInput {
 	board: BoardData;
-	setBoard: Dispatch<SetStateAction<BoardData>>;
 	currentProjectId: string | null;
 	readOnly?: boolean;
 	createTaskBranchOptions: Array<{ value: string; label: string }>;
@@ -120,15 +114,12 @@ export interface UseTaskEditorResult {
 	handleCancelEditTask: () => void;
 	handleSaveEditedTask: () => Promise<string | null>;
 	handleSaveAndStartEditedTask: () => Promise<void>;
-	handleCreateTask: (options?: CreateTaskOptions) => string | null;
-	handleCreateTasks: (prompts: string[], options?: CreateTaskOptions) => string[];
 	prepareCreateTaskForLifecycle: (options?: CreateTaskOptions) => PreparedTaskCreation | null;
 	resetTaskEditorState: () => void;
 }
 
 export function useTaskEditor({
 	board,
-	setBoard,
 	currentProjectId,
 	readOnly = false,
 	createTaskBranchOptions,
@@ -441,87 +432,6 @@ export function useTaskEditor({
 		[getDefaultTaskAgentId, resetNewTaskAgentId, resolvedDefaultTaskBranchRef, resolvedDefaultUseWorktree],
 	);
 
-	const handleCreateTask = useCallback(
-		(options?: CreateTaskOptions): string | null => {
-			if (readOnly) return null;
-			const { board: nextBoard, createdTaskId } = createTaskOnBoard({
-				board,
-				prompt: newTaskPrompt,
-				images: newTaskImages,
-				agentId: newTaskAgentId,
-				codexOptions: newTaskCodexOptions,
-				piOptions: newTaskPiOptions,
-				claudeOptions: newTaskClaudeOptions,
-				branchRef: newTaskBranchRef,
-				defaultBranchRef: resolvedDefaultTaskBranchRef,
-				useWorktree: newTaskUseWorktree,
-				branchName,
-				createFeatureBranch,
-			});
-			if (!createdTaskId) {
-				return null;
-			}
-			setBoard(nextBoard);
-			resetCreateEditorAfterSubmit(options);
-			return createdTaskId;
-		},
-		[
-			board,
-			branchName,
-			createFeatureBranch,
-			newTaskBranchRef,
-			newTaskAgentId,
-			newTaskCodexOptions,
-			newTaskPiOptions,
-			newTaskClaudeOptions,
-			newTaskImages,
-			newTaskPrompt,
-			newTaskUseWorktree,
-			readOnly,
-			resetCreateEditorAfterSubmit,
-			resolvedDefaultTaskBranchRef,
-			setBoard,
-		],
-	);
-
-	const handleCreateTasks = useCallback(
-		(prompts: string[], options?: CreateTaskOptions): string[] => {
-			if (readOnly) return [];
-			const { board: nextBoard, createdTaskIds } = createTasksOnBoard({
-				board,
-				prompts,
-				images: newTaskImages,
-				agentId: newTaskAgentId,
-				codexOptions: newTaskCodexOptions,
-				piOptions: newTaskPiOptions,
-				claudeOptions: newTaskClaudeOptions,
-				branchRef: newTaskBranchRef,
-				defaultBranchRef: resolvedDefaultTaskBranchRef,
-				useWorktree: newTaskUseWorktree,
-			});
-			if (createdTaskIds.length === 0) {
-				return [];
-			}
-			setBoard(nextBoard);
-			resetCreateEditorAfterSubmit(options);
-			return createdTaskIds;
-		},
-		[
-			board,
-			newTaskAgentId,
-			newTaskCodexOptions,
-			newTaskPiOptions,
-			newTaskClaudeOptions,
-			newTaskBranchRef,
-			newTaskImages,
-			newTaskUseWorktree,
-			readOnly,
-			resetCreateEditorAfterSubmit,
-			resolvedDefaultTaskBranchRef,
-			setBoard,
-		],
-	);
-
 	const prepareCreateTaskForLifecycle = useCallback(
 		(options?: CreateTaskOptions): PreparedTaskCreation | null => {
 			if (readOnly) return null;
@@ -624,8 +534,6 @@ export function useTaskEditor({
 		handleCancelEditTask,
 		handleSaveEditedTask,
 		handleSaveAndStartEditedTask,
-		handleCreateTask,
-		handleCreateTasks,
 		prepareCreateTaskForLifecycle,
 		resetTaskEditorState,
 	};

@@ -13,6 +13,7 @@ export type SettingsCategoryId =
 	| "integrations"
 	| "work"
 	| "runtime-environment"
+	| "remote-companion"
 	| "diagnostics"
 	| "troubleshooting";
 
@@ -53,7 +54,14 @@ const CATEGORIES: readonly SettingsCategory[] = [
 		description: "Theme and display preferences apply right away on this desktop. They aren't part of Save changes.",
 	},
 	{ id: "integrations", title: "Integrations", scope: "project" },
-	{ id: "runtime-environment", title: "Runtime environment", scope: "desktop" },
+	{
+		id: "runtime-environment",
+		title: "Runtime environment",
+		scope: "desktop",
+		description:
+			"Launch preferences for this desktop app only. Changes save immediately, separately from Save changes.",
+	},
+	{ id: "remote-companion", title: "Remote companion", scope: "desktop" },
 	{ id: "diagnostics", title: "Diagnostics & AI setup", scope: "tools" },
 	{ id: "troubleshooting", title: "Troubleshooting", scope: "tools" },
 ];
@@ -101,7 +109,7 @@ export function getSettingsScopeDescription(scope: SettingsCategoryScope, projec
 		case "project":
 			return `Applies only to ${projectName}. Other projects are unchanged.`;
 		case "desktop":
-			return "Launch preferences for this desktop app only. Changes save immediately, separately from Save changes.";
+			return "Changes made here save immediately, separately from Save changes.";
 		case "tools":
 			return "Setup guidance and troubleshooting tools. Each action explains its scope and takes effect immediately, not through Save changes.";
 	}

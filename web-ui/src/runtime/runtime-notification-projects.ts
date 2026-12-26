@@ -1,4 +1,4 @@
-import { toNotificationTaskPromptPreview } from "@runtime-contract";
+import { sessionSummaryMatchesTask, toNotificationTaskPromptPreview } from "@runtime-contract";
 import { pruneOrphanSessionsForNotification } from "@runtime-task-state";
 import type {
 	RuntimeNotificationTaskCard,
@@ -16,6 +16,18 @@ export interface RuntimeProjectNotificationState {
 
 export type RuntimeProjectNotificationStateMap = Record<string, RuntimeProjectNotificationState>;
 
+/** A retained session is actionable only while it belongs to a current, non-Trash card. */
+export function getActionableNotificationSession(
+	card: RuntimeNotificationTaskCard,
+	sessions: RuntimeProjectNotificationState["sessions"] | undefined,
+): RuntimeTaskSessionSummary | undefined {
+	if (card.columnId === "trash" || !sessions || !Object.hasOwn(sessions, card.taskId)) return undefined;
+	const summary = sessions[card.taskId];
+	return summary && sessionSummaryMatchesTask({ id: card.taskId, createdAt: card.createdAt }, summary)
+		? summary
+		: undefined;
+}
+
 export function indexNotificationCardsFromBoard(board: BoardData): Record<string, RuntimeNotificationTaskCard> {
 	return Object.fromEntries(
 		board.columns.flatMap((column) =>
@@ -29,6 +41,8 @@ export function indexNotificationCardsFromBoard(board: BoardData): Record<string
 					colorIndex: card.colorIndex,
 					pinned: card.pinned,
 					useWorktree: card.useWorktree,
+					branch: card.branch,
+					baseRef: card.baseRef,
 					columnId: column.id,
 				},
 			]),
@@ -65,6 +79,7 @@ export function applyRuntimeProjectNotificationDelta(
 	removedTaskIds: readonly string[],
 	cards: readonly RuntimeNotificationTaskCard[] | undefined,
 	replace: boolean | undefined,
+	updateCards = true,
 ): RuntimeProjectNotificationStateMap {
 	if (!replace && summaries.length === 0 && removedTaskIds.length === 0 && cards === undefined) return currentProjects;
 
@@ -74,6 +89,7 @@ export function applyRuntimeProjectNotificationDelta(
 		? Object.fromEntries(summaries.map((summary) => [summary.taskId, summary]))
 		: mergeTaskSessionSummaryMap(omitRemoved(current?.sessions ?? {}, removedIds), summaries);
 	let nextCards = current?.cards;
+	if (!updateCards) return writeProjectBucket(currentProjects, projectId, sessions, nextCards);
 	if (replace) {
 		// Omission means no board read was available (or an older runtime). Keep
 		// only the previous identities for summaries retained by the replacement.

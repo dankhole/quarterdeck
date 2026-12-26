@@ -923,6 +923,12 @@ describe("TaskExecutionOwnershipService", { concurrent: false }, () => {
 		const activeTransport = transport as ProtocolTransport | null;
 		if (!owner || !activeTransport) throw new Error("Expected the structured owner transport.");
 		const started = await owner.startMessage("synthetic message", "callback-message");
+		await expect(service.stopCurrentOwner(scope, "task-1", "previous-native-session")).resolves.toMatchObject({
+			outcome: "failed",
+			didExit: false,
+		});
+		expect(owner.hasActiveTurn()).toBe(true);
+		expect(owner.hasWriteAuthority()).toBe(true);
 		activeTransport.emitServerMessage({
 			id: 77,
 			method: "item/tool/requestUserInput",

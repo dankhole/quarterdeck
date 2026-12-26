@@ -12,7 +12,7 @@ export interface DesktopWindowOptions {
 	isQuitting: () => boolean;
 	isSynthetic: boolean;
 	showWindow: boolean;
-	macInsetTitleBar?: boolean;
+	integratedTitleBar?: boolean;
 	windowsAppDetails?: AppDetailsOptions;
 	closeBehavior?: "hide" | "destroy" | "quit";
 	onQuitRequested?: () => void;
@@ -23,7 +23,8 @@ export interface DesktopWindowOptions {
 }
 
 export function createDesktopWindow(options: DesktopWindowOptions): ApprovedRenderer {
-	const macInsetTitleBar = process.platform === "darwin" && options.macInsetTitleBar;
+	const macInsetTitleBar = process.platform === "darwin" && options.integratedTitleBar;
+	const windowsTitleBarOverlay = process.platform === "win32" && options.integratedTitleBar;
 	const window = new BrowserWindow({
 		width: 1280,
 		height: 860,
@@ -35,6 +36,11 @@ export function createDesktopWindow(options: DesktopWindowOptions): ApprovedRend
 		title: options.title ?? "Quarterdeck",
 		// Center the 14px native buttons in the renderer’s 46px workspace header.
 		...(macInsetTitleBar && { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 14, y: 16 } }),
+		...(windowsTitleBarOverlay && {
+			titleBarStyle: "hidden",
+			// Match the workspace header height. Let the renderer's dark theme show through.
+			titleBarOverlay: { height: 46, color: "#00000000", symbolColor: "#e6edf3" },
+		}),
 		webPreferences: {
 			preload: options.preloadPath,
 			partition: options.partition,

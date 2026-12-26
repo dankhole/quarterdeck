@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
+import { relayAsset, relayBundle, serialize } from "./companion-assets.mjs";
 import { desktopResourcePathsForPlatform } from "../../desktop/scripts/desktop-resource-paths.mjs";
 import { readBuildManifest, readSourceIdentity, validateBuildManifest } from "../../scripts/build-manifest.mjs";
 import { artifactNames, checksum, validateRelease } from "./desktop-release-artifacts.mjs";
@@ -361,6 +364,88 @@ test("draft retries generate notes for the exact source before promotion and pub
 		assert.deepEqual(calls[3], ["verified-public"]);
 	}));
 
+const companionSource = {
+	version, sourceSha: sha,
+	policy: { ...JSON.parse(await readFile(new URL("./companion-release.json", import.meta.url))), hostedPhone: false },
+	read: path => Buffer.from(`tagged:${path}`),
+};
+
+test("a companion release refuses draft promotion when GitHub does not confirm the uploaded bytes", async () =>
+	fixture(async directory => {
+		await writeFile(join(directory, relayAsset), serialize(relayBundle(companionSource)));
+		const options = { ...releaseIdentity, companionSource, directory, publicDirectory: "/unused" };
+		let uploaded;
+		await assert.rejects(publishRelease(options, {
+			inspect: () => ({ id: 1, draft: true, immutable: false, assets: [] }),
+			execute: args => {
+				if (args[0] === "api") return JSON.stringify({ body: "Generated notes" });
+				assert.equal(args[1], "upload", "Never promote an unverified draft");
+				uploaded = args;
+			},
+		}), /asset set/u);
+		assert.ok(uploaded.includes(join(directory, relayAsset)));
+		await writeFile(join(directory, relayAsset), "{}\n");
+		await assert.rejects(publishRelease(options, {
+			inspect: () => ({ id: 1, draft: true, immutable: false, assets: [] }),
+			execute: () => assert.fail("Different source bytes must fail before uploading"),
+		}), /immutable source/u);
+	}));
+
+test("a changed companion draft cannot be uploaded to or promoted", async () => fixture(async directory => {
+	await writeFile(join(directory, relayAsset), serialize(relayBundle(companionSource)));
+	for (const change of [{ id: 2 }, { immutable: true }, { immutable: undefined }]) {
+		for (const changedOn of [2, 3]) {
+			let inspected = 0;
+			await assert.rejects(publishRelease({ ...releaseIdentity, companionSource, directory }, {
+				inspect: () => ({ id: 1, draft: true, immutable: false, ...( ++inspected === changedOn ? change : {}) }),
+				execute: args => {
+					if (args[0] === "api") return JSON.stringify({ body: "Generated notes" });
+					assert.ok(changedOn === 3 && args[1] === "upload", "No mutation of a changed draft");
+				},
+			}), /identity or draft state changed|did not confirm a mutable/u);
+		}
+	}
+}));
+
+test("companion draft promotion and a public retry require matching bytes and confirmed release immutability", async () =>
+	fixture(async directory => {
+		await writeFile(join(directory, relayAsset), serialize(relayBundle(companionSource)));
+		const bytesByName = new Map();
+		let draft = true;
+		let publicImmutable = true;
+		const inspect = () => ({ id: 1, draft, ...(draft ? { immutable: false } : publicImmutable === undefined ? {} : { immutable: publicImmutable }), prerelease: false, assets: [...bytesByName].map(([name, bytes]) => ({
+			name, state: "uploaded", digest: `sha256:${createHash("sha256").update(bytes).digest("hex")}`, size: bytes.length,
+		})) });
+		const execute = args => {
+			assert.ok(draft, "Public retries cannot mutate a release");
+			if (args[0] === "api") return JSON.stringify({ body: "Generated notes" });
+			if (args[1] === "upload") {
+				for (const path of args.slice(3, args.indexOf("--repo"))) bytesByName.set(basename(path), readFileSync(path));
+			} else {
+				assert.equal(args[1], "edit");
+				draft = false;
+			}
+		};
+		const verifyPublic = (options, destination) => verifyPublicRelease(options, destination, async (_url, path) => {
+			await writeFile(path, bytesByName.get(basename(path)));
+		});
+		const options = { ...releaseIdentity, companionSource, directory, publicDirectory: join(directory, "public") };
+		await publishRelease(options, { inspect, execute, verifyPublic });
+		assert.equal(draft, false);
+		assert.match(bytesByName.get("SHA256SUMS").toString(), /  quarterdeck-relay\.json\n/u);
+		await publishRelease({ ...options, directory: join(directory, "absent") }, { inspect, execute, verifyPublic });
+		for (const flag of [false, undefined]) {
+			publicImmutable = flag;
+			draft = true;
+			await assert.rejects(publishRelease(options, { inspect, execute, verifyPublic }), /immutable public companion release/u);
+			assert.equal(draft, false, "Matching bytes alone do not prove GitHub locked the published release");
+			await assert.rejects(publishRelease(options, { inspect, execute: () => assert.fail("Never repair a public release"), verifyPublic }), /immutable public companion release/u);
+		}
+		publicImmutable = true;
+		bytesByName.set(relayAsset, Buffer.from("bad"));
+		await assert.rejects(publishRelease(options, { inspect, execute, verifyPublic }), /immutable source/u);
+	}));
+
 test("new prereleases create a verified-tag draft with generated notes before uploading assets", async () => {
 	const preview = "0.12.9-beta.1";
 	await fixture(async (directory) => {
@@ -543,7 +628,7 @@ test("ad-hoc publication uses a separate credential-free native lane and explici
 	assert.match(lane, /desktop_mode == 'ad-hoc'/u);
 	assert.match(publish, /ad-hoc\) desktop_args\+=\(--distribution ad-hoc\)/u);
 	assert.match(publish, /signed\) desktop_args\+=\(--distribution signed-notarized\)/u);
-	assert.match(publish, /needs: \[resolve, test, desktop, desktop-adhoc, desktop-windows\]/u);
+	assert.match(publish, /needs: \[resolve, test, desktop, desktop-adhoc, desktop-windows, companion-phone\]/u);
 });
 
 test("shared CI has no standalone browser lane and desktop CI retains native packaged smoke", async () => {

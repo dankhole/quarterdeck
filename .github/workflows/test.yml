@@ -7,6 +7,14 @@ on:
         description: Exact release commit to test; empty uses the triggering ref
         type: string
         default: ""
+      legacy_release:
+        description: Immutable release tag predates the companion artifact capability
+        type: boolean
+        default: false
+      legacy_windows_companion:
+        description: Legacy tag declares both previous standalone-relay and hosted-build npm scripts
+        type: boolean
+        default: false
       focused_windows:
         type: boolean
         default: false
@@ -21,6 +29,37 @@ permissions:
   contents: read
 
 jobs:
+  standalone-relay:
+    if: ${{ !inputs.focused_windows && !inputs.legacy_release }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    env:
+      NODE_PATH: ""
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22.23.2"
+          cache: npm
+          cache-dependency-path: relay/package-lock.json
+      - run: npm install --global npm@11.19.1
+      - name: Stage immutable relay payload outside the checkout (no root dependencies installed)
+        id: stage
+        run: node .github/scripts/stage-companion-ci.mjs
+      - name: Install only locked standalone dependencies
+        working-directory: ${{ steps.stage.outputs.directory }}
+        run: npm ci --omit=dev --ignore-scripts --workspaces=false --no-audit --no-fund
+      - name: Run relay, updater, cold launcher and readiness tests in the staged directory
+        working-directory: ${{ steps.stage.outputs.directory }}
+        run: npm test
+
   build-check-test:
     if: ${{ !inputs.focused_windows }}
     # macOS runs the root and web suites sequentially, which can exceed ten minutes on a busy host.
@@ -82,6 +121,11 @@ jobs:
       - name: Web UI tests
         run: npm run web:test
 
+      # The companion mobile loopback workflow also runs in the normal root integration suite above / Windows shards.
+      - name: Verify deterministic hosted-phone candidate and companion release policy (never deploy)
+        if: ${{ !inputs.legacy_release && matrix.os == 'ubuntu-latest' && matrix.node-version == '22.23.2' }}
+        run: node --test .github/scripts/companion-assets.test.mjs
+
   windows-native:
     name: ${{ inputs.focused_windows && 'Windows native' || format('Windows native ({0})', matrix.shard) }}
     timeout-minutes: 25
@@ -122,6 +166,14 @@ jobs:
           npx @biomejs/biome check .
           npm run typecheck
           npm run test:release-policy
+
+      - name: Preserve pre-policy companion checks on retries of tags that declared them
+        if: ${{ inputs.legacy_release && inputs.legacy_windows_companion && !inputs.focused_windows && strategy.job-index == 0 }}
+        shell: bash
+        run: |
+          npm ci --prefix relay --ignore-scripts
+          npm run test:companion:relay
+          QUARTERDECK_RELAY_ORIGIN=https://relay.invalid npm run build:companion:hosted
 
       - name: Root tests in integration mode
         if: ${{ !inputs.focused_windows }}

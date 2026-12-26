@@ -44,6 +44,7 @@ import {
 import { validateDesktopProviderSelection } from "./desktop-provider";
 import { exerciseDesktopRealProvider } from "./desktop-real-scenario";
 import { exerciseDesktopRendererRecovery, openDesktopPrimaryProject } from "./desktop-renderer-recovery";
+import { prepareDesktopPrimaryReviewTask } from "./desktop-review-fixture";
 import { DesktopSecondLaunchError, proveDesktopSecondLaunch } from "./desktop-second-launch";
 import { readDesktopTaskSession } from "./desktop-session-evidence";
 import {
@@ -768,8 +769,30 @@ export async function runDesktopSmoke(options: {
 		const recoverySeed = options.sessionRecovery
 			? await driver.prepareFixture(() => prepareDesktopSessionRecovery(fixture))
 			: null;
+		const runsProductCoverage =
+			(options.agentMode ?? "fake") === "fake" &&
+			options.includeAgent !== false &&
+			!(
+				npmPreparation ||
+				recoverySeed ||
+				options.taskWorkspace ||
+				options.fakePi ||
+				options.compareWindow ||
+				options.appearance ||
+				options.markdownDocument ||
+				options.manualShells ||
+				options.notifications ||
+				options.reviewTask ||
+				options.windowsTerminalFocus ||
+				options.performance
+			);
 		if (options.taskWorkspace) {
 			taskWorkspace = await driver.prepareFixture(() => prepareDesktopTaskWorkspace(fixture));
+		} else if (options.manualShells || options.reviewTask || runsProductCoverage) {
+			const prompt = options.manualShells
+				? "Synthetic stopped Review manual shell acceptance"
+				: `saved-review-${fixture.manifest.runId}`;
+			await driver.prepareFixture(() => prepareDesktopPrimaryReviewTask(fixture, prompt));
 		}
 		let page = await driver.launch();
 		if (recoverySeed) {
@@ -950,7 +973,8 @@ export async function runDesktopSmoke(options: {
 		}
 	} finally {
 		try {
-			await driver.stop(failure);
+			const windowClose = !failure && options.manualShells && process.platform === "win32";
+			await driver.stop(failure, windowClose ? "window_close" : undefined);
 			if (!failure && !cleanupFailure && process.platform === "win32") {
 				await externalTarget?.assertAlive("after-quit");
 				await finishWindowsDesktopLifecycle(fixture, async () => {

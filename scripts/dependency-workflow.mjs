@@ -9,9 +9,16 @@ import { fileURLToPath } from "node:url";
 import { requireNativeDesktopTarget } from "../desktop/scripts/paths.mjs";
 import { buildCheckout as buildRuntimeCheckout } from "./build-all.mjs";
 import { readBuildManifest } from "./build-manifest.mjs";
+import {
+	captureLinkedBuildInputs,
+	linkedBuildOutputsMatch,
+	readLinkedBuildMemo,
+	rememberLinkedBuild,
+} from "./linked-desktop-cache.mjs";
 import { assertStandaloneBuildIsSafe } from "./managed-installation-guard.mjs";
 import { resolveNpmCommand } from "./npm-command.mjs";
 import { assertLinkedRuntimeIsStopped, normalizeCheckoutPathForComparison } from "./linked-runtime-guard.mjs";
+import { assertWindowsLinkAdmissionAvailable } from "./windows-link-admission.mjs";
 
 export { assertLinkedRuntimeIsStopped, findActiveRuntimePids, normalizeCheckoutPathForComparison, resolveGlobalLinkedCheckout } from "./linked-runtime-guard.mjs";
 
@@ -109,15 +116,13 @@ async function runBootstrap() {
 	await bootstrapDependencies(repoRoot);
 }
 
-/** Linking always installs the paired desktop app; source checks need no global link. */
-export function shouldLinkDesktop(options = {}) {
-	if (options.browser === true || options.desktop === false) throw new Error("Browser-only linking is no longer supported. Run npm run link to install the paired desktop app, or use source development without a global link.");
+/** Linking requires a supported desktop host; source checks need no global link. */
+export function assertDesktopLinkSupported(options = {}) {
 	const platform = options.platform ?? process.platform;
 	const arch = options.arch ?? process.arch;
 	const osRelease = options.osRelease ?? release();
 	const supported = ["arm64", "x64"].includes(arch) && ((platform === "darwin" && Number.parseInt(osRelease,10)>=22) || (platform === "win32" && Number.parseInt(osRelease,10)>=10));
 	if (!supported) throw new Error("Desktop linking requires macOS 13+ or Windows 10+ on arm64 or x64. Shared source checks remain available without linking.");
-	return true;
 }
 
 export function resolveGlobalPackageLocation() {
@@ -159,7 +164,10 @@ export async function buildDesktopCheckout(checkoutRoot, options = {}) {
 	const identity = await (options.buildCheckout ?? buildRuntimeCheckout)(checkoutRoot, { ...options, compactBuild: true });
 	completed("Web UI and runtime");
 	const executeNpm = options.executeNpm ?? ((args) => runNpm(args, checkoutRoot));
-	await executeNpm(["--prefix", "desktop", "run", "package", "--", `--arch=${process.arch}`]);
+	const packageArgs = ["--prefix", "desktop", "run", "package", "--", `--arch=${process.arch}`];
+	if (process.platform === "win32" && options.pairedDesktopInstall && !options.forceRebuild)
+		packageArgs.push("--reuse-local-inputs");
+	await executeNpm(packageArgs);
 	completed("Desktop packaging and verification");
 	const appPath = packagedDesktopPath(checkoutRoot);
 	console.log(`Built desktop app: ${appPath}`);
@@ -197,12 +205,13 @@ function readLinkedDesktopStatus(checkoutRoot) {
 		if (result.status !== 0) throw new Error(status.message ?? "Desktop status exited unsuccessfully.");
 		return status;
 	} catch (error) {
-		throw new Error("The linked CLI could not verify the completed desktop installation. Rerun npm run link -- --desktop to repair the pair.", { cause: error });
+		throw new Error("The linked CLI could not verify the completed desktop installation. Rerun npm run link to repair the pair.", { cause: error });
 	}
 }
 
 export async function linkCheckout(checkoutRoot, options = {}) {
-	shouldLinkDesktop(options);
+	const linkStarted = stageTimer();
+	assertDesktopLinkSupported(options);
 	const executeNpm = options.executeNpm ?? ((args) => runNpm(args, checkoutRoot));
 	// This must precede even the packaging command: dependencies and dist can be in use.
 	await assertLinkedRuntimeIsStopped(checkoutRoot, options.runtime);
@@ -212,15 +221,13 @@ export async function linkCheckout(checkoutRoot, options = {}) {
 		packageSlot: location.packageSlot,
 		pairedDesktopInstall: true,
 	});
-	// Authorization stays in this invocation, never in an inherited environment flag.
-	await (options.buildDesktop ?? buildDesktopCheckout)(checkoutRoot, {
-		...options,
-		pairedDesktopInstall: true,
-	});
-	const completed = stageTimer();
-	const expectedIdentity = await (options.readBuildIdentity ?? (() => readBuildManifest(join(checkoutRoot, "dist"))))();
-	await executeNpm(["link", "--ignore-scripts"]);
+	const checkAdmission = options.checkWindowsLinkAdmission ?? assertWindowsLinkAdmissionAvailable;
+	await checkAdmission({ platform: options.platform });
 	const resolvedCheckout = await realpath(checkoutRoot);
+	const platform = options.platform ?? process.platform;
+	const readInputs = () => captureLinkedBuildInputs(resolvedCheckout);
+	const readIdentity = options.readBuildIdentity ?? (() => readBuildManifest(join(checkoutRoot, "dist")));
+	const readStatus = options.readDesktopStatus ?? (() => readLinkedDesktopStatus(checkoutRoot));
 	const verifyLink = async () => {
 		const linkedCheckout = await (options.resolveLinkedCheckout ?? (() => realpath(location.packageSlot)))();
 		const canonicalLinkedCheckout = linkedCheckout ? await realpath(linkedCheckout).catch(() => resolve(linkedCheckout)) : null;
@@ -228,42 +235,76 @@ export async function linkCheckout(checkoutRoot, options = {}) {
 			throw new Error("The global quarterdeck link does not point to this checkout. App installation is incomplete; rerun npm run link after resolving the conflicting npm prefix.");
 		}
 	};
+	const verifyPair = async (buildId) => {
+		await verifyLink();
+		const status = await readStatus(location);
+		const installation = status?.installation;
+		const owner = installation?.owner;
+		if (
+			status?.state !== "ready" || status.pending !== false ||
+			installation?.buildId !== buildId || owner?.kind !== "link" ||
+			owner.packageRoot !== resolvedCheckout || owner.packageSlot !== location.packageSlot || owner.prefix !== location.prefix
+		) {
+			throw new Error("The CLI was linked, but its exact desktop pair is not ready or cleanup remains pending. Quit Quarterdeck and rerun npm run link in this checkout to repair the installation.");
+		}
+	};
+	const inputs = await readInputs();
+	const memo = inputs && !options.forceRebuild ? await readLinkedBuildMemo(resolvedCheckout) : null;
+	if (inputs && memo?.inputs === inputs.inputs) {
+		try {
+			const identity = await readIdentity();
+			const trees = await Promise.all(["", "web-ui", "desktop"].map((dir) => dependencyTreeMatchesLockfile(join(checkoutRoot, dir))));
+			if (
+				identity.buildId === memo.buildId && identity.sourceSha === inputs.sourceSha && identity.sourceDirty === inputs.sourceDirty &&
+				trees.every(Boolean) && await linkedBuildOutputsMatch(resolvedCheckout, location.prefix, platform, memo)
+			) {
+				await verifyPair(identity.buildId);
+				if ((await readInputs())?.inputs === inputs.inputs) {
+					await verifyLink();
+					linkStarted("Total unchanged link (verified existing pair)");
+					console.log("Quarterdeck is already up to date. Use npm run link -- --rebuild to force a fresh build.");
+					return;
+				}
+			}
+		} catch {
+			// The memo only proposes reuse. The normal workflow still owns repair.
+		}
+	}
+	// Authorization stays in this invocation, never in an inherited environment flag.
+	await (options.buildDesktop ?? buildDesktopCheckout)(checkoutRoot, {
+		...options,
+		pairedDesktopInstall: true,
+	});
+	const completed = stageTimer();
+	const expectedIdentity = await readIdentity();
+	// An app could have started during packaging. Recheck before changing the
+	// npm slot; the installer must still acquire its own authoritative lease.
+	await checkAdmission({ platform: options.platform });
+	await executeNpm(["link", "--ignore-scripts"]);
 	await verifyLink();
 	completed("CLI link");
 	await (options.installDesktop ?? ((ownerLocation) => installLinkedDesktop(checkoutRoot, ownerLocation)))(location);
 	completed("App installation");
-	await verifyLink();
-	const status = await (options.readDesktopStatus ?? (() => readLinkedDesktopStatus(checkoutRoot)))(location);
-	const installation = status?.installation;
-	const owner = installation?.owner;
-	if (
-		status?.state !== "ready" || status.pending !== false ||
-		installation?.buildId !== expectedIdentity.buildId || owner?.kind !== "link" ||
-		owner.packageRoot !== resolvedCheckout || owner.packageSlot !== location.packageSlot || owner.prefix !== location.prefix
-	) {
-		throw new Error("The CLI was linked, but its exact desktop pair is not ready or cleanup remains pending. Quit Quarterdeck and rerun npm run link -- --desktop in this checkout to repair the installation.");
-	}
+	await verifyPair(expectedIdentity.buildId);
 	completed("Installed pair verification");
+	if (
+		inputs && expectedIdentity.sourceSha === inputs.sourceSha && expectedIdentity.sourceDirty === inputs.sourceDirty &&
+		(await readInputs())?.inputs === inputs.inputs
+	) {
+		await rememberLinkedBuild(resolvedCheckout, location.prefix, platform, inputs.inputs, expectedIdentity.buildId);
+	}
+	linkStarted("Total build, link and install");
 	console.log("Linked CLI and desktop app installation completed for this checkout.");
 }
 
 async function main() {
-	const command = process.argv[2];
-	const flags = process.argv.slice(3);
-	if (flags.length > 0 && !(command === "link" && flags.length === 1 && flags[0] === "--desktop")) {
-		throw new Error("Usage: npm run bootstrap | npm run link [-- --desktop]");
+	const [command, ...args] = process.argv.slice(2);
+	if (args.length === 0) {
+		if (command === "bootstrap") return runBootstrap();
+		if (command === "link") return linkCheckout(repoRoot);
 	}
-	if (command === "bootstrap") {
-		await runBootstrap();
-		return;
-	}
-	if (command === "link") {
-		await linkCheckout(repoRoot, {
-			...(flags.includes("--desktop") ? { desktop: true } : {}),
-		});
-		return;
-	}
-	throw new Error("Usage: node scripts/dependency-workflow.mjs <bootstrap|link>");
+	if (command === "link" && args.length === 1 && args[0] === "--rebuild") return linkCheckout(repoRoot, { forceRebuild: true });
+	throw new Error("Usage: npm run bootstrap | npm run link [-- --rebuild]");
 }
 
 if (resolve(process.argv[1] ?? "") === scriptPath) {

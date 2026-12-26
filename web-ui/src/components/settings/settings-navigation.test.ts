@@ -45,7 +45,11 @@ describe("settings navigation", () => {
 			"shortcuts",
 			"integrations",
 		]);
-		expect(groups[2]?.categories.map((category) => category.title)).toEqual(["Appearance", "Runtime environment"]);
+		expect(groups[2]?.categories.map((category) => category.title)).toEqual([
+			"Appearance",
+			"Runtime environment",
+			"Remote companion",
+		]);
 	});
 
 	it("uses the identity-matched registry entry rather than the first or current board project", () => {

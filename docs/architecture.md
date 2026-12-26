@@ -265,7 +265,7 @@ Different state lives in different places on purpose.
 
 ### State directory layout
 
-Persistent runtime state lives under `~/.quarterdeck/` in the user's home directory by default. Tests and isolated runs can override that root with `QUARTERDECK_STATE_HOME`. Current project config also lives under this state home; repo-local `.quarterdeck/config.json` is a legacy location that is migrated into the state directory.
+Persistent runtime state lives under `~/.quarterdeck/` in the user's home directory by default. Tests and isolated runs can override that root with `QUARTERDECK_STATE_HOME`. Project config lives under this state home at `projects/<project-id>/config.json`.
 
 ```
 ~/.quarterdeck/

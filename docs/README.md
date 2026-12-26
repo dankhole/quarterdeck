@@ -10,6 +10,7 @@ Start with the guide for the work in front of you. Current guides describe the p
 - [Work](work.md): optional Slack, Jira, and pull-request inbox with AI suggestions, approved actions, and Start task.
 - [Desktop guide](desktop.md#using-the-app): installation, window behavior, updates, and recovery.
 - [Desktop environment](desktop-environment.md): executable discovery and optional shell import.
+- [Mobile companion](mobile-companion.md): pair a phone through a provisioned relay and control tasks.
 - [Worktree setup](worktree-setup.md): ignored-file copying and project setup scripts.
 - [Project management](project-management.md): naming, unavailable folders, and relocation.
 - [GitHub Releases](https://github.com/dankhole/quarterdeck/releases): generated release notes.
@@ -54,6 +55,6 @@ Some contract filenames retain their original `-plan` suffix for existing refere
 
 [Inbox and conversation search mockup](mockups/quarterdeck-inbox-and-search.html): open the local HTML file in a browser to preview the proposed dark palette. This is a standalone design reference with sample data, not a shipped Quarterdeck screen.
 
-The active backlog is the local, gitignored `docs/qDeck.yaml` in the primary checkout. Use `chit --file <primary-checkout>/docs/qDeck.yaml read`; do not create a worktree copy. It is not part of a public clone. [Repository maintenance](maintenance.md), the [provider watchlist](compatibility-watchlist.md), and [upstream review](upstream-sync.md) cover ongoing maintenance decisions.
+The active backlog is `docs/qDeck.yaml`, the shared Chit list intended for version control. Use `chit --file <primary-checkout>/docs/qDeck.yaml read` so task worktrees use the same list. If the file is missing, see [backlog recovery](todo.md). [Repository maintenance](maintenance.md), the [provider watchlist](compatibility-watchlist.md), and [upstream review](upstream-sync.md) cover ongoing maintenance decisions.
 
 PR descriptions and Git history are the normal change record. There is no maintained changelog or implementation diary. The [history index](history/README.md) preserves old release notes, implementation logs, completed plans, and detailed validation receipts. Dated [review reports](reviews/README.md) are audit evidence, not a current backlog. Neither is required onboarding reading.

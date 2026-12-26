@@ -87,7 +87,6 @@ export { searchWorkdirText } from "./search-workdir-text";
 export {
 	archiveTaskWorktreeForTrash,
 	cleanupLegacyDependencySymlinks,
-	deleteTaskWorktree,
 	ensureTaskWorktreeIfDoesntExist,
 	findTaskPatch,
 	getTaskRepositoryInfo,

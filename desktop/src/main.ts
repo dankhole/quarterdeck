@@ -920,7 +920,7 @@ async function launchDesktop(
 			preloadPath: join(import.meta.dirname, "preload.cjs"),
 			isSynthetic: launch.synthetic,
 			showWindow: showWindow && !documentLaunch,
-			macInsetTitleBar: !appearance.getClassicStyle(),
+			integratedTitleBar: !appearance.getClassicStyle(),
 			...(launcher && {
 				windowsAppDetails: {
 					appId: desktopApplicationBundleId,

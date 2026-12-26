@@ -3,7 +3,6 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BoardCardConversation } from "@/components/board/board-card-conversation";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
-import { BoardReplyDrafts } from "@/state/board-reply-drafts";
 import { createTestTaskNativeWorkEvidence, createTestTaskSessionSummary } from "@/test-utils/task-session-factory";
 import { CARD_LIST_DISPLAY_STORAGE_KEY, setCardListDisplay } from "@/theme/card-list-display";
 
@@ -153,7 +152,7 @@ describe("board card conversation", () => {
 		});
 	});
 
-	it("emphasizes a plain agent lead sentence, but does not reformat the saved prompt", async () => {
+	it("keeps plain agent responses and saved prompts at regular weight", async () => {
 		const text = "The new layout is ready. The actions now fit.";
 		const summary = { ...ready, latestHookActivity: { ...ready.latestHookActivity!, finalMessage: text } };
 		const render = (value?: RuntimeTaskSessionSummary) =>
@@ -161,10 +160,7 @@ describe("board card conversation", () => {
 				root.render(<BoardCardConversation card={{ ...card, prompt: text }} columnId="review" summary={value} />);
 			});
 		await render(summary);
-		const lead = preview().querySelector("strong");
-		expect(lead?.textContent).toBe("The new layout is ready.");
-		expect(lead?.classList.contains("font-semibold")).toBe(true);
-		expect(lead?.classList.contains("text-text-primary")).toBe(true);
+		expect(preview().querySelector("strong")).toBeNull();
 		expect(preview().classList.contains("text-[13px]")).toBe(true);
 		expect(preview().classList.contains("leading-[1.55]")).toBe(true);
 		expect(preview().classList.contains("font-normal")).toBe(true);
@@ -298,153 +294,70 @@ describe("board card conversation", () => {
 		expect(container.querySelector("[aria-expanded]")).toBeNull();
 	});
 
-	it.for([true, false])("opens a draft without sending while the agent is busy (Classic=%s)", async (classic) => {
-		const sendInput = vi.fn();
-		await act(async () =>
-			root.render(
-				<BoardCardConversation
-					card={card}
-					columnId="in_progress"
-					summary={running}
-					classic={classic}
-					replyScope={{ projectId: "project", drafts: new BoardReplyDrafts(), sendInput }}
-				/>,
-			),
-		);
-		const reply = container.querySelector("button");
-		expect(reply?.textContent).toBe(classic ? "Draft reply" : "Reply");
-		expect(reply?.parentElement?.classList.contains("kb-board-card-reply-focus-reveal")).toBe(!classic);
-		expect(reply?.parentElement?.parentElement?.hasAttribute("data-board-card-footer")).toBe(true);
-		expect(reply?.tabIndex).toBe(0);
-		await act(async () => reply?.focus());
-		expect(document.activeElement).toBe(reply);
-		await act(async () => reply?.click());
-		expect(container.querySelector("form")?.closest(".kb-board-card-reply-focus-reveal")).toBeNull();
-		const send = container.querySelector<HTMLButtonElement>('button[type="submit"]');
-		expect(send?.disabled).toBe(true);
-		expect(document.getElementById(send?.getAttribute("aria-describedby") ?? "")?.textContent).toContain(
-			"The agent is busy. Your reply stays here as a draft",
-		);
-		expect(sendInput).not.toHaveBeenCalled();
-	});
-
-	it("keeps a draft across navigation and readiness changes, and submits only explicitly to the current launch", async () => {
-		const drafts = new BoardReplyDrafts();
-		const key = JSON.stringify(["project", card.id, card.createdAt]);
-		drafts.edit(key, "Please check keyboard focus.\nThen check the narrow layout.");
-		const sendInput = vi.fn(async () => ({ ok: true }));
-		const render = async (summary: RuntimeTaskSessionSummary) =>
-			act(async () =>
-				root.render(
-					<BoardCardConversation
-						card={card}
-						columnId="review"
-						summary={summary}
-						replyScope={{ projectId: "project", drafts, sendInput }}
-					/>,
-				),
-			);
-		await render({ ...ready, state: "running" });
-		expect(container.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
-		await act(async () => root.render(null));
-		await render(ready);
-		expect(container.querySelector("textarea")?.value).toContain("Please check keyboard focus.");
-		expect(preview().textContent).toBe("The updated layout is ready.");
-		await render({ ...ready, sessionInstanceId: "launch-2" });
-		expect(sendInput).not.toHaveBeenCalled();
-		await act(async () =>
-			container
-				.querySelector("textarea")
-				?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })),
-		);
-		expect(sendInput).not.toHaveBeenCalled();
-		await act(async () =>
-			container
-				.querySelector("textarea")
-				?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true })),
-		);
-		expect(sendInput).toHaveBeenCalledExactlyOnceWith(
-			"task",
-			"Please check keyboard focus.\nThen check the narrow layout.",
-			{
-				intent: "submit",
-				appendNewline: true,
-				preferTerminal: false,
-				replyToSessionInstanceId: "launch-2",
-			},
-		);
-		const confirmation = container.querySelector('[role="status"]');
-		expect(confirmation?.textContent).toBe("Reply sent");
-		expect(confirmation?.closest(".kb-board-card-reply-focus-reveal")).toBeNull();
-		expect(drafts.get(key).text).toBe("");
-	});
-
-	it.each(["no chat", "stale chat", "trash", "read-only"] as const)(
-		"does not offer replies for %s cards",
-		async (mode) => {
-			const drafts = new BoardReplyDrafts();
-			const sendInput = vi.fn(async () => ({ ok: true }));
-			drafts.edit(JSON.stringify(["project", card.id, card.createdAt]), "Keep this draft");
+	it.each([false, true])(
+		"keeps the %s Classic card preview and metadata without bottom-left actions",
+		async (classic) => {
+			const onAction = vi.fn();
 			await act(async () =>
 				root.render(
 					<BoardCardConversation
 						card={card}
-						columnId={mode === "trash" ? "trash" : "review"}
-						summary={mode === "no chat" ? undefined : mode === "stale chat" ? { ...ready, startedAt: 0 } : ready}
-						readOnly={mode === "read-only"}
-						replyScope={{ projectId: "project", drafts, sendInput }}
+						columnId="review"
+						summary={ready}
+						classic={classic}
+						cardMeta={<span>main · codex</span>}
+						hasVisibleMetadata
+						cardMetaTitle="Checkout details"
+						integrationSummary={<a href="https://example.com/pr">Pull request</a>}
+						cardActions={
+							!classic && (
+								<button type="button" onClick={onAction}>
+									Pin
+								</button>
+							)
+						}
+						cardStatus={!classic && <span>Review ready</span>}
+						classicChips={classic && <span>Classic status</span>}
 					/>,
 				),
 			);
-			expect(container.querySelector("textarea, button")).toBeNull();
-			expect(sendInput).not.toHaveBeenCalled();
-			expect(drafts.get(JSON.stringify(["project", card.id, card.createdAt])).text).toBe("Keep this draft");
+			expect(preview().textContent).toBe("The updated layout is ready.");
+			expect(container.querySelector("a")?.getAttribute("href")).toBe("https://example.com/pr");
+			const footer = container.querySelector<HTMLElement>(".kb-board-card-footer[data-board-card-footer]");
+			expect(footer?.title).toBe("Checkout details");
+			expect(footer?.getAttribute("data-task-card-meta")).toBe("true");
+			expect(container.textContent).toContain("main · codex");
+			expect(container.textContent).toContain(classic ? "Classic status" : "Review ready");
+			expect(footer?.querySelector("form, textarea, .kb-board-card-footer-action")).toBeNull();
+			expect(footer?.textContent).not.toMatch(/Reply|Draft|Start|Open agent|Open to approve/);
+			if (classic) {
+				expect(container.querySelector(".kb-board-card-footer-row")).toBeNull();
+				expect(container.querySelector(".kb-classic-card-preview")).not.toBeNull();
+			} else {
+				const row = footer?.querySelector(".kb-board-card-footer-row");
+				expect(row?.parentElement).toBe(footer);
+				expect(row?.querySelector(".kb-board-card-action-reveal button")?.textContent).toBe("Pin");
+				await act(async () => row?.querySelector("button")?.click());
+				expect(onAction).toHaveBeenCalledOnce();
+			}
 		},
 	);
 
-	it("keeps reply controls isolated from card navigation and retains drafts on rejection", async () => {
-		const openTask = vi.fn();
-		const drafts = new BoardReplyDrafts();
-		const key = JSON.stringify(["project", card.id, card.createdAt]);
-		drafts.edit(key, "Try this");
-		const sendInput = vi.fn(async () => ({ ok: false, message: "Session changed" }));
-		await act(async () =>
-			root.render(
-				<div onClick={openTask} onDoubleClick={openTask}>
-					<BoardCardConversation
-						card={card}
-						columnId="review"
-						summary={{
-							...ready,
-							latestHookActivity: {
-								...ready.latestHookActivity!,
-								finalMessage: "The **formatted result** is ready.",
-							},
-						}}
-						replyScope={{ projectId: "project", drafts, sendInput }}
-					/>
-				</div>,
-			),
-		);
-		expect(preview().querySelector("strong")?.textContent).toBe("formatted result");
-		await act(async () => container.querySelector("textarea")?.click());
-		await act(async () =>
-			container.querySelector("textarea")?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })),
-		);
-		await act(async () => container.querySelector<HTMLButtonElement>('button[type="submit"]')?.click());
-		expect(container.querySelector('[role="alert"]')?.textContent).toBe("Session changed");
-		expect(container.querySelector("textarea")?.value).toBe("Try this");
-		await act(async () =>
-			container.querySelector<HTMLButtonElement>('button[aria-label="Close reply, keep draft"]')?.click(),
-		);
-		expect(container.querySelector("textarea")).toBeNull();
-		const continueDraft = Array.from(container.querySelectorAll("button")).find(
-			(button) => button.textContent === "Continue draft",
-		);
-		expect(continueDraft?.closest(".kb-board-card-reply-focus-reveal")).toBeNull();
-		await act(async () => continueDraft?.click());
-		expect(container.querySelector("textarea")?.value).toBe("Try this");
-		expect(sendInput).toHaveBeenCalledOnce();
-		expect(openTask).not.toHaveBeenCalled();
+	it.each(["in_progress", "review", "trash"] as const)(
+		"keeps only a read-only label in the %s footer when applicable",
+		async (columnId) => {
+			await act(async () =>
+				root.render(<BoardCardConversation card={card} columnId={columnId} summary={running} readOnly />),
+			);
+			const footer = container.querySelector("[data-board-card-footer]");
+			expect(footer?.textContent).toBe("Saved task");
+			expect(footer?.querySelector("button, form, textarea")).toBeNull();
+		},
+	);
+
+	it("keeps the Trash label without reply or launch controls", async () => {
+		await act(async () => root.render(<BoardCardConversation card={card} columnId="trash" />));
+		expect(container.querySelector("[data-board-card-footer]")?.textContent).toBe("In Trash");
+		expect(container.querySelector("button, form, textarea")).toBeNull();
 	});
 });

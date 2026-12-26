@@ -1,10 +1,85 @@
 import { type ReactElement, useId, useState, useSyncExternalStore } from "react";
 import { SettingsSwitch } from "@/components/ui/settings-controls";
 import { getAppTheme, setAppTheme, subscribeAppTheme } from "@/theme/app-theme";
-import { setCardListDisplay, useCardListDisplay } from "@/theme/card-list-display";
+import {
+	normalizeSidebarCardStyle,
+	normalizeTaskCardStyle,
+	SIDEBAR_CARD_STYLES,
+	type SidebarCardStyle,
+	setCardListDisplay,
+	TASK_CARD_STYLES,
+	type TaskCardStyle,
+	useCardListDisplay,
+} from "@/theme/card-list-display";
 import { useClassicStyle } from "@/theme/classic-style";
 import { APP_THEMES } from "@/theme/theme-catalog";
-import { isMacPlatform } from "@/utils/platform";
+
+const TASK_CARD_STYLE_LABELS: Record<TaskCardStyle, string> = {
+	standard: "Standard",
+	wash: "Color Wash",
+	cast: "Cast",
+	dock: "Dock",
+};
+
+const SIDEBAR_CARD_STYLE_LABELS: Record<SidebarCardStyle, string> = {
+	"vertical-shelf": "Vertical shelf",
+	"horizontal-shelf": "Horizontal shelf",
+	"corner-cap": "Cut cap",
+	"inset-pair": "Inset pair",
+};
+
+function CardStyleRow<Style extends string>({
+	id,
+	label,
+	help,
+	classic,
+	value,
+	styles,
+	labels,
+	normalize,
+	onSelect,
+}: {
+	id: string;
+	label: string;
+	help: string;
+	classic: boolean;
+	value: Style;
+	styles: readonly Style[];
+	labels: Record<Style, string>;
+	normalize: (value: unknown) => Style;
+	onSelect: (style: Style) => void;
+}): ReactElement {
+	const helpId = `${id}-help`;
+	return (
+		<div className="settings-control-row flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border py-3">
+			<div className="min-w-0 flex-1 basis-40">
+				<label htmlFor={id} className="block text-[13.5px] leading-5 text-text-primary">
+					{label}
+				</label>
+				<p id={helpId} className="m-0 text-xs leading-[18px] text-text-secondary">
+					{classic ? "Classic style uses its own card layout. Turn off Classic style to use this setting." : help}
+				</p>
+			</div>
+			<select
+				id={id}
+				aria-describedby={helpId}
+				value={value}
+				disabled={classic}
+				onChange={(event) => onSelect(normalize(event.currentTarget.value))}
+				className={SELECT_CLASS}
+			>
+				{styles.map((style) => (
+					<option key={style} value={style}>
+						{labels[style]}
+					</option>
+				))}
+			</select>
+		</div>
+	);
+}
+
+const SELECT_CLASS =
+	"h-7 max-w-full rounded-md border border-border-bright bg-surface-2 px-2 text-[13px] text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus";
 
 const CARD_LIST_OPTIONS = [
 	{
@@ -12,7 +87,11 @@ const CARD_LIST_OPTIONS = [
 		label: "Show lines changed",
 		description: "Show changed files, additions, and deletions on the Board and in the Tasks sidebar.",
 	},
-	{ id: "showAgent", label: "Show agent", description: "Show the agent name on task cards, including Trash." },
+	{
+		id: "showAgent",
+		label: "Show agent",
+		description: "Show agent names on Board and Tasks cards, including Trash. Classic also shows them in Activity.",
+	},
 	{
 		id: "showStatusIcons",
 		label: "Show status icons",
@@ -21,7 +100,8 @@ const CARD_LIST_OPTIONS = [
 	{
 		id: "showNewResultNotifications",
 		label: "Show new-result notifications",
-		description: "Show an eye for unseen results on task cards and count them in Projects when status icons are on.",
+		description:
+			"Show an eye for unread results on task cards. In the default style, Projects shows the total ready for review in green if any are unread.",
 	},
 	{
 		id: "keepSeenTaskReviewIcon",
@@ -96,6 +176,8 @@ export function AppearanceSection(): ReactElement {
 	const [displaySaveFailed, setDisplaySaveFailed] = useState(false);
 	const errorId = `${id}-theme-error`;
 	const displayErrorId = `${id}-card-list-error`;
+	const taskCardStyleId = `${id}-task-card-style`;
+	const sidebarCardStyleId = `${id}-sidebar-card-style`;
 	const placementId = `${id}-project-activity-placement`;
 	const placementHelpId = `${placementId}-help`;
 	const renderSwitches = (options: typeof CARD_LIST_OPTIONS | typeof TOOLBAR_AND_TAB_OPTIONS) =>
@@ -192,8 +274,7 @@ export function AppearanceSection(): ReactElement {
 					<SettingsSwitch
 						label="Classic style"
 						description={
-							"Use the original Quarterdeck look with larger sidebar cards, boxed previews, and lighter dialogs." +
-							(isMacPlatform ? " Restart Quarterdeck to apply the title bar change." : "")
+							"Use the original Quarterdeck look with larger sidebar cards, boxed previews, and lighter dialogs. Restart Quarterdeck to apply the title bar change."
 						}
 						checked={classicStyle}
 						disabled={false}
@@ -221,6 +302,32 @@ export function AppearanceSection(): ReactElement {
 				aria-describedby={displaySaveFailed ? displayErrorId : undefined}
 			>
 				<legend className="p-0 text-sm font-semibold text-text-primary">Cards and lists</legend>
+				<CardStyleRow
+					id={taskCardStyleId}
+					label="Board card style"
+					help={
+						cardListDisplay.tintCardsByTask
+							? "Board cards, including Board Trash, use this style. Task colors follow the tint settings below."
+							: "Board cards, including Board Trash, use this style. Task colors are off. Turn on Tint cards by task to see them."
+					}
+					classic={classicStyle}
+					value={cardListDisplay.taskCardStyle}
+					styles={TASK_CARD_STYLES}
+					labels={TASK_CARD_STYLE_LABELS}
+					normalize={normalizeTaskCardStyle}
+					onSelect={(style) => setDisplaySaveFailed(!setCardListDisplay("taskCardStyle", style))}
+				/>
+				<CardStyleRow
+					id={sidebarCardStyleId}
+					label="Sidebar card style"
+					help="Choose a card style for Tasks and Activity. Hover or focus a card to show actions in a dark tray."
+					classic={classicStyle}
+					value={cardListDisplay.sidebarCardStyle}
+					styles={SIDEBAR_CARD_STYLES}
+					labels={SIDEBAR_CARD_STYLE_LABELS}
+					normalize={normalizeSidebarCardStyle}
+					onSelect={(style) => setDisplaySaveFailed(!setCardListDisplay("sidebarCardStyle", style))}
+				/>
 				{renderSwitches(CARD_LIST_OPTIONS)}
 				<div className="settings-control-row flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border py-3">
 					<div className="min-w-0 flex-1 basis-40">
@@ -242,7 +349,7 @@ export function AppearanceSection(): ReactElement {
 							const placement = event.currentTarget.value === "below" ? "below" : "beside";
 							setDisplaySaveFailed(!setCardListDisplay("projectActivityPlacement", placement));
 						}}
-						className="h-7 max-w-full rounded-md border border-border-bright bg-surface-2 px-2 text-[13px] text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus"
+						className={SELECT_CLASS}
 					>
 						<option value="beside">Beside the name</option>
 						<option value="below">Below the name</option>

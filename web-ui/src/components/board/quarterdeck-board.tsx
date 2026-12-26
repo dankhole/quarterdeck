@@ -1,13 +1,11 @@
 import type { ReactNode } from "react";
 import { BoardColumn } from "@/components/board/board-column";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
-import type { BoardReplyScope } from "@/state/board-reply-drafts";
 import type { BoardCard, BoardData } from "@/types";
 
 export function QuarterdeckBoard({
 	data,
 	readOnly = false,
-	replyScope,
 	taskSessions,
 	onCardSelect,
 	onClearTrash,
@@ -17,7 +15,6 @@ export function QuarterdeckBoard({
 }: {
 	data: BoardData;
 	readOnly?: boolean;
-	replyScope?: BoardReplyScope;
 	taskSessions: Record<string, RuntimeTaskSessionSummary>;
 	onCardSelect: (taskId: string) => void;
 	onClearTrash?: () => void;
@@ -37,7 +34,6 @@ export function QuarterdeckBoard({
 							readOnly={readOnly}
 							showCreateHint={showCreateHint}
 							taskSessions={taskSessions}
-							replyScope={replyScope}
 							onClearTrash={column.id === "trash" ? onClearTrash : undefined}
 							editingTaskId={editingTaskId}
 							inlineTaskEditor={inlineTaskEditor}

@@ -29,7 +29,7 @@ Use `npm run agent:desktop -- smoke --help` for the exact current combinations. 
 | Default fake-provider smoke | Packaged startup, task PTY/hooks, card/board/project lifecycle indicators, permissions and interruption, board, diagnostics, Files draft recovery, and graceful shutdown. On Windows, the task Restart action verifies exact provider resume, and the Settings shortcut checks terminal focus restoration. On macOS, the runtime restart verifies exact resume across runtime generations. |
 | `--no-agent` | Startup/renderer subset only; not task PTY or provider compatibility |
 | `--npm-launch --no-agent` | Synthetic npm/app identity, project handoff and alternate-owner refusal |
-| `--manual-shells --no-agent` | Home/Detail shell process survives Hide and viewer detach, explicit Terminate retires it, reopening creates a fresh shell. On macOS it also checks native Close, which enters Quit on Windows. |
+| `--manual-shells --no-agent` | Home/Detail shell process survives Hide and viewer detach, explicit Terminate retires it, reopening creates a fresh shell. On macOS it also checks that native Close hides the workspace; on Windows it ends the run through the workspace Close handler and requires graceful Quit and released installation admission. |
 | `--compare-window --no-agent` | Independent read-only comparison surface without taking editable/native-command authority |
 | `--appearance --no-agent` | Built-in themes apply to the workspace and an open Compare window, survive reload, and can return to the original palette. Checks desktop theme contrast and separately probes narrow dialog fallback behavior. |
 | `--markdown-document --no-agent` | Standalone macOS Markdown editor outside registered projects: preview, exact disk saves, external conflict and draft preservation, duplicate opens, dirty-close decisions, and New/Save As. Simulates a warm Electron `open-file` event and native dialog responses. Does not test Finder delivery, cold document launch, native focus, or physical dialogs. |
@@ -41,6 +41,8 @@ Use `npm run agent:desktop -- smoke --help` for the exact current combinations. 
 | `--main-loss` | Fake-provider recovery after exact isolated main-process loss; no real-provider account access |
 | `--session-recovery --no-agent` | Blocked unclean startup, cancellation, explicit acknowledgement and ordinary startup retry |
 | `--windows-terminal-focus` | Windows-only, hidden, non-crash check: return to agent chat and dismiss New Task and Settings with Escape, then deliver input (including plain `c`) to the same task PTY each time without refocusing. Invokes the native menu commands, not physical accelerators. Also part of the default Windows smoke. |
+
+`npm run agent:desktop -- desktop-all-tasks --app <absolute-packaged-app-path> --json` runs the hidden Activity scenario. It checks direct cross-project chat navigation and holds a synthetic worktree setup open to verify that an accepted task appears as **Starting…** before launch and is replaced by its real session afterward.
 
 The separate [`windows-native-paste` command](windows-native-smoke.md#manual-physical-ctrlv-acceptance) requires an explicitly chosen disposable Windows desktop and physical keyboard input. The hidden CI smoke does not touch the OS clipboard.
 

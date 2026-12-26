@@ -1,7 +1,7 @@
 import { CONFIG_DEFAULTS } from "@runtime-config-defaults";
 import type { WorkTaskLinksResponse } from "@runtime-contract";
 import { FolderOpen, FolderSearch, RefreshCw } from "lucide-react";
-import { type ReactElement, type ReactNode, useEffect, useMemo } from "react";
+import { type ReactElement, type ReactNode, useEffect } from "react";
 import { GitChangeCount } from "@/components/app/git-branch-status-control";
 import { GitBranchStatusControl } from "@/components/app/top-bar";
 import { QuarterdeckBoard } from "@/components/board";
@@ -58,18 +58,7 @@ export function HomeView({
 	const { boardProjectId, projectPath, projectGit } = useProjectSyncContext();
 	const hasRetainedBoard = boardProjectId === projectNavigation.currentProjectId;
 	const projectRuntime = useProjectRuntimeContext();
-	const { board, sessions, upsertSession, selectedTaskId, replyDrafts, sendTaskSessionInput } = useBoardContext();
-	const replyScope = useMemo(
-		() =>
-			projectNavigation.currentProjectId
-				? {
-						projectId: projectNavigation.currentProjectId,
-						drafts: replyDrafts,
-						sendInput: sendTaskSessionInput,
-					}
-				: undefined,
-		[projectNavigation.currentProjectId, replyDrafts, sendTaskSessionInput],
-	);
+	const { board, sessions, upsertSession, selectedTaskId } = useBoardContext();
 	const git = useGitContext();
 	const navigation = useSurfaceNavigationContext();
 	const terminal = useTerminalContext();
@@ -332,7 +321,6 @@ export function HomeView({
 									<QuarterdeckBoard
 										key={projectNavigation.currentProjectId}
 										readOnly={isProjectUnavailable}
-										replyScope={replyScope}
 										data={board}
 										taskSessions={sessions}
 										onCardSelect={onSelectTask}

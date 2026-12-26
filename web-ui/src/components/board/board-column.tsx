@@ -7,7 +7,6 @@ import { ColumnIndicator } from "@/components/ui/column-indicator";
 import { Kbd } from "@/components/ui/kbd";
 import { useCurrentProjectUnreadReviews } from "@/providers/all-tasks-provider";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
-import type { BoardReplyScope } from "@/state/board-reply-drafts";
 import { useReactiveCardState, useStableCardActions } from "@/state/card-actions-context";
 import { sortColumnCards } from "@/state/sort-column-cards";
 import type { BoardCard as BoardCardModel, BoardColumn as BoardColumnModel } from "@/types";
@@ -17,7 +16,6 @@ export function BoardColumn({
 	readOnly = false,
 	showCreateHint = false,
 	taskSessions,
-	replyScope,
 	onClearTrash,
 	editingTaskId,
 	inlineTaskEditor,
@@ -28,7 +26,6 @@ export function BoardColumn({
 	readOnly?: boolean;
 	showCreateHint?: boolean;
 	taskSessions: Record<string, RuntimeTaskSessionSummary>;
-	replyScope?: BoardReplyScope;
 	onClearTrash?: () => void;
 	editingTaskId?: string | null;
 	inlineTaskEditor?: ReactNode;
@@ -125,7 +122,6 @@ export function BoardColumn({
 									<BoardCard
 										layout="board"
 										readOnly={readOnly}
-										replyScope={replyScope}
 										card={card}
 										columnId={column.id}
 										sessionSummary={taskSessions[card.id]}

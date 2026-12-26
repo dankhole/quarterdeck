@@ -47,6 +47,7 @@ import type {
 	EnsureDesktopInstallationOptions,
 } from "./types.js";
 import { updateWindowsDesktopShortcut } from "./windows-shortcut.js";
+import { timeWindowsDesktopPhase } from "./windows-timing.js";
 import { windowsDesktopTreeFingerprint } from "./windows-tree-fingerprint.js";
 
 export type { DesktopInstallationOwner } from "../shared/desktop-installation-contract.js";
@@ -143,11 +144,16 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 		await assertDesktopPrivateDirectory(parsed.data.stage);
 		return parsed.data;
 	}
+	function timeWindows<T>(phase: string, run: () => Promise<T>): Promise<T> {
+		return dependencies.platform === "win32" ? timeWindowsDesktopPhase(phase, run) : run();
+	}
 	async function matches(path: string, receipt: ManagedDesktopInstallationReceipt | null): Promise<boolean> {
 		if (!receipt || !(await desktopPathExists(path))) return false;
 		const info = await lstat(path);
 		return (
-			info.isDirectory() && !info.isSymbolicLink() && (await desktopAppTreeSha256(path)) === receipt.appTreeSha256
+			info.isDirectory() &&
+			!info.isSymbolicLink() &&
+			(await desktopAppTreeSha256(path, dependencies.platform)) === receipt.appTreeSha256
 		);
 	}
 	async function removeAuthorized(
@@ -171,7 +177,7 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 						"The backup directory changed during cleanup; it was retained.",
 					);
 			} else {
-				if (!(await matches(path, receipt)))
+				if (!(await timeWindows(`verify ${field} bytes before deletion`, () => matches(path, receipt))))
 					throw new DesktopInstallationError(
 						"installation_changed",
 						"An owned app changed before cleanup; it was retained.",
@@ -180,8 +186,12 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 				await writeDesktopJson(journalPath, journal);
 				await dependencies.checkpoint?.("cleanup_authorized");
 			}
-			await setDesktopTreeWritable(path, true);
-			await rm(path, { recursive: true });
+			await timeWindows(`remove ${field} tree`, async () => {
+				// Windows fs.rm retries read-only entries after clearing the attribute.
+				// Only POSIX needs a separate pass for non-writable directories.
+				if (process.platform !== "win32") await setDesktopTreeWritable(path, true);
+				await rm(path, { recursive: true });
+			});
 		}
 	}
 	async function storeBootstrap(stage: string, source: string): Promise<NonNullable<Journal["bootstrap"]>> {
@@ -364,7 +374,9 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 			(await windowsDesktopTreeFingerprint(appPath)) === receipt.windowsAppFingerprint &&
 			(await desktopFileSha256(join(appPath, "Quarterdeck.exe"))) === receipt.windowsLauncherSha256;
 		if (!unchanged) {
-			const identity = await inspectDesktopApp(appPath, receipt.version, receipt.arch, dependencies);
+			const identity = await timeWindows(`verify ${purpose} app bytes`, () =>
+				inspectDesktopApp(appPath, receipt.version, receipt.arch, dependencies),
+			);
 			if (
 				identity.appTreeSha256 !== receipt.appTreeSha256 ||
 				identity.appAsarSha256 !== receipt.appAsarSha256 ||
@@ -539,7 +551,7 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 				dependencies.arch as DesktopInstallationArchitecture,
 				dependencies,
 			);
-			releaseLock = await acquire(prepared.bootstrap, lockPath);
+			releaseLock = await timeWindows("acquire installation admission", () => acquire(prepared.bootstrap, lockPath));
 			await recoverPending();
 			await reapDesktopStages(appPath, stage);
 			const oldReceipt = await readReceipt();
@@ -549,7 +561,11 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 					"owner_conflict",
 					"A different npm package slot owns Quarterdeck. Use --replace-owner to transfer it explicitly.",
 				);
-			if (oldReceipt && oldAppPresent && !(await matches(appPath, oldReceipt)))
+			if (
+				oldReceipt &&
+				oldAppPresent &&
+				!(await timeWindows("verify current app before backup", () => matches(appPath, oldReceipt)))
+			)
 				throw new DesktopInstallationError(
 					"installation_changed",
 					"The current app changed. It was retained; inspect the installation before replacement.",
@@ -593,7 +609,7 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 			committed = true;
 			let cleanupPending = false;
 			try {
-				await dependencies.presentation?.install(appPath);
+				await timeWindows("install presentation", async () => dependencies.presentation?.install(appPath));
 				await dependencies.checkpoint?.("receipt_committed");
 				await cleanup(journal);
 			} catch {

@@ -29,6 +29,17 @@ if (!root) {
 }
 
 const surface = resolveBrowserSurface(new URL(window.location.href));
+if (surface.kind === "app") {
+	// Electron reports the actual overlay, independent of pending Classic style changes.
+	const overlay = (navigator as Navigator & { windowControlsOverlay?: EventTarget & { visible: boolean } })
+		.windowControlsOverlay;
+	if (overlay) {
+		const syncOverlay = () =>
+			document.documentElement.toggleAttribute("data-window-controls-overlay", overlay.visible);
+		overlay.addEventListener("geometrychange", syncOverlay);
+		syncOverlay();
+	}
+}
 
 ReactDOM.createRoot(root).render(
 	<AppErrorBoundary>
@@ -43,6 +54,7 @@ ReactDOM.createRoot(root).render(
 			<Toaster
 				theme="dark"
 				position="bottom-right"
+				expand
 				icons={{
 					success: <CircleCheck size={16} className="text-status-green" aria-hidden="true" />,
 					warning: <TriangleAlert size={16} className="text-status-orange" aria-hidden="true" />,
