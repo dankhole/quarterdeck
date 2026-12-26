@@ -9,15 +9,15 @@ export type ProjectActivityPlacement = "beside" | "below";
 export const TASK_CARD_STYLES = ["standard", "wash", "cast", "dock"] as const;
 export type TaskCardStyle = (typeof TASK_CARD_STYLES)[number];
 
-export const SIDEBAR_CARD_STYLES = ["vertical-shelf", "horizontal-shelf", "corner-cap", "inset-pair"] as const;
+export const SIDEBAR_CARD_STYLES = ["corner-cap", "inset-pair", "vertical-shelf", "horizontal-shelf"] as const;
 export type SidebarCardStyle = (typeof SIDEBAR_CARD_STYLES)[number];
 
 export function normalizeSidebarCardStyle(value: unknown): SidebarCardStyle {
-	return SIDEBAR_CARD_STYLES.find((style) => style === value) ?? "vertical-shelf";
+	return SIDEBAR_CARD_STYLES.find((style) => style === value) ?? SIDEBAR_CARD_STYLES[0];
 }
 
 export function normalizeTaskCardStyle(value: unknown): TaskCardStyle {
-	return TASK_CARD_STYLES.find((style) => style === value) ?? "dock";
+	return TASK_CARD_STYLES.find((style) => style === value) ?? "wash";
 }
 
 interface CardListDisplay {
@@ -46,8 +46,8 @@ type StyleDefaultOption = "showLineCounts" | "showAgent" | "recessedCardText" | 
 type StoredDisplay = Omit<CardListDisplay, StyleDefaultOption> & Partial<Pick<CardListDisplay, StyleDefaultOption>>;
 
 const DEFAULT_DISPLAY: StoredDisplay = {
-	taskCardStyle: "dock",
-	sidebarCardStyle: "vertical-shelf",
+	taskCardStyle: "wash",
+	sidebarCardStyle: SIDEBAR_CARD_STYLES[0],
 	showStatusIcons: true,
 	showNewResultNotifications: true,
 	keepSeenTaskReviewIcon: false,

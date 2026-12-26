@@ -28,17 +28,20 @@ export const mobileInboxStylesCss = `
 }
 .conversation-row { --phone-task-icon-size:14px; width:100% }
 .phone-task-title-row { display:block }
-.phone-task-meta .phone-project-badge { flex:none; max-width:22ch; color:inherit }
+.phone-task-meta .phone-project-badge { flex:0 1 auto; max-width:22ch; color:inherit }
 .phone-task-meta .phone-project-badge svg { color:inherit }
-.phone-task-meta:has(.phone-task-workspace) .phone-project-badge { max-width:min(22ch,50%) }
-/* A short, bordered shelf hugs the visible glyphs at the lower right, like
-   desktop's vertical shelf; the status stays centered when it stands alone. */
+.phone-task-meta:has(.phone-task-workspace) .phone-project-badge { max-width:min(22ch,calc(100% - 6px - 46px)) }
+/* Inset the cap one pixel inside the clipped frame. Clip its own top-right
+   corner and draw the diagonal border in the background gradient, too. */
 .phone-task-title-icons {
-  position:absolute; right:-1px; bottom:-1px;
-  display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px;
-  box-sizing:border-box; width:var(--phone-task-shelf-width); padding:4px 5px;
-  border:1px solid var(--phone-task-edge); border-radius:9px 0 4px 0;
-  background:color-mix(in srgb,var(--phone-canvas) 82%,var(--phone-task-surface)); line-height:1;
+  position:absolute; right:0; top:0;
+  display:flex; flex-direction:row; align-items:center; justify-content:center; gap:3px;
+  box-sizing:border-box; min-width:var(--phone-task-cap-width); height:30px; padding:4px 5px;
+  border:solid var(--phone-task-edge); border-width:0 0 1px 1px; border-radius:0 0 0 10px;
+  --phone-cap-cut:calc(var(--phone-task-cut) - 2px);
+  clip-path:polygon(0 0,calc(100% - var(--phone-cap-cut)) 0,100% var(--phone-cap-cut),100% 100%,0 100%);
+  background:linear-gradient(225deg,var(--phone-task-edge) calc(var(--phone-task-cut-line) - 1.414px),transparent 0),
+    color-mix(in srgb,var(--phone-canvas) 82%,var(--phone-task-surface)); line-height:1;
 }
 .phone-task-title-icons:empty { display:none }
 .phone-task-title-icons svg { display:block }

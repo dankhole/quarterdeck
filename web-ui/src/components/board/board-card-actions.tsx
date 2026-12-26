@@ -1,4 +1,4 @@
-import { Pencil, Pin, Play, RotateCcw, RotateCw, TextCursorInput, Trash2 } from "lucide-react";
+import { Pencil, Pin, PinOff, Play, RotateCcw, RotateCw, TextCursorInput, Trash2 } from "lucide-react";
 import type { MouseEvent, ReactNode } from "react";
 import { BoardTaskLinksMenu } from "@/components/integrations/task-links-menu";
 import { Button } from "@/components/ui/button";
@@ -125,12 +125,14 @@ export function RestartSessionAction({
 	onRestartSession,
 	force,
 	failed,
+	tray = false,
 	disabled,
 }: {
 	cardId: string;
 	onRestartSession: (taskId: string) => void;
 	force?: boolean;
 	failed?: boolean;
+	tray?: boolean;
 	disabled?: boolean;
 }): React.ReactElement {
 	return (
@@ -143,7 +145,10 @@ export function RestartSessionAction({
 			icon={<RotateCw size={14} aria-hidden="true" />}
 			className={
 				failed
-					? "absolute inset-[-4px] text-text-primary! hover:bg-transparent! hover:text-readable-status-blue! focus-visible:text-readable-status-blue! aria-disabled:cursor-default aria-disabled:text-card-icon! aria-disabled:hover:text-card-icon! aria-disabled:focus-visible:text-card-icon!"
+					? cn(
+							tray ? "relative inset-0" : "absolute inset-[-4px]",
+							"text-text-primary! hover:bg-transparent! hover:text-readable-status-blue! focus-visible:text-readable-status-blue! aria-disabled:cursor-default aria-disabled:text-card-icon! aria-disabled:hover:text-card-icon! aria-disabled:focus-visible:text-card-icon!",
+						)
 					: force
 						? "text-status-orange hover:text-text-primary"
 						: undefined
@@ -183,6 +188,7 @@ export function BoardCardActions({
 	restartAction,
 	startAction,
 	classicSidebar = false,
+	richTray = false,
 	onEditTitle,
 	onEditPrompt,
 	onMoveToTrash,
@@ -199,6 +205,7 @@ export function BoardCardActions({
 	restartAction?: ReactNode;
 	startAction?: ReactNode;
 	classicSidebar?: boolean;
+	richTray?: boolean;
 	onEditTitle?: () => void;
 	onEditPrompt?: BoardCardActionCallbacks["onEdit"];
 } & Omit<BoardCardActionCallbacks, "onStart" | "onEdit" | "onRestartSession">): React.ReactElement {
@@ -222,6 +229,14 @@ export function BoardCardActions({
 			{(!compact || classicSidebar) && !isEditingTitle && !isTrash && <BoardTaskLinksMenu card={card} />}
 			{!isEditingTitle && !pinned && onTogglePin && (
 				<PinTaskAction inTrash={isTrash} onClick={() => onTogglePin(id)} />
+			)}
+			{!isEditingTitle && richTray && pinned && onTogglePin && (
+				<TaskAction
+					label="Unpin task"
+					tooltip="Unpin"
+					icon={<PinOff size={14} aria-hidden="true" />}
+					onClick={() => onTogglePin(id)}
+				/>
 			)}
 			{restartAction}
 			{startAction}

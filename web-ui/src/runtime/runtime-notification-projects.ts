@@ -42,6 +42,7 @@ export function indexNotificationCardsFromBoard(board: BoardData): Record<string
 					pinned: card.pinned,
 					useWorktree: card.useWorktree,
 					branch: card.branch,
+					baseRef: card.baseRef,
 					columnId: column.id,
 				},
 			]),

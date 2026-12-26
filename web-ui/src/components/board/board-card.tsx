@@ -159,9 +159,9 @@ export const BoardCard = memo(function BoardCard({
 	const metaTitle = [
 		changesLabel,
 		uncommitted && "Uncommitted changes",
-		sharedLabel,
 		branchLabel &&
 			(showDetachedWorktreeHint ? `Detached worktree ${branchLabel}` : (reviewBranchTooltip ?? branchLabel)),
+		sharedLabel,
 		agent?.tooltip,
 	]
 		.filter(Boolean)
@@ -180,6 +180,25 @@ export const BoardCard = memo(function BoardCard({
 				</span>
 			)}
 			{uncommitted && <span className="sr-only">Uncommitted changes</span>}
+			{branchLabel && (
+				<span
+					className={
+						classic
+							? "inline-flex h-5 min-w-0 items-center gap-1"
+							: "inline-flex h-5 min-w-0 flex-[0_1_auto] items-center gap-1 whitespace-nowrap"
+					}
+				>
+					{classic && changes && <span aria-hidden="true">·</span>}
+					{branchIcon}
+					{classic ? (
+						<span className="truncate">{branchLabel}</span>
+					) : (
+						<span className="truncate" title={reviewBranchTooltip ?? branchLabel}>
+							{branchLabel}
+						</span>
+					)}
+				</span>
+			)}
 			{!classic && sharedLabel && (
 				<span className={metaItemClass}>
 					<span
@@ -189,13 +208,6 @@ export const BoardCard = memo(function BoardCard({
 						<Folder size={12} aria-hidden="true" />
 						Shared
 					</span>
-				</span>
-			)}
-			{branchLabel && (
-				<span className={classic ? "inline-flex h-5 min-w-0 items-center gap-1" : metaItemClass}>
-					{classic && changes && <span aria-hidden="true">·</span>}
-					{branchIcon}
-					{classic ? <span className="truncate">{branchLabel}</span> : branchLabel}
 				</span>
 			)}
 			{!classic && agent && <span className={metaItemClass}>{agent.label}</span>}
@@ -243,7 +255,13 @@ export const BoardCard = memo(function BoardCard({
 	// Retry a failed first launch through Start; never ask Restart to resume a chat that did not exist.
 	const retry = canStart ? actions.onStart : onRestartSession;
 	const failedRestart = !readOnly && !isTrashCard && failed && retry && (
-		<RestartSessionAction cardId={card.id} onRestartSession={retry} failed disabled={!canStart && !canRestart} />
+		<RestartSessionAction
+			cardId={card.id}
+			onRestartSession={retry}
+			failed
+			tray={rich && !classic}
+			disabled={!canStart && !canRestart}
+		/>
 	);
 	const restartAction = !readOnly && !isTrashCard && !failed && !canStart && onRestartSession && canRestart && (
 		<RestartSessionAction
@@ -269,13 +287,20 @@ export const BoardCard = memo(function BoardCard({
 			card={card}
 			columnId={columnId}
 			compact={compactActions}
+			richTray={rich && !classic}
 			classicSidebar={compactActions && classic}
 			isSessionDead={isSessionDead}
 			isMoveToTrashLoading={isMoveToTrashLoading}
 			isEditingTitle={isEditingTitle}
 			onEditTitle={onUpdateTitle && openTitleEditor}
 			onEditPrompt={canStart ? actions.onEdit : undefined}
-			restartAction={restartAction}
+			restartAction={
+				rich && !classic && failedRestart ? (
+					<span className="relative mx-1 flex size-6 shrink-0">{failedRestart}</span>
+				) : (
+					restartAction
+				)
+			}
 			startAction={(classic || compactActions) && startAction}
 		/>
 	);
@@ -292,12 +317,29 @@ export const BoardCard = memo(function BoardCard({
 			showIcon={showStatusIcons}
 			tooltip={!isRichLink}
 			pinned={card.pinned}
-			onUnpin={unpin}
-			restart={failedRestart}
+			onUnpin={classic ? unpin : undefined}
+			restart={classic ? failedRestart : undefined}
 			dirtyIndicator={uncommitted}
 			placement={classic ? "header" : "footer"}
 		/>
 	);
+	const hasRichTray =
+		rich &&
+		!classic &&
+		!readOnly &&
+		!isEditingTitle &&
+		Boolean(
+			startAction ||
+				failedRestart ||
+				restartAction ||
+				(opensCard && status.visual === "needs_input") ||
+				(replyScope && currentSummary) ||
+				onTogglePin ||
+				onUpdateTitle ||
+				actions.onEdit ||
+				actions.onMoveToTrash ||
+				isMoveToTrashLoading,
+		);
 	const tintStyle: CSSProperties & { "--task-card-tint"?: string } = cardTint ? { "--task-card-tint": cardTint } : {};
 	return (
 		<div
@@ -314,6 +356,7 @@ export const BoardCard = memo(function BoardCard({
 			)}
 			style={cardTint ? tintStyle : undefined}
 			data-task-card-style={classic || layout === "sidebar" ? undefined : taskCardStyle}
+			data-board-card-tray={hasRichTray ? "true" : undefined}
 			data-sidebar-card-style={!classic && layout === "sidebar" ? sidebarCardStyle : undefined}
 			data-sidebar-card-actions={
 				!classic && layout === "sidebar" && !readOnly && !isEditingTitle && (hasCompactActions || unpin)
@@ -466,22 +509,24 @@ export const BoardCard = memo(function BoardCard({
 									? cardMeta
 									: (changeCounts || branchLabel) && (
 											<span className="kb-card-meta flex min-w-0 flex-1 items-center gap-2 font-mono">
-												{changeCounts ? (
+												{branchLabel && (
 													<span
-														className="min-w-0 flex-1 truncate tabular-nums"
+														className="flex min-w-0 flex-1 items-center gap-1"
+														title={reviewBranchTooltip ?? branchLabel}
+													>
+														{branchIcon}
+														<TruncateTooltip content={reviewBranchTooltip ?? branchLabel}>
+															<span className="truncate">{branchLabel}</span>
+														</TruncateTooltip>
+													</span>
+												)}
+												{changeCounts && (
+													<span
+														className="min-w-0 truncate tabular-nums"
 														title={changesLabel ?? undefined}
 													>
 														{changes}
 													</span>
-												) : (
-													branchLabel && (
-														<span className="flex min-w-0 flex-1 items-center gap-1">
-															{branchIcon}
-															<TruncateTooltip content={reviewBranchTooltip ?? branchLabel}>
-																<span className="truncate">{branchLabel}</span>
-															</TruncateTooltip>
-														</span>
-													)
 												)}
 											</span>
 										)

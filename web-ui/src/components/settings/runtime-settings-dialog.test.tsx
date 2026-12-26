@@ -280,7 +280,7 @@ describe("RuntimeSettingsDialog", () => {
 		const key = "quarterdeck.card-list-display";
 		try {
 			const taskCardStyle = findSelectByLabel(group!, "Board card style");
-			expect(taskCardStyle.selectedOptions[0]?.textContent).toBe("Dock");
+			expect(taskCardStyle.selectedOptions[0]?.textContent).toBe("Color Wash");
 			await act(async () => {
 				taskCardStyle.value = "dock";
 				taskCardStyle.dispatchEvent(new Event("change", { bubbles: true }));
@@ -288,12 +288,12 @@ describe("RuntimeSettingsDialog", () => {
 			expect(taskCardStyle.selectedOptions[0]?.textContent).toBe("Dock");
 			expect(JSON.parse(window.localStorage.getItem(key) ?? "")).toMatchObject({ taskCardStyle: "dock" });
 			const sidebarCardStyle = findSelectByLabel(group!, "Sidebar card style");
-			expect(sidebarCardStyle.value).toBe("vertical-shelf");
+			expect(sidebarCardStyle.value).toBe("corner-cap");
 			expect(Array.from(sidebarCardStyle.options, (option) => option.label)).toEqual([
+				"Cut cap",
+				"Inset pair",
 				"Vertical shelf",
 				"Horizontal shelf",
-				"Corner cap",
-				"Inset pair",
 			]);
 			await act(async () => {
 				sidebarCardStyle.value = "horizontal-shelf";

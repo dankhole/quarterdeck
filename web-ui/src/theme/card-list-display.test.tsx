@@ -5,8 +5,8 @@ import { installTestClassicStyle } from "@/test-utils/classic-style";
 import { CARD_LIST_DISPLAY_STORAGE_KEY, setCardListDisplay, useCardListDisplay } from "@/theme/card-list-display";
 
 const defaults: ReturnType<typeof useCardListDisplay> = {
-	taskCardStyle: "dock",
-	sidebarCardStyle: "vertical-shelf",
+	taskCardStyle: "wash",
+	sidebarCardStyle: "corner-cap",
 	showLineCounts: false,
 	showAgent: false,
 	showStatusIcons: true,
@@ -176,8 +176,13 @@ describe("card and list display preferences", () => {
 			sidebarCardStyle: "horizontal-shelf",
 			tintSidebarCards: false,
 		});
-		act(() => expect(setCardListDisplay("sidebarCardStyle", "corner-cap")).toBe(true));
-		expectDisplay({ ...defaults, taskCardStyle: "cast", sidebarCardStyle: "corner-cap", tintSidebarCards: false });
+		act(() => expect(setCardListDisplay("sidebarCardStyle", "vertical-shelf")).toBe(true));
+		expectDisplay({
+			...defaults,
+			taskCardStyle: "cast",
+			sidebarCardStyle: "vertical-shelf",
+			tintSidebarCards: false,
+		});
 		act(() => expect(setCardListDisplay("sidebarCardStyle", "inset-pair")).toBe(true));
 		expect(JSON.parse(window.localStorage.getItem(CARD_LIST_DISPLAY_STORAGE_KEY) ?? "{}")).toMatchObject({
 			taskCardStyle: "cast",
@@ -195,7 +200,7 @@ describe("card and list display preferences", () => {
 		expectDisplay({ ...defaults, sidebarCardStyle: "horizontal-shelf", taskCardStyle: "wash" });
 	});
 
-	it("falls back to Vertical shelf for an unknown sidebar style", () => {
+	it("falls back to Cut cap for an unknown sidebar style", () => {
 		window.localStorage.setItem(
 			CARD_LIST_DISPLAY_STORAGE_KEY,
 			JSON.stringify({ sidebarCardStyle: "unknown", taskCardStyle: "wash" }),
@@ -204,7 +209,7 @@ describe("card and list display preferences", () => {
 		expectDisplay({ ...defaults, taskCardStyle: "wash" });
 	});
 
-	it("falls back to Dock for an unknown saved card style without resetting other preferences", () => {
+	it("falls back to Color Wash for an unknown saved card style without resetting other preferences", () => {
 		window.localStorage.setItem(
 			CARD_LIST_DISPLAY_STORAGE_KEY,
 			JSON.stringify({ taskCardStyle: "unknown", tintCardsByTask: false }),

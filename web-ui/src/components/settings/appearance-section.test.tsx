@@ -95,16 +95,16 @@ describe("Appearance settings", () => {
 		mount();
 		const control = taskCardStyleSelect();
 		expect(Array.from(control.options, (option) => option.label)).toEqual(["Standard", "Color Wash", "Cast", "Dock"]);
-		expect(control.value).toBe("dock");
+		expect(control.value).toBe("wash");
 		expect(control.disabled).toBe(false);
 		expect(selectDescription(control)).toContain("Task colors are off");
 		act(() => {
-			control.value = "wash";
+			control.value = "dock";
 			control.dispatchEvent(new Event("change", { bubbles: true }));
 		});
-		expect(control.value).toBe("wash");
+		expect(control.value).toBe("dock");
 		expect(JSON.parse(window.localStorage.getItem(CARD_LIST_DISPLAY_STORAGE_KEY) ?? "{}")).toMatchObject({
-			taskCardStyle: "wash",
+			taskCardStyle: "dock",
 			tintCardsByTask: false,
 		});
 	});
@@ -117,12 +117,12 @@ describe("Appearance settings", () => {
 		mount();
 		const sidebar = styleSelect("Sidebar card style");
 		expect(Array.from(sidebar.options, (option) => option.label)).toEqual([
+			"Cut cap",
+			"Inset pair",
 			"Vertical shelf",
 			"Horizontal shelf",
-			"Corner cap",
-			"Inset pair",
 		]);
-		expect(sidebar.value).toBe("vertical-shelf");
+		expect(sidebar.value).toBe("corner-cap");
 		expect(selectDescription(sidebar)).toContain("Hover or focus a card to show actions in a dark tray");
 		expect(selectDescription(sidebar)).toContain("Tasks and Activity");
 		expect(selectDescription(taskCardStyleSelect())).toContain("Board Trash");

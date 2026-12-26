@@ -19,6 +19,8 @@ export interface CompactTaskCardProps {
 	sharedLabel?: string | null;
 	/** Activity-only branch metadata; Classic keeps its existing presentation. */
 	branch?: string | null;
+	/** Explicit base reference, not a current branch. */
+	baseRef?: string | null;
 	project?: ProjectIdentityValue;
 	tintIdentity?: { id: string; colorIndex?: number };
 	selected?: boolean;
@@ -48,6 +50,7 @@ export function CompactTaskCard({
 	agentTooltip,
 	sharedLabel,
 	branch,
+	baseRef,
 	project,
 	tintIdentity,
 	selected,
@@ -177,7 +180,8 @@ export function CompactTaskCard({
 		);
 	}
 
-	const hasMetadata = Boolean(project || sharedLabel || branch || meta || visibleAgent || startingStatus);
+	const branchLabel = branch || (baseRef ? `from ${baseRef}` : null);
+	const hasMetadata = Boolean(project || sharedLabel || branchLabel || meta || visibleAgent || startingStatus);
 	const hasActions = Boolean(actions || restart || (pinned && onUnpin));
 	const content = (
 		<>
@@ -199,26 +203,31 @@ export function CompactTaskCard({
 					className="kb-meta-text @container/task-meta mt-1 flex min-h-5 min-w-0 items-center gap-2 overflow-hidden text-xs"
 				>
 					{projectMetadata}
+					{meta}
+					{startingStatus}
+					{branchLabel && (
+						<span
+							className={cn(
+								"kb-card-meta hidden min-w-0 items-center gap-1",
+								sharedLabel
+									? "max-w-[35%] @[190px]/task-meta:inline-flex"
+									: "max-w-[55%] @[150px]/task-meta:inline-flex",
+							)}
+							title={branchLabel}
+						>
+							<GitBranch size={12} className="shrink-0 text-card-icon" aria-hidden="true" />
+							<span className="truncate">{branchLabel}</span>
+						</span>
+					)}
 					{sharedLabel && (
 						<span
 							className={cn(
-								"kb-card-shared hidden shrink-0 items-center rounded-sm border border-current/20 px-1 leading-4",
+								"kb-card-shared ml-auto hidden shrink-0 items-center rounded-sm border border-current/20 px-1 leading-4",
 								project ? "@[112px]/task-meta:inline-flex" : "@[76px]/task-meta:inline-flex",
 							)}
 							title={sharedLabel}
 						>
 							Shared
-						</span>
-					)}
-					{meta}
-					{startingStatus}
-					{branch && (
-						<span
-							className="kb-card-meta ml-auto hidden min-w-0 max-w-[45%] items-center gap-1 @[180px]/task-meta:inline-flex"
-							title={branch}
-						>
-							<GitBranch size={12} className="shrink-0 text-card-icon" aria-hidden="true" />
-							<span className="truncate">{branch}</span>
 						</span>
 					)}
 					{visibleAgent && (

@@ -223,3 +223,138 @@
 		&::after { display: none; }
 	}
 }
+
+/* Rich Board cards share a plain footer at rest and an actions-only dark tray
+   on hover/focus. Keep this independent of the card-face finish, including Dock. */
+:root:not([data-ui-style="classic"]) .kb-board-card-shell-rich[data-task-card-style] {
+	--task-card-status-space: 0px;
+
+	& > [data-board-card-header] { padding-inline-end: 0; }
+	& > .kb-board-card-preview { margin-inline-end: 0; }
+
+	&[data-task-card-style="dock"]:has(.kb-task-card-status-stack) {
+		padding-inline-end: 0.875rem;
+	}
+
+	& > .kb-board-card-footer {
+		position: relative;
+		z-index: 1;
+		margin-inline: -0.875rem;
+		margin-block-end: -0.25rem;
+		min-block-size: 36px;
+		padding: 0 0.875rem;
+		align-items: center;
+		border-block-start: 1px solid transparent;
+		border-radius: 0 0 8px 8px;
+		background: transparent;
+		box-shadow: none;
+	}
+
+	& > .kb-board-card-footer:not(:has(form)) { block-size: 36px; }
+
+	& > .kb-board-card-footer .kb-board-card-meta {
+		flex-wrap: nowrap;
+		align-items: center;
+		white-space: nowrap;
+	}
+
+	/* Wash and Cast keep their own face; the footer remains plain until activated. */
+	& > .kb-board-card-footer :is(.kb-card-meta, .kb-meta-text) {
+		color: var(--color-card-details);
+	}
+
+	& .kb-task-card-status-stack {
+		position: static;
+		display: flex;
+		align-items: center;
+		gap: 5px;
+		inline-size: auto;
+		block-size: auto;
+		transform: none;
+	}
+
+	& > .kb-board-card-footer .kb-board-card-action-reveal {
+		flex: 1 1 auto;
+		inline-size: auto;
+		min-inline-size: 0;
+		max-inline-size: 100%;
+		margin-inline-end: 0;
+		overflow-x: auto;
+		overflow-y: hidden;
+		justify-content: safe end;
+		scrollbar-width: thin;
+	}
+
+	& > .kb-board-card-footer .kb-board-card-actions {
+		flex-wrap: nowrap;
+		max-inline-size: none;
+	}
+
+	&[data-board-card-tray]:is(:hover, :focus-within, :has([data-state="open"])) > .kb-board-card-footer {
+		background: var(--color-panel);
+		border-block-start-color: var(--color-border-bright);
+	}
+
+	&:is(:hover, :focus-within) > .kb-board-card-footer .kb-meta-text {
+		color: color-mix(in srgb, var(--color-text-secondary) 42%, var(--color-text-primary));
+	}
+}
+
+@media (hover: hover) {
+	:root:not([data-ui-style="classic"]) .kb-board-card-shell-rich[data-task-card-style][data-board-card-tray]:not(:hover, :focus-within, :has([data-state="open"])) {
+		/* Preserve keyboard Tab discovery even for cards without an open-card link. */
+		& > .kb-board-card-footer:not(:has(form)) > :not(:last-child) {
+			position: absolute;
+			inset: auto auto 5px 14px;
+			opacity: 0;
+			pointer-events: none;
+		}
+
+		& > .kb-board-card-footer .kb-board-card-action-reveal {
+			flex: 0 0 0;
+			inline-size: 0;
+			opacity: 0;
+			pointer-events: none;
+		}
+	}
+
+	:root:not([data-ui-style="classic"]) .kb-board-card-shell-rich[data-task-card-style][data-board-card-tray]:is(:hover, :focus-within, :has([data-state="open"])) {
+		& > .kb-board-card-footer .kb-board-card-meta {
+			position: absolute;
+			inline-size: 1px;
+			block-size: 1px;
+			margin: -1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+			white-space: nowrap;
+		}
+
+		/* Hide only the visual status; its description remains in the accessibility tree. */
+		& > .kb-board-card-footer [data-task-card-indicators] {
+			position: absolute;
+			inline-size: 1px;
+			block-size: 1px;
+			margin: -1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+			pointer-events: none;
+		}
+
+		& > .kb-board-card-footer :is(.kb-board-card-reply-focus-reveal, .kb-board-card-reply-reveal) {
+			display: flex;
+		}
+
+		& > .kb-board-card-footer .kb-task-pin-action {
+			opacity: 1;
+			pointer-events: auto;
+		}
+	}
+}
+
+/* No hover capability: leave the tray available instead of hiding its actions. */
+@media (hover: none) {
+	:root:not([data-ui-style="classic"]) .kb-board-card-shell-rich[data-task-card-style][data-board-card-tray] > .kb-board-card-footer {
+		background: var(--color-panel);
+		border-block-start-color: var(--color-border-bright);
+	}
+}

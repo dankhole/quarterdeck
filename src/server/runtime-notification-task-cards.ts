@@ -22,6 +22,7 @@ export function collectNotificationTaskCards(
 				pinned: card.pinned,
 				useWorktree: card.useWorktree,
 				branch: card.branch,
+				baseRef: card.baseRef,
 				columnId: column.id,
 			});
 			if (remainingTaskIds.size === 0) return cards;

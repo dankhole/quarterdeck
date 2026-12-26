@@ -377,6 +377,7 @@ describe("mobile Activity home", () => {
 					{ ...saved, baseRef: "release/next", taskColor: "#6EDBBF" },
 					{ ...saved, taskId: "legacy" },
 					{ ...saved, taskId: "invalid-color", taskColor: "#6EDBBF;background:red" },
+					{ ...saved, taskId: "shared-branch", branch, shared: true },
 				]),
 			)
 			.mockResolvedValueOnce(conversation([]));
@@ -405,12 +406,21 @@ describe("mobile Activity home", () => {
 		expect(branchIndicator?.textContent).toBe(branch);
 		expect(branchIndicator?.innerHTML).not.toContain(branch);
 		expect(meta?.querySelector(".phone-task-shared")?.textContent).toBe("Shared");
+		expect(meta?.children.map((child) => child.className)).toEqual([
+			"phone-project-badge phone-project-badge--compact",
+			"phone-task-workspace",
+		]);
+		expect(meta?.querySelector(".phone-task-workspace")?.children.map((child) => child.className)).toEqual([
+			"phone-task-branch",
+			"phone-task-shared",
+		]);
 		expect(button.attributes["aria-label"]).toBe(
 			`${longProject.name}, ${otherTask.title}, Running, ${branch}, Shared`,
 		);
 
 		page.nodes["show-project"].onclick?.();
-		const [projectRow, olderRow, malformedRow] = page.nodes["conversation-list"].querySelectorAll("button");
+		const [projectRow, olderRow, malformedRow, sharedBranchRow] =
+			page.nodes["conversation-list"].querySelectorAll("button");
 		expect(projectRow.style.getPropertyValue("--phone-task-tint")).toBe("#6EDBBF");
 		for (const untinted of [olderRow, malformedRow])
 			expect(untinted.style.getPropertyValue("--phone-task-tint")).toBe("");
@@ -420,6 +430,13 @@ describe("mobile Activity home", () => {
 		expect(projectRow.attributes["aria-label"]).toBe(`${saved.title}, Not started, from release/next`);
 		expect(olderRow.querySelector(".phone-task-meta")?.children).toHaveLength(0);
 		expect(olderRow.attributes["aria-label"]).toBe(`${saved.title}, Not started`);
+		const sharedMeta = sharedBranchRow.querySelector(".phone-task-meta");
+		expect(sharedMeta?.children.map((child) => child.className)).toEqual(["phone-task-workspace"]);
+		expect(sharedMeta?.querySelector(".phone-task-workspace")?.children.map((child) => child.className)).toEqual([
+			"phone-task-branch",
+			"phone-task-shared",
+		]);
+		expect(sharedBranchRow.attributes["aria-label"]).toBe(`${saved.title}, Not started, ${branch}, Shared`);
 		projectRow.onclick?.();
 		expect(page.nodes["actions-task-workspace"].textContent).toBe("from release/next");
 		expect(page.nodes["actions-task-reference"].style.getPropertyValue("--phone-task-tint")).toBe("#6EDBBF");
@@ -735,8 +752,14 @@ describe("mobile companion phone UI", () => {
 		expect(mobileCss).toMatch(/\.phone-task-meta\s*\{[^}]*gap:6px;[^}]*color:#b9c4cf/);
 		expect(mobileCss).toMatch(/\.phone-task-meta \.phone-task-workspace\s*\{[^}]*color:inherit/);
 		expect(mobileCss).toContain(
-			".phone-task-meta:has(.phone-project-badge) .phone-task-workspace { margin-inline-start:auto }",
+			".phone-task-meta:has(.phone-project-badge) .phone-task-workspace { justify-content:flex-end; margin-inline-start:auto }",
 		);
+		expect(mobileCss).toContain(".phone-task-meta .phone-task-workspace { flex:1 1 0; color:inherit }");
+		expect(mobileCss).toContain(".phone-task-meta .phone-task-workspace .phone-task-branch { flex:0 1 auto }");
+		expect(mobileCss).toContain(
+			".phone-task-meta:not(:has(.phone-project-badge)) .phone-task-shared { margin-inline-start:auto }",
+		);
+		expect(mobileCss).not.toContain(".phone-task-meta .phone-task-shared { margin-inline-start:auto }");
 		expect(mobileCss).toMatch(
 			/\.phone-task-shared\s*\{[^}]*border:1px solid color-mix\(in srgb,currentColor 20%,transparent\);[^}]*white-space:nowrap/,
 		);
@@ -760,7 +783,7 @@ describe("mobile companion phone UI", () => {
 		);
 	});
 
-	it("uses a short, glyph-sized vertical shelf and reserves only the lines it overlaps", () => {
+	it("uses a short desktop-style top cut cap and reserves only the title it overlaps", () => {
 		expect(mobileCss).toMatch(/\.phone-task-title\s*\{[^}]*font-weight:400/);
 		expect(mobileCss).toMatch(
 			/\.phone-project-badge\s*\{[^}]*border:1px solid color-mix\([^}]*background:color-mix\(in srgb,var\(--phone-project-color,var\(--phone-surface\)\) 9%,var\(--phone-surface\)\)/,
@@ -769,7 +792,7 @@ describe("mobile companion phone UI", () => {
 		expect(mobileCss).toMatch(/\.phone-identity-heading \.phone-project-badge\s*\{[^}]*margin-inline-start:auto/);
 		expect(mobileCss).toMatch(/\.phone-identity-end\s*\{[^}]*margin-inline-start:auto/);
 		expect(mobileCss).toMatch(
-			/\.phone-task-meta:has\(\.phone-task-workspace\) \.phone-project-badge\s*\{[^}]*max-width:min\(22ch,50%\)/,
+			/\.phone-task-meta:has\(\.phone-task-workspace\) \.phone-project-badge\s*\{[^}]*max-width:min\(22ch,calc\(100% - 6px - 46px\)\)/,
 		);
 		expect(mobileCss).toMatch(
 			/\.phone-project-badge \.phone-project-name\s*\{[^}]*text-overflow:ellipsis; white-space:nowrap/,
@@ -781,22 +804,27 @@ describe("mobile companion phone UI", () => {
 			/--phone-task-face:linear-gradient\(112deg,[^;]*var\(--phone-task-tint,var\(--phone-task-surface\)\)/,
 		);
 		expect(mobileCss).toMatch(
-			/\.phone-task-card\s*\{[^}]*--phone-task-cut:13px; --phone-task-shelf-width:29px;[^}]*isolation:isolate/,
+			/\.phone-task-card\s*\{[^}]*--phone-task-cut:10px; --phone-task-cut-line:calc\(var\(--phone-task-cut\) \* \.7071 \+ 1px\);[^}]*--phone-task-cap-width:30px;[^}]*isolation:isolate/,
 		);
 		expect(mobileCss).toMatch(
-			/\.phone-task-meta \.phone-project-badge\s*\{[^}]*flex:none; max-width:22ch; color:inherit/,
+			/\.phone-task-meta \.phone-project-badge\s*\{[^}]*flex:0 1 auto; max-width:22ch; color:inherit/,
 		);
 		expect(mobileCss).toMatch(/\.phone-task-meta \.phone-project-badge svg\s*\{ color:inherit \}/);
 		expect(mobileCss).toMatch(/\.phone-task-card::before\s*\{[^}]*inset:-1px;[^}]*clip-path:polygon/);
+		expect(mobileCss).toMatch(
+			/\.phone-task-card::before\s*\{[^}]*background:[^}]*linear-gradient\(225deg,var\(--phone-task-edge\) var\(--phone-task-cut-line\),transparent 0\)/,
+		);
 		expect(mobileCss).toMatch(/:focus-visible\s*\{ outline:2px solid var\(--phone-accent\)/);
 		expect(mobileCss).not.toContain("--phone-task-recess");
 		expect(mobileCss).toMatch(
-			/\.phone-task-title-icons\s*\{[^}]*position:absolute; right:-1px; bottom:-1px;[^}]*flex-direction:column; align-items:center; justify-content:center; gap:2px;[^}]*width:var\(--phone-task-shelf-width\); padding:4px 5px;[^}]*border:1px solid var\(--phone-task-edge\); border-radius:9px 0 4px 0;[^}]*background:color-mix/,
+			/\.phone-task-title-icons\s*\{[^}]*position:absolute; right:0; top:0;[^}]*flex-direction:row; align-items:center; justify-content:center; gap:3px;[^}]*min-width:var\(--phone-task-cap-width\); height:30px; padding:4px 5px;[^}]*border-width:0 0 1px 1px; border-radius:0 0 0 10px;[^}]*--phone-cap-cut:calc\(var\(--phone-task-cut\) - 2px\);[^}]*clip-path:polygon\(0 0,calc\(100% - var\(--phone-cap-cut\)\) 0,100% var\(--phone-cap-cut\),100% 100%,0 100%\);[^}]*background:linear-gradient\(225deg,var\(--phone-task-edge\) calc\(var\(--phone-task-cut-line\) - 1\.414px\),transparent 0\),[^}]*color-mix/,
 		);
 		expect(mobileCss).toContain(".phone-task-title-icons:empty { display:none }");
+		expect(mobileCss).toContain(".conversation-row:has(.phone-task-uncommitted) { --phone-task-cap-width:49px }");
 		expect(mobileCss).toMatch(
-			/\.conversation-row:has\(\.phone-task-title-icons:not\(:empty\)\) \.phone-task-meta,[^}]*\.conversation-row:has\(\.phone-task-uncommitted\) \.phone-task-title,[^}]*\.conversation-row:has\(\.phone-task-meta:empty\):has\(\.phone-task-title-icons:not\(:empty\)\) \.phone-task-title\s*\{[^}]*padding-inline-end:calc\(var\(--phone-task-shelf-width\) - var\(--phone-task-padding-inline\) \+ 5px\)/,
+			/\.conversation-row:has\(\.phone-task-title-icons:not\(:empty\)\) \.phone-task-title\s*\{[^}]*padding-inline-end:calc\(var\(--phone-task-cap-width\) - var\(--phone-task-padding-inline\) \+ 6px\)/,
 		);
+		expect(mobileCss).not.toContain(".conversation-row:has(.phone-task-title-icons:not(:empty)) .phone-task-meta");
 		expect(mobileCss).not.toMatch(/\.conversation-row\s*\{[^}]*padding-inline-end/);
 		expect(mobileCss).toMatch(
 			/@media \(forced-colors:active\)\s*\{\s*\.phone-task-card\s*\{ border-color:CanvasText \}/,

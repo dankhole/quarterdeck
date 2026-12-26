@@ -95,7 +95,8 @@ button:enabled:active { filter:brightness(.85) }
 .phone-task-card {
   --phone-task-tint:initial;
   --phone-task-padding-block:10px; --phone-task-padding-inline:12px;
-  --phone-task-cut:13px; --phone-task-shelf-width:29px;
+  --phone-task-cut:10px; --phone-task-cut-line:calc(var(--phone-task-cut) * .7071 + 1px);
+  --phone-task-cap-width:30px;
   --phone-task-edge:color-mix(in srgb,var(--phone-task-tint,var(--phone-line)) 28%,var(--phone-line));
   --phone-task-face:linear-gradient(112deg,
     color-mix(in srgb,var(--phone-task-tint,var(--phone-task-surface)) 19%,var(--phone-task-surface)),
@@ -116,8 +117,10 @@ button:enabled:active { filter:brightness(.85) }
   display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; font-weight:400;
 }
 .phone-task-meta { display:flex; flex-wrap:nowrap; align-items:center; gap:6px; min-width:0; overflow:hidden; white-space:nowrap; color:#b9c4cf }
-.phone-task-meta .phone-task-workspace { flex:0 1 auto; color:inherit }
-.phone-task-meta:has(.phone-project-badge) .phone-task-workspace { margin-inline-start:auto }
+.phone-task-meta .phone-task-workspace { flex:1 1 0; color:inherit }
+.phone-task-meta:has(.phone-project-badge) .phone-task-workspace { justify-content:flex-end; margin-inline-start:auto }
+.phone-task-meta .phone-task-workspace .phone-task-branch { flex:0 1 auto }
+.phone-task-meta:not(:has(.phone-project-badge)) .phone-task-shared { margin-inline-start:auto }
 .phone-task-meta:empty { display:none }
 .phone-task-content > .phone-task-workspace { margin-top:3px }
 .phone-task-workspace {
@@ -139,17 +142,15 @@ button:enabled:active { filter:brightness(.85) }
   border-radius:inherit;
   clip-path:polygon(0 0,calc(100% - var(--phone-task-cut)) 0,100% var(--phone-task-cut),100% 100%,0 100%);
   background:
-    linear-gradient(-135deg,var(--phone-task-edge) calc(var(--phone-task-cut) * .7071 + 1px),transparent 0),
+    linear-gradient(225deg,var(--phone-task-edge) var(--phone-task-cut-line),transparent 0),
     var(--phone-task-face);
   box-shadow:inset 0 0 0 1px var(--phone-task-edge);
 }
-/* The lower metadata line meets the shelf; a two-glyph stack can reach the
-   title. When there is no metadata, a centered two-line title can meet even a
-   single glyph. Do not narrow the whole card or reserve for empty signals. */
-.conversation-row:has(.phone-task-title-icons:not(:empty)) .phone-task-meta,
-.conversation-row:has(.phone-task-uncommitted) .phone-task-title,
-.conversation-row:has(.phone-task-meta:empty):has(.phone-task-title-icons:not(:empty)) .phone-task-title {
-  padding-inline-end:calc(var(--phone-task-shelf-width) - var(--phone-task-padding-inline) + 5px);
+/* Only the title can reach the top cap; metadata uses the full card width.
+   Reserve the actual horizontal icon span, not a fixed two-icon tray. */
+.conversation-row:has(.phone-task-uncommitted) { --phone-task-cap-width:49px }
+.conversation-row:has(.phone-task-title-icons:not(:empty)) .phone-task-title {
+  padding-inline-end:calc(var(--phone-task-cap-width) - var(--phone-task-padding-inline) + 6px);
 }
 @media (forced-colors:active) {
   .phone-task-card { border-color:CanvasText }

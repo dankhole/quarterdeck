@@ -87,6 +87,7 @@ describe("notification task cards", () => {
 		reviewCard.colorIndex = 65;
 		reviewCard.pinned = true;
 		reviewCard.useWorktree = false;
+		reviewCard.baseRef = "develop";
 		const summaries = [summary, trashedSummary, orphanSummary];
 		const cards = collectNotificationTaskCards(board, summaries);
 		const notification = buildTaskNotificationMessage(projectId, 7, summaries, {
@@ -104,6 +105,7 @@ describe("notification task cards", () => {
 					colorIndex: 65,
 					pinned: true,
 					useWorktree: false,
+					baseRef: "develop",
 					promptPreview: `${prefix}${excerptTail}`,
 					columnId: "review",
 				},

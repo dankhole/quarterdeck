@@ -195,9 +195,9 @@ describe("BoardCard", () => {
 				</Providers>,
 			);
 		});
-		expect(container.querySelectorAll('[data-task-card-style="dock"]')).toHaveLength(2);
+		expect(container.querySelectorAll('[data-task-card-style="wash"]')).toHaveLength(2);
 		expect(
-			container.querySelector('.kb-board-card-shell-compact[data-sidebar-card-style="vertical-shelf"]'),
+			container.querySelector('.kb-board-card-shell-compact[data-sidebar-card-style="corner-cap"]'),
 		).not.toBeNull();
 		for (const finish of ["standard", "wash", "cast", "dock"] as const) {
 			await act(async () => setCardListDisplay("taskCardStyle", finish));
@@ -395,6 +395,71 @@ describe("BoardCard", () => {
 		},
 	);
 
+	it("keeps the rich footer metadata and status when no tray actions exist", async () => {
+		await act(async () =>
+			root.render(
+				<Providers>
+					<BoardCard
+						card={createCard({ baseRef: "feature/shared", agentId: "pi" })}
+						columnId="review"
+						layout="board"
+						readOnly
+						onClick={vi.fn()}
+					/>
+				</Providers>,
+			),
+		);
+		const shell = container.querySelector(".kb-board-card-shell-rich");
+		expect(shell?.hasAttribute("data-board-card-tray")).toBe(false);
+		expect(shell?.querySelector("[data-board-card-footer] .kb-board-card-meta")?.textContent).toContain(
+			"feature/shared",
+		);
+		expect(shell?.querySelector("[data-board-card-footer] [data-task-status]")).not.toBeNull();
+	});
+
+	it("uses one focusable rich tray for Start, Unpin and Trash without opening the card", async () => {
+		const onClick = vi.fn();
+		const onStart = vi.fn();
+		const onTogglePin = vi.fn();
+		const onMoveToTrash = vi.fn();
+		await act(async () =>
+			root.render(
+				<Providers>
+					<BoardCard
+						card={createCard({ pinned: true })}
+						columnId="review"
+						layout="board"
+						onClick={onClick}
+						onStart={onStart}
+						onTogglePin={onTogglePin}
+						onMoveToTrash={onMoveToTrash}
+					/>
+				</Providers>,
+			),
+		);
+		const shell = container.querySelector(".kb-board-card-shell-rich");
+		const footer = shell?.querySelector("[data-board-card-footer]");
+		expect(shell?.getAttribute("data-board-card-tray")).toBe("true");
+		const start = footer?.querySelector<HTMLButtonElement>('button[aria-label="Start task"]');
+		const unpin = footer?.querySelector<HTMLButtonElement>('button[aria-label="Unpin task"]');
+		const trash = footer?.querySelector<HTMLButtonElement>('button[aria-label="Move task to trash"]');
+		expect(start?.textContent).toBe("Start");
+		expect(unpin?.closest("[data-board-card-action-rail]")).not.toBeNull();
+		expect(footer?.querySelector('[data-task-card-indicator="pin"] button')).toBeNull();
+		expect(footer?.querySelector('[data-task-card-indicator="pin"] .lucide-pin')).not.toBeNull();
+		const statusId = footer?.querySelector("[data-task-status]")?.closest("[id]")?.id;
+		expect(shell?.getAttribute("aria-describedby")?.split(" ")).toContain(statusId);
+		for (const button of [start, unpin, trash]) {
+			await act(async () => button?.focus());
+			expect(document.activeElement).toBe(button);
+			await act(async () => button?.click());
+		}
+		expect(onStart).toHaveBeenCalledExactlyOnceWith("task-1");
+		expect(onTogglePin).toHaveBeenCalledExactlyOnceWith("task-1");
+		expect(onMoveToTrash).toHaveBeenCalledExactlyOnceWith("task-1");
+		expect(onClick).not.toHaveBeenCalled();
+	});
+
 	it("opens a rich card from footer space and the title while keeping replies inside the card", async () => {
 		const card = createCard();
 		const summary = createSummary("awaiting_review");
@@ -436,6 +501,7 @@ describe("BoardCard", () => {
 		document.head.append(style);
 		try {
 			const action = footer.querySelector(".kb-board-card-footer-action")!;
+			// This raw JSDOM stylesheet excludes the nested finish rules that set the rich tray to 36px.
 			expect(getComputedStyle(footer).blockSize).toBe("28px");
 			expect(getComputedStyle(action).blockSize).toBe("24px");
 			expect(getComputedStyle(action).marginBlock).toBe("-2px");
@@ -838,6 +904,10 @@ describe("BoardCard", () => {
 			if (shared) {
 				expect(label?.getAttribute("title")).toBe("Will use project folder (not isolated)");
 				expect(label?.querySelector("svg")).toBeNull();
+				expect(label?.classList.contains("border")).toBe(true);
+				const meta = label?.parentElement;
+				expect(meta?.textContent).toMatch(/from main.*Shared/);
+				expect(meta?.querySelectorAll(".kb-card-shared")).toHaveLength(1);
 			}
 		}
 	});
@@ -903,11 +973,11 @@ describe("BoardCard", () => {
 			expect(restart?.querySelector("svg")?.getAttribute("width")).toBe("14");
 			expect(restart?.classList.contains("text-text-primary!")).toBe(true);
 			const cluster = restart?.closest("[data-task-card-indicators]");
-			if (rich)
-				expect(
-					Array.from(cluster?.children ?? [], (item) => item.getAttribute("data-task-card-indicator")),
-				).toEqual(["restart", "status"]);
-			else expect(cluster).toBeNull();
+			if (rich) {
+				expect(cluster).toBeNull();
+				expect(shell?.querySelector('[data-task-card-indicator="restart"]')).toBeNull();
+				expect(restart?.closest("[data-board-card-action-rail]")).not.toBeNull();
+			} else expect(cluster).toBeNull();
 			expect(restart?.classList.contains("bg-transparent")).toBe(true);
 			if (rich) {
 				const footer = restart?.closest("[data-board-card-footer]");
@@ -924,7 +994,7 @@ describe("BoardCard", () => {
 				expect(restart?.closest("[data-board-card-footer]")).not.toBeNull();
 				expect(shell?.querySelector("button[title=Failed]")?.contains(restart ?? null)).toBe(false);
 			}
-			expect(restart?.closest("[data-board-card-action-rail]")).toBeNull();
+			expect(Boolean(restart?.closest("[data-board-card-action-rail]"))).toBe(rich);
 			expect(restart?.getAttribute("aria-disabled")).toBe("true");
 			expect(restart?.classList.contains("size-6!")).toBe(true);
 			expect(restart?.classList.contains("aria-disabled:text-card-icon!")).toBe(true);
@@ -1344,8 +1414,8 @@ describe("BoardCard", () => {
 				Array.from(meta?.children ?? [])
 					.filter((item) => !item.classList.contains("sr-only"))
 					.map((item) => item.textContent),
-			).toEqual(["3 files +11 −4", "Shared", "topic", "Codex"]);
-			expect(meta?.querySelector(".truncate")).toBeNull();
+			).toEqual(["3 files +11 −4", "topic", "Shared", "Codex"]);
+			expect(meta?.querySelector(".truncate")?.getAttribute("title")).toBe("topic");
 			expect(meta?.querySelector(".kb-card-additions")?.textContent).toBe("+11");
 			expect(meta?.querySelector(".text-readable-status-red")?.textContent).toBe("−4");
 			const cluster = footer?.querySelector("[data-task-card-indicators]");
@@ -1357,9 +1427,12 @@ describe("BoardCard", () => {
 			expect(cluster?.querySelector(':scope > [data-task-card-indicator="pin"]')).not.toBeNull();
 			expect(meta?.querySelector('[aria-label="Uncommitted changes"]')).toBeNull();
 			expect(container.querySelector('[data-board-card-header] [data-task-card-indicator="pin"]')).toBeNull();
-			const unpin = cluster?.querySelector<HTMLButtonElement>('button[aria-label="Unpin task"]');
-			expect(unpin?.querySelector(".lucide-pin")?.getAttribute("width")).toBe("14");
-			expect(footer?.querySelector('[data-board-card-action-rail] [aria-label="Unpin task"]')).toBeNull();
+			const unpin = footer?.querySelector<HTMLButtonElement>(
+				'[data-board-card-action-rail] button[aria-label="Unpin task"]',
+			);
+			expect(cluster?.querySelector('button[aria-label="Unpin task"]')).toBeNull();
+			expect(cluster?.querySelector(".lucide-pin")?.getAttribute("width")).toBe("14");
+			expect(unpin?.querySelector(".lucide-pin-off")?.getAttribute("width")).toBe("14");
 			await act(async () => footer?.querySelector<HTMLElement>('[aria-label="Uncommitted changes"]')?.focus());
 			expect(document.querySelector('[role="tooltip"]')?.textContent).toBe("3 uncommitted changes");
 			await act(async () => {

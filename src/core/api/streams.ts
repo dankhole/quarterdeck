@@ -45,6 +45,7 @@ export const runtimeNotificationTaskCardSchema = z.object({
 	pinned: runtimeBoardCardSchema.shape.pinned,
 	useWorktree: runtimeBoardCardSchema.shape.useWorktree,
 	branch: runtimeBoardCardSchema.shape.branch,
+	baseRef: runtimeBoardCardSchema.shape.baseRef.optional(),
 	columnId: runtimeBoardColumnIdSchema,
 });
 export type RuntimeNotificationTaskCard = z.infer<typeof runtimeNotificationTaskCardSchema>;

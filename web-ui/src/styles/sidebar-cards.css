@@ -8,7 +8,9 @@
 	isolation: isolate;
 	background: transparent;
 	--sidebar-card-edge: color-mix(in srgb, var(--sidebar-card-wash) 22%, var(--color-border-bright));
-	border-color: var(--sidebar-card-edge);
+	border-color: transparent;
+	--sidebar-cut: 10px;
+	--sidebar-cut-line: calc(var(--sidebar-cut) * 0.7071 + 1px);
 }
 
 :root:not([data-ui-style="classic"]) [data-sidebar-card-style]::after {
@@ -17,24 +19,19 @@
 	z-index: -1;
 	inset: -1px;
 	border-radius: inherit;
-	background: var(--sidebar-card-face);
 	box-shadow: inset 0 0 0 1px var(--sidebar-card-edge);
 	pointer-events: none;
+	/* The gradient closes the edge where clipping cuts through the inset shadow. */
+	background: linear-gradient(225deg, var(--sidebar-card-edge) var(--sidebar-cut-line), transparent 0), var(--sidebar-card-face);
+	clip-path: polygon(0 0, calc(100% - var(--sidebar-cut)) 0, 100% var(--sidebar-cut), 100% 100%, 0 100%);
 }
 
-:root:not([data-ui-style="classic"]) [data-sidebar-card-style="vertical-shelf"] {
-	border-color: transparent;
-}
-
-:root:not([data-ui-style="classic"]) [data-sidebar-card-style="vertical-shelf"]::after {
-	/* A clipped box shadow alone leaves the diagonal edge open. */
-	background: linear-gradient(225deg, var(--sidebar-card-edge) 10.3px, transparent 10.9px), var(--sidebar-card-face);
-	clip-path: polygon(0 0, calc(100% - 13px) 0, 100% 13px, 100% 100%, 0 100%);
-}
-
-:root:not([data-ui-style="classic"]) [data-sidebar-card-style][data-selected="true"]::after {
+/* Paint selection on the clipped face, not the rectangular shell behind it. */
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style][data-selected="true"] {
 	--sidebar-card-edge: var(--color-card-selection);
-	box-shadow: inset 0 0 0 2px var(--sidebar-card-edge);
+	--sidebar-cut-line: calc(var(--sidebar-cut) * 0.7071 + 2px);
+	box-shadow: none;
+	&::after { box-shadow: inset 0 0 0 2px var(--sidebar-card-edge); }
 }
 
 :root:not([data-ui-style="classic"]) [data-sidebar-card-style] .kb-compact-task-body,
@@ -64,6 +61,7 @@
 [data-sidebar-signal-count="3"] { --sidebar-icons: 54px; }
 
 /* Include the carrier padding and a 5px gap, less the trigger's 10px inset. */
+[data-sidebar-card-style="corner-cap"] { --sidebar-inset: 9px; }
 [data-sidebar-card-style="inset-pair"] { --sidebar-inset: 12px; }
 [data-sidebar-card-style="vertical-shelf"] { --sidebar-reserve: 22px; }
 [data-sidebar-card-style="horizontal-shelf"] { --sidebar-title-above-shelf: 0px; }
@@ -121,8 +119,13 @@
 :root:not([data-ui-style="classic"]) [data-sidebar-card-style="corner-cap"] .kb-task-card-status-stack {
 	inset: 0 0 auto auto;
 	min-block-size: 30px;
-	border-radius: 0 6px 0 10px;
+	padding-inline: 6px 7px;
+	border-radius: 0 0 0 10px;
 	border-width: 0 0 1px 1px;
+	/* The carrier sits one border pixel inside the frame on both axes. */
+	--cap-cut: calc(var(--sidebar-cut) - 2px);
+	clip-path: polygon(0 0, calc(100% - var(--cap-cut)) 0, 100% var(--cap-cut), 100% 100%, 0 100%);
+	background-image: linear-gradient(225deg, var(--sidebar-card-edge) calc(var(--sidebar-cut-line) - 1.414px), transparent 0);
 }
 
 :root:not([data-ui-style="classic"]) [data-sidebar-card-style="horizontal-shelf"] .kb-task-card-status-stack {

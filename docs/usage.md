@@ -139,9 +139,9 @@ Classic defaults to showing agents, project paths, and recessed Board previews w
 
 In the default style, **Appearance → Cards and lists → Show agent** and **Show project location** start off. Turn them on to show agent names on Board and Tasks cards or folder paths under project names. A hidden folder path is still available from the project row’s tooltip and to screen readers. Folder-unavailable warnings still show.
 
-Under **Settings → This desktop → Appearance → Cards and lists → Board card style**, **Dock** is the default for Board cards, including Board Trash, and uses a narrow status channel. **Standard** keeps the original card look, **Color Wash** uses a soft tint, and **Cast** gives cards a raised face and shaded footer. Your existing Board choice is kept. Classic keeps its own card style.
+Under **Settings → This desktop → Appearance → Cards and lists → Board card style**, **Color Wash** is the default for Board cards, including Board Trash. **Standard** keeps the original card look, **Cast** gives cards a raised face, and **Dock** clips the top-right corner. Hover over a large Board card or focus it with the keyboard to replace its footer with an actions-only tray. Your existing Board choice is kept. Classic keeps its own card style.
 
-Tasks and Activity have an independent non-Classic **Sidebar card style**: **Vertical shelf** is the default, with **Horizontal shelf**, **Corner cap** and **Inset pair** also available. These styles respect card tint choices. Activity shows a branch instead of the agent when there’s room. It uses the current checkout when known, otherwise the saved task branch.
+Tasks and Activity have an independent non-Classic **Sidebar card style**: **Cut cap** is the default, with **Inset pair**, **Vertical shelf** and **Horizontal shelf** also available. All four keep the outlined cut corner and respect card tint choices. Tasks shows the branch and **Shared** for a shared checkout. Activity adds the project name and omits the branch when space is tight. `from main` means the task’s base is `main`, not that `main` is checked out.
 
 The green eye marks a new result until you view the agent chat in a visible, focused window. A later result brings back the green eye. In **Appearance → Cards and lists**, choose separately where to show a grey eye after viewing:
 
@@ -150,7 +150,7 @@ The green eye marks a new result until you view the agent chat in a visible, foc
 
 Both switches leave green eyes on for new results.
 
-**Show status icons**, **Show new-result notifications**, and **Tint cards by task** are on by default. Turning off either icon setting hides the eyes without removing accessible task status text. The separate notification setting leaves the other status icons on. The tint applies on the Board and in the Tasks and Activity sidebars. **Recessed card text** changes the background behind Board card previews without changing their layout. Failed tasks show Restart on the same line as the other actions or metadata. In Activity, restarting a task from another project opens that project and task first.
+**Show status icons**, **Show new-result notifications**, and **Tint cards by task** are on by default. Turning off either icon setting hides the eyes without removing accessible task status text. The separate notification setting leaves the other status icons on. The tint applies on the Board and in the Tasks and Activity sidebars. **Recessed card text** changes the background behind Board card previews without changing their layout. On failed tasks, look for Restart among the other card actions. In Activity, restarting a task from another project opens that project and task first.
 
 **Show lines changed** is off by default in every style. Turning it on adds file and line counts on the Board and in Tasks. With it off, cards still show the red uncommitted-changes icon; Git, the top bar, and Commit are unaffected. Activity does not show line counts. Non-Classic Tasks and Activity cards stay 76px tall and keep metadata transparent, including cards with PR/Jira links. When you hover over a card or focus it with the keyboard, a dark bottom tray replaces its metadata with available actions; action icons do not stay visible at rest. Titles use one line by default. **Two-line titles** lets long titles wrap when needed. Full task details remain available in tooltips. Display changes apply immediately on this desktop.
 
@@ -200,7 +200,7 @@ Press **Cmd+Shift+J** on macOS or **Ctrl+Shift+J** on Windows to jump to the lon
 
    Cards show task state, latest agent activity, review readiness, permission/input needs, and Git change indicators. Opening a card shows the saved prompt or its agent terminal. **Resume chat** continues an existing session without sending the original prompt again.
 
-   In **Tasks**, hover over a card or focus it with the keyboard. Use **Start task** to retry a task that never launched or **Restart session** for an existing chat. **Force restart session** interrupts the current run before reopening the chat. Failed tasks keep their retry arrow visible even when you move away.
+   On the **Board** or in **Tasks**, hover over a card or focus it with the keyboard to reveal its actions. Use the retry arrow for a failed launch or **Restart session** for an existing chat. **Force restart session** interrupts the current run before reopening the chat.
 
    The Board saves up to 800 characters of each new completed reply for previews, with a total budget of 2,000 characters per task. Narrow cards show fewer lines. Older previews stay as saved. Restart existing Pi sessions after upgrading to use the longer previews.
 

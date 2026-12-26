@@ -24,7 +24,7 @@ const TASK_CARD_STYLE_LABELS: Record<TaskCardStyle, string> = {
 const SIDEBAR_CARD_STYLE_LABELS: Record<SidebarCardStyle, string> = {
 	"vertical-shelf": "Vertical shelf",
 	"horizontal-shelf": "Horizontal shelf",
-	"corner-cap": "Corner cap",
+	"corner-cap": "Cut cap",
 	"inset-pair": "Inset pair",
 };
 

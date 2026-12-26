@@ -166,7 +166,7 @@ describe("CompactTaskCard", () => {
 		);
 		const button = container.querySelector("button")!;
 		const shell = container.querySelector<HTMLElement>(
-			'.kb-compact-task-card[data-sidebar-card-style="vertical-shelf"]',
+			'.kb-compact-task-card[data-sidebar-card-style="corner-cap"]',
 		)!;
 		const [first, second] = button.children;
 		expect(button.getAttribute("aria-current")).toBe("true");

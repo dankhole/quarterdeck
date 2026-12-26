@@ -74,6 +74,7 @@ function AllTasksCard({
 		hasProjectMetadata && snapshot?.isDetached
 			? null
 			: ((hasProjectMetadata ? snapshot?.branch : null) ?? activeCard?.branch ?? entry.branch);
+	const baseRef = (hasProjectMetadata ? snapshot?.baseRef : null) ?? activeCard?.baseRef ?? entry.baseRef;
 	const shared =
 		entry.useWorktree === false ||
 		(activeCard &&
@@ -106,6 +107,7 @@ function AllTasksCard({
 				tintIdentity={{ id: entry.taskId, colorIndex: entry.colorIndex }}
 				agentLabel={classic && entry.agentId ? getTaskAgentShortLabel(entry.agentId) : ""}
 				branch={branch}
+				baseRef={baseRef}
 				sharedLabel={shared ? "Shared project folder (not isolated)" : undefined}
 				selected={selected}
 				actions={
@@ -228,6 +230,7 @@ export function AllTasksPanel({ onOpenEntry, onRestartEntry, onCreateTask }: All
 															classic && entry.agentId ? getTaskAgentShortLabel(entry.agentId) : ""
 														}
 														branch={entry.branch}
+														baseRef={entry.baseRef}
 														sharedLabel={
 															entry.useWorktree === false
 																? "Shared project folder (not isolated)"

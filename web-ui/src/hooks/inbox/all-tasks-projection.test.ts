@@ -85,9 +85,10 @@ describe("Activity projection", () => {
 	it("carries the saved branch from inactive notifications and the authoritative board", () => {
 		const summary = review("task");
 		const remote = project([summary], {
-			notificationProjects: { a: bucket([summary], { task: { branch: "feature/remote" } }) },
+			notificationProjects: { a: bucket([summary], { task: { branch: "feature/remote", baseRef: "develop" } }) },
 		});
 		expect(remote.columns.review[0]?.branch).toBe("feature/remote");
+		expect(remote.columns.review[0]?.baseRef).toBe("develop");
 		const current = project([summary], {
 			notificationProjects: { a: bucket([summary], { task: { branch: "old-notification" } }) },
 			currentBoard: {
@@ -115,6 +116,7 @@ describe("Activity projection", () => {
 			},
 		});
 		expect(current.columns.review[0]?.branch).toBe("feature/current");
+		expect(current.columns.review[0]?.baseRef).toBe("main");
 	});
 
 	it("puts accepted launches in progress without manufacturing attention or a review", () => {

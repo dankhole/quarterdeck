@@ -502,7 +502,11 @@ describe("AllTasksPanel", () => {
 					...notificationProjects[otherProjectId]!,
 					cards: {
 						...notificationProjects[otherProjectId]!.cards,
-						task: { ...notificationProjects[otherProjectId]!.cards!.task!, branch: "feature/remote-task" },
+						task: {
+							...notificationProjects[otherProjectId]!.cards!.task!,
+							branch: "feature/remote-task",
+							baseRef: "main",
+						},
 					},
 				},
 			};
@@ -510,13 +514,28 @@ describe("AllTasksPanel", () => {
 			const row = findButton(container, "Answer question").closest("li")!;
 			expect(row.querySelector(".kb-project-identity")?.getAttribute("title")).toBe("Other");
 			expect(row.textContent).toContain("Shared");
+			if (!classic) {
+				const meta = row.querySelector(".kb-project-identity")?.parentElement;
+				expect(
+					Array.from(meta?.children ?? []).map((element) =>
+						element.classList.contains("kb-project-identity")
+							? "project"
+							: element.classList.contains("kb-card-shared")
+								? "shared"
+								: "branch",
+					),
+				).toEqual(["project", "branch", "shared"]);
+				expect(row.querySelector(".kb-card-meta[title='feature/remote-task']")?.className).toContain(
+					"@[190px]/task-meta:inline-flex",
+				);
+			}
 			expect(row.querySelector(".lucide-git-branch") !== null).toBe(!classic);
 			expect(row.textContent?.includes("feature/remote-task")).toBe(!classic);
 			expect(actions.fetchProjectState).not.toHaveBeenCalled();
 		},
 	);
 
-	it("prefers current-project worktree branch over the saved card and never shows an invented base", () => {
+	it("prefers current-project worktree branch over the saved card and labels the base when detached", () => {
 		fixture.board = { columns: [{ id: "review", title: "Review", cards: [{ ...card, branch: "stale-branch" }] }] };
 		fixture.authoritativeBoardProjectId = projectId;
 		resetProjectMetadataStore(projectId);
@@ -557,8 +576,30 @@ describe("AllTasksPanel", () => {
 				conflictState: null,
 			});
 		});
-		expect(row.querySelector(".lucide-git-branch")).toBeNull();
 		expect(row.textContent).not.toContain("stale-branch");
+		expect(row.querySelector(".kb-card-meta[title='from main'] .lucide-git-branch")).not.toBeNull();
+	});
+
+	it("labels known bases without inventing a current branch on inactive Activity rows", () => {
+		const previous = notificationProjects;
+		try {
+			notificationProjects = {
+				...previous,
+				[otherProjectId]: {
+					...previous[otherProjectId]!,
+					cards: {
+						...previous[otherProjectId]!.cards,
+						task: { ...previous[otherProjectId]!.cards!.task!, baseRef: "main" },
+					},
+				},
+			};
+			render();
+			const row = findButton(container, "Answer question").closest("li")!;
+			expect(row.querySelector(".kb-card-meta[title='from main'] .lucide-git-branch")).not.toBeNull();
+			expect(row.querySelector(".kb-card-meta[title='main']")).toBeNull();
+		} finally {
+			notificationProjects = previous;
+		}
 	});
 
 	it("uses each project’s saved card tint without loading the other project’s board", () => {
