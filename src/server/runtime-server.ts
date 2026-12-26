@@ -1674,6 +1674,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 						...managers.flatMap((manager) => manager.getOwnedProcessRootPids()),
 						...(startupStructuredOwners?.getOwnedProcessRootPids() ?? []),
 					],
+					getRootVerifiers: () => managers.flatMap((manager) => manager.getOwnedProcessRootVerifiers()),
 					getRetainedEvidence: () => managers.flatMap((manager) => manager.getRetainedProcessTreeEvidence()),
 					hasPendingLaunches: () =>
 						(startupStructuredOwners?.hasPendingLaunches() ?? false) ||

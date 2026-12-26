@@ -867,6 +867,16 @@ export class TerminalSessionManager implements TerminalSessionService {
 		return Array.from(this.entries.values()).flatMap((entry) => (entry.active ? [entry.active.session.pid] : []));
 	}
 
+	/** Bind verification to the original PTY, not whichever entry still has its PID after a snapshot. */
+	getOwnedProcessRootVerifiers() {
+		return Array.from(this.entries.values()).flatMap(({ active }) => {
+			if (!active) return [];
+			const { session } = active;
+			const pid = session.pid;
+			return [{ pid, matches: (identity: string) => session.matchesOwnedProcessRoot(pid, identity) }];
+		});
+	}
+
 	hasPendingOwnedProcessLaunches(): boolean {
 		return Array.from(this.entries.values()).some((entry) =>
 			Boolean(entry.pendingSessionStart || entry.pendingAutoRestart),

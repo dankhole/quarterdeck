@@ -80,6 +80,11 @@ export async function installNpmDesktopPair(version: string, owner: DesktopInsta
 				"incomplete_installation",
 				`The npm-managed app installation requires recovery: ${status.message}`,
 			);
+		if (status.installation?.installId !== installation.installId)
+			throw new DesktopInstallationError(
+				"installation_changed",
+				"The desktop installation changed during cleanup. Run quarterdeck desktop status before retrying.",
+			);
 		console.warn(
 			`[quarterdeck-install] The app pair is ready, but installer cleanup did not finish. Run quarterdeck desktop status for current readiness and inspect retained installer files under ${JSON.stringify(dirname(installation.receiptPath))}; leave uncertain files in place.`,
 		);

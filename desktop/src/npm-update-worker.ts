@@ -25,11 +25,13 @@ const fileIdentitySchema = z.strictObject({
 	mtimeMs: z.number(),
 	sha256: z.string().regex(/^[a-f0-9]{64}$/u),
 });
+const npmVersionSchema = z.string().regex(/^\d+\.\d+\.\d+$/u);
 export const npmUpdateRequestSchema = z.strictObject({
 	schemaVersion: z.literal(1),
 	token: z.string().regex(/^[a-f0-9]{64}$/u),
 	createdAt: z.number(),
 	parentPid: z.number().int().positive(),
+	windowsLauncherPid: process.platform === "win32" ? z.number().int().positive() : z.null(),
 	authorizationTimeoutMs: z.number().int().min(100).max(300_000),
 	parentExitTimeoutMs: z.number().int().min(100).max(60_000),
 	verificationTimeoutMs: z.number().int().min(100).max(300_000),
@@ -45,6 +47,7 @@ export const npmUpdateRequestSchema = z.strictObject({
 	targetVersion: desktopVersionSchema,
 	node: fileIdentitySchema,
 	npm: fileIdentitySchema,
+	npmVersion: npmVersionSchema,
 });
 export type NpmUpdateRequest = z.infer<typeof npmUpdateRequestSchema>;
 export type NpmUpdateFileIdentity = z.infer<typeof fileIdentitySchema>;
@@ -85,6 +88,11 @@ export async function readUpdateJson(path: string, maximumBytes = 128 * 1024): P
 	const bytes = await readFile(path);
 	if (bytes.length > maximumBytes) throw new Error("Update metadata exceeded its limit.");
 	return JSON.parse(bytes.toString("utf8")) as unknown;
+}
+
+export async function readNpmVersion(cli: string): Promise<string> {
+	const metadata = await readUpdateJson(join(dirname(cli), "../package.json"));
+	return z.object({ name: z.literal("npm"), version: npmVersionSchema }).parse(metadata).version;
 }
 
 export async function identifyUpdateFile(path: string): Promise<NpmUpdateFileIdentity> {
@@ -352,6 +360,17 @@ export async function verifyNpmUpdateOwner(request: NpmUpdateRequest): Promise<v
 		throw new Error("The owning npm package identity changed. No update was started.");
 }
 
+async function verifyUpdateInputs(request: NpmUpdateRequest): Promise<void> {
+	// npm-cli.js is a small loader and may be identical across different npm releases.
+	const [version] = await Promise.all([
+		readNpmVersion(request.npm.path),
+		checkUpdateTool(request.node),
+		checkUpdateTool(request.npm),
+		verifyNpmUpdateOwner(request),
+	]);
+	if (version !== request.npmVersion) throw new Error("The external npm changed. Check for updates again.");
+}
+
 function parentIsDead(pid: number): boolean {
 	try {
 		process.kill(pid, 0);
@@ -367,11 +386,21 @@ function wait(milliseconds: number): Promise<void> {
 
 async function waitForParentExit(request: NpmUpdateRequest, signal: AbortSignal): Promise<void> {
 	const deadline = Date.now() + request.parentExitTimeoutMs;
-	while (!parentIsDead(request.parentPid)) {
-		if (signal.aborted) throw new Error("Update cancelled while waiting for Quarterdeck to exit.");
-		if (Date.now() >= deadline)
-			throw new Error("Quarterdeck did not exit before the update deadline. No npm command was run.");
-		await wait(100);
+	// Electron can exit long before the Windows launcher finishes draining its job.
+	// Waiting for both avoids changing the npm slot during drain; the installer still
+	// needs its own exclusive native admission before replacing any app files.
+	for (const pid of [request.parentPid, request.windowsLauncherPid]) {
+		if (pid === null) continue;
+		while (!parentIsDead(pid)) {
+			if (signal.aborted) throw new Error("Update cancelled while waiting for Quarterdeck to exit.");
+			if (Date.now() >= deadline)
+				throw new Error(
+					pid === request.parentPid
+						? "Quarterdeck did not exit before the update deadline. No npm command was run."
+						: "The Windows launcher did not exit. Close any app started from a task terminal and retry. No npm command was run.",
+				);
+			await wait(100);
+		}
 	}
 }
 
@@ -414,6 +443,8 @@ async function verifyUpdatedPair(request: NpmUpdateRequest, environment: NodeJS.
 			pending: z.literal(false),
 			installation: z.object({
 				version: z.literal(request.targetVersion),
+				source: z.literal("release"),
+				arch: z.literal(process.arch),
 				appPath: z.literal(request.installation.appPath),
 				cleanupPending: z.literal(false),
 				owner: desktopInstallationOwnerSchema,
@@ -448,7 +479,7 @@ export async function runNpmUpdateWorker(directory: string): Promise<number> {
 			throw new Error("The update handoff expired or is inside replaceable files.");
 		if ((await realpath(process.execPath)) !== request.node.path)
 			throw new Error("The update worker is not using the checked external Node.");
-		await Promise.all([checkUpdateTool(request.node), checkUpdateTool(request.npm), verifyNpmUpdateOwner(request)]);
+		await verifyUpdateInputs(request);
 		const socket = connect(updateControlPath(directory));
 		channel = new NpmUpdateChannel(socket);
 		await channel.send({ kind: "hello", token: request.token });
@@ -531,7 +562,7 @@ export async function runNpmUpdateWorker(directory: string): Promise<number> {
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 		}
-		await Promise.all([checkUpdateTool(request.node), checkUpdateTool(request.npm), verifyNpmUpdateOwner(request)]);
+		await verifyUpdateInputs(request);
 		await runVisibleNpm(request, environment);
 		await verifyUpdatedPair(request, environment);
 		console.log(

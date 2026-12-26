@@ -9,6 +9,7 @@ import {
 	readdir,
 	readFile,
 	realpath,
+	rename,
 	rm,
 	stat,
 	utimes,
@@ -216,6 +217,59 @@ setInterval(() => {
 		await rm(markerPath);
 		await (await acquireWindowsDesktopMutation(native, missingJobLock))();
 		await (await acquireWindowsDesktopMutation(native, lock))();
+	}, 30000);
+
+	it.each(["exit", "stall"])(
+		"refuses publication and host execution on watcher startup %s",
+		async (fault) => {
+			const name = `watcher-${fault}.lock`;
+			const lock = join(root, name);
+			await expect(
+				execute(native, ["--quarterdeck-test-exec", lock, process.execPath, "-e", "console.log('HOST_RAN')"], {
+					windowsHide: true,
+					timeout: 12000,
+					// Reaching publication would exit 79, even if the host never ran.
+					env: { ...process.env, QUARTERDECK_TEST_WATCHER: fault, QUARTERDECK_TEST_LAUNCH_CRASH: "after" },
+				}),
+			).rejects.toMatchObject({ code: 73, stdout: "", stderr: expect.stringContaining("descendant custody") });
+			await vi.waitFor(async () =>
+				expect((await readdir(root)).filter((file) => file.startsWith(`${name}.`))).toEqual([]),
+			);
+			await (await acquireWindowsDesktopMutation(native, lock))();
+		},
+		20000,
+	);
+
+	it("does not pin the invoking worktree while the launcher, watcher and host are running", async () => {
+		const cwd = join(root, "task worktree");
+		await mkdir(cwd);
+		const lock = join(root, "worktree.lock");
+		const ready = `${lock}.ready`,
+			finish = `${lock}.finish`;
+		const host = `
+const fs = require('node:fs');
+fs.writeFileSync(${JSON.stringify(ready)}, process.cwd());
+setTimeout(() => process.exit(1), 20_000).unref();
+setInterval(() => { if (fs.existsSync(${JSON.stringify(finish)})) process.exit(0); }, 25);`;
+		const launch = execute(native, ["--quarterdeck-test-exec", lock, process.execPath, "-e", host], {
+			cwd,
+			windowsHide: true,
+			timeout: 25000,
+		});
+		const done = launch.then(
+			() => undefined,
+			(error: unknown) => error,
+		);
+		try {
+			await vi.waitFor(async () => expect(await readFile(ready, "utf8")).toBe(dirname(lock)), {
+				timeout: 10000,
+			});
+			await rename(cwd, `${cwd}-moved`);
+			expect(launch.child.exitCode).toBeNull();
+		} finally {
+			await writeFile(finish, "");
+			expect(await done).toBeUndefined();
+		}
 	}, 30000);
 
 	it.each(["before", "after"])("recovers a launcher crash %s publication without running the host", async (phase) => {

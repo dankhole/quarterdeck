@@ -205,6 +205,18 @@ describe("npm desktop installation completion", () => {
 		expect(inventoryLegacyDesktopInstallations).not.toHaveBeenCalled();
 	});
 
+	it("does not claim success for a concurrent replacement during cleanup", async () => {
+		vi.mocked(ensureDesktopInstallation).mockResolvedValue({ ...installation, cleanupPending: true });
+		vi.mocked(getDesktopInstallationStatus).mockResolvedValue({
+			state: "ready",
+			pending: false,
+			installation: { ...installation, installId: "22222222-2222-4222-8222-222222222222" },
+			message: "Ready",
+		});
+		await expect(installNpmDesktopPair("0.12.8", owner)).rejects.toMatchObject({ code: "installation_changed" });
+		expect(console.warn).not.toHaveBeenCalled();
+	});
+
 	it("warns honestly when only cleanup residue remains and the pair is usable", async () => {
 		vi.mocked(ensureDesktopInstallation).mockResolvedValue({ ...installation, cleanupPending: true });
 		vi.mocked(getDesktopInstallationStatus).mockResolvedValue({

@@ -445,17 +445,28 @@ describe("dependency workflow preflight", () => {
 		expect(probe).not.toHaveBeenCalled();
 	});
 
-	it.each([[0, null], [74, "Restart Windows"], [76, "Quit Quarterdeck"], [77, "managed commands to exit"], [null, "could not check admission"]])(
+	it.each([74, 75])("checks legacy launch evidence refusal %s with current native admission", async (status) => {
+		const bootstrap = join(checkoutRoot, "AppData", "Local", "Programs", "Quarterdeck", "Quarterdeck.exe");
+		await mkdir(dirname(bootstrap), { recursive: true });
+		await writeFile(bootstrap, "synthetic launcher");
+		const probeSource = vi.fn(async () => ({ status: 0 }));
+		await assertWindowsLinkAdmissionAvailable({ platform: "win32", userHome: checkoutRoot, probe: () => ({ status }), probeSource });
+		expect(probeSource).toHaveBeenCalledExactlyOnceWith(join(checkoutRoot, "AppData", "Local", "Quarterdeck", "installation", "admission.lock"));
+	});
+
+	it.each([[0, null], [74, "Restart Windows"], [75, "could not be validated"], [76, "Quit Quarterdeck"], [77, "managed commands to exit"], [null, "could not check admission"]])(
 		"handles installed native admission status %s without changing the installation",
 		async (status, message) => {
 			const bootstrap = join(checkoutRoot, "AppData", "Local", "Programs", "Quarterdeck", "Quarterdeck.exe");
 			await mkdir(dirname(bootstrap), { recursive: true });
 			await writeFile(bootstrap, "synthetic launcher");
 			const probe = vi.fn(() => ({ status }));
-			const result = assertWindowsLinkAdmissionAvailable({ platform: "win32", userHome: checkoutRoot, probe });
+			const probeSource = vi.fn(async () => ({ status }));
+			const result = assertWindowsLinkAdmissionAvailable({ platform: "win32", userHome: checkoutRoot, probe, probeSource });
 			if (message) await expect(result).rejects.toThrow(message);
 			else await expect(result).resolves.toBeUndefined();
 			expect(probe).toHaveBeenCalledExactlyOnceWith(bootstrap, join(checkoutRoot, "AppData", "Local", "Quarterdeck", "installation", "admission.lock"));
+			expect(probeSource).toHaveBeenCalledTimes(status === 74 || status === 75 ? 1 : 0);
 		},
 	);
 

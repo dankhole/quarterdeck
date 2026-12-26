@@ -85,6 +85,8 @@ export async function queryWindowsProcessTreeSnapshot(
 	if (!result.ok) throw new Error("Could not query Windows process trees.");
 	const parsed: unknown = JSON.parse(result.stdout);
 	const rows: unknown[] = Array.isArray(parsed) ? parsed : [parsed];
+	if (rows.length === 0) throw new Error("Windows returned an incomplete process tree.");
+	const observed = new Set<number>();
 	return rows.map((row) => {
 		if (
 			typeof row !== "object" ||
@@ -93,6 +95,7 @@ export async function queryWindowsProcessTreeSnapshot(
 			typeof row.pid !== "number" ||
 			!Number.isSafeInteger(row.pid) ||
 			row.pid <= 0 ||
+			observed.has(row.pid) ||
 			!("parentPid" in row) ||
 			typeof row.parentPid !== "number" ||
 			!Number.isInteger(row.parentPid) ||
@@ -100,8 +103,9 @@ export async function queryWindowsProcessTreeSnapshot(
 		) {
 			throw new Error("Windows returned an incomplete process tree.");
 		}
+		observed.add(row.pid);
 		const creationTime =
-			"creationTime" in row && typeof row.creationTime === "string" && /^\d+$/u.test(row.creationTime)
+			"creationTime" in row && typeof row.creationTime === "string" && /^[1-9]\d{0,18}$/u.test(row.creationTime)
 				? row.creationTime
 				: null;
 		return { pid: row.pid, parentPid: row.parentPid, creationTime };

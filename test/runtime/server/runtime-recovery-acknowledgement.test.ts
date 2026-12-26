@@ -1,6 +1,6 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RuntimeOwnershipClaim } from "../../../src/core/api/runtime-management.js";
 import type { OwnedProcessSnapshot } from "../../../src/server/owned-process-snapshot.js";
@@ -85,6 +85,54 @@ describe("explicit recovery acknowledgement", () => {
 			snapshot,
 		});
 	}
+
+	it("distinguishes Windows cold boot from same-kernel resume and a GUID-only upgrade", async () => {
+		const loader = "windows:11111111-1111-1111-1111-111111111111";
+		const first = `${loader}:01dd000000000001`;
+		const second = `${loader}:01dd000000000002`;
+		vi.mocked(readRuntimeBootIdentity).mockResolvedValue(loader);
+		await dirtyPrior();
+		vi.mocked(readRuntimeBootIdentity).mockResolvedValue(first);
+		const check = async () => {
+			const lease = await acquire();
+			return assertRuntimeRecoveryAdmission({
+				stateHome: home,
+				currentGeneration: lease.generation,
+				bootIdentity: lease.bootIdentity,
+				...live,
+			});
+		};
+		await expect(check()).rejects.toMatchObject({ reason: "unconfirmed_prior_custody" });
+		await dirtyPrior();
+		await sessions();
+		await expect(check()).rejects.toMatchObject({ reason: "unconfirmed_prior_custody" });
+		vi.mocked(readRuntimeBootIdentity).mockResolvedValue(second);
+		await expect(check()).resolves.toBeUndefined();
+		await dirtyPrior();
+		await expect(check()).rejects.toMatchObject({ reason: "unconfirmed_prior_custody" });
+	});
+
+	it("honors an existing Windows confirmation on upgrade but still checks saved PIDs and newer dirty claims", async () => {
+		const loader = "windows:11111111-1111-1111-1111-111111111111";
+		vi.mocked(readRuntimeBootIdentity).mockResolvedValue(loader);
+		await dirtyPrior();
+		await sessions();
+		const maintenance = await acquire("maintenance");
+		await acknowledgeRuntimeRecovery(maintenance, absent);
+		await maintenance.release();
+		const bootIdentity = `${loader}:01dd000000000001`;
+		vi.mocked(readRuntimeBootIdentity).mockResolvedValue(bootIdentity);
+		const lease = await acquire();
+		const options = { stateHome: home, currentGeneration: lease.generation, bootIdentity };
+		await expect(assertRuntimeRecoveryAdmission({ ...options, ...live })).rejects.toMatchObject({
+			reason: "live_prior_process",
+		});
+		await expect(assertRuntimeRecoveryAdmission({ ...options, ...absent })).resolves.toBeUndefined();
+		lease.markProcessCustodyDirty();
+		await expect(
+			assertRuntimeRecoveryAdmission({ ...options, currentGeneration: (await acquire()).generation, ...absent }),
+		).rejects.toMatchObject({ reason: "unconfirmed_prior_custody" });
+	});
 
 	it("inspects unconfirmed custody without publishing acknowledgement or changing saved evidence", async () => {
 		const prior = await dirtyPrior();
@@ -391,7 +439,17 @@ describe("explicit recovery acknowledgement", () => {
 				const target = join(home, "receipt-copy.json");
 				await writeFile(target, await readFile(path));
 				await rm(path);
-				await symlink(target, path);
+				try {
+					await symlink(target, path);
+				} catch (error) {
+					// Standard Windows accounts may only create directory junctions. Redirect
+					// the entire receipt directory to equivalent valid bytes in that case.
+					if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+					await rename(target, path);
+					const copy = join(home, "redirected-receipts");
+					await rename(dirname(path), copy);
+					await symlink(copy, dirname(path), "junction");
+				}
 			}
 			await maintenance.release();
 			await expect(admission(await acquire())).rejects.toMatchObject({ reason: "unverifiable_evidence" });

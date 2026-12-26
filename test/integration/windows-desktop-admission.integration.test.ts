@@ -1,7 +1,7 @@
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { copyFile, link, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { ensurePrivateDirectory } from "../../src/core/private-directory.js";
 import { resolveWindowsSystem32ExecutablePath } from "../../src/core/windows-system-paths.js";
 import { acquireDesktopMutation } from "../../src/desktop-install/admission.js";
+import { readRuntimeBootIdentity } from "../../src/server/runtime-boot-identity.js";
 
 const execute = promisify(execFile);
 let root: string;
@@ -18,8 +19,9 @@ interface Lease {
 	handle: string;
 	birth: string;
 }
-async function acquire(lock: string): Promise<Lease> {
+async function acquire(lock: string, otherBoot = false): Promise<Lease> {
 	const { stdout } = await execute(executable, ["--quarterdeck-acquire-mutation", lock], {
+		env: { ...process.env, QUARTERDECK_TEST_OTHER_BOOT: otherBoot ? "1" : "0" },
 		timeout: 10000,
 		windowsHide: true,
 	});
@@ -41,16 +43,6 @@ async function expectBusy(lock: string, code: 73 | 74 | 75 | 76 | 77, diagnostic
 	}
 	await release(lock, unexpected);
 	throw new Error("Native mutation admission unexpectedly succeeded.");
-}
-async function simulateNewBoot(lock: string): Promise<void> {
-	// Only a synthetic fixture is edited. Production recovery reads the kernel boot GUID.
-	for (const name of await readdir(dirname(lock))) {
-		if (!name.startsWith(`${basename(lock)}.launch-`)) continue;
-		const path = join(dirname(lock), name);
-		const marker = await readFile(path);
-		marker[8] = (marker[8] ?? 0) ^ 0xff;
-		await writeFile(path, marker);
-	}
 }
 function ready(child: ChildProcess): Promise<void> {
 	return new Promise((accept, reject) => {
@@ -185,13 +177,35 @@ describe.skipIf(process.platform !== "win32")("native Windows installation admis
 		);
 		expect(JSON.parse(stdout)).toEqual(expected);
 	});
+	it("keeps relative driver writes outside the verified host tree and the launching project", async () => {
+		const metadata = join(root, "private-metadata");
+		await ensurePrivateDirectory(metadata);
+		const script = `if(process.cwd().toLowerCase() === ${JSON.stringify(metadata.toLowerCase())}) require('node:fs').mkdirSync('synthetic-driver-log');console.log(process.cwd())`;
+		const { stdout } = await execute(
+			executable,
+			["--quarterdeck-test-exec", join(metadata, "admission.lock"), process.execPath, "-e", script],
+			{ cwd: root, timeout: 10000, windowsHide: true },
+		);
+		expect(stdout.trim().toLowerCase()).toBe(metadata.toLowerCase());
+		expect(await readdir(metadata)).toContain("synthetic-driver-log");
+	});
+
 	it("exposes inherited admission through the production descriptor validator", async () => {
 		const lock = join(root, "descriptor.lock");
 		const module = pathToFileURL(resolve("src/desktop-install/admission.ts")).href;
 		const script = `import {getDesktopAdmissionDescriptor} from ${JSON.stringify(module)}; console.log(JSON.stringify(getDesktopAdmissionDescriptor()));`;
 		const { stdout } = await execute(
 			executable,
-			["--quarterdeck-test-exec", lock, process.execPath, "--import", "tsx", "--input-type=module", "-e", script],
+			[
+				"--quarterdeck-test-exec",
+				lock,
+				process.execPath,
+				"--import",
+				import.meta.resolve("tsx"),
+				"--input-type=module",
+				"-e",
+				script,
+			],
 			{ timeout: 10000, windowsHide: true },
 		);
 		expect(JSON.parse(stdout)).toEqual({ fd: 198, path: lock });
@@ -302,7 +316,7 @@ describe.skipIf(process.platform !== "win32")("native Windows installation admis
 		},
 		30_000,
 	);
-	it("refuses a legacy same-boot marker without a live owner and clears it after a different boot", async () => {
+	it("matches runtime System birth, rejects damaged proof and requires a new kernel for modern and legacy launches", async () => {
 		const lock = join(root, "legacy-marker.lock");
 		const { child, stop } = launchSurvivor(lock, false);
 		let markerPath: string;
@@ -313,19 +327,40 @@ describe.skipIf(process.platform !== "win32")("native Windows installation admis
 			expect(names).toHaveLength(1);
 			markerPath = join(root, names[0]);
 			marker = await readFile(markerPath);
-			expect(marker).toHaveLength(24);
-			expect(marker.subarray(0, 8)).toEqual(Buffer.from("QDLAUNC\x01"));
+			expect(marker).toHaveLength(56);
+			expect(marker.subarray(0, 8)).toEqual(Buffer.from("QDLAUNC\x02"));
+			const birth = marker.readBigUInt64LE(24).toString(16).padStart(16, "0");
+			expect((await readRuntimeBootIdentity())?.split(":")[2]).toBe(birth);
 		} finally {
 			await stop();
 		}
 		expect(child.exitCode).toBe(0);
 		await release(lock, await acquire(lock));
-		// Re-create the on-disk legacy evidence after the fixture job has drained.
-		await writeFile(markerPath, marker, { flag: "wx" });
+		// No monitor remains. A flipped GUID or birth byte is damage, not a reboot.
+		for (const offset of [8, 24, 32, 40]) {
+			const damaged = Buffer.from(marker);
+			damaged[offset] ^= 0xff;
+			await writeFile(markerPath, damaged);
+			await expectBusy(lock, 75);
+			expect(await readFile(markerPath)).toEqual(damaged);
+		}
+		await writeFile(markerPath, marker);
 		await expectBusy(lock, 74);
 		expect(await readFile(markerPath)).toEqual(marker);
-		await simulateNewBoot(lock);
-		await release(lock, await acquire(lock));
+		await release(lock, await acquire(lock, true));
+		await expect(readFile(markerPath)).rejects.toMatchObject({ code: "ENOENT" });
+		const legacy = Buffer.from(marker.subarray(0, 24));
+		legacy[7] = 1;
+		await writeFile(markerPath, legacy, { flag: "wx" });
+		await expectBusy(lock, 74);
+		const observed = await readFile(markerPath);
+		expect(observed.subarray(0, 24)).toEqual(legacy);
+		expect(observed.subarray(24)).toEqual(marker.subarray(24));
+		await expectBusy(lock, 74);
+		await writeFile(markerPath, observed.subarray(0, 30));
+		await expectBusy(lock, 75);
+		await writeFile(markerPath, observed);
+		await release(lock, await acquire(lock, true));
 		await expect(readFile(markerPath)).rejects.toMatchObject({ code: "ENOENT" });
 	}, 30_000);
 	it("refuses a reparse-point ancestor and an unprotected metadata directory", async () => {

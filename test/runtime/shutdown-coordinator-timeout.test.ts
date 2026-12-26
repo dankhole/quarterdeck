@@ -218,6 +218,63 @@ describe("shutdown coordinator timeout", () => {
 		expect(events).toEqual(["ingress-fenced", "producer-spawn", "spawn-fenced", "snapshot", "close"]);
 	});
 
+	it("drains automatic writes before the final read and does not reopen them on a process-only retry", async () => {
+		vi.useFakeTimers();
+		const terminalManager = createTerminalManagerStub(["task-1"]);
+		const projectPath = "/synthetic/project";
+		vi.mocked(loadProjectState).mockResolvedValue({
+			repoPath: projectPath,
+			statePath: "/synthetic/state",
+			git: { currentBranch: "main", defaultBranch: "main", branches: [] },
+			board: createBoard(["task-1"]),
+			sessions: {},
+			revision: 1,
+		});
+		let releaseWriter!: () => void;
+		const stopPersistenceForShutdown = vi.fn(
+			() =>
+				new Promise<void>((resolve) => {
+					releaseWriter = resolve;
+				}),
+		);
+		const deps = {
+			projectRegistry: {
+				listManagedProjects: () => [{ projectId: "project", projectPath, terminalManager }],
+			},
+			warn: vi.fn(),
+			cleanupTimeoutMs: 10,
+			closeRuntimeServer: vi.fn(async () => {}),
+			stopPersistenceForShutdown,
+		};
+		const first = shutdownRuntimeServer({
+			...deps,
+			stopOwnedProcesses: async (prepare) => {
+				prepare();
+				return { status: "unconfirmed" };
+			},
+		});
+		await vi.advanceTimersByTimeAsync(11);
+		const report = await first;
+		expect(report.outcome).toMatchObject({ status: "incomplete", safeToReleaseOwnership: false });
+		expect(stopPersistenceForShutdown).toHaveBeenCalledOnce();
+		expect(loadProjectState).not.toHaveBeenCalled();
+		expect(saveProjectSessions).not.toHaveBeenCalled();
+		releaseWriter();
+		expect(await report.completion).toMatchObject({ status: "incomplete", reasons: ["processes_unconfirmed"] });
+		expect(saveProjectSessions).toHaveBeenCalledOnce();
+		expect(deps.closeRuntimeServer).not.toHaveBeenCalled();
+		const retry = await shutdownRuntimeServer({
+			...deps,
+			persistenceAlreadyStopped: true,
+			stopOwnedProcesses: async () => ({ status: "stopped" }),
+		});
+		expect(retry.outcome.status).toBe("clean");
+		expect(deps.closeRuntimeServer).toHaveBeenCalledOnce();
+		expect(stopPersistenceForShutdown).toHaveBeenCalledOnce();
+		expect(loadProjectState).toHaveBeenCalledOnce();
+		expect(saveProjectSessions).toHaveBeenCalledOnce();
+	});
+
 	it("does not dispose runtime owners after unconfirmed process cleanup", async () => {
 		const terminalManager = createTerminalManagerStub([]);
 		const closeRuntimeServer = vi.fn();

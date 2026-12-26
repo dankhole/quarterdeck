@@ -314,6 +314,18 @@ static int launch_admitted(const wchar_t *lock, const wchar_t *host, const wchar
     HANDLE file = open_lock(lock, 0, NULL);
     if (file == INVALID_HANDLE_VALUE) return 73;
     if (!quarterdeck_safe_ancestors(host, 0)) { CloseHandle(file); return 73; }
+    /* Pin neither a project nor the verified app tree. Graphics drivers can
+     * create relative log directories in Electron's cwd, invalidating the app
+     * hash on the next launch or replacement. open_lock checked this private parent. */
+    wchar_t directory[PATH_CAPACITY];
+    wcscpy_s(directory, ARRAYSIZE(directory), lock);
+    wchar_t *separator = wcsrchr(directory, L'\\');
+    if (!separator) { CloseHandle(file); return 73; }
+    separator[1] = L'\0';
+    if (!SetCurrentDirectoryW(directory)) { CloseHandle(file); return refuse("could not select the private working directory."); }
+    /* Best effort: after ordinary app processes, before the backup watcher.
+     * Never request a retry dialog or treat shutdown ordering as drain proof. */
+    (void)SetProcessShutdownParameters(0x1f0, SHUTDOWN_NORETRY);
     int descriptor = _open_osfhandle((intptr_t)file, _O_RDONLY | _O_BINARY);
     if (descriptor < 0) { CloseHandle(file); return refuse("could not retain shared admission."); }
     if (descriptor != ADMISSION_FD) {
@@ -349,7 +361,7 @@ static int launch_admitted(const wchar_t *lock, const wchar_t *host, const wchar
 
 int wmain(int argc, wchar_t **argv) {
     if (argc >= 2 && !wcscmp(argv[1], L"--quarterdeck-watch-launch"))
-        return argc == 6 ? quarterdeck_watch_launch(argv[2], argv[3], argv[4], argv[5]) : 73;
+        return argc == 7 ? quarterdeck_watch_launch(argv[2], argv[3], argv[4], argv[5], argv[6]) : 73;
 #ifdef QUARTERDECK_ADMISSION_TEST
     if (argc == 2 && !wcscmp(argv[1], L"--quarterdeck-test-explorer")) return quarterdeck_test_explorer();
 #endif

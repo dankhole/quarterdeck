@@ -36,6 +36,7 @@ function createMockPtySession(pid: number, request: MockSpawnRequest, options?: 
 	let interrupted = false;
 	return {
 		pid,
+		matchesOwnedProcessRoot: (candidate: number, identity: string) => candidate === pid && identity === "original",
 		write: vi.fn(),
 		resize: vi.fn(),
 		pause: vi.fn(),
@@ -226,6 +227,10 @@ describe("markInterruptedAndStopAll", () => {
 			manager.store.update("task-1", { state: "awaiting_review", reviewReason });
 			manager.markInterruptedAndStopAll({ signalProcesses: false });
 			expect(manager.getOwnedProcessRootPids()).toEqual([111]);
+			const [verifier] = manager.getOwnedProcessRootVerifiers();
+			expect(verifier.pid).toBe(111);
+			expect(verifier.matches("original")).toBe(true);
+			expect(verifier.matches("recycled")).toBe(false);
 			manager.markInterruptedAndStopAll({ signalProcesses: false });
 			expect(session?.stop).toHaveBeenCalledWith({ interrupted: true, signalProcess: false });
 			expect(manager.store.getSummary("task-1")).toMatchObject({

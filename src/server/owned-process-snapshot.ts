@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import { mergeProcessEnvironment } from "../core/process-environment.js";
-import { queryWindowsProcessTreeSnapshot } from "../core/windows-process-snapshot.js";
+import { queryWindowsProcessTreeSnapshot, type WindowsProcessTreeSnapshot } from "../core/windows-process-snapshot.js";
+import { createWindowsOwnedProcessProbe } from "./owned-process-windows-probe.js";
 
 /** Ordering is meaningful only within the same source clock (and Linux boot). */
 export type OwnedProcessBirthTime =
@@ -55,18 +56,36 @@ function bsdBirthTime(fields: readonly string[]): bigint {
 	return BigInt(date.getTime() / 1_000);
 }
 
-export async function queryOwnedProcessSnapshot(): Promise<OwnedProcessSnapshot[]> {
+function windowsSnapshot(row: WindowsProcessTreeSnapshot): OwnedProcessSnapshot {
+	return {
+		pid: row.pid,
+		parentPid: row.parentPid,
+		creationIdentity: row.creationTime ?? "",
+		birthTime: row.creationTime === null ? undefined : { clock: "windows", value: BigInt(row.creationTime) },
+		preciseIdentity: true,
+		zombie: false,
+	};
+}
+
+/** One stop attempt can share a Windows probe. Standalone callers remain one-shot. */
+export class OwnedProcessSnapshotSession {
+	private probe?: ReturnType<typeof createWindowsOwnedProcessProbe>;
+
+	queryWindows() {
+		this.probe ??= createWindowsOwnedProcessProbe();
+		return this.probe.snapshot();
+	}
+
+	async close(): Promise<void> {
+		await this.probe?.close();
+	}
+}
+
+export async function queryOwnedProcessSnapshot(
+	session?: OwnedProcessSnapshotSession,
+): Promise<OwnedProcessSnapshot[]> {
 	if (process.platform === "win32") {
-		return (await queryWindowsProcessTreeSnapshot()).map(
-			(row): OwnedProcessSnapshot => ({
-				pid: row.pid,
-				parentPid: row.parentPid,
-				creationIdentity: row.creationTime ?? "",
-				birthTime: row.creationTime === null ? undefined : { clock: "windows", value: BigInt(row.creationTime) },
-				preciseIdentity: true,
-				zombie: false,
-			}),
-		);
+		return (await (session?.queryWindows() ?? queryWindowsProcessTreeSnapshot())).map(windowsSnapshot);
 	}
 	if (process.platform === "linux") {
 		const names = (await readdir("/proc")).filter((name) => /^\d+$/u.test(name));

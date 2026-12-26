@@ -339,6 +339,54 @@ describe("native quit and runtime restart lease", () => {
 		finishPreparation();
 		expect(await quitting).toEqual({ kind: "clean" });
 	});
+	it.each(["stop", "finalize"])("requires a seal for a product document that appears during %s", async (phase) => {
+		let loaded = false;
+		const preflight = vi.fn(async () => DIRTY);
+		const { owner, options } = fixture({
+			needsFrontendPreflight: () => loaded,
+			preflight,
+			stop: async () => {
+				loaded = phase === "stop";
+				return { status: "clean", safeToExit: true, safeToReleaseOwnership: true };
+			},
+			finalize: async () => {
+				loaded = true;
+			},
+		});
+		expect(await owner.request("quit")).toEqual({ kind: "cancelled" });
+		expect(preflight).toHaveBeenCalledExactlyOnceWith("quit", true);
+		expect(options.releasePreflight).toHaveBeenCalledOnce();
+	});
+
+	it("does not authorize an update when exit preparation fails after a clean stop", async () => {
+		const { owner, options } = fixture({
+			finalize: async () => {
+				throw new Error("Teardown failed");
+			},
+		});
+		const authorize = vi.fn(async () => undefined);
+		expect(await owner.request("update", authorize)).toEqual({ kind: "cancelled" });
+		expect(authorize).not.toHaveBeenCalled();
+		expect(options.releasePreflight).toHaveBeenCalledOnce();
+	});
+
+	it("releases the lease and cancels if final draft renewal throws", async () => {
+		let expired = false;
+		const { owner, options } = fixture({
+			isSealValid: () => !expired,
+			finalize: async () => {
+				expired = true;
+			},
+			preflight: async () => {
+				if (expired) throw new Error("Document unavailable");
+				return READY;
+			},
+		});
+		expect(await owner.request("quit")).toEqual({ kind: "cancelled" });
+		expect(options.releasePreflight).toHaveBeenCalledOnce();
+		expect(owner.isPending()).toBe(false);
+	});
+
 	it("retains a clean shutdown receipt while still protecting offline drafts", async () => {
 		const offline = { ...READY, status: { ...READY.status, runtimeConnected: false } };
 		const clean = fixture({ cleanupState: () => "clean", preflight: async () => offline });

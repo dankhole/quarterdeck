@@ -31,7 +31,7 @@ export function classifyDesktopStartupFailure(error: unknown): DesktopStartupFai
 			return {
 				code: "identity_unavailable",
 				message:
-					"Quarterdeck could not verify this Mac or its runtime process. Check system process access and diagnostics, then retry.",
+					"Quarterdeck could not verify this computer or its runtime process. Check system process access and diagnostics, then retry.",
 			};
 		return {
 			code: "ownership_unavailable",

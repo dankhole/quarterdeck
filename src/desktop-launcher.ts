@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { realpath } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { getRuntimeHomePath } from "./core/runtime-state-home.js";
 import { resolveDesktopInstallationOwner, validateDesktopInstallationForLaunch } from "./desktop-install/index.js";
@@ -43,6 +43,8 @@ export async function launchDesktop(version: string): Promise<void> {
 	if (process.platform === "win32")
 		await new Promise<void>((accept, reject) => {
 			const child = spawn(join(installation.appPath, "Quarterdeck.exe"), [DESKTOP_LAUNCH_ARGUMENT, request], {
+				// Windows locks a process's cwd. Pass the project only in the launch request.
+				cwd: dirname(installation.receiptPath),
 				detached: true,
 				stdio: "ignore",
 				windowsHide: true,

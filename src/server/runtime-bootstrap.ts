@@ -381,6 +381,10 @@ function ownedProcessShutdown(
 			projectRegistry
 				.listManagedProjects()
 				.flatMap(({ terminalManager }) => terminalManager.getOwnedProcessRootPids()),
+		getRootVerifiers: () =>
+			projectRegistry
+				.listManagedProjects()
+				.flatMap(({ terminalManager }) => terminalManager.getOwnedProcessRootVerifiers()),
 		getRetainedEvidence: () =>
 			projectRegistry
 				.listManagedProjects()

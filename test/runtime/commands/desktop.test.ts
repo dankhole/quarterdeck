@@ -94,6 +94,36 @@ describe("desktop maintenance commands", () => {
 			expect(console.log).toHaveBeenCalledWith(expect.stringContaining("Run quarterdeck"));
 		},
 	);
+	it.each([true, false])(
+		"rechecks readiness before recommending launch when cleanup failed (pending=%s)",
+		async (pending) => {
+			vi.mocked(ensureDesktopInstallation).mockResolvedValue({ ...installation, cleanupPending: true });
+			vi.mocked(getDesktopInstallationStatus).mockResolvedValue({
+				state: pending ? "incomplete" : "ready",
+				pending,
+				message: "Retry quarterdeck desktop install",
+				installation,
+			});
+			await program().parseAsync(["desktop", "install"], { from: "user" });
+			expect(getDesktopInstallationStatus).toHaveBeenCalledWith({ owner });
+			if (pending) {
+				expect(process.exitCode).toBe(1);
+				expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("Run quarterdeck"));
+			} else {
+				expect(process.exitCode).not.toBe(1);
+				expect(console.log).toHaveBeenCalledWith(expect.stringContaining("Run quarterdeck"));
+			}
+		},
+	);
+	it("reports unfinished uninstall cleanup as incomplete", async () => {
+		vi.mocked(uninstallDesktopInstallation).mockResolvedValue({
+			removed: true,
+			cleanupPending: true,
+			message: "Retry uninstall",
+		});
+		await program().parseAsync(["desktop", "uninstall"], { from: "user" });
+		expect(process.exitCode).toBe(1);
+	});
 	it("makes owner transfer explicit and preserves the supplied linked prefix identity", async () => {
 		vi.mocked(resolveDesktopInstallationOwner).mockResolvedValue(owner);
 		await program().parseAsync(

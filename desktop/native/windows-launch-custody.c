@@ -17,8 +17,12 @@
 typedef struct { GUID identifier; ULONG firmware; ULONGLONG flags; } BootEnvironment;
 typedef LONG (NTAPI *QuerySystemInformation)(ULONG, PVOID, ULONG, PULONG);
 typedef char BootEnvironmentMustBe32Bytes[sizeof(BootEnvironment) == 32 ? 1 : -1];
-typedef struct { BYTE magic[8]; GUID boot; } LaunchMarker;
-static const BYTE marker_magic[8] = { 'Q', 'D', 'L', 'A', 'U', 'N', 'C', 1 };
+typedef struct { BYTE magic[8]; GUID boot; } LegacyMarker;
+/* A v1 prefix with a complete witness means the first observation of a legacy
+ * launch, not its creation. A torn append or a damaged field fails closed. */
+typedef struct { LegacyMarker prefix; LONGLONG birth; LONGLONG inverse; GUID boot_copy; } LaunchMarker;
+typedef char MarkerSizeCheck[sizeof(LegacyMarker) == 24 && sizeof(LaunchMarker) == 56 ? 1 : -1];
+static const BYTE marker_magic[8] = { 'Q', 'D', 'L', 'A', 'U', 'N', 'C', 2 };
 static const GUID zero_guid = {0};
 
 static int boot_identifier(GUID *identifier) {
@@ -33,16 +37,86 @@ static int boot_identifier(GUID *identifier) {
     return 1;
 }
 
+/* The loader GUID can repeat across cold boots. The kernel System process
+ * cannot exit while a user process survives. Its raw CreateTime is fixed at
+ * creation, unlike a timestamp inferred from the current clock and uptime.
+ * SYSTEM_PROCESS_INFORMATION prefix on x64/ARM64, mirrored in runtime-boot-identity.ts. */
+typedef struct {
+    ULONG next;
+    BYTE reserved[28];
+    LONGLONG created;
+    BYTE padding[40];
+    ULONG_PTR pid, parent;
+    ULONG handles, session;
+} ProcessPrefix;
+typedef char ProcessPrefixSizeCheck[sizeof(ProcessPrefix) == 104 ? 1 : -1];
+
+static LONGLONG system_birth(void) {
+#ifdef QUARTERDECK_ADMISSION_TEST
+    wchar_t simulate[8];
+    if (GetEnvironmentVariableW(L"QUARTERDECK_TEST_OTHER_BOOT", simulate, ARRAYSIZE(simulate)) == 1 &&
+        simulate[0] == L'1') return 1;
+#endif
+    HMODULE module = GetModuleHandleW(L"ntdll.dll");
+    union { FARPROC raw; QuerySystemInformation query; } function;
+    function.raw = module ? GetProcAddress(module, "NtQuerySystemInformation") : NULL;
+    if (!function.raw) return 0;
+    for (ULONG size = 1024 * 1024; size <= 64 * 1024 * 1024; size *= 2) {
+        BYTE *data = HeapAlloc(GetProcessHeap(), 0, size);
+        if (!data) return 0;
+        ULONG length = 0;
+        LONG status = function.query(5, data, size, &length);
+        LONGLONG birth = 0;
+        if (status == 0 && length <= size) {
+            for (ULONG offset = 0; length - offset >= sizeof(ProcessPrefix);) {
+                const ProcessPrefix *row = (const ProcessPrefix *)(data + offset);
+                if (row->next && (row->next < sizeof(*row) || row->next > length - offset || row->next % 8)) break;
+                if (row->pid == 4) {
+                    if (!row->parent && !row->session && row->created > 0) birth = row->created;
+                    break;
+                }
+                if (!row->next) break;
+                offset += row->next;
+            }
+        }
+        HeapFree(GetProcessHeap(), 0, data);
+        if ((ULONG)status != 0xc0000004UL) return birth; /* STATUS_INFO_LENGTH_MISMATCH */
+    }
+    return 0;
+}
+
+static void set_witness(LaunchMarker *marker, LONGLONG birth) {
+    marker->birth = birth;
+    marker->inverse = ~birth;
+    marker->boot_copy = marker->prefix.boot;
+}
+
 static int read_marker(HANDLE file, LaunchMarker *marker) {
     BY_HANDLE_FILE_INFORMATION info;
     LARGE_INTEGER start = {0};
     DWORD read = 0;
-    return GetFileType(file) == FILE_TYPE_DISK && GetFileInformationByHandle(file, &info) &&
-        info.nNumberOfLinks == 1 && !(info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) &&
-        info.nFileSizeHigh == 0 && info.nFileSizeLow == sizeof(*marker) && quarterdeck_private_handle(file) &&
-        SetFilePointerEx(file, start, NULL, FILE_BEGIN) &&
-        ReadFile(file, marker, sizeof(*marker), &read, NULL) && read == sizeof(*marker) &&
-        !memcmp(marker->magic, marker_magic, sizeof(marker_magic)) && memcmp(&marker->boot, &zero_guid, sizeof(zero_guid));
+    memset(marker, 0, sizeof(*marker));
+    if (GetFileType(file) != FILE_TYPE_DISK || !GetFileInformationByHandle(file, &info) ||
+        info.nNumberOfLinks != 1 || (info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) ||
+        info.nFileSizeHigh || (info.nFileSizeLow != sizeof(*marker) && info.nFileSizeLow != sizeof(LegacyMarker)) ||
+        !quarterdeck_private_handle(file) || !SetFilePointerEx(file, start, NULL, FILE_BEGIN) ||
+        !ReadFile(file, marker, sizeof(*marker), &read, NULL) || read != info.nFileSizeLow ||
+        memcmp(marker->prefix.magic, marker_magic, 7) || !memcmp(&marker->prefix.boot, &zero_guid, sizeof(zero_guid))) return 0;
+    BYTE version = marker->prefix.magic[7];
+    if (read == sizeof(LegacyMarker)) return version == 1;
+    return (version == 1 || version == 2) && marker->birth > 0 && marker->inverse == ~marker->birth &&
+        !memcmp(&marker->boot_copy, &marker->prefix.boot, sizeof(GUID));
+}
+
+/* Exclusive mutation admission and an unshared marker handle rule out a
+ * concurrent launcher or watcher. Preserve every byte of the original record.
+ * Only a later, different System process can clear this observation. */
+static int observe_legacy(HANDLE file, LaunchMarker *marker, LONGLONG birth) {
+    set_witness(marker, birth);
+    DWORD written = 0;
+    const DWORD size = sizeof(*marker) - sizeof(LegacyMarker);
+    return WriteFile(file, (BYTE *)marker + sizeof(LegacyMarker), size, &written, NULL) &&
+        written == size && FlushFileBuffers(file);
 }
 
 static int remove_marker(HANDLE file) {
@@ -51,15 +125,17 @@ static int remove_marker(HANDLE file) {
 }
 
 QuarterdeckLaunchDrain quarterdeck_launches_drained(const wchar_t *lock) {
-    GUID boot;
     wchar_t pattern[32768], path[32768];
-    if (!boot_identifier(&boot) || swprintf_s(pattern, 32768, L"%ls.launch-*", lock) < 0)
+    if (swprintf_s(pattern, 32768, L"%ls.launch-*", lock) < 0)
         return QUARTERDECK_LAUNCH_EVIDENCE_UNREADABLE;
     WIN32_FIND_DATAW entry;
     HANDLE search = FindFirstFileW(pattern, &entry);
     if (search == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_FILE_NOT_FOUND ?
         QUARTERDECK_LAUNCHES_DRAINED : QUARTERDECK_LAUNCH_EVIDENCE_UNREADABLE;
+    LONGLONG birth = system_birth();
+    if (!birth) { FindClose(search); return QUARTERDECK_LAUNCH_EVIDENCE_UNREADABLE; }
     QuarterdeckLaunchDrain result = QUARTERDECK_LAUNCHES_DRAINED;
+    int unconfirmed = 0;
     unsigned count = 0;
     const wchar_t *slash = wcsrchr(lock, L'\\');
     do {
@@ -68,7 +144,7 @@ QuarterdeckLaunchDrain quarterdeck_launches_drained(const wchar_t *lock) {
             result = QUARTERDECK_LAUNCH_EVIDENCE_UNREADABLE;
             break;
         }
-        HANDLE file = CreateFileW(path, GENERIC_READ | DELETE | READ_CONTROL, 0, NULL, OPEN_EXISTING,
+        HANDLE file = CreateFileW(path, GENERIC_READ | GENERIC_WRITE | DELETE | READ_CONTROL, 0, NULL, OPEN_EXISTING,
             FILE_FLAG_OPEN_REPARSE_POINT, NULL);
         if (file == INVALID_HANDLE_VALUE) {
             DWORD error = GetLastError();
@@ -81,7 +157,8 @@ QuarterdeckLaunchDrain quarterdeck_launches_drained(const wchar_t *lock) {
         }
         LaunchMarker marker;
         if (!read_marker(file, &marker)) result = QUARTERDECK_LAUNCH_EVIDENCE_UNREADABLE;
-        else if (!memcmp(&marker.boot, &boot, sizeof(boot))) result = QUARTERDECK_LAUNCHES_UNCONFIRMED;
+        else if (!marker.birth && !observe_legacy(file, &marker, birth)) result = QUARTERDECK_LAUNCH_EVIDENCE_UNREADABLE;
+        else if (marker.birth == birth) unconfirmed = 1;
         else if (!remove_marker(file)) result = QUARTERDECK_LAUNCH_EVIDENCE_UNREADABLE;
         CloseHandle(file);
         if (result != QUARTERDECK_LAUNCHES_DRAINED) break;
@@ -89,7 +166,7 @@ QuarterdeckLaunchDrain quarterdeck_launches_drained(const wchar_t *lock) {
     if (result == QUARTERDECK_LAUNCHES_DRAINED && GetLastError() != ERROR_NO_MORE_FILES)
         result = QUARTERDECK_LAUNCH_EVIDENCE_UNREADABLE;
     FindClose(search);
-    return result;
+    return result == QUARTERDECK_LAUNCHES_DRAINED && unconfirmed ? QUARTERDECK_LAUNCHES_UNCONFIRMED : result;
 }
 
 #define BLOCKER_MARKER_LIMIT 16
@@ -185,11 +262,28 @@ static HANDLE inherited_handle(const wchar_t *value) {
 
 /* Accept only inherited kernel capabilities, never a PID, job name, or file path. */
 int quarterdeck_watch_launch(const wchar_t *launcher_value, const wchar_t *job_value, const wchar_t *marker_value,
-    const wchar_t *drained_value) {
+    const wchar_t *drained_value, const wchar_t *ready_value) {
     HANDLE launcher = inherited_handle(launcher_value), job = inherited_handle(job_value), marker = inherited_handle(marker_value);
-    HANDLE drained = inherited_handle(drained_value);
-    if (!launcher || !job || !marker || !drained) return 73;
+    HANDLE drained = inherited_handle(drained_value), ready = inherited_handle(ready_value);
+    if (!launcher || !job || !marker || !drained || !ready) return 73;
+    /* Best effort: let the launcher drain first, without delaying Windows shutdown. */
+    (void)SetProcessShutdownParameters(0x100, SHUTDOWN_NORETRY);
     HANDLE signals[] = {drained, launcher};
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION accounting;
+    LaunchMarker staged;
+    if (WaitForMultipleObjects(ARRAYSIZE(signals), signals, FALSE, 0) != WAIT_TIMEOUT ||
+        !QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &accounting, sizeof(accounting), NULL) ||
+        accounting.ActiveProcesses != 0 || !read_marker(marker, &staged)) return 73;
+#ifdef QUARTERDECK_ADMISSION_TEST
+    wchar_t fault[16];
+    DWORD length = GetEnvironmentVariableW(L"QUARTERDECK_TEST_WATCHER", fault, ARRAYSIZE(fault));
+    if (length && length < ARRAYSIZE(fault)) {
+        if (!wcscmp(fault, L"exit")) return 73;
+        if (!wcscmp(fault, L"stall")) { WaitForSingleObject(launcher, INFINITE); return 73; }
+    }
+#endif
+    if (!SetEvent(ready)) return 73;
+    CloseHandle(ready);
     DWORD signal = WaitForMultipleObjects(ARRAYSIZE(signals), signals, FALSE, INFINITE);
     if (signal == WAIT_OBJECT_0) return 0; /* Primary proved drain and marked the file for deletion. */
     if (signal != WAIT_OBJECT_0 + 1) return 73;
@@ -197,10 +291,9 @@ int quarterdeck_watch_launch(const wchar_t *launcher_value, const wchar_t *job_v
      * retain exited processes whose handles are still open, including ours. */
     CloseHandle(launcher);
     if (!wait_for_job(job, 0)) return 73;
-    GUID boot;
     LaunchMarker evidence;
-    return boot_identifier(&boot) && read_marker(marker, &evidence) &&
-        !memcmp(&evidence.boot, &boot, sizeof(boot)) && remove_marker(marker) ? 0 : 73;
+    return read_marker(marker, &evidence) && !memcmp(&evidence, &staged, sizeof(evidence)) &&
+        remove_marker(marker) ? 0 : 73;
 }
 
 static HANDLE start_watcher(HANDLE job, HANDLE marker, HANDLE drained) {
@@ -209,37 +302,46 @@ static HANDLE start_watcher(HANDLE job, HANDLE marker, HANDLE drained) {
     if (!length || length >= ARRAYSIZE(executable)) return NULL;
 
     HANDLE self = GetCurrentProcess();
-    HANDLE inherited[4] = {0};
+    HANDLE inherited[5] = {0};
     HANDLE watcher = NULL;
     SIZE_T bytes = 0;
     InitializeProcThreadAttributeList(NULL, 1, 0, &bytes);
     LPPROC_THREAD_ATTRIBUTE_LIST attributes = bytes ? HeapAlloc(GetProcessHeap(), 0, bytes) : NULL;
     if (!attributes) return NULL;
-    if (InitializeProcThreadAttributeList(attributes, 1, 0, &bytes)) {
+    HANDLE ready = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (ready && InitializeProcThreadAttributeList(attributes, 1, 0, &bytes)) {
         if (DuplicateHandle(self, self, self, &inherited[0], SYNCHRONIZE, TRUE, 0) &&
             DuplicateHandle(self, job, self, &inherited[1], JOB_OBJECT_QUERY, TRUE, 0) &&
             DuplicateHandle(self, marker, self, &inherited[2], GENERIC_READ | DELETE | READ_CONTROL, TRUE, 0) &&
             DuplicateHandle(self, drained, self, &inherited[3], SYNCHRONIZE, TRUE, 0) &&
+            DuplicateHandle(self, ready, self, &inherited[4], EVENT_MODIFY_STATE, TRUE, 0) &&
             UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
                 inherited, sizeof(inherited), NULL, NULL) &&
-            swprintf_s(command, ARRAYSIZE(command), L"Quarterdeck --quarterdeck-watch-launch %llx %llx %llx %llx",
+            swprintf_s(command, ARRAYSIZE(command), L"Quarterdeck --quarterdeck-watch-launch %llx %llx %llx %llx %llx",
                 (unsigned long long)(uintptr_t)inherited[0], (unsigned long long)(uintptr_t)inherited[1],
-                (unsigned long long)(uintptr_t)inherited[2], (unsigned long long)(uintptr_t)inherited[3]) > 0) {
+                (unsigned long long)(uintptr_t)inherited[2], (unsigned long long)(uintptr_t)inherited[3],
+                (unsigned long long)(uintptr_t)inherited[4]) > 0) {
             STARTUPINFOEXW startup = {0};
             startup.StartupInfo.cb = sizeof(startup);
             startup.lpAttributeList = attributes;
             PROCESS_INFORMATION process;
             /* The watcher does not join the app job or inherit admission, console,
-             * stdio, or Node IPC. No host instruction can run until it exists. */
+             * stdio, or Node IPC. Creation alone does not prove it initialized. */
             if (CreateProcessW(executable, command, NULL, NULL, TRUE,
                 EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW, NULL, NULL, &startup.StartupInfo, &process)) {
                 CloseHandle(process.hThread);
-                watcher = process.hProcess;
+                /* Prefer exit if both are signalled. On timeout, refuse publication;
+                 * even a delayed watcher will observe the launcher exiting. */
+                HANDLE startup_signals[] = {process.hProcess, ready};
+                if (WaitForMultipleObjects(ARRAYSIZE(startup_signals), startup_signals, FALSE, 5000) == WAIT_OBJECT_0 + 1)
+                    watcher = process.hProcess;
+                else CloseHandle(process.hProcess);
             }
         }
         DeleteProcThreadAttributeList(attributes);
     }
     for (unsigned i = 0; i < ARRAYSIZE(inherited); ++i) if (inherited[i]) CloseHandle(inherited[i]);
+    if (ready) CloseHandle(ready);
     HeapFree(GetProcessHeap(), 0, attributes);
     return watcher;
 }
@@ -269,8 +371,10 @@ int quarterdeck_begin_launch(const wchar_t *lock, QuarterdeckLaunchCustody *cust
     GUID launch;
     wchar_t identifier[40], path[32768], staging[32768], job_name[96];
     memset(custody, 0, sizeof(*custody));
-    memcpy(marker.magic, marker_magic, sizeof(marker_magic));
-    if (!boot_identifier(&marker.boot) || FAILED(CoCreateGuid(&launch)) ||
+    memcpy(marker.prefix.magic, marker_magic, sizeof(marker_magic));
+    if (!boot_identifier(&marker.prefix.boot)) return 0;
+    set_witness(&marker, system_birth());
+    if (!marker.birth || FAILED(CoCreateGuid(&launch)) ||
         !StringFromGUID2(&launch, identifier, ARRAYSIZE(identifier)) ||
         swprintf_s(path, ARRAYSIZE(path), L"%ls.launch-%ls", lock, identifier) < 0 ||
         swprintf_s(staging, ARRAYSIZE(staging), L"%ls.pending-launch-%ls", lock, identifier) < 0 ||

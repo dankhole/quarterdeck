@@ -47,11 +47,24 @@ export function registerDesktopCommand(program: Command, version: string): void 
 				...(options.replaceOwner ? { replaceOwner: true } : {}),
 				onProgress: (progress) => console.log(progress.message),
 			});
+			if (installation.cleanupPending) {
+				const status = await getDesktopInstallationStatus({ owner: installation.owner });
+				if (
+					status.state !== "ready" ||
+					status.pending ||
+					status.installation?.installId !== installation.installId
+				) {
+					console.log(`Desktop installation is not ready. ${status.message}`);
+					process.exitCode = 1;
+					return;
+				}
+				console.log(
+					"The app is ready, but temporary installer files remain. Run quarterdeck desktop status to check the installation.",
+				);
+			}
 			console.log(
 				`Installed ${installation.source === "local" ? "local build" : "desktop app"}: ${installation.appPath}`,
 			);
-			if (installation.cleanupPending)
-				console.log("Installation is complete; cleanup remains pending. Repeat desktop install to finish.");
 			console.log(
 				"Run quarterdeck to open the app. Updates are managed through the owning npm installation or checkout.",
 			);
@@ -87,6 +100,7 @@ export function registerDesktopCommand(program: Command, version: string): void 
 		.action(async () => {
 			const result = await uninstallDesktopInstallation();
 			console.log(result.message);
+			if (result.cleanupPending) process.exitCode = 1;
 			for (const line of formatLegacyDesktopMigrationGuidance(await inventoryLegacyDesktopInstallations()))
 				console.log(line);
 		});

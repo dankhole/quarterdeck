@@ -46,6 +46,8 @@ Provider occupancy snapshots describe the capture instant, not historical queue 
 
 `pi.catalog_refresh_failed` records the sanitized failure category, elapsed milliseconds, and whether Quarterdeck fell back to a cached catalog. When known, `stage` distinguishes Pi installation verification (`installation`), discovery helper startup (`startup`), and settings or model metadata lookup (`lookup`). Older records and unclassified failures may omit the stage. The historical `probe` category refers to the former Pi CLI version check. Use `quarterdeck diagnostics watch --event pi.catalog_refresh_failed` to inspect recent failures. The event never includes paths, model names, native errors, helper output, or settings contents.
 
+`runtime.startup_failed` distinguishes a failure before readiness from `runtime.shutdown_failed`. A recovery denial includes a fixed reason when recognized, never the error message. Older journals could label a startup refusal as a shutdown failure; check whether that instance ever became ready.
+
 `runtime.shutdown_processes_unconfirmed` records a bounded sample of blocker PIDs, original/observed parents, identity precision, and fixed reasons such as changed ancestry, missing identity, snapshot failure, or continued liveness. Total target/blocker counts distinguish a truncated sample from complete evidence. It contains no process arguments or environment values and grants no authority to signal a PID.
 
 Diagnostics can report layout bounds and terminal metrics, but it cannot reconstruct historical pixels. Use Agent Lab screenshots or Playwright traces when visual truth matters.

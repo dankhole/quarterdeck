@@ -1,9 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { lstat } from "node:fs/promises";
-import { userInfo } from "node:os";
+import { lstat, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir, userInfo } from "node:os";
 import { join, resolve, toNamespacedPath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { formatWindowsAdmissionBlockers } from "../desktop/scripts/windows-admission-blockers.mjs";
+import { buildWindowsAdmission } from "../desktop/scripts/windows-native-admission.mjs";
 
 const scriptPath = fileURLToPath(import.meta.url);
 const blockerRefusals = new Set([74, 76, 77]);
@@ -21,6 +22,19 @@ function probeInstalledAdmission(bootstrap, lockPath) {
 	});
 }
 
+// An installed GUID-only launcher can keep reporting the same boot forever,
+// or reject an observation made by the new verifier. Use this checkout's
+// production admission code before touching the linked checkout or npm slot.
+async function probeSourceAdmission(lockPath) {
+	const directory = await mkdtemp(join(tmpdir(), "quarterdeck-link-admission-"));
+	try {
+		const verifier = await buildWindowsAdmission(join(directory, "admission.exe"));
+		return probeInstalledAdmission(verifier, lockPath);
+	} finally {
+		await rm(directory, { recursive: true, force: true });
+	}
+}
+
 /** Advisory preflight, not a lease for either the build or the actual installation. */
 export async function assertWindowsLinkAdmissionAvailable(options = {}) {
 	if ((options.platform ?? process.platform) !== "win32") return;
@@ -36,7 +50,9 @@ export async function assertWindowsLinkAdmissionAvailable(options = {}) {
 		if (error.code === "ENOENT") return;
 		throw new Error("Cannot inspect the installed Quarterdeck launcher before linking.", { cause: error });
 	}
-	const result = (options.probe ?? probeInstalledAdmission)(bootstrap, lockPath);
+	let result = (options.probe ?? probeInstalledAdmission)(bootstrap, lockPath);
+	if (!result.error && (result.status === 74 || result.status === 75))
+		result = await (options.probeSource ?? probeSourceAdmission)(lockPath);
 	if (result.status === 0 && !result.error) return;
 	const message = !result.error && refusalMessages.get(result.status);
 	const blockers = message && blockerRefusals.has(result.status) ? formatWindowsAdmissionBlockers(result.stdout) : "";

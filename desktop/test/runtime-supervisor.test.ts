@@ -191,15 +191,19 @@ describe("private bundled runtime supervision", () => {
 		expect(evidence.map((value) => value.phase)).toEqual(["starting", "ready", "stopping", "stopped"]);
 	});
 
-	it("does not equate a zero exit code with a successful shutdown", async () => {
-		const { owner } = supervisor("no-ack");
-		await owner.start();
-		expect(await owner.stop()).toMatchObject({
-			status: "incomplete",
-			safeToExit: false,
-			reasons: ["processes_unconfirmed"],
-		});
-	});
+	it.each(["no-ack", "contradictory-clean"])(
+		"does not equate a zero exit code with a successful shutdown for %s",
+		async (mode) => {
+			const { owner } = supervisor(mode);
+			await owner.start();
+			expect(await owner.stop()).toMatchObject({
+				status: "incomplete",
+				safeToExit: false,
+				reasons: ["processes_unconfirmed"],
+			});
+			expect(owner.exitCleanupState()).toBe("unconfirmed");
+		},
+	);
 
 	it("keeps a failed quiescence report actionable without pretending the helper stopped", async () => {
 		const { owner } = supervisor("incomplete");
@@ -239,6 +243,42 @@ describe("private bundled runtime supervision", () => {
 			expect(owner.canForceQuit()).toBe(false);
 		},
 	);
+
+	it("keeps the original stop after its deadline and accepts its late receipt only with helper exit", async () => {
+		const { owner, unexpected } = supervisor("late-clean");
+		await owner.start();
+		const child = children[0];
+		if (!child) throw new Error("Expected a spawned runtime helper");
+		const pending = once(child, "message");
+		const shutdown = owner.stop();
+		expect((await pending)[0]).toEqual({ type: "fixture:pending", shutdownAttempts: 1 });
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(await shutdown).toMatchObject({ status: "incomplete", reasons: ["deadline"] });
+		expect(owner.stop()).toBe(shutdown);
+		expect(owner.exitCleanupState()).toBe("stopping");
+		expect(owner.canForceQuit()).toBe(false);
+		const closed = once(child, "close");
+		child.send({ type: "fixture:release-shutdown" });
+		await Promise.all([unexpected, closed]);
+		expect(owner.exitCleanupState()).toBe("clean");
+		expect(await owner.stop()).toMatchObject({ status: "clean" });
+		expect(owner.canForceQuit()).toBe(false);
+	});
+
+	it("never publishes delayed readiness after a startup Quit receives an incomplete result", async () => {
+		const { owner, evidence } = supervisor("late-ready");
+		const startup = owner.start();
+		const child = children[0];
+		if (!child) throw new Error("Expected a spawned runtime helper");
+		expect(await owner.stop()).toMatchObject({ status: "incomplete" });
+		expect(owner.canForceQuit()).toBe(false);
+		child.send({ type: "fixture:release-startup" });
+		await expect(startup).rejects.toThrow("interrupted");
+		expect(evidence.some(({ phase }) => phase === "ready")).toBe(false);
+		expect(owner.exitCleanupState()).toBe("stopping");
+		expect(await owner.control("get-quit-summary")).toBeNull();
+		expect(owner.canForceQuit()).toBe(true);
+	});
 
 	it("revokes settled proof during retry and still accepts a later clean shutdown", async () => {
 		const { owner } = supervisor("retry-clean");

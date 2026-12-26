@@ -70,13 +70,23 @@ export function createDesktopWindow(options: DesktopWindowOptions): ApprovedRend
 		window.on("enter-full-screen", () => sendFullscreen(true));
 		window.on("leave-full-screen", () => sendFullscreen(false));
 	}
-	window.on("close", (event) => {
-		if (!options.isQuitting() && options.closeBehavior !== "destroy") {
+	if (options.closeBehavior === "quit") {
+		const requestQuit = (event: { preventDefault(): void }): void => {
+			if (options.isQuitting()) return;
 			event.preventDefault();
-			if (options.closeBehavior === "quit") options.onQuitRequested?.();
-			else window.hide();
-		}
-	});
+			options.onQuitRequested?.();
+		};
+		window.on("close", requestQuit);
+		// Windows can skip before-quit at logoff/restart. Veto synchronously
+		// while the main window still owns drafts; session-end is too late.
+		if (process.platform === "win32") window.on("query-session-end", requestQuit);
+	} else if (options.closeBehavior !== "destroy") {
+		window.on("close", (event) => {
+			if (options.isQuitting()) return;
+			event.preventDefault();
+			window.hide();
+		});
+	}
 	const openExternal = (value: string): void => {
 		const safe = externalWebUrl(value);
 		if (safe && !options.isSynthetic) void openDesktopExternalUrl(safe).catch(() => undefined);
