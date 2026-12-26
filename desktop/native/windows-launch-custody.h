@@ -22,5 +22,5 @@ void quarterdeck_report_launch_blockers(const wchar_t *lock);
 QuarterdeckLaunchDrain quarterdeck_launches_drained(const wchar_t *lock);
 int quarterdeck_watch_launch(const wchar_t *launcher, const wchar_t *job, const wchar_t *marker,
     const wchar_t *drained, const wchar_t *ready);
-int quarterdeck_begin_launch(const wchar_t *lock, QuarterdeckLaunchCustody *custody);
+int quarterdeck_begin_launch(const wchar_t *lock, HANDLE admission, QuarterdeckLaunchCustody *custody);
 int quarterdeck_end_launch(QuarterdeckLaunchCustody *custody);

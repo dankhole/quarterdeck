@@ -2,6 +2,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Dirent } from "node:fs";
 import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 import {
 	normalizeDiagnosticErrorClass,
@@ -12,17 +13,43 @@ import {
 	runtimeDiagnosticDescriptorSchema,
 } from "../core/api/diagnostics.js";
 import { getRuntimeHomePath } from "../core/runtime-state-home.js";
+import { runWindowsProcessSnapshot } from "../core/windows-process-snapshot.js";
 import { removeDirectoryWithRetries } from "../fs/remove-path.js";
+import { queryManagedProcessIdentities } from "../terminal/managed-process-ownership.js";
 import { getDiagnosticErrorClass } from "./bounded-value.js";
 import { ensurePrivateDiagnosticDirectories } from "./private-path.js";
 
 const COMPLETED_INSTANCE_RETENTION = 3;
+const BIRTH_LOOKUP_TIMEOUT_MS = 2_500;
 
 function platformFamily(): RuntimeDiagnosticDescriptor["platform"] {
 	if (process.platform === "darwin") return "mac";
 	if (process.platform === "linux") return "linux";
 	if (process.platform === "win32") return "windows";
 	return "other";
+}
+
+// Bind this private descriptor to its own process, not to an ownership claim
+// found by PID. Desktop and runtime recorders can belong to different launches.
+async function currentWindowsCreationIdentity(): Promise<string | undefined> {
+	if (process.platform !== "win32") return undefined;
+	try {
+		// Bound the wait independently of PowerShell teardown on a timed-out probe.
+		const rows = await Promise.race([
+			queryManagedProcessIdentities([process.pid], {
+				runProcessSnapshot: (pids) => runWindowsProcessSnapshot(pids, false, BIRTH_LOOKUP_TIMEOUT_MS),
+			}),
+			delay(BIRTH_LOOKUP_TIMEOUT_MS, undefined, { ref: false }),
+		]);
+		if (!rows) return undefined;
+		const [row] = rows;
+		if (rows.length === 1 && row?.pid === process.pid && /^[1-9]\d{17}$/u.test(row.creationTime)) {
+			return `windows:${row.creationTime}`;
+		}
+	} catch {
+		// An unavailable probe must not prevent legacy-compatible diagnostics.
+	}
+	return undefined;
 }
 
 function nodeMajorVersion(): number {
@@ -63,6 +90,7 @@ export class RuntimeDiagnosticInstance {
 	readonly journalDirectory: string;
 	readonly descriptorPath: string;
 	private descriptor: RuntimeDiagnosticDescriptor;
+	private readonly birthLookup: Promise<void>;
 	private persistent = true;
 	private persistenceFailureClass: string | null = null;
 	private didReportPersistenceFailure = false;
@@ -78,6 +106,11 @@ export class RuntimeDiagnosticInstance {
 		this.journalDirectory = descriptor.journalDirectory;
 		this.descriptorPath = join(directory, "runtime.json");
 		this.descriptor = descriptor;
+		// Never delay initial persistence or race a status update with a background
+		// write. A late result rides the next normal descriptor write instead.
+		this.birthLookup = currentWindowsCreationIdentity().then((identity) => {
+			if (identity) this.descriptor.creationIdentity = identity;
+		});
 	}
 
 	static async create(options: CreateRuntimeDiagnosticInstanceOptions): Promise<RuntimeDiagnosticInstance> {
@@ -152,6 +185,7 @@ export class RuntimeDiagnosticInstance {
 			stoppedAt: null,
 			failure: null,
 		});
+		await this.birthLookup;
 		await this.persist();
 	}
 

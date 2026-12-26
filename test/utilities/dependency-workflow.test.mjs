@@ -482,9 +482,27 @@ describe("dependency workflow preflight", () => {
 
 	it("leaves fresh Windows installs to the candidate's admission helper", async () => {
 		const probe = vi.fn();
-		await assertWindowsLinkAdmissionAvailable({ platform: "win32", userHome: checkoutRoot, probe });
+		const probeSource = vi.fn();
+		await assertWindowsLinkAdmissionAvailable({ platform: "win32", userHome: checkoutRoot, probe, probeSource });
 		expect(probe).not.toHaveBeenCalled();
+		expect(probeSource).not.toHaveBeenCalled();
 	});
+
+	it.each([[0, null], [74, "Restart Windows"], [75, "could not be validated"], [76, "Quit Quarterdeck"]])(
+		"checks retained installation metadata without an installed launcher (status %s)", async (status, message) => {
+			const lock = join(checkoutRoot, "AppData", "Local", "Quarterdeck", "installation", "admission.lock");
+			await mkdir(dirname(lock), { recursive: true });
+			await writeFile(`${lock}.launch-synthetic`, "retained evidence");
+			const probe = vi.fn();
+			const probeSource = vi.fn(async () => ({ status }));
+			const result = assertWindowsLinkAdmissionAvailable({ platform: "win32", userHome: checkoutRoot, probe, probeSource });
+			if (message) await expect(result).rejects.toThrow(message);
+			else await expect(result).resolves.toBeUndefined();
+			expect(probe).not.toHaveBeenCalled();
+			expect(probeSource).toHaveBeenCalledExactlyOnceWith(lock);
+			expect(await readFile(`${lock}.launch-synthetic`, "utf8")).toBe("retained evidence");
+		},
+	);
 
 	it.each([74, 75])("checks legacy launch evidence refusal %s with current native admission", async (status) => {
 		const bootstrap = join(checkoutRoot, "AppData", "Local", "Programs", "Quarterdeck", "Quarterdeck.exe");
@@ -493,6 +511,19 @@ describe("dependency workflow preflight", () => {
 		const probeSource = vi.fn(async () => ({ status: 0 }));
 		await assertWindowsLinkAdmissionAvailable({ platform: "win32", userHome: checkoutRoot, probe: () => ({ status }), probeSource });
 		expect(probeSource).toHaveBeenCalledExactlyOnceWith(join(checkoutRoot, "AppData", "Local", "Quarterdeck", "installation", "admission.lock"));
+	});
+
+	it.each([0, 74, 75])("waits through shutdown, then checks the final launch evidence (%s)", async (status) => {
+		const bootstrap = join(checkoutRoot, "AppData", "Local", "Programs", "Quarterdeck", "Quarterdeck.exe");
+		await mkdir(dirname(bootstrap), { recursive: true });
+		await writeFile(bootstrap, "synthetic launcher");
+		const probe = vi.fn().mockReturnValueOnce({ status: 76 }).mockReturnValueOnce({ status: 77 }).mockReturnValue({ status });
+		const probeSource = vi.fn(async () => ({ status }));
+		const result = assertWindowsLinkAdmissionAvailable({ platform: "win32", userHome: checkoutRoot, probe, probeSource });
+		if (status === 0) await expect(result).resolves.toBeUndefined();
+		else await expect(result).rejects.toThrow(status === 74 ? "Restart Windows" : "could not be validated");
+		expect(probe).toHaveBeenCalledTimes(3);
+		expect(probeSource).toHaveBeenCalledTimes(status === 0 ? 0 : 1);
 	});
 
 	it.each([[0, null], [74, "Restart Windows"], [75, "could not be validated"], [76, "Quit Quarterdeck"], [77, "managed commands to exit"], [null, "could not check admission"]])(
@@ -506,7 +537,8 @@ describe("dependency workflow preflight", () => {
 			const result = assertWindowsLinkAdmissionAvailable({ platform: "win32", userHome: checkoutRoot, probe, probeSource });
 			if (message) await expect(result).rejects.toThrow(message);
 			else await expect(result).resolves.toBeUndefined();
-			expect(probe).toHaveBeenCalledExactlyOnceWith(bootstrap, join(checkoutRoot, "AppData", "Local", "Quarterdeck", "installation", "admission.lock"));
+			expect(probe).toHaveBeenCalledTimes(status === 76 || status === 77 ? 6 : 1);
+			expect(probe).toHaveBeenCalledWith(bootstrap, join(checkoutRoot, "AppData", "Local", "Quarterdeck", "installation", "admission.lock"));
 			expect(probeSource).toHaveBeenCalledTimes(status === 74 || status === 75 ? 1 : 0);
 		},
 	);

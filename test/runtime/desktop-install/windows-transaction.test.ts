@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { cp, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,6 +8,8 @@ import * as privateStorage from "../../../src/core/private-directory.js";
 import { createDesktopInstallationService } from "../../../src/desktop-install/index.js";
 import * as transactionStorage from "../../../src/desktop-install/private-directory.js";
 import { desktopApplicationBundleId } from "../../../src/desktop-install/receipt.js";
+import { writeDesktopStageOwner } from "../../../src/desktop-install/staging.js";
+import * as processIdentity from "../../../src/server/runtime-process-identity.js";
 import { createInstallerDependencies } from "./fixture.js";
 
 let root: string;
@@ -91,6 +93,104 @@ async function fixture() {
 		journal: join(dependencies.managedRoot, "transaction.json"),
 	};
 }
+
+async function createStage(appPath: string) {
+	const id = randomUUID();
+	const stage = join(dirname(appPath), `.Quarterdeck-install-${id}`);
+	await mkdir(stage, { recursive: true, mode: 0o700 });
+	return { id, stage };
+}
+
+describe("Windows installer staging", () => {
+	it("reclaims four empty legacy stages only after admission, without removing late contents", async () => {
+		const f = await fixture();
+		const stages = await Promise.all(Array.from({ length: 4 }, () => createStage(f.appPath)));
+		const late = join(stages[0].stage, "unrecognized.txt");
+		const release = vi.fn(async () => {});
+		f.acquireMutation.mockImplementationOnce(async () => {
+			for (const { stage } of stages) expect(await readdir(stage)).toEqual([]);
+			await writeFile(late, "preserve");
+			return release;
+		});
+		expect(await f.ensureDesktopInstallation(f.options)).toMatchObject({ cleanupPending: false });
+		expect(release).toHaveBeenCalledOnce();
+		expect(await readFile(late, "utf8")).toBe("preserve");
+		for (const { stage } of stages.slice(1)) await expect(lstat(stage)).rejects.toMatchObject({ code: "ENOENT" });
+	});
+
+	it("finishes orphan cleanup during admitted shortcut repair but retains a substituted stage", async () => {
+		const f = await fixture();
+		const installed = await f.ensureDesktopInstallation(f.options);
+		const { stage: empty } = await createStage(f.appPath);
+		const { id, stage } = await createStage(f.appPath);
+		await writeDesktopStageOwner(stage, id, f.appPath, f.owner, f.stageIdentity);
+		vi.spyOn(processIdentity, "readRuntimeHostIdentity").mockResolvedValue(f.stageIdentity.host);
+		vi.spyOn(processIdentity, "inspectRuntimeProcess").mockImplementationOnce(async () => {
+			await rename(stage, join(root, "original-stage"));
+			await mkdir(stage);
+			await writeFile(join(stage, "payload"), "preserve");
+			return "dead";
+		});
+		expect(await f.ensureDesktopInstallation({ version: installed.version })).toEqual(installed);
+		await expect(lstat(empty)).rejects.toMatchObject({ code: "ENOENT" });
+		expect(await readFile(join(stage, "payload"), "utf8")).toBe("preserve");
+	});
+
+	it("retains unverified entries without blocking a fresh download or subsequent repair", async () => {
+		const f = await fixture();
+		const { stage: unmarked } = await createStage(f.appPath);
+		await writeFile(join(unmarked, "payload"), "preserve");
+		const { stage: malformed } = await createStage(f.appPath);
+		await writeFile(join(malformed, "stage-owner.json"), "not JSON");
+		const { stage: nonPrivate } = await createStage(f.appPath);
+		vi.mocked(transactionStorage.assertDesktopPrivateDirectory).mockImplementation(async (stage) => {
+			if (stage === nonPrivate) throw new Error("wrong DACL");
+		});
+		const target = join(root, "unrelated");
+		await mkdir(target);
+		const junction = join(dirname(f.appPath), `.Quarterdeck-install-${randomUUID()}`);
+		await symlink(target, junction, "junction");
+		const invalidName = join(dirname(f.appPath), `.Quarterdeck-install-${"a".repeat(36)}`);
+		await mkdir(invalidName);
+		await expect(f.ensureDesktopInstallation({ version: f.options.version })).rejects.toThrow("Unexpected download");
+		expect(f.acquireMutation).not.toHaveBeenCalled();
+		expect(await f.ensureDesktopInstallation(f.options)).toMatchObject({ cleanupPending: false });
+		expect(await readFile(join(unmarked, "payload"), "utf8")).toBe("preserve");
+		expect(await readFile(join(malformed, "stage-owner.json"), "utf8")).toBe("not JSON");
+		expect(await readdir(nonPrivate)).toEqual([]);
+		expect(await readdir(invalidName)).toEqual([]);
+		expect((await lstat(junction)).isSymbolicLink()).toBe(true);
+		expect(await readdir(target)).toEqual([]);
+	});
+
+	it("limits recognized concurrent attempts and reaps only proven-dead, unprotected stages", async () => {
+		const f = await fixture();
+		vi.spyOn(processIdentity, "readRuntimeHostIdentity").mockResolvedValue(f.stageIdentity.host);
+		const inspect = vi.spyOn(processIdentity, "inspectRuntimeProcess").mockResolvedValue("live");
+		const stages = await Promise.all(Array.from({ length: 4 }, () => createStage(f.appPath)));
+		for (const { id, stage } of stages) {
+			await writeDesktopStageOwner(stage, id, f.appPath, f.owner, {
+				...f.stageIdentity,
+				process: { pid: process.pid, creationIdentity: id },
+			});
+		}
+		await expect(f.ensureDesktopInstallation({ version: f.options.version })).rejects.toThrow("Four private");
+		expect(f.download).not.toHaveBeenCalled();
+		await expect(f.ensureDesktopInstallation(f.options)).rejects.toThrow("Four private");
+		expect(inspect).toHaveBeenCalledTimes(4);
+		const [dead, uncertain, backup, mounted] = stages;
+		await mkdir(join(backup.stage, "backup.app"));
+		await symlink(f.options.from, join(mounted.stage, "mount"), "junction");
+		inspect.mockImplementation(async ({ creationIdentity }) =>
+			creationIdentity === uncertain.id ? "unknown" : "dead",
+		);
+		expect(await f.ensureDesktopInstallation(f.options)).toMatchObject({ cleanupPending: false });
+		await expect(lstat(dead.stage)).rejects.toMatchObject({ code: "ENOENT" });
+		expect(await readdir(uncertain.stage)).toEqual(["stage-owner.json"]);
+		expect(await readdir(join(backup.stage, "backup.app"))).toEqual([]);
+		expect((await lstat(join(mounted.stage, "mount"))).isSymbolicLink()).toBe(true);
+	});
+});
 
 describe("Windows installation transaction boundaries", () => {
 	it("requires admission to repair a ready shortcut and rechecks the app under the lease", async () => {

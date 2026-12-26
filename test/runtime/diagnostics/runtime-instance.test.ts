@@ -2,8 +2,13 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+	publicRuntimeDiagnosticDescriptorSchema,
+	runtimeDiagnosticDescriptorSchema,
+} from "../../../src/core/api/diagnostics";
+import * as snapshot from "../../../src/core/windows-process-snapshot";
 import { discoverRuntimeDiagnosticInstances, RuntimeDiagnosticInstance } from "../../../src/diagnostics";
 
 describe("runtime diagnostic discovery", () => {
@@ -24,6 +29,7 @@ describe("runtime diagnostic discovery", () => {
 			port: 3_500,
 			quarterdeckVersion: "1.2.3",
 		});
+		await instance.markReady("127.0.0.1", 3_500);
 		const privateDescriptor = instance.getDescriptor();
 		const publicDescriptor = instance.getPublicDescriptor();
 		expect(privateDescriptor.diagnosticToken.length).toBeGreaterThan(30);
@@ -32,6 +38,52 @@ describe("runtime diagnostic discovery", () => {
 		expect(instance.verifyToken(`${privateDescriptor.diagnosticToken}x`)).toBe(false);
 		const onDisk = JSON.parse(await readFile(instance.descriptorPath, "utf8")) as Record<string, unknown>;
 		expect(onDisk.diagnosticToken).toBe(privateDescriptor.diagnosticToken);
+		expect(publicDescriptor).not.toHaveProperty("creationIdentity");
+		if (process.platform === "win32") {
+			expect(onDisk.creationIdentity).toMatch(/^windows:[1-9]\d{17}$/u);
+			expect(onDisk.creationIdentity).toBe(privateDescriptor.creationIdentity);
+		} else {
+			expect(onDisk).not.toHaveProperty("creationIdentity");
+		}
+
+		const legacy = { ...onDisk, creationIdentity: undefined };
+		expect(runtimeDiagnosticDescriptorSchema.safeParse(legacy).success).toBe(true);
+		const exact = { ...legacy, creationIdentity: "windows:638000000000000010" };
+		expect(runtimeDiagnosticDescriptorSchema.parse(exact).creationIdentity).toBe(exact.creationIdentity);
+		expect(publicRuntimeDiagnosticDescriptorSchema.parse(exact)).not.toHaveProperty("creationIdentity");
+		expect(runtimeDiagnosticDescriptorSchema.safeParse({ ...legacy, creationIdentity: "windows:0" }).success).toBe(
+			false,
+		);
+	});
+
+	it.runIf(process.platform === "win32")("persists starting without waiting on a bounded birth probe", async () => {
+		let finish!: (result: snapshot.WindowsProcessSnapshotResult) => void;
+		const lookup = new Promise<snapshot.WindowsProcessSnapshotResult>((resolve) => {
+			finish = resolve;
+		});
+		const probe = vi.spyOn(snapshot, "runWindowsProcessSnapshot").mockReturnValueOnce(lookup);
+		try {
+			const instance = await RuntimeDiagnosticInstance.create({
+				stateHome,
+				processKind: "desktop",
+				host: null,
+				port: null,
+				quarterdeckVersion: "test",
+			});
+			expect(probe).toHaveBeenCalledWith([process.pid], false, 2_500);
+			const [entry] = await discoverRuntimeDiagnosticInstances(stateHome);
+			expect(entry?.descriptor.status).toBe("starting");
+			expect(entry?.descriptor).not.toHaveProperty("creationIdentity");
+			finish({
+				ok: true,
+				stdout: JSON.stringify([{ pid: process.pid, parentPid: 1, creationTime: "638000000000000010" }]),
+			});
+			await instance.markReady(null, null);
+			const [ready] = await discoverRuntimeDiagnosticInstances(stateHome);
+			expect(ready?.descriptor.creationIdentity).toBe("windows:638000000000000010");
+		} finally {
+			probe.mockRestore();
+		}
 	});
 
 	it("tracks startup, readiness, stopping, and finalization for discovery", async () => {

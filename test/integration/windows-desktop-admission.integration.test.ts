@@ -72,7 +72,7 @@ function ready(child: ChildProcess): Promise<void> {
 	});
 }
 
-function launchSurvivor(lock: string, inheritsAdmission: boolean) {
+function launchSurvivor(lock: string, inheritsAdmission: boolean, watcher: "abandon" | "normal" = "normal") {
 	const finish = `${lock}.finish`;
 	const helper = `
 const fs = require('node:fs');
@@ -100,6 +100,7 @@ const child = require('node:child_process').spawn(process.execPath, ['-e', ${JSO
 });
 child.unref();`;
 	const child = spawn(executable, ["--quarterdeck-test-exec", lock, process.execPath, "-e", main], {
+		env: { ...process.env, QUARTERDECK_TEST_WATCHER: watcher },
 		stdio: ["ignore", "pipe", "pipe"],
 		windowsHide: true,
 	});
@@ -124,6 +125,9 @@ describe.skipIf(process.platform !== "win32")("native Windows installation admis
 			[resolve("desktop/scripts/windows-native-admission.mjs"), "--output", executable, "--test"],
 			{ timeout: 120000, windowsHide: true },
 		);
+		const runtime = join(root, "host", "resources", "runtime");
+		await mkdir(runtime, { recursive: true });
+		await copyFile(executable, join(runtime, "installation-admission.exe"));
 		production = join(root, "production.exe");
 		await execute(
 			process.execPath,
@@ -165,6 +169,45 @@ describe.skipIf(process.platform !== "win32")("native Windows installation admis
 		await releaseLease();
 		await release(lock, await acquire(lock));
 		expect((await readdir(root)).filter((name) => name.startsWith(".mutation-"))).toEqual([]);
+	});
+	it("recovers after a real installer exits without releasing its Windows lease", async () => {
+		const metadata = join(root, "interrupted-installer");
+		await ensurePrivateDirectory(metadata);
+		const lock = join(metadata, "admission.lock");
+		const module = pathToFileURL(resolve("src/desktop-install/windows-admission.ts")).href;
+		const script = `import {acquireWindowsDesktopMutation} from ${JSON.stringify(module)};
+await acquireWindowsDesktopMutation(${JSON.stringify(executable)}, ${JSON.stringify(lock)});
+process.exit(79);`;
+		await expect(
+			execute(process.execPath, ["--import", import.meta.resolve("tsx"), "--input-type=module", "-e", script], {
+				timeout: 25000,
+				windowsHide: true,
+			}),
+		).rejects.toMatchObject({ code: 79 });
+		const helpers = async () => (await readdir(metadata)).filter((name) => name.startsWith(".mutation-"));
+		expect(await helpers()).toHaveLength(1);
+		await (await acquireDesktopMutation(executable, lock))();
+		expect(await helpers()).toEqual([]);
+	}, 45000);
+	it("refuses to hand custody to a missing or mismatched backup image", async () => {
+		const app = join(root, "broken-app");
+		const runtime = join(app, "host", "resources", "runtime");
+		await mkdir(runtime, { recursive: true });
+		const launcher = join(app, "Quarterdeck.exe");
+		await copyFile(executable, launcher);
+		const lock = join(root, "broken-image.lock");
+		// The production binary also speaks the watcher protocol. A successful
+		// handshake alone would incorrectly let this mismatched app start.
+		for (const missing of [true, false]) {
+			if (!missing) await copyFile(production, join(runtime, "installation-admission.exe"));
+			await expect(
+				execute(launcher, ["--quarterdeck-test-exec", lock, process.execPath, "--version"], {
+					timeout: 10000,
+					windowsHide: true,
+				}),
+			).rejects.toMatchObject({ code: 73, stdout: "", stderr: expect.stringContaining("descendant custody") });
+			await release(lock, await acquire(lock));
+		}
 	});
 	it("inherits a real CRT descriptor and preserves quoted Unicode and backslash arguments", async () => {
 		const lock = join(root, "arguments.lock");
@@ -300,8 +343,9 @@ describe.skipIf(process.platform !== "win32")("native Windows installation admis
 					expect(child.kill()).toBe(true);
 					await exited;
 				}
-				// Only the marker can block mutation after killing the launcher of a descriptor-free descendant.
-				await expectBusy(lock, killed && !inherits ? 77 : 76);
+				// Even without the launcher or an inherited descriptor in the command,
+				// the watcher holds shared admission until the exact job drains.
+				await expectBusy(lock, 76);
 				if (!killed) expect(child.exitCode).toBeNull();
 			} finally {
 				await stop();
@@ -316,6 +360,57 @@ describe.skipIf(process.platform !== "win32")("native Windows installation admis
 		},
 		30_000,
 	);
+	it("retains evidence after losing both monitors until a different Windows kernel is proven", async () => {
+		const lock = join(root, "both-monitors-lost.lock");
+		const { child, exited, stop } = launchSurvivor(lock, false, "abandon");
+		try {
+			await ready(child);
+			expect(child.kill()).toBe(true);
+			await exited;
+			await expectBusy(lock, 74);
+		} finally {
+			await stop();
+		}
+		// The missing job and zero visible PIDs are not proof of a clean exit.
+		await expectBusy(lock, 74);
+		await release(lock, await acquire(lock, true));
+		await release(lock, await acquire(lock));
+	}, 30_000);
+	it("finishes the same link preflight when the launcher exits before a slow managed command", async () => {
+		const local = join(root, "AppData", "Local");
+		const app = join(local, "Programs", "Quarterdeck");
+		const metadata = join(local, "Quarterdeck", "installation");
+		await mkdir(app, { recursive: true });
+		await ensurePrivateDirectory(metadata);
+		await copyFile(executable, join(app, "Quarterdeck.exe"));
+		const lock = join(metadata, "admission.lock");
+		const { child, exited, stop } = launchSurvivor(lock, false);
+		try {
+			await ready(child);
+			const module = pathToFileURL(resolve("scripts/windows-link-admission.mjs")).href;
+			const script = `import {assertWindowsLinkAdmissionAvailable} from ${JSON.stringify(module)};
+await assertWindowsLinkAdmissionAvailable({userHome: ${JSON.stringify(root)}});`;
+			const check = execute(process.execPath, ["--input-type=module", "-e", script], {
+				timeout: 20000,
+				windowsHide: true,
+			});
+			// Release the launcher only after the first real native refusal. The
+			// watcher must keep the descriptor-free command protected on retry.
+			await Promise.race([
+				new Promise<void>((accept) => check.child.stdout?.once("data", () => accept())),
+				check.then(() => {
+					throw new Error("Link preflight skipped live admission.");
+				}),
+			]);
+			expect(child.kill()).toBe(true);
+			await exited;
+			await stop();
+			expect((await check).stdout).toContain("Waiting for Quarterdeck");
+			await release(lock, await acquire(lock));
+		} finally {
+			await stop();
+		}
+	}, 30_000);
 	it("matches runtime System birth, rejects damaged proof and requires a new kernel for modern and legacy launches", async () => {
 		const lock = join(root, "legacy-marker.lock");
 		const { child, stop } = launchSurvivor(lock, false);

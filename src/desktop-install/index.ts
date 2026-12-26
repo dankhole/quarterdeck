@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { chmod, lstat, mkdir, readdir, rename, rm } from "node:fs/promises";
+import { chmod, lstat, mkdir, rename, rm } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -34,7 +34,14 @@ import {
 	managedDesktopInstallationReceiptFilename,
 	managedDesktopInstallationReceiptSchema,
 } from "./receipt.js";
-import { reapDesktopStages, writeDesktopStageOwner } from "./staging.js";
+import {
+	assertDesktopStageRemovable,
+	type DesktopStageDirectory,
+	desktopStageLimitReached,
+	reapDesktopStages,
+	removeDesktopStage,
+	writeDesktopStageOwner,
+} from "./staging.js";
 import {
 	copyDesktopFileAtomic,
 	desktopPathExists,
@@ -213,18 +220,19 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 		const info = await lstat(path);
 		return { sha256: await desktopFileSha256(path), dev: info.dev, ino: info.ino };
 	}
-	async function allocateStage(id: string, owner: DesktopInstallationOwner): Promise<string> {
+	async function allocateStage(id: string, owner: DesktopInstallationOwner) {
 		const stage = join(dirname(appPath), `.Quarterdeck-install-${id}`);
 		const allocation = join(root, `.allocate-${id}`);
 		await ensureDesktopPrivateDirectory(allocation);
 		try {
 			await writeDesktopStageOwner(allocation, id, appPath, owner, dependencies.stageIdentity);
+			const directory = await lstat(allocation, { bigint: true });
 			await rename(allocation, stage);
 			await syncDesktopDirectory(dirname(appPath));
+			return { stage, directory };
 		} finally {
 			await rm(allocation, { recursive: true, force: true });
 		}
-		return stage;
 	}
 	async function verifyRetainedManifest(path: string, receipt: ManagedDesktopInstallationReceipt): Promise<void> {
 		if (!receipt.release) throw new DesktopInstallationError("invalid_artifact", "No release manifest was expected.");
@@ -284,23 +292,16 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 			);
 		return path;
 	}
-	async function cleanup(journal: Journal): Promise<void> {
+	async function cleanup(journal: Journal, directory: DesktopStageDirectory): Promise<void> {
 		if (journal.oldReceipt)
 			await removeAuthorized(journal, join(journal.stage, "backup.app"), journal.oldReceipt, "cleanupBackup");
 		if (journal.newReceipt)
 			await removeAuthorized(journal, join(journal.stage, "Quarterdeck.app"), journal.newReceipt, "cleanupStaged");
-		if (
-			(await desktopPathExists(join(journal.stage, "mount"))) &&
-			(await lstat(join(journal.stage, "mount"))).dev !== (await lstat(journal.stage)).dev
-		)
-			throw new DesktopInstallationError(
-				"incomplete_installation",
-				"A private installation mount remains attached; staging was retained.",
-			);
+		await assertDesktopStageRemovable(journal.stage, directory);
 		// Keep the verified helper available until the journal is durably gone. An orphan stage is reapable.
 		await rm(journalPath, { force: true });
 		await syncDesktopDirectory(root);
-		await rm(journal.stage, { recursive: true, force: true });
+		await removeDesktopStage(journal.stage, directory);
 	}
 	async function recoverPending(
 		owner: DesktopInstallationOwner,
@@ -316,6 +317,7 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 		if (!journal) return;
 		// A different installer may have published a transaction while we were waiting for admission.
 		assertJournalOwner(journal, owner, replaceOwner);
+		const directory = await lstat(journal.stage, { bigint: true });
 		const current = await readReceipt();
 		if (current && !isDeepStrictEqual(current, journal.oldReceipt) && !isDeepStrictEqual(current, journal.newReceipt))
 			throw new DesktopInstallationError(
@@ -372,7 +374,7 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 			if (!uninstall || (!replaceOwner && !sameDesktopOwner(owner, restored.owner)))
 				await dependencies.presentation?.install(appPath);
 		} else await dependencies.presentation?.uninstall(await journalBootstrap(journal));
-		await cleanup(journal);
+		await cleanup(journal, directory);
 		return restored?.installId;
 	}
 	async function validate(
@@ -546,6 +548,7 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 							"installation_changed",
 							"The installation changed while shortcut repair was being admitted.",
 						);
+					await reapDesktopStages(appPath, null);
 					await dependencies.presentation.install(appPath);
 					return admitted;
 				} finally {
@@ -553,10 +556,7 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 				}
 			}
 		}
-		const stagedCount = (await readdir(dirname(appPath))).filter((name) =>
-			/^\.Quarterdeck-install-[a-f0-9-]{36}$/u.test(name),
-		).length;
-		if (stagedCount >= 4) {
+		if (await desktopStageLimitReached(appPath)) {
 			const pending = await readJournal();
 			const existing = await readReceipt();
 			let bootstrap: string | undefined;
@@ -584,17 +584,14 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 					await release();
 				}
 			}
+			if (!bootstrap || (await desktopStageLimitReached(appPath)))
+				throw new DesktopInstallationError(
+					"incomplete_installation",
+					"Four private installer stages remain. Resolve interrupted installation staging before preparing another download.",
+				);
 		}
-		if (
-			(await readdir(dirname(appPath))).filter((name) => /^\.Quarterdeck-install-[a-f0-9-]{36}$/u.test(name))
-				.length >= 4
-		)
-			throw new DesktopInstallationError(
-				"incomplete_installation",
-				"Four private installer stages remain. Resolve interrupted installation staging before preparing another download.",
-			);
 		const id = randomUUID();
-		const stage = await allocateStage(id, owner);
+		const { stage, directory } = await allocateStage(id, owner);
 		let ownsJournal = false;
 		let committed = false;
 		let promoted = false;
@@ -669,7 +666,7 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 			try {
 				await timeWindows("install presentation", async () => dependencies.presentation?.install(appPath));
 				await dependencies.checkpoint?.("receipt_committed");
-				await cleanup(journal);
+				await cleanup(journal, directory);
 			} catch {
 				cleanupPending = true;
 			}
@@ -697,7 +694,7 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 					if (journal.oldReceipt)
 						await restoreManifest(journal.oldReceipt, join(stage, "previous-release-manifest.json"));
 					else await rm(join(root, "release-manifest.json"), { force: true });
-					await cleanup(journal);
+					await cleanup(journal, directory);
 				} catch {
 					/* Preserve exact recovery candidates and original failure. */
 				}
@@ -706,7 +703,7 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 		} finally {
 			await releaseLock?.();
 			if (!ownsJournal && !(await desktopPathExists(join(stage, "retain-mounted-stage.json"))))
-				await rm(stage, { recursive: true, force: true });
+				await removeDesktopStage(stage, directory);
 		}
 	}
 	async function uninstall(
@@ -750,7 +747,7 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 					"The installation changed while uninstall was being admitted.",
 				);
 			const id = randomUUID();
-			const stage = await allocateStage(id, owner);
+			const { stage, directory } = await allocateStage(id, owner);
 			const journal: Journal = {
 				schemaVersion: 1,
 				id,
@@ -774,7 +771,7 @@ export function createDesktopInstallationService(dependencies: DesktopInstallati
 			await syncDesktopDirectory(root);
 			await rm(join(root, "release-manifest.json"), { force: true });
 			try {
-				await cleanup(journal);
+				await cleanup(journal, directory);
 			} catch {
 				return {
 					removed: true,

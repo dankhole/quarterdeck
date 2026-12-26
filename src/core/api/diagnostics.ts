@@ -112,6 +112,10 @@ const runtimeDiagnosticDescriptorObjectSchema = z.object({
 	runtimeInstanceId: z.string().min(1),
 	status: runtimeDiagnosticDescriptorStatusSchema,
 	pid: z.number().int().positive(),
+	creationIdentity: z
+		.string()
+		.regex(/^windows:[1-9]\d{17}$/u)
+		.optional(),
 	host: z.string().min(1).nullable(),
 	port: z.number().int().min(1).max(65_535).nullable(),
 	quarterdeckVersion: z.string().min(1),
@@ -140,7 +144,7 @@ export const runtimeDiagnosticDescriptorSchema = runtimeDiagnosticDescriptorObje
 export type RuntimeDiagnosticDescriptor = z.infer<typeof runtimeDiagnosticDescriptorSchema>;
 
 export const publicRuntimeDiagnosticDescriptorSchema = runtimeDiagnosticDescriptorObjectSchema
-	.omit({ diagnosticToken: true, journalDirectory: true })
+	.omit({ diagnosticToken: true, journalDirectory: true, creationIdentity: true })
 	.refine(hasValidDiagnosticEndpoint, "Only desktop evidence instances may omit their HTTP endpoint.");
 export type PublicRuntimeDiagnosticDescriptor = z.infer<typeof publicRuntimeDiagnosticDescriptorSchema>;
 

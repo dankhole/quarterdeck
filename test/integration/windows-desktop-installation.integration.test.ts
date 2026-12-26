@@ -156,6 +156,9 @@ describe.skipIf(process.platform !== "win32")("Windows desktop installation tran
 			[resolve("desktop/scripts/windows-native-admission.mjs"), "--output", native, "--test"],
 			{ timeout: 120000, windowsHide: true },
 		);
+		const runtime = join(root, "host", "resources", "runtime");
+		await mkdir(runtime, { recursive: true });
+		await copyFile(native, join(runtime, "installation-admission.exe"));
 	}, 130000);
 	afterAll(async () => {
 		if (root) await rm(root, { recursive: true, force: true });
@@ -232,8 +235,15 @@ setInterval(() => {
 					env: { ...process.env, QUARTERDECK_TEST_WATCHER: fault, QUARTERDECK_TEST_LAUNCH_CRASH: "after" },
 				}),
 			).rejects.toMatchObject({ code: 73, stdout: "", stderr: expect.stringContaining("descendant custody") });
-			await vi.waitFor(async () =>
-				expect((await readdir(root)).filter((file) => file.startsWith(`${name}.`))).toEqual([]),
+			if (fault === "stall") {
+				// No published launch marker exists, but the stalled helper still maps the app.
+				await expect(
+					execute(native, ["--quarterdeck-acquire-mutation", lock], { windowsHide: true }),
+				).rejects.toMatchObject({ code: 76 });
+			}
+			await vi.waitFor(
+				async () => expect((await readdir(root)).filter((file) => file.startsWith(`${name}.`))).toEqual([]),
+				{ timeout: 6000 },
 			);
 			await (await acquireWindowsDesktopMutation(native, lock))();
 		},

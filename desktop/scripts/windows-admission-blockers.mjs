@@ -26,5 +26,5 @@ export function formatWindowsAdmissionBlockers(stdout) {
 		new Set(pids).size !== pids.length
 	)
 		return "";
-	return ` Windows still sees these PIDs in Quarterdeck launch jobs: ${pids.join(", ")}.${incomplete ? " The list may be incomplete." : ""} Check the Details tab in Task Manager to identify them. PIDs can change, and this list does not prove which process holds the installation lock.`;
+	return ` Windows still sees these PIDs in Quarterdeck launch jobs: ${pids.join(", ")}.${incomplete ? " The list may be incomplete." : ""} Use Task Manager’s Details tab to identify apps you can close normally. Do not end the launcher or its cleanup helper. PIDs can change, and this list does not prove which process holds the installation lock.`;
 }

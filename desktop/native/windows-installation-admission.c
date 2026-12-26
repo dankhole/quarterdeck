@@ -344,7 +344,7 @@ static int launch_admitted(const wchar_t *lock, const wchar_t *host, const wchar
         if (!quoted[i]) valid = 0;
     }
     QuarterdeckLaunchCustody custody;
-    if (!valid || !quarterdeck_begin_launch(lock, &custody)) {
+    if (!valid || !quarterdeck_begin_launch(lock, (HANDLE)_get_osfhandle(ADMISSION_FD), &custody)) {
         for (size_t i = 0; i < count; ++i) free(quoted[i]);
         free(quoted);
         _close(ADMISSION_FD);
