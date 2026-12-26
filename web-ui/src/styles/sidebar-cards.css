@@ -164,11 +164,9 @@
 	align-items: center;
 	justify-content: flex-end;
 	padding-inline: 6px;
-	border-block-start: 1px solid color-mix(in srgb, var(--color-card-icon) 65%, var(--color-border));
+	--tray-fade-start: -6px;
+	border-block-start: 1px solid transparent;
 	border-radius: 0 0 6px 6px;
-	background: linear-gradient(90deg,
-		color-mix(in srgb, var(--color-surface-0) 85%, var(--color-surface-2)),
-		var(--color-surface-0));
 	/* Keep actions tabbable even on cards without an open-task button. */
 	opacity: 0;
 	pointer-events: none;
@@ -187,7 +185,8 @@
 	min-inline-size: 0;
 	max-inline-size: 100%;
 	inline-size: auto;
-	transition-property: opacity;
+	/* Fade the entire tray once, not each nested action a second time. */
+	transition: none;
 	overflow-x: auto;
 	pointer-events: inherit;
 }

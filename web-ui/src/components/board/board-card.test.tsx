@@ -9,7 +9,6 @@ import { BoardCard } from "@/components/board/board-card";
 import { CompactTaskCard } from "@/components/board/compact-task-card";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
-import { BoardReplyDrafts } from "@/state/board-reply-drafts";
 import { installTestClassicStyle } from "@/test-utils/classic-style";
 import {
 	createTestTaskHookActivity,
@@ -111,7 +110,7 @@ describe("BoardCard", () => {
 	});
 
 	it.for([true, false])(
-		"places the same Board controls and content in the expected rows (Classic=%s)",
+		"keeps Start in the Classic header and out of the Board footer (Classic=%s)",
 		async (classic, { onTestFinished }) => {
 			onTestFinished(installTestClassicStyle(classic).dispose);
 			const onStart = vi.fn();
@@ -130,12 +129,14 @@ describe("BoardCard", () => {
 			const preview = container.querySelector("[data-board-response-preview]");
 			expect(header?.querySelector("p")?.classList.contains("truncate")).toBe(classic);
 			expect(header?.contains(start)).toBe(classic);
-			expect(footer?.contains(start)).toBe(!classic);
+			expect(footer?.contains(start)).toBe(false);
+			if (!classic) expect(container.querySelector("[data-board-card-tray]")).toBeNull();
 			expect(preview?.closest(".kb-board-card-text-well") !== null).toBe(classic);
 			expect(footer?.querySelector(".kb-board-card-meta") !== null).toBe(!classic);
 			expect(footer?.querySelector("[data-board-card-agent-badge]")?.textContent).toBe(classic ? "Pi" : undefined);
 			await act(async () => start?.click());
-			expect(onStart).toHaveBeenCalledExactlyOnceWith(card.id);
+			if (classic) expect(onStart).toHaveBeenCalledExactlyOnceWith(card.id);
+			else expect(onStart).not.toHaveBeenCalled();
 			expect(onClick).not.toHaveBeenCalled();
 		},
 	);
@@ -417,7 +418,7 @@ describe("BoardCard", () => {
 		expect(shell?.querySelector("[data-board-card-footer] [data-task-status]")).not.toBeNull();
 	});
 
-	it("uses one focusable rich tray for Start, Unpin and Trash without opening the card", async () => {
+	it("keeps only rail controls in the focusable tray and separates the Shared badge from the pin", async () => {
 		const onClick = vi.fn();
 		const onStart = vi.fn();
 		const onTogglePin = vi.fn();
@@ -426,7 +427,7 @@ describe("BoardCard", () => {
 			root.render(
 				<Providers>
 					<BoardCard
-						card={createCard({ pinned: true })}
+						card={createCard({ pinned: true, useWorktree: false })}
 						columnId="review"
 						layout="board"
 						onClick={onClick}
@@ -440,32 +441,33 @@ describe("BoardCard", () => {
 		const shell = container.querySelector(".kb-board-card-shell-rich");
 		const footer = shell?.querySelector("[data-board-card-footer]");
 		expect(shell?.getAttribute("data-board-card-tray")).toBe("true");
-		const start = footer?.querySelector<HTMLButtonElement>('button[aria-label="Start task"]');
+		const shared = footer?.querySelector(".kb-board-card-meta .kb-card-shared");
+		expect(shared?.textContent).toBe("Shared");
+		expect(shared?.querySelector("svg")).toBeNull();
+		expect(footer?.querySelector('[aria-label="Start task"]')).toBeNull();
 		const unpin = footer?.querySelector<HTMLButtonElement>('button[aria-label="Unpin task"]');
 		const trash = footer?.querySelector<HTMLButtonElement>('button[aria-label="Move task to trash"]');
-		expect(start?.textContent).toBe("Start");
 		expect(unpin?.closest("[data-board-card-action-rail]")).not.toBeNull();
 		expect(footer?.querySelector('[data-task-card-indicator="pin"] button')).toBeNull();
 		expect(footer?.querySelector('[data-task-card-indicator="pin"] .lucide-pin')).not.toBeNull();
 		const statusId = footer?.querySelector("[data-task-status]")?.closest("[id]")?.id;
 		expect(shell?.getAttribute("aria-describedby")?.split(" ")).toContain(statusId);
-		for (const button of [start, unpin, trash]) {
+		for (const button of [unpin, trash]) {
 			await act(async () => button?.focus());
 			expect(document.activeElement).toBe(button);
 			await act(async () => button?.click());
 		}
-		expect(onStart).toHaveBeenCalledExactlyOnceWith("task-1");
+		expect(onStart).not.toHaveBeenCalled();
 		expect(onTogglePin).toHaveBeenCalledExactlyOnceWith("task-1");
 		expect(onMoveToTrash).toHaveBeenCalledExactlyOnceWith("task-1");
 		expect(onClick).not.toHaveBeenCalled();
 	});
 
-	it("opens a rich card from footer space and the title while keeping replies inside the card", async () => {
+	it("opens a rich card from footer space and the title without an inline composer", async () => {
 		const card = createCard();
 		const summary = createSummary("awaiting_review");
 		const onClick = vi.fn();
 		const onDoubleClick = vi.fn();
-		const drafts = new BoardReplyDrafts();
 		await act(async () => {
 			root.render(
 				<Providers>
@@ -477,7 +479,6 @@ describe("BoardCard", () => {
 						onDoubleClick={onDoubleClick}
 						onTogglePin={vi.fn()}
 						sessionSummary={summary}
-						replyScope={{ projectId: "project", drafts, sendInput: vi.fn() }}
 					/>
 				</Providers>,
 			);
@@ -500,11 +501,8 @@ describe("BoardCard", () => {
 		style.textContent = readFileSync(new URL("../../styles/board.css", moduleUrl), "utf8");
 		document.head.append(style);
 		try {
-			const action = footer.querySelector(".kb-board-card-footer-action")!;
 			// This raw JSDOM stylesheet excludes the nested finish rules that set the rich tray to 36px.
 			expect(getComputedStyle(footer).blockSize).toBe("28px");
-			expect(getComputedStyle(action).blockSize).toBe("24px");
-			expect(getComputedStyle(action).marginBlock).toBe("-2px");
 			const rail = footer.querySelector(".kb-board-card-action-reveal")!;
 			expect(getComputedStyle(rail).marginBlock).toBe("-2px");
 			expect(rail.querySelector('[aria-label="Pin task to top"]')?.classList.contains("size-6!")).toBe(true);
@@ -512,28 +510,13 @@ describe("BoardCard", () => {
 			style.remove();
 		}
 		expect(footer.querySelector('[data-board-card-action-rail] button[aria-label="Pin task to top"]')).not.toBeNull();
-		const replyArea = footer.firstElementChild as HTMLElement;
+		expect(footer.textContent).not.toContain("Reply");
 		await act(async () => {
 			footer.click();
-			replyArea.click();
 			title.click();
 		});
-		expect(onClick).toHaveBeenCalledTimes(3);
-		onClick.mockClear();
-		const reply = replyArea.querySelector("button")!;
-		await act(async () => reply.click());
-		expect(container.querySelector("textarea")).not.toBeNull();
-		await act(async () => {
-			container.querySelector("textarea")!.click();
-			container.querySelector("form")!.click();
-			container.querySelector("textarea")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
-			container.querySelector<HTMLButtonElement>('button[aria-label="Close reply, keep draft"]')!.click();
-		});
+		expect(onClick).toHaveBeenCalledTimes(2);
 		expect(container.querySelector("textarea")).toBeNull();
-		await act(async () => {
-			replyArea.querySelector("button")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
-		});
-		expect(onClick).not.toHaveBeenCalled();
 		expect(onDoubleClick).not.toHaveBeenCalled();
 	});
 
@@ -701,7 +684,7 @@ describe("BoardCard", () => {
 		expect(trashButton?.querySelector("svg.animate-spin")).toBeTruthy();
 	});
 
-	it("offers Edit prompt and Start instead of a session restart for a Review task without a chat", async () => {
+	it("offers Edit prompt but not Start or Restart for a Board task without a chat", async () => {
 		const onStart = vi.fn();
 		const onEdit = vi.fn();
 		const onClick = vi.fn();
@@ -726,12 +709,10 @@ describe("BoardCard", () => {
 		expect(container.querySelector('[aria-label="Restart agent session"]')).toBeNull();
 		const start = container.querySelector<HTMLButtonElement>('[aria-label="Start task"]');
 		const edit = container.querySelector<HTMLButtonElement>('[aria-label="Edit prompt"]');
-		expect(start?.textContent).toBe("Start");
-		expect(start?.closest("[data-board-card-action-rail]")).toBeNull();
+		expect(start).toBeNull();
 		expect(edit?.closest("[data-board-card-action-rail]")).not.toBeNull();
-		await act(async () => start?.click());
 		await act(async () => edit?.click());
-		expect(onStart).toHaveBeenCalledWith("task-1");
+		expect(onStart).not.toHaveBeenCalled();
 		expect(onEdit).toHaveBeenCalledWith("task-1");
 		expect(onClick).not.toHaveBeenCalled();
 	});
@@ -904,7 +885,6 @@ describe("BoardCard", () => {
 			if (shared) {
 				expect(label?.getAttribute("title")).toBe("Will use project folder (not isolated)");
 				expect(label?.querySelector("svg")).toBeNull();
-				expect(label?.classList.contains("border")).toBe(true);
 				const meta = label?.parentElement;
 				expect(meta?.textContent).toMatch(/from main.*Shared/);
 				expect(meta?.querySelectorAll(".kb-card-shared")).toHaveLength(1);
@@ -940,7 +920,7 @@ describe("BoardCard", () => {
 		}
 	});
 
-	it.each([true, false])("keeps failed Restart on the bottom line outside the hover rail (rich=%s)", async (rich) => {
+	it.each([true, false])("keeps failed Restart in the Board rail or compact tray (rich=%s)", async (rich) => {
 		window.localStorage.setItem(CARD_LIST_DISPLAY_STORAGE_KEY, JSON.stringify({ taskCardStyle: "standard" }));
 		vi.useFakeTimers();
 		try {
@@ -957,7 +937,6 @@ describe("BoardCard", () => {
 							sessionSummary={createSummary("awaiting_review", { reviewReason: "error" })}
 							onMoveToTrash={vi.fn()}
 							onRestartSession={onRestartSession}
-							replyScope={{ projectId: "project", drafts: new BoardReplyDrafts(), sendInput: vi.fn() }}
 						/>
 					</Providers>,
 				);
@@ -981,13 +960,13 @@ describe("BoardCard", () => {
 			expect(restart?.classList.contains("bg-transparent")).toBe(true);
 			if (rich) {
 				const footer = restart?.closest("[data-board-card-footer]");
-				expect(footer?.textContent).toContain("Reply");
+				expect(footer?.textContent).not.toContain("Reply");
 				expect(footer?.classList.contains("kb-board-card-footer")).toBe(true);
 				expect(title?.querySelector("[data-board-card-action-rail]")).toBeNull();
 				expect(
 					footer?.querySelector('[data-board-card-action-rail] button[aria-label="Move task to trash"]'),
 				).not.toBeNull();
-				expect(footer?.classList.contains("has-[form]:flex-wrap")).toBe(true);
+				expect(footer?.querySelector("form")).toBeNull();
 				expect(footer?.contains(statusIcon ?? null)).toBe(true);
 			} else {
 				expect(restart?.closest(".kb-compact-task-tray")).not.toBeNull();
@@ -1173,7 +1152,6 @@ describe("BoardCard", () => {
 		["question", "Open agent"],
 	] as const)("uses existing card navigation for a %s request without submitting a reply", async (kind, label) => {
 		const onClick = vi.fn();
-		const sendInput = vi.fn();
 		await act(async () =>
 			root.render(
 				<Providers>
@@ -1186,26 +1164,23 @@ describe("BoardCard", () => {
 							reviewReason: "hook",
 							outstandingInteraction: createTestTaskOutstandingInteraction({ kind }),
 						})}
-						replyScope={{ projectId: "project", drafts: new BoardReplyDrafts(), sendInput }}
 					/>
 				</Providers>,
 			),
 		);
 		const footer = container.querySelector("[data-board-card-footer]");
-		const open = footer?.querySelector("button");
-		expect(open?.textContent).toBe(label);
-		expect(footer?.textContent).toContain("Reply");
+		expect(footer?.textContent).not.toContain(label);
+		expect(footer?.textContent).not.toContain("Reply");
 		expect(container.querySelector('[data-task-status="needs_input"] svg')).not.toBeNull();
-		expect(open?.classList.contains("kb-board-card-reply-reveal")).toBe(true);
+		expect(container.querySelector("[data-board-card-tray]")).toBeNull();
 		await act(async () => {
 			setCardListDisplay("showStatusIcons", false);
 		});
 		expect(container.querySelector('[data-task-status="needs_input"] svg')).toBeNull();
 		expect(container.querySelector('[data-attention="needs_input"]')).not.toBeNull();
-		expect(open?.classList.contains("kb-board-card-reply-reveal")).toBe(true);
-		await act(async () => open?.click());
+		expect(footer?.querySelector("button")).toBeNull();
+		await act(async () => container.querySelector<HTMLElement>(".kb-board-card-shell-rich")?.click());
 		expect(onClick).toHaveBeenCalledExactlyOnceWith("task-1");
-		expect(sendInput).not.toHaveBeenCalled();
 	});
 
 	describe("branch display precedence", () => {

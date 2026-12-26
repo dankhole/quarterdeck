@@ -2,7 +2,6 @@ import { act, type ComponentProps, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HomeView as HomeViewSurface } from "@/components/app/home-view";
-import { BoardReplyDrafts } from "@/state/board-reply-drafts";
 
 const mocks = vi.hoisted(() => ({
 	mainView: "board",
@@ -44,7 +43,6 @@ vi.mock("@/providers/board-provider", () => ({
 	useBoardContext: () => ({
 		board: { columns: [] },
 		sessions: {},
-		replyDrafts: new BoardReplyDrafts(),
 		selectedTaskId: null,
 	}),
 }));

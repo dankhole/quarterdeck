@@ -31,12 +31,8 @@
 	}
 }
 
-.kb-board-grid:has(form) {
-	align-items: start;
-}
-
 /* Rich cards are at least 4:3. A named container keeps cqw tied to each grid cell,
-   rows still stretch to the tallest card, and open replies can grow a card. */
+   and rows stretch to the tallest card. */
 .kb-board-grid:not(.kb-board-trash-grid) > * {
 	container: board-card / inline-size;
 }
@@ -322,7 +318,13 @@
 }
 
 .kb-card-shared {
-	color: var(--color-card-icon);
+	flex-shrink: 0;
+	align-items: center;
+	padding-inline: 0.25rem;
+	border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+	border-radius: var(--radius-sm);
+	line-height: 1rem;
+	color: inherit;
 }
 
 .kb-board-card-actions:empty {
@@ -357,17 +359,37 @@
 	margin-inline-end: -0.5rem;
 }
 
-/* Fixed 8px gap + 20px line. Only an open reply composer can grow the footer. */
-.kb-board-card-footer:not(:has(form)) {
+/* Both trays are positioned stacking contexts. Blend into the card above the
+   controls without extending the hit area or fading the underlying metadata. */
+:root:not([data-ui-style="classic"]) :is(
+	[data-board-card-tray] > .kb-board-card-footer,
+	[data-sidebar-card-style] .kb-compact-task-tray
+)::before {
+	content: "";
+	position: absolute;
+	z-index: -1;
+	inset: var(--tray-fade-start, -9px) 0 0;
+	pointer-events: none;
+	border-radius: inherit;
+	background: linear-gradient(transparent,
+		color-mix(in srgb, var(--color-panel) 37%, transparent) 38%,
+		color-mix(in srgb, var(--color-panel) 58%, transparent));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	[data-board-card-tray] > .kb-board-card-footer::before,
+	/* Sidebar metadata returns immediately on exit; do not fade icons over it. */
+	[data-sidebar-card-style]:is(:hover, :focus-within, :has([data-state="open"])) .kb-compact-task-tray {
+		transition: opacity 155ms ease-out;
+	}
+}
+
+/* Fixed 8px gap + 20px line. */
+.kb-board-card-footer {
 	block-size: 28px;
 }
 
 /* Fit a 24px target around the footer's 20px line without adding vertical space. */
-.kb-board-card-footer-action {
-	block-size: 24px;
-}
-
-.kb-board-card-footer-action,
 .kb-board-card-footer .kb-board-card-action-reveal {
 	margin-block: -2px;
 }
@@ -390,7 +412,7 @@
 	pointer-events: auto;
 }
 
-/* The rail may exhaust the metadata space, but never displace Reply or the status cluster. */
+/* The rail may exhaust the metadata space, but never displace the status cluster. */
 [data-board-card-footer] .kb-board-card-action-reveal {
 	flex-shrink: 1;
 	min-inline-size: 0;
@@ -442,16 +464,6 @@
 	:is(.kb-board-card-shell, .kb-compact-task-card):not(:hover, :focus-within) .kb-task-pin-action {
 		opacity: 0;
 		pointer-events: none;
-	}
-
-	/* The focusable card reveals Reply before the next Tab can reach it. */
-	.kb-board-card-shell:not(:hover, :focus-within) .kb-board-card-reply-reveal {
-		display: none;
-	}
-
-	/* Reply stays out of the way on mouse hover; keyboard focus still reveals it. */
-	.kb-board-card-shell:not(:focus-visible, :has(:focus-visible)) .kb-board-card-reply-focus-reveal {
-		display: none;
 	}
 }
 

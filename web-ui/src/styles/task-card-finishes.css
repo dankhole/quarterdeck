@@ -116,8 +116,6 @@
 		margin-block-end: -0.25rem;
 		padding-inline: 0.875rem;
 		padding-block-end: 0.25rem;
-
-		&:not(:has(form)) { block-size: 2rem; }
 	}
 
 	&.kb-board-card-shell-trash > [data-task-card-meta] {
@@ -224,10 +222,21 @@
 	}
 }
 
-/* Rich Board cards share a plain footer at rest and an actions-only dark tray
+/* Rich Board cards share a plain footer at rest and an actions-only gradient tray
    on hover/focus. Keep this independent of the card-face finish, including Dock. */
 :root:not([data-ui-style="classic"]) .kb-board-card-shell-rich[data-task-card-style] {
 	--task-card-status-space: 0px;
+
+	&[data-task-card-style="wash"]:not([data-selected="true"], [aria-current="true"]) {
+		--task-card-edge: color-mix(in srgb, var(--task-card-wash) 10%, var(--color-border));
+
+		&:hover {
+			--task-card-fill: color-mix(in srgb, var(--task-card-base) 87%, var(--color-surface-3));
+			--task-card-wash-start: 21%;
+			--task-card-wash-end: 8%;
+			--task-card-edge: color-mix(in srgb, var(--task-card-wash) 12%, var(--color-border));
+		}
+	}
 
 	& > [data-board-card-header] { padding-inline-end: 0; }
 	& > .kb-board-card-preview { margin-inline-end: 0; }
@@ -241,6 +250,7 @@
 		z-index: 1;
 		margin-inline: -0.875rem;
 		margin-block-end: -0.25rem;
+		block-size: 36px;
 		min-block-size: 36px;
 		padding: 0 0.875rem;
 		align-items: center;
@@ -250,7 +260,9 @@
 		box-shadow: none;
 	}
 
-	& > .kb-board-card-footer:not(:has(form)) { block-size: 36px; }
+	& .kb-board-card-footer-row:has([data-task-card-indicator]) .kb-board-card-meta {
+		margin-inline-end: 0.75rem;
+	}
 
 	& > .kb-board-card-footer .kb-board-card-meta {
 		flex-wrap: nowrap;
@@ -290,11 +302,6 @@
 		max-inline-size: none;
 	}
 
-	&[data-board-card-tray]:is(:hover, :focus-within, :has([data-state="open"])) > .kb-board-card-footer {
-		background: var(--color-panel);
-		border-block-start-color: var(--color-border-bright);
-	}
-
 	&:is(:hover, :focus-within) > .kb-board-card-footer .kb-meta-text {
 		color: color-mix(in srgb, var(--color-text-secondary) 42%, var(--color-text-primary));
 	}
@@ -302,13 +309,7 @@
 
 @media (hover: hover) {
 	:root:not([data-ui-style="classic"]) .kb-board-card-shell-rich[data-task-card-style][data-board-card-tray]:not(:hover, :focus-within, :has([data-state="open"])) {
-		/* Preserve keyboard Tab discovery even for cards without an open-card link. */
-		& > .kb-board-card-footer:not(:has(form)) > :not(:last-child) {
-			position: absolute;
-			inset: auto auto 5px 14px;
-			opacity: 0;
-			pointer-events: none;
-		}
+		& > .kb-board-card-footer::before { opacity: 0; }
 
 		& > .kb-board-card-footer .kb-board-card-action-reveal {
 			flex: 0 0 0;
@@ -340,21 +341,9 @@
 			pointer-events: none;
 		}
 
-		& > .kb-board-card-footer :is(.kb-board-card-reply-focus-reveal, .kb-board-card-reply-reveal) {
-			display: flex;
-		}
-
 		& > .kb-board-card-footer .kb-task-pin-action {
 			opacity: 1;
 			pointer-events: auto;
 		}
-	}
-}
-
-/* No hover capability: leave the tray available instead of hiding its actions. */
-@media (hover: none) {
-	:root:not([data-ui-style="classic"]) .kb-board-card-shell-rich[data-task-card-style][data-board-card-tray] > .kb-board-card-footer {
-		background: var(--color-panel);
-		border-block-start-color: var(--color-border-bright);
 	}
 }

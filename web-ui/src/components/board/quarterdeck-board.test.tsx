@@ -5,7 +5,6 @@ import { QuarterdeckBoard } from "@/components/board/quarterdeck-board";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useBoardCard } from "@/hooks/board/use-board-card";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
-import { BoardReplyDrafts } from "@/state/board-reply-drafts";
 import { CardActionsProvider, type ReactiveCardState } from "@/state/card-actions-context";
 import { createTestTaskSessionSummary } from "@/test-utils/task-session-factory";
 import type { BoardData } from "@/types";
@@ -153,7 +152,6 @@ describe("QuarterdeckBoard grid", () => {
 							readOnly
 							data={data}
 							taskSessions={{}}
-							replyScope={{ projectId: "saved-project", drafts: new BoardReplyDrafts(), sendInput: onAction }}
 							onCardSelect={onAction}
 							onEditTask={onAction}
 							onClearTrash={onAction}

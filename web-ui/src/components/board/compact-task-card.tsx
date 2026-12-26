@@ -222,7 +222,7 @@ export function CompactTaskCard({
 					{sharedLabel && (
 						<span
 							className={cn(
-								"kb-card-shared ml-auto hidden shrink-0 items-center rounded-sm border border-current/20 px-1 leading-4",
+								"kb-card-shared ml-auto hidden",
 								project ? "@[112px]/task-meta:inline-flex" : "@[76px]/task-meta:inline-flex",
 							)}
 							title={sharedLabel}

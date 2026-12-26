@@ -26,7 +26,6 @@ export function TaskAction({
 	label,
 	tooltip = label,
 	icon,
-	caption,
 	onClick,
 	disabled,
 	keepFocusableWhenDisabled = false,
@@ -35,7 +34,6 @@ export function TaskAction({
 	label: string;
 	tooltip?: string;
 	icon: ReactNode;
-	caption?: string;
 	onClick?: () => void;
 	disabled?: boolean;
 	keepFocusableWhenDisabled?: boolean;
@@ -48,13 +46,7 @@ export function TaskAction({
 				variant="ghost"
 				size="sm"
 				aria-label={label}
-				className={cn(
-					"[&>svg]:shrink-0",
-					caption
-						? "kb-board-card-footer-action kb-meta-text shrink-0 whitespace-nowrap text-[12.5px]"
-						: "size-6! px-0!",
-					className ?? (!caption && "text-card-icon!"),
-				)}
+				className={cn("[&>svg]:shrink-0 size-6! px-0!", className ?? "text-card-icon!")}
 				disabled={disabled && !keepFocusableWhenDisabled}
 				aria-disabled={disabled && keepFocusableWhenDisabled ? true : undefined}
 				onMouseDown={stopCardActionEvent}
@@ -63,9 +55,7 @@ export function TaskAction({
 					stopCardActionEvent(event);
 					if (!disabled) onClick?.();
 				}}
-			>
-				{caption}
-			</Button>
+			/>
 		</Tooltip>
 	);
 }
@@ -162,19 +152,12 @@ export function RestartSessionAction({
 export function StartTaskAction({
 	cardId,
 	onStart,
-	iconOnly = false,
 }: {
 	cardId: string;
 	onStart: NonNullable<BoardCardActionCallbacks["onStart"]>;
-	iconOnly?: boolean;
 }): React.ReactElement {
 	return (
-		<TaskAction
-			label="Start task"
-			caption={iconOnly ? undefined : "Start"}
-			icon={<Play size={14} aria-hidden="true" />}
-			onClick={() => onStart(cardId)}
-		/>
+		<TaskAction label="Start task" icon={<Play size={14} aria-hidden="true" />} onClick={() => onStart(cardId)} />
 	);
 }
 

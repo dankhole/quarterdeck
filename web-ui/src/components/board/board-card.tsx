@@ -1,5 +1,5 @@
 import { resolveTaskCardColor, sessionSummaryMatchesTask } from "@runtime-contract";
-import { AlertCircle, Folder, GitBranch, GitCommitHorizontal } from "lucide-react";
+import { AlertCircle, GitBranch, GitCommitHorizontal } from "lucide-react";
 import { type CSSProperties, type MouseEvent, memo, useId } from "react";
 import {
 	type BoardCardActionCallbacks,
@@ -20,7 +20,6 @@ import { Tooltip, TruncateTooltip } from "@/components/ui/tooltip";
 import { WorkTaskMetadata } from "@/components/work/work-task-indicator";
 import { useBoardCard } from "@/hooks/board/use-board-card";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
-import type { BoardReplyScope } from "@/state/board-reply-drafts";
 import { useCardListDisplay } from "@/theme/card-list-display";
 import { useClassicStyle } from "@/theme/classic-style";
 import type { BoardCard as BoardCardModel, BoardColumnId } from "@/types";
@@ -42,7 +41,6 @@ interface BoardCardProps extends BoardCardActionCallbacks {
 	onTerminalWarmup?: (taskId: string) => void;
 	onTerminalCancelWarmup?: (taskId: string) => void;
 	readOnly?: boolean;
-	replyScope?: BoardReplyScope;
 }
 
 function canNavigateFrom(event: MouseEvent<HTMLElement>): boolean {
@@ -68,7 +66,6 @@ export const BoardCard = memo(function BoardCard({
 	onTerminalWarmup,
 	onTerminalCancelWarmup,
 	readOnly = false,
-	replyScope,
 	...actions
 }: BoardCardProps): React.ReactElement {
 	const {
@@ -201,11 +198,7 @@ export const BoardCard = memo(function BoardCard({
 			)}
 			{!classic && sharedLabel && (
 				<span className={metaItemClass}>
-					<span
-						className="kb-card-shared inline-flex items-center gap-1 font-sans text-xs leading-tight"
-						title={sharedLabel}
-					>
-						<Folder size={12} aria-hidden="true" />
+					<span className="kb-card-shared inline-flex font-sans text-xs" title={sharedLabel}>
 						Shared
 					</span>
 				</span>
@@ -248,8 +241,8 @@ export const BoardCard = memo(function BoardCard({
 		if (opensCard && canNavigateFrom(event)) onDoubleClick?.();
 	};
 	const failed = status.visual === "failed";
-	const startAction = !readOnly && !failed && canStart && actions.onStart && (
-		<StartTaskAction cardId={card.id} onStart={actions.onStart} iconOnly={classic || compactActions} />
+	const startAction = (classic || compactActions) && !readOnly && !failed && canStart && actions.onStart && (
+		<StartTaskAction cardId={card.id} onStart={actions.onStart} />
 	);
 	const canRestart = isSessionRestartable || !isSessionDead;
 	// Retry a failed first launch through Start; never ask Restart to resume a chat that did not exist.
@@ -301,7 +294,7 @@ export const BoardCard = memo(function BoardCard({
 					restartAction
 				)
 			}
-			startAction={(classic || compactActions) && startAction}
+			startAction={startAction}
 		/>
 	);
 	const integrationSummary = (card.pullRequestLink || card.jiraLink) && (
@@ -329,14 +322,11 @@ export const BoardCard = memo(function BoardCard({
 		!readOnly &&
 		!isEditingTitle &&
 		Boolean(
-			startAction ||
-				failedRestart ||
+			failedRestart ||
 				restartAction ||
-				(opensCard && status.visual === "needs_input") ||
-				(replyScope && currentSummary) ||
 				onTogglePin ||
 				onUpdateTitle ||
-				actions.onEdit ||
+				(canStart && actions.onEdit) ||
 				actions.onMoveToTrash ||
 				isMoveToTrashLoading,
 		);
@@ -417,12 +407,8 @@ export const BoardCard = memo(function BoardCard({
 					<BoardCardConversation
 						card={card}
 						columnId={columnId}
-						hasVisibleNeedsInputCue={attention === "needs_input"}
 						summary={sessionSummary}
-						replyScope={replyScope}
 						readOnly={readOnly}
-						primaryAction={!classic && startAction}
-						onOpenTask={opensCard ? openCard : undefined}
 						integrationSummary={
 							<WorkTaskMetadata taskId={card.id} taskCreatedAt={card.createdAt}>
 								{integrationSummary}
