@@ -3,6 +3,7 @@ import { extname } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const commandDiscoveryMocks = vi.hoisted(() => ({
+	findWindowsDisplayCommand: vi.fn(),
 	isBinaryAvailableOnPath: vi.fn(),
 	resolveWindowsBinaryPath: vi.fn(),
 }));
@@ -14,6 +15,7 @@ const childProcessMocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../../../src/core/command-discovery.js", () => ({
+	findWindowsDisplayCommand: commandDiscoveryMocks.findWindowsDisplayCommand,
 	isBinaryAvailableOnPath: commandDiscoveryMocks.isBinaryAvailableOnPath,
 	resolveWindowsBinaryPath: commandDiscoveryMocks.resolveWindowsBinaryPath,
 }));
@@ -106,6 +108,11 @@ beforeEach(() => {
 	// whatever claude/codex/pi binaries happen to exist on the host machine.
 	// Tests proving identity-change invalidation override this per-call.
 	setBinaryIdentityResolverForTests((binary) => ({ path: `/fake/${binary}`, mtimeMs: 0 }));
+	commandDiscoveryMocks.findWindowsDisplayCommand
+		.mockReset()
+		.mockImplementation(async (binary: string) =>
+			commandDiscoveryMocks.isBinaryAvailableOnPath(binary) ? `C:\\tools\\${binary}.exe` : null,
+		);
 	commandDiscoveryMocks.isBinaryAvailableOnPath.mockReset();
 	commandDiscoveryMocks.isBinaryAvailableOnPath.mockReturnValue(false);
 	commandDiscoveryMocks.resolveWindowsBinaryPath.mockReset();
@@ -126,6 +133,31 @@ afterEach(() => {
 });
 
 describe("agent-registry", () => {
+	it("does one asynchronous Windows display lookup per command and refreshes on each read", async () => {
+		const original = process.platform;
+		try {
+			Object.defineProperty(process, "platform", { value: "win32" });
+			const config = createTestRuntimeConfigState({ selectedAgentId: "codex" });
+			commandDiscoveryMocks.isBinaryAvailableOnPath.mockImplementation((binary: string) => binary === "codex");
+			const first = await buildRuntimeConfigResponse(config);
+			expect(first.effectiveCommand).toBe(first.agents.find((agent) => agent.id === "codex")?.command);
+			expect(first.textGenerationAvailable).toBe(true);
+			commandDiscoveryMocks.findWindowsDisplayCommand.mockClear().mockResolvedValue(null);
+			commandDiscoveryMocks.isBinaryAvailableOnPath.mockClear();
+			const second = await buildRuntimeConfigResponse(config);
+			expect(second.detectedCommands).toEqual([]);
+			expect(commandDiscoveryMocks.findWindowsDisplayCommand.mock.calls.map(([binary]) => binary).sort()).toEqual([
+				"claude",
+				"codex",
+				"npx",
+				"pi",
+			]);
+			expect(commandDiscoveryMocks.isBinaryAvailableOnPath).not.toHaveBeenCalled();
+		} finally {
+			Object.defineProperty(process, "platform", { value: original });
+		}
+	});
+
 	it("drains the complete version-to-feature sequence before shutdown process admission closes", async () => {
 		commandDiscoveryMocks.isBinaryAvailableOnPath.mockImplementation((binary: string) => binary === "codex");
 		let versionCallback!: ExecFileCallback;

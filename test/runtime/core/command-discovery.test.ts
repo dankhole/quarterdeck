@@ -4,9 +4,26 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { isBinaryAvailableOnPath, resolveWindowsBinaryPath } from "../../../src/core";
+import { findWindowsDisplayCommand, isBinaryAvailableOnPath, resolveWindowsBinaryPath } from "../../../src/core";
 
 describe("Windows command discovery", () => {
+	it("matches launch PATH and extension priority without retaining display lookups", async () => {
+		const root = mkdtempSync(join(tmpdir(), "quarterdeck-display-"));
+		try {
+			const first = join(root, "first");
+			mkdirSync(first);
+			const env = { Path: `"${first}";${root}`, Pathext: " EXE ; CMD " };
+			expect(await findWindowsDisplayCommand("example", env)).toBeNull();
+			for (const path of [join(root, "example.exe"), join(first, "example.cmd"), join(first, "example.exe")]) {
+				writeFileSync(path, "");
+				expect(await findWindowsDisplayCommand("example", env)).toBe(path);
+				expect(resolveWindowsBinaryPath("example", env)?.path).toBe(path);
+			}
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
 	it("uses the defined PATH alias and normalizes quoted entries and PATHEXT", () => {
 		const directory = mkdtempSync(join(tmpdir(), "quarterdeck command discovery "));
 		try {

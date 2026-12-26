@@ -91,6 +91,8 @@ describe("useRuntimeProjectConfig", () => {
 	});
 
 	it("clears the previous project config immediately when switching projects", async () => {
+		resetProjectMetadataStore("project-a");
+		setProjectPath("project-a", "/a");
 		const projectAConfig = createRuntimeConfigResponse("claude", [
 			{ label: "Ship it", command: "npm run ship", icon: "rocket" },
 		]);
@@ -127,6 +129,13 @@ describe("useRuntimeProjectConfig", () => {
 			);
 		});
 
+		expect(snapshots.at(-1)?.config).toBeNull();
+		expect(fetchRuntimeConfigMock).toHaveBeenCalledOnce();
+		await act(async () => resetProjectMetadataStore("project-b"));
+		expect(fetchRuntimeConfigMock).toHaveBeenCalledOnce();
+		await act(async () => {
+			setProjectPath("project-b", "/b");
+		});
 		expect(fetchRuntimeConfigMock).toHaveBeenCalledWith("project-b");
 		expect(snapshots.at(-1)?.config).toBeNull();
 

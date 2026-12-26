@@ -119,6 +119,43 @@ describe("startRuntimeStateStreamTransport", () => {
 		transport.dispose();
 	});
 
+	it.each(["read", "failure", "deadline", "dispose", "supersede"])(
+		"gives the task read bounded priority and starts at most one snapshot (%s)",
+		async (outcome) => {
+			let resolve!: () => void;
+			let reject!: () => void;
+			const initialPriorityRead = new Promise<void>((done, fail) => {
+				resolve = done;
+				reject = fail;
+			});
+			const transport = startRuntimeStateStreamTransport("b", {
+				initialPriorityRead,
+				onConnected: vi.fn(),
+				onDisconnected: vi.fn(),
+				onMessage: vi.fn(),
+			});
+			expect(FakeWebSocket.instances).toHaveLength(0);
+			if (outcome === "dispose") transport.dispose();
+			if (outcome === "supersede") transport.switchProject("c");
+			if (outcome === "deadline") {
+				await vi.advanceTimersByTimeAsync(120);
+				expect(FakeWebSocket.instances).toHaveLength(1);
+			}
+			if (outcome === "failure") reject();
+			else resolve();
+			await Promise.resolve();
+			const count = outcome === "dispose" ? 0 : 1;
+			expect(FakeWebSocket.instances).toHaveLength(count);
+			await vi.advanceTimersByTimeAsync(500);
+			expect(FakeWebSocket.instances).toHaveLength(count);
+			if (count)
+				expect(new URL(FakeWebSocket.instances[0]!.url).searchParams.get("projectId")).toBe(
+					outcome === "supersede" ? "c" : "b",
+				);
+			transport.dispose();
+		},
+	);
+
 	it("switches the websocket connection to the new project immediately", () => {
 		const transport = startRuntimeStateStreamTransport("project-a", {
 			onConnected: vi.fn(),

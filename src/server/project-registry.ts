@@ -41,6 +41,11 @@ import {
 	type RuntimeProjectIndexEntry,
 	updateProjectIndexMetadata,
 } from "../state";
+import {
+	detectGitRepositoryInfo,
+	invalidateGitRepositoryInfoCache,
+	peekFreshGitRepositoryInfo,
+} from "../state/git-repository-info";
 import { projectBoardReadCache } from "../state/project-board-read-cache.js";
 import { upgradeProjectDirectoryIdentities } from "../state/project-directory-identity-upgrade";
 import { ProjectExecutionOwnershipStore } from "../state/project-execution-ownership-store";
@@ -50,7 +55,6 @@ import {
 	readProjectSessionsUnderLock,
 } from "../state/project-state-index.js";
 import { withProjectStateLock } from "../state/project-state-transaction.js";
-import { detectGitRepositoryInfo, invalidateGitRepositoryInfoCache } from "../state/project-state-utils";
 import {
 	deriveStartupRecoveryPolicy,
 	InMemorySessionSummaryStore,
@@ -365,7 +369,8 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 	);
 	const projectStateDiagnostics = new ProjectStateDiagnosticTracker();
 	const executionOwnershipStore = new ProjectExecutionOwnershipStore();
-	const terminalManagersByProjectId = new Map<string, TerminalSessionManager>();
+	// Availability observations update the remembered path, not the location a manager hydrated from.
+	const terminalManagersByProjectId = new Map<string, { manager: TerminalSessionManager; repoPath: string }>();
 	const terminalManagerChangeListeners = new Set<
 		(projectId: string, manager: TerminalSessionManager | null) => void
 	>();
@@ -440,7 +445,7 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 		if (
 			observed.availability.status !== "available" ||
 			!areFileSystemPathsEqual(projectPathsById.get(projectId) ?? "", projectPath) ||
-			terminalManagersByProjectId.get(projectId) !== manager
+			terminalManagersByProjectId.get(projectId)?.manager !== manager
 		) {
 			throw new Error("Project folder is unavailable or has moved. Locate the folder before starting a session.");
 		}
@@ -489,7 +494,7 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 	};
 
 	const getTerminalManagerForProject = (projectId: string): TerminalSessionManager | null => {
-		return terminalManagersByProjectId.get(projectId) ?? null;
+		return terminalManagersByProjectId.get(projectId)?.manager ?? null;
 	};
 
 	const ensureTerminalManagerForProject = async (
@@ -497,7 +502,7 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 		repoPath: string,
 	): Promise<TerminalSessionManager> => {
 		rememberProject(projectId, repoPath);
-		const existing = terminalManagersByProjectId.get(projectId);
+		const existing = getTerminalManagerForProject(projectId);
 		if (existing) {
 			notifyTerminalManagerReady(projectId, existing);
 			return existing;
@@ -515,7 +520,7 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 			manager.hydrateFromRecord(existingProject.sessions);
 			const hydratedSessionCount = Object.keys(existingProject.sessions).length;
 			manager.startReconciliation();
-			terminalManagersByProjectId.set(projectId, manager);
+			terminalManagersByProjectId.set(projectId, { manager, repoPath: existingProject.repoPath });
 			configureManagerLaunchAdmission(projectId, repoPath, manager);
 			registryLog.debug("terminal manager created", {
 				projectId,
@@ -568,7 +573,7 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 		projectId: string,
 		taskId: string,
 	): Promise<RuntimeTaskSessionSummary | null> => {
-		const manager = terminalManagersByProjectId.get(projectId);
+		const manager = getTerminalManagerForProject(projectId);
 		if (manager) {
 			return manager.store.getSummary(taskId);
 		}
@@ -677,7 +682,7 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 		}
 		const pending = terminalManagerLoadPromises.get(projectId);
 		if (pending) await pending;
-		const manager = terminalManagersByProjectId.get(projectId);
+		const manager = getTerminalManagerForProject(projectId);
 		if (manager) {
 			await manager.waitForShutdownQuiescence();
 			manager.stopReconciliation();
@@ -795,13 +800,14 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 		const sessions = Object.fromEntries(
 			Object.entries(state.sessions).filter(([taskId]) => !isRuntimeManualTerminalTaskId(taskId)),
 		);
-		const managerPath = projectPathsById.get(projectId);
+		const managed = terminalManagersByProjectId.get(projectId);
 		if (
 			state.availability?.status !== "unavailable" &&
-			managerPath &&
-			areFileSystemPathsEqual(managerPath, state.repoPath)
+			managed &&
+			areFileSystemPathsEqual(managed.repoPath, state.repoPath) &&
+			areFileSystemPathsEqual(projectPathsById.get(projectId) ?? "", state.repoPath)
 		) {
-			for (const summary of getTerminalManagerForProject(projectId)?.store.listSummaries() ?? []) {
+			for (const summary of managed.manager.store.listSummaries()) {
 				if (options?.includeLiveTaskSessions || isRuntimeManualTerminalTaskId(summary.taskId)) {
 					sessions[summary.taskId] = summary;
 				}
@@ -865,24 +871,52 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 			};
 		});
 
-	const buildProjectStateSnapshot = async (projectId: string): Promise<RuntimeProjectStateResponse> =>
+	const loadFullSnapshot = async (projectId: string): Promise<RuntimeProjectStateResponse> => {
+		const availability = await checkProjectAvailability(projectId, "cached");
+		const scope = await loadProjectScopeById(projectId);
+		if (!scope) throw new Error("Project is no longer registered.");
+		const response =
+			availability.status === "available"
+				? await loadProjectState(scope.repoPath, { autoCreateIfMissing: false })
+				: await loadSavedProjectStateById(projectId);
+		if (!response) throw new Error("Project is no longer registered.");
+		if (availability.status === "available") await ensureTerminalManagerForProject(projectId, scope.repoPath);
+		return { ...response, availability };
+	};
+
+	const tryLoadTaskDestination = async (projectId: string): Promise<RuntimeProjectStateResponse | null> => {
+		const managed = terminalManagersByProjectId.get(projectId);
+		if (!managed || managed.repoPath !== projectPathsById.get(projectId)) return null;
+
+		// Keep the same bounded Git-root validation as a full snapshot. Only branch
+		// enrichment is optional; a stale root verdict cannot authorize a viewer.
+		const { scope, availability, indeterminate } = await observeProjectLocation(projectId, "cached");
+		if (indeterminate || availability.status !== "available" || scope?.repoPath !== managed.repoPath) return null;
+
+		// This is the locked, journal-recovering read, not a hover preview. The stream
+		// supplies full Git metadata without blocking the destination's live sessions.
+		const saved = await loadSavedProjectStateById(projectId);
+		const current = await loadProjectScopeById(projectId);
+		if (
+			saved?.repoPath !== managed.repoPath ||
+			current?.repoPath !== managed.repoPath ||
+			saved.metadataRevision !== scope.metadataRevision ||
+			current.metadataRevision !== scope.metadataRevision ||
+			terminalManagersByProjectId.get(projectId) !== managed ||
+			projectPathsById.get(projectId) !== managed.repoPath
+		) {
+			return null;
+		}
+		const git = scope.folderOnly ? saved.git : (peekFreshGitRepositoryInfo(managed.repoPath) ?? saved.git);
+		return { ...saved, availability, git };
+	};
+
+	const buildProjectStateSnapshot: IProjectDataProvider["buildProjectStateSnapshot"] = async (projectId, request) =>
 		await runProjectOperation(projectId, async () => {
-			// A snapshot may hydrate and publish a manager. Hold admission through
-			// that publication so relocation cannot dispose its owner mid-read.
-			const availability = await checkProjectAvailability(projectId, "cached");
-			const scope = await loadProjectScopeById(projectId);
-			if (!scope) throw new Error("Project is no longer registered.");
-			const response =
-				availability.status === "available"
-					? await loadProjectState(scope.repoPath, { autoCreateIfMissing: false })
-					: await loadSavedProjectStateById(projectId);
-			if (!response) throw new Error("Project is no longer registered.");
-			if (availability.status === "available") await ensureTerminalManagerForProject(projectId, scope.repoPath);
-			const projected = projectStateForClient(
-				projectId,
-				{ ...response, availability },
-				{ includeLiveTaskSessions: true },
-			);
+			// Hold admission through projection so relocation cannot dispose the manager mid-read.
+			const destination = request?.purpose === "task-destination" ? await tryLoadTaskDestination(projectId) : null;
+			const state = destination ?? (await loadFullSnapshot(projectId));
+			const projected = projectStateForClient(projectId, state, { includeLiveTaskSessions: true });
 			projectStateDiagnostics.observe(projectId, projected);
 			return projected;
 		});
@@ -1401,7 +1435,7 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 		disposeDiagnosticProvider = deps.diagnostics?.registerSnapshotProvider({
 			name: "projects",
 			capture: (scope) => {
-				const sessions = Array.from(terminalManagersByProjectId.entries()).flatMap(([projectId, manager]) =>
+				const sessions = Array.from(terminalManagersByProjectId.entries()).flatMap(([projectId, { manager }]) =>
 					!scope.projectId || projectId === scope.projectId ? manager.getDiagnosticSnapshot(scope).sessions : [],
 				);
 				const taskProjectIds = new Set(sessions.map((session) => session.projectId));
@@ -1460,7 +1494,7 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 			rebindProjectLocation,
 			setProjectOperationRunner: (runner) => {
 				runProjectOperation = runner;
-				for (const [projectId, manager] of terminalManagersByProjectId) {
+				for (const [projectId, { manager }] of terminalManagersByProjectId) {
 					const projectPath = projectPathsById.get(projectId);
 					if (projectPath) configureManagerLaunchAdmission(projectId, projectPath, manager);
 				}
@@ -1481,10 +1515,10 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 				await availabilityObserver.waitForIdle();
 			},
 			listManagedProjects: () => {
-				return Array.from(terminalManagersByProjectId.entries()).map(([projectId, terminalManager]) => ({
+				return Array.from(terminalManagersByProjectId, ([projectId, { manager }]) => ({
 					projectId,
 					projectPath: projectPathsById.get(projectId) ?? null,
-					terminalManager,
+					terminalManager: manager,
 				}));
 			},
 			subscribeToTerminalManagerChanges: (listener) => {
@@ -1506,7 +1540,7 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 				failures.push(cleanupError);
 			}
 		}
-		for (const manager of terminalManagersByProjectId.values()) {
+		for (const { manager } of terminalManagersByProjectId.values()) {
 			try {
 				manager.stopReconciliation();
 				manager.markInterruptedAndStopAll();
@@ -1517,7 +1551,7 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 		const drained = await Promise.allSettled([
 			projectOrphanMaintenance.waitForIdle(),
 			availabilityObserver.waitForIdle(),
-			...Array.from(terminalManagersByProjectId.values(), (manager) => manager.waitForShutdownQuiescence()),
+			...Array.from(terminalManagersByProjectId.values(), ({ manager }) => manager.waitForShutdownQuiescence()),
 		]);
 		failures.push(...drained.filter((result) => result.status === "rejected").map((result) => result.reason));
 		if (failures.length > 0)

@@ -522,6 +522,16 @@ function reduceRuntimeStateStreamDomainAction(
 					availability: incoming.availability,
 				};
 			}
+			// The fast read may omit branch enrichment even on a newer board.
+			// At the same location, keep Git metadata from the full stream.
+			if (
+				state.hasLiveProjectState &&
+				current &&
+				current.repoPath === incoming.repoPath &&
+				(current.metadataRevision ?? 0) === (incoming.metadataRevision ?? 0)
+			) {
+				projectState = { ...projectState, git: current.git };
+			}
 			// Use the same location and notification fences as a stream update.
 			return reduceRuntimeStateStreamDomainAction(settled, {
 				type: "project_state_updated",

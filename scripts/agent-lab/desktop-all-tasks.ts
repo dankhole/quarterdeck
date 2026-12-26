@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Locator, Page } from "playwright-core";
+import type { Locator, Page, WebSocket } from "playwright-core";
 import { runtimePersistedBoardDataSchema } from "../../src/core/api/board";
 import { runtimeTaskLifecycleOperationSchema } from "../../src/core/api/task-lifecycle";
 import { isFileSystemPathWithin } from "../../src/core/path-comparison";
@@ -113,12 +113,13 @@ async function timeActivityOpen(page: Page, card: Locator, projectId: string, ta
 			const doc = node.ownerDocument;
 			const view = doc.defaultView;
 			if (!view) throw new Error("Missing Activity window");
-			const timing = { selectedMs: -1, focusedMs: -1 };
+			const timing = { clickedAt: 0, selectedMs: -1, focusedMs: -1 };
 			let started = 0;
 			// Method syntax avoids TSX injecting Node-only function-name helpers
 			// into the callback Playwright serializes into the isolated renderer.
 			const observer = {
 				start() {
+					timing.clickedAt = Date.now();
 					started = view.performance.now();
 					mutations.observe(doc.body, { subtree: true, childList: true });
 					doc.addEventListener("focusin", observer.sample);
@@ -155,12 +156,38 @@ async function timeActivityOpen(page: Page, card: Locator, projectId: string, ta
 		},
 		{ projectId, taskId },
 	);
+	// Observe the target's restore packet independently of hidden-window paint
+	// throttling. Keep timestamps only, never the frame or its terminal data.
+	let restoreAt: number | undefined;
+	const controls = new Set<WebSocket>();
+	const onFrame = ({ payload }: { payload: string | Buffer }) => {
+		if (typeof payload === "string" && JSON.parse(payload).type === "restore") restoreAt ??= Date.now();
+	};
+	const onSocket = (socket: WebSocket) => {
+		const url = new URL(socket.url());
+		if (
+			url.pathname !== "/api/terminal/control" ||
+			url.searchParams.get("projectId") !== projectId ||
+			url.searchParams.get("taskId") !== taskId
+		)
+			return;
+		controls.add(socket);
+		socket.on("framereceived", onFrame);
+	};
+	page.on("websocket", onSocket);
 	try {
 		await card.click({ position: { x: 8, y: 8 } });
 		await page.waitForURL((url) => selectedProjectId(url) === projectId && url.searchParams.get("task") === taskId);
 		await page.waitForFunction((sample) => sample.timing.focusedMs >= 0, watch, { timeout: 10_000, polling: 50 });
-		return await watch.evaluate((sample) => sample.timing);
+		const { clickedAt, selectedMs, focusedMs } = await watch.evaluate((sample) => sample.timing);
+		assert(
+			restoreAt !== undefined && restoreAt >= clickedAt,
+			"Missing destination terminal restore after Activity click",
+		);
+		return { selectedMs, restoreReceivedMs: restoreAt - clickedAt, focusedMs };
 	} finally {
+		page.off("websocket", onSocket);
+		for (const socket of controls) socket.off("framereceived", onFrame);
 		await watch.evaluate((sample) => sample.stop()).catch(() => undefined);
 		await watch.dispose();
 	}

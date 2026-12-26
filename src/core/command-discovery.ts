@@ -1,4 +1,5 @@
 import { accessSync, constants } from "node:fs";
+import { access } from "node:fs/promises";
 import { delimiter, extname, isAbsolute, join, resolve, win32 } from "node:path";
 
 import { getWindowsEnvironmentValue, getWindowsPathEntries, getWindowsPathExtensions } from "./windows-system-paths.js";
@@ -45,6 +46,30 @@ function resolveAbsoluteCommandPath(path: string): string {
 	return isAbsolute(path) || win32.isAbsolute(path) ? path : resolve(path);
 }
 
+function* windowsPathCandidates(names: string[], env: NodeJS.ProcessEnv): Generator<string> {
+	for (const directory of getWindowsPathEntries(env)) {
+		for (const name of names) yield resolveAbsoluteCommandPath(join(directory, name));
+	}
+}
+
+/** Display-only lookup for bare catalog commands. Yield to terminal I/O during
+ * long Windows PATH scans; keep launch resolution independent and fresh. */
+export async function findWindowsDisplayCommand(
+	binary: string,
+	env: NodeJS.ProcessEnv = process.env,
+): Promise<string | null> {
+	if (!binary || /[\\/]/.test(binary) || extname(binary)) throw new Error("Expected a bare command name");
+	for (const path of windowsPathCandidates(getWindowsExecutableCandidates(binary, env), env)) {
+		try {
+			await access(path, constants.F_OK);
+			return path;
+		} catch {
+			// Missing or inaccessible: keep the same PATH and PATHEXT order as launch.
+		}
+	}
+	return null;
+}
+
 /**
  * Resolve a Windows command to the exact file selected by the inherited PATH.
  *
@@ -87,12 +112,9 @@ export function resolveWindowsBinaryPath(
 		return null;
 	}
 
-	for (const pathEntry of getWindowsPathEntries(env)) {
-		for (const candidateName of commandCandidates) {
-			const candidate = resolveAbsoluteCommandPath(join(pathEntry, candidateName));
-			if (canAccessPath(candidate, "win32")) {
-				return { extension: extname(candidate).toLowerCase(), path: candidate };
-			}
+	for (const candidate of windowsPathCandidates(commandCandidates, env)) {
+		if (canAccessPath(candidate, "win32")) {
+			return { extension: extname(candidate).toLowerCase(), path: candidate };
 		}
 	}
 	return null;

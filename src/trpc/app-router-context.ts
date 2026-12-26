@@ -70,6 +70,7 @@ import type {
 	RuntimeProjectRenameRequest,
 	RuntimeProjectReorderRequest,
 	RuntimeProjectReorderResponse,
+	RuntimeProjectStateRequest,
 	RuntimeProjectStateResponse,
 	RuntimeProjectsResponse,
 	RuntimeShellSessionStartRequest,
@@ -318,7 +319,10 @@ export interface RuntimeTrpcContext {
 			scope: RuntimeTrpcProjectScope,
 			input: RuntimeWorkdirEntryDeleteRequest,
 		) => Promise<RuntimeWorkdirEntryMutationResponse>;
-		loadState: (scope: RuntimeTrpcProjectScope) => Promise<RuntimeProjectStateResponse>;
+		loadState: (
+			scope: RuntimeTrpcProjectScope,
+			request?: RuntimeProjectStateRequest,
+		) => Promise<RuntimeProjectStateResponse>;
 		applyBoardCommands: (
 			scope: RuntimeTrpcProjectScope,
 			input: RuntimeProjectBoardCommandBatchEnvelope,

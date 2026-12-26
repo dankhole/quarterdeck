@@ -35,7 +35,13 @@ function readCurrentDocumentVisible(): boolean {
 	return document.visibilityState === "visible";
 }
 
+// The socket starts an all-project snapshot, including another locked read
+// of the target. Give an explicit task read first use of the runtime, but
+// never let a stuck HTTP request hold up the stream or its recovery path.
+const DESTINATION_HEAD_START_MS = 120;
+
 export interface RuntimeStateStreamTransportCallbacks {
+	initialPriorityRead?: Promise<void>;
 	onConnected: () => void;
 	onDisconnected: (message: string) => void;
 	onMessage: (payload: RuntimeStateStreamMessage) => void;
@@ -53,6 +59,7 @@ export function startRuntimeStateStreamTransport(
 ): RuntimeStateStreamTransport {
 	let cancelled = false;
 	let socket: WebSocket | null = null;
+	let initialTimer: number | null = null;
 	let reconnectTimer: number | null = null;
 	let reconnectAttempt = 0;
 	let connectionProjectId = requestedProjectId;
@@ -63,6 +70,8 @@ export function startRuntimeStateStreamTransport(
 	let admissionProbe: AbortController | null = null;
 
 	const cleanupSocket = () => {
+		if (initialTimer !== null) window.clearTimeout(initialTimer);
+		initialTimer = null;
 		admissionProbe?.abort();
 		admissionProbe = null;
 		if (!socket) {
@@ -188,7 +197,15 @@ export function startRuntimeStateStreamTransport(
 		}
 	};
 
-	connect();
+	if (callbacks.initialPriorityRead) {
+		const begin = () => {
+			if (initialTimer !== null) connect();
+		};
+		initialTimer = window.setTimeout(begin, DESTINATION_HEAD_START_MS);
+		void callbacks.initialPriorityRead.then(begin, begin);
+	} else {
+		connect();
+	}
 
 	return {
 		acceptCurrentConnection() {

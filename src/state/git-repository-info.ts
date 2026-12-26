@@ -224,6 +224,12 @@ async function runLoadAndApplyPolicy(
 	return lastKnownGoodGitRepositoryInfo.get(cacheKey) ?? degradedGitRepositoryInfo();
 }
 
+/** Never start or join a load, or treat last-known-good fallback data as fresh. */
+export function peekFreshGitRepositoryInfo(repoPath: string): RuntimeGitRepositoryInfo | undefined {
+	const cached = gitRepositoryInfoCache.get(normalizeGitRepositoryCacheKey(repoPath));
+	return cached && Date.now() - cached.loadedAt < GIT_REPOSITORY_INFO_CACHE_TTL_MS ? cached.info : undefined;
+}
+
 /**
  * Current git info for a project. Never throws for an indeterminate probe
  * (timeout, blocked launch, resource exhaustion): it returns the last-known-good
@@ -231,12 +237,10 @@ async function runLoadAndApplyPolicy(
  * Only a definitive "no git repository" root failure still throws.
  */
 export async function detectGitRepositoryInfo(repoPath: string): Promise<RuntimeGitRepositoryInfo> {
-	const cacheKey = normalizeGitRepositoryCacheKey(repoPath);
-	const cached = gitRepositoryInfoCache.get(cacheKey);
-	if (cached && Date.now() - cached.loadedAt < GIT_REPOSITORY_INFO_CACHE_TTL_MS) {
-		return cached.info;
-	}
+	const cached = peekFreshGitRepositoryInfo(repoPath);
+	if (cached) return cached;
 
+	const cacheKey = normalizeGitRepositoryCacheKey(repoPath);
 	const existingLoad = gitRepositoryInfoLoadPromises.get(cacheKey);
 	if (existingLoad) {
 		return await existingLoad;

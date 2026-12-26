@@ -160,7 +160,11 @@ describe("task destination hydration", () => {
 		async (source) => {
 			const finish = pendingRead();
 			await open("b", source);
-			expect(query.fetchProjectState).toHaveBeenCalledExactlyOnceWith("b", expect.any(AbortSignal));
+			expect(query.fetchProjectState).toHaveBeenCalledExactlyOnceWith(
+				"b",
+				expect.any(AbortSignal),
+				"task-destination",
+			);
 			expect(commit).not.toHaveBeenCalled();
 			await finish(projectState(3));
 			expect(stream.hasReceivedSnapshot).toBe(false);

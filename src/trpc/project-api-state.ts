@@ -152,10 +152,9 @@ export function createStateOps(ctx: ProjectApiContext): StateOps {
 			});
 		},
 
-		loadState: async (projectScope) => {
+		loadState: async (projectScope, request) => {
 			try {
-				const state = await ctx.deps.data.buildProjectStateSnapshot(projectScope.projectId);
-				return state;
+				return await ctx.deps.data.buildProjectStateSnapshot(projectScope.projectId, request);
 			} catch (error) {
 				ctx.deps.diagnostics?.recordEvent(
 					"project.state_load_failed",

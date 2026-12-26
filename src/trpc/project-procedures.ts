@@ -49,6 +49,7 @@ import {
 	runtimeListFilesResponseSchema,
 	runtimeProjectBoardCommandBatchEnvelopeSchema,
 	runtimeProjectBoardCommandExecutionResultSchema,
+	runtimeProjectStateRequestSchema,
 	runtimeProjectStateResponseSchema,
 	runtimeStashActionRequestSchema,
 	runtimeStashDropResponseSchema,
@@ -281,10 +282,13 @@ export const projectRouter = t.router({
 		const response = await loadSavedProjectPreview(projectId, projectPath);
 		return toBrowserProjectStateResponse(ctx.projectStateForClient(projectId, response));
 	}),
-	getState: savedProjectProcedure.output(runtimeProjectStateResponseSchema).query(async ({ ctx }) => {
-		const response = await ctx.projectApi.loadState(ctx.projectScope);
-		return toBrowserProjectStateResponse(ctx.projectStateForClient(ctx.projectScope.projectId, response));
-	}),
+	getState: savedProjectProcedure
+		.input(runtimeProjectStateRequestSchema.optional())
+		.output(runtimeProjectStateResponseSchema)
+		.query(async ({ ctx, input }) => {
+			const response = await ctx.projectApi.loadState(ctx.projectScope, input);
+			return toBrowserProjectStateResponse(ctx.projectStateForClient(ctx.projectScope.projectId, response));
+		}),
 	applyBoardCommands: projectProcedure
 		.input(runtimeProjectBoardCommandBatchEnvelopeSchema)
 		.output(runtimeProjectBoardCommandExecutionResultSchema)

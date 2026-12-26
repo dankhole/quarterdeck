@@ -354,6 +354,13 @@ describe("runtimeStateStreamReducer", () => {
 		const settled = finishRead(incoming);
 		expect(settled.destinationRefresh).toBe("settled");
 		expect(settled.projectState).toBe(live.projectState);
+		const newerBoard = finishRead({
+			...incoming,
+			revision: 6,
+			git: { currentBranch: null, defaultBranch: null, branches: [] },
+		});
+		expect(newerBoard.projectState?.revision).toBe(6);
+		expect(newerBoard.projectState?.git).toEqual(live.projectState?.git);
 		const withNewerLocation = finishRead({ ...incoming, repoPath: "/new", metadataRevision: 2 });
 		expect(withNewerLocation.projectState).toMatchObject({ revision: 5, repoPath: "/new", metadataRevision: 2 });
 		expect(withNewerLocation.projectState?.sessions).toEqual({ [homeShell.taskId]: homeShell });

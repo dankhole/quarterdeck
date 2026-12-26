@@ -9,6 +9,7 @@ import {
 	armChildProcessTimeout,
 	type ChildProcessTimeoutGuard,
 	createTaggedLogger,
+	findWindowsDisplayCommand,
 	getRuntimeLaunchSupportedAgentCatalog,
 	isBinaryAvailableOnPath,
 	isSupportedPiVersion,
@@ -186,15 +187,17 @@ function isAgentAllowedByAgentLabPolicy(agentId: RuntimeAgentId): boolean {
 }
 
 /** Check PATH for each known agent binary (plus npx) and return which are available. */
-export function detectInstalledCommands(): string[] {
+export function detectInstalledCommands(displayPaths?: ReadonlyMap<string, string | null>): string[] {
+	const available = (binary: string) =>
+		displayPaths ? Boolean(displayPaths.get(binary)) : isBinaryAvailableOnPath(binary);
 	const detected: string[] = [];
 
 	for (const entry of RUNTIME_AGENT_CATALOG) {
-		if (isAgentAllowedByAgentLabPolicy(entry.id) && isBinaryAvailableOnPath(entry.binary)) {
+		if (isAgentAllowedByAgentLabPolicy(entry.id) && available(entry.binary)) {
 			detected.push(entry.binary);
 		}
 	}
-	if (isBinaryAvailableOnPath("npx")) {
+	if (available("npx")) {
 		detected.push("npx");
 	}
 
@@ -618,12 +621,17 @@ async function resolvePosixBinaryPath(binary: string): Promise<string | null> {
  * unresolvable binary reports a null identity, which itself differs from any
  * previously resolved identity and so also forces a refresh.
  */
-async function resolveBinaryIdentityFromFileSystem(binary: string): Promise<BinaryIdentity> {
+async function resolveBinaryIdentityFromFileSystem(
+	binary: string,
+	displayPath?: string | null,
+): Promise<BinaryIdentity> {
 	try {
 		const resolvedPath =
-			process.platform === "win32"
-				? (resolveWindowsBinaryPath(binary)?.path ?? null)
-				: await resolvePosixBinaryPath(binary);
+			displayPath !== undefined
+				? displayPath
+				: process.platform === "win32"
+					? (resolveWindowsBinaryPath(binary)?.path ?? null)
+					: await resolvePosixBinaryPath(binary);
 		if (!resolvedPath) {
 			return { path: null, mtimeMs: null };
 		}
@@ -644,10 +652,10 @@ export function setBinaryIdentityResolverForTests(resolver: ((binary: string) =>
 	binaryIdentityResolverOverrideForTests = resolver;
 }
 
-async function resolveBinaryIdentity(binary: string): Promise<BinaryIdentity> {
+async function resolveBinaryIdentity(binary: string, displayPath?: string | null): Promise<BinaryIdentity> {
 	return binaryIdentityResolverOverrideForTests
 		? binaryIdentityResolverOverrideForTests(binary)
-		: await resolveBinaryIdentityFromFileSystem(binary);
+		: await resolveBinaryIdentityFromFileSystem(binary, displayPath);
 }
 
 function isSameBinaryIdentity(left: BinaryIdentity, right: BinaryIdentity): boolean {
@@ -849,11 +857,12 @@ async function resolveAgentAvailability(
 	agentId: RuntimeAgentId,
 	binary: string,
 	options: ResolveAgentAvailabilityOptions = {},
+	displayPath?: string | null,
 ): Promise<AgentAvailability> {
 	// Cheap (no spawn): catches a PATH edit or an in-place binary
 	// replacement even while the cached entry is still inside its TTL.
 	// Resolved before reading the cache so the snapshot below is current.
-	const currentIdentity = await resolveBinaryIdentity(binary);
+	const currentIdentity = await resolveBinaryIdentity(binary, displayPath);
 	const cacheKey = `${agentId}::${binary}`;
 	const cached = agentAvailabilityCache.get(cacheKey);
 	const now = Date.now();
@@ -910,12 +919,20 @@ export async function detectRunnableAgentIds(): Promise<RuntimeAgentId[]> {
 }
 
 /** Build the full agent definition list for the frontend (install status, configured flag, display command). */
-async function getCuratedDefinitions(runtimeConfig: RuntimeConfigState): Promise<RuntimeAgentDefinition[]> {
+async function getCuratedDefinitions(
+	runtimeConfig: RuntimeConfigState,
+	displayPaths?: ReadonlyMap<string, string | null>,
+): Promise<RuntimeAgentDefinition[]> {
 	return await Promise.all(
 		getRuntimeLaunchSupportedAgentCatalog().map(async (entry) => {
 			const defaultArgs = getDefaultArgs(entry.id);
 			const command = joinCommand(entry.binary, defaultArgs);
-			const availability = await resolveAgentAvailability(entry.id, entry.binary);
+			const availability = await resolveAgentAvailability(
+				entry.id,
+				entry.binary,
+				{},
+				displayPaths?.get(entry.binary),
+			);
 			return {
 				id: entry.id,
 				label: entry.label,
@@ -1042,12 +1059,21 @@ export async function buildRuntimeConfigResponse(
 	runtimeConfig: RuntimeConfigState,
 	runtimeCapabilities: RuntimeCapabilities,
 ): Promise<RuntimeConfigResponse> {
-	const detectedCommands = detectInstalledCommands();
-	const [agents, resolved] = await Promise.all([
-		getCuratedDefinitions(runtimeConfig),
-		resolveAgentCommand(runtimeConfig),
-	]);
-	const effectiveCommand = resolved ? joinCommand(resolved.binary, resolved.args) : null;
+	// Windows PATH may have hundreds of misses per binary. Resolve each bare
+	// command asynchronously once per response, never across requests or launches.
+	const displayPaths =
+		process.platform === "win32"
+			? new Map(
+					await Promise.all(
+						[...RUNTIME_AGENT_CATALOG.map(({ binary }) => binary), "npx"].map(
+							async (binary) => [binary, await findWindowsDisplayCommand(binary)] as const,
+						),
+					),
+				)
+			: undefined;
+	const detectedCommands = detectInstalledCommands(displayPaths);
+	const agents = await getCuratedDefinitions(runtimeConfig, displayPaths);
+	const effectiveCommand = agents.find((agent) => agent.configured && agent.installed)?.command ?? null;
 
 	return {
 		// Registry fields (booleans, numbers) via generic spread
@@ -1062,7 +1088,7 @@ export async function buildRuntimeConfigResponse(
 		globalConfigPath: runtimeConfig.globalConfigPath,
 		projectConfigPath: runtimeConfig.projectConfigPath,
 		llmConfigured: isLlmConfigured(),
-		textGenerationAvailable: isGenerationHelperAvailable(),
+		textGenerationAvailable: isGenerationHelperAvailable(displayPaths),
 		audibleNotificationEvents: runtimeConfig.audibleNotificationEvents,
 		audibleNotificationSuppressCurrentProject: runtimeConfig.audibleNotificationSuppressCurrentProject,
 		commitPromptTemplate: runtimeConfig.commitPromptTemplate,

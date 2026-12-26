@@ -20,6 +20,7 @@ import type {
 	RuntimeOpenProjectResponse,
 	RuntimeOpenTargetId,
 	RuntimeProjectDirectoryPickerResponse,
+	RuntimeProjectStateRequest,
 	RuntimeProjectStateResponse,
 	RuntimeProjectSummary,
 } from "./api-contract";
@@ -120,7 +121,10 @@ export interface RuntimeHostActionContext {
  * Implemented by ProjectRegistry.
  */
 export interface IProjectDataProvider {
-	buildProjectStateSnapshot: (projectId: string) => Promise<RuntimeProjectStateResponse>;
+	buildProjectStateSnapshot: (
+		projectId: string,
+		request?: RuntimeProjectStateRequest,
+	) => Promise<RuntimeProjectStateResponse>;
 	buildProjectsPayload: (preferredCurrentProjectId: string | null) => Promise<{
 		currentProjectId: string | null;
 		projects: RuntimeProjectSummary[];

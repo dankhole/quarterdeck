@@ -62,22 +62,24 @@ export function ProjectRuntimeProvider({
 	navigationCurrentProjectId,
 	children,
 }: ProjectRuntimeProviderProps): ReactNode {
+	// Keep the destination's query mounted when the runtime catches up with navigation.
+	// Settings and the workspace then share both the result and the refresh subscription.
+	const settingsProjectId = navigationCurrentProjectId ?? currentProjectId;
+	const sharedScope = settingsProjectId === currentProjectId;
+	const settings = useRuntimeProjectConfig(settingsProjectId);
+	const separateWorkspace = useRuntimeProjectConfig(currentProjectId, { enabled: !sharedScope });
+	const { config: settingsRuntimeProjectConfig, refresh: refreshSettingsRuntimeProjectConfig } = settings;
 	const {
 		config: runtimeProjectConfig,
 		isLoading: isRuntimeProjectConfigLoading,
 		refresh: refreshRuntimeProjectConfig,
-	} = useRuntimeProjectConfig(currentProjectId);
+	} = sharedScope ? settings : separateWorkspace;
 
 	const { isBlocked: isQuarterdeckAccessBlocked } = useQuarterdeckAccessGate({
 		projectId: currentProjectId,
 	});
 
 	const isTaskAgentReady = isTaskAgentSetupSatisfied(runtimeProjectConfig);
-	const settingsProjectId = navigationCurrentProjectId ?? currentProjectId;
-
-	const { config: settingsRuntimeProjectConfig, refresh: refreshSettingsRuntimeProjectConfig } =
-		useRuntimeProjectConfig(settingsProjectId);
-
 	const {
 		isStartupOnboardingDialogOpen,
 		handleOpenStartupOnboardingDialog,

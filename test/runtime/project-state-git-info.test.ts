@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { detectGitRepositoryInfo, invalidateGitRepositoryInfoCache } from "../../src/state/project-state-utils";
+import {
+	detectGitRepositoryInfo,
+	invalidateGitRepositoryInfoCache,
+	peekFreshGitRepositoryInfo,
+} from "../../src/state/git-repository-info";
 import { runGit } from "../../src/workdir/git-utils";
 
 vi.mock("../../src/workdir/git-utils", async (importOriginal) => ({
@@ -76,9 +80,12 @@ describe("detectGitRepositoryInfo", () => {
 	it("answers with the last known info when Git stops responding after the cache expires", async () => {
 		respondAsRepository();
 		await expect(detectGitRepositoryInfo("/synthetic/repo")).resolves.toEqual(known);
+		expect(peekFreshGitRepositoryInfo("/synthetic/repo")).toEqual(known);
 		now += 31_000;
+		expect(peekFreshGitRepositoryInfo("/synthetic/repo")).toBeUndefined();
 		vi.mocked(runGit).mockResolvedValue(timedOut);
 		await expect(detectGitRepositoryInfo("/synthetic/repo")).resolves.toEqual(known);
+		expect(peekFreshGitRepositoryInfo("/synthetic/repo")).toBeUndefined();
 		// A branch listing that times out must not publish an empty branch list.
 		respondAsRepository({ branches: timedOut });
 		await expect(detectGitRepositoryInfo("/synthetic/repo")).resolves.toEqual(known);

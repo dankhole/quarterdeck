@@ -38,7 +38,7 @@ const DESTINATION_REFRESH_TIMEOUT_MS = 5_000;
 function startDestinationRefresh(
 	projectId: string,
 	finish: (projectState: RuntimeProjectStateResponse | null) => void,
-): () => boolean {
+) {
 	const controller = new AbortController();
 	let pending = true;
 	const end = () => {
@@ -55,7 +55,7 @@ function startDestinationRefresh(
 	const timeout = window.setTimeout(() => {
 		if (retire()) finish(null);
 	}, DESTINATION_REFRESH_TIMEOUT_MS);
-	void fetchProjectState(projectId, controller.signal).then(
+	const completed = fetchProjectState(projectId, controller.signal, "task-destination").then(
 		(projectState) => {
 			if (end()) finish(projectState);
 		},
@@ -70,7 +70,7 @@ function startDestinationRefresh(
 			finish(null);
 		},
 	);
-	return retire;
+	return { retire, completed };
 }
 
 export interface UseRuntimeStateStreamResult {
@@ -167,7 +167,7 @@ export function useRuntimeStateStream(
 
 		// Move the switch's usual getState ahead of the cross-project snapshot.
 		// A failed read leaves the socket and normal hydration recovery in charge.
-		const retireDestinationRefresh = refreshDestination
+		const destination = refreshDestination
 			? startDestinationRefresh(requestedProjectId, (projectState) => {
 					dispatchStreamAction({
 						type: "destination_refresh_finished",
@@ -177,7 +177,9 @@ export function useRuntimeStateStream(
 				})
 			: undefined;
 
+		const retireDestinationRefresh = destination?.retire;
 		transport = startRuntimeStateStreamTransport(requestedProjectId, {
+			initialPriorityRead: destination?.completed,
 			onConnected: () => {
 				dispatchStreamAction({ type: "stream_connected" });
 			},

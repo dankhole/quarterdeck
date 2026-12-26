@@ -6,7 +6,7 @@ import { createProjectRelocationFixture, deferred } from "../utilities/project-r
 describe("project relocation manager admission", { concurrent: false }, () => {
 	afterEach(() => vi.unstubAllEnvs());
 
-	it.each(["snapshot", "selection", "recovery"] as const)(
+	it.each(["snapshot", "task-destination", "selection", "recovery"] as const)(
 		"drains an admitted %s and persists the replacement manager",
 		async (entryPoint) => {
 			const probeReached = deferred();
@@ -43,12 +43,13 @@ describe("project relocation manager admission", { concurrent: false }, () => {
 			const pending: Promise<unknown>[] = [];
 			try {
 				blockProbe = true;
+				const request = entryPoint === "task-destination" ? ({ purpose: entryPoint } as const) : undefined;
 				const beforeMove =
-					entryPoint === "snapshot"
-						? registry.buildProjectStateSnapshot(project.projectId)
-						: entryPoint === "selection"
-							? registry.setActiveProject(project.projectId)
-							: registry.resumeInterruptedSessions(project.projectId, oldPath);
+					entryPoint === "selection"
+						? registry.setActiveProject(project.projectId)
+						: entryPoint === "recovery"
+							? registry.resumeInterruptedSessions(project.projectId, oldPath)
+							: registry.buildProjectStateSnapshot(project.projectId, request);
 				pending.push(beforeMove);
 				await probeReached.promise;
 				const move = service.renameFolder({
@@ -65,7 +66,7 @@ describe("project relocation manager admission", { concurrent: false }, () => {
 				await beforeMove;
 				await suspension.reached;
 				const probeCount = pathIsDirectory.mock.calls.length;
-				const queuedSnapshot = registry.buildProjectStateSnapshot(project.projectId);
+				const queuedSnapshot = registry.buildProjectStateSnapshot(project.projectId, request);
 				const queuedSelection = registry.setActiveProject(project.projectId);
 				const queuedRecovery = registry.resumeInterruptedSessions(project.projectId, oldPath);
 				const sessionAcquisitionCount = getAuthoritativeSessions.mock.calls.length;

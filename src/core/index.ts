@@ -29,6 +29,7 @@ export {
 export { QUARTERDECK_BUILD_ID, shouldRejectLegacyRuntimeStreamClient } from "./build-identity";
 export * from "./codex-model-contracts";
 export {
+	findWindowsDisplayCommand,
 	isBinaryAvailableOnPath,
 	type ResolvedWindowsBinaryPath,
 	resolveWindowsBinaryPath,

@@ -88,6 +88,10 @@ export const runtimeProjectStateWarningSchema = z.object({
 });
 export type RuntimeProjectStateWarning = z.infer<typeof runtimeProjectStateWarningSchema>;
 
+/** A task switch can use the accompanying stream for Git enrichment. */
+export const runtimeProjectStateRequestSchema = z.object({ purpose: z.literal("task-destination") });
+export type RuntimeProjectStateRequest = z.infer<typeof runtimeProjectStateRequestSchema>;
+
 export const runtimeProjectStateResponseSchema = z.object({
 	repoPath: z.string(),
 	statePath: z.string(),

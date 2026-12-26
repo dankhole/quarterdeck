@@ -82,7 +82,8 @@ type GenerationHelperOptions = Parameters<typeof callLlm>[0] & {
  * attempted. A PATH-only check: a provider temporarily backed off after a recent failure is
  * still "available" in the sense this flag reports, since the backoff is call-latency policy,
  * not a fact about whether the provider is configured. */
-export function isGenerationHelperAvailable(): boolean {
+export function isGenerationHelperAvailable(displayPaths?: ReadonlyMap<string, string | null>): boolean {
+	if (displayPaths) return Boolean(displayPaths.get("codex") || displayPaths.get("claude")) || isLlmConfigured();
 	return isCodexHelperAvailable() || isClaudeHelperAvailable() || isLlmConfigured();
 }
 
