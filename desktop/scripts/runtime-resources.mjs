@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { cp, lstat, mkdir, readdir, readlink, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { startPackagingTimer } from "./packaging-timing.mjs";
@@ -73,17 +73,18 @@ export async function copyRuntimeResource(runtimePath, buildPath) {
 	if (useNativeCopy) {
 		// Reserve a new destination before Robocopy, which otherwise merges trees.
 		await mkdir(destination);
-		const result = spawnSync(
-			join(process.env.SystemRoot ?? "C:\\Windows", "System32", "robocopy.exe"),
-			[runtimePath, destination, "/E", "/SL", "/SJ", "/MT:8", "/R:0", "/W:0", "/NFL", "/NDL", "/NJH", "/NP"],
-			{ encoding: "utf8", windowsHide: true, timeout: 120_000 },
-		);
-		if (result.error) throw result.error;
-		// 1 means files copied; extras, mismatches or failures are unexpected in a new tree.
-		if (result.status !== 1)
-			throw new Error(
-				`Runtime Robocopy failed (${result.status ?? result.signal}).\n${result.stdout}${result.stderr}`,
+		await new Promise((resolve, reject) => {
+			execFile(
+				join(process.env.SystemRoot ?? "C:\\Windows", "System32", "robocopy.exe"),
+				[runtimePath, destination, "/E", "/SL", "/SJ", "/MT:8", "/R:0", "/W:0", "/NFL", "/NDL", "/NJH", "/NP"],
+				{ encoding: "utf8", windowsHide: true, timeout: 120_000 },
+				(error, stdout, stderr) => {
+					// Robocopy's only expected result for a fresh tree is 1 (files copied).
+					if (error?.code === 1 && !error.killed) resolve();
+					else reject(error ?? new Error(`Runtime Robocopy copied no files.\n${stdout}${stderr}`));
+				},
 			);
+		});
 	} else {
 		await cp(runtimePath, destination, {
 			recursive: true,

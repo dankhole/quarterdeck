@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 const ignoredOutputs = new Set([
 	".agent-lab-results/", ".cache/", ".husky/_/", "coverage/", "dist/", "node_modules/", "playwright-report/", "test-results/",
 	"desktop/.cache/", "desktop/.stage/", "desktop/dist/", "desktop/node_modules/", "desktop/out/",
+	"docs/mobile-companion.local.json", // Only read by start-companion-test.ps1, not the desktop build.
 	"docs/qDeck.yaml", "hosted-companion/dist/", "relay/node_modules/", "web-ui/dist/", "web-ui/node_modules/",
 ]);
 

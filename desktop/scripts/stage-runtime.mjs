@@ -5,6 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { readBuildManifest, readSourceIdentity } from "../../scripts/build-manifest.mjs";
+import { QUARTERDECK_ESBUILD_EXTERNAL } from "../../scripts/esbuild-shared-options.mjs";
 import { readPairedBuildIdentity } from "./build-identity.mjs";
 import { prepareRuntimePty } from "./native-runtime.mjs";
 import { startPackagingTimer } from "./packaging-timing.mjs";
@@ -78,16 +79,27 @@ export async function downloadNode(desktopPackage, arch, cache = join(desktopRoo
 	return { archive, filename, nodeVersion, sha256: expectedSha256 };
 }
 
-export async function stageRuntime(arch = process.arch, { reuseLocalInputs = false, command } = {}) {
-	requireNativeDesktopTarget(arch);
-	const [desktopPackage, runtimePackage, runtimeLock] = await Promise.all([
-		readFile(join(desktopRoot, "package.json"), "utf8").then(JSON.parse),
-		readFile(join(repoRoot, "package.json"), "utf8").then(JSON.parse),
-		readFile(join(repoRoot, "package-lock.json")),
-	]);
-	if (desktopPackage.version !== runtimePackage.version) throw new Error("Desktop and runtime versions differ.");
-	const releaseSettings = releaseBuildSettings(process.env, desktopPackage.version);
-	const distPath = join(repoRoot, "dist");
+export function stagedRuntimeInstall(runtimePackage, command, platform, distributionMode) {
+	const manifest = { ...runtimePackage, scripts: {} };
+	const installArgs = ["ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"];
+	if (command !== "package" || platform !== "win32" || distributionMode !== "local") return { manifest, installArgs };
+
+	// The CLI, npm helper and hooks already contain bundled libraries. Let npm
+	// resolve only their external roots and transitive dependencies from the
+	// original lock. This includes node-pty, which is loaded via createRequire.
+	const dependencies = {};
+	for (const name of QUARTERDECK_ESBUILD_EXTERNAL) {
+		const spec = runtimePackage.dependencies[name];
+		if (!spec) throw new Error(`Missing production dependency for external runtime package ${name}.`);
+		dependencies[name] = spec;
+	}
+	// tRPC's TypeScript peer is a build tool. Runtime peers (notably
+	// @trpc/server) are explicit roots above, not peer-only installations.
+	installArgs.push("--omit=peer");
+	return { manifest: { ...manifest, dependencies, devDependencies: {} }, installArgs };
+}
+
+async function verifiedRootBuild(distPath, runtimePackage, releaseSettings) {
 	if ((await lstat(distPath)).isSymbolicLink()) throw new Error("Refusing to stage a symlinked runtime build.");
 	const buildId = await readPairedBuildIdentity(distPath);
 	const build = await readBuildManifest(distPath);
@@ -103,14 +115,33 @@ export async function stageRuntime(arch = process.arch, { reuseLocalInputs = fal
 	// worktree. Their dirty provenance still blocks finalization and publication.
 	if (releaseSettings.signedDistribution && build.sourceDirty)
 		throw new Error("Signed distribution requires a clean root build and packaging checkout.");
+	return build;
+}
+
+export async function stageRuntime(arch = process.arch, { reuseLocalInputs = false, command, waitForBuild } = {}) {
+	requireNativeDesktopTarget(arch);
+	const [desktopPackage, runtimePackage, runtimeLock] = await Promise.all([
+		readFile(join(desktopRoot, "package.json"), "utf8").then(JSON.parse),
+		readFile(join(repoRoot, "package.json"), "utf8").then(JSON.parse),
+		readFile(join(repoRoot, "package-lock.json")),
+	]);
+	if (desktopPackage.version !== runtimePackage.version) throw new Error("Desktop and runtime versions differ.");
+	const releaseSettings = releaseBuildSettings(process.env, desktopPackage.version);
+	const distPath = join(repoRoot, "dist");
+	const localPackage = canReuseStagedDependencies(
+		reuseLocalInputs,
+		command,
+		process.platform,
+		releaseSettings.distributionMode,
+	);
+	if (waitForBuild && !localPackage) throw new Error("Only local Windows packages can prepare before the build.");
+	const readyBuild = waitForBuild ? null : await verifiedRootBuild(distPath, runtimePackage, releaseSettings);
 	const runtimePath = stagedRuntimePath(arch);
 	const archiveReady = startPackagingTimer("Pinned Node archive fetch/cache and checksum");
 	const { archive, filename, nodeVersion, sha256 } = await downloadNode(desktopPackage, arch);
 	archiveReady();
 	const stageReset = startPackagingTimer("Reset staged runtime");
-	const reuseDependencies =
-		canReuseStagedDependencies(reuseLocalInputs, command, process.platform, releaseSettings.distributionMode) &&
-		hasReusableProductionLock(runtimeLock);
+	const reuseDependencies = localPackage && hasReusableProductionLock(runtimeLock);
 	const receiptPath = join(runtimePath, "..", "runtime-dependencies.json");
 	const modulesPath = join(runtimePath, "node_modules");
 	const previousReceipt = reuseDependencies ? await readStagedDependencyReceipt(receiptPath) : null;
@@ -158,12 +189,22 @@ export async function stageRuntime(arch = process.arch, { reuseLocalInputs = fal
 		throw new Error("Downloaded Node binary does not match the pinned version and native target.");
 	}
 	nodeReady();
-	const buildCopied = startPackagingTimer("Stage runtime and renderer build files");
-	await cp(distPath, join(runtimePath, "dist"), { recursive: true });
+	async function copyBuild() {
+		const buildCopied = startPackagingTimer("Stage runtime and renderer build files");
+		await cp(distPath, join(runtimePath, "dist"), { recursive: true });
+		buildCopied();
+	}
+	if (readyBuild) await copyBuild();
 	await copyFile(join(repoRoot, "LICENSE"), join(runtimePath, "LICENSE"));
 	// The root lock is authoritative. Never borrow development modules, symlink
 	// targets, or Electron-rebuilt native binaries.
-	const packageJson = `${JSON.stringify({ ...runtimePackage, scripts: {} }, null, "\t")}\n`;
+	const { manifest: stagedPackage, installArgs } = stagedRuntimeInstall(
+		runtimePackage,
+		command,
+		process.platform,
+		releaseSettings.distributionMode,
+	);
+	const packageJson = `${JSON.stringify(stagedPackage, null, "\t")}\n`;
 	await writeFile(join(runtimePath, "package.json"), packageJson);
 	await writeFile(join(runtimePath, "package-lock.json"), runtimeLock);
 	const npmCli = process.env.npm_execpath;
@@ -178,9 +219,7 @@ export async function stageRuntime(arch = process.arch, { reuseLocalInputs = fal
 	delete env.npm_config_runtime;
 	delete env.npm_config_target;
 	delete env.npm_config_disturl;
-	buildCopied();
 	const runtimeLockSha256 = createHash("sha256").update(runtimeLock).digest("hex");
-	const installArgs = ["ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"];
 	const checkedCache = startPackagingTimer("Check staged Windows dependency reuse");
 	let dependencyKey;
 	if (reuseDependencies) {
@@ -235,6 +274,16 @@ export async function stageRuntime(arch = process.arch, { reuseLocalInputs = fal
 		}
 	}
 	await rm(join(runtimePath, "package-lock.json"));
+	// Only the pinned tools and locked dependencies are independent of dist.
+	// Never open the build until both compilation and identity stamping succeeded.
+	let build = readyBuild;
+	if (!build) {
+		const expected = await waitForBuild();
+		build = await verifiedRootBuild(distPath, runtimePackage, releaseSettings);
+		if (expected.buildId !== build.buildId) throw new Error("The completed root build was replaced.");
+		await copyBuild();
+	}
+	const { buildId } = build;
 	const manifest = {
 		schemaVersion: 1,
 		desktopLaunchProtocolVersion: 1,

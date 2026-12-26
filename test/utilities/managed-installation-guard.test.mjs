@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -5,10 +6,32 @@ import { dirname, join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { buildCheckout } from "../../scripts/build-all.mjs";
+import { buildCheckout, buildDesktopWeb } from "../../scripts/build-all.mjs";
 import { cleanCheckout } from "../../scripts/clean.mjs";
 import { buildDesktopCheckout, linkCheckout } from "../../scripts/dependency-workflow.mjs";
 import { assertStandaloneBuildIsSafe } from "../../scripts/managed-installation-guard.mjs";
+
+describe("desktop web build", () => {
+	it.each([0, 1])("waits for both web jobs when job %i fails", async (failed) => {
+		const children = [new EventEmitter(), new EventEmitter()];
+		const launch = vi.fn().mockReturnValueOnce(children[0]).mockReturnValueOnce(children[1]);
+		const env = { QUARTERDECK_BUILD_ID: "fixture" };
+		const finished = vi.fn();
+		const root = process.platform === "win32" ? process.cwd().toLowerCase() : process.cwd();
+		const canonicalWeb = await realpath(join(root, "web-ui"));
+		const build = buildDesktopWeb(root, env, launch).finally(finished);
+		expect(launch).toHaveBeenCalledTimes(2);
+		for (const [, [bin], options] of launch.mock.calls) {
+			expect(options).toMatchObject({ cwd: canonicalWeb, env });
+			expect(bin.startsWith(join(canonicalWeb, "node_modules"))).toBe(true);
+		}
+		children[failed].emit("close", 1);
+		await new Promise((resolve) => setImmediate(resolve));
+		expect(finished).not.toHaveBeenCalled();
+		children[1 - failed].emit("close", 0);
+		await expect(build).rejects.toThrow(failed === 0 ? "tsc failed" : "vite.js failed");
+	});
+});
 
 describe("managed installation source-build guard", () => {
 	let root;

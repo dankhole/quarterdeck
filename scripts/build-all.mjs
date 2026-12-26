@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { randomUUID } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -14,6 +15,23 @@ import { assertLinkedRuntimeIsStopped } from "./linked-runtime-guard.mjs";
 import { assertStandaloneBuildIsSafe } from "./managed-installation-guard.mjs";
 
 const scriptPath = fileURLToPath(import.meta.url);
+
+// TypeScript emits nothing, so it can check the sources while Vite writes web-ui/dist.
+// Always drain both processes before a failure can return control to the next build.
+export async function buildDesktopWeb(repoRoot, env, launch = spawn) {
+	// Match npm --prefix's canonical cwd. On Windows, mixed path casing can
+	// otherwise give Vite two module identities for the same React installation.
+	const cwd = realpathSync.native(join(repoRoot, "web-ui"));
+	const jobs = [["typescript/bin/tsc", "--noEmit"], ["vite/bin/vite.js", "build", "--logLevel", "warn"]];
+	const results = await Promise.allSettled(jobs.map(async ([bin, ...args]) => {
+		const child = launch(process.execPath, [join(cwd, "node_modules", bin), ...args], {
+			cwd, env, stdio: "inherit", windowsHide: true,
+		});
+		const [code, signal] = await once(child, "close");
+		if (code !== 0) throw new Error(`${bin} failed (${signal ?? code}).`);
+	}));
+	for (const result of results) if (result.status === "rejected") throw result.reason;
+}
 
 export async function buildCheckout(repoRoot, options = {}) {
 	await assertStandaloneBuildIsSafe(repoRoot, {
@@ -58,11 +76,12 @@ export async function buildCheckout(repoRoot, options = {}) {
 	}
 
 	await cleanCheckout(repoRoot, options);
-	// Forward through both the root and web-ui npm scripts. Keep warnings and
-	// errors visible without the full asset table during desktop packaging.
-	const viteArgs = options.compactBuild ? ["--", "--", "--logLevel", "warn"] : [];
-	const webBuildCommand = resolveNpmCommand(["run", "web:build", ...viteArgs]);
-	run(webBuildCommand.command, webBuildCommand.args);
+	if (options.compactBuild) {
+		await buildDesktopWeb(repoRoot, buildEnv);
+	} else {
+		const webBuildCommand = resolveNpmCommand(["run", "web:build"]);
+		run(webBuildCommand.command, webBuildCommand.args);
+	}
 	run(process.execPath, ["scripts/build.mjs"]);
 	assertBuildIdentity();
 	const completedSource = readSourceIdentity(repoRoot, execute);

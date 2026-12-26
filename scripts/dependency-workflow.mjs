@@ -6,6 +6,7 @@ import { release } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { runDesktopCommand } from "../desktop/scripts/desktop-command.mjs";
 import { requireNativeDesktopTarget } from "../desktop/scripts/paths.mjs";
 import { buildCheckout as buildRuntimeCheckout } from "./build-all.mjs";
 import { readBuildManifest } from "./build-manifest.mjs";
@@ -145,6 +146,16 @@ function stageTimer() {
 	};
 }
 
+/** Stage independent Windows tools alongside compilation, but drain both jobs on failure. */
+export async function buildAndStageWindowsPackage(build, prepare) {
+	const pending = Promise.resolve().then(build);
+	const staging = Promise.resolve().then(() => prepare(() => pending));
+	const [compiled, packaged] = await Promise.allSettled([pending, staging]);
+	if (compiled.status === "rejected") throw compiled.reason;
+	if (packaged.status === "rejected") throw packaged.reason;
+	return compiled.value;
+}
+
 /** Build a local candidate; only the paired installer may replace an installed owner's build. */
 export async function buildDesktopCheckout(checkoutRoot, options = {}) {
 	await assertStandaloneBuildIsSafe(checkoutRoot, {
@@ -161,13 +172,24 @@ export async function buildDesktopCheckout(checkoutRoot, options = {}) {
 	const completed = stageTimer();
 	await ensureDependencies(checkoutRoot, { ...options, desktop: true });
 	completed("Dependencies");
-	const identity = await (options.buildCheckout ?? buildRuntimeCheckout)(checkoutRoot, { ...options, compactBuild: true });
-	completed("Web UI and runtime");
-	const executeNpm = options.executeNpm ?? ((args) => runNpm(args, checkoutRoot));
-	const packageArgs = ["--prefix", "desktop", "run", "package", "--", `--arch=${process.arch}`];
-	if (process.platform === "win32" && options.pairedDesktopInstall && !options.forceRebuild)
-		packageArgs.push("--reuse-local-inputs");
-	await executeNpm(packageArgs);
+	const overlap = process.platform === "win32" && options.pairedDesktopInstall && !options.forceRebuild &&
+		!process.env.QUARTERDECK_DESKTOP_DISTRIBUTION &&
+		normalizeCheckoutPathForComparison(checkoutRoot) === normalizeCheckoutPathForComparison(repoRoot);
+	const build = async () => {
+		const identity = await (options.buildCheckout ?? buildRuntimeCheckout)(checkoutRoot, { ...options, compactBuild: true });
+		completed(overlap ? "Web UI and runtime (overlaps Windows staging)" : "Web UI and runtime");
+		return identity;
+	};
+	let identity;
+	if (overlap) {
+		identity = await buildAndStageWindowsPackage(build, (waitForBuild) =>
+			runDesktopCommand("package", process.arch, { reuseLocalInputs: true, waitForBuild }),
+		);
+	} else {
+		identity = await build();
+		const executeNpm = options.executeNpm ?? ((args) => runNpm(args, checkoutRoot));
+		await executeNpm(["--prefix", "desktop", "run", "package", "--", `--arch=${process.arch}`]);
+	}
 	completed("Desktop packaging and verification");
 	const appPath = packagedDesktopPath(checkoutRoot);
 	console.log(`Built desktop app: ${appPath}`);

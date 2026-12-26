@@ -10,6 +10,7 @@ import {
 	assertDesktopLinkSupported,
 	assertLinkedRuntimeIsStopped,
 	bootstrapDependencies,
+	buildAndStageWindowsPackage,
 	ensureDependencies,
 	inspectDependencyTrees,
 	linkCheckout,
@@ -17,6 +18,39 @@ import {
 } from "../../scripts/dependency-workflow.mjs";
 import { assertWindowsLinkAdmissionAvailable } from "../../scripts/windows-link-admission.mjs";
 import { formatWindowsAdmissionBlockers } from "../../desktop/scripts/windows-admission-blockers.mjs";
+
+describe("Windows link staging", () => {
+	it("can prepare tools early but only consumes the completed build identity", async () => {
+		const compilation = Promise.withResolvers();
+		const preparing = Promise.withResolvers();
+		const consume = vi.fn();
+		const result = buildAndStageWindowsPackage(() => compilation.promise, async (waitForBuild) => {
+			preparing.resolve();
+			consume(await waitForBuild());
+		});
+		await preparing.promise;
+		expect(consume).not.toHaveBeenCalled();
+		const identity = { buildId: "test-build" };
+		compilation.resolve(identity);
+		await expect(result).resolves.toBe(identity);
+		expect(consume).toHaveBeenCalledExactlyOnceWith(identity);
+	});
+
+	it.each(["build", "preparation"])("drains the other job after %s fails", async (failed) => {
+		const sibling = Promise.withResolvers();
+		const done = vi.fn();
+		const fail = () => { throw new Error(`${failed} failed`); };
+		const wait = () => sibling.promise;
+		const result = buildAndStageWindowsPackage(
+			failed === "build" ? fail : wait,
+			failed === "preparation" ? fail : wait,
+		).finally(done);
+		await new Promise((resolve) => setImmediate(resolve));
+		expect(done).not.toHaveBeenCalled();
+		sibling.resolve();
+		await expect(result).rejects.toThrow(`${failed} failed`);
+	});
+});
 
 describe("dependency workflow preflight", () => {
 	let checkoutRoot;
@@ -191,7 +225,7 @@ describe("dependency workflow preflight", () => {
 		vi.stubEnv("npm_config_userconfig", join(checkoutRoot, ".cache", "user-npmrc"));
 		vi.stubEnv("npm_config_globalconfig", join(checkoutRoot, ".cache", "global-npmrc"));
 		git("init", "--quiet");
-		await writeFile(join(checkoutRoot, ".gitignore"), "node_modules\ndist\n/.cache/\n.env.local\n/docs/*.local.md\n");
+		await writeFile(join(checkoutRoot, ".gitignore"), "node_modules\ndist\n/.cache/\n.env.local\n/docs/*.local.md\n/docs/*.local.json\n");
 		for (const dir of ["", "web-ui", "desktop"]) await installFixture(dir, { zod: "4.6.2" });
 		git("add", ".");
 		git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--quiet", "-m", "Fixture");
@@ -253,10 +287,13 @@ describe("dependency workflow preflight", () => {
 		expect(calls[0]).toEqual(["build"]);
 	});
 
-	it("reuses a verified pair alongside separate companion outputs and local notes", async () => {
+	it("reuses a verified pair alongside companion outputs, test settings and local notes", async () => {
 		const calls = [];
 		const options = await reusableLinkFixture(calls);
-		for (const path of ["hosted-companion/dist/index.html", "relay/node_modules/stub/index.js", "docs/fixture.local.md"]) {
+		for (const path of [
+			"hosted-companion/dist/index.html", "relay/node_modules/stub/index.js",
+			"docs/fixture.local.md", "docs/mobile-companion.local.json",
+		]) {
 			const file = join(checkoutRoot, path);
 			await mkdir(dirname(file), { recursive: true });
 			await writeFile(file, "unrelated to the desktop build");
@@ -269,6 +306,10 @@ describe("dependency workflow preflight", () => {
 		["changed tracked source", (root) => writeFile(join(root, "web-ui/package.json"), "changed")],
 		["untracked source", (root) => writeFile(join(root, "new-file.ts"), "changed")],
 		["an ignored build override", (root) => writeFile(join(root, ".env.local"), "VITE_OVERRIDE=1")],
+		["unknown ignored settings", async (root) => {
+			await mkdir(join(root, "docs"), { recursive: true });
+			await writeFile(join(root, "docs/other.local.json"), "{}");
+		}],
 		["different built CLI bytes", (root) => writeFile(join(root, "dist/cli.js"), "changed")],
 		["a missing npm shim", (root) => rm(join(root, ".cache/npm/quarterdeck.cmd"))],
 		["missing locked dependencies", (root) => rm(join(root, "node_modules/zod"), { recursive: true })],
@@ -509,6 +550,15 @@ describe("dependency workflow preflight", () => {
 			executeNpm: (args) => calls.push(args),
 		})).rejects.toThrow("Stop Quarterdeck");
 		expect(calls).toEqual([]);
+	});
+
+	it("does not resolve the global npm link when no runtime is active", async () => {
+		const lookup = vi.fn();
+		await assertLinkedRuntimeIsStopped(checkoutRoot, {
+			activeRuntimePids: [],
+			get linkedCheckout() { return lookup(); },
+		});
+		expect(lookup).not.toHaveBeenCalled();
 	});
 
 	it("refuses to reinstall or relink beneath an active linked runtime", async () => {

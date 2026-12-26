@@ -62,7 +62,7 @@ describe.runIf(process.platform === "win32")("Windows packed PTY verification", 
 		state.spawn.mockReset();
 	});
 
-	it("runs all three opted-in PTY probes together after the CLI and waits for closed siblings on failure", async () => {
+	it.each(["CLI version", "PTY spawn"])("drains every concurrent child on %s failure", async (failureKind) => {
 		const children = [];
 		const started = Promise.withResolvers();
 		state.spawn.mockImplementation((_command, _args, options) => {
@@ -70,30 +70,34 @@ describe.runIf(process.platform === "win32")("Windows packed PTY verification", 
 			child.stdout = new EventEmitter();
 			child.stderr = options.stdio[2] === "pipe" ? new EventEmitter() : null;
 			children.push(child);
-			if (children.length === 3) started.resolve();
+			if (children.length === 4) started.resolve();
 			return child;
 		});
 		const settled = vi.fn();
 		const verification = verifyRuntime(candidate, { parallelWindowsPtyProbes: true }).then(settled, settled);
 		await Promise.race([started.promise, verification]);
-		expect(children).toHaveLength(3);
-		expect(state.run).toHaveBeenCalledTimes(2);
-		expect(state.run.mock.invocationCallOrder[1]).toBeLessThan(state.spawn.mock.invocationCallOrder[0]);
+		expect(children).toHaveLength(4);
+		expect(state.run).toHaveBeenCalledOnce();
+		expect(state.run).toHaveBeenCalledBefore(state.spawn);
 		for (const [index, [, args, options]] of state.spawn.mock.calls.entries()) {
-			expect(args[1]).toContain(tokens[index]);
+			expect(args[1]).toContain(index === 0 ? "--version" : tokens[index - 1]);
 			expect(options.timeout).toBe(10_000);
 		}
 		const failure = new Error("could not start synthetic PTY probe");
-		children[0].emit("error", failure);
-		children[0].emit("close", -1);
-		children[1].stdout.emit("data", Buffer.from(tokens[1]));
-		children[1].emit("close", 0);
-		await new Promise(setImmediate);
-		expect(settled).not.toHaveBeenCalled();
-		children[2].stdout.emit("data", Buffer.from(tokens[2]));
-		children[2].emit("close", 0);
+		const [cli, ...ptys] = children;
+		cli.stdout.emit("data", Buffer.from(failureKind === "CLI version" ? "wrong" : state.manifest.version));
+		cli.emit("close", 0);
+		if (failureKind === "PTY spawn") ptys[0].emit("error", failure);
+		for (const [index, child] of ptys.entries()) {
+			child.stdout.emit("data", Buffer.from(tokens[index]));
+			await new Promise(setImmediate);
+			expect(settled).not.toHaveBeenCalled();
+			child.emit("close", 0);
+		}
 		await verification;
-		expect(settled).toHaveBeenCalledExactlyOnceWith(failure);
+		expect(settled).toHaveBeenCalledExactlyOnceWith(
+			failureKind === "CLI version" ? new Error("Bundled CLI version does not match its manifest.") : failure,
+		);
 	});
 
 	it.each([

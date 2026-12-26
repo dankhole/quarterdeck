@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { FuseV1Options, FuseVersion } from "@electron/fuses";
 import { FusesPlugin } from "@electron-forge/plugin-fuses";
@@ -26,7 +26,7 @@ const arch = resolveTargetArch(process.env.QUARTERDECK_DESKTOP_ARCH);
 const windows = process.platform === "win32";
 const runtimePath = stagedRuntimePath(arch);
 let finishForgePackage;
-let localWindowsAdmission;
+let localWindowsPreparation;
 
 // Public ad-hoc builds need no Apple credentials. Developer ID builds retain
 // the protected temporary keychain/notarization lane; local candidates are
@@ -34,6 +34,7 @@ let localWindowsAdmission;
 const releaseSettings = releaseBuildSettings(process.env, desktopPackage.version);
 const deferWindowsRuntime =
 	windows && releaseSettings.distributionMode === "local" && process.env.QUARTERDECK_DESKTOP_LOCAL_PACKAGE === "1";
+const scratch = deferWindowsRuntime && process.env.QUARTERDECK_DESKTOP_PACKAGE_SCRATCH;
 const signing = releaseSettings.signedDistribution;
 const notarizing = process.env.QUARTERDECK_DESKTOP_NOTARIZE === "1";
 if (notarizing && !signing) throw new Error("Notarization requires explicit desktop signing.");
@@ -165,31 +166,35 @@ export default {
 				const compiled = startPackagingTimer("Compile Windows native admission alongside Forge");
 				// Start independent work now, but consume the result only after Forge
 				// has edited, renamed and fused the Electron host. Failures still abort.
-				localWindowsAdmission = compileWindowsPackagingAdmission().then(
-					(path) => {
+				localWindowsPreparation = Promise.allSettled([
+					compileWindowsPackagingAdmission().then((path) => {
 						compiled();
-						return { path };
-					},
-					(error) => ({ error }),
-				);
+						return path;
+					}),
+					scratch ? copyRuntimeResource(runtimePath, join(scratch, "app")) : undefined,
+				]);
 			}
 		},
 		postPackage: async (_config, result) => {
 			finishForgePackage?.();
-			const admission = await localWindowsAdmission;
-			if (admission && "error" in admission) throw admission.error;
+			const preparation = await localWindowsPreparation;
+			for (const job of preparation ?? []) if (job.status === "rejected") throw job.reason;
+			let pendingRuntime = scratch && join(scratch, "runtime");
 			for (const outputPath of result.outputPaths) {
-				// The Windows runtime is outside ASAR and the local shell is unsigned.
-				// Copy it only after Forge moves the shell out of its temporary directory,
-				// avoiding a second copy (and delete) across volumes. Verification and
-				// native admission below still see exactly the same complete candidate.
-				if (deferWindowsRuntime) await copyRuntimeResource(runtimePath, join(outputPath, "resources", "app"));
+				// Attach the independent copy only after Forge moves its unsigned shell.
+				// Never share mutable files with the staged dependency cache.
+				if (pendingRuntime) {
+					await rename(pendingRuntime, join(outputPath, "resources", "runtime"));
+					pendingRuntime = undefined;
+				} else if (deferWindowsRuntime) {
+					await copyRuntimeResource(runtimePath, join(outputPath, "resources", "app"));
+				}
 				// Windows version resources must be edited on Electron's real PE
 				// before it is renamed and the OS-only admission entrypoint is installed.
 				const admissionReady = startPackagingTimer(
 					windows ? "Install Windows native admission" : "Finalize macOS signature",
 				);
-				if (windows) await installWindowsNativeAdmission(outputPath, admission?.path);
+				if (windows) await installWindowsNativeAdmission(outputPath, preparation?.[0].value);
 				if (!windows)
 					finalizeLocalAppSignature(
 						join(outputPath, "Quarterdeck.app"),

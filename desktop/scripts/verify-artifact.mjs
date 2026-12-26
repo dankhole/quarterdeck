@@ -182,7 +182,7 @@ terminal.onExit(({exitCode}) => {
 });
 `;
 
-function runPtyProbeAsync(command, args, { cwd, env, timeout, stdio }) {
+function runProbeAsync(command, args, { cwd, env, timeout, stdio }) {
 	return new Promise((resolveProbe, reject) => {
 		const child = spawn(command, args, {
 			cwd,
@@ -201,7 +201,7 @@ function runPtyProbeAsync(command, args, { cwd, env, timeout, stdio }) {
 				if (failure) return;
 				bytes += chunk.length;
 				if (bytes > 1024 * 1024) {
-					failure = new Error(`${command} exceeded the PTY probe output limit.`);
+					failure = new Error(`${command} exceeded the verification probe output limit.`);
 					child.kill();
 				} else if (stream === child.stdout) stdout.push(chunk);
 			});
@@ -278,15 +278,22 @@ export async function verifyRuntime(runtimePath, { parallelWindowsPtyProbes = fa
 	const runtimePackage = JSON.parse(await readFile(join(runtimePath, "package.json"), "utf8"));
 	if (runtimePackage.version !== manifest.version)
 		throw new Error("Runtime package version differs from the bundle manifest.");
-	const version = run(nodeBin, [join(runtimePath, "dist", "cli.js"), "--version"], options).stdout.trim();
-	if (version !== manifest.version) throw new Error("Bundled CLI version does not match its manifest.");
+	const parallel = windows && parallelWindowsPtyProbes && distributionModeFor(manifest) === "local";
+	async function verifyCli() {
+		const finish = startPackagingTimer("Verify bundled CLI version");
+		const args = [join(runtimePath, "dist", "cli.js"), "--version"];
+		const result = await (parallel ? runProbeAsync : run)(nodeBin, args, options);
+		if (result.stdout.trim() !== manifest.version)
+			throw new Error("Bundled CLI version does not match its manifest.");
+		finish();
+	}
+	if (!parallel) await verifyCli();
 	if ((await readPairedBuildIdentity(join(runtimePath, "dist"))) !== manifest.buildId)
 		throw new Error("Bundled runtime and browser build identities differ.");
 	const build = await readBuildManifest(join(runtimePath, "dist"));
 	for (const key of ["version", "buildId", "sourceSha", "sourceDirty"]) {
 		if (build[key] !== manifest[key]) throw new Error(`Bundled root build provenance differs: ${key}.`);
 	}
-	const parallel = windows && parallelWindowsPtyProbes && distributionModeFor(manifest) === "local";
 	const windowsOptions = { ...options, stdio: ["ignore", "pipe", "inherit"] };
 	const probes = [
 		[
@@ -316,14 +323,14 @@ export async function verifyRuntime(runtimePath, { parallelWindowsPtyProbes = fa
 		);
 	async function verifyProbe([label, script, probeOptions, token, message]) {
 		const finish = startPackagingTimer(label);
-		const result = await (parallel ? runPtyProbeAsync : run)(nodeBin, ["-e", script], probeOptions);
+		const result = await (parallel ? runProbeAsync : run)(nodeBin, ["-e", script], probeOptions);
 		if (result.stdout.trim() !== token) throw new Error(message);
 		finish();
 	}
 	if (parallel) {
-		// Each synthetic child owns a separate PTY. Keep CLI/provenance I/O out
-		// of this batch and never return while a sibling probe is still running.
-		const outcomes = await Promise.allSettled(probes.map(verifyProbe));
+		// The CLI and synthetic PTYs only read the verified local candidate.
+		// Wait for every child to close, even on version mismatch or probe failure.
+		const outcomes = await Promise.allSettled([verifyCli(), ...probes.map(verifyProbe)]);
 		const failed = outcomes.find((outcome) => outcome.status === "rejected");
 		if (failed) throw failed.reason;
 	} else {
