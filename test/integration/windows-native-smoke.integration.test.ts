@@ -19,6 +19,8 @@ import { describe, expect, it } from "vitest";
 import type { RawData } from "ws";
 import { WebSocket } from "ws";
 
+import { projectDesktopFakeReadiness } from "../../scripts/agent-lab/desktop-fake-readiness";
+import { readDesktopTaskSession } from "../../scripts/agent-lab/desktop-session-evidence";
 import type {
 	RuntimeConfigResponse,
 	RuntimeFileContentResponse,
@@ -942,6 +944,19 @@ describe.runIf(process.platform === "win32")("native Windows smoke", { concurren
 				join(managedProcessesPath, ownershipRecordNames[0] ?? "missing-ownership-record"),
 			]);
 
+			// The PowerShell marker precedes Node startup. Do not submit the first line
+			// until the current fake agent has reported its own SessionStart hook.
+			const launch = startTaskResponse.payload.summary?.sessionInstanceId;
+			expect(launch).toBeTruthy();
+			await waitUntil(
+				async () => {
+					// Browser projections intentionally omit hook ordering evidence.
+					const session = await readDesktopTaskSession(customStateHome, taskId);
+					return !!session && projectDesktopFakeReadiness(session, taskId)?.sessionInstanceId === launch;
+				},
+				"native Codex startup hook",
+				30_000,
+			);
 			const taskInputResponse = await requestJson<RuntimeTaskSessionInputResponse>({
 				baseUrl,
 				headers: server.browserHeaders,
@@ -968,6 +983,7 @@ describe.runIf(process.platform === "win32")("native Windows smoke", { concurren
 					const session = state.payload.sessions[taskId];
 					return (
 						session?.state === "running" &&
+						session.sessionInstanceId === launch &&
 						session.nativeWorkEvidence != null &&
 						state.payload.board.columns.some(
 							(column) => column.id === "in_progress" && column.cards.some((card) => card.id === taskId),

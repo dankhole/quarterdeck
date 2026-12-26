@@ -330,6 +330,19 @@ describe("desktop shutdown evidence preservation", () => {
 		expect(JSON.stringify(proof)).not.toContain(TOKEN);
 	});
 
+	it.skipIf(process.platform !== "win32")("captures journals under a case-folded Windows state home", async () => {
+		const entry = await instance(MAIN_ID, main.pid, "desktop", []);
+		fixture.config.stateHome = fixture.config.stateHome.toLowerCase();
+		await fs.writeFile(
+			join(entry.directory, "runtime.json"),
+			JSON.stringify({ ...entry.descriptor, journalDirectory: entry.journal.toLowerCase() }),
+		);
+		const proof = await captureDesktopShutdownEvidence(fixture, options);
+		expect(proof.issues).not.toContain("outside_fixture");
+		expect(proof.processEvidence?.phase).toBe("stopping");
+		expect(proof.instances).toMatchObject([{ pid: main.pid }]);
+	});
+
 	it("does not follow fixture paths or descriptor journals outside the isolated state", async () => {
 		const value = await instance(MAIN_ID, main.pid, "desktop", []);
 		await fs.writeFile(
@@ -341,13 +354,23 @@ describe("desktop shutdown evidence preservation", () => {
 		expect(proof.issues).toContain("outside_fixture");
 	});
 
-	it("rejects symbolic-link record files rather than copying the target", async () => {
+	it("rejects redirected journal records rather than copying the target", async () => {
 		const value = await instance(MAIN_ID, main.pid, "desktop", []);
 		const path = join(value.journal, "records-000001.jsonl");
 		await fs.unlink(path);
 		const target = join(root, "private-content");
 		await fs.writeFile(target, TOKEN);
-		await fs.symlink(target, path);
+		try {
+			await fs.symlink(target, path);
+		} catch (error) {
+			// Non-elevated Windows without Developer Mode can still test an actual directory redirect.
+			if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+			const external = join(root, "external-journal");
+			await fs.mkdir(external);
+			await fs.rename(target, join(external, "records-000001.jsonl"));
+			await fs.rmdir(value.journal);
+			await fs.symlink(external, value.journal, "junction");
+		}
 		const proof = await captureDesktopShutdownEvidence(fixture, options);
 		expect(proof.instances[0]?.records).toEqual([]);
 		expect(proof.issues).toContain("outside_fixture");
