@@ -168,7 +168,10 @@ export const BoardCard = memo(function BoardCard({
 	const cardMeta = (classic ? Boolean(changeCounts || branchLabel) : metaTitle) && (
 		<span
 			id={metaDescriptionId}
-			className="kb-board-card-meta kb-card-meta min-w-0 flex-1 font-mono text-xs tabular-nums"
+			className={cn(
+				"kb-board-card-meta kb-card-meta min-w-0 flex-1 text-xs tabular-nums",
+				classic ? "font-mono" : "font-normal",
+			)}
 			title={metaTitle}
 		>
 			{changes && (
@@ -388,8 +391,10 @@ export const BoardCard = memo(function BoardCard({
 						{titleEditor || (
 							<p
 								className={cn(
-									"kb-task-card-title m-0 min-w-0 flex-1 text-sm text-text-primary",
-									classic ? "truncate font-semibold" : "line-clamp-2 wrap-anywhere leading-[1.35] font-medium",
+									"kb-task-card-title m-0 min-w-0 flex-1 text-text-primary",
+									classic
+										? "truncate text-sm font-semibold"
+										: "line-clamp-2 wrap-anywhere text-[15px] leading-[1.35] font-[350]",
 								)}
 								title={displayTitle}
 							>
@@ -436,7 +441,10 @@ export const BoardCard = memo(function BoardCard({
 			) : boardTrashRow ? (
 				<>
 					<div
-						className="kb-task-card-title text-sm font-medium wrap-anywhere text-text-primary"
+						className={cn(
+							"kb-task-card-title wrap-anywhere text-text-primary",
+							classic ? "text-sm font-medium" : "text-[15px] font-[350]",
+						)}
 						data-board-card-header
 					>
 						{displayTitle}
@@ -448,7 +456,10 @@ export const BoardCard = memo(function BoardCard({
 						data-task-card-meta={agent ? "true" : undefined}
 					>
 						{agent && (
-							<span className="kb-card-meta shrink-0 font-mono text-xs" title={agent.tooltip}>
+							<span
+								className={cn("kb-card-meta shrink-0 text-xs", classic ? "font-mono" : "font-normal")}
+								title={agent.tooltip}
+							>
 								{agent.label}
 							</span>
 						)}
@@ -494,7 +505,7 @@ export const BoardCard = memo(function BoardCard({
 								classic
 									? cardMeta
 									: (changeCounts || branchLabel) && (
-											<span className="kb-card-meta flex min-w-0 flex-1 items-center gap-2 font-mono">
+											<span className="kb-card-meta flex min-w-0 flex-1 items-center gap-2">
 												{branchLabel && (
 													<span
 														className="flex min-w-0 flex-1 items-center gap-1"

@@ -26,25 +26,38 @@ export const mobileInboxStylesCss = `
 #conversation-list .conversation-section-count {
   color:var(--phone-muted); font-size:12px; font-variant-numeric:tabular-nums;
 }
-.conversation-row { --phone-task-icon-size:14px; width:100% }
+.conversation-row {
+  --phone-task-icon-size:10.5px; --phone-task-icon-gap:3.5px;
+  --phone-task-icon-edge:5px; --phone-task-icon-edge-bordered:calc(var(--phone-task-icon-edge) - 1px);
+  --phone-task-cap-height:calc(var(--phone-task-icon-size) + 2 * var(--phone-task-icon-edge));
+  --phone-task-cap-width:var(--phone-task-cap-height);
+  width:100%;
+}
+/* Reserve only the title's lane; metadata uses the full card width. */
+.conversation-row:has(.phone-task-uncommitted) {
+  --phone-task-cap-width:calc(var(--phone-task-cap-height) + var(--phone-task-icon-size) + var(--phone-task-icon-gap));
+}
+.conversation-row:has(.phone-task-title-icons:not(:empty)) .phone-task-title {
+  padding-inline-end:calc(var(--phone-task-cap-width) - var(--phone-task-padding-inline) + 6px);
+}
 .phone-task-title-row { display:block }
-.phone-task-meta .phone-project-badge { flex:0 1 auto; max-width:22ch; color:inherit }
+.phone-task-meta .phone-project-badge { flex:0 1 auto; color:inherit }
 .phone-task-meta .phone-project-badge svg { color:inherit }
-.phone-task-meta:has(.phone-task-workspace) .phone-project-badge { max-width:min(22ch,calc(100% - 6px - 46px)) }
 /* Inset the cap one pixel inside the clipped frame. Clip its own top-right
    corner and draw the diagonal border in the background gradient, too. */
 .phone-task-title-icons {
   position:absolute; right:0; top:0;
-  display:flex; flex-direction:row; align-items:center; justify-content:center; gap:3px;
-  box-sizing:border-box; min-width:var(--phone-task-cap-width); height:30px; padding:4px 5px;
-  border:solid var(--phone-task-edge); border-width:0 0 1px 1px; border-radius:0 0 0 10px;
+  display:flex; flex-direction:row; align-items:center; justify-content:center; gap:var(--phone-task-icon-gap);
+  min-width:var(--phone-task-cap-width); height:var(--phone-task-cap-height);
+  padding:var(--phone-task-icon-edge) var(--phone-task-icon-edge) var(--phone-task-icon-edge-bordered) var(--phone-task-icon-edge-bordered);
+  border:solid var(--phone-task-edge); border-width:0 0 1px 1px; border-radius:0 0 0 7.5px;
   --phone-cap-cut:calc(var(--phone-task-cut) - 2px);
   clip-path:polygon(0 0,calc(100% - var(--phone-cap-cut)) 0,100% var(--phone-cap-cut),100% 100%,0 100%);
   background:linear-gradient(225deg,var(--phone-task-edge) calc(var(--phone-task-cut-line) - 1.414px),transparent 0),
     color-mix(in srgb,var(--phone-canvas) 82%,var(--phone-task-surface)); line-height:1;
 }
 .phone-task-title-icons:empty { display:none }
-.phone-task-title-icons svg { display:block }
+.phone-task-title-icons svg { display:block; width:var(--phone-task-icon-size); height:var(--phone-task-icon-size) }
 .phone-task-uncommitted { color:color-mix(in srgb, #f85149 34%, var(--phone-text)) }
 /* Match the default desktop TaskStatusIcon colors without changing thread or action tones. */
 .phone-task-status { color:#8b949e }

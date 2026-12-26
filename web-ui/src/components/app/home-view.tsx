@@ -34,6 +34,7 @@ interface HomeViewProps {
 	inlineTaskEditor: ReactNode | undefined;
 	handleOpenEditTask: (task: BoardCard, options?: { preserveDetailSelection?: boolean }) => void;
 	homeGitSummary: RuntimeGitSyncSummary | null;
+	activityBoard: ReactNode;
 	workSurface?: ReactNode;
 	workTaskLinks?: WorkTaskLinksResponse["links"] | null;
 }
@@ -47,6 +48,7 @@ export function HomeView({
 	inlineTaskEditor,
 	handleOpenEditTask,
 	homeGitSummary,
+	activityBoard,
 	workSurface,
 	workTaskLinks = null,
 }: HomeViewProps): ReactElement {
@@ -73,6 +75,7 @@ export function HomeView({
 	}, [git.homeFileBrowserData.searchScope, navigation.setActiveFileSearchScope]);
 
 	const isWorkView = !!workSurface && navigation.mainView === "work";
+	const isActivityBoard = navigation.mainView === "board" && navigation.sidebar === "all_tasks";
 
 	return (
 		<div className="flex flex-col flex-1 min-w-0 overflow-hidden">
@@ -83,7 +86,7 @@ export function HomeView({
 			<div className="flex flex-1 flex-col min-h-0 min-w-0 overflow-hidden">
 				{isWorkView ? (
 					workSurface
-				) : shouldShowProjectLoadingState && !isProjectUnavailable ? (
+				) : shouldShowProjectLoadingState && !isProjectUnavailable && !isActivityBoard ? (
 					<div className="flex flex-1 min-h-0 items-center justify-center bg-surface-0">
 						<Spinner size={30} />
 					</div>
@@ -145,7 +148,9 @@ export function HomeView({
 							</section>
 						) : null}
 						<div className="flex flex-1 min-h-0 min-w-0">
-							{!isProjectUnavailable && navigation.mainView === "git" ? (
+							{isActivityBoard ? (
+								activityBoard
+							) : !isProjectUnavailable && navigation.mainView === "git" ? (
 								<GitView
 									groupBranchesByFolder={projectRuntime.runtimeProjectConfig?.groupBranchesByFolder ?? false}
 									codeNavigationConfig={projectRuntime.runtimeProjectConfig}

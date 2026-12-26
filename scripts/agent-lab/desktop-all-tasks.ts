@@ -9,6 +9,13 @@ import { createEmptyBoard, ensureProjectEntry } from "../../src/state/project-st
 import { LIFECYCLE_OPERATIONS_FILENAME } from "../../src/state/project-state-utils";
 import { DesktopLabDriver, withDesktopDeadline } from "./desktop-driver";
 import { type DesktopLabFixture, prepareDesktopLabFixture } from "./desktop-fixture";
+import {
+	captureDesktopCssScreenshot,
+	mainWindowViewports,
+	readDesktopCssViewport,
+	withDesktopCssViewport,
+} from "./desktop-main-window-viewports";
+import { captureProductPage } from "./desktop-product-coverage";
 import { openDesktopPrimaryProject } from "./desktop-renderer-recovery";
 import { readDesktopTaskSession } from "./desktop-session-evidence";
 import { desktopSettingsButton, withDesktopOnboardingDismissal } from "./desktop-settings";
@@ -40,6 +47,7 @@ export function createDesktopAllTasksBoard(createdAt: number) {
 		baseRef: "main",
 		agentId: "codex",
 		useWorktree: false,
+		pinned: true,
 		createdAt,
 		updatedAt: createdAt,
 	});
@@ -98,32 +106,131 @@ async function selectProject(page: Page, projectId: string): Promise<void> {
 async function exerciseAllTasks(page: Page, driver: DesktopLabDriver, primaryId: string, secondaryId: string) {
 	const rail = page.getByRole("navigation", { name: "Views", exact: true });
 	const panel = page.getByRole("region", { name: "Activity", exact: true });
+	const taskBoard = page.getByRole("region", { name: "Task board", exact: true });
+	const activityBoard = page.getByRole("region", { name: "Activity board", exact: true });
 	const allTasks = rail.getByRole("button", { name: "Activity", exact: true });
 	const terminal = page.getByRole("region", { name: "Task terminal", exact: true });
 	const input = agentTerminalInput(page);
 	const rowKey = JSON.stringify([secondaryId, TASK_ID]);
-	const row = panel.locator(`[data-all-tasks-key=${JSON.stringify(rowKey)}]`);
+	const rowSelector = `[data-all-tasks-key=${JSON.stringify(rowKey)}]`;
+	const row = panel.locator(rowSelector);
 	const card = row.getByRole("button", { name: new RegExp(TASK_TITLE) });
 	// Click the title area; focus and hover reveal separate actions over the footer.
 	const openCard = () => card.click({ position: { x: 8, y: 8 } });
 	const badge = (color: "orange" | "blue") => allTasks.locator(`.bg-status-${color}`);
 
 	await selectProject(page, secondaryId);
-	await page.locator(`section.kb-board [data-task-id="${TASK_ID}"]`).press("Enter");
+	await taskBoard.locator(`[data-task-id="${TASK_ID}"]`).press("Enter");
 	await terminal.getByRole("button", { name: "Start task", exact: true }).click();
 	await badge("orange").waitFor();
 
 	await selectProject(page, primaryId);
-	await page.locator("section.kb-board").waitFor();
-	await page.locator(`section.kb-board [data-task-id="${TASK_ID}"]`).waitFor({ state: "detached" });
+	await taskBoard.waitFor();
+	await taskBoard.locator(`[data-task-id="${TASK_ID}"]`).waitFor({ state: "detached" });
 	await badge("orange").waitFor();
 	assert.equal(selectedProjectId(new URL(page.url())), primaryId);
 	await allTasks.click();
+	await rail.getByRole("button", { name: "Board", exact: true, pressed: true }).waitFor();
+	await taskBoard.waitFor({ state: "hidden" });
 	await row.locator('[data-attention="needs_input"]').waitFor();
+	const boardRow = activityBoard.locator(rowSelector);
+	await boardRow.locator('[data-attention="needs_input"]').waitFor();
+	const boardCard = boardRow.getByRole("button", { name: new RegExp(TASK_TITLE) });
+	await boardCard.waitFor();
+	assert.equal(selectedProjectId(new URL(page.url())), primaryId);
+
+	const title = card.locator(".kb-task-card-title");
+	await title.waitFor();
+	const capLocator = row.locator(".kb-task-card-status-stack:visible");
+	await capLocator.waitFor();
+	const cap = await capLocator.boundingBox();
+	const pin = await capLocator.locator('[data-task-card-indicator="pin"] svg').boundingBox();
+	const status = await capLocator.locator('[data-task-card-indicator="status"] svg').boundingBox();
+	assert(cap && pin && status, "Expected a visible cap, pin, and status glyph.");
+	assert.deepEqual([cap.width, cap.height], [34.5, 20.5]);
+	for (const glyph of [pin, status]) {
+		assert.deepEqual([glyph.width, glyph.height], [10.5, 10.5]);
+		assert.equal(glyph.y - cap.y, 5);
+	}
+	assert.deepEqual(
+		[pin.x - cap.x, status.x - (pin.x + pin.width), cap.x + cap.width - (status.x + status.width)],
+		[5, 3.5, 5],
+	);
+	const titleFont = await title.evaluate((node) => {
+		const style = node.ownerDocument.defaultView?.getComputedStyle(node);
+		return [style?.fontFamily, style?.fontSize, style?.fontWeight];
+	});
+	assert.deepEqual(titleFont.slice(1), ["15px", "350"]);
+	assert.doesNotMatch(titleFont[0] ?? "", /monospace/);
+	const metadataFonts = await boardRow
+		.locator(".kb-compact-task-trigger > .kb-meta-text :is(.kb-card-meta, .kb-card-shared):visible")
+		.evaluateAll((nodes) =>
+			nodes.map((node) => {
+				const style = node.ownerDocument.defaultView?.getComputedStyle(node);
+				return [style?.fontFamily, style?.fontSize, style?.fontWeight];
+			}),
+		);
+	assert.equal(metadataFonts.length, 3);
+	for (const font of metadataFonts) assert.deepEqual(font, [titleFont[0], "12px", "400"]);
+	const restingTitle = await title.boundingBox();
+	assert(restingTitle, "Activity card title must be visible before hover.");
+	await title.hover();
+	assert.deepEqual(await title.boundingBox(), restingTitle, "The Activity card title moved or resized on hover.");
+
+	const artifactDir = driver.fixture.manifest.artifactDir;
+	if (process.platform === "win32") {
+		// Playwright screenshots wait for a paint from hidden Windows renderers. Capture the owned window instead.
+		const original = await page.evaluate<{ width: number; height: number }>(
+			"({ width: outerWidth, height: outerHeight })",
+		);
+		try {
+			for (const [preset, target] of Object.entries(mainWindowViewports)) {
+				await driver.resizeOwnedWindow(target.width, target.height);
+				await page.waitForFunction(
+					({ width, height }) =>
+						Math.abs(Number(Reflect.get(globalThis, "innerWidth")) - width) <= 32 &&
+						Math.abs(Number(Reflect.get(globalThis, "innerHeight")) - height) <= 32,
+					target,
+					{ timeout: 5_000 },
+				);
+				const { width, height } = await readDesktopCssViewport(page);
+				await page.mouse.move(width - 48, height - 48);
+				await captureProductPage(page, driver, join(artifactDir, `activity-board-${width}.png`));
+				if (preset === "ideal") {
+					await title.hover();
+					const tray = await row.locator(".kb-compact-task-tray").elementHandle();
+					await page.waitForFunction(
+						(node) => node.ownerDocument.defaultView?.getComputedStyle(node).opacity === "1",
+						tray,
+						{ timeout: 5_000 },
+					);
+					await captureProductPage(page, driver, join(artifactDir, `activity-board-${width}-hover.png`));
+				}
+			}
+		} finally {
+			await driver.resizeOwnedWindow(original.width, original.height);
+		}
+	} else {
+		await withDesktopCssViewport(page, async (setViewport) => {
+			for (const viewport of Object.values(mainWindowViewports)) {
+				await setViewport(viewport);
+				await page.mouse.move(viewport.width - 48, viewport.height - 48);
+				await captureDesktopCssScreenshot(
+					page,
+					join(artifactDir, `activity-board-${viewport.width}.png`),
+					viewport,
+				);
+				if (viewport === mainWindowViewports.ideal) {
+					await title.hover();
+					await captureDesktopCssScreenshot(page, join(artifactDir, "activity-board-1920-hover.png"), viewport);
+				}
+			}
+		});
+	}
+
 	const originalPanel = await panel.elementHandle();
-	await card.focus();
 	const boardMounts = await page.evaluateHandle(() => {
-		const selector = "section.kb-board";
+		const selector = '.kb-board, [aria-label="Activity board"]';
 		let count = 0;
 		type AddedNode = { matches?: (selector: string) => boolean; querySelector?: (selector: string) => unknown };
 		const renderer = globalThis as unknown as {
@@ -153,7 +260,7 @@ async function exerciseAllTasks(page: Page, driver: DesktopLabDriver, primaryId:
 	let firstOpenElapsedMs: number;
 	try {
 		const started = performance.now();
-		await openCard();
+		await boardCard.click({ position: { x: 8, y: 8 } });
 		await page.waitForURL(
 			(url) => selectedProjectId(url) === secondaryId && url.searchParams.get("task") === TASK_ID,
 		);
@@ -203,7 +310,8 @@ async function exerciseAllTasks(page: Page, driver: DesktopLabDriver, primaryId:
 	assert.equal(await allTasks.getAttribute("aria-describedby"), null, "No review should remain unread.");
 	await rail.getByRole("button", { name: "Board", exact: true }).click();
 	await rail.getByRole("button", { name: "Projects", exact: true, pressed: true }).waitFor();
-	await page.locator("section.kb-board").waitFor();
+	await taskBoard.waitFor();
+	await activityBoard.waitFor({ state: "hidden" });
 	await allTasks.click();
 	await openCard();
 	await input.waitFor();

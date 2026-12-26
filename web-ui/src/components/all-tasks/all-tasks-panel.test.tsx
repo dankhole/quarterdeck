@@ -203,6 +203,31 @@ describe("AllTasksPanel", () => {
 		vi.clearAllMocks();
 	});
 
+	it("renders the same ordered cross-project entries in the Activity board grid", () => {
+		act(() =>
+			root.render(
+				<AllTasksProvider>
+					<AllTasksPanel onOpenEntry={onOpenEntry} />
+					<AllTasksPanel presentation="board" onOpenEntry={onOpenEntry} />
+				</AllTasksProvider>,
+			),
+		);
+		const panel = container.querySelector<HTMLElement>('section[aria-label="Activity"]')!;
+		const board = container.querySelector<HTMLElement>('section[aria-label="Activity board"]')!;
+		const rows = (region: HTMLElement, column: string) =>
+			Array.from(region.querySelectorAll(`ul[aria-label="${column} tasks"] [data-all-tasks-key]`), (row) =>
+				row.getAttribute("data-all-tasks-key"),
+			);
+		expect(board.querySelectorAll(".kb-board-grid")).toHaveLength(2);
+		expect(rows(board, "In progress")).toEqual(rows(panel, "In progress"));
+		expect(rows(board, "Review")).toEqual(rows(panel, "Review"));
+		expect(board.textContent).not.toMatch(/Create task|Private prompt excerpt/);
+		act(() => findButton(board, "Answer question").click());
+		expect(onOpenEntry).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ projectId: otherProjectId, taskId: card.id, taskCreatedAt: card.createdAt }),
+		);
+	});
+
 	it.for([true, false])(
 		"shows Starting… visibly without any task actions (Classic=%s)",
 		(classic, { onTestFinished }) => {

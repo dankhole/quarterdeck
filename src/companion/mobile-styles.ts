@@ -98,7 +98,6 @@ dialog h2[autofocus] { outline:none }
   --phone-task-tint:initial;
   --phone-task-padding-block:10px; --phone-task-padding-inline:12px;
   --phone-task-cut:10px; --phone-task-cut-line:calc(var(--phone-task-cut) * .7071 + 1px);
-  --phone-task-cap-width:30px;
   --phone-task-edge:color-mix(in srgb,var(--phone-task-tint,var(--phone-line)) 28%,var(--phone-line));
   --phone-task-face:linear-gradient(112deg,
     color-mix(in srgb,var(--phone-task-tint,var(--phone-task-surface)) 19%,var(--phone-task-surface)),
@@ -107,22 +106,28 @@ dialog h2[autofocus] { outline:none }
   padding:var(--phone-task-padding-block) var(--phone-task-padding-inline);
   border:1px solid transparent; border-radius:4px;
   background:transparent; color:var(--phone-text); text-align:left;
+  /* Match the desktop task card's --font-sans, including native fallbacks. */
+  font-family:"Geist","Inter",-apple-system,BlinkMacSystemFont,system-ui,sans-serif; font-weight:400;
 }
 .phone-task-content { display:block; flex:1; min-width:0 }
-.phone-task-title { display:block; min-width:0; overflow-wrap:anywhere; font-size:15px; font-weight:400; line-height:1.4; letter-spacing:-.015em }
+.phone-task-title { display:block; min-width:0; overflow-wrap:anywhere; font-size:15px; font-weight:350; line-height:18px }
 /* Keep list cards uniform without reserving space for absent title lines or metadata. */
 .phone-task-card--list { height:87px }
 .phone-task-card--list .phone-task-content {
-  display:grid; grid-template-columns:minmax(0,1fr); row-gap:4px; font-size:15px;
+  display:grid; grid-template-columns:minmax(0,1fr); row-gap:4px;
 }
 .phone-task-card--list .phone-task-title {
-  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; font-weight:400;
+  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden;
+}
+.phone-task-card :is(.phone-task-meta, .phone-task-workspace, .phone-project-badge--compact) {
+  font-size:12px; font-weight:400;
 }
 .phone-task-meta { display:flex; flex-wrap:nowrap; align-items:center; gap:6px; min-width:0; overflow:hidden; white-space:nowrap; color:#b9c4cf }
 .phone-task-meta .phone-task-workspace { flex:1 1 0; color:inherit }
-.phone-task-meta:has(.phone-project-badge) .phone-task-workspace { justify-content:flex-end; margin-inline-start:auto }
-.phone-task-meta .phone-task-workspace .phone-task-branch { flex:0 1 auto }
-.phone-task-meta:not(:has(.phone-project-badge)) .phone-task-shared { margin-inline-start:auto }
+/* In Activity, size the project and Shared first. Only the branch takes the remaining space. */
+.phone-task-meta:has(.phone-project-badge) .phone-task-workspace { display:contents }
+.phone-task-meta:has(.phone-project-badge) .phone-task-branch { flex:1 1 0; min-width:4em; justify-content:flex-end }
+.phone-task-meta .phone-task-shared { margin-inline-start:auto }
 .phone-task-meta:empty { display:none }
 .phone-task-content > .phone-task-workspace { margin-top:3px }
 .phone-task-workspace {
@@ -132,8 +137,8 @@ dialog h2[autofocus] { outline:none }
 .phone-task-workspace:empty { display:none }
 .phone-task-branch { display:flex; align-items:center; gap:4px; min-width:0 }
 .phone-task-branch svg, .phone-task-shared { flex:none }
-.phone-task-branch-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:monospace }
-.phone-task-shared { padding:0 4px; border:1px solid color-mix(in srgb,currentColor 20%,transparent); border-radius:3px; line-height:1.2; white-space:nowrap }
+.phone-task-branch-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.phone-task-shared { padding:0 4px; border:1px solid color-mix(in srgb,currentColor 20%,transparent); border-radius:3px; line-height:16px; white-space:nowrap }
 .phone-task-mark {
   flex:none; display:grid; place-items:center; width:26px; height:26px;
   color:var(--phone-muted); font-size:18px; line-height:1;
@@ -147,12 +152,6 @@ dialog h2[autofocus] { outline:none }
     linear-gradient(225deg,var(--phone-task-edge) var(--phone-task-cut-line),transparent 0),
     var(--phone-task-face);
   box-shadow:inset 0 0 0 1px var(--phone-task-edge);
-}
-/* Only the title can reach the top cap; metadata uses the full card width.
-   Reserve the actual horizontal icon span, not a fixed two-icon tray. */
-.conversation-row:has(.phone-task-uncommitted) { --phone-task-cap-width:49px }
-.conversation-row:has(.phone-task-title-icons:not(:empty)) .phone-task-title {
-  padding-inline-end:calc(var(--phone-task-cap-width) - var(--phone-task-padding-inline) + 6px);
 }
 @media (forced-colors:active) {
   .phone-task-card { border-color:CanvasText }

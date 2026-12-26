@@ -208,6 +208,7 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 		work.state !== null &&
 			!navigation.isTaskDestinationPending &&
 			navigation.mainView === "board" &&
+			navigation.sidebar !== "all_tasks" &&
 			selectedCard === null &&
 			projectSync.isDocumentVisible &&
 			!projectNavigation.isProjectSwitching &&
@@ -720,6 +721,13 @@ function AppContent({ searchOverlayResetRef, taskNavigation }: AppContentProps):
 							inlineTaskEditor={inlineTaskEditor}
 							handleOpenEditTask={handleOpenEditTask}
 							homeGitSummary={homeGitSummary}
+							activityBoard={
+								<AllTasksPanel
+									presentation="board"
+									onOpenEntry={handleOpenAllTasksEntry}
+									onRestartEntry={handleRestartAllTasksEntry}
+								/>
+							}
 							workTaskLinks={workTaskLinks.links}
 							workSurface={
 								work.state && navigation.mainView === "work" ? (

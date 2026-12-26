@@ -11,6 +11,12 @@
 	border-color: transparent;
 	--sidebar-cut: 10px;
 	--sidebar-cut-line: calc(var(--sidebar-cut) * 0.7071 + 1px);
+	--sidebar-signal-slot: 12px;
+	/* The 12px slot adds 0.75px on each side of a 10.5px glyph. */
+	--sidebar-signal-gap: 2px;
+	--sidebar-signal-edge: 4.25px;
+	--sidebar-signal-edge-bordered: calc(var(--sidebar-signal-edge) - 1px);
+	--sidebar-signal-frame: calc(2 * var(--sidebar-signal-edge));
 }
 
 :root:not([data-ui-style="classic"]) [data-sidebar-card-style]::after {
@@ -56,19 +62,25 @@
 }
 
 /* Activity owns the finish on the body itself; Tasks owns it on the outer shell. */
-[data-sidebar-signal-count="1"] { --sidebar-icons: 16px; }
-[data-sidebar-signal-count="2"] { --sidebar-icons: 35px; }
-[data-sidebar-signal-count="3"] { --sidebar-icons: 54px; }
+[data-sidebar-signal-count="1"] { --sidebar-signal-count: 1; }
+[data-sidebar-signal-count="2"] { --sidebar-signal-count: 2; }
+[data-sidebar-signal-count="3"] { --sidebar-signal-count: 3; }
 
-/* Include the carrier padding and a 5px gap, less the trigger's 10px inset. */
-[data-sidebar-card-style="corner-cap"] { --sidebar-inset: 9px; }
-[data-sidebar-card-style="inset-pair"] { --sidebar-inset: 12px; }
-[data-sidebar-card-style="vertical-shelf"] { --sidebar-reserve: 22px; }
-[data-sidebar-card-style="horizontal-shelf"] { --sidebar-title-above-shelf: 0px; }
+/* Add the carrier's padding, border and right offset, then allow 5px between
+   the text and carrier (the trigger already has a 10px inset). */
+[data-sidebar-card-style="inset-pair"] { --sidebar-carrier-offset: 7px; }
+[data-sidebar-card-style="vertical-shelf"] {
+	--sidebar-reserve: calc(var(--sidebar-signal-slot) + var(--sidebar-signal-frame) - 5px);
+}
+[data-sidebar-card-style="horizontal-shelf"],
 [data-sidebar-signal-count="1"] { --sidebar-title-above-shelf: 0px; }
 
-[data-sidebar-signal-count] .kb-compact-task-title-row {
-	padding-inline-end: var(--sidebar-reserve, calc(var(--sidebar-icons) + var(--sidebar-inset, 4px)));
+[data-sidebar-signal-count] {
+	--sidebar-icons: calc(var(--sidebar-signal-count) * (var(--sidebar-signal-slot) + var(--sidebar-signal-gap)) - var(--sidebar-signal-gap));
+	--sidebar-inline-reserve: calc(var(--sidebar-icons) + var(--sidebar-signal-frame) + var(--sidebar-carrier-offset, 0px) - 5px);
+	& .kb-compact-task-title-row {
+		padding-inline-end: var(--sidebar-reserve, var(--sidebar-inline-reserve));
+	}
 }
 
 /* A title above metadata clears a bottom shelf with a single row of icons. */
@@ -79,14 +91,17 @@
 			padding-inline-end: var(--sidebar-title-above-shelf, var(--sidebar-reserve));
 		}
 		& .kb-compact-task-trigger > .kb-meta-text {
-			padding-inline-end: var(--sidebar-reserve, calc(var(--sidebar-icons) + 4px));
+			padding-inline-end: var(--sidebar-reserve, var(--sidebar-inline-reserve));
 		}
 	}
 }
 
 :root:not([data-ui-style="classic"]) [data-sidebar-card-style] .kb-compact-task-trigger > .kb-meta-text {
 	color: var(--color-card-details);
+	font-weight: 400;
 	& :is(.kb-card-meta, .kb-card-shared, .text-card-icon) { color: inherit; }
+	& .kb-project-identity { flex: 0 1 auto; font-weight: inherit; }
+	& .kb-project-identity ~ .kb-card-branch { flex: 1 1 0; min-inline-size: 4em; justify-content: flex-end; }
 }
 
 /* Keep the signals at the outer card's foot even when the body is shortened
@@ -98,18 +113,30 @@
 }
 
 :root:not([data-ui-style="classic"]) [data-sidebar-card-style] .kb-task-card-status-stack {
-	inset: auto 7px auto auto;
+	inset: auto var(--sidebar-carrier-offset, 0px) auto auto;
 	inset-block-start: 5px;
 	transform: none;
 	inline-size: auto;
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	gap: 3px;
-	padding: 3px 4px;
+	gap: var(--sidebar-signal-gap);
+	padding: var(--sidebar-signal-edge-bordered);
 	background: color-mix(in srgb, var(--color-surface-0) 82%, var(--task-card-fill));
 	border: 1px solid color-mix(in srgb, var(--color-card-icon) 58%, var(--color-border));
-	border-radius: 6px;
+	border-radius: 4.5px;
+}
+
+/* Match the smaller glyphs with smaller slots. These signals are not card actions. */
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style] .kb-task-card-status-stack > [data-task-card-indicator]:not(.sr-only),
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style] .kb-task-card-status-stack > [data-task-card-indicator="uncommitted"] > [role="img"] {
+	inline-size: var(--sidebar-signal-slot);
+	block-size: var(--sidebar-signal-slot);
+}
+
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style] .kb-task-card-status-stack > [data-task-card-indicator] svg {
+	inline-size: 10.5px;
+	block-size: 10.5px;
 }
 
 :root:not([data-ui-style="classic"]) [data-sidebar-card-style] .kb-task-card-status-stack:not(:has(> [data-task-card-indicator]:not(.sr-only))) {
@@ -118,9 +145,8 @@
 
 :root:not([data-ui-style="classic"]) [data-sidebar-card-style="corner-cap"] .kb-task-card-status-stack {
 	inset: 0 0 auto auto;
-	min-block-size: 30px;
-	padding-inline: 6px 7px;
-	border-radius: 0 0 0 10px;
+	padding: var(--sidebar-signal-edge) var(--sidebar-signal-edge) var(--sidebar-signal-edge-bordered) var(--sidebar-signal-edge-bordered);
+	border-radius: 0 0 0 7.5px;
 	border-width: 0 0 1px 1px;
 	/* The carrier sits one border pixel inside the frame on both axes. */
 	--cap-cut: calc(var(--sidebar-cut) - 2px);
@@ -128,9 +154,10 @@
 	background-image: linear-gradient(225deg, var(--sidebar-card-edge) calc(var(--sidebar-cut-line) - 1.414px), transparent 0);
 }
 
-:root:not([data-ui-style="classic"]) [data-sidebar-card-style="horizontal-shelf"] .kb-task-card-status-stack {
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style$="-shelf"] .kb-task-card-status-stack {
 	inset: auto 0 0 auto;
-	border-radius: 9px 0 5px 0;
+	padding: var(--sidebar-signal-edge-bordered) var(--sidebar-signal-edge) var(--sidebar-signal-edge) var(--sidebar-signal-edge-bordered);
+	border-radius: 6.75px 0 4px 0;
 	border-width: 1px 0 0 1px;
 }
 
@@ -139,14 +166,7 @@
 }
 
 :root:not([data-ui-style="classic"]) [data-sidebar-card-style="vertical-shelf"] .kb-task-card-status-stack {
-	inset: auto 0 0 auto;
-	inline-size: 27px;
-	min-block-size: 26px;
 	flex-direction: column;
-	gap: 1px;
-	padding: 4px 5px;
-	border-radius: 9px 0 5px 0;
-	border-width: 1px 0 0 1px;
 }
 
 :root:not([data-ui-style="classic"]) [data-sidebar-card-style="vertical-shelf"] [data-task-card-links-follow] .kb-task-card-status-stack {
@@ -212,27 +232,14 @@
 	pointer-events: auto;
 }
 
-:root:not([data-ui-style="classic"]) [data-sidebar-card-style][data-sidebar-card-actions]:is(:hover, :focus-within, :has([data-state="open"])) .kb-compact-task-trigger {
-	inset-block-end: 32px;
-}
-
-:root:not([data-ui-style="classic"]) [data-sidebar-card-style][data-sidebar-card-actions]:is(:hover, :focus-within, :has([data-state="open"])) [data-task-card-links-follow] .kb-compact-task-trigger {
-	inset-block-end: 24px;
-}
-
+/* Overlay the actions without changing the title's position or wrapping. */
 :root:not([data-ui-style="classic"]) [data-sidebar-card-style][data-sidebar-card-actions]:is(:hover, :focus-within, :has([data-state="open"])) .kb-compact-task-signals {
 	visibility: hidden;
 }
 
 :root:not([data-ui-style="classic"]) [data-sidebar-card-style][data-sidebar-card-actions]:is(:hover, :focus-within, :has([data-state="open"])) .kb-compact-task-trigger > .kb-meta-text {
 	opacity: 0;
-	position: absolute;
-	inset: auto 10px 0;
 	pointer-events: none;
-}
-
-:root:not([data-ui-style="classic"]) [data-sidebar-card-style][data-sidebar-card-actions]:is(:hover, :focus-within, :has([data-state="open"])) .kb-compact-task-title-row {
-	padding-inline-end: 0;
 }
 
 @media (forced-colors: active) {

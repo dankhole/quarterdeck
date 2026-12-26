@@ -188,7 +188,7 @@ export function CompactTaskCard({
 			<span className="kb-compact-task-title-row flex min-w-0 items-center gap-1.5" data-board-card-header>
 				<span
 					className={cn(
-						"kb-task-card-title min-w-0 flex-1 text-[13px] leading-4 font-medium text-text-primary",
+						"kb-task-card-title min-w-0 flex-1 text-[15px] leading-[18px] font-[350] text-text-primary",
 						twoLineTitles ? "line-clamp-2 wrap-anywhere" : "truncate",
 					)}
 					title={title}
@@ -208,10 +208,8 @@ export function CompactTaskCard({
 					{branchLabel && (
 						<span
 							className={cn(
-								"kb-card-meta hidden min-w-0 items-center gap-1",
-								sharedLabel
-									? "max-w-[35%] @[190px]/task-meta:inline-flex"
-									: "max-w-[55%] @[150px]/task-meta:inline-flex",
+								"kb-card-branch kb-card-meta hidden min-w-0 items-center gap-1",
+								sharedLabel ? "@[190px]/task-meta:inline-flex" : "@[150px]/task-meta:inline-flex",
 							)}
 							title={branchLabel}
 						>

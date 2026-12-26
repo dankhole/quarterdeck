@@ -1,6 +1,6 @@
 import * as Collapsible from "@radix-ui/react-collapsible";
 import { ChevronRight, PanelLeft } from "lucide-react";
-import { type ReactElement, useMemo, useState } from "react";
+import { type CSSProperties, type ReactElement, useMemo, useState } from "react";
 import {
 	EditTaskTitleAction,
 	MoveToTrashAction,
@@ -39,11 +39,13 @@ const COLUMNS = [
 	{ id: "review", label: "Review" },
 ] as const satisfies readonly { id: AllTasksColumnId; label: string }[];
 
-interface AllTasksPanelProps {
+type ActivityTaskCallbacks = {
 	onOpenEntry: (entry: AllTasksEntry, destination?: "tasks") => void;
 	onRestartEntry?: (entry: AllTasksEntry) => void;
-	onCreateTask?: () => void;
-}
+};
+
+type AllTasksPanelProps = ActivityTaskCallbacks &
+	({ presentation?: "panel"; onCreateTask?: () => void } | { presentation: "board"; onCreateTask?: never });
 
 function AllTasksCard({
 	entry,
@@ -161,7 +163,13 @@ function AllTasksCard({
 	);
 }
 
-export function AllTasksPanel({ onOpenEntry, onRestartEntry, onCreateTask }: AllTasksPanelProps): ReactElement {
+export function AllTasksPanel({
+	onOpenEntry,
+	onRestartEntry,
+	onCreateTask,
+	presentation = "panel",
+}: AllTasksPanelProps): ReactElement {
+	const asBoard = presentation === "board";
 	const { columns } = useAllTasksContext();
 	const classic = useClassicStyle();
 	const expanded = {
@@ -186,94 +194,112 @@ export function AllTasksPanel({ onOpenEntry, onRestartEntry, onCreateTask }: All
 
 	return (
 		<section
-			aria-label="Activity"
-			className="@container/all-tasks flex min-h-0 min-w-0 flex-1 flex-col bg-all-tasks-panel"
+			aria-label={asBoard ? "Activity board" : "Activity"}
+			className={
+				asBoard
+					? "flex min-h-0 min-w-0 flex-1 flex-col"
+					: "@container/all-tasks flex min-h-0 min-w-0 flex-1 flex-col bg-all-tasks-panel"
+			}
 		>
-			<div className="bg-panel @max-[10rem]/all-tasks:[&_kbd]:hidden">
-				<CreateTaskButton onClick={onCreateTask ?? (() => {})} disabled={!onCreateTask} />
-			</div>
-			<div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 pt-1.5 pb-2">
-				{COLUMNS.map(({ id, label }) => (
-					<Collapsible.Root
-						key={id}
-						className="kb-task-sidebar-section"
-						open={expanded[id][0]}
-						onOpenChange={expanded[id][1]}
-					>
-						<Collapsible.Trigger className="kb-task-sidebar-column-header group flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-1.5 text-left text-[13px] font-semibold text-text-primary hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus">
-							<ChevronRight
-								size={16}
-								aria-hidden="true"
-								className="shrink-0 text-text-tertiary transition-transform duration-100 group-data-[state=open]:rotate-90 motion-reduce:transition-none"
-							/>
-							<ColumnIndicator columnId={id} />
-							{label}
-							<span className="kb-meta-text font-mono text-[11.5px] font-normal tabular-nums">
-								{columns[id].length}
-							</span>
-						</Collapsible.Trigger>
-						<Collapsible.Content>
-							{columns[id].length > 0 && (
-								<ul aria-label={`${label} tasks`} className="kb-task-sidebar-cards space-y-1.5 pt-0.5 pb-2.5">
-									{columns[id].map((entry) => {
-										const rowKey = JSON.stringify([entry.key, entry.taskCreatedAt]);
-										if (entry.visual === "starting") {
+			{!asBoard && (
+				<div className="bg-panel @max-[10rem]/all-tasks:[&_kbd]:hidden">
+					<CreateTaskButton onClick={onCreateTask ?? (() => {})} disabled={!onCreateTask} />
+				</div>
+			)}
+			<div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+				<div className={asBoard ? "kb-board" : "px-1.5 pt-1.5 pb-2"}>
+					{COLUMNS.map(({ id, label }) => (
+						<Collapsible.Root
+							key={id}
+							className="kb-task-sidebar-section"
+							open={expanded[id][0]}
+							onOpenChange={expanded[id][1]}
+						>
+							<Collapsible.Trigger className="kb-task-sidebar-column-header group flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-1.5 text-left text-[13px] font-semibold text-text-primary hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus">
+								<ChevronRight
+									size={16}
+									aria-hidden="true"
+									className="shrink-0 text-text-tertiary transition-transform duration-100 group-data-[state=open]:rotate-90 motion-reduce:transition-none"
+								/>
+								<ColumnIndicator columnId={id} />
+								{label}
+								<span className="kb-meta-text font-mono text-[11.5px] font-normal tabular-nums">
+									{columns[id].length}
+								</span>
+							</Collapsible.Trigger>
+							<Collapsible.Content>
+								{columns[id].length > 0 && (
+									<ul
+										aria-label={`${label} tasks`}
+										className={
+											asBoard
+												? "kb-board-grid pt-1.5 pb-2.5"
+												: "kb-task-sidebar-cards space-y-1.5 pt-0.5 pb-2.5"
+										}
+										style={
+											asBoard ? ({ "--board-card-count": columns[id].length } as CSSProperties) : undefined
+										}
+									>
+										{columns[id].map((entry) => {
+											const rowKey = JSON.stringify([entry.key, entry.taskCreatedAt]);
+											if (entry.visual === "starting") {
+												return (
+													<li key={rowKey} data-all-tasks-key={entry.key} data-task-status="starting">
+														<CompactTaskCard
+															title={entry.title}
+															status={entry.visual}
+															statusLabel={entry.statusLabel}
+															project={{ id: entry.projectId, name: entry.projectName }}
+															tintIdentity={{ id: entry.taskId, colorIndex: entry.colorIndex }}
+															agentLabel={
+																classic && entry.agentId ? getTaskAgentShortLabel(entry.agentId) : ""
+															}
+															branch={entry.branch}
+															baseRef={entry.baseRef}
+															sharedLabel={
+																entry.useWorktree === false
+																	? "Shared project folder (not isolated)"
+																	: undefined
+															}
+														/>
+													</li>
+												);
+											}
+											const activeCard =
+												entry.projectId === currentProjectId ? activeCards.get(entry.taskId) : undefined;
+											const selected =
+												entry.projectId === currentProjectId &&
+												entry.taskId === selectedCard?.card.id &&
+												entry.taskCreatedAt === selectedCard.card.createdAt;
 											return (
-												<li key={rowKey} data-all-tasks-key={entry.key} data-task-status="starting">
-													<CompactTaskCard
-														title={entry.title}
-														status={entry.visual}
-														statusLabel={entry.statusLabel}
-														project={{ id: entry.projectId, name: entry.projectName }}
-														tintIdentity={{ id: entry.taskId, colorIndex: entry.colorIndex }}
-														agentLabel={
-															classic && entry.agentId ? getTaskAgentShortLabel(entry.agentId) : ""
+												<li key={rowKey} data-all-tasks-key={entry.key}>
+													<AllTasksCard
+														entry={entry}
+														card={activeCard}
+														actions={actions}
+														canManage={
+															!entry.projectUnavailable &&
+															(entry.projectId !== currentProjectId ||
+																activeCard?.createdAt === entry.taskCreatedAt)
 														}
-														branch={entry.branch}
-														baseRef={entry.baseRef}
-														sharedLabel={
-															entry.useWorktree === false
-																? "Shared project folder (not isolated)"
-																: undefined
-														}
+														selected={selected}
+														onOpenEntry={onOpenEntry}
+														onRestartEntry={onRestartEntry}
 													/>
 												</li>
 											);
-										}
-										const activeCard =
-											entry.projectId === currentProjectId ? activeCards.get(entry.taskId) : undefined;
-										const selected =
-											entry.projectId === currentProjectId &&
-											entry.taskId === selectedCard?.card.id &&
-											entry.taskCreatedAt === selectedCard.card.createdAt;
-										return (
-											<li key={rowKey} data-all-tasks-key={entry.key}>
-												<AllTasksCard
-													entry={entry}
-													card={activeCard}
-													actions={actions}
-													canManage={
-														!entry.projectUnavailable &&
-														(entry.projectId !== currentProjectId ||
-															activeCard?.createdAt === entry.taskCreatedAt)
-													}
-													selected={selected}
-													onOpenEntry={onOpenEntry}
-													onRestartEntry={onRestartEntry}
-												/>
-											</li>
-										);
-									})}
-								</ul>
-							)}
-						</Collapsible.Content>
-					</Collapsible.Root>
-				))}
-				{empty && (
-					<p role="status" className="kb-meta-text pt-1.5 pr-2.5 pb-2.5 pl-7 text-[12.5px]">
-						{isInitialRuntimeLoad ? "Loading tasks…" : "Tasks appear here after an agent starts."}
-					</p>
-				)}
+										})}
+									</ul>
+								)}
+							</Collapsible.Content>
+						</Collapsible.Root>
+					))}
+					{empty && (
+						<p role="status" className="kb-meta-text pt-1.5 pr-2.5 pb-2.5 pl-7 text-[12.5px]">
+							{isInitialRuntimeLoad ? "Loading tasks…" : "Tasks appear here after an agent starts."}
+						</p>
+					)}
+				</div>
 			</div>
 			{actions.warning && (
 				<TaskTrashWarningDialog

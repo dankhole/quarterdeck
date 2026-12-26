@@ -47,7 +47,7 @@ vi.mock("@/providers/board-provider", () => ({
 	}),
 }));
 vi.mock("@/providers/git-provider", () => ({
-	useGitContext: () => ({ homeFileBrowserData: { searchScope: null } }),
+	useGitContext: () => ({ homeFileBrowserData: { searchScope: null }, fileBrowserBranchActions: {} }),
 }));
 vi.mock("@/providers/interactions-provider", () => ({ useInteractionsContext: () => ({}) }));
 vi.mock("@/providers/terminal-provider", () => ({
@@ -97,8 +97,10 @@ vi.mock("@/resize/resizable-bottom-pane", () => ({
 	ResizableBottomPane: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 
-function HomeView(props: Omit<ComponentProps<typeof HomeViewSurface>, "onSelectTask">) {
-	return <HomeViewSurface {...props} onSelectTask={() => {}} />;
+function HomeView(props: Omit<ComponentProps<typeof HomeViewSurface>, "onSelectTask" | "activityBoard">) {
+	return (
+		<HomeViewSurface {...props} activityBoard={<div>Cross-project activity board</div>} onSelectTask={() => {}} />
+	);
 }
 
 describe("HomeView", () => {
@@ -174,6 +176,40 @@ describe("HomeView", () => {
 		);
 		expect(container.textContent).toContain("No projects yet");
 		expect(container.querySelector("button")?.textContent).toBe("Add Project");
+	});
+
+	it("shows the Activity board only with Board and Activity selected", async () => {
+		mocks.isProjectUnavailable = false;
+		const render = (loading = false) =>
+			act(async () =>
+				root.render(
+					<HomeView
+						topBar={null}
+						shouldShowProjectLoadingState={loading}
+						editingTaskId={null}
+						inlineTaskEditor={undefined}
+						handleOpenEditTask={() => {}}
+						homeGitSummary={null}
+					/>,
+				),
+			);
+		mocks.sidebar = "all_tasks";
+		await render(true);
+		expect(container.textContent).toContain("Cross-project activity board");
+		expect(container.textContent).not.toContain("Saved task board");
+
+		mocks.mainView = "files";
+		await render();
+		expect(container.textContent).toContain("Live files");
+		expect(container.textContent).not.toContain("Cross-project activity board");
+
+		mocks.mainView = "board";
+		for (const sidebar of ["projects", "commit", null]) {
+			mocks.sidebar = sidebar;
+			await render();
+			expect(container.textContent).toContain("Saved task board");
+			expect(container.textContent).not.toContain("Cross-project activity board");
+		}
 	});
 
 	it("passes the open Commit panel and named History action to Home Git", async () => {

@@ -491,8 +491,8 @@ describe("BoardCard", () => {
 		expect(footer.closest(".kb-board-card-shell-rich")?.classList.contains("pb-1")).toBe(true);
 		expect(footer.closest(".kb-board-card-shell-rich")?.classList.contains("min-h-40")).toBe(true);
 		const titleText = title.querySelector("p");
-		expect(titleText?.classList.contains("text-sm")).toBe(true);
-		expect(titleText?.classList.contains("font-medium")).toBe(true);
+		expect(titleText?.classList.contains("text-[15px]")).toBe(true);
+		expect(titleText?.classList.contains("font-[350]")).toBe(true);
 		expect(titleText?.classList.contains("font-bold")).toBe(false);
 		expect(titleText?.classList.contains("text-text-primary")).toBe(true);
 		expect(titleText?.classList.contains("line-clamp-2")).toBe(true);
