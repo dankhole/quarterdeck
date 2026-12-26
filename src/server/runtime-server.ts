@@ -1,14 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage } from "node:http";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import { TRPCError } from "@trpc/server";
 import { createHTTPHandler } from "@trpc/server/adapters/standalone";
-import { getAgentAvailability, waitForPendingAgentAvailabilityProbes } from "../config";
+import { createCompanionRuntime } from "../companion/runtime";
+import { getAgentAvailability, updateRuntimeConfig, waitForPendingAgentAvailabilityProbes } from "../config";
 import {
 	ConversationSourceHintStore,
 	type ConversationTaskSessionResolver,
 	createConversationReadService,
+	resolveDefaultConversationHistoryRoots,
 } from "../conversation/index.js";
 import type { IRuntimeHostIntegrations, RuntimeProjectStateResponse } from "../core";
 import {
@@ -54,6 +57,7 @@ import {
 	loadProjectState,
 	loadSavedProjectStateById,
 	ProjectExecutionOwnershipStore,
+	ProjectTaskLifecycleOperationStore,
 	projectBoardReadCache,
 } from "../state";
 import { readProjectRelocationJournal } from "../state/project-relocation-journal";
@@ -72,6 +76,7 @@ import {
 	runtimeAppRouter,
 } from "../trpc";
 import { createCodeNavigationApi } from "../trpc/code-navigation-api";
+import { handleSendTaskSessionInput } from "../trpc/handlers/send-task-session-input";
 import { applyRuntimeMutationEffects, createTaskTitleUpdatedEffects } from "../trpc/runtime-mutation-effects";
 import { CodexAccountQuotaService } from "../usage/codex-account-quota";
 import { PiUsageStore } from "../usage/pi-usage-store";
@@ -81,6 +86,7 @@ import { createAutomaticTaskTitlePostCommitListener } from "./automatic-task-tit
 import { createClaudeTaskTitleMonitor } from "./claude-task-title-monitor";
 import { createHookHttpEndpoint } from "./hook-http-endpoint";
 import { handleHttpRequest, handleSocketUpgrade } from "./middleware";
+import { createMobileChangeSubscription } from "./mobile-change-subscription";
 import { stopRuntimeOwnedProcessTrees } from "./owned-process-shutdown";
 import { ProjectLocationService } from "./project-location-service";
 import { normalizeProjectMetadataClientId } from "./project-metadata-visibility";
@@ -165,19 +171,63 @@ export interface RuntimeServer {
 }
 
 export function createRuntimeConversationTaskSessionResolver(
-	projectRegistry: Pick<ProjectRegistry, "resolveTaskSessionSummary">,
+	projectRegistry: Pick<ProjectRegistry, "resolveTaskSessionSummary" | "getTerminalManagerForProject">,
+	options: { requireTrustedLaunch?: boolean } = {},
 ): ConversationTaskSessionResolver {
 	return {
 		resolveTaskSession: async (projectId, taskId) => {
 			const summary = await projectRegistry.resolveTaskSessionSummary(projectId, taskId);
-			return summary
-				? {
-						projectId,
-						taskId,
-						agentId: summary.agentId,
-						providerSessionId: summary.resumeSessionId ?? null,
-					}
-				: null;
+			if (!summary) return null;
+			// The shared title reader needs Pi's exact current native launch to validate
+			// its hook-reported file. Historical Claude/Codex reads retain their existing
+			// resolver contract; mobile separately requires launch-trusted profile roots.
+			const active =
+				summary.agentId === "pi" || options.requireTrustedLaunch
+					? projectRegistry.getTerminalManagerForProject(projectId)?.getTaskSessionProcessIdentity(taskId)
+					: null;
+			const matching =
+				active?.sessionInstanceId === summary.sessionInstanceId &&
+				active?.pid === summary.pid &&
+				active?.agentId === summary.agentId &&
+				summary.pid != null;
+			const launchPath = summary.sessionLaunchPath;
+			if (!options.requireTrustedLaunch)
+				return {
+					projectId,
+					taskId,
+					agentId: summary.agentId,
+					providerSessionId: summary.resumeSessionId ?? null,
+					...(summary.agentId === "pi"
+						? {
+								sessionInstanceId: matching ? active.sessionInstanceId : null,
+								sessionLaunchPath: matching ? launchPath : null,
+							}
+						: {}),
+				};
+			let trustedHistoryRoots: readonly string[] = [];
+			if (matching && launchPath && (summary.agentId === "claude" || summary.agentId === "codex")) {
+				// The current native launch owns these profile values. Never fall back to
+				// runtime-wide defaults if an inactive task's profile cannot be proven.
+				const roots = resolveDefaultConversationHistoryRoots({
+					homeDirectory: active.profileEnvironment.HOME
+						? resolve(launchPath, active.profileEnvironment.HOME)
+						: homedir(),
+					environment: { ...process.env, ...active.profileEnvironment },
+				});
+				trustedHistoryRoots = (summary.agentId === "claude" ? roots.claude : roots.codex).map((root) =>
+					resolve(launchPath, root),
+				);
+			}
+			return {
+				projectId,
+				taskId,
+				agentId: summary.agentId,
+				providerSessionId: summary.resumeSessionId ?? null,
+				// Pi additionally checks this identity against its exact authenticated hook hint.
+				sessionInstanceId: matching ? active.sessionInstanceId : null,
+				sessionLaunchPath: matching ? launchPath : null,
+				trustedHistoryRoots,
+			};
 		},
 	};
 }
@@ -199,6 +249,25 @@ function readProjectIdFromRequest(request: IncomingMessage, requestUrl: URL): st
 		}
 	}
 	return null;
+}
+
+// Shared production composition for task titles, authenticated hook hints, and
+// the launch-trusted mobile reader. Keep the mobile path on this same owner.
+export function createRuntimeConversationReaders(
+	projectRegistry: Pick<ProjectRegistry, "resolveTaskSessionSummary" | "getTerminalManagerForProject">,
+) {
+	const hints = new ConversationSourceHintStore();
+	return {
+		hints,
+		conversationReads: createConversationReadService({
+			sessions: createRuntimeConversationTaskSessionResolver(projectRegistry),
+			hints,
+		}),
+		mobileConversationReads: createConversationReadService({
+			sessions: createRuntimeConversationTaskSessionResolver(projectRegistry, { requireTrustedLaunch: true }),
+			hints,
+		}),
+	};
 }
 
 export async function createRuntimeServer(deps: CreateRuntimeServerDependencies): Promise<RuntimeServer> {
@@ -271,10 +340,14 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 		const automaticTitleGeneration = new AutomaticTitleGenerationCoordinator();
 		startupCleanup.push(() => automaticTitleGeneration.close());
 		startupPreparation.push(() => automaticTitleGeneration.close());
-		const conversationSourceHints = new ConversationSourceHintStore();
-		const conversationReads = createConversationReadService({
-			sessions: createRuntimeConversationTaskSessionResolver(deps.projectRegistry),
+		const {
 			hints: conversationSourceHints,
+			conversationReads,
+			mobileConversationReads,
+		} = createRuntimeConversationReaders(deps.projectRegistry);
+		const mobileChanges = createMobileChangeSubscription({
+			projectRegistry: deps.projectRegistry,
+			boardCommands: deps.boardCommands,
 		});
 		const progressPreviews = createTaskProgressPreview({
 			hints: conversationSourceHints,
@@ -472,8 +545,12 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 		// A relocation that fails after quiesce has no refresh. Resume the project's
 		// read paths for its saved location; launches stay gated by availability
 		// (a pending journal remains "relocation pending" until Locate finishes it).
+		// Relay grants are desktop-wide, not bound to the location of a selected project.
+		// Project mutations still take exclusive admission for that project's own operations.
+		const runProjectChange = <T>(projectId: string, operation: () => Promise<T>) =>
+			taskResourceOperations.runProjectExclusive(projectId, operation);
 		const relocationQuiesce = new ProjectRelocationQuiesceGuard(
-			(projectId, operation) => taskResourceOperations.runProjectExclusive(projectId, operation),
+			runProjectChange,
 			createRelocationFailureResume({
 				releaseFences: (projectId) => {
 					try {
@@ -677,6 +754,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 		);
 		startupCleanup.push(disposeAutomaticTitleListener);
 		startupPreparation.push(disposeAutomaticTitleListener);
+		const operationStore = new ProjectTaskLifecycleOperationStore();
 		const hasTaskExecutionOwnership = async (scope: RuntimeTrpcProjectScope, taskId: string): Promise<boolean> => {
 			const manager = await getScopedTerminalManager(scope);
 			return (
@@ -704,6 +782,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			);
 		};
 		const taskLifecycle = new ProjectTaskLifecycleService({
+			operationStore,
 			boardCommands: deps.boardCommands,
 			diagnostics: deps.diagnostics,
 			runStoppedTaskWorktreeOperation: async (scope, taskId, operation) =>
@@ -811,6 +890,65 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			},
 			loadState: async (scope) => await deps.projectRegistry.buildProjectStateSnapshot(scope.projectId),
 		});
+		// The companion is constructed before runtimeApi. These callbacks run only after startup.
+		let mobileCatalogApi: ReturnType<typeof createRuntimeApi> | undefined;
+		const { management: companion, shutdown: closeCompanion } = createCompanionRuntime({
+			preference: {
+				enabled: deps.projectRegistry.getActiveRuntimeConfig().remoteCompanionEnabled,
+				save: async (enabled) => {
+					await updateRuntimeConfig(null, { remoteCompanionEnabled: enabled }, (_previous, next) => {
+						// Publish only this committed global field, under the same lock as other
+						// config saves. The active project may have changed while acquiring it.
+						deps.projectRegistry.setActiveRuntimeConfig({
+							...deps.projectRegistry.getActiveRuntimeConfig(),
+							remoteCompanionEnabled: next.remoteCompanionEnabled,
+						});
+					});
+				},
+			},
+			mobileLaunchCatalog: {
+				getDefaultAgentId: async (scope) =>
+					(await deps.projectRegistry.loadScopedRuntimeConfig(scope)).selectedAgentId,
+				codexModels: async (scope, explicit) =>
+					explicit
+						? (mobileCatalogApi?.codexModels(scope) ?? null)
+						: (mobileCatalogApi?.peekCodexModels(scope) ?? null),
+				piModels: async (scope, explicit) => mobileCatalogApi?.piModels(scope, !explicit) ?? null,
+			},
+			loadProject: loadProjectScopeById,
+			listProjects: listProjectIndexEntries,
+			runProjectOperation,
+			loadState: deps.projectRegistry.buildProjectStateSnapshot,
+			loadActivityState: deps.projectRegistry.loadActivityState,
+			peekTaskUncommittedChanges: deps.runtimeStateHub.peekTaskUncommittedChanges,
+			conversationReads: mobileConversationReads,
+			subscribeMobileChanges: mobileChanges.subscribe,
+			boardCommands: deps.boardCommands,
+			lifecycle: taskLifecycle,
+			getTerminalManager: getScopedTerminalManager,
+			liveSettings: (target, change, beforeDispatch) =>
+				taskResourceOperations.run(target.projectId, target.taskId, async () => {
+					const scope = { projectId: target.projectId, projectPath: target.projectPath };
+					await executionOwnership.assertNativeStartAllowed(scope, target.taskId);
+					return hookHttpEndpoint.channel.piLiveSettings.control(target, change, beforeDispatch);
+				}),
+			sendInput: async (scope, input, assertGrant) =>
+				await handleSendTaskSessionInput(
+					scope,
+					input.intent === "submit" ? { ...input, replyToSessionInstanceId: input.sessionInstanceId } : input,
+					{
+						getScopedTerminalManager,
+						taskResourceOperations,
+						allowMobileWorkingReply: true,
+						beforeWrite: assertGrant,
+						assertNativeInputAllowed: async (inputScope, taskId) =>
+							await executionOwnership.assertNativeStartAllowed(inputScope, taskId),
+					},
+				),
+			isClosing: () => shuttingDown,
+		});
+		startupCleanup.push(closeCompanion);
+		startupPreparation.push(closeCompanion);
 		const recoveryEntries = await listProjectIndexEntries();
 		const recoveryResults = await Promise.allSettled(
 			recoveryEntries.map(async (entry) => {
@@ -971,6 +1109,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			stopTaskSession: async (scope, taskId, sessionInstanceId) =>
 				await stopCurrentOwner(scope, taskId, sessionInstanceId),
 		});
+		mobileCatalogApi = runtimeApi;
 		startupPreparation.push(() => runtimeApi.closePiModelDiscovery());
 		const createTrpcContext = async (req: IncomingMessage): Promise<RuntimeTrpcContext> => {
 			const requestUrl = new URL(req.url ?? "/", "http://localhost");
@@ -980,6 +1119,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				Array.isArray(rawClientId) ? rawClientId[0] : rawClientId,
 			);
 			return {
+				companion,
 				runProjectOperation,
 				requestedProjectId: scope.requestedProjectId,
 				projectScope: scope.projectScope,
@@ -1000,8 +1140,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				}),
 				projectsApi: createProjectsApi({
 					runRegistrationMutation,
-					runProjectRemoval: (projectId, operation) =>
-						taskResourceOperations.runProjectExclusive(projectId, operation),
+					runProjectRemoval: runProjectChange,
 					projectLocations,
 					onProjectAdded: (projectId) => codeNavigation.restoreProject(projectId),
 					onProjectRemovalFailed: (projectId) => codeNavigation.restoreProject(projectId),
@@ -1340,6 +1479,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			shutdownPolicy = options;
 			preparation = (async () => {
 				const producerResults = await Promise.allSettled([
+					closeCompanion(),
 					hookTransitionOutboxReplayer.close(),
 					progressPreviews.close(),
 					integrationStatuses.dispose(

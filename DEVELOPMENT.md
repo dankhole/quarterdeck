@@ -98,6 +98,10 @@ The heading remains a stable documentation anchor; this is now the **renderer/ru
 
 `QUARTERDECK_RUNTIME_PROTOCOL_VERSION` in [`src/core/api/runtime-protocol.ts`](src/core/api/runtime-protocol.ts) declares the shared renderer/runtime contract. Increment it when compatibility breaks in either direction: removed/changed APIs, WebSocket shapes or meaning, or newly required fields/endpoints without a fallback. Optional compatible additions do not require a bump. Do not derive this version from package semver or generate it during builds.
 
+Protocol 24 separates the saved **Remote companion** opt-in from pairing. Management mutations use distinct preference and invitation generations, and relay readiness is no longer inferred from configured origins. Use a matching renderer and runtime. Update a self-hosted relay to a build with `/v1/ready` before enabling the companion.
+
+Protocol 23 makes **Remote companion** relay-only. Use a matching desktop renderer and runtime. The desktop no longer accepts a project, origin or port when enabling phone access. Remove any previous private proxy mapping and pair again through **Pair Phone** only if you want to share all available projects, not just one.
+
 Protocol 22 removes the save-only `startAgent` field from the Work task draft response and uses `startDirectly` for the template’s one-click start option. Stored templates are normalized on read: only legacy templates that explicitly opted into one-click starts keep that behavior. Use a matching renderer and runtime. Existing tasks are retained; no manual migration is needed.
 
 Protocol 21 removes the free-form `filter` from the Work `listItems` request. Update development callers to use `prQueue` for pull request queues and `jiraBoardId` for Jira boards; `query` remains free-text search. Use a matching renderer and runtime. Work did not ship in 0.12.16, so this removal needs no migration from that release and changes no saved Work data.
@@ -213,7 +217,7 @@ cd /path/to/your/project
 quarterdeck
 ```
 
-After local code changes, run `npm run link` again to update both the linked command and installed app. Standalone build and clean commands refuse to replace output in the checkout that owns the installed desktop app. This includes `npm run build`, `npm run desktop:build`, and paired desktop builds. Use another worktree for build-only validation.
+The [hosted phone UI](docs/mobile-companion.md) is built separately from the desktop. For desktop code changes, run `npm run link` again to update both the linked command and installed app. Standalone build and clean commands refuse to replace output in the checkout that owns the installed desktop app. This includes `npm run build`, `npm run desktop:build`, and paired desktop builds. Use another worktree for build-only validation.
 
 The paired workflow reports success only after verifying that the installed app and linked CLI match the intended build and have no pending installation work. A failed paired build or install may still require rerunning `npm run link`; rebuilding and replacing the app are not one atomic operation. Dock startup continues to reject mismatched installations.
 

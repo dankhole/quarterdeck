@@ -26,6 +26,9 @@ jobs:
       sha: ${{ steps.resolve_tag.outputs.sha }}
       desktop_public: ${{ steps.desktop_state.outputs.public }}
       desktop_mode: ${{ steps.desktop_capability.outputs.desktop_mode }}
+      companion: ${{ steps.companion_capability.outputs.companion }}
+      hosted_phone: ${{ steps.companion_capability.outputs.hosted_phone }}
+      legacy_windows_companion: ${{ steps.companion_capability.outputs.legacy_windows_companion }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -77,6 +80,11 @@ jobs:
           if (windowsCapability !== 'unsigned-v1') throw new Error('Desktop-only releases require the explicit unsigned-v1 Windows capability.');
           if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `desktop_mode=${desktopMode}\n`);
           NODE
+      - name: Resolve companion capability from the immutable tag (absent on old tags)
+        id: companion_capability
+        env:
+          SOURCE_SHA: ${{ steps.resolve_tag.outputs.sha }}
+        run: node .github/scripts/companion-candidate.mjs policy "$SOURCE_SHA"
       - name: Inspect immutable public release before rebuilding
         id: desktop_state
         env:
@@ -100,6 +108,43 @@ jobs:
     uses: ./.github/workflows/test.yml
     with:
       ref: ${{ needs.resolve.outputs.sha }}
+      legacy_release: ${{ needs.resolve.outputs.companion != 'true' }}
+      legacy_windows_companion: ${{ needs.resolve.outputs.legacy_windows_companion == 'true' }}
+
+  companion-phone:
+    name: Build configured hosted-phone candidate (no deployment)
+    needs: [resolve, test]
+    if: ${{ needs.resolve.outputs.hosted_phone == 'true' && needs.resolve.outputs.desktop_public != 'true' }}
+    runs-on: ubuntu-latest
+    environment: ${{ contains(needs.resolve.outputs.tag, '-') && 'companion-phone-preview' || 'companion-phone-stable' }}
+    outputs:
+      phone_sha256: ${{ steps.build.outputs.phone_sha256 }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22.23.2"
+          cache: npm
+      - run: npm install --global npm@11.19.1
+      - run: npm ci
+      - name: Build from the exact tag and channel's allowlisted pair; no fallback or operator-local settings
+        id: build
+        env:
+          SOURCE_SHA: ${{ needs.resolve.outputs.sha }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          QUARTERDECK_PHONE_ORIGIN: ${{ vars.QUARTERDECK_PHONE_ORIGIN }}
+          QUARTERDECK_RELAY_ORIGIN: ${{ vars.QUARTERDECK_RELAY_ORIGIN }}
+        run: |
+          node .github/scripts/companion-candidate.mjs release "$SOURCE_SHA" "$TAG" "$RUNNER_TEMP/companion"
+          echo "phone_sha256=$(sha256sum "$RUNNER_TEMP/companion/quarterdeck-phone.json" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: companion-candidate-${{ needs.resolve.outputs.sha }}
+          path: ${{ runner.temp }}/companion
+          if-no-files-found: error
 
   desktop:
     needs: [resolve, test]
@@ -125,8 +170,8 @@ jobs:
 
   desktop-assets:
     name: Publish release and verify expected public desktop assets
-    needs: [resolve, test, desktop, desktop-adhoc, desktop-windows]
-    if: ${{ always() && needs.resolve.result == 'success' && needs.test.result == 'success' && (needs.resolve.outputs.desktop_public == 'true' || (needs.desktop-windows.result == 'success' && ((needs.resolve.outputs.desktop_mode == 'signed' && needs.desktop.result == 'success') || (needs.resolve.outputs.desktop_mode == 'ad-hoc' && needs.desktop-adhoc.result == 'success')))) }}
+    needs: [resolve, test, desktop, desktop-adhoc, desktop-windows, companion-phone]
+    if: ${{ always() && needs.resolve.result == 'success' && needs.test.result == 'success' && (needs.resolve.outputs.desktop_public == 'true' || ((needs.resolve.outputs.hosted_phone != 'true' || needs.companion-phone.result == 'success') && needs.desktop-windows.result == 'success' && ((needs.resolve.outputs.desktop_mode == 'signed' && needs.desktop.result == 'success') || (needs.resolve.outputs.desktop_mode == 'ad-hoc' && needs.desktop-adhoc.result == 'success')))) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -139,6 +184,17 @@ jobs:
         with:
           node-version: "22.23.2"
           package-manager-cache: false
+      - name: Build relay-only asset for a new self-hosted release (no phone hosting required)
+        if: ${{ needs.resolve.outputs.companion == 'true' && needs.resolve.outputs.hosted_phone != 'true' && needs.resolve.outputs.desktop_public != 'true' }}
+        env:
+          SOURCE_SHA: ${{ needs.resolve.outputs.sha }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: node .github/scripts/companion-candidate.mjs release "$SOURCE_SHA" "$TAG" desktop-release-assets
+      - uses: actions/download-artifact@v8
+        if: ${{ needs.resolve.outputs.hosted_phone == 'true' && needs.resolve.outputs.desktop_public != 'true' }}
+        with:
+          name: companion-candidate-${{ needs.resolve.outputs.sha }}
+          path: desktop-release-assets
       - uses: actions/download-artifact@v8
         if: ${{ needs.resolve.outputs.desktop_mode == 'signed' && needs.resolve.outputs.desktop_public != 'true' }}
         with:
@@ -163,6 +219,7 @@ jobs:
           TAG: ${{ needs.resolve.outputs.tag }}
           SOURCE_SHA: ${{ needs.resolve.outputs.sha }}
           DESKTOP_MODE: ${{ needs.resolve.outputs.desktop_mode }}
+          EXPECTED_PHONE_SHA256: ${{ needs.companion-phone.outputs.phone_sha256 }}
         run: |
           version=$(node -p "require('./package.json').version")
           desktop_version=$(node -p "require('./desktop/package.json').version")

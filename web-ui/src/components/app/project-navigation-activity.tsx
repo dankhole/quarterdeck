@@ -70,22 +70,19 @@ export function ProjectNavigationActivity({
 		const label = key === "needsInput" && count === 1 ? "1 needs input" : `${count} ${description}`;
 		return [{ visual, count, label, tone, chip, color }];
 	});
-	const unseen: ActivityItem | null =
-		showNewResultNotifications && unreadReviewCount > 0
+	// Notification attention can arrive before the matching project-list board count.
+	// Use it as a temporary floor only when the board has no review-ready tasks yet.
+	const reviewTotal = counts.review > 0 ? counts.review : Math.max(0, unreadReviewCount);
+	const unread = Math.min(Math.max(0, unreadReviewCount), reviewTotal);
+	const modernReview: ActivityItem | null =
+		showNewResultNotifications && reviewTotal > 0 && (unread > 0 || keepSeenProjectReviewIcon)
 			? {
-					visual: "review" as const,
-					count: unreadReviewCount,
-					label: `${unreadReviewCount} new ${unreadReviewCount === 1 ? "result" : "results"} to review`,
-					tone: "text-readable-status-green",
+					visual: "review",
+					count: reviewTotal,
+					label: `${unread} unread of ${reviewTotal} ready for review`,
+					tone: unread > 0 ? "text-readable-status-green" : "text-text-secondary",
 				}
-			: showNewResultNotifications && keepSeenProjectReviewIcon && counts.review > 0
-				? {
-						visual: "review" as const,
-						count: counts.review,
-						label: `${counts.review} ready for review, already viewed`,
-						tone: "text-text-secondary",
-					}
-				: null;
+			: null;
 	const classicReview: ActivityItem | null =
 		counts.review > 0
 			? {
@@ -97,7 +94,7 @@ export function ProjectNavigationActivity({
 					color: "green",
 				}
 			: null;
-	const review = classic ? classicReview : unseen;
+	const review = classic ? classicReview : modernReview;
 	const items = review ? [...activity, review] : activity;
 	if (classic) {
 		const order = { running: 0, review: 1, failed: 2, needs_input: 3, idle: 4, not_started: 5 };

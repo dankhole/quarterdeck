@@ -1,0 +1,248 @@
+/* Tasks and Activity: one frame, independent of the rich Board card finish. The
+   decorative cut and tray never clip a focus ring, link, tooltip or menu. */
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style] {
+	--sidebar-card-wash: var(--task-card-tint, var(--task-card-base));
+	--sidebar-card-face: linear-gradient(116deg,
+		color-mix(in srgb, var(--sidebar-card-wash) 19%, var(--task-card-fill)),
+		var(--task-card-fill) 75%);
+	isolation: isolate;
+	background: transparent;
+	--sidebar-card-edge: color-mix(in srgb, var(--sidebar-card-wash) 22%, var(--color-border-bright));
+	border-color: transparent;
+	--sidebar-cut: 10px;
+	--sidebar-cut-line: calc(var(--sidebar-cut) * 0.7071 + 1px);
+}
+
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style]::after {
+	content: "";
+	position: absolute;
+	z-index: -1;
+	inset: -1px;
+	border-radius: inherit;
+	box-shadow: inset 0 0 0 1px var(--sidebar-card-edge);
+	pointer-events: none;
+	/* The gradient closes the edge where clipping cuts through the inset shadow. */
+	background: linear-gradient(225deg, var(--sidebar-card-edge) var(--sidebar-cut-line), transparent 0), var(--sidebar-card-face);
+	clip-path: polygon(0 0, calc(100% - var(--sidebar-cut)) 0, 100% var(--sidebar-cut), 100% 100%, 0 100%);
+}
+
+/* Paint selection on the clipped face, not the rectangular shell behind it. */
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style][data-selected="true"] {
+	--sidebar-card-edge: var(--color-card-selection);
+	--sidebar-cut-line: calc(var(--sidebar-cut) * 0.7071 + 2px);
+	box-shadow: none;
+	&::after { box-shadow: inset 0 0 0 2px var(--sidebar-card-edge); }
+}
+
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style] .kb-compact-task-body,
+:root:not([data-ui-style="classic"]) .kb-compact-task-body[data-sidebar-card-style] {
+	padding-inline: 10px;
+}
+
+/* Reserve exactly the row occupied by the signal carrier. The other row can
+   use the entire text lane instead of paying a second, redundant right inset. */
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style] .kb-compact-task-trigger {
+	position: absolute;
+	inset: 0;
+	inline-size: 100%;
+	min-inline-size: 0;
+	padding-inline: 10px;
+}
+
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style] .kb-compact-task-title-row,
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style] .kb-compact-task-trigger > .kb-meta-text {
+	min-inline-size: 0;
+	max-inline-size: 100%;
+}
+
+/* Activity owns the finish on the body itself; Tasks owns it on the outer shell. */
+[data-sidebar-signal-count="1"] { --sidebar-icons: 16px; }
+[data-sidebar-signal-count="2"] { --sidebar-icons: 35px; }
+[data-sidebar-signal-count="3"] { --sidebar-icons: 54px; }
+
+/* Include the carrier padding and a 5px gap, less the trigger's 10px inset. */
+[data-sidebar-card-style="corner-cap"] { --sidebar-inset: 9px; }
+[data-sidebar-card-style="inset-pair"] { --sidebar-inset: 12px; }
+[data-sidebar-card-style="vertical-shelf"] { --sidebar-reserve: 22px; }
+[data-sidebar-card-style="horizontal-shelf"] { --sidebar-title-above-shelf: 0px; }
+[data-sidebar-signal-count="1"] { --sidebar-title-above-shelf: 0px; }
+
+[data-sidebar-signal-count] .kb-compact-task-title-row {
+	padding-inline-end: var(--sidebar-reserve, calc(var(--sidebar-icons) + var(--sidebar-inset, 4px)));
+}
+
+/* A title above metadata clears a bottom shelf with a single row of icons. */
+[data-sidebar-card-style$="-shelf"] {
+	& [data-sidebar-signal-count],
+	&[data-sidebar-signal-count] {
+		&[data-task-card-meta] .kb-compact-task-title-row {
+			padding-inline-end: var(--sidebar-title-above-shelf, var(--sidebar-reserve));
+		}
+		& .kb-compact-task-trigger > .kb-meta-text {
+			padding-inline-end: var(--sidebar-reserve, calc(var(--sidebar-icons) + 4px));
+		}
+	}
+}
+
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style] .kb-compact-task-trigger > .kb-meta-text {
+	color: var(--color-card-details);
+	& :is(.kb-card-meta, .kb-card-shared, .text-card-icon) { color: inherit; }
+}
+
+/* Keep the signals at the outer card's foot even when the body is shortened
+   to leave a separately scrollable PR/Jira link line. */
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style] .kb-compact-task-signals {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+}
+
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style] .kb-task-card-status-stack {
+	inset: auto 7px auto auto;
+	inset-block-start: 5px;
+	transform: none;
+	inline-size: auto;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 3px;
+	padding: 3px 4px;
+	background: color-mix(in srgb, var(--color-surface-0) 82%, var(--task-card-fill));
+	border: 1px solid color-mix(in srgb, var(--color-card-icon) 58%, var(--color-border));
+	border-radius: 6px;
+}
+
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style] .kb-task-card-status-stack:not(:has(> [data-task-card-indicator]:not(.sr-only))) {
+	display: none;
+}
+
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style="corner-cap"] .kb-task-card-status-stack {
+	inset: 0 0 auto auto;
+	min-block-size: 30px;
+	padding-inline: 6px 7px;
+	border-radius: 0 0 0 10px;
+	border-width: 0 0 1px 1px;
+	/* The carrier sits one border pixel inside the frame on both axes. */
+	--cap-cut: calc(var(--sidebar-cut) - 2px);
+	clip-path: polygon(0 0, calc(100% - var(--cap-cut)) 0, 100% var(--cap-cut), 100% 100%, 0 100%);
+	background-image: linear-gradient(225deg, var(--sidebar-card-edge) calc(var(--sidebar-cut-line) - 1.414px), transparent 0);
+}
+
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style="horizontal-shelf"] .kb-task-card-status-stack {
+	inset: auto 0 0 auto;
+	border-radius: 9px 0 5px 0;
+	border-width: 1px 0 0 1px;
+}
+
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style="inset-pair"] .kb-task-card-status-stack {
+	box-shadow: 0 2px 5px color-mix(in srgb, var(--color-scrim) 65%, transparent);
+}
+
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style="vertical-shelf"] .kb-task-card-status-stack {
+	inset: auto 0 0 auto;
+	inline-size: 27px;
+	min-block-size: 26px;
+	flex-direction: column;
+	gap: 1px;
+	padding: 4px 5px;
+	border-radius: 9px 0 5px 0;
+	border-width: 1px 0 0 1px;
+}
+
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style="vertical-shelf"] [data-task-card-links-follow] .kb-task-card-status-stack {
+	inset-block-end: -20px;
+}
+
+/* The tray occupies the metadata row, never the link row. Action buttons
+   retain their native 24px targets; overflow scrolls rather than shrinking. */
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style] .kb-compact-task-tray {
+	position: absolute;
+	z-index: 3;
+	inset: auto 0 0;
+	block-size: 32px;
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	padding-inline: 6px;
+	--tray-fade-start: -6px;
+	border-block-start: 1px solid transparent;
+	border-radius: 0 0 6px 6px;
+	/* Keep actions tabbable even on cards without an open-task button. */
+	opacity: 0;
+	pointer-events: none;
+}
+
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style] [data-task-card-links-follow] .kb-compact-task-tray {
+	block-size: 24px;
+	border-radius: 0;
+}
+
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style] [data-task-card-links-follow] .kb-task-card-title.line-clamp-2 {
+	line-height: 15px;
+}
+
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style] .kb-compact-task-tray .kb-board-card-action-reveal {
+	min-inline-size: 0;
+	max-inline-size: 100%;
+	inline-size: auto;
+	/* Fade the entire tray once, not each nested action a second time. */
+	transition: none;
+	overflow-x: auto;
+	pointer-events: inherit;
+}
+
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style] .kb-compact-task-tray .kb-board-card-actions {
+	flex-wrap: nowrap;
+	max-inline-size: none;
+}
+
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style] .kb-compact-task-tray .kb-task-pin-action {
+	opacity: 1;
+	pointer-events: inherit;
+}
+
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style] .kb-compact-task-links {
+	position: relative;
+	z-index: 2;
+	padding-inline-end: 0;
+}
+
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style][data-sidebar-card-actions]:is(:hover, :focus-within, :has([data-state="open"])) .kb-compact-task-tray {
+	opacity: 1;
+	pointer-events: auto;
+}
+
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style][data-sidebar-card-actions]:is(:hover, :focus-within, :has([data-state="open"])) .kb-compact-task-trigger {
+	inset-block-end: 32px;
+}
+
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style][data-sidebar-card-actions]:is(:hover, :focus-within, :has([data-state="open"])) [data-task-card-links-follow] .kb-compact-task-trigger {
+	inset-block-end: 24px;
+}
+
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style][data-sidebar-card-actions]:is(:hover, :focus-within, :has([data-state="open"])) .kb-compact-task-signals {
+	visibility: hidden;
+}
+
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style][data-sidebar-card-actions]:is(:hover, :focus-within, :has([data-state="open"])) .kb-compact-task-trigger > .kb-meta-text {
+	opacity: 0;
+	position: absolute;
+	inset: auto 10px 0;
+	pointer-events: none;
+}
+
+:root:not([data-ui-style="classic"]) [data-sidebar-card-style][data-sidebar-card-actions]:is(:hover, :focus-within, :has([data-state="open"])) .kb-compact-task-title-row {
+	padding-inline-end: 0;
+}
+
+@media (forced-colors: active) {
+	:root:not([data-ui-style="classic"]) [data-sidebar-card-style] {
+		border-color: CanvasText;
+		background: Canvas;
+	}
+	:root:not([data-ui-style="classic"]) [data-sidebar-card-style]::after { display: none; }
+	:root:not([data-ui-style="classic"]) [data-sidebar-card-style] .kb-compact-task-tray {
+		background: Canvas;
+		border-color: CanvasText;
+	}
+}

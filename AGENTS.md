@@ -37,6 +37,7 @@ Claude Code, Codex, and Pi are supported desktop task-agent targets. Pi supports
 Read the referenced document before editing the listed area:
 
 - Frontend work under `web-ui`: `docs/conventions/web-ui.md`. For UI design, review, and screenshots, follow [desktop width priorities](docs/conventions/ui-layout.md#desktop-width-priorities): 1920px+ ideal, 1440px fully supported without compromise, 1280px minimum design target, smaller windows best effort. These are main-window CSS widths, not native resize limits or panel breakpoints.
+- Mobile companion: a paired phone monitors and manages the user’s tasks. The relay forwards encrypted messages; only the desktop authorizes actions under a revocable grant. See `docs/mobile-companion.md#mobile-design-principles` for UI and actions.
 - Browser/runtime API or WebSocket contract changes: the compatibility-version policy in `DEVELOPMENT.md#browserruntime-compatibility`.
 - Hook/domain extraction or provider/context contracts: `docs/conventions/frontend-hooks.md`.
 - Main views, sidebars, toolbar tabs, task-detail routing, or surface navigation: `docs/conventions/ui-layout.md`. Keep toolbar and tab-bar controls anchored left and right with one flexible gap, never floating in the middle.

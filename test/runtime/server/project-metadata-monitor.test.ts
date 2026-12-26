@@ -51,40 +51,40 @@ type TestTaskInput = {
 	baseRef?: string;
 	workingDirectory?: string | null;
 	useWorktree?: boolean;
+	createdAt?: number;
 };
 
 function createBoard(tasks: TestTaskInput[]): RuntimeBoardData {
-	const now = Date.now();
 	return {
 		columns: [
 			{
 				id: "in_progress",
 				title: "In Progress",
-				cards: tasks.filter((task) => task.columnId === "in_progress").map((task) => createCard(task, now)),
+				cards: tasks.filter((task) => task.columnId === "in_progress").map(createCard),
 			},
 			{
 				id: "review",
 				title: "Review",
-				cards: tasks.filter((task) => task.columnId === "review").map((task) => createCard(task, now)),
+				cards: tasks.filter((task) => task.columnId === "review").map(createCard),
 			},
 			{
 				id: "trash",
 				title: "Trash",
-				cards: tasks.filter((task) => task.columnId === "trash").map((task) => createCard(task, now)),
+				cards: tasks.filter((task) => task.columnId === "trash").map(createCard),
 			},
 		],
 	};
 }
 
-function createCard(task: TestTaskInput, now: number) {
+function createCard(task: TestTaskInput) {
 	const card = {
 		id: task.taskId,
 		title: null,
 		prompt: `Prompt for ${task.taskId}`,
 		baseRef: task.baseRef ?? "main",
 		workingDirectory: task.workingDirectory === undefined ? `/worktrees/${task.taskId}` : task.workingDirectory,
-		createdAt: now,
-		updatedAt: now,
+		createdAt: task.createdAt ?? 1,
+		updatedAt: task.createdAt ?? 1,
 	};
 	if (task.useWorktree !== undefined) {
 		return { ...card, useWorktree: task.useWorktree };
@@ -226,6 +226,91 @@ describe("ProjectMetadataMonitor", () => {
 
 	afterEach(() => {
 		vi.useRealTimers();
+	});
+
+	it.each([false, true])("peeks only matching assigned desktop samples (useWorktree = %s)", async (useWorktree) => {
+		const monitor = createProjectMetadataMonitor({ onMetadataUpdated: vi.fn() });
+		const scope = { projectId: "project-1", repoPath: "/repo-1", metadataRevision: 4 };
+		const input = { ...scope, projectPath: scope.repoPath, isDocumentVisible: false };
+		const task = { taskId: "task-1", columnId: "in_progress", workingDirectory: null, useWorktree } as const;
+		const checkout = useWorktree ? "/worktrees/task-1" : scope.repoPath;
+		const assigned = { ...task, workingDirectory: checkout };
+		const unassignedCard = createCard(task);
+		const card = createCard(assigned);
+		const sample = createTaskMetadata(
+			{ taskId: task.taskId, baseRef: "main", workingDirectory: checkout, useWorktree },
+			{ changedFiles: 3 },
+		);
+		try {
+			expect(monitor.peekTaskUncommittedChanges(scope, card)).toBeUndefined();
+			expect(loaderMocks.loadTaskWorktreeMetadata).not.toHaveBeenCalled();
+			loaderMocks.loadTaskWorktreeMetadata.mockResolvedValue(sample);
+			await monitor.connectProject({ ...input, board: createBoard([task]) });
+			expect(monitor.peekTaskUncommittedChanges(scope, unassignedCard)).toBeUndefined();
+
+			// Assignment may catch up after desktop discovers this exact checkout.
+			// An indeterminate refresh keeps the existing desktop sample, not an empty one.
+			loaderMocks.loadTaskWorktreeMetadata.mockImplementation(async (_path, _task, current) => current);
+			const afterAssignment = await monitor.updateProjectState({ ...input, board: createBoard([assigned]) });
+			expect(loaderMocks.loadTaskWorktreeMetadata.mock.lastCall?.[2]).toBe(sample);
+			expect(afterAssignment.taskWorktrees).toEqual([sample.data]);
+			loaderMocks.loadTaskWorktreeMetadata.mockClear();
+			expect(monitor.peekTaskUncommittedChanges(scope, card)).toBe(true);
+			expect(monitor.peekTaskUncommittedChanges({ ...scope, projectId: "other" }, card)).toBeUndefined();
+			expect(monitor.peekTaskUncommittedChanges({ ...scope, repoPath: "/other" }, card)).toBeUndefined();
+			expect(monitor.peekTaskUncommittedChanges({ ...scope, metadataRevision: 3 }, card)).toBeUndefined();
+			expect(monitor.peekTaskUncommittedChanges({ ...scope, metadataRevision: undefined }, card)).toBeUndefined();
+			expect(monitor.peekTaskUncommittedChanges(scope, { ...card, createdAt: 2 })).toBeUndefined();
+			expect(monitor.peekTaskUncommittedChanges(scope, { ...card, workingDirectory: "/different" })).toBeUndefined();
+			expect(loaderMocks.loadTaskWorktreeMetadata).not.toHaveBeenCalled();
+
+			for (const data of [
+				{ ...sample.data, changedFiles: 0 },
+				{ ...sample.data, changedFiles: null },
+				{ ...sample.data, exists: false },
+				sample.data,
+			]) {
+				loaderMocks.loadTaskWorktreeMetadata.mockResolvedValue({ ...sample, data });
+				await monitor.updateProjectState({ ...input, board: createBoard([assigned]) });
+				expect(monitor.peekTaskUncommittedChanges(scope, card)).toBe(data === sample.data ? true : undefined);
+			}
+			await monitor.suspendProject(scope.projectId);
+			expect(monitor.peekTaskUncommittedChanges(scope, card)).toBeUndefined();
+		} finally {
+			monitor.close();
+		}
+	});
+
+	it("fences cached and in-flight metadata across a same-ID card replacement", async () => {
+		const monitor = createProjectMetadataMonitor({ onMetadataUpdated: vi.fn() });
+		const scope = { projectId: "project-1", repoPath: "/repo-1", metadataRevision: 4 };
+		const input = { ...scope, projectPath: scope.repoPath, isDocumentVisible: false };
+		const task = { taskId: "task-1", columnId: "review", workingDirectory: "/worktrees/task-1" } as const;
+		const replacement = { ...task, createdAt: 2 };
+		const oldSample = createTaskMetadata({ ...task, baseRef: "main" }, { changedFiles: 3 });
+		const inFlight = createDeferred<CachedTaskWorktreeMetadata>();
+		const current = createDeferred<CachedTaskWorktreeMetadata>();
+		try {
+			loaderMocks.loadTaskWorktreeMetadata.mockResolvedValue(oldSample);
+			await monitor.connectProject({ ...input, board: createBoard([task]) });
+			expect(monitor.peekTaskUncommittedChanges(scope, createCard(task))).toBe(true);
+			loaderMocks.loadTaskWorktreeMetadata.mockReset();
+			loaderMocks.loadTaskWorktreeMetadata.mockReturnValueOnce(inFlight.promise).mockReturnValue(current.promise);
+			const refresh = monitor.updateProjectState({ ...input, board: createBoard([task]) });
+			await vi.waitFor(() => expect(loaderMocks.loadTaskWorktreeMetadata).toHaveBeenCalledTimes(1));
+			const replace = monitor.updateProjectState({ ...input, board: createBoard([replacement]) });
+			expect(monitor.peekTaskUncommittedChanges(scope, createCard(task))).toBeUndefined();
+			expect(monitor.peekTaskUncommittedChanges(scope, createCard(replacement))).toBeUndefined();
+			inFlight.resolve(oldSample);
+			await vi.waitFor(() => expect(loaderMocks.loadTaskWorktreeMetadata).toHaveBeenCalledTimes(2));
+			expect(loaderMocks.loadTaskWorktreeMetadata.mock.lastCall?.[2]).toBeNull();
+			expect(monitor.peekTaskUncommittedChanges(scope, createCard(replacement))).toBeUndefined();
+			current.resolve(createTaskMetadata({ ...task, baseRef: "main" }, { changedFiles: 1 }));
+			await Promise.all([refresh, replace]);
+			expect(monitor.peekTaskUncommittedChanges(scope, createCard(replacement))).toBe(true);
+		} finally {
+			monitor.close();
+		}
 	});
 
 	it("caps automatic fetches globally without consuming local probe capacity", async () => {

@@ -1,5 +1,5 @@
 import type { Dispatch, ReactNode, SetStateAction } from "react";
-import { createContext, useContext, useMemo, useState, useSyncExternalStore } from "react";
+import { createContext, useContext, useMemo, useSyncExternalStore } from "react";
 import type { TaskNavigationAction } from "@/hooks/app/task-navigation";
 import type { TaskNavigationStore } from "@/hooks/app/task-navigation-store";
 import { useTaskLifecycleOperations, useTaskSessions } from "@/hooks/board";
@@ -11,7 +11,6 @@ import {
 	useProjectSyncContext,
 } from "@/providers/project-provider";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
-import { BoardReplyDrafts } from "@/state/board-reply-drafts";
 import type { SendTerminalInputOptions } from "@/terminal/terminal-input";
 import type { BoardData, CardSelection } from "@/types";
 
@@ -21,7 +20,6 @@ import type { BoardData, CardSelection } from "@/types";
 // ---------------------------------------------------------------------------
 
 export interface BoardContextValue {
-	replyDrafts: BoardReplyDrafts;
 	// --- Board data ---
 	board: BoardData;
 	setBoard: Dispatch<SetStateAction<BoardData>>;
@@ -82,7 +80,6 @@ export function BoardProvider({
 	taskNavigation,
 	children,
 }: BoardProviderProps): ReactNode {
-	const [replyDrafts] = useState(() => new BoardReplyDrafts());
 	const {
 		currentProjectId,
 		navigationCurrentProjectId,
@@ -144,7 +141,6 @@ export function BoardProvider({
 	const value = useMemo<BoardContextValue>(
 		() => ({
 			pendingTaskDestination,
-			replyDrafts,
 			board,
 			setBoard,
 			presentLifecycleBoard,
@@ -162,7 +158,6 @@ export function BoardProvider({
 		}),
 		[
 			pendingTaskDestination,
-			replyDrafts,
 			board,
 			setBoard,
 			presentLifecycleBoard,

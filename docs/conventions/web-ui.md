@@ -63,6 +63,7 @@ Task and home checkout confirmations, cherry-pick landing confirmations, and eli
 - For large regions, use layout roles instead of fixed shade steps: `chrome` for toolbars, `panel` for side panels, `editor` for source and diff content, and `tree` for file trees. Use `dialog`, `dialog-chrome`, `field`, `composer`, `card`, and `scrim` for dialog surfaces, task prompts and cards, and modal backdrops. Fixed surface steps still work for state changes and small controls. Quarterdeck and Quarterdeck Deep share the same palette and differ in the layout role mapping; Slate uses Deep’s mapping with a grey-green palette.
 - Use `search-*` tokens in Search to preserve each theme’s search palette. Use `.kb-meta-text` for secondary text on raised or hover surfaces; `text-text-tertiary` is for icons, not readable labels.
 - All presets are dark. Do not use Blueprint, Tailwind's light-mode defaults, or the `dark:` prefix.
+- The hosted phone companion defines its own palette in `src/companion/mobile-styles.ts`; it does not load desktop theme tokens or presets.
 
 ## Hooks architecture
 

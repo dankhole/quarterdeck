@@ -34,6 +34,8 @@ interface AllTasksEntryIdentity {
 	colorIndex?: number;
 	pinned?: boolean;
 	useWorktree?: boolean;
+	branch?: string | null;
+	baseRef?: string;
 	title: string;
 	agentId: RuntimeAgentId | null;
 	statusLabel: string;
@@ -169,6 +171,8 @@ export function projectAllTasks({
 				colorIndex: card.colorIndex,
 				pinned: card.pinned,
 				useWorktree: card.useWorktree,
+				branch: card.branch,
+				baseRef: card.baseRef,
 				title: card.title?.trim() || truncateTaskPromptLabel(card.promptPreview) || "Untitled task",
 				agentId: summary.agentId ?? null,
 				visual,
@@ -225,6 +229,8 @@ export function projectAllTasks({
 			colorIndex: card?.colorIndex,
 			pinned: card?.pinned,
 			useWorktree: card?.useWorktree ?? task.useWorktree,
+			branch: card?.branch,
+			baseRef: card?.baseRef,
 			title: card?.title?.trim() || task.title,
 			agentId: task.agentId,
 			visual: "starting",

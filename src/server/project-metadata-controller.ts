@@ -1,4 +1,5 @@
-import type { RuntimeBoardData, RuntimeProjectMetadata } from "../core";
+import { isAbsolute } from "node:path";
+import type { RuntimeBoardCard, RuntimeBoardData, RuntimeProjectMetadata } from "../core";
 import { areFileSystemPathsEqual } from "../core/path-comparison.js";
 import {
 	buildProjectMetadataSnapshot,
@@ -6,8 +7,8 @@ import {
 	collectTrackedTasks,
 	createProjectEntry,
 	type ProjectMetadataEntry,
-	type TrackedTaskWorktree,
 } from "./project-metadata-loaders";
+import type { BoardTrackedTaskWorktree } from "./project-metadata-paths";
 import { ProjectMetadataPoller, type ProjectMetadataPollerDiagnosticSnapshot } from "./project-metadata-poller";
 import {
 	ProjectMetadataRefresher,
@@ -83,7 +84,7 @@ export class ProjectMetadataController {
 			getProjectDefaultBaseRef: deps.getProjectDefaultBaseRef,
 			getSnapshot: () => buildProjectMetadataSnapshot(this.entry),
 			getProjectPath: () => this.entry.projectPath,
-			getTrackedTasks: () => [...this.entry.trackedTasks],
+			getTrackedTasks: () => [...this.entry.trackedTasks.values()],
 			getTrackedTask: (taskId) => this.getTrackedTask(taskId),
 			getFocusedTaskId: () => this.entry.focusedTaskId,
 			getHomeGit: () => this.entry.homeGit,
@@ -121,12 +122,23 @@ export class ProjectMetadataController {
 			connectedClientCount: getActiveProjectMetadataClientCount(this.entry.documentVisibilityByClientId),
 			documentVisible: this.isDocumentVisible(),
 			focusedTaskId: this.entry.focusedTaskId,
-			trackedTaskCount: this.entry.trackedTasks.length,
+			trackedTaskCount: this.entry.trackedTasks.size,
 			cachedTaskCount: this.entry.taskMetadataByTaskId.size,
 			poller: this.poller.getDiagnosticSnapshot(),
 			refresher: this.refresher.getDiagnosticSnapshot(),
 			remoteFetch: this.remoteFetchPolicy.getDiagnosticSnapshot(),
 		};
+	}
+
+	/** Last-known desktop sample, not a live assertion. A preference or session path is not an assignment. */
+	peekTaskUncommittedChanges(card: RuntimeBoardCard): true | undefined {
+		const assignedPath = card.workingDirectory;
+		if (!assignedPath || !isAbsolute(assignedPath) || assignedPath.includes("\0")) return undefined;
+		if (this.getTrackedTask(card.id)?.taskCreatedAt !== card.createdAt) return undefined;
+		const sample = this.entry.taskMetadataByTaskId.get(card.id)?.data;
+		return sample?.exists && areFileSystemPathsEqual(sample.path, assignedPath) && (sample.changedFiles ?? 0) > 0
+			? true
+			: undefined;
 	}
 
 	async connect(input: {
@@ -176,8 +188,7 @@ export class ProjectMetadataController {
 	}
 
 	setFocusedTask(taskId: string | null): void {
-		const nextFocusedTaskId =
-			taskId && this.entry.trackedTasks.some((task) => task.taskId === taskId) ? taskId : null;
+		const nextFocusedTaskId = taskId && this.entry.trackedTasks.has(taskId) ? taskId : null;
 		if (this.entry.focusedTaskId === nextFocusedTaskId) {
 			return;
 		}
@@ -282,8 +293,8 @@ export class ProjectMetadataController {
 		}
 	}
 
-	private getTrackedTask(taskId: string): TrackedTaskWorktree | null {
-		return this.entry.trackedTasks.find((task) => task.taskId === taskId) ?? null;
+	private getTrackedTask(taskId: string): BoardTrackedTaskWorktree | null {
+		return this.entry.trackedTasks.get(taskId) ?? null;
 	}
 
 	private commitTaskMetadata(
@@ -312,25 +323,24 @@ export class ProjectMetadataController {
 	}
 
 	private updateTrackedState(projectPath: string, board: RuntimeBoardData): void {
-		const previousTrackedTasks = new Map(this.entry.trackedTasks.map((task) => [task.taskId, task] as const));
+		const previousTrackedTasks = this.entry.trackedTasks;
 		this.entry.projectPath = projectPath;
-		this.entry.trackedTasks = collectTrackedTasks(board);
+		const tracked = new Map(collectTrackedTasks(board).map((task) => [task.taskId, task] as const));
+		this.entry.trackedTasks = tracked;
 
-		const trackedTaskIds = new Set(this.entry.trackedTasks.map((task) => task.taskId));
-		this.entry.taskMetadataByTaskId = new Map(
-			Array.from(this.entry.taskMetadataByTaskId.entries()).filter(([taskId]) => trackedTaskIds.has(taskId)),
-		);
-		for (const taskId of Array.from(this.taskMetadataFreshness.keys())) {
-			if (!trackedTaskIds.has(taskId)) {
+		for (const taskId of previousTrackedTasks.keys()) {
+			if (!tracked.has(taskId)) {
+				this.entry.taskMetadataByTaskId.delete(taskId);
 				this.taskMetadataFreshness.delete(taskId);
 			}
 		}
-		for (const task of this.entry.trackedTasks) {
-			const previous = previousTrackedTasks.get(task.taskId);
-			if (!previous) {
-				continue;
-			}
-			if (
+		for (const [taskId, task] of tracked) {
+			const previous = previousTrackedTasks.get(taskId);
+			if (!previous || previous.taskCreatedAt !== task.taskCreatedAt) {
+				// Never reuse or accept an in-flight sample from a previous card with this ID.
+				this.entry.taskMetadataByTaskId.delete(taskId);
+				this.bumpTaskMetadataFreshness(taskId);
+			} else if (
 				previous.baseRef !== task.baseRef ||
 				(previous.workingDirectory === null) !== (task.workingDirectory === null) ||
 				(previous.workingDirectory !== null &&
@@ -338,10 +348,10 @@ export class ProjectMetadataController {
 					!areFileSystemPathsEqual(previous.workingDirectory, task.workingDirectory)) ||
 				previous.useWorktree !== task.useWorktree
 			) {
-				this.bumpTaskMetadataFreshness(task.taskId);
+				this.bumpTaskMetadataFreshness(taskId);
 			}
 		}
-		if (this.entry.focusedTaskId && !trackedTaskIds.has(this.entry.focusedTaskId)) {
+		if (this.entry.focusedTaskId && !tracked.has(this.entry.focusedTaskId)) {
 			this.entry.focusedTaskId = null;
 		}
 	}

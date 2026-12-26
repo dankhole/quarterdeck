@@ -48,6 +48,10 @@ export function buildPiLifecycleExtensionSource(): string {
 export function linkPiLifecycleExtensionImports(source: string, assetUrl: URL): string {
 	return source
 		.replace(
+			'from "./pi-live-settings.runtime.js"',
+			`from ${JSON.stringify(new URL("./pi-live-settings.runtime.js", assetUrl).href)}`,
+		)
+		.replace(
 			'from "../commands/hook-metadata.js"',
 			`from ${JSON.stringify(new URL("../commands/hook-metadata.ts", assetUrl).href)}`,
 		)

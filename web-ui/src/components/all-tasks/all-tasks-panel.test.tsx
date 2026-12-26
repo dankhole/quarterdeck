@@ -226,6 +226,12 @@ describe("AllTasksPanel", () => {
 			expect(row.getAttribute("data-all-tasks-key")).toBe('["other","launching"]');
 			expect(row.closest("ul")?.getAttribute("aria-label")).toBe("In progress tasks");
 			expect(row.textContent).toContain("Launch this new task");
+			const startingProject = row.querySelector<HTMLElement>(".kb-project-identity");
+			expect(startingProject?.title).toBe("Other");
+			expect(startingProject?.style.getPropertyValue("--project-identity-color")).toBe(
+				resolveTaskCardColor(otherProjectId),
+			);
+			expect(startingProject?.querySelector(".lucide-folder-kanban")).not.toBeNull();
 			expect(row.querySelector('[role="status"]')?.textContent).toBe("Starting…");
 			expect(row.querySelector('button, a, input, [role="button"], [tabindex], [data-attention]')).toBeNull();
 			act(() => {
@@ -325,6 +331,9 @@ describe("AllTasksPanel", () => {
 		act(() => style.set(false));
 		expect(row.querySelector(".kb-classic-sidebar-card")).toBeNull();
 		expect(row.querySelector(".kb-card-meta")?.textContent).toContain("Other");
+		expect(
+			row.querySelector<HTMLElement>(".kb-project-identity")?.style.getPropertyValue("--project-identity-color"),
+		).toBe(resolveTaskCardColor(otherProjectId));
 	});
 
 	it.for([true, false])(
@@ -374,7 +383,12 @@ describe("AllTasksPanel", () => {
 			commands: [{ kind: "patch_task", taskId: card.id, pinned: true, updatedAt: expect.any(Number) }],
 		});
 		await act(async () => trash.click());
-		expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("Trash task in Other?");
+		const dialog = document.querySelector<HTMLElement>('[role="alertdialog"]')!;
+		expect(dialog.querySelector("h2")?.textContent).toBe("Trash task?");
+		expect(dialog.querySelector<HTMLElement>(".kb-project-identity")?.title).toBe("Other");
+		expect(
+			dialog.querySelector<HTMLElement>(".kb-project-identity")?.style.getPropertyValue("--project-identity-color"),
+		).toBe(resolveTaskCardColor(otherProjectId));
 		await act(async () => findButton(document.body, "Cancel").click());
 		expect(actions.executeTaskLifecycle).not.toHaveBeenCalled();
 		await act(async () => trash.click());
@@ -473,6 +487,120 @@ describe("AllTasksPanel", () => {
 			expect(actions.fetchProjectState).not.toHaveBeenCalled();
 		},
 	);
+
+	it.for([true, false])(
+		"shows saved branches for inactive projects and preserves Classic (Classic=%s)",
+		(classic, { onTestFinished }) => {
+			onTestFinished(installTestClassicStyle(classic).dispose);
+			const previous = notificationProjects;
+			onTestFinished(() => {
+				notificationProjects = previous;
+			});
+			notificationProjects = {
+				...notificationProjects,
+				[otherProjectId]: {
+					...notificationProjects[otherProjectId]!,
+					cards: {
+						...notificationProjects[otherProjectId]!.cards,
+						task: {
+							...notificationProjects[otherProjectId]!.cards!.task!,
+							branch: "feature/remote-task",
+							baseRef: "main",
+						},
+					},
+				},
+			};
+			render();
+			const row = findButton(container, "Answer question").closest("li")!;
+			expect(row.querySelector(".kb-project-identity")?.getAttribute("title")).toBe("Other");
+			expect(row.textContent).toContain("Shared");
+			if (!classic) {
+				const meta = row.querySelector(".kb-project-identity")?.parentElement;
+				expect(
+					Array.from(meta?.children ?? []).map((element) =>
+						element.classList.contains("kb-project-identity")
+							? "project"
+							: element.classList.contains("kb-card-shared")
+								? "shared"
+								: "branch",
+					),
+				).toEqual(["project", "branch", "shared"]);
+				expect(row.querySelector(".kb-card-meta[title='feature/remote-task']")?.className).toContain(
+					"@[190px]/task-meta:inline-flex",
+				);
+			}
+			expect(row.querySelector(".lucide-git-branch") !== null).toBe(!classic);
+			expect(row.textContent?.includes("feature/remote-task")).toBe(!classic);
+			expect(actions.fetchProjectState).not.toHaveBeenCalled();
+		},
+	);
+
+	it("prefers current-project worktree branch over the saved card and labels the base when detached", () => {
+		fixture.board = { columns: [{ id: "review", title: "Review", cards: [{ ...card, branch: "stale-branch" }] }] };
+		fixture.authoritativeBoardProjectId = projectId;
+		resetProjectMetadataStore(projectId);
+		setTaskWorktreeSnapshot(projectId, {
+			taskId: card.id,
+			path: "/tmp/worktree",
+			baseRef: card.baseRef,
+			branch: "feature/live-task",
+			isDetached: false,
+			headCommit: null,
+			changedFiles: 0,
+			additions: 0,
+			deletions: 0,
+			hasUnmergedChanges: false,
+			behindBaseCount: null,
+			behindRemoteBaseCount: null,
+			conflictState: null,
+		});
+		render();
+		const row = findButton(container, "Review checkout").closest("li")!;
+		expect(row.querySelector(".kb-card-meta[title='feature/live-task'] .lucide-git-branch")).not.toBeNull();
+		expect(row.textContent).not.toContain("stale-branch");
+		expect(row.textContent).not.toContain("from main");
+		act(() => {
+			setTaskWorktreeSnapshot(projectId, {
+				taskId: card.id,
+				path: "/tmp/worktree",
+				baseRef: card.baseRef,
+				branch: null,
+				isDetached: true,
+				headCommit: "deadbeef",
+				changedFiles: 0,
+				additions: 0,
+				deletions: 0,
+				hasUnmergedChanges: false,
+				behindBaseCount: null,
+				behindRemoteBaseCount: null,
+				conflictState: null,
+			});
+		});
+		expect(row.textContent).not.toContain("stale-branch");
+		expect(row.querySelector(".kb-card-meta[title='from main'] .lucide-git-branch")).not.toBeNull();
+	});
+
+	it("labels known bases without inventing a current branch on inactive Activity rows", () => {
+		const previous = notificationProjects;
+		try {
+			notificationProjects = {
+				...previous,
+				[otherProjectId]: {
+					...previous[otherProjectId]!,
+					cards: {
+						...previous[otherProjectId]!.cards,
+						task: { ...previous[otherProjectId]!.cards!.task!, baseRef: "main" },
+					},
+				},
+			};
+			render();
+			const row = findButton(container, "Answer question").closest("li")!;
+			expect(row.querySelector(".kb-card-meta[title='from main'] .lucide-git-branch")).not.toBeNull();
+			expect(row.querySelector(".kb-card-meta[title='main']")).toBeNull();
+		} finally {
+			notificationProjects = previous;
+		}
+	});
 
 	it("uses each project’s saved card tint without loading the other project’s board", () => {
 		fixture.board = { columns: [{ id: "review", title: "Review", cards: [{ ...card, colorIndex: 48 }] }] };
@@ -594,9 +722,7 @@ describe("AllTasksPanel", () => {
 		render();
 		const task = findButton(container, "Failed remote task");
 		const restart = task.closest("li")?.querySelector<HTMLButtonElement>('button[aria-label="Restart"]');
-		expect(restart?.closest("[data-task-card-indicators]")?.parentElement?.classList.contains("row-start-2")).toBe(
-			true,
-		);
+		expect(restart?.closest(".kb-compact-task-tray")).not.toBeNull();
 		expect(task.contains(restart ?? null)).toBe(false);
 		act(() => restart?.click());
 		expect(onOpenEntry).not.toHaveBeenCalled();
@@ -637,13 +763,20 @@ describe("AllTasksPanel", () => {
 			setCardListDisplay("showAgent", true);
 		});
 		expect(local.textContent).not.toContain("3 files");
-		expect(local.textContent).toContain("Codex");
-		expect(remote.textContent).toContain("Pi");
+		expect(local.textContent).not.toContain("Codex");
+		expect(remote.textContent).not.toContain("Pi");
 		const marker = local.closest("li")?.querySelector(dirtyDot);
+		const stack = marker?.closest("[data-task-card-status-stack]");
+		expect(stack?.firstElementChild?.getAttribute("data-task-card-indicator")).toBe("status");
+		expect(stack?.lastElementChild?.contains(marker ?? null)).toBe(true);
+		expect(remote.closest("li")?.querySelector(dirtyDot)).toBeNull();
 		expect(marker?.getAttribute("aria-description")).toBe("3 uncommitted changes");
 		expect(marker?.querySelector(".lucide-file-diff")).not.toBeNull();
 		expect(marker?.getAttribute("tabindex")).toBe("0");
 		expect(local.contains(marker ?? null)).toBe(false);
+		act(() => setCardListDisplay("sidebarCardStyle", "inset-pair"));
+		expect(marker?.closest('[data-sidebar-card-style="inset-pair"]')).not.toBeNull();
+		expect(remote.closest('[data-sidebar-card-style="inset-pair"]')).not.toBeNull();
 	});
 
 	it("routes Create task in the current project and disables opening unavailable projects", () => {
@@ -653,6 +786,9 @@ describe("AllTasksPanel", () => {
 		const unavailable = findButton(container, "Offline task");
 		expect(unavailable.matches(":disabled")).toBe(true);
 		expect(unavailable.textContent).toContain("Folder unavailable");
+		expect(unavailable.closest("[data-sidebar-card-actions]")).toBeNull();
+		expect(unavailable.closest("li")?.querySelector(".kb-compact-task-tray")).toBeNull();
+		expect(unavailable.getAttribute("aria-describedby")).not.toBeNull();
 		act(() => unavailable.click());
 		expect(onOpenEntry).not.toHaveBeenCalled();
 		render(false);

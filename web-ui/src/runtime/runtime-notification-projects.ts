@@ -41,6 +41,8 @@ export function indexNotificationCardsFromBoard(board: BoardData): Record<string
 					colorIndex: card.colorIndex,
 					pinned: card.pinned,
 					useWorktree: card.useWorktree,
+					branch: card.branch,
+					baseRef: card.baseRef,
 					columnId: column.id,
 				},
 			]),

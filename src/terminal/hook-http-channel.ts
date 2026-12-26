@@ -6,6 +6,7 @@ import {
 	QUARTERDECK_HOOK_SESSION_INSTANCE_ID_ENV,
 	QUARTERDECK_HOOK_TASK_ID_ENV,
 } from "./hook-runtime-context";
+import { PiLiveSettingsRegistry } from "./pi-live-settings";
 
 /**
  * Best-effort native hook delivery over loopback HTTP.
@@ -68,6 +69,8 @@ function credentialMessage(context: HookRuntimeContext): string {
 export class HookHttpChannel {
 	private readonly secret: Buffer;
 	private notifyUrl: string | null = null;
+	// Share launch registration and shutdown only. Settings never use the HTTP notify route.
+	readonly piLiveSettings = new PiLiveSettingsRegistry();
 
 	constructor(secret: Buffer = randomBytes(SECRET_BYTES)) {
 		if (secret.length < SECRET_BYTES) {
@@ -82,6 +85,7 @@ export class HookHttpChannel {
 
 	withdrawEndpoint(): void {
 		this.notifyUrl = null;
+		this.piLiveSettings.close();
 	}
 
 	getNotifyUrl(): string | null {

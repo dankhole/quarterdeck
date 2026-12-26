@@ -196,12 +196,13 @@ describe("ColumnContextPanel", () => {
 		const button = task.querySelector<HTMLButtonElement>('button[aria-current="true"]')!;
 		expect(button.title).toBe("Needs input");
 		const footer = task.querySelector("[data-board-card-footer]");
-		expect(footer?.querySelector('[data-task-status="needs_input"]')?.getAttribute("aria-label")).toBe("Needs input");
+		const status = task.querySelector('[data-task-status="needs_input"]');
+		expect(status?.getAttribute("aria-label")).toBe("Needs input");
+		expect(footer?.contains(status)).toBe(false);
 		expect(button.querySelector("[data-board-card-header]")?.textContent).toBe("Question about layout");
-		const unpin = footer?.querySelector<HTMLButtonElement>(
-			'[data-task-card-indicator="pin"] button[aria-label="Unpin task"]',
-		);
-		expect(unpin?.querySelector(".lucide-pin")?.getAttribute("width")).toBe("14");
+		const unpin = footer?.querySelector<HTMLButtonElement>('button[aria-label="Unpin task"]');
+		expect(unpin?.querySelector(".lucide-pin-off")?.getAttribute("width")).toBe("14");
+		expect(task.querySelector('[data-task-card-indicator="pin"] button')).toBeNull();
 		expect(task.querySelectorAll('button[aria-label="Unpin task"]')).toHaveLength(1);
 		expect(button.children[1]?.textContent).toBe("from main");
 		expect(button.querySelector(".kb-card-status-on-focus")?.textContent).toBe("Needs input");

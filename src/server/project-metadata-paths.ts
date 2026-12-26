@@ -26,8 +26,12 @@ export interface ResolvedTaskWorktreeMetadataInput {
 	current: CachedTaskWorktreeMetadata | null;
 }
 
-export function collectTrackedTasks(board: RuntimeBoardData): TrackedTaskWorktree[] {
-	const tracked: TrackedTaskWorktree[] = [];
+export interface BoardTrackedTaskWorktree extends TrackedTaskWorktree {
+	taskCreatedAt: number;
+}
+
+export function collectTrackedTasks(board: RuntimeBoardData): BoardTrackedTaskWorktree[] {
+	const tracked: BoardTrackedTaskWorktree[] = [];
 	for (const column of board.columns) {
 		if (column.id === "trash") continue;
 		for (const card of column.cards) {
@@ -36,6 +40,7 @@ export function collectTrackedTasks(board: RuntimeBoardData): TrackedTaskWorktre
 			if (column.id === "review" && !card.workingDirectory && card.useWorktree === false) continue;
 			tracked.push({
 				taskId: card.id,
+				taskCreatedAt: card.createdAt,
 				baseRef: card.baseRef,
 				workingDirectory: card.workingDirectory ?? null,
 				useWorktree: card.useWorktree,

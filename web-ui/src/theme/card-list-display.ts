@@ -6,7 +6,23 @@ export const CARD_LIST_DISPLAY_STORAGE_KEY = "quarterdeck.card-list-display";
 
 export type ProjectActivityPlacement = "beside" | "below";
 
+export const TASK_CARD_STYLES = ["standard", "wash", "cast", "dock"] as const;
+export type TaskCardStyle = (typeof TASK_CARD_STYLES)[number];
+
+export const SIDEBAR_CARD_STYLES = ["corner-cap", "inset-pair", "vertical-shelf", "horizontal-shelf"] as const;
+export type SidebarCardStyle = (typeof SIDEBAR_CARD_STYLES)[number];
+
+export function normalizeSidebarCardStyle(value: unknown): SidebarCardStyle {
+	return SIDEBAR_CARD_STYLES.find((style) => style === value) ?? SIDEBAR_CARD_STYLES[0];
+}
+
+export function normalizeTaskCardStyle(value: unknown): TaskCardStyle {
+	return TASK_CARD_STYLES.find((style) => style === value) ?? "wash";
+}
+
 interface CardListDisplay {
+	readonly taskCardStyle: TaskCardStyle;
+	readonly sidebarCardStyle: SidebarCardStyle;
 	readonly showLineCounts: boolean;
 	readonly showAgent: boolean;
 	readonly showStatusIcons: boolean;
@@ -30,6 +46,8 @@ type StyleDefaultOption = "showLineCounts" | "showAgent" | "recessedCardText" | 
 type StoredDisplay = Omit<CardListDisplay, StyleDefaultOption> & Partial<Pick<CardListDisplay, StyleDefaultOption>>;
 
 const DEFAULT_DISPLAY: StoredDisplay = {
+	taskCardStyle: "wash",
+	sidebarCardStyle: SIDEBAR_CARD_STYLES[0],
 	showStatusIcons: true,
 	showNewResultNotifications: true,
 	keepSeenTaskReviewIcon: false,
@@ -56,6 +74,8 @@ function readStoredDisplay(storage: Storage): StoredDisplay {
 	try {
 		const value: (Partial<CardListDisplay> & { keepSeenReviewIcon?: unknown }) | null = JSON.parse(raw);
 		return {
+			taskCardStyle: normalizeTaskCardStyle(value?.taskCardStyle),
+			sidebarCardStyle: normalizeSidebarCardStyle(value?.sidebarCardStyle),
 			// The legacy showLinesChanged field included a default-on value, not a user opt-in.
 			showLineCounts: optionalBoolean(value?.showLineCounts),
 			showAgent: optionalBoolean(value?.showAgent),
@@ -85,6 +105,8 @@ function readStoredDisplay(storage: Storage): StoredDisplay {
 function applyDisplay(display: StoredDisplay): void {
 	if (
 		currentDisplay &&
+		currentDisplay.taskCardStyle === display.taskCardStyle &&
+		currentDisplay.sidebarCardStyle === display.sidebarCardStyle &&
 		currentDisplay.showLineCounts === display.showLineCounts &&
 		currentDisplay.showAgent === display.showAgent &&
 		currentDisplay.showStatusIcons === display.showStatusIcons &&
@@ -150,7 +172,7 @@ export function useCardListDisplay(): CardListDisplay {
 	return useMemo(
 		() => ({
 			...display,
-			showLineCounts: display.showLineCounts ?? classic,
+			showLineCounts: display.showLineCounts ?? false,
 			showAgent: display.showAgent ?? classic,
 			recessedCardText: display.recessedCardText ?? classic,
 			showProjectLocation: display.showProjectLocation ?? classic,

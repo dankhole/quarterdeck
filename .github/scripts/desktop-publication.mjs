@@ -1,8 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { appendFile, mkdir, open, readFile, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, open, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { phoneAsset, relayAsset, releaseSource, verifyCompanionAssets } from "./companion-assets.mjs";
 import { artifactNames, checksum, publicDistributionMode, validateRelease } from "./desktop-release-artifacts.mjs";
 
 function identity({ repository, version, sourceSha }) {
@@ -103,6 +104,7 @@ function publicationDistribution(options) {
 async function validateAllAssets(options, directory) {
 	const files = await validateRelease(directory, options.version, options.sourceSha, options.expectedDistribution);
 	files.push(...(await validateRelease(directory, options.version, options.sourceSha, "windows-unsigned")));
+	if (options.companionSource) files.push(...await verifyCompanionAssets(directory, options.companionSource));
 	return files;
 }
 
@@ -116,8 +118,10 @@ export async function verifyPublicRelease(options, directory, download = downloa
 			`artifact-manifest-${platform}-${arch}.json`,
 		]),
 	);
+	if (options.companionSource) names.push(relayAsset);
+	if (options.companionSource?.policy.hostedPhone) names.push(phoneAsset);
 	for (const name of [...names, "SHA256SUMS"]) {
-		const limit = /\.(dmg|zip)$/u.test(name) ? 1024 * 1024 * 1024 : 128 * 1024;
+		const limit = /\.(dmg|zip)$/u.test(name) ? 1024 * 1024 * 1024 : name === relayAsset ? 2 * 1024 * 1024 : name === phoneAsset ? 12 * 1024 * 1024 : 128 * 1024;
 		await download(
 			`https://github.com/${options.repository}/releases/download/${tag}/${name}`,
 			join(directory, name),
@@ -130,6 +134,34 @@ export async function verifyPublicRelease(options, directory, download = downloa
 	return files;
 }
 
+/** Bind GitHub's asset metadata (the operator updater's trust input) to the complete local byte set. */
+export async function verifyUploadedDigests(release, directory) {
+	const sums = join(directory, "SHA256SUMS");
+	const expected = new Map([["SHA256SUMS", await checksum(sums)]]);
+	for (const line of (await readFile(sums, "utf8")).trimEnd().split("\n")) {
+		const match = /^([a-f0-9]{64})  ([a-zA-Z0-9._-]+)$/u.exec(line);
+		if (!match || expected.has(match[2])) throw new Error("Malformed or duplicate release checksum.");
+		expected.set(match[2], match[1]);
+	}
+	if (!Array.isArray(release?.assets) || release.assets.length !== expected.size) throw new Error("Incomplete or unexpected GitHub release asset set.");
+	for (const asset of release.assets) {
+		if (!expected.has(asset.name) || asset.state !== "uploaded" || asset.digest !== `sha256:${expected.get(asset.name)}` ||
+			asset.size !== (await stat(join(directory, asset.name))).size) throw new Error("Uploaded GitHub release asset digest, size or state differs.");
+		expected.delete(asset.name);
+	}
+}
+
+function requireSameCompanionRelease(release, id, version, draft) {
+	if (!Number.isSafeInteger(release?.id) || (id !== undefined && release.id !== id) || release.draft !== draft)
+		throw new Error("Companion release identity or draft state changed during publication.");
+	if (draft) {
+		if (release.immutable !== false) throw new Error("GitHub did not confirm a mutable, unpublished companion draft.");
+	} else {
+		if (release.immutable !== true) throw new Error("GitHub did not confirm an immutable public companion release; npm publication is blocked.");
+		if (release.prerelease !== version.includes("-")) throw new Error("Unexpected public companion release channel.");
+	}
+}
+
 /** Public releases are immutable. Only an unpublished draft permits upload retries. */
 export async function publishRelease(
 	options,
@@ -138,8 +170,13 @@ export async function publishRelease(
 	const tag = identity(options);
 	options = { ...options, expectedDistribution: publicationDistribution(options) };
 	let release = inspect(options, execute);
+	let releaseId = release?.id;
+	if (options.companionSource && release) requireSameCompanionRelease(release, releaseId, options.version, release.draft);
 	if (!release || release.draft) {
 		const files = await validateAllAssets(options, options.directory);
+		if (options.companionSource?.policy.hostedPhone && await checksum(join(options.directory, phoneAsset)) !== options.expectedPhoneSha256) {
+			throw new Error("Phone candidate digest differs from the configured channel build.");
+		}
 		const sums = join(options.directory, "SHA256SUMS");
 		await writeFile(sums, await releaseChecksums(files));
 		const assets = [...files, sums];
@@ -178,9 +215,17 @@ export async function publishRelease(
 		// never turn --clobber into a public artifact replacement.
 		release = inspect(options, execute);
 		if (!release?.draft) throw new Error("Release is no longer draft; retry to verify immutable public assets.");
+		if (options.companionSource) {
+			requireSameCompanionRelease(release, releaseId, options.version, true);
+			releaseId = release.id;
+		}
 		execute(["release", "upload", tag, ...assets, "--repo", options.repository, "--clobber"]);
 		release = inspect(options, execute);
 		if (!release?.draft) throw new Error("Release changed before promotion; retry without replacing public bytes.");
+		if (options.companionSource) {
+			requireSameCompanionRelease(release, releaseId, options.version, true);
+			await verifyUploadedDigests(release, options.directory);
+		}
 		execute([
 			"release",
 			"edit",
@@ -196,6 +241,11 @@ export async function publishRelease(
 		]);
 	}
 	await verifyPublic(options, options.publicDirectory);
+	if (options.companionSource) {
+		const published = inspect(options, execute);
+		requireSameCompanionRelease(published, releaseId, options.version, false);
+		await verifyUploadedDigests(published, options.publicDirectory);
+	}
 }
 
 async function main() {
@@ -217,15 +267,21 @@ async function main() {
 	const options = { version: values.version, sourceSha: values.sha, repository: values.repository };
 	identity(options);
 	if (positionals[0] === "inspect") {
-		const isPublic = findRelease(options)?.draft === false;
+		const release = findRelease(options);
+		const isPublic = release?.draft === false;
+		if (release && releaseSource(options.sourceSha).policy) requireSameCompanionRelease(release, release.id, options.version, !isPublic);
 		if (!process.env.GITHUB_OUTPUT) throw new Error("GITHUB_OUTPUT is required.");
 		await appendFile(process.env.GITHUB_OUTPUT, `public=${isPublic}\n`);
 		return;
 	}
 	if (positionals[0] !== "publish" || !values.dir || !values["public-dir"])
 		throw new Error("Pass inspect|publish with exact release identity and publication paths.");
+	const source = releaseSource(options.sourceSha);
+	if (source.version !== options.version) throw new Error("Product version differs from the immutable release source.");
 	await publishRelease({
 		...options,
+		companionSource: source.policy ? source : undefined,
+		expectedPhoneSha256: process.env.EXPECTED_PHONE_SHA256,
 		expectedDistribution: values.distribution,
 		directory: resolve(values.dir),
 		publicDirectory: resolve(values["public-dir"]),

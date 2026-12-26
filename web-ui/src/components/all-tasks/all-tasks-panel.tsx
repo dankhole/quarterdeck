@@ -70,6 +70,11 @@ function AllTasksCard({
 	const snapshot = useTaskWorktreeSnapshotValue(activeCard?.id, activeCard?.baseRef);
 	const hasProjectMetadata = !entry.projectUnavailable && getProjectMetadataProjectId() === entry.projectId;
 	const changedFiles = hasProjectMetadata ? snapshot?.changedFiles : undefined;
+	const branch =
+		hasProjectMetadata && snapshot?.isDetached
+			? null
+			: ((hasProjectMetadata ? snapshot?.branch : null) ?? activeCard?.branch ?? entry.branch);
+	const baseRef = (hasProjectMetadata ? snapshot?.baseRef : null) ?? activeCard?.baseRef ?? entry.baseRef;
 	const shared =
 		entry.useWorktree === false ||
 		(activeCard &&
@@ -98,9 +103,11 @@ function AllTasksCard({
 				title={entry.title}
 				status={entry.visual}
 				statusLabel={entry.statusLabel}
-				projectLabel={entry.projectName}
+				project={{ id: entry.projectId, name: entry.projectName }}
 				tintIdentity={{ id: entry.taskId, colorIndex: entry.colorIndex }}
-				agentLabel={entry.agentId ? getTaskAgentShortLabel(entry.agentId) : ""}
+				agentLabel={classic && entry.agentId ? getTaskAgentShortLabel(entry.agentId) : ""}
+				branch={branch}
+				baseRef={baseRef}
 				sharedLabel={shared ? "Shared project folder (not isolated)" : undefined}
 				selected={selected}
 				actions={
@@ -133,6 +140,7 @@ function AllTasksCard({
 					)
 				}
 				restart={
+					!entry.projectUnavailable &&
 					entry.visual === "failed" &&
 					onRestartEntry && (
 						<RestartSessionAction cardId={entry.taskId} onRestartSession={() => onRestartEntry(entry)} failed />
@@ -155,6 +163,7 @@ function AllTasksCard({
 
 export function AllTasksPanel({ onOpenEntry, onRestartEntry, onCreateTask }: AllTasksPanelProps): ReactElement {
 	const { columns } = useAllTasksContext();
+	const classic = useClassicStyle();
 	const expanded = {
 		in_progress: useBooleanLocalStorageValue(LocalStorageKey.ActivityInProgressExpanded, true),
 		review: useBooleanLocalStorageValue(LocalStorageKey.ActivityReviewExpanded, true),
@@ -215,9 +224,13 @@ export function AllTasksPanel({ onOpenEntry, onRestartEntry, onCreateTask }: All
 														title={entry.title}
 														status={entry.visual}
 														statusLabel={entry.statusLabel}
-														projectLabel={entry.projectName}
+														project={{ id: entry.projectId, name: entry.projectName }}
 														tintIdentity={{ id: entry.taskId, colorIndex: entry.colorIndex }}
-														agentLabel={entry.agentId ? getTaskAgentShortLabel(entry.agentId) : ""}
+														agentLabel={
+															classic && entry.agentId ? getTaskAgentShortLabel(entry.agentId) : ""
+														}
+														branch={entry.branch}
+														baseRef={entry.baseRef}
 														sharedLabel={
 															entry.useWorktree === false
 																? "Shared project folder (not isolated)"

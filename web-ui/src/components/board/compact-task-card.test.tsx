@@ -9,7 +9,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { CARD_LIST_DISPLAY_STORAGE_KEY, setCardListDisplay } from "@/theme/card-list-display";
 
 describe("CompactTaskCard", () => {
-	it("wraps only when needed and shares the second line with controls unless metadata is present", () => {
+	it("wraps only when needed and keeps the title separate from the action tray", () => {
 		vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 		const title = "Investigate why the sidebar truncates long task titles";
 		const container = document.createElement("div");
@@ -37,11 +37,9 @@ describe("CompactTaskCard", () => {
 			act(() => {
 				setCardListDisplay("twoLineTitles", true);
 			});
-			const action = label()
-				?.closest(".line-clamp-2")
-				?.querySelector<HTMLButtonElement>("[data-board-card-footer] button");
+			const action = container.querySelector<HTMLButtonElement>(".kb-compact-task-tray button");
 			const trigger = container.querySelector<HTMLButtonElement>("button.kb-compact-task-trigger");
-			expect(trigger?.getAttribute("aria-label")).toBe(title);
+			expect(trigger?.textContent).toContain(title);
 			expect(trigger?.contains(action ?? null)).toBe(false);
 			act(() => action?.click());
 			expect(edit).toHaveBeenCalledOnce();
@@ -50,7 +48,7 @@ describe("CompactTaskCard", () => {
 			expect(open).toHaveBeenCalledOnce();
 			for (const details of [
 				{ meta: <span>main</span> },
-				{ projectLabel: "Project" },
+				{ project: { id: "project-id", name: "Project" } },
 				{ sharedLabel: "Shared project folder" },
 			]) {
 				act(() =>
@@ -61,12 +59,56 @@ describe("CompactTaskCard", () => {
 				expect(label()?.classList.contains("line-clamp-2")).toBe(true);
 				expect(label()?.classList.contains("h-[2lh]")).toBe(false);
 				expect(label()?.textContent).toBe(title);
-				expect(container.querySelector(".kb-compact-task-inline-controls")).toBeNull();
+				expect(container.querySelector(".kb-compact-task-tray")).toBeNull();
 			}
 		} finally {
 			act(() => root.unmount());
 			window.localStorage.removeItem(CARD_LIST_DISPLAY_STORAGE_KEY);
 			vi.unstubAllGlobals();
+		}
+	});
+
+	it("keeps the no-metadata title and action rail separate from its accessible focus status", () => {
+		const container = document.createElement("div");
+		try {
+			setCardListDisplay("twoLineTitles", true);
+			container.innerHTML = renderToStaticMarkup(
+				<TooltipProvider>
+					<CompactTaskCard
+						title="Review this unusually long title in the sidebar"
+						status="failed"
+						statusLabel="Restart required"
+						agentLabel=""
+						pinned
+						onUnpin={vi.fn()}
+						onClick={vi.fn()}
+						actions={<button type="button">Move to Trash</button>}
+					/>
+				</TooltipProvider>,
+			);
+			const card = container.querySelector(".kb-compact-task-card.kb-compact-task-body")!;
+			const trigger = card.querySelector(".kb-compact-task-trigger")!;
+			expect(card.hasAttribute("data-task-card-meta")).toBe(false);
+			expect(card.querySelector(".kb-compact-task-title-row")?.textContent).toContain(
+				"Review this unusually long title",
+			);
+			expect(trigger.contains(card.querySelector("[data-board-card-footer] button"))).toBe(false);
+			expect(trigger.querySelector(".kb-card-status-on-focus")?.textContent).toBe("Restart required");
+			expect(card.querySelector('[aria-label="Unpin task"]')).not.toBeNull();
+			container.innerHTML = renderToStaticMarkup(
+				<CompactTaskCard
+					title="Launch did not succeed"
+					status="failed"
+					agentLabel=""
+					titleAccessory={<span role="img" aria-label="Launch warning" />}
+					actions={<button type="button">Retry</button>}
+					onClick={vi.fn()}
+				/>,
+			);
+			expect(container.querySelector('[aria-label="Launch warning"]')).not.toBeNull();
+			expect(container.querySelector(".kb-compact-task-footer button")?.textContent).toBe("Retry");
+		} finally {
+			window.localStorage.removeItem(CARD_LIST_DISPLAY_STORAGE_KEY);
 		}
 	});
 
@@ -116,36 +158,39 @@ describe("CompactTaskCard", () => {
 			<CompactTaskCard
 				title={title}
 				status="failed"
-				projectLabel={project}
+				project={{ id: "integrations", name: project }}
 				agentLabel="Pi"
 				selected
 				onClick={vi.fn()}
 			/>,
 		);
 		const button = container.querySelector("button")!;
+		const shell = container.querySelector<HTMLElement>(
+			'.kb-compact-task-card[data-sidebar-card-style="corner-cap"]',
+		)!;
 		const [first, second] = button.children;
 		expect(button.getAttribute("aria-current")).toBe("true");
-		expect(button.classList.contains("kb-compact-task-card")).toBe(true);
-		expect(button.classList.contains("pt-2.5")).toBe(true);
-		expect(button.classList.contains("px-3")).toBe(true);
-		expect(button.classList.contains("pb-2")).toBe(true);
-		expect(button.classList.contains("focus-visible:outline-offset-2")).toBe(true);
-		expect(button.getAttribute("data-attention")).toBe("failed");
+		expect(shell.classList.contains("pt-2.5")).toBe(false);
+		expect(shell.classList.contains("px-3")).toBe(true);
+		expect(shell.getAttribute("data-sidebar-signal-count")).toBe("1");
+		expect(shell.getAttribute("data-attention")).toBe("failed");
 		expect(button.type).toBe("button");
 		expect(button.title).toBe("Failed");
 		expect(first?.textContent).toBe(title);
 		expect(first?.querySelector("[data-task-status]")).toBeNull();
-		expect(second?.querySelector('[role="img"][data-task-status="failed"]')?.getAttribute("aria-label")).toBe(
-			"Failed",
-		);
+		expect(shell.querySelector('[role="img"][data-task-status="failed"]')?.getAttribute("aria-label")).toBe("Failed");
 		expect(second?.classList.contains("kb-meta-text")).toBe(true);
 		const projectLabel = second?.querySelector(`[title="${project}"]`);
 		expect(projectLabel?.textContent).toBe(project);
 		expect(projectLabel?.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+		expect(projectLabel?.querySelector("svg")?.classList.contains("lucide-folder-kanban")).toBe(true);
+		expect((projectLabel as HTMLElement).style.getPropertyValue("--project-identity-color")).toBe(
+			resolveTaskCardColor("integrations"),
+		);
 		expect(second?.textContent).not.toContain("Pi");
 	});
 
-	it("centres the second-line indicators in fixed slots with status rightmost", () => {
+	it("stacks FileDiff below status outside the task button, while keeping restart and pin in the footer", () => {
 		const container = document.createElement("div");
 		container.innerHTML = renderToStaticMarkup(
 			<TooltipProvider>
@@ -153,7 +198,7 @@ describe("CompactTaskCard", () => {
 					title="Pending reply"
 					status="running"
 					agentLabel="Pi"
-					projectLabel="Tools"
+					project={{ id: "tools", name: "Tools" }}
 					pinned
 					dirtyIndicator={<UncommittedChangesIndicator changedFiles={3} />}
 					restart={<button type="button" aria-label="Restart" />}
@@ -162,22 +207,52 @@ describe("CompactTaskCard", () => {
 			</TooltipProvider>,
 		);
 		const cluster = container.querySelector("[data-task-card-indicators]");
-		expect(cluster?.parentElement?.classList.contains("row-start-2")).toBe(true);
+		expect(cluster?.closest(".kb-compact-task-signals")).not.toBeNull();
 		expect(cluster?.classList.contains("items-center")).toBe(true);
-		expect(cluster?.classList.contains("gap-1.5")).toBe(true);
-		const slots = Array.from(cluster?.children ?? []);
-		expect(slots.map((slot) => slot.getAttribute("data-task-card-indicator"))).toEqual([
-			"restart",
-			"uncommitted",
+		const stack = cluster?.querySelector("[data-task-card-status-stack]");
+		expect(Array.from(stack?.children ?? [], (slot) => slot.getAttribute("data-task-card-indicator"))).toEqual([
 			"pin",
 			"status",
+			"uncommitted",
 		]);
+		expect(stack?.querySelector(".lucide-file-diff")).not.toBeNull();
+		expect(container.querySelector(".kb-compact-task-trigger")?.contains(stack ?? null)).toBe(false);
+		const slots = Array.from(cluster?.querySelectorAll("[data-task-card-indicator]") ?? []);
+		expect(slots.map((slot) => slot.getAttribute("data-task-card-indicator"))).toEqual([
+			"pin",
+			"status",
+			"uncommitted",
+		]);
+		expect(container.querySelector('.kb-compact-task-tray [aria-label="Restart"]')).not.toBeNull();
 		for (const slot of slots) {
 			expect(slot.classList.contains("size-4")).toBe(true);
 			expect(slot.classList.contains("place-items-center")).toBe(true);
 		}
 		expect(cluster?.querySelector('[data-task-status="running"] svg')?.getAttribute("width")).toBe("14");
 		expect(container.querySelector(".kb-compact-task-title-row")?.textContent).toBe("Pending reply");
+	});
+
+	it("does not show an Unpin tray for an unpinned card, even when an onUnpin callback exists", () => {
+		const container = document.createElement("div");
+		const onUnpin = vi.fn();
+		container.innerHTML = renderToStaticMarkup(
+			<CompactTaskCard title="Pending task" status="idle" agentLabel="" onUnpin={onUnpin} onClick={vi.fn()} />,
+		);
+		expect(container.querySelector("[data-sidebar-card-actions], .kb-compact-task-tray")).toBeNull();
+		container.innerHTML = renderToStaticMarkup(
+			<TooltipProvider>
+				<CompactTaskCard
+					title="Pinned task"
+					status="idle"
+					agentLabel=""
+					pinned
+					onUnpin={onUnpin}
+					onClick={vi.fn()}
+				/>
+			</TooltipProvider>,
+		);
+		expect(container.querySelectorAll('button[aria-label="Unpin task"]')).toHaveLength(1);
+		expect(container.querySelector('[data-task-card-indicator="pin"] button')).toBeNull();
 	});
 
 	it("keeps full status available for keyboard focus on the task button without a second tab stop", () => {
@@ -192,8 +267,9 @@ describe("CompactTaskCard", () => {
 			/>,
 		);
 		const button = container.querySelector('button[title="Response sent"]');
-		const icon = button?.querySelector('[data-task-status="idle"]');
+		const icon = container.querySelector('[data-task-status="idle"]');
 		expect(icon?.getAttribute("aria-label")).toBe("Response sent");
+		expect(button?.contains(icon ?? null)).toBe(false);
 		expect(icon?.hasAttribute("data-state")).toBe(false);
 		expect(button?.classList.contains("kb-compact-task-trigger")).toBe(true);
 		expect(button?.querySelector(".kb-card-status-on-focus")?.textContent).toBe("Response sent");

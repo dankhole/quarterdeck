@@ -681,6 +681,15 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 					} else {
 						expect(ensureTaskWorktree).not.toHaveBeenCalled();
 					}
+					const staleStart = await lifecycle.execute(scope, {
+						...identity,
+						kind: "start",
+						operationId: "exact-start-before-restore",
+						expectedRevision: created.state.revision,
+						requireExactRevision: true,
+					});
+					expect(staleStart.operation.outcomeCode).toBe("revision_conflict");
+					expect(startTaskSession).not.toHaveBeenCalled();
 					expect(completeTaskWorktreeTrashRestore).not.toHaveBeenCalled();
 					const started = await lifecycle.execute(scope, {
 						...identity,

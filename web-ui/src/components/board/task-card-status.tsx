@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useCardListDisplay } from "@/theme/card-list-display";
+import { useClassicStyle } from "@/theme/classic-style";
 import type { TaskStatusVisual } from "@/utils/task-status-presentation";
 
 function TaskCardPin({ inTrash, onUnpin }: { inTrash?: boolean; onUnpin?: () => void }): React.ReactElement {
@@ -99,6 +100,31 @@ function TaskCardStatus({
 
 const INDICATOR_SLOT = "inline-grid size-4 shrink-0 place-items-center";
 
+export function useTaskCardIndicatorLayout({
+	visual,
+	showIcon,
+	inTrash,
+	unreadReview,
+	dirtyIndicator,
+}: {
+	visual: TaskStatusVisual | "starting";
+	showIcon: boolean;
+	inTrash?: boolean;
+	unreadReview?: boolean;
+	dirtyIndicator?: ReactNode;
+}) {
+	const { keepSeenTaskReviewIcon, showNewResultNotifications, taskCardStyle } = useCardListDisplay();
+	const classic = useClassicStyle();
+	const seenReview = visual === "review" && !unreadReview && keepSeenTaskReviewIcon;
+	const active = !inTrash && visual !== "starting";
+	const visibleStatus =
+		active && showIcon && (visual !== "review" || (showNewResultNotifications && (unreadReview || seenReview)));
+	// Standard only needs the column when there is a FileDiff to stack. The other styles
+	// anchor visible status at the title. A hidden status alone must not take up any width.
+	const stacked = !classic && active && Boolean(dirtyIndicator || (visibleStatus && taskCardStyle !== "standard"));
+	return { visibleStatus, seenReview, stacked };
+}
+
 /** Right-align visible indicators and keep hidden status available to assistive technology. */
 export function TaskCardIndicators({
 	visual,
@@ -113,6 +139,7 @@ export function TaskCardIndicators({
 	dirtyIndicator,
 	unreadReview,
 	placement = "footer",
+	sidebar = false,
 }: {
 	visual: TaskStatusVisual;
 	label: string;
@@ -126,13 +153,34 @@ export function TaskCardIndicators({
 	dirtyIndicator?: ReactNode;
 	unreadReview?: boolean;
 	placement?: "header" | "footer";
+	sidebar?: boolean;
 }): React.ReactElement | null {
-	const { keepSeenTaskReviewIcon, showNewResultNotifications } = useCardListDisplay();
-	const seenReview = visual === "review" && !unreadReview && keepSeenTaskReviewIcon;
-	const visibleStatus =
-		!inTrash && showIcon && (visual !== "review" || (showNewResultNotifications && (unreadReview || seenReview)));
+	const { visibleStatus, seenReview, stacked } = useTaskCardIndicatorLayout({
+		visual,
+		showIcon,
+		inTrash,
+		unreadReview,
+		dirtyIndicator,
+	});
 	// Trash retains the session for restore, but is not an active status surface.
 	if (inTrash && !pinned && !restart && !dirtyIndicator) return null;
+	const dirtySlot = dirtyIndicator && (
+		<span className={cn(INDICATOR_SLOT, "empty:hidden")} data-task-card-indicator="uncommitted">
+			{dirtyIndicator}
+		</span>
+	);
+	const statusSlot = !inTrash && (
+		<span className={visibleStatus ? INDICATOR_SLOT : "sr-only"} data-task-card-indicator="status">
+			<TaskCardStatus
+				visual={visual}
+				label={label}
+				showIcon={visibleStatus}
+				id={statusId}
+				tooltip={tooltip}
+				seen={seenReview}
+			/>
+		</span>
+	);
 	return (
 		<span
 			className={cn(
@@ -147,27 +195,33 @@ export function TaskCardIndicators({
 					{restart}
 				</span>
 			)}
-			{dirtyIndicator && (
-				<span className={cn(INDICATOR_SLOT, "empty:hidden")} data-task-card-indicator="uncommitted">
-					{dirtyIndicator}
+			{sidebar ? (
+				<span className="kb-task-card-status-stack" data-task-card-status-stack>
+					{pinned && (
+						<span className={INDICATOR_SLOT} data-task-card-indicator="pin">
+							<TaskCardPin inTrash={inTrash} />
+						</span>
+					)}
+					{statusSlot}
+					{dirtySlot}
 				</span>
-			)}
-			{pinned && (
-				<span className={INDICATOR_SLOT} data-task-card-indicator="pin">
-					<TaskCardPin inTrash={inTrash} onUnpin={onUnpin} />
-				</span>
-			)}
-			{!inTrash && (
-				<span className={visibleStatus ? INDICATOR_SLOT : "sr-only"} data-task-card-indicator="status">
-					<TaskCardStatus
-						visual={visual}
-						label={label}
-						showIcon={Boolean(visibleStatus)}
-						id={statusId}
-						tooltip={tooltip}
-						seen={seenReview}
-					/>
-				</span>
+			) : (
+				<>
+					{!stacked && dirtySlot}
+					{pinned && (
+						<span className={INDICATOR_SLOT} data-task-card-indicator="pin">
+							<TaskCardPin inTrash={inTrash} onUnpin={onUnpin} />
+						</span>
+					)}
+					{stacked ? (
+						<span className="kb-task-card-status-stack" data-task-card-status-stack>
+							{statusSlot}
+							{dirtySlot}
+						</span>
+					) : (
+						statusSlot
+					)}
+				</>
 			)}
 		</span>
 	);

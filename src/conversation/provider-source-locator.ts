@@ -86,10 +86,10 @@ function isSafeSessionId(sessionId: string): boolean {
 }
 
 function matchesProviderFilename(providerId: ConversationProviderId, filename: string, sessionId: string): boolean {
-	if (providerId === "claude") {
-		return filename === `${sessionId}.jsonl`;
-	}
-	return filename === `${sessionId}.jsonl` || filename.endsWith(`-${sessionId}.jsonl`);
+	if (providerId === "claude") return filename === `${sessionId}.jsonl`;
+	if (providerId === "codex") return filename === `${sessionId}.jsonl` || filename.endsWith(`-${sessionId}.jsonl`);
+	// Pi requires a native, current-launch exact source hint; never discover it.
+	return false;
 }
 
 async function resolveCanonicalRoots(roots: readonly string[]): Promise<string[]> {
@@ -277,7 +277,9 @@ export class ProviderConversationSourceLocator {
 		if (Date.now() > input.deadlineAt) {
 			return { status: "unavailable", reason: "deadline_exceeded", accounting };
 		}
-		const canonicalRoots = await resolveCanonicalRoots(this.roots);
+		// Launch-scoped roots replace (never augment) runtime defaults: a different
+		// profile must not silently fall back to another account's history.
+		const canonicalRoots = await resolveCanonicalRoots(input.trustedHistoryRoots ?? this.roots);
 		if (Date.now() > input.deadlineAt) {
 			return { status: "unavailable", reason: "deadline_exceeded", accounting };
 		}

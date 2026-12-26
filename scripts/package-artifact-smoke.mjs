@@ -139,6 +139,8 @@ try {
 	if (!existsSync(installedCli)) throw new Error("The installed package did not contain dist/cli.js.");
 	if (!existsSync(join(resolve(installedCli, "..", ".."), "dist", "hooks.js")))
 		throw new Error("The installed package did not contain dist/hooks.js.");
+	if (existsSync(resolve(installedCli, "..", "companion-assets")))
+		throw new Error("The installed package must not include locally served phone assets.");
 	if (!existsSync(join(resolve(installedCli, "..", ".."), "dist", "credential-store-windows.ps1")))
 		throw new Error("The installed package did not contain dist/credential-store-windows.ps1.");
 	if (!existsSync(installedBin)) throw new Error("The installed package did not create the quarterdeck command.");

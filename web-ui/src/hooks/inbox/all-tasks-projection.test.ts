@@ -82,6 +82,43 @@ function project(summaries: RuntimeTaskSessionSummary[], input: Partial<AllTasks
 }
 
 describe("Activity projection", () => {
+	it("carries the saved branch from inactive notifications and the authoritative board", () => {
+		const summary = review("task");
+		const remote = project([summary], {
+			notificationProjects: { a: bucket([summary], { task: { branch: "feature/remote", baseRef: "develop" } }) },
+		});
+		expect(remote.columns.review[0]?.branch).toBe("feature/remote");
+		expect(remote.columns.review[0]?.baseRef).toBe("develop");
+		const current = project([summary], {
+			notificationProjects: { a: bucket([summary], { task: { branch: "old-notification" } }) },
+			currentBoard: {
+				projectId: "a",
+				revision: 4,
+				board: {
+					columns: [
+						{
+							id: "review",
+							title: "Review",
+							cards: [
+								{
+									id: "task",
+									createdAt: 1,
+									title: "Task",
+									prompt: "",
+									baseRef: "main",
+									branch: "feature/current",
+									updatedAt: 1,
+								},
+							],
+						},
+					],
+				},
+			},
+		});
+		expect(current.columns.review[0]?.branch).toBe("feature/current");
+		expect(current.columns.review[0]?.baseRef).toBe("main");
+	});
+
 	it("puts accepted launches in progress without manufacturing attention or a review", () => {
 		const result = project([], {
 			startingTasks: [startingTask, startingTask],

@@ -44,6 +44,27 @@ describe("TaskCardIndicators review eye", () => {
 		expect(slot()?.querySelector(".text-status-green .lucide-eye")).not.toBeNull();
 	});
 
+	it("reserves no visible status slot above FileDiff when status icons are hidden", async () => {
+		await act(async () => {
+			setCardListDisplay("taskCardStyle", "dock");
+			root.render(
+				<TaskCardIndicators
+					visual="running"
+					label="Running"
+					showIcon={false}
+					dirtyIndicator={<span role="img" aria-label="Uncommitted changes" />}
+				/>,
+			);
+		});
+		const stack = container.querySelector("[data-task-card-status-stack]");
+		expect(stack?.firstElementChild).toBe(slot());
+		expect(slot()?.classList.contains("sr-only")).toBe(true);
+		expect(slot()?.querySelector('[aria-label="Running"]')).not.toBeNull();
+		expect(stack?.lastElementChild?.getAttribute("data-task-card-indicator")).toBe("uncommitted");
+		await render(false, false);
+		expect(container.querySelector("[data-task-card-status-stack]")).toBeNull();
+	});
+
 	it("shows the opted-in grey eye only while both icon settings are on", async () => {
 		await render(false);
 		act(() => {
