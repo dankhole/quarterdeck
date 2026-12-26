@@ -25,8 +25,8 @@ export function CompareWindowError({ message }: { message: string }): React.Reac
 	return (
 		<main className="flex h-[100svh] items-center justify-center bg-surface-0 p-8 text-text-primary">
 			<div role="alert" className="max-w-xl">
-				<h1 className="mb-2 text-lg font-semibold">Compare unavailable</h1>
-				<p className="text-sm text-text-secondary">{message}</p>
+				<h1 className="mb-2 text-lg font-ui">Compare unavailable</h1>
+				<p className="text-sm text-readable-gray">{message}</p>
 			</div>
 		</main>
 	);
@@ -124,11 +124,11 @@ function CompareReview({
 					: "The captured repository comparison is unavailable. Check the runtime, refs and workspace."}
 			</p>
 		) : data.isChangesPending ? (
-			<p role="status" className="p-4 text-text-secondary">
+			<p role="status" className="p-4 text-readable-gray">
 				Loading comparison…
 			</p>
 		) : data.hasNoChanges ? (
-			<p className="p-4 text-text-secondary">No changes in this comparison.</p>
+			<p className="p-4 text-readable-gray">No changes in this comparison.</p>
 		) : null;
 
 	const projectLabel = context.project.displayName ?? context.project.name;
@@ -136,10 +136,10 @@ function CompareReview({
 	const contextTitle = taskLabel ? `${projectLabel} · ${taskLabel}` : projectLabel;
 	const heading = (
 		<h1 className="flex min-w-0 items-center gap-2 text-[13px]" title={contextTitle}>
-			<span className="shrink-0 font-medium text-accent-hover">{uncommitted ? "Uncommitted" : "Compare"}</span>
-			<span className="min-w-0 truncate text-text-secondary">· {projectLabel}</span>
+			<span className="shrink-0 font-ui text-accent-hover">{uncommitted ? "Uncommitted" : "Compare"}</span>
+			<span className="min-w-0 truncate text-readable-gray">· {projectLabel}</span>
 			{taskLabel && (
-				<span className="min-w-0 max-w-60 truncate text-text-secondary @max-[1000px]/compare-window:sr-only">
+				<span className="min-w-0 max-w-60 truncate text-readable-gray @max-[1000px]/compare-window:sr-only">
 					· {taskLabel}
 				</span>
 			)}
@@ -179,7 +179,7 @@ function CompareReview({
 									{uncommitted ? (
 										<div className="flex min-h-[42px] flex-wrap items-center gap-2 py-1">
 											{heading}
-											<span className="text-xs text-text-secondary">
+											<span className="text-xs text-readable-gray">
 												HEAD → live working copy, including untracked files
 											</span>
 											{controls}
@@ -197,7 +197,7 @@ function CompareReview({
 											trailingControls={controls}
 										/>
 									)}
-									<p className="m-0 pb-1.5 text-xs text-text-secondary">
+									<p className="m-0 pb-1.5 text-xs text-readable-gray">
 										Read-only review · comment drafts stay in the main window
 									</p>
 								</header>
@@ -297,7 +297,7 @@ function CompareWindow({ target: initialTarget }: { target: CompareWindowTarget 
 		return <CompareWindowError message={context.message} />;
 	if (!reviewContext)
 		return (
-			<main className="h-[100svh] bg-surface-0 p-6 text-text-secondary" role="status">
+			<main className="h-[100svh] bg-surface-0 p-6 text-readable-gray" role="status">
 				Loading captured comparison…
 			</main>
 		);

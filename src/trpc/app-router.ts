@@ -52,6 +52,7 @@ import {
 	taskWorkspacePreviewStatusSchema,
 } from "../core/api/task-workspace-preview";
 import { runtimeUiPreferencesPatchSchema, runtimeUiPreferencesSchema } from "../core/api/ui-preferences.js";
+import { APP_THEME_IDS } from "../core/app-themes.js";
 import { runtimeCodexModelsResponseSchema } from "../core/codex-model-contracts";
 import { checkLanguageServerCommand } from "../language-navigation/command";
 import { toBrowserProjectSessionResponse, toBrowserSessionResponse } from "../server/runtime-state-messages";
@@ -79,6 +80,9 @@ const companionChange = z.strictObject({ generation: z.string().min(1).max(128) 
 // Relay grants desktop-wide access. Reject old listener and project-bound enable inputs.
 const companionEnableSchema = companionChange.extend({ transport: z.literal("relay") });
 const runtimeRouter = t.router({
+	companionSetTheme: companionProcedure
+		.input(z.enum(APP_THEME_IDS))
+		.mutation(({ ctx, input }) => ctx.companion.setTheme(input)),
 	companionStatus: companionProcedure.query(({ ctx }) => ctx.companion.status()),
 	companionEnable: companionProcedure
 		.input(companionEnableSchema)

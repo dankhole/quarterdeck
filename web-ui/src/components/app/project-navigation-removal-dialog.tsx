@@ -41,7 +41,7 @@ export function ProjectNavigationRemovalDialog({
 				<AlertDialogDescription asChild>
 					<p>
 						Removing{" "}
-						<strong className="font-semibold text-text-primary">
+						<strong className="font-ui text-text-primary">
 							{pendingProjectRemoval ? pendingProjectRemoval.name : "this project"}
 						</strong>{" "}
 						deletes all of its tasks ({pendingProjectTaskCount}), removes their worktrees and stops any running

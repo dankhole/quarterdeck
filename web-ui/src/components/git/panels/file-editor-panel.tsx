@@ -25,7 +25,7 @@ function FileLocation({ path, readOnly, unsaved }: { path: string; readOnly: boo
 	const parts = path.split("/");
 	const fileName = parts.pop();
 	return (
-		<div className="flex min-h-[26px] shrink-0 items-center gap-2 px-3.5 py-1.5 text-xs text-text-secondary">
+		<div className="flex min-h-[26px] shrink-0 items-center gap-2 px-3.5 py-1.5 text-xs text-readable-gray">
 			<span className="min-w-0 flex-1 truncate font-mono" title={path}>
 				{parts.length > 0 ? `${parts.join(" / ")} / ` : null}
 				<span>{fileName}</span>
@@ -40,7 +40,7 @@ function FileEditorEmpty({ message }: { message: string }) {
 	return (
 		<div className="flex flex-1 flex-col items-center justify-center gap-3 bg-editor text-text-secondary">
 			<FileText size={40} aria-hidden />
-			<span className="text-sm">{message}</span>
+			<span className="text-sm text-readable-gray">{message}</span>
 		</div>
 	);
 }

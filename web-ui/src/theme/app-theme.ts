@@ -1,8 +1,7 @@
-import { APP_THEMES, type AppThemeId } from "./theme-catalog";
+import { APP_THEMES, type AppThemeId, DEFAULT_APP_THEME } from "./theme-catalog";
 
 // A desktop renderer profile preference, not a project or runtime UI preference.
 const APP_THEME_STORAGE_KEY = "quarterdeck.app-theme";
-const DEFAULT_APP_THEME: AppThemeId = "quarterdeck";
 
 let currentTheme: AppThemeId = DEFAULT_APP_THEME;
 const listeners = new Set<() => void>();
@@ -35,12 +34,12 @@ function onStorage(event: StorageEvent): void {
 
 export function initializeAppTheme(): void {
 	window.addEventListener("storage", onStorage);
-	let theme = DEFAULT_APP_THEME;
+	let theme: AppThemeId = DEFAULT_APP_THEME;
 	try {
 		const storage = window.localStorage;
 		const stored = storage.getItem(APP_THEME_STORAGE_KEY);
 		theme = resolveStoredTheme(stored);
-		if (stored === "quarterdeck-grey") storage.setItem(APP_THEME_STORAGE_KEY, theme);
+		if (stored === "quarterdeck-grey" || stored === "quarterdeck-deep") storage.setItem(APP_THEME_STORAGE_KEY, theme);
 	} catch {
 		// The renderer can still start with the default when storage is unavailable.
 	}

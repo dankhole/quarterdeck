@@ -6,7 +6,7 @@ import { join } from "node:path";
 export const policyPath = ".github/scripts/companion-release.json";
 export const relayAsset = "quarterdeck-relay.json";
 export const phoneAsset = "quarterdeck-phone.json";
-export const phoneFiles = ["_headers", "index.html", "mobile.css", "mobile.js"];
+export const phoneFiles = ["_headers", "index.html", "mobile.css", "mobile.js", "inter-latin-wght-normal.woff2", "inter-OFL.txt"];
 // Schema 1 is also consumed by already-installed operator updaters. Changing this set needs a new contract.
 const requiredRelay = ["package.json", "package-lock.json", "start.js", "relay.js", "config.js", "install.js", "update.mjs"];
 export const fixtureOrigins = { phoneOrigin: "https://phone.invalid", relayOrigin: "https://relay.invalid" };
@@ -104,7 +104,7 @@ export function phoneBundle(identity, files, origins, fixture = false) {
 	}
 	const host = new URL(origins.relayOrigin).host;
 	const directives = [
-		`Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src wss://${host}; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`,
+		`Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src wss://${host}; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`,
 		"Referrer-Policy: no-referrer",
 		"Cache-Control: no-store",
 		"X-Content-Type-Options: nosniff",

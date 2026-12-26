@@ -32,7 +32,7 @@ function OnboardingTips(): React.ReactElement {
 	return (
 		<section>
 			<div className="flex items-center justify-between gap-2">
-				<h3 className="text-xs font-semibold text-text-primary">Getting started</h3>
+				<h3 className="text-xs font-ui text-text-primary">Getting started</h3>
 				<button
 					type="button"
 					onClick={() => setIsDismissed(!isDismissed)}
@@ -42,10 +42,10 @@ function OnboardingTips(): React.ReactElement {
 				</button>
 			</div>
 			{!isDismissed ? (
-				<ul className="mt-2 space-y-1 text-xs text-text-secondary">
+				<ul className="mt-2 space-y-1 text-xs text-readable-gray">
 					{ONBOARDING_TIPS.map(({ label, hint }) => (
 						<li key={label}>
-							<span className="font-medium text-text-primary">{label}</span> — {hint}
+							<span className="font-ui text-text-primary">{label}</span> — {hint}
 						</li>
 					))}
 				</ul>
@@ -77,11 +77,11 @@ export function ProjectNavigationSidebarSections(): React.ReactElement {
 					>
 						<OnboardingTips />
 						<section className="mt-3 border-t border-border pt-3">
-							<h3 className="mb-2 text-xs font-semibold text-text-primary">Keyboard shortcuts</h3>
+							<h3 className="mb-2 text-xs font-ui text-text-primary">Keyboard shortcuts</h3>
 							<dl className="space-y-1">
 								{SIDEBAR_SHORTCUTS.map(({ keys, label }) => (
 									<div key={label} className="flex flex-wrap items-center justify-between gap-1.5">
-										<dt className="text-xs text-text-secondary">{label}</dt>
+										<dt className="text-xs text-muted-label">{label}</dt>
 										<dd className="inline-flex gap-0.5">
 											{keys.map((key) => (
 												<Kbd key={key}>{key}</Kbd>

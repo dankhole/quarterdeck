@@ -14,7 +14,7 @@ export function AiFeaturesSection({ llmConfigured }: { llmConfigured: boolean })
 			aria-labelledby="settings-ai-heading"
 			className="settings-section-break mt-6 space-y-2 border-t border-border pt-6"
 		>
-			<h3 id="settings-ai-heading" className="m-0 flex items-center gap-2 kb-meta-text text-[13px] font-semibold">
+			<h3 id="settings-ai-heading" className="m-0 flex items-center gap-2 kb-meta-text text-[13px] font-ui">
 				<Sparkles size={16} />
 				AI features
 			</h3>
@@ -22,7 +22,7 @@ export function AiFeaturesSection({ llmConfigured }: { llmConfigured: boolean })
 				<div className="space-y-2 text-sm leading-6 text-text-secondary break-words">
 					<p>AI text generation tries your saved Codex/ChatGPT login first, then your saved Claude Code login.</p>
 					<details>
-						<summary className="w-fit cursor-pointer rounded-sm font-medium text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus">
+						<summary className="w-fit cursor-pointer rounded-sm font-ui text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus">
 							Configure an optional fallback gateway
 						</summary>
 						<p className="mt-2">
@@ -61,7 +61,7 @@ export function NotificationsSection({ fields, setField, disabled }: SettingsSec
 
 	return (
 		<section aria-labelledby="settings-notifications-heading" className="space-y-4">
-			<h3 id="settings-notifications-heading" className="m-0 kb-meta-text text-[13px] font-semibold">
+			<h3 id="settings-notifications-heading" className="m-0 kb-meta-text text-[13px] font-ui">
 				Notification sounds
 			</h3>
 			<SettingsSwitch
@@ -84,14 +84,14 @@ export function NotificationsSection({ fields, setField, disabled }: SettingsSec
 					className="mt-1"
 				/>
 				<label htmlFor="audible-notification-only-when-hidden" className="cursor-pointer">
-					<span className="block font-medium text-text-primary">Only when Quarterdeck is in the background</span>
+					<span className="block font-ui text-text-primary">Only when Quarterdeck is in the background</span>
 					<span className="block text-text-secondary">
 						When this is on, all projects stay silent while the main window has focus.
 					</span>
 				</label>
 			</div>
 			<div className="settings-row">
-				<label htmlFor="audible-notification-volume" className="block mb-2 text-sm font-medium text-text-primary">
+				<label htmlFor="audible-notification-volume" className="block mb-2 text-sm font-ui text-text-primary">
 					Sound volume
 				</label>
 				<div className="flex items-center gap-3">
@@ -121,14 +121,14 @@ export function NotificationsSection({ fields, setField, disabled }: SettingsSec
 					masterOff && "opacity-40",
 				)}
 			>
-				<legend className="text-sm font-medium text-text-primary pr-2">Sounds by event</legend>
+				<legend className="text-sm font-ui text-text-primary pr-2">Sounds by event</legend>
 				<p className="mb-3 text-xs leading-5 text-text-secondary">
 					Mute while viewing applies only to the current project while the main window has focus.
 				</p>
 				<div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,7rem)] gap-x-3 gap-y-4 items-start text-sm leading-6">
-					<span className="font-medium text-text-secondary">Event</span>
-					<span className="text-center font-medium text-text-secondary">Enabled</span>
-					<span className="text-center font-medium text-text-secondary">Mute while viewing</span>
+					<span className="font-ui text-muted-label">Event</span>
+					<span className="text-center font-ui text-muted-label">Enabled</span>
+					<span className="text-center font-ui text-muted-label">Mute while viewing</span>
 					{NOTIFICATION_EVENTS.map(([key, label, description]) => (
 						<NotificationEventRow
 							key={key}
@@ -214,7 +214,7 @@ function NotificationEventRow({
 				htmlFor={`audible-notification-${eventKey}`}
 				className={cn("settings-available-copy cursor-pointer", rowOff && "opacity-40")}
 			>
-				<span className="block font-medium text-text-primary">{label}</span>
+				<span className="block font-ui text-text-primary">{label}</span>
 				<span className="block text-text-secondary">{description}</span>
 			</label>
 			<div className="flex justify-center pt-1">
@@ -243,7 +243,7 @@ function NotificationEventRow({
 export function TerminalSection({ fields, setField, disabled }: SettingsSectionProps): React.ReactElement {
 	return (
 		<section aria-labelledby="settings-terminal-heading" className="space-y-4">
-			<h3 id="settings-terminal-heading" className="m-0 kb-meta-text text-[13px] font-semibold">
+			<h3 id="settings-terminal-heading" className="m-0 kb-meta-text text-[13px] font-ui">
 				Terminal
 			</h3>
 			<SettingsSwitch

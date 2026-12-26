@@ -79,6 +79,34 @@ describe("mobile Activity projection", () => {
 		expect(projectMobileActivity([scope])).toEqual(projectMobileActivity([scope]));
 	});
 
+	it("orders interrupted public reviews by the latest response or hook, not a later redraw", () => {
+		const state = fixture();
+		const review = state.board.columns[1];
+		if (!review) throw new Error("Missing Review");
+		for (const [id, reason, lastHookAt, updatedAt] of [
+			["redraw", "interrupted", 10, 100],
+			["reply", "hook", 20, 60],
+			["hook", "hook", 50, 50],
+		] as const) {
+			review.cards.push({ id, title: id, prompt: "", baseRef: "", createdAt: 1, updatedAt });
+			state.sessions[id] = createTestTaskSessionSummary({
+				taskId: id,
+				taskCreatedAt: 1,
+				state: "awaiting_review",
+				reviewReason: reason,
+				updatedAt,
+				lastHookAt,
+				completedResponses: (id === "reply" ? [40, 5] : [30]).map((capturedAt) => ({
+					text: "reply",
+					capturedAt,
+					sessionIndex: 0,
+				})),
+			});
+		}
+		const scope = { projectId: "p", projectToken: "token", projectName: "Test", state };
+		expect(projectMobileActivity([scope]).tasks.map((task) => task.taskId)).toEqual(["hook", "reply", "redraw"]);
+	});
+
 	it("drops only the tint when the response otherwise fits with Git evidence and workspace labels", () => {
 		const core = {
 			tasks: [{ branch: "feature/saved", shared: true as const, hasUncommittedChanges: true as const }],

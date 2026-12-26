@@ -29,6 +29,7 @@ import type {
 	RuntimeStateStreamTaskReadyForReviewMessage,
 } from "@/runtime/types";
 import { sharedUiPreferences } from "@/storage/shared-ui-preferences";
+import { followDesktopTheme } from "@/theme/companion-theme";
 
 export type { TaskBaseRefUpdate, TaskTitleUpdate } from "@/runtime/runtime-state-stream-store";
 
@@ -112,6 +113,9 @@ export function useRuntimeStateStream(
 		requestedProjectId,
 		createInitialRuntimeStateStreamStore,
 	);
+	useEffect(() => {
+		if (state.isRuntimeReady) return followDesktopTheme();
+	}, [state.isRuntimeReady]);
 	const previousProjects = useRef<RuntimeProjectSummary[]>([]);
 	useLayoutEffect(() => {
 		const previousById = new Map(previousProjects.current.map((project) => [project.id, project]));

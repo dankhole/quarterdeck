@@ -1,4 +1,5 @@
 import { app, BrowserWindow } from "electron";
+import { startupTypography } from "./startup-typography.js";
 
 /** A static window with no bridge while the admitted app verifies its installed files. */
 export function showInstallationProgress(): () => void {
@@ -19,7 +20,7 @@ export function showInstallationProgress(): () => void {
 				webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
 			});
 			window.removeMenu();
-			const html = `<body style="padding:24px;color:#e6edf3;background:#24292e;font:16px system-ui"><main role="status"><strong>Starting Quarterdeck</strong><p>Verifying the desktop installation…</p></main></body>`;
+			const html = `<style>${startupTypography}h1{font-size:1rem;margin:0}</style><body style="padding:24px;color:#e6edf3;background:#24292e"><main role="status"><h1>Starting Quarterdeck</h1><p>Verifying the desktop installation…</p></main></body>`;
 			await window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
 			if (!finished && !window.isDestroyed()) window.show();
 		})

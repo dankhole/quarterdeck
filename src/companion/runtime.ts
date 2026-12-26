@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ConversationReadService } from "../conversation/conversation-read-service.js";
 import { KeyedOperationCoordinator, type RuntimeProjectStateResponse } from "../core";
+import { type AppThemeId, DEFAULT_APP_THEME } from "../core/app-themes.js";
 import type { ProjectTaskLifecycleService } from "../server/project-task-lifecycle-service";
 import type { ProjectBoardCommandService } from "../state";
 import { fingerprintBoardCommandPayload } from "../state/legacy-backlog-command-receipts";
@@ -64,7 +65,9 @@ export function createCompanionRuntime(deps: Dependencies) {
 	let preferenceGeneration = randomUUID();
 	let preferenceSaveFailed = false;
 	let closing = false;
+	let theme: AppThemeId = DEFAULT_APP_THEME;
 	const mobile = new MobileRuntimeDomain({
+		getTheme: () => theme,
 		listProjects: deps.listProjects,
 		loadProject: deps.loadProject,
 		runProjectOperation: deps.runProjectOperation,
@@ -155,6 +158,12 @@ export function createCompanionRuntime(deps: Dependencies) {
 	}
 	const management = {
 		status,
+		setTheme(next: AppThemeId) {
+			assertOpen();
+			if (theme === next) return;
+			theme = next;
+			relay.notifyMobileChange();
+		},
 		enable: async (input: { generation: string; transport: "relay" }) => {
 			if (
 				input.transport !== "relay" ||

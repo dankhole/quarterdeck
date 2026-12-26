@@ -3,6 +3,7 @@ import { Plus, RotateCcw } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogFooter, DialogHeader } from "@/components/ui/dialog";
+import { FloatingInput, FloatingTextarea } from "@/components/ui/floating-field";
 import { SettingsSwitch } from "@/components/ui/settings-controls";
 import {
 	createLspServerFormValues,
@@ -13,6 +14,17 @@ import { getRuntimeTrpcClient } from "@/runtime/trpc-client";
 import type { LspServerConfig } from "@/runtime/types";
 import { toErrorMessage } from "@/utils/to-error-message";
 import type { SettingsSectionProps } from "./settings-section-props";
+
+const serverField = {
+	wrapperClassName: "mt-5",
+	className: "kb-search-code font-mono",
+	classic: {
+		wrapperClassName: "block mt-4 text-sm font-emphasis leading-6 text-text-primary",
+		className:
+			"mt-1 w-full rounded-md border border-border bg-field kb-search-code kb-meta-placeholder text-text-primary px-2 py-2 font-mono text-sm font-normal leading-6 focus:border-border-focus focus:outline-none",
+	},
+	spellCheck: false,
+};
 
 const SERVER_FIELDS = [
 	{ key: "id", label: "Server ID", placeholder: "typescript" },
@@ -72,37 +84,29 @@ function ServerEditor({
 					label="Enable this server"
 				/>
 				{SERVER_FIELDS.map(({ key, label, placeholder }) => (
-					<label key={key} className="block mt-4 text-sm font-medium leading-6 text-text-primary">
-						{label}
-						<input
-							value={draft[key]}
-							onChange={(event) => setDraft({ ...draft, [key]: event.target.value })}
-							placeholder={placeholder}
-							spellCheck={false}
-							className="mt-1 w-full rounded-md border border-border bg-field kb-search-code kb-meta-placeholder text-text-primary px-2 py-2 font-mono text-sm font-normal leading-6 focus:border-border-focus focus:outline-none"
-						/>
-					</label>
+					<FloatingInput
+						{...serverField}
+						key={key}
+						label={label}
+						value={draft[key]}
+						onChange={(event) => setDraft({ ...draft, [key]: event.target.value })}
+						placeholder={placeholder}
+					/>
 				))}
-				<label className="block mt-4 text-sm font-medium leading-6 text-text-primary">
-					Initialization options (optional JSON)
-					<textarea
-						rows={3}
-						value={draft.initializationOptions}
-						onChange={(event) => setDraft({ ...draft, initializationOptions: event.target.value })}
-						spellCheck={false}
-						className="mt-1 w-full rounded-md border border-border bg-field kb-search-code kb-meta-placeholder text-text-primary px-2 py-2 font-mono text-sm font-normal leading-6 focus:border-border-focus focus:outline-none"
-					/>
-				</label>
-				<label className="block mt-4 text-sm font-medium leading-6 text-text-primary">
-					Environment variables (optional JSON object)
-					<textarea
-						rows={2}
-						value={draft.env}
-						onChange={(event) => setDraft({ ...draft, env: event.target.value })}
-						spellCheck={false}
-						className="mt-1 w-full rounded-md border border-border bg-field kb-search-code kb-meta-placeholder text-text-primary px-2 py-2 font-mono text-sm font-normal leading-6 focus:border-border-focus focus:outline-none"
-					/>
-				</label>
+				<FloatingTextarea
+					{...serverField}
+					label="Initialization options (optional JSON)"
+					rows={3}
+					value={draft.initializationOptions}
+					onChange={(event) => setDraft({ ...draft, initializationOptions: event.target.value })}
+				/>
+				<FloatingTextarea
+					{...serverField}
+					label="Environment variables (optional JSON object)"
+					rows={2}
+					value={draft.env}
+					onChange={(event) => setDraft({ ...draft, env: event.target.value })}
+				/>
 				{error ? (
 					<p role="alert" className="mb-0 text-sm leading-6 text-readable-status-red">
 						{error}
@@ -158,7 +162,7 @@ export function CodeNavigationSection({
 	};
 	return (
 		<section aria-labelledby="code-navigation-settings-heading" className="space-y-4">
-			<h3 id="code-navigation-settings-heading" className="m-0 kb-meta-text text-[13px] font-semibold">
+			<h3 id="code-navigation-settings-heading" className="m-0 kb-meta-text text-[13px] font-ui">
 				Language server navigation
 			</h3>
 			<SettingsSwitch
@@ -172,11 +176,9 @@ export function CodeNavigationSection({
 				{fields.lspServers.map((server, index) => (
 					<div key={server.id} className="settings-server-row rounded-md border border-border p-4">
 						<div className="flex flex-wrap items-center gap-2">
-							<h4 className="m-0 min-w-0 flex-1 text-sm font-semibold leading-6 text-text-primary">
+							<h4 className="m-0 min-w-0 flex-1 text-sm font-ui leading-6 text-text-primary">
 								{server.label}{" "}
-								<span className="font-normal text-text-secondary">
-									{server.enabled ? "Enabled" : "Disabled"}
-								</span>
+								<span className="font-ui text-readable-gray">{server.enabled ? "Enabled" : "Disabled"}</span>
 							</h4>
 							<Button
 								size="sm"

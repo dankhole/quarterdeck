@@ -125,6 +125,22 @@ describe("mobile message renderer", () => {
 		expect(copy?.textContent).toBe("Copied");
 	});
 
+	it("separates response headings from authored emphasis and labels only tagged fences", async () => {
+		const page = renderedMessage();
+		page.render(page.container, {
+			role: "assistant",
+			text: "Intro\n## Verification\n**Passed**\n```\n  raw <text>\n```\n```c++\n42\n```",
+		});
+		const nodes = descendants(page.container);
+		expect(nodes.filter((node) => node.tagName === "h2").map(allText)).toEqual(["Verification"]);
+		expect(nodes.filter((node) => node.tagName === "strong").map(allText)).toEqual(["Passed"]);
+		expect(nodes.filter((node) => node.className === "mobile-message-code-language").map(allText)).toEqual(["c++"]);
+		const copies = nodes.filter((node) => node.className === "mobile-message-copy");
+		expect(copies).toHaveLength(2);
+		await copies[0]?.onclick?.();
+		expect(page.clipboard.writeText).toHaveBeenCalledWith("  raw <text>");
+	});
+
 	it("keeps hostile markup, images, non-web destinations, and filesystem paths inert", () => {
 		const page = renderedMessage();
 		const hostile = [

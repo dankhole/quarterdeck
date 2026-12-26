@@ -153,7 +153,7 @@ export function PromptShortcutDefaultsSection({
 				<h3
 					ref={headingRef}
 					tabIndex={-1}
-					className="m-0 text-[13px] font-semibold text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus"
+					className="m-0 text-[13px] font-ui text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus"
 				>
 					Built-in prompt shortcuts
 				</h3>

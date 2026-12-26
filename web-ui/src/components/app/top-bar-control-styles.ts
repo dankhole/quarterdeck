@@ -4,7 +4,7 @@ export const topBarSyncClass = topBarIconClass;
 export const topBarMoreActionClass =
 	"basis-full shrink-0 justify-start whitespace-nowrap text-[13px] text-text-primary! [&>svg]:shrink-0 [&>svg]:text-top-bar-icon";
 export const topBarActionClass =
-	"shrink-0 whitespace-nowrap px-2.5 text-[13px] font-normal @max-[1000px]/top-bar:px-[7px] @max-[640px]/top-bar:w-7 @max-[640px]/top-bar:px-0 [&>svg]:shrink-0";
+	"shrink-0 whitespace-nowrap px-2.5 text-[13px] font-ui @max-[1000px]/top-bar:px-[7px] @max-[640px]/top-bar:w-7 @max-[640px]/top-bar:px-0 [&>svg]:shrink-0";
 // These controls also use the shared Button ghost variant, whose transparent fill otherwise wins.
 export const topBarControlFillClass = "bg-top-bar-control! hover:bg-top-bar-control-hover!";
 export const topBarOutlineActionClass = `kb-top-bar-action ${topBarActionClass} ${topBarControlFillClass} h-[30px] border-border! text-text-primary!`;

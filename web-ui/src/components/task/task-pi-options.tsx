@@ -88,6 +88,11 @@ export function TaskPiOptions({ projectId, value, onValueChange, portalContainer
 			<div className={TASK_OPTION_GRID}>
 				<TaskOptionSelector
 					label="Starting model"
+					availability={
+						failure
+							? `${failure}${catalog?.usingCachedModels ? " Showing last loaded models." : ""} You can still start with Pi default.`
+							: null
+					}
 					searchable
 					value={modelKey}
 					options={[
@@ -141,12 +146,6 @@ export function TaskPiOptions({ projectId, value, onValueChange, portalContainer
 			{pending ? (
 				<p role="status" className="kb-meta-text text-xs">
 					{catalog ? "Updating Pi models…" : "Loading Pi models…"}
-				</p>
-			) : null}
-			{failure ? (
-				<p role="status" className="kb-meta-text text-xs">
-					{failure}
-					{catalog?.usingCachedModels ? " Showing last loaded models." : ""} You can still start with Pi default.
 				</p>
 			) : null}
 		</div>

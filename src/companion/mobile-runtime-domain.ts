@@ -13,6 +13,7 @@ import {
 	sessionSummaryMatchesTask,
 } from "../core";
 import { runtimeProjectBoardCommandSchema } from "../core/api/project-board-command.js";
+import type { AppThemeId } from "../core/app-themes.js";
 import { hasTaskSessionEvidence } from "../core/task-session-capabilities";
 import type { ProjectBoardCommandService } from "../state";
 import type { TerminalSessionManager } from "../terminal";
@@ -50,6 +51,7 @@ interface Project {
 }
 
 export interface MobileRuntimeDomainDependencies {
+	getTheme?: () => AppThemeId;
 	listProjects(): Promise<readonly Project[]>;
 	loadProject(id: string): Promise<Project | null>;
 	runProjectOperation<T>(scope: RuntimeTrpcProjectScope, operation: () => Promise<T>): Promise<T>;
@@ -348,6 +350,7 @@ function taskView(
 				...(savedLaunch.success ? { launch: savedLaunch.data } : {}),
 				...(delegation ? { delegation } : {}),
 				...projectMobileTaskIdentity(card, state.repoPath),
+				...(card.pinned === true ? { pinned: true as const } : {}),
 				...(hasUncommittedChanges === true ? { hasUncommittedChanges } : {}),
 			});
 		}
@@ -463,7 +466,7 @@ export class MobileRuntimeDomain {
 			}
 		}
 		this.assertGrant(grant);
-		return { kind: "projects", projects };
+		return { kind: "projects", projects, theme: this.deps.getTheme?.() };
 	}
 
 	private async activity(grant: MobileGrant): Promise<MobileResponse> {
@@ -504,7 +507,7 @@ export class MobileRuntimeDomain {
 			}
 		}
 		this.assertGrant(grant);
-		return projectMobileActivity(states, partial, this.deps.peekTaskUncommittedChanges);
+		return projectMobileActivity(states, partial, this.deps.peekTaskUncommittedChanges, this.deps.getTheme?.());
 	}
 
 	private async snapshot(
@@ -517,6 +520,7 @@ export class MobileRuntimeDomain {
 			this.assertGrant(grant);
 			return fitMobileTaskIdentityBudget<Extract<MobileResponse, { kind: "snapshot" }>>({
 				kind: "snapshot",
+				theme: this.deps.getTheme?.(),
 				projectId: project.projectId,
 				projectToken: request.projectToken,
 				projectName: (project.displayName || basename(project.repoPath) || "Project").slice(0, 120),

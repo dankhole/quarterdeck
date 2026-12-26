@@ -1,7 +1,7 @@
-import type { RuntimeTaskIndicatorKind } from "../core/api/task-indicators.js";
+import { TASK_STATUS_VISUAL, type TaskStatusVisual } from "../core/task-presentation.js";
 
 // Lucide glyphs from desktop's TaskStatusIcon, serialized as static markup for the hosted phone.
-const outlines = {
+const outlines: Record<TaskStatusVisual, string> = {
 	running: '<path d="M21 12a9 9 0 1 1-6.219-8.56"/>', // LoaderCircle
 	needs_input: // MessageCircleQuestion
 		'<path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
@@ -13,23 +13,25 @@ const outlines = {
 	idle: '<circle cx="12" cy="12" r="10"/><line x1="10" x2="10" y1="15" y2="9"/><line x1="14" x2="14" y1="15" y2="9"/>', // PauseCircle
 };
 
-// Match desktop's presentTaskStatus visual mapping from the already-classified indicator.
-// Keep finer distinctions in the button's accessible name, using only details sent to phone.
-const presentation = {
-	idle: ["idle", "Idle"],
-	running: ["running", "Running"],
-	unconfirmed: ["idle", "Not confirmed running"],
-	approval_required: ["needs_input", "Waiting for approval"],
-	response_pending: ["idle", "Response sent"],
-	interaction_unknown: ["failed", "Response outcome unknown"],
-	review_ready: ["review", "Ready for review"],
-	needs_input: ["needs_input", "Waiting for input"],
-	completed: ["review", "Completed"],
-	error: ["failed", "Failed"],
-	stalled: ["review", "Stalled"],
-	interrupted: ["idle", "Interrupted"],
-	not_started: ["not_started", "Not started"],
-} satisfies Record<RuntimeTaskIndicatorKind | "not_started", [keyof typeof outlines, string]>;
+// Accessible names use only details sent to the phone.
+const labels: Record<keyof typeof TASK_STATUS_VISUAL, string> = {
+	idle: "Idle",
+	running: "Running",
+	unconfirmed: "Not confirmed running",
+	approval_required: "Waiting for approval",
+	response_pending: "Response sent",
+	interaction_unknown: "Response outcome unknown",
+	review_ready: "Ready for review",
+	needs_input: "Waiting for input",
+	completed: "Completed",
+	error: "Failed",
+	stalled: "Stalled",
+	interrupted: "Interrupted",
+	not_started: "Not started",
+};
+const presentation = Object.fromEntries(
+	Object.entries(TASK_STATUS_VISUAL).map(([kind, visual]) => [kind, [visual, labels[kind as keyof typeof labels]]]),
+);
 
 // Lucide FileDiff, as used by desktop's UncommittedChangesIndicator.
 const uncommittedChangesOutline =
@@ -46,21 +48,25 @@ export function buildMobileTaskStatusIconsJs(): string {
 	return `
     const rowStatusPresentation = ${JSON.stringify(presentation)};
     const rowStatusIcons = ${JSON.stringify(icons)};
+    function taskRowSignal(className, svg) {
+      const icon = node('span'); icon.className = className;
+      icon.setAttribute('aria-hidden', 'true');
+      icon.innerHTML = svg;
+      return icon;
+    }
     function renderTaskRowStatus(indicator) {
       const [visual, label] = typeof indicator === 'string' && Object.hasOwn(rowStatusPresentation, indicator)
         ? rowStatusPresentation[indicator] : rowStatusPresentation.not_started;
-      const status = node('span'); status.className = 'phone-task-status';
-      status.setAttribute('aria-hidden', 'true');
+      const status = taskRowSignal('phone-task-status', rowStatusIcons[visual]);
       status.dataset.taskStatus = visual;
-      status.innerHTML = rowStatusIcons[visual];
       return { status, label };
+    }
+    function renderTaskPin() {
+      return taskRowSignal('phone-task-pin', ${JSON.stringify(taskRowIcon('<path fill="currentColor" d="M6 3h12l-2 3v5l4 4v1H4v-1l4-4V6z"/><path d="M12 16v6"/>'))});
     }
     function renderTaskRowUncommitted(hasUncommittedChanges) {
       if (hasUncommittedChanges !== true) return null;
-      const icon = node('span'); icon.className = 'phone-task-uncommitted';
-      icon.setAttribute('aria-hidden', 'true');
-      icon.innerHTML = ${JSON.stringify(taskRowIcon(uncommittedChangesOutline))};
-      return icon;
+      return taskRowSignal('phone-task-uncommitted', ${JSON.stringify(taskRowIcon(uncommittedChangesOutline))});
     }
 `;
 }

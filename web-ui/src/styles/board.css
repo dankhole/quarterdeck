@@ -112,9 +112,9 @@
 /* Tasks and Activity share a fixed outer frame. Embedded cards include their
    optional PR/Jira link row in this height; rich Board and Classic stay fluid. */
 :root:not([data-ui-style="classic"]) :is(.kb-board-card-shell-compact, .kb-compact-task-card.kb-compact-task-body) {
-	block-size: 76px;
-	min-block-size: 76px;
-	max-block-size: 76px;
+	block-size: var(--qd-card-height);
+	min-block-size: var(--qd-card-height);
+	max-block-size: var(--qd-card-height);
 	box-sizing: border-box;
 }
 
@@ -126,15 +126,12 @@
 }
 
 :root:not([data-ui-style="classic"]) .kb-compact-task-body {
-	block-size: 76px;
-	min-block-size: 0;
-	box-sizing: border-box;
 	padding-block: 8px;
 }
 
 :root:not([data-ui-style="classic"]) .kb-board-card-shell-compact .kb-compact-task-body {
 	flex: 1 1 auto;
-	block-size: auto;
+	min-block-size: 0;
 }
 
 :root:not([data-ui-style="classic"]) .kb-compact-task-body[data-task-card-links-follow] {
@@ -159,62 +156,6 @@
 	padding-inline-end: 2rem;
 }
 
-/* Center title and *present* metadata as a unit; the footer is an independent
-   overlay on cards without metadata. It never changes the title's first line. */
-:root:not([data-ui-style="classic"]) .kb-compact-task-body.grid {
-	align-content: center;
-}
-
-:root:not([data-ui-style="classic"]) .kb-compact-task-body:not(.grid):not(:has(.kb-compact-task-inline-controls)) {
-	display: flex;
-	flex-direction: column;
-	justify-content: center;
-}
-
-:root:not([data-ui-style="classic"]) .kb-compact-task-body:has(.kb-compact-task-inline-controls) {
-	display: grid;
-	align-items: center;
-}
-
-/* The float reserves line two for controls. Center a short single-line title
-   inside that 40px line box, while a wrapped title still uses both lines. */
-:root:not([data-ui-style="classic"]) .kb-compact-task-title-row:has(.kb-compact-task-inline-controls) {
-	align-content: center;
-}
-
-:root:not([data-ui-style="classic"]) .kb-compact-task-body.grid:not([data-task-card-meta], [data-task-card-title-accessory], :has(.kb-task-card-status-stack)) > .kb-compact-task-footer {
-	position: absolute;
-	inset: auto 12px 6px auto;
-	margin: 0;
-}
-
-:root:not([data-ui-style="classic"]) .kb-compact-task-body.grid:not([data-task-card-meta], [data-task-card-title-accessory], :has(.kb-task-card-status-stack)) > .kb-compact-task-trigger {
-	grid-row: 1;
-}
-
-/* A positioned footer would become the status stack's containing block.
-   Keep the footer static when there is a stack, and center the open button
-   separately above a bottom-row action rail. */
-:root:not([data-ui-style="classic"]) .kb-compact-task-body.grid:not([data-task-card-meta]):has(.kb-task-card-status-stack) {
-	grid-template-rows: 1fr auto;
-	align-content: stretch;
-}
-
-:root:not([data-ui-style="classic"]) .kb-compact-task-body.grid:not([data-task-card-meta]):has(.kb-task-card-status-stack) > .kb-compact-task-trigger {
-	position: absolute;
-	grid-row: 1 / -1;
-	inset: 0;
-	display: grid;
-	grid-template-rows: auto;
-	align-content: center;
-}
-
-:root:not([data-ui-style="classic"]) .kb-compact-task-body.grid:not([data-task-card-meta]):has(.kb-task-card-status-stack) > .kb-compact-task-footer {
-	position: static;
-	grid-row: 2;
-	margin: 0;
-}
-
 /* The focus label is a transient callout above the fixed card, not a third
    content row that pushes metadata, links or actions beyond the frame. */
 :root:not([data-ui-style="classic"]) .kb-compact-task-body .kb-card-status-on-focus {
@@ -234,13 +175,13 @@
 	border-color: var(--color-border-bright);
 }
 
-.kb-board-card-tinted {
+.kb-board-card-tinted:where(:not([data-sidebar-card-style])) {
 	/* Darken the base, not the pigment. The stronger hover tint needs a darker base to stay near the resting fill. */
 	--task-card-tint-base: oklab(from var(--task-card-base) calc(l - 0.08) a b);
 	--task-card-fill: color-mix(in oklab, var(--task-card-tint) 14%, var(--task-card-tint-base));
 }
 
-.kb-board-card-tinted:hover {
+.kb-board-card-tinted:where(:not([data-sidebar-card-style])):hover {
 	--task-card-tint-base: oklab(from var(--task-card-base) calc(l - 0.11) a b);
 	--task-card-fill: color-mix(in oklab, var(--task-card-tint) 18%, var(--task-card-tint-base));
 }
@@ -392,24 +333,6 @@
 /* Fit a 24px target around the footer's 20px line without adding vertical space. */
 .kb-board-card-footer .kb-board-card-action-reveal {
 	margin-block: -2px;
-}
-
-/* A branchless title has the full first line. The second wraps beside the
-   floated controls as they appear, without measuring or resizing the card. */
-.kb-compact-task-inline-controls {
-	position: relative;
-	float: right;
-	display: flex;
-	align-items: center;
-	max-inline-size: 100%;
-	block-size: 2lh;
-	padding-block-start: calc(2lh - 24px);
-	shape-outside: inset(1lh 0 0 0);
-	pointer-events: none;
-}
-
-.kb-compact-task-inline-controls > * {
-	pointer-events: auto;
 }
 
 /* The rail may exhaust the metadata space, but never displace the status cluster. */

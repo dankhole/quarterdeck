@@ -333,7 +333,7 @@ export function WorkItemDetail({
 			{(error || notice || created) && (
 				<p
 					role={error ? "alert" : "status"}
-					className={error ? "text-readable-status-orange" : "text-text-secondary"}
+					className={error ? "text-readable-status-orange" : "text-readable-gray"}
 				>
 					{error ?? notice ?? "Task created."}
 					{created && (
@@ -368,7 +368,7 @@ export function WorkItemDetail({
 			/>
 			{(availableFeatures.length > 0 || canAskFollowUp || suggestions.length > 0) && (
 				<section aria-label="AI notes" className="space-y-2">
-					<h3 className="font-semibold">AI notes</h3>
+					<h3 className="font-ui">AI notes</h3>
 					{(availableFeatures.length > 0 || canAskFollowUp) && (
 						<div className="flex flex-wrap gap-2">
 							{availableFeatures.map((feature) => (
@@ -413,7 +413,7 @@ export function WorkItemDetail({
 								noteFeedback?.suggestionId === suggestion.id ? (
 									<p
 										role={noteFeedback.failed ? "alert" : "status"}
-										className={noteFeedback.failed ? "text-readable-status-orange" : "text-text-secondary"}
+										className={noteFeedback.failed ? "text-readable-status-orange" : "text-readable-gray"}
 									>
 										{noteFeedback.message}
 									</p>
@@ -485,7 +485,7 @@ export function WorkItemDetail({
 			)}
 			{actions.length > 0 && (
 				<section aria-label="Proposed actions" className="space-y-2">
-					<h3 className="font-semibold">Actions</h3>
+					<h3 className="font-ui">Actions</h3>
 					{actions.map((action) => (
 						<div key={action.id} className="space-y-2 border-b border-border py-3 last:border-b-0">
 							<WorkActionSummary action={action} />
@@ -526,7 +526,7 @@ export function WorkItemDetail({
 							)}
 							{action.status === "unknown_outcome" && (
 								<div className="space-y-2">
-									<p className="text-text-secondary">
+									<p className="text-readable-gray">
 										Check the destination before marking this action. Quarterdeck will not resend it
 										automatically.
 									</p>
@@ -554,7 +554,7 @@ export function WorkItemDetail({
 			)}
 			{item.taskLinks.length > 0 && (
 				<section aria-label="Linked tasks" className="space-y-2">
-					<h3 className="font-semibold">Linked tasks</h3>
+					<h3 className="font-ui">Linked tasks</h3>
 					{item.taskLinks.map((target) => {
 						const task = taskLabel(target);
 						return (
@@ -565,7 +565,7 @@ export function WorkItemDetail({
 								<span className="wrap-anywhere">{task?.title ?? "Linked task"}</span>
 								{/* Task summaries can arrive after a new link; omit status rather than imply a problem. */}
 								{task?.status === "In Trash" ? (
-									<span className="text-xs text-text-secondary">{task.status}</span>
+									<span className="text-xs text-readable-gray">{task.status}</span>
 								) : task ? (
 									<TaskStatusIcon {...task.status} />
 								) : null}

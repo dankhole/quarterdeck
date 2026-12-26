@@ -19,14 +19,14 @@ function AppErrorFallback({ error, resetError }: { error: unknown; resetError: (
 						<TriangleAlert size={18} />
 					</div>
 					<div>
-						<h1 className="text-lg font-semibold">Quarterdeck hit an unexpected UI error.</h1>
-						<p className="mt-1 text-sm text-text-secondary">
+						<h1 className="text-lg font-ui">Quarterdeck hit an unexpected UI error.</h1>
+						<p className="mt-1 text-sm text-readable-gray">
 							Try rendering the app again. Use the native Reload Window or Quit action to check unsaved work
 							before leaving.
 						</p>
 					</div>
 				</div>
-				<div className="mt-4 rounded-lg border border-border bg-surface-2 px-3 py-2 text-sm text-text-secondary">
+				<div className="mt-4 rounded-lg border border-border bg-surface-2 px-3 py-2 text-sm text-readable-gray">
 					{message}
 				</div>
 				<div className="mt-5 flex flex-wrap gap-2">

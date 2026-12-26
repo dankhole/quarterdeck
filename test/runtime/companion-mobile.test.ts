@@ -79,11 +79,20 @@ class NodeStub {
 	scrollTop = 0;
 	scrollHeight = 400;
 	clientHeight = 200;
-	onclick: (() => unknown) | null = null;
+	isConnected = true;
+	setPointerCapture = vi.fn();
+	onpointerdown?: (event: typeof pointer) => void;
+	onpointermove?: (event: typeof pointer) => void;
+	onpointerup?: (event: typeof pointer) => void;
+	onpointercancel?: (event: typeof pointer) => void;
+	onclick: ((event?: { detail: number }) => unknown) | null = null;
+	dispatchScroll() {
+		for (const listener of this.listeners.get("scroll") ?? []) listener();
+	}
 	onclose: (() => unknown) | null = null;
 	onchange: (() => unknown) | null = null;
 	oninput: (() => unknown) | null = null;
-	onkeydown: ((event: { key: string; preventDefault(): void }) => unknown) | null = null;
+	onkeydown: ((event: { key: string; shiftKey?: boolean; preventDefault(): void }) => unknown) | null = null;
 	onsubmit: ((event: { preventDefault(): void; submitter?: NodeStub }) => unknown) | null = null;
 	private listeners = new Map<string, Array<() => void>>();
 	constructor(readonly tag = "") {}
@@ -264,6 +273,7 @@ function relayPage(
 		});
 	const document = {
 		hidden: false,
+		documentElement: new NodeStub("html"),
 		body: new NodeStub("body"),
 		getElementById: (id: string) => nodes[id],
 		createElement: (tag: string) => new NodeStub(tag),
@@ -351,6 +361,8 @@ function open(page: ReturnType<typeof relayPage>) {
 	row.onclick?.();
 	return row;
 }
+
+const pointer = { pointerId: 1, button: 0, isPrimary: true, clientX: 0, clientY: 0 };
 
 describe("mobile Activity home", () => {
 	const other = { projectId: "project-2", projectToken: "token-2", name: "Other project" };
@@ -560,6 +572,83 @@ describe("mobile Activity home", () => {
 		}
 	});
 
+	it.each(["activity", "project"] as const)(
+		"opens actions without entering chat or executing on hold in %s",
+		async (screen) => {
+			const request = vi.fn(async (_path: string, payload: { kind: string }) => {
+				if (!payload.kind) return reply({ ok: true });
+				if (payload.kind === "projects") return reply({ kind: "projects", projects: [project] });
+				return snapshot([{ ...running, pinned: true }], 1, { trashEnabled: true });
+			});
+			const page = relayPage(
+				request,
+				{},
+				vi.fn().mockResolvedValue(activity([{ ...row(project, running), pinned: true }])),
+			);
+			await ready(page, screen);
+			const list = page.nodes[screen === "activity" ? "activity-list" : "conversation-list"];
+			const view = page.nodes[screen === "activity" ? "activity" : "inbox"];
+			const card = list.querySelectorAll("button")[0];
+			expect(card.attributes["aria-label"]).toContain("Pinned");
+			expect(card.querySelector(".phone-task-pin")).not.toBeNull();
+			for (const cancel of [
+				() => card.onpointermove?.({ ...pointer, clientX: 8, clientY: 5 }),
+				() => card.onpointercancel?.(pointer),
+				() => view.dispatchScroll(),
+			]) {
+				card.onpointerdown?.(pointer);
+				cancel();
+				card.onclick?.({ detail: 1 });
+				expect(page.timers.some((timer) => timer.delay === 500 && !timer.canceled)).toBe(false);
+			}
+			card.onpointerdown?.(pointer);
+			card.onpointermove?.({ ...pointer, clientX: 9 });
+			expect(page.nodes["task-actions-dialog"].open).toBe(false);
+			await page.runTimer(500);
+			card.onpointerup?.(pointer);
+			card.onclick?.({ detail: 1 });
+			await vi.waitFor(() => expect(page.nodes["task-actions-dialog"].open).toBe(true));
+			expect(view.hidden).toBe(false);
+			expect(page.nodes["task-detail"].hidden).toBe(true);
+			page.nodes["stop-task"].onclick?.();
+			expect(page.nodes["stop-confirm"].open).toBe(true);
+			page.nodes["cancel-stop"].onclick?.();
+			await Promise.resolve();
+			list.querySelectorAll("button")[0].onkeydown?.({ key: "F10", shiftKey: true, preventDefault: vi.fn() });
+			await vi.waitFor(() => expect(page.nodes["task-actions-dialog"].open).toBe(true));
+			page.nodes["trash-task"].onclick?.();
+			expect(page.nodes["trash-dialog"].open).toBe(true);
+			page.nodes["cancel-trash-action"].onclick?.();
+			await Promise.resolve();
+			expect(
+				request.mock.calls.every(([, payload]) => !payload.kind || ["projects", "snapshot"].includes(payload.kind)),
+			).toBe(true);
+		},
+	);
+
+	it("keeps disabled commands gated and a short press opens chat after dismissing list actions", async () => {
+		const request = vi.fn(async (_path: string, payload: { kind: string }) => {
+			if (!payload.kind) return reply({ ok: true });
+			if (payload.kind === "projects") return reply({ kind: "projects", projects: [project] });
+			if (payload.kind === "conversation") return conversation([]);
+			return snapshot([saved]);
+		});
+		const page = relayPage(request);
+		await ready(page);
+		const card = page.nodes["conversation-list"].querySelectorAll("button")[0];
+		card.onkeydown?.({ key: "F10", shiftKey: true, preventDefault: vi.fn() });
+		expect(page.nodes["task-actions-dialog"].open).toBe(true);
+		expect(page.nodes["stop-task"].hidden).toBe(true);
+		expect(page.nodes["trash-task"].hidden).toBe(true);
+		page.nodes["close-task-actions"].onclick?.();
+		await Promise.resolve();
+		card.onpointerdown?.(pointer);
+		card.onpointerup?.(pointer);
+		card.onclick?.({ detail: 1 });
+		expect(page.nodes["task-detail"].hidden).toBe(false);
+		expect(page.timers.some((timer) => timer.delay === 500 && !timer.canceled)).toBe(false);
+	});
+
 	it("defaults to grouped cross-project activity and opens the exact project incarnation despite overlapping task IDs", async () => {
 		const request = vi.fn(async (_path: string, payload: { kind: string; projectId?: string }) => {
 			if (!payload.kind) return reply({ ok: true });
@@ -583,7 +672,7 @@ describe("mobile Activity home", () => {
 		await ready(page, "activity");
 		await vi.waitFor(() => expect(page.nodes["activity-list"].querySelectorAll("button")).toHaveLength(2));
 		expect(page.nodes.inbox.hidden).toBe(true);
-		expect(page.nodes["activity-list"].textContent).toContain("In Progress");
+		expect(page.nodes["activity-list"].textContent).toContain("In progress");
 		expect(page.nodes["activity-list"].textContent).toContain("Review");
 		expect(page.nodes["activity-list"].textContent).toContain("Other project");
 		const button = page.nodes["activity-list"].querySelectorAll("button")[0];
@@ -752,15 +841,16 @@ describe("mobile companion phone UI", () => {
 
 	it("centers a title and optional nonwrapping metadata on fixed-height list cards", () => {
 		expect(mobileCss).toMatch(/\.phone-task-card\s*\{[^}]*display:flex; align-items:center/);
-		expect(mobileCss).toContain(".phone-task-card--list { height:87px }");
+		expect(mobileCss).toContain(".phone-task-card--list { height:var(--qd-card-height) }");
 		expect(mobileCss).toMatch(/\.phone-task-card--list \.phone-task-content\s*\{[^}]*row-gap:4px/);
 		expect(mobileCss).toMatch(/\.phone-task-card--list \.phone-task-title\s*\{[^}]*-webkit-line-clamp:2/);
 		expect(mobileCss).toMatch(/\.phone-task-meta\s*\{[^}]*flex-wrap:nowrap[^}]*white-space:nowrap/);
 		expect(mobileCss).toContain(".phone-task-meta:empty { display:none }");
 		expect(mobileCss).toMatch(/\.phone-task-branch-label\s*\{[^}]*text-overflow:ellipsis/);
 		expect(mobileCss).toContain(".phone-task-branch svg, .phone-task-shared { flex:none }");
-		expect(mobileCss).toMatch(/\.phone-task-meta\s*\{[^}]*gap:6px;[^}]*color:#b9c4cf/);
-		expect(mobileCss).toMatch(/\.phone-task-meta \.phone-task-workspace\s*\{[^}]*color:inherit/);
+		expect(mobileCss).toMatch(/\.phone-task-meta\s*\{[^}]*gap:var\(--qd-card-gap\)/);
+		expect(mobileCss).toMatch(/\.conversation-section-heading\s*\{[^}]*color:var\(--color-muted-label\)/);
+		expect(mobileCss).toMatch(/#inbox-empty:not\(:empty\)\s*\{[^}]*color:var\(--color-readable-gray\)/);
 		expect(mobileCss).toContain(
 			".phone-task-meta:has(.phone-project-badge) .phone-task-workspace { display:contents }",
 		);
@@ -774,7 +864,9 @@ describe("mobile companion phone UI", () => {
 		expect(mobileCss).toContain(".phone-task-title-row { display:block }");
 		expect(mobileCss).not.toContain("height:1lh");
 		expect(mobileCss).not.toContain(".phone-task-title-row:has(.phone-task-uncommitted) + .phone-task-meta");
-		expect(mobileCss).toContain(".phone-task-status[data-task-status=needs_input] { color:#d29922 }");
+		expect(mobileCss).toContain(
+			".phone-task-status[data-task-status=needs_input] { color:var(--color-status-orange) }",
+		);
 		expect(mobileCss).toMatch(
 			/@media \(prefers-reduced-motion:no-preference\)\s*\{\s*\.phone-task-status\[data-task-status=running\] svg\s*\{\s*animation:/,
 		);
@@ -785,55 +877,58 @@ describe("mobile companion phone UI", () => {
 	});
 
 	it("uses a short desktop-style top cut cap and reserves only the title it overlaps", () => {
-		expect(mobileCss).toMatch(/\.phone-task-title\s*\{[^}]*font-size:15px; font-weight:350; line-height:18px/);
+		expect(mobileCss).toMatch(/\.phone-task-title\s*\{[^}]*font-size:var\(--qd-card-title-size\); line-height:18px/);
 		expect(mobileCss).toMatch(/\.phone-task-shared\s*\{[^}]*line-height:16px/);
-		expect(mobileCss).toContain('font-family:"Geist","Inter",-apple-system,BlinkMacSystemFont,system-ui,sans-serif');
+		expect(mobileCss).toContain("font:var(--qd-weight-ui) 15px/1.48 var(--phone-sans)");
 		expect(mobileCss).toMatch(
-			/\.phone-task-card :is\(\.phone-task-meta, \.phone-task-workspace, \.phone-project-badge--compact\)\s*\{[^}]*font-size:12px; font-weight:400/,
+			/\.phone-task-card :is\(\.phone-task-meta, \.phone-task-workspace, \.phone-project-badge--compact\)\s*\{[^}]*font-size:var\(--qd-card-detail-size\); font-weight:var\(--qd-weight-ui\); color:var\(--color-card-details\)/,
 		);
 		expect(mobileCss).not.toMatch(/\.phone-task-branch-label\s*\{[^}]*font-family:monospace/);
 		expect(mobileCss).toMatch(
 			/\.phone-project-badge\s*\{[^}]*border:1px solid color-mix\([^}]*background:color-mix\(in srgb,var\(--phone-project-color,var\(--phone-surface\)\) 9%,var\(--phone-surface\)\)/,
 		);
-		expect(mobileCss).toMatch(/\.phone-project-badge--compact\s*\{[^}]*border:0; background:transparent/);
+		expect(mobileCss).toMatch(/\.phone-project-badge\s*\{[^}]*border-radius:6px/);
 		expect(mobileCss).toMatch(/\.phone-identity-heading \.phone-project-badge\s*\{[^}]*margin-inline-start:auto/);
 		expect(mobileCss).toMatch(/\.phone-identity-end\s*\{[^}]*margin-inline-start:auto/);
 		expect(mobileCss).not.toMatch(/\.phone-task-meta[^{]*\.phone-project-badge\s*\{[^}]*max-width:/);
 		expect(mobileCss).toMatch(
 			/\.phone-project-badge \.phone-project-name\s*\{[^}]*text-overflow:ellipsis; white-space:nowrap/,
 		);
-		expect(mobileCss).toMatch(
-			/\.phone-task-card\s*\{[^}]*--phone-task-edge:color-mix\(in srgb,var\(--phone-task-tint,var\(--phone-line\)\) 28%,var\(--phone-line\)\)/,
-		);
-		expect(mobileCss).toMatch(
-			/--phone-task-face:linear-gradient\(112deg,[^;]*var\(--phone-task-tint,var\(--phone-task-surface\)\)/,
-		);
-		expect(mobileCss).toMatch(
-			/\.phone-task-card\s*\{[^}]*--phone-task-cut:10px; --phone-task-cut-line:calc\(var\(--phone-task-cut\) \* \.7071 \+ 1px\);[^}]*isolation:isolate/,
-		);
-		expect(mobileCss).toMatch(/\.phone-task-meta \.phone-project-badge\s*\{[^}]*flex:0 1 auto; color:inherit/);
+		expect(mobileCss).toContain("--task-card-tint:var(--phone-task-tint)");
+		expect(mobileCss).toContain("--phone-task-edge:var(--task-card-compact-edge)");
+		expect(mobileCss).toMatch(/\.phone-task-card\)\s*\{[^}]*--task-card-face: linear-gradient\(112deg,/);
+		expect(mobileCss).toMatch(/\.phone-task-card::before\s*\{[^}]*var\(--task-card-face\)/);
+		expect(mobileCss).toContain("--qd-compact-cut: 10px;");
+		expect(mobileCss).toMatch(/\.phone-task-card\s*\{[^}]*isolation:isolate/);
+		expect(mobileCss).toMatch(/\.phone-task-meta \.phone-project-badge\s*\{[^}]*flex:0 1 auto/);
+		expect(mobileCss).toMatch(/\.phone-project-badge svg\s*\{[^}]*color:var\(--phone-project-color/);
+		expect(mobileCss).toMatch(/\.phone-project-badge--compact\s*\{[^}]*border:0; background:transparent/);
 		expect(mobileCss).toMatch(/\.phone-task-meta \.phone-project-badge svg\s*\{ color:inherit \}/);
-		expect(mobileCss).toMatch(/\.phone-task-card::before\s*\{[^}]*inset:-1px;[^}]*clip-path:polygon/);
 		expect(mobileCss).toMatch(
-			/\.phone-task-card::before\s*\{[^}]*background:[^}]*linear-gradient\(225deg,var\(--phone-task-edge\) var\(--phone-task-cut-line\),transparent 0\)/,
+			/\.phone-task-card::before\s*\{[^}]*inset:-1px;[^}]*clip-path:var\(--qd-compact-clip\)/,
+		);
+		expect(mobileCss).toMatch(
+			/\.phone-task-card::before\s*\{[^}]*background:[^}]*linear-gradient\(225deg,var\(--phone-task-edge\) var\(--qd-compact-cut-line\),transparent 0\)/,
 		);
 		expect(mobileCss).toMatch(/:focus-visible\s*\{ outline:2px solid var\(--phone-accent\)/);
 		expect(mobileCss).not.toContain("--phone-task-recess");
 		expect(mobileCss).toMatch(
-			/\.conversation-row\s*\{[^}]*--phone-task-icon-size:10\.5px; --phone-task-icon-gap:3\.5px;[^}]*--phone-task-icon-edge:5px;[^}]*--phone-task-cap-height:calc\(var\(--phone-task-icon-size\) \+ 2 \* var\(--phone-task-icon-edge\)\);[^}]*--phone-task-cap-width:var\(--phone-task-cap-height\)/,
+			/\.conversation-row\s*\{[^}]*--phone-task-cap-height:calc\(var\(--qd-signal-size\) \+ 2 \* var\(--qd-signal-inset\)\);[^}]*--phone-task-cap-width:calc\(var\(--phone-task-cap-height\) \+ var\(--extra-signals,0\) \* \(var\(--qd-signal-size\) \+ var\(--qd-signal-gap\)\)\)/,
 		);
 		expect(mobileCss).toMatch(
-			/\.phone-task-title-icons\s*\{[^}]*position:absolute; right:0; top:0;[^}]*align-items:center; justify-content:center;[^}]*min-width:var\(--phone-task-cap-width\); height:var\(--phone-task-cap-height\);[^}]*clip-path:polygon\([^}]*background:linear-gradient\(225deg,var\(--phone-task-edge\)/,
+			/\.phone-task-title-icons\s*\{[^}]*position:absolute; right:0; top:0;[^}]*align-items:center; justify-content:center;[^}]*min-width:var\(--phone-task-cap-width\); height:var\(--phone-task-cap-height\);[^}]*clip-path:var\(--qd-compact-cap-clip\)[^}]*background:linear-gradient\(225deg,var\(--phone-task-edge\) var\(--qd-compact-cap-line\)/,
 		);
 		expect(mobileCss).toContain(".phone-task-title-icons:empty { display:none }");
+		for (const count of [2, 3]) {
+			expect(mobileCss).toContain(
+				`.conversation-row:has(.phone-task-title-icons > :nth-child(${count})) { --extra-signals:${count - 1} }`,
+			);
+		}
 		expect(mobileCss).toMatch(
-			/\.conversation-row:has\(\.phone-task-uncommitted\)\s*\{[^}]*--phone-task-cap-width:calc\(var\(--phone-task-cap-height\) \+ var\(--phone-task-icon-size\) \+ var\(--phone-task-icon-gap\)\)/,
+			/\.phone-task-title-icons svg\s*\{[^}]*width:var\(--qd-signal-size\); height:var\(--qd-signal-size\)/,
 		);
 		expect(mobileCss).toMatch(
-			/\.phone-task-title-icons svg\s*\{[^}]*width:var\(--phone-task-icon-size\); height:var\(--phone-task-icon-size\)/,
-		);
-		expect(mobileCss).toMatch(
-			/\.conversation-row:has\(\.phone-task-title-icons:not\(:empty\)\) \.phone-task-title\s*\{[^}]*padding-inline-end:calc\(var\(--phone-task-cap-width\) - var\(--phone-task-padding-inline\) \+ 6px\)/,
+			/\.conversation-row:has\(\.phone-task-title-icons:not\(:empty\)\) \.phone-task-title\s*\{[^}]*padding-inline-end:calc\(var\(--phone-task-cap-width\) - var\(--qd-card-padding\) \+ var\(--qd-signal-inset\)\)/,
 		);
 		expect(mobileCss).not.toContain(".conversation-row:has(.phone-task-title-icons:not(:empty)) .phone-task-meta");
 		expect(mobileCss).not.toMatch(/\.conversation-row\s*\{[^}]*padding-inline-end/);
@@ -885,7 +980,7 @@ describe("mobile companion phone UI", () => {
 		const page = relayPage(request);
 		await ready(page);
 		const inboxText = page.nodes["conversation-list"].textContent;
-		expect(inboxText).toContain("In Progress2");
+		expect(inboxText).toContain("In progress2");
 		expect(inboxText).toContain("Queued progress task");
 		expect(inboxText).toContain("Review1");
 		expect(inboxText.indexOf("Queued progress task")).toBeLessThan(inboxText.indexOf("Review1"));
@@ -968,6 +1063,27 @@ describe("mobile companion phone UI", () => {
 		await page.runTimer(30000);
 		await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(5));
 		expect(page.nodes["conversation-list"].textContent).toContain("Saved task");
+	});
+
+	it("follows desktop changes on dirty reads and resume, falling back for unknown presets", async () => {
+		let theme = "slate";
+		const page = relayPage(
+			vi.fn(async (_path: string, payload: { kind: string }) => {
+				if (payload.kind === "projects") return reply({ kind: "projects", projects: [project], theme });
+				if (payload.kind === "snapshot") return snapshot([saved], 1, { theme });
+				return reply({ ok: true });
+			}),
+		);
+		await ready(page);
+		const root = page.document.documentElement;
+		expect(root.dataset.theme).toBe("slate");
+		theme = "gruvbox-dark";
+		page.transport.dirty();
+		await page.runTimer(80);
+		await vi.waitFor(() => expect(root.dataset.theme).toBe(theme));
+		theme = "future-theme";
+		page.transport.resumed();
+		await vi.waitFor(() => expect(root.dataset.theme).toBe("mobile"));
 	});
 
 	it("coalesces dirty bursts, bypasses conversation cache, and catches a late provider write", async () => {
@@ -1379,16 +1495,21 @@ describe("mobile companion phone UI", () => {
 			.fn()
 			.mockResolvedValueOnce(reply({ ok: true }))
 			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project, other] }))
-			.mockResolvedValueOnce(snapshot([], 7, { workspace: { baseRef: "main" } }))
+			.mockResolvedValueOnce(snapshot([], 7, { launchAgentId: "pi", workspace: { baseRef: "main" } }))
+			.mockResolvedValueOnce(reply({ kind: "error", code: "not_supported" }, 400))
 			.mockResolvedValueOnce(destination)
 			.mockImplementationOnce((_path, payload) => receipt(payload))
 			.mockResolvedValueOnce(destination);
 		const page = relayPage(request, { title: "Draft", prompt: "Do work" });
 		await ready(page);
 		page.nodes["new-task"].onclick?.();
+		page.nodes["toggle-model-settings"].onclick?.();
+		await vi.waitFor(() => expect(page.nodes["mobile-launch-availability"].hidden).toBe(false));
 		page.nodes["new-task-workspace"].value = "worktree";
 		page.nodes["new-task-project"].value = other.projectId;
 		await page.nodes["new-task-project"].onchange?.();
+		expect(page.nodes["mobile-launch-availability"].hidden).toBe(true);
+		expect(page.nodes["mobile-launch-note"].textContent).toBe("");
 		expect(page.nodes["new-task-workspace"].value).toBe("shared");
 		await page.nodes["new-task-form"].onsubmit?.({ preventDefault() {}, submitter: page.nodes["save-task"] });
 		expect(request.mock.calls.find(([, payload]) => payload?.kind === "create")?.[1]).toMatchObject({
@@ -1427,8 +1548,18 @@ describe("mobile companion phone UI", () => {
 			kind: "models",
 			...project,
 			agentId: "pi",
-			models: [{ id: "model-a", provider: "provider-a", label: "A", levels: ["high"] }],
-			levels: ["low"],
+			models: [
+				{
+					id: "model-a",
+					provider: "provider-a",
+					label: "A",
+					levels: ["low", "high"],
+					isDefault: true,
+					defaultThinking: "high",
+				},
+			],
+			levels: ["low", "high"],
+			defaultThinking: "low",
 		};
 		let created = { ...saved, launch: { agentId: "pi", model: "model-a", provider: "provider-a", thinking: "high" } };
 		const request = vi
@@ -1455,8 +1586,13 @@ describe("mobile companion phone UI", () => {
 			expect(request.mock.calls.find(([, payload]) => payload?.kind === "models")).toBeDefined(),
 		);
 		await vi.waitFor(() => expect(page.nodes["mobile-launch-model"].children).toHaveLength(2));
+		expect(page.nodes["mobile-launch-model"].children[0].textContent).toBe("A · provider-a (default)");
+		expect(page.nodes["mobile-launch-thinking"].children[0].textContent).toBe("low (default)");
+		expect(page.nodes["mobile-launch-model"].value).toBe("");
+		expect(page.nodes["mobile-launch-thinking"].value).toBe("");
 		page.nodes["mobile-launch-model"].value = JSON.stringify(["model-a", "provider-a"]);
 		page.nodes["mobile-launch-model"].onchange?.();
+		expect(page.nodes["mobile-launch-thinking"].children[0].textContent).toBe("high (default)");
 		page.nodes["mobile-launch-thinking"].value = "high";
 		page.transport.dirty();
 		await page.runTimer(80);
@@ -1522,6 +1658,47 @@ describe("mobile companion phone UI", () => {
 		await legacy.nodes["new-task-form"].onsubmit?.({ preventDefault() {}, submitter: legacy.nodes["save-task"] });
 		expect(older.mock.calls.some(([, payload]) => payload?.kind === "models")).toBe(false);
 		expect(older.mock.calls.find(([, payload]) => payload?.kind === "create")?.[1].launch).toBeUndefined();
+	});
+
+	it("lets users clear an unverified model and thinking level after a failed catalog refresh", async () => {
+		const catalog = {
+			kind: "models",
+			...project,
+			agentId: "pi",
+			models: [{ id: "valid", provider: "provider-a", label: "Valid", levels: ["low"] }],
+			levels: ["low"],
+		};
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([], 1, { launchAgentId: "pi" }))
+			.mockResolvedValueOnce(reply(catalog))
+			.mockResolvedValueOnce(reply({ kind: "error", code: "not_supported" }, 400))
+			.mockImplementationOnce((_path, payload) => receipt(payload))
+			.mockResolvedValueOnce(snapshot([saved], 2, { launchAgentId: "pi" }));
+		const page = relayPage(request, { title: "Draft", prompt: "Keep me" });
+		await ready(page);
+		page.nodes["new-task"].onclick?.();
+		const toggle = page.nodes["toggle-model-settings"];
+		const model = page.nodes["mobile-launch-model"];
+		toggle.onclick?.();
+		await vi.waitFor(() => expect(model.children).toHaveLength(2));
+		model.value = JSON.stringify(["valid", "provider-a"]);
+		model.onchange?.();
+		page.nodes["mobile-launch-thinking"].value = "low";
+		toggle.onclick?.();
+		toggle.onclick?.();
+		await vi.waitFor(() => expect(page.nodes["mobile-launch-note"].textContent).toContain("Defaults still work"));
+		expect(model.value).toBe(JSON.stringify(["valid", "provider-a"]));
+		expect(model.disabled).toBe(false);
+		model.value = "";
+		model.onchange?.();
+		expect(page.nodes["mobile-launch-thinking"].value).toBe("");
+		await page.nodes["new-task-form"].onsubmit?.({ preventDefault() {}, submitter: page.nodes["save-task"] });
+		const create = request.mock.calls.find(([, payload]) => payload?.kind === "create")?.[1];
+		expect(create).toMatchObject({ title: "Draft" });
+		expect(create.launch).toBeUndefined();
 	});
 
 	it("allows agent-only launch choices when the optional model catalog is unavailable", async () => {
@@ -1783,12 +1960,12 @@ describe("mobile companion phone UI", () => {
 		const title = "A very long task title that must not wrap in the header";
 		const longProject = "A long project name that should truncate beside the title";
 		const cases = [
-			["running", "Running", "running", "#4c9aff"],
-			["needs_input", "Waiting for input", "attention", "#d29922"],
-			["error", "Failed", "error", "#f85149"],
-			["review_ready", "Ready for review", "review", "#3fb950"],
-			["completed", "Completed", "review", "#3fb950"],
-			["idle", "Idle", "neutral", "#8b949e"],
+			["running", "Running", "running", "var(--color-status-blue)"],
+			["needs_input", "Waiting for input", "attention", "var(--color-status-orange)"],
+			["error", "Failed", "error", "var(--color-status-red)"],
+			["review_ready", "Ready for review", "review", "var(--color-status-green)"],
+			["completed", "Completed", "review", "var(--color-status-green)"],
+			["idle", "Idle", "neutral", "var(--color-text-secondary)"],
 		] as const;
 		for (const [indicator, label, tone, color] of cases) {
 			const request = vi.fn(async (_path: string, payload: { kind: string }) => {
@@ -1816,7 +1993,8 @@ describe("mobile companion phone UI", () => {
 		const header = detail.slice(0, detail.indexOf('id="task-actions"'));
 		expect(header).toContain('id="task-detail-project"');
 		expect(header).not.toMatch(/task-detail-state|working-indicator/);
-		const actions = detail.slice(detail.indexOf('id="task-actions-dialog"'), detail.indexOf("</dialog>"));
+		const actions = mobileHtml.slice(mobileHtml.indexOf('id="task-actions-dialog"')).split("</dialog>")[0];
+		expect(detail).not.toContain('id="task-actions-dialog"');
 		expect(actions).toContain('id="task-detail-state"');
 		const danger = actions.slice(actions.indexOf("task-action-danger"));
 		expect(danger).toContain('id="stop-task"');
@@ -1934,7 +2112,7 @@ describe("mobile companion phone UI", () => {
 		expect(mobileHtml).toContain('id="stop-confirm" aria-labelledby="stop-confirm-heading"');
 		expect(mobileCss).toMatch(/#stop-confirm[^{]*\{[^}]*max-height:[^;]*dvh[^}]*overflow-y:auto/);
 		expect(mobileCss).toMatch(/#stop-confirm-title[^{]*\{[^}]*white-space:normal/);
-		expect(mobileCss).toMatch(/#stop-confirm [^{]*button[^{]*\{[^}]*min-height:4[4-9]px/);
+		expect(mobileCss).toMatch(/#stop-confirm [^{]*button[^{]*\{[^}]*min-height:var\(--phone-control-target\)/);
 		await page.runTimer(30000);
 		await vi.waitFor(() => expect(page.nodes["stop-confirm"].open).toBe(false));
 		page.nodes["confirm-stop"].onclick?.();

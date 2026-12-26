@@ -5,6 +5,7 @@ import { Check } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { cn } from "@/components/ui/cn";
+import { FloatingInput } from "@/components/ui/floating-field";
 
 export function SettingsSwitch({
 	checked,
@@ -126,18 +127,18 @@ export function NumericSettingsInput({
 	};
 
 	return (
-		<div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border py-3">
-			<div className="min-w-0">
-				<label htmlFor={id} className="block text-[13.5px] leading-5 text-text-primary">
-					{label}
-				</label>
-				{description ? (
-					<p id={`${id}-description`} className="m-0 text-xs leading-[18px] text-text-secondary">
-						{description}
-					</p>
-				) : null}
-			</div>
-			<input
+		<div className="settings-control-row flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border py-3">
+			{description ? (
+				<p
+					id={`${id}-description`}
+					className="m-0 min-w-0 flex-[1_1_16rem] text-[13px] leading-5 text-readable-gray"
+				>
+					{description}
+				</p>
+			) : null}
+			<FloatingInput
+				label={label}
+				wrapperClassName="w-36"
 				ref={inputRef}
 				id={id}
 				aria-describedby={description ? `${id}-description` : undefined}
@@ -153,7 +154,7 @@ export function NumericSettingsInput({
 					}
 				}}
 				disabled={disabled}
-				className="h-[30px] w-20 rounded-md border border-border-bright bg-surface-0 px-[9px] text-[13px] text-text-primary tabular-nums focus-visible:outline-2 focus-visible:outline-border-focus disabled:opacity-40"
+				className="tabular-nums"
 			/>
 		</div>
 	);

@@ -166,6 +166,36 @@ async function timeActivityOpen(page: Page, card: Locator, projectId: string, ta
 	}
 }
 
+// A computed family list or document.fonts.load() cannot identify which face painted the glyphs.
+async function assertWindowsGlyphs(page: Page, samples: Record<string, "Light" | "Semilight">) {
+	if (process.platform !== "win32") return;
+	await page.evaluate("document.fonts.ready.then(() => true)");
+	const cdp = await page.context().newCDPSession(page);
+	try {
+		await cdp.send("DOM.enable");
+		await cdp.send("CSS.enable");
+		const { root } = await cdp.send("DOM.getDocument", { depth: -1, pierce: true });
+		for (const [selector, face] of Object.entries(samples)) {
+			const { nodeId } = await cdp.send("DOM.querySelector", { nodeId: root.nodeId, selector });
+			assert(nodeId, `Missing type sample: ${selector}`);
+			// Textarea values are painted by Chromium's internal editor, not its host.
+			let sample = nodeId;
+			if (selector.endsWith("textarea")) {
+				const { node } = await cdp.send("DOM.describeNode", { nodeId, depth: 2, pierce: true });
+				const editor = node.shadowRoots
+					?.flatMap((root) => root.children ?? [])
+					.find((child) => child.nodeName === "DIV" && !child.attributes?.includes("placeholder"));
+				assert(editor, "Missing native textarea editor");
+				sample = editor.nodeId;
+			}
+			const { fonts } = await cdp.send("CSS.getPlatformFontsForNode", { nodeId: sample });
+			assert.equal(fonts[0]?.postScriptName, `SegoeUI-${face}`, `Unexpected rendered face for ${selector}`);
+		}
+	} finally {
+		await cdp.detach();
+	}
+}
+
 async function exerciseAllTasks(page: Page, driver: DesktopLabDriver, primaryId: string, secondaryId: string) {
 	const rail = page.getByRole("navigation", { name: "Views", exact: true });
 	const panel = page.getByRole("region", { name: "Activity", exact: true });
@@ -224,17 +254,21 @@ async function exerciseAllTasks(page: Page, driver: DesktopLabDriver, primaryId:
 		return [style?.fontFamily, style?.fontSize, style?.fontWeight];
 	});
 	assert.deepEqual(titleFont.slice(1), ["15px", "350"]);
-	assert.doesNotMatch(titleFont[0] ?? "", /monospace/);
+	await assertWindowsGlyphs(page, {
+		".kb-task-card-title": "Semilight",
+		'[aria-label="Activity board"] .kb-card-shared': "Semilight",
+	});
+	assert.equal((await boardRow.locator("[data-sidebar-card-style]").boundingBox())?.height, 87);
 	const metadataFonts = await boardRow
 		.locator(".kb-compact-task-trigger > .kb-meta-text :is(.kb-card-meta, .kb-card-shared):visible")
 		.evaluateAll((nodes) =>
 			nodes.map((node) => {
 				const style = node.ownerDocument.defaultView?.getComputedStyle(node);
-				return [style?.fontFamily, style?.fontSize, style?.fontWeight];
+				return [style?.fontFamily, style?.fontSize, style?.fontWeight, style?.color];
 			}),
 		);
 	assert.equal(metadataFonts.length, 3);
-	for (const font of metadataFonts) assert.deepEqual(font, [titleFont[0], "12px", "400"]);
+	for (const font of metadataFonts) assert.deepEqual(font, [titleFont[0], "12px", "350", metadataFonts[0]?.[3]]);
 	const restingTitle = await title.boundingBox();
 	assert(restingTitle, "Activity card title must be visible before hover.");
 	await title.hover();
@@ -257,6 +291,17 @@ async function exerciseAllTasks(page: Page, driver: DesktopLabDriver, primaryId:
 					{ timeout: 5_000 },
 				);
 				const { width, height } = await readDesktopCssViewport(page);
+				assert.equal((await rail.boundingBox())?.width, 48);
+				assert.deepEqual(
+					await rail
+						.locator('button > span[aria-hidden="true"]')
+						.evaluateAll((labels) =>
+							labels
+								.filter((label) => label.textContent && label.scrollWidth > 47)
+								.map((label) => label.textContent),
+						),
+					[],
+				);
 				await page.mouse.move(width - 48, height - 48);
 				await captureProductPage(page, driver, join(artifactDir, `activity-board-${width}.png`));
 				if (preset === "ideal") {
@@ -424,6 +469,16 @@ async function exerciseAcceptedStart(
 	setupReleasePath: string,
 	background: boolean,
 ): Promise<string> {
+	if (!background && process.platform === "win32") {
+		const { width, height } = mainWindowViewports.ideal;
+		await driver.resizeOwnedWindow(width, height);
+		await page.waitForFunction(
+			({ width, height }) =>
+				Reflect.get(globalThis, "innerWidth") === width && Reflect.get(globalThis, "innerHeight") === height,
+			mainWindowViewports.ideal,
+			{ timeout: 5_000 },
+		);
+	}
 	const sourceProjectId = background ? secondaryId : primaryId;
 	await selectProject(page, sourceProjectId);
 	const rail = page.getByRole("navigation", { name: "Views", exact: true });
@@ -436,10 +491,105 @@ async function exerciseAcceptedStart(
 		await dialog.getByRole("button", { name: /^Project:/ }).click();
 		await dialog.getByRole("button", { name: "project", exact: true }).click();
 	}
-	await dialog
-		.getByPlaceholder("Describe the task")
-		.fill(`${STARTING_TASK_PROMPT}${background ? " in the other project" : ""}`);
+	const prompt = dialog.getByRole("textbox", { name: "Instructions", exact: true });
+	await prompt.fill(`${STARTING_TASK_PROMPT}${background ? " in the other project" : ""}`);
 	await selectDesktopFakeHarness(dialog, "codex");
+	if (!background) {
+		await prompt.blur();
+		const instructions = await dialog
+			.locator(".kb-floating-label")
+			.filter({ hasText: /^Instructions$/ })
+			.elementHandle();
+		await page.waitForFunction(
+			(node) => node.ownerDocument.defaultView?.getComputedStyle(node).top === "0px",
+			instructions,
+		);
+		const button = dialog.getByRole("button", { name: "Start task", exact: true });
+		assert.deepEqual(
+			await button.evaluate((node) => {
+				const style = node.ownerDocument.defaultView?.getComputedStyle(node);
+				return [style?.height, style?.fontSize, style?.fontWeight];
+			}),
+			["34px", "14px", "350"],
+		);
+		await assertWindowsGlyphs(page, {
+			".kb-dialog-title": "Light",
+			".kb-prompt-composer textarea": "Light",
+			'.kb-task-options [aria-label="Starting model"] .truncate': "Light",
+			".kb-task-options .kb-floating-picker > .kb-floating-label": "Semilight",
+			".kb-dialog-footer button[data-action-variant=primary]": "Semilight",
+		});
+		const pickers = await dialog.locator(".kb-floating-picker:visible").evaluateAll((fields) =>
+			fields.map((field) => {
+				const label = field.querySelector(".kb-floating-label");
+				const trigger = field.querySelector("button[aria-haspopup],select");
+				const control = trigger?.getBoundingClientRect();
+				const text = label?.getBoundingClientRect();
+				const view = field.ownerDocument.defaultView;
+				const frame = trigger && view?.getComputedStyle(trigger);
+				const notch = label && view?.getComputedStyle(label);
+				const dialog = field.closest('[role="dialog"]');
+				const surface = dialog && view?.getComputedStyle(dialog).backgroundColor;
+				return {
+					name: label?.textContent,
+					raised: !!text && !!control && Math.abs(text.top + text.height / 2 - control.top) < 1,
+					height: control?.height,
+					fits: !!label && label.scrollWidth <= label.clientWidth,
+					outlined: frame?.opacity === "1" && frame.borderTopWidth === "1px" && frame.borderTopColor !== surface,
+					notched:
+						notch?.backgroundImage === "none" &&
+						notch.backgroundColor === surface &&
+						frame?.backgroundColor === surface &&
+						Number.parseFloat(notch.paddingInlineStart) >= 4 &&
+						Number.parseFloat(notch.paddingInlineEnd) >= 4,
+				};
+			}),
+		);
+		for (const name of ["Project", "Harness", "Starting model", "Reasoning level", "Base ref"]) {
+			assert.deepEqual(
+				pickers.find((picker) => picker.name === name),
+				{ name, raised: true, height: 46, fits: true, outlined: true, notched: true },
+			);
+		}
+		const footer = dialog.locator(".kb-dialog-footer");
+		const assertSingleRow = async () => {
+			const centers = await footer.locator("button:visible").evaluateAll((controls) =>
+				controls.map((control) => {
+					const rect = control.getBoundingClientRect();
+					return rect.top + rect.height / 2;
+				}),
+			);
+			assert.equal(centers.length, 5, "Expected three switches and two launch actions");
+			assert(Math.max(...centers) - Math.min(...centers) <= 1, "New task footer wrapped at desktop width");
+		};
+		await assertSingleRow();
+		const info = dialog.getByRole("button", { name: "Starting model availability" });
+		await info.waitFor({ timeout: 5000 });
+		await captureProductPage(page, driver, join(driver.fixture.manifest.artifactDir, "activity-create-task.png"));
+		await info.hover();
+		const explanation = page.getByRole("dialog", { name: "Model availability" });
+		await explanation.waitFor();
+		assert.match(await explanation.innerText(), /Model choices are unavailable/);
+		await page.keyboard.press("Escape");
+		await explanation.waitFor({ state: "hidden" });
+		assert(await dialog.isVisible(), "Dismissing model details closed the draft");
+		const branchSwitch = footer.getByRole("switch", { name: "Create feature branch" });
+		await branchSwitch.click();
+		const branch = dialog.getByRole("textbox", { name: "Feature branch name" });
+		await branch.waitFor();
+		await assertSingleRow();
+		const branchRect = await branch.boundingBox();
+		const baseRect = await dialog.locator(".kb-floating-picker").filter({ hasText: "Base ref" }).boundingBox();
+		assert(
+			branchRect &&
+				baseRect &&
+				branchRect.x > baseRect.x + baseRect.width &&
+				Math.abs(branchRect.y - baseRect.y) <= 2,
+			"Branch name should sit beside Base ref",
+		);
+		await branchSwitch.click();
+		await branch.waitFor({ state: "hidden" });
+	}
 	const startingRow = panel.locator('[data-all-tasks-key][data-task-status="starting"]').filter({
 		has: page.getByText("Starting…", { exact: true }),
 	});

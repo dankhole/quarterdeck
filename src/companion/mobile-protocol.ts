@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { RuntimeTaskIndicatorKind } from "../core/api/task-indicators.js";
+import { APP_THEME_IDS } from "../core/app-themes.js";
 import { mobileLaunchCatalogSchema, mobileLaunchChoiceSchema } from "./mobile-launch-options.js";
 import { mobileTaskColorPattern } from "./mobile-task-card-color.js";
 
@@ -74,6 +75,7 @@ const mobileTaskDelegationSchema = z
 	.refine((value) => value.activeBackgroundCount !== null || value.waitingForUserCount > 0, {
 		message: "Mobile delegation is present only for positive activity",
 	});
+const displayTheme = z.enum(APP_THEME_IDS).optional();
 const boundedSnapshot = <T extends z.ZodType>(schema: T) =>
 	schema.refine((value) => new TextEncoder().encode(JSON.stringify(value)).byteLength <= MOBILE_MAX_SNAPSHOT_BYTES, {
 		message: "Mobile snapshot exceeds the relay projection budget",
@@ -87,6 +89,7 @@ export const mobileProjectSchema = z.strictObject({
 const mobileTaskFieldsSchema = z.strictObject({
 	...task,
 	...mobileTaskIdentityFields,
+	pinned: z.literal(true).optional(),
 	/** Positive desktop checkout evidence only; omission does not mean clean. */
 	hasUncommittedChanges: z.literal(true).optional(),
 	title: z.string().max(200),
@@ -133,6 +136,7 @@ export const mobileActivityTaskSchema = mobileTaskFieldsSchema
 		branch: true,
 		baseRef: true,
 		shared: true,
+		pinned: true,
 		hasUncommittedChanges: true,
 		title: true,
 		columnId: true,
@@ -368,10 +372,17 @@ export type MobileConversation = z.infer<typeof conversation>;
 
 /** All responses are explicit allowlisted projections; never return board, session, PTY or receipt objects. */
 export const mobileResponseSchema = z.union([
-	boundedSnapshot(z.strictObject({ kind: z.literal("projects"), projects: z.array(mobileProjectSchema).max(256) })),
+	boundedSnapshot(
+		z.strictObject({
+			kind: z.literal("projects"),
+			theme: displayTheme,
+			projects: z.array(mobileProjectSchema).max(256),
+		}),
+	),
 	boundedSnapshot(
 		z.strictObject({
 			kind: z.literal("activity"),
+			theme: displayTheme,
 			partial: z.boolean(),
 			tasks: z.array(mobileActivityTaskSchema).max(64),
 		}),
@@ -379,6 +390,7 @@ export const mobileResponseSchema = z.union([
 	boundedSnapshot(
 		z.strictObject({
 			kind: z.literal("snapshot"),
+			theme: displayTheme,
 			...project,
 			projectName: z.string().min(1).max(120),
 			revision,

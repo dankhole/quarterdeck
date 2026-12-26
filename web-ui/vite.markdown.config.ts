@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
@@ -6,12 +7,26 @@ import { defineConfig } from "vite";
 export default defineConfig({
 	root: resolve(import.meta.dirname, "markdown-editor"),
 	base: "./",
-	publicDir: false,
-	plugins: [tailwindcss(), react()],
+	publicDir: resolve(import.meta.dirname, "public"),
+	plugins: [
+		tailwindcss(),
+		react(),
+		{
+			name: "markdown-font",
+			generateBundle() {
+				// Do not include the workspace's other public assets in the isolated document build.
+				for (const name of ["inter-latin-wght-normal.woff2", "inter-OFL.txt"]) {
+					const fileName = `assets/fonts/${name}`;
+					this.emitFile({ type: "asset", fileName, source: readFileSync(resolve(import.meta.dirname, "public", fileName)) });
+				}
+			},
+		},
+	],
 	resolve: { alias: { "@": resolve(import.meta.dirname, "src") } },
 	build: {
 		outDir: resolve(import.meta.dirname, "../desktop/dist/markdown"),
 		emptyOutDir: true,
+		copyPublicDir: false,
 		modulePreload: false,
 		rolldownOptions: {
 			output: {

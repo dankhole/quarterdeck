@@ -352,6 +352,7 @@ describe("mobile runtime domain", () => {
 		if (!card) throw new Error("Expected card");
 		card.workingDirectory = `${f.project.repoPath}/private-checkout`;
 		card.colorIndex = 63;
+		card.pinned = true;
 		const taskColor = resolveTaskCardColor(card.id, card.colorIndex);
 		f.state.board.columns[1]?.cards.push({ ...card, id: "trashed" });
 		peek.mockImplementation((_scope, row) => (row.id === card.id ? true : undefined));
@@ -365,11 +366,13 @@ describe("mobile runtime domain", () => {
 			if (response.kind !== "snapshot" && response.kind !== "activity") throw new Error("Expected task list");
 			expect(response.tasks.find((row) => row.taskId === card.id)).toMatchObject({
 				hasUncommittedChanges: true,
+				pinned: true,
 				taskColor,
 			});
 			const fallback = response.tasks.find((row) => row.taskId === "unknown");
 			expect(fallback).toHaveProperty("taskColor", resolveTaskCardColor("unknown"));
 			expect(fallback).not.toHaveProperty("hasUncommittedChanges");
+			expect(fallback).not.toHaveProperty("pinned");
 			expect(JSON.stringify(response)).not.toContain(card.workingDirectory);
 			expect(peek).toHaveBeenCalledWith(scope, card);
 			expect(peek).toHaveBeenCalledTimes(2);

@@ -122,7 +122,7 @@ export function ProfileSettingsPanel({
 	return (
 		<div className="min-w-0 space-y-4">
 			<section aria-labelledby="work-profiles-heading" className="space-y-3">
-				<h3 id="work-profiles-heading" className="m-0 text-sm font-semibold text-text-primary">
+				<h3 id="work-profiles-heading" className="m-0 text-sm font-ui text-text-primary">
 					Profiles
 				</h3>
 				{state.profiles.length === 0 ? (
@@ -226,7 +226,7 @@ export function ProfileSettingsPanel({
 			{dialog?.kind === "delete_profile" ? (
 				<TypedConfirmation
 					title="Delete profile"
-					description="Permanently remove this profile, its settings, items, suggestions, action history, and saved tokens. Existing tasks remain."
+					description={`Permanently remove “${dialog.name}”, its settings, items, suggestions, action history, and saved tokens. Existing tasks remain.`}
 					phrase={dialog.name}
 					busy={busy}
 					onClose={closeDialog}

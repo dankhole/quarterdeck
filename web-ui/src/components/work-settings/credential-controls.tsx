@@ -6,8 +6,7 @@ import {
 } from "@runtime-contract";
 import { useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/components/ui/cn";
-import { DIALOG_FIELD_LABEL_CLASS, DIALOG_INPUT_CLASS } from "@/components/ui/dialog-form-styles";
+import { FloatingInput } from "@/components/ui/floating-field";
 import type { RunWorkOperation } from "@/hooks/work-settings/use-work-operation";
 import { workSettingsQueries } from "@/hooks/work-settings/work-settings-queries";
 import { helpText, rowActions, WorkError } from "./fields";
@@ -98,11 +97,9 @@ export function CredentialControls({
 
 	return (
 		<div className="space-y-1.5">
-			<label htmlFor={id} className={DIALOG_FIELD_LABEL_CLASS}>
-				{label}
-			</label>
 			<div className={rowActions}>
-				<input
+				<FloatingInput
+					label={label}
 					id={id}
 					ref={input}
 					type="password"
@@ -111,7 +108,7 @@ export function CredentialControls({
 					maxLength={tokenLimit}
 					disabled={!canWrite}
 					aria-describedby={`${id}-status`}
-					className={cn(DIALOG_INPUT_CLASS, "max-w-60 flex-1 basis-36")}
+					wrapperClassName="max-w-60 flex-1 basis-36"
 				/>
 				<Button size="dialog" disabled={!canWrite} onClick={() => changeToken(true)}>
 					Save {secretName}

@@ -4,7 +4,7 @@ import remarkGfm from "remark-gfm";
 import { cn } from "@/components/ui/cn";
 
 const REMARK_PLUGINS = [remarkGfm];
-const HEADING_CLASS_NAME = "m-0 text-[13px] font-semibold leading-[1.55] text-text-primary";
+const HEADING_CLASS_NAME = "m-0 text-[13px] font-emphasis leading-[1.55] text-text-emphasis";
 const CELL_CLASS_NAME = "p-0 pr-2 text-left align-top";
 
 // Only parser-produced Markdown elements are admitted. URL-bearing elements and
@@ -41,7 +41,7 @@ const PREVIEW_ELEMENTS = [
 
 const PREVIEW_COMPONENTS: Components = {
 	p: ({ children }) => <p className="m-0">{children}</p>,
-	strong: ({ children }) => <strong className="font-semibold text-text-primary">{children}</strong>,
+	strong: ({ children }) => <strong className="font-emphasis text-text-emphasis">{children}</strong>,
 	h1: ({ children }) => <h1 className={HEADING_CLASS_NAME}>{children}</h1>,
 	h2: ({ children }) => <h2 className={HEADING_CLASS_NAME}>{children}</h2>,
 	h3: ({ children }) => <h3 className={HEADING_CLASS_NAME}>{children}</h3>,
@@ -72,7 +72,7 @@ const PREVIEW_COMPONENTS: Components = {
 	table: ({ children }) => (
 		<table className="m-0 w-full table-fixed border-collapse text-[12px] leading-[18px]">{children}</table>
 	),
-	th: ({ children }) => <th className={cn(CELL_CLASS_NAME, "font-semibold")}>{children}</th>,
+	th: ({ children }) => <th className={cn(CELL_CLASS_NAME, "font-emphasis")}>{children}</th>,
 	td: ({ children }) => <td className={CELL_CLASS_NAME}>{children}</td>,
 	hr: () => <hr className="m-0 border-border" />,
 };
@@ -81,7 +81,7 @@ export function BoardResponsePreview({ text, className }: { text: string; classN
 	return (
 		<div
 			data-board-response-preview
-			className={cn("min-w-0 wrap-anywhere text-[13px] leading-[1.55] font-normal", className)}
+			className={cn("min-w-0 wrap-anywhere text-[13px] leading-[1.55] font-ui", className)}
 		>
 			<Markdown
 				remarkPlugins={REMARK_PLUGINS}

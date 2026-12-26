@@ -1,47 +1,87 @@
-// Optional relay-phone controls. Older runtimes omit snapshot.launchAgentId entirely.
-export const mobileLaunchFormHtml = `<div id="mobile-launch-options" class="phone-setting-rows" hidden>
-  <label id="new-task-workspace-label" for="new-task-workspace" hidden>Workspace
-    <select id="new-task-workspace" name="workspace"><option value="shared">Shared checkout</option><option id="worktree-option" value="worktree">Worktree</option></select>
+import { mobileChevron, mobileClose } from "./mobile-control-icons.js";
+import { mobileNewTaskCss } from "./mobile-new-task-styles.js";
+import { mobileProjectIcon } from "./mobile-project-icon.js";
+
+// Workspace and model controls are independently optional on older runtimes.
+export const mobileLaunchFormHtml = `<div id="mobile-launch-options" hidden>
+  <button id="toggle-model-settings" type="button" aria-expanded="false" aria-controls="mobile-launch-fields" hidden>
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 5h14M1 11h14M6 2v6m5 0v6" fill="none" stroke="currentColor"/></svg>
+    <span class="sr-only">Launch settings: </span><span id="mobile-launch-choice-summary">Default</span>
+    ${mobileChevron}
+  </button>
+  <div id="mobile-launch-fields" class="phone-setting-rows" hidden>
+  <label id="new-task-workspace-label" class="kb-floating-field kb-floating-picker" for="new-task-workspace" hidden><span class="kb-floating-label">Workspace</span>
+    <select id="new-task-workspace" name="workspace"><option value="shared">Shared checkout</option><option id="worktree-option" value="worktree">Worktree</option></select>${mobileChevron}
   </label>
   <p id="new-task-workspace-base" hidden></p>
-  <button id="toggle-model-settings" type="button" aria-expanded="false" aria-controls="mobile-launch-fields" hidden><span>Model settings</span><span id="mobile-launch-choice-summary">Default</span><svg class="mobile-launch-chevron" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.7"/></svg></button>
-  <div id="mobile-launch-fields" class="phone-setting-rows" hidden>
-    <label for="mobile-launch-agent">Agent
-      <select id="mobile-launch-agent"><option value="">Project default</option><option value="claude">Claude</option><option value="codex">Codex</option><option value="pi">Pi</option></select>
+  <div id="mobile-launch-model-settings" hidden>
+    <label class="kb-floating-field kb-floating-picker" for="mobile-launch-agent"><span class="kb-floating-label">Agent</span>
+      <select id="mobile-launch-agent"><option value="">Project default</option><option value="claude">Claude</option><option value="codex">Codex</option><option value="pi">Pi</option></select>${mobileChevron}
     </label>
-    <label for="mobile-launch-model">Model
-      <select id="mobile-launch-model"><option value="">Default model</option></select>
+    <div class="mobile-model-field">
+      <label class="kb-floating-field kb-floating-picker" for="mobile-launch-model"><span class="kb-floating-label">Model</span>
+        <select id="mobile-launch-model"><option value="">Default model</option></select>${mobileChevron}
+      </label>
+      <details id="mobile-launch-availability" hidden>
+        <summary aria-label="Model availability"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 11v5m0-9v.1"/></svg></summary>
+        <p id="mobile-launch-note" role="status"></p>
+      </details>
+    </div>
+    <label class="kb-floating-field kb-floating-picker" for="mobile-launch-thinking"><span class="kb-floating-label">Thinking</span>
+      <select id="mobile-launch-thinking"><option value="">Default</option></select>${mobileChevron}
     </label>
-    <label for="mobile-launch-thinking">Thinking
-      <select id="mobile-launch-thinking"><option value="">Default</option></select>
-    </label>
-    <p id="mobile-launch-note" role="status" hidden></p>
+  </div>
   </div>
 </div>`;
 
+// Keep Create first in DOM order so implicit submission still creates and starts.
+export const mobileNewTaskDialogHtml = `<dialog id="new-task-dialog" aria-labelledby="new-task-title">
+  <form id="new-task-form" method="dialog">
+    <header>
+      <h2 id="new-task-title" tabindex="-1" autofocus>New task</h2>
+      <label class="kb-floating-field kb-floating-picker new-task-project-picker" for="new-task-project"><span class="kb-floating-label">Project</span>${mobileProjectIcon}<select id="new-task-project"></select>${mobileChevron}</label>
+      <button id="cancel-new-task" type="button" aria-label="Cancel">${mobileClose}</button>
+    </header>
+    <label class="kb-floating-field" for="new-task-name"><input id="new-task-name" name="title" placeholder=" " maxlength="200" required><span class="kb-floating-label">Title</span></label>
+    <label class="kb-floating-field" for="new-task-prompt"><textarea id="new-task-prompt" name="prompt" placeholder=" " rows="10" maxlength="4096" required></textarea><span class="kb-floating-label">Instructions</span></label>
+    ${mobileLaunchFormHtml}
+    <p id="create-status" role="status"></p>
+    <div class="dialog-actions">
+      <button id="create-task" type="submit"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14"><path d="M4 2v10l8-5Z" fill="none" stroke="currentColor"/></svg>Create &amp; start</button>
+      <button id="save-task" type="submit">Save only</button>
+    </div>
+  </form>
+</dialog>`;
+
 export const mobileLaunchSummaryHtml = `<p id="mobile-launch-summary" class="mobile-launch-summary" hidden></p>`;
 
-export const mobileLaunchCss = `
+export const mobileLaunchCss = `${mobileNewTaskCss}
 #mobile-launch-options[hidden], #mobile-launch-options [hidden], #mobile-launch-summary[hidden] { display:none!important }
-#mobile-launch-options { min-width:0 }
+#mobile-launch-options { min-width:0; margin-top:-6px }
 /* The disclosure and expanded fields remain part of the same compact settings surface. */
 #mobile-launch-options #toggle-model-settings {
-  display:flex; align-items:center; gap:6px; width:100%; min-width:0; min-height:52px;
-  padding:0; border:0; border-radius:0; background:transparent; color:var(--phone-muted);
-  text-align:left; font-size:14px; font-weight:600;
+  display:flex; align-items:center; gap:8px; width:100%; min-width:0; min-height:var(--phone-control-target);
+  padding:0 4px; border:0; background:transparent; color:var(--phone-muted);
+  text-align:left; font-size:var(--qd-setting-label-size);
 }
-#new-task-workspace-label:not([hidden]) ~ #toggle-model-settings { border-top:1px solid var(--phone-line) }
-#toggle-model-settings > span:first-child { flex:none }
-#mobile-launch-choice-summary { margin-left:auto; color:var(--phone-text); font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:400 }
-.mobile-launch-chevron { flex:none; color:var(--phone-muted) }
-#toggle-model-settings[aria-expanded=true] .mobile-launch-chevron { transform:rotate(180deg) }
-#new-task-form #mobile-launch-options label { display:flex; color:var(--phone-muted); font-weight:400 }
-#mobile-launch-fields { min-width:0; padding-inline:0; border-radius:0; background:transparent }
-#mobile-launch-fields label:first-child { border-top:1px solid var(--phone-line) }
+#toggle-model-settings svg { flex:none }
+#mobile-launch-choice-summary { font-size:var(--qd-field-size); font-weight:var(--qd-weight-dialog-display); color:var(--phone-text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+#toggle-model-settings .phone-chevron { margin-left:auto }
+#toggle-model-settings[aria-expanded=true] .phone-chevron { transform:rotate(180deg) }
+#mobile-launch-fields { margin-top:8px }
+#mobile-launch-model-settings { display:contents }
+.mobile-model-field { position:relative; min-width:0 }
+.mobile-model-field .kb-floating-picker { display:block }
+.mobile-model-field:has(details:not([hidden])) .kb-floating-picker { margin-right:var(--phone-control-target) }
+#mobile-launch-availability summary {
+  position:absolute; top:0; right:0; display:grid; place-items:center; cursor:pointer;
+  width:var(--phone-control-target); height:var(--qd-field-height); color:var(--color-readable-status-red);
+}
+#mobile-launch-availability summary::-webkit-details-marker { display:none }
+#mobile-launch-availability #mobile-launch-note { margin-top:6px }
 #mobile-launch-note, #new-task-workspace-base {
-  margin:0; padding:4px 14px 10px; font-size:12px; line-height:1.4; color:var(--phone-muted); overflow-wrap:anywhere;
+  margin:-6px 0 0; padding-inline:4px; font-size:12px; line-height:1.4; color:var(--color-readable-gray); overflow-wrap:anywhere;
 }
-#mobile-launch-note { border-top:1px solid var(--phone-line) }
 #mobile-launch-summary { color:var(--phone-muted); font-size:12px; line-height:1.3; overflow-x:auto; scrollbar-width:none; white-space:nowrap }
 `;
 
@@ -79,11 +119,21 @@ export function buildMobileLaunchViewJs(): string {
       const values = model && Array.isArray(model.levels) ? model.levels : launchCatalog && Array.isArray(launchCatalog.levels) ? launchCatalog.levels : [];
       return values.filter(value => typeof value === 'string' && value.length);
     }
+    // The preview is display-only: empty values still inherit the agent's choices at launch.
+    function launchDefaultLabel(value) {
+      if (launchLoading) return 'Loading…';
+      if (value) return value + ' (default)';
+      const agent = launchEl('agent').value || currentSnapshot?.launchAgentId;
+      return agent ? 'Set by ' + launchNames[agent] : 'Default';
+    }
+    function launchModelLabel(item) { return (item.label || item.id) + (item.provider ? ' · ' + item.provider : ''); }
     function refreshLaunchThinking(selected) {
       const select = launchEl('thinking');
       const model = launchModels().find(item => launchModelKey(item) === launchEl('model').value);
       const levels = launchLevels(model);
-      const options = [launchOption('', 'Default'), ...levels.map(level => launchOption(level, level))];
+      const inherited = launchEl('model').value ? model?.defaultThinking : launchCatalog?.defaultThinking;
+      const preview = levels.includes(inherited) ? inherited : undefined;
+      const options = [launchOption('', launchDefaultLabel(preview)), ...levels.map(level => launchOption(level, level))];
       if (selected && !levels.includes(selected)) options.push(launchOption(selected, selected + ' (unavailable)'));
       select.replaceChildren(...options);
       select.value = selected || '';
@@ -94,11 +144,13 @@ export function buildMobileLaunchViewJs(): string {
     function refreshLaunchModels(selectedModel, selectedThinking) {
       const select = launchEl('model');
       const models = launchModels().filter(item => item && typeof item.id === 'string' && item.id.length && (item.provider === undefined || typeof item.provider === 'string'));
-      const options = [launchOption('', 'Default'), ...models.map(item => launchOption(launchModelKey(item), (item.label || item.id) + (item.provider ? ' · ' + item.provider : '')))];
+      const inherited = models.find(item => item.isDefault === true);
+      const options = [launchOption('', launchDefaultLabel(inherited && launchModelLabel(inherited))), ...models.map(item => launchOption(launchModelKey(item), launchModelLabel(item)))];
       if (selectedModel && !models.some(item => launchModelKey(item) === selectedModel)) options.push(launchOption(selectedModel, 'Unavailable model'));
       select.replaceChildren(...options);
       select.value = selectedModel || '';
-      select.disabled = launchLoading || !launchCatalog;
+      // A failed refresh must still let the user discard an unverified selection.
+      select.disabled = launchLoading || (!launchCatalog && !selectedModel);
       refreshLaunchThinking(selectedThinking);
       refreshLaunchChoiceSummary();
     }
@@ -106,9 +158,13 @@ export function buildMobileLaunchViewJs(): string {
       const agent = launchEl('agent').value;
       const model = launchEl('model');
       const thinking = launchEl('thinking').value;
-      const parts = [agent ? launchNames[agent] : launchNames[currentSnapshot?.launchAgentId] || 'Default'];
+      const parts = launchScopeNow() ? [launchNames[agent || currentSnapshot.launchAgentId]] : [];
       if (model.value) parts.push(launchModels().find(item => launchModelKey(item) === model.value)?.label || 'Model');
       if (thinking) parts.push(thinking);
+      if (workspaceOffered) {
+        parts.push(byId('new-task-workspace').value === 'worktree' ? 'Worktree' : 'Shared');
+        if (workspaceBaseRef) parts.push(workspaceBaseRef);
+      }
       byId('mobile-launch-choice-summary').textContent = parts.join(' · ');
     }
     function workspaceBaseNow() {
@@ -139,9 +195,11 @@ export function buildMobileLaunchViewJs(): string {
       return null;
     }
     function setLaunchNote(message) {
-      const note = launchEl('note');
-      note.textContent = message;
-      note.hidden = !message;
+      const availability = launchEl('availability');
+      availability.hidden = !message || launchLoading;
+      availability.open = false;
+      launchEl('model').setAttribute('aria-busy', String(launchLoading));
+      launchEl('note').textContent = message;
     }
     async function fetchLaunchModels(agentId) {
       const scope = launchScopeNow();
@@ -188,12 +246,12 @@ export function buildMobileLaunchViewJs(): string {
       };
       launchEl('model').onchange = () => { refreshLaunchThinking(''); refreshLaunchChoiceSummary(); };
       launchEl('thinking').onchange = refreshLaunchChoiceSummary;
-      byId('new-task-workspace').onchange = refreshWorkspace;
+      byId('new-task-workspace').onchange = () => { refreshWorkspace(); refreshLaunchChoiceSummary(); };
       byId('toggle-model-settings').onclick = () => {
         const fields = byId('mobile-launch-fields');
         fields.hidden = !fields.hidden;
         byId('toggle-model-settings').setAttribute('aria-expanded', String(!fields.hidden));
-        if (!fields.hidden) void fetchLaunchModels(agent.value || currentSnapshot.launchAgentId);
+        if (!fields.hidden && launchScopeNow()) void fetchLaunchModels(agent.value || currentSnapshot.launchAgentId);
       };
     }
     function resetLaunchOptions() {
@@ -219,15 +277,7 @@ export function buildMobileLaunchViewJs(): string {
       const scope = formScopeNow();
       if (!scope) { resetLaunchOptions(); return; }
       bindLaunchOptions();
-      if (!sameLaunchScope(launchScope)) {
-        ++launchGeneration;
-        launchCatalog = null; launchLoading = false;
-        launchEl('agent').value = '';
-        launchEl('model').value = '';
-        launchEl('thinking').value = '';
-        byId('mobile-launch-fields').hidden = true;
-        byId('toggle-model-settings').setAttribute('aria-expanded', 'false');
-      }
+      if (!sameLaunchScope(launchScope)) resetLaunchOptions();
       if (!sameLaunchScope(workspaceScope) || workspaceBaseRef !== workspaceBaseNow()) {
         byId('new-task-workspace').value = 'shared';
         workspaceOffered = Object.hasOwn(currentSnapshot, 'workspace');
@@ -237,9 +287,10 @@ export function buildMobileLaunchViewJs(): string {
       launchScope = scope;
       const hasLaunch = !!launchScopeNow();
       root.hidden = !hasLaunch && !workspaceOffered;
-      byId('toggle-model-settings').hidden = !hasLaunch;
-      if (!hasLaunch) byId('mobile-launch-fields').hidden = true;
+      byId('toggle-model-settings').hidden = root.hidden;
+      launchEl('model-settings').hidden = !hasLaunch;
       refreshWorkspace();
+      refreshLaunchChoiceSummary();
       if (!hasLaunch) return;
       // The blank option still names the actual default, and its model controls are usable.
       const agentSelect = launchEl('agent');
@@ -256,7 +307,7 @@ export function buildMobileLaunchViewJs(): string {
     function readLaunchChoice() {
       const scope = launchScopeNow();
       const root = launchEl('options');
-      if (!root || root.hidden || byId('toggle-model-settings').hidden) return undefined;
+      if (!root || root.hidden || launchEl('model-settings').hidden) return undefined;
       if (!scope || !sameLaunchScope(launchScope)) return null;
       const explicitAgent = launchEl('agent').value;
       const agentId = explicitAgent || currentSnapshot.launchAgentId;

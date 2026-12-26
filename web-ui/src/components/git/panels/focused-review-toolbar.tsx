@@ -36,7 +36,7 @@ export function FocusedReviewToolbar({
 		<header className={cn(REPOSITORY_PANEL_HEADER_CLASS, "flex-wrap py-1")}>
 			{leadingControls}
 			<span
-				className="min-w-0 flex-[1_1_8rem] truncate font-mono text-xs text-text-secondary"
+				className="min-w-0 flex-[1_1_8rem] truncate font-mono text-xs text-text-primary"
 				title={path ?? undefined}
 			>
 				{path ?? "No file selected"}

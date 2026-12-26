@@ -126,12 +126,12 @@ export function ProjectNavigationList({
 					/>
 				))}
 				{section.projects.length === 0 && !dragId && !isLoadingProjects ? (
-					<div className="px-5 py-3 text-xs text-text-secondary">
+					<div className="px-5 py-3 text-xs text-readable-gray">
 						No projects yet.{" "}
 						<button
 							type="button"
 							disabled={disabled}
-							className="text-text-secondary hover:text-accent underline underline-offset-2"
+							className="text-readable-gray hover:text-accent underline underline-offset-2"
 							onClick={() => onAddProject(section.id === UNGROUPED ? undefined : section.id)}
 						>
 							Add project
@@ -147,7 +147,7 @@ export function ProjectNavigationList({
 	return (
 		<>
 			<div className="flex shrink-0 items-center gap-0.5 pt-2.5 pr-2 pb-1 pl-3.5">
-				<span className="kb-meta-text flex-1 text-[12.5px] font-semibold">Projects</span>
+				<span className="kb-meta-text flex-1 text-[12.5px] font-ui">Projects</span>
 				<DropdownMenu.Root>
 					<DropdownMenu.Trigger asChild>
 						<button

@@ -56,11 +56,13 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
 		<button
 			ref={ref}
 			type={buttonType}
+			data-action-size={!iconOnly ? size : undefined}
+			data-action-variant={variant}
 			className={cn(
 				"inline-flex items-center justify-center rounded-md cursor-pointer select-none",
 				"disabled:opacity-40 disabled:pointer-events-none",
 				"focus-visible:outline-2 focus-visible:outline-offset-[-2px]",
-				"font-medium",
+				"font-ui",
 				isPrimary
 					? isDialog
 						? "focus-visible:outline-accent-foreground"

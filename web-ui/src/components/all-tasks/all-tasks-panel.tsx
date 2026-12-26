@@ -1,4 +1,5 @@
 import * as Collapsible from "@radix-ui/react-collapsible";
+import { ACTIVITY_GROUPS } from "@runtime-contract";
 import { ChevronRight, PanelLeft } from "lucide-react";
 import { type CSSProperties, type ReactElement, useMemo, useState } from "react";
 import {
@@ -18,7 +19,7 @@ import { TaskTrashWarningDialog } from "@/components/task/task-trash-warning-dia
 import { ColumnIndicator } from "@/components/ui/column-indicator";
 import { useTaskInteraction } from "@/hooks/board/use-task-interaction";
 import { useTitleActions } from "@/hooks/board/use-title-actions";
-import type { AllTasksColumnId, AllTasksEntry, AllTasksSessionEntry } from "@/hooks/inbox/all-tasks-projection";
+import type { AllTasksEntry, AllTasksSessionEntry } from "@/hooks/inbox/all-tasks-projection";
 import { useActivityTaskActions } from "@/hooks/inbox/use-activity-task-actions";
 import { useAllTasksContext } from "@/providers/all-tasks-provider";
 import { useBoardContext } from "@/providers/board-provider";
@@ -35,11 +36,6 @@ import type { BoardCard } from "@/types";
 import { useBooleanLocalStorageValue } from "@/utils/react-use";
 import { getTaskAgentShortLabel } from "@/utils/task-agent-display";
 import { resolveTaskIdentity } from "@/utils/task-identity";
-
-const COLUMNS = [
-	{ id: "in_progress", label: "In progress" },
-	{ id: "review", label: "Review" },
-] as const satisfies readonly { id: AllTasksColumnId; label: string }[];
 
 type ActivityTaskCallbacks = {
 	onOpenEntry: (entry: AllTasksEntry, destination?: "tasks") => void;
@@ -218,14 +214,14 @@ export function AllTasksPanel({
 			)}
 			<div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
 				<div className={asBoard ? "kb-board" : "px-1.5 pt-1.5 pb-2"}>
-					{COLUMNS.map(({ id, label }) => (
+					{ACTIVITY_GROUPS.map(({ id, label }) => (
 						<Collapsible.Root
 							key={id}
 							className="kb-task-sidebar-section"
 							open={expanded[id][0]}
 							onOpenChange={expanded[id][1]}
 						>
-							<Collapsible.Trigger className="kb-task-sidebar-column-header group flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-1.5 text-left text-[13px] font-semibold text-text-primary hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus">
+							<Collapsible.Trigger className="kb-task-sidebar-column-header group flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-1.5 text-left hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus">
 								<ChevronRight
 									size={16}
 									aria-hidden="true"
@@ -233,19 +229,13 @@ export function AllTasksPanel({
 								/>
 								<ColumnIndicator columnId={id} />
 								{label}
-								<span className="kb-meta-text font-mono text-[11.5px] font-normal tabular-nums">
-									{columns[id].length}
-								</span>
+								<span className="text-xs tabular-nums">{columns[id].length}</span>
 							</Collapsible.Trigger>
 							<Collapsible.Content>
 								{columns[id].length > 0 && (
 									<ul
 										aria-label={`${label} tasks`}
-										className={
-											asBoard
-												? "kb-board-grid pt-1.5 pb-2.5"
-												: "kb-task-sidebar-cards space-y-1.5 pt-0.5 pb-2.5"
-										}
+										className={asBoard ? "kb-board-grid pt-1.5 pb-2.5" : "kb-task-sidebar-cards"}
 										style={
 											asBoard ? ({ "--board-card-count": columns[id].length } as CSSProperties) : undefined
 										}
@@ -306,7 +296,7 @@ export function AllTasksPanel({
 						</Collapsible.Root>
 					))}
 					{empty && (
-						<p role="status" className="kb-meta-text pt-1.5 pr-2.5 pb-2.5 pl-7 text-[12.5px]">
+						<p role="status" className="kb-task-sidebar-empty">
 							{isInitialRuntimeLoad ? "Loading tasks…" : "Tasks appear here after an agent starts."}
 						</p>
 					)}

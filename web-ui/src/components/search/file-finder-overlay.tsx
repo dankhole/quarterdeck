@@ -129,7 +129,7 @@ function FileFinderOverlayContent({
 								>
 									<FileText aria-hidden size={14} className="shrink-0" />
 									<span className="flex min-w-0 flex-1 flex-col">
-										<span className="truncate text-[13px] font-medium text-search-text group-aria-selected:text-search-selected-text">
+										<span className="truncate text-[13px] font-ui text-search-text group-aria-selected:text-search-selected-text">
 											{file.name}
 										</span>
 										{file.path.includes("/") ? (

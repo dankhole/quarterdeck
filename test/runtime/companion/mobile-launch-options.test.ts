@@ -64,6 +64,9 @@ describe("mobile launch choices", () => {
 	it("uses Codex CLI model identity, not internal id, and model-specific effort", async () => {
 		const catalog = await readMobileLaunchCatalog(source, scope, "codex");
 		expect(catalog?.levels).toEqual(["low", "high"]);
+		expect(catalog?.models[0].isDefault).toBe(true);
+		expect(catalog?.defaultThinking).toBeUndefined(); // Not listed for this model.
+		expect(catalog?.models[1].defaultThinking).toBe("medium");
 		expect(resolveMobileLaunchChoice({ agentId: "codex", model: "model-b", thinking: "medium" }, catalog)).toEqual({
 			agentId: "codex",
 			codexOptions: { model: "model-b", reasoningEffort: "medium" },
@@ -78,6 +81,8 @@ describe("mobile launch choices", () => {
 	it("keeps Pi provider/model pairs distinct and forbids unsupported combinations", async () => {
 		const catalog = await readMobileLaunchCatalog(source, scope, "pi", true);
 		expect(source.piModels).toHaveBeenCalledWith(scope, true);
+		expect(catalog?.models.filter((model) => model.isDefault).map((model) => model.provider)).toEqual(["one"]);
+		expect(catalog?.defaultThinking).toBe("low");
 		expect(
 			resolveMobileLaunchChoice({ agentId: "pi", model: "same", provider: "two", thinking: "off" }, catalog),
 		).toEqual({ agentId: "pi", piOptions: { model: { provider: "two", id: "same" }, thinkingLevel: "off" } });
@@ -90,6 +95,22 @@ describe("mobile launch choices", () => {
 			agentId: "pi",
 			piOptions: { thinkingLevel: "high" },
 		});
+	});
+	it("keeps cached Pi choices without previewing stale defaults", async () => {
+		const cached = {
+			...source,
+			piModels: async () => ({
+				usingCachedModels: true as const,
+				models: [{ provider: "one", id: "same", defaultThinkingLevel: "low" as const }],
+				defaultModel: { provider: "one", id: "same" },
+				defaultThinkingLevel: "high" as const,
+			}),
+		};
+		const catalog = await readMobileLaunchCatalog(cached, scope, "pi", true);
+		expect(catalog?.models).toHaveLength(1);
+		expect(catalog?.models[0].isDefault).toBeUndefined();
+		expect(catalog?.models[0].defaultThinking).toBeUndefined();
+		expect(catalog?.defaultThinking).toBeUndefined();
 	});
 	it("keeps late defaults reachable in bounded catalogs and rejects malformed advertised options", async () => {
 		const codex = {

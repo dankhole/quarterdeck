@@ -56,7 +56,7 @@ function TaskBranchStatus({
 			/>
 			{detachedWorktree ? (
 				<Tooltip content={detachedWorktree.tooltip} side="bottom">
-					<span className="inline-flex items-center gap-1 text-xs text-text-secondary whitespace-nowrap ml-1">
+					<span className="inline-flex items-center gap-1 text-xs text-readable-gray whitespace-nowrap ml-1">
 						<Info size={11} className="text-text-tertiary" />
 						<span>{detachedWorktree.label}</span>
 					</span>

@@ -25,7 +25,7 @@ import type { RuntimeGitRef } from "@/runtime/types";
 const ROW_HEIGHT = 26;
 const MATCHED_TEXT_STYLE = {
 	color: "var(--color-status-blue)",
-	fontWeight: 600,
+	fontWeight: "var(--font-weight-ui)",
 } as const;
 const HEAD_BADGE_BACKGROUND = "color-mix(in srgb, var(--color-status-blue) 15%, transparent)";
 
@@ -154,8 +154,8 @@ export function GitRefsPanel({
 						style={{ minHeight: 180, padding: 12 }}
 					>
 						<AlertCircle size={48} />
-						<h3 className="font-semibold text-text-primary">Could not load refs</h3>
-						<p className="text-text-secondary">{errorMessage}</p>
+						<h3 className="font-ui text-text-primary">Could not load refs</h3>
+						<p className="text-readable-gray">{errorMessage}</p>
 					</div>
 				) : (
 					<>
@@ -214,7 +214,7 @@ export function GitRefsPanel({
 									</span>
 									<AheadBehindIndicator ahead={headBranch.ahead} behind={headBranch.behind} />
 									<span
-										className="inline-flex items-center rounded-full px-1.5 py-0.5 text-xs font-medium"
+										className="inline-flex items-center rounded-full px-1.5 py-0.5 text-xs font-ui"
 										style={{
 											fontSize: 10,
 											backgroundColor: HEAD_BADGE_BACKGROUND,
@@ -308,7 +308,7 @@ export function GitRefsPanel({
 }
 
 function SectionLabel({ children }: { children: React.ReactNode }): React.ReactElement {
-	return <div className="px-2 pt-2.5 pb-1 text-[11.5px] font-semibold text-text-secondary">{children}</div>;
+	return <div className="px-2 pt-2.5 pb-1 text-[11.5px] font-ui text-muted-label">{children}</div>;
 }
 
 function RefContextMenu({

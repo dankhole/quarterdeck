@@ -30,7 +30,6 @@ vi.mock("@/components/ui/dialog", async (importOriginal) => {
 				</header>
 			),
 		DialogBody: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-		DialogFooter: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 	};
 });
 
@@ -248,7 +247,7 @@ function findButtonByText(container: HTMLElement, text: string): HTMLButtonEleme
 }
 
 function requireTextarea(container: HTMLElement): HTMLTextAreaElement {
-	const textarea = container.querySelector('textarea[aria-label="Task prompt"]');
+	const textarea = container.querySelector('textarea[name="task-prompt"]');
 	if (!(textarea instanceof HTMLTextAreaElement)) {
 		throw new Error("Expected a task prompt textarea.");
 	}
@@ -327,8 +326,8 @@ describe("TaskCreateDialog", () => {
 		expect(close?.classList.contains("size-6")).toBe(true);
 		expect(close?.querySelector("svg")?.getAttribute("width")).toBe("16");
 		const title = close?.parentElement?.querySelector("h2");
-		expect(title?.classList.contains("text-sm")).toBe(true);
-		expect(title?.querySelector("svg")?.getAttribute("width")).toBe("14");
+		expect(title?.textContent).toBe("New task");
+		expect(title?.querySelector("svg")).toBeNull();
 		expect(dialog?.contains(document.activeElement)).toBe(true);
 		await act(async () => root.render(render(false)));
 		await vi.waitFor(() => expect(document.activeElement).toBe(terminal));
@@ -354,9 +353,17 @@ describe("TaskCreateDialog", () => {
 			});
 			const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
 			const prompt = requireTextarea(dialog);
+			expect(prompt.labels?.[0]?.textContent).toBe(classic ? undefined : "Instructions");
+			expect(prompt.getAttribute("aria-label")).toBe(classic ? "Task prompt" : null);
 			await act(async () => vi.waitFor(() => expect(document.activeElement).toBe(prompt)));
 			const trigger = requireProjectTrigger(dialog);
 			expect(trigger.labels?.[0]?.textContent).toBe("Project");
+			const pickerLabels = Array.from(
+				dialog.querySelectorAll(".kb-floating-picker > .kb-floating-label"),
+				(label) => label.textContent,
+			);
+			if (classic) expect(pickerLabels).toEqual([]);
+			else expect(pickerLabels).toEqual(expect.arrayContaining(["Project", "Harness", "Base ref"]));
 			expect(trigger.labels?.[0]?.parentElement?.parentElement?.querySelector("h2")?.textContent).toBe("New task");
 			expect(trigger.querySelector("svg.lucide-folder-kanban")).not.toBeNull();
 			expect(trigger.textContent).toBe("Store — /west/client");
@@ -420,8 +427,8 @@ describe("TaskCreateDialog", () => {
 				/>,
 			),
 		);
-		expect(findButtonByText(container, "Start").disabled).toBe(true);
-		expect(container.querySelector<HTMLButtonElement>('[aria-label="More start options"]')?.disabled).toBe(true);
+		expect(findButtonByText(container, "Start task").disabled).toBe(true);
+		expect(findButtonByText(container, "Start and open").disabled).toBe(true);
 		await act(async () => {
 			const prompt = requireTextarea(container);
 			pressEnter(prompt, { ctrlKey: true });
@@ -477,7 +484,7 @@ describe("TaskCreateDialog", () => {
 		expect(dialog.querySelector('[role="status"]')?.textContent).toBe("Creating task…");
 		expect(requireProjectTrigger(dialog).disabled).toBe(true);
 		expect(requireTextarea(dialog).matches(":disabled")).toBe(true);
-		expect(findButtonByText(dialog, "Start").matches(":disabled")).toBe(true);
+		expect(findButtonByText(dialog, "Start task").matches(":disabled")).toBe(true);
 		expect(findSwitchByLabel(dialog, "Create more").matches(":disabled")).toBe(true);
 		const close = dialog.querySelector<HTMLButtonElement>('[aria-label="Close dialog"]')!;
 		expect(close.matches(":disabled")).toBe(true);
@@ -510,10 +517,10 @@ describe("TaskCreateDialog", () => {
 			),
 		);
 		expect(container.textContent).toContain("The pull request head is unavailable. Choose a base ref to continue.");
-		expect(findButtonByText(container, "Start").disabled).toBe(true);
+		expect(findButtonByText(container, "Start task").disabled).toBe(true);
 		await act(async () => findSwitchByLabel(container, "Use isolated worktree").click());
-		expect(findButtonByText(container, "Start").disabled).toBe(true);
-		await act(async () => findButtonByText(container, "Start").click());
+		expect(findButtonByText(container, "Start task").disabled).toBe(true);
+		await act(async () => findButtonByText(container, "Start task").click());
 		expect(onCreateAndStart).not.toHaveBeenCalled();
 		await act(async () =>
 			root.render(
@@ -526,7 +533,7 @@ describe("TaskCreateDialog", () => {
 			),
 		);
 		expect(container.textContent).toContain("origin/acme-1");
-		expect(findButtonByText(container, "Start").disabled).toBe(false);
+		expect(findButtonByText(container, "Start task").disabled).toBe(false);
 	});
 
 	it("groups agent and workspace controls and keeps list prompts intact", async () => {
@@ -538,6 +545,10 @@ describe("TaskCreateDialog", () => {
 		expect(groups.every((group) => !group.classList.contains("border"))).toBe(true);
 		expect(groups[0]?.querySelector('[aria-label="Task harness"]')).not.toBeNull();
 		expect(groups[1]?.querySelector('select[name="base-ref"]')).not.toBeNull();
+		const footer = container.querySelector(".kb-dialog-footer");
+		for (const label of ["Use isolated worktree", "Create feature branch", "Create more"]) {
+			expect(footer?.contains(findSwitchByLabel(container, label))).toBe(true);
+		}
 		const toolbar = container.querySelector<HTMLElement>(".kb-prompt-toolbar")!;
 		expect(container.querySelector('[aria-label^="Project:"]')).toBeNull();
 		expect(toolbar.textContent).toContain("mention a file");
@@ -562,7 +573,7 @@ describe("TaskCreateDialog", () => {
 		}
 	});
 
-	it("shows an editable branch pill and keeps branch generation beside the workspace toggles", async () => {
+	it("keeps the branch editor and generator with Base ref when enabled from the footer", async () => {
 		const generate = vi.fn();
 		await act(async () =>
 			root.render(
@@ -581,16 +592,14 @@ describe("TaskCreateDialog", () => {
 		expect(branch?.value).toBe("quarterdeck/checkout-retry");
 		expect(branch?.title).toBe(branch?.value);
 		expect(branch?.classList.contains("font-mono")).toBe(true);
-		expect(branch?.closest("label")?.classList.contains("h-[30px]")).toBe(true);
+		expect(branch?.labels?.[0]?.classList.contains("kb-floating-label")).toBe(true);
 		expect(
 			container.querySelector('[aria-label="Generate branch name from prompt"]')?.classList.contains("size-[30px]"),
 		).toBe(true);
-		const branchGroup = branch?.closest("label")?.parentElement;
-		expect(branchGroup).toBe(toggle.parentElement?.nextElementSibling);
-		expect(branchGroup?.classList.contains("flex-1")).toBe(true);
-		expect(branchGroup?.classList.contains("basis-[252px]")).toBe(true);
-		expect(branchGroup?.classList.contains("shrink-0")).toBe(true);
-		expect(branchGroup?.classList.contains("w-[252px]")).toBe(false);
+		const branchGroup = branch?.closest(".kb-floating-field")?.parentElement;
+		expect(toggle.closest(".kb-dialog-footer")).not.toBeNull();
+		expect(branchGroup?.closest("section")?.querySelector('select[name="base-ref"]')).toBeTruthy();
+		expect(branchGroup?.querySelector('[aria-label="Generate branch name from prompt"]')).toBeTruthy();
 		await act(async () => {
 			if (!branch) throw new Error("Missing branch name input");
 			Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(branch, "feature/edited");
@@ -617,7 +626,7 @@ describe("TaskCreateDialog", () => {
 		expect(piModelsQuery.mock.calls).toEqual([[], [{ cachedOnly: true }]]);
 		expect(container.querySelector('[aria-label="Starting model"]')?.textContent).toContain("Pi default");
 		expect(container.querySelector('[role="status"]')?.textContent).toContain("You can still start with Pi default");
-		await act(async () => findButtonByText(container, "Start").click());
+		await act(async () => findButtonByText(container, "Start task").click());
 		expect(onCreateAndStart).toHaveBeenCalledOnce();
 	});
 
@@ -641,7 +650,7 @@ describe("TaskCreateDialog", () => {
 		});
 
 		await act(async () => {
-			findButtonByText(container, "Start").click();
+			findButtonByText(container, "Start task").click();
 		});
 
 		expect(onCreateAndStart).toHaveBeenCalledWith({ keepDialogOpen: true });

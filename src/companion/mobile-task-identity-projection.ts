@@ -5,7 +5,7 @@ import { resolveTaskCardColor } from "../core/task-card-colors.js";
 import { MOBILE_MAX_SNAPSHOT_BYTES, type MobileTask, mobileTaskRefSchema } from "./mobile-protocol.js";
 
 type TaskIdentity = Pick<MobileTask, "branch" | "baseRef" | "shared" | "taskColor">;
-type TaskDisplayHints = TaskIdentity & Pick<MobileTask, "hasUncommittedChanges">;
+type TaskDisplayHints = TaskIdentity & Pick<MobileTask, "hasUncommittedChanges" | "pinned">;
 
 /** Existing desktop evidence; a lookup must never refresh Git or hydrate a project. */
 export type PeekTaskUncommittedChanges = (
@@ -46,7 +46,12 @@ export function projectMobileTaskIdentity(
 export function fitMobileTaskIdentityBudget<T extends { tasks: TaskDisplayHints[] }>(response: T): T {
 	let bytes = Buffer.byteLength(JSON.stringify(response));
 	// Discard decoration before Git evidence, then keep the existing workspace label priority.
-	for (const fields of [["taskColor"], ["hasUncommittedChanges"], ["branch", "baseRef", "shared"]] as const) {
+	for (const fields of [
+		["taskColor"],
+		["pinned"],
+		["hasUncommittedChanges"],
+		["branch", "baseRef", "shared"],
+	] as const) {
 		for (let index = response.tasks.length - 1; index >= 0 && bytes > MOBILE_MAX_SNAPSHOT_BYTES; index--) {
 			const task = response.tasks[index];
 			if (!task || fields.every((field) => task[field] === undefined)) continue;

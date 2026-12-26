@@ -15,7 +15,7 @@ import {
 	Undo2,
 	X,
 } from "lucide-react";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { FileRowName } from "@/components/git/file-row-name";
 import { CONTEXT_MENU_ITEM_CLASS, copyToClipboard } from "@/components/git/panels/context-menu-utils";
 import { FILE_CHANGE_MARKERS } from "@/components/git/panels/file-change-marker";
@@ -36,6 +36,7 @@ import {
 	AlertDialogHeader,
 	AlertDialogTitle,
 } from "@/components/ui/dialog";
+import { FloatingInput, FloatingTextarea } from "@/components/ui/floating-field";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip } from "@/components/ui/tooltip";
 import { isNestedRepository } from "@/hooks/git/commit-panel";
@@ -77,7 +78,7 @@ function CommitFileRow({
 					className="w-4 h-4 shrink-0 rounded-sm border border-border bg-surface-2 opacity-50"
 				/>
 				<FolderGit2 size={14} className="shrink-0 text-text-tertiary" />
-				<div className="min-w-0 text-text-secondary">
+				<div className="min-w-0 text-readable-gray">
 					<div className="truncate text-[13px]" title={file.path}>
 						{file.path}
 					</div>
@@ -229,6 +230,14 @@ export function CommitPanel({ projectId, taskId, baseRef, navigateToFile }: Comm
 	const [discardDialogOpen, setDiscardDialogOpen] = useState(false);
 	const [errorExpanded, setErrorExpanded] = useState(true);
 	const [stashMessageVisible, setStashMessageVisible] = useState(false);
+	const addStashMessageRef = useRef<HTMLButtonElement>(null);
+	const restoreStashFocus = useRef(false);
+	useLayoutEffect(() => {
+		if (!stashMessageVisible && restoreStashFocus.current) {
+			restoreStashFocus.current = false;
+			addStashMessageRef.current?.focus();
+		}
+	}, [stashMessageVisible]);
 
 	const fileCount = files?.length ?? 0;
 	const hasFiles = fileCount > 0;
@@ -237,8 +246,8 @@ export function CommitPanel({ projectId, taskId, baseRef, navigateToFile }: Comm
 		<div className="@container/commit-panel flex h-full min-h-0 min-w-0 flex-col bg-tree">
 			{/* Header */}
 			<div className="flex h-10 shrink-0 items-center gap-2 border-b border-border bg-chrome px-3">
-				<span className="text-[13px] font-semibold text-text-primary">Changes</span>
-				{hasFiles && <span className="font-mono text-[11.5px] text-text-secondary">{fileCount}</span>}
+				<span className="text-[13px] font-ui text-text-primary">Changes</span>
+				{hasFiles && <span className="font-mono text-[11.5px] text-readable-gray">{fileCount}</span>}
 			</div>
 
 			{/* Select all row */}
@@ -259,7 +268,7 @@ export function CommitPanel({ projectId, taskId, baseRef, navigateToFile }: Comm
 							)}
 						</Checkbox.Indicator>
 					</Checkbox.Root>
-					<span className="text-[12.5px] text-text-secondary">
+					<span className="text-[12.5px] text-muted-label">
 						Select all ({selectableFileCount} {selectableFileCount === 1 ? "file" : "files"})
 					</span>
 				</div>
@@ -272,7 +281,7 @@ export function CommitPanel({ projectId, taskId, baseRef, navigateToFile }: Comm
 						<Spinner size={20} />
 					</div>
 				) : !hasFiles ? (
-					<div className="flex items-center justify-center h-full text-text-secondary text-[13px]">
+					<div className="flex items-center justify-center h-full text-readable-gray text-[13px]">
 						No uncommitted changes
 					</div>
 				) : (
@@ -319,7 +328,7 @@ export function CommitPanel({ projectId, taskId, baseRef, navigateToFile }: Comm
 									onClick={() => setErrorExpanded((v) => !v)}
 								>
 									{errorExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-									<span className="font-medium">Commit failed</span>
+									<span className="font-ui">Commit failed</span>
 								</button>
 								<Tooltip content="Dismiss commit error">
 									<button
@@ -333,7 +342,7 @@ export function CommitPanel({ projectId, taskId, baseRef, navigateToFile }: Comm
 								</Tooltip>
 							</div>
 							{errorExpanded ? (
-								<pre className="px-2 pb-2 text-text-secondary whitespace-pre-wrap break-words max-h-[200px] overflow-y-auto font-mono text-[11px] leading-relaxed">
+								<pre className="px-2 pb-2 text-readable-gray whitespace-pre-wrap break-words max-h-[200px] overflow-y-auto font-mono text-[11px] leading-relaxed">
 									{lastError}
 								</pre>
 							) : null}
@@ -358,6 +367,7 @@ export function CommitPanel({ projectId, taskId, baseRef, navigateToFile }: Comm
 											<button
 												type="button"
 												className={REPOSITORY_ICON_BUTTON_CLASS}
+												ref={addStashMessageRef}
 												aria-label="Add stash message"
 												onClick={() => setStashMessageVisible(true)}
 											>
@@ -379,14 +389,16 @@ export function CommitPanel({ projectId, taskId, baseRef, navigateToFile }: Comm
 							{/* Stash message — collapsible input */}
 							{stashMessageVisible ? (
 								<div className="flex items-center gap-1.5">
-									<input
+									<FloatingInput
+										compact
+										label="Stash message (optional)"
 										name="stash-message"
+										autoFocus
 										type="text"
 										value={stashMessage}
 										onChange={(e) => setStashMessage(e.target.value)}
-										placeholder="Stash message (optional)"
-										aria-label="Stash message (optional)"
-										className="min-w-0 flex-1 rounded-md border border-border bg-surface-2 px-2 py-1 text-[13px] text-text-primary placeholder:text-text-secondary focus:outline-none focus:border-border-focus"
+										wrapperClassName="flex-1 [--field-surround:var(--color-chrome)]"
+										className="h-[30px]! py-1"
 									/>
 									<Tooltip content="Remove stash message">
 										<button
@@ -394,6 +406,7 @@ export function CommitPanel({ projectId, taskId, baseRef, navigateToFile }: Comm
 											aria-label="Remove stash message"
 											className={REPOSITORY_ICON_BUTTON_CLASS}
 											onClick={() => {
+												restoreStashFocus.current = true;
 												setStashMessageVisible(false);
 												setStashMessage("");
 											}}
@@ -411,21 +424,22 @@ export function CommitPanel({ projectId, taskId, baseRef, navigateToFile }: Comm
 						</p>
 					)}
 					{/* Commit message + generate button */}
-					<div className="relative min-h-[84px] flex-1">
-						<textarea
+					<div className="relative min-h-[84px] flex-1 pt-2">
+						<FloatingTextarea
+							compact
+							wrapperClassName="h-full [--field-surround:var(--color-chrome)] [&>label]:max-w-[calc(100%-42px)]!"
 							name="commit-message"
 							value={message}
 							onChange={(e) => setMessage(e.target.value)}
-							placeholder="Commit message"
-							aria-label="Commit message"
+							label="Commit message"
 							rows={3}
-							className="block h-full min-h-[84px] w-full resize-none rounded-md border border-border-bright bg-surface-0 py-2 pl-[9px] pr-8 text-[13px] text-text-primary placeholder:text-text-secondary focus:outline-none focus:border-border-focus"
+							className="h-full min-h-[76px]! resize-none! pt-2! pr-8!"
 						/>
 						<Tooltip content="Generate commit message from diff">
 							<button
 								type="button"
 								aria-label="Generate commit message from diff"
-								className={cn(REPOSITORY_ICON_BUTTON_CLASS, "absolute right-1 top-1 size-6!")}
+								className={cn(REPOSITORY_ICON_BUTTON_CLASS, "absolute right-1 top-3 size-6!")}
 								disabled={isGeneratingMessage || selectedPaths.length === 0}
 								onClick={() => void generateMessage()}
 							>

@@ -185,6 +185,22 @@ describe("CommitPanel", () => {
 		expect(requireElement(container, '[aria-label="Select all files"]').hasAttribute("disabled")).toBe(true);
 	});
 
+	it("moves focus into the stash message and back to Add on removal", () => {
+		render();
+		const add = requireElement(container, 'button[aria-label="Add stash message"]');
+		act(() => {
+			add.focus();
+			add.click();
+		});
+		expect(document.activeElement).toBe(requireElement(container, 'input[name="stash-message"]'));
+		const remove = requireElement(container, 'button[aria-label="Remove stash message"]');
+		act(() => {
+			remove.focus();
+			remove.click();
+		});
+		expect(document.activeElement).toBe(requireElement(container, 'button[aria-label="Add stash message"]'));
+	});
+
 	it("keeps stash and discard above the message, and generates from a labeled corner control", async () => {
 		const generateMessage = vi.fn(async () => {});
 		const discardAll = vi.fn(async () => {});
@@ -192,13 +208,17 @@ describe("CommitPanel", () => {
 			createCommitPanelResult({ generateMessage, discardAll, canCommit: true, canPush: true }),
 		);
 		render();
-		const message = requireElement(container, 'textarea[aria-label="Commit message"]');
+		const message = requireElement(container, 'textarea[name="commit-message"]');
 		const generate = requireElement(container, 'button[aria-label="Generate commit message from diff"]');
 		const discard = requireElement(container, 'button[aria-label="Discard all"]');
 		const stash = requireElement(container, 'button[aria-label="Stash"]');
-		expect(message.parentElement).toBe(generate.parentElement);
-		expect(message.parentElement?.previousElementSibling?.contains(stash)).toBe(true);
-		expect(message.parentElement?.previousElementSibling?.contains(discard)).toBe(true);
+		const field = message.closest(".kb-floating-field");
+		expect(field?.querySelector("label")?.htmlFor).toBe(message.id);
+		expect(field?.querySelector("label")?.textContent).toBe("Commit message");
+		expect(message.getAttribute("rows")).toBe("3");
+		expect(field?.parentElement).toBe(generate.parentElement);
+		expect(generate.parentElement?.previousElementSibling?.contains(stash)).toBe(true);
+		expect(generate.parentElement?.previousElementSibling?.contains(discard)).toBe(true);
 		expect(discard.classList.contains("kb-git-removal-text")).toBe(true);
 		expect(discard.classList.contains("bg-transparent")).toBe(true);
 		const commit = requireElement(container, 'button[aria-label="Commit"]');
@@ -235,7 +255,7 @@ describe("CommitPanel", () => {
 		expect(filename.nextElementSibling?.classList.contains("@max-[160px]/commit-panel:col-start-3")).toBe(true);
 		const selectAll = requireElement(panel, '[aria-label="Select all files"]');
 		expect(selectAll.nextElementSibling?.textContent).toContain("Select all");
-		const message = requireElement(panel, 'textarea[aria-label="Commit message"]');
+		const message = requireElement(panel, 'textarea[name="commit-message"]');
 		const commit = requireElement(panel, 'button[aria-label="Commit"]');
 		const push = requireElement(panel, 'button[aria-label="Commit & Push"]');
 		const form = message.closest(".overflow-y-auto");
@@ -248,7 +268,7 @@ describe("CommitPanel", () => {
 			expect(button.classList.contains("w-full")).toBe(false);
 			expect(button.classList.contains("flex-auto")).toBe(false);
 		}
-		expect(message.classList.contains("bg-surface-0")).toBe(true);
+		expect(message.classList.contains("kb-floating-control")).toBe(true);
 	});
 
 	it("lets the folder label shrink or disappear before truncating the filename and keeps the full path accessible", () => {

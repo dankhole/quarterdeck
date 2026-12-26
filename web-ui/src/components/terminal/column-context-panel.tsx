@@ -69,10 +69,8 @@ function ColumnSection({
 						className={cn("shrink-0 text-text-tertiary motion-safe:transition-transform", open && "rotate-90")}
 					/>
 					<ColumnIndicator columnId={column.id} />
-					<span className="truncate text-[13px] font-semibold">
-						{column.id === "in_progress" ? "In progress" : column.title}
-					</span>
-					<span className="font-mono text-[11.5px] text-text-secondary tabular-nums">{column.cards.length}</span>
+					<span className="truncate">{column.id === "in_progress" ? "In progress" : column.title}</span>
+					<span className="text-xs tabular-nums">{column.cards.length}</span>
 				</button>
 				{canClearTrash ? (
 					<Button
@@ -88,7 +86,7 @@ function ColumnSection({
 				) : null}
 			</div>
 			<div id={contentId} hidden={!open}>
-				<div className="kb-task-sidebar-cards flex flex-col gap-1.5 pt-0.5 pb-2.5">
+				<div className="kb-task-sidebar-cards">
 					{sortColumnCards(column.cards, column.id).map((card) => (
 						<BoardCard
 							key={card.id}
@@ -112,7 +110,7 @@ function ColumnSection({
 						/>
 					))}
 					{column.cards.length === 0 ? (
-						<p className="pt-1.5 pr-2.5 pb-2.5 pl-7 text-[12.5px] text-text-secondary">
+						<p className="kb-task-sidebar-empty">
 							{column.id === "trash"
 								? "Trash is empty."
 								: column.id === "review"

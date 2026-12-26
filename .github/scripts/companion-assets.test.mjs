@@ -4,6 +4,7 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import test from "node:test";
+import phoneInputs from "../../test/fixtures/hosted-companion-inputs.json" with { type: "json" };
 import {
 	checkOrigins,
 	fixtureOrigins,
@@ -39,8 +40,10 @@ function assetsForTest({ relayOrigin }) {
 		"index.html": Buffer.from('<link href="/mobile.css"><script src="/mobile.js"></script>'),
 		"mobile.js": Buffer.from(JSON.stringify(relayOrigin)),
 		"mobile.css": Buffer.from("body{}"),
+		"inter-latin-wght-normal.woff2": Buffer.from("wOF2"),
+		"inter-OFL.txt": Buffer.from("license"),
 		_headers: Buffer.from(
-			`/*\n  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src wss://${new URL(relayOrigin).host}; base-uri 'none'; frame-ancestors 'none'; form-action 'none'\n  Referrer-Policy: no-referrer\n  Cache-Control: no-store\n  X-Content-Type-Options: nosniff\n  Strict-Transport-Security: max-age=31536000\n`,
+			`/*\n  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src wss://${new URL(relayOrigin).host}; base-uri 'none'; frame-ancestors 'none'; form-action 'none'\n  Referrer-Policy: no-referrer\n  Cache-Control: no-store\n  X-Content-Type-Options: nosniff\n  Strict-Transport-Security: max-age=31536000\n`,
 		),
 	};
 }
@@ -159,9 +162,7 @@ test("GitHub must confirm the digest of each uploaded byte set before the draft 
 test("real hosted build is deterministic and never overwrites an existing operator directory", async (t) => {
 	// Use normal root dependency resolution for the browser build, but do not touch hosted-companion/dist.
 	const root = await scratch(t, join(process.cwd(), ".companion-policy-test-"));
-	await cp("scripts/build-hosted-companion.mjs", join(root, "scripts/build-hosted-companion.mjs"));
-	await cp("src/companion", join(root, "src/companion"), { recursive: true });
-	await cp("src/core/task-card-colors.ts", join(root, "src/core/task-card-colors.ts"));
+	for (const path of phoneInputs) await cp(path, join(root, path), { recursive: true });
 	const data = JSON.parse(await buildPhoneTwice(root, identity, fixtureOrigins, true));
 	assert.equal(data.relayOrigin, fixtureOrigins.relayOrigin);
 	await mkdir(join(root, "hosted-companion", "dist"));

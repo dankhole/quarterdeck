@@ -50,7 +50,7 @@ const FALLBACK_ONBOARDING_SLIDE: OnboardingSlide = {
 
 function AgentStatusBadge({ label, statusClassName }: { label: string; statusClassName: string }): ReactElement {
 	return (
-		<span className={cn("inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium", statusClassName)}>
+		<span className={cn("inline-flex items-center rounded px-1.5 py-0.5 text-xs font-ui", statusClassName)}>
 			{label}
 		</span>
 	);
@@ -59,7 +59,7 @@ function AgentStatusBadge({ label, statusClassName }: { label: string; statusCla
 function AgentSetupCommand({ label, command }: { label: string; command: string }): ReactElement {
 	return (
 		<div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-start gap-2 text-[11px]">
-			<span className="pt-1 font-medium text-text-tertiary">{label}</span>
+			<span className="pt-1 font-ui text-muted-label">{label}</span>
 			<code className="select-text overflow-x-auto rounded bg-surface-2 px-2 py-1 text-text-primary">{command}</code>
 		</div>
 	);
@@ -83,7 +83,7 @@ function getAgentStatusBadge(agent: Pick<RuntimeAgentDefinition, "status" | "ins
 	if (agent.status === "upgrade_required") {
 		return { label: "Upgrade required", statusClassName: "bg-status-orange/10 text-status-orange" };
 	}
-	return { label: "Not installed", statusClassName: "bg-surface-3 text-text-secondary" };
+	return { label: "Not installed", statusClassName: "bg-surface-3 text-readable-gray" };
 }
 
 const SAFE_DEFAULTS = [
@@ -118,12 +118,12 @@ function OptionalLlmHelperSetup({
 		<div className="space-y-2">
 			<div className="rounded-md border border-border bg-surface-1 p-3">
 				<div className="flex items-center justify-between gap-3">
-					<p className="m-0 text-[13px] font-medium text-text-primary">Use saved Codex login</p>
+					<p className="m-0 text-[13px] font-ui text-text-primary">Use saved Codex login</p>
 					{!llmConfigured ? (
 						<AgentStatusBadge label="Current" statusClassName="bg-status-green/10 text-status-green" />
 					) : null}
 				</div>
-				<p className="mt-1 mb-0 text-[12px] text-text-secondary">
+				<p className="mt-1 mb-0 text-[12px] text-readable-gray">
 					No gateway setup is required. Sign in with ChatGPT through Codex to generate titles, branch names, and
 					commit messages. If generation fails, task titles fall back to local text.
 				</p>
@@ -131,15 +131,15 @@ function OptionalLlmHelperSetup({
 
 			<div className="rounded-md border border-border bg-surface-1 p-3">
 				<div className="flex items-center justify-between gap-3">
-					<p className="m-0 text-[13px] font-medium text-text-primary">Use an existing or self-hosted gateway</p>
+					<p className="m-0 text-[13px] font-ui text-text-primary">Use an existing or self-hosted gateway</p>
 					<AgentStatusBadge
 						label={llmConfigured ? "Configured" : "Optional"}
 						statusClassName={
-							llmConfigured ? "bg-status-green/10 text-status-green" : "bg-surface-3 text-text-secondary"
+							llmConfigured ? "bg-status-green/10 text-status-green" : "bg-surface-3 text-readable-gray"
 						}
 					/>
 				</div>
-				<p className="mt-1 mb-0 text-[12px] text-text-secondary">
+				<p className="mt-1 mb-0 text-[12px] text-readable-gray">
 					Quarterdeck does not install or manage the gateway. Point it at a team LiteLLM proxy, a local LiteLLM
 					proxy, or another endpoint that supports OpenAI-style chat completions.
 				</p>
@@ -161,7 +161,7 @@ function OptionalLlmHelperSetup({
 						command={formatEnvironmentCommand("QUARTERDECK_LLM_MODEL", "your-model-alias", runtimePlatform)}
 					/>
 				</div>
-				<p className="mt-2 mb-0 text-[11px] text-text-tertiary">
+				<p className="mt-2 mb-0 text-[11px] text-readable-gray">
 					For LiteLLM, prefer a scoped virtual key and use a configured <code>model_name</code> alias. See the{" "}
 					<a
 						href="https://docs.litellm.ai/"
@@ -175,7 +175,7 @@ function OptionalLlmHelperSetup({
 				</p>
 			</div>
 
-			<p className="m-0 rounded-md border border-border bg-surface-2 p-2 text-[11px] text-text-secondary">
+			<p className="m-0 rounded-md border border-border bg-surface-2 p-2 text-[11px] text-readable-gray">
 				Keep gateway keys out of tracked files. Restart Quarterdeck after changing these variables. Set{" "}
 				<code>QUARTERDECK_TITLE_PROVIDER=llm</code> to use the gateway directly for titles, or{" "}
 				<code>QUARTERDECK_TITLE_PROVIDER=local</code> for local text only.
@@ -314,8 +314,8 @@ export function TaskStartAgentOnboardingCarousel({
 	return (
 		<div className="space-y-3">
 			<div>
-				<h4 className="m-0 text-[15px] font-semibold text-text-primary">{currentSlide.title}</h4>
-				<p className="mt-1 mb-0 text-[13px] text-text-secondary">{currentSlide.description}</p>
+				<h4 className="m-0 text-[15px] font-emphasis text-text-primary">{currentSlide.title}</h4>
+				<p className="mt-1 mb-0 text-[13px] text-readable-gray">{currentSlide.description}</p>
 			</div>
 
 			{currentSlide.kind === "agent-selection" ? (
@@ -352,7 +352,7 @@ export function TaskStartAgentOnboardingCarousel({
 								</span>
 								<AgentStatusBadge {...getAgentStatusBadge(agent)} />
 							</button>
-							<p className="mt-2 mb-0 text-[12px] text-text-secondary">
+							<p className="mt-2 mb-0 text-[12px] text-readable-gray">
 								{agent.description}{" "}
 								{agent.installUrl ? (
 									<a
@@ -380,14 +380,14 @@ export function TaskStartAgentOnboardingCarousel({
 								) : null}
 							</div>
 							{agent.signInDescription ? (
-								<p className="mt-2 mb-0 text-[11px] text-text-tertiary">{agent.signInDescription}</p>
+								<p className="mt-2 mb-0 text-[11px] text-readable-gray">{agent.signInDescription}</p>
 							) : null}
 							{agent.statusMessage ? (
 								<p className="mt-2 mb-0 text-[12px] text-status-orange">{agent.statusMessage}</p>
 							) : null}
 						</div>
 					))}
-					<p className="m-0 rounded-md border border-border bg-surface-2 p-2 text-[11px] text-text-secondary">
+					<p className="m-0 rounded-md border border-border bg-surface-2 p-2 text-[11px] text-readable-gray">
 						“CLI ready” verifies the executable and supported version, not provider credentials. Finish sign-in
 						before starting a task. Restart Quarterdeck after installing a CLI so it inherits your updated PATH.
 					</p>
@@ -398,12 +398,12 @@ export function TaskStartAgentOnboardingCarousel({
 						<div key={title} className="flex gap-3 rounded-md border border-border bg-surface-1 p-3">
 							<Icon size={17} className="mt-0.5 shrink-0 text-accent" />
 							<div>
-								<p className="m-0 text-[13px] font-medium text-text-primary">{title}</p>
-								<p className="mt-1 mb-0 text-[12px] text-text-secondary">{description}</p>
+								<p className="m-0 text-[13px] font-ui text-text-primary">{title}</p>
+								<p className="mt-1 mb-0 text-[12px] text-readable-gray">{description}</p>
 							</div>
 						</div>
 					))}
-					<p className="m-0 text-[12px] text-text-secondary">
+					<p className="m-0 text-[12px] text-readable-gray">
 						Press <kbd className="rounded bg-surface-3 px-1.5 py-0.5 text-text-primary">Alt+C</kbd> to create your
 						first task. Worktree settings can be changed later in Settings.
 					</p>

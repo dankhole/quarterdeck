@@ -56,7 +56,7 @@ function Test-PhoneAsset {
     $encoding = [Text.Encoding]::GetEncoding(28591)
     $expected = $encoding.GetString([IO.File]::ReadAllBytes($ExpectedPath))
     $actual = $encoding.GetString([IO.File]::ReadAllBytes($DownloadedPath))
-    $prefix = '<!doctype html>' + "`n" + '<html lang="en"><head><meta charset="utf-8">'
+    $prefix = '<!doctype html>' + "`n" + '<html lang="en" data-theme="mobile"><head><meta charset="utf-8">'
     if (-not $expected.StartsWith($prefix, [StringComparison]::Ordinal)) { return $false }
     $comment = "`n<!-- This site is hosted on Netlify. Anyone can build and deploy a site" +
         "`n     like this one for free: https://netlify.new/?utm_campaign=loops&utm_source=ai-legible&utm_medium=owned&utm_content=comment&utm_id=$SiteId" +
@@ -79,7 +79,7 @@ function Find-PhoneDeployMismatch {
     $download = Join-Path $logDir 'phone.asset'
     $expectedHeaders = ConvertFrom-StringData ((Get-Content -LiteralPath (Join-Path $dist '_headers') |
         Select-Object -Skip 1 | ForEach-Object { $_.Trim() -replace '^([^:]+): ', '$1=' }) -join "`n")
-    foreach ($asset in @('index.html', 'mobile.css', 'mobile.js')) {
+    foreach ($asset in @('index.html', 'mobile.css', 'mobile.js', 'inter-latin-wght-normal.woff2', 'inter-OFL.txt')) {
         $path = if ($asset -eq 'index.html') { '/' } else { "/$asset" }
         # Verify public GET responses, not a signed-in or redirected page.
         $code = & $curl --silent --show-error --max-time 15 --dump-header $headers --output $download --write-out '%{http_code}' "$PhoneOrigin$path"
@@ -91,6 +91,9 @@ function Find-PhoneDeployMismatch {
             return "Public $path differs from the local build."
         }
         $responseHeaders = Get-Content -LiteralPath $headers
+        if ($asset -like '*.woff2' -and -not ($responseHeaders -match '^Content-Type:\s*font/woff2\s*$')) {
+            return "Public $path must be served as font/woff2."
+        }
         foreach ($name in $expectedHeaders.Keys) {
             $values = @($responseHeaders | Where-Object { $_ -like "${name}:*" })
             if ($values.Count -ne 1) {

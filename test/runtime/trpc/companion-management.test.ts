@@ -4,15 +4,26 @@ import type { RuntimeTrpcContext } from "../../../src/trpc/app-router-context.js
 
 function caller() {
 	const enable = vi.fn(async (input: unknown) => input);
+	const setTheme = vi.fn();
 	const context = {
-		companion: { enable },
+		companion: { enable, setTheme },
 		requestedProjectId: null,
 		projectScope: null,
 	} as unknown as RuntimeTrpcContext;
-	return { runtime: runtimeAppRouter.createCaller(context).runtime, enable };
+	return { runtime: runtimeAppRouter.createCaller(context).runtime, enable, setTheme };
 }
 
 describe("companion management admission", () => {
+	it("accepts only a known preset ID without enabling the relay", async () => {
+		const { runtime, enable, setTheme } = caller();
+		await runtime.companionSetTheme("mobile");
+		for (const invalid of ["quarterdeck-deep", { theme: "slate", config: {} }]) {
+			await expect(runtime.companionSetTheme(invalid as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		}
+		expect(setTheme).toHaveBeenCalledExactlyOnceWith("mobile");
+		expect(enable).not.toHaveBeenCalled();
+	});
+
 	it("accepts a desktop-wide relay enable with no selected project or private-proxy placeholders", async () => {
 		const { runtime, enable } = caller();
 		const input = { transport: "relay" as const, generation: "observed" };

@@ -3,6 +3,7 @@ import { useCallback, useRef, useState } from "react";
 import { topBarControlFillClass } from "@/components/app/top-bar-control-styles";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogFooter, DialogHeader } from "@/components/ui/dialog";
+import { FloatingSelect } from "@/components/ui/floating-field";
 import { getWorkApi } from "@/hooks/work/work-queries";
 import { useTrpcQuery } from "@/runtime/use-trpc-query";
 import { isClosedPullRequest } from "./work-pull-request";
@@ -198,30 +199,27 @@ function WorkJiraTransitionDialog({
 		>
 			<DialogHeader title={`Propose status change for ${issueKey}`} />
 			<DialogBody className="space-y-3 text-sm">
-				<label className="block space-y-1">
-					Change status to
-					<select
-						disabled={!query.data?.transitions.length || busy}
-						className="block w-full rounded-md border border-border bg-field p-2"
-						value={selected}
-						onChange={(event) => setSelected(event.target.value)}
-					>
-						<option value="">
-							{!query.data
+				<FloatingSelect
+					label="Change status to"
+					disabled={!query.data?.transitions.length || busy}
+					value={selected}
+					onChange={(event) => setSelected(event.target.value)}
+				>
+					<option value="">
+						{!query.data
+							? "Choose a status"
+							: query.data.transitions.length
 								? "Choose a status"
-								: query.data.transitions.length
-									? "Choose a status"
-									: "No available transitions"}
+								: "No available transitions"}
+					</option>
+					{query.data?.transitions.map(({ id, name, toStatus }) => (
+						<option key={id} value={id}>
+							{toStatus === name ? name : `${name} → ${toStatus}`}
 						</option>
-						{query.data?.transitions.map(({ id, name, toStatus }) => (
-							<option key={id} value={id}>
-								{toStatus === name ? name : `${name} → ${toStatus}`}
-							</option>
-						))}
-					</select>
-				</label>
+					))}
+				</FloatingSelect>
 				{query.isLoading && (
-					<p role="status" className="text-text-secondary">
+					<p role="status" className="text-readable-gray">
 						Loading Jira transitions…
 					</p>
 				)}

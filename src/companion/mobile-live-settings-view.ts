@@ -1,12 +1,14 @@
+import { mobileChevron, mobileClose } from "./mobile-control-icons.js";
+
 // Live controls are deliberately separate from the saved, read-only Launch summary.
-export const mobileLiveSettingsActionHtml = `<button id="open-live-settings" type="button" aria-haspopup="dialog" aria-controls="live-settings-dialog" disabled>Model &amp; thinking</button>`;
+export const mobileLiveSettingsActionHtml = `<button id="open-live-settings" type="button" aria-haspopup="dialog" aria-controls="live-settings-dialog" disabled>Model &amp; thinking${mobileChevron}</button>`;
 export const mobileLiveSettingsDialogHtml = `<dialog id="live-settings-dialog" aria-labelledby="live-settings-title">
   <div class="live-settings-content">
-    <header><h2 id="live-settings-title" tabindex="-1" autofocus>Model &amp; thinking</h2><button id="close-live-settings" type="button" aria-label="Close model and thinking"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M6 18 18 6"/></svg></button></header>
+    <header><h2 id="live-settings-title" tabindex="-1" autofocus>Model &amp; thinking</h2><button id="close-live-settings" type="button" aria-label="Close model and thinking">${mobileClose}</button></header>
     <p id="live-settings-status" role="status" aria-live="polite"></p>
     <div class="phone-setting-rows">
-      <label id="live-settings-model-field" for="live-settings-model" hidden>Model<select id="live-settings-model"></select></label>
-      <label id="live-settings-thinking-field" for="live-settings-thinking" hidden>Thinking<select id="live-settings-thinking"></select></label>
+      <label id="live-settings-model-field" class="kb-floating-field kb-floating-picker" for="live-settings-model" hidden><span class="kb-floating-label">Model</span><select id="live-settings-model"></select>${mobileChevron}</label>
+      <label id="live-settings-thinking-field" class="kb-floating-field kb-floating-picker" for="live-settings-thinking" hidden><span class="kb-floating-label">Thinking</span><select id="live-settings-thinking"></select>${mobileChevron}</label>
     </div>
     <button id="apply-live-settings" type="button" disabled>Apply</button>
   </div>
@@ -21,12 +23,10 @@ export const mobileLiveSettingsCss = `
 #live-settings-dialog::backdrop { background:#05070bbf }
 #live-settings-dialog .live-settings-content { display:grid; gap:14px; padding:8px 16px 16px }
 #live-settings-dialog header { display:flex; align-items:center; justify-content:space-between; margin-bottom:-6px }
-#live-settings-title { font-size:18px; letter-spacing:-.025em }
-#close-live-settings { display:grid; place-items:center; width:44px; height:44px; margin-right:-10px; padding:0; border:0; background:transparent; color:var(--phone-muted) }
-#live-settings-status { overflow-wrap:anywhere; line-height:1.45; color:var(--phone-muted); font-size:14px }
+#live-settings-status { overflow-wrap:anywhere; line-height:1.45; color:var(--color-readable-gray); font-size:var(--qd-setting-label-size) }
 #live-settings-status:empty, #live-settings-dialog [hidden],
 .live-settings-content:not(:has(label:not([hidden]))) :is(.phone-setting-rows,#apply-live-settings) { display:none }
-#apply-live-settings { width:100%; min-height:46px; border:0; border-radius:12px; background:var(--phone-accent); color:var(--phone-ink); font-size:15px; font-weight:650 }
+#apply-live-settings { width:100%; min-height:var(--phone-control-target); border:0; border-radius:var(--qd-field-radius); background:var(--phone-action); color:var(--phone-ink); font-size:var(--qd-field-size) }
 #apply-live-settings:disabled { opacity:1; color:var(--phone-muted); background:var(--phone-surface) }
 `;
 

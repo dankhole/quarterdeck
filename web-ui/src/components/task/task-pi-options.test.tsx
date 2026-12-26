@@ -65,7 +65,8 @@ async function openMenu(label: string): Promise<void> {
 		: document.querySelector(`button[aria-label="${label}"]`);
 	if (!trigger) throw new Error(`Missing ${label}`);
 	await act(async () => {
-		if (labelElement) trigger.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
+		if (trigger.getAttribute("aria-haspopup") !== "menu")
+			trigger.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
 		else trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
 	});
 }

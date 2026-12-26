@@ -3,6 +3,7 @@ import * as RadixCollapsible from "@radix-ui/react-collapsible";
 import { SUPPORTED_PI_VERSIONS } from "@runtime-agent-catalog";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useCallback, useState } from "react";
+import { FloatingSelect, FloatingTextarea } from "@/components/ui/floating-field";
 import { SettingsSwitch } from "@/components/ui/settings-controls";
 import type { RuntimeConfigResponse } from "@/runtime/types";
 import type { SettingsSectionProps } from "./settings-section-props";
@@ -72,6 +73,7 @@ export function HarnessSection({
 	const CodexChevron = codexSettingsExpanded ? ChevronDown : ChevronRight;
 	const PiChevron = piSettingsExpanded ? ChevronDown : ChevronRight;
 	const PromptChevron = systemPromptExpanded ? ChevronDown : ChevronRight;
+
 	const disclosureClass =
 		"settings-disclosure flex w-full items-center justify-between gap-3 rounded-md bg-surface-2 px-3 py-2.5 text-left text-sm text-text-primary hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-border-focus data-[state=open]:rounded-b-none";
 	const claudeSettingsSummary = `New/restarted sessions only · ${CLAUDE_PERMISSION_MODE_LABELS[fields.claudeLaunchPermissionMode]}`;
@@ -81,7 +83,7 @@ export function HarnessSection({
 
 	return (
 		<section aria-labelledby="settings-agents-heading">
-			<h3 id="settings-agents-heading" className="m-0 mb-2 kb-meta-text text-[13px] font-semibold">
+			<h3 id="settings-agents-heading" className="m-0 mb-2 kb-meta-text text-[13px] font-ui">
 				Launch defaults
 			</h3>
 			<p className="text-text-secondary text-sm leading-6 mt-0 mb-3">
@@ -106,7 +108,7 @@ export function HarnessSection({
 				<RadixCollapsible.Trigger asChild>
 					<button type="button" className={disclosureClass}>
 						<span className="min-w-0">
-							<span className="block font-medium">Claude Code</span>
+							<span className="block font-ui">Claude Code</span>
 							<span className="kb-meta-text block text-sm leading-6">{claudeSettingsSummary}</span>
 						</span>
 						<ClaudeChevron size={16} className="shrink-0 text-text-secondary" />
@@ -114,34 +116,27 @@ export function HarnessSection({
 				</RadixCollapsible.Trigger>
 				<RadixCollapsible.Content className="overflow-hidden rounded-b-md bg-surface-1">
 					<div className="px-3 py-3">
-						<div className="flex flex-wrap items-center justify-between gap-3">
-							<label
-								htmlFor="runtime-settings-claude-permission-mode"
-								className="text-text-primary text-sm font-medium"
-							>
-								Launch permissions
-							</label>
-							<select
-								id="runtime-settings-claude-permission-mode"
-								name="claudeLaunchPermissionMode"
-								aria-describedby="runtime-settings-claude-permission-help"
-								value={fields.claudeLaunchPermissionMode}
-								onChange={(event) =>
-									setField(
-										"claudeLaunchPermissionMode",
-										normalizeClaudeLaunchPermissionMode(event.currentTarget.value),
-									)
-								}
-								disabled={disabled}
-								className="h-9 min-w-0 max-w-full rounded-md border border-border bg-surface-2 px-2 text-sm text-text-primary outline-none hover:border-border-bright focus:border-border-focus disabled:opacity-40"
-							>
-								{Object.entries(CLAUDE_PERMISSION_MODE_LABELS).map(([value, label]) => (
-									<option key={value} value={value}>
-										{label}
-									</option>
-								))}
-							</select>
-						</div>
+						<FloatingSelect
+							label="Launch permissions"
+							wrapperClassName="min-w-0"
+							id="runtime-settings-claude-permission-mode"
+							name="claudeLaunchPermissionMode"
+							aria-describedby="runtime-settings-claude-permission-help"
+							value={fields.claudeLaunchPermissionMode}
+							onChange={(event) =>
+								setField(
+									"claudeLaunchPermissionMode",
+									normalizeClaudeLaunchPermissionMode(event.currentTarget.value),
+								)
+							}
+							disabled={disabled}
+						>
+							{Object.entries(CLAUDE_PERMISSION_MODE_LABELS).map(([value, label]) => (
+								<option key={value} value={value}>
+									{label}
+								</option>
+							))}
+						</FloatingSelect>
 						<p
 							id="runtime-settings-claude-permission-help"
 							className="text-text-secondary text-sm leading-6 mt-1 mb-0"
@@ -172,7 +167,7 @@ export function HarnessSection({
 				<RadixCollapsible.Trigger asChild>
 					<button type="button" className={disclosureClass}>
 						<span className="min-w-0">
-							<span className="block font-medium">Codex</span>
+							<span className="block font-ui">Codex</span>
 							<span className="kb-meta-text block text-sm leading-6">{codexSettingsSummary}</span>
 						</span>
 						<CodexChevron size={16} className="shrink-0 text-text-secondary" />
@@ -180,33 +175,23 @@ export function HarnessSection({
 				</RadixCollapsible.Trigger>
 				<RadixCollapsible.Content className="overflow-hidden rounded-b-md bg-surface-1">
 					<div className="px-3 py-3">
-						<div className="flex flex-wrap items-center justify-between gap-3">
-							<label
-								htmlFor="runtime-settings-codex-approvals-reviewer"
-								className="text-text-primary text-sm font-medium"
-							>
-								Launch permissions
-							</label>
-							<select
-								id="runtime-settings-codex-approvals-reviewer"
-								name="codexApprovalsReviewer"
-								aria-describedby="runtime-settings-codex-permission-help"
-								value={fields.codexApprovalsReviewer}
-								onChange={(event) =>
-									setField(
-										"codexApprovalsReviewer",
-										normalizeCodexApprovalsReviewer(event.currentTarget.value),
-									)
-								}
-								disabled={disabled}
-								className="h-9 min-w-0 max-w-full rounded-md border border-border bg-surface-2 px-2 text-sm text-text-primary outline-none hover:border-border-bright focus:border-border-focus disabled:opacity-40"
-							>
-								<option value="inherit">Inherit Codex config</option>
-								<option value="user">Ask me</option>
-								<option value="auto_review">Approve for me</option>
-								<option value="dangerously_bypass">Dangerously bypass approvals and sandbox</option>
-							</select>
-						</div>
+						<FloatingSelect
+							label="Launch permissions"
+							wrapperClassName="min-w-0"
+							id="runtime-settings-codex-approvals-reviewer"
+							name="codexApprovalsReviewer"
+							aria-describedby="runtime-settings-codex-permission-help"
+							value={fields.codexApprovalsReviewer}
+							onChange={(event) =>
+								setField("codexApprovalsReviewer", normalizeCodexApprovalsReviewer(event.currentTarget.value))
+							}
+							disabled={disabled}
+						>
+							<option value="inherit">Inherit Codex config</option>
+							<option value="user">Ask me</option>
+							<option value="auto_review">Approve for me</option>
+							<option value="dangerously_bypass">Dangerously bypass approvals and sandbox</option>
+						</FloatingSelect>
 						<p
 							id="runtime-settings-codex-permission-help"
 							className="text-text-secondary text-sm leading-6 mt-1 mb-0"
@@ -231,7 +216,7 @@ export function HarnessSection({
 				<RadixCollapsible.Trigger asChild>
 					<button type="button" className={disclosureClass}>
 						<span className="min-w-0">
-							<span className="block font-medium">Pi</span>
+							<span className="block font-ui">Pi</span>
 							<span className="kb-meta-text block text-sm leading-6">{piSettingsSummary}</span>
 						</span>
 						<PiChevron size={16} className="shrink-0 text-text-secondary" />
@@ -259,7 +244,7 @@ export function HarnessSection({
 				<RadixCollapsible.Trigger asChild>
 					<button type="button" className={disclosureClass}>
 						<span className="min-w-0">
-							<span className="block font-medium">Worktree context prompt</span>
+							<span className="block font-ui">Worktree context prompt</span>
 							<span className="kb-meta-text block text-sm leading-6">
 								{isCustomized ? "Custom launch context template" : "Default launch context template"}
 							</span>
@@ -293,15 +278,21 @@ export function HarnessSection({
 						<code className="text-sm bg-surface-3 px-1 rounded">{"{{project_path}}"}</code>, and{" "}
 						<code className="text-sm bg-surface-3 px-1 rounded">{"{{detached_head_note}}"}</code> placeholders.
 					</p>
-					<textarea
+					<FloatingTextarea
 						id="runtime-settings-worktree-system-prompt"
-						aria-label="Worktree context prompt template"
+						label="Worktree context prompt template"
+						wrapperClassName="mt-5"
 						aria-describedby="runtime-settings-worktree-system-prompt-help"
 						value={fields.worktreeSystemPromptTemplate}
 						onChange={(e) => setField("worktreeSystemPromptTemplate", e.target.value)}
 						disabled={disabled}
 						rows={8}
-						className="w-full rounded-md border border-border bg-field kb-search-code px-3 py-2 text-sm text-text-primary font-mono leading-relaxed resize-y focus:border-border-focus focus:outline-none disabled:opacity-40"
+						className="kb-search-code font-mono leading-relaxed"
+						classic={{
+							wrapperClassName: "block text-sm text-text-primary",
+							className:
+								"w-full rounded-md border border-border bg-field kb-search-code px-3 py-2 text-sm text-text-primary font-mono leading-relaxed resize-y focus:border-border-focus focus:outline-none disabled:opacity-40",
+						}}
 						placeholder="System prompt template for worktree harnesses..."
 					/>
 				</RadixCollapsible.Content>

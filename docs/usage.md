@@ -125,13 +125,13 @@ Use **Settings → Prompt shortcuts → Manage prompt shortcuts** to edit reusab
 Open **Settings → This desktop → Appearance** to choose a dark theme:
 
 - **Quarterdeck** — the default palette, with dark code panes and dialog fields.
-- **Quarterdeck Deep** — the same colours, code panes, and dialog fields, with darker toolbar chrome and a slightly cooler backdrop.
-- **Slate** — grey-green surfaces with the same deeper shade arrangement.
+- **Mobile** — navy surfaces and mint accents from the original phone companion.
+- **Slate** — grey-green surfaces with darker toolbars and a cool backdrop.
 - **Blue Gray** — charcoal panels and soft blue accents.
 - **Catppuccin Mocha** — deep blue-purple panels and soft lavender, adapted from [Catppuccin](https://catppuccin.com/palette/).
 - **Gruvbox Dark** — warm charcoal, cream text, and amber, adapted from [Gruvbox](https://github.com/morhetz/gruvbox).
 
-The choice applies immediately to the workspace and open Compare windows, and is remembered on this desktop. A saved Quarterdeck Grey preference becomes Quarterdeck. **Save changes** is not required, and **Cancel** does not undo it. Terminal colors and the standalone Markdown editor are unchanged.
+The choice applies immediately to the workspace and open Compare windows, and is remembered on this desktop. A paired phone follows the desktop palette automatically. Saved Quarterdeck Grey and Quarterdeck Deep preferences become Quarterdeck automatically. **Save changes** is not required, and **Cancel** does not undo it. Terminal colors and the standalone Markdown editor are unchanged.
 
 Turn on **Classic style** next to the theme choices to bring back larger, bordered sidebar cards, project badges below the name and path, Board cards with actions along the top, and lighter dialogs. It starts off and keeps your theme and current workflows, including Activity. On macOS, quit and reopen Quarterdeck to switch between the standard title bar and the merged header. With the standard title bar, **Create task** sits above the sidebar content.
 

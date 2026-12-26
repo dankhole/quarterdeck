@@ -208,7 +208,7 @@ function DiagnosticsContent({
 						aria-hidden
 						className={cn("shrink-0", diagnostics.state.connected ? "text-status-green" : "text-status-red")}
 					/>
-					{drawer && <span className="text-xs font-semibold text-text-primary">Diagnostics</span>}
+					{drawer && <span className="text-xs font-ui text-text-primary">Diagnostics</span>}
 					<span className="kb-meta-text min-w-0 truncate text-xs" title={status}>
 						{status}
 					</span>
@@ -305,7 +305,7 @@ function DiagnosticsContent({
 							"border-b-2 px-2 py-1.5 text-xs transition-colors",
 							activeTab === tab.id
 								? "border-accent text-text-primary"
-								: "border-transparent text-text-tertiary hover:text-text-secondary",
+								: "border-transparent text-muted-label hover:text-text-primary",
 						)}
 					>
 						{tab.label}
@@ -356,7 +356,7 @@ function DiagnosticsContent({
 							onChange={(event) => diagnostics.setSearchText(event.target.value)}
 							placeholder="Search metadata…"
 							aria-label="Search diagnostics"
-							className="min-w-24 flex-1 rounded border border-border bg-surface-2 px-1.5 py-0.5 text-xs text-text-primary placeholder:text-text-tertiary"
+							className="min-w-24 flex-1 rounded border border-border bg-surface-2 px-1.5 py-0.5 text-xs text-text-primary placeholder:text-readable-gray"
 						/>
 					</div>
 					<DiagnosticsTimeline
@@ -368,7 +368,7 @@ function DiagnosticsContent({
 						}
 					/>
 					<div className="flex shrink-0 items-center gap-2 border-t border-border bg-surface-1 px-2 py-1">
-						<span className="text-[10px] text-text-tertiary">Console verbosity:</span>
+						<span className="text-[10px] text-muted-label">Console verbosity:</span>
 						<select
 							value={diagnostics.state.consoleLogLevel}
 							onChange={(event) =>
@@ -384,7 +384,7 @@ function DiagnosticsContent({
 							<option value="warn">Warn</option>
 							<option value="error">Error</option>
 						</select>
-						<span className="text-[10px] text-text-tertiary">
+						<span className="text-[10px] text-readable-gray">
 							This only changes terminal/browser console output.
 						</span>
 					</div>

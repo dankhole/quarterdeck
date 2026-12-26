@@ -4,7 +4,7 @@ import {
 	type RuntimeProjectStateResponse,
 	sessionSummaryMatchesTask,
 } from "../core";
-import { getWaitingSubagentInteraction } from "../core/api/task-session.js";
+import { activityEntryTiming } from "../core/activity-entry-timing.js";
 import { MOBILE_MAX_SNAPSHOT_BYTES, type MobileActivityTask, type MobileResponse } from "./mobile-protocol.js";
 import {
 	fitMobileTaskIdentityBudget,
@@ -17,7 +17,7 @@ export const MOBILE_ACTIVITY_MAX_SCANNED_CARDS = 1024;
 const MOBILE_ACTIVITY_MAX_TASKS = 64;
 
 type ActivityResponse = Extract<MobileResponse, { kind: "activity" }>;
-type ActivityEntry = { task: MobileActivityTask; pinned: boolean; priority: number; eventAt: number };
+type ActivityEntry = { task: MobileActivityTask; priority: number; eventAt: number };
 
 /** Reads are capped by the caller; scanning is capped here across all projects. */
 export function projectMobileActivity(
@@ -29,6 +29,7 @@ export function projectMobileActivity(
 	}[],
 	initialPartial = false,
 	peekTaskUncommittedChanges?: PeekTaskUncommittedChanges,
+	theme?: ActivityResponse["theme"],
 ): ActivityResponse {
 	const entries: ActivityEntry[] = [];
 	let scanned = 0;
@@ -48,24 +49,8 @@ export function projectMobileActivity(
 				const workColumn = getRuntimeSessionWorkColumn(summary) ?? column.id;
 				const progress = indicator.publicStatus === "running" ? summary.progressMessage?.trim() : null;
 				const completed = summary.latestHookActivity?.finalMessage || summary.completedResponses.at(-1)?.text;
-				const waiting =
-					summary.outstandingInteraction?.status === "waiting"
-						? summary.outstandingInteraction
-						: getWaitingSubagentInteraction(summary);
-				const latestResponse = summary.completedResponses.reduce<
-					(typeof summary.completedResponses)[number] | undefined
-				>(
-					(latest, response) => (!latest || response.capturedAt >= latest.capturedAt ? response : latest),
-					undefined,
-				);
-				const eventAt =
-					indicator.publicStatus === "needs_input"
-						? (waiting?.openedAt ?? summary.updatedAt)
-						: indicator.publicStatus === "review"
-							? latestResponse
-								? Math.max(latestResponse.capturedAt, summary.lastHookAt ?? 0)
-								: (summary.lastHookAt ?? summary.updatedAt)
-							: summary.updatedAt;
+				// Phone orders all public reviews, including interruptions that use the idle glyph.
+				const { waitingSince: eventAt } = activityEntryTiming(indicator.publicStatus, summary, summary.updatedAt);
 				const hasUncommittedChanges = peekTaskUncommittedChanges?.(scope, card);
 				entries.push({
 					task: {
@@ -81,8 +66,8 @@ export function projectMobileActivity(
 						preview: (progress || completed)?.slice(0, 500) || null,
 						...projectMobileTaskIdentity(card, state.repoPath),
 						...(hasUncommittedChanges === true ? { hasUncommittedChanges } : {}),
+						...(card.pinned === true ? { pinned: true } : {}),
 					},
-					pinned: card.pinned === true,
 					priority: indicator.publicStatus === "needs_input" ? 0 : indicator.publicStatus === "error" ? 1 : 2,
 					eventAt,
 				});
@@ -96,7 +81,7 @@ export function projectMobileActivity(
 			y = b.task;
 		return (
 			(x.columnId === "in_progress" ? 0 : 1) - (y.columnId === "in_progress" ? 0 : 1) ||
-			Number(b.pinned) - Number(a.pinned) ||
+			Number(y.pinned === true) - Number(x.pinned === true) ||
 			(x.columnId === "review"
 				? a.priority - b.priority || b.eventAt - a.eventAt
 				: y.taskCreatedAt - x.taskCreatedAt) ||
@@ -107,7 +92,7 @@ export function projectMobileActivity(
 	});
 	if (entries.length > MOBILE_ACTIVITY_MAX_TASKS) partial = true;
 	const tasks = entries.slice(0, MOBILE_ACTIVITY_MAX_TASKS).map(({ task }) => task);
-	const response = fitMobileTaskIdentityBudget<ActivityResponse>({ kind: "activity", partial, tasks });
+	const response = fitMobileTaskIdentityBudget<ActivityResponse>({ kind: "activity", partial, tasks, theme });
 	// If the original rows still exceed the UTF-8 JSON budget, drop previews, then rows.
 	const bytes = () => Buffer.byteLength(JSON.stringify(response), "utf8");
 	if (bytes() > MOBILE_MAX_SNAPSHOT_BYTES) {

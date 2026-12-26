@@ -1,4 +1,7 @@
 import type { RuntimeTaskIndicatorKind } from "../core/api/task-indicators.js";
+import { APP_THEME_IDS } from "../core/app-themes.js";
+import { ACTIVITY_GROUPS } from "../core/task-presentation.js";
+import { mobileCardGestureJs } from "./mobile-card-gesture.js";
 import { buildMobileLaunchViewJs } from "./mobile-launch-view.js";
 import { buildMobileLiveSettingsJs } from "./mobile-live-settings-view.js";
 import { buildMobileProjectIdentityJs } from "./mobile-project-icon.js";
@@ -86,6 +89,7 @@ export function buildMobileUiJs(): string {
     let currentProject = null;
     let currentProjectAvailable = false;
     let selectedTask = null;
+    let listActions = false;
     let homeScreen = 'activity';
     let threadOrigin = 'activity';
     let activityRows = [];
@@ -231,7 +235,13 @@ export function buildMobileUiJs(): string {
             error.body = await responseJson(response);
             throw error;
           }
-          return { response, body: await responseJson(response) };
+          const body = await responseJson(response);
+          if (!sameScope(captured)) throw stale();
+          if (body?.kind === payload.kind && (payload.kind === 'projects' || payload.kind === 'snapshot' ||
+              (payload.kind === 'activity' && body.theme !== undefined))) {
+            document.documentElement.dataset.theme = ${JSON.stringify(APP_THEME_IDS)}.includes(body.theme) ? body.theme : 'mobile';
+          }
+          return { response, body };
         } catch (error) {
           // The bundled transport and the UI may be evaluated in separate realms.
           const actual = error && typeof error === 'object' ? error : new Error('Quarterdeck request failed.');
@@ -300,49 +310,61 @@ export function buildMobileUiJs(): string {
       conversationList.replaceChildren(); inboxEmpty.textContent = '';
       syncTrashControls();
     }
-    function renderRows() {
-      const tasks = snapshotTasks(currentSnapshot);
+    ${mobileCardGestureJs}
+    const taskGroups = ${JSON.stringify(ACTIVITY_GROUPS)};
+    function groupHeading(column, label, size) {
+      const section = node('li'); section.className = 'conversation-section'; section.setAttribute('role', 'presentation');
+      const heading = node('h3', label); heading.className = 'conversation-section-heading'; heading.dataset.column = column;
+      const count = node('span', String(size)); count.className = 'conversation-section-count';
+      count.setAttribute('aria-label', size + (size === 1 ? ' task' : ' tasks'));
+      heading.append(count); section.append(heading); return section;
+    }
+    function renderGroupedTasks(list, tasks) {
+      const activity = list === activityList;
       const fragment = document.createDocumentFragment();
       let visibleCount = 0;
-      for (const [column, label] of [['in_progress', 'In Progress'], ['review', 'Review']]) {
+      for (const {id: column, label} of taskGroups) {
         const sectionTasks = tasks.filter(task => taskColumn(task) === column);
         if (!sectionTasks.length) continue;
-        const section = node('li'); section.className = 'conversation-section'; section.setAttribute('role', 'presentation');
-        const heading = node('h3', label); heading.className = 'conversation-section-heading';
-        const count = node('span', String(sectionTasks.length)); count.className = 'conversation-section-count'; count.setAttribute('aria-label', sectionTasks.length + ' tasks');
-        heading.append(count); section.append(heading); fragment.append(section);
-        for (const task of sectionTasks) fragment.append(taskRow(task));
+        fragment.append(groupHeading(column, label, sectionTasks.length));
+        for (const task of sectionTasks) fragment.append(taskRow(task, activity));
         visibleCount += sectionTasks.length;
       }
-      conversationList.replaceChildren(fragment);
-      inboxEmpty.textContent = visibleCount ? '' : 'No tasks yet.';
+      list.replaceChildren(fragment);
+      return visibleCount;
     }
     function render(snapshot) {
       currentSnapshot = snapshot;
       renderProjectPicker(snapshot);
       if (newTaskDialog.open && !createScope) prepareCreateScope();
       newTask.disabled = !projectCommandsAvailable() || !snapshotProjectId(snapshot) || !snapshotProjectToken(snapshot);
-      renderRows();
+      inboxEmpty.textContent = renderGroupedTasks(conversationList, snapshotTasks(snapshot)) ? '' : 'No tasks yet.';
       renderProjectIdentity(byId('trash-project-badge'), snapshotProjectName(snapshot), snapshotProjectId(snapshot));
       syncTrashControls();
       showHome();
       if (selectedTask) syncSelectedTask(snapshot);
     }
     ${buildMobileTaskStatusIconsJs()}
-    function taskRow(task, activity = null) {
+    function taskRow(task, activity) {
       const row = node('li');
       const title = node('button');
       title.type = 'button'; title.className = 'phone-task-card phone-task-card--list conversation-row';
       renderTaskCardColor(title, task);
-      title.dataset.taskKey = JSON.stringify([activity ? activity.projectId : snapshotProjectId(currentSnapshot), taskId(task), taskCreatedAt(task)]);
-      title.onclick = () => { if (activity) void openActivityTask(activity); else { threadOrigin = 'project'; selectTask(task, true); } };
+      title.dataset.taskKey = JSON.stringify([activity ? task.projectId : snapshotProjectId(currentSnapshot), taskId(task), taskCreatedAt(task)]);
+      bindCardGesture(title, actionsOnly => {
+        if (selectedTask || !pageVisible) return;
+        if (activity) void openActivityTask(task, actionsOnly);
+        else if (!board.hidden && snapshotTasks(currentSnapshot).includes(task)) {
+          threadOrigin = 'project'; selectTask(task, actionsOnly);
+        }
+      });
       const { status, label } = renderTaskRowStatus(task.indicator);
       const content = node('span'); content.className = 'phone-task-content';
       const heading = node('span', task.title || 'Untitled task'); heading.className = 'phone-task-title';
       const meta = node('span'); meta.className = 'phone-task-meta';
       if (activity) {
         const projectLabel = node('span'); projectLabel.className = 'phone-project-badge phone-project-badge--compact';
-        renderProjectIdentity(projectLabel, activity.projectName, activity.projectId);
+        renderProjectIdentity(projectLabel, task.projectName, task.projectId);
         meta.append(projectLabel);
       }
       const workspace = node('span');
@@ -351,17 +373,19 @@ export function buildMobileUiJs(): string {
       const titleRow = node('span'); titleRow.className = 'phone-task-title-row';
       const icons = node('span'); icons.className = 'phone-task-title-icons';
       const uncommitted = renderTaskRowUncommitted(task.hasUncommittedChanges);
+      if (task.pinned === true) icons.append(renderTaskPin());
       icons.append(status);
       if (uncommitted) icons.append(uncommitted);
       titleRow.append(heading, icons);
       content.append(titleRow, meta);
       title.append(content);
       const indicatorLabels = uncommitted ? [label, 'Uncommitted changes'] : [label];
-      title.setAttribute('aria-label', [...(activity ? [activity.projectName] : []), heading.textContent, ...indicatorLabels, ...workspaceLabels].join(', '));
+      if (task.pinned === true) indicatorLabels.unshift('Pinned');
+      title.setAttribute('aria-label', [...(activity ? [task.projectName] : []), heading.textContent, ...indicatorLabels, ...workspaceLabels].join(', '));
       row.append(title); return row;
     }
     function showHome() {
-      const inThread = !!selectedTask;
+      const inThread = !!selectedTask && !listActions;
       homeNavigation.hidden = inThread || !activitySupported;
       activityView.hidden = inThread || !activitySupported || homeScreen !== 'activity';
       board.hidden = inThread || (!currentSnapshot && !!currentProject) || (activitySupported && homeScreen !== 'project');
@@ -370,17 +394,7 @@ export function buildMobileUiJs(): string {
       showProject.setAttribute('aria-current', homeScreen === 'project' ? 'page' : 'false');
     }
     function renderActivity() {
-      const fragment = document.createDocumentFragment();
-      let count = 0;
-      for (const [column, label] of [['in_progress', 'In Progress'], ['review', 'Review']]) {
-        const tasks = activityRows.filter(task => task.columnId === column);
-        if (!tasks.length) continue;
-        const section = node('li'); section.className = 'activity-section';
-        section.append(node('span', label), node('span', String(tasks.length))); fragment.append(section);
-        for (const task of tasks) fragment.append(taskRow(task, task));
-        count += tasks.length;
-      }
-      activityList.replaceChildren(fragment);
+      const count = renderGroupedTasks(activityList, activityRows);
       activityEmpty.textContent = count || activityPartial ? '' : 'No recent activity.';
       activityStatus.textContent = activityPartial ? 'Partial activity' : '';
     }
@@ -421,7 +435,7 @@ export function buildMobileUiJs(): string {
         }
       }
     }
-    async function openActivityTask(row) {
+    async function openActivityTask(row, actionsOnly) {
       if (!activitySupported || !commandsAvailable() || mutationInFlight || activityOpening || selectedTask || homeScreen !== 'activity' || !activityRows.includes(row)) return;
       const target = availableProjects.find(item => item.id === row.projectId && item.token === row.projectToken);
       if (!target) { activityStatus.textContent = 'Project changed. Refresh activity.'; return; }
@@ -429,7 +443,7 @@ export function buildMobileUiJs(): string {
       activityOpening = true;
       try {
         const result = await request('/mobile', { kind:'snapshot', projectId:row.projectId, projectToken:row.projectToken }, captured);
-        if (!sameScope(captured) || homeScreen !== 'activity' || selectedTask ||
+        if (!sameScope(captured) || homeScreen !== 'activity' || selectedTask || newTaskDialog.open || !pageVisible ||
             !availableProjects.some(item => item.id === row.projectId && item.token === row.projectToken)) return;
         if (!matchesProjectResponse(result.body, 'snapshot', row.projectId, row.projectToken)) throw unexpectedResponse();
         const exact = snapshotTasks(result.body).find(task => taskId(task) === row.taskId && taskCreatedAt(task) === row.taskCreatedAt);
@@ -442,7 +456,7 @@ export function buildMobileUiJs(): string {
         currentProject = target; currentProjectAvailable = true;
         render(result.body); scheduleSnapshot();
         threadOrigin = 'activity'; activityScroll = activityView.scrollTop;
-        selectTask(exact, true);
+        selectTask(exact, actionsOnly);
         void reconcileOperations();
       } catch (error) {
         if (pairingEnded(error)) endPairing();
@@ -517,25 +531,29 @@ export function buildMobileUiJs(): string {
     }
     function scheduleConversation(delay = pushEnabled ? 30000 : 4000) {
       clearTimer('conversation');
-      if (pageVisible && commandsAvailable() && selectedTask) conversationTimer = setTimeout(() => void pollConversation(), delay);
+      if (pageVisible && commandsAvailable() && selectedTask && !listActions) conversationTimer = setTimeout(() => void pollConversation(), delay);
     }
     function draftKey(task) { return JSON.stringify([snapshotProjectId(currentSnapshot), snapshotProjectToken(currentSnapshot), task.id || taskId(task), task.taskCreatedAt, task.sessionInstanceId, task.launchId]); }
     function saveDraft() { if (selectedTask) drafts.set(draftKey(selectedTask), inputText.value); }
     function unresolvedSend() { return pendingOperations.some(item => item.projectId === snapshotProjectId(currentSnapshot) && (item.label === 'Send message' || item.label === 'Send input')); }
-    function selectTask(task, pushHistory = false) {
+    function selectTask(task, actionsOnly) {
       saveDraft(); closeStopConfirmation(); clearHintThread();
-      const next = { id: taskId(task), taskCreatedAt: taskCreatedAt(task), sessionInstanceId: taskSession(task), launchId: taskLaunch(task), title: task.title || 'Untitled task', historyToken: pushHistory ? id() : null };
-      if (pushHistory) {
-        returnScreen = threadOrigin;
-        inboxScroll = board.scrollTop; returnRow = JSON.stringify([snapshotProjectId(currentSnapshot), next.id, next.taskCreatedAt]);
+      const next = { id: taskId(task), taskCreatedAt: taskCreatedAt(task), sessionInstanceId: taskSession(task), launchId: taskLaunch(task), title: task.title || 'Untitled task', historyToken: actionsOnly ? null : id() };
+      listActions = actionsOnly;
+      returnScreen = threadOrigin;
+      inboxScroll = board.scrollTop; returnRow = JSON.stringify([snapshotProjectId(currentSnapshot), next.id, next.taskCreatedAt]);
+      if (!actionsOnly) {
         history.pushState({ companionThread: true, companionThreadToken:next.historyToken, companionOrigin:returnScreen }, '', location.pathname + location.search);
       }
       selectedTask = next; replacedDraft = false;
       inputText.value = drafts.get(draftKey(next)) || '';
       conversationGeneration = null; conversationPoll++; conversationInFlight = null; conversationForcePending = false; clearTimer('conversation');
       conversationMessages.replaceChildren(); threadNote.textContent = 'Loading conversation…'; retryThread.hidden = true;
-      showHome(); detail.hidden = false;
-      syncSelectedTask(currentSnapshot); void pollConversation();
+      showHome(); detail.hidden = actionsOnly;
+      syncSelectedTask(currentSnapshot);
+      if (!selectedTask) return;
+      if (actionsOnly) { taskActions.showModal(); return; }
+      void pollConversation();
       detailTitle.focus?.({ preventScroll:true });
     }
     function syncSelectedTask(snapshot) {
@@ -600,6 +618,7 @@ export function buildMobileUiJs(): string {
       syncTrashControls();
     }
     function closeSelectedTask() {
+      listActions = false;
       if (taskActions.open) taskActions.close();
       closeLiveSettings();
       const wasThread = !!selectedTask;
@@ -635,6 +654,7 @@ export function buildMobileUiJs(): string {
       retryThread.hidden = true;
     }
     async function pollConversation(force = false) {
+      if (listActions) return;
       const target = selectedTask;
       const capturedEpoch = epoch;
       const capturedPoll = conversationPoll;
@@ -880,9 +900,10 @@ export function buildMobileUiJs(): string {
       clearTimer('refresh'); clearTimer('conversation'); clearTimer('reconnect'); closeStopConfirmation();
       if (taskActions.open) taskActions.close();
       closeLiveSettings();
-      if (state === 'ended') { activityRows = []; activityRead++; activityPending = false; activityList.replaceChildren(); activityView.hidden = true; homeNavigation.hidden = true; currentProjectAvailable = false; drafts.clear(); previousDraft = ''; inputText.value = ''; newTaskForm.reset(); resetLaunchOptions(); resetTrashView(); pendingTrash = null; if (newTaskDialog.open) newTaskDialog.close(); selectedTask = null; conversationMessages.replaceChildren(); detail.hidden = true; currentSnapshot = null; board.hidden = true; availableProjects = []; clearBoard(); }
+      if (state === 'ended') { listActions = false; activityRows = []; activityRead++; activityPending = false; activityList.replaceChildren(); activityView.hidden = true; homeNavigation.hidden = true; currentProjectAvailable = false; drafts.clear(); previousDraft = ''; inputText.value = ''; newTaskForm.reset(); resetLaunchOptions(); resetTrashView(); pendingTrash = null; if (newTaskDialog.open) newTaskDialog.close(); selectedTask = null; conversationMessages.replaceChildren(); detail.hidden = true; currentSnapshot = null; board.hidden = true; availableProjects = []; clearBoard(); }
       else { saveDraft(); announceConnection(message, state); if (state === 'reconnecting') scheduleReadRecovery(); syncSelectedTask(currentSnapshot); return; }
       announceConnection(message, state);
+      document.documentElement.dataset.theme = 'mobile';
       warnPending('Pairing ended. Scan a new code.');
     }
     async function readProjects(captured, negotiate = false) {
@@ -1066,6 +1087,13 @@ export function buildMobileUiJs(): string {
     projectSelect.onchange = () => switchProject(projectSelect);
     createProject.onchange = () => switchProject(createProject);
     newTask.onclick = () => { prepareCreateScope(); newTaskDialog.showModal(); };
+    // A close can hand off to another sheet. Wait until the whole chain is dismissed.
+    const actionSheets = [taskActions, stopConfirm, trashDialog, liveDialog];
+    for (const sheet of actionSheets) sheet.addEventListener('close', () => {
+      Promise.resolve().then(() => {
+        if (listActions && !actionSheets.some(dialog => dialog.open)) closeSelectedTask();
+      });
+    });
     moreActions.onclick = () => { if (selectedTask && !taskActions.open) taskActions.showModal(); };
     byId('close-task-actions').onclick = () => taskActions.close();
     newTaskDialog.oncancel = event => { if (mutationInFlight) event.preventDefault(); };

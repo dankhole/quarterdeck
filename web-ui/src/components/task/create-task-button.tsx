@@ -14,7 +14,7 @@ export function CreateTaskButton({
 			<Button
 				fill
 				variant="default"
-				className="h-11 justify-start whitespace-nowrap rounded-lg shadow-sm focus-visible:outline-offset-2 focus-visible:outline-border-focus"
+				className="h-9 pointer-coarse:h-11 justify-start whitespace-nowrap rounded-lg shadow-sm focus-visible:outline-offset-2 focus-visible:outline-border-focus"
 				icon={<Plus size={16} className="shrink-0 text-accent" aria-hidden="true" />}
 				aria-label="Create task"
 				aria-keyshortcuts="Alt+C"

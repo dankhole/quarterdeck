@@ -49,11 +49,11 @@ export function RevertCommitAction({
 			>
 				<DialogHeader title="Revert commit" />
 				<DialogBody>
-					<p className="text-sm text-text-secondary">
+					<p className="text-sm text-readable-gray">
 						Create a new commit on <strong>{target?.name}</strong> that undoes <code>{commit.shortHash}</code>?
 					</p>
 					<p className="mt-2 text-sm text-text-primary">{commit.message}</p>
-					<p className="mt-2 text-xs text-text-secondary">
+					<p className="mt-2 text-xs text-readable-gray">
 						Existing history is preserved. Commit or stash working changes first. If conflicts occur, resolve them
 						in Git, then complete or abort the revert.
 					</p>

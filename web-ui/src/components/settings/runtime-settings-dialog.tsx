@@ -35,6 +35,7 @@ import { WorkSettingsSection } from "@/components/settings/work-settings-section
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import { Dialog, DialogBody, DialogFooter, DialogHeader } from "@/components/ui/dialog";
+import { FloatingSelect } from "@/components/ui/floating-field";
 import { useDesktopDraftProtection } from "@/hooks/app";
 import { buildSettingsSaveRequest, getProjectShortcutSaveError } from "@/hooks/settings/settings-form";
 import { useSettingsForm } from "@/hooks/settings/use-settings-form";
@@ -316,14 +317,12 @@ function SettingsDialogSession({
 			) : null}
 			<DialogBody className="runtime-settings !p-0 !overflow-hidden flex flex-col md:flex-row">
 				<div className="shrink-0 border-b border-border px-3 py-2 md:hidden">
-					<label htmlFor="settings-category" className="sr-only">
-						Settings category
-					</label>
-					<select
+					<FloatingSelect
+						label="Settings category"
+						wrapperClassName="min-w-0"
 						id="settings-category"
 						value={selectedCategory}
 						onChange={(event) => selectCategory(event.target.value as SettingsCategoryId)}
-						className="w-full min-w-0 rounded-md border border-border-bright bg-surface-2 px-2 py-1.5 text-sm text-text-primary focus:outline-2 focus:outline-border-focus"
 					>
 						{groups.map((group) => (
 							<optgroup key={group.id} label={group.label}>
@@ -334,7 +333,7 @@ function SettingsDialogSession({
 								))}
 							</optgroup>
 						))}
-					</select>
+					</FloatingSelect>
 				</div>
 				<nav
 					aria-label="Settings categories"
@@ -344,7 +343,7 @@ function SettingsDialogSession({
 						<div key={group.id}>
 							<p
 								id={`settings-group-${group.id}`}
-								className="m-0 truncate px-2 pt-2.5 pb-1 text-[11.5px] font-semibold text-text-secondary"
+								className="m-0 truncate px-2 pt-2.5 pb-1 text-[11.5px] font-ui text-muted-label"
 								title={group.label}
 							>
 								{group.label}
@@ -375,10 +374,10 @@ function SettingsDialogSession({
 					ref={pageRef}
 					className="settings-content min-h-0 min-w-0 flex-1 overflow-y-auto p-3 md:px-[22px] md:py-[18px]"
 				>
-					<header className="settings-page-header mb-3.5">
+					<header className="settings-page-header mb-3.5" data-category={category.id}>
 						<h2
 							id="settings-category-heading"
-							className="mb-0.5 text-base font-semibold leading-6 text-text-primary"
+							className="mb-0.5 text-base font-emphasis leading-6 text-text-emphasis"
 						>
 							{category.title}
 						</h2>

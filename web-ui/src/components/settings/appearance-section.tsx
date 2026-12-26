@@ -1,4 +1,5 @@
 import { type ReactElement, useId, useState, useSyncExternalStore } from "react";
+import { FloatingSelect } from "@/components/ui/floating-field";
 import { SettingsSwitch } from "@/components/ui/settings-controls";
 import { getAppTheme, setAppTheme, subscribeAppTheme } from "@/theme/app-theme";
 import {
@@ -53,33 +54,28 @@ function CardStyleRow<Style extends string>({
 	return (
 		<div className="settings-control-row flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border py-3">
 			<div className="min-w-0 flex-1 basis-40">
-				<label htmlFor={id} className="block text-[13.5px] leading-5 text-text-primary">
-					{label}
-				</label>
 				<p id={helpId} className="m-0 text-xs leading-[18px] text-text-secondary">
 					{classic ? "Classic style uses its own card layout. Turn off Classic style to use this setting." : help}
 				</p>
 			</div>
-			<select
+			<FloatingSelect
+				label={label}
+				wrapperClassName="min-w-0 w-60 max-w-full"
 				id={id}
 				aria-describedby={helpId}
 				value={value}
 				disabled={classic}
 				onChange={(event) => onSelect(normalize(event.currentTarget.value))}
-				className={SELECT_CLASS}
 			>
 				{styles.map((style) => (
 					<option key={style} value={style}>
 						{labels[style]}
 					</option>
 				))}
-			</select>
+			</FloatingSelect>
 		</div>
 	);
 }
-
-const SELECT_CLASS =
-	"h-7 max-w-full rounded-md border border-border-bright bg-surface-2 px-2 text-[13px] text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus";
 
 const CARD_LIST_OPTIONS = [
 	{
@@ -252,7 +248,7 @@ export function AppearanceSection(): ReactElement {
 										aria-describedby={descriptionId}
 										className="grid size-3.5 shrink-0 appearance-none place-items-center rounded-full border-[1.5px] border-border-bright checked:border-accent checked:after:size-1.5 checked:after:rounded-full checked:after:bg-accent checked:after:content-[''] focus-visible:outline-none!"
 									/>
-									<span id={labelId} className="min-w-0 text-[13px] font-medium text-text-primary">
+									<span id={labelId} className="min-w-0 text-[13px] font-ui text-text-primary">
 										{label}
 									</span>
 								</span>
@@ -301,7 +297,7 @@ export function AppearanceSection(): ReactElement {
 				className="mt-6 min-w-0 border-0 p-0"
 				aria-describedby={displaySaveFailed ? displayErrorId : undefined}
 			>
-				<legend className="p-0 text-sm font-semibold text-text-primary">Cards and lists</legend>
+				<legend className="p-0 text-sm font-ui text-text-primary">Cards and lists</legend>
 				<CardStyleRow
 					id={taskCardStyleId}
 					label="Board card style"
@@ -331,16 +327,15 @@ export function AppearanceSection(): ReactElement {
 				{renderSwitches(CARD_LIST_OPTIONS)}
 				<div className="settings-control-row flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border py-3">
 					<div className="min-w-0 flex-1 basis-40">
-						<label htmlFor={placementId} className="block text-[13.5px] leading-5 text-text-primary">
-							Project activity placement
-						</label>
 						<p id={placementHelpId} className="m-0 text-xs leading-[18px] text-text-secondary">
 							{classicStyle
 								? "Classic style always puts badges below the name."
 								: "Move activity counts below to give project names more room."}
 						</p>
 					</div>
-					<select
+					<FloatingSelect
+						label="Project activity placement"
+						wrapperClassName="min-w-0 w-60 max-w-full"
 						id={placementId}
 						aria-describedby={placementHelpId}
 						value={classicStyle ? "below" : cardListDisplay.projectActivityPlacement}
@@ -349,18 +344,17 @@ export function AppearanceSection(): ReactElement {
 							const placement = event.currentTarget.value === "below" ? "below" : "beside";
 							setDisplaySaveFailed(!setCardListDisplay("projectActivityPlacement", placement));
 						}}
-						className={SELECT_CLASS}
 					>
 						<option value="beside">Beside the name</option>
 						<option value="below">Below the name</option>
-					</select>
+					</FloatingSelect>
 				</div>
 			</fieldset>
 			<fieldset
 				className="mt-6 min-w-0 border-0 p-0"
 				aria-describedby={displaySaveFailed ? displayErrorId : undefined}
 			>
-				<legend className="p-0 text-sm font-semibold text-text-primary">Toolbar and file tabs</legend>
+				<legend className="p-0 text-sm font-ui text-text-primary">Toolbar and file tabs</legend>
 				{renderSwitches(TOOLBAR_AND_TAB_OPTIONS)}
 			</fieldset>
 			{displaySaveFailed && (

@@ -10,6 +10,7 @@ import {
 	AlertDialogHeader,
 	AlertDialogTitle,
 } from "@/components/ui/dialog";
+import { FloatingInput } from "@/components/ui/floating-field";
 
 export function RenameBranchDialog({
 	open,
@@ -52,7 +53,8 @@ export function RenameBranchDialog({
 				<AlertDialogDescription className="mb-3">
 					Rename <code className="rounded bg-surface-3 px-1 py-0.5 text-text-primary">{branchName}</code> to:
 				</AlertDialogDescription>
-				<input
+				<FloatingInput
+					label="New branch name"
 					id="rename-branch-name"
 					name="rename-branch-name"
 					type="text"
@@ -62,7 +64,7 @@ export function RenameBranchDialog({
 						if (e.key === "Enter" && isValid) handleConfirm();
 					}}
 					ref={inputRef}
-					className="w-full rounded-md border border-border bg-surface-2 px-3 py-1.5 text-sm text-text-primary placeholder:text-text-secondary focus:border-border-focus focus:outline-none font-mono"
+					className="font-mono"
 				/>
 			</AlertDialogBody>
 			<AlertDialogFooter>

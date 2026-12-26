@@ -131,8 +131,8 @@ describe("relay-only mobile Trash", () => {
 		expect(mobileThreadStylesCss).toMatch(
 			/:is\(#stop-confirm,#trash-dialog:has\(#trash-list-panel\[hidden\]\)\)\s*\{[^}]*width:min\(420px,calc\(100% - 24px\)\);[^}]*margin:0 auto max\(12px,env\(safe-area-inset-bottom\)\);[^}]*border-radius:20px/,
 		);
-		expect(mobileThreadStylesCss).toMatch(
-			/:is\(#stop-confirm h2,#trash-dialog:has\(#trash-list-panel\[hidden\]\) #trash-title\)\s*\{[^}]*font-size:18px/,
+		expect(mobileCss).toMatch(
+			/dialog :is\([^)]*#stop-confirm-heading[^)]*#trash-title\)\s*\{[^}]*font-size:18px;[^}]*font-weight:var\(--phone-title-weight\)/,
 		);
 		expect(mobileTrashCss).toMatch(
 			/#trash-dialog:has\(#trash-list-panel\[hidden\]\) #trash-heading\s*\{[^}]*padding:16px/,
@@ -141,10 +141,10 @@ describe("relay-only mobile Trash", () => {
 			/:is\(#stop-confirm \.stop-confirm-actions,#trash-dialog \.trash-dialog-actions\)\s*\{[^}]*grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/,
 		);
 		expect(mobileThreadStylesCss).toMatch(
-			/:is\(#stop-confirm \.stop-confirm-actions button,#trash-dialog \.trash-dialog-actions button\)\s*\{[^}]*min-height:48px/,
+			/:is\(#stop-confirm \.stop-confirm-actions button,#trash-dialog \.trash-dialog-actions button\)\s*\{[^}]*min-height:var\(--phone-control-target\)/,
 		);
 		expect(mobileThreadStylesCss).toMatch(
-			/#trash-dialog #confirm-trash-action\[data-kind=restore\]\s*\{[^}]*background:var\(--phone-accent\)/,
+			/#trash-dialog #confirm-trash-action\[data-kind=restore\]\s*\{[^}]*background:var\(--phone-action\)/,
 		);
 		expect(mobileThreadStylesCss).toMatch(
 			/:is\(#stop-confirm #confirm-stop,#trash-dialog #confirm-trash-action\)\s*\{[^}]*color:var\(--phone-error\)/,

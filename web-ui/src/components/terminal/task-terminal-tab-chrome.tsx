@@ -76,7 +76,7 @@ export function TaskTerminalStatusRow({
 				<span
 					role="status"
 					className={cn(
-						"shrink-0 whitespace-nowrap text-xs font-medium",
+						"shrink-0 whitespace-nowrap text-xs font-ui",
 						status.tone === "failed"
 							? "text-readable-status-red"
 							: status.tone === "running"
@@ -120,7 +120,7 @@ export function TaskTerminalStatusRow({
 						size="sm"
 						className={cn(
 							TASK_TERMINAL_COMPACT_BUTTON,
-							"bg-readable-action font-medium hover:bg-readable-action-hover",
+							"bg-readable-action font-ui hover:bg-readable-action-hover",
 						)}
 						icon={<Play size={14} />}
 						disabled={busy}

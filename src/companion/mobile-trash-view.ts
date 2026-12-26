@@ -50,12 +50,12 @@ export const mobileTrashCss = `
 }
 #trash-heading button, #trash-list button { min-width:44px; min-height:44px; border:0; background:transparent }
 #close-trash { display:inline-flex; flex:none; align-items:center; gap:3px; padding-inline:0; color:var(--phone-accent); white-space:nowrap }
-#trash-title { margin:0; flex:none; font-size:20px; line-height:1.12; font-weight:680; letter-spacing:-.025em }
+#trash-title { flex:none }
 #refresh-trash { flex:none; display:grid; place-items:center; padding:0; color:var(--phone-muted) }
 #refresh-trash svg { width:18px; height:18px }
 #trash-title:focus { outline:none }
 #trash-project-badge:has(#trash-project:empty), #trash-status:empty, #trash-empty:empty { display:none }
-#trash-status, #trash-empty { color:var(--phone-muted); font-size:14px }
+#trash-status, #trash-empty { color:var(--color-readable-gray); font-size:14px }
 #trash-status { margin:0 var(--trash-gutter-right) 12px var(--trash-gutter-left) }
 #trash-list-panel {
   flex:1; min-height:0; overflow:auto; overscroll-behavior:contain;

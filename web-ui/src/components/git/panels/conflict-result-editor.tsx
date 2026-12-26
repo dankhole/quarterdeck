@@ -84,9 +84,9 @@ export function ConflictResultEditor({
 			>
 				<h2
 					id={sourcesHeadingId}
-					className={classic ? "kb-meta-text" : "py-1 text-[13px] font-semibold text-text-primary"}
+					className={classic ? "kb-meta-text" : "py-1 text-[13px] font-ui text-text-primary"}
 				>
-					Sources <span className={classic ? undefined : "kb-meta-text text-xs font-normal"}>(read-only)</span>
+					Sources <span className={classic ? undefined : "kb-meta-text text-xs font-ui"}>(read-only)</span>
 				</h2>
 				{(["changes", "base", "ours", "theirs"] as const).map((value) => (
 					<button
@@ -132,10 +132,10 @@ export function ConflictResultEditor({
 			</div>
 			<div className="flex flex-wrap items-center gap-2 border-b border-border p-2 text-xs">
 				<div className={classic ? "min-w-0 flex-1" : "min-w-0 grow basis-44"}>
-					<h2 id={resultHeadingId} className={classic ? "sr-only" : "text-[13px] font-semibold text-text-primary"}>
+					<h2 id={resultHeadingId} className={classic ? "sr-only" : "text-[13px] font-ui text-text-primary"}>
 						Worktree result
 						{!classic && workspace.canEditActiveTab && (
-							<span className="kb-meta-text text-xs font-normal"> (editable)</span>
+							<span className="kb-meta-text text-xs font-ui"> (editable)</span>
 						)}
 					</h2>
 					{classic ? (

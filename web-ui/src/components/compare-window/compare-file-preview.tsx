@@ -62,7 +62,7 @@ export function CompareFilePreview({
 							Back to comparison
 						</Button>
 						<Dialog.Title className="truncate text-xs text-text-primary">{path}</Dialog.Title>
-						<span className="ml-auto shrink-0 text-xs text-text-secondary">Live file · Read-only snapshot</span>
+						<span className="ml-auto shrink-0 text-xs text-readable-gray">Live file · Read-only snapshot</span>
 					</div>
 					<Dialog.Description id="source-peek-description" className="sr-only">
 						Read-only live source peek. Escape closes the peek and returns to your unchanged review position.
@@ -72,11 +72,11 @@ export function CompareFilePreview({
 							Could not read the live file: {query.error?.message}
 						</p>
 					) : !content ? (
-						<p role="status" className="p-4 text-text-secondary">
+						<p role="status" className="p-4 text-readable-gray">
 							Loading live file…
 						</p>
 					) : content.binary || content.truncated ? (
-						<p role="alert" className="p-4 text-text-secondary">
+						<p role="alert" className="p-4 text-readable-gray">
 							This file cannot be previewed as complete text.
 						</p>
 					) : (

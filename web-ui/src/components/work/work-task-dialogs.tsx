@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { TaskCreateDialog } from "@/components/task/task-create-dialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogFooter, DialogHeader } from "@/components/ui/dialog";
-import { DIALOG_INPUT_CLASS } from "@/components/ui/dialog-form-styles";
+import { FloatingSelect } from "@/components/ui/floating-field";
 import { useTaskBranchOptions } from "@/hooks/git/use-task-branch-options";
 import { useWorkTaskHandoff } from "@/hooks/work/use-work-task-handoff";
 import { getWorkTaskAttempt, startWorkTaskAttempt } from "@/hooks/work/work-task-attempts";
@@ -39,17 +39,14 @@ function ProjectSelect({
 	onChange: (value: string) => void;
 }) {
 	return (
-		<label className="block space-y-1 text-sm">
-			Project
-			<select className={DIALOG_INPUT_CLASS} value={projectId} onChange={(event) => onChange(event.target.value)}>
-				<option value="">Choose a project</option>
-				{availableProjects(projects).map((project) => (
-					<option key={project.id} value={project.id}>
-						{project.displayName ?? project.name}
-					</option>
-				))}
-			</select>
-		</label>
+		<FloatingSelect label="Project" value={projectId} onChange={(event) => onChange(event.target.value)}>
+			<option value="">Choose a project</option>
+			{availableProjects(projects).map((project) => (
+				<option key={project.id} value={project.id}>
+					{project.displayName ?? project.name}
+				</option>
+			))}
+		</FloatingSelect>
 	);
 }
 
@@ -118,11 +115,11 @@ export function WorkStartTaskDialog({
 			>
 				<DialogHeader title="Choose a project" />
 				<DialogBody className="space-y-3">
-					<p className="text-sm text-text-secondary">{draft.projectNote ?? "Choose where to create the task."}</p>
+					<p className="text-sm text-readable-gray">{draft.projectNote ?? "Choose where to create the task."}</p>
 					{availableProjects(eligibleProjects).length > 0 ? (
 						<ProjectSelect projects={eligibleProjects} projectId={choice} onChange={setChoice} />
 					) : (
-						<p className="text-sm text-text-secondary">
+						<p className="text-sm text-readable-gray">
 							{requireFallback
 								? `Add or locate a Git project to choose a base branch for this ${isPullRequest ? "pull request" : "work item"}.`
 								: "Add or locate a Quarterdeck project before starting a task."}
@@ -149,7 +146,7 @@ export function WorkStartTaskDialog({
 			>
 				<DialogHeader title="Prepare task" />
 				<DialogBody>
-					<p className="text-sm text-text-secondary">
+					<p className="text-sm text-readable-gray">
 						{project.isError
 							? "Could not prepare that project. Try another project or retry."
 							: currentProjectId !== confirmedId
@@ -377,7 +374,7 @@ function WorkTaskEditor({
 				<Dialog open onOpenChange={() => {}}>
 					<DialogHeader title={error ? "Task could not be confirmed" : "Creating task"} />
 					<DialogBody>
-						<p className="text-sm text-text-secondary">
+						<p className="text-sm text-readable-gray">
 							{error ?? "Creating the task, linking it to the work item, and starting the agent."}
 						</p>
 					</DialogBody>
@@ -408,7 +405,7 @@ function WorkTaskEditor({
 				<Dialog open onOpenChange={() => {}}>
 					<DialogHeader title="Work profile paused" />
 					<DialogBody>
-						<p className="text-sm text-text-secondary">
+						<p className="text-sm text-readable-gray">
 							Resume this profile in Work settings before submitting. Your task draft is still here.
 						</p>
 					</DialogBody>
@@ -466,23 +463,16 @@ export function WorkLinkTaskDialog({
 					}}
 				/>
 				{projectId && (
-					<label className="block space-y-1 text-sm">
-						Task
-						<select
-							className={DIALOG_INPUT_CLASS}
-							value={taskId}
-							onChange={(event) => setTaskId(event.target.value)}
-						>
-							<option value="">
-								{query.isLoading ? "Loading tasks…" : tasks.length ? "Choose a task" : "No available tasks"}
+					<FloatingSelect label="Task" value={taskId} onChange={(event) => setTaskId(event.target.value)}>
+						<option value="">
+							{query.isLoading ? "Loading tasks…" : tasks.length ? "Choose a task" : "No available tasks"}
+						</option>
+						{tasks.map((task) => (
+							<option value={task.id} key={task.id}>
+								{task.title || task.prompt.split("\n")[0] || "Untitled task"}
 							</option>
-							{tasks.map((task) => (
-								<option value={task.id} key={task.id}>
-									{task.title || task.prompt.split("\n")[0] || "Untitled task"}
-								</option>
-							))}
-						</select>
-					</label>
+						))}
+					</FloatingSelect>
 				)}
 				{(query.isError || error) && (
 					<p role="alert" className="text-sm text-readable-status-orange">

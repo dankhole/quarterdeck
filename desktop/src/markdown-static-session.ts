@@ -7,6 +7,7 @@ import { MARKDOWN_DOCUMENT_ORIGIN, MARKDOWN_DOCUMENT_URL } from "../../src/share
 const csp = [
 	"default-src 'none'",
 	"script-src 'self'",
+	"font-src 'self'",
 	// CodeMirror mounts its scoped styles in the document at runtime.
 	"style-src 'self' 'unsafe-inline'",
 	"connect-src 'none'",
@@ -26,19 +27,35 @@ function packagedAssets(path: string): Dirent[] {
 	}
 }
 
-/** Only the standalone build's entry and actual packaged JS/CSS names are routable. */
+/** Only the standalone entry, its scripts/styles and the bundled UI font are routable. */
 export function installMarkdownStaticSession(
 	session: Session,
 	assetsPath: string,
 	getContents: (id: number) => WebContents | undefined,
+	allowCopy = false,
 ): () => void {
-	const assets = new Map([[MARKDOWN_DOCUMENT_URL, { path: join(assetsPath, "index.html"), type: "text/html" }]]);
+	const assets = new Map([
+		[MARKDOWN_DOCUMENT_URL, { path: join(assetsPath, "index.html"), type: "text/html", resource: "mainFrame" }],
+	]);
 	const assetsDirectory = join(assetsPath, "assets");
+	const font = "inter-latin-wght-normal.woff2";
+	const fonts = join(assetsDirectory, "fonts");
+	if (
+		packagedAssets(assetsDirectory).some((entry) => entry.name === "fonts" && entry.isDirectory()) &&
+		packagedAssets(fonts).some((entry) => entry.name === font && entry.isFile())
+	) {
+		assets.set(`${MARKDOWN_DOCUMENT_ORIGIN}/assets/fonts/${font}`, {
+			path: join(fonts, font),
+			type: "font/woff2",
+			resource: "font",
+		});
+	}
 	for (const entry of packagedAssets(assetsDirectory)) {
 		if (!entry.isFile() || !assetPattern.test(entry.name)) continue;
 		assets.set(`${MARKDOWN_DOCUMENT_ORIGIN}/assets/${entry.name}`, {
 			path: join(assetsDirectory, entry.name),
 			type: entry.name.endsWith(".js") ? "text/javascript" : "text/css",
+			resource: entry.name.endsWith(".js") ? "script" : "stylesheet",
 		});
 	}
 
@@ -49,7 +66,7 @@ export function installMarkdownStaticSession(
 			const contents = await readFile(asset.path);
 			return new Response(new Uint8Array(contents), {
 				headers: {
-					"Content-Type": `${asset.type}; charset=utf-8`,
+					"Content-Type": asset.resource === "font" ? asset.type : `${asset.type}; charset=utf-8`,
 					"Content-Security-Policy": csp,
 					"X-Content-Type-Options": "nosniff",
 					"Cache-Control": "no-store",
@@ -72,11 +89,33 @@ export function installMarkdownStaticSession(
 				: request.frame === contents.mainFrame &&
 					contents.mainFrame.url === MARKDOWN_DOCUMENT_URL &&
 					(request.initiatorOrigin === undefined || request.initiatorOrigin === MARKDOWN_DOCUMENT_ORIGIN) &&
-					request.resourceType === (asset.type === "text/javascript" ? "script" : "stylesheet"));
+					request.resourceType === asset.resource);
 		callback({ cancel: !allowed });
 	});
-	session.setPermissionCheckHandler(() => false);
-	session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+	function canCopy(
+		contents: WebContents | null,
+		permission: string,
+		details: { isMainFrame: boolean; requestingUrl?: string },
+	): boolean {
+		return Boolean(
+			allowCopy &&
+				permission === "clipboard-sanitized-write" &&
+				contents &&
+				!contents.isDestroyed() &&
+				getContents(contents.id) === contents &&
+				contents.isFocused() &&
+				details.isMainFrame &&
+				details.requestingUrl === MARKDOWN_DOCUMENT_URL &&
+				contents.mainFrame.url === MARKDOWN_DOCUMENT_URL,
+		);
+	}
+	session.setPermissionCheckHandler(
+		(contents, permission, origin, details) =>
+			origin === MARKDOWN_DOCUMENT_ORIGIN && canCopy(contents, permission, details),
+	);
+	session.setPermissionRequestHandler((contents, permission, callback, details) =>
+		callback(canCopy(contents, permission, details)),
+	);
 	session.setDevicePermissionHandler(() => false);
 	session.setDisplayMediaRequestHandler((_request, callback) => callback({}));
 	session.on("will-download", (event) => event.preventDefault());

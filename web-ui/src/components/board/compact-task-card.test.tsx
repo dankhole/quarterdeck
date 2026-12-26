@@ -171,7 +171,7 @@ describe("CompactTaskCard", () => {
 		const [first, second] = button.children;
 		expect(button.getAttribute("aria-current")).toBe("true");
 		expect(shell.classList.contains("pt-2.5")).toBe(false);
-		expect(shell.classList.contains("px-3")).toBe(true);
+		expect(shell.querySelector(".kb-compact-task-trigger > [data-card-details]")).not.toBeNull();
 		expect(shell.getAttribute("data-sidebar-signal-count")).toBe("1");
 		expect(shell.getAttribute("data-attention")).toBe("failed");
 		expect(button.type).toBe("button");

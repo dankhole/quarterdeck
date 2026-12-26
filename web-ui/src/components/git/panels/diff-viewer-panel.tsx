@@ -367,22 +367,22 @@ function InlineDiffViewerPanel({
 					className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 pb-4"
 				>
 					{groupedByPath.length === 0 ? (
-						<p className="py-8 text-center text-xs text-text-secondary">No changes to display.</p>
+						<p className="py-8 text-center text-xs text-readable-gray">No changes to display.</p>
 					) : null}
 					{!readOnlyReview && detachedComments.length > 0 ? (
 						<section aria-label="Unanchored review drafts" className="my-3 rounded-md border border-border p-3">
 							<h3
-								className="kb-meta-text mb-2 text-xs font-medium"
+								className="kb-meta-text mb-2 text-xs font-ui"
 								title="Comments whose original lines no longer match"
 							>
 								Comments on changed lines
 							</h3>
 							{detachedComments.map(({ key, comment, reason }) => (
 								<div key={key} className="mb-3">
-									<p className="text-xs text-text-secondary">
+									<p className="text-xs text-readable-gray">
 										{reason} · {comment.filePath}:{comment.lineNumber} ({comment.variant})
 									</p>
-									<pre className="mt-1 whitespace-pre-wrap break-words text-xs text-text-secondary">
+									<pre className="mt-1 whitespace-pre-wrap break-words text-xs text-readable-gray">
 										{comment.lineText}
 									</pre>
 									<InlineComment
@@ -603,7 +603,7 @@ function InlineDiffViewerPanel({
 					aria-label="Review comments"
 					className="@container/review-footer flex flex-wrap items-center gap-2.5 border-t border-border bg-chrome px-3.5 py-2"
 				>
-					<span className="mr-auto text-[13px] text-text-secondary">
+					<span className="mr-auto text-[13px] text-readable-gray">
 						{nonEmptyCount} {nonEmptyCount === 1 ? "comment" : "comments"} across {fileCount}{" "}
 						{fileCount === 1 ? "file" : "files"}
 					</span>
@@ -640,7 +640,7 @@ function InlineDiffViewerPanel({
 					<p
 						className={cn(
 							"w-full text-xs",
-							exceedsPayloadLimit ? "text-readable-status-red" : "text-text-secondary",
+							exceedsPayloadLimit ? "text-readable-status-red" : "text-readable-gray",
 						)}
 						role={exceedsPayloadLimit ? "alert" : undefined}
 					>

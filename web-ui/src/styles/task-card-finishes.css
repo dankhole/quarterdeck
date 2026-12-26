@@ -31,44 +31,8 @@
 	}
 }
 
-.kb-compact-task-body:has(.kb-task-card-status-stack) {
-	position: relative;
-	--task-card-status-end: 0.75rem;
-	--task-card-status-space: 1.25rem;
-	padding-inline-end: calc(var(--task-card-status-end) + var(--task-card-status-space));
-
-	/* The status belongs to the full compact frame, not the height of the
-	   title, optional link row, or action rail. */
-	.kb-task-card-status-stack {
-		inset-block: 50% auto;
-		transform: translateY(-50%);
-	}
-
-	.kb-compact-task-footer {
-		/* Position the status stack against the card, not the bottom-line controls. */
-		position: static;
-	}
-
-	.kb-compact-task-inline-controls > .kb-board-card-action-reveal {
-		position: relative;
-	}
-}
-
-/* The linked body is 20px shorter; keep its glyph center on the outer
-   76px card while the PR/Jira row scrolls beneath it. */
-.kb-compact-task-body[data-task-card-links-follow] .kb-task-card-status-stack {
-	inset-block-start: calc(50% + 10px);
-}
-
-/* One theme-aware wash for all three finishes. Missing tint honors the two tint
-   preferences and produces a neutral card rather than a status-derived color. */
 [data-task-card-style]:not([data-task-card-style="standard"]) {
-	--task-card-wash: var(--task-card-tint, var(--task-card-base));
 	--task-card-fill: var(--task-card-base);
-	--task-card-face: linear-gradient(112deg,
-		color-mix(in srgb, var(--task-card-wash) var(--task-card-wash-start, 19%), var(--task-card-rise, var(--task-card-fill))),
-		color-mix(in srgb, var(--task-card-wash) var(--task-card-wash-end, 7%), var(--task-card-fill)) 67%,
-		var(--task-card-fill));
 	--task-card-edge: color-mix(in srgb, var(--task-card-wash) 28%, var(--color-border));
 	background: var(--task-card-shell-fill, var(--task-card-face));
 	border-color: var(--task-card-shell-border, var(--task-card-edge));
@@ -85,9 +49,8 @@
 		border-color: var(--task-card-shell-border, var(--task-card-edge));
 	}
 
-
 	.kb-card-meta {
-		color: color-mix(in srgb, var(--color-text-secondary) 76%, var(--color-text-primary));
+		color: var(--color-card-details);
 	}
 }
 
@@ -122,38 +85,6 @@
 		margin-inline: -0.75rem;
 		margin-block-end: -0.625rem;
 		padding: 0.25rem 0.75rem 0.625rem;
-	}
-}
-
-/* Compact metadata and actions can be siblings in a subgrid. Shade behind
-   both without making the hover rail or the optional second title line taller. */
-:is([data-task-card-style="cast"].kb-compact-task-body, [data-task-card-style="cast"] .kb-compact-task-body)[data-task-card-meta] {
-	--task-card-footer-height: 1.75rem;
-	isolation: isolate;
-
-	&[data-task-card-links-follow] { --task-card-footer-height: 1.25rem; }
-
-	&:has([data-task-card-indicator="uncommitted"]) {
-		/* Land FileDiff below a one-line divider. Fade that rule before the stack
-		   so a wrapped title cannot put a bright line through the lower glyph. */
-		--task-card-footer-rule: linear-gradient(90deg,
-			var(--task-card-footer-line) calc(100% - var(--task-card-status-end) - 1.5rem), transparent calc(100% - var(--task-card-status-end) - 1.125rem));
-
-		.kb-task-card-status-stack { gap: 5px; }
-	}
-
-	&::after {
-		content: "";
-		position: absolute;
-		z-index: -1;
-		inset: auto 0 0;
-		block-size: var(--task-card-footer-height);
-		border-end-start-radius: 6px;
-		border-end-end-radius: 6px;
-		background:
-			var(--task-card-footer-rule, linear-gradient(var(--task-card-footer-line), var(--task-card-footer-line))) top / 100% 1px no-repeat,
-			var(--task-card-footer-fill);
-		pointer-events: none;
 	}
 }
 
@@ -194,24 +125,6 @@
 		pointer-events: none;
 	}
 
-	&.kb-board-card-shell-rich:has(.kb-task-card-status-stack),
-	& .kb-compact-task-body:has(.kb-task-card-status-stack),
-	&.kb-compact-task-body:has(.kb-task-card-status-stack) {
-		--task-card-status-end: calc((var(--task-card-dock-width) - 1rem) / 2);
-		padding-inline-end: calc(var(--task-card-dock-width) + 0.375rem);
-	}
-
-	&:has(.kb-task-card-status-stack) .kb-compact-task-links {
-		padding-inline-end: calc(var(--task-card-dock-width) + 0.375rem);
-	}
-
-	/* A single glyph and a status/FileDiff pair share the same horizontal
-	   center. Six pixels of clear space separate glyphs in the Dock. */
-	.kb-compact-task-body .kb-task-card-status-stack,
-	&.kb-compact-task-body .kb-task-card-status-stack {
-		gap: 6px;
-		--task-card-status-end: calc((var(--task-card-dock-width) - 1rem) / 2);
-	}
 }
 
 @media (forced-colors: active) {
@@ -271,7 +184,7 @@
 	}
 
 	/* Wash and Cast keep their own face; the footer remains plain until activated. */
-	& > .kb-board-card-footer :is(.kb-card-meta, .kb-meta-text) {
+	& > .kb-board-card-footer :is(.kb-card-meta, .kb-meta-text, .kb-board-card-meta .text-card-icon) {
 		color: var(--color-card-details);
 	}
 

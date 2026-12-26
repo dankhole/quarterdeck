@@ -8,61 +8,26 @@ import {
 	runtimeIntegrationCredentialSetRequestSchema,
 	runtimeProjectIntegrationSettingsSchema,
 } from "@runtime-contract";
-import { Check, ChevronDown } from "lucide-react";
-import { type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
+import { Check } from "lucide-react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
-import {
-	DIALOG_FIELD_LABEL_CLASS,
-	DIALOG_INPUT_CLASS,
-	DIALOG_SELECT_TRIGGER_CLASS,
-} from "@/components/ui/dialog-form-styles";
+import { FloatingInput, FloatingSelect } from "@/components/ui/floating-field";
 import {
 	type UseProjectIntegrationSettingsResult,
 	useProjectIntegrationSettings,
 } from "@/hooks/integrations/use-project-integration-settings";
 import { integrationOutcomeLabels } from "@/utils/integration-status-presentation";
 
-const HOST_SELECT = cn(DIALOG_SELECT_TRIGGER_CLASS, "kb-meta-text appearance-none truncate pr-7");
-const HOST_FIELDS = "grid grid-cols-1 gap-2.5 min-[1000px]:grid-cols-2";
+const HOST_FIELDS = "grid grid-cols-1 items-start gap-2.5 min-[1000px]:grid-cols-2";
 const HOST_FIELDSET = "m-0 min-w-0 border-0 p-0 pt-2";
-const HOST_LEGEND = "p-0 text-[13.5px] font-semibold text-text-primary";
+const HOST_LEGEND = "p-0 text-[13.5px] font-ui text-text-primary";
 const credentialLabels = {
 	saved: "Saved",
 	missing: "Missing",
 	cli_fallback: "Using gh login",
 	unavailable: "Credential store unavailable",
 } satisfies Record<RuntimeIntegrationCredentialState, string>;
-
-function Field({
-	label,
-	htmlFor,
-	children,
-	select,
-}: {
-	label: string;
-	htmlFor: string;
-	children: ReactNode;
-	select?: boolean;
-}) {
-	return (
-		<div className="min-w-0 space-y-[5px]">
-			<label htmlFor={htmlFor} className={DIALOG_FIELD_LABEL_CLASS}>
-				{label}
-			</label>
-			<div className="relative">
-				{children}
-				{select ? (
-					<ChevronDown
-						aria-hidden
-						size={12}
-						className="pointer-events-none absolute top-2.5 right-2.5 text-text-secondary"
-					/>
-				) : null}
-			</div>
-		</div>
-	);
-}
 
 function Credentials({
 	target,
@@ -127,17 +92,14 @@ function Credentials({
 
 	const connected = !waitingForSave && test?.outcome === "ok";
 	return (
-		<div className="mt-3 space-y-1.5 border-t border-border pt-2.5">
+		<div className="mt-3 space-y-2.5 border-t border-border pt-2.5">
 			<div className="flex flex-wrap items-baseline gap-x-2.5 text-[13px]">
-				<label htmlFor={id} className="font-medium text-text-primary">
-					{target === "jira" ? "Jira token" : "Repository token"}
-				</label>
 				<span
 					id={`${id}-state`}
 					role="status"
 					className={cn(
-						"inline-flex min-w-0 items-center gap-1 wrap-anywhere font-mono text-xs",
-						connected ? "text-status-green" : "text-text-secondary",
+						"inline-flex min-w-0 items-center gap-1 wrap-anywhere font-ui text-xs",
+						connected ? "text-status-green" : "text-readable-gray",
 					)}
 				>
 					{connected ? <Check aria-hidden size={12} className="shrink-0" /> : null}
@@ -148,7 +110,9 @@ function Credentials({
 				</span>
 			</div>
 			<div className="flex flex-wrap items-center gap-2">
-				<input
+				<FloatingInput
+					compact
+					label={target === "jira" ? "Jira token" : "Repository token"}
 					id={id}
 					ref={tokenInput}
 					type="password"
@@ -157,7 +121,7 @@ function Credentials({
 					maxLength={4096}
 					disabled={credentialActionsDisabled}
 					aria-describedby={`${id}-state ${id}-storage`}
-					className={cn(DIALOG_INPUT_CLASS, "max-w-[240px] flex-1 basis-36")}
+					wrapperClassName="max-w-[240px] flex-1 basis-40"
 				/>
 				<Button size="dialog" disabled={credentialActionsDisabled} onClick={() => void save()}>
 					Save token
@@ -176,7 +140,7 @@ function Credentials({
 					{testing ? "Testing connection…" : "Test connection"}
 				</Button>
 			</div>
-			<p id={`${id}-storage`} className="m-0 text-xs leading-[18px] text-text-secondary">
+			<p id={`${id}-storage`} className="m-0 text-xs leading-[18px] text-readable-gray">
 				Stored in your system keychain. Other programs running as you can read it; use a read-only token.
 			</p>
 			{(error || operationError) && (
@@ -266,7 +230,7 @@ export function IntegrationSettingsSection({
 				<Button onClick={api.reload}>Retry loading integrations</Button>
 			</div>
 		) : (
-			<p role="status" className="m-0 text-sm text-text-secondary">
+			<p role="status" className="m-0 text-sm text-readable-gray">
 				Loading integrations…
 			</p>
 		);
@@ -336,37 +300,38 @@ export function IntegrationSettingsSection({
 			<fieldset disabled={inactive} className={HOST_FIELDSET}>
 				<legend className={HOST_LEGEND}>Pull requests and checks</legend>
 				<div className={HOST_FIELDS}>
-					<Field label="Repository host" htmlFor={`${id}-repo-host`} select>
-						<select
-							id={`${id}-repo-host`}
-							value={repoHost?.kind ?? "none"}
-							className={HOST_SELECT}
-							onChange={(event) => {
-								const kind = event.target.value as RuntimeRepoHostKind | "none";
-								update({
-									repoHost:
-										kind === "none"
-											? null
-											: {
-													kind,
-													baseUrl:
-														repoHost?.kind === kind
-															? repoHost.baseUrl
-															: kind === "github"
-																? "https://github.com"
-																: "",
-												},
-								});
-							}}
-						>
-							<option value="none">Not configured</option>
-							<option value="github">GitHub or GitHub Enterprise</option>
-							<option value="bitbucket_server">Bitbucket Server or Data Center</option>
-						</select>
-					</Field>
+					<FloatingSelect
+						label="Repository host"
+						wrapperClassName="min-w-0"
+						id={`${id}-repo-host`}
+						value={repoHost?.kind ?? "none"}
+						onChange={(event) => {
+							const kind = event.target.value as RuntimeRepoHostKind | "none";
+							update({
+								repoHost:
+									kind === "none"
+										? null
+										: {
+												kind,
+												baseUrl:
+													repoHost?.kind === kind
+														? repoHost.baseUrl
+														: kind === "github"
+															? "https://github.com"
+															: "",
+											},
+							});
+						}}
+					>
+						<option value="none">Not configured</option>
+						<option value="github">GitHub or GitHub Enterprise</option>
+						<option value="bitbucket_server">Bitbucket Server or Data Center</option>
+					</FloatingSelect>
 					{repoHost && (
-						<Field label="Repository base URL" htmlFor={`${id}-repo-url`}>
-							<input
+						<div className="min-w-0 space-y-1">
+							<FloatingInput
+								compact
+								label="Repository base URL"
 								id={`${id}-repo-url`}
 								type="url"
 								required
@@ -374,7 +339,6 @@ export function IntegrationSettingsSection({
 								value={repoHost.baseUrl}
 								aria-invalid={!!fieldErrors["repo-url"]}
 								aria-describedby={fieldErrors["repo-url"] ? `${id}-repo-url-error` : undefined}
-								className={DIALOG_INPUT_CLASS}
 								onChange={(event) => update({ repoHost: { ...repoHost, baseUrl: event.target.value } })}
 							/>
 							{fieldErrors["repo-url"] && (
@@ -382,7 +346,7 @@ export function IntegrationSettingsSection({
 									{fieldErrors["repo-url"]}
 								</p>
 							)}
-						</Field>
+						</div>
 					)}
 				</div>
 				{repoHost && (
@@ -402,30 +366,31 @@ export function IntegrationSettingsSection({
 			<fieldset disabled={inactive} className={HOST_FIELDSET}>
 				<legend className={HOST_LEGEND}>Jira issues</legend>
 				<div className={HOST_FIELDS}>
-					<Field label="Jira authentication" htmlFor={`${id}-jira-auth`} select>
-						<select
-							id={`${id}-jira-auth`}
-							value={jira?.authMode ?? "none"}
-							className={HOST_SELECT}
-							onChange={(event) => {
-								const authMode = event.target.value as RuntimeJiraAuthMode | "none";
-								update({
-									jira:
-										authMode === "none"
-											? null
-											: { authMode, baseUrl: jira?.baseUrl ?? "", username: jira?.username ?? null },
-								});
-							}}
-						>
-							<option value="none">Not configured</option>
-							<option value="bearer">Jira Server/Data Center (personal access token)</option>
-							<option value="basic">Jira Cloud (email + API token)</option>
-						</select>
-					</Field>
+					<FloatingSelect
+						label="Jira authentication"
+						wrapperClassName="min-w-0"
+						id={`${id}-jira-auth`}
+						value={jira?.authMode ?? "none"}
+						onChange={(event) => {
+							const authMode = event.target.value as RuntimeJiraAuthMode | "none";
+							update({
+								jira:
+									authMode === "none"
+										? null
+										: { authMode, baseUrl: jira?.baseUrl ?? "", username: jira?.username ?? null },
+							});
+						}}
+					>
+						<option value="none">Not configured</option>
+						<option value="bearer">Jira Server/Data Center (personal access token)</option>
+						<option value="basic">Jira Cloud (email + API token)</option>
+					</FloatingSelect>
 					{jira && (
 						<>
-							<Field label="Jira base URL" htmlFor={`${id}-jira-url`}>
-								<input
+							<div className="min-w-0 space-y-1">
+								<FloatingInput
+									compact
+									label="Jira base URL"
 									id={`${id}-jira-url`}
 									type="url"
 									required
@@ -433,7 +398,6 @@ export function IntegrationSettingsSection({
 									value={jira.baseUrl}
 									aria-invalid={!!fieldErrors["jira-url"]}
 									aria-describedby={fieldErrors["jira-url"] ? `${id}-jira-url-error` : undefined}
-									className={DIALOG_INPUT_CLASS}
 									onChange={(event) => update({ jira: { ...jira, baseUrl: event.target.value } })}
 								/>
 								{fieldErrors["jira-url"] && (
@@ -441,10 +405,12 @@ export function IntegrationSettingsSection({
 										{fieldErrors["jira-url"]}
 									</p>
 								)}
-							</Field>
+							</div>
 							{jira.authMode === "basic" && (
-								<Field label="Jira username or email" htmlFor={`${id}-jira-username`}>
-									<input
+								<div className="min-w-0 space-y-1">
+									<FloatingInput
+										compact
+										label="Jira username or email"
 										id={`${id}-jira-username`}
 										type="text"
 										required
@@ -452,7 +418,6 @@ export function IntegrationSettingsSection({
 										value={jira.username ?? ""}
 										aria-invalid={!!fieldErrors["jira-username"]}
 										aria-describedby={fieldErrors["jira-username"] ? `${id}-jira-username-error` : undefined}
-										className={DIALOG_INPUT_CLASS}
 										onChange={(event) => update({ jira: { ...jira, username: event.target.value } })}
 									/>
 									{fieldErrors["jira-username"] && (
@@ -460,7 +425,7 @@ export function IntegrationSettingsSection({
 											{fieldErrors["jira-username"]}
 										</p>
 									)}
-								</Field>
+								</div>
 							)}
 						</>
 					)}
@@ -486,7 +451,7 @@ export function IntegrationSettingsSection({
 						</p>
 					) : (
 						announcement && (
-							<p role="status" className="m-0 text-sm text-text-secondary">
+							<p role="status" className="m-0 text-sm text-readable-gray">
 								{announcement}
 							</p>
 						)

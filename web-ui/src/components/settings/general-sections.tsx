@@ -1,5 +1,6 @@
 // Settings sections: diagnostics, editor, branches, and troubleshooting.
 import { Button } from "@/components/ui/button";
+import { FloatingSelect } from "@/components/ui/floating-field";
 import { SettingsSwitch } from "@/components/ui/settings-controls";
 import {
 	FILE_EDITOR_AUTOSAVE_MODES,
@@ -46,7 +47,7 @@ export function EditorSection({ fields, setField, disabled }: SettingsSectionPro
 			aria-labelledby="settings-editor-heading"
 			className="settings-section-break mt-6 space-y-4 border-t border-border pt-6"
 		>
-			<h3 id="settings-editor-heading" className="m-0 kb-meta-text text-[13px] font-semibold">
+			<h3 id="settings-editor-heading" className="m-0 kb-meta-text text-[13px] font-ui">
 				Editor
 			</h3>
 			<SettingsSwitch
@@ -58,12 +59,6 @@ export function EditorSection({ fields, setField, disabled }: SettingsSectionPro
 			/>
 			<div className="settings-control-row flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border py-3">
 				<div className="min-w-0 flex-1 basis-40">
-					<label
-						htmlFor="runtime-settings-file-editor-autosave"
-						className="block text-[13.5px] leading-5 text-text-primary"
-					>
-						File editor autosave
-					</label>
 					<p
 						id="runtime-settings-file-editor-autosave-help"
 						className="m-0 text-xs leading-[18px] text-text-secondary"
@@ -71,7 +66,9 @@ export function EditorSection({ fields, setField, disabled }: SettingsSectionPro
 						Controls saves made by the in-app Files editor. Manual save remains available in every mode.
 					</p>
 				</div>
-				<select
+				<FloatingSelect
+					label="File editor autosave"
+					wrapperClassName="min-w-0 w-60 max-w-full"
 					id="runtime-settings-file-editor-autosave"
 					name="fileEditorAutosaveMode"
 					aria-describedby="runtime-settings-file-editor-autosave-help"
@@ -80,14 +77,13 @@ export function EditorSection({ fields, setField, disabled }: SettingsSectionPro
 						setField("fileEditorAutosaveMode", normalizeFileEditorAutosaveMode(event.currentTarget.value));
 					}}
 					disabled={disabled}
-					className="h-7 max-w-full rounded-md border border-border-bright bg-surface-2 px-2 text-[13px] text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus disabled:opacity-40"
 				>
 					{FILE_EDITOR_AUTOSAVE_MODES.map((mode) => (
 						<option key={mode} value={mode}>
 							{FILE_EDITOR_AUTOSAVE_LABELS[mode]}
 						</option>
 					))}
-				</select>
+				</FloatingSelect>
 			</div>
 		</section>
 	);
@@ -96,7 +92,7 @@ export function EditorSection({ fields, setField, disabled }: SettingsSectionPro
 export function BranchesSection({ fields, setField, disabled }: SettingsSectionProps): React.ReactElement {
 	return (
 		<section aria-labelledby="settings-branches-heading" className="space-y-4">
-			<h3 id="settings-branches-heading" className="m-0 kb-meta-text text-[13px] font-semibold">
+			<h3 id="settings-branches-heading" className="m-0 kb-meta-text text-[13px] font-ui">
 				Branch pickers
 			</h3>
 			<SettingsSwitch
@@ -113,7 +109,7 @@ export function BranchesSection({ fields, setField, disabled }: SettingsSectionP
 export function TroubleshootingSection({ onResetLayout }: { onResetLayout: () => void }): React.ReactElement {
 	return (
 		<section aria-labelledby="settings-troubleshooting-heading" className="space-y-4">
-			<h3 id="settings-troubleshooting-heading" className="m-0 kb-meta-text text-[13px] font-semibold">
+			<h3 id="settings-troubleshooting-heading" className="m-0 kb-meta-text text-[13px] font-ui">
 				Layout recovery
 			</h3>
 			<div>

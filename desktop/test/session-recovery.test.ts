@@ -75,6 +75,12 @@ describe("explicit desktop prior-session recovery", () => {
 		);
 		expect(labDialog).not.toHaveBeenCalled();
 	});
+	it("can render the startup font before the runtime serves assets", async () => {
+		const response = startupSurface("starting");
+		expect(response.headers.get("content-security-policy")).toContain("font-src 'self' data:");
+		expect(await response.text()).toContain("data:font/woff2;base64,d09GMg");
+	});
+
 	it("offers recovery only for an unconfirmed-custody startup failure", async () => {
 		const surface = await startupSurface("startup_failed", "recovery_custody_unconfirmed").text();
 		expect(surface).toContain('href="app://quarterdeck/__desktop/recover">Recover sessions…');

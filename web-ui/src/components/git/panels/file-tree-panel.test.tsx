@@ -79,7 +79,7 @@ describe("FileTreePanel folder expansion", () => {
 		expect(selected.classList.contains("h-[26px]")).toBe(true);
 		expect(selected.classList.contains("text-[12.5px]")).toBe(true);
 		expect(selected.classList.contains("gap-x-1.5")).toBe(true);
-		expect(selected.querySelector(".text-readable-status-orange")?.classList.contains("font-semibold")).toBe(true);
+		expect(selected.querySelector(".text-readable-status-orange")?.classList.contains("font-ui")).toBe(true);
 		expect(unselected.classList.contains("kb-selection-marker")).toBe(false);
 		expect(selected.style.getPropertyValue("--nav-row-indent")).toBe("28px");
 		const moduleUrl = import.meta.url;

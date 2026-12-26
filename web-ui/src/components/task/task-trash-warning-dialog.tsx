@@ -55,7 +55,7 @@ export function TaskTrashWarningDialog({
 						worktree and its changes are kept, so you can restore the task later.
 					</AlertDialogDescription>
 					{warning.worktreeInfo?.path ? (
-						<pre className="overflow-auto rounded-md bg-surface-0 p-3 font-mono text-xs text-text-secondary whitespace-pre-wrap">
+						<pre className="overflow-auto rounded-md bg-surface-0 p-3 font-mono text-xs text-readable-gray whitespace-pre-wrap">
 							{formatPathForDisplay(warning.worktreeInfo.path)}
 						</pre>
 					) : null}

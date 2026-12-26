@@ -138,7 +138,7 @@ export function TaskDetailTerminalSurface({
 									<Button
 										variant="primary"
 										size="sm"
-										className="h-auto min-h-7 bg-readable-action px-2.5 py-0.5 text-[13px] font-medium hover:bg-readable-action-hover"
+										className="h-auto min-h-7 bg-readable-action px-2.5 py-0.5 text-[13px] font-ui hover:bg-readable-action-hover"
 										onClick={() => {
 											// Focus the retained viewer on the click, not on later summary updates.
 											if (currentProjectId && currentSummary?.sessionInstanceId) {
@@ -225,24 +225,24 @@ function StoppedChatStatus({ agentId }: { agentId: BoardCard["agentId"] | null }
 	const { runtimeProjectConfig: config } = useProjectRuntimeContext();
 	const agent = config?.agents.find((entry) => entry.id === (agentId ?? config.selectedAgentId));
 	if (agent?.id !== "pi" || agent.status !== "upgrade_required") {
-		return <p className="font-mono text-xs/[1.5] text-text-secondary">Chat is not running</p>;
+		return <p className="font-mono text-xs/[1.5] text-readable-gray">Chat is not running</p>;
 	}
 
 	// This is guidance, not launch authority: Resume must still recheck a changed installation.
 	const command = getRuntimeAgentCatalogEntry("pi")?.installCommand;
 	return (
 		<div role="status" className="min-w-0 basis-full select-text wrap-anywhere text-[13px]/[1.5]">
-			<p className="font-medium text-text-primary">
+			<p className="font-ui text-text-primary">
 				{agent.detectedVersion
 					? `This Quarterdeck release doesn’t support Pi ${agent.detectedVersion}.`
 					: "Quarterdeck couldn’t verify the installed Pi version."}
 			</p>
-			<p className="text-text-secondary">
+			<p className="text-readable-gray">
 				Check for a Quarterdeck update or switch to Pi {RECOMMENDED_PI_VERSION}, then try again.
 			</p>
 			{command ? (
 				<div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-					<span className="text-text-secondary">For npm installs:</span>
+					<span className="text-muted-label">For npm installs:</span>
 					<code className="min-w-0 text-xs text-text-primary">{command}</code>
 					<Button
 						variant="ghost"
@@ -261,7 +261,7 @@ function StoppedChatStatus({ agentId }: { agentId: BoardCard["agentId"] | null }
 
 function LaunchProgress({ label }: { label: string }): React.ReactElement {
 	return (
-		<div role="status" className="flex items-center gap-2 font-mono text-[11.5px]/[1.5] text-text-secondary">
+		<div role="status" className="flex items-center gap-2 font-mono text-[11.5px]/[1.5] text-readable-gray">
 			<Spinner size={14} />
 			{label}
 		</div>
@@ -290,12 +290,12 @@ function SavedTaskPrompt({
 				<LaunchProgress label={pendingLabel} />
 			) : (
 				<p className="wrap-anywhere text-sm/[1.5]">
-					<span className="font-mono text-[11.5px]/[1.5] text-text-secondary">
+					<span className="font-mono text-[11.5px]/[1.5] text-readable-gray">
 						{taskStatusLabel("not_started")} · {metadata}
 					</span>
 				</p>
 			)}
-			<h2 className="mt-1 wrap-anywhere text-xl/[1.3] font-semibold text-text-primary">
+			<h2 className="mt-1 wrap-anywhere text-xl/[1.3] font-emphasis text-text-primary">
 				{card.title?.trim() || "Untitled task"}
 			</h2>
 			<div className="kb-markdown-rendered mt-3.5 min-w-0 wrap-anywhere leading-[1.65]! [&>p:has(+ul,+ol)]:mb-1.5! [&>:last-child]:mb-0! [&_li]:mb-0! [&_ol]:pl-5! [&_ul]:pl-5!">
@@ -306,7 +306,7 @@ function SavedTaskPrompt({
 					{onStart ? (
 						<Button
 							variant="primary"
-							className="h-7 gap-1.5 bg-readable-action px-2.5 font-medium hover:bg-readable-action-hover"
+							className="h-7 gap-1.5 bg-readable-action px-2.5 font-ui hover:bg-readable-action-hover"
 							onClick={onStart}
 							icon={<Play size={14} />}
 						>

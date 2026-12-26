@@ -169,9 +169,14 @@ function mockPullRequestProfile() {
 	});
 }
 
-async function selectOption(label: string, value: string) {
-	const select = container.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`);
+function getSelect(label: string) {
+	const select = [...container.querySelectorAll("select")].find((field) => field.labels[0]?.textContent === label);
 	if (!select) throw new Error(`No select named ${label}`);
+	return select;
+}
+
+async function selectOption(label: string, value: string) {
+	const select = getSelect(label);
 	await act(async () => {
 		select.value = value;
 		select.dispatchEvent(new Event("change", { bubbles: true }));
@@ -268,9 +273,9 @@ describe("Work item controls", () => {
 		const target = { profileId: secondary.id, itemId: pausedItem.item.id };
 		await renderWork(target, { ...state, profiles: [...state.profiles, secondary] }, onOpenSettings);
 
-		expect(container.querySelector('select[aria-label="Work profile"] option:checked')?.textContent).toBe(
-			secondary.name,
-		);
+		const profile = getSelect("Work profile");
+		expect(profile.labels[0]?.classList.contains("kb-floating-label")).toBe(true);
+		expect(profile.querySelector("option:checked")?.textContent).toBe(secondary.name);
 		const header = container.querySelector("header")!;
 		const headingGroup = header.querySelector("h1")!.parentElement!;
 		const notice = header.querySelector('[role="status"]')!;
@@ -279,7 +284,7 @@ describe("Work item controls", () => {
 		expect(notice.className).toContain("basis-full");
 		expect(notice.className).toContain("@min-[850px]:flex-1");
 		expect(notice.className).toContain("@min-[850px]:basis-72");
-		expect(notice.textContent).toContain("Profile paused.");
+		expect(notice.querySelector("strong.font-emphasis")?.textContent).toBe("Profile paused.");
 		expect(notice.textContent).toContain("You can still organize items and link tasks.");
 		expect(findButton("Refresh")).toBeUndefined();
 		expect(container.querySelector('[aria-label="AI notes"]')).toBeNull();
@@ -474,9 +479,7 @@ describe("Work queues", () => {
 		await renderWork();
 		await act(async () => findButton("Pull requests")?.click());
 		expect(api.listItems.query).toHaveBeenLastCalledWith(expect.objectContaining({ tab: "pull_requests" }));
-		const options = [
-			...container.querySelectorAll<HTMLOptionElement>('[aria-label="Pull request repository"] option'),
-		];
+		const options = [...getSelect("Pull request repository").options];
 		const secondaryHost = options.find((option) => option.textContent?.includes("git-b.example.com"));
 		const tools = options.find((option) => option.textContent === "EX/tools");
 		expect(options).toHaveLength(4);
@@ -701,7 +704,7 @@ describe("Work queues", () => {
 		);
 		expect(needsYouRow?.textContent).toContain(examplePrFacet.exclusionReason);
 		const header = container.querySelector('[aria-label="Work item detail"] header');
-		expect(header?.querySelector("p.font-semibold")?.textContent).toBe(reason);
+		expect(header?.querySelector("p.font-ui")?.textContent).toBe(reason);
 		await act(async () => findButton("Pull requests")?.click());
 		await selectOption("Pull request queue", "excluded");
 		expect(currentRow()?.querySelector(".line-clamp-2")).toBeNull();
@@ -1242,9 +1245,7 @@ describe("Work queues", () => {
 		expect(api.markSeen.mutate).toHaveBeenCalledOnce();
 		api.getItem.query.mockResolvedValue(secondary);
 		await renderWork(undefined, { ...state, profiles, activeProfileId: secondaryProfile.id });
-		expect(container.querySelector<HTMLSelectElement>('select[aria-label="Work profile"]')?.value).toBe(
-			secondaryProfile.id,
-		);
+		expect(getSelect("Work profile").value).toBe(secondaryProfile.id);
 		expect(container.querySelector('[aria-label="Work item detail"] h2')?.textContent).toBe("Contact bob");
 		expect(api.markSeen.mutate).toHaveBeenCalledOnce();
 		await act(async () => findButton(/Contact bob/)?.click());
@@ -1274,9 +1275,7 @@ describe("Work queues", () => {
 					],
 				},
 			);
-			expect(container.querySelector<HTMLSelectElement>('select[aria-label="Work profile"]')?.value).toBe(
-				"secondary",
-			);
+			expect(getSelect("Work profile").value).toBe("secondary");
 			expect(container.querySelector('[aria-label="Work item detail"] h2')?.textContent).toBe("Contact bob");
 			expect(api.getItem.query).toHaveBeenCalledExactlyOnceWith({ itemId: "acme-2" });
 			expect(api.markSeen.mutate).not.toHaveBeenCalled();
@@ -1433,6 +1432,22 @@ describe("Work queues", () => {
 		await act(async () => button?.click());
 		expect(approve).not.toHaveBeenCalled();
 	});
+	it("locks the proposal while saving and unlocks it on failure", async () => {
+		let failSave!: (error: Error) => void;
+		api.updateAction.mutate.mockReturnValueOnce(
+			new Promise((_, reject) => {
+				failSave = reject;
+			}),
+		);
+		await renderWork();
+		await act(async () => findButton("Edit")?.click());
+		const field = document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea');
+		await act(async () => findButton("Save proposal", document)?.click());
+		expect(field?.disabled).toBe(true);
+		await act(async () => failSave(new Error("Save failed")));
+		expect(field?.disabled).toBe(false);
+	});
+
 	it("refreshes an edit conflict without discarding the typed draft", async () => {
 		api.updateAction.mutate.mockRejectedValue(
 			Object.assign(new TRPCClientError("Changed elsewhere"), { data: { code: "CONFLICT" } }),

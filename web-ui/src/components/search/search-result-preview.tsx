@@ -66,7 +66,7 @@ export function SearchResultPreview({
 					{path ?? "Preview"}
 					{line ? `:${line}` : ""}
 				</span>
-				<span className="shrink-0 rounded-sm border border-search-border px-1.5 py-px text-[11.5px] font-medium leading-4">
+				<span className="shrink-0 rounded-sm border border-search-border px-1.5 py-px text-[11.5px] font-ui leading-4">
 					Read-only
 				</span>
 			</div>

@@ -53,11 +53,11 @@ export function WorkItemSourceLink({ item }: { item: WorkItem }) {
 export function WorkSourceText({ item, showHeadings = false }: { item: WorkItem; showHeadings?: boolean }) {
 	return (
 		<>
-			{showHeadings && item.body && <h3 className="font-semibold">Description</h3>}
+			{showHeadings && item.body && <h3 className="font-ui">Description</h3>}
 			{item.body &&
 				(item.source === "jenkins" ? (
 					<details className="min-w-0 space-y-2">
-						<summary className="cursor-pointer font-medium">Console tail</summary>
+						<summary className="cursor-pointer font-ui">Console tail</summary>
 						<div
 							role="region"
 							className="max-h-80 overflow-auto rounded-md border border-border bg-editor p-3 focus-visible:outline-2 focus-visible:outline-border-focus"
@@ -72,10 +72,10 @@ export function WorkSourceText({ item, showHeadings = false }: { item: WorkItem;
 				) : (
 					<p className={TEXT_CLASS}>{item.body}</p>
 				))}
-			{showHeadings && item.messages.length > 0 && <h3 className="font-semibold">Discussion</h3>}
+			{showHeadings && item.messages.length > 0 && <h3 className="font-ui">Discussion</h3>}
 			{item.messages.map((message) => (
 				<div className="space-y-1 border-l border-border pl-3" key={message.id}>
-					<p className="text-xs text-text-secondary">
+					<p className="text-xs text-readable-gray">
 						{message.fromMe ? "You" : (message.author ?? "Unknown author")} · {formatWorkDateTime(message.at)}
 					</p>
 					<p className={TEXT_CLASS}>{message.text}</p>
@@ -110,30 +110,30 @@ export function WorkItemSource({
 	return (
 		<>
 			<header className="space-y-2">
-				<div className="flex flex-wrap items-center gap-x-3 text-xs text-text-secondary">
+				<div className="flex flex-wrap items-center gap-x-3 text-xs text-readable-gray">
 					<span>
 						{WORK_SOURCE_LABEL[item.source]}
 						{!closedPr && ` · ${STATE_LABEL[item.state]}`}
 					</span>
 					{item.sourceClosed && !closedPr && <span className="text-readable-status-orange">Closed at source</span>}
 				</div>
-				<h2 className="text-xl leading-snug font-semibold wrap-anywhere">{item.title}</h2>
+				<h2 className="text-xl leading-snug font-ui wrap-anywhere">{item.title}</h2>
 				{pr && (
-					<p className="text-xs text-text-secondary wrap-anywhere">
+					<p className="text-xs text-readable-gray wrap-anywhere">
 						{pullRequestReference(pr)} · {pr.authorDisplayName || pr.author || "Unknown author"}
 						{pr.commentedByMe && " · You commented"}
 					</p>
 				)}
 				{showBlocker ? (
-					<p className="font-semibold text-readable-status-orange wrap-anywhere">{item.reason}</p>
+					<p className="font-ui text-readable-status-orange wrap-anywhere">{item.reason}</p>
 				) : (
-					decision && <p className="font-semibold">{decision}</p>
+					decision && <p className="font-ui">{decision}</p>
 				)}
 				{!closedPr && !showBlocker && item.reason !== decision && (
-					<p className="text-text-secondary wrap-anywhere">{item.reason}</p>
+					<p className="text-readable-gray wrap-anywhere">{item.reason}</p>
 				)}
 				{!closedPr && pr?.exclusionReason && pr.exclusionReason !== item.reason && (
-					<p className="text-text-secondary wrap-anywhere">
+					<p className="text-readable-gray wrap-anywhere">
 						{showBlocker && "Excluded from review · "}
 						{pr.exclusionReason}
 					</p>
@@ -145,7 +145,7 @@ export function WorkItemSource({
 					<p className="text-readable-status-orange wrap-anywhere">{item.changeNote}</p>
 				)}
 				{item.hiddenByRuleId && (
-					<p className="text-text-secondary">
+					<p className="text-readable-gray">
 						Hidden by{" "}
 						{profile?.profile.rules.find(({ id }) => id === item.hiddenByRuleId)?.note ??
 							profile?.profile.rules.find(({ id }) => id === item.hiddenByRuleId)?.value ??
@@ -154,10 +154,10 @@ export function WorkItemSource({
 					</p>
 				)}
 				{item.snoozedUntil !== null && item.state === "snoozed" && (
-					<p className="text-text-secondary">Snoozed until {formatWorkDateTime(item.snoozedUntil)}</p>
+					<p className="text-readable-gray">Snoozed until {formatWorkDateTime(item.snoozedUntil)}</p>
 				)}
 				{additionalReasons.length > 0 && (
-					<details className="text-text-secondary">
+					<details className="text-readable-gray">
 						<summary className="cursor-pointer">Why is this here?</summary>
 						<ul className="list-disc pl-5">
 							{additionalReasons.map((reason, index) => (
@@ -176,8 +176,8 @@ export function WorkItemSource({
 			<section aria-label="Source content" className="space-y-3">
 				{pr && !closedPr && pr.blockers.length > 0 && (
 					<div className="space-y-1.5">
-						<h3 className="font-semibold">Blockers and discussion</h3>
-						<ul className="list-disc space-y-1 pl-5 text-text-secondary wrap-anywhere">
+						<h3 className="font-ui">Blockers and discussion</h3>
+						<ul className="list-disc space-y-1 pl-5 text-readable-gray wrap-anywhere">
 							{pr.blockers.map((blocker, index) => (
 								<li key={`${index}:${blocker.kind}`}>{blocker.summary}</li>
 							))}
@@ -185,13 +185,13 @@ export function WorkItemSource({
 					</div>
 				)}
 				{item.facet.source === "jira" && (
-					<p className="text-text-secondary">
+					<p className="text-readable-gray">
 						{item.facet.key} · {item.facet.status}
 						{item.facet.assignee ? ` · ${item.facet.assignee}` : ""}
 					</p>
 				)}
 				{item.facet.source === "waiting" && (
-					<p className="text-text-secondary">
+					<p className="text-readable-gray">
 						{item.facet.askedOf ? `Waiting on ${item.facet.askedOf}. ` : ""}
 						{item.facet.followUpAt !== null ? `Follow up ${formatWorkDateTime(item.facet.followUpAt)}.` : ""}
 					</p>
@@ -200,7 +200,7 @@ export function WorkItemSource({
 				<WorkSourceText item={item} showHeadings={pr !== null} />
 				{children.length > 0 && (
 					<div>
-						<h3 className="font-semibold">Related items</h3>
+						<h3 className="font-ui">Related items</h3>
 						{children.map((child) => (
 							<div key={child.id}>
 								<Button size="sm" variant="ghost" onClick={() => onOpenItem(child.id)}>

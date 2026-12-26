@@ -5,6 +5,7 @@ import { useHotkeys } from "react-hotkeys-hook";
 import { BranchSelectDropdown, type BranchSelectOption } from "@/components/git/branch-select-dropdown";
 import { TaskPromptComposer } from "@/components/task/task-prompt-composer";
 import { Button } from "@/components/ui/button";
+import { useClassicStyle } from "@/theme/classic-style";
 import type { TaskImage } from "@/types";
 import { pasteShortcutLabel } from "@/utils/platform";
 import { useMeasure } from "@/utils/react-use";
@@ -64,6 +65,7 @@ export function TaskInlineEditCard({
 	enabled?: boolean;
 	idPrefix?: string;
 }): ReactElement {
+	const classic = useClassicStyle();
 	const promptId = `${idPrefix}-prompt-input`;
 	const branchSelectId = `${idPrefix}-branch-select`;
 	const actionDisabled = !prompt.trim();
@@ -101,6 +103,7 @@ export function TaskInlineEditCard({
 			<div>
 				<TaskPromptComposer
 					id={promptId}
+					floatingLabel={classic ? undefined : "Instructions"}
 					value={prompt}
 					onValueChange={onPromptChange}
 					images={images}
@@ -114,7 +117,7 @@ export function TaskInlineEditCard({
 					projectId={projectId}
 					showAttachImageButton={false}
 				/>
-				<p className="text-[11px] text-text-tertiary mt-1 mb-0">
+				<p className="text-[11px] text-readable-gray mt-1 mb-0">
 					Use <code className="rounded bg-surface-3 px-1 py-px font-mono text-[11px]">@file</code> to reference
 					files. Drag and drop or{" "}
 					<code className="rounded bg-surface-3 px-1 py-px font-mono text-[11px]">{pasteShortcutLabel}</code> to
@@ -125,7 +128,7 @@ export function TaskInlineEditCard({
 			{onBranchRefChange ? (
 				<div className="mt-3 flex flex-col gap-2">
 					<div>
-						<span className="text-[11px] text-text-secondary block mb-1">Base ref</span>
+						<span className="text-[11px] text-muted-label block mb-1">Base ref</span>
 						<BranchSelectDropdown
 							id={branchSelectId}
 							options={branchOptions}

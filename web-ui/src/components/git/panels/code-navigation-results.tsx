@@ -110,7 +110,7 @@ export function CodeNavigationResults({
 				>
 					<div className="flex min-h-9 items-center gap-2 border-b border-search-border px-3">
 						<ListTree size={14} className="shrink-0 text-readable-status-blue" />
-						<Dialog.Title className="shrink-0 font-medium text-search-text">{title}</Dialog.Title>
+						<Dialog.Title className="shrink-0 font-ui text-search-text">{title}</Dialog.Title>
 						{result.status === "locations" ? (
 							<span className="min-w-0 flex-1 truncate text-search-text-secondary" title={result.sourcePath}>
 								{locations.length}
@@ -269,7 +269,7 @@ export function CodeNavigationResults({
 																index === selectedIndex && "kb-search-result-selected",
 															)}
 														>
-															<span className="shrink-0 font-semibold tabular-nums">
+															<span className="shrink-0 font-ui tabular-nums">
 																{location.range.start.line + 1}:{location.range.start.character + 1}
 															</span>
 														</button>

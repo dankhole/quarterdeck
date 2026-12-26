@@ -44,8 +44,8 @@ function CommitDiffHeader({
 
 	return (
 		<div className="flex shrink-0 flex-col gap-2.5 px-[18px] pt-4 pb-1 @max-[881px]/git-history:px-3 @max-[881px]/git-history:pt-2">
-			<h3 className="wrap-anywhere text-[15px] font-semibold text-text-primary">{commit.message}</h3>
-			<div className="flex flex-wrap items-center gap-x-1.5 font-mono text-[11.5px] text-text-secondary">
+			<h3 className="wrap-anywhere text-[15px] font-ui text-text-primary">{commit.message}</h3>
+			<div className="flex flex-wrap items-center gap-x-1.5 font-mono text-[11.5px] text-readable-gray">
 				<code>{commit.shortHash}</code>
 				<span aria-hidden>·</span>
 				<span>{commit.authorName}</span>
@@ -299,7 +299,7 @@ export function GitHistoryView({
 				style={{ flex: 1, background: "var(--color-surface-0)" }}
 			>
 				<GitBranch size={48} />
-				<h3 className="font-semibold text-text-primary">No project selected</h3>
+				<h3 className="font-ui text-text-primary">No project selected</h3>
 			</div>
 		);
 	}

@@ -325,11 +325,18 @@ describe("BoardCard", () => {
 	});
 
 	it.each(["standard", "wash", "cast", "dock"] as const)(
-		"keeps Activity and linked Tasks cards at 76px through focus and actions (%s)",
+		"keeps Activity and linked Tasks cards at 87px through focus and actions (%s)",
 		async (finish) => {
 			const style = document.createElement("style");
 			const moduleUrl = import.meta.url;
-			style.textContent = readFileSync(new URL("../../styles/board.css", moduleUrl), "utf8");
+			const theme = readFileSync(new URL("../../styles/theme.css", moduleUrl), "utf8");
+			const height = theme.match(/--qd-card-height:\s*([^;]+);/)?.[1];
+			expect(height).toBe("87px");
+			// jsdom leaves custom properties unresolved for logical dimensions.
+			style.textContent = readFileSync(new URL("../../styles/board.css", moduleUrl), "utf8").replaceAll(
+				"var(--qd-card-height)",
+				height!,
+			);
 			document.head.append(style);
 			try {
 				await act(async () => {
@@ -382,7 +389,7 @@ describe("BoardCard", () => {
 				const links = tasks.querySelector<HTMLElement>(".kb-compact-task-links")!;
 				const frame = () =>
 					[activity, tasks].map((element) => getComputedStyle(element).getPropertyValue("block-size"));
-				expect(frame()).toEqual(["76px", "76px"]);
+				expect(frame()).toEqual(["87px", "87px"]);
 				expect(getComputedStyle(links).flexBasis).toBe("20px");
 				expect(taskBody.hasAttribute("data-task-card-links-follow")).toBe(true);
 				expect(taskBody.querySelector(".kb-compact-task-title-row")?.textContent).toBe("Review API changes");
@@ -393,10 +400,10 @@ describe("BoardCard", () => {
 				expect(document.activeElement).toBe(open);
 				expect(activity.querySelector(".kb-meta-text")?.textContent).toContain("International Integrations");
 				expect(getComputedStyle(activity.querySelector(".kb-card-status-on-focus")!).position).toBe("absolute");
-				expect(frame()).toEqual(["76px", "76px"]);
+				expect(frame()).toEqual(["87px", "87px"]);
 				await act(async () => tasks.querySelector<HTMLButtonElement>('[aria-label="Move task to trash"]')?.focus());
 				expect(links.querySelector('[aria-label="Open Jira issue PROJ-5"]')).not.toBeNull();
-				expect(frame()).toEqual(["76px", "76px"]);
+				expect(frame()).toEqual(["87px", "87px"]);
 			} finally {
 				style.remove();
 			}
@@ -498,8 +505,8 @@ describe("BoardCard", () => {
 		expect(footer.closest(".kb-board-card-shell-rich")?.classList.contains("pb-1")).toBe(true);
 		expect(footer.closest(".kb-board-card-shell-rich")?.classList.contains("min-h-40")).toBe(true);
 		const titleText = title.querySelector("p");
-		expect(titleText?.classList.contains("text-[15px]")).toBe(true);
-		expect(titleText?.classList.contains("font-[350]")).toBe(true);
+		expect(titleText?.classList.contains("text-[length:var(--qd-card-title-size)]")).toBe(true);
+		expect(titleText?.classList.contains("font-ui")).toBe(true);
 		expect(titleText?.classList.contains("font-bold")).toBe(false);
 		expect(titleText?.classList.contains("text-text-primary")).toBe(true);
 		expect(titleText?.classList.contains("line-clamp-2")).toBe(true);

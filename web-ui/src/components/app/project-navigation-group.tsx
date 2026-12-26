@@ -101,7 +101,7 @@ export function ProjectNavigationGroup({
 							!collapsed && "rotate-90",
 						)}
 					/>
-					<span title={section.name} className="kb-meta-text truncate text-[12.5px] font-semibold">
+					<span title={section.name} className="kb-meta-text truncate text-[12.5px] font-ui">
 						{section.name}
 					</span>
 					<span
@@ -167,7 +167,7 @@ export function ProjectDropEnd({ sectionId, visible }: { sectionId: string; visi
 		<div
 			ref={drop.setNodeRef}
 			className={cn(
-				"h-7 rounded-md border border-dashed border-border text-center text-xs leading-6 text-text-secondary",
+				"h-7 rounded-md border border-dashed border-border text-center text-xs leading-6 text-readable-gray",
 				drop.isOver && "border-accent bg-accent/10 text-accent",
 			)}
 		>

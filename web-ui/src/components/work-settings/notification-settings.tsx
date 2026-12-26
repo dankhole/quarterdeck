@@ -31,7 +31,7 @@ export function WorkNotificationSettings({
 			/>
 			{value.desktop && (
 				<fieldset className="min-w-0 space-y-2 pl-6">
-					<legend className="mb-2 text-sm text-text-secondary">Notify me when</legend>
+					<legend className="mb-2 text-sm font-ui text-muted-label">Notify me when</legend>
 					{workNotificationKindSchema.options.map((kind) => (
 						<CheckField
 							key={kind}

@@ -1,6 +1,6 @@
 import type { WorkGitHostConnection, WorkWatch } from "@runtime-contract";
 import type { SettingsProject } from "@/components/settings/settings-navigation";
-import { CheckField, fieldGrid, NumberField, SettingsDisclosure, TextField, WorkGroup } from "./fields";
+import { CheckField, CommaListField, fieldGrid, NumberField, SettingsDisclosure, WorkGroup } from "./fields";
 import { ReviewPolicyEditor } from "./review-policy-editor";
 import { TrackedRepositories } from "./tracked-repositories";
 
@@ -47,14 +47,15 @@ export function PullRequestWatch({
 					onChange={(skipOwnForReview) => onChange({ ...value, skipOwnForReview })}
 				/>
 				<div className={fieldGrid}>
-					<TextField
-						label="Authors to auto-review (comma-separated)"
-						value={value.autoReviewAuthors.join(",")}
+					<CommaListField
+						label="Authors to auto-review"
+						value={value.autoReviewAuthors}
 						placeholder="Any author"
-						onChange={(authors) => onChange({ ...value, autoReviewAuthors: authors.split(",") })}
+						onChange={(authors) => onChange({ ...value, autoReviewAuthors: authors })}
 					/>
 					<NumberField
-						label="Maximum changed lines for automatic review"
+						label="Auto-review line limit"
+						description="Maximum changed lines for automatic review."
 						min={1}
 						max={Number.MAX_SAFE_INTEGER}
 						placeholder="No limit"

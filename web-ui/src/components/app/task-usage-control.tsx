@@ -43,41 +43,41 @@ function PiUsage({ target }: { target: TaskUsageTarget }) {
 	return (
 		<>
 			<div>
-				<h3 className="text-sm font-semibold">Pi context</h3>
+				<h3 className="text-sm font-ui">Pi context</h3>
 				{context ? (
 					<p className="mt-1 text-sm">
 						{numberFormat.format(context.tokens)} / {numberFormat.format(context.window)} tokens
 					</p>
 				) : (
-					<p className="mt-1 text-sm text-text-secondary">{emptyLabel}</p>
+					<p className="mt-1 text-sm text-readable-gray">{emptyLabel}</p>
 				)}
 			</div>
 			<div className="mt-4 border-t border-border pt-3">
-				<h3 className="flex items-baseline gap-2 text-sm font-semibold">
-					Pi session tokens <span className="text-xs font-normal text-text-secondary">Partial</span>
+				<h3 className="flex items-baseline gap-2 text-sm font-ui">
+					Pi session tokens <span className="text-xs font-ui text-muted-label">Partial</span>
 				</h3>
 				{tokens ? (
 					<dl className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm">
 						<div className="flex items-baseline gap-1.5">
-							<dt className="text-text-secondary">Input</dt>
+							<dt className="text-muted-label">Input</dt>
 							<dd>{numberFormat.format(tokens.input)}</dd>
 						</div>
 						<div className="flex items-baseline gap-1.5">
-							<dt className="text-text-secondary">Output</dt>
+							<dt className="text-muted-label">Output</dt>
 							<dd>{numberFormat.format(tokens.output)}</dd>
 						</div>
 					</dl>
 				) : (
-					<p className="mt-1 text-sm text-text-secondary">{emptyLabel}</p>
+					<p className="mt-1 text-sm text-readable-gray">{emptyLabel}</p>
 				)}
-				<p className="mt-2 text-xs leading-relaxed text-text-secondary">
+				<p className="mt-2 text-xs leading-relaxed text-readable-gray">
 					Foreground assistant only. Excludes workers, cache tokens, and summary or compaction tokens.
 				</p>
 			</div>
 			<UsageTimestamp
 				label="Last refreshed"
 				timestamp={usage?.observedAt}
-				className="mt-3 text-xs text-text-secondary"
+				className="mt-3 text-xs text-readable-gray"
 			/>
 		</>
 	);
@@ -111,8 +111,8 @@ function CodexQuotaReading({ target }: { target: TaskUsageTarget }) {
 		return () => clearTimeout(timer);
 	}, [nextReset, resetRevision]);
 
-	if (result === undefined) return <p className="mt-3 text-sm text-text-secondary">Checking quota…</p>;
-	if (!quota || quota.state === "unavailable") return <p className="mt-3 text-sm text-text-secondary">Unavailable</p>;
+	if (result === undefined) return <p className="mt-3 text-sm text-readable-gray">Checking quota…</p>;
+	if (!quota || quota.state === "unavailable") return <p className="mt-3 text-sm text-readable-gray">Unavailable</p>;
 
 	return (
 		<>
@@ -122,24 +122,24 @@ function CodexQuotaReading({ target }: { target: TaskUsageTarget }) {
 					{windows.map((window, index) => (
 						<li key={`${window.durationMinutes}:${index}`} className="py-1.5 text-sm">
 							<div className="flex flex-wrap justify-between gap-x-3">
-								<span className="font-medium">{quotaWindowLabel(window.durationMinutes)}</span>
+								<span className="font-ui">{quotaWindowLabel(window.durationMinutes)}</span>
 								<span>{percentFormat.format((100 - window.usedPercent) / 100)} left</span>
 							</div>
 							<UsageTimestamp
 								label="Resets"
 								timestamp={window.resetsAt}
-								className="mt-0.5 text-xs text-text-secondary"
+								className="mt-0.5 text-xs text-readable-gray"
 							/>
 						</li>
 					))}
 				</ul>
 			) : (
-				<p className="mt-2 text-sm text-text-secondary">No current quota windows</p>
+				<p className="mt-2 text-sm text-readable-gray">No current quota windows</p>
 			)}
 			<UsageTimestamp
 				label="Last refreshed"
 				timestamp={quota.observedAt}
-				className="mt-3 text-xs text-text-secondary"
+				className="mt-3 text-xs text-readable-gray"
 			/>
 		</>
 	);
@@ -151,8 +151,8 @@ function CodexQuota({ target }: { target: TaskUsageTarget }) {
 
 	return (
 		<>
-			<h3 className="text-sm font-semibold">Codex CLI account quota</h3>
-			<p className="mt-1 text-xs text-text-secondary">Account-wide, not specific to this task.</p>
+			<h3 className="text-sm font-ui">Codex CLI account quota</h3>
+			<p className="mt-1 text-xs text-readable-gray">Account-wide, not specific to this task.</p>
 			{target.sessionInstanceId ? (
 				<div className="mt-3 flex items-center gap-2 text-sm">
 					<SettingsCheckbox
@@ -167,7 +167,7 @@ function CodexQuota({ target }: { target: TaskUsageTarget }) {
 					</label>
 				</div>
 			) : (
-				<p className="mt-3 text-sm text-text-secondary">Unavailable without a task session</p>
+				<p className="mt-3 text-sm text-readable-gray">Unavailable without a task session</p>
 			)}
 			{enabled && target.sessionInstanceId ? <CodexQuotaReading target={target} /> : null}
 		</>
@@ -178,7 +178,7 @@ export function TaskUsageControl(props: TaskUsageControlProps) {
 	if (props.agent === "pi") return <PiUsage target={props} />;
 	if (props.agent === "codex") return <CodexQuota target={props} />;
 	return (
-		<p className="text-sm text-text-secondary">
+		<p className="text-sm text-readable-gray">
 			{props.agent === "claude" ? "Unavailable for Claude" : "Unavailable"}
 		</p>
 	);

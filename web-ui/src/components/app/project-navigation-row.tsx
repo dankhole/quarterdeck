@@ -118,7 +118,7 @@ export function ProjectRow({
 					<span className="min-w-0 flex-1">
 						<span
 							className={cn(
-								"kb-project-row-name block truncate text-[13.5px] leading-[20px] font-medium text-text-primary",
+								"kb-project-row-name block truncate text-[13.5px] leading-[20px] font-ui text-text-primary",
 								classic && "mr-[45px]",
 							)}
 						>
@@ -126,9 +126,7 @@ export function ProjectRow({
 								<span className="kb-classic-project-input-dot" aria-hidden="true" />
 							)}
 							{project.name}
-							{project.folderOnly ? (
-								<span className="kb-meta-text ml-1 text-[11px] font-medium">Folder</span>
-							) : null}
+							{project.folderOnly ? <span className="kb-meta-text ml-1 text-[11px] font-ui">Folder</span> : null}
 						</span>
 						{showProjectLocation && (
 							<span

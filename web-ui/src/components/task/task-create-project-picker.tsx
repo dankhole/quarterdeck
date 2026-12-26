@@ -3,8 +3,9 @@ import { useId, useMemo } from "react";
 import { SearchSelectDropdown } from "@/components/search-select-dropdown";
 import { projectName, projectSelectOptions } from "@/components/shared/project-select-options";
 import { cn } from "@/components/ui/cn";
-import { DIALOG_FIELD_LABEL_CLASS, DIALOG_SELECT_BUTTON_CLASS } from "@/components/ui/dialog-form-styles";
+import { DIALOG_FIELD_LABEL_CLASS, DIALOG_SELECT_TRIGGER_CLASS } from "@/components/ui/dialog-form-styles";
 import type { RuntimeProjectSummary } from "@/runtime/types";
+import { useClassicStyle } from "@/theme/classic-style";
 import { formatPathForDisplay } from "@/utils/path-display";
 
 export interface TaskCreateProjectPickerProps {
@@ -26,6 +27,7 @@ export function TaskCreateProjectPicker({
 	portalContainer: HTMLElement | null;
 }) {
 	const id = useId();
+	const classic = useClassicStyle();
 	const options = useMemo(
 		() => projectSelectOptions(projects.filter((project) => project.availability?.status !== "unavailable")),
 		[projects],
@@ -41,8 +43,13 @@ export function TaskCreateProjectPicker({
 	const pickerDisabled = disabled || options.length === 0;
 
 	return (
-		<div className="flex w-60 max-w-[55%] min-w-0 items-center gap-2">
-			<label htmlFor={id} className={cn(DIALOG_FIELD_LABEL_CLASS, "shrink-0 font-medium")}>
+		<div
+			className={cn(
+				"w-60 max-w-[55%] min-w-0",
+				classic ? "flex items-center gap-2" : "kb-floating-field kb-floating-picker relative",
+			)}
+		>
+			<label htmlFor={id} className={classic ? cn(DIALOG_FIELD_LABEL_CLASS, "shrink-0") : "kb-floating-label"}>
 				Project
 			</label>
 			<SearchSelectDropdown
@@ -57,7 +64,11 @@ export function TaskCreateProjectPicker({
 				}}
 				buttonText={label}
 				buttonTooltip={selected ? `${projectName(selected)} — ${formatPathForDisplay(selected.path)}` : label}
-				buttonClassName={cn(DIALOG_SELECT_BUTTON_CLASS, "h-6 min-w-0 gap-1.5 text-xs [&>svg]:shrink-0")}
+				buttonClassName={cn(
+					DIALOG_SELECT_TRIGGER_CLASS,
+					"min-w-0 gap-1.5 [&>svg]:shrink-0",
+					classic && "h-6 text-xs",
+				)}
 				icon={<FolderKanban size={14} aria-hidden />}
 				iconSize={12}
 				placeholder="Search projects…"

@@ -32,12 +32,12 @@ export function PagerDutyWatch({
 			/>
 			<div className={fieldGrid}>
 				<CommaListField
-					label="Team IDs (comma-separated)"
+					label="Team IDs"
 					value={value.teamIds}
 					onChange={(teamIds) => onChange({ ...value, teamIds })}
 				/>
 				<CommaListField
-					label="Service IDs (comma-separated)"
+					label="Service IDs"
 					value={value.serviceIds}
 					onChange={(serviceIds) => onChange({ ...value, serviceIds })}
 				/>
@@ -63,13 +63,13 @@ export function DatadogWatch({
 		<WorkGroup title="Datadog monitors">
 			<div className={fieldGrid}>
 				<CommaListField
-					label="Monitor tags (comma-separated)"
+					label="Monitor tags"
 					value={value.monitorTags}
 					placeholder="team:platform"
 					onChange={(monitorTags) => onChange({ ...value, monitorTags })}
 				/>
 				<TextField
-					label="Monitor search query (optional)"
+					label="Monitor query (optional)"
 					value={value.query ?? ""}
 					maxLength={2000}
 					onChange={(query) => onChange({ ...value, query: query || null })}
@@ -90,7 +90,7 @@ export function DatadogWatch({
 				/>
 			</div>
 			<fieldset className="min-w-0">
-				<legend className="mb-1 text-sm text-text-secondary">Monitor states to watch</legend>
+				<legend className="mb-1 text-sm font-ui text-muted-label">Monitor states to watch</legend>
 				<div className="flex flex-wrap gap-x-4 gap-y-2">
 					{monitorStates.map((state) => (
 						<CheckField

@@ -1,3 +1,12 @@
+/* Local Fontsource Inter Variable, Latin subset. See /assets/fonts/inter-OFL.txt. */
+@font-face {
+	font-family: "Inter Variable";
+	src: url("/assets/fonts/inter-latin-wght-normal.woff2") format("woff2");
+	font-style: normal;
+	font-weight: 100 900;
+	font-display: swap;
+}
+
 @theme {
 	/* Surface hierarchy */
 	--color-surface-0: var(--palette-surface);
@@ -38,6 +47,7 @@
 
 	/* Text */
 	--color-text-primary: #E6EDF3;
+	--color-text-emphasis: color-mix(in srgb, var(--color-text-primary) 52%, #FFFFFF);
 	--color-text-secondary: #8B949E;
 	--color-text-tertiary: #6E7681;
 
@@ -62,7 +72,8 @@
 	--color-readable-status-orange: color-mix(in srgb, var(--color-status-orange) 60%, var(--color-text-primary));
 	--color-readable-status-red: color-mix(in srgb, var(--color-status-red) 34%, var(--color-text-primary));
 	--color-readable-danger: color-mix(in srgb, var(--color-status-red) 60%, var(--color-text-primary));
-	--color-card-details: #b9c4cf;
+	/* Readable gray: aim for 5:1 at the brightest stop across all task tints. */
+	--color-card-details: color-mix(in srgb, var(--color-text-secondary) var(--card-detail-secondary, 30%), var(--color-text-primary));
 	--color-card-icon: color-mix(in srgb, var(--color-text-secondary) 85%, var(--color-text-primary));
 	--color-card-error-icon: color-mix(in srgb, var(--color-status-red) 75%, var(--color-text-primary));
 
@@ -95,14 +106,17 @@
 	--color-search-text: var(--color-text-primary);
 	--color-search-text-hover: var(--color-text-primary);
 	--color-search-text-detail: var(--color-text-primary);
-	--color-search-text-secondary: color-mix(in srgb, var(--color-text-secondary) 80%, var(--color-text-primary));
+	--color-search-text-secondary: var(--color-readable-gray);
 	--color-search-text-muted: var(--color-search-text-secondary);
 	--color-search-match: rgb(245 158 11 / 30%);
 	--color-search-match-foreground: #FDE68A;
 	--color-search-changed: var(--color-readable-status-orange);
 
 	/* Typography */
-	--font-sans: "Geist", "Inter", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+	/* At 350, Windows resolves Segoe UI to the approved Semilight face. */
+	--font-sans: "Segoe UI", "Inter Variable", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+	--font-weight-ui: var(--qd-weight-ui);
+	--font-weight-emphasis: var(--qd-weight-emphasis);
 	--font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
 
 	/* Border radius */
@@ -112,9 +126,55 @@
 	--radius-xl: 12px;
 }
 
-/* The muted foreground meets 4.5:1 on the default selection fill. */
+/* Shared by Tailwind and the phone's extracted :root declarations. */
 @theme static {
+	--qd-weight-ui: 350;
+	--qd-weight-dialog-display: 300;
+	--qd-weight-emphasis: 500;
+	--qd-card-height: 87px;
+	--qd-card-padding: 12px;
+	--qd-card-radius: 7px;
+	--qd-compact-cut: 10px;
+	--qd-compact-cap-cut: calc(var(--qd-compact-cut) - 2px);
+	--qd-card-gap: 6px;
+	--qd-card-title-size: 15px;
+	--qd-card-detail-size: 12px;
+	--qd-signal-size: 10.5px;
+	--qd-signal-gap: 3.5px;
+	--qd-signal-inset: 5px;
+	--qd-field-height: 46px;
+	--qd-field-radius: 12px;
+	--qd-field-size: 16px;
+	--qd-setting-label-size: 14px;
+
+	/* Target 5:1 through surface-3; tinted cards need their own stronger mix. */
+	--color-readable-gray: color-mix(in srgb, var(--color-text-secondary) var(--readable-secondary, 70%), var(--color-text-primary));
+	--color-muted-label: #A7B4C6;
+
+	/* The muted foreground meets 4.5:1 on the default selection fill. */
 	--color-selection-muted: color-mix(in srgb, var(--color-text-secondary) 80%, var(--color-text-primary));
+}
+
+/* Resolve the diagonal on each card so a selected sidebar card can widen its edge. */
+:where([data-sidebar-card-style], .phone-task-card) {
+	--qd-compact-edge-width: 1px;
+	--qd-compact-cut-line: calc(var(--qd-compact-cut) * 0.7071 + var(--qd-compact-edge-width));
+	--qd-compact-cap-line: calc(var(--qd-compact-cut-line) - 1.414px);
+	--qd-compact-clip: polygon(0 0, calc(100% - var(--qd-compact-cut)) 0, 100% var(--qd-compact-cut), 100% 100%, 0 100%);
+	--qd-compact-cap-clip: polygon(0 0, calc(100% - var(--qd-compact-cap-cut)) 0, 100% var(--qd-compact-cap-cut), 100% 100%, 0 100%);
+}
+
+/* Resolve the tint at the card, not at :root. Board finishes can override rise and hover stops. */
+:where([data-sidebar-card-style], [data-task-card-style]:not([data-task-card-style="standard"]), .phone-task-card) {
+	--task-card-wash-start: 19%;
+	--task-card-wash-end: 7%;
+	--task-card-rise: var(--task-card-fill);
+	--task-card-wash: var(--task-card-tint, var(--task-card-base));
+	--task-card-compact-edge: color-mix(in srgb, var(--task-card-wash) 22%, var(--color-border-bright));
+	--task-card-face: linear-gradient(112deg,
+		color-mix(in srgb, var(--task-card-wash) var(--task-card-wash-start), var(--task-card-rise)),
+		color-mix(in srgb, var(--task-card-wash) var(--task-card-wash-end), var(--task-card-fill)) 67%,
+		var(--task-card-fill));
 }
 
 /* Resolve these roles locally for the workspace and for each isolated Appearance preview. */
@@ -124,18 +184,17 @@
 	--layout-editor: var(--palette-surface);
 }
 
-:is(:root[data-theme], [data-theme-preview]):not(:where([data-theme="quarterdeck"], [data-theme="quarterdeck-deep"], [data-theme="slate"], [data-theme-preview="quarterdeck"], [data-theme-preview="quarterdeck-deep"], [data-theme-preview="slate"])) {
+:is(:root[data-theme], [data-theme-preview]):not(:where([data-theme="quarterdeck"], [data-theme="mobile"], [data-theme="slate"], [data-theme-preview="quarterdeck"], [data-theme-preview="mobile"], [data-theme-preview="slate"])) {
 	--layout-editor: var(--palette-panel);
 }
 
-:is(:root[data-theme="quarterdeck-deep"], :root[data-theme="slate"], [data-theme-preview="quarterdeck-deep"], [data-theme-preview="slate"]) {
+:is(:root[data-theme="slate"], [data-theme-preview="slate"]) {
 	--layout-chrome: var(--palette-surface);
 }
 
 /* The same palette values feed the app's semantic tokens and the isolated Appearance swatches. */
 :root,
 [data-theme-preview="quarterdeck"],
-[data-theme-preview="quarterdeck-deep"],
 [data-theme-preview="slate"] {
 	--palette-surface: #1F2428;
 	--palette-panel: #24292E;
@@ -156,7 +215,7 @@
 }
 
 /* Only workspace renderers set data-theme. An absent attribute also keeps the default. */
-:root[data-theme]:not(:where([data-theme="quarterdeck"], [data-theme="quarterdeck-deep"], [data-theme="slate"])) {
+:root[data-theme]:not(:where([data-theme="quarterdeck"], [data-theme="slate"])) {
 	/* Preserve these presets' existing dialog and review surfaces. */
 	--color-dialog-chrome: var(--color-surface-1);
 	--color-field: var(--color-surface-0);
@@ -188,7 +247,6 @@
 	--color-search-text: var(--color-text-primary);
 	--color-search-text-hover: var(--color-text-primary);
 	--color-search-text-detail: var(--color-text-primary);
-	--color-search-text-secondary: var(--color-text-secondary);
 	--color-search-text-muted: var(--color-text-tertiary);
 	--color-search-changed: var(--color-status-orange);
 
@@ -197,6 +255,10 @@
 
 	--diff-symbol-fill: color-mix(in srgb, var(--color-accent) 4%, transparent);
 
+}
+
+/* BEGIN desktop-only rules */
+:root[data-theme]:not(:where([data-theme="quarterdeck"], [data-theme="slate"])) {
 	/* CodeMirror draws selection behind token colors; keep those fills dark. */
 	.cm-editor.cm-focused {
 		outline: 1px solid var(--color-border-focus);
@@ -261,17 +323,17 @@
 }
 
 /* Alternative workspace palettes also theme native controls and text selection. */
-:root[data-theme]:not(:where([data-theme="quarterdeck"], [data-theme="quarterdeck-deep"], [data-theme="slate"])) {
+:root[data-theme]:not(:where([data-theme="quarterdeck"], [data-theme="slate"])) {
 	color-scheme: dark;
 }
 
-:where(:root[data-theme]:not([data-theme="quarterdeck"], [data-theme="quarterdeck-deep"], [data-theme="slate"])) ::selection {
+:where(:root[data-theme]:not([data-theme="quarterdeck"], [data-theme="slate"])) ::selection {
 	background: var(--color-selection);
 	color: var(--color-selection-foreground);
 }
 
 /* Don't inherit the app highlight into xterm's accessibility DOM. */
-:where(:root[data-theme]:not([data-theme="quarterdeck"], [data-theme="quarterdeck-deep"], [data-theme="slate"])) :where(.xterm, .xterm *)::selection {
+:where(:root[data-theme]:not([data-theme="quarterdeck"], [data-theme="slate"])) :where(.xterm, .xterm *)::selection {
 	background: revert;
 	color: revert;
 }
@@ -279,14 +341,69 @@
 /* -- Focus ring -- */
 
 @layer base {
-	:where(:root[data-theme]:not([data-theme="quarterdeck"], [data-theme="quarterdeck-deep"], [data-theme="slate"])) :where(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
+	:where(:root[data-theme]:not([data-theme="quarterdeck"], [data-theme="slate"])) :where(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
 		outline: 2px solid var(--color-border-focus);
 	}
 }
 
-/* Deep and Slate use the mockup’s shade arrangement. */
-:root:is([data-theme="quarterdeck-deep"], [data-theme="slate"]) {
-	--color-scrim: rgb(5 7 10 / 0.62);
+/* END desktop-only rules */
+
+/* The original companion palette. */
+:root[data-theme="mobile"],
+[data-theme-preview="mobile"] {
+	--palette-surface: #0E1118;
+	--palette-panel: #141B24;
+	--palette-raised: #222D38;
+	--palette-accent: #78EFD1;
+	--palette-action: var(--palette-accent);
+	--palette-green: #88E0AC;
+	--palette-orange: #FFCA77;
+	--palette-red: #FF9B9B;
+}
+
+:root[data-theme="mobile"] {
+	--readable-secondary: 100%;
+	--card-detail-secondary: 80%;
+	--color-surface-3: #2A3544;
+	--color-surface-4: #344254;
+	--color-card: var(--color-surface-2);
+	--color-sidebar-card: #1D2733;
+	--color-card-icon: var(--color-text-secondary);
+
+	--color-border: #2A3544;
+	--color-border-bright: var(--color-border);
+	--color-border-focus: var(--color-accent);
+	--color-divider: var(--color-surface-0);
+
+	--color-text-primary: #F2F5FA;
+	--color-text-secondary: #A7B4C6;
+	--color-text-tertiary: #9DAEC2;
+	--color-accent-hover: #A1F6E1;
+	--color-accent-foreground: #052720;
+	/* Darken the phone's user bubble for muted labels and selected code. */
+	--color-selection: color-mix(in srgb, #254A49 65%, var(--color-surface-1));
+
+	--color-status-blue: #9DC3FF;
+	--color-status-orange-foreground: #291B09;
+	--color-status-red-foreground: #2B1118;
+	--color-status-purple: #C7AEFF;
+	--color-status-gold: #FFD688;
+	--color-status-violet: #B8A1F1;
+	--color-status-rose: #F4A1BA;
+	--color-status-cyan: #8DD4E1;
+	--color-status-lime: #BBD88A;
+	--color-status-blue-hover: #BBD7FF;
+
+	--color-search-input: var(--color-field);
+	--color-search-border: #475B73;
+	--color-search-match: #483822;
+	--color-search-match-foreground: #FFE1A5;
+
+	--editor-syntax-keyword: var(--color-status-purple);
+	--editor-syntax-string: var(--color-status-green);
+	--editor-syntax-function: var(--color-status-blue);
+	--diff-add-tint: #254A49;
+	--diff-remove-tint: #5C3341;
 }
 
 /* Slate changes the neutral shades and keeps the Quarterdeck accent and status inks. */
@@ -298,6 +415,7 @@
 }
 
 :root[data-theme="slate"] {
+	--color-scrim: rgb(5 7 10 / 0.62);
 	--color-surface-3: #303E44;
 	--color-surface-4: #38484F;
 
@@ -307,6 +425,8 @@
 
 	--color-text-primary: #E3EEF2;
 	--color-text-secondary: #85979B;
+	--readable-secondary: 65%;
+	--color-muted-label: color-mix(in srgb, var(--color-text-secondary) 80%, var(--color-text-primary));
 	--color-text-tertiary: #66797E;
 	--color-selection: #1A3C58;
 }
@@ -325,6 +445,9 @@
 }
 
 :root[data-theme="blue-gray"] {
+	--readable-secondary: 100%;
+	--color-muted-label: var(--color-text-secondary);
+	--card-detail-secondary: 60%;
 	--color-surface-3: #252C37;
 	--color-card: color-mix(in srgb, var(--color-surface-3) 75%, var(--color-surface-2));
 	--color-sidebar-card: var(--color-surface-3);
@@ -389,6 +512,9 @@
 }
 
 :root[data-theme="catppuccin-mocha"] {
+	--readable-secondary: 100%;
+	--color-muted-label: var(--color-text-secondary);
+	--card-detail-secondary: 25%;
 	--color-surface-3: #393B4F;
 	--color-surface-4: #45475A;
 
@@ -443,6 +569,9 @@
 }
 
 :root[data-theme="gruvbox-dark"] {
+	--readable-secondary: 100%;
+	--color-muted-label: var(--color-text-secondary);
+	--card-detail-secondary: 15%;
 	--color-surface-3: #443D38;
 	--color-surface-4: #504945;
 

@@ -9,6 +9,7 @@ import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogFooter, DialogHeader } from "@/components/ui/dialog";
+import { FloatingInput, FloatingSelect, FloatingTextarea } from "@/components/ui/floating-field";
 import { isWorkConflict } from "@/hooks/work/work-queries";
 import { WorkHttpsLink } from "./work-https-link";
 import { WorkItemSourceLink, WorkSourceText } from "./work-item-source";
@@ -43,20 +44,20 @@ export function WorkActionSummary({ action }: { action: WorkAction }) {
 	return (
 		<>
 			<div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-				<strong className="font-semibold">{ACTION_KIND[action.payload.kind]}</strong>
+				<strong className="font-ui">{ACTION_KIND[action.payload.kind]}</strong>
 				<span
 					className={
 						action.status === "unknown_outcome" || action.status === "blocked"
 							? "text-readable-status-orange"
-							: "text-text-secondary"
+							: "text-readable-gray"
 					}
 				>
 					{ACTION_STATUS[action.status]}
 					{action.practice ? " · Practice mode" : ""}
 				</span>
 			</div>
-			<p className="whitespace-pre-wrap wrap-anywhere text-text-secondary">{action.preview}</p>
-			{action.message && <p className="wrap-anywhere text-text-secondary">{action.message}</p>}
+			<p className="whitespace-pre-wrap wrap-anywhere text-readable-gray">{action.preview}</p>
+			{action.message && <p className="wrap-anywhere text-readable-gray">{action.message}</p>}
 			{action.resultUrl && <WorkHttpsLink url={action.resultUrl}>Open result</WorkHttpsLink>}
 		</>
 	);
@@ -162,13 +163,13 @@ export function WorkActionApproval({
 			<DialogHeader title="Review and approve" />
 			<DialogBody className="space-y-4 text-sm">
 				{blockedReason && (
-					<p role="status" className="text-text-secondary">
+					<p role="status" className="text-readable-gray">
 						{blockedReason}
 					</p>
 				)}
 				{sourceChanged && (
 					<div className="space-y-2 rounded-md border border-status-orange/50 bg-status-orange/10 p-3">
-						<p role="alert" className="font-semibold text-readable-status-orange">
+						<p role="alert" className="font-ui text-readable-status-orange">
 							The conversation or source changed after this was drafted.
 						</p>
 						<p>Review the latest content before approving this exact proposal.</p>
@@ -189,11 +190,11 @@ export function WorkActionApproval({
 								tabIndex={-1}
 								className="max-h-64 space-y-2 overflow-auto rounded-md bg-editor p-3 focus-visible:outline-2 focus-visible:outline-border-focus"
 							>
-								<h3 className="font-semibold">{item.title}</h3>
-								{item.changeNote && <p className="text-text-secondary">{item.changeNote}</p>}
+								<h3 className="font-ui">{item.title}</h3>
+								{item.changeNote && <p className="text-readable-gray">{item.changeNote}</p>}
 								<WorkItemSourceLink item={item} />
 								{!item.body && item.messages.length === 0 && (
-									<p className="text-text-secondary">No message or description is available in Work.</p>
+									<p className="text-readable-gray">No message or description is available in Work.</p>
 								)}
 								<WorkSourceText item={item} />
 							</section>
@@ -201,12 +202,12 @@ export function WorkActionApproval({
 					</div>
 				)}
 				{conflict === "refreshing" && (
-					<p role="status" className="text-text-secondary">
+					<p role="status" className="text-readable-gray">
 						Checking the latest source and proposal…
 					</p>
 				)}
-				<p className="text-text-secondary">Check the exact destination and content before approving.</p>
-				<p className="font-semibold">
+				<p className="text-readable-gray">Check the exact destination and content before approving.</p>
+				<p className="font-ui">
 					{ACTION_KIND[kind]}
 					{reviewed.practice ? " · Practice mode" : ""}
 				</p>
@@ -216,7 +217,7 @@ export function WorkActionApproval({
 						.filter(([key]) => key !== "parameters")
 						.map(([key, value]) => (
 							<div key={key}>
-								<dt className="text-xs font-semibold text-text-secondary">{formatPayloadField(key)}</dt>
+								<dt className="text-xs font-ui text-readable-gray">{formatPayloadField(key)}</dt>
 								<dd className="whitespace-pre-wrap wrap-anywhere">
 									{value === null ? "Not set" : String(value)}
 								</dd>
@@ -224,12 +225,12 @@ export function WorkActionApproval({
 						))}
 					{parameters && Object.keys(parameters).length > 0 && (
 						<div>
-							<dt className="text-xs font-semibold text-text-secondary">Build parameters</dt>
+							<dt className="text-xs font-ui text-readable-gray">Build parameters</dt>
 							<dd>
 								<dl className="space-y-1 pl-3">
 									{Object.entries(parameters).map(([name, value]) => (
 										<div key={name} className="wrap-anywhere">
-											<dt className="inline font-medium">{name}: </dt>
+											<dt className="inline font-ui">{name}: </dt>
 											<dd className="inline whitespace-pre-wrap">{value === "" ? "(empty)" : value}</dd>
 										</div>
 									))}
@@ -288,8 +289,6 @@ export function WorkActionEditor({
 			: draft.kind === "slack_react"
 				? /^[a-z0-9_+-]{1,64}$/.test(draft.emoji)
 				: true;
-	const fieldClass =
-		"w-full rounded-md border border-border bg-field p-2 text-sm focus-visible:outline-2 focus-visible:outline-border-focus";
 	return (
 		<Dialog
 			open
@@ -300,53 +299,47 @@ export function WorkActionEditor({
 			<DialogHeader title={ACTION_KIND[payload.kind]} />
 			<DialogBody className="space-y-3">
 				{blockedReason ? (
-					<p role="status" className="text-sm text-text-secondary">
+					<p role="status" className="text-sm text-readable-gray">
 						{blockedReason}
 					</p>
 				) : (
-					<p className="text-sm text-text-secondary">Saving the proposal does not send it.</p>
+					<p className="text-sm text-readable-gray">Saving the proposal does not send it.</p>
 				)}
 				{"text" in draft && (
-					<label className="block space-y-1 text-sm">
-						{draft.kind === "pagerduty_note" ? "Incident note" : "Message"}
-						<textarea
-							autoFocus
-							value={draft.text}
-							maxLength={draft.kind === "pagerduty_note" ? 25000 : 30000}
-							rows={7}
-							className={fieldClass}
-							onChange={(event) => setDraft({ ...draft, text: event.target.value })}
-						/>
-					</label>
+					<FloatingTextarea
+						label={draft.kind === "pagerduty_note" ? "Incident note" : "Message"}
+						autoFocus
+						disabled={busy}
+						value={draft.text}
+						maxLength={draft.kind === "pagerduty_note" ? 25000 : 30000}
+						rows={7}
+						onChange={(event) => setDraft({ ...draft, text: event.target.value })}
+					/>
 				)}
 				{draft.kind === "slack_react" && (
-					<label className="block space-y-1 text-sm">
-						Emoji name
-						<input
-							value={draft.emoji}
-							maxLength={64}
-							className={fieldClass}
-							onChange={(event) => setDraft({ ...draft, emoji: event.target.value })}
-						/>
-					</label>
+					<FloatingInput
+						label="Emoji name"
+						disabled={busy}
+						value={draft.emoji}
+						maxLength={64}
+						onChange={(event) => setDraft({ ...draft, emoji: event.target.value })}
+					/>
 				)}
 				{draft.kind === "pr_review_status" && (
-					<label className="block space-y-1 text-sm">
-						Review decision
-						<select
-							value={draft.status}
-							className={fieldClass}
-							onChange={(event) => {
-								const status = event.target.value;
-								if (status === "approved" || status === "needs_work" || status === "unapproved")
-									setDraft({ ...draft, status });
-							}}
-						>
-							<option value="approved">Approve pull request</option>
-							<option value="needs_work">Request changes</option>
-							<option value="unapproved">Remove approval</option>
-						</select>
-					</label>
+					<FloatingSelect
+						label="Review decision"
+						disabled={busy}
+						value={draft.status}
+						onChange={(event) => {
+							const status = event.target.value;
+							if (status === "approved" || status === "needs_work" || status === "unapproved")
+								setDraft({ ...draft, status });
+						}}
+					>
+						<option value="approved">Approve pull request</option>
+						<option value="needs_work">Request changes</option>
+						<option value="unapproved">Remove approval</option>
+					</FloatingSelect>
 				)}
 				{error && (
 					<p role="alert" className="text-readable-status-orange">

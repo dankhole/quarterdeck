@@ -95,7 +95,14 @@ it("routes runtime mobile changes as opt-in, encrypted content-free hints and re
 		repoPath: "C:/synthetic/companion-push",
 		displayName: "Synthetic push project",
 	};
-	const state = { repoPath: project.repoPath, availability: { status: "available" } };
+	const state = {
+		repoPath: project.repoPath,
+		availability: { status: "available" },
+		revision: 1,
+		git: { folderOnly: true },
+		board: { columns: [] },
+		sessions: {},
+	};
 	const store = new InMemorySessionSummaryStore();
 	store.ensureEntry("synthetic-task");
 	const terminalManager = new TerminalSessionManager(store);
@@ -151,6 +158,7 @@ it("routes runtime mobile changes as opt-in, encrypted content-free hints and re
 		expect(boardCommands.subscribeToCommittedBoardChanges).toHaveBeenCalledOnce();
 
 		const manage = runtime.management;
+		manage.setTheme("slate");
 		await manage.enable({ transport: "relay", generation: manage.status().preferenceGeneration });
 		await vi.waitFor(() => expect(manage.status().relayAvailable).toBe(true));
 		const invite = await manage.pair({ generation: manage.status().generation });
@@ -160,6 +168,7 @@ it("routes runtime mobile changes as opt-in, encrypted content-free hints and re
 		// A normal projects read is compatible with legacy phones but must not silently opt in.
 		expect(await mobile(phone, { kind: "projects" })).toEqual({
 			kind: "projects",
+			theme: "slate",
 			projects: [{ projectId: project.projectId, projectToken: expect.any(String), name: project.displayName }],
 		});
 		store.updatePresentation("synthetic-task", { progressMessage: "Legacy phone must not receive this cue" });
@@ -193,13 +202,24 @@ it("routes runtime mobile changes as opt-in, encrypted content-free hints and re
 		store.updatePresentation("synthetic-task", { progressMessage: "Resumed phone update" });
 		await vi.waitFor(() => expect(dirty).toHaveBeenCalledTimes(3), { timeout: 5_000 });
 
+		manage.setTheme("gruvbox-dark");
+		await vi.waitFor(() => expect(dirty).toHaveBeenCalledTimes(4), { timeout: 3_000 });
+		const refreshed = await mobile(phone, { kind: "projects" });
+		expect(refreshed.theme).toBe("gruvbox-dark");
+		expect(await mobile(phone, { kind: "activity" })).toMatchObject({ kind: "activity", theme: "gruvbox-dark" });
+		const { projectId, projectToken } = refreshed.projects[0];
+		expect(await mobile(phone, { kind: "snapshot", projectId, projectToken })).toMatchObject({
+			kind: "snapshot",
+			theme: "gruvbox-dark",
+		});
+
 		await runtime.shutdown();
 		runtime = undefined;
 		expect(unsubscribeBoard).toHaveBeenCalledOnce();
 		expect(unsubscribeManagers).toHaveBeenCalledOnce();
 		store.updatePresentation("synthetic-task", { progressMessage: "No listener after runtime shutdown" });
 		await new Promise((resolve) => setTimeout(resolve, 650));
-		expect(dirty).toHaveBeenCalledTimes(3);
+		expect(dirty).toHaveBeenCalledTimes(4);
 	} finally {
 		phone?.close();
 		await runtime?.shutdown();

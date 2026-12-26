@@ -52,13 +52,13 @@ function OutlookMailRules({
 								onChange={(state) => update({ state })}
 							/>
 							<CommaListField
-								label="From (comma-separated)"
-								description="Exact address, or @domain"
+								label="From"
+								description="Exact address, or @domain. Separate entries with commas."
 								value={rule.fromContains}
 								onChange={(fromContains) => update({ fromContains })}
 							/>
 							<CommaListField
-								label="Subject contains (comma-separated)"
+								label="Subject contains"
 								value={rule.subjectContains}
 								onChange={(subjectContains) => update({ subjectContains })}
 							/>
@@ -119,7 +119,8 @@ export function OutlookWatch({
 						onChange={(hours) => onChange({ ...value, calendarLookaheadHours: hours ?? Number.NaN })}
 					/>
 					<NumberField
-						label="Move to Needs you this many minutes before the meeting"
+						label="Meeting lead time (minutes)"
+						description="Move meetings to Needs you this many minutes before they start."
 						value={value.prepMinutesBefore}
 						min={0}
 						max={1440}

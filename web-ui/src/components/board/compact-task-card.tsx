@@ -188,7 +188,7 @@ export function CompactTaskCard({
 			<span className="kb-compact-task-title-row flex min-w-0 items-center gap-1.5" data-board-card-header>
 				<span
 					className={cn(
-						"kb-task-card-title min-w-0 flex-1 text-[15px] leading-[18px] font-[350] text-text-primary",
+						"kb-task-card-title min-w-0 flex-1 text-[length:var(--qd-card-title-size)] leading-[18px] font-ui text-text-primary",
 						twoLineTitles ? "line-clamp-2 wrap-anywhere" : "truncate",
 					)}
 					title={title}
@@ -200,7 +200,8 @@ export function CompactTaskCard({
 			{hasMetadata && (
 				<span
 					id={metadataId}
-					className="kb-meta-text @container/task-meta mt-1 flex min-h-5 min-w-0 items-center gap-2 overflow-hidden text-xs"
+					data-card-details
+					className="kb-meta-text @container/task-meta mt-1 flex min-h-5 min-w-0 items-center overflow-hidden"
 				>
 					{projectMetadata}
 					{meta}
@@ -240,10 +241,10 @@ export function CompactTaskCard({
 	return (
 		<div
 			className={cn(
-				"kb-compact-task-body relative flex w-full min-w-0 flex-col justify-center px-3 text-left",
+				"kb-compact-task-body relative flex w-full min-w-0 flex-col justify-center text-left",
 				embedded
 					? "rounded-[inherit] focus-visible:outline-offset-[-1px]"
-					: "kb-compact-task-card task-card-attention rounded-[7px] border border-border",
+					: "kb-compact-task-card task-card-attention border border-border",
 				tint && "kb-board-card-tinted",
 				className,
 			)}

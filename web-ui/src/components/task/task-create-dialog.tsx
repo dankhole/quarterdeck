@@ -1,16 +1,5 @@
-import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import * as RadixSwitch from "@radix-ui/react-switch";
-import {
-	AlertTriangle,
-	ArrowBigUp,
-	ChevronDown,
-	Command,
-	CornerDownLeft,
-	GitBranch,
-	PencilLine,
-	Play,
-	Sparkles,
-} from "lucide-react";
+import { AlertTriangle, GitBranch, PencilLine, Play, Sparkles } from "lucide-react";
 import type { Dispatch, ReactElement, SetStateAction } from "react";
 import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 
@@ -29,7 +18,8 @@ import { TaskPromptComposer } from "@/components/task/task-prompt-composer";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import { Dialog, DialogBody, DialogFooter, DialogHeader } from "@/components/ui/dialog";
-import { DIALOG_FIELD_LABEL_CLASS, DIALOG_SELECT_BUTTON_CLASS } from "@/components/ui/dialog-form-styles";
+import { DIALOG_FIELD_LABEL_CLASS, DIALOG_SELECT_TRIGGER_CLASS } from "@/components/ui/dialog-form-styles";
+import { FloatingLabel } from "@/components/ui/floating-field";
 import { Kbd } from "@/components/ui/kbd";
 import { Spinner } from "@/components/ui/spinner";
 import { useTaskCreateDialog } from "@/hooks/board/use-task-create-dialog";
@@ -45,7 +35,7 @@ import type { TaskImage } from "@/types";
 import { isMacPlatform, pasteShortcutLabel } from "@/utils/platform";
 
 const CLASSIC_GROUP = "min-w-0 shrink-0 space-y-2 rounded-[10px] border border-border bg-dialog-section px-3.5 py-3";
-const FIELD_LABEL = cn(DIALOG_FIELD_LABEL_CLASS, "mb-1 font-medium");
+const CLASSIC_FIELD_LABEL = cn(DIALOG_FIELD_LABEL_CLASS, "mb-1");
 const SWITCH_CLASS =
 	"relative h-[18px] w-8 shrink-0 cursor-pointer rounded-full bg-surface-4 data-[state=checked]:bg-action-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus disabled:cursor-default";
 const SWITCH_THUMB =
@@ -56,6 +46,43 @@ const DESTINATION_MESSAGE_CLASS =
 	"flex min-w-0 shrink-0 items-center gap-2 px-3 py-1 text-xs wrap-anywhere sm:px-[18px]";
 
 type SingleTaskCreateAction = (options?: { keepDialogOpen?: boolean }) => string | null | Promise<string | null>;
+
+function TaskSwitch({
+	label,
+	checked,
+	onCheckedChange,
+	disabled,
+	className,
+}: {
+	label: string;
+	checked: boolean;
+	onCheckedChange: (checked: boolean) => void;
+	disabled?: boolean;
+	className?: string;
+}) {
+	const id = useId();
+	return (
+		<label
+			htmlFor={id}
+			className={cn(
+				"flex items-center gap-2.5 text-[13.5px] text-text-primary select-none",
+				disabled ? "cursor-default opacity-40" : "cursor-pointer",
+				className,
+			)}
+		>
+			<RadixSwitch.Root
+				id={id}
+				checked={checked}
+				onCheckedChange={onCheckedChange}
+				disabled={disabled}
+				className={SWITCH_CLASS}
+			>
+				<RadixSwitch.Thumb className={SWITCH_THUMB} />
+			</RadixSwitch.Root>
+			<span>{label}</span>
+		</label>
+	);
+}
 
 export function TaskCreateDialog({
 	open,
@@ -141,16 +168,16 @@ export function TaskCreateDialog({
 	requireExplicitBaseRef?: boolean;
 }): ReactElement {
 	const classic = useClassicStyle();
-	const groupClass = classic ? CLASSIC_GROUP : "kb-task-options grid min-w-0 shrink-0 gap-x-2 gap-y-2";
-	const headingClass = classic ? "kb-meta-text text-[11.5px] font-medium uppercase tracking-[0.04em]" : "sr-only";
+	const pickerClass = classic ? undefined : "kb-floating-field kb-floating-picker relative min-w-0";
+	const labelClass = classic ? CLASSIC_FIELD_LABEL : "kb-floating-label";
+	const groupClass = classic ? CLASSIC_GROUP : "kb-task-options grid min-w-0 shrink-0 gap-x-2 gap-y-4";
+	const headingClass = classic ? "kb-meta-text text-[11.5px] font-emphasis uppercase tracking-[0.04em]" : "sr-only";
 	const canStart =
 		!!prompt.trim() && !submissionDisabled && !submitting && !((useWorktree || requireExplicitBaseRef) && !branchRef);
-	const useWorktreeId = useId();
 	const baseRefId = useId();
 	const agentHeadingId = useId();
 	const workspaceHeadingId = useId();
-	const createFeatureBranchId = useId();
-	const createMoreId = useId();
+	const branchNameId = useId();
 	const openerRef = useRef<HTMLElement | null>(null);
 	const submittingRef = useRef(submitting);
 	useLayoutEffect(() => {
@@ -184,6 +211,18 @@ export function TaskCreateDialog({
 		canSubmit: canStart,
 	});
 	const projectStatus = projectPicker?.status ?? (submitting ? "Creating task…" : null);
+	const showBranchName = useWorktree && createFeatureBranch;
+	const workspaceSwitches = (
+		<>
+			<TaskSwitch label="Use isolated worktree" checked={useWorktree} onCheckedChange={onUseWorktreeChange} />
+			<TaskSwitch
+				label="Create feature branch"
+				checked={createFeatureBranch}
+				onCheckedChange={onCreateFeatureBranchChange}
+				disabled={!useWorktree}
+			/>
+		</>
+	);
 
 	return (
 		<Dialog
@@ -212,7 +251,7 @@ export function TaskCreateDialog({
 				<div className="flex min-h-0 min-w-0 flex-auto flex-col">
 					<DialogHeader
 						title="New task"
-						icon={<PencilLine size={14} />}
+						icon={classic ? <PencilLine size={14} /> : undefined}
 						variant={classic ? "divided" : "plain"}
 						className={classic ? undefined : "px-3 pt-4 sm:px-[18px]"}
 					>
@@ -242,7 +281,7 @@ export function TaskCreateDialog({
 					<DialogBody
 						className={cn(
 							"flex flex-col px-3 sm:px-[18px]",
-							classic ? "gap-3 pt-4 pb-1.5" : "@container/task-create gap-4 pt-2 pb-4",
+							classic ? "gap-3 pt-4 pb-1.5" : "@container/task-create gap-5 pt-2 pb-1.5",
 						)}
 					>
 						<div className="flex flex-auto flex-col min-[1000px]:basis-[290px]">
@@ -256,6 +295,7 @@ export function TaskCreateDialog({
 								enabled={!submitting}
 								onSubmit={() => handleRunSingleStartAction("start")}
 								placeholder="Describe the task..."
+								floatingLabel={classic ? undefined : "Instructions"}
 								autoFocus
 								fillHeight
 								projectId={projectId}
@@ -285,8 +325,8 @@ export function TaskCreateDialog({
 							<h3 id={agentHeadingId} className={headingClass}>
 								Agent
 							</h3>
-							<div>
-								<span className={FIELD_LABEL}>Harness</span>
+							<div className={pickerClass}>
+								<span className={labelClass}>Harness</span>
 								<TaskAgentSelector
 									agents={agentOptions}
 									value={agentId}
@@ -335,9 +375,14 @@ export function TaskCreateDialog({
 									Folder project: tasks run directly in this folder without Git or isolated worktrees.
 								</p>
 							) : (
-								<>
-									<div>
-										<label htmlFor={baseRefId} className={FIELD_LABEL}>
+								<div
+									className={cn(
+										classic ? "space-y-2" : "grid min-w-0 gap-x-2 gap-y-4",
+										!classic && showBranchName && "@min-[560px]/task-create:grid-cols-2",
+									)}
+								>
+									<div className={pickerClass}>
+										<label htmlFor={baseRefId} className={labelClass}>
 											Base ref
 										</label>
 										<BranchSelectDropdown
@@ -349,7 +394,7 @@ export function TaskCreateDialog({
 											disabled={!useWorktree && !requireExplicitBaseRef}
 											fill
 											size="sm"
-											buttonClassName={cn(DIALOG_SELECT_BUTTON_CLASS, "font-medium")}
+											buttonClassName={DIALOG_SELECT_TRIGGER_CLASS}
 											iconSize={12}
 											emptyText={branchOptions.length ? "Choose a base ref" : "No branches detected"}
 											defaultValue={defaultBaseRef || null}
@@ -357,45 +402,32 @@ export function TaskCreateDialog({
 											portalContainer={dropdownPortalContainer}
 										/>
 									</div>
-									<div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-2 pt-0.5">
-										<label
-											htmlFor={useWorktreeId}
-											className="flex cursor-pointer items-center gap-2.5 text-[13.5px] text-text-primary select-none"
-										>
-											<RadixSwitch.Root
-												id={useWorktreeId}
-												checked={useWorktree}
-												onCheckedChange={onUseWorktreeChange}
-												className={SWITCH_CLASS}
-											>
-												<RadixSwitch.Thumb className={SWITCH_THUMB} />
-											</RadixSwitch.Root>
-											Use isolated worktree
-										</label>
-										<label
-											htmlFor={createFeatureBranchId}
-											className={cn(
-												"flex items-center gap-2.5 text-[13.5px] text-text-primary select-none",
-												useWorktree ? "cursor-pointer" : "cursor-default opacity-40",
-											)}
-										>
-											<RadixSwitch.Root
-												id={createFeatureBranchId}
-												checked={createFeatureBranch}
-												onCheckedChange={onCreateFeatureBranchChange}
-												disabled={!useWorktree}
-												className={SWITCH_CLASS}
-											>
-												<RadixSwitch.Thumb className={SWITCH_THUMB} />
-											</RadixSwitch.Root>
-											Create feature branch
-										</label>
-										{useWorktree && createFeatureBranch ? (
+									<div
+										className={
+											classic ? "flex min-w-0 flex-wrap items-center gap-x-5 gap-y-4 pt-0.5" : "contents"
+										}
+									>
+										{classic && workspaceSwitches}
+										{showBranchName ? (
 											<div className="flex max-w-full flex-1 shrink-0 basis-[252px] items-center gap-1.5">
-												<label className="flex h-[30px] min-w-0 flex-1 items-center gap-1.5 rounded-md border border-border bg-field px-2 text-text-secondary focus-within:border-border-focus focus-within:ring-1 focus-within:ring-border-focus">
+												<div
+													className={cn(
+														"flex min-w-0 flex-1 items-center gap-1.5 rounded-md border bg-field px-2 text-text-secondary focus-within:border-border-focus focus-within:ring-1 focus-within:ring-border-focus",
+														classic
+															? "h-[30px] border-border"
+															: "kb-floating-field kb-branch-field relative h-(--qd-field-height) border-border-bright",
+													)}
+												>
 													<GitBranch size={12} aria-hidden className="shrink-0" />
-													<span className="sr-only">Feature branch name</span>
+													{classic ? (
+														<label className="sr-only" htmlFor={branchNameId}>
+															Feature branch name
+														</label>
+													) : (
+														<FloatingLabel htmlFor={branchNameId}>Feature branch name</FloatingLabel>
+													)}
 													<input
+														id={branchNameId}
 														name="feature-branch-name"
 														type="text"
 														value={branchName}
@@ -404,7 +436,7 @@ export function TaskCreateDialog({
 														title={branchName || undefined}
 														className="h-full min-w-0 flex-1 bg-transparent font-mono text-xs kb-meta-text kb-meta-placeholder focus:outline-none"
 													/>
-												</label>
+												</div>
 												<button
 													type="button"
 													onClick={onGenerateBranchName}
@@ -422,7 +454,7 @@ export function TaskCreateDialog({
 											</div>
 										) : null}
 									</div>
-								</>
+								</div>
 							)}
 							{!useWorktree && !folderOnly ? (
 								<div className="mt-1.5 flex items-start gap-1.5 rounded-md bg-status-orange/10 border border-status-orange/20 px-2 py-1.5 text-[11px] text-status-orange leading-snug">
@@ -441,74 +473,42 @@ export function TaskCreateDialog({
 					{/* Portalled menu items aren't all native controls covered by the disabled fieldset. */}
 					<div ref={setDropdownPortalContainer} inert={submitting} />
 					<DialogFooter className={cn("px-3 sm:px-[18px]", !classic && "py-3")}>
-						<label
-							htmlFor={createMoreId}
-							className="mr-auto flex items-center gap-2.5 text-[13.5px] text-text-primary cursor-pointer select-none max-[419px]:basis-full"
-						>
-							<RadixSwitch.Root
-								id={createMoreId}
+						<div className={classic ? "contents" : "mr-auto flex min-w-0 flex-wrap items-center gap-x-5 gap-y-2"}>
+							{!classic && !folderOnly && workspaceSwitches}
+							<TaskSwitch
+								label="Create more"
 								checked={createMore}
 								onCheckedChange={setCreateMore}
-								className={SWITCH_CLASS}
-							>
-								<RadixSwitch.Thumb className={SWITCH_THUMB} />
-							</RadixSwitch.Root>
-							<span>Create more</span>
-						</label>
-						{onCreateAndStart ? (
-							<DropdownMenu.Root modal={false}>
-								<div className="inline-flex items-center">
-									<Button
-										variant="primary"
-										size="dialog"
-										icon={<Play size={13} />}
-										onClick={() => handleRunSingleStartAction(primaryStartAction)}
-										disabled={!canStart}
-										className={cn("h-[30px]", onCreateStartAndOpen && "rounded-r-none")}
-									>
-										<span className="inline-flex items-center">
-											{primaryStartLabel}
-											<ButtonShortcut includeShift={primaryStartIncludesShift} />
-										</span>
-									</Button>
-									{onCreateStartAndOpen ? (
-										<DropdownMenu.Trigger asChild>
-											<Button
-												variant="primary"
-												size="dialog"
-												disabled={!canStart}
-												className="h-[30px] w-7 rounded-l-none border-l border-accent-foreground/40! px-0 text-accent-foreground"
-												aria-label="More start options"
-												title="More start options"
-												icon={<ChevronDown size={14} strokeWidth={2.25} aria-hidden />}
-											/>
-										</DropdownMenu.Trigger>
-									) : null}
-								</div>
-								<DropdownMenu.Portal container={dropdownPortalContainer}>
-									<DropdownMenu.Content
-										side="bottom"
-										align="end"
-										sideOffset={4}
-										className="z-50 rounded-md border border-border-bright bg-surface-1 p-1 shadow-lg"
-										onCloseAutoFocus={(event) => event.preventDefault()}
-									>
-										<DropdownMenu.Item
-											disabled={!canStart}
-											className="flex items-center justify-between gap-2 rounded-sm px-2 py-1 text-[12px] text-text-primary cursor-pointer outline-none data-[highlighted]:bg-surface-3 whitespace-nowrap"
-											onSelect={() => handleRunSingleStartAction(secondaryStartAction)}
-										>
-											{secondaryStartLabel}
-											<span className="inline-flex items-center gap-0.5 text-text-tertiary" aria-hidden>
-												<Command size={10} />
-												{secondaryStartIncludesShift ? <ArrowBigUp size={10} /> : null}
-												<CornerDownLeft size={10} />
-											</span>
-										</DropdownMenu.Item>
-									</DropdownMenu.Content>
-								</DropdownMenu.Portal>
-							</DropdownMenu.Root>
-						) : null}
+								className={classic ? "mr-auto max-[419px]:basis-full" : undefined}
+							/>
+						</div>
+						<div className={classic ? "contents" : "flex max-w-full flex-wrap justify-end gap-2"}>
+							{onCreateAndStart && onCreateStartAndOpen ? (
+								<Button
+									variant="ghost"
+									size="dialog"
+									disabled={!canStart}
+									className={cn(classic && "h-[30px]")}
+									onClick={() => handleRunSingleStartAction(secondaryStartAction)}
+								>
+									{secondaryStartLabel}
+									<ButtonShortcut includeShift={secondaryStartIncludesShift} />
+								</Button>
+							) : null}
+							{onCreateAndStart ? (
+								<Button
+									variant="primary"
+									size="dialog"
+									icon={<Play size={13} />}
+									disabled={!canStart}
+									className={cn(classic && "h-[30px]")}
+									onClick={() => handleRunSingleStartAction(primaryStartAction)}
+								>
+									{primaryStartLabel}
+									<ButtonShortcut includeShift={primaryStartIncludesShift} />
+								</Button>
+							) : null}
+						</div>
 					</DialogFooter>
 				</div>
 			</fieldset>

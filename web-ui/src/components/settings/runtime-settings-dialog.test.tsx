@@ -211,7 +211,10 @@ describe("RuntimeSettingsDialog", () => {
 		);
 		expect(groupLabels).toEqual(["All projects", "Project: No project selected", "This desktop", "Tools"]);
 		const select = document.getElementById("settings-category") as HTMLSelectElement;
-		expect(document.body.querySelector('label[for="settings-category"]')?.textContent).toBe("Settings category");
+		expect(select.labels?.[0]?.textContent).toBe("Settings category");
+		expect(select.closest(".kb-floating-field.kb-floating-picker")?.querySelector(".kb-floating-label")).toBe(
+			select.labels?.[0],
+		);
 		expect(Array.from(select.querySelectorAll("optgroup")).map((group) => group.label)).toEqual([
 			"All projects",
 			"Project: No project selected",
@@ -393,7 +396,7 @@ describe("RuntimeSettingsDialog", () => {
 		const radios = document.querySelectorAll<HTMLInputElement>('#settings-page-appearance input[type="radio"]');
 		expect(Array.from(radios, (radio) => radio.value)).toEqual([
 			"quarterdeck",
-			"quarterdeck-deep",
+			"mobile",
 			"slate",
 			"blue-gray",
 			"catppuccin-mocha",
@@ -748,6 +751,9 @@ describe("RuntimeSettingsDialog", () => {
 			),
 		);
 		const page = document.getElementById("settings-page-shortcuts");
+		const command = page?.querySelector<HTMLInputElement>('input[name="project-shortcut-command-0"]');
+		expect(command?.labels?.[0]?.textContent).toBe("Shell command");
+		expect(command?.value).toBe(savedCommand.command);
 		await act(async () => page?.querySelector<HTMLInputElement>('input[type="checkbox"]')?.click());
 		const path = page?.querySelector<HTMLInputElement>('input[placeholder="/"]');
 		expect(path).toBeDefined();
@@ -1775,7 +1781,9 @@ describe("RuntimeSettingsDialog", () => {
 		const executableLabel = Array.from(document.body.querySelectorAll("label")).find(
 			(label) => label.textContent?.trim() === "Executable",
 		);
-		const executable = executableLabel?.querySelector("input");
+		const executable = executableLabel?.control;
+		expect(executable).toBeInstanceOf(HTMLInputElement);
+		expect(executableLabel?.classList.contains("kb-floating-label")).toBe(true);
 		await act(async () => {
 			Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
 				executable,

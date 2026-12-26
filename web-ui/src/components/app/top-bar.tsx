@@ -331,9 +331,7 @@ export function TopBar({
 						<TopBarMoreActions usage={usageAction}>
 							{minimal && !hideProjectDependentActions ? (
 								<>
-									{projectHint ? (
-										<p className="basis-full text-xs text-text-secondary">{projectHint}</p>
-									) : null}
+									{projectHint ? <p className="basis-full text-xs text-readable-gray">{projectHint}</p> : null}
 									{runtimeHint ? <p className="basis-full text-xs text-status-orange">{runtimeHint}</p> : null}
 								</>
 							) : null}

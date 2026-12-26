@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { tsImport } from "tsx/esm/api";
@@ -23,14 +23,20 @@ const { outputFiles } = await build({
 	write: false,
 });
 const headers = `/*
-  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src wss://${relay.host}; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src wss://${relay.host}; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
   Referrer-Policy: no-referrer
   Cache-Control: no-store
   X-Content-Type-Options: nosniff
   Strict-Transport-Security: max-age=31536000
 `;
-await mkdir(output, {recursive:true});
-for (const [name, contents] of [["mobile.js", outputFiles[0].contents], ["mobile.css", mobileCss], ["index.html", mobileHtml], ["_headers", headers]]) {
+// The hosted release contract allows only flat files, unlike the desktop public tree.
+const font = "inter-latin-wght-normal.woff2";
+const hostedCss = mobileCss.replaceAll(`/assets/fonts/${font}`, `/${font}`);
+await mkdir(output, { recursive: true });
+for (const name of [font, "inter-OFL.txt"]) {
+	await copyFile(new URL(`../web-ui/public/assets/fonts/${name}`, import.meta.url), new URL(name, output));
+}
+for (const [name, contents] of [["mobile.js", outputFiles[0].contents], ["mobile.css", hostedCss], ["index.html", mobileHtml], ["_headers", headers]]) {
 	await writeFile(new URL(name, output), contents);
 }
 console.log("Built hosted-companion/dist.");

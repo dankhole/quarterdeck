@@ -54,13 +54,13 @@ export function RemoteCompanionSection() {
 			<section aria-labelledby="companion-access-heading" className="space-y-3">
 				<div className="flex flex-wrap items-center gap-x-2.5 gap-y-2">
 					<div className="flex flex-wrap items-center gap-2.5">
-						<h3 id="companion-access-heading" className="font-semibold">
+						<h3 id="companion-access-heading" className="font-ui">
 							Mobile companion
 						</h3>
 						{status && (
 							<span
 								role="status"
-								className="rounded-full bg-surface-2 px-2 py-0.5 text-xs font-medium text-text-secondary"
+								className="rounded-full bg-surface-2 px-2 py-0.5 text-xs font-ui text-readable-gray"
 							>
 								{statusLabel(status)}
 							</span>
@@ -91,7 +91,7 @@ export function RemoteCompanionSection() {
 				</div>
 				<p className="text-text-secondary [max-inline-size:none]!">
 					A paired phone can read prompts and replies for{" "}
-					<strong className="font-semibold text-text-primary">all saved projects</strong>, including projects added
+					<strong className="font-emphasis text-text-primary">all saved projects</strong>, including projects added
 					later. It can control agents, move tasks to Trash, and restore tasks (which may resume an agent). It can
 					choose an agent, model, and thinking level for new tasks.
 				</p>
@@ -135,7 +135,7 @@ export function RemoteCompanionSection() {
 							id="companion-pairing-heading"
 							ref={pairingHeading}
 							tabIndex={-1}
-							className="text-lg! leading-6! font-semibold"
+							className="text-lg! leading-6! font-emphasis"
 						>
 							Scan with your phone
 						</h3>
@@ -169,7 +169,7 @@ export function RemoteCompanionSection() {
 			{feedback && <p role="status">{feedback}</p>}
 			{(status?.paired || status?.invitationPending) && (
 				<section aria-labelledby="companion-management-heading" className="space-y-2 border-t border-border pt-4">
-					<h3 id="companion-management-heading" className="font-medium">
+					<h3 id="companion-management-heading" className="font-ui">
 						Manage access
 					</h3>
 					<p className="text-text-secondary">Running tasks continue and the companion stays on.</p>

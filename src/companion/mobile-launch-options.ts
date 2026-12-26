@@ -35,10 +35,15 @@ export const mobileLaunchCatalogSchema = z.strictObject({
 				id: token,
 				provider: token.optional(),
 				label: z.string().max(256),
+				isDefault: z.literal(true).optional(),
+				/** Thinking inherited when this model is explicitly selected. */
+				defaultThinking: token.optional(),
 				levels: z.array(token).max(7),
 			}),
 		)
 		.max(128),
+	/** Thinking inherited when neither choice is pinned. */
+	defaultThinking: token.optional(),
 	/** Levels of the known default model; empty if that model cannot be established. */
 	levels: z.array(token).max(7),
 });
@@ -65,6 +70,10 @@ function validLevels(levels: readonly string[], agentId: "codex" | "pi"): string
 			? runtimeCodexOptionsSchema.shape.reasoningEffort
 			: runtimePiOptionsSchema.shape.thinkingLevel;
 	return levels.filter((level) => schema.safeParse(level).success).slice(0, 7);
+}
+
+function thinkingPreview(levels: readonly string[], level?: string) {
+	return level && levels.includes(level) ? { defaultThinking: level } : {};
 }
 
 function savedToken(value: string | undefined): string | undefined {
@@ -94,42 +103,46 @@ export async function readMobileLaunchCatalog(
 			(model) => runtimeCodexOptionsSchema.shape.model.safeParse(model.model).success,
 		);
 		const defaultModel = available.find((model) => model.isDefault);
-		const models = bounded(available, defaultModel).map((model) => ({
-			id: model.model,
-			label: model.displayName.slice(0, 256),
-			levels: validLevels(
+		const models = bounded(available, defaultModel).map((model) => {
+			const levels = validLevels(
 				model.supportedReasoningEfforts.map(({ reasoningEffort }) => reasoningEffort),
 				"codex",
-			),
-		}));
-		return {
-			agentId,
-			models,
-			levels: validLevels(
-				defaultModel?.supportedReasoningEfforts.map(({ reasoningEffort }) => reasoningEffort) ?? [],
-				"codex",
-			),
-		};
+			);
+			return {
+				id: model.model,
+				label: model.displayName.slice(0, 256),
+				levels,
+				...(model === defaultModel && { isDefault: true as const }),
+				...thinkingPreview(levels, model.defaultReasoningEffort),
+			};
+		});
+		const levels = models.find((model) => model.isDefault)?.levels ?? [];
+		return { agentId, models, levels, ...thinkingPreview(levels, defaultModel?.defaultReasoningEffort) };
 	}
 	const response = await source.piModels(scope, explicit);
 	if (!response) return null;
 	const available = response.models.filter((model) => runtimePiOptionsSchema.shape.model.safeParse(model).success);
+	// Cached models can remain selectable without claiming their old defaults are current.
+	const fresh = !response.usingCachedModels && !response.unavailableReason;
 	const defaultModel =
+		fresh &&
 		response.defaultModel &&
 		available.find(
 			(model) => model.provider === response.defaultModel?.provider && model.id === response.defaultModel.id,
 		);
-	const models = bounded(available, defaultModel || undefined).map((model) => ({
-		id: model.id,
-		provider: model.provider,
-		label: model.id.slice(0, 256),
-		levels: validLevels(model.thinkingLevels ?? PI_THINKING_LEVELS, "pi"),
-	}));
-	return {
-		agentId,
-		models,
-		levels: defaultModel ? validLevels(defaultModel.thinkingLevels ?? PI_THINKING_LEVELS, "pi") : [],
-	};
+	const models = bounded(available, defaultModel || undefined).map((model) => {
+		const levels = validLevels(model.thinkingLevels ?? PI_THINKING_LEVELS, "pi");
+		return {
+			id: model.id,
+			provider: model.provider,
+			label: model.id.slice(0, 256),
+			levels,
+			...(model === defaultModel && { isDefault: true as const }),
+			...(fresh && thinkingPreview(levels, model.defaultThinkingLevel)),
+		};
+	});
+	const levels = models.find((model) => model.isDefault)?.levels ?? [];
+	return { agentId, models, levels, ...thinkingPreview(levels, response.defaultThinkingLevel) };
 }
 
 export type MobileBoardLaunchOptions = Pick<

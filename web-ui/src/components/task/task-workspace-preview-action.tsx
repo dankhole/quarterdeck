@@ -84,12 +84,12 @@ export function TaskWorkspacePreviewAction({
 					{opening ? "Opening…" : "Open preview"}
 				</Button>
 			) : (
-				<span className={status.status === "unavailable" ? "text-status-orange" : "text-text-secondary"}>
+				<span className={status.status === "unavailable" ? "text-status-orange" : "text-readable-gray"}>
 					{status.status === "waiting" ? "Waiting for preview" : status.error}
 				</span>
 			)}
 			{status.url ? (
-				<span className="max-w-40 min-w-0 truncate font-mono text-text-secondary" title={status.url}>
+				<span className="max-w-40 min-w-0 truncate font-mono text-readable-gray" title={status.url}>
 					{status.url}
 				</span>
 			) : null}

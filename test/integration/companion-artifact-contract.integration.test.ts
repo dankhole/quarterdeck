@@ -1,8 +1,9 @@
 import { execFile as execFileCallback } from "node:child_process";
-import { cp, mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { cp, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
+import phoneInputs from "../fixtures/hosted-companion-inputs.json" with { type: "json" };
 
 const execFile = promisify(execFileCallback);
 const relayOrigin = "https://relay.contract.example";
@@ -12,17 +13,19 @@ it("builds only the hosted phone assets with a pinned relay and exact response h
 	const root = await mkdtemp(join(process.cwd(), ".companion-contract-"));
 	try {
 		const script = "scripts/build-hosted-companion.mjs";
-		await cp(script, join(root, script));
-		await cp("src/companion", join(root, "src/companion"), { recursive: true });
-		await mkdir(join(root, "src/core"), { recursive: true });
-		await cp("src/core/task-card-colors.ts", join(root, "src/core/task-card-colors.ts"));
+		for (const path of phoneInputs) await cp(path, join(root, path), { recursive: true });
+		const fontFiles = ["inter-latin-wght-normal.woff2", "inter-OFL.txt"];
 		await execFile(process.execPath, [script], {
 			cwd: root,
 			env: { ...process.env, QUARTERDECK_RELAY_ORIGIN: relayOrigin },
 		});
 		const directory = join(root, "hosted-companion", "dist");
 		const assets = ["index.html", "mobile.css", "mobile.js", "_headers"];
-		expect((await readdir(directory)).sort()).toEqual([...assets].sort());
+		expect((await readdir(directory)).sort()).toEqual([...assets, ...fontFiles].sort());
+		for (const name of fontFiles) {
+			const original = await readFile(join("web-ui/public/assets/fonts", name));
+			expect((await readFile(join(directory, name))).equals(original)).toBe(true);
+		}
 		const [html, css, bundle, headers] = await Promise.all(
 			assets.map((name) => readFile(join(directory, name), "utf8")),
 		);
@@ -38,10 +41,13 @@ it("builds only the hosted phone assets with a pinned relay and exact response h
 		expect(iconNotices).toContain('THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND');
 		expect(iconNotices).not.toContain("--");
 		expect(css.length).toBeGreaterThan(1_000);
+		expect(css).toContain("@font-face");
+		expect(css).not.toMatch(/@import/i);
+		expect(css.match(/url\([^)]+\)/gi)).toEqual(['url("/inter-latin-wght-normal.woff2")']);
 		expect(bundle).toContain(JSON.stringify(relayOrigin));
 		expect(bundle).not.toContain("RELAY_ORIGIN");
 		expect(headers).toBe(`/*
-  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src wss://relay.contract.example; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src wss://relay.contract.example; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
   Referrer-Policy: no-referrer
   Cache-Control: no-store
   X-Content-Type-Options: nosniff

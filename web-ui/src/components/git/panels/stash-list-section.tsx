@@ -51,7 +51,7 @@ function StashDiffPopover({
 					style={{ maxWidth: "min(600px, 90vw)" }}
 				>
 					<div className="flex items-center justify-between px-3 py-2 border-b border-border">
-						<span className="text-xs font-medium text-text-secondary">Stash Diff</span>
+						<span className="text-xs font-ui text-text-primary">Stash Diff</span>
 						<Popover.Close className="p-0.5 rounded text-text-tertiary hover:text-text-primary cursor-pointer">
 							<X size={14} />
 						</Popover.Close>
@@ -65,7 +65,7 @@ function StashDiffPopover({
 							{diff}
 						</pre>
 					) : (
-						<div className="p-3 text-xs text-text-secondary">No diff available.</div>
+						<div className="p-3 text-xs text-readable-gray">No diff available.</div>
 					)}
 				</Popover.Content>
 			</Popover.Portal>
@@ -95,7 +95,7 @@ function StashEntryRow({
 			<ContextMenu.Trigger asChild>
 				<div className="flex items-center gap-1.5 px-2 py-1.5 hover:bg-surface-3 rounded-sm min-w-0 cursor-default group">
 					{/* Index badge */}
-					<span className="shrink-0 text-[11px] font-mono font-medium text-text-secondary bg-surface-2 rounded px-1 py-0.5">
+					<span className="shrink-0 text-[11px] font-mono font-medium text-readable-gray bg-surface-2 rounded px-1 py-0.5">
 						#{entry.index}
 					</span>
 
@@ -106,7 +106,7 @@ function StashEntryRow({
 
 					{/* Branch pill */}
 					<span
-						className="shrink-0 inline-flex items-center gap-1 text-[11px] text-text-secondary bg-surface-2 rounded-full px-1.5 py-0.5 max-w-[120px]"
+						className="shrink-0 inline-flex items-center gap-1 text-[11px] text-readable-gray bg-surface-2 rounded-full px-1.5 py-0.5 max-w-[120px]"
 						title={entry.branch}
 					>
 						<GitBranch size={10} className="shrink-0" />
@@ -114,7 +114,7 @@ function StashEntryRow({
 					</span>
 
 					{/* Relative date */}
-					<span className="shrink-0 text-[11px] text-text-secondary">{formatRelativeTime(entry.date)}</span>
+					<span className="shrink-0 text-[11px] text-readable-gray">{formatRelativeTime(entry.date)}</span>
 				</div>
 			</ContextMenu.Trigger>
 			<ContextMenu.Portal>
@@ -222,9 +222,9 @@ export function StashListSection({ taskId, projectId, stashCount }: StashListSec
 								isExpanded && "rotate-90",
 							)}
 						/>
-						<span className="text-[12.5px] font-semibold text-text-secondary">Stashes</span>
+						<span className="text-[12.5px] font-ui text-text-primary">Stashes</span>
 						{stashCount > 0 ? (
-							<span className="font-mono text-[11.5px] text-text-secondary">{stashCount}</span>
+							<span className="font-mono text-[11.5px] text-readable-gray">{stashCount}</span>
 						) : null}
 					</button>
 				</Collapsible.Trigger>
@@ -236,7 +236,7 @@ export function StashListSection({ taskId, projectId, stashCount }: StashListSec
 								<Spinner size={18} />
 							</div>
 						) : entries.length === 0 ? (
-							<div className="px-3 py-3 text-[13px] text-text-secondary">No stashes</div>
+							<div className="px-3 py-3 text-[13px] text-readable-gray">No stashes</div>
 						) : (
 							<div className="flex flex-col">
 								{entries.map((entry) => (
@@ -278,7 +278,7 @@ export function StashListSection({ taskId, projectId, stashCount }: StashListSec
 						{dropDialogState.message ? (
 							<>
 								{" "}
-								(<span className="font-medium">{dropDialogState.message}</span>)
+								(<span className="font-ui">{dropDialogState.message}</span>)
 							</>
 						) : null}
 						. This action cannot be undone.

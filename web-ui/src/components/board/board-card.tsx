@@ -170,8 +170,8 @@ export const BoardCard = memo(function BoardCard({
 		<span
 			id={metaDescriptionId}
 			className={cn(
-				"kb-board-card-meta kb-card-meta min-w-0 flex-1 text-xs tabular-nums",
-				classic ? "font-mono" : "font-normal",
+				"kb-board-card-meta kb-card-meta min-w-0 flex-1 text-[length:var(--qd-card-detail-size)] font-ui tabular-nums",
+				classic && "font-mono",
 			)}
 			title={metaTitle}
 		>
@@ -202,7 +202,7 @@ export const BoardCard = memo(function BoardCard({
 			)}
 			{!classic && sharedLabel && (
 				<span className={metaItemClass}>
-					<span className="kb-card-shared inline-flex font-sans text-xs" title={sharedLabel}>
+					<span className="kb-card-shared inline-flex font-sans" title={sharedLabel}>
 						Shared
 					</span>
 				</span>
@@ -343,7 +343,7 @@ export const BoardCard = memo(function BoardCard({
 					? "kb-board-card-shell-rich task-card-attention flex h-full min-h-40 flex-col rounded-[9px] px-3.5 pt-3 pb-1"
 					: boardTrashRow
 						? "kb-board-card-shell-trash flex h-full flex-col gap-1.5 rounded-[7px] px-3 py-2.5"
-						: "kb-board-card-shell-compact task-card-attention rounded-[7px]",
+						: "kb-board-card-shell-compact task-card-attention",
 				isRichLink &&
 					"cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus",
 				cardTint && "kb-board-card-tinted",
@@ -391,8 +391,8 @@ export const BoardCard = memo(function BoardCard({
 								className={cn(
 									"kb-task-card-title m-0 min-w-0 flex-1 text-text-primary",
 									classic
-										? "truncate text-sm font-semibold"
-										: "line-clamp-2 wrap-anywhere text-[15px] leading-[1.35] font-[350]",
+										? "truncate text-sm font-ui"
+										: "line-clamp-2 wrap-anywhere text-[length:var(--qd-card-title-size)] leading-[1.35] font-ui",
 								)}
 								title={displayTitle}
 							>
@@ -441,7 +441,7 @@ export const BoardCard = memo(function BoardCard({
 					<div
 						className={cn(
 							"kb-task-card-title wrap-anywhere text-text-primary",
-							classic ? "text-sm font-medium" : "text-[15px] font-[350]",
+							classic ? "text-sm font-ui" : "text-[length:var(--qd-card-title-size)] font-ui",
 						)}
 						data-board-card-header
 					>
@@ -455,7 +455,7 @@ export const BoardCard = memo(function BoardCard({
 					>
 						{agent && (
 							<span
-								className={cn("kb-card-meta shrink-0 text-xs", classic ? "font-mono" : "font-normal")}
+								className={cn("kb-card-meta shrink-0 text-xs font-ui", classic && "font-mono")}
 								title={agent.tooltip}
 							>
 								{agent.label}

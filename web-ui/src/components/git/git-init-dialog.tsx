@@ -34,7 +34,7 @@ export function GitInitDialog({
 						This folder does not have its own Git repository. Initialize one here for Git history and isolated
 						task worktrees. A parent folder’s repository will not be used.
 					</p>
-					{path ? <p className="font-mono text-xs text-text-secondary break-all">{path}</p> : null}
+					{path ? <p className="font-mono text-xs text-text-primary break-all">{path}</p> : null}
 					<p>
 						You can also add a folder project without Git. It has its own task board, and tasks run directly in
 						the folder.

@@ -25,15 +25,22 @@ export const mobileMessageRendererCss = `
 	white-space: pre-wrap;
 }
 
-.mobile-message-paragraph + .mobile-message-paragraph,
-.mobile-message-paragraph + .mobile-message-list,
-.mobile-message-list + .mobile-message-paragraph,
-.mobile-message-list + .mobile-message-list,
-.mobile-message-code-block + .mobile-message-paragraph,
-.mobile-message-paragraph + .mobile-message-code-block,
-.mobile-message-list + .mobile-message-code-block,
-.mobile-message-code-block + .mobile-message-list {
+.message-content > * + * {
 	margin-top: .75rem;
+}
+
+.mobile-message-heading {
+	margin: 0;
+	font: inherit;
+}
+
+.message-content :is(.mobile-message-heading, strong, mark) {
+	font-weight: var(--qd-weight-emphasis);
+	color: var(--color-text-emphasis);
+}
+
+.message-content a :is(strong, mark) {
+	color: inherit;
 }
 
 .mobile-message-list {
@@ -47,9 +54,9 @@ export const mobileMessageRendererCss = `
 .mobile-message-inline-code {
 	padding: .08em .28em;
 	border-radius: .25rem;
-	background: #293743;
+	background: var(--phone-surface);
 	color: var(--phone-text, #eaf0f5);
-	font: .9em/1.45 ui-monospace, SFMono-Regular, Consolas, monospace;
+	font: 12px/1.45 var(--font-mono);
 }
 
 .mobile-message-link {
@@ -61,29 +68,32 @@ export const mobileMessageRendererCss = `
 .mobile-message-code-block {
 	overflow: hidden;
 	border: 1px solid var(--phone-line, #34414e);
-	border-radius: 13px;
-	background: #111923;
+	border-radius: 6px;
+	background: var(--color-editor);
 }
 
 .mobile-message-code-toolbar {
 	display: flex;
 	align-items: center;
-	justify-content: space-between;
+	justify-content: flex-end;
 	gap: .5rem;
 	min-height: 44px;
-	padding: 4px 7px 4px 13px;
-	border-bottom: 1px solid var(--phone-line, #34414e);
-	color: var(--phone-muted, #a8b5c2);
+	padding-inline-start: 12px;
+	color: var(--color-muted-label);
 	font-size: 12px;
 }
 
+.mobile-message-code-language {
+	margin-inline-end: auto;
+}
+
 .mobile-message-copy {
+	flex: none;
 	min-height: 44px;
-	padding: 6px 12px;
-	border: 1px solid var(--phone-line, #34414e);
-	border-radius: 9px;
+	padding: 0 12px;
+	border: 0;
 	color: var(--phone-accent, #a8f0cf);
-	background: #263440;
+	background: transparent;
 	font: inherit;
 	cursor: pointer;
 }
@@ -92,13 +102,14 @@ export const mobileMessageRendererCss = `
 	max-width: 100%;
 	margin: 0;
 	overflow: auto;
-	padding: 13px;
+	padding: 0 12px 10px;
+	font: 12px/1.5 var(--font-mono);
 	tab-size: 2;
 	color: var(--phone-text, #eaf0f5);
 }
 
 .mobile-message-code-block code {
-	font: .875rem/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+	font: inherit;
 	white-space: pre;
 }
 `;
@@ -240,8 +251,11 @@ export function buildMobileMessageRendererJs(): string {
   function codeBlock(lines, language) {
     const block = element('section', 'mobile-message-code-block');
     const toolbar = element('div', 'mobile-message-code-toolbar');
-    const label = element('span', 'mobile-message-code-language');
-    label.textContent = language || 'Code';
+    if (language) {
+      const label = element('span', 'mobile-message-code-language');
+      label.textContent = language;
+      toolbar.append(label);
+    }
     const copy = element('button', 'mobile-message-copy');
     copy.type = 'button';
     copy.textContent = 'Copy';
@@ -263,7 +277,7 @@ export function buildMobileMessageRendererJs(): string {
         copy.textContent = 'Copy';
       }, 1600);
     };
-    toolbar.append(label, copy);
+    toolbar.append(copy);
     const pre = document.createElement('pre');
     const code = document.createElement('code');
     code.textContent = source;
@@ -282,6 +296,10 @@ export function buildMobileMessageRendererJs(): string {
   function fenceMatch(line) {
     // \x60 avoids template-literal escaping ambiguity and accepts exactly three ticks.
     return /^ {0,3}\x60{3}\s*([^\s\x60]{0,48})?\s*$/.exec(line);
+  }
+
+  function headingMatch(line) {
+    return /^ {0,3}(#{1,6})\s+(.+)$/.exec(line);
   }
 
   function renderAssistant(container, rawText) {
@@ -305,6 +323,15 @@ export function buildMobileMessageRendererJs(): string {
         continue;
       }
 
+      const heading = headingMatch(lines[index]);
+      if (heading) {
+        const title = element('h' + heading[1].length, 'mobile-message-heading');
+        appendInline(title, heading[2], 0);
+        fragment.append(title);
+        index++;
+        continue;
+      }
+
       const firstList = listMatch(lines[index]);
       if (firstList) {
         const list = element(firstList.kind, 'mobile-message-list');
@@ -322,9 +349,8 @@ export function buildMobileMessageRendererJs(): string {
       }
 
       const paragraphLines = [];
-      // Only a supported opening fence ends a paragraph. Other fence-like input
-      // remains literal text, so it cannot leave this loop without advancing.
-      while (index < lines.length && lines[index].trim() && !fenceMatch(lines[index]) && !listMatch(lines[index])) paragraphLines.push(lines[index++]);
+      while (index < lines.length && lines[index].trim() && !fenceMatch(lines[index]) &&
+        !headingMatch(lines[index]) && !listMatch(lines[index])) paragraphLines.push(lines[index++]);
       const paragraph = element('p', 'mobile-message-paragraph');
       appendInline(paragraph, paragraphLines.join('\n'), 0);
       fragment.append(paragraph);

@@ -13,7 +13,7 @@
 	font-family: inherit;
 	font-size: 12.5px;
 	cursor: pointer;
-	color: color-mix(in srgb, var(--color-text-secondary) 80%, var(--color-text-primary));
+	color: var(--color-readable-gray);
 }
 
 .kb-file-tree-row:hover:not(.kb-file-tree-row-directory) {
@@ -159,16 +159,6 @@
 	color: var(--color-search-text);
 }
 
-/* New task: raise the pickers slightly, leaving the prompt as the single recessed surface. */
-.kb-task-options {
-	--color-field: color-mix(in srgb, var(--color-surface-3) 55%, var(--color-dialog));
-	--color-border-bright: color-mix(in srgb, var(--color-border) 45%, var(--color-field));
-
-	button[aria-haspopup] {
-		min-height: 36px;
-	}
-}
-
 :root:not([data-ui-style="classic"]) .kb-prompt-composer {
 	border-color: var(--color-border);
 	box-shadow: none;
@@ -261,10 +251,10 @@
 	border-top: 1px solid var(--color-border);
 }
 
-/* Keep secondary metadata readable on hovered surfaces and tinted cards. */
+/* Tinted cards override this with the higher-contrast card detail token. */
 .kb-meta-text,
 .kb-meta-placeholder::placeholder {
-	color: color-mix(in srgb, var(--color-text-secondary) 80%, var(--color-text-primary));
+	color: var(--color-readable-gray);
 }
 
 /* A straight, persistent selection edge stays distinct from the keyboard focus outline. */
@@ -289,7 +279,7 @@
 
 /* Keep the viewed eye neutral and lift its count for the brighter project tiles. */
 .kb-project-row :is(.kb-meta-text, .kb-project-activity-seen) {
-	color: color-mix(in srgb, var(--color-text-secondary) 65%, var(--color-text-primary));
+	color: var(--color-readable-gray);
 }
 
 /* File rows reserve a disclosure column; put the bar just before the file glyph. */

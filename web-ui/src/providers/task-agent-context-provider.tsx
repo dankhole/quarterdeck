@@ -11,6 +11,7 @@ import {
 } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogDescription, DialogFooter, DialogHeader } from "@/components/ui/dialog";
+import { FloatingTextarea } from "@/components/ui/floating-field";
 import { type AgentPromptContext, buildAgentContextPrompt } from "@/hooks/git/agent-context";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
 import type { SendTerminalInputOptions } from "@/terminal/terminal-input";
@@ -135,42 +136,39 @@ export function TaskAgentContextProvider({
 			<Dialog open={activeDraft !== null} onOpenChange={(open) => !open && !activeDraft?.sending && setDraft(null)}>
 				<DialogHeader title={`Ask agent: ${taskTitle || "active task"}`} />
 				<DialogBody className="flex flex-col gap-3">
-					<DialogDescription className="text-xs text-text-secondary">
+					<DialogDescription className="text-xs text-readable-gray">
 						Review the captured context and add an instruction before sending to this task's agent.
 					</DialogDescription>
 					{activeDraft && prompt ? (
 						<>
-							<p className="m-0 break-all text-xs text-text-secondary">
+							<p className="m-0 break-all text-xs text-readable-gray">
 								{activeDraft.context.path} · {activeDraft.source} · {activeDraft.context.location}
 							</p>
-							<label className="flex flex-col gap-1 text-sm text-text-primary">
-								Instruction
-								<textarea
-									autoFocus
-									rows={3}
-									maxLength={TASK_QUICK_REPLY_MAX_LENGTH}
-									value={activeDraft.instruction}
-									disabled={activeDraft.sending}
-									onChange={(event) =>
-										setDraft(
-											(current) => current && { ...current, instruction: event.target.value, error: null },
-										)
-									}
-									className="rounded-md border border-border bg-surface-0 p-2 outline-none focus:border-accent"
-								/>
-							</label>
+							<FloatingTextarea
+								label="Instruction"
+								autoFocus
+								rows={3}
+								maxLength={TASK_QUICK_REPLY_MAX_LENGTH}
+								value={activeDraft.instruction}
+								disabled={activeDraft.sending}
+								onChange={(event) =>
+									setDraft(
+										(current) => current && { ...current, instruction: event.target.value, error: null },
+									)
+								}
+							/>
 							<details open>
-								<summary className="cursor-pointer text-xs text-text-secondary">Prompt preview</summary>
+								<summary className="cursor-pointer text-xs text-muted-label">Prompt preview</summary>
 								<pre className="max-h-52 overflow-auto whitespace-pre-wrap break-words rounded-md bg-surface-0 p-2 text-xs text-text-primary">
 									{prompt.text}
 								</pre>
 							</details>
-							<p className="m-0 text-xs text-text-secondary">
+							<p className="m-0 text-xs text-readable-gray">
 								{prompt.text.length.toLocaleString()} / {TASK_QUICK_REPLY_MAX_LENGTH.toLocaleString()}{" "}
 								characters
 							</p>
 							{!ready ? (
-								<p role="status" className="m-0 text-xs text-text-secondary">
+								<p role="status" className="m-0 text-xs text-readable-gray">
 									{sameSession
 										? "The agent is not ready for a reply. Your instruction is kept while you wait."
 										: "The agent session changed or is unavailable. Close this dialog and capture context again."}

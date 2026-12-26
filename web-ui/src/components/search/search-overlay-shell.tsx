@@ -50,7 +50,7 @@ export function SearchOverlayShell({
 				className="fixed inset-0 z-50 m-auto flex h-[calc(100dvh-40px)] w-[calc(100%-24px)] flex-col overflow-hidden rounded-xl border border-search-border bg-panel shadow-2xl focus:outline-none sm:top-10 sm:bottom-auto sm:my-0 sm:h-[calc(100dvh-120px)] sm:w-[calc(100%-64px)]"
 			>
 				<div className="flex min-w-0 shrink-0 items-baseline gap-2 px-3 pt-2.5 text-xs text-search-text-secondary">
-					<RadixDialog.Title className="shrink-0 font-semibold text-search-text">{title}</RadixDialog.Title>
+					<RadixDialog.Title className="shrink-0 font-ui text-search-text">{title}</RadixDialog.Title>
 					<span aria-hidden="true">·</span>
 					<RadixDialog.Description className="truncate" title={workspaceLabel}>
 						{workspaceLabel}

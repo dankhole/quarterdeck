@@ -88,7 +88,7 @@ export function TrackedRepositories({
 									onClick={() => setEditing(selected ? null : repository)}
 								>
 									<span className="text-text-primary wrap-anywhere">{name}</span>
-									<span className="text-[12px] text-text-secondary wrap-anywhere">
+									<span className="text-[12px] text-readable-gray wrap-anywhere">
 										{host}
 										{repository.autoReview ? " · Auto-review on" : ""}
 									</span>

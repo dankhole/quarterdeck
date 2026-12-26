@@ -47,12 +47,16 @@ describe("IntegrationSettingsSection", () => {
 		const jiraToken = jira?.querySelector<HTMLInputElement>('input[type="password"]');
 		if (!repoToken || !jiraToken) throw new Error("Expected a token field for each configured host");
 		expect(repoToken.value).toBe("");
-		const repoButtons = [...repoToken.parentElement!.querySelectorAll("button")];
+		expect(repoToken.labels?.[0]?.textContent).toBe("Repository token");
+		expect(jiraToken.labels?.[0]?.textContent).toBe("Jira token");
+		expect(repoToken.autocomplete).toBe("new-password");
+		const repoButtons = [...repoToken.closest(".kb-floating-field")!.parentElement!.querySelectorAll("button")];
 		expect(repoButtons.map((b) => b.textContent)).toEqual(["Save token", "Remove token", "Test connection"]);
-		expect([...jiraToken.parentElement!.querySelectorAll("button")].map((b) => b.textContent)).toEqual([
-			"Save token",
-			"Test connection",
-		]);
+		expect(
+			[...jiraToken.closest(".kb-floating-field")!.parentElement!.querySelectorAll("button")].map(
+				(b) => b.textContent,
+			),
+		).toEqual(["Save token", "Test connection"]);
 		const statusId = repoToken.getAttribute("aria-describedby")?.split(" ")[0] ?? "";
 		const status = document.getElementById(statusId);
 		expect(status?.getAttribute("role")).toBe("status");

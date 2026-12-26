@@ -9,7 +9,7 @@ import {
 	workConnectionLabel,
 } from "@/hooks/work-settings/work-profile-form";
 import { CredentialControls } from "./credential-controls";
-import { fieldGrid, helpText, rowActions, SelectField, TextField, WorkGroup } from "./fields";
+import { CommaListField, fieldGrid, helpText, rowActions, SelectField, TextField, WorkGroup } from "./fields";
 import { type CredentialOptions, ProviderConnectionButtons, ProviderConnections } from "./provider-connections";
 
 const gitProviders = [
@@ -174,10 +174,10 @@ export function ConnectionsEditor({ value, onChange, saved, dirty, run, onCreden
 							maxLength={64}
 							onChange={(userId) => onChange({ ...value, slack: { ...slack, userId } })}
 						/>
-						<TextField
-							label="Your Slack user-group IDs (comma-separated)"
-							value={slack.userGroupIds.join(",")}
-							onChange={(ids) => onChange({ ...value, slack: { ...slack, userGroupIds: ids.split(",") } })}
+						<CommaListField
+							label="Your Slack user-group IDs"
+							value={slack.userGroupIds}
+							onChange={(ids) => onChange({ ...value, slack: { ...slack, userGroupIds: ids } })}
 						/>
 					</div>
 					{credentials("slack", "Slack user token")}

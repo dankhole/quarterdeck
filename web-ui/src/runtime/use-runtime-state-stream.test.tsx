@@ -12,6 +12,12 @@ import type { RuntimeStateStreamTransportCallbacks } from "@/runtime/runtime-sta
 import type { RuntimeStateStreamSnapshotMessage } from "@/runtime/types";
 import { type UseRuntimeStateStreamResult, useRuntimeStateStream } from "@/runtime/use-runtime-state-stream";
 
+import { setAppTheme } from "@/theme/app-theme";
+
+const publish = vi.hoisted(() => vi.fn());
+vi.mock("@/runtime/trpc-client", () => ({
+	getRuntimeTrpcClient: () => ({ runtime: { companionSetTheme: { mutate: publish } } }),
+}));
 const transport = vi.hoisted(() => ({
 	acceptCurrentConnection: vi.fn(),
 	switchProject: vi.fn(),
@@ -63,6 +69,22 @@ describe("runtime state stream", () => {
 			...overrides,
 		};
 	}
+
+	it("publishes the current palette at admission, on change and after reconnect", async () => {
+		setAppTheme("mobile");
+		expect(publish).not.toHaveBeenCalled();
+		await act(async () => callbacks.onMessage(snapshot()));
+		expect(publish).toHaveBeenLastCalledWith("mobile");
+		await act(async () => {
+			setAppTheme("slate");
+		});
+		expect(publish).toHaveBeenLastCalledWith("slate");
+		await act(async () => callbacks.onDisconnected("offline"));
+		setAppTheme("quarterdeck");
+		expect(publish).toHaveBeenCalledTimes(2);
+		await act(async () => callbacks.onMessage(snapshot()));
+		expect(publish).toHaveBeenLastCalledWith("quarterdeck");
+	});
 
 	it("accepts different builds with the same protocol and applies their snapshot", async () => {
 		await act(async () => callbacks.onMessage(snapshot()));

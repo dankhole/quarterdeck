@@ -10,7 +10,7 @@ import {
 	presentPullRequest,
 } from "@/utils/integration-status-presentation";
 
-const linkClass = "kb-task-link-key max-w-full shrink-0 truncate font-semibold [&>span]:truncate [&>svg]:hidden";
+const linkClass = "kb-task-link-key max-w-full shrink-0 truncate font-ui [&>span]:truncate [&>svg]:hidden";
 
 function SummaryStatuses({
 	parts,

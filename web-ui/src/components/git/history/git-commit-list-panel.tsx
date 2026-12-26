@@ -277,7 +277,7 @@ function CommitRow({
 			{graphRow ? <GraphSvg row={graphRow} maxLanes={maxLanes} /> : null}
 			<span
 				aria-hidden="true"
-				className="mr-2 grid size-7 shrink-0 place-items-center rounded-full text-xs font-semibold text-black"
+				className="mr-2 grid size-7 shrink-0 place-items-center rounded-full text-xs font-ui text-black"
 				style={{ backgroundColor: hashToColor(commit.authorEmail || commit.authorName) }}
 			>
 				{getInitials(commit.authorName)}
@@ -502,7 +502,7 @@ export function GitCommitListPanel({
 				style={{
 					padding: "10px 12px 6px",
 					fontSize: 10,
-					fontWeight: 600,
+					fontWeight: "var(--font-weight-ui)",
 					textTransform: "uppercase",
 					letterSpacing: "0.05em",
 					color: "var(--color-text-secondary)",
@@ -510,7 +510,7 @@ export function GitCommitListPanel({
 			>
 				Commits
 				{totalCount > 0 ? (
-					<span style={{ fontWeight: 400, marginLeft: 6, textTransform: "none", letterSpacing: 0 }}>
+					<span style={{ marginLeft: 6, textTransform: "none", letterSpacing: 0 }}>
 						({commits.length}
 						{totalCount > commits.length ? ` of ${totalCount}` : ""})
 					</span>

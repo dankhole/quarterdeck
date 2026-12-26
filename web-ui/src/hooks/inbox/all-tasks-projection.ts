@@ -1,4 +1,4 @@
-import { getRuntimeSessionWorkColumn, getWaitingSubagentInteraction } from "@runtime-contract";
+import { activityEntryTiming, getRuntimeSessionWorkColumn } from "@runtime-contract";
 import type { StartingActivityTask } from "@/hooks/inbox/starting-activity-store";
 import { createProjectTaskNotificationKey } from "@/hooks/notifications/project-notifications";
 import {
@@ -7,7 +7,6 @@ import {
 	type RuntimeProjectNotificationStateMap,
 } from "@/runtime/runtime-notification-projects";
 import type {
-	CompletedAgentResponse,
 	RuntimeAgentId,
 	RuntimeInboxSeenReview,
 	RuntimeNotificationTaskCard,
@@ -86,37 +85,6 @@ export interface AllTasksProjection {
 	nextWaitingEntry: AllTasksSessionEntry | null;
 }
 
-function entryTiming(
-	visual: TaskStatusVisual,
-	summary: RuntimeTaskSessionSummary | null,
-	createdAt: number,
-): Pick<AllTasksEntry, "waitingSince" | "reviewMarker"> {
-	if (summary && visual === "review") {
-		const response = summary.completedResponses.reduce<CompletedAgentResponse | undefined>(
-			(latest, candidate) => (!latest || candidate.capturedAt >= latest.capturedAt ? candidate : latest),
-			undefined,
-		);
-		const marker = `${summary.reviewReason}:${summary.exitCode ?? ""}`;
-		return {
-			// A newer hook can finish a turn without capturing a reply. A redraw or restore
-			// alone should not move an earlier result ahead of fresh work.
-			waitingSince: response
-				? Math.max(response.capturedAt, summary.lastHookAt ?? 0)
-				: (summary.lastHookAt ?? summary.updatedAt),
-			// Activity and recovery can change timestamps without producing a new review.
-			reviewMarker: response ? `${marker}:${response.sessionIndex}:${response.capturedAt}` : marker,
-		};
-	}
-	if (summary && visual === "needs_input") {
-		const interaction =
-			summary.outstandingInteraction?.status === "waiting"
-				? summary.outstandingInteraction
-				: getWaitingSubagentInteraction(summary);
-		return { waitingSince: interaction?.openedAt ?? summary.updatedAt, reviewMarker: null };
-	}
-	return { waitingSince: visual === "failed" ? (summary?.updatedAt ?? createdAt) : createdAt, reviewMarker: null };
-}
-
 function comparePinnedFirst(a: AllTasksEntry, b: AllTasksEntry): number {
 	return Number(b.pinned === true) - Number(a.pinned === true);
 }
@@ -157,7 +125,7 @@ export function projectAllTasks({
 			if (starting?.taskCreatedAt === card.createdAt && summary.taskCreatedAt !== card.createdAt) continue;
 
 			const { visual, label: statusLabel } = presentTaskStatus(summary);
-			const { waitingSince, reviewMarker } = entryTiming(visual, summary, card.createdAt);
+			const { waitingSince, reviewMarker } = activityEntryTiming(visual, summary, card.createdAt);
 			const seen = seenReviews[key];
 			const unread =
 				reviewMarker !== null && (seen?.taskCreatedAt !== card.createdAt || seen.marker !== reviewMarker);

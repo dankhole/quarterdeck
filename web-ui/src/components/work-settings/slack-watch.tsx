@@ -1,7 +1,7 @@
 import type { WorkWatch } from "@runtime-contract";
 import { Button } from "@/components/ui/button";
 import { removeRow, updateRow } from "@/hooks/work-settings/work-profile-form";
-import { CheckField, fieldGrid, NumberField, SelectField, TextField, WorkGroup } from "./fields";
+import { CheckField, CommaListField, fieldGrid, NumberField, SelectField, TextField, WorkGroup } from "./fields";
 
 const rules = [
 	{ value: "all", label: "All messages" },
@@ -52,10 +52,10 @@ export function SlackWatch({
 								maxLength={120}
 								onChange={(name) => update({ name })}
 							/>
-							<TextField
-								label="Channel IDs (comma-separated)"
-								value={group.channelIds.join(",")}
-								onChange={(ids) => update({ channelIds: ids.split(",") })}
+							<CommaListField
+								label="Channel IDs"
+								value={group.channelIds}
+								onChange={(ids) => update({ channelIds: ids })}
 							/>
 							<NumberField
 								label="Check interval (minutes)"

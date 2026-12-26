@@ -94,8 +94,8 @@ export function HomeView({
 					<div className="flex flex-1 min-h-0 items-center justify-center bg-surface-0 p-6">
 						<div className="flex flex-col items-center justify-center gap-3 text-text-tertiary">
 							<FolderOpen size={48} strokeWidth={1} />
-							<h3 className="text-sm font-semibold text-text-primary">No projects yet</h3>
-							<p className="text-[13px] text-text-secondary">Add a git repository to start using Quarterdeck.</p>
+							<h3 className="text-sm font-ui text-text-primary">No projects yet</h3>
+							<p className="text-[13px] text-readable-gray">Add a git repository to start using Quarterdeck.</p>
 							<Button
 								variant="primary"
 								onClick={() => {
@@ -114,12 +114,12 @@ export function HomeView({
 								className="flex flex-wrap items-center justify-between gap-3 border-b border-status-orange/30 bg-status-orange/10 px-5 py-4"
 							>
 								<div className="min-w-0">
-									<h2 className="text-sm font-semibold text-text-primary">Folder unavailable</h2>
-									<p className="mt-1 text-sm text-text-secondary">
+									<h2 className="text-sm font-ui text-text-primary">Folder unavailable</h2>
+									<p className="mt-1 text-sm text-readable-gray">
 										Your saved tasks and session history are preserved. Locate the folder to continue working.
 									</p>
 									{projectPath ? (
-										<p className="mt-1 break-all font-mono text-xs text-text-tertiary">{projectPath}</p>
+										<p className="mt-1 break-all font-mono text-xs text-readable-gray">{projectPath}</p>
 									) : null}
 								</div>
 								<div className="flex shrink-0 items-center gap-2">

@@ -1,0 +1,11 @@
+[
+	"scripts/build-hosted-companion.mjs",
+	"src/companion",
+	"src/core/app-themes.ts",
+	"src/core/task-card-colors.ts",
+	"src/core/task-presentation.ts",
+	"web-ui/src/styles/floating-label.css",
+	"web-ui/src/styles/theme.css",
+	"web-ui/public/assets/fonts/inter-latin-wght-normal.woff2",
+	"web-ui/public/assets/fonts/inter-OFL.txt"
+]

@@ -17,7 +17,7 @@ export const mobileToolbarStylesCss = `
 #home-navigation button {
   min-width:var(--phone-control-target); padding-inline:calc(3px + var(--toolbar-space)); border:0;
   border-block:calc(var(--phone-toolbar-inset) + 3px) solid transparent;
-  background:transparent; background-clip:padding-box; color:var(--phone-muted); font-size:13px; white-space:nowrap;
+  background:transparent; background-clip:padding-box; color:var(--color-muted-label); font-size:13px; white-space:nowrap;
 }
 #home-navigation button[aria-current=page] { background-color:var(--phone-user); color:var(--phone-accent) }
 #inbox-header #new-task {
@@ -45,14 +45,14 @@ export const mobileToolbarStylesCss = `
   position:absolute; inset-block-start:50%; transform:translateY(-50%); width:14px; height:14px; pointer-events:none;
 }
 #inbox-header .project-picker svg:first-of-type { inset-inline-start:5px; color:var(--phone-project-color, var(--phone-muted)) }
-#inbox-header .project-picker svg:last-of-type { inset-inline-end:4px }
+#inbox-header .project-picker .phone-chevron { inset-inline-end:4px; width:12px; height:12px }
 #project-select {
   appearance:none; display:block; width:100%; min-width:0; height:var(--phone-control-target); padding:0 19px 0 23px;
   border:0; border-radius:12px; background:transparent; color:var(--phone-text);
-  font-size:14px; font-weight:600; text-overflow:ellipsis;
+  font-size:14px; font-weight:var(--qd-weight-ui); text-overflow:ellipsis;
 }
 #project-select:disabled { opacity:.6 }
 
 #activity, #inbox { padding-block-start:10px }
-#activity-list .activity-section:first-child { padding-block-start:2px }
+.conversation-section:first-child { padding-block-start:2px }
 `;

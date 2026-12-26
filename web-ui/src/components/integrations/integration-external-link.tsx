@@ -38,7 +38,7 @@ export function IntegrationExternalLink({
 			onClick={(event) => event.stopPropagation()}
 			onDoubleClick={(event) => event.stopPropagation()}
 			className={cn(
-				"inline-flex min-w-0 items-baseline gap-1 rounded-sm font-medium text-text-primary hover:underline focus-visible:outline-2 focus-visible:outline-border-focus",
+				"inline-flex min-w-0 items-baseline gap-1 rounded-sm font-ui text-text-primary hover:underline focus-visible:outline-2 focus-visible:outline-border-focus",
 				className,
 			)}
 		>

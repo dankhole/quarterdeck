@@ -187,11 +187,10 @@ export function BranchSelectorPopover({
 		: null;
 	const detachedWorktreeHint = detachedWorktreeLabel ? (
 		<Tooltip content={detachedWorktreeTooltip} side="right">
-			<div className="mx-2 mb-1 mt-0.5 flex items-start gap-1.5 rounded-sm bg-surface-2/60 px-2 py-1 text-[11px] leading-snug text-text-secondary">
+			<div className="mx-2 mb-1 mt-0.5 flex items-start gap-1.5 rounded-sm bg-surface-2/60 px-2 py-1 text-[11px] leading-snug text-readable-gray">
 				<Info size={11} className="mt-0.5 shrink-0 text-text-tertiary" />
 				<span>
-					<span className="font-medium text-text-secondary">{detachedWorktreeLabel}</span>. Independent task
-					worktree.
+					<span className="font-ui text-text-primary">{detachedWorktreeLabel}</span>. Independent task worktree.
 				</span>
 			</div>
 		</Tooltip>
@@ -227,7 +226,7 @@ export function BranchSelectorPopover({
 					<div className="max-h-64 overflow-y-auto overscroll-contain py-1">
 						{detachedRef && !query.trim() ? (
 							<>
-								<div className="px-2 py-1 text-[10px] font-semibold text-text-secondary uppercase tracking-wider">
+								<div className="px-2 py-1 text-[10px] font-ui text-muted-label uppercase tracking-wider">
 									Working tree
 								</div>
 								{disableContextMenu ? (
@@ -296,7 +295,7 @@ export function BranchSelectorPopover({
 						) : null}
 						{pinnedLocal.length > 0 ? (
 							<>
-								<div className="px-2 py-1 text-[10px] font-semibold text-text-secondary uppercase tracking-wider">
+								<div className="px-2 py-1 text-[10px] font-ui text-muted-label uppercase tracking-wider">
 									Pinned
 								</div>
 								{pinnedLocal.map((gitRef) => (
@@ -326,7 +325,7 @@ export function BranchSelectorPopover({
 						) : null}
 						{unpinnedLocal.length > 0 ? (
 							<>
-								<div className="px-2 py-1 text-[10px] font-semibold text-text-secondary uppercase tracking-wider">
+								<div className="px-2 py-1 text-[10px] font-ui text-muted-label uppercase tracking-wider">
 									Local
 								</div>
 								{localFolders.rows.map((row) =>
@@ -365,7 +364,7 @@ export function BranchSelectorPopover({
 						) : null}
 						{filteredRemote.length > 0 ? (
 							<>
-								<div className="px-2 py-1 text-[10px] font-semibold text-text-secondary uppercase tracking-wider mt-1">
+								<div className="px-2 py-1 text-[10px] font-ui text-muted-label uppercase tracking-wider mt-1">
 									Remote
 								</div>
 								{remoteFolders.rows.map((row) =>
@@ -398,7 +397,7 @@ export function BranchSelectorPopover({
 							</>
 						) : null}
 						{pinnedLocal.length === 0 && unpinnedLocal.length === 0 && filteredRemote.length === 0 ? (
-							<div className="px-2 py-3 text-xs text-text-secondary text-center">
+							<div className="px-2 py-3 text-xs text-readable-gray text-center">
 								{branches === null ? "Loading branches..." : "No matching branches"}
 							</div>
 						) : null}
@@ -553,7 +552,7 @@ function BranchItem({
 				});
 				rowRef.current?.dispatchEvent(syntheticEvent);
 			}}
-			className="kb-meta-text flex min-h-[26px] w-full items-center gap-1.5 rounded-[5px] px-2 text-left text-[12.5px] font-normal hover:bg-surface-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-focus cursor-pointer"
+			className="kb-meta-text flex min-h-[26px] w-full items-center gap-1.5 rounded-[5px] px-2 text-left text-[12.5px] font-ui hover:bg-surface-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-focus cursor-pointer"
 		>
 			<GitBranch size={14} className="shrink-0 text-file-row-icon" />
 			<Tooltip

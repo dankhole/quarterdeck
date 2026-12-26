@@ -76,7 +76,7 @@ function HomeContent({
 		const shortCommit = homeGitSummary?.currentBranch ?? "unknown";
 		return (
 			<>
-				<span className="text-text-secondary font-medium">Home</span>
+				<span className="text-text-primary font-ui">Home</span>
 				<span className="text-text-tertiary">&middot;</span>
 				<AlertTriangle size={12} className="text-status-orange shrink-0" />
 				<span className="text-status-orange truncate">HEAD (detached at {shortCommit})</span>
@@ -91,11 +91,11 @@ function HomeContent({
 
 	return (
 		<>
-			<span className="text-text-secondary font-medium">Home</span>
+			<span className="text-text-primary font-ui">Home</span>
 			<span className="text-text-tertiary">&middot;</span>
-			{branchPillSlot ?? <span className="text-text-secondary truncate">{branch}</span>}
+			{branchPillSlot ?? <span className="text-text-primary truncate">{branch}</span>}
 			<span className="text-text-tertiary">&middot;</span>
-			<span className={cn("truncate", changedFiles === 0 ? "text-text-secondary" : "text-status-orange")}>
+			<span className={cn("truncate", changedFiles === 0 ? "text-readable-gray" : "text-status-orange")}>
 				{statusText}
 			</span>
 		</>
@@ -126,11 +126,11 @@ function TaskContent({
 	if (!taskBranch && !branchPillSlot) {
 		return (
 			<>
-				<span className="text-accent font-medium">Task</span>
+				<span className="text-accent font-ui">Task</span>
 				<span className="text-text-tertiary">&middot;</span>
 				<span className="text-text-primary truncate">{title}</span>
 				<span className="text-text-tertiary">&middot;</span>
-				<span className="text-text-secondary italic">(initializing)</span>
+				<span className="text-readable-gray italic">(initializing)</span>
 			</>
 		);
 	}
@@ -145,29 +145,29 @@ function TaskContent({
 
 	return (
 		<>
-			<span className="text-accent font-medium">Task</span>
+			<span className="text-accent font-ui">Task</span>
 			<span className="text-text-tertiary">&middot;</span>
 			<span className="text-text-primary truncate">{title}</span>
 			<span className="text-text-tertiary">&middot;</span>
-			{branchPillSlot ?? <span className="text-text-secondary truncate">on {taskBranch}</span>}
+			{branchPillSlot ?? <span className="text-text-primary truncate">on {taskBranch}</span>}
 			{detachedLabel ? (
 				<>
 					<span className="text-text-tertiary">&middot;</span>
 					<Tooltip content={getDetachedWorktreeTooltip({ baseRef: taskBaseRef })}>
-						<span className="inline-flex min-w-0 items-center gap-1 truncate text-text-secondary">
+						<span className="inline-flex min-w-0 items-center gap-1 truncate text-text-primary">
 							<Info size={11} className="shrink-0" />
 							<span className="truncate">{detachedLabel}</span>
 						</span>
 					</Tooltip>
 				</>
 			) : baseRefDisplay.baseRefState.isResolved ? (
-				<span className="text-text-secondary whitespace-nowrap">{baseRefDisplay.triggerLabel}</span>
+				<span className="text-text-primary whitespace-nowrap">{baseRefDisplay.triggerLabel}</span>
 			) : null}
 			{baseRefDisplay.behindLabel ? (
 				<span
 					className={cn(
 						"shrink-0 whitespace-nowrap",
-						baseRefDisplay.isBehind ? "text-status-blue" : "text-text-secondary",
+						baseRefDisplay.isBehind ? "text-status-blue" : "text-readable-gray",
 					)}
 				>
 					({baseRefDisplay.behindLabel})
@@ -188,11 +188,11 @@ function BranchViewContent({
 
 	return (
 		<>
-			<span className="text-status-purple font-medium">Browsing</span>
+			<span className="text-status-purple font-ui">Browsing</span>
 			<span className="text-text-tertiary">&middot;</span>
 			{branchPillSlot ?? <span className="text-text-primary truncate">{ref}</span>}
 			<span className="text-text-tertiary">&middot;</span>
-			<span className="text-text-secondary italic">read-only</span>
+			<span className="text-readable-gray italic">read-only</span>
 		</>
 	);
 }

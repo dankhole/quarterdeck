@@ -91,12 +91,12 @@ export function PersistentTerminalPanelLayout({
 					}}
 				>
 					<div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-						<span className="text-text-secondary" style={{ fontSize: 12 }}>
+						<span className="text-readable-gray" style={{ fontSize: 12 }}>
 							{headerTitle}
 						</span>
 						{headerSubtitle ? (
 							<span
-								className="truncate font-mono text-text-secondary"
+								className="truncate font-mono text-readable-gray"
 								style={{ fontSize: 10 }}
 								title={headerSubtitle}
 							>
@@ -206,7 +206,7 @@ export function PersistentTerminalPanelLayout({
 					{isLoading || isContentPending ? (
 						<div
 							role="status"
-							className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 bg-surface-1 text-sm text-text-secondary"
+							className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 bg-surface-1 text-sm text-readable-gray"
 							style={isHomeTerminal ? undefined : { background: terminalBackgroundColor }}
 						>
 							<Spinner size={24} />
