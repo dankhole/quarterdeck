@@ -200,20 +200,18 @@ export function ProfileEditor(props: ProfileEditorProps) {
 				setError("Could not change whether this profile checks sources. Try again.");
 			}
 		});
+	const status = saved.profile.paused ? "Paused · no background checks" : "Not paused";
 	return (
-		<div className="space-y-4">
+		<div className="space-y-3">
 			<div className="space-y-2">
 				<TextField
 					label="Profile name"
+					description={active ? `${status} · Active in Work` : status}
 					value={profile.name}
 					maxLength={80}
 					disabled={disabled}
 					onChange={(name) => update({ name })}
 				/>
-				<p className={helpText}>
-					{saved.profile.paused ? "Paused · no background checks" : "Not paused"}
-					{active ? " · Active in Work" : ""}
-				</p>
 				{!dirty && (
 					<div className={rowActions}>
 						{!active ? (
@@ -239,7 +237,7 @@ export function ProfileEditor(props: ProfileEditorProps) {
 					</p>
 				) : null}
 			</div>
-			<fieldset key={editorRevision} className="m-0 min-w-0 border-0 p-0" disabled={disabled}>
+			<fieldset key={editorRevision} className="min-w-0 border-0 p-0" disabled={disabled}>
 				<SettingsDisclosure title="Connections">
 					<ConnectionsEditor
 						value={profile.connections}

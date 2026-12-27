@@ -36,7 +36,7 @@ export function TaskCreationSection({
 				</p>
 				{folderOnly ? (
 					<div className="rounded-md border border-border bg-surface-1 p-3">
-						<p className="m-0 text-sm font-ui text-text-primary">Shared project folder (fixed)</p>
+						<p className="m-0 text-sm font-emphasis text-text-primary">Shared project folder (fixed)</p>
 						<p className="mt-1 mb-0 text-sm leading-6 text-text-secondary">
 							This folder project does not support isolated Git worktrees. Its saved worktree preference is
 							unchanged.
@@ -58,7 +58,7 @@ export function TaskCreationSection({
 								className="mt-1 h-4 w-4 shrink-0 accent-accent focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-border-focus disabled:opacity-40"
 							/>
 							<span className="min-w-0">
-								<span id={`${id}-shared-label`} className="block text-sm font-ui text-text-primary">
+								<span id={`${id}-shared-label`} className="block text-sm font-emphasis text-text-primary">
 									Shared project checkout
 								</span>
 								<span id={sharedDescriptionId} className="mt-1 block text-sm leading-6 text-text-secondary">
@@ -79,7 +79,7 @@ export function TaskCreationSection({
 								className="mt-1 h-4 w-4 shrink-0 accent-accent focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-border-focus disabled:opacity-40"
 							/>
 							<span className="min-w-0">
-								<span id={`${id}-isolated-label`} className="block text-sm font-ui text-text-primary">
+								<span id={`${id}-isolated-label`} className="block text-sm font-emphasis text-text-primary">
 									Isolated worktree
 								</span>
 								<span id={isolatedDescriptionId} className="mt-1 block text-sm leading-6 text-text-secondary">

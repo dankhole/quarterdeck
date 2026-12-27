@@ -12,6 +12,7 @@ import {
 } from "@/utils/task-agent-display";
 
 interface TaskAgentSelectorProps {
+	"aria-labelledby"?: string;
 	agents: readonly TaskAgentDisplayOption[];
 	value: RuntimeAgentId;
 	onValueChange: (value: RuntimeAgentId) => void;
@@ -40,6 +41,7 @@ function getFallbackAgentOptions(selectedAgentId: RuntimeAgentId): TaskAgentDisp
 }
 
 export function TaskAgentSelector({
+	"aria-labelledby": labelledBy,
 	agents,
 	value,
 	onValueChange,
@@ -69,7 +71,8 @@ export function TaskAgentSelector({
 							DIALOG_SELECT_TRIGGER_CLASS,
 							selectedUnavailable && "border-status-orange/40 text-status-orange!",
 						)}
-						aria-label="Task harness"
+						aria-labelledby={labelledBy}
+						aria-label={labelledBy ? undefined : "Task harness"}
 					>
 						<span className="flex min-w-0 items-center gap-1.5">
 							{selectedUnavailable ? (
@@ -77,7 +80,7 @@ export function TaskAgentSelector({
 							) : null}
 							<span className="truncate">{selectedAgent.label}</span>
 						</span>
-						<ChevronDown size={12} className="shrink-0 text-text-secondary" aria-hidden />
+						<ChevronDown size={12} className="shrink-0" aria-hidden />
 					</button>
 				</DropdownMenu.Trigger>
 				<DropdownMenu.Portal container={resolvedPortalContainer}>

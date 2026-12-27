@@ -92,7 +92,12 @@ describe("FileBrowserTreePanel", () => {
 		expect(button("New file").parentElement).toBe(header);
 		expect(button("New folder").parentElement).toBe(header);
 		await act(async () => button("New folder").click());
-		expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Create folder");
+		const dialog = document.querySelector('[role="dialog"]');
+		expect(dialog?.textContent).toContain("Create folder");
+		const path = dialog?.querySelector<HTMLInputElement>('input[name="workdir-entry-path"]');
+		expect(path?.labels?.[0]?.textContent).toBe("Path");
+		expect(path?.classList.contains("font-mono")).toBe(true);
+		expect(document.activeElement).toBe(path);
 	});
 
 	it("renders root continuation and retained retry error without a generated-worktrees control", async () => {

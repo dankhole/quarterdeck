@@ -1372,6 +1372,10 @@ describe("RuntimeSettingsDialog", () => {
 		expect(findSwitchByLabel(document.body, "Fullscreen rendering")).toBeNull();
 		expect(claudePermissionModeSelect).toBeInstanceOf(HTMLSelectElement);
 		expect(claudePermissionModeSelect?.value).toBe("inherit");
+		expect(claudePermissionModeSelect?.labels?.[0]?.textContent).toBe("Launch permissions");
+		expect(claudePermissionModeSelect?.getAttribute("aria-describedby")).toBe(
+			"runtime-settings-claude-permission-help",
+		);
 		expect(claudeSectionButton?.getAttribute("aria-expanded")).toBe("true");
 		expect(document.body.textContent).toContain("without a Quarterdeck override");
 
@@ -1414,8 +1418,9 @@ describe("RuntimeSettingsDialog", () => {
 			}
 		});
 		expect(approvalsReviewerSelect?.value).toBe("dangerously_bypass");
-		expect(document.body.textContent).toContain("--dangerously-bypass-approvals-and-sandbox");
-		expect(document.body.textContent).toContain("without confirmation prompts or Codex sandboxing");
+		const warning = document.getElementById(approvalsReviewerSelect?.getAttribute("aria-describedby") ?? "");
+		expect(warning?.textContent).toContain("--dangerously-bypass-approvals-and-sandbox");
+		expect(warning?.textContent).toContain("without confirmation prompts or Codex sandboxing");
 
 		const piSectionButton = Array.from(document.body.querySelectorAll("button")).find((button) =>
 			button.textContent?.includes("Native Pi execution"),
@@ -1545,10 +1550,14 @@ describe("RuntimeSettingsDialog", () => {
 		const volumeSlider = document.body.querySelector('input[type="range"]');
 		expect(volumeSlider).toBeInstanceOf(HTMLInputElement);
 
-		// 3 event checkboxes.
+		// Both columns need the larger hit targets, especially the visually hidden mute labels.
+		const events = document.querySelector(".settings-notification-events");
 		for (const key of ["permission", "review", "failure"]) {
-			const checkbox = document.getElementById(`audible-notification-${key}`);
-			expect(checkbox).not.toBeNull();
+			for (const prefix of ["", "suppress-"]) {
+				const id = `audible-notification-${prefix}${key}`;
+				const checkbox = events?.querySelector<HTMLButtonElement>(`#${id}[role="checkbox"]`);
+				expect(checkbox?.labels?.[0]?.textContent).toBeTruthy();
+			}
 		}
 
 		// Test sound button.
@@ -1742,6 +1751,15 @@ describe("RuntimeSettingsDialog", () => {
 		await navigateTo("Terminal & editor");
 		const autosaveSelect = document.getElementById("runtime-settings-file-editor-autosave") as HTMLSelectElement;
 		expect(autosaveSelect).toBeInstanceOf(HTMLSelectElement);
+		expect(autosaveSelect.labels).toHaveLength(1);
+		const label = autosaveSelect.labels?.[0];
+		expect(label?.textContent).toBe("File editor autosave");
+		const help = document.getElementById(autosaveSelect.getAttribute("aria-describedby") ?? "");
+		expect(label?.nextElementSibling).toBe(help);
+		expect(help?.textContent).toContain("Manual save remains available");
+		expect(autosaveSelect.closest(".kb-floating-field")).toBeNull();
+		autosaveSelect.focus();
+		expect(document.activeElement).toBe(autosaveSelect);
 		await act(async () => {
 			autosaveSelect.value = "focus";
 			autosaveSelect.dispatchEvent(new Event("change", { bubbles: true }));

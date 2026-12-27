@@ -70,7 +70,7 @@ function ColumnSection({
 					/>
 					<ColumnIndicator columnId={column.id} />
 					<span className="truncate">{column.id === "in_progress" ? "In progress" : column.title}</span>
-					<span className="text-xs tabular-nums">{column.cards.length}</span>
+					<span className="kb-meta-text text-xs font-ui tabular-nums">{column.cards.length}</span>
 				</button>
 				{canClearTrash ? (
 					<Button

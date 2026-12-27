@@ -3,8 +3,8 @@ import * as RadixCollapsible from "@radix-ui/react-collapsible";
 import { SUPPORTED_PI_VERSIONS } from "@runtime-agent-catalog";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useCallback, useState } from "react";
-import { FloatingSelect, FloatingTextarea } from "@/components/ui/floating-field";
-import { SettingsSwitch } from "@/components/ui/settings-controls";
+import { FloatingTextarea } from "@/components/ui/floating-field";
+import { SettingsSelect, SettingsSwitch } from "@/components/ui/settings-controls";
 import type { RuntimeConfigResponse } from "@/runtime/types";
 import type { SettingsSectionProps } from "./settings-section-props";
 
@@ -108,20 +108,34 @@ export function HarnessSection({
 				<RadixCollapsible.Trigger asChild>
 					<button type="button" className={disclosureClass}>
 						<span className="min-w-0">
-							<span className="block font-ui">Claude Code</span>
+							<span className="block font-emphasis">Claude Code</span>
 							<span className="kb-meta-text block text-sm leading-6">{claudeSettingsSummary}</span>
 						</span>
 						<ClaudeChevron size={16} className="shrink-0 text-text-secondary" />
 					</button>
 				</RadixCollapsible.Trigger>
 				<RadixCollapsible.Content className="overflow-hidden rounded-b-md bg-surface-1">
-					<div className="px-3 py-3">
-						<FloatingSelect
+					<div className="px-3">
+						<SettingsSelect
 							label="Launch permissions"
-							wrapperClassName="min-w-0"
 							id="runtime-settings-claude-permission-mode"
 							name="claudeLaunchPermissionMode"
-							aria-describedby="runtime-settings-claude-permission-help"
+							descriptionId="runtime-settings-claude-permission-help"
+							description={
+								fields.claudeLaunchPermissionMode === "inherit"
+									? "Uses Claude's configured default mode without a Quarterdeck override."
+									: fields.claudeLaunchPermissionMode === "default"
+										? "Starts Claude in its standard mode: reads run automatically while edits and shell commands can prompt."
+										: fields.claudeLaunchPermissionMode === "acceptEdits"
+											? "Automatically accepts edits and common working-directory file operations, while other commands can still prompt."
+											: fields.claudeLaunchPermissionMode === "plan"
+												? "Starts read-only Plan Mode so Claude explores and proposes changes before editing."
+												: fields.claudeLaunchPermissionMode === "auto"
+													? "Uses Claude's research-preview safety checks to review actions automatically. Account eligibility and managed policy still apply."
+													: fields.claudeLaunchPermissionMode === "dontAsk"
+														? "Automatically denies tools that are not already allowed instead of asking interactively."
+														: "Skips Claude permission prompts and most safety checks. Use only in an externally isolated environment; managed policy can disable this mode."
+							}
 							value={fields.claudeLaunchPermissionMode}
 							onChange={(event) =>
 								setField(
@@ -136,25 +150,7 @@ export function HarnessSection({
 									{label}
 								</option>
 							))}
-						</FloatingSelect>
-						<p
-							id="runtime-settings-claude-permission-help"
-							className="text-text-secondary text-sm leading-6 mt-1 mb-0"
-						>
-							{fields.claudeLaunchPermissionMode === "inherit"
-								? "Uses Claude's configured default mode without a Quarterdeck override."
-								: fields.claudeLaunchPermissionMode === "default"
-									? "Starts Claude in its standard mode: reads run automatically while edits and shell commands can prompt."
-									: fields.claudeLaunchPermissionMode === "acceptEdits"
-										? "Automatically accepts edits and common working-directory file operations, while other commands can still prompt."
-										: fields.claudeLaunchPermissionMode === "plan"
-											? "Starts read-only Plan Mode so Claude explores and proposes changes before editing."
-											: fields.claudeLaunchPermissionMode === "auto"
-												? "Uses Claude's research-preview safety checks to review actions automatically. Account eligibility and managed policy still apply."
-												: fields.claudeLaunchPermissionMode === "dontAsk"
-													? "Automatically denies tools that are not already allowed instead of asking interactively."
-													: "Skips Claude permission prompts and most safety checks. Use only in an externally isolated environment; managed policy can disable this mode."}
-						</p>
+						</SettingsSelect>
 					</div>
 				</RadixCollapsible.Content>
 			</RadixCollapsible.Root>
@@ -167,43 +163,40 @@ export function HarnessSection({
 				<RadixCollapsible.Trigger asChild>
 					<button type="button" className={disclosureClass}>
 						<span className="min-w-0">
-							<span className="block font-ui">Codex</span>
+							<span className="block font-emphasis">Codex</span>
 							<span className="kb-meta-text block text-sm leading-6">{codexSettingsSummary}</span>
 						</span>
 						<CodexChevron size={16} className="shrink-0 text-text-secondary" />
 					</button>
 				</RadixCollapsible.Trigger>
 				<RadixCollapsible.Content className="overflow-hidden rounded-b-md bg-surface-1">
-					<div className="px-3 py-3">
-						<FloatingSelect
+					<div className="px-3">
+						<SettingsSelect
 							label="Launch permissions"
-							wrapperClassName="min-w-0"
 							id="runtime-settings-codex-approvals-reviewer"
 							name="codexApprovalsReviewer"
-							aria-describedby="runtime-settings-codex-permission-help"
+							descriptionId="runtime-settings-codex-permission-help"
+							description={
+								fields.codexApprovalsReviewer === "inherit"
+									? "Uses the reviewer selected by Codex configuration without a Quarterdeck override."
+									: fields.codexApprovalsReviewer === "user"
+										? "Forces eligible approval requests to pause for you in new or restarted Codex sessions."
+										: fields.codexApprovalsReviewer === "auto_review"
+											? "Launches new or restarted Codex sessions with --approve-for-me, routing eligible requests through automatic review while keeping the workspace-write sandbox."
+											: "Launches new or restarted Codex sessions with --dangerously-bypass-approvals-and-sandbox. Commands run without confirmation prompts or Codex sandboxing; use only in an externally sandboxed environment."
+							}
 							value={fields.codexApprovalsReviewer}
 							onChange={(event) =>
 								setField("codexApprovalsReviewer", normalizeCodexApprovalsReviewer(event.currentTarget.value))
 							}
 							disabled={disabled}
 						>
-							<option value="inherit">Inherit Codex config</option>
-							<option value="user">Ask me</option>
-							<option value="auto_review">Approve for me</option>
-							<option value="dangerously_bypass">Dangerously bypass approvals and sandbox</option>
-						</FloatingSelect>
-						<p
-							id="runtime-settings-codex-permission-help"
-							className="text-text-secondary text-sm leading-6 mt-1 mb-0"
-						>
-							{fields.codexApprovalsReviewer === "inherit"
-								? "Uses the reviewer selected by Codex configuration without a Quarterdeck override."
-								: fields.codexApprovalsReviewer === "user"
-									? "Forces eligible approval requests to pause for you in new or restarted Codex sessions."
-									: fields.codexApprovalsReviewer === "auto_review"
-										? "Launches new or restarted Codex sessions with --approve-for-me, routing eligible requests through automatic review while keeping the workspace-write sandbox."
-										: "Launches new or restarted Codex sessions with --dangerously-bypass-approvals-and-sandbox. Commands run without confirmation prompts or Codex sandboxing; use only in an externally sandboxed environment."}
-						</p>
+							{Object.entries(CODEX_APPROVALS_REVIEWER_LABELS).map(([value, label]) => (
+								<option key={value} value={value}>
+									{label}
+								</option>
+							))}
+						</SettingsSelect>
 					</div>
 				</RadixCollapsible.Content>
 			</RadixCollapsible.Root>
@@ -216,7 +209,7 @@ export function HarnessSection({
 				<RadixCollapsible.Trigger asChild>
 					<button type="button" className={disclosureClass}>
 						<span className="min-w-0">
-							<span className="block font-ui">Pi</span>
+							<span className="block font-emphasis">Pi</span>
 							<span className="kb-meta-text block text-sm leading-6">{piSettingsSummary}</span>
 						</span>
 						<PiChevron size={16} className="shrink-0 text-text-secondary" />
@@ -244,7 +237,7 @@ export function HarnessSection({
 				<RadixCollapsible.Trigger asChild>
 					<button type="button" className={disclosureClass}>
 						<span className="min-w-0">
-							<span className="block font-ui">Worktree context prompt</span>
+							<span className="block font-emphasis">Worktree context prompt</span>
 							<span className="kb-meta-text block text-sm leading-6">
 								{isCustomized ? "Custom launch context template" : "Default launch context template"}
 							</span>

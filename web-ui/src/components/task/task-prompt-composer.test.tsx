@@ -48,6 +48,24 @@ describe("TaskPromptComposer", () => {
 		expect(onShiftSubmit).toHaveBeenCalledOnce();
 	});
 
+	it("keeps the inline caption outside the scrollable height without exceeding the editor cap", async () => {
+		const render = (value: string) =>
+			act(async () =>
+				root.render(<TaskPromptComposer floatingLabel="Instructions" value={value} onValueChange={vi.fn()} />),
+			);
+		await render("");
+		const editor = container.querySelector("textarea")!;
+		Object.defineProperties(editor, {
+			offsetHeight: { value: 125 },
+			clientHeight: { value: 104 },
+			scrollHeight: { get: () => editor.value.length * 20 },
+		});
+		await render("1234567");
+		expect(editor.style.height).toBe("161px");
+		await render("1234567890");
+		expect(editor.style.height).toBe("200px");
+	});
+
 	it("opens the image picker from the toolbar and adds the chosen image", async () => {
 		const onImagesChange = vi.fn();
 		await act(async () =>

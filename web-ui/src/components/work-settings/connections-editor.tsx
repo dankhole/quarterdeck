@@ -62,7 +62,7 @@ export function ConnectionsEditor({ value, onChange, saved, dirty, run, onCreden
 				comments, or changes an issue without your approval.
 			</p>
 			{affected.map(({ slot }) => (
-				<p key={slot} role="status" className="m-0 text-[13px] text-readable-status-orange wrap-anywhere">
+				<p key={slot} role="status" className="text-[13px] text-readable-status-orange wrap-anywhere">
 					{workConnectionLabel(savedConnections, slot)}:{" "}
 					{slot === "outlook" ? "Saving will sign you out." : "Saving will remove the saved credential."}
 				</p>

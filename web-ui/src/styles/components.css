@@ -159,19 +159,6 @@
 	color: var(--color-search-text);
 }
 
-:root:not([data-ui-style="classic"]) .kb-prompt-composer {
-	border-color: var(--color-border);
-	box-shadow: none;
-
-	&:has(textarea:focus) {
-		border-color: color-mix(in srgb, var(--color-border-focus) 75%, var(--color-text-secondary));
-	}
-
-	.kb-prompt-toolbar {
-		border-top: 0;
-	}
-}
-
 /* Keep branch names and refs intact; an exceptionally long ref can scroll. */
 .kb-alert-dialog-body :where(:not(pre) > code) {
 	display: inline-block;

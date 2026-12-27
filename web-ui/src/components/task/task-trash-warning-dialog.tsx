@@ -40,31 +40,25 @@ export function TaskTrashWarningDialog({
 			onCancel={onCancel}
 			onConfirm={onConfirm}
 		>
-			{warning?.isNonIsolated ? (
-				<>
-					<AlertDialogDescription>
-						<strong>{warning.taskTitle}</strong> has an active session in the shared project folder. Moving it to
-						Trash stops the session. Restore the task to resume it.
-					</AlertDialogDescription>
-				</>
-			) : warning && hasChanges ? (
-				<>
-					<AlertDialogDescription>
-						<strong>{warning.taskTitle}</strong> has {warning.fileCount} uncommitted{" "}
-						{warning.fileCount === 1 ? "file" : "files"}. Moving it to Trash stops the agent session. The isolated
-						worktree and its changes are kept, so you can restore the task later.
-					</AlertDialogDescription>
-					{warning.worktreeInfo?.path ? (
-						<pre className="overflow-auto rounded-md bg-surface-0 p-3 font-mono text-xs text-readable-gray whitespace-pre-wrap">
-							{formatPathForDisplay(warning.worktreeInfo.path)}
-						</pre>
-					) : null}
-				</>
-			) : (
-				<AlertDialogDescription>
-					Moving {warning?.taskTitle ?? "this task"} to Trash will stop its session and keep its worktree. Restore
-					the task to resume it.
-				</AlertDialogDescription>
+			<AlertDialogDescription className="flex flex-col gap-2 leading-[1.55]">
+				{warning && <span className="text-sm font-normal text-text-primary">{warning.taskTitle}</span>}
+				<span>
+					{warning?.isNonIsolated ? (
+						"This stops the session in the shared folder. Restore the task to resume it."
+					) : warning && hasChanges ? (
+						<>
+							This stops the session but keeps the worktree and {warning.fileCount} uncommitted{" "}
+							{warning.fileCount === 1 ? "file" : "files"}. You can restore the task later.
+						</>
+					) : (
+						"This stops the session but keeps the worktree. Restore the task to resume it."
+					)}
+				</span>
+			</AlertDialogDescription>
+			{hasChanges && !warning?.isNonIsolated && warning?.worktreeInfo?.path && (
+				<pre className="overflow-auto rounded-md bg-surface-0 p-3 font-mono text-xs text-readable-gray whitespace-pre-wrap">
+					{formatPathForDisplay(warning.worktreeInfo.path)}
+				</pre>
 			)}
 		</ConfirmationDialog>
 	);

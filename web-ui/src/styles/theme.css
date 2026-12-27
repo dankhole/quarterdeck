@@ -33,7 +33,7 @@
 	--color-composer: var(--color-surface-0);
 	--color-card: color-mix(in srgb, var(--color-surface-3) 24%, var(--color-surface-2));
 	--color-sidebar-card: var(--color-card);
-	/* Keep saved prompts secondary without losing contrast on a tinted hover fill. */
+	/* A fallback prompt is quieter than a live response or the card's metadata. */
 	--color-card-prompt: color-mix(in srgb, var(--color-text-secondary) 85%, var(--color-text-primary));
 	--color-file-row-icon: color-mix(in srgb, var(--color-text-tertiary) 79%, var(--color-text-primary));
 	--color-card-selection: color-mix(in srgb, var(--color-accent) 68%, var(--color-text-primary));
@@ -72,8 +72,8 @@
 	--color-readable-status-orange: color-mix(in srgb, var(--color-status-orange) 60%, var(--color-text-primary));
 	--color-readable-status-red: color-mix(in srgb, var(--color-status-red) 34%, var(--color-text-primary));
 	--color-readable-danger: color-mix(in srgb, var(--color-status-red) 60%, var(--color-text-primary));
-	/* Readable gray: aim for 5:1 at the brightest stop across all task tints. */
-	--color-card-details: color-mix(in srgb, var(--color-text-secondary) var(--card-detail-secondary, 30%), var(--color-text-primary));
+	/* One gray that holds up on both the tinted sidebar underlay and Color Wash hover. */
+	--color-card-details: color-mix(in srgb, var(--color-text-secondary) var(--card-detail-secondary, 37%), var(--color-text-primary));
 	--color-card-icon: color-mix(in srgb, var(--color-text-secondary) 85%, var(--color-text-primary));
 	--color-card-error-icon: color-mix(in srgb, var(--color-status-red) 75%, var(--color-text-primary));
 
@@ -113,8 +113,7 @@
 	--color-search-changed: var(--color-readable-status-orange);
 
 	/* Typography */
-	/* At 350, Windows resolves Segoe UI to the approved Semilight face. */
-	--font-sans: "Segoe UI", "Inter Variable", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+	--font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter Variable", sans-serif;
 	--font-weight-ui: var(--qd-weight-ui);
 	--font-weight-emphasis: var(--qd-weight-emphasis);
 	--font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
@@ -128,10 +127,12 @@
 
 /* Shared by Tailwind and the phone's extracted :root declarations. */
 @theme static {
-	--qd-weight-ui: 350;
-	--qd-weight-dialog-display: 300;
+	--qd-weight-ui: 400;
+	--qd-weight-card-title: 350;
+	--qd-weight-dialog-display: 400;
 	--qd-weight-emphasis: 500;
-	--qd-card-height: 87px;
+	--qd-weight-strong: 600;
+	--qd-card-height: 78px;
 	--qd-card-padding: 12px;
 	--qd-card-radius: 7px;
 	--qd-compact-cut: 10px;
@@ -142,14 +143,17 @@
 	--qd-signal-size: 10.5px;
 	--qd-signal-gap: 3.5px;
 	--qd-signal-inset: 5px;
-	--qd-field-height: 46px;
-	--qd-field-radius: 12px;
-	--qd-field-size: 16px;
+	/* Desktop control face; the raised caption extends above the outline. */
+	--qd-field-height: 40px;
+	--qd-field-radius: 10px;
+	--qd-field-size: 14px;
 	--qd-setting-label-size: 14px;
 
 	/* Target 5:1 through surface-3; tinted cards need their own stronger mix. */
 	--color-readable-gray: color-mix(in srgb, var(--color-text-secondary) var(--readable-secondary, 70%), var(--color-text-primary));
 	--color-muted-label: #A7B4C6;
+	/* Project identity and inline phone choices sit between labels and authored content. */
+	--color-text-context: color-mix(in srgb, var(--color-text-secondary) 45%, var(--color-text-primary));
 
 	/* The muted foreground meets 4.5:1 on the default selection fill. */
 	--color-selection-muted: color-mix(in srgb, var(--color-text-secondary) 80%, var(--color-text-primary));
@@ -167,14 +171,33 @@
 /* Resolve the tint at the card, not at :root. Board finishes can override rise and hover stops. */
 :where([data-sidebar-card-style], [data-task-card-style]:not([data-task-card-style="standard"]), .phone-task-card) {
 	--task-card-wash-start: 19%;
-	--task-card-wash-end: 7%;
-	--task-card-rise: var(--task-card-fill);
 	--task-card-wash: var(--task-card-tint, var(--task-card-base));
 	--task-card-compact-edge: color-mix(in srgb, var(--task-card-wash) 22%, var(--color-border-bright));
+}
+
+/* The sidebar already has a tinted OKLab underlay. Fade straight to it. */
+:where([data-sidebar-card-style]) {
+	--task-card-face: linear-gradient(116deg,
+		color-mix(in srgb, var(--task-card-wash) var(--task-card-wash-start), var(--task-card-fill)),
+		var(--task-card-fill) 75%);
+}
+
+:where([data-task-card-style]:not([data-task-card-style="standard"]), .phone-task-card) {
+	--task-card-wash-end: 7%;
+	--task-card-rise: var(--task-card-fill);
 	--task-card-face: linear-gradient(112deg,
 		color-mix(in srgb, var(--task-card-wash) var(--task-card-wash-start), var(--task-card-rise)),
 		color-mix(in srgb, var(--task-card-wash) var(--task-card-wash-end), var(--task-card-fill)) 67%,
 		var(--task-card-fill));
+}
+
+/* Don't latch hover on touch. */
+@media (hover: hover) {
+	.phone-task-card:hover {
+		--task-card-fill: color-mix(in srgb, var(--task-card-base) 87%, var(--color-surface-3));
+		--task-card-wash-start: 21%;
+		--task-card-wash-end: 8%;
+	}
 }
 
 /* Resolve these roles locally for the workspace and for each isolated Appearance preview. */
@@ -225,13 +248,13 @@
 	--color-tree: var(--color-surface-0);
 	--color-diff-header: var(--color-chrome);
 	--color-dialog-section: var(--color-surface-2);
-	--color-card-prompt: var(--color-text-secondary);
 	--diff-comment-ink-strength: 100%;
 	--diff-keyword-ink-strength: 100%;
 	--diff-detail-ink-strength: 100%;
 
 	--color-action-primary-focus: var(--color-accent-foreground);
 	--color-selection-muted: var(--color-text-secondary);
+	--color-card-prompt: var(--color-text-secondary);
 	--color-selection-indicator: transparent;
 	--color-readable-action: var(--color-action-primary);
 	--color-readable-action-hover: var(--color-action-primary-hover);
@@ -363,7 +386,7 @@
 
 :root[data-theme="mobile"] {
 	--readable-secondary: 100%;
-	--card-detail-secondary: 80%;
+	--card-detail-secondary: 81%;
 	--color-surface-3: #2A3544;
 	--color-surface-4: #344254;
 	--color-card: var(--color-surface-2);
@@ -376,6 +399,7 @@
 	--color-divider: var(--color-surface-0);
 
 	--color-text-primary: #F2F5FA;
+	--color-text-context: #C7D3DF;
 	--color-text-secondary: #A7B4C6;
 	--color-text-tertiary: #9DAEC2;
 	--color-accent-hover: #A1F6E1;
@@ -447,7 +471,7 @@
 :root[data-theme="blue-gray"] {
 	--readable-secondary: 100%;
 	--color-muted-label: var(--color-text-secondary);
-	--card-detail-secondary: 60%;
+	--card-detail-secondary: 70%;
 	--color-surface-3: #252C37;
 	--color-card: color-mix(in srgb, var(--color-surface-3) 75%, var(--color-surface-2));
 	--color-sidebar-card: var(--color-surface-3);
@@ -514,7 +538,6 @@
 :root[data-theme="catppuccin-mocha"] {
 	--readable-secondary: 100%;
 	--color-muted-label: var(--color-text-secondary);
-	--card-detail-secondary: 25%;
 	--color-surface-3: #393B4F;
 	--color-surface-4: #45475A;
 
@@ -571,7 +594,6 @@
 :root[data-theme="gruvbox-dark"] {
 	--readable-secondary: 100%;
 	--color-muted-label: var(--color-text-secondary);
-	--card-detail-secondary: 15%;
 	--color-surface-3: #443D38;
 	--color-surface-4: #504945;
 

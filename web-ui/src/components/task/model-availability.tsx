@@ -21,7 +21,7 @@ export function ModelAvailability({
 					type="button"
 					aria-label="Starting model availability"
 					aria-describedby={descriptionId}
-					className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-sm text-readable-status-red! focus-visible:outline-2 focus-visible:outline-border-focus pointer-coarse:size-9"
+					className="grid h-(--qd-field-height) w-6 shrink-0 cursor-pointer place-items-center rounded-sm text-readable-status-red! focus-visible:outline-2 focus-visible:outline-border-focus pointer-coarse:w-11"
 					onPointerEnter={(event) => {
 						if (event.pointerType !== "touch" && mode === "closed") setMode("hover");
 					}}

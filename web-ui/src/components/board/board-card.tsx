@@ -1,6 +1,6 @@
 import { resolveTaskCardColor, sessionSummaryMatchesTask } from "@runtime-contract";
 import { AlertCircle, GitBranch, GitCommitHorizontal } from "lucide-react";
-import { type CSSProperties, type MouseEvent, memo, useId } from "react";
+import { type CSSProperties, type MouseEvent, memo } from "react";
 import {
 	type BoardCardActionCallbacks,
 	BoardCardActions,
@@ -8,9 +8,8 @@ import {
 	StartTaskAction,
 	stopCardActionEvent,
 } from "@/components/board/board-card-actions";
-import { BoardCardConversation } from "@/components/board/board-card-conversation";
-import { ClassicTaskCardChips } from "@/components/board/classic-task-card-chips";
 import { CompactTaskCard } from "@/components/board/compact-task-card";
+import { canNavigateFrom, RichBoardCard, renderBoardCardMetadata } from "@/components/board/rich-board-card";
 import { TaskCardIndicators } from "@/components/board/task-card-status";
 import { UncommittedChangesIndicator } from "@/components/board/uncommitted-changes-indicator";
 import { TaskIntegrationSummary } from "@/components/integrations/task-integration-summary";
@@ -40,12 +39,6 @@ interface BoardCardProps extends BoardCardActionCallbacks {
 	onUpdateTitle?: (taskId: string, title: string) => void;
 	isMoveToTrashLoading?: boolean;
 	readOnly?: boolean;
-}
-
-function canNavigateFrom(event: MouseEvent<HTMLElement>): boolean {
-	return (
-		!event.metaKey && !event.ctrlKey && event.target instanceof Node && event.currentTarget.contains(event.target)
-	);
 }
 
 export const BoardCard = memo(function BoardCard({
@@ -94,15 +87,12 @@ export const BoardCard = memo(function BoardCard({
 		showAgent,
 		showLineCounts,
 		showStatusIcons,
-		showNewResultNotifications,
 		taskCardStyle,
 		sidebarCardStyle,
 		tintCardsByTask,
 		tintSidebarCards,
 	} = useCardListDisplay();
 	const classic = useClassicStyle();
-	const cardDescriptionId = useId();
-	const metaDescriptionId = useId();
 	const opensCard = !readOnly && isCardInteractive && Boolean(onClick);
 	const interaction = useTaskInteraction({
 		card,
@@ -154,62 +144,16 @@ export const BoardCard = memo(function BoardCard({
 	const uncommitted = showUncommittedChangesIndicator && (
 		<UncommittedChangesIndicator changedFiles={reviewWorktreeSnapshot?.changedFiles} />
 	);
-	const metaTitle = [
-		changesLabel,
-		uncommitted && "Uncommitted changes",
-		branchLabel &&
-			(showDetachedWorktreeHint ? `Detached worktree ${branchLabel}` : (reviewBranchTooltip ?? branchLabel)),
+	const metadata = {
+		agent,
+		dirtyIndicator: uncommitted,
+		branchLabel,
+		branchIcon,
+		branchTooltip: showDetachedWorktreeHint ? `Detached worktree ${branchLabel}` : reviewBranchTooltip,
 		sharedLabel,
-		agent?.tooltip,
-	]
-		.filter(Boolean)
-		.join(" · ");
-	const metaItemClass = "inline-flex h-5 flex-none items-center gap-1 whitespace-nowrap";
-	// Items are atomic and in priority order. The footer clips subsequent flex lines.
-	const cardMeta = (classic ? Boolean(changeCounts || branchLabel) : metaTitle) && (
-		<span
-			id={metaDescriptionId}
-			className={cn(
-				"kb-board-card-meta kb-card-meta min-w-0 flex-1 text-[length:var(--qd-card-detail-size)] font-ui tabular-nums",
-				classic && "font-mono",
-			)}
-			title={metaTitle}
-		>
-			{changes && (
-				<span className={metaItemClass}>
-					<span>{changes}</span>
-				</span>
-			)}
-			{uncommitted && <span className="sr-only">Uncommitted changes</span>}
-			{branchLabel && (
-				<span
-					className={
-						classic
-							? "inline-flex h-5 min-w-0 items-center gap-1"
-							: "inline-flex h-5 min-w-0 flex-[0_1_auto] items-center gap-1 whitespace-nowrap"
-					}
-				>
-					{classic && changes && <span aria-hidden="true">·</span>}
-					{branchIcon}
-					{classic ? (
-						<span className="truncate">{branchLabel}</span>
-					) : (
-						<span className="truncate" title={reviewBranchTooltip ?? branchLabel}>
-							{branchLabel}
-						</span>
-					)}
-				</span>
-			)}
-			{!classic && sharedLabel && (
-				<span className={metaItemClass}>
-					<span className="kb-card-shared inline-flex font-sans" title={sharedLabel}>
-						Shared
-					</span>
-				</span>
-			)}
-			{!classic && agent && <span className={metaItemClass}>{agent.label}</span>}
-		</span>
-	);
+		changes,
+		changesLabel,
+	};
 	const launchWarning = isSessionPathDiverged ? (
 		<Tooltip content="Agent session was launched from a different directory than this task's assigned identity. Restart the task to realign it.">
 			<AlertCircle
@@ -304,22 +248,6 @@ export const BoardCard = memo(function BoardCard({
 	const integrationSummary = (card.pullRequestLink || card.jiraLink) && (
 		<TaskIntegrationSummary card={card} linkOnly={isTrashCard} compact={(!classic || isTrashCard) && !rich} />
 	);
-	const isRichLink = rich && opensCard;
-	const richIndicators = rich && (
-		<TaskCardIndicators
-			statusId={cardDescriptionId}
-			unreadReview={showNewResultNotifications && unreadReview}
-			visual={status.visual}
-			label={status.label}
-			showIcon={showStatusIcons}
-			tooltip={!isRichLink}
-			pinned={card.pinned}
-			onUnpin={classic ? unpin : undefined}
-			restart={classic ? failedRestart : undefined}
-			dirtyIndicator={uncommitted}
-			placement={classic ? "header" : "footer"}
-		/>
-	);
 	const hasRichTray =
 		rich &&
 		!classic &&
@@ -334,23 +262,46 @@ export const BoardCard = memo(function BoardCard({
 				actions.onMoveToTrash ||
 				isMoveToTrashLoading,
 		);
+	if (rich)
+		return (
+			<RichBoardCard
+				card={card}
+				columnId={columnId}
+				sessionSummary={sessionSummary}
+				displayTitle={displayTitle}
+				status={status}
+				unreadReview={unreadReview}
+				selected={selected}
+				readOnly={readOnly}
+				interaction={interaction}
+				onOpen={opensCard ? () => onClick?.(card.id) : undefined}
+				onDoubleClick={onDoubleClick}
+				onUnpin={unpin}
+				failedRestart={failedRestart}
+				titleEditor={titleEditor}
+				launchWarning={launchWarning}
+				cardActions={cardActions}
+				hasTray={hasRichTray}
+				integrationSummary={
+					<WorkTaskMetadata taskId={card.id} taskCreatedAt={card.createdAt}>
+						{integrationSummary}
+					</WorkTaskMetadata>
+				}
+				{...metadata}
+			/>
+		);
 	const tintStyle: CSSProperties & { "--task-card-tint"?: string } = cardTint ? { "--task-card-tint": cardTint } : {};
 	return (
 		<div
 			className={cn(
 				"kb-board-card-shell min-w-0 border border-border",
-				rich
-					? "kb-board-card-shell-rich task-card-attention flex h-full min-h-40 flex-col rounded-[9px] px-3.5 pt-3 pb-1"
-					: boardTrashRow
-						? "kb-board-card-shell-trash flex h-full flex-col gap-1.5 rounded-[7px] px-3 py-2.5"
-						: "kb-board-card-shell-compact task-card-attention",
-				isRichLink &&
-					"cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus",
+				boardTrashRow
+					? "kb-board-card-shell-trash flex h-full flex-col gap-1.5 rounded-[7px] px-3 py-2.5"
+					: "kb-board-card-shell-compact task-card-attention",
 				cardTint && "kb-board-card-tinted",
 			)}
 			style={cardTint ? tintStyle : undefined}
 			data-task-card-style={classic || layout === "sidebar" ? undefined : taskCardStyle}
-			data-board-card-tray={hasRichTray ? "true" : undefined}
 			data-sidebar-card-style={!classic && layout === "sidebar" ? sidebarCardStyle : undefined}
 			data-sidebar-card-actions={
 				!classic && layout === "sidebar" && !readOnly && !isEditingTitle && (hasCompactActions || unpin)
@@ -361,82 +312,9 @@ export const BoardCard = memo(function BoardCard({
 			data-column-id={columnId}
 			data-selected={selected}
 			data-attention={attention}
-			{...(isRichLink
-				? {
-						role: "link",
-						tabIndex: 0,
-						"aria-label": `Open ${displayTitle}`,
-						"aria-describedby": cardMeta ? `${cardDescriptionId} ${metaDescriptionId}` : cardDescriptionId,
-						onClick: openCard,
-						onDoubleClick: openCardFromDoubleClick,
-						onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => {
-							if (event.target === event.currentTarget && event.key === "Enter") {
-								event.preventDefault();
-								onClick?.(card.id);
-							}
-						},
-					}
-				: {})}
 			{...interaction}
 		>
-			{rich ? (
-				<>
-					<div
-						className={classic ? "kb-classic-card-header" : "flex min-w-0 items-start gap-2"}
-						data-board-card-header
-					>
-						{classic && richIndicators}
-						{titleEditor || (
-							<p
-								className={cn(
-									"kb-task-card-title m-0 min-w-0 flex-1 text-text-primary",
-									classic
-										? "truncate text-sm font-ui"
-										: "line-clamp-2 wrap-anywhere text-[length:var(--qd-card-title-size)] leading-[1.35] font-ui",
-								)}
-								title={displayTitle}
-							>
-								{displayTitle}
-							</p>
-						)}
-						{launchWarning}
-						{classic && !readOnly && <div className="kb-classic-card-actions">{cardActions}</div>}
-					</div>
-					{!classic && isRichLink && (
-						<p className="kb-card-status-on-focus kb-meta-text mt-1 text-xs" aria-hidden="true">
-							{status.label}
-						</p>
-					)}
-					<BoardCardConversation
-						card={card}
-						columnId={columnId}
-						summary={sessionSummary}
-						readOnly={readOnly}
-						integrationSummary={
-							<WorkTaskMetadata taskId={card.id} taskCreatedAt={card.createdAt}>
-								{integrationSummary}
-							</WorkTaskMetadata>
-						}
-						cardMeta={cardMeta}
-						hasVisibleMetadata={Boolean(changeCounts || sharedLabel || branchLabel || agent)}
-						cardMetaTitle={metaTitle || undefined}
-						cardActions={!classic && cardActions}
-						cardStatus={!classic && richIndicators}
-						classic={classic}
-						classicChips={
-							classic && (
-								<ClassicTaskCardChips
-									status={status.visual}
-									statusLabel={status.label}
-									showStatus={showStatusIcons}
-									agent={agent}
-									sharedLabel={sharedLabel}
-								/>
-							)
-						}
-					/>
-				</>
-			) : boardTrashRow ? (
+			{boardTrashRow ? (
 				<>
 					<div
 						className={cn(
@@ -501,7 +379,7 @@ export const BoardCard = memo(function BoardCard({
 							titleAccessory={launchWarning}
 							meta={
 								classic
-									? cardMeta
+									? renderBoardCardMetadata({ ...metadata, classic }).cardMeta
 									: (changeCounts || branchLabel) && (
 											<span className="kb-card-meta flex min-w-0 flex-1 items-center gap-2">
 												{branchLabel && (

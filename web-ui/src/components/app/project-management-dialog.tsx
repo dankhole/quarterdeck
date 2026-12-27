@@ -48,7 +48,7 @@ export function ProjectManagementDialog({ management }: { management: UseProject
 						</div>
 					) : null}
 					<div className="space-y-2">
-						<div className="flex items-center gap-2">
+						<div className="kb-field-row flex items-center gap-2">
 							<FloatingInput
 								label={fieldLabel}
 								id={inputId}

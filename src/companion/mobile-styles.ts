@@ -8,21 +8,26 @@ import { mobileTrashCss } from "./mobile-trash-view.js";
 
 export const mobileStylesCss = `
 ${mobileThemeStyles(readFileSync(new URL("../../web-ui/src/styles/theme.css", import.meta.url), "utf8"))}
-:root { color-scheme:only dark }
+${readFileSync(new URL("../../web-ui/src/styles/floating-label.css", import.meta.url), "utf8")}
+:root {
+  color-scheme:only dark;
+  --qd-field-height:54px; --qd-field-radius:12px; --qd-field-size:16px;
+  /* Inline choices need tonal separation from their same-row captions. */
+  --qd-field-value:var(--color-text-context);
+}
 body {
   --phone-canvas:var(--color-surface-0); --phone-chrome:var(--color-chrome);
   --phone-surface:var(--color-surface-2); --phone-task-surface:var(--color-sidebar-card);
   --phone-user:var(--color-selection); --phone-text:var(--color-text-primary);
   --phone-muted:var(--color-readable-gray); --phone-line:var(--color-border);
-  --phone-field-rim:color-mix(in srgb,var(--phone-muted) 24%,var(--phone-line));
+  --phone-field-fill:var(--qd-field-fill); --phone-field-text:var(--qd-field-value);
   --phone-accent:var(--color-accent); --phone-action:var(--color-readable-action); --phone-ink:var(--color-accent-foreground);
   --phone-good:var(--color-readable-status-blue); --phone-warn:var(--color-readable-status-orange); --phone-error:var(--color-readable-danger);
   --phone-project-color:initial;
-  --phone-control-target:44px; --phone-toolbar-paint:36px;
+  --phone-control-target:44px; --phone-toolbar-paint:36px; --phone-setting-height:46px;
   --phone-toolbar-inset:calc((var(--phone-control-target) - var(--phone-toolbar-paint)) / 2);
   margin:0; min-width:0; background:var(--phone-canvas); color:var(--phone-text);
   --phone-sans:var(--font-sans);
-  --phone-title-weight:250;
   font:var(--qd-weight-ui) 15px/1.48 var(--phone-sans);
 }
 :root:is([data-theme="quarterdeck"], [data-theme="slate"]) body {
@@ -52,14 +57,9 @@ dialog h2[autofocus] { outline:none }
   position:relative; flex:none; display:flex; align-items:center; gap:8px;
   padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) 0 max(16px,env(safe-area-inset-left));
 }
-.relay-header h1 { font-size:26px; line-height:1.2; font-weight:var(--qd-weight-ui); letter-spacing:-.04em }
+.relay-header h1 { font-size:26px; line-height:1.2; font-weight:var(--qd-weight-ui) }
 .relay-header .header-label { flex:1; min-width:0 }
 .relay-header .header-label h1 { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-#new-task, #create-task {
-  display:flex; align-items:center; justify-content:center; gap:4px; padding:0 12px;
-  color:var(--phone-ink); background:var(--phone-action); border:0;
-  border-block:var(--phone-toolbar-inset) solid transparent; background-clip:padding-box; border-radius:14px;
-}
 #pairing-guide { display:none }
 .relay-shell:has(#relay-connection-status[data-state=ended]) { overflow:auto; padding:24px 20px max(24px,env(safe-area-inset-bottom)) }
 .relay-shell:has(#relay-connection-status[data-state=ended]) #inbox-header { display:none }
@@ -68,7 +68,7 @@ dialog h2[autofocus] { outline:none }
 }
 #pairing-guide span { display:inline-grid; place-items:center; padding:16px; border-radius:20px; background:var(--phone-user); color:var(--phone-accent) }
 #pairing-guide svg { width:36px; height:36px }
-#pairing-guide h1 { margin:18px 0 12px; font-size:24px; letter-spacing:-.035em }
+#pairing-guide h1 { margin:18px 0 12px; font-size:24px }
 #pairing-guide h1, #pairing-guide strong { color:var(--phone-text); font-weight:var(--qd-weight-ui) }
 #relay-connection-status, #relay-operation-status:not(:empty) {
   flex:none; padding:9px max(16px,env(safe-area-inset-right)) 9px max(16px,env(safe-area-inset-left));
@@ -85,7 +85,7 @@ dialog h2[autofocus] { outline:none }
   display:inline-flex; align-items:center; gap:6px; min-width:0; margin:0; padding:4px 8px;
   border:1px solid color-mix(in srgb,var(--phone-project-color,var(--phone-line)) 16%,var(--phone-line)); border-radius:6px;
   background:color-mix(in srgb,var(--phone-project-color,var(--phone-surface)) 9%,var(--phone-surface));
-  color:var(--phone-text); font-size:13px; font-weight:var(--qd-weight-ui); line-height:1.3;
+  color:var(--color-text-context); font-size:13px; font-weight:var(--qd-weight-emphasis); line-height:1.3;
 }
 .phone-project-badge svg { flex:none; color:var(--phone-project-color,var(--phone-muted)) }
 .phone-project-badge .phone-project-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
@@ -107,13 +107,13 @@ dialog h2[autofocus] { outline:none }
   --task-card-tint:var(--phone-task-tint); --task-card-base:var(--phone-task-surface);
   --task-card-fill:var(--task-card-base); --phone-task-edge:var(--task-card-compact-edge);
   position:relative; isolation:isolate; display:flex; align-items:center; gap:10px; min-width:0; min-height:64px;
-  padding:10px var(--qd-card-padding);
+  padding:8px var(--qd-card-padding);
   border:1px solid transparent; border-radius:var(--qd-card-radius);
   background:transparent; color:var(--phone-text); text-align:left;
   font-family:inherit; font-weight:var(--qd-weight-ui);
 }
 .phone-task-content { display:block; flex:1; min-width:0 }
-.phone-task-title { display:block; min-width:0; overflow-wrap:anywhere; font-size:var(--qd-card-title-size); line-height:18px }
+.phone-task-title { display:block; min-width:0; overflow-wrap:anywhere; font-weight:var(--qd-weight-card-title); font-size:var(--qd-card-title-size); line-height:18px }
 /* Keep list cards uniform without reserving space for absent title lines or metadata. */
 .phone-task-card--list { height:var(--qd-card-height) }
 .phone-task-card--list .phone-task-content {
@@ -162,24 +162,33 @@ dialog h2[autofocus] { outline:none }
   .phone-task-card::before { display:none }
 }
 .task-reference { min-height:0; padding-block:10px }
-.phone-setting-rows { display:grid; grid-template-columns:minmax(0,1fr); min-width:0; gap:14px }
-/* Keep the notch flush with the sheet, even when native pickers are disabled. */
-dialog .kb-floating-field {
-  --field-surround:var(--phone-chrome);
-  --raised-label-size:var(--qd-setting-label-size);
-  color:var(--color-muted-label);
+/* Launch and live settings share one inset surface, not a stack of individual fields. */
+.phone-setting-rows {
+  min-width:0; padding-inline:12px; border-radius:var(--qd-field-radius); background:var(--phone-field-fill);
 }
-.kb-floating-picker .phone-chevron {
-  position:absolute; inset-inline-end:9px; top:50%; transform:translateY(-50%); pointer-events:none;
+.phone-setting-row {
+  display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:6px;
+  min-height:var(--phone-setting-height); color:var(--qd-field-label); font-size:var(--qd-setting-label-size);
+  border-top:1px solid color-mix(in srgb,var(--phone-muted) 12%,transparent);
 }
-.kb-floating-picker select {
-  display:block; width:100%; min-width:0; min-height:var(--qd-field-height); padding:0 25px 0 13px; appearance:none;
-  border:1px solid var(--phone-field-rim); border-radius:var(--qd-field-radius); background:var(--field-surround);
-  text-overflow:ellipsis; color:var(--phone-text); font-size:var(--qd-field-size); font-weight:var(--qd-weight-dialog-display);
+.phone-setting-rows > .phone-setting-row:first-child { border-top:0 }
+/* Overlay the chevron on the native target so tapping it opens the picker. */
+.phone-setting-row .phone-chevron { grid-area:1 / 2; justify-self:end; width:16px; height:16px; pointer-events:none }
+.phone-setting-row select, #mobile-launch-choice-summary {
+  grid-area:1 / 2; min-width:0; padding:0 22px 0 0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  text-align:right; color:var(--phone-field-text); font-size:var(--qd-field-size);
 }
-.kb-floating-picker select:disabled { opacity:1; color:var(--phone-muted); -webkit-text-fill-color:currentColor }
-.kb-floating-picker select:focus { border-color:var(--phone-accent) }
-.kb-floating-picker option { background:var(--phone-surface) }
+.phone-setting-row select {
+  appearance:none; width:100%; min-height:var(--phone-control-target); border:0; background:transparent;
+  text-align-last:right;
+}
+.phone-setting-row select:disabled { opacity:1; color:var(--qd-field-label); -webkit-text-fill-color:currentColor }
+.phone-setting-row select:disabled + .phone-chevron { opacity:.4 }
+.phone-setting-row select:focus { outline:none }
+label.phone-setting-row:focus-within, .phone-setting-row:focus-visible {
+  outline:2px solid var(--phone-accent); outline-offset:-2px; border-radius:6px;
+}
+.phone-setting-row option, .project-picker option { background:var(--phone-surface) }
 #relay-operation-status.operation-unknown { color:var(--phone-error)!important }
 #check-status { margin-inline-start:8px; vertical-align:middle; color:var(--phone-accent) }
 ${mobileInboxStylesCss}
@@ -189,7 +198,7 @@ ${mobileLaunchCss}
 ${mobileTrashCss}
 :is(#task-actions-dialog,#stop-confirm,#live-settings-dialog,#trash-dialog) button { font-weight:var(--qd-weight-ui) }
 dialog :is(#new-task-title,#live-settings-title,#actions-title,#stop-confirm-heading,#trash-title) {
-  font-size:18px; font-weight:var(--phone-title-weight); letter-spacing:-.015em; line-height:1.25;
+  color:var(--phone-muted); font-size:18px; font-weight:var(--qd-weight-dialog-display); line-height:1.25;
 }
 dialog :is(#cancel-new-task,#close-live-settings,#close-task-actions) {
   display:grid; place-items:center; flex:none; width:var(--phone-control-target); height:var(--phone-control-target);

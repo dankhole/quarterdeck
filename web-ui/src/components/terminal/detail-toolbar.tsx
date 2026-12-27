@@ -106,7 +106,7 @@ function RailButton({
 						<span
 							aria-hidden="true"
 							className={cn(
-								"text-[10.5px] leading-[14px] tracking-tight whitespace-nowrap",
+								"pl-0.5 text-[11px] leading-[14px] font-ui whitespace-nowrap",
 								isActive ? "text-accent-hover" : "kb-meta-text",
 							)}
 						>

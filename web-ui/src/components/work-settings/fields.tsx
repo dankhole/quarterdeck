@@ -5,13 +5,13 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import { FloatingInput, FloatingSelect, FloatingTextarea } from "@/components/ui/floating-field";
 
-export const fieldGrid = "grid min-w-0 grid-cols-1 gap-3 lg:grid-cols-2";
+export const fieldGrid = "grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))] items-start gap-3";
 export const rowActions = "flex flex-wrap items-center gap-2";
-export const helpText = "m-0 text-[13px] leading-5 text-readable-gray wrap-anywhere";
+export const helpText = "text-[13px] leading-5 text-readable-gray wrap-anywhere";
 
 export function WorkError({ children }: { children: ReactNode }) {
 	return (
-		<p role="alert" className="m-0 text-[13px] leading-5 text-readable-status-red wrap-anywhere">
+		<p role="alert" className="text-[13px] leading-5 text-readable-status-red wrap-anywhere">
 			{children}
 		</p>
 	);
@@ -210,7 +210,10 @@ export function CheckField({
 	const id = useId();
 	return (
 		<div>
-			<label className="flex w-fit items-start gap-2 text-[13px] font-ui leading-5 text-muted-label" htmlFor={id}>
+			<label
+				className="flex w-fit items-start gap-2 text-[13px] font-emphasis leading-5 text-text-primary"
+				htmlFor={id}
+			>
 				<input
 					id={id}
 					type="checkbox"
@@ -252,11 +255,11 @@ export function SettingsDisclosure({
 				onOpenChange?.(e.currentTarget.open);
 			}}
 		>
-			<summary className="flex cursor-pointer list-none items-center gap-2 rounded-sm py-2.5 text-sm font-ui text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus [&::-webkit-details-marker]:hidden">
+			<summary className="flex cursor-pointer list-none items-center gap-2 rounded-sm py-2.5 text-sm font-emphasis text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus [&::-webkit-details-marker]:hidden">
 				<ChevronRight aria-hidden size={14} className="shrink-0 text-readable-gray" />
 				<span className="min-w-0 wrap-anywhere">{title}</span>
 			</summary>
-			<div className="space-y-3 pb-4">{children}</div>
+			<div className="space-y-3 pt-1 pb-3">{children}</div>
 		</details>
 	);
 }
@@ -293,9 +296,9 @@ export function WorkGroup({
 		);
 	}
 	return (
-		<section aria-labelledby={id} className="min-w-0 space-y-2 border-t border-border pt-2">
+		<section aria-labelledby={id} className="min-w-0 space-y-3 border-t border-border pt-2">
 			<div className="flex flex-wrap items-baseline justify-between gap-1.5">
-				<h4 id={id} className="m-0 min-w-0 text-[13px] font-ui text-text-primary wrap-anywhere">
+				<h4 id={id} className="min-w-0 text-[13px] font-emphasis text-text-primary wrap-anywhere">
 					{title}
 				</h4>
 				{!removeAfter && remove}

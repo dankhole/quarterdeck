@@ -42,7 +42,7 @@ export function TaskOptionSelector({
 	const id = useId();
 	const classic = useClassicStyle();
 	return (
-		<div className="flex min-w-0 items-center gap-1">
+		<div className="flex min-w-0 items-end gap-1">
 			<div className={cn("min-w-0 flex-1", !classic && "kb-floating-field kb-floating-picker relative")}>
 				<label htmlFor={id} className={classic ? cn(DIALOG_FIELD_LABEL_CLASS, "mb-1") : "kb-floating-label"}>
 					{label}
@@ -77,7 +77,7 @@ export function TaskOptionSelector({
 								<span className="truncate">
 									{options.find((option) => option.value === value)?.label ?? value}
 								</span>
-								<ChevronDown size={12} className="shrink-0 text-text-secondary" aria-hidden />
+								<ChevronDown size={12} className="shrink-0" aria-hidden />
 							</button>
 						</DropdownMenu.Trigger>
 						<DropdownMenu.Portal container={portalContainer}>

@@ -171,7 +171,7 @@ export function NewWaitingDialog({
 			}}
 		>
 			<DialogHeader title="Wait for a reply" />
-			<DialogBody className="space-y-2 text-sm">
+			<DialogBody className="space-y-3 text-sm">
 				<FloatingInput
 					label="What are you waiting for?"
 					value={title}

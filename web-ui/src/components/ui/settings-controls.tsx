@@ -5,30 +5,42 @@ import { Check } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { cn } from "@/components/ui/cn";
-import { FloatingInput } from "@/components/ui/floating-field";
 
-export function SettingsSwitch({
-	checked,
-	onCheckedChange,
+interface SettingsControlProps {
+	id: string;
+	disabled: boolean;
+	"aria-labelledby": string;
+	"aria-describedby"?: string;
+}
+
+/** Preferences have one visible name beside the control; standalone forms use floating fields. */
+export function SettingsControlRow({
+	id,
 	disabled,
 	label,
 	description,
+	descriptionId = `${id}-description`,
 	className,
+	children,
 }: {
-	checked: boolean;
-	onCheckedChange: (checked: boolean) => void;
+	id: string;
 	disabled: boolean;
 	label: React.ReactNode;
 	description?: React.ReactNode;
+	descriptionId?: string;
 	className?: string;
+	children: (props: SettingsControlProps) => React.ReactElement;
 }): React.ReactElement {
-	const id = useId();
 	const labelId = `${id}-label`;
-	const descriptionId = `${id}-description`;
 
 	return (
-		<div className={cn("flex min-w-0 items-center justify-between gap-4 border-b border-border py-3", className)}>
-			<div className="min-w-0">
+		<div
+			className={cn(
+				"settings-control-row flex min-w-0 items-center justify-between gap-x-4 gap-y-2 border-b border-border py-2",
+				className,
+			)}
+		>
+			<div className="min-w-0 flex-[1_1_14rem]">
 				<label
 					id={labelId}
 					htmlFor={id}
@@ -42,18 +54,73 @@ export function SettingsSwitch({
 					</p>
 				) : null}
 			</div>
-			<RadixSwitch.Root
-				id={id}
-				aria-labelledby={labelId}
-				aria-describedby={description != null ? descriptionId : undefined}
-				checked={checked}
-				disabled={disabled}
-				onCheckedChange={onCheckedChange}
-				className="relative h-[18px] w-8 shrink-0 cursor-pointer rounded-full bg-surface-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus disabled:cursor-default disabled:opacity-40 data-[state=checked]:bg-action-primary"
-			>
-				<RadixSwitch.Thumb className="block size-3.5 translate-x-0.5 rounded-full bg-text-secondary transition-transform data-[state=checked]:translate-x-4 data-[state=checked]:bg-accent-foreground" />
-			</RadixSwitch.Root>
+			{children({
+				id,
+				disabled,
+				"aria-labelledby": labelId,
+				"aria-describedby": description != null ? descriptionId : undefined,
+			})}
 		</div>
+	);
+}
+
+export function SettingsSwitch({
+	checked,
+	onCheckedChange,
+	...row
+}: {
+	checked: boolean;
+	onCheckedChange: (checked: boolean) => void;
+	disabled: boolean;
+	label: React.ReactNode;
+	description?: React.ReactNode;
+	className?: string;
+}): React.ReactElement {
+	const id = useId();
+	return (
+		<SettingsControlRow id={id} {...row}>
+			{(control) => (
+				<RadixSwitch.Root
+					{...control}
+					checked={checked}
+					onCheckedChange={onCheckedChange}
+					className="relative h-[18px] w-8 shrink-0 cursor-pointer rounded-full bg-surface-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus disabled:cursor-default disabled:opacity-40 data-[state=checked]:bg-action-primary"
+				>
+					<RadixSwitch.Thumb className="block size-3.5 translate-x-0.5 rounded-full bg-text-secondary transition-transform data-[state=checked]:translate-x-4 data-[state=checked]:bg-accent-foreground" />
+				</RadixSwitch.Root>
+			)}
+		</SettingsControlRow>
+	);
+}
+
+const valueClass =
+	"settings-value h-8 max-w-full rounded-md border border-border-bright bg-surface-2 px-2 text-[13px] text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-focus disabled:cursor-default disabled:text-readable-gray pointer-coarse:min-h-11";
+
+export function SettingsSelect({
+	id,
+	label,
+	description,
+	descriptionId = `${id}-help`,
+	disabled,
+	...select
+}: {
+	id: string;
+	label: string;
+	description: string;
+	descriptionId?: string;
+	disabled: boolean;
+} & Pick<React.ComponentPropsWithoutRef<"select">, "name" | "value" | "onChange" | "children">): React.ReactElement {
+	return (
+		<SettingsControlRow
+			id={id}
+			label={label}
+			description={description}
+			descriptionId={descriptionId}
+			disabled={disabled}
+			className="flex-wrap"
+		>
+			{(control) => <select {...control} {...select} className={cn(valueClass, "min-w-[min(100%,11rem)]")} />}
+		</SettingsControlRow>
 	);
 }
 
@@ -63,8 +130,11 @@ export function SettingsCheckbox({
 	onCheckedChange,
 	disabled,
 	className,
+	...aria
 }: {
 	id?: string;
+	"aria-labelledby"?: string;
+	"aria-describedby"?: string;
 	checked: boolean;
 	onCheckedChange: (checked: boolean) => void;
 	disabled: boolean;
@@ -72,6 +142,7 @@ export function SettingsCheckbox({
 }): React.ReactElement {
 	return (
 		<RadixCheckbox.Root
+			{...aria}
 			id={id}
 			checked={checked}
 			disabled={disabled}
@@ -127,35 +198,25 @@ export function NumericSettingsInput({
 	};
 
 	return (
-		<div className="settings-control-row flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border py-3">
-			{description ? (
-				<p
-					id={`${id}-description`}
-					className="m-0 min-w-0 flex-[1_1_16rem] text-[13px] leading-5 text-readable-gray"
-				>
-					{description}
-				</p>
-			) : null}
-			<FloatingInput
-				label={label}
-				wrapperClassName="w-36"
-				ref={inputRef}
-				id={id}
-				aria-describedby={description ? `${id}-description` : undefined}
-				type="text"
-				inputMode="numeric"
-				value={draft}
-				onChange={(e) => setDraft(e.target.value)}
-				onBlur={commit}
-				onKeyDown={(e) => {
-					if (e.key === "Enter") {
-						commit();
-						inputRef.current?.blur();
-					}
-				}}
-				disabled={disabled}
-				className="tabular-nums"
-			/>
-		</div>
+		<SettingsControlRow id={id} label={label} description={description} disabled={disabled}>
+			{(control) => (
+				<input
+					{...control}
+					ref={inputRef}
+					type="text"
+					inputMode="numeric"
+					value={draft}
+					onChange={(e) => setDraft(e.target.value)}
+					onBlur={commit}
+					onKeyDown={(e) => {
+						if (e.key === "Enter") {
+							commit();
+							inputRef.current?.blur();
+						}
+					}}
+					className={cn(valueClass, "w-20 shrink-0 tabular-nums")}
+				/>
+			)}
+		</SettingsControlRow>
 	);
 }

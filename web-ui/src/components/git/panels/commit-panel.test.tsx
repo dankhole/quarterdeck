@@ -21,8 +21,11 @@ vi.mock("@/resize/layout-customizations", () => ({
 	useLayoutResetEffect: () => {},
 }));
 
-vi.mock("./stash-list-section", () => ({
-	StashListSection: () => <div data-testid="stash-list" />,
+vi.mock("@/hooks/git/use-stash-list", () => ({
+	useStashList: () => ({
+		isExpanded: true,
+		entries: [{ index: 0, message: "Pending docs", branch: "main", date: Date.now() }],
+	}),
 }));
 
 import { CommitPanel } from "@/components/git/panels/commit-panel";
@@ -185,20 +188,32 @@ describe("CommitPanel", () => {
 		expect(requireElement(container, '[aria-label="Select all files"]').hasAttribute("disabled")).toBe(true);
 	});
 
-	it("moves focus into the stash message and back to Add on removal", () => {
+	it("moves focus into the labeled stash message and clears only that draft on removal", () => {
+		const result = createCommitPanelResult({ message: "Limit checkout retries", stashMessage: "Retry handling" });
+		useCommitPanelMock.mockReturnValue(result);
 		render();
 		const add = requireElement(container, 'button[aria-label="Add stash message"]');
 		act(() => {
 			add.focus();
 			add.click();
 		});
-		expect(document.activeElement).toBe(requireElement(container, 'input[name="stash-message"]'));
+		const stash = container.querySelector<HTMLInputElement>('input[name="stash-message"]');
+		expect(document.activeElement).toBe(stash);
+		expect(stash?.getAttribute("aria-label")).toBe("Stash message (optional)");
+		expect(stash?.placeholder).toBe("Stash message (optional)");
+		expect(stash?.value).toBe(result.stashMessage);
+		const message = container.querySelector<HTMLTextAreaElement>('textarea[name="commit-message"]');
+		expect(message?.getAttribute("aria-label")).toBe("Commit message");
+		expect(stash?.closest(".overflow-y-auto")).toBe(message?.closest(".overflow-y-auto"));
 		const remove = requireElement(container, 'button[aria-label="Remove stash message"]');
 		act(() => {
 			remove.focus();
 			remove.click();
 		});
 		expect(document.activeElement).toBe(requireElement(container, 'button[aria-label="Add stash message"]'));
+		expect(result.setStashMessage).toHaveBeenCalledExactlyOnceWith("");
+		expect(result.setMessage).not.toHaveBeenCalled();
+		expect(message?.value).toBe(result.message);
 	});
 
 	it("keeps stash and discard above the message, and generates from a labeled corner control", async () => {
@@ -212,11 +227,9 @@ describe("CommitPanel", () => {
 		const generate = requireElement(container, 'button[aria-label="Generate commit message from diff"]');
 		const discard = requireElement(container, 'button[aria-label="Discard all"]');
 		const stash = requireElement(container, 'button[aria-label="Stash"]');
-		const field = message.closest(".kb-floating-field");
-		expect(field?.querySelector("label")?.htmlFor).toBe(message.id);
-		expect(field?.querySelector("label")?.textContent).toBe("Commit message");
+		expect(message.getAttribute("placeholder")).toBe("Commit message");
 		expect(message.getAttribute("rows")).toBe("3");
-		expect(field?.parentElement).toBe(generate.parentElement);
+		expect(message.parentElement).toBe(generate.parentElement);
 		expect(generate.parentElement?.previousElementSibling?.contains(stash)).toBe(true);
 		expect(generate.parentElement?.previousElementSibling?.contains(discard)).toBe(true);
 		expect(discard.classList.contains("kb-git-removal-text")).toBe(true);
@@ -268,7 +281,6 @@ describe("CommitPanel", () => {
 			expect(button.classList.contains("w-full")).toBe(false);
 			expect(button.classList.contains("flex-auto")).toBe(false);
 		}
-		expect(message.classList.contains("kb-floating-control")).toBe(true);
 	});
 
 	it("lets the folder label shrink or disappear before truncating the filename and keeps the full path accessible", () => {
@@ -316,6 +328,26 @@ describe("CommitPanel", () => {
 		expect(grip.className).toContain("-translate-x-1/2");
 		expect(textarea.className).toContain("resize-none");
 		expect(textarea.className).not.toContain("resize-y");
+	});
+
+	it("reserves changes and expanded stash space while allowing the preferred controls height to shrink", () => {
+		render();
+		const divider = requireElement(container, '[aria-label="Resize commit controls"]');
+		expect(divider.parentElement?.classList.contains("overflow-y-auto")).toBe(true);
+		expect(divider.previousElementSibling).toHaveProperty("style.minHeight", "112px");
+		expect(divider.nextElementSibling?.classList.contains("shrink-0")).toBe(false);
+		expect(divider.nextElementSibling?.nextElementSibling?.className).toContain("data-[state=open]:min-h-20");
+	});
+
+	it("opens the existing context menu from native stash button activation", async () => {
+		render();
+		const row = requireElement(container, 'button[aria-label="Actions for stash #0: Pending docs"]');
+		expect(row.getAttribute("aria-haspopup")).toBe("menu");
+		await act(async () => {
+			row.focus();
+			row.click();
+		});
+		expect(document.querySelector('[role="menu"]')?.textContent).toContain("Apply");
 	});
 
 	it("resizes the commit controls by dragging the divider line", () => {

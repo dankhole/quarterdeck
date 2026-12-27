@@ -18,7 +18,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import { Dialog, DialogBody, DialogFooter, DialogHeader } from "@/components/ui/dialog";
-import { FloatingInput } from "@/components/ui/floating-field";
+import { FloatingInput, FloatingLabel } from "@/components/ui/floating-field";
 import { Spinner } from "@/components/ui/spinner";
 import {
 	findProjectShortcutsByLabel,
@@ -48,21 +48,26 @@ function FirstShortcutIconPicker({
 	onSelect: (icon: RuntimeShortcutPickerIconId) => void;
 }): React.ReactElement {
 	const [open, setOpen] = useState(false);
+	const iconId = useId();
 	const selectedOption = getRuntimeShortcutPickerOption(value);
 	const SelectedIconComponent = getRuntimeShortcutIconComponent(value);
 
 	return (
 		<RadixPopover.Root open={open} onOpenChange={setOpen}>
-			<RadixPopover.Trigger asChild>
-				<button
-					type="button"
-					aria-label={`Shortcut icon: ${selectedOption.label}`}
-					className="inline-flex items-center gap-1 h-8 px-2 rounded-md border border-border bg-surface-2 text-text-primary hover:bg-surface-3"
-				>
-					<SelectedIconComponent size={14} />
-					<ChevronDown size={12} />
-				</button>
-			</RadixPopover.Trigger>
+			<div className="kb-floating-field kb-floating-picker kb-floating-compact">
+				<FloatingLabel htmlFor={iconId}>Icon</FloatingLabel>
+				<RadixPopover.Trigger asChild>
+					<button
+						id={iconId}
+						type="button"
+						aria-label={`Shortcut icon: ${selectedOption.label}`}
+						className="inline-flex cursor-pointer items-center justify-between gap-1"
+					>
+						<SelectedIconComponent size={14} />
+						<ChevronDown size={12} />
+					</button>
+				</RadixPopover.Trigger>
+			</div>
 			<RadixPopover.Portal>
 				<RadixPopover.Content
 					side="bottom"
@@ -142,7 +147,7 @@ function FirstShortcutDialog({
 				<p className="text-readable-gray text-[13px] mt-0 mb-3">
 					You can always open Settings to add and manage more shortcuts later.
 				</p>
-				<div className="grid gap-2" style={{ gridTemplateColumns: "max-content 1fr 2fr" }}>
+				<div className="grid grid-cols-[max-content_1fr_2fr] items-end gap-2">
 					<FirstShortcutIconPicker value={newShortcutIcon} onSelect={setNewShortcutIcon} />
 					<FloatingInput
 						compact
@@ -154,7 +159,6 @@ function FirstShortcutDialog({
 						aria-describedby={labelHelpId}
 						aria-invalid={Boolean(labelError)}
 						disabled={isSaving}
-						className="h-8!"
 					/>
 					<FloatingInput
 						compact
@@ -164,7 +168,7 @@ function FirstShortcutDialog({
 						placeholder="npm run dev"
 						label="Shell command"
 						disabled={isSaving}
-						className="h-8! font-mono"
+						className="font-mono"
 					/>
 				</div>
 				<p

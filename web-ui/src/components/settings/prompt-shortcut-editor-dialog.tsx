@@ -228,12 +228,12 @@ function PromptShortcutEditorSession({
 													<div
 														ref={provided.innerRef}
 														{...provided.draggableProps}
-														className={`flex gap-2 items-start ${snapshot.isDragging ? "opacity-80 shadow-lg rounded-md bg-surface-1" : ""}`}
+														className={`flex gap-2 items-start ${snapshot.isDragging ? "shadow-lg rounded-md bg-dialog" : ""}`}
 													>
 														<div
 															{...provided.dragHandleProps}
 															role="button"
-															className="text-text-tertiary hover:text-text-secondary cursor-grab active:cursor-grabbing shrink-0 mt-1.5"
+															className={`text-text-tertiary hover:text-text-secondary cursor-grab active:cursor-grabbing shrink-0 ${classic ? "mt-1.5" : "mt-3 grid h-7 place-items-center"}`}
 															aria-label="Drag to reorder"
 														>
 															<GripVertical size={14} />
@@ -278,7 +278,7 @@ function PromptShortcutEditorSession({
 																className="kb-search-code font-mono"
 															/>
 														)}
-														<div className="flex flex-col gap-1 shrink-0 mt-1">
+														<div className={`flex flex-col gap-1 shrink-0 ${classic ? "mt-1" : "mt-3"}`}>
 															<Button
 																variant="ghost"
 																size="sm"

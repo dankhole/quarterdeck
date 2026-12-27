@@ -1,9 +1,9 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SettingsSwitch } from "./settings-controls";
+import { NumericSettingsInput, SettingsSwitch } from "./settings-controls";
 
-describe("SettingsSwitch", () => {
+describe("settings preference rows", () => {
 	let container: HTMLDivElement;
 	let root: Root;
 
@@ -62,6 +62,42 @@ describe("SettingsSwitch", () => {
 			controls.map((control) => document.getElementById(control.getAttribute("aria-labelledby")!)?.textContent),
 		).toEqual(["First", "Second"]);
 		for (const control of controls) expect(control.hasAttribute("aria-describedby")).toBe(false);
+	});
+
+	it("keeps the numeric label and help together and commits keyboard edits on Enter", () => {
+		const onChange = vi.fn();
+		act(() => {
+			root.render(
+				<NumericSettingsInput
+					id="weight"
+					label="Font weight"
+					description="Lower values are thinner."
+					value={350}
+					min={100}
+					max={900}
+					disabled={false}
+					onChange={onChange}
+				/>,
+			);
+		});
+		const input = container.querySelector("input")!;
+		const label = input.labels?.[0];
+		expect(input.labels).toHaveLength(1);
+		expect(label?.textContent).toBe("Font weight");
+		expect(label?.nextElementSibling).toBe(document.getElementById(input.getAttribute("aria-describedby")!));
+		expect(input.closest(".kb-floating-field")).toBeNull();
+		input.focus();
+		expect(document.activeElement).toBe(input);
+		act(() => {
+			Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "450");
+			input.dispatchEvent(new Event("input", { bubbles: true }));
+		});
+		expect(onChange).not.toHaveBeenCalled();
+		act(() => {
+			input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+		});
+		expect(onChange).toHaveBeenCalledWith(450);
+		expect(document.activeElement).not.toBe(input);
 	});
 
 	it("does not toggle a disabled switch from its control or label", () => {

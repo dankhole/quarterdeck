@@ -72,7 +72,7 @@ export function TrackedRepositories({
 			{rows.length > 0 ? (
 				<ul
 					aria-label="Tracked repositories"
-					className="m-0 max-h-64 list-none divide-y divide-border overflow-y-auto p-0"
+					className="max-h-64 list-none divide-y divide-border overflow-y-auto p-0"
 				>
 					{rows.map(({ repository, index, name, host }) => {
 						const selected = index === editingIndex;

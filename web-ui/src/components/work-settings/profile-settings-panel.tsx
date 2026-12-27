@@ -121,8 +121,8 @@ export function ProfileSettingsPanel({
 
 	return (
 		<div className="min-w-0 space-y-4">
-			<section aria-labelledby="work-profiles-heading" className="space-y-3">
-				<h3 id="work-profiles-heading" className="m-0 text-sm font-ui text-text-primary">
+			<section aria-labelledby="work-profiles-heading" className="grid grid-cols-1 gap-3">
+				<h3 id="work-profiles-heading" className="text-sm font-emphasis text-text-primary">
 					Profiles
 				</h3>
 				{state.profiles.length === 0 ? (
@@ -141,7 +141,7 @@ export function ProfileSettingsPanel({
 						}}
 					/>
 				) : null}
-				<div className={rowActions}>
+				<div className={`${rowActions} pointer-coarse:[&>button]:min-h-11`}>
 					<Button
 						size="dialog"
 						variant={profileId ? "default" : "primary"}

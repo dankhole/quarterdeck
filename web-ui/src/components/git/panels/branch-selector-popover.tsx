@@ -436,7 +436,7 @@ export const BranchPillTrigger = forwardRef<
 			{...rest}
 			type="button"
 			className={cn(
-				"inline-flex items-center gap-1 px-1.5 h-5 rounded border border-border-bright bg-surface-2 hover:bg-surface-3 text-xs font-mono cursor-pointer shrink min-w-0",
+				"kb-toolbar-picker inline-flex items-center gap-1 px-1.5 h-5 rounded border border-border-bright bg-surface-2 hover:bg-surface-3 text-xs font-mono cursor-pointer shrink min-w-0",
 				className,
 			)}
 			aria-label="Switch branch"

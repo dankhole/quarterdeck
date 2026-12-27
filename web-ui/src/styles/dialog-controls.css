@@ -1,27 +1,10 @@
 @import "./floating-label.css";
 
-/* Dialog actions are contextual: size="dialog" is also used for compact utilities outside footers. */
+/* Keep compact utilities outside dialog footers independent of the action size. */
 :root:not([data-ui-style="classic"]) {
 	.kb-dialog-frame {
-		border-radius: 16px;
+		border-radius: var(--radius-xl);
 		font-weight: var(--qd-weight-ui);
-	}
-
-	.kb-branch-field input,
-	.kb-floating-field:is(.kb-prompt-composer, .kb-inline-prompt) textarea {
-		color: var(--color-text-primary);
-		font-size: var(--qd-field-size);
-		font-weight: var(--qd-weight-dialog-display);
-	}
-
-	.kb-dialog-footer label:has([role="switch"]) {
-		font-size: var(--qd-setting-label-size);
-		color: var(--color-muted-label);
-	}
-
-	.kb-floating-field:is(.kb-branch-field, .kb-prompt-composer),
-	.kb-inline-prompt textarea {
-		border-radius: var(--qd-field-radius);
 	}
 
 	.kb-dialog-header,
@@ -31,142 +14,221 @@
 	}
 
 	.kb-dialog-header {
-		padding: 18px 16px 8px;
+		padding: 10px 14px 6px;
 	}
 
 	.kb-dialog-title {
-		font-size: 21px;
-		font-weight: var(--qd-weight-dialog-display);
-		line-height: 1.3;
-		letter-spacing: -0.025em;
+		font: var(--qd-weight-ui) 15px/20px var(--font-sans);
+		color: var(--color-readable-gray);
 	}
+
+	.kb-alert-dialog-body { padding-bottom: 12px; }
 
 	.kb-dialog-footer {
-		padding-block: 6px 14px;
+		padding-block: 6px 12px;
+
+		label:has([role="switch"]) {
+			font-size: var(--qd-setting-label-size);
+			color: var(--color-muted-label);
+		}
 
 		:is([data-action-size="md"], [data-action-size="dialog"]) {
-			height: 34px;
-			padding-inline: 12px;
-			font-size: 14px;
-			border-radius: 8px;
-
-			@media (pointer: coarse) {
-				min-height: 44px;
-			}
-
-			&:is([data-action-variant="default"], [data-action-variant="ghost"]) {
-				border-color: transparent;
-				&:not(:hover, :active) {
-					background: transparent;
-				}
-			}
+			font-weight: var(--qd-weight-emphasis);
+			line-height: 18px;
 		}
 	}
-}
 
-/* Custom picker buttons need to override the shared Button sizes. Native selects
-   use the same control styles as inputs below. */
-.kb-floating-picker {
-	& button[aria-haspopup] {
-		width: 100%;
-		min-width: 0;
-		height: var(--qd-field-height);
-		margin-block: 0;
-		border: 1px solid var(--color-border-bright);
+	/* Keep the compact Button size in utility dialogs, and the longer launch actions together. */
+	.kb-task-create-dialog .kb-dialog-footer [data-action-size="dialog"] {
+		height: 32px;
+		padding-inline: 12px;
+	}
+
+	/* Dense selectors keep their toolbar or preference row sizing. */
+	:is(.kb-toolbar-picker, .settings-value) {
+		border-color: transparent;
+		background-color: var(--qd-field-fill);
+		&:not(input) {
+			color: var(--qd-field-value);
+			&:disabled { opacity: 0.7; }
+		}
+
+		&:hover:not(:disabled) { background-color: var(--color-surface-3); }
+		&:focus-within { outline: 2px solid var(--color-border-focus); }
+		@media (forced-colors: active) { border-color: ButtonText; }
+	}
+
+	.kb-prompt-composer {
+		border: none;
 		border-radius: var(--qd-field-radius);
-		padding-inline: 13px;
-		background: var(--field-surround);
-		color: var(--color-text-primary);
-		font-size: var(--qd-field-size);
-		font-weight: var(--qd-weight-dialog-display);
-		line-height: 20px;
-
-		&:enabled:hover {
-			border-color: var(--color-text-tertiary);
-		}
-
-		&:is(:focus-visible, [aria-expanded="true"]) {
+		box-shadow: none;
+		.kb-prompt-toolbar { border-top: 0; }
+		&:focus-within {
 			outline: 1px solid var(--color-border-focus);
-			border-color: var(--color-border-focus);
+			outline-offset: -1px;
+		}
+		@media (forced-colors: active) {
+			outline: 1px solid ButtonText;
+			&:focus-within { outline: 2px solid Highlight; }
 		}
 	}
 }
 
+:root {
+	--qd-field-surround: var(--color-dialog);
+	--qd-field-overhang: 8px;
+	--label-inset: 14px;
+}
+
+/* Center neighboring actions on the control face, not the space for its label. */
+:is(.kb-field-row, .kb-dialog-header):has(> .kb-floating-field) > :not(.kb-floating-field) {
+	margin-top: var(--qd-field-overhang);
+	align-self: center;
+}
+
+.kb-floating-field {
+	--qd-label-top: calc(-1 * var(--qd-field-overhang));
+	--qd-value-top: 12px;
+
+	/* Reserve the top half of the caption even when empty. The full composer
+	   already has this space above its own surface in the dialog. */
+	&:not(.kb-prompt-composer) {
+		padding-top: var(--qd-field-overhang);
+		> .kb-floating-label { margin-top: var(--qd-field-overhang); }
+	}
+
+	> .kb-floating-label {
+		margin-inline-start: -4px;
+		padding-inline: 4px;
+		border-radius: 3px;
+		color: var(--color-readable-gray);
+	}
+
+	&:has(:is(input, textarea, select, button[aria-haspopup]):is(:focus, [aria-expanded="true"])) > .kb-floating-label {
+		color: var(--color-text-primary);
+	}
+}
+
+/* Inputs, native pickers and menu triggers share one resting surface and focus treatment. */
 @layer components {
-	.kb-floating-control {
+	.kb-floating-control,
+	.kb-draft-input {
 		display: block;
 		width: 100%;
 		min-width: 0;
-		border: 1px solid var(--color-border-bright);
+		border: 1px solid transparent;
 		border-radius: var(--qd-field-radius);
-		padding: 11px 13px;
-		background: var(--field-surround);
+		padding-inline: calc(var(--label-inset) - 1px);
 		color: var(--color-text-primary);
-		font-size: var(--field-font-size);
-		font-weight: var(--field-weight, var(--qd-weight-dialog-display));
+		font-size: var(--qd-field-size);
+		font-weight: var(--qd-weight-ui);
 		line-height: 20px;
 
-		&:focus {
-			outline: 1px solid var(--color-border-focus);
-			border-color: var(--color-border-focus);
-		}
+		&::placeholder { color: var(--qd-field-label); }
 	}
 
-	:is(input, select).kb-floating-control {
-		height: var(--qd-field-height);
+	.kb-draft-input {
+		background: var(--qd-field-fill);
+		border-radius: 7px;
+		padding-inline: 10px;
+		&:enabled:hover:not(:focus) { background-color: var(--color-surface-3); }
 	}
 
-	select.kb-floating-control {
-		padding-block: 0;
-		text-overflow: ellipsis;
-
-		&:enabled:hover {
-			border-color: var(--color-text-tertiary);
-		}
-	}
-
-	.kb-floating-compact .kb-floating-control {
-		border-radius: 9px;
-		padding: 6px 10px;
-
-		&:is(input) {
-			height: 36px;
-		}
+	.kb-floating-compact,
+	.kb-draft-input {
+		--qd-field-size: 13px;
 	}
 
 	textarea.kb-floating-control {
-		min-height: 106px;
-		padding-top: 14px;
+		min-height: 114px;
+		padding-bottom: 8px;
 		resize: vertical;
 	}
 }
 
-.kb-floating-field {
-	&.kb-floating-compact {
-		--label-inset: 7px;
-		--field-font-size: var(--qd-setting-label-size);
-		--field-weight: var(--qd-weight-ui);
+@media (pointer: fine) {
+	.kb-floating-compact { --qd-field-height: 36px; }
+}
+
+/* At 36px, shift the value down 2px to clear the caption. */
+input.kb-floating-control,
+.kb-floating-picker :is(select, button[aria-haspopup]) {
+	height: var(--qd-field-height);
+	padding-block: max(0px, 40px - var(--qd-field-height)) 0;
+}
+
+/* A border, unlike padding, keeps scrolled lines out of the caption. */
+.kb-floating-field textarea {
+	border-top: var(--qd-value-top) solid transparent;
+	padding-top: 0;
+}
+
+/* Menu triggers also carry button utilities. Match the native selector without a second outline. */
+.kb-floating-picker :is(select, button[aria-haspopup]) {
+	width: 100%;
+	min-width: 0;
+	margin-block: 0;
+	border: 1px solid transparent;
+	border-radius: var(--qd-field-radius);
+	padding-inline: calc(var(--label-inset) - 1px);
+	text-overflow: ellipsis;
+	color: var(--qd-field-value);
+	font: var(--qd-weight-emphasis) 13px/20px var(--font-sans);
+
+	/* Keep the surface steady when a choice becomes unavailable. */
+	&:disabled {
+		font-weight: var(--qd-weight-ui);
+		color: color-mix(in srgb, var(--qd-field-value) 70%, var(--qd-field-surround));
+	}
+}
+
+.kb-floating-field :is(.kb-floating-control, button[aria-haspopup]) {
+	background-color: var(--qd-field-surround);
+	outline: 1px solid var(--color-border-bright);
+	outline-offset: -1px;
+	&:enabled:hover:not(:focus, [aria-expanded="true"], [aria-invalid="true"]) { outline-color: var(--color-text-tertiary); }
+}
+
+.kb-draft-input,
+.kb-floating-field :is(.kb-floating-control, button[aria-haspopup]) {
+	&:disabled { opacity: 1; }
+	&:is(input, textarea):disabled { color: var(--color-muted-label); }
+	&:is(:focus, [aria-expanded="true"]) {
+		outline: 1px solid var(--color-border-focus);
+		outline-offset: -1px;
+	}
+	&[aria-invalid="true"] {
+		outline: 1px solid var(--color-status-red);
+		outline-offset: -1px;
+		&:focus { box-shadow: 0 0 0 2px var(--color-border-focus); }
+	}
+	@media (forced-colors: active) {
+		&:not(:focus) { outline: 1px solid ButtonText; }
+		&:focus { outline: 2px solid Highlight; }
+	}
+}
+
+@media (pointer: coarse) {
+	:root { --qd-field-height: 46px; }
+
+	/* The switch label, not just its small track, is the hit target. */
+	.kb-field-row > button,
+	:is(.kb-dialog-header, .kb-dialog-footer, .kb-task-create-dialog) button:not([role="switch"]),
+	.kb-task-create-dialog :is([role="menuitem"], label:has([role="switch"])) {
+		min-width: 44px;
+		min-height: 44px;
 	}
 
-	&.kb-branch-field {
-		background: var(--field-surround);
-		--label-inset: 22px;
-	}
+	:is(input, select).kb-floating-control,
+	.kb-task-create-dialog [role="dialog"] input { min-height: 44px; }
 
-	/* Keep the perimeter intact when a default choice is unavailable. */
-	:is(.kb-floating-control, button[aria-haspopup]):disabled {
-		opacity: 1;
-		color: var(--color-muted-label);
-	}
-
-	&.kb-inline-prompt {
-		--field-surround: var(--color-surface-2);
+	.kb-task-create-dialog [role="dialog"]:has(input) {
+		display: flex;
+		flex-direction: column;
 	}
 }
 
 @media (prefers-reduced-motion: reduce) {
 	.kb-dialog-frame,
-	.kb-dialog-overlay {
-		animation: none !important;
-	}
+	.kb-dialog-overlay { animation: none !important; }
 }

@@ -1,5 +1,5 @@
 import { Button } from "@/components/ui/button";
-import { SettingsCheckbox } from "@/components/ui/settings-controls";
+import { SettingsCheckbox, SettingsControlRow } from "@/components/ui/settings-controls";
 import { useDesktopEnvironment } from "@/hooks/settings/use-desktop-environment";
 
 const SOURCE_LABELS = {
@@ -41,24 +41,20 @@ export function DesktopEnvironmentSection({ open }: { open: boolean }): React.Re
 				<>
 					<div className="settings-row">
 						{supportsShellImport && (
-							<>
-								<div className="flex items-center gap-2">
+							<SettingsControlRow
+								id="desktop-import-login-shell"
+								label="Import login-shell environment (saves immediately)"
+								description="Enabled by default so agents receive exported provider settings, including LiteLLM, from your shell. Runs shell startup files, which may request Keychain access. Disable it to troubleshoot startup."
+								disabled={disabled}
+							>
+								{(control) => (
 									<SettingsCheckbox
-										id="desktop-import-login-shell"
+										{...control}
 										checked={preferences?.importLoginShellEnvironment ?? false}
-										disabled={disabled}
 										onCheckedChange={(enabled) => void request({ kind: "set-login-shell-import", enabled })}
 									/>
-									<label htmlFor="desktop-import-login-shell" className="font-ui text-text-primary">
-										Import login-shell environment (saves immediately)
-									</label>
-								</div>
-								<p className="text-text-secondary mt-1 mb-2">
-									Enabled by default so agents receive exported provider settings, including LiteLLM, from your
-									shell. Runs shell startup files, which may request Keychain access. Disable it to
-									troubleshoot startup.
-								</p>
-							</>
+								)}
+							</SettingsControlRow>
 						)}
 						<p className="text-text-secondary mt-4 mb-0">
 							Environment changes save immediately, separately from Save changes. Cancel will not undo them.

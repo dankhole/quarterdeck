@@ -3,23 +3,21 @@ import { mobileNewTaskCss } from "./mobile-new-task-styles.js";
 import { mobileProjectIcon } from "./mobile-project-icon.js";
 
 // Workspace and model controls are independently optional on older runtimes.
-export const mobileLaunchFormHtml = `<div id="mobile-launch-options" hidden>
-  <button id="toggle-model-settings" type="button" aria-expanded="false" aria-controls="mobile-launch-fields" hidden>
-    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 5h14M1 11h14M6 2v6m5 0v6" fill="none" stroke="currentColor"/></svg>
-    <span class="sr-only">Launch settings: </span><span id="mobile-launch-choice-summary">Default</span>
-    ${mobileChevron}
+export const mobileLaunchFormHtml = `<div id="mobile-launch-options" class="phone-setting-rows" hidden>
+  <button id="toggle-model-settings" class="phone-setting-row" type="button" aria-expanded="false" aria-controls="mobile-launch-fields" hidden>
+    <span>Launch settings</span><span id="mobile-launch-choice-summary">Default</span>${mobileChevron}
   </button>
-  <div id="mobile-launch-fields" class="phone-setting-rows" hidden>
-  <label id="new-task-workspace-label" class="kb-floating-field kb-floating-picker" for="new-task-workspace" hidden><span class="kb-floating-label">Workspace</span>
+  <div id="mobile-launch-fields" hidden>
+  <label id="new-task-workspace-label" class="phone-setting-row" for="new-task-workspace" hidden><span>Workspace</span>
     <select id="new-task-workspace" name="workspace"><option value="shared">Shared checkout</option><option id="worktree-option" value="worktree">Worktree</option></select>${mobileChevron}
   </label>
   <p id="new-task-workspace-base" hidden></p>
   <div id="mobile-launch-model-settings" hidden>
-    <label class="kb-floating-field kb-floating-picker" for="mobile-launch-agent"><span class="kb-floating-label">Agent</span>
+    <label class="phone-setting-row" for="mobile-launch-agent"><span>Agent</span>
       <select id="mobile-launch-agent"><option value="">Project default</option><option value="claude">Claude</option><option value="codex">Codex</option><option value="pi">Pi</option></select>${mobileChevron}
     </label>
     <div class="mobile-model-field">
-      <label class="kb-floating-field kb-floating-picker" for="mobile-launch-model"><span class="kb-floating-label">Model</span>
+      <label class="phone-setting-row" for="mobile-launch-model"><span>Model</span>
         <select id="mobile-launch-model"><option value="">Default model</option></select>${mobileChevron}
       </label>
       <details id="mobile-launch-availability" hidden>
@@ -27,7 +25,7 @@ export const mobileLaunchFormHtml = `<div id="mobile-launch-options" hidden>
         <p id="mobile-launch-note" role="status"></p>
       </details>
     </div>
-    <label class="kb-floating-field kb-floating-picker" for="mobile-launch-thinking"><span class="kb-floating-label">Thinking</span>
+    <label class="phone-setting-row" for="mobile-launch-thinking"><span>Thinking</span>
       <select id="mobile-launch-thinking"><option value="">Default</option></select>${mobileChevron}
     </label>
   </div>
@@ -39,11 +37,11 @@ export const mobileNewTaskDialogHtml = `<dialog id="new-task-dialog" aria-labell
   <form id="new-task-form" method="dialog">
     <header>
       <h2 id="new-task-title" tabindex="-1" autofocus>New task</h2>
-      <label class="kb-floating-field kb-floating-picker new-task-project-picker" for="new-task-project"><span class="kb-floating-label">Project</span>${mobileProjectIcon}<select id="new-task-project"></select>${mobileChevron}</label>
+      <label class="project-picker kb-floating-field kb-floating-picker" for="new-task-project"><span class="kb-floating-label">Project</span>${mobileProjectIcon}<select id="new-task-project"></select>${mobileChevron}</label>
       <button id="cancel-new-task" type="button" aria-label="Cancel">${mobileClose}</button>
     </header>
-    <label class="kb-floating-field" for="new-task-name"><input id="new-task-name" name="title" placeholder=" " maxlength="200" required><span class="kb-floating-label">Title</span></label>
-    <label class="kb-floating-field" for="new-task-prompt"><textarea id="new-task-prompt" name="prompt" placeholder=" " rows="10" maxlength="4096" required></textarea><span class="kb-floating-label">Instructions</span></label>
+    <label class="kb-floating-field" for="new-task-name"><span class="kb-floating-label">Title</span><input id="new-task-name" name="title" placeholder=" " maxlength="200" required></label>
+    <label class="kb-floating-field" for="new-task-prompt"><span class="kb-floating-label">Instructions</span><textarea id="new-task-prompt" name="prompt" placeholder=" " rows="4" maxlength="4096" required></textarea></label>
     ${mobileLaunchFormHtml}
     <p id="create-status" role="status"></p>
     <div class="dialog-actions">
@@ -57,30 +55,17 @@ export const mobileLaunchSummaryHtml = `<p id="mobile-launch-summary" class="mob
 
 export const mobileLaunchCss = `${mobileNewTaskCss}
 #mobile-launch-options[hidden], #mobile-launch-options [hidden], #mobile-launch-summary[hidden] { display:none!important }
-#mobile-launch-options { min-width:0; margin-top:-6px }
-/* The disclosure and expanded fields remain part of the same compact settings surface. */
-#mobile-launch-options #toggle-model-settings {
-  display:flex; align-items:center; gap:8px; width:100%; min-width:0; min-height:var(--phone-control-target);
-  padding:0 4px; border:0; background:transparent; color:var(--phone-muted);
-  text-align:left; font-size:var(--qd-setting-label-size);
-}
-#toggle-model-settings svg { flex:none }
-#mobile-launch-choice-summary { font-size:var(--qd-field-size); font-weight:var(--qd-weight-dialog-display); color:var(--phone-text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-#toggle-model-settings .phone-chevron { margin-left:auto }
+#toggle-model-settings { width:100%; padding:0; border:0; background:transparent; text-align:left }
 #toggle-model-settings[aria-expanded=true] .phone-chevron { transform:rotate(180deg) }
-#mobile-launch-fields { margin-top:8px }
-#mobile-launch-model-settings { display:contents }
 .mobile-model-field { position:relative; min-width:0 }
-.mobile-model-field .kb-floating-picker { display:block }
-.mobile-model-field:has(details:not([hidden])) .kb-floating-picker { margin-right:var(--phone-control-target) }
+.mobile-model-field:has(details:not([hidden])) .phone-setting-row { margin-inline-end:var(--phone-control-target) }
 #mobile-launch-availability summary {
   position:absolute; top:0; right:0; display:grid; place-items:center; cursor:pointer;
-  width:var(--phone-control-target); height:var(--qd-field-height); color:var(--color-readable-status-red);
+  width:var(--phone-control-target); height:var(--phone-setting-height); color:var(--color-readable-status-red);
 }
 #mobile-launch-availability summary::-webkit-details-marker { display:none }
-#mobile-launch-availability #mobile-launch-note { margin-top:6px }
 #mobile-launch-note, #new-task-workspace-base {
-  margin:-6px 0 0; padding-inline:4px; font-size:12px; line-height:1.4; color:var(--color-readable-gray); overflow-wrap:anywhere;
+  padding-bottom:10px; font-size:12px; line-height:1.4; color:var(--phone-muted); overflow-wrap:anywhere;
 }
 #mobile-launch-summary { color:var(--phone-muted); font-size:12px; line-height:1.3; overflow-x:auto; scrollbar-width:none; white-space:nowrap }
 `;

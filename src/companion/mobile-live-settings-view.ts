@@ -7,8 +7,8 @@ export const mobileLiveSettingsDialogHtml = `<dialog id="live-settings-dialog" a
     <header><h2 id="live-settings-title" tabindex="-1" autofocus>Model &amp; thinking</h2><button id="close-live-settings" type="button" aria-label="Close model and thinking">${mobileClose}</button></header>
     <p id="live-settings-status" role="status" aria-live="polite"></p>
     <div class="phone-setting-rows">
-      <label id="live-settings-model-field" class="kb-floating-field kb-floating-picker" for="live-settings-model" hidden><span class="kb-floating-label">Model</span><select id="live-settings-model"></select>${mobileChevron}</label>
-      <label id="live-settings-thinking-field" class="kb-floating-field kb-floating-picker" for="live-settings-thinking" hidden><span class="kb-floating-label">Thinking</span><select id="live-settings-thinking"></select>${mobileChevron}</label>
+      <label id="live-settings-model-field" class="phone-setting-row" for="live-settings-model" hidden><span>Model</span><select id="live-settings-model"></select>${mobileChevron}</label>
+      <label id="live-settings-thinking-field" class="phone-setting-row" for="live-settings-thinking" hidden><span>Thinking</span><select id="live-settings-thinking"></select>${mobileChevron}</label>
     </div>
     <button id="apply-live-settings" type="button" disabled>Apply</button>
   </div>
@@ -18,7 +18,7 @@ export const mobileLiveSettingsCss = `
 #live-settings-dialog {
   width:min(420px,calc(100% - 24px)); max-height:88dvh; margin:auto auto max(12px,env(safe-area-inset-bottom));
   padding:0; overflow-y:auto; overscroll-behavior:contain; border:1px solid var(--phone-line); border-radius:20px;
-  background:var(--phone-chrome); color:var(--phone-text);
+  background:var(--phone-chrome); color:var(--phone-field-text);
 }
 #live-settings-dialog::backdrop { background:#05070bbf }
 #live-settings-dialog .live-settings-content { display:grid; gap:14px; padding:8px 16px 16px }

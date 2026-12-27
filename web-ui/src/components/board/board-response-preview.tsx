@@ -41,7 +41,9 @@ const PREVIEW_ELEMENTS = [
 
 const PREVIEW_COMPONENTS: Components = {
 	p: ({ children }) => <p className="m-0">{children}</p>,
-	strong: ({ children }) => <strong className="font-emphasis text-text-emphasis">{children}</strong>,
+	strong: ({ children }) => (
+		<strong className="font-[number:var(--qd-weight-strong)] text-text-emphasis">{children}</strong>
+	),
 	h1: ({ children }) => <h1 className={HEADING_CLASS_NAME}>{children}</h1>,
 	h2: ({ children }) => <h2 className={HEADING_CLASS_NAME}>{children}</h2>,
 	h3: ({ children }) => <h3 className={HEADING_CLASS_NAME}>{children}</h3>,

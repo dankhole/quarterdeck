@@ -41,7 +41,7 @@ export function ReviewPolicyImportDetails({
 	].filter(Boolean);
 	return (
 		<div className="min-w-0 space-y-3">
-			<p role="status" className="m-0 text-sm font-ui text-text-primary">
+			<p role="status" className="text-sm font-emphasis text-text-primary">
 				{count
 					? `${count} ${count === 1 ? "repository" : "repositories"} to watch`
 					: "No repositories will be watched on this host"}
@@ -67,7 +67,7 @@ export function ReviewPolicyImportDetails({
 				</p>
 			) : null}
 			{legacySinglesRepositories !== null ? (
-				<fieldset className="m-0 min-w-0 space-y-2 border-0 p-0">
+				<fieldset className="min-w-0 space-y-2 border-0 p-0">
 					<legend className="text-[13px] font-ui text-muted-label">Match inside words</legend>
 					<p className={helpText}>
 						Check a term to match it anywhere, including inside a longer word. Unchecked terms match only whole

@@ -37,7 +37,7 @@ export function SidebarProjectSwitcher({
 				ariaLabel={`Switch project: ${label}`}
 				buttonText={label}
 				buttonTooltip={current ? `${label} — ${formatPathForDisplay(current.path)}` : label}
-				buttonClassName="h-8 min-w-0 gap-2 border-0 px-1.5 text-[13.5px] font-ui text-text-primary! aria-expanded:bg-surface-3 [&>svg]:shrink-0 [&>svg]:text-top-bar-icon"
+				buttonClassName="h-8 min-w-0 gap-2 border-0 px-1.5 text-[13.5px] font-ui text-text-context aria-expanded:bg-surface-3 [&>svg]:shrink-0 [&>svg]:text-top-bar-icon"
 				icon={<FolderKanban size={15} aria-hidden />}
 				placeholder="Search projects…"
 				noResultsText="No matching projects"

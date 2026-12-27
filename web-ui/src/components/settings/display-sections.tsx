@@ -3,7 +3,12 @@ import { Sparkles, Volume2 } from "lucide-react";
 import { showAppToast } from "@/components/app-toaster";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
-import { NumericSettingsInput, SettingsCheckbox, SettingsSwitch } from "@/components/ui/settings-controls";
+import {
+	NumericSettingsInput,
+	SettingsCheckbox,
+	SettingsControlRow,
+	SettingsSwitch,
+} from "@/components/ui/settings-controls";
 import { resetAllTerminalRenderers } from "@/terminal/terminal-pool";
 import { notificationAudioPlayer } from "@/utils/notification-audio";
 import type { SettingsSectionProps } from "./settings-section-props";
@@ -70,51 +75,46 @@ export function NotificationsSection({ fields, setField, disabled }: SettingsSec
 				disabled={disabled}
 				label="Play sounds when tasks need attention"
 			/>
-			<div
-				className={cn(
-					"settings-row settings-available-copy flex items-start gap-3 text-sm leading-6",
-					masterOff && "opacity-40",
-				)}
+			<SettingsControlRow
+				id="audible-notification-only-when-hidden"
+				label="Only when Quarterdeck is in the background"
+				description="When this is on, all projects stay silent while the main window has focus."
+				disabled={masterOff}
 			>
-				<SettingsCheckbox
-					id="audible-notification-only-when-hidden"
-					checked={fields.audibleNotificationsOnlyWhenHidden}
-					onCheckedChange={(v) => setField("audibleNotificationsOnlyWhenHidden", v)}
-					disabled={masterOff}
-					className="mt-1"
-				/>
-				<label htmlFor="audible-notification-only-when-hidden" className="cursor-pointer">
-					<span className="block font-ui text-text-primary">Only when Quarterdeck is in the background</span>
-					<span className="block text-text-secondary">
-						When this is on, all projects stay silent while the main window has focus.
-					</span>
-				</label>
-			</div>
-			<div className="settings-row">
-				<label htmlFor="audible-notification-volume" className="block mb-2 text-sm font-ui text-text-primary">
-					Sound volume
-				</label>
-				<div className="flex items-center gap-3">
-					<Volume2 size={16} className={cn("shrink-0 text-text-secondary", masterOff && "opacity-40")} />
-					<input
-						id="audible-notification-volume"
-						name="audible-notification-volume"
-						type="range"
-						min={0}
-						max={100}
-						step={1}
-						value={Math.round(fields.audibleNotificationVolume * 100)}
-						onChange={(e) => setField("audibleNotificationVolume", Number(e.target.value) / 100)}
-						disabled={masterOff}
-						className="min-w-0 flex-1 h-1.5 accent-accent disabled:opacity-40"
+				{(control) => (
+					<SettingsCheckbox
+						{...control}
+						checked={fields.audibleNotificationsOnlyWhenHidden}
+						onCheckedChange={(v) => setField("audibleNotificationsOnlyWhenHidden", v)}
 					/>
-					<span
-						className={cn("text-sm text-text-secondary w-10 text-right tabular-nums", masterOff && "opacity-40")}
-					>
-						{Math.round(fields.audibleNotificationVolume * 100)}%
-					</span>
-				</div>
-			</div>
+				)}
+			</SettingsControlRow>
+			<SettingsControlRow
+				id="audible-notification-volume"
+				label="Sound volume"
+				disabled={masterOff}
+				className="flex-wrap"
+			>
+				{(control) => (
+					<div className="flex w-72 max-w-full items-center gap-3">
+						<Volume2 size={16} className={cn("shrink-0 text-text-secondary", masterOff && "opacity-40")} />
+						<input
+							{...control}
+							name="audible-notification-volume"
+							type="range"
+							min={0}
+							max={100}
+							step={1}
+							value={Math.round(fields.audibleNotificationVolume * 100)}
+							onChange={(e) => setField("audibleNotificationVolume", Number(e.target.value) / 100)}
+							className="min-w-0 flex-1 h-1.5 accent-accent disabled:opacity-40 pointer-coarse:min-h-11"
+						/>
+						<span className="text-sm text-text-secondary w-10 text-right tabular-nums">
+							{Math.round(fields.audibleNotificationVolume * 100)}%
+						</span>
+					</div>
+				)}
+			</SettingsControlRow>
 			<fieldset
 				className={cn(
 					"settings-available-copy settings-section-break m-0 min-w-0 border-0 border-t border-border p-0 pt-4",
@@ -125,10 +125,10 @@ export function NotificationsSection({ fields, setField, disabled }: SettingsSec
 				<p className="mb-3 text-xs leading-5 text-text-secondary">
 					Mute while viewing applies only to the current project while the main window has focus.
 				</p>
-				<div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,7rem)] gap-x-3 gap-y-4 items-start text-sm leading-6">
-					<span className="font-ui text-muted-label">Event</span>
-					<span className="text-center font-ui text-muted-label">Enabled</span>
-					<span className="text-center font-ui text-muted-label">Mute while viewing</span>
+				<div className="settings-notification-events grid grid-cols-[minmax(0,1fr)_auto_minmax(2.75rem,7rem)] gap-x-3 gap-y-4 items-start text-sm leading-6">
+					<span className="font-emphasis text-text-primary">Event</span>
+					<span className="text-center font-emphasis text-text-primary">Enabled</span>
+					<span className="text-center font-emphasis text-text-primary">Mute while viewing</span>
 					{NOTIFICATION_EVENTS.map(([key, label, description]) => (
 						<NotificationEventRow
 							key={key}
@@ -214,7 +214,7 @@ function NotificationEventRow({
 				htmlFor={`audible-notification-${eventKey}`}
 				className={cn("settings-available-copy cursor-pointer", rowOff && "opacity-40")}
 			>
-				<span className="block font-ui text-text-primary">{label}</span>
+				<span className="block font-emphasis text-text-primary">{label}</span>
 				<span className="block text-text-secondary">{description}</span>
 			</label>
 			<div className="flex justify-center pt-1">

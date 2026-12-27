@@ -114,7 +114,7 @@ export function DialogHeader({
 			<RadixDialog.Close
 				aria-label="Close dialog"
 				title="Close dialog"
-				className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-text-secondary hover:bg-surface-3 hover:text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus"
+				className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-text-secondary enabled:hover:bg-surface-3 enabled:hover:text-text-primary disabled:cursor-default disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-border-focus"
 			>
 				<X size={16} aria-hidden="true" />
 			</RadixDialog.Close>

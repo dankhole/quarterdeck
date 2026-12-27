@@ -45,7 +45,7 @@ export function TypedConfirmation({
 			<AlertDialogHeader>
 				<AlertDialogTitle>{title}</AlertDialogTitle>
 			</AlertDialogHeader>
-			<AlertDialogBody>
+			<AlertDialogBody className="gap-3">
 				<AlertDialogDescription>{description}</AlertDialogDescription>
 				<TextField label={`Type ${phrase} to confirm`} value={typed} disabled={busy} onChange={setTyped} />
 				{failed ? (

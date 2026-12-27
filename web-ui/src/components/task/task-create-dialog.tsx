@@ -42,8 +42,7 @@ const SWITCH_THUMB =
 	"block size-3.5 translate-x-0.5 rounded-full bg-text-secondary transition-transform data-[state=checked]:translate-x-4 data-[state=checked]:bg-accent-foreground";
 
 const COMPOSER_KEY_CLASS = "h-[17px] min-w-0 border-border-bright px-[5px]";
-const DESTINATION_MESSAGE_CLASS =
-	"flex min-w-0 shrink-0 items-center gap-2 px-3 py-1 text-xs wrap-anywhere sm:px-[18px]";
+const DESTINATION_MESSAGE_CLASS = "flex min-w-0 shrink-0 items-center gap-2 px-4 py-1 text-xs wrap-anywhere";
 
 type SingleTaskCreateAction = (options?: { keepDialogOpen?: boolean }) => string | null | Promise<string | null>;
 
@@ -244,17 +243,12 @@ export function TaskCreateDialog({
 					opener.focus({ preventScroll: true });
 				}
 			}}
-			contentClassName="resize overflow-hidden rounded-xl"
+			contentClassName={cn("resize overflow-hidden rounded-xl", !classic && "kb-task-create-dialog")}
 			contentStyle={DIALOG_STYLE}
 		>
 			<fieldset disabled={submitting} className="contents">
 				<div className="flex min-h-0 min-w-0 flex-auto flex-col">
-					<DialogHeader
-						title="New task"
-						icon={classic ? <PencilLine size={14} /> : undefined}
-						variant={classic ? "divided" : "plain"}
-						className={classic ? undefined : "px-3 pt-4 sm:px-[18px]"}
-					>
+					<DialogHeader title="New task" icon={<PencilLine size={14} />} variant={classic ? "divided" : "plain"}>
 						{projectPicker ? (
 							<TaskCreateProjectPicker
 								projects={projectPicker.projects}
@@ -280,8 +274,8 @@ export function TaskCreateDialog({
 					</div>
 					<DialogBody
 						className={cn(
-							"flex flex-col px-3 sm:px-[18px]",
-							classic ? "gap-3 pt-4 pb-1.5" : "@container/task-create gap-5 pt-2 pb-1.5",
+							"flex flex-col pb-1.5",
+							classic ? "gap-3 px-3 pt-4 sm:px-[18px]" : "@container/task-create gap-3 pt-3",
 						)}
 					>
 						<div className="flex flex-auto flex-col min-[1000px]:basis-[290px]">
@@ -409,48 +403,63 @@ export function TaskCreateDialog({
 									>
 										{classic && workspaceSwitches}
 										{showBranchName ? (
-											<div className="flex max-w-full flex-1 shrink-0 basis-[252px] items-center gap-1.5">
-												<div
-													className={cn(
-														"flex min-w-0 flex-1 items-center gap-1.5 rounded-md border bg-field px-2 text-text-secondary focus-within:border-border-focus focus-within:ring-1 focus-within:ring-border-focus",
-														classic
-															? "h-[30px] border-border"
-															: "kb-floating-field kb-branch-field relative h-(--qd-field-height) border-border-bright",
-													)}
-												>
-													<GitBranch size={12} aria-hidden className="shrink-0" />
-													{classic ? (
-														<label className="sr-only" htmlFor={branchNameId}>
-															Feature branch name
-														</label>
-													) : (
-														<FloatingLabel htmlFor={branchNameId}>Feature branch name</FloatingLabel>
-													)}
-													<input
-														id={branchNameId}
-														name="feature-branch-name"
-														type="text"
-														value={branchName}
-														onChange={(e) => onBranchNameEdit(e.currentTarget.value)}
-														placeholder="quarterdeck/branch-name"
-														title={branchName || undefined}
-														className="h-full min-w-0 flex-1 bg-transparent font-mono text-xs kb-meta-text kb-meta-placeholder focus:outline-none"
-													/>
+											<div
+												className={cn(
+													"max-w-full flex-1 shrink-0 basis-[252px]",
+													!classic && "kb-floating-field [--label-inset:31px]",
+												)}
+											>
+												{classic ? (
+													<label className="sr-only" htmlFor={branchNameId}>
+														Feature branch name
+													</label>
+												) : (
+													<FloatingLabel htmlFor={branchNameId}>Feature branch name</FloatingLabel>
+												)}
+												<div className="flex min-w-0 items-center gap-1.5">
+													<div
+														className={cn(
+															"relative flex min-w-0 flex-1 items-center text-text-secondary",
+															classic &&
+																"h-[30px] gap-1.5 rounded-md border border-border bg-field px-2 focus-within:border-border-focus focus-within:ring-1 focus-within:ring-border-focus",
+														)}
+													>
+														<GitBranch
+															size={12}
+															aria-hidden
+															className={classic ? "shrink-0" : "pointer-events-none absolute left-3.5"}
+														/>
+														<input
+															id={branchNameId}
+															name="feature-branch-name"
+															type="text"
+															value={branchName}
+															onChange={(e) => onBranchNameEdit(e.currentTarget.value)}
+															placeholder="quarterdeck/branch-name"
+															title={branchName || undefined}
+															className={cn(
+																"font-mono text-xs",
+																classic
+																	? "h-full min-w-0 flex-1 bg-transparent text-text-primary kb-meta-placeholder focus:outline-none"
+																	: "kb-floating-control",
+															)}
+														/>
+													</div>
+													<button
+														type="button"
+														onClick={onGenerateBranchName}
+														disabled={!prompt.trim() || isGeneratingBranchName || isLlmGenerationDisabled}
+														aria-label="Generate branch name from prompt"
+														title={
+															isLlmGenerationDisabled
+																? "Install Codex or configure an LLM gateway to generate branch names"
+																: "Generate branch name from prompt"
+														}
+														className="grid size-[30px] shrink-0 cursor-pointer place-items-center rounded-md border border-border-bright bg-field text-text-secondary enabled:hover:bg-surface-3 enabled:hover:text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus disabled:cursor-default disabled:opacity-40"
+													>
+														{isGeneratingBranchName ? <Spinner size={12} /> : <Sparkles size={12} />}
+													</button>
 												</div>
-												<button
-													type="button"
-													onClick={onGenerateBranchName}
-													disabled={!prompt.trim() || isGeneratingBranchName || isLlmGenerationDisabled}
-													aria-label="Generate branch name from prompt"
-													title={
-														isLlmGenerationDisabled
-															? "Install Codex or configure an LLM gateway to generate branch names"
-															: "Generate branch name from prompt"
-													}
-													className="grid size-[30px] shrink-0 cursor-pointer place-items-center rounded-md border border-border-bright bg-field text-text-secondary hover:bg-surface-3 hover:text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus disabled:cursor-default disabled:opacity-40"
-												>
-													{isGeneratingBranchName ? <Spinner size={12} /> : <Sparkles size={12} />}
-												</button>
 											</div>
 										) : null}
 									</div>
@@ -472,7 +481,7 @@ export function TaskCreateDialog({
 					</DialogBody>
 					{/* Portalled menu items aren't all native controls covered by the disabled fieldset. */}
 					<div ref={setDropdownPortalContainer} inert={submitting} />
-					<DialogFooter className={cn("px-3 sm:px-[18px]", !classic && "py-3")}>
+					<DialogFooter className={classic ? "px-3 sm:px-[18px]" : undefined}>
 						<div className={classic ? "contents" : "mr-auto flex min-w-0 flex-wrap items-center gap-x-5 gap-y-2"}>
 							{!classic && !folderOnly && workspaceSwitches}
 							<TaskSwitch

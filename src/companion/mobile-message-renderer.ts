@@ -39,6 +39,7 @@ export const mobileMessageRendererCss = `
 	color: var(--color-text-emphasis);
 }
 
+.message-content strong { font-weight: var(--qd-weight-strong); }
 .message-content a :is(strong, mark) {
 	color: inherit;
 }

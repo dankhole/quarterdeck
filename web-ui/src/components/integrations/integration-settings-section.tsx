@@ -19,8 +19,9 @@ import {
 } from "@/hooks/integrations/use-project-integration-settings";
 import { integrationOutcomeLabels } from "@/utils/integration-status-presentation";
 
-const HOST_FIELDS = "grid grid-cols-1 items-start gap-2.5 min-[1000px]:grid-cols-2";
-const HOST_FIELDSET = "m-0 min-w-0 border-0 p-0 pt-2";
+const HOST_FIELDS =
+	"grid grid-cols-1 items-start gap-x-3 gap-y-4 min-[1000px]:grid-cols-[minmax(0,min(50%,23rem))_minmax(0,1fr)]";
+const HOST_FIELDSET = "m-0 min-w-0 border-0 p-0 pt-3.5";
 const HOST_LEGEND = "p-0 text-[13.5px] font-ui text-text-primary";
 const credentialLabels = {
 	saved: "Saved",
@@ -48,12 +49,13 @@ function Credentials({
 }) {
 	const id = useId();
 	const tokenInput = useRef<HTMLInputElement | null>(null);
-	const [error, setError] = useState<string | null>(null);
+	const [validationError, setValidationError] = useState<string | null>(null);
 	const [test, setTest] = useState<RuntimeIntegrationTestConnectionResponse | null>(null);
 	const [testing, setTesting] = useState(false);
 	const credentialActionsDisabled =
 		disabled || waitingForSave || !expectedBaseUrl || !storeAvailable || state === "unavailable";
 	const operationError = !waitingForSave && api.mutationError?.target === target ? api.mutationError.message : null;
+	const feedback = validationError ?? operationError;
 	const connectionResult =
 		test?.outcome === "ok" && test.account
 			? `Connected as ${test.account}`
@@ -66,21 +68,22 @@ function Credentials({
 		input.value = "";
 		const parsed = runtimeIntegrationCredentialSetRequestSchema.safeParse({ target, token, expectedBaseUrl });
 		if (!parsed.success || /["'\\]/.test(token)) {
-			setError("Enter a token without spaces, quotes, or backslashes.");
+			setValidationError("Enter a token without spaces, quotes, or backslashes.");
+			input.focus();
 			return;
 		}
-		setError(null);
+		setValidationError(null);
 		setTest(null);
 		await api.setCredential(target, token, expectedBaseUrl);
 	};
 	const remove = async () => {
 		if (credentialActionsDisabled || !expectedBaseUrl) return;
-		setError(null);
+		setValidationError(null);
 		setTest(null);
 		await api.clearCredential(target, expectedBaseUrl);
 	};
 	const testConnection = async () => {
-		setError(null);
+		setValidationError(null);
 		setTest(null);
 		setTesting(true);
 		try {
@@ -109,7 +112,7 @@ function Credentials({
 					</span>
 				</span>
 			</div>
-			<div className="flex flex-wrap items-center gap-2">
+			<div className="kb-field-row flex flex-wrap items-end gap-2">
 				<FloatingInput
 					compact
 					label={target === "jira" ? "Jira token" : "Repository token"}
@@ -120,7 +123,9 @@ function Credentials({
 					spellCheck={false}
 					maxLength={4096}
 					disabled={credentialActionsDisabled}
-					aria-describedby={`${id}-state ${id}-storage`}
+					onInput={() => setValidationError(null)}
+					aria-invalid={!!validationError}
+					aria-describedby={cn(`${id}-state ${id}-storage`, feedback && `${id}-error`)}
 					wrapperClassName="max-w-[240px] flex-1 basis-40"
 				/>
 				<Button size="dialog" disabled={credentialActionsDisabled} onClick={() => void save()}>
@@ -143,9 +148,9 @@ function Credentials({
 			<p id={`${id}-storage`} className="m-0 text-xs leading-[18px] text-readable-gray">
 				Stored in your system keychain. Other programs running as you can read it; use a read-only token.
 			</p>
-			{(error || operationError) && (
-				<p role="alert" className="m-0 text-sm text-readable-status-red">
-					{error ?? operationError}
+			{feedback && (
+				<p id={`${id}-error`} role="alert" className="m-0 text-sm text-readable-status-red">
+					{feedback}
 				</p>
 			)}
 		</div>
@@ -330,7 +335,6 @@ export function IntegrationSettingsSection({
 					{repoHost && (
 						<div className="min-w-0 space-y-1">
 							<FloatingInput
-								compact
 								label="Repository base URL"
 								id={`${id}-repo-url`}
 								type="url"
@@ -389,7 +393,6 @@ export function IntegrationSettingsSection({
 						<>
 							<div className="min-w-0 space-y-1">
 								<FloatingInput
-									compact
 									label="Jira base URL"
 									id={`${id}-jira-url`}
 									type="url"
@@ -409,7 +412,6 @@ export function IntegrationSettingsSection({
 							{jira.authMode === "basic" && (
 								<div className="min-w-0 space-y-1">
 									<FloatingInput
-										compact
 										label="Jira username or email"
 										id={`${id}-jira-username`}
 										type="text"

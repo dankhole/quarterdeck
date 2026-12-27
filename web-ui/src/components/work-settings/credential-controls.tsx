@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { FloatingInput } from "@/components/ui/floating-field";
 import type { RunWorkOperation } from "@/hooks/work-settings/use-work-operation";
 import { workSettingsQueries } from "@/hooks/work-settings/work-settings-queries";
-import { helpText, rowActions, WorkError } from "./fields";
+import { helpText, WorkError } from "./fields";
 
 interface CredentialControlsProps {
 	profileId: string;
@@ -97,7 +97,7 @@ export function CredentialControls({
 
 	return (
 		<div className="space-y-1.5">
-			<div className={rowActions}>
+			<div className="kb-field-row flex flex-wrap items-end gap-2">
 				<FloatingInput
 					label={label}
 					id={id}
@@ -108,7 +108,7 @@ export function CredentialControls({
 					maxLength={tokenLimit}
 					disabled={!canWrite}
 					aria-describedby={`${id}-status`}
-					wrapperClassName="max-w-60 flex-1 basis-36"
+					wrapperClassName="max-w-60 flex-1 basis-52"
 				/>
 				<Button size="dialog" disabled={!canWrite} onClick={() => changeToken(true)}>
 					Save {secretName}

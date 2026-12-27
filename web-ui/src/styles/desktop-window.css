@@ -7,7 +7,7 @@
 	--workspace-rail-width: 44px;
 
 	&:has(> .kb-sidebar-rail[data-labels="true"]) {
-		--workspace-rail-width: 48px;
+		--workspace-rail-width: 52px;
 	}
 }
 

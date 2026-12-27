@@ -36,10 +36,10 @@ import {
 	AlertDialogHeader,
 	AlertDialogTitle,
 } from "@/components/ui/dialog";
-import { FloatingInput, FloatingTextarea } from "@/components/ui/floating-field";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip } from "@/components/ui/tooltip";
 import { isNestedRepository } from "@/hooks/git/commit-panel";
+import { COMMIT_CHANGES_LIST_MIN_HEIGHT } from "@/hooks/git/commit-panel-layout";
 import { useCommitPanel } from "@/hooks/git/use-commit-panel";
 import { useCommitPanelLayout } from "@/hooks/git/use-commit-panel-layout";
 import type { FileNavigation } from "@/hooks/git/use-git-navigation";
@@ -231,9 +231,12 @@ export function CommitPanel({ projectId, taskId, baseRef, navigateToFile }: Comm
 	const [errorExpanded, setErrorExpanded] = useState(true);
 	const [stashMessageVisible, setStashMessageVisible] = useState(false);
 	const addStashMessageRef = useRef<HTMLButtonElement>(null);
+	const stashMessageRef = useRef<HTMLInputElement>(null);
 	const restoreStashFocus = useRef(false);
 	useLayoutEffect(() => {
-		if (!stashMessageVisible && restoreStashFocus.current) {
+		if (stashMessageVisible) {
+			stashMessageRef.current?.focus();
+		} else if (restoreStashFocus.current) {
 			restoreStashFocus.current = false;
 			addStashMessageRef.current?.focus();
 		}
@@ -243,7 +246,7 @@ export function CommitPanel({ projectId, taskId, baseRef, navigateToFile }: Comm
 	const hasFiles = fileCount > 0;
 
 	return (
-		<div className="@container/commit-panel flex h-full min-h-0 min-w-0 flex-col bg-tree">
+		<div className="@container/commit-panel flex h-full min-h-0 min-w-0 flex-col overflow-y-auto bg-tree">
 			{/* Header */}
 			<div className="flex h-10 shrink-0 items-center gap-2 border-b border-border bg-chrome px-3">
 				<span className="text-[13px] font-ui text-text-primary">Changes</span>
@@ -275,7 +278,11 @@ export function CommitPanel({ projectId, taskId, baseRef, navigateToFile }: Comm
 			) : null}
 
 			{/* File list */}
-			<div ref={changesListRef} className="flex-1 overflow-y-auto min-h-0">
+			<div
+				ref={changesListRef}
+				className="flex-1 overflow-y-auto"
+				style={{ minHeight: COMMIT_CHANGES_LIST_MIN_HEIGHT }}
+			>
 				{isLoading && !files ? (
 					<div className="flex items-center justify-center h-full">
 						<Spinner size={20} />
@@ -300,7 +307,7 @@ export function CommitPanel({ projectId, taskId, baseRef, navigateToFile }: Comm
 				)}
 			</div>
 
-			{/* Bottom section — stash/discard, then commit message + commit buttons */}
+			{/* Let the preferred controls height shrink before scrolling the whole panel. */}
 			<ResizeHandle
 				orientation="horizontal"
 				ariaLabel="Resize commit controls"
@@ -314,12 +321,13 @@ export function CommitPanel({ projectId, taskId, baseRef, navigateToFile }: Comm
 			</ResizeHandle>
 			<div
 				ref={commitControlsRef}
-				className="flex min-h-[166px] shrink-0 flex-col gap-2 bg-chrome p-2.5 @max-[224px]/commit-panel:min-h-[200px] @max-[160px]/commit-panel:min-h-56 @max-[160px]/commit-panel:px-1.5"
+				className="flex min-h-[172px] flex-col gap-2 bg-chrome px-2 pt-0.5 pb-2 @max-[224px]/commit-panel:min-h-[200px] @max-[160px]/commit-panel:min-h-56 @max-[160px]/commit-panel:px-1"
 				style={{ height: commitControlsHeight }}
 			>
-				<div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
+				{/* Keep focus outlines inside the scrollport. */}
+				<div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-0.5 pt-2 pb-0.5">
 					{lastError ? (
-						<div className="rounded-md border border-status-red/40 bg-status-red/10 text-[12px]">
+						<div className="shrink-0 rounded-md border border-status-red/40 bg-status-red/10 text-[12px]">
 							<div className="flex items-center gap-1 px-2 py-1.5">
 								<button
 									type="button"
@@ -357,6 +365,7 @@ export function CommitPanel({ projectId, taskId, baseRef, navigateToFile }: Comm
 										variant="ghost"
 										size="sm"
 										aria-label="Stash"
+										className="font-medium!"
 										disabled={selectedPaths.length === 0 || isStashing}
 										onClick={() => void stashChanges()}
 									>
@@ -388,17 +397,16 @@ export function CommitPanel({ projectId, taskId, baseRef, navigateToFile }: Comm
 							</div>
 							{/* Stash message — collapsible input */}
 							{stashMessageVisible ? (
-								<div className="flex items-center gap-1.5">
-									<FloatingInput
-										compact
-										label="Stash message (optional)"
+								<div className="flex shrink-0 items-center gap-1.5">
+									<input
+										aria-label="Stash message (optional)"
+										placeholder="Stash message (optional)"
 										name="stash-message"
-										autoFocus
+										ref={stashMessageRef}
 										type="text"
 										value={stashMessage}
 										onChange={(e) => setStashMessage(e.target.value)}
-										wrapperClassName="flex-1 [--field-surround:var(--color-chrome)]"
-										className="h-[30px]! py-1"
+										className="h-[30px] min-w-0 flex-1 kb-draft-input px-2 py-1"
 									/>
 									<Tooltip content="Remove stash message">
 										<button
@@ -419,27 +427,26 @@ export function CommitPanel({ projectId, taskId, baseRef, navigateToFile }: Comm
 						</>
 					) : null}
 					{commitBlockedReason && (
-						<p role="status" className="text-[12px] text-status-orange">
+						<p role="status" className="shrink-0 text-[12px] text-readable-status-orange">
 							{commitBlockedReason}
 						</p>
 					)}
-					{/* Commit message + generate button */}
-					<div className="relative min-h-[84px] flex-1 pt-2">
-						<FloatingTextarea
-							compact
-							wrapperClassName="h-full [--field-surround:var(--color-chrome)] [&>label]:max-w-[calc(100%-42px)]!"
+					{/* Allow two full lines when the optional stash field shares the default height. */}
+					<div className="relative min-h-14 flex-1">
+						<textarea
+							aria-label="Commit message"
+							placeholder="Commit message"
 							name="commit-message"
 							value={message}
 							onChange={(e) => setMessage(e.target.value)}
-							label="Commit message"
 							rows={3}
-							className="h-full min-h-[76px]! resize-none! pt-2! pr-8!"
+							className="block h-full min-h-0 w-full resize-none kb-draft-input py-2 pl-[9px] pr-8 leading-[19px]"
 						/>
 						<Tooltip content="Generate commit message from diff">
 							<button
 								type="button"
 								aria-label="Generate commit message from diff"
-								className={cn(REPOSITORY_ICON_BUTTON_CLASS, "absolute right-1 top-3 size-6!")}
+								className={cn(REPOSITORY_ICON_BUTTON_CLASS, "absolute right-1 top-1 size-6!")}
 								disabled={isGeneratingMessage || selectedPaths.length === 0}
 								onClick={() => void generateMessage()}
 							>
@@ -449,7 +456,7 @@ export function CommitPanel({ projectId, taskId, baseRef, navigateToFile }: Comm
 					</div>
 				</div>
 				{/* Keep the primary actions visible even when errors or additional fields scroll. */}
-				<div className="flex shrink-0 flex-wrap items-center gap-2">
+				<div className="flex shrink-0 flex-wrap items-center gap-2 px-0.5">
 					<Button
 						variant="primary"
 						size="sm"

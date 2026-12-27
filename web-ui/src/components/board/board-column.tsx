@@ -73,7 +73,7 @@ export function BoardColumn({
 						aria-expanded={open}
 						aria-controls="board-trash-cards"
 						onClick={() => setTrashOpen((value) => !value)}
-						className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md px-0.5 py-2 text-left text-[13.5px] font-ui text-[color:var(--color-muted-label)] hover:text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus"
+						className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md px-0.5 py-2 text-left text-[13.5px] font-ui text-muted-label hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-border-focus"
 					>
 						<ChevronRight
 							size={16}
@@ -82,13 +82,13 @@ export function BoardColumn({
 						/>
 						<ColumnIndicator columnId={column.id} />
 						<span>Trash</span>
-						<span className="font-mono text-xs tabular-nums">{cards.length}</span>
+						<span className="kb-meta-text font-mono text-xs font-ui tabular-nums">{cards.length}</span>
 					</button>
 				) : (
-					<div className="flex items-center gap-[9px] font-ui text-[color:var(--color-muted-label)]">
+					<div className="flex items-center gap-[9px] text-muted-label">
 						<ColumnIndicator columnId={column.id} />
-						<h2 className="text-[15px]">{title}</h2>
-						<span className="font-mono text-xs tabular-nums">{cards.length}</span>
+						<h2 className="text-[15px] font-ui">{title}</h2>
+						<span className="kb-meta-text font-mono text-xs tabular-nums">{cards.length}</span>
 					</div>
 				)}
 				{canClearTrash ? (
@@ -143,7 +143,7 @@ export function BoardColumn({
 						))}
 					</div>
 					{cards.length === 0 ? (
-						<p className="text-[13.5px] text-[color:var(--color-readable-gray)]">
+						<p className="text-[12.5px] font-ui text-text-secondary">
 							{isTrash
 								? "Trash is empty."
 								: column.id === "in_progress"

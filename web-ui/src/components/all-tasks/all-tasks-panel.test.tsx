@@ -121,6 +121,7 @@ let notificationProjects: RuntimeProjectNotificationStateMap = {
 				taskId: card.id,
 				taskCreatedAt: card.createdAt,
 				agentId: "pi",
+				completedResponses: [{ text: "**Remote reply**", capturedAt: 100, sessionIndex: 0 }],
 				outstandingInteraction: createTestTaskOutstandingInteraction(),
 			}),
 			failed: createTestTaskSessionSummary({
@@ -282,29 +283,188 @@ describe("AllTasksPanel", () => {
 		}
 	});
 
-	it("renders the same ordered cross-project entries in the Activity board grid", () => {
+	it.for([true, false])(
+		"renders rich previews and the same ordered Activity entries (Classic=%s)",
+		(classic, { onTestFinished }) => {
+			onTestFinished(installTestClassicStyle(classic).dispose);
+			act(() =>
+				root.render(
+					<AllTasksProvider>
+						<AllTasksPanel onOpenEntry={onOpenEntry} />
+						<AllTasksPanel presentation="board" onOpenEntry={onOpenEntry} onRestartEntry={onRestartEntry} />
+					</AllTasksProvider>,
+				),
+			);
+			const panel = container.querySelector<HTMLElement>('section[aria-label="Activity"]')!;
+			const board = container.querySelector<HTMLElement>('section[aria-label="Activity board"]')!;
+			const rows = (region: HTMLElement, column: string) =>
+				Array.from(region.querySelectorAll(`ul[aria-label="${column} tasks"] [data-all-tasks-key]`), (row) =>
+					row.getAttribute("data-all-tasks-key"),
+				);
+			expect(board.querySelectorAll(".kb-board-grid")).toHaveLength(2);
+			expect(rows(board, "In progress")).toEqual(rows(panel, "In progress"));
+			expect(rows(board, "Review")).toEqual(rows(panel, "Review"));
+			expect(board.textContent).not.toMatch(/Create task/);
+			expect(panel.textContent).not.toMatch(/Private prompt excerpt|Remote reply/);
+			expect(board.querySelector(".kb-compact-task-card")).toBeNull();
+			expect(board.querySelectorAll(".kb-board-card-shell-rich")).toHaveLength(5);
+			expect(
+				board.querySelector('[aria-label^="Open Review checkout"] [data-board-response-preview]')?.textContent,
+			).toBe(card.prompt);
+			const remote = board.querySelector<HTMLElement>('[role="link"][aria-label="Open Answer question in Other"]')!;
+			expect(remote.querySelector("[data-board-response-preview] strong")?.textContent).toBe("Remote reply");
+			const header = remote.querySelector("[data-board-card-header]")!;
+			const footer = remote.querySelector("[data-board-card-footer]")!;
+			expect(remote.firstElementChild).toBe(header);
+			const title = header.querySelector(".kb-task-card-title")!;
+			expect(title.textContent).toBe("Answer question");
+			expect(title.classList.contains("font-[number:var(--qd-weight-card-title)]")).toBe(!classic);
+			expect(remote.querySelectorAll(".kb-project-identity")).toHaveLength(1);
+			expect(footer.querySelector(".kb-project-identity")?.textContent).toBe("Other");
+			expect(footer.textContent).toMatch(/^OtherShared/);
+			expect(footer.querySelector("[data-board-card-action-rail] .kb-project-identity")).toBeNull();
+			const unavailable = board.querySelector('.kb-board-card-shell-rich:has([title="Offline task"])')!;
+			expect(unavailable.textContent).toContain("Folder unavailable");
+			const offlineProject = unavailable.querySelector("[data-board-card-footer] .kb-project-identity")!;
+			expect(offlineProject.textContent).toBe("Unavailable");
+			expect(offlineProject.closest('[aria-hidden="true"]')).toBeNull();
+			expect(unavailable.matches('[role="link"]')).toBe(false);
+			expect(unavailable.querySelector("button")).toBeNull();
+			const restart = board.querySelector<HTMLButtonElement>('[aria-label="Restart"]')!;
+			expect(Boolean(restart.closest(".kb-board-card-action-reveal"))).toBe(!classic);
+			act(() => restart.click());
+			expect(onRestartEntry).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ projectId: otherProjectId, taskId: "failed" }),
+			);
+			expect(onOpenEntry).not.toHaveBeenCalled();
+			act(() => remote.querySelector<HTMLButtonElement>('[aria-label="Show in Tasks"]')!.click());
+			expect(onOpenEntry).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ projectId: otherProjectId }),
+				"tasks",
+			);
+			onOpenEntry.mockClear();
+			act(() => {
+				remote.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+			});
+			expect(onOpenEntry).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ projectId: otherProjectId, taskId: card.id, taskCreatedAt: card.createdAt }),
+			);
+		},
+	);
+
+	it("puts the project before the branch and Shared in the Activity Board footer, outside the action tray", ({
+		onTestFinished,
+	}) => {
+		const previous = notificationProjects;
+		onTestFinished(() => {
+			notificationProjects = previous;
+		});
+		const remote = previous[otherProjectId]!;
+		const branch = `feature/${"long-branch-".repeat(15)}`;
+		notificationProjects = {
+			...previous,
+			[otherProjectId]: {
+				...remote,
+				cards: { ...remote.cards, task: { ...remote.cards!.task!, branch, pinned: true } },
+			},
+		};
 		act(() =>
 			root.render(
 				<AllTasksProvider>
-					<AllTasksPanel onOpenEntry={onOpenEntry} />
 					<AllTasksPanel presentation="board" onOpenEntry={onOpenEntry} />
 				</AllTasksProvider>,
 			),
 		);
-		const panel = container.querySelector<HTMLElement>('section[aria-label="Activity"]')!;
-		const board = container.querySelector<HTMLElement>('section[aria-label="Activity board"]')!;
-		const rows = (region: HTMLElement, column: string) =>
-			Array.from(region.querySelectorAll(`ul[aria-label="${column} tasks"] [data-all-tasks-key]`), (row) =>
-				row.getAttribute("data-all-tasks-key"),
-			);
-		expect(board.querySelectorAll(".kb-board-grid")).toHaveLength(2);
-		expect(rows(board, "In progress")).toEqual(rows(panel, "In progress"));
-		expect(rows(board, "Review")).toEqual(rows(panel, "Review"));
-		expect(board.textContent).not.toMatch(/Create task|Private prompt excerpt/);
-		act(() => findButton(board, "Answer question").click());
-		expect(onOpenEntry).toHaveBeenCalledExactlyOnceWith(
-			expect.objectContaining({ projectId: otherProjectId, taskId: card.id, taskCreatedAt: card.createdAt }),
+		const link = container.querySelector('[aria-label="Open Answer question in Other"]')!;
+		const footer = link.querySelector("[data-board-card-footer][data-task-card-meta]")!;
+		const meta = footer.querySelector(".kb-board-card-meta")!;
+		expect(meta.textContent).toBe(`Other${branch}Shared`);
+		expect(meta.querySelector('.kb-project-identity[title="Other"] .lucide-folder-kanban')).not.toBeNull();
+		expect(meta.querySelector(".kb-card-branch .truncate")?.getAttribute("title")).toBe(branch);
+		expect(meta.querySelector(".kb-card-shared")).not.toBeNull();
+		expect(link.getAttribute("aria-describedby")?.split(" ")).toContain(meta.id);
+		expect(footer.querySelector('[data-task-card-indicator="pin"]')).not.toBeNull();
+		expect(footer.querySelector('[data-task-status="needs_input"]')).not.toBeNull();
+		expect(footer.querySelector('[data-board-card-action-rail] [aria-label="Unpin task"]')).not.toBeNull();
+	});
+
+	it("keeps matching local and remote task identities separate for rich previews and metadata", () => {
+		fixture.authoritativeBoardProjectId = projectId;
+		fixture.board = { columns: [{ id: "review", title: "Review", cards: [{ ...card, branch: "local-only" }] }] };
+		fixture.sessions.task = createTestTaskSessionSummary({
+			taskId: card.id,
+			taskCreatedAt: card.createdAt,
+			state: "awaiting_review",
+			completedResponses: [{ text: "Local reply", capturedAt: 200, sessionIndex: 0 }],
+		});
+		act(() =>
+			root.render(
+				<AllTasksProvider>
+					<AllTasksPanel presentation="board" onOpenEntry={onOpenEntry} />
+				</AllTasksProvider>,
+			),
 		);
+		const local = container.querySelector('[aria-label^="Open Review checkout"]')!;
+		const remote = container.querySelector<HTMLElement>('[aria-label^="Open Answer question"]')!;
+		expect(local.textContent).toContain("Local reply");
+		expect(local.textContent).toContain("local-only");
+		expect(remote.textContent).toContain("Remote reply");
+		expect(remote.textContent).not.toMatch(/Local reply|local-only|Private prompt excerpt/);
+		act(() => remote.querySelector<HTMLElement>("[data-board-response-preview]")!.click());
+		expect(onOpenEntry).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ projectId: otherProjectId, taskId: card.id }),
+		);
+	});
+
+	it("keeps the newest matching Activity preview across independent streams", ({ onTestFinished }) => {
+		const original = notificationProjects;
+		onTestFinished(() => {
+			notificationProjects = original;
+		});
+		fixture.authoritativeBoardProjectId = projectId;
+		fixture.board = { columns: [{ id: "review", title: "Review", cards: [card] }] };
+		const identity = { taskId: card.id, taskCreatedAt: card.createdAt };
+		const reply = (updatedAt: number, text: string) =>
+			createTestTaskSessionSummary({
+				...identity,
+				state: "awaiting_review",
+				updatedAt,
+				completedResponses: [{ text, capturedAt: updatedAt, sessionIndex: 0 }],
+			});
+		const notify = (task: RuntimeTaskSessionSummary) => {
+			notificationProjects = { ...original, [projectId]: { sessions: { task } } };
+		};
+		const preview = () => {
+			act(() =>
+				root.render(
+					<AllTasksProvider>
+						<AllTasksPanel presentation="board" onOpenEntry={onOpenEntry} />
+					</AllTasksProvider>,
+				),
+			);
+			const local = container.querySelector('[aria-label^="Open Review checkout"]')!;
+			return local.querySelector("[data-board-response-preview]")?.textContent;
+		};
+
+		fixture.sessions.task = reply(100, "Earlier turn");
+		notify(reply(200, "Notification first"));
+		expect(preview()).toBe("Notification first");
+		fixture.sessions.task = reply(300, "Board first");
+		expect(preview()).toBe("Board first");
+		notify(reply(250, "Delayed notification"));
+		expect(preview()).toBe("Board first");
+
+		notify(reply(300, "Tied notification"));
+		expect(preview()).toBe("Board first");
+		notify(createTestTaskSessionSummary({ ...identity, updatedAt: 325 }));
+		expect(preview()).toBe("Board first");
+
+		// A late update for a replaced card or a metadata-only summary cannot displace a valid reply.
+		notify(reply(350, "Current reply"));
+		fixture.sessions.task = { ...reply(400, "Replaced task"), taskCreatedAt: card.createdAt - 1 };
+		expect(preview()).toBe("Current reply");
+		fixture.sessions.task = createTestTaskSessionSummary({ ...identity, updatedAt: 500 });
+		expect(preview()).toBe("Current reply");
 	});
 
 	it.for([true, false])(
@@ -325,6 +485,22 @@ describe("AllTasksPanel", () => {
 			act(() => {
 				setCardListDisplay("showStatusIcons", false);
 			});
+			act(() =>
+				root.render(
+					<AllTasksProvider>
+						<AllTasksPanel presentation="board" onOpenEntry={onOpenEntry} />
+					</AllTasksProvider>,
+				),
+			);
+			const startingBoardRow = container.querySelector<HTMLElement>(
+				'[data-task-status="starting"] .kb-board-card-shell-rich',
+			)!;
+			expect(startingBoardRow.textContent).toContain("Starting…");
+			const projectOnly = startingBoardRow.querySelector("[data-board-card-footer] .kb-project-identity");
+			expect(projectOnly?.textContent).toBe("Other");
+			expect(projectOnly?.closest('[aria-hidden="true"]')).toBeNull();
+			expect(startingBoardRow.matches('[role="link"]')).toBe(false);
+			expect(startingBoardRow.querySelector("button")).toBeNull();
 			render();
 			const row = container.querySelector<HTMLElement>('[data-task-status="starting"]')!;
 			expect(row.getAttribute("data-all-tasks-key")).toBe('["other","launching"]');

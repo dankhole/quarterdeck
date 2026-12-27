@@ -327,7 +327,7 @@ describe("TaskCreateDialog", () => {
 		expect(close?.querySelector("svg")?.getAttribute("width")).toBe("16");
 		const title = close?.parentElement?.querySelector("h2");
 		expect(title?.textContent).toBe("New task");
-		expect(title?.querySelector("svg")).toBeNull();
+		expect(title?.querySelector("svg")?.getAttribute("width")).toBe("14");
 		expect(dialog?.contains(document.activeElement)).toBe(true);
 		await act(async () => root.render(render(false)));
 		await vi.waitFor(() => expect(document.activeElement).toBe(terminal));
@@ -352,6 +352,7 @@ describe("TaskCreateDialog", () => {
 				render("project-1");
 			});
 			const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+			expect(dialog.classList.contains("kb-task-create-dialog")).toBe(!classic);
 			const prompt = requireTextarea(dialog);
 			expect(prompt.labels?.[0]?.textContent).toBe(classic ? undefined : "Instructions");
 			expect(prompt.getAttribute("aria-label")).toBe(classic ? "Task prompt" : null);
@@ -363,7 +364,10 @@ describe("TaskCreateDialog", () => {
 				(label) => label.textContent,
 			);
 			if (classic) expect(pickerLabels).toEqual([]);
-			else expect(pickerLabels).toEqual(expect.arrayContaining(["Project", "Harness", "Base ref"]));
+			else {
+				expect(pickerLabels).toEqual(expect.arrayContaining(["Project", "Harness", "Base ref"]));
+				expect(dialog.querySelector(".kb-prompt-composer > .kb-floating-label")).toBe(prompt.labels?.[0]);
+			}
 			expect(trigger.labels?.[0]?.parentElement?.parentElement?.querySelector("h2")?.textContent).toBe("New task");
 			expect(trigger.querySelector("svg.lucide-folder-kanban")).not.toBeNull();
 			expect(trigger.textContent).toBe("Store — /west/client");
@@ -592,6 +596,7 @@ describe("TaskCreateDialog", () => {
 		expect(branch?.value).toBe("quarterdeck/checkout-retry");
 		expect(branch?.title).toBe(branch?.value);
 		expect(branch?.classList.contains("font-mono")).toBe(true);
+		expect(branch?.classList.contains("kb-floating-control")).toBe(true);
 		expect(branch?.labels?.[0]?.classList.contains("kb-floating-label")).toBe(true);
 		expect(
 			container.querySelector('[aria-label="Generate branch name from prompt"]')?.classList.contains("size-[30px]"),

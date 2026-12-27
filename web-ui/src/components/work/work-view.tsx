@@ -38,12 +38,11 @@ import {
 import { NewWaitingDialog, WorkActionHistory, WorkCostFooter, WorkDailySummary } from "./work-profile-tools";
 import { getWorkRepositoryOptions, PR_QUEUES } from "./work-pull-request";
 
-// Leave room above the control for the raised label, including wrapped filter rows.
 const FIELD_TOOLBAR = cn(
 	REPOSITORY_PANEL_HEADER_CLASS,
-	"has-[.kb-floating-field]:pt-2.5 has-[.kb-floating-field]:pb-1.5 has-[.kb-floating-field]:gap-y-3",
+	"kb-field-row has-[.kb-floating-field]:py-1.5 [--qd-field-surround:var(--color-chrome)]",
 );
-const TOOLBAR_PICKER = "w-56 max-w-full [--field-surround:var(--color-chrome)]";
+const TOOLBAR_PICKER = "w-56 max-w-full";
 
 export interface WorkViewProps {
 	state: WorkStateResponse;
@@ -75,8 +74,10 @@ export function WorkView({ state, initialTarget, onState, onOpenSettings, ...pro
 			className="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface-0 text-text-primary"
 		>
 			<header className={cn(FIELD_TOOLBAR, paused && "flex-wrap gap-y-1 py-1.5")}>
-				<div className={cn("flex min-w-0 flex-1 items-center gap-2", paused && "@min-[850px]:flex-none")}>
-					<h1 className="shrink-0 text-sm font-ui">Work</h1>
+				<div
+					className={cn("kb-field-row flex min-w-0 flex-1 items-center gap-2", paused && "@min-[850px]:flex-none")}
+				>
+					<h1 className="shrink-0 text-sm font-emphasis">Work</h1>
 					{current && (
 						<FloatingSelect
 							label="Work profile"
@@ -119,13 +120,16 @@ export function WorkView({ state, initialTarget, onState, onOpenSettings, ...pro
 				<Button
 					size="sm"
 					variant={paused ? "default" : "ghost"}
-					className={cn("ml-auto shrink-0", !paused && "@max-[480px]:w-7 @max-[480px]:px-0")}
+					className={cn(
+						"ml-auto shrink-0 @max-[480px]:w-7 @max-[480px]:px-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11",
+						current && "mt-(--qd-field-overhang)",
+					)}
 					icon={<Settings size={14} aria-hidden="true" />}
 					aria-label={paused ? "Open profile settings" : "Work settings"}
 					title={paused ? "Open profile settings" : "Work settings"}
 					onClick={() => onOpenSettings(current?.id)}
 				>
-					{paused ? "Open profile settings" : <span className="@max-[480px]:sr-only">Work settings</span>}
+					<span className="@max-[480px]:sr-only">{paused ? "Open profile settings" : "Work settings"}</span>
 				</Button>
 			</header>
 			{error && (
@@ -146,7 +150,7 @@ export function WorkView({ state, initialTarget, onState, onOpenSettings, ...pro
 				/>
 			) : (
 				<div className="space-y-2 p-5">
-					<h2 className="font-ui">Set up a Work profile</h2>
+					<h2 className="font-emphasis">Set up a Work profile</h2>
 					<p className="text-sm text-readable-gray">
 						Connect a source in Work settings to see the items you want to track.
 					</p>
@@ -412,7 +416,7 @@ function WorkInbox({
 				{mode === "inbox" ? (
 					<>
 						<FloatingInput
-							wrapperClassName="w-48 @max-[600px]:flex-1 [--field-surround:var(--color-chrome)]"
+							wrapperClassName="w-48 @max-[600px]:flex-1"
 							label="Search work items"
 							aria-label="Search work items"
 							type="search"

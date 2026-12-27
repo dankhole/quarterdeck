@@ -20,10 +20,10 @@ export function ProjectIdentity({
 	return (
 		<span
 			className={cn(
-				"kb-project-identity flex min-w-0 items-center gap-[5px] font-ui",
+				"kb-project-identity flex min-w-0 items-center gap-[5px]",
 				variant === "inline"
-					? "kb-card-meta flex-1 text-[length:var(--qd-card-detail-size)]"
-					: "max-w-[48%] shrink-0 text-xs rounded-[6px] border border-[color:color-mix(in_srgb,var(--project-identity-color)_16%,var(--color-border))] bg-[color:color-mix(in_srgb,var(--project-identity-color)_9%,var(--color-dialog-chrome))] px-2 py-1 text-text-primary",
+					? "kb-card-meta flex-1 font-ui text-[length:var(--qd-card-detail-size)]"
+					: "max-w-[48%] shrink-0 text-xs rounded-[6px] border border-[color:color-mix(in_srgb,var(--project-identity-color)_16%,var(--color-border))] bg-[color:color-mix(in_srgb,var(--project-identity-color)_9%,var(--color-dialog-chrome))] px-2 py-1 font-emphasis text-text-context",
 			)}
 			style={color}
 			title={project.name}

@@ -10,11 +10,11 @@ ${mobileLiveSettingsCss}
 #task-detail .relay-header {
   min-height:52px; gap:2px; padding-top:max(4px,env(safe-area-inset-top));
   padding-inline:max(2px,env(safe-area-inset-left)) max(6px,env(safe-area-inset-right));
-  padding-bottom:4px; background:var(--phone-chrome); border-bottom:1px solid var(--phone-line);
+  padding-bottom:3px; background:var(--phone-chrome); border-bottom:1px solid var(--phone-line);
 }
 #task-detail .relay-header h1 {
   min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:16px; line-height:1.25;
-  letter-spacing:-.02em; font-weight:var(--qd-weight-ui);
+  font-weight:var(--qd-weight-ui);
 }
 #task-detail .header-label { display:flex; align-items:center; gap:10px; min-width:0 }
 #task-detail-project, #task-detail-state, #thread-retry, #jump-latest, #thread-actions button { font-family:inherit; font-weight:var(--qd-weight-ui) }

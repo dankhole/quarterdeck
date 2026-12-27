@@ -68,7 +68,7 @@ function CommitDiffHeader({
 							onSelect={(branch) => onLandOnBranch(commit, branch)}
 							size="sm"
 							buttonText="Land on..."
-							buttonClassName="shrink-0"
+							buttonClassName="kb-toolbar-picker shrink-0"
 							iconSize={12}
 							emptyText="No branches"
 							noResultsText="No matching branches"

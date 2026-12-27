@@ -101,7 +101,7 @@ export function ProjectNavigationGroup({
 							!collapsed && "rotate-90",
 						)}
 					/>
-					<span title={section.name} className="kb-meta-text truncate text-[12.5px] font-ui">
+					<span title={section.name} className="kb-meta-text truncate text-[12.5px] font-emphasis">
 						{section.name}
 					</span>
 					<span

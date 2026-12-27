@@ -1,5 +1,5 @@
 import type { WorkProfileTemplate } from "@runtime-contract";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogDescription, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { helpText, TextField, WorkError } from "./fields";
@@ -15,6 +15,7 @@ export function CreateProfileDialog({
 	onCreate: (name: string, template: WorkProfileTemplate | null) => Promise<boolean>;
 	onClose: () => void;
 }) {
+	const descriptionId = useId();
 	const [name, setName] = useState(template?.name ?? "");
 	const [failed, setFailed] = useState(false);
 	const submit = async () => {
@@ -25,6 +26,7 @@ export function CreateProfileDialog({
 	return (
 		<Dialog
 			open
+			contentAriaDescribedBy={descriptionId}
 			onOpenChange={(next) => {
 				if (!next && !busy) onClose();
 			}}
@@ -37,8 +39,8 @@ export function CreateProfileDialog({
 					void submit();
 				}}
 			>
-				<DialogBody className="space-y-3">
-					<DialogDescription className={helpText}>
+				<DialogBody className="grid grid-cols-1 gap-3">
+					<DialogDescription id={descriptionId} className={helpText}>
 						{template
 							? "The imported profile is paused with AI suggestions turned off. Account identities, tokens, and project routes are not imported. Review the settings and add your own accounts before resuming it."
 							: "A profile keeps its own connections, watched sources, and AI settings."}

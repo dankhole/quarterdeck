@@ -63,6 +63,8 @@ interface DiagnosticsPanelProps {
 	embedded?: boolean;
 }
 
+const filterClass = "kb-toolbar-picker rounded border border-border bg-surface-2 px-1 py-0.5 text-xs text-text-primary";
+
 export function DiagnosticsPanel({ diagnostics, sidebar, embedded = false }: DiagnosticsPanelProps): ReactElement {
 	if (!embedded) return <DiagnosticsDrawer diagnostics={diagnostics} sidebar={sidebar} />;
 	return (
@@ -319,7 +321,7 @@ function DiagnosticsContent({
 							value={diagnostics.levelFilter}
 							onChange={(event) => diagnostics.setLevelFilter(event.target.value as DiagnosticLevelFilter)}
 							aria-label="Diagnostic level filter"
-							className="rounded border border-border bg-surface-2 px-1 py-0.5 text-xs text-text-primary"
+							className={filterClass}
 						>
 							<option value="all">All levels</option>
 							<option value="debug">Debug+</option>
@@ -331,7 +333,7 @@ function DiagnosticsContent({
 							value={diagnostics.sourceFilter}
 							onChange={(event) => diagnostics.setSourceFilter(event.target.value as DiagnosticSourceFilter)}
 							aria-label="Diagnostic source filter"
-							className="rounded border border-border bg-surface-2 px-1 py-0.5 text-xs text-text-primary"
+							className={filterClass}
 						>
 							<option value="all">All sources</option>
 							<option value="runtime">Runtime</option>
@@ -342,7 +344,7 @@ function DiagnosticsContent({
 							value={diagnostics.nameFilter}
 							onChange={(event) => diagnostics.setNameFilter(event.target.value)}
 							aria-label="Diagnostic event filter"
-							className="min-w-0 max-w-44 rounded border border-border bg-surface-2 px-1 py-0.5 text-xs text-text-primary"
+							className={`${filterClass} min-w-0 max-w-44`}
 						>
 							<option value="">All events</option>
 							{diagnostics.availableNames.map((name) => (
@@ -377,7 +379,7 @@ function DiagnosticsContent({
 								)
 							}
 							aria-label="Console verbosity"
-							className="rounded border border-border bg-surface-2 px-1 py-0.5 text-[11px] text-text-primary"
+							className="kb-toolbar-picker rounded border border-border bg-surface-2 px-1 py-0.5 text-[11px] text-text-primary"
 						>
 							<option value="debug">Debug</option>
 							<option value="info">Info</option>

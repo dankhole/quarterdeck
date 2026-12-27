@@ -292,6 +292,8 @@ describe("Work item controls", () => {
 		for (const label of ["Link to task", "Snooze", "Done", "Mute…"]) expect(findButton(label)?.disabled).toBe(false);
 
 		const settingsButton = findButton("Open profile settings")!;
+		expect(settingsButton.className).toContain("pointer-coarse:min-h-11");
+		expect(settingsButton.className).toContain("pointer-coarse:min-w-11");
 		await act(async () => {
 			findButton("Start task")?.click();
 			findButton("Link to task")?.dispatchEvent(new KeyboardEvent("keydown", { key: "t", bubbles: true }));

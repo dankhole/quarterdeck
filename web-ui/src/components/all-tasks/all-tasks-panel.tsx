@@ -1,6 +1,6 @@
 import * as Collapsible from "@radix-ui/react-collapsible";
-import { ACTIVITY_GROUPS } from "@runtime-contract";
-import { ChevronRight, PanelLeft } from "lucide-react";
+import { ACTIVITY_GROUPS, hasTaskSessionEvidence, sessionSummaryMatchesTask } from "@runtime-contract";
+import { ChevronRight, GitBranch, PanelLeft, PinOff } from "lucide-react";
 import { type CSSProperties, type ReactElement, useMemo, useState } from "react";
 import {
 	EditTaskTitleAction,
@@ -11,6 +11,7 @@ import {
 	TaskAction,
 } from "@/components/board/board-card-actions";
 import { CompactTaskCard } from "@/components/board/compact-task-card";
+import { RichBoardCard } from "@/components/board/rich-board-card";
 import { UncommittedChangesIndicator } from "@/components/board/uncommitted-changes-indicator";
 import { TaskIntegrationSummary } from "@/components/integrations/task-integration-summary";
 import { CreateTaskButton } from "@/components/task/create-task-button";
@@ -19,11 +20,15 @@ import { TaskTrashWarningDialog } from "@/components/task/task-trash-warning-dia
 import { ColumnIndicator } from "@/components/ui/column-indicator";
 import { useTaskInteraction } from "@/hooks/board/use-task-interaction";
 import { useTitleActions } from "@/hooks/board/use-title-actions";
-import type { AllTasksEntry, AllTasksSessionEntry } from "@/hooks/inbox/all-tasks-projection";
+import type { AllTasksColumnId, AllTasksEntry, AllTasksSessionEntry } from "@/hooks/inbox/all-tasks-projection";
 import { useActivityTaskActions } from "@/hooks/inbox/use-activity-task-actions";
 import { useAllTasksContext } from "@/providers/all-tasks-provider";
 import { useBoardContext } from "@/providers/board-provider";
-import { useProjectNavigationContext, useProjectSyncContext } from "@/providers/project-provider";
+import {
+	useProjectNavigationContext,
+	useProjectNotificationContext,
+	useProjectSyncContext,
+} from "@/providers/project-provider";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
 import { LocalStorageKey } from "@/storage/local-storage-store";
 import {
@@ -34,6 +39,7 @@ import {
 import { useClassicStyle } from "@/theme/classic-style";
 import type { BoardCard } from "@/types";
 import { useBooleanLocalStorageValue } from "@/utils/react-use";
+import { selectNewestTaskSessionSummary } from "@/utils/session-summary-utils";
 import { getTaskAgentShortLabel } from "@/utils/task-agent-display";
 import { resolveTaskIdentity } from "@/utils/task-identity";
 
@@ -45,8 +51,74 @@ type ActivityTaskCallbacks = {
 type AllTasksPanelProps = ActivityTaskCallbacks &
 	({ presentation?: "panel"; onCreateTask?: () => void } | { presentation: "board"; onCreateTask?: never });
 
+function ActivityBoardCard({
+	entry,
+	columnId,
+	card,
+	sessionSummary,
+	...presentation
+}: {
+	entry: AllTasksEntry;
+	columnId: AllTasksColumnId;
+	card?: BoardCard;
+	sessionSummary?: RuntimeTaskSessionSummary;
+} & Pick<
+	React.ComponentProps<typeof RichBoardCard>,
+	| "onOpen"
+	| "onUnpin"
+	| "interaction"
+	| "selected"
+	| "titleEditor"
+	| "dirtyIndicator"
+	| "cardActions"
+	| "failedRestart"
+	| "integrationSummary"
+	| "branchLabel"
+	| "sharedLabel"
+>): ReactElement {
+	const { notificationProjects } = useProjectNotificationContext();
+	const bucket = notificationProjects[entry.projectId];
+	const captured = bucket?.cards?.[entry.taskId];
+	const starting = entry.visual === "starting";
+	const prompt = starting
+		? ""
+		: (card?.prompt ?? (captured?.createdAt === entry.taskCreatedAt ? captured.promptPreview : ""));
+	const identity = { id: entry.taskId, createdAt: entry.taskCreatedAt };
+	const previewCandidate = (summary?: RuntimeTaskSessionSummary) =>
+		summary && sessionSummaryMatchesTask(identity, summary) && hasTaskSessionEvidence(summary) ? summary : null;
+	// Either stream can lead. Prefer the live board on ties because only it receives progress-only updates.
+	const summary = selectNewestTaskSessionSummary(
+		previewCandidate(bucket?.sessions[entry.taskId]),
+		card ? previewCandidate(sessionSummary) : null,
+	);
+	return (
+		<RichBoardCard
+			{...presentation}
+			card={{
+				...identity,
+				prompt,
+				pinned: entry.pinned,
+				colorIndex: entry.colorIndex,
+			}}
+			columnId={columnId}
+			project={{ id: entry.projectId, name: entry.projectName }}
+			unavailable={entry.projectUnavailable}
+			displayTitle={entry.title}
+			sessionSummary={starting ? undefined : (summary ?? undefined)}
+			status={{ visual: entry.visual, label: entry.statusLabel }}
+			unreadReview={entry.unread}
+			hasTray={Boolean(presentation.cardActions)}
+			agent={entry.agentId ? { label: getTaskAgentShortLabel(entry.agentId) } : null}
+			branchIcon={
+				<GitBranch size={12} className="inline-block shrink-0 text-card-icon align-middle" aria-hidden="true" />
+			}
+		/>
+	);
+}
+
 function AllTasksCard({
 	entry,
+	boardColumn,
 	card,
 	sessionSummary,
 	actions,
@@ -56,6 +128,7 @@ function AllTasksCard({
 	onRestartEntry,
 }: {
 	entry: AllTasksSessionEntry;
+	boardColumn?: AllTasksColumnId;
 	card?: BoardCard;
 	sessionSummary?: RuntimeTaskSessionSummary;
 	actions: ReturnType<typeof useActivityTaskActions>;
@@ -92,19 +165,76 @@ function AllTasksCard({
 				worktreeSnapshot: hasProjectMetadata ? (snapshot ?? null) : null,
 				sessionSummary: null,
 			}).isAssignedShared);
-	if (editingTitle && !entry.projectUnavailable) {
-		return (
-			<div className="flex min-h-15 items-center rounded-lg border border-border bg-panel px-3">
-				<InlineTitleEditor
-					cardId={entry.taskId}
-					currentTitle={entry.title}
-					onSave={handleUpdateTaskTitle}
-					onClose={() => setEditingTitle(false)}
-					stopEvent={stopCardActionEvent}
+	const titleEditor = editingTitle && !entry.projectUnavailable && (
+		<InlineTitleEditor
+			cardId={entry.taskId}
+			currentTitle={entry.title}
+			onSave={handleUpdateTaskTitle}
+			onClose={() => setEditingTitle(false)}
+			stopEvent={stopCardActionEvent}
+		/>
+	);
+	const tray = Boolean(boardColumn) && !classic;
+	const restart = !entry.projectUnavailable && entry.visual === "failed" && onRestartEntry && (
+		<RestartSessionAction cardId={entry.taskId} onRestartSession={() => onRestartEntry(entry)} failed tray={tray} />
+	);
+	const unpin = canManage && !editingTitle ? () => void actions.togglePin(entry) : undefined;
+	const cardActions = !entry.projectUnavailable && !editingTitle && (
+		<div className="kb-board-card-actions ml-auto flex items-center" data-board-card-action-rail>
+			<TaskAction
+				label="Show in Tasks"
+				icon={<PanelLeft size={14} aria-hidden="true" />}
+				onClick={() => onOpenEntry(entry, "tasks")}
+			/>
+			<EditTaskTitleAction onClick={() => setEditingTitle(true)} />
+			{canManage && !entry.pinned && <PinTaskAction onClick={() => void actions.togglePin(entry)} />}
+			{tray && entry.pinned && unpin && (
+				<TaskAction
+					label="Unpin task"
+					tooltip="Unpin"
+					icon={<PinOff size={14} aria-hidden="true" />}
+					onClick={unpin}
 				/>
-			</div>
+			)}
+			{tray && restart}
+			{canManage && (
+				<MoveToTrashAction
+					force={entry.visual === "running"}
+					loading={actions.loadingKey === entry.key}
+					onClick={() => actions.moveToTrash(entry)}
+				/>
+			)}
+		</div>
+	);
+	const links = activeCard && (activeCard.pullRequestLink || activeCard.jiraLink) && (
+		<TaskIntegrationSummary card={activeCard} linkOnly />
+	);
+	const dirtyIndicator = changedFiles ? <UncommittedChangesIndicator changedFiles={changedFiles} /> : null;
+	const sharedLabel = shared ? "Shared project folder (not isolated)" : undefined;
+	if (boardColumn)
+		return (
+			<ActivityBoardCard
+				entry={entry}
+				columnId={boardColumn}
+				card={activeCard}
+				sessionSummary={sessionSummary}
+				interaction={interaction}
+				selected={selected}
+				titleEditor={titleEditor}
+				onOpen={entry.projectUnavailable || editingTitle ? undefined : () => onOpenEntry(entry)}
+				onUnpin={unpin}
+				cardActions={cardActions}
+				failedRestart={restart}
+				dirtyIndicator={dirtyIndicator}
+				integrationSummary={!entry.projectUnavailable && links}
+				branchLabel={branch || (baseRef ? `from ${baseRef}` : null)}
+				sharedLabel={sharedLabel}
+			/>
 		);
-	}
+	if (titleEditor)
+		return (
+			<div className="flex min-h-15 items-center rounded-lg border border-border bg-panel px-3">{titleEditor}</div>
+		);
 	return (
 		<fieldset {...interaction} disabled={entry.projectUnavailable} className="min-w-0 disabled:opacity-60">
 			<CompactTaskCard
@@ -116,46 +246,15 @@ function AllTasksCard({
 				agentLabel={classic && entry.agentId ? getTaskAgentShortLabel(entry.agentId) : ""}
 				branch={branch}
 				baseRef={baseRef}
-				sharedLabel={shared ? "Shared project folder (not isolated)" : undefined}
+				sharedLabel={sharedLabel}
 				selected={selected}
-				actions={
-					!entry.projectUnavailable && (
-						<div className="kb-board-card-actions ml-auto flex items-center" data-board-card-action-rail>
-							<TaskAction
-								label="Show in Tasks"
-								icon={<PanelLeft size={14} aria-hidden="true" />}
-								onClick={() => onOpenEntry(entry, "tasks")}
-							/>
-							<EditTaskTitleAction onClick={() => setEditingTitle(true)} />
-							{canManage && !entry.pinned && <PinTaskAction onClick={() => void actions.togglePin(entry)} />}
-							{canManage && (
-								<MoveToTrashAction
-									force={entry.visual === "running"}
-									loading={actions.loadingKey === entry.key}
-									onClick={() => actions.moveToTrash(entry)}
-								/>
-							)}
-						</div>
-					)
-				}
+				actions={cardActions}
 				pinned={entry.pinned}
-				onUnpin={canManage ? () => void actions.togglePin(entry) : undefined}
-				links={
-					classic &&
-					activeCard &&
-					(activeCard.pullRequestLink || activeCard.jiraLink) && (
-						<TaskIntegrationSummary card={activeCard} linkOnly />
-					)
-				}
-				restart={
-					!entry.projectUnavailable &&
-					entry.visual === "failed" &&
-					onRestartEntry && (
-						<RestartSessionAction cardId={entry.taskId} onRestartSession={() => onRestartEntry(entry)} failed />
-					)
-				}
+				onUnpin={unpin}
+				links={classic && links}
+				restart={restart}
 				unreadReview={entry.unread}
-				dirtyIndicator={changedFiles ? <UncommittedChangesIndicator changedFiles={changedFiles} /> : null}
+				dirtyIndicator={dirtyIndicator}
 				meta={
 					entry.projectUnavailable && (
 						<span className="min-w-0 truncate text-readable-status-orange" title="Folder unavailable">
@@ -229,7 +328,7 @@ export function AllTasksPanel({
 								/>
 								<ColumnIndicator columnId={id} />
 								{label}
-								<span className="text-xs tabular-nums">{columns[id].length}</span>
+								<span className="kb-meta-text text-xs font-ui tabular-nums">{columns[id].length}</span>
 							</Collapsible.Trigger>
 							<Collapsible.Content>
 								{columns[id].length > 0 && (
@@ -245,23 +344,38 @@ export function AllTasksPanel({
 											if (entry.visual === "starting") {
 												return (
 													<li key={rowKey} data-all-tasks-key={entry.key} data-task-status="starting">
-														<CompactTaskCard
-															title={entry.title}
-															status={entry.visual}
-															statusLabel={entry.statusLabel}
-															project={{ id: entry.projectId, name: entry.projectName }}
-															tintIdentity={{ id: entry.taskId, colorIndex: entry.colorIndex }}
-															agentLabel={
-																classic && entry.agentId ? getTaskAgentShortLabel(entry.agentId) : ""
-															}
-															branch={entry.branch}
-															baseRef={entry.baseRef}
-															sharedLabel={
-																entry.useWorktree === false
-																	? "Shared project folder (not isolated)"
-																	: undefined
-															}
-														/>
+														{asBoard ? (
+															<ActivityBoardCard
+																entry={entry}
+																columnId={id}
+																branchLabel={
+																	entry.branch || (entry.baseRef ? `from ${entry.baseRef}` : null)
+																}
+																sharedLabel={
+																	entry.useWorktree === false
+																		? "Shared project folder (not isolated)"
+																		: undefined
+																}
+															/>
+														) : (
+															<CompactTaskCard
+																title={entry.title}
+																status={entry.visual}
+																statusLabel={entry.statusLabel}
+																project={{ id: entry.projectId, name: entry.projectName }}
+																tintIdentity={{ id: entry.taskId, colorIndex: entry.colorIndex }}
+																agentLabel={
+																	classic && entry.agentId ? getTaskAgentShortLabel(entry.agentId) : ""
+																}
+																branch={entry.branch}
+																baseRef={entry.baseRef}
+																sharedLabel={
+																	entry.useWorktree === false
+																		? "Shared project folder (not isolated)"
+																		: undefined
+																}
+															/>
+														)}
 													</li>
 												);
 											}
@@ -274,6 +388,7 @@ export function AllTasksPanel({
 											return (
 												<li key={rowKey} data-all-tasks-key={entry.key}>
 													<AllTasksCard
+														boardColumn={asBoard ? id : undefined}
 														entry={entry}
 														card={activeCard}
 														sessionSummary={activeCard ? sessions[activeCard.id] : undefined}

@@ -17,11 +17,11 @@ export const mobileInboxStylesCss = `
 .conversation-section:not(:first-child) { padding-top:10px }
 .conversation-section-heading {
   display:flex; align-items:center; gap:7px; margin:0; padding:0 3px;
-  color:var(--color-muted-label); font-size:13px; font-weight:var(--qd-weight-ui); line-height:1.3;
+  color:var(--color-muted-label); font-size:14px; font-weight:var(--qd-weight-ui); line-height:1.3;
 }
 .conversation-section-heading::before { content:''; width:7px; height:7px; border-radius:50%; background:var(--color-status-blue) }
 .conversation-section-heading[data-column=review]::before { background:var(--color-status-green) }
-.conversation-section-count { font-size:var(--qd-card-detail-size); font-variant-numeric:tabular-nums }
+.conversation-section-count { color:var(--phone-muted); font-size:var(--qd-card-detail-size); font-weight:var(--qd-weight-ui); font-variant-numeric:tabular-nums }
 .conversation-row {
   --phone-task-icon-edge-bordered:calc(var(--qd-signal-inset) - 1px);
   --phone-task-cap-height:calc(var(--qd-signal-size) + 2 * var(--qd-signal-inset));

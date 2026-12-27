@@ -117,8 +117,6 @@ export function buildMobileUiJs(): string {
     let bootstrapNegotiating = false;
     let resubscribePending = false;
     const drafts = new Map();
-    let replacedDraft = false;
-    let previousDraft = '';
     let conversationGeneration = null;
     let conversationPoll = 0;
     let conversationInFlight = null;
@@ -132,7 +130,7 @@ export function buildMobileUiJs(): string {
     const aborters = new Set();
     const opStorageKey = 'quarterdeck-phone-pending-operations-v1';
     let pendingOperations = readPendingOperations();
-    // Only this page's memory holds draft text; sessionStorage holds operation IDs alone.
+    // Keep sent text and its original project token in memory across navigation, never in sessionStorage.
     const pendingInputDrafts = new Map();
     let pendingTrash = null;
     let pendingThreadBack = null;
@@ -205,7 +203,15 @@ export function buildMobileUiJs(): string {
     function savePendingOperations() {
       try { sessionStorage.setItem(opStorageKey, JSON.stringify(pendingOperations)); } catch { /* Storage is only a convenience; no command body is retained. */ }
     }
-    function rememberOperation(operation) { pendingOperations = [...pendingOperations.filter(item => item.id !== operation.id), operation].slice(-12); savePendingOperations(); }
+    function rememberOperation(operation) {
+      pendingOperations = [...pendingOperations.filter(item => item.id !== operation.id), operation];
+      if (pendingOperations.length > 12) pendingInputDrafts.delete(pendingOperations.shift().id);
+      savePendingOperations();
+    }
+    function pendingForCurrentProject(item) {
+      const inputDraft = pendingInputDrafts.get(item.id);
+      return item.projectId === snapshotProjectId(currentSnapshot) && (!inputDraft || inputDraft.projectToken === snapshotProjectToken(currentSnapshot));
+    }
     function forgetOperation(operationId) { pendingOperations = pendingOperations.filter(item => item.id !== operationId); savePendingOperations(); pendingInputDrafts.delete(operationId); }
     function responseJson(response) { return response && typeof response.json === 'function' ? response.json().catch(() => null) : Promise.resolve(null); }
     function record(value) { return !!value && typeof value === 'object'; }
@@ -281,7 +287,10 @@ export function buildMobileUiJs(): string {
       const selectedId = snapshotProjectId(snapshot) || currentProject && currentProject.id;
       if (selectedId && !projects.some(entry => entry.id === selectedId) && currentProject) projects.unshift(currentProject);
       const changedToken = !!(currentProject && projects.some(entry => entry.id === selectedId && entry.token !== currentProject.token));
+      const selectedProject = !changedToken && projects.find(entry => entry.id === selectedId);
+      const selectedColor = selectedProject && projectColor(selectedId) || 'var(--phone-muted)';
       for (const picker of [projectSelect, createProject]) {
+        picker.parentElement?.style?.setProperty('--phone-project-color', selectedColor);
         const options = projects.map(entry => {
           const option = node('option', entry.name || entry.id);
           option.value = entry.id;
@@ -293,9 +302,7 @@ export function buildMobileUiJs(): string {
         picker.value = changedToken ? '' : selectedId || '';
         picker.disabled = mutationInFlight || !availableProjects.length;
       }
-      const selectedProject = !changedToken && projects.find(entry => entry.id === selectedId);
       projectSelect.title = changedToken ? 'Project changed · Choose project' : selectedProject ? selectedProject.name || selectedProject.id : 'Project';
-      projectSelect.parentElement?.style?.setProperty('--phone-project-color', selectedProject ? projectColor(selectedId) || 'var(--phone-muted)' : 'var(--phone-muted)');
     }
     function clearBoard() {
       currentSnapshot = null;
@@ -303,7 +310,7 @@ export function buildMobileUiJs(): string {
       projectSelect.disabled = true;
       projectSelect.replaceChildren(node('option', 'Connecting…'));
       projectSelect.title = 'Connecting…';
-      projectSelect.parentElement?.style?.removeProperty('--phone-project-color');
+      for (const picker of [projectSelect, createProject]) picker.parentElement?.style?.removeProperty('--phone-project-color');
       createProject.disabled = true;
       createProject.replaceChildren(node('option', 'Loading…'));
       newTask.disabled = true;
@@ -451,7 +458,7 @@ export function buildMobileUiJs(): string {
         // Fence queued reads from the previous scope (including an older snapshot of this project).
         epoch++; abortOutstanding(); clearHintCycle();
         if (currentProject?.id !== target.id || currentProject.token !== target.token) {
-          pendingInputDrafts.clear(); pendingTrash = null; resetLaunchOptions(); resetTrashView();
+          pendingTrash = null; resetLaunchOptions(); resetTrashView();
         }
         currentProject = target; currentProjectAvailable = true;
         render(result.body); scheduleSnapshot();
@@ -533,9 +540,35 @@ export function buildMobileUiJs(): string {
       clearTimer('conversation');
       if (pageVisible && commandsAvailable() && selectedTask && !listActions) conversationTimer = setTimeout(() => void pollConversation(), delay);
     }
-    function draftKey(task) { return JSON.stringify([snapshotProjectId(currentSnapshot), snapshotProjectToken(currentSnapshot), task.id || taskId(task), task.taskCreatedAt, task.sessionInstanceId, task.launchId]); }
-    function saveDraft() { if (selectedTask) drafts.set(draftKey(selectedTask), inputText.value); }
-    function unresolvedSend() { return pendingOperations.some(item => item.projectId === snapshotProjectId(currentSnapshot) && (item.label === 'Send message' || item.label === 'Send input')); }
+    // One draft per exact task. Keep its original launch until the user explicitly reviews it.
+    function draftKey(task) {
+      return JSON.stringify([snapshotProjectId(currentSnapshot), snapshotProjectToken(currentSnapshot), taskId(task), task.taskCreatedAt]);
+    }
+    function sameDraftLaunch(draft, task) {
+      return draft.sessionInstanceId === task.sessionInstanceId && draft.launchId === task.launchId;
+    }
+    function previousDraft() {
+      const draft = selectedTask && drafts.get(draftKey(selectedTask));
+      return draft && !sameDraftLaunch(draft, selectedTask) ? draft : null;
+    }
+    function restoreDraft() {
+      const draft = drafts.get(draftKey(selectedTask));
+      inputText.value = draft && sameDraftLaunch(draft, selectedTask) ? draft.text : '';
+    }
+    function saveDraft() {
+      if (!selectedTask || previousDraft()) return;
+      const key = draftKey(selectedTask);
+      if (!inputText.value) { drafts.delete(key); return; }
+      const { sessionInstanceId, launchId } = selectedTask;
+      drafts.set(key, { sessionInstanceId, launchId, text:inputText.value });
+    }
+    function clearSentDraft(task, text) {
+      const key = draftKey(task);
+      const draft = drafts.get(key);
+      if (draft && sameDraftLaunch(draft, task) && draft.text === text) drafts.delete(key);
+      if (selectedTask && draftKey(selectedTask) === key && sameDraftLaunch(selectedTask, task) && inputText.value === text) inputText.value = '';
+    }
+    function unresolvedSend() { return pendingOperations.some(item => pendingForCurrentProject(item) && (item.label === 'Send message' || item.label === 'Send input')); }
     function selectTask(task, actionsOnly) {
       saveDraft(); closeStopConfirmation(); clearHintThread();
       const next = { id: taskId(task), taskCreatedAt: taskCreatedAt(task), sessionInstanceId: taskSession(task), launchId: taskLaunch(task), title: task.title || 'Untitled task', historyToken: actionsOnly ? null : id() };
@@ -545,8 +578,8 @@ export function buildMobileUiJs(): string {
       if (!actionsOnly) {
         history.pushState({ companionThread: true, companionThreadToken:next.historyToken, companionOrigin:returnScreen }, '', location.pathname + location.search);
       }
-      selectedTask = next; replacedDraft = false;
-      inputText.value = drafts.get(draftKey(next)) || '';
+      selectedTask = next;
+      restoreDraft();
       conversationGeneration = null; conversationPoll++; conversationInFlight = null; conversationForcePending = false; clearTimer('conversation');
       conversationMessages.replaceChildren(); threadNote.textContent = 'Loading conversation…'; retryThread.hidden = true;
       showHome(); detail.hidden = actionsOnly;
@@ -591,29 +624,37 @@ export function buildMobileUiJs(): string {
       if (workingLabel.textContent !== delegationText) workingLabel.textContent = delegationText;
       detailState.dataset.tone = presentation ? presentation[1] : 'neutral';
       if (sessionInstanceId !== selectedTask.sessionInstanceId || taskLaunch(task) !== selectedTask.launchId) {
-        saveDraft(); previousDraft = inputText.value; replacedDraft = !!previousDraft;
+        saveDraft();
         closeLiveSettings();
         selectedTask = { id: taskId(task), taskCreatedAt: taskCreatedAt(task), sessionInstanceId, launchId: taskLaunch(task), title: task.title || 'Untitled task', historyToken:selectedTask.historyToken };
-        inputText.value = drafts.get(draftKey(selectedTask)) || '';
+        restoreDraft();
         conversationGeneration = null; conversationPoll++; conversationInFlight = null; conversationForcePending = false; clearTimer('conversation'); conversationMessages.replaceChildren();
-        threadNote.textContent = replacedDraft ? '' : 'New session'; retryThread.hidden = true;
+        threadNote.textContent = previousDraft() ? '' : 'New session'; retryThread.hidden = true;
         scheduleConversation(0);
       }
       const liveSession = !!sessionInstanceId && !!taskLaunch(task) && projectCommandsAvailable();
-      const inputAvailable = liveSession && task.canInput === true && !mutationInFlight && !replacedDraft && !unresolvedSend();
+      const canReply = liveSession && task.canInput === true;
+      const replacedDraft = !!previousDraft();
+      const sendPending = unresolvedSend();
+      const inputAvailable = canReply && !mutationInFlight && !replacedDraft && !sendPending;
       inputText.disabled = !inputAvailable; sendInput.disabled = !inputAvailable || !safeInput(inputText.value);
-      // A saved, interrupted session is not a reply surface. Keep temporary waits,
-      // disconnections, pending sends and drafts visible until they can be resolved.
-      const replySurface = liveSession && (task.canInput === true || ['running', 'needs_input', 'approval_required', 'response_pending', 'unconfirmed'].includes(task.indicator));
-      inputForm.hidden = !replySurface && !inputText.value && !replacedDraft && !previousDraft && !unresolvedSend() && currentProjectAvailable && commandsAvailable();
       reviewDraft.hidden = !replacedDraft;
+      reviewDraft.disabled = sendPending;
       startTask.hidden = !canStart(task); startTask.disabled = !canStart(task) || !projectCommandsAvailable() || mutationInFlight;
       stopTask.hidden = !canStop(task); stopTask.disabled = !(liveSession && canStop(task) && !mutationInFlight);
       syncLiveSettings();
       threadActions.hidden = reviewDraft.hidden && startTask.hidden;
       if (stopTarget && !sameStopTarget(stopTarget, currentStopTarget())) closeStopConfirmation();
       else if (stopTask.hidden) closeStopConfirmation();
-      const help = replacedDraft ? 'Session changed. Review your draft.' : unresolvedSend() ? 'Check send status.' : !currentProjectAvailable ? 'Project temporarily unavailable. Retrying…' : !commandsAvailable() ? '' : !liveSession ? canStart(task) ? '' : 'Open this task on desktop to reply.' : task.canInput !== true ? 'Open this task on desktop to reply.' : inputText.value && !safeInput(inputText.value) ? 'Use plain text without control characters (up to 4,096 characters).' : '';
+      let help = '';
+      if (sendPending) help = 'Check send status.';
+      else if (replacedDraft) help = 'Session changed. Review your draft.';
+      else if (!currentProjectAvailable) help = 'Project temporarily unavailable. Retrying…';
+      else if (commandsAvailable()) {
+        if (!canReply && task.indicator === 'approval_required') help = 'Review the pending approval request.';
+        else if (!canReply && task.indicator === 'interaction_unknown') help = 'Response outcome unknown. Verify delivery before retrying.';
+        else if (canReply && inputText.value && !safeInput(inputText.value)) help = 'Use plain text without control characters (up to 4,096 characters).';
+      }
       if (composerHelp.textContent !== help) composerHelp.textContent = help;
       syncTrashControls();
     }
@@ -729,7 +770,7 @@ export function buildMobileUiJs(): string {
       const entry = { id: operationId, projectId, label: operationLabel(kind), at: Date.now() };
       if (kind === 'trash') pendingTrash = { epoch:captured, projectId, projectToken, id:taskId(task), createdAt:taskCreatedAt(task), historyToken:selectedTask.historyToken, operationId };
       rememberOperation(entry);
-      if (kind === 'input') pendingInputDrafts.set(operationId, { projectId: entry.projectId, task, text: extra.text });
+      if (kind === 'input') pendingInputDrafts.set(operationId, { projectToken, task, text: extra.text });
       mutationInFlight = true;
       setBusy(true); syncSelectedTask(currentSnapshot); announceOperation(entry.label + '…');
       try {
@@ -764,7 +805,7 @@ export function buildMobileUiJs(): string {
         announceOperation(entry.label + ' accepted.');
         operationStatus.className = 'operation-confirmed';
         // A confirmed receipt, not the later snapshot, permits clearing this exact draft.
-        if (kind === 'input' && selectedTask && draftKey(selectedTask) === draftKey(task) && inputText.value === extra.text) { inputText.value = ''; saveDraft(); }
+        if (kind === 'input') clearSentDraft(task, extra.text);
         const refreshed = await loadSnapshot(common.projectId, true);
         if (selectedTask) scheduleConversation(0);
         return { status, refreshed };
@@ -796,6 +837,7 @@ export function buildMobileUiJs(): string {
     }
     async function sendSessionInput(event) {
       event.preventDefault();
+      if (inputText.disabled) return;
       const target = selectedTask;
       const content = safeInput(inputText.value);
       if (!target || !target.sessionInstanceId || !content) { announceOperation('Enter plain text without control characters to send.'); return; }
@@ -849,7 +891,7 @@ export function buildMobileUiJs(): string {
     async function reconcileOperations() {
       const projectId = snapshotProjectId(currentSnapshot);
       const projectToken = snapshotProjectToken(currentSnapshot);
-      const candidates = pendingOperations.filter(item => item.projectId === projectId);
+      const candidates = pendingOperations.filter(pendingForCurrentProject);
       for (const item of candidates) {
         const captured = epoch;
         try {
@@ -858,11 +900,7 @@ export function buildMobileUiJs(): string {
           if (!matchesOperationResponse(result.body, 'operation', projectId, projectToken, item.id)) throw unexpectedResponse();
           const status = result.body.operation.status;
           const inputDraft = pendingInputDrafts.get(item.id);
-          if ((status === 'completed' || status === 'completed_with_warning') && inputDraft &&
-              inputDraft.projectId === projectId && selectedTask && selectedTask.id === inputDraft.task.id &&
-              selectedTask.taskCreatedAt === inputDraft.task.taskCreatedAt &&
-              selectedTask.sessionInstanceId === inputDraft.task.sessionInstanceId && selectedTask.launchId === inputDraft.task.launchId &&
-              inputText.value === inputDraft.text) { inputText.value = ''; saveDraft(); }
+          if ((status === 'completed' || status === 'completed_with_warning') && inputDraft) clearSentDraft(inputDraft.task, inputDraft.text);
           if (status === 'completed' || status === 'completed_with_warning' || status === 'failed' || status === 'superseded') {
             forgetOperation(item.id);
             if (pendingTrash?.operationId === item.id) {
@@ -875,7 +913,7 @@ export function buildMobileUiJs(): string {
           if (pairingEnded(error)) { endPairing(); return; }
         }
       }
-      if (!pendingOperations.some(item => item.projectId === projectId) && operationStatus.className === 'operation-unknown') announceOperation('');
+      if (!pendingOperations.some(pendingForCurrentProject) && operationStatus.className === 'operation-unknown') announceOperation('');
       syncSelectedTask(currentSnapshot);
     }
     function prepareCreateScope() {
@@ -890,7 +928,7 @@ export function buildMobileUiJs(): string {
       if (!target || target.id === currentProject?.id && target.token === currentProject.token) return;
       createScope = null;
       if (newTaskDialog.open) byId('create-status').textContent = 'Loading project…';
-      epoch++; abortOutstanding(); clearHintCycle(); closeSelectedTask(); pendingInputDrafts.clear(); pendingTrash = null; resetLaunchOptions(); resetTrashView(); currentProject = target; currentProjectAvailable = false; clearBoard(); announceOperation('Switching projects…');
+      epoch++; abortOutstanding(); clearHintCycle(); closeSelectedTask(); pendingTrash = null; resetLaunchOptions(); resetTrashView(); currentProject = target; currentProjectAvailable = false; clearBoard(); announceOperation('Switching projects…');
       if (await loadSnapshot(target.id)) await reconcileOperations();
     }
     function disconnected(message, state = 'ended') {
@@ -900,7 +938,7 @@ export function buildMobileUiJs(): string {
       clearTimer('refresh'); clearTimer('conversation'); clearTimer('reconnect'); closeStopConfirmation();
       if (taskActions.open) taskActions.close();
       closeLiveSettings();
-      if (state === 'ended') { listActions = false; activityRows = []; activityRead++; activityPending = false; activityList.replaceChildren(); activityView.hidden = true; homeNavigation.hidden = true; currentProjectAvailable = false; drafts.clear(); previousDraft = ''; inputText.value = ''; newTaskForm.reset(); resetLaunchOptions(); resetTrashView(); pendingTrash = null; if (newTaskDialog.open) newTaskDialog.close(); selectedTask = null; conversationMessages.replaceChildren(); detail.hidden = true; currentSnapshot = null; board.hidden = true; availableProjects = []; clearBoard(); }
+      if (state === 'ended') { listActions = false; activityRows = []; activityRead++; activityPending = false; activityList.replaceChildren(); activityView.hidden = true; homeNavigation.hidden = true; currentProjectAvailable = false; drafts.clear(); pendingInputDrafts.clear(); inputText.value = ''; newTaskForm.reset(); resetLaunchOptions(); resetTrashView(); pendingTrash = null; if (newTaskDialog.open) newTaskDialog.close(); selectedTask = null; conversationMessages.replaceChildren(); detail.hidden = true; currentSnapshot = null; board.hidden = true; availableProjects = []; clearBoard(); }
       else { saveDraft(); announceConnection(message, state); if (state === 'reconnecting') scheduleReadRecovery(); syncSelectedTask(currentSnapshot); return; }
       announceConnection(message, state);
       document.documentElement.dataset.theme = 'mobile';
@@ -1108,7 +1146,13 @@ export function buildMobileUiJs(): string {
     });
     document.addEventListener('keydown', event => { if (event.key === 'Escape') closeStopConfirmation(true); });
     retryThread.onclick = () => { retryThread.hidden = true; void pollConversation(); };
-    reviewDraft.onclick = () => { if (!replacedDraft) return; replacedDraft = false; inputText.value = previousDraft; saveDraft(); previousDraft = ''; syncSelectedTask(currentSnapshot); inputText.focus?.(); };
+    reviewDraft.onclick = () => {
+      const draft = previousDraft();
+      if (!draft || unresolvedSend()) return;
+      drafts.delete(draftKey(selectedTask));
+      inputText.value = draft.text;
+      saveDraft(); syncSelectedTask(currentSnapshot); inputText.focus?.();
+    };
     startTask.onclick = () => { const task = selectedTask && snapshotTasks(currentSnapshot).find(item => taskId(item) === selectedTask.id); if (task) void performAction('start', task); };
     stopTask.onclick = () => {
       if (stopTask.disabled) return;

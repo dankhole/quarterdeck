@@ -1,7 +1,6 @@
 // Settings sections: diagnostics, editor, branches, and troubleshooting.
 import { Button } from "@/components/ui/button";
-import { FloatingSelect } from "@/components/ui/floating-field";
-import { SettingsSwitch } from "@/components/ui/settings-controls";
+import { SettingsSelect, SettingsSwitch } from "@/components/ui/settings-controls";
 import {
 	FILE_EDITOR_AUTOSAVE_MODES,
 	type FileEditorAutosaveMode,
@@ -57,34 +56,23 @@ export function EditorSection({ fields, setField, disabled }: SettingsSectionPro
 				label="Show generated worktrees"
 				description="Show generated worktree folders in the Files tree for all projects."
 			/>
-			<div className="settings-control-row flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border py-3">
-				<div className="min-w-0 flex-1 basis-40">
-					<p
-						id="runtime-settings-file-editor-autosave-help"
-						className="m-0 text-xs leading-[18px] text-text-secondary"
-					>
-						Controls saves made by the in-app Files editor. Manual save remains available in every mode.
-					</p>
-				</div>
-				<FloatingSelect
-					label="File editor autosave"
-					wrapperClassName="min-w-0 w-60 max-w-full"
-					id="runtime-settings-file-editor-autosave"
-					name="fileEditorAutosaveMode"
-					aria-describedby="runtime-settings-file-editor-autosave-help"
-					value={fields.fileEditorAutosaveMode}
-					onChange={(event) => {
-						setField("fileEditorAutosaveMode", normalizeFileEditorAutosaveMode(event.currentTarget.value));
-					}}
-					disabled={disabled}
-				>
-					{FILE_EDITOR_AUTOSAVE_MODES.map((mode) => (
-						<option key={mode} value={mode}>
-							{FILE_EDITOR_AUTOSAVE_LABELS[mode]}
-						</option>
-					))}
-				</FloatingSelect>
-			</div>
+			<SettingsSelect
+				label="File editor autosave"
+				description="Controls saves made by the in-app Files editor. Manual save remains available in every mode."
+				id="runtime-settings-file-editor-autosave"
+				name="fileEditorAutosaveMode"
+				value={fields.fileEditorAutosaveMode}
+				onChange={(event) => {
+					setField("fileEditorAutosaveMode", normalizeFileEditorAutosaveMode(event.currentTarget.value));
+				}}
+				disabled={disabled}
+			>
+				{FILE_EDITOR_AUTOSAVE_MODES.map((mode) => (
+					<option key={mode} value={mode}>
+						{FILE_EDITOR_AUTOSAVE_LABELS[mode]}
+					</option>
+				))}
+			</SettingsSelect>
 		</section>
 	);
 }

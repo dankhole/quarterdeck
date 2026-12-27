@@ -16,6 +16,7 @@ export function BoardCardConversation({
 	card,
 	columnId,
 	summary,
+	starting = false,
 	integrationSummary,
 	cardMeta,
 	hasVisibleMetadata,
@@ -26,9 +27,10 @@ export function BoardCardConversation({
 	classicChips,
 	readOnly = false,
 }: {
-	card: BoardCard;
+	card: Pick<BoardCard, "id" | "createdAt" | "prompt">;
 	columnId: BoardColumnId;
 	summary?: RuntimeTaskSessionSummary;
+	starting?: boolean;
 	integrationSummary?: ReactNode;
 	cardMeta?: ReactNode;
 	hasVisibleMetadata?: boolean;
@@ -64,7 +66,11 @@ export function BoardCardConversation({
 				)}
 				{!classic && savedPrompt && <span className="kb-card-meta mb-0.5 block text-[11.5px]">Saved prompt</span>}
 				<BoardResponsePreview
-					text={response || card.prompt || "No response yet. Open the agent to follow its progress."}
+					text={
+						starting
+							? "Starting…"
+							: response || card.prompt || "No response yet. Open the agent to follow its progress."
+					}
 					className={
 						response
 							? "text-[color:color-mix(in_srgb,var(--color-text-primary)_78%,var(--color-text-secondary))]"

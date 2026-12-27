@@ -152,8 +152,15 @@
 	scrollbar-width: none;
 }
 
-:root:not([data-ui-style="classic"]) .kb-board-card-shell-compact:has(.kb-task-card-status-stack) .kb-compact-task-links {
-	padding-inline-end: 2rem;
+/* Keep scrolling links outside the only carrier that extends into their row. */
+[data-sidebar-card-style="vertical-shelf"]:has(.kb-task-card-status-stack) .kb-compact-task-links {
+	margin-inline-end: calc(var(--qd-signal-size) + var(--sidebar-signal-frame) + var(--qd-signal-inset));
+}
+
+/* Inline rename replaces the body, not the links below it. */
+:root:not([data-ui-style="classic"]) .kb-board-card-shell-compact > div > [data-board-card-header] {
+	flex: 1;
+	min-block-size: 0;
 }
 
 /* The focus label is a transient callout above the fixed card, not a third
@@ -175,13 +182,13 @@
 	border-color: var(--color-border-bright);
 }
 
-.kb-board-card-tinted:where(:not([data-sidebar-card-style])) {
+.kb-board-card-tinted {
 	/* Darken the base, not the pigment. The stronger hover tint needs a darker base to stay near the resting fill. */
 	--task-card-tint-base: oklab(from var(--task-card-base) calc(l - 0.08) a b);
 	--task-card-fill: color-mix(in oklab, var(--task-card-tint) 14%, var(--task-card-tint-base));
 }
 
-.kb-board-card-tinted:where(:not([data-sidebar-card-style])):hover {
+.kb-board-card-tinted:hover {
 	--task-card-tint-base: oklab(from var(--task-card-base) calc(l - 0.11) a b);
 	--task-card-fill: color-mix(in oklab, var(--task-card-tint) 18%, var(--task-card-tint-base));
 }
@@ -231,18 +238,10 @@
 	--task-card-attention-ink: color-mix(in srgb, var(--color-status-red) 94%, var(--color-text-primary));
 }
 
-/* Pastel hover backgrounds need brighter small text than the usual panel ink. */
-:is(.kb-board-card-shell, .kb-compact-task-card) .kb-meta-text {
-	color: color-mix(in srgb, var(--color-text-secondary) 42%, var(--color-text-primary));
-}
-
-/* Intentional, user-approved exception to 4.5:1 for secondary card metadata only. */
+/* Project identity and metadata share a readable gray. Prompt previews use their own ink. */
+:is(.kb-board-card-shell, .kb-compact-task-card) .kb-meta-text,
 .kb-card-meta {
-	color: var(--color-text-tertiary);
-}
-
-:is(.kb-board-card-shell, .kb-compact-task-card):hover .kb-card-meta {
-	color: var(--color-text-secondary);
+	color: var(--color-card-details);
 }
 
 /* Small text needs more contrast than the status icons. */
@@ -298,6 +297,21 @@
 	flex: none;
 	block-size: 1.25rem;
 	margin-inline-end: -0.5rem;
+}
+
+/* Activity keeps the project at its natural width and gives the branch the
+   remaining space, reserving just enough for its icon and a short label. */
+.kb-board-card-meta:has(.kb-project-identity) > .kb-card-branch {
+	flex: 1 1 0;
+	min-inline-size: min(3rem, 20%);
+	justify-content: safe end;
+	overflow: hidden;
+}
+
+/* A rich footer needs a real box for the tray to hide even a lone status
+   stack. The display: contents used by floating stacks would leave it visible. */
+.kb-board-card-shell-rich .kb-board-card-footer-row > [data-task-card-indicators]:not(.sr-only) {
+	display: inline-flex;
 }
 
 /* Both trays are positioned stacking contexts. Blend into the card above the

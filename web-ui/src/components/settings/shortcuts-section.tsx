@@ -316,7 +316,7 @@ export function ShortcutsSection({ fields, setField, disabled }: SettingsSection
 								<option value="run">Run</option>
 								<option value="test">Test</option>
 							</FloatingSelect>
-							<div className="ml-auto flex h-9 items-center gap-1">
+							<div className="ml-auto flex h-(--qd-field-height) items-center gap-1">
 								{shortcuts.length > 1 ? (
 									<>
 										<Button

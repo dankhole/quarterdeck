@@ -48,13 +48,28 @@
 		--task-card-edge: var(--color-card-selection);
 		border-color: var(--task-card-shell-border, var(--task-card-edge));
 	}
+}
 
-	.kb-card-meta {
-		color: var(--color-card-details);
+/* On Cast's raised surface even primary text can fall below 4.5:1. Put a
+   one-pixel halo behind the glyphs, not a black layer across the card. */
+@media (forced-colors: none) {
+	.kb-board-card-tinted:is([data-task-card-style="cast"], [data-task-card-style]:not([data-task-card-style="standard"]):hover) {
+		& :is(.kb-card-meta, .kb-task-card-title, .kb-board-card-preview, .kb-meta-text) {
+			paint-order: stroke fill;
+			-webkit-text-stroke: var(--task-card-text-edge, 2px rgb(0 0 0 / 12%));
+		}
+	}
+
+	/* Keep the edge under the fill thin: a full pixel outside the glyph looks outlined at 13px. */
+	.kb-board-card-tinted .text-card-prompt {
+		paint-order: stroke fill;
+		-webkit-text-stroke: 1px rgb(0 0 0 / var(--task-card-prompt-edge, 40%));
 	}
 }
 
 [data-task-card-style="cast"] {
+	--task-card-prompt-edge: 50%;
+	--task-card-text-edge: 2px rgb(0 0 0 / 27%);
 	--task-card-rise: color-mix(in srgb, var(--task-card-fill) 87%, var(--color-text-primary));
 	--task-card-highlight: color-mix(in srgb, var(--task-card-edge) 73%, var(--color-text-primary));
 	--task-card-footer-fill: color-mix(in srgb, var(--color-surface-0) 55%, transparent);
@@ -147,6 +162,7 @@
 			--task-card-fill: color-mix(in srgb, var(--task-card-base) 87%, var(--color-surface-3));
 			--task-card-wash-start: 21%;
 			--task-card-wash-end: 8%;
+			--task-card-text-edge: 0;
 			--task-card-edge: color-mix(in srgb, var(--task-card-wash) 12%, var(--color-border));
 		}
 	}

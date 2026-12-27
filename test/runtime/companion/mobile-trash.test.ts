@@ -132,7 +132,7 @@ describe("relay-only mobile Trash", () => {
 			/:is\(#stop-confirm,#trash-dialog:has\(#trash-list-panel\[hidden\]\)\)\s*\{[^}]*width:min\(420px,calc\(100% - 24px\)\);[^}]*margin:0 auto max\(12px,env\(safe-area-inset-bottom\)\);[^}]*border-radius:20px/,
 		);
 		expect(mobileCss).toMatch(
-			/dialog :is\([^)]*#stop-confirm-heading[^)]*#trash-title\)\s*\{[^}]*font-size:18px;[^}]*font-weight:var\(--phone-title-weight\)/,
+			/dialog :is\([^)]*#stop-confirm-heading[^)]*#trash-title\)\s*\{[^}]*font-size:18px;[^}]*font-weight:var\(--qd-weight-dialog-display\)/,
 		);
 		expect(mobileTrashCss).toMatch(
 			/#trash-dialog:has\(#trash-list-panel\[hidden\]\) #trash-heading\s*\{[^}]*padding:16px/,

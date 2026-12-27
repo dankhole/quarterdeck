@@ -26,7 +26,6 @@ type FieldLayoutProps = FloatingFieldProps & {
 	children: (control: { id: string; className: string; placeholder?: string }) => ReactElement;
 };
 
-// :placeholder-shown tracks native edits, form resets and programmatically supplied values.
 function FieldLayout({
 	id,
 	label,
@@ -57,12 +56,13 @@ function FieldLayout({
 				wrapperClassName,
 			)}
 		>
+			<FloatingLabel htmlFor={controlId}>{label}</FloatingLabel>
 			{children({
 				id: controlId,
 				className: cn("kb-floating-control", className),
+				// :placeholder-shown follows native reset, autofill and programmatic updates.
 				placeholder: picker ? undefined : placeholder || " ",
 			})}
-			<FloatingLabel htmlFor={controlId}>{label}</FloatingLabel>
 		</div>
 	);
 }

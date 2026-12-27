@@ -5,6 +5,8 @@ import { useHotkeys } from "react-hotkeys-hook";
 import { BranchSelectDropdown, type BranchSelectOption } from "@/components/git/branch-select-dropdown";
 import { TaskPromptComposer } from "@/components/task/task-prompt-composer";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/components/ui/cn";
+import { DIALOG_SELECT_TRIGGER_CLASS } from "@/components/ui/dialog-form-styles";
 import { useClassicStyle } from "@/theme/classic-style";
 import type { TaskImage } from "@/types";
 import { pasteShortcutLabel } from "@/utils/platform";
@@ -97,7 +99,10 @@ export function TaskInlineEditCard({
 	return (
 		<div
 			ref={measureRef}
-			className="rounded-md border border-border-bright bg-surface-2 p-3"
+			className={cn(
+				"rounded-md border border-border-bright bg-surface-2 p-3",
+				!classic && "[--qd-field-surround:var(--color-surface-2)]",
+			)}
 			style={{ flexShrink: 0, fontSize: 12 }}
 		>
 			<div>
@@ -126,24 +131,28 @@ export function TaskInlineEditCard({
 			</div>
 
 			{onBranchRefChange ? (
-				<div className="mt-3 flex flex-col gap-2">
-					<div>
-						<span className="text-[11px] text-muted-label block mb-1">Base ref</span>
-						<BranchSelectDropdown
-							id={branchSelectId}
-							options={branchOptions}
-							groupBranchesByFolder={groupBranchesByFolder}
-							selectedValue={branchRef}
-							onSelect={onBranchRefChange}
-							disabled={!enabled}
-							fill
-							size="sm"
-							emptyText="No branches detected"
-							defaultValue={defaultBaseRef || null}
-							onSetDefault={onSetDefaultBaseRef}
-							ghostUntilOpen
-						/>
-					</div>
+				<div className={cn("mt-3", !classic && "kb-floating-field kb-floating-picker kb-floating-compact")}>
+					<label
+						htmlFor={branchSelectId}
+						className={classic ? "text-[11px] text-muted-label block mb-1" : "kb-floating-label"}
+					>
+						Base ref
+					</label>
+					<BranchSelectDropdown
+						id={branchSelectId}
+						options={branchOptions}
+						groupBranchesByFolder={groupBranchesByFolder}
+						selectedValue={branchRef}
+						onSelect={onBranchRefChange}
+						disabled={!enabled}
+						fill
+						size="sm"
+						emptyText="No branches detected"
+						defaultValue={defaultBaseRef || null}
+						onSetDefault={onSetDefaultBaseRef}
+						buttonClassName={classic ? undefined : DIALOG_SELECT_TRIGGER_CLASS}
+						ghostUntilOpen={classic}
+					/>
 				</div>
 			) : null}
 

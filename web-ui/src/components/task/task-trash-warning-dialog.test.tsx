@@ -26,10 +26,10 @@ it("opens the compact warning and explains that uncommitted work is kept", async
 		expect(dialog.querySelector(".lucide-triangle-alert")?.getAttribute("aria-hidden")).toBe("true");
 		expect(dialog.querySelector("h2")?.textContent).toBe("Trash task with uncommitted changes?");
 		expect(document.getElementById(dialog.getAttribute("aria-labelledby")!)?.getAttribute("aria-label")).toBeNull();
-		expect(dialog.querySelector("strong")?.textContent).toBe("Review search layout");
-		expect(dialog.textContent).toContain("has 2 uncommitted files");
-		expect(dialog.textContent).toContain(
-			"The isolated worktree and its changes are kept, so you can restore the task later.",
+		const description = document.getElementById(dialog.getAttribute("aria-describedby")!)!;
+		expect(description.firstElementChild?.textContent).toBe("Review search layout");
+		expect(description.lastElementChild?.textContent).toBe(
+			"This stops the session but keeps the worktree and 2 uncommitted files. You can restore the task later.",
 		);
 		const confirm = [...dialog.querySelectorAll("button")].find((button) => button.textContent === "Move to Trash");
 		await act(async () => confirm?.click());
@@ -79,7 +79,9 @@ it("shows the actual project as a right-hand scoped badge without changing the a
 		expect(badge.querySelector("span")?.classList.contains("truncate")).toBe(true);
 		expect(badge.style.getPropertyValue("--project-identity-color")).toBe(resolveTaskCardColor(project.id));
 		expect(dialog.textContent).toContain("Review search layout");
-		expect(dialog.textContent).toContain("Restore the task to resume it.");
+		expect(dialog.textContent).toContain(
+			"This stops the session in the shared folder. Restore the task to resume it.",
+		);
 	} finally {
 		await act(async () => root.unmount());
 		container.remove();

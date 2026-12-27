@@ -708,6 +708,62 @@ describe("mobile Activity home", () => {
 		await vi.waitFor(() => expect(page.nodes["task-input-text"].value).toBe("Keep this draft"));
 	});
 
+	it.each(["completed", "completed_with_warning", "failed"])(
+		"reconciles a %s send after switching via Activity and returning to a new launch via Project",
+		async (status) => {
+			let task = running;
+			type Payload = { kind: string; projectId: string; operationId: string };
+			const request = vi.fn(async (_path: string, payload: Payload) => {
+				const scope = payload.projectId === other.projectId ? other : project;
+				if (payload.kind === "projects") return reply({ kind: "projects", projects: [project, other] });
+				if (payload.kind === "snapshot") return snapshot([scope === other ? running : task], 1, scope);
+				if (payload.kind === "conversation") return conversation([], scope);
+				if (payload.kind === "input") return receipt(payload, "unknown");
+				if (payload.kind === "operation")
+					return reply({ kind: "operation", ...scope, operation: { operationId: payload.operationId, status } });
+				return reply({ ok: true });
+			});
+			const activityRequest = vi.fn().mockResolvedValue(activity([row(other, running)]));
+			const page = relayPage(request, {}, activityRequest);
+			await ready(page);
+			open(page);
+			const input = page.nodes["task-input-text"];
+			input.value = "Uncertain message";
+			input.oninput?.();
+			await page.nodes["task-input"].onsubmit?.({ preventDefault() {} });
+			const sent = request.mock.calls.find(([, payload]) => payload.kind === "input")?.[1];
+			page.nodes["close-task"].onclick?.();
+			page.nodes["show-activity"].onclick?.();
+			await vi.waitFor(() => expect(page.nodes["activity-list"].querySelectorAll("button")).toHaveLength(1));
+			page.nodes["activity-list"].querySelectorAll("button")[0].onclick?.();
+			await vi.waitFor(() => expect(page.nodes["task-detail"].hidden).toBe(false));
+			expect(input.value).toBe("");
+			expect(input.disabled).toBe(false);
+			page.nodes["close-task"].onclick?.();
+			page.nodes["show-project"].onclick?.();
+			task = { ...running, launchId: "replacement" };
+			page.nodes["project-select"].value = project.projectId;
+			await page.nodes["project-select"].onchange?.();
+			open(page);
+			const checks = request.mock.calls.filter(([, payload]) => payload.kind === "operation");
+			expect(checks).toHaveLength(1);
+			expect(checks[0][1]).toEqual({
+				kind: "operation",
+				projectId: project.projectId,
+				projectToken: project.projectToken,
+				operationId: sent?.operationId,
+			});
+			expect(input.value).toBe("");
+			expect(input.disabled).toBe(status === "failed");
+			expect(page.nodes["review-draft"].hidden).toBe(status !== "failed");
+			if (status === "failed") {
+				page.nodes["review-draft"].onclick?.();
+				expect(input.value).toBe("Uncertain message");
+			}
+			expect(request.mock.calls.filter(([, payload]) => payload.kind === "input")).toHaveLength(1);
+		},
+	);
+
 	it("does not open a row absent from the exact snapshot or with an unavailable project token", async () => {
 		const request = vi.fn(async (_path: string, payload: { kind: string }) => {
 			if (payload.kind === "projects") return reply({ kind: "projects", projects: [project] });
@@ -823,13 +879,21 @@ describe("mobile companion phone UI", () => {
 		expect(mobileHtml).toMatch(/<label class="project-picker"[^>]*>.*?<select id="project-select"/s);
 		expect(mobileCss).toContain("--phone-control-target:44px; --phone-toolbar-paint:36px;");
 		expect(mobileCss).toMatch(/#home-navigation::before\s*\{[^}]*inset:var\(--phone-toolbar-inset\) 0/);
-		expect(mobileCss).toMatch(/#new-task, #create-task\s*\{[^}]*border-block:var\(--phone-toolbar-inset\)/);
+		expect(mobileCss).toMatch(/#new-task\s*\{[^}]*border-block:var\(--phone-toolbar-inset\)/);
 		expect(mobileCss).toMatch(
 			/\.project-picker::before\s*\{[^}]*inset:var\(--phone-toolbar-inset\) 0[^}]*pointer-events:none/,
 		);
-		expect(mobileCss).toMatch(
-			/#project-select\s*\{[^}]*height:var\(--phone-control-target\)[^}]*background:transparent/,
-		);
+		expect(mobileCss).toMatch(/#project-select\s*\{[^}]*height:var\(--phone-control-target\)/);
+		expect(mobileCss).toMatch(/\.project-picker select\s*\{[^}]*background:transparent[^}]*text-overflow:ellipsis/);
+	});
+
+	it("shares field surfaces and value colors without shrinking phone input targets", () => {
+		expect(mobileCss).toMatch(/:root\s*\{[^}]*--qd-field-height:54px; --qd-field-radius:12px; --qd-field-size:16px;/);
+		expect(mobileCss).toContain("--phone-field-fill:var(--qd-field-fill)");
+		expect(mobileCss).toContain("--qd-field-value:var(--color-text-context)");
+		expect(mobileCss).toContain("--phone-field-text:var(--qd-field-value)");
+		expect(mobileCss).toMatch(/\.project-picker::before\s*\{[^}]*background:var\(--phone-field-fill\)/);
+		expect(mobileCss).toMatch(/\.phone-setting-rows\s*\{[^}]*background:var\(--phone-field-fill\)/);
 	});
 
 	it("constrains all task grids to the available width and hides screen-reader text in the Trash dialog", () => {
@@ -872,12 +936,21 @@ describe("mobile companion phone UI", () => {
 		);
 	});
 
-	it("bounds the project identity beside the title at every phone width", () => {
-		expect(mobileCss).toMatch(/#task-detail-project\s*\{[^}]*min-width:0; overflow:hidden[^}]*max-width:36%/);
+	it("softens project pickers and standalone badges while keeping the chat identity compact and muted", () => {
+		expect(mobileCss).toMatch(/:root\[data-theme="mobile"\]\s*\{[^}]*--color-text-context:\s*#c7d3df/i);
+		expect(mobileCss).toMatch(/\.project-picker select\s*\{[^}]*color:var\(--color-text-context\)/);
+		expect(mobileCss).toMatch(
+			/\.phone-project-badge\s*\{[^}]*color:var\(--color-text-context\)[^}]*font-weight:var\(--qd-weight-emphasis\)/,
+		);
+		expect(mobileCss).toMatch(
+			/#task-detail-project\s*\{[^}]*min-width:0; overflow:hidden[^}]*max-width:36%[^}]*color:var\(--color-readable-gray\)/,
+		);
 	});
 
 	it("uses a short desktop-style top cut cap and reserves only the title it overlaps", () => {
-		expect(mobileCss).toMatch(/\.phone-task-title\s*\{[^}]*font-size:var\(--qd-card-title-size\); line-height:18px/);
+		expect(mobileCss).toMatch(
+			/\.phone-task-title\s*\{[^}]*font-weight:var\(--qd-weight-card-title\); font-size:var\(--qd-card-title-size\); line-height:18px/,
+		);
 		expect(mobileCss).toMatch(/\.phone-task-shared\s*\{[^}]*line-height:16px/);
 		expect(mobileCss).toContain("font:var(--qd-weight-ui) 15px/1.48 var(--phone-sans)");
 		expect(mobileCss).toMatch(
@@ -1760,6 +1833,8 @@ describe("mobile companion phone UI", () => {
 		page.nodes["task-input-text"].value = "private draft";
 		await page.nodes["task-input"].onsubmit?.({ preventDefault() {} });
 		expect(page.nodes["task-input-text"].value).toBe("private draft");
+		expect(page.nodes["task-input"].hidden).toBe(false);
+		expect(page.nodes["composer-help"].textContent).toBe("Check send status.");
 		expect(
 			page.sessionStorage.setItem.mock.calls.every(([, value]) => !String(value).includes("private draft")),
 		).toBe(true);
@@ -1767,6 +1842,74 @@ describe("mobile companion phone UI", () => {
 		expect(page.nodes["task-detail"].hidden).toBe(false);
 		expect(page.nodes["task-input-text"].disabled).toBe(true);
 		expect(request.mock.calls.filter(([, payload]) => payload?.kind === "input")).toHaveLength(1);
+	});
+
+	it("retires an uncertain draft after confirmation even when the launch changed before reconnect", async () => {
+		const next = { ...running, sessionInstanceId: "session-2", launchId: "launch-2" };
+		const check = deferred<ReturnType<typeof reply>>();
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([running]))
+			.mockResolvedValueOnce(conversation([]))
+			.mockImplementationOnce((_path, payload) => receipt(payload, "unknown"))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([next], 2))
+			.mockReturnValueOnce(check.promise);
+		const page = relayPage(request);
+		await ready(page);
+		open(page);
+		const input = page.nodes["task-input-text"];
+		input.value = "Check before retrying";
+		input.oninput?.();
+		await page.nodes["task-input"].onsubmit?.({ preventDefault() {} });
+		page.transport.disconnect();
+		await page.runTimer(1000);
+		await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(8));
+		const operationId = request.mock.calls[4][1].operationId;
+		expect(request.mock.calls[7][1]).toMatchObject({ kind: "operation", operationId });
+		expect(page.nodes["review-draft"].disabled).toBe(true);
+		page.nodes["review-draft"].onclick?.();
+		expect(input.value).toBe("");
+		expect(input.disabled).toBe(true);
+		check.resolve(reply({ kind: "operation", ...project, operation: { operationId, status: "completed" } }));
+		await vi.waitFor(() => expect(input.disabled).toBe(false));
+		expect(page.nodes["review-draft"].hidden).toBe(true);
+		expect(input.value).toBe("");
+		expect(request.mock.calls.filter(([, payload]) => payload.kind === "input")).toHaveLength(1);
+	});
+
+	it("does not check or transfer an uncertain send under a replacement project token", async () => {
+		let listed = project;
+		type Payload = { kind: string; projectToken: string; operationId: string };
+		const request = vi.fn(async (_path: string, payload: Payload) => {
+			if (payload.kind === "projects") return reply({ kind: "projects", projects: [listed] });
+			if (payload.kind === "snapshot") return snapshot([running], 1, { projectToken: payload.projectToken });
+			if (payload.kind === "conversation") return conversation([], { projectToken: payload.projectToken });
+			if (payload.kind === "input") return receipt(payload, "unknown");
+			return reply({ ok: true });
+		});
+		const page = relayPage(request);
+		await ready(page);
+		open(page);
+		const input = page.nodes["task-input-text"];
+		input.value = "Private uncertain message";
+		input.oninput?.();
+		await page.nodes["task-input"].onsubmit?.({ preventDefault() {} });
+		page.nodes["close-task"].onclick?.();
+		listed = { ...project, projectToken: "replacement-token" };
+		await page.runTimer(30000);
+		const picker = page.nodes["project-select"];
+		await vi.waitFor(() => expect(picker.value).toBe(""));
+		picker.value = listed.projectId;
+		await picker.onchange?.();
+		open(page);
+		expect(request.mock.calls.some(([, payload]) => payload.kind === "operation")).toBe(false);
+		expect(input.disabled).toBe(false);
+		expect(input.value).toBe("");
+		expect(page.nodes["review-draft"].hidden).toBe(true);
+		expect(JSON.stringify(page.sessionStorage.setItem.mock.calls)).not.toMatch(/Private uncertain message|token-1/);
 	});
 
 	it("fences a stale conversation read after project switch", async () => {
@@ -1830,11 +1973,91 @@ describe("mobile companion phone UI", () => {
 		page.nodes["task-input-text"].oninput?.();
 		await page.runTimer(30000);
 		await vi.waitFor(() => expect(page.nodes["review-draft"].hidden).toBe(false));
+		expect(page.nodes["composer-help"].textContent).toBe("Session changed. Review your draft.");
 		expect(page.nodes["task-input-text"].value).toBe("");
 		expect(page.nodes["task-input-text"].disabled).toBe(true);
 		page.nodes["review-draft"].onclick?.();
 		expect(page.nodes["task-input-text"].value).toBe("my draft");
 		expect(request.mock.calls.filter(([, payload]) => payload?.kind === "input")).toHaveLength(0);
+	});
+
+	it("keeps a fenced draft across repeated replacements and reopening until explicit review", async () => {
+		let task = running;
+		const request = vi.fn(async (_path: string, payload: { kind: string }) => {
+			if (payload.kind === "projects") return reply({ kind: "projects", projects: [project] });
+			if (payload.kind === "snapshot") return snapshot([task]);
+			if (payload.kind === "conversation") return conversation([]);
+			return reply({ ok: true });
+		});
+		const page = relayPage(request);
+		await ready(page);
+		open(page);
+		const input = page.nodes["task-input-text"];
+		const review = page.nodes["review-draft"];
+		input.value = "Keep this private draft";
+		input.oninput?.();
+		for (const launchId of ["launch-2", "launch-3"]) {
+			task = { ...running, launchId, title: launchId };
+			await page.runTimer(30000);
+			await vi.waitFor(() => expect(page.nodes["task-detail-title"].textContent).toBe(launchId));
+			expect(review.hidden).toBe(false);
+			expect(input.value).toBe("");
+			expect(input.disabled).toBe(true);
+		}
+		page.nodes["close-task"].onclick?.();
+		open(page);
+		expect(review.hidden).toBe(false);
+		expect(input.value).toBe("");
+		expect(input.disabled).toBe(true);
+		await page.nodes["task-input"].onsubmit?.({ preventDefault() {} });
+		review.onclick?.();
+		expect(input.value).toBe("Keep this private draft");
+		expect(input.disabled).toBe(false);
+		expect(review.hidden).toBe(true);
+		expect(request.mock.calls.some(([, payload]) => payload.kind === "input")).toBe(false);
+		expect(JSON.stringify(page.sessionStorage.setItem.mock.calls)).not.toContain("private draft");
+	});
+
+	it("offers a draft after a replacement while away only for the original project and task creation", async () => {
+		const other = { ...project, projectId: "other", projectToken: "other-token" };
+		let task = running;
+		const request = vi.fn(async (_path: string, payload: { kind: string; projectId: string }) => {
+			const scope = payload.projectId === other.projectId ? other : project;
+			if (payload.kind === "projects") return reply({ kind: "projects", projects: [project, other] });
+			if (payload.kind === "snapshot") return snapshot([task], 1, scope);
+			if (payload.kind === "conversation") return conversation([], { ...scope, taskCreatedAt: task.taskCreatedAt });
+			return reply({ ok: true });
+		});
+		const page = relayPage(request);
+		await ready(page);
+		open(page);
+		const input = page.nodes["task-input-text"];
+		const review = page.nodes["review-draft"];
+		input.value = "Original project draft";
+		input.oninput?.();
+		page.nodes["close-task"].onclick?.();
+		const switchTo = async (projectId: string) => {
+			page.nodes["project-select"].value = projectId;
+			await page.nodes["project-select"].onchange?.();
+			open(page);
+		};
+		await switchTo(other.projectId);
+		expect(input.value).toBe("");
+		expect(review.hidden).toBe(true);
+		page.nodes["close-task"].onclick?.();
+		task = { ...running, taskCreatedAt: 11 };
+		await switchTo(project.projectId);
+		expect(input.value).toBe("");
+		expect(review.hidden).toBe(true);
+		page.nodes["close-task"].onclick?.();
+		task = { ...running, sessionInstanceId: "session-2", title: "Replaced while away" };
+		await page.runTimer(30000);
+		await vi.waitFor(() => expect(page.nodes["conversation-list"].textContent).toContain(task.title));
+		open(page);
+		expect(input.value).toBe("");
+		expect(review.hidden).toBe(false);
+		review.onclick?.();
+		expect(input.value).toBe("Original project draft");
 	});
 
 	it("shows authoritative working state and permits a reply while the agent is working", async () => {
@@ -1913,6 +2136,7 @@ describe("mobile companion phone UI", () => {
 			input.value = text;
 			input.oninput?.();
 			expect(page.nodes["send-input"].disabled).toBe(true);
+			expect(page.nodes["composer-help"].textContent).toContain("Use plain text");
 			await page.nodes["task-input"].onsubmit?.({ preventDefault() {} });
 			expect(request.mock.calls.filter(([, payload]) => payload?.kind === "input")).toHaveLength(0);
 			expect(input.value).toBe(text);
@@ -1992,7 +2216,9 @@ describe("mobile companion phone UI", () => {
 		const detail = mobileHtml.slice(mobileHtml.indexOf('id="task-detail"'));
 		const header = detail.slice(0, detail.indexOf('id="task-actions"'));
 		expect(header).toContain('id="task-detail-project"');
-		expect(header).not.toMatch(/task-detail-state|working-indicator/);
+		expect(header).toContain('id="task-detail-title"');
+		expect(mobileCss).toMatch(/#task-detail \.relay-header\s*\{[^}]*min-height:52px/);
+		expect(header).not.toMatch(/task-question|task-detail-state|working-indicator/);
 		const actions = mobileHtml.slice(mobileHtml.indexOf('id="task-actions-dialog"')).split("</dialog>")[0];
 		expect(detail).not.toContain('id="task-actions-dialog"');
 		expect(actions).toContain('id="task-detail-state"');
@@ -2006,7 +2232,11 @@ describe("mobile companion phone UI", () => {
 		expect(mobileCss).toMatch(/#task-detail #close-task, #task-detail #task-actions\s*\{[^}]*width:44px/);
 	});
 
-	it("hides an empty composer only without a live session while keeping Start and recovery guidance", async () => {
+	it("keeps Message agent and Send visible but disabled beside Start on saved tasks", async () => {
+		const form = mobileHtml.match(/<form id="task-input"[^>]*>.*?<\/form>/s)?.[0] ?? "";
+		expect(form).toMatch(/<textarea id="task-input-text"[^>]*placeholder="Message agent…"/);
+		expect(form).toContain('<button id="send-input" type="submit" aria-label="Send message"');
+		expect(form).not.toMatch(/\shidden\b/);
 		const request = vi.fn(async (_path: string, payload: { kind: string }) => {
 			if (payload.kind === "projects") return reply({ kind: "projects", projects: [project] });
 			if (payload.kind === "snapshot") return snapshot([saved]);
@@ -2016,31 +2246,109 @@ describe("mobile companion phone UI", () => {
 		const page = relayPage(request);
 		await ready(page);
 		open(page);
-		expect(page.nodes["task-input"].hidden).toBe(true);
 		expect(page.nodes["start-task"].hidden).toBe(false);
-		page.nodes["task-input-text"].value = "Unsent draft";
-		page.nodes["task-input-text"].oninput?.();
 		expect(page.nodes["task-input"].hidden).toBe(false);
 		expect(page.nodes["task-input-text"].disabled).toBe(true);
-		page.nodes["task-input-text"].value = "";
-		page.nodes["task-input-text"].oninput?.();
-		expect(page.nodes["task-input"].hidden).toBe(true);
+		expect(page.nodes["send-input"].disabled).toBe(true);
+		expect(page.nodes["composer-help"].textContent).toBe("");
 		page.transport.disconnect();
 		expect(page.nodes["task-input"].hidden).toBe(false);
 		expect(page.nodes["composer-help"].textContent).toBe("");
+	});
+
+	it.each([
+		["running", "Running", ""],
+		["needs_input", "Waiting for input", ""],
+		["unconfirmed", "Not confirmed running", ""],
+		["response_pending", "Response sent", ""],
+		["approval_required", "Waiting for approval", "Review the pending approval request."],
+		["interaction_unknown", "Response outcome unknown", "Response outcome unknown. Verify delivery before retrying."],
+	])("keeps the composer visible but disabled for %s without canInput", async (indicator, state, help) => {
+		const blocked = { ...running, indicator, canInput: false };
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([blocked]))
+			.mockResolvedValueOnce(conversation([]));
+		const page = relayPage(request);
+		await ready(page);
+		open(page);
+		expect(page.nodes["task-input"].hidden).toBe(false);
+		expect(page.nodes["task-input-text"].hidden).toBe(false);
+		expect(page.nodes["task-input-text"].disabled).toBe(true);
+		expect(page.nodes["send-input"].hidden).toBe(false);
+		expect(page.nodes["send-input"].disabled).toBe(true);
+		expect(page.nodes["task-detail-state"].textContent).toBe(state);
+		expect(page.nodes["composer-help"].textContent).toBe(help);
+		page.nodes["task-input-text"].value = "Do not send";
+		await page.nodes["task-input"].onsubmit?.({ preventDefault() {} });
+		expect(request.mock.calls.some(([, payload]) => payload?.kind === "input")).toBe(false);
+	});
+
+	it("enables the waiting chat composer only when canInput returns and sends once on submit", async () => {
+		const blocked = { ...running, indicator: "needs_input", canInput: false };
+		const readyToReply = { ...blocked, canInput: true };
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([blocked]))
+			.mockResolvedValueOnce(conversation([]))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([readyToReply], 2))
+			.mockImplementationOnce((_path, payload) => receipt(payload))
+			.mockResolvedValueOnce(snapshot([readyToReply], 3));
+		const page = relayPage(request);
+		await ready(page);
+		open(page);
+		const input = page.nodes["task-input-text"];
+		const send = page.nodes["send-input"];
+		expect(input.disabled).toBe(true);
+		await page.runTimer(30000);
+		await vi.waitFor(() => expect(input.disabled).toBe(false));
+		expect(page.nodes["task-input"].hidden).toBe(false);
+		expect(send.disabled).toBe(true);
+		input.value = "A reply";
+		input.oninput?.();
+		expect(send.disabled).toBe(false);
+		expect(request.mock.calls.some(([, payload]) => payload?.kind === "input")).toBe(false);
+		await page.nodes["task-input"].onsubmit?.({ preventDefault() {} });
+		const sends = request.mock.calls.filter(([, payload]) => payload?.kind === "input");
+		expect(sends).toHaveLength(1);
+		expect(sends[0][1]).toMatchObject({ text: "A reply", sessionInstanceId: "session-1", launchId: "launch-1" });
+		expect(input.value).toBe("");
+		expect(send.disabled).toBe(true);
+	});
+
+	it("keeps a draft visible through an approval wait and allows Send only after permission returns", async () => {
 		const approval = { ...running, indicator: "approval_required", canInput: false };
-		const blockedRequest = vi.fn(async (_path: string, payload: { kind: string }) => {
-			if (payload.kind === "projects") return reply({ kind: "projects", projects: [project] });
-			if (payload.kind === "snapshot") return snapshot([approval]);
-			if (payload.kind === "conversation") return conversation([]);
-			return reply({ ok: true });
-		});
-		const blockedPage = relayPage(blockedRequest);
-		await ready(blockedPage);
-		open(blockedPage);
-		expect(blockedPage.nodes["task-input"].hidden).toBe(false);
-		expect(blockedPage.nodes["task-input-text"].disabled).toBe(true);
-		expect(blockedPage.nodes["task-detail-state"].textContent).toBe("Waiting for approval");
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([running]))
+			.mockResolvedValueOnce(conversation([]))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([approval], 2))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([running], 3));
+		const page = relayPage(request);
+		await ready(page);
+		open(page);
+		page.nodes["task-input-text"].value = "Unsent draft";
+		page.nodes["task-input-text"].oninput?.();
+		expect(page.nodes["send-input"].disabled).toBe(false);
+		await page.runTimer(30000);
+		await vi.waitFor(() => expect(page.nodes["task-input-text"].disabled).toBe(true));
+		expect(page.nodes["task-input"].hidden).toBe(false);
+		expect(page.nodes["send-input"].disabled).toBe(true);
+		await page.nodes["task-input"].onsubmit?.({ preventDefault() {} });
+		expect(request.mock.calls.some(([, payload]) => payload?.kind === "input")).toBe(false);
+		await page.runTimer(30000);
+		await vi.waitFor(() => expect(page.nodes["send-input"].disabled).toBe(false));
+		expect(page.nodes["task-input-text"].value).toBe("Unsent draft");
+		expect(page.nodes["composer-help"].textContent).toBe("");
 	});
 
 	it("keeps Stop compact, confirms in-app, and rejects a replaced session before sending", async () => {
@@ -2337,7 +2645,7 @@ describe("mobile companion phone UI", () => {
 		expect(request.mock.calls.filter(([, candidate]) => candidate?.kind === "restore")).toHaveLength(1);
 	});
 
-	it("presents interrupted disabled input as one actionable message without guessing its cause", async () => {
+	it("keeps interrupted status, history fallback and Stop without redundant reply guidance", async () => {
 		const interrupted = { ...running, indicator: "interrupted", canInput: false };
 		const request = vi
 			.fn()
@@ -2354,8 +2662,10 @@ describe("mobile companion phone UI", () => {
 		await ready(page);
 		open(page);
 		await vi.waitFor(() => expect(page.nodes["thread-note"].textContent).toBe("History unavailable"));
-		expect(page.nodes["composer-help"].textContent).toBe("Open this task on desktop to reply.");
-		expect(page.nodes["task-input"].hidden).toBe(true);
+		expect(page.nodes["composer-help"].textContent).toBe("");
+		expect(page.nodes["task-input"].hidden).toBe(false);
+		expect(page.nodes["task-input-text"].disabled).toBe(true);
+		expect(page.nodes["send-input"].disabled).toBe(true);
 		expect(page.nodes["task-detail-state"].textContent).toContain("Interrupted");
 		expect(page.nodes["conversation-messages"].textContent).toContain("Task prompt");
 		expect(page.nodes["stop-task"].hidden).toBe(false);

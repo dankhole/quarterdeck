@@ -69,6 +69,7 @@ export function TaskPromptComposer({
 	const editorId = useId();
 	const controlId = id ?? (floatingLabel ? editorId : undefined);
 	const hasToolbar = Boolean(toolbarContent);
+	const inlineField = !hasToolbar && Boolean(floatingLabel);
 	const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 	const fileInputRef = useRef<HTMLInputElement | null>(null);
 	const fieldName = id ?? "task-prompt";
@@ -87,7 +88,9 @@ export function TaskPromptComposer({
 			return;
 		}
 		textarea.style.height = "auto";
-		textarea.style.height = `${Math.min(textarea.scrollHeight, TEXTAREA_MAX_HEIGHT)}px`;
+		// scrollHeight excludes the fixed caption band and the rest of the border box.
+		const frame = textarea.offsetHeight - textarea.clientHeight;
+		textarea.style.height = `${Math.min(textarea.scrollHeight + frame, TEXTAREA_MAX_HEIGHT)}px`;
 	}, [fillHeight]);
 
 	useEffect(() => {
@@ -364,12 +367,12 @@ export function TaskPromptComposer({
 		<div
 			className={cn(
 				fillHeight && "flex flex-1 flex-col",
-				floatingLabel && "kb-floating-field relative",
-				floatingLabel && !hasToolbar && "kb-inline-prompt",
+				floatingLabel && "kb-floating-field",
 				hasToolbar &&
 					"kb-prompt-composer rounded-lg border border-border-bright bg-composer focus-within:border-border-focus focus-within:ring-[3px] focus-within:ring-border-focus/18",
 			)}
 		>
+			{floatingLabel && controlId && <FloatingLabel htmlFor={controlId}>{floatingLabel}</FloatingLabel>}
 			<div
 				className={cn(
 					"relative",
@@ -413,15 +416,16 @@ export function TaskPromptComposer({
 						aria-describedby={hasToolbar ? toolbarId : undefined}
 						disabled={disabled}
 						className={cn(
-							"w-full resize-none overflow-y-auto rounded-md p-3 text-sm text-text-primary placeholder:text-text-secondary focus:outline-none",
+							"w-full resize-none overflow-y-auto p-3 text-sm text-text-primary placeholder:text-text-secondary",
 							fillHeight ? "min-h-0 flex-1" : "min-h-[125px] max-h-[200px]",
+							inlineField ? "kb-floating-control" : "rounded-md focus:outline-none",
 							hasToolbar && "kb-meta-placeholder px-3.5 leading-[1.55]",
-							!hasToolbar && "border bg-surface-3 focus:border-border-focus",
-							!hasToolbar && (isDragOver ? "border-accent border-dashed" : "border-border-bright"),
+							!hasToolbar && !inlineField && "border bg-surface-3 focus:border-border-focus",
+							!hasToolbar && !inlineField && !isDragOver && "border-border-bright",
+							!hasToolbar && isDragOver && "border-accent border-dashed",
 						)}
 					/>
 				</InlineCompletionPicker>
-				{floatingLabel && controlId ? <FloatingLabel htmlFor={controlId}>{floatingLabel}</FloatingLabel> : null}
 				{isDragOver ? (
 					<div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-md bg-accent/5">
 						<div className="flex items-center gap-1.5 text-[12px] text-accent font-ui">

@@ -51,6 +51,10 @@
 	color: var(--color-text-emphasis);
 }
 
+.kb-markdown-rendered strong {
+	font-weight: var(--qd-weight-strong);
+}
+
 .kb-markdown-rendered a :is(strong, mark) {
 	color: inherit;
 }

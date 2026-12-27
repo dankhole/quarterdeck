@@ -90,10 +90,25 @@ function StashEntryRow({
 	onDrop: () => void;
 	onShowDiff: () => void;
 }): React.ReactElement {
+	const [menuOpen, setMenuOpen] = useState(false);
 	return (
-		<ContextMenu.Root>
+		<ContextMenu.Root onOpenChange={setMenuOpen}>
 			<ContextMenu.Trigger asChild>
-				<div className="flex items-center gap-1.5 px-2 py-1.5 hover:bg-surface-3 rounded-sm min-w-0 cursor-default group">
+				<button
+					type="button"
+					aria-haspopup="menu"
+					aria-expanded={menuOpen}
+					aria-label={`Actions for stash #${entry.index}: ${entry.message}`}
+					className="flex w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-sm px-2 py-1.5 text-left hover:bg-surface-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-focus"
+					onClick={(event) => {
+						// Route native button activation (including Enter and Space) through the same Radix menu.
+						const row = event.currentTarget;
+						const { left, bottom } = row.getBoundingClientRect();
+						row.dispatchEvent(
+							new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: left, clientY: bottom }),
+						);
+					}}
+				>
 					{/* Index badge */}
 					<span className="shrink-0 text-[11px] font-mono font-medium text-readable-gray bg-surface-2 rounded px-1 py-0.5">
 						#{entry.index}
@@ -115,7 +130,7 @@ function StashEntryRow({
 
 					{/* Relative date */}
 					<span className="shrink-0 text-[11px] text-readable-gray">{formatRelativeTime(entry.date)}</span>
-				</div>
+				</button>
 			</ContextMenu.Trigger>
 			<ContextMenu.Portal>
 				<ContextMenu.Content className="z-50 min-w-[160px] rounded-md border border-border-bright bg-surface-1 p-1 shadow-lg">
@@ -208,12 +223,16 @@ export function StashListSection({ taskId, projectId, stashCount }: StashListSec
 
 	return (
 		<>
-			<Collapsible.Root open={isExpanded} onOpenChange={setExpanded}>
+			<Collapsible.Root
+				open={isExpanded}
+				onOpenChange={setExpanded}
+				className="flex max-h-[30%] min-h-10 flex-col data-[state=open]:min-h-20"
+			>
 				{/* Section header */}
 				<Collapsible.Trigger asChild>
 					<button
 						type="button"
-						className="flex h-10 w-full cursor-pointer items-center gap-2 border-t border-border bg-transparent px-3 text-left hover:bg-surface-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-focus"
+						className="flex h-10 w-full shrink-0 cursor-pointer items-center gap-2 border-t border-border bg-transparent px-3 text-left hover:bg-surface-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-focus"
 					>
 						<ChevronRight
 							size={14}
@@ -222,14 +241,14 @@ export function StashListSection({ taskId, projectId, stashCount }: StashListSec
 								isExpanded && "rotate-90",
 							)}
 						/>
-						<span className="text-[12.5px] font-ui text-text-primary">Stashes</span>
+						<span className="text-[12.5px] font-semibold text-text-secondary">Stashes</span>
 						{stashCount > 0 ? (
 							<span className="font-mono text-[11.5px] text-readable-gray">{stashCount}</span>
 						) : null}
 					</button>
 				</Collapsible.Trigger>
 
-				<Collapsible.Content>
+				<Collapsible.Content className="overflow-y-auto">
 					<div className="pb-2">
 						{isLoading ? (
 							<div className="flex items-center justify-center py-4">

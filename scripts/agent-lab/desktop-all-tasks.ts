@@ -194,7 +194,7 @@ async function timeActivityOpen(page: Page, card: Locator, projectId: string, ta
 }
 
 // A computed family list or document.fonts.load() cannot identify which face painted the glyphs.
-async function assertWindowsGlyphs(page: Page, samples: Record<string, "Light" | "Semilight">) {
+async function assertWindowsGlyphs(page: Page, samples: Record<string, "Semibold" | "Semilight" | "Regular">) {
 	if (process.platform !== "win32") return;
 	await page.evaluate("document.fonts.ready.then(() => true)");
 	const cdp = await page.context().newCDPSession(page);
@@ -216,7 +216,11 @@ async function assertWindowsGlyphs(page: Page, samples: Record<string, "Light" |
 				sample = editor.nodeId;
 			}
 			const { fonts } = await cdp.send("CSS.getPlatformFontsForNode", { nodeId: sample });
-			assert.equal(fonts[0]?.postScriptName, `SegoeUI-${face}`, `Unexpected rendered face for ${selector}`);
+			assert.equal(
+				fonts[0]?.postScriptName,
+				face === "Regular" ? "SegoeUI" : `SegoeUI-${face}`,
+				`Unexpected rendered face for ${selector}`,
+			);
 		}
 	} finally {
 		await cdp.detach();
@@ -255,8 +259,16 @@ async function exerciseAllTasks(page: Page, driver: DesktopLabDriver, primaryId:
 	await row.locator('[data-attention="needs_input"]').waitFor();
 	const boardRow = activityBoard.locator(rowSelector);
 	await boardRow.locator('[data-attention="needs_input"]').waitFor();
-	const boardCard = boardRow.getByRole("button", { name: new RegExp(TASK_TITLE) });
+	const boardCard = boardRow.getByRole("link", { name: new RegExp(TASK_TITLE) });
 	await boardCard.waitFor();
+	const boardProject = boardCard.locator("[data-board-card-footer] .kb-project-identity");
+	await boardProject.waitFor();
+	assert.equal(await boardCard.locator(".kb-project-identity").count(), 1);
+	assert.match(
+		await boardCard.locator("[data-board-response-preview]").innerText(),
+		/Check the cross-project work queue/,
+	);
+	assert.equal(await row.locator("[data-board-response-preview]").count(), 0);
 	assert.equal(selectedProjectId(new URL(page.url())), primaryId);
 
 	const title = card.locator(".kb-task-card-title");
@@ -282,20 +294,21 @@ async function exerciseAllTasks(page: Page, driver: DesktopLabDriver, primaryId:
 	});
 	assert.deepEqual(titleFont.slice(1), ["15px", "350"]);
 	await assertWindowsGlyphs(page, {
-		".kb-task-card-title": "Semilight",
-		'[aria-label="Activity board"] .kb-card-shared': "Semilight",
+		"[data-sidebar-card-style] .kb-task-card-title": "Semilight",
+		'[aria-label="Activity board"] .kb-task-card-title': "Semilight",
+		'[aria-label="Activity board"] .kb-card-shared': "Regular",
 	});
-	assert.equal((await boardRow.locator("[data-sidebar-card-style]").boundingBox())?.height, 87);
-	const metadataFonts = await boardRow
-		.locator(".kb-compact-task-trigger > .kb-meta-text :is(.kb-card-meta, .kb-card-shared):visible")
-		.evaluateAll((nodes) =>
-			nodes.map((node) => {
-				const style = node.ownerDocument.defaultView?.getComputedStyle(node);
-				return [style?.fontFamily, style?.fontSize, style?.fontWeight, style?.color];
-			}),
-		);
+	assert.equal((await row.locator("[data-sidebar-card-style]").boundingBox())?.height, 78);
+	// The initial window can be narrow enough to hide the branch. Check visible fit at the ideal width below.
+	const metadata = row.locator("[data-card-details] :is(.kb-card-meta, .kb-card-shared)");
+	const metadataFonts = await metadata.evaluateAll((nodes) =>
+		nodes.map((node) => {
+			const style = node.ownerDocument.defaultView?.getComputedStyle(node);
+			return [style?.fontFamily, style?.fontSize, style?.fontWeight, style?.color];
+		}),
+	);
 	assert.equal(metadataFonts.length, 3);
-	for (const font of metadataFonts) assert.deepEqual(font, [titleFont[0], "12px", "350", metadataFonts[0]?.[3]]);
+	for (const font of metadataFonts) assert.deepEqual(font, [titleFont[0], "12px", "400", metadataFonts[0]?.[3]]);
 	const restingTitle = await title.boundingBox();
 	assert(restingTitle, "Activity card title must be visible before hover.");
 	await title.hover();
@@ -318,7 +331,7 @@ async function exerciseAllTasks(page: Page, driver: DesktopLabDriver, primaryId:
 					{ timeout: 5_000 },
 				);
 				const { width, height } = await readDesktopCssViewport(page);
-				assert.equal((await rail.boundingBox())?.width, 48);
+				assert.equal((await rail.boundingBox())?.width, 52);
 				assert.deepEqual(
 					await rail
 						.locator('button > span[aria-hidden="true"]')
@@ -332,6 +345,7 @@ async function exerciseAllTasks(page: Page, driver: DesktopLabDriver, primaryId:
 				await page.mouse.move(width - 48, height - 48);
 				await captureProductPage(page, driver, join(artifactDir, `activity-board-${width}.png`));
 				if (preset === "ideal") {
+					await row.locator(".kb-card-branch:visible").waitFor();
 					await title.hover();
 					const tray = await row.locator(".kb-compact-task-tray").elementHandle();
 					await page.waitForFunction(
@@ -523,13 +537,28 @@ async function exerciseAcceptedStart(
 	await selectDesktopFakeHarness(dialog, "codex");
 	if (!background) {
 		await prompt.blur();
-		const instructions = await dialog
-			.locator(".kb-floating-label")
-			.filter({ hasText: /^Instructions$/ })
-			.elementHandle();
+		assert.equal(await dialog.locator(".kb-dialog-title svg").count(), 1);
+		assert.equal(
+			await dialog
+				.locator(".kb-dialog-title")
+				.evaluate((node) => node.ownerDocument.defaultView?.getComputedStyle(node).fontSize),
+			"15px",
+		);
+		const instructions = dialog.locator(".kb-prompt-composer > .kb-floating-label");
+		assert.equal(await instructions.textContent(), "Instructions");
 		await page.waitForFunction(
-			(node) => node.ownerDocument.defaultView?.getComputedStyle(node).top === "0px",
-			instructions,
+			(node) => {
+				const editor = node.parentElement?.querySelector("textarea");
+				if (!editor) return false;
+				const caption = node.getBoundingClientRect();
+				const box = editor.getBoundingClientRect();
+				// The first visible line cannot scroll into the caption straddling the top edge.
+				return (
+					Math.abs(caption.top + caption.height / 2 - box.top) < 1 &&
+					caption.bottom + 1.5 <= box.top + editor.clientTop
+				);
+			},
+			await instructions.elementHandle(),
 		);
 		const button = dialog.getByRole("button", { name: "Start task", exact: true });
 		assert.deepEqual(
@@ -537,14 +566,14 @@ async function exerciseAcceptedStart(
 				const style = node.ownerDocument.defaultView?.getComputedStyle(node);
 				return [style?.height, style?.fontSize, style?.fontWeight];
 			}),
-			["34px", "14px", "350"],
+			["32px", "13px", "500"],
 		);
 		await assertWindowsGlyphs(page, {
-			".kb-dialog-title": "Light",
-			".kb-prompt-composer textarea": "Light",
-			'.kb-task-options [aria-label="Starting model"] .truncate': "Light",
-			".kb-task-options .kb-floating-picker > .kb-floating-label": "Semilight",
-			".kb-dialog-footer button[data-action-variant=primary]": "Semilight",
+			".kb-dialog-title": "Regular",
+			".kb-prompt-composer textarea": "Regular",
+			'.kb-task-options [aria-label="Starting model"] .truncate': "Semibold",
+			".kb-task-options .kb-floating-picker > .kb-floating-label": "Regular",
+			".kb-dialog-footer button[data-action-variant=primary]": "Semibold",
 		});
 		const pickers = await dialog.locator(".kb-floating-picker:visible").evaluateAll((fields) =>
 			fields.map((field) => {
@@ -554,28 +583,35 @@ async function exerciseAcceptedStart(
 				const text = label?.getBoundingClientRect();
 				const view = field.ownerDocument.defaultView;
 				const frame = trigger && view?.getComputedStyle(trigger);
-				const notch = label && view?.getComputedStyle(label);
-				const dialog = field.closest('[role="dialog"]');
-				const surface = dialog && view?.getComputedStyle(dialog).backgroundColor;
+				const caption = label && view?.getComputedStyle(label);
+				const value = trigger?.querySelector(".truncate")?.getBoundingClientRect();
 				return {
 					name: label?.textContent,
-					raised: !!text && !!control && Math.abs(text.top + text.height / 2 - control.top) < 1,
-					height: control?.height,
+					edgeLabel:
+						!!text &&
+						!!control &&
+						!!value &&
+						Math.abs(text.top + text.height / 2 - control.top) < 1 &&
+						text.top >= field.getBoundingClientRect().top - 0.5 &&
+						text.bottom + 1.5 <= value.top &&
+						value.bottom <= control.bottom - 5,
+					// Measure layout, not the dialog's opening scale transform.
+					height: frame?.height,
 					fits: !!label && label.scrollWidth <= label.clientWidth,
-					outlined: frame?.opacity === "1" && frame.borderTopWidth === "1px" && frame.borderTopColor !== surface,
-					notched:
-						notch?.backgroundImage === "none" &&
-						notch.backgroundColor === surface &&
-						frame?.backgroundColor === surface &&
-						Number.parseFloat(notch.paddingInlineStart) >= 4 &&
-						Number.parseFloat(notch.paddingInlineEnd) >= 4,
+					clearNotch:
+						!!frame &&
+						frame.outlineStyle === "solid" &&
+						!!caption &&
+						caption.backgroundImage === "none" &&
+						caption.backgroundColor !== "rgba(0, 0, 0, 0)" &&
+						caption.backgroundColor === frame.backgroundColor,
 				};
 			}),
 		);
 		for (const name of ["Project", "Harness", "Starting model", "Reasoning level", "Base ref"]) {
 			assert.deepEqual(
 				pickers.find((picker) => picker.name === name),
-				{ name, raised: true, height: 46, fits: true, outlined: true, notched: true },
+				{ name, edgeLabel: true, height: "40px", fits: true, clearNotch: true },
 			);
 		}
 		const footer = dialog.locator(".kb-dialog-footer");
@@ -606,7 +642,11 @@ async function exerciseAcceptedStart(
 		await branch.waitFor();
 		await assertSingleRow();
 		const branchRect = await branch.boundingBox();
-		const baseRect = await dialog.locator(".kb-floating-picker").filter({ hasText: "Base ref" }).boundingBox();
+		const baseRect = await dialog
+			.locator(".kb-floating-picker")
+			.filter({ hasText: "Base ref" })
+			.locator("button[aria-haspopup]")
+			.boundingBox();
 		assert(
 			branchRect &&
 				baseRect &&

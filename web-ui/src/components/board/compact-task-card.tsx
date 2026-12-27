@@ -188,7 +188,7 @@ export function CompactTaskCard({
 			<span className="kb-compact-task-title-row flex min-w-0 items-center gap-1.5" data-board-card-header>
 				<span
 					className={cn(
-						"kb-task-card-title min-w-0 flex-1 text-[length:var(--qd-card-title-size)] leading-[18px] font-ui text-text-primary",
+						"kb-task-card-title min-w-0 flex-1 text-[length:var(--qd-card-title-size)] leading-[18px] font-[number:var(--qd-weight-card-title)] text-text-primary",
 						twoLineTitles ? "line-clamp-2 wrap-anywhere" : "truncate",
 					)}
 					title={title}

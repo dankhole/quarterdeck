@@ -1,6 +1,5 @@
 import { type ReactElement, useId, useState, useSyncExternalStore } from "react";
-import { FloatingSelect } from "@/components/ui/floating-field";
-import { SettingsSwitch } from "@/components/ui/settings-controls";
+import { SettingsSelect, SettingsSwitch } from "@/components/ui/settings-controls";
 import { getAppTheme, setAppTheme, subscribeAppTheme } from "@/theme/app-theme";
 import {
 	normalizeSidebarCardStyle,
@@ -50,30 +49,23 @@ function CardStyleRow<Style extends string>({
 	normalize: (value: unknown) => Style;
 	onSelect: (style: Style) => void;
 }): ReactElement {
-	const helpId = `${id}-help`;
 	return (
-		<div className="settings-control-row flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border py-3">
-			<div className="min-w-0 flex-1 basis-40">
-				<p id={helpId} className="m-0 text-xs leading-[18px] text-text-secondary">
-					{classic ? "Classic style uses its own card layout. Turn off Classic style to use this setting." : help}
-				</p>
-			</div>
-			<FloatingSelect
-				label={label}
-				wrapperClassName="min-w-0 w-60 max-w-full"
-				id={id}
-				aria-describedby={helpId}
-				value={value}
-				disabled={classic}
-				onChange={(event) => onSelect(normalize(event.currentTarget.value))}
-			>
-				{styles.map((style) => (
-					<option key={style} value={style}>
-						{labels[style]}
-					</option>
-				))}
-			</FloatingSelect>
-		</div>
+		<SettingsSelect
+			id={id}
+			label={label}
+			description={
+				classic ? "Classic style uses its own card layout. Turn off Classic style to use this setting." : help
+			}
+			value={value}
+			disabled={classic}
+			onChange={(event) => onSelect(normalize(event.currentTarget.value))}
+		>
+			{styles.map((style) => (
+				<option key={style} value={style}>
+					{labels[style]}
+				</option>
+			))}
+		</SettingsSelect>
 	);
 }
 
@@ -141,7 +133,7 @@ const TOOLBAR_AND_TAB_OPTIONS = [
 	{
 		id: "showNavigationLabels",
 		label: "Show navigation labels",
-		description: "Show names below the icons in the left rail. Panels and Views stay visible when off.",
+		description: "Show names below the icons in the left rail. When off, the rail shows only icons.",
 	},
 	{
 		id: "showDiagnosticsButton",
@@ -175,7 +167,6 @@ export function AppearanceSection(): ReactElement {
 	const taskCardStyleId = `${id}-task-card-style`;
 	const sidebarCardStyleId = `${id}-sidebar-card-style`;
 	const placementId = `${id}-project-activity-placement`;
-	const placementHelpId = `${placementId}-help`;
 	const renderSwitches = (options: typeof CARD_LIST_OPTIONS | typeof TOOLBAR_AND_TAB_OPTIONS) =>
 		options.map(({ id: option, label, description }) => {
 			const classicOverride = classicStyle && (option === "twoLineTitles" || option === "showNavigationLabels");
@@ -248,7 +239,7 @@ export function AppearanceSection(): ReactElement {
 										aria-describedby={descriptionId}
 										className="grid size-3.5 shrink-0 appearance-none place-items-center rounded-full border-[1.5px] border-border-bright checked:border-accent checked:after:size-1.5 checked:after:rounded-full checked:after:bg-accent checked:after:content-[''] focus-visible:outline-none!"
 									/>
-									<span id={labelId} className="min-w-0 text-[13px] font-ui text-text-primary">
+									<span id={labelId} className="min-w-0 text-sm font-emphasis text-text-primary">
 										{label}
 									</span>
 								</span>
@@ -325,30 +316,24 @@ export function AppearanceSection(): ReactElement {
 					onSelect={(style) => setDisplaySaveFailed(!setCardListDisplay("sidebarCardStyle", style))}
 				/>
 				{renderSwitches(CARD_LIST_OPTIONS)}
-				<div className="settings-control-row flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border py-3">
-					<div className="min-w-0 flex-1 basis-40">
-						<p id={placementHelpId} className="m-0 text-xs leading-[18px] text-text-secondary">
-							{classicStyle
-								? "Classic style always puts badges below the name."
-								: "Move activity counts below to give project names more room."}
-						</p>
-					</div>
-					<FloatingSelect
-						label="Project activity placement"
-						wrapperClassName="min-w-0 w-60 max-w-full"
-						id={placementId}
-						aria-describedby={placementHelpId}
-						value={classicStyle ? "below" : cardListDisplay.projectActivityPlacement}
-						disabled={classicStyle}
-						onChange={(event) => {
-							const placement = event.currentTarget.value === "below" ? "below" : "beside";
-							setDisplaySaveFailed(!setCardListDisplay("projectActivityPlacement", placement));
-						}}
-					>
-						<option value="beside">Beside the name</option>
-						<option value="below">Below the name</option>
-					</FloatingSelect>
-				</div>
+				<SettingsSelect
+					label="Project activity placement"
+					id={placementId}
+					description={
+						classicStyle
+							? "Classic style always puts badges below the name."
+							: "Move activity counts below to give project names more room."
+					}
+					value={classicStyle ? "below" : cardListDisplay.projectActivityPlacement}
+					disabled={classicStyle}
+					onChange={(event) => {
+						const placement = event.currentTarget.value === "below" ? "below" : "beside";
+						setDisplaySaveFailed(!setCardListDisplay("projectActivityPlacement", placement));
+					}}
+				>
+					<option value="beside">Beside the name</option>
+					<option value="below">Below the name</option>
+				</SettingsSelect>
 			</fieldset>
 			<fieldset
 				className="mt-6 min-w-0 border-0 p-0"

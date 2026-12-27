@@ -134,7 +134,11 @@ describe("BoardCard", () => {
 			const footer = container.querySelector("[data-board-card-footer]");
 			const start = container.querySelector<HTMLButtonElement>('[aria-label="Start task"]');
 			const preview = container.querySelector("[data-board-response-preview]");
-			expect(header?.querySelector("p")?.classList.contains("truncate")).toBe(classic);
+			const title = header?.querySelector(".kb-task-card-title");
+			expect(title?.classList.contains("truncate")).toBe(classic);
+			expect(title?.classList.contains("font-ui")).toBe(classic);
+			expect(title?.classList.contains("font-[number:var(--qd-weight-card-title)]")).toBe(!classic);
+			expect(container.querySelector(".kb-project-identity")).toBeNull();
 			expect(header?.contains(start)).toBe(classic);
 			expect(footer?.contains(start)).toBe(false);
 			if (!classic) expect(container.querySelector("[data-board-card-tray]")).toBeNull();
@@ -325,13 +329,13 @@ describe("BoardCard", () => {
 	});
 
 	it.each(["standard", "wash", "cast", "dock"] as const)(
-		"keeps Activity and linked Tasks cards at 87px through focus and actions (%s)",
+		"keeps Activity and linked Tasks cards at 78px through focus and actions (%s)",
 		async (finish) => {
 			const style = document.createElement("style");
 			const moduleUrl = import.meta.url;
 			const theme = readFileSync(new URL("../../styles/theme.css", moduleUrl), "utf8");
 			const height = theme.match(/--qd-card-height:\s*([^;]+);/)?.[1];
-			expect(height).toBe("87px");
+			expect(height).toBe("78px");
 			// jsdom leaves custom properties unresolved for logical dimensions.
 			style.textContent = readFileSync(new URL("../../styles/board.css", moduleUrl), "utf8").replaceAll(
 				"var(--qd-card-height)",
@@ -357,6 +361,8 @@ describe("BoardCard", () => {
 							/>
 							<BoardCard
 								card={createCard({
+									title: "Review API changes and integration results across linked projects",
+									baseRef: "feature/long-running-integration-tests",
 									pullRequestLink: {
 										linkId: "pr",
 										url: "https://github.com/org/repo/pull/482",
@@ -389,10 +395,13 @@ describe("BoardCard", () => {
 				const links = tasks.querySelector<HTMLElement>(".kb-compact-task-links")!;
 				const frame = () =>
 					[activity, tasks].map((element) => getComputedStyle(element).getPropertyValue("block-size"));
-				expect(frame()).toEqual(["87px", "87px"]);
+				expect(frame()).toEqual([height, height]);
 				expect(getComputedStyle(links).flexBasis).toBe("20px");
 				expect(taskBody.hasAttribute("data-task-card-links-follow")).toBe(true);
-				expect(taskBody.querySelector(".kb-compact-task-title-row")?.textContent).toBe("Review API changes");
+				expect(taskBody.querySelector(".kb-task-card-title.line-clamp-2")?.textContent).toBe(
+					"Review API changes and integration results across linked projects",
+				);
+				expect(taskBody.hasAttribute("data-task-card-meta")).toBe(true);
 				expect(links.querySelector('[aria-label="Open Jira issue PROJ-5"]')).not.toBeNull();
 				expect(links.querySelector('[aria-label="Open pull request #482"]')).not.toBeNull();
 				const open = activity.querySelector<HTMLButtonElement>("button.kb-compact-task-trigger")!;
@@ -400,10 +409,10 @@ describe("BoardCard", () => {
 				expect(document.activeElement).toBe(open);
 				expect(activity.querySelector(".kb-meta-text")?.textContent).toContain("International Integrations");
 				expect(getComputedStyle(activity.querySelector(".kb-card-status-on-focus")!).position).toBe("absolute");
-				expect(frame()).toEqual(["87px", "87px"]);
+				expect(frame()).toEqual([height, height]);
 				await act(async () => tasks.querySelector<HTMLButtonElement>('[aria-label="Move task to trash"]')?.focus());
 				expect(links.querySelector('[aria-label="Open Jira issue PROJ-5"]')).not.toBeNull();
-				expect(frame()).toEqual(["87px", "87px"]);
+				expect(frame()).toEqual([height, height]);
 			} finally {
 				style.remove();
 			}
@@ -506,8 +515,6 @@ describe("BoardCard", () => {
 		expect(footer.closest(".kb-board-card-shell-rich")?.classList.contains("min-h-40")).toBe(true);
 		const titleText = title.querySelector("p");
 		expect(titleText?.classList.contains("text-[length:var(--qd-card-title-size)]")).toBe(true);
-		expect(titleText?.classList.contains("font-ui")).toBe(true);
-		expect(titleText?.classList.contains("font-bold")).toBe(false);
 		expect(titleText?.classList.contains("text-text-primary")).toBe(true);
 		expect(titleText?.classList.contains("line-clamp-2")).toBe(true);
 		const style = document.createElement("style");

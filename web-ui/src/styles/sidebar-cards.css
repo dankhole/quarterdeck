@@ -13,9 +13,9 @@
 
 .kb-task-sidebar-empty {
 	padding: 6px 10px 10px 28px;
-	font-size: var(--qd-card-detail-size);
+	font-size: 12.5px;
 	font-weight: var(--qd-weight-ui);
-	color: var(--color-readable-gray);
+	color: var(--color-text-secondary);
 }
 
 /* Tasks and Activity: clip only the painted face, never a focus ring or menu. */
@@ -67,7 +67,8 @@
 		gap: var(--qd-card-gap);
 		& :is(.kb-card-meta, .text-card-icon) { color: inherit; }
 		& .kb-project-identity { flex: 0 1 auto; }
-		& .kb-project-identity ~ .kb-card-branch { flex: 1 1 0; min-inline-size: 4em; justify-content: flex-end; }
+		/* Give the project its intrinsic width first; only the branch takes the remainder. */
+		& .kb-project-identity ~ .kb-card-branch { flex: 1 1 0; justify-content: flex-end; overflow: hidden; }
 	}
 
 	& .kb-compact-task-signals {
@@ -150,7 +151,19 @@
 		& .kb-task-pin-action { opacity: 1; pointer-events: inherit; }
 	}
 
-	& [data-task-card-links-follow] .kb-compact-task-tray { block-size: 24px; border-radius: 0; }
+	/* Inside the 76px frame, links take 20px and actions need 24px. Keep
+	   both title lines inside the remaining 32px, even before hover. */
+	& [data-task-card-links-follow] .kb-compact-task-tray {
+		block-size: 24px;
+		border-block-start: 0;
+		border-radius: 0;
+		--tray-fade-start: 0px;
+	}
+	& [data-task-card-links-follow][data-task-card-meta] .kb-compact-task-trigger { padding-block-end: 4px; }
+	/* Without metadata the title would otherwise center behind the actions. */
+	&[data-sidebar-card-actions] .kb-compact-task-trigger:not(:has([data-card-details])) {
+		padding-block-end: 24px;
+	}
 	& [data-task-card-links-follow] .kb-task-card-title.line-clamp-2 { line-height: var(--qd-card-title-size); }
 	& .kb-compact-task-links { position: relative; z-index: 2; padding-inline-end: 0; }
 

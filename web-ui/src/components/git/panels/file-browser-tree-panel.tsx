@@ -414,8 +414,8 @@ export function FileBrowserTreePanel({
 							: "File operation"
 					}
 				/>
-				<form onSubmit={(event) => void handleEntryFormSubmit(event)}>
-					<DialogBody className="flex flex-col gap-2">
+				<form className="flex min-h-0 flex-col" onSubmit={(event) => void handleEntryFormSubmit(event)}>
+					<DialogBody>
 						<FloatingInput
 							label="Path"
 							name="workdir-entry-path"
