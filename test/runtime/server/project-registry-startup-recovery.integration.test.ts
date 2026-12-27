@@ -448,7 +448,7 @@ describe("project registry startup recovery integration", () => {
 		expect(ptySessionSpawnMock).not.toHaveBeenCalled();
 	});
 
-	it("keeps previously Running work Interrupted until replacement work is confirmed", async () => {
+	it("reopens the same chat after a replayed Interrupt but waits for new work evidence", async () => {
 		const staleState = createProjectState();
 		staleState.sessions["task-1"] = createTestTaskSessionSummary({
 			taskId: "task-1",
@@ -456,6 +456,7 @@ describe("project registry startup recovery integration", () => {
 			reviewReason: null,
 			agentId: "codex",
 			pid: 98_765,
+			sessionInstanceId: "previous-launch",
 			resumeSessionId: "session-1",
 		});
 		stateMocks.loadProjectState.mockResolvedValue(staleState);
@@ -472,11 +473,29 @@ describe("project registry startup recovery integration", () => {
 			},
 		});
 
+		const hydrated = await registry.ensureTerminalManagerForProject("project-1", "/tmp/project");
+		const replay = hydrated.applyProviderHook("task-1", {
+			taskId: "task-1",
+			projectId: "project-1",
+			event: "to_review",
+			metadata: {
+				source: "codex",
+				hookEventName: "Interrupt",
+				sessionInstanceId: "previous-launch",
+				sessionId: "session-1",
+				turnId: "previous-turn",
+			},
+			delivery: { id: "00000000-0000-4000-8000-000000000900", occurredAt: Date.now() },
+		});
+		expect(replay).toMatchObject({ changed: true, hookMetadataMode: "identity_only" });
+
 		const recovery = registry.resumeInterruptedSessions("project-1", "/tmp/project");
 		await vi.waitFor(() => expect(prepareAgentLaunchMock).toHaveBeenCalledTimes(1));
 		const launchInput = prepareAgentLaunchMock.mock.calls[0]?.[0] as {
 			hookSessionInstanceId: string;
+			resumeSessionId: string;
 		};
+		expect(launchInput.resumeSessionId).toBe("session-1");
 		manager?.recordHookReceived("task-1");
 		manager?.observeTaskSessionLaunchHook("task-1", {
 			sessionInstanceId: launchInput.hookSessionInstanceId,

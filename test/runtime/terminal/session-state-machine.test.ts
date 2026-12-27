@@ -68,6 +68,26 @@ describe("reduceSessionTransition", () => {
 			},
 		);
 
+		it.each(["startup_replay", "exited_replay"] as const)(
+			"preserves an existing chat handoff only on startup, not after exit (%s)",
+			(sessionEvidence) => {
+				const summary = createSummary({
+					agentId: provider,
+					state: "awaiting_review",
+					reviewReason: "interrupted",
+					pid: null,
+					startupRecoveryRequired: true,
+				});
+				const result = reduceSessionTransition(summary, { ...interrupt, sessionEvidence });
+				expect(result.patch).toMatchObject({
+					state: "awaiting_review",
+					reviewReason: "interrupted",
+					pid: null,
+					startupRecoveryRequired: sessionEvidence === "startup_replay",
+				});
+			},
+		);
+
 		it("ends Running without requiring an outstanding interaction", () => {
 			const result = reduceSessionTransition(createSummary({ agentId: provider }), interrupt);
 			expect(result.patch).toMatchObject({

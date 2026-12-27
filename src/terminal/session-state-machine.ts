@@ -675,7 +675,8 @@ function reduceProviderHook(
 				...(replayed
 					? {
 							pid: null,
-							startupRecoveryRequired: false,
+							// Interrupt ends the turn, not the chat. Preserve only an existing startup handoff.
+							startupRecoveryRequired: startupReplay && summary.startupRecoveryRequired === true,
 							warningMessage: removeProcessLostInteractionWarning(summary.warningMessage ?? null),
 						}
 					: {}),

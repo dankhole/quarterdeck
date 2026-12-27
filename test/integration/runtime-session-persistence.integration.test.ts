@@ -12,7 +12,11 @@ import { createTestTaskSessionSummary } from "../utilities/task-session-factory"
 import { createTempDir, withTemporaryHome } from "../utilities/temp-dir";
 
 describe("RuntimeSessionPersistence integration", { concurrent: false }, () => {
-	it("durably acknowledges hook receipts and flushes later session changes without a WebSocket hub", async () => {
+	it.each([
+		{ source: "codex", hookEventName: "Stop", reviewReason: "hook", startupRecoveryRequired: false },
+		{ source: "pi", hookEventName: "Interrupt", reviewReason: "interrupted", startupRecoveryRequired: true },
+	] as const)("persists $source $hookEventName before acknowledgement without a WebSocket hub", async (fixture) => {
+		const { source, hookEventName, reviewReason, startupRecoveryRequired } = fixture;
 		await withTemporaryHome(async () => {
 			const { path: sandboxRoot, cleanup } = createTempDir("quarterdeck-session-persistence-");
 			const previousStateHome = process.env.QUARTERDECK_STATE_HOME;
@@ -30,7 +34,7 @@ describe("RuntimeSessionPersistence integration", { concurrent: false }, () => {
 				manager.hydrateFromRecord({
 					[taskId]: createTestTaskSessionSummary({
 						taskId,
-						agentId: "codex",
+						agentId: source,
 						sessionInstanceId,
 						state: "running",
 						pid: 4321,
@@ -52,7 +56,7 @@ describe("RuntimeSessionPersistence integration", { concurrent: false }, () => {
 							kind: "create_task",
 							columnId: "in_progress",
 							taskId,
-							agentId: "codex",
+							agentId: source,
 							prompt: "Synthetic recovered task",
 							baseRef: "main",
 							createdAt: 100,
@@ -74,31 +78,33 @@ describe("RuntimeSessionPersistence integration", { concurrent: false }, () => {
 					awaitSessionStateDurable: persistence.awaitRuntimeSessionsDurable,
 				});
 				const deliveryId = "00000000-0000-4000-8000-000000000001";
-				const stopHook = {
+				const hook = {
 					taskId,
 					projectId: context.projectId,
 					event: "to_review" as const,
 					metadata: {
-						source: "codex",
-						hookEventName: "Stop",
+						source,
+						hookEventName,
+						sessionId: "saved-chat",
 						sessionInstanceId,
 						turnId: "turn-1",
 					},
 					delivery: { id: deliveryId, occurredAt: 200 },
 				};
-				await expect(api.ingest(stopHook)).resolves.toEqual({ ok: true });
+				await expect(api.ingest(hook)).resolves.toEqual({ ok: true });
 
 				// Read synchronously at acknowledgement: a later debounce cannot make this pass.
 				const acknowledged: unknown = JSON.parse(readFileSync(join(context.statePath, "sessions.json"), "utf8"));
 				expect(acknowledged).toMatchObject({
 					[taskId]: {
 						state: "awaiting_review",
-						reviewReason: "hook",
+						reviewReason,
 						pid: null,
-						startupRecoveryRequired: false,
+						resumeSessionId: "saved-chat",
+						startupRecoveryRequired,
 						recentProviderHookDeliveryIds: [deliveryId],
 						recentProviderHookOrderObservations: [
-							{ deliveryId, hookEventName: "Stop", sessionInstanceId, turnId: "turn-1", occurredAt: 200 },
+							{ deliveryId, hookEventName, sessionInstanceId, turnId: "turn-1", occurredAt: 200 },
 						],
 					},
 				});
@@ -106,7 +112,7 @@ describe("RuntimeSessionPersistence integration", { concurrent: false }, () => {
 				// A retry or replay of the durable delivery is acknowledged without rewriting state.
 				const reconcile = vi.spyOn(boardCommands, "reconcileRuntimeSessions");
 				const sessionsBeforeDuplicate = readFileSync(join(context.statePath, "sessions.json"), "utf8");
-				await expect(api.ingest(stopHook)).resolves.toEqual({ ok: true });
+				await expect(api.ingest(hook)).resolves.toEqual({ ok: true });
 				expect(reconcile).not.toHaveBeenCalled();
 				expect(readFileSync(join(context.statePath, "sessions.json"), "utf8")).toBe(sessionsBeforeDuplicate);
 				reconcile.mockRestore();
@@ -116,6 +122,7 @@ describe("RuntimeSessionPersistence integration", { concurrent: false }, () => {
 				const reloaded = await loadProjectState(projectPath);
 				expect(reloaded.sessions[taskId]).toMatchObject({
 					warningMessage: "Newest shutdown update",
+					startupRecoveryRequired,
 					updatedAt: newest?.updatedAt,
 					recentProviderHookDeliveryIds: [deliveryId],
 				});
