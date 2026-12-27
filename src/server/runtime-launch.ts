@@ -139,6 +139,7 @@ export async function startAdmittedRuntime(options: RuntimeLaunchOptions): Promi
 	// On startup failure the process retains the claim until it exits. An error
 	// is never evidence that partially constructed writers have quiesced.
 	runtime = await startRuntime({
+		admittedProcess: lease.getClaim().process,
 		quarterdeckVersion: options.quarterdeckVersion,
 		capabilities,
 		simulationConfigPath: options.hostSimulationConfigPath,

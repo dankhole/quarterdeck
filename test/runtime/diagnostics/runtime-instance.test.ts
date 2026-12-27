@@ -56,6 +56,22 @@ describe("runtime diagnostic discovery", () => {
 		);
 	});
 
+	it.runIf(process.platform === "win32")("persists the admitted runtime birth on the first write", async () => {
+		const creationIdentity = "windows:638000000000000010";
+		const instance = await RuntimeDiagnosticInstance.create({
+			stateHome,
+			host: "127.0.0.1",
+			port: 3500,
+			quarterdeckVersion: "test",
+			admittedProcess: { pid: process.pid, creationIdentity },
+		});
+		expect(JSON.parse(await readFile(instance.descriptorPath, "utf8"))).toMatchObject({
+			status: "starting",
+			creationIdentity,
+		});
+		expect(instance.getPublicDescriptor()).not.toHaveProperty("creationIdentity");
+	});
+
 	it.runIf(process.platform === "win32")("persists starting without waiting on a bounded birth probe", async () => {
 		let finish!: (result: snapshot.WindowsProcessSnapshotResult) => void;
 		const lookup = new Promise<snapshot.WindowsProcessSnapshotResult>((resolve) => {

@@ -176,6 +176,20 @@ describe("runtime lifetime ownership", () => {
 		expect(lease.isCurrent()).toBe(true);
 	});
 
+	it("requires a changed Windows kernel birth to clear an inaccessible current owner across reboot", async () => {
+		const boot = "windows:11111111-1111-1111-1111-111111111111";
+		vi.mocked(readRuntimeBootIdentity).mockResolvedValue(`${boot}:01dc000000000001`);
+		await acquire();
+		vi.mocked(inspectRuntimeProcess).mockResolvedValue("unknown");
+		for (const evidence of [null, boot, `${boot}:01dc000000000001`]) {
+			vi.mocked(readRuntimeBootIdentity).mockResolvedValue(evidence);
+			expect((await discoverRuntimeOwner(directory))?.processState).toBe("unknown");
+		}
+		vi.mocked(readRuntimeBootIdentity).mockResolvedValue(`${boot}:01dc000000000002`);
+		expect((await discoverRuntimeOwner(directory))?.processState).toBe("dead");
+		await acquire();
+	});
+
 	it("allows independent homes and canonicalizes existing symlink aliases", async () => {
 		const home = join(directory, "actual", "state");
 		await mkdir(join(directory, "actual"));
@@ -276,6 +290,90 @@ describe("runtime lifetime ownership", () => {
 			{ code: "legacy_live_owner" },
 		);
 		vi.mocked(probeRuntimeProcess).mockReturnValue("dead");
+		await acquire();
+	});
+
+	async function failedWindowsRuntime(pid: number, creationIdentity?: string) {
+		const instance = join(directory, "diagnostics", "instances", "old");
+		await mkdir(instance, { recursive: true });
+		const descriptor = {
+			version: 1,
+			processKind: "runtime",
+			runtimeInstanceId: "old",
+			status: "failed",
+			pid,
+			creationIdentity,
+			host: "127.0.0.1",
+			port: 3500,
+			quarterdeckVersion: "test",
+			nodeMajorVersion: 22,
+			platform: "windows",
+			startedAt: new Date().toISOString(),
+			readyAt: null,
+			stoppedAt: new Date().toISOString(),
+			diagnosticToken: "x".repeat(32),
+			journalDirectory: join(instance, "journal"),
+			failure: "RuntimeRecoveryAdmissionDenied",
+		};
+		const path = join(instance, "runtime.json");
+		await writeFile(path, JSON.stringify(descriptor));
+		return { path, descriptor };
+	}
+
+	it("recovers a superseded Windows runtime with no diagnostic birth and a protected recycled PID", async () => {
+		const pid = process.pid + 1;
+		vi.mocked(readRuntimeProcessIdentity).mockResolvedValueOnce({
+			pid,
+			creationIdentity: "windows:639338989030476440",
+		});
+		await acquire();
+		const { path, descriptor } = await failedWindowsRuntime(pid);
+		vi.mocked(inspectRuntimeProcess).mockResolvedValue("dead");
+		vi.mocked(probeRuntimeProcess).mockReturnValue("dead");
+		const successor = await acquire();
+		vi.mocked(inspectRuntimeProcess).mockResolvedValue("unknown");
+		vi.mocked(probeRuntimeProcess).mockReturnValue("live");
+		vi.mocked(readRuntimeProcessIdentity).mockImplementation(async (target) => {
+			if (target === pid) throw new Error("Access denied");
+			return { pid: target, creationIdentity: "test:current" };
+		});
+		const attempt = () => acquireRuntimeOwnership({ stateHome: directory, quarterdeckVersion: "test" });
+		expect((await attempt()).kind).toBe("occupied");
+		await successor.release();
+		for (const override of [
+			{ processKind: undefined },
+			{ pid: pid + 1 },
+			{ creationIdentity: "windows:639339200670858340" },
+		]) {
+			await writeFile(path, JSON.stringify({ ...descriptor, ...override }));
+			await expect(attempt()).rejects.toMatchObject({ code: "legacy_live_owner" });
+		}
+		await writeFile(path, JSON.stringify(descriptor));
+		await acquire();
+	});
+
+	it("requires a verified Windows birth mismatch before ignoring a reused diagnostic PID", async () => {
+		const pid = process.pid + 1;
+		const creationIdentity = "windows:639338989030476440";
+		const { path, descriptor } = await failedWindowsRuntime(pid, creationIdentity);
+		let birth: string | undefined;
+		vi.mocked(readRuntimeProcessIdentity).mockImplementation(async (target) => {
+			if (target === process.pid) return { pid: target, creationIdentity: "test:current" };
+			if (!birth) throw new Error("Access denied");
+			return { pid: target, creationIdentity: birth };
+		});
+		const expectRefusal = async () => {
+			await expect(
+				acquireRuntimeOwnership({ stateHome: directory, quarterdeckVersion: "test" }),
+			).rejects.toMatchObject({ code: "legacy_live_owner" });
+		};
+		await expectRefusal();
+		birth = creationIdentity;
+		await expectRefusal();
+		birth = "windows:639339200670858340";
+		await writeFile(path, JSON.stringify({ ...descriptor, creationIdentity: undefined }));
+		await expectRefusal();
+		await writeFile(path, JSON.stringify(descriptor));
 		await acquire();
 	});
 

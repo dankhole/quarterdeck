@@ -13,6 +13,7 @@ import {
 import { link, lstat, open, readdir, readFile, realpath, rename, unlink } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 
+import { runtimeDiagnosticDescriptorSchema } from "../core/api/diagnostics.js";
 import {
 	type PublicRuntimeOwnerDescriptor,
 	publicRuntimeOwnerDescriptorSchema,
@@ -27,6 +28,7 @@ import {
 import { QUARTERDECK_RUNTIME_PROTOCOL_VERSION } from "../core/api/runtime-protocol.js";
 import { normalizeFileSystemPathForComparison } from "../core/path-comparison.js";
 import { ensurePrivateDirectories } from "../core/private-directory.js";
+import { differentBoot, parseBootEvidence } from "./runtime-boot-evidence.js";
 import { readRuntimeBootIdentity } from "./runtime-boot-identity.js";
 import {
 	inspectRuntimeProcess,
@@ -233,6 +235,15 @@ async function readDescriptor(root: string, claim: RuntimeOwnershipClaim): Promi
 	}
 }
 
+async function inspectClaimOwner(claim: RuntimeOwnershipClaim, boot?: string | null): Promise<RuntimeProcessLiveness> {
+	const state = await inspectRuntimeProcess(claim.process);
+	if (state !== "unknown" || !parseBootEvidence(claim.bootIdentity)?.systemBirth) return state;
+	// A protected recycled PID can hide its own creation time. Require two
+	// verified Windows kernel births, never a clock estimate or format change.
+	const current = boot === undefined ? await readRuntimeBootIdentity() : boot;
+	return parseBootEvidence(current)?.systemBirth && differentBoot(claim.bootIdentity, current) ? "dead" : state;
+}
+
 /** Discovery is read-only, including when the home has never been created. */
 export async function discoverRuntimeOwner(stateHome: string): Promise<DiscoveredRuntimeOwner | null> {
 	const home = await resolveCanonicalRuntimeStateHome(stateHome);
@@ -241,7 +252,7 @@ export async function discoverRuntimeOwner(stateHome: string): Promise<Discovere
 	return {
 		claim: current.claim,
 		descriptor: await readDescriptor(rootPath(home), current.claim),
-		processState: await inspectRuntimeProcess(current.claim.process),
+		processState: await inspectClaimOwner(current.claim),
 		released: current.released,
 	};
 }
@@ -273,7 +284,7 @@ export async function readPriorRuntimeOwnershipClaims(
 	return prior;
 }
 
-/** Legacy descriptors have no birth evidence, so only a proven absent PID is safe. */
+/** Called only after the validated chain's latest writer is released or proven dead. */
 async function refuseLiveLegacyOwners(
 	home: string,
 	history: readonly RuntimeOwnershipClaim[],
@@ -305,6 +316,23 @@ async function refuseLiveLegacyOwners(
 			continue;
 		// A desktop journal describes the supervising GUI, not a durable runtime writer.
 		if ("processKind" in descriptor && descriptor.processKind === "desktop") continue;
+		const parsed = runtimeDiagnosticDescriptorSchema.safeParse(descriptor);
+		const record = parsed.success && parsed.data.runtimeInstanceId === entry ? parsed.data : undefined;
+		// Explicit runtime roles arrived with mandatory ownership. Older records
+		// default to "runtime" during parsing, so check the raw field. A successor
+		// already fenced its predecessor even if Windows now denies PID queries.
+		if (
+			record?.platform === "windows" &&
+			"processKind" in descriptor &&
+			descriptor.processKind === "runtime" &&
+			history.some(
+				(claim) =>
+					claim.purpose === "runtime" &&
+					claim.process.pid === record.pid &&
+					(!record.creationIdentity || claim.process.creationIdentity === record.creationIdentity),
+			)
+		)
+			continue;
 		let confirmedReleased = false;
 		for (const claim of history) {
 			if (claim.process.pid !== descriptor.pid) continue;
@@ -320,13 +348,22 @@ async function refuseLiveLegacyOwners(
 		}
 		// A reachable immutable release plus current birth identity proves this
 		// still-live process has quiesced. A diagnostic status alone never does.
-		if (confirmedReleased) continue;
-		if (probeRuntimeProcess(descriptor.pid) !== "dead") {
-			throw new RuntimeOwnershipError(
-				"legacy_live_owner",
-				"A runtime without current ownership admission may still be active. Stop or upgrade it before launching another runtime for this state home.",
-			);
+		if (confirmedReleased || probeRuntimeProcess(descriptor.pid) === "dead") continue;
+		if (record?.platform === "windows" && record.creationIdentity) {
+			const { pid, creationIdentity } = record;
+			const current = await readRuntimeProcessIdentity(pid).catch(() => undefined);
+			if (current === null) continue;
+			if (
+				current?.pid === pid &&
+				/^windows:[1-9]\d{17}$/u.test(current.creationIdentity) &&
+				current.creationIdentity !== creationIdentity
+			)
+				continue;
 		}
+		throw new RuntimeOwnershipError(
+			"legacy_live_owner",
+			"A runtime without current ownership admission may still be active. Stop or upgrade it before launching another runtime for this state home.",
+		);
 	}
 }
 
@@ -631,14 +668,15 @@ export async function acquireRuntimeOwnership(
 	let descriptorPublished = false;
 	for (;;) {
 		const current = await readCurrentClaim(home, hostIdentity);
-		if (current && !current.released && (await inspectRuntimeProcess(current.claim.process)) !== "dead") {
+		const processState = current && !current.released ? await inspectClaimOwner(current.claim, bootIdentity) : "dead";
+		if (current && processState !== "dead") {
 			if (descriptorPublished) await unlink(descriptorPath(root, claim.generation));
 			return {
 				kind: "occupied",
 				owner: {
 					claim: current.claim,
 					descriptor: await readDescriptor(root, current.claim),
-					processState: await inspectRuntimeProcess(current.claim.process),
+					processState,
 					released: false,
 				},
 			};

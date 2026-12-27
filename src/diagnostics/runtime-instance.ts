@@ -12,6 +12,7 @@ import {
 	type RuntimeDiagnosticDescriptorStatus,
 	runtimeDiagnosticDescriptorSchema,
 } from "../core/api/diagnostics.js";
+import type { RuntimeProcessIdentity } from "../core/api/runtime-management.js";
 import { getRuntimeHomePath } from "../core/runtime-state-home.js";
 import { runWindowsProcessSnapshot } from "../core/windows-process-snapshot.js";
 import { removeDirectoryWithRetries } from "../fs/remove-path.js";
@@ -76,7 +77,7 @@ export function getDiagnosticBundlesRootPath(stateHome = getRuntimeHomePath()): 
 }
 
 export type DiagnosticInstanceEndpointOptions =
-	| { processKind?: "runtime"; host: string; port: number }
+	| { processKind?: "runtime"; host: string; port: number; admittedProcess?: RuntimeProcessIdentity }
 	| { processKind: "desktop"; host: null; port: null };
 
 export type CreateRuntimeDiagnosticInstanceOptions = DiagnosticInstanceEndpointOptions & {
@@ -108,9 +109,11 @@ export class RuntimeDiagnosticInstance {
 		this.descriptor = descriptor;
 		// Never delay initial persistence or race a status update with a background
 		// write. A late result rides the next normal descriptor write instead.
-		this.birthLookup = currentWindowsCreationIdentity().then((identity) => {
-			if (identity) this.descriptor.creationIdentity = identity;
-		});
+		this.birthLookup = descriptor.creationIdentity
+			? Promise.resolve()
+			: currentWindowsCreationIdentity().then((identity) => {
+					if (identity) this.descriptor.creationIdentity = identity;
+				});
 	}
 
 	static async create(options: CreateRuntimeDiagnosticInstanceOptions): Promise<RuntimeDiagnosticInstance> {
@@ -119,7 +122,17 @@ export class RuntimeDiagnosticInstance {
 		const instancesRoot = getDiagnosticInstancesRootPath(options.stateHome);
 		const directory = join(instancesRoot, runtimeInstanceId);
 		const journalDirectory = join(directory, "journal");
+		// The current lease already verified our birth before startup. Persist it
+		// on the first write, even if startup fails before another status update.
+		const admitted = options.processKind === "desktop" ? undefined : options.admittedProcess;
+		const creationIdentity =
+			process.platform === "win32" &&
+			admitted?.pid === process.pid &&
+			/^windows:[1-9]\d{17}$/u.test(admitted.creationIdentity)
+				? admitted.creationIdentity
+				: undefined;
 		const descriptor = runtimeDiagnosticDescriptorSchema.parse({
+			...(creationIdentity && { creationIdentity }),
 			version: 1,
 			processKind: options.processKind ?? "runtime",
 			runtimeInstanceId,

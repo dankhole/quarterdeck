@@ -54,7 +54,9 @@ Diagnostics can report layout bounds and terminal metrics, but it cannot reconst
 
 ## Desktop evidence
 
-On Windows the private instance descriptor can include the process creation identity. The source-link guard uses it to distinguish a reused PID from the original process. A missing identity or failed query cannot prove PID reuse. This field is omitted from public descriptors and bundles; it does not authorize process termination or installation replacement.
+On Windows an admitted runtime writes its verified process creation identity into its first private diagnostic descriptor. Desktop journals use a separate bounded lookup. The source-link guard and runtime startup can compare the descriptor's own identity with the current process to detect PID reuse. A missing identity or failed lookup cannot prove reuse. Public descriptors and bundles omit this field.
+
+Startup checks the current ownership claim first. A verified change in Windows kernel System process creation time can resolve an inaccessible PID across restarts. Once the latest claim is released or proven dead, older Windows runtime journals covered by the validated ownership chain do not independently block startup. This requires an explicit runtime role, matching instance directory and runtime claim PID, and matching creation identity when recorded. Older journals without a role default to runtime for display only. Diagnostic status alone never proves shutdown or authorizes installation replacement.
 
 The native main process uses the same bounded recorder and private journal under the canonical state home. Its descriptor has `processKind: "desktop"` and no HTTP endpoint. Older descriptors without a role remain runtime evidence. Desktop evidence never participates in runtime admission, project ownership, relocation exclusion, or authenticated endpoint discovery.
 

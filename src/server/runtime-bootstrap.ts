@@ -13,6 +13,7 @@ import {
 	type RuntimeShutdownOutcome,
 	setRuntimeDiagnosticLogSink,
 } from "../core";
+import type { RuntimeProcessIdentity } from "../core/api/runtime-management";
 import { setLogLevel } from "../core/runtime-logger";
 import { createRuntimeDiagnostics, type RuntimeDiagnostics } from "../diagnostics/runtime-diagnostics";
 import { cleanupGlobalStaleLockArtifacts, cleanupProjectStaleLockArtifacts } from "../fs/lock-cleanup";
@@ -67,6 +68,7 @@ export { RuntimeStartupCleanupError } from "./runtime-startup-cleanup";
 
 /** Runtime lifecycle composition shared by process entry points; no resources start at import time. */
 export interface RuntimeBootstrapOptions {
+	admittedProcess?: RuntimeProcessIdentity;
 	capabilities: RuntimeCapabilities;
 	simulationConfigPath?: string | null;
 	quarterdeckVersion: string;
@@ -558,6 +560,7 @@ export async function startRuntime(options: RuntimeBootstrapOptions): Promise<Ru
 	}
 	const warn = options.warn ?? ((message: string) => console.warn(`[quarterdeck] ${message}`));
 	const diagnostics = await createRuntimeDiagnostics({
+		admittedProcess: options.admittedProcess,
 		host: getQuarterdeckRuntimeHost(),
 		port: getQuarterdeckRuntimePort(),
 		quarterdeckVersion: options.quarterdeckVersion,

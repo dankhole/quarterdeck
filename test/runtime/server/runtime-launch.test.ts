@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => {
 		beforeSpawn: (() => void) | null;
 	} = { current: true, onLost: undefined, bootstrap: null, beforeSpawn: null };
 	const lease = {
+		getClaim: () => ({ process: { pid: process.pid, creationIdentity: "test:current" } }),
 		canonicalStateHome: "/synthetic/quarterdeck",
 		generation: "355c5709-6b94-48fa-936a-b8e9df87d1bc",
 		bootIdentity: "synthetic-boot",
