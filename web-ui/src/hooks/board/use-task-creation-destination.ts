@@ -40,13 +40,17 @@ export function useTaskCreationDestination(onOpenCreatedTask: OpenCreatedTask) {
 	const [error, setError] = useState<string>();
 	const [generating, setGenerating] = useState(false);
 	const [submitting, setSubmitting] = useState(false);
-	const pending = useRef(false);
+	const pending = useRef<object | null>(null);
 	const uncertain = useRef<{ prepared: PreparedBackgroundTaskCreation; key: string; scope: number } | null>(null);
 	// Retire late navigation and draft resets, but still report the outcome to the user.
 	const generation = useRef(0);
 	const projectId = open && selection !== currentProjectId ? selection : null;
 	useLayoutEffect(() => {
 		generation.current++;
+		if (pending.current) {
+			pending.current = null;
+			setSubmitting(false);
+		}
 		return () => {
 			generation.current++;
 		};
@@ -130,63 +134,93 @@ export function useTaskCreationDestination(onOpenCreatedTask: OpenCreatedTask) {
 			);
 			return null;
 		}
-		pending.current = true;
+		const token = {};
+		pending.current = token;
 		setSubmitting(true);
 		setError(undefined);
-		let dismissedOnAcceptance = false;
-		const onAccepted = () => {
-			if (scope !== generation.current || dismissedOnAcceptance) return;
-			dismissedOnAcceptance = true;
-			editor.handleCancelCreateTask();
-		};
-		try {
-			let prepared = uncertain.current?.key === key ? uncertain.current.prepared : undefined;
-			if (!prepared) {
-				const flushed = await flushBoardCommands(id);
-				if (!flushed.ok) throw new Error(flushed.message ?? "Could not save pending changes.");
-				const state = await fetchProjectState(id);
-				if (scope !== generation.current) return null;
-				if (!!state.git.folderOnly !== folderOnly)
-					throw new Error("The project type changed. Reopen New task to reload it.");
-				prepared = prepareBackgroundTaskCreation({ ...input, state });
-			}
-			uncertain.current = { key, prepared, scope };
-			// Ordinary Start can release the dialog once the runtime owns the task.
-			// Keep the immutable submission until its result, including on ambiguity.
-			const submission =
-				mode === "start" && !keepOpen
-					? submitBackgroundTaskCreation(prepared, { onAccepted })
-					: submitBackgroundTaskCreation(prepared);
-			const { taskId, warning } = await submission;
-			uncertain.current = null;
-			const stillOpen = !dismissedOnAcceptance && scope === generation.current;
-			if (stillOpen) {
-				if (keepOpen)
-					setDraft({
-						codexOptions: draft.codexOptions,
-						piOptions: draft.piOptions,
-						claudeOptions: draft.claudeOptions,
-					});
-				else editor.handleCancelCreateTask();
-			}
-			if (warning) showAppToast({ intent: "warning", message: `${projectName(project)}: ${warning}` });
-			else if (stillOpen && mode === "open" && !keepOpen) {
-				onOpenCreatedTask({ projectId: id, taskId, taskCreatedAt: prepared.command.task.createdAt });
-			} else {
-				showAppToast({ intent: "success", message: `Started task in ${projectName(project)}.` });
-			}
-			return stillOpen || dismissedOnAcceptance ? taskId : null;
-		} catch (cause) {
-			if (uncertain.current?.key === key && !(cause instanceof BackgroundTaskCreationUnconfirmedError))
-				uncertain.current = null;
-			const message = cause instanceof Error ? cause.message : "Could not start the task. Try again.";
-			if (!dismissedOnAcceptance && scope === generation.current) setError(message);
-			else notifyError(`${projectName(project)}: ${message}`);
-			return null;
-		} finally {
-			pending.current = false;
+		const ownsDraft = () => pending.current === token && scope === generation.current;
+		const unlockDraft = () => {
+			if (!ownsDraft()) return;
+			pending.current = null;
 			setSubmitting(false);
-		}
+		};
+		const completeDraft = () => {
+			if (keepOpen) {
+				setDraft({
+					codexOptions: draft.codexOptions,
+					piOptions: draft.piOptions,
+					claudeOptions: draft.claudeOptions,
+				});
+			} else editor.handleCancelCreateTask();
+			unlockDraft();
+		};
+
+		// Start and open waits for a successful launch before navigating. Otherwise
+		// verified acceptance is enough to move on to the next draft.
+		const openAfterLaunch = mode === "open" && !keepOpen;
+		let resolveAccepted!: (taskId: string) => void;
+		const accepted = openAfterLaunch
+			? null
+			: new Promise<string>((resolve) => {
+					resolveAccepted = resolve;
+				});
+		const destinationName = projectName(project);
+		const launch = async () => {
+			let intent: typeof uncertain.current = null;
+			let confirmedAcceptance = false;
+			const clearIntent = () => {
+				if (uncertain.current === intent) uncertain.current = null;
+			};
+			try {
+				let prepared = uncertain.current?.key === key ? uncertain.current.prepared : undefined;
+				if (!prepared) {
+					const flushed = await flushBoardCommands(id);
+					if (!flushed.ok) throw new Error(flushed.message ?? "Could not save pending changes.");
+					const state = await fetchProjectState(id);
+					if (!ownsDraft()) return null;
+					if (!!state.git.folderOnly !== folderOnly)
+						throw new Error("The project type changed. Reopen New task to reload it.");
+					prepared = prepareBackgroundTaskCreation({ ...input, state });
+				}
+				const { taskId: preparedTaskId, createdAt: taskCreatedAt } = prepared.command.task;
+				intent = { key, prepared, scope };
+				uncertain.current = intent;
+				const { taskId, warning } = await (openAfterLaunch
+					? submitBackgroundTaskCreation(prepared)
+					: submitBackgroundTaskCreation(prepared, {
+							onAccepted() {
+								confirmedAcceptance = true;
+								clearIntent();
+								if (!ownsDraft()) return;
+								completeDraft();
+								resolveAccepted(preparedTaskId);
+							},
+						}));
+				clearIntent();
+				const finishesDraft = ownsDraft();
+				if (finishesDraft) completeDraft();
+				if (warning) showAppToast({ intent: "warning", message: `${destinationName}: ${warning}` });
+				else if (finishesDraft && openAfterLaunch) onOpenCreatedTask({ projectId: id, taskId, taskCreatedAt });
+				else showAppToast({ intent: "success", message: `Started task in ${destinationName}.` });
+				return finishesDraft ? taskId : null;
+			} catch (cause) {
+				const unconfirmed = cause instanceof BackgroundTaskCreationUnconfirmedError;
+				if (!unconfirmed) clearIntent();
+				const message =
+					confirmedAcceptance && unconfirmed
+						? "Task was created, but Quarterdeck could not confirm Start. Check the destination project."
+						: cause instanceof Error
+							? cause.message
+							: "Could not start the task. Try again.";
+				if (ownsDraft()) setError(message);
+				else notifyError(`${destinationName}: ${message}`);
+				return null;
+			} finally {
+				unlockDraft();
+			}
+		};
+		const completion = launch();
+		return accepted ? Promise.race([accepted, completion]) : completion;
 	}
 
 	const start = (mode: CreateMode) => (options?: { keepDialogOpen?: boolean }) =>

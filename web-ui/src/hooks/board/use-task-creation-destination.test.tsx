@@ -107,6 +107,7 @@ describe("New task destination", () => {
 					task: expect.objectContaining({ useWorktree: false, prompt: "Write checks" }),
 				}),
 			}),
+			expect.objectContaining({ onAccepted: expect.any(Function) }),
 		);
 		expect(f.openTask).not.toHaveBeenCalled();
 		expect(f.editor.handleCancelCreateTask).not.toHaveBeenCalled();
@@ -163,31 +164,51 @@ describe("New task destination", () => {
 			});
 			expect(f.editor.handleCancelCreateTask).toHaveBeenCalledTimes(1);
 			expect(f.toast).not.toHaveBeenCalled();
+			f.editor.isInlineTaskCreateOpen = false;
+			await render();
+			f.editor.isInlineTaskCreateOpen = true;
+			await render();
+			expect(props.submitting).toBe(false);
+			await select("there");
+
+			// Start another task even with identical contents. Its editor lock and
+			// outcome are independent from the already accepted launch.
+			let finishSecond!: () => void;
+			submit.mockImplementationOnce(
+				() =>
+					new Promise((resolve) => {
+						finishSecond = () => resolve({ taskId: "second" });
+					}),
+			);
+			let second!: typeof result;
+			await act(async () => {
+				second = props.onCreateAndStart!();
+			});
+			expect(submit).toHaveBeenCalledTimes(2);
+			expect(submit.mock.calls[1]![0].command.task.taskId).not.toBe(submit.mock.calls[0]![0].command.task.taskId);
 			await act(async () => {
 				finish();
 				await result;
 			});
+			expect(props.submitting).toBe(true);
 			expect(f.editor.handleCancelCreateTask).toHaveBeenCalledTimes(1);
 			expect(f.openTask).not.toHaveBeenCalled();
 			if (outcome === "success") {
 				expect(f.toast).toHaveBeenCalledWith(expect.objectContaining({ message: "Started task in There." }));
 			} else {
 				expect(props.projectPicker?.error).toBeUndefined();
-				expect(f.failure).toHaveBeenCalledWith("There: Not confirmed");
-				f.editor.isInlineTaskCreateOpen = false;
-				await render();
-				f.editor.isInlineTaskCreateOpen = true;
-				await render();
-				await select("there");
-				await act(async () => {
-					await props.onCreateAndStart!();
-				});
-				expect(submit.mock.calls[1]![0]).toBe(submit.mock.calls[0]![0]);
+				expect(f.failure).toHaveBeenCalledWith(expect.stringContaining("Task was created"));
 			}
+			await act(async () => {
+				finishSecond();
+				await second;
+			});
+			expect(props.submitting).toBe(false);
+			expect(f.editor.handleCancelCreateTask).toHaveBeenCalledTimes(2);
 		},
 	);
 
-	it.each(["open", "create more"] as const)("does not dismiss %s on an in-flight Start", async (mode) => {
+	it("waits for the launch result before navigating on Start and open", async () => {
 		await select("there");
 		let finish!: () => void;
 		submit.mockImplementationOnce(
@@ -198,7 +219,7 @@ describe("New task destination", () => {
 		);
 		let result!: ReturnType<NonNullable<typeof props.onCreateAndStart>>;
 		await act(async () => {
-			result = mode === "open" ? props.onCreateStartAndOpen!() : props.onCreateAndStart!({ keepDialogOpen: true });
+			result = props.onCreateStartAndOpen!();
 		});
 		expect(submit.mock.calls[0]).toHaveLength(1);
 		expect(f.editor.handleCancelCreateTask).not.toHaveBeenCalled();
@@ -207,8 +228,35 @@ describe("New task destination", () => {
 			finish();
 			await result;
 		});
-		expect(f.editor.handleCancelCreateTask).toHaveBeenCalledTimes(mode === "open" ? 1 : 0);
-		expect(f.openTask).toHaveBeenCalledTimes(mode === "open" ? 1 : 0);
+		expect(f.editor.handleCancelCreateTask).toHaveBeenCalledOnce();
+		expect(f.openTask).toHaveBeenCalledOnce();
+	});
+
+	it("releases Create more on acceptance without closing or navigating", async () => {
+		await select("there");
+		let accept!: () => void;
+		let finish!: () => void;
+		submit.mockImplementationOnce((prepared, options) => {
+			accept = options!.onAccepted!;
+			return new Promise((resolve) => {
+				finish = () => resolve({ taskId: prepared.command.task.taskId, warning: "Start failed." });
+			});
+		});
+		let submitted!: ReturnType<NonNullable<typeof props.onCreateStartAndOpen>>;
+		await act(async () => {
+			submitted = props.onCreateStartAndOpen!({ keepDialogOpen: true });
+		});
+		expect(props.submitting).toBe(true);
+		await act(async () => accept());
+		await expect(submitted).resolves.toBe(submit.mock.calls[0]![0].command.task.taskId);
+		expect(props.submitting).toBe(false);
+		expect(props.projectId).toBe("there");
+		act(() => props.onCodexOptionsChange!({ model: "next-draft" }));
+		await act(async () => finish());
+		expect(props.codexOptions?.model).toBe("next-draft");
+		expect(f.toast).toHaveBeenCalledWith({ intent: "warning", message: "There: Start failed." });
+		expect(f.editor.handleCancelCreateTask).not.toHaveBeenCalled();
+		expect(f.openTask).not.toHaveBeenCalled();
 	});
 
 	it("does not dismiss a newer modal when an earlier Start is accepted late", async () => {
