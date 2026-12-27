@@ -280,6 +280,29 @@ describe("private bundled runtime supervision", () => {
 		expect(owner.canForceQuit()).toBe(true);
 	});
 
+	it.each([
+		["late-ready", true],
+		["late-ready-attached", false],
+		["late-ready-mismatch", false],
+		["late-ready-unsettled", false],
+	] as const)("uses %s after startup expiry only for validated cleanup ownership", async (mode, canForce) => {
+		const { owner, evidence } = supervisor(mode);
+		const rejected = expect(owner.start()).rejects.toThrow("could not become ready");
+		const child = children[0];
+		if (!child) throw new Error("Expected a spawned runtime helper");
+		await vi.advanceTimersByTimeAsync(startupDeadlineMs);
+		await rejected;
+		expect(owner.canForceQuit()).toBe(false);
+		const reply = once(child, "message");
+		child.send({ type: "fixture:release-startup" });
+		expect((await reply)[0]).toMatchObject({ type: "quarterdeck:desktop-ready" });
+		expect(owner.canForceQuit()).toBe(canForce);
+		expect(owner.exitCleanupState()).toBe("stopping");
+		expect(owner.hostEffectIdentity()).toBeNull();
+		expect(await owner.control("get-quit-summary")).toBeNull();
+		expect(evidence.every(({ phase, generation }) => phase !== "ready" && generation === null)).toBe(true);
+	});
+
 	it("revokes settled proof during retry and still accepts a later clean shutdown", async () => {
 		const { owner } = supervisor("retry-clean");
 		await owner.start();
@@ -376,10 +399,24 @@ describe("private bundled runtime supervision", () => {
 		expect(await control).toBeNull();
 		await timeout.stop();
 	});
-	it("preserves only the typed content-safe startup failure class", async () => {
-		const { owner } = supervisor("ownership-failure");
-		await expect(owner.start()).rejects.toMatchObject({ code: "recovery_custody_unconfirmed" });
-	});
+	it.each(["recovery_custody_unconfirmed", "prior_processes_live", "recovery_evidence_unverifiable"])(
+		"distinguishes an exited %s refusal from both clean shutdown and force quit",
+		async (code) => {
+			const { owner } = supervisor(`refusal:${code}`);
+			const rejected = expect(owner.start()).rejects.toMatchObject({ code });
+			const child = children[0];
+			if (!child) throw new Error("Expected a spawned runtime helper");
+			await once(child, "message");
+			expect(owner.exitCleanupState()).not.toBe("recovery_refused");
+			const stop = owner.stop();
+			await rejected;
+			expect(await stop).toMatchObject({ status: "incomplete" });
+			expect(owner.isRunning()).toBe(false);
+			expect(owner.exitCleanupState()).toBe("recovery_refused");
+			expect(owner.canForceQuit()).toBe(false);
+			expect(await owner.stop()).toMatchObject({ status: "incomplete", safeToReleaseOwnership: false });
+		},
+	);
 
 	it("allows safe Quit after a child spawn failed without ever creating a process", async () => {
 		const { owner } = supervisor("spawn-failure");

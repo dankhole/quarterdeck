@@ -16,6 +16,7 @@ import {
 	setQuarterdeckRuntimeHost,
 	setQuarterdeckRuntimePort,
 } from "./core";
+import { WINDOWS_SHUTDOWN_LIMIT_MS } from "./core/windows-process-timing.js";
 import { validateDesktopNativeAdmission } from "./desktop-install/index.js";
 import { launchDesktop } from "./desktop-launcher.js";
 import { createDesktopRuntimeDiagnosticsIngestor } from "./diagnostics/desktop-diagnostics.js";
@@ -204,7 +205,7 @@ async function runMainCommand(options: CliOptions): Promise<void> {
 	const shutdownIndicator = createShutdownIndicator();
 	const shutdownController = installGracefulShutdownHandlers({
 		process,
-		delayMs: process.platform === "win32" ? 8_000 : 10_000,
+		delayMs: process.platform === "win32" ? WINDOWS_SHUTDOWN_LIMIT_MS : 10_000,
 		exit: (code) => process.exit(code),
 		onShutdown: async () => {
 			isShuttingDown = true;

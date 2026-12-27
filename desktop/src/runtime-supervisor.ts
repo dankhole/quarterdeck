@@ -49,6 +49,8 @@ interface ChildGeneration {
 	startupId: string;
 	clientToken: string;
 	ready: DesktopReadyMessage | null;
+	cleanupOwnership: DesktopReadyMessage["ownership"] | null;
+	recoveryRefused: boolean;
 	exited: boolean;
 	exit: Promise<number | null>;
 	shutdown: Promise<RuntimeShutdownOutcome> | null;
@@ -166,6 +168,8 @@ export class RuntimeSupervisor {
 			startupId: randomUUID(),
 			clientToken: randomBytes(32).toString("base64url"),
 			ready: null,
+			cleanupOwnership: null,
+			recoveryRefused: false,
 			exited: false,
 			exit: new Promise((resolve) => {
 				resolveExit = resolve;
@@ -211,6 +215,10 @@ export class RuntimeSupervisor {
 				const parsed = desktopChildMessageSchema.safeParse(message);
 				if (!parsed.success || parsed.data.startupId !== current.startupId) return;
 				if (parsed.data.type === "quarterdeck:desktop-failed") {
+					current.recoveryRefused =
+						parsed.data.code === "recovery_custody_unconfirmed" ||
+						parsed.data.code === "prior_processes_live" ||
+						parsed.data.code === "recovery_evidence_unverifiable";
 					fail(parsed.data.code);
 					return;
 				}
@@ -229,9 +237,12 @@ export class RuntimeSupervisor {
 					return;
 				}
 				cleanup();
+				current.cleanupOwnership = parsed.data.ownership;
 				resolve(parsed.data);
 			};
-			const timer = setTimeout(() => fail(), this.options.startupDeadlineMs ?? 30_000);
+			// Expire admission irrevocably, but keep validating the handshake until
+			// ready, failure or exit. A late reply can establish only cleanup ownership.
+			const timer = setTimeout(() => reject(new RuntimeStartupError()), this.options.startupDeadlineMs ?? 30_000);
 			child.on("message", onMessage);
 			child.once("error", onError);
 			child.once("exit", onExit);
@@ -251,10 +262,8 @@ export class RuntimeSupervisor {
 			throw error;
 		});
 		if (current.exited || this.active !== current) throw new Error("Desktop startup was interrupted.");
-		// A matching handshake can establish ownership for shutdown, but cannot
-		// admit a runtime after a concurrent Quit, even if its deadline elapsed.
-		current.ready = ready;
 		if (current.shutdown || current.shutdownOutcome) throw new Error("Desktop startup was interrupted.");
+		current.ready = ready;
 		this.evidence(current, "ready");
 		return {
 			origin: ready.runtimeOrigin,
@@ -284,20 +293,23 @@ export class RuntimeSupervisor {
 			}, this.options.shutdownDeadlineMs ?? 15_000);
 			const settle = (outcome: RuntimeShutdownOutcome): void => {
 				clearTimeout(timer);
-				current.shutdownOutcome = outcome;
+				current.shutdownOutcome = current.recoveryRefused ? UNCONFIRMED : outcome;
 				current.shutdown = null;
-				resolve(outcome);
+				resolve(current.shutdownOutcome);
 			};
 			void this.requestShutdown(current).then(settle, () => settle(UNCONFIRMED));
 		});
 		return current.shutdown;
 	}
 
-	exitCleanupState(): "not_started" | "running" | "stopping" | "clean" | "unconfirmed" {
+	exitCleanupState(): "not_started" | "running" | "stopping" | "clean" | "unconfirmed" | "recovery_refused" {
 		const current = this.active;
 		if (!current) return "not_started";
 		if (!current.exited) return current.shutdown || current.shutdownOutcome ? "stopping" : "running";
-		if (!current.child.pid || current.ready?.ownership === "attached" || current.shutdownOutcome?.status === "clean")
+		// A refused admission never acquired custody of the prior generation.
+		// Its helper's exit is not a cleanup receipt for that generation.
+		if (current.recoveryRefused && !current.ready) return "recovery_refused";
+		if (!current.child.pid || current.cleanupOwnership === "attached" || current.shutdownOutcome?.status === "clean")
 			return "clean";
 		return "unconfirmed";
 	}
@@ -308,7 +320,7 @@ export class RuntimeSupervisor {
 		if (!current) return false;
 		if (current.exited) return this.exitCleanupState() === "unconfirmed";
 		return (
-			current.ready?.ownership === "owned" &&
+			current.cleanupOwnership === "owned" &&
 			current.shutdown === null &&
 			current.shutdownOutcome?.status === "incomplete" &&
 			current.persistenceSettled

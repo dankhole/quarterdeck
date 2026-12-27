@@ -1,4 +1,5 @@
 import type { RuntimeOwnedProcessShutdownOutcome } from "../core/api/runtime-shutdown.js";
+import { WINDOWS_TREE_DRAIN_MS } from "../core/windows-process-timing.js";
 import {
 	compareOwnedProcessBirth,
 	type OwnedProcessSnapshot,
@@ -273,7 +274,8 @@ export function createRuntimeOwnedProcessShutdown(
 		stopSessions();
 		// Targeted stops share a bounded request deadline with PTY exit acknowledgement.
 		const startedAt = timeoutOverride === undefined ? Date.now() : requestedAt;
-		const timeoutMs = timeoutOverride ?? options.timeoutMs ?? 4_000;
+		const windowsTree = targets.some((target) => target.birthTime?.clock === "windows");
+		const timeoutMs = timeoutOverride ?? options.timeoutMs ?? (windowsTree ? WINDOWS_TREE_DRAIN_MS : 4_000);
 		const graceMs = options.graceMs ?? 500;
 		const termSent = new Set<number>();
 		const killSent = new Set<number>();

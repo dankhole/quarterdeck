@@ -35,7 +35,7 @@ describe("runtime machine identity", () => {
 					"[Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Cryptography','MachineGuid',$null)",
 				),
 			],
-			expect.objectContaining({ timeout: 5_000, maxBuffer: 65_536, windowsHide: true }),
+			expect.objectContaining({ timeout: 10_000, maxBuffer: 65_536, windowsHide: true }),
 			expect.any(Function),
 		);
 	});

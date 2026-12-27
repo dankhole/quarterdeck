@@ -17,9 +17,11 @@ import {
 import { CodexStructuredOwnerRegistry } from "../../../src/execution/codex-structured-owner";
 import * as nativeInput from "../../../src/execution/native-terminal-input";
 import { StructuredOwnerRegistry } from "../../../src/execution/structured-owner-registry";
+import { TaskExecutionOwnershipService } from "../../../src/execution/task-execution-ownership-service";
 import * as hookOutbox from "../../../src/hook-transition-outbox";
 import { LanguageNavigationManager } from "../../../src/language-navigation/manager";
 import * as ownedProcesses from "../../../src/server/owned-process-shutdown";
+import { ProjectTaskLifecycleService } from "../../../src/server/project-task-lifecycle-service";
 import { RuntimeClientAccess } from "../../../src/server/runtime-client-access";
 import { type CreateRuntimeServerDependencies, createRuntimeServer } from "../../../src/server/runtime-server";
 import * as taskProgress from "../../../src/server/task-progress-preview";
@@ -102,18 +104,26 @@ function stubRuntimeBoundaries(
 	});
 	vi.spyOn(http, "createServer").mockReturnValue(server as unknown as http.Server);
 	vi.spyOn(state, "listProjectIndexEntries").mockResolvedValue([]);
+	const replayStart = vi.fn(() => {});
+	const replayClose = vi.fn();
 	const createOutboxReplayer = hookOutbox.createHookTransitionOutboxReplayer;
 	vi.spyOn(hookOutbox, "createHookTransitionOutboxReplayer").mockImplementation((deps) => {
 		const replayer = createOutboxReplayer(deps);
-		vi.spyOn(replayer, "start").mockImplementation(() => {});
-		return replayer;
+		return {
+			...replayer,
+			start: replayStart,
+			close: async () => {
+				await replayer.close();
+				replayClose();
+			},
+		};
 	});
 	const terminalClose = vi.fn(async () => {});
 	vi.spyOn(terminal, "createTerminalWebSocketBridge").mockReturnValue({
 		close: terminalClose,
 		getDiagnosticSnapshot: vi.fn(),
 	});
-	return { httpClose, terminalClose, listen };
+	return { httpClose, terminalClose, listen, replayStart, replayClose };
 }
 
 function deferred() {
@@ -353,6 +363,82 @@ describe("runtime server composition", () => {
 		}
 	});
 
+	it("serves hooks and starts replay before native handoff recovery without admitting clients", async () => {
+		const { replayStart, replayClose } = stubRuntimeBoundaries();
+		const actualHttp = await vi.importActual<typeof http>("node:http");
+		vi.mocked(http.createServer).mockImplementation(actualHttp.createServer);
+		const { deps } = createDependencies();
+		deps.listenPort = 0;
+		deps.diagnostics.recordEvent = vi.fn(() => null);
+		const indexed = { projectId: "hook-project", repoPath: "/synthetic/project", statePath: "/synthetic/state" };
+		vi.mocked(state.listProjectIndexEntries).mockResolvedValue([indexed]);
+		vi.spyOn(state, "loadProjectScopeById").mockResolvedValue(indexed);
+		vi.spyOn(relocationJournal, "readProjectRelocationJournal").mockResolvedValue(null);
+		deps.projectRegistry.checkProjectAvailability = async () => ({ status: "available" });
+		const ingest = vi.fn(async () => ({ ok: true as const }));
+		vi.spyOn(trpc, "createHooksApi").mockReturnValue({ ingest });
+		const relay = vi.spyOn(companion, "createCompanionRuntime");
+		const releaseDeferred = vi.fn(async () => 0);
+		deps.projectRegistry.releaseDeferredStartupRecoveries = releaseDeferred;
+		const lifecycle = vi.spyOn(ProjectTaskLifecycleService.prototype, "recover").mockResolvedValue();
+		const markReady = vi.spyOn(deps.diagnostics, "markReady");
+		const entered = deferred();
+		const resume = deferred();
+		const recover = vi
+			.spyOn(TaskExecutionOwnershipService.prototype, "recoverProject")
+			.mockImplementation(async () => {
+				entered.resolve();
+				await resume.promise;
+				return [];
+			});
+		const startup = createRuntimeServer(deps);
+		try {
+			await Promise.race([entered.promise, startup]);
+			expect(replayStart).toHaveBeenCalledBefore(recover);
+			const replayed = vi.mocked(hookOutbox.createHookTransitionOutboxReplayer).mock.lastCall?.[0]
+				.onReplayPassCompleted;
+			if (!replayed) throw new Error("Missing replay completion callback.");
+			replayed({ pendingTasks: [] });
+			expect(releaseDeferred).not.toHaveBeenCalled();
+			const listener = vi.mocked(terminal.createTerminalWebSocketBridge).mock.lastCall?.[0].server;
+			if (!listener) throw new Error("Missing terminal upgrade listener.");
+			const upgrade = { url: "/api/runtime/ws" };
+			const socket = { destroy: vi.fn() };
+			listener.emit("upgrade", upgrade, socket, Buffer.alloc(0));
+			expect(socket.destroy).toHaveBeenCalledOnce();
+			expect(upgrade).toMatchObject({ __quarterdeckUpgradeHandled: true });
+			expect(markReady).not.toHaveBeenCalled();
+			expect(relay).not.toHaveBeenCalled();
+			expect(lifecycle).not.toHaveBeenCalled();
+			const origin = `http://127.0.0.1:${getQuarterdeckRuntimePort()}`;
+			expect(terminal.getActiveHookHttpChannel()?.getNotifyUrl()).toBe(`${origin}/api/hooks/notify`);
+			const request = {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ taskId: "task", projectId: indexed.projectId, event: "to_in_progress" }),
+			};
+			expect((await fetch(`${origin}/`)).status).toBe(503);
+			expect((await fetch(`${origin}/api/trpc/hooks.ingest,work.getState`, request)).status).toBe(503);
+			const result = await fetch(`${origin}/api/trpc/hooks.ingest`, request);
+			expect(await result.json()).toMatchObject({ result: { data: { ok: true } } });
+			expect(ingest).toHaveBeenCalledOnce();
+			resume.resolve();
+			await startup;
+			replayed({ pendingTasks: [] });
+			expect(releaseDeferred).toHaveBeenCalledExactlyOnceWith([]);
+		} finally {
+			resume.resolve();
+			const server = await startup;
+			vi.mocked(state.listProjectIndexEntries).mockResolvedValue([]);
+			await server.close();
+		}
+		expect(replayClose).toHaveBeenCalled();
+		expect(recover).toHaveBeenCalledOnce();
+		expect(lifecycle).toHaveBeenCalledBefore(markReady);
+		expect(markReady).toHaveBeenCalledBefore(relay);
+		expect(terminal.getActiveHookHttpChannel()).toBeNull();
+	});
+
 	it("publishes the actual ephemeral listener port before readiness", async () => {
 		const { listen } = stubRuntimeBoundaries();
 		const { deps } = createDependencies();
@@ -423,7 +509,7 @@ describe("runtime server composition", () => {
 	});
 
 	it("closes every constructed local owner after failure immediately after binding", async () => {
-		const { httpClose, terminalClose } = stubRuntimeBoundaries();
+		const { httpClose, terminalClose, replayClose } = stubRuntimeBoundaries();
 		const { deps, persistenceClose, hubClose, diagnosticsClose } = createDependencies();
 		const failure = new Error("Diagnostic readiness failed");
 		deps.diagnostics.markReady = vi.fn(async () => {
@@ -435,6 +521,8 @@ describe("runtime server composition", () => {
 		});
 		const clear = vi.spyOn(deps.clientAccess, "clear");
 		await expect(createRuntimeServer(deps)).rejects.toBe(failure);
+		expect(replayClose).toHaveBeenCalled();
+		expect(terminal.getActiveHookHttpChannel()).toBeNull();
 		expect(httpClose).toHaveBeenCalledOnce();
 		expect(terminalClose).toHaveBeenCalledOnce();
 		expect(clear).toHaveBeenCalledOnce();

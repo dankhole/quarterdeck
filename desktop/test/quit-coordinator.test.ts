@@ -65,6 +65,30 @@ describe("native quit and runtime restart lease", () => {
 		);
 		expect(options.stop).not.toHaveBeenCalled();
 	});
+	it("closes a refused startup without fabricating a runtime stop or asking for Force Quit", async () => {
+		const { owner, options } = fixture({
+			cleanupState: () => "recovery_refused",
+			needsFrontendPreflight: () => false,
+		});
+		expect(await owner.request("quit")).toEqual({ kind: "clean" });
+		expect(options.stop).not.toHaveBeenCalled();
+		expect(options.confirmUnconfirmedExit).not.toHaveBeenCalled();
+	});
+	it.each(["restart", "update"] as const)("a refused startup never authorizes %s", async (reason) => {
+		const { owner, options } = fixture({ cleanupState: () => "recovery_refused" });
+		const commit = vi.fn(async () => undefined);
+		expect(await owner.request(reason, commit)).toEqual({ kind: "cancelled" });
+		expect(commit).not.toHaveBeenCalled();
+		expect(options.stop).not.toHaveBeenCalled();
+	});
+	it("rechecks the refused generation after sealing drafts", async () => {
+		const { owner } = fixture({
+			cleanupState: vi
+				.fn<DesktopQuitOptions["cleanupState"]>(() => "running")
+				.mockReturnValueOnce("recovery_refused"),
+		});
+		expect(await owner.request("quit")).toEqual({ kind: "cancelled" });
+	});
 	it("offers explicit Force Quit for a live helper only after persistence settles", async () => {
 		let settled = false;
 		const { owner, options } = fixture({

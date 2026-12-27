@@ -9,6 +9,9 @@ function assertInstallationAdmission() {
 }
 
 assertInstallationAdmission();
+const mode = process.env.DESKTOP_FIXTURE_MODE;
+const delayedReady = mode?.startsWith("late-ready");
+const attached = mode === "attached-exit" || mode === "late-ready-attached";
 let shutdownAttempts = 0;
 let pendingStartup;
 let pendingShutdown;
@@ -23,12 +26,12 @@ process.on("message", (message) => {
 		return;
 	}
 	if (message.type === "quarterdeck:desktop-startup") {
-		if (process.env.DESKTOP_FIXTURE_MODE === "ownership-failure") {
+		if (mode?.startsWith("refusal:")) {
 			process.send({
 				type: "quarterdeck:desktop-failed",
 				protocolVersion: Number(process.env.DESKTOP_FIXTURE_RUNTIME_PROTOCOL),
 				startupId: message.startupId,
-				code: "recovery_custody_unconfirmed",
+				code: mode.slice("refusal:".length),
 				message: "Synthetic private error text",
 			});
 			return;
@@ -36,18 +39,18 @@ process.on("message", (message) => {
 		const ready = {
 			type: "quarterdeck:desktop-ready",
 			protocolVersion: Number(process.env.DESKTOP_FIXTURE_RUNTIME_PROTOCOL),
-			startupId: process.env.DESKTOP_FIXTURE_MODE === "wrong-startup" ? randomUUID() : message.startupId,
+			startupId: mode === "wrong-startup" || mode === "late-ready-mismatch" ? randomUUID() : message.startupId,
 			runtimeOrigin: "http://127.0.0.1:12345",
 			runtimeGeneration: randomUUID(),
 			instanceId: "fixture",
-			diagnosticInstanceId: process.env.DESKTOP_FIXTURE_MODE === "attached-exit" ? null : randomUUID(),
+			diagnosticInstanceId: attached ? null : randomUUID(),
 			browserProtocolVersion: Number(process.env.DESKTOP_FIXTURE_BROWSER_PROTOCOL),
 			packageVersion: "0.12.8",
 			desktopBridgeVersion: 1,
 			desktopTransportVersion: 1,
-			ownership: process.env.DESKTOP_FIXTURE_MODE === "attached-exit" ? "attached" : "owned",
+			ownership: attached ? "attached" : "owned",
 		};
-		if (process.env.DESKTOP_FIXTURE_MODE === "late-ready") pendingStartup = ready;
+		if (delayedReady) pendingStartup = ready;
 		else process.send(ready);
 		if (["unexpected-exit", "attached-exit"].includes(process.env.DESKTOP_FIXTURE_MODE))
 			setTimeout(() => process.exit(1), 20);
@@ -86,13 +89,8 @@ process.on("message", (message) => {
 		}
 		if (process.env.DESKTOP_FIXTURE_MODE === "contradictory-clean") result.persistenceSettled = false;
 		if (
-			[
-				"incomplete",
-				"incomplete-settled",
-				"incomplete-unsettled",
-				"incomplete-wrong-identity",
-				"late-ready",
-			].includes(process.env.DESKTOP_FIXTURE_MODE) ||
+			delayedReady ||
+			["incomplete", "incomplete-settled", "incomplete-unsettled", "incomplete-wrong-identity"].includes(mode) ||
 			(process.env.DESKTOP_FIXTURE_MODE === "retry-clean" && shutdownAttempts === 1)
 		) {
 			result.outcome = {
@@ -101,8 +99,8 @@ process.on("message", (message) => {
 				safeToReleaseOwnership: false,
 				reasons: ["persistence_failed"],
 			};
-			if (["incomplete-settled", "retry-clean", "late-ready"].includes(process.env.DESKTOP_FIXTURE_MODE))
-				result.persistenceSettled = true;
+			if (delayedReady) result.persistenceSettled = mode !== "late-ready-unsettled";
+			else if (["incomplete-settled", "retry-clean"].includes(mode)) result.persistenceSettled = true;
 			if (process.env.DESKTOP_FIXTURE_MODE === "incomplete-unsettled") result.persistenceSettled = false;
 			if (process.env.DESKTOP_FIXTURE_MODE === "incomplete-wrong-identity") {
 				process.send({ ...result, startupId: randomUUID(), persistenceSettled: true });

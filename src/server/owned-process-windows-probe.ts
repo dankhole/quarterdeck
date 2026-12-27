@@ -1,10 +1,10 @@
 import { spawn } from "node:child_process";
-import { mergeProcessEnvironment } from "../core/process-environment.js";
 import {
 	queryWindowsProcessTreeSnapshot,
-	WINDOWS_PROCESS_SNAPSHOT_SCRIPT,
+	WINDOWS_PROCESS_TREE_PROBE_SCRIPT,
 	type WindowsProcessSnapshotResult,
 } from "../core/windows-process-snapshot.js";
+import { WINDOWS_WARM_SNAPSHOT_MS } from "../core/windows-process-timing.js";
 import { resolveWindowsPowerShellPath } from "../core/windows-system-paths.js";
 
 /**
@@ -13,7 +13,6 @@ import { resolveWindowsPowerShellPath } from "../core/windows-system-paths.js";
  * stdin accepts only a fixed request token, not script text or process IDs.
  */
 export function createWindowsOwnedProcessProbe() {
-	const script = `while ([Console]::ReadLine() -eq 'snapshot') { ${WINDOWS_PROCESS_SNAPSHOT_SCRIPT} }`;
 	const child = spawn(
 		resolveWindowsPowerShellPath(),
 		[
@@ -23,13 +22,9 @@ export function createWindowsOwnedProcessProbe() {
 			"-ExecutionPolicy",
 			"Bypass",
 			"-EncodedCommand",
-			Buffer.from(script, "utf16le").toString("base64"),
+			Buffer.from(WINDOWS_PROCESS_TREE_PROBE_SCRIPT, "utf16le").toString("base64"),
 		],
 		{
-			env: mergeProcessEnvironment(process.env, {
-				QUARTERDECK_PROCESS_IDENTITY_PIDS: "[]",
-				QUARTERDECK_PROCESS_SNAPSHOT_ALL: "1",
-			}),
 			stdio: ["pipe", "pipe", "ignore"],
 			windowsHide: true,
 		},
@@ -64,7 +59,7 @@ export function createWindowsOwnedProcessProbe() {
 				if (failed || pending || !timeoutMs) throw new Error("Windows process probe is unavailable.");
 				return await new Promise<WindowsProcessSnapshotResult>((resolve) => {
 					// Only the first request pays for PowerShell startup and module loading.
-					const timer = setTimeout(fail, warmed ? 1_500 : timeoutMs);
+					const timer = setTimeout(fail, warmed ? WINDOWS_WARM_SNAPSHOT_MS : timeoutMs);
 					pending = (result) => {
 						clearTimeout(timer);
 						pending = undefined;

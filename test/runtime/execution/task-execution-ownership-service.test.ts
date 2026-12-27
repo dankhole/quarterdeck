@@ -44,7 +44,7 @@ class ProtocolTransport implements CodexAppServerTransport {
 		private readonly codexHome: string,
 		private readonly cwd: string,
 		private readonly configReasoningEffort = "high",
-		private readonly holdInitialize = false,
+		private readonly holdInitialize: false | ((transport: ProtocolTransport) => void) = false,
 		private readonly delayExitEvent = false,
 		private stopConfirmed = true,
 		private readonly holdTurnStart = false,
@@ -58,6 +58,7 @@ class ProtocolTransport implements CodexAppServerTransport {
 		this.requests.push({ id: request.id, method: request.method, params: request.params ?? {} });
 		if (request.method === "initialize" && this.holdInitialize) {
 			this.heldInitializeRequestId = request.id;
+			this.holdInitialize(this);
 			return;
 		}
 		queueMicrotask(() => this.respond(request.id as number, request.method as string));
@@ -1109,14 +1110,14 @@ describe("TaskExecutionOwnershipService", { concurrent: false }, () => {
 	it("persists replacement process identity before app-server initialization completes", async () => {
 		const harness = createManager("awaiting_review");
 		const store = new ProjectExecutionOwnershipStore();
-		let transport: ProtocolTransport | null = null;
+		let hold!: (transport: ProtocolTransport) => void;
+		const initializing = new Promise<ProtocolTransport>((resolve) => {
+			hold = resolve;
+		});
 		const registry = new CodexStructuredOwnerRegistry({
 			clientVersion: "0.12.3",
 			resolveProviderVersion: async () => "0.149.1",
-			spawnTransport: ({ cwd }) => {
-				transport = new ProtocolTransport(444, process.env.CODEX_HOME as string, cwd, "high", true);
-				return transport;
-			},
+			spawnTransport: ({ cwd }) => new ProtocolTransport(444, process.env.CODEX_HOME as string, cwd, "high", hold),
 		});
 		const service = new TaskExecutionOwnershipService({
 			store,
@@ -1134,15 +1135,20 @@ describe("TaskExecutionOwnershipService", { concurrent: false }, () => {
 			taskId: "task-1",
 			expectedOwnerGeneration: 0,
 		});
-		await vi.waitFor(async () => {
+		// Wait for the actual protocol barrier, not a one-second polling window
+		// that can expire during Windows launch preparation and leak the handoff.
+		const transport = await Promise.race([initializing, handoff]);
+		if (!(transport instanceof ProtocolTransport)) throw new Error("Handoff ended before initialization.");
+		try {
 			expect(await store.getOwnership(scope, "task-1")).toMatchObject({
 				state: "handoff_to_structured_pending",
 				ownerGeneration: 1,
 				ownerProcess: { processKind: "stdio_app_server", pid: 444 },
 			});
-		});
-		expect(transport).not.toBeNull();
-		(transport as ProtocolTransport | null)?.releaseInitialize();
+		} finally {
+			transport.releaseInitialize();
+			await handoff;
+		}
 		await expect(handoff).resolves.toMatchObject({ ok: true, outcome: "completed" });
 	});
 

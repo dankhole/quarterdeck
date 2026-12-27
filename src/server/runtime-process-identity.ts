@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 
 import type { RuntimeProcessIdentity } from "../core/api/runtime-management.js";
 import { mergeProcessEnvironment } from "../core/process-environment.js";
+import { WINDOWS_COLD_SNAPSHOT_MS } from "../core/windows-process-timing.js";
 import { resolveWindowsPowerShellPath } from "../core/windows-system-paths.js";
 import { queryManagedProcessIdentities } from "../terminal/managed-process-ownership.js";
 
@@ -27,7 +28,7 @@ function queryProcess(command: string, args: string[]): Promise<string> {
 			args,
 			{
 				encoding: "utf8",
-				timeout: 5_000,
+				timeout: process.platform === "win32" ? WINDOWS_COLD_SNAPSHOT_MS : 5_000,
 				maxBuffer: 65_536,
 				windowsHide: true,
 				env: mergeProcessEnvironment(process.env, { LC_ALL: "C", TZ: "UTC" }),

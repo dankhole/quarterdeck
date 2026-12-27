@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { mergeProcessEnvironment } from "../core/process-environment.js";
+import { WINDOWS_COLD_SNAPSHOT_MS } from "../core/windows-process-timing.js";
 import { resolveWindowsPowerShellPath } from "../core/windows-system-paths.js";
 import { parseBootEvidence } from "./runtime-boot-evidence.js";
 
@@ -80,7 +81,7 @@ function queryBootIdentity(binary: string, args: readonly string[]): Promise<str
 			[...args],
 			{
 				encoding: "utf8",
-				timeout: process.platform === "win32" ? 5_000 : 1_500,
+				timeout: process.platform === "win32" ? WINDOWS_COLD_SNAPSHOT_MS : 1_500,
 				maxBuffer: 4_096,
 				windowsHide: true,
 				env: mergeProcessEnvironment(process.env, { LC_ALL: "C" }),

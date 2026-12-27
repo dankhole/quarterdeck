@@ -83,6 +83,36 @@ describe("exact-owned process shutdown", () => {
 		expect(rows.map((entry) => entry.pid)).toEqual([10, 11]);
 	});
 
+	it.each([false, true])(
+		"allows slow Windows tree confirmation without extending targeted stops (targeted=%s)",
+		async (targeted) => {
+			vi.useFakeTimers();
+			try {
+				let rows = [row(9, 1), row(10, 1), row(11, 10)];
+				const signals: number[] = [];
+				const shutdown = createRuntimeOwnedProcessShutdown({
+					runtimePid: 1,
+					getRootPids: () => [10],
+					includeRuntimeChildren: true,
+					snapshot: async () => {
+						await new Promise<void>((resolve) => setTimeout(resolve, 1_400));
+						return withRuntime(rows);
+					},
+					signal: (pid) => {
+						signals.push(pid);
+						rows = rows.filter((entry) => entry.pid !== pid);
+					},
+				});
+				const result = shutdown(() => {}, targeted ? 4_000 : undefined);
+				await vi.runAllTimersAsync();
+				expect(await result).toEqual({ status: targeted ? "unconfirmed" : "stopped" });
+				expect(signals).toEqual(targeted ? [11] : [11, 10, 9]);
+			} finally {
+				vi.useRealTimers();
+			}
+		},
+	);
+
 	it("keeps Windows console siblings alive until managed PTYs and their descendants have exited", async () => {
 		let rows = [row(9, 1), row(10, 1), row(11, 10), row(12, 11)];
 		const signal = vi.fn((pid: number) => {

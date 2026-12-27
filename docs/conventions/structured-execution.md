@@ -9,6 +9,7 @@ This is the stable contract for the integrated provider-neutral execution owner.
 - Exactly one owner may write to a provider session at a time.
 - Persist a pending handoff before stopping the old owner.
 - Confirm that the old owner lost write authority before starting its replacement.
+- At startup, bind the actual hook endpoint and start outbox replay before recovering a pending native handoff. The replacement must be able to confirm its exact session while recovery waits. Keep ordinary clients, WebSockets and the companion offline until recovery finishes.
 - Fence old callbacks by operation identity, owner generation, and session instance.
 - Reject mid-turn handoff by default. Do not silently transfer a provider session while its turn outcome is unresolved.
 - After an ambiguous structured-runner crash, report `turn_outcome_unknown`; never replay the prompt speculatively.

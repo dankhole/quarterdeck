@@ -601,9 +601,18 @@ export async function acquireRuntimeOwnership(
 ): Promise<RuntimeOwnershipAdmission> {
 	const home = await resolveCanonicalRuntimeStateHome(options.stateHome);
 	const root = rootPath(home);
-	const hostIdentity = await resolveHostIdentity();
-	const bootIdentity = await readRuntimeBootIdentity();
-	const processIdentity = await readRuntimeProcessIdentity(process.pid).catch(() => null);
+	// These independent reads can each start a cold Windows PowerShell. Drain all
+	// three even on failure, before publishing anything or returning to the caller.
+	const [host, boot, birth] = await Promise.allSettled([
+		resolveHostIdentity(),
+		readRuntimeBootIdentity(),
+		readRuntimeProcessIdentity(process.pid),
+	]);
+	if (host.status === "rejected") throw host.reason;
+	if (boot.status === "rejected") throw boot.reason;
+	const hostIdentity = host.value;
+	const bootIdentity = boot.value;
+	const processIdentity = birth.status === "fulfilled" ? birth.value : null;
 	if (!processIdentity)
 		throw new RuntimeOwnershipError(
 			"identity_unavailable",

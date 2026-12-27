@@ -2,26 +2,38 @@ import { type ExecFileException, execFile } from "node:child_process";
 
 import { mergeProcessEnvironment } from "./process-environment.js";
 import { terminateProcessForTimeout } from "./process-termination.js";
+import { WINDOWS_COLD_SNAPSHOT_MS } from "./windows-process-timing.js";
 import { resolveWindowsPowerShellPath } from "./windows-system-paths.js";
 
 const PROCESS_IDENTITY_ENVIRONMENT_KEY = "QUARTERDECK_PROCESS_IDENTITY_PIDS";
 const PROCESS_SNAPSHOT_ALL_ENVIRONMENT_KEY = "QUARTERDECK_PROCESS_SNAPSHOT_ALL";
-const WINDOWS_PROCESS_SNAPSHOT_TIMEOUT_MS = 10_000;
-// A fresh Windows PowerShell must load the system modules before it can query CIM.
-const COLD_TREE_SNAPSHOT_TIMEOUT_MS = 5_000;
 
-export const WINDOWS_PROCESS_SNAPSHOT_SCRIPT = [
+// Load modules and resolve the fixed metadata projection once per probe, not
+// once per level of a shutdown tree. Never retain the actual observation.
+const WINDOWS_PROCESS_SNAPSHOT_SETUP = [
 	"$ErrorActionPreference = 'Stop'",
 	"Import-Module ([IO.Path]::Combine($PSHOME,'Modules','Microsoft.PowerShell.Utility','Microsoft.PowerShell.Utility.psd1')) -ErrorAction Stop",
 	"Import-Module ([IO.Path]::Combine($PSHOME,'Modules','CimCmdlets','CimCmdlets.psd1')) -ErrorAction Stop",
+	"$properties = @('ProcessId', 'ParentProcessId', 'CreationDate')",
+].join("; ");
+
+const WINDOWS_PROCESS_TREE_QUERY = "@(Get-CimInstance Win32_Process -Property $properties)";
+const serializeSnapshot = [
+	"$rows = @(foreach ($process in $processes) { if ($process.ProcessId -eq 0) { continue }; if ($null -eq $process.CreationDate) { if ($allProcesses) { [pscustomobject]@{ pid = [int]$process.ProcessId; parentPid = [int]$process.ParentProcessId; creationTime = $null } }; continue }; [pscustomobject]@{ pid = [int]$process.ProcessId; parentPid = [int]$process.ParentProcessId; creationTime = ([datetime]$process.CreationDate).ToUniversalTime().Ticks.ToString([System.Globalization.CultureInfo]::InvariantCulture) } })",
+	"ConvertTo-Json -InputObject $rows -Compress",
+].join("; ");
+
+export const WINDOWS_PROCESS_TREE_PROBE_SCRIPT = `${WINDOWS_PROCESS_SNAPSHOT_SETUP}; $allProcesses = $true; while ([Console]::ReadLine() -eq 'snapshot') { $processes = ${WINDOWS_PROCESS_TREE_QUERY}; ${serializeSnapshot} }`;
+
+export const WINDOWS_PROCESS_SNAPSHOT_SCRIPT = [
+	WINDOWS_PROCESS_SNAPSHOT_SETUP,
 	"$serializedPids = [Environment]::GetEnvironmentVariable('QUARTERDECK_PROCESS_IDENTITY_PIDS', 'Process')",
 	"$requestedPids = if ([string]::IsNullOrWhiteSpace($serializedPids)) { @() } else { @(ConvertFrom-Json -InputObject $serializedPids) }",
 	"$requested = @{}",
 	"foreach ($requestedPid in $requestedPids) { $requested[[int]$requestedPid] = $true }",
 	"$allProcesses = [Environment]::GetEnvironmentVariable('QUARTERDECK_PROCESS_SNAPSHOT_ALL', 'Process') -eq '1'",
-	"$processes = if ($allProcesses) { @(Get-CimInstance Win32_Process) } elseif ($requested.Count -eq 0) { @() } else { $filter = (($requested.Keys | ForEach-Object { 'ProcessId = ' + [int]$_ }) -join ' OR '); @(Get-CimInstance Win32_Process -Filter $filter) }",
-	"$rows = @(foreach ($process in $processes) { if ($process.ProcessId -eq 0) { continue }; if ($null -eq $process.CreationDate) { if ($allProcesses) { [pscustomobject]@{ pid = [int]$process.ProcessId; parentPid = [int]$process.ParentProcessId; creationTime = $null } }; continue }; [pscustomobject]@{ pid = [int]$process.ProcessId; parentPid = [int]$process.ParentProcessId; creationTime = ([datetime]$process.CreationDate).ToUniversalTime().Ticks.ToString([System.Globalization.CultureInfo]::InvariantCulture) } })",
-	"ConvertTo-Json -InputObject $rows -Compress",
+	`$processes = if ($allProcesses) { ${WINDOWS_PROCESS_TREE_QUERY} } elseif ($requested.Count -eq 0) { @() } else { $filter = (($requested.Keys | ForEach-Object { 'ProcessId = ' + [int]$_ }) -join ' OR '); @(Get-CimInstance Win32_Process -Property $properties -Filter $filter) }`,
+	serializeSnapshot,
 ].join("; ");
 
 const WINDOWS_PROCESS_SNAPSHOT_ENCODED_SCRIPT = Buffer.from(WINDOWS_PROCESS_SNAPSHOT_SCRIPT, "utf16le").toString(
@@ -45,7 +57,7 @@ export interface WindowsProcessTreeSnapshot {
 export function runWindowsProcessSnapshot(
 	pids: readonly number[] = [],
 	allProcesses = false,
-	timeoutMs = WINDOWS_PROCESS_SNAPSHOT_TIMEOUT_MS,
+	timeoutMs = WINDOWS_COLD_SNAPSHOT_MS,
 ): Promise<WindowsProcessSnapshotResult> {
 	return new Promise((resolve) => {
 		let timeout: NodeJS.Timeout | null = null;
@@ -83,7 +95,7 @@ export function runWindowsProcessSnapshot(
 export async function queryWindowsProcessTreeSnapshot(
 	runSnapshot: typeof runWindowsProcessSnapshot = runWindowsProcessSnapshot,
 ): Promise<WindowsProcessTreeSnapshot[]> {
-	const result = await runSnapshot([], true, COLD_TREE_SNAPSHOT_TIMEOUT_MS);
+	const result = await runSnapshot([], true, WINDOWS_COLD_SNAPSHOT_MS);
 	if (!result.ok) throw new Error("Could not query Windows process trees.");
 	const parsed: unknown = JSON.parse(result.stdout);
 	const rows: unknown[] = Array.isArray(parsed) ? parsed : [parsed];

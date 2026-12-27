@@ -10,13 +10,13 @@ import { assertRuntimeRecoveryAdmission } from "../../src/server/runtime-recover
 const stateHome = process.env.QUARTERDECK_TEST_RECOVERY_HOME;
 const mode = process.argv[2];
 if (!stateHome || !process.send) throw new Error("Recovery fixture requires an isolated home and IPC.");
-const lifetime = setTimeout(() => process.exit(2), 20_000);
+const lifetime = setTimeout(() => process.exit(2), process.platform === "win32" ? 60_000 : 20_000);
 
 try {
 	if (mode === "acknowledge" || mode === "inspect") {
 		const inspection = await withRuntimeMaintenance(stateHome, async (lease) => {
-			const result = await inspectRuntimeRecovery(lease);
-			if (mode === "acknowledge") await acknowledgeRuntimeRecovery(lease);
+			const result =
+				mode === "acknowledge" ? await acknowledgeRuntimeRecovery(lease) : await inspectRuntimeRecovery(lease);
 			return { ...result, generation: lease.generation, bootIdentity: lease.bootIdentity };
 		});
 		process.send({ kind: "inspected", ...inspection });

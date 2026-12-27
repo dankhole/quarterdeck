@@ -112,7 +112,7 @@ export async function prepareDesktopSessionRecovery(fixture: DesktopLabFixture):
 		(await discoverRuntimeOwner(home)) !== null
 	)
 		throw new Error("Desktop session recovery refuses a state home outside its new isolated fixture.");
-	// Admission serially probes host, boot and process identity, then applies ACLs.
+	// Admission probes host, boot and process identity together, then applies ACLs.
 	// Terminate the exact tree before its root exits, and await execFile's close
 	// callback so no descendant can retain stdio or race fixture deletion.
 	const startedAt = Date.now();
@@ -317,7 +317,12 @@ export async function exerciseDesktopSessionRecovery(
 		// leaves Playwright's locator navigation pending until the product retry commits.
 		await activateRecovery();
 		const dialogs = await waitForDialogCount(driver, 2);
-		await page.getByRole("button", { name: "Settings", exact: true }).waitFor({ state: "visible", timeout: 45_000 });
+		// Windows confirmation runs a bounded maintenance helper (60 s) before
+		// the ordinary startup retry (30 s). Allow both, plus renderer startup.
+		await page.getByRole("button", { name: "Settings", exact: true }).waitFor({
+			state: "visible",
+			timeout: process.platform === "win32" ? 105_000 : 45_000,
+		});
 		const history = await recoveryHistory(fixture.config.stateHome);
 		const boundary = await readAcknowledgedRuntimeRecoveryBoundary(
 			fixture.config.stateHome,

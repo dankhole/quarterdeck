@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runtimeOwnershipClaimSchema } from "../../../src/core/api/runtime-management.js";
+import * as privateDirectory from "../../../src/core/private-directory.js";
 import { readRuntimeBootIdentity } from "../../../src/server/runtime-boot-identity.js";
 import {
 	acquireRuntimeOwnership,
@@ -33,6 +34,12 @@ describe("runtime lifetime ownership", () => {
 	const leases: RuntimeOwnershipLease[] = [];
 	beforeEach(async () => {
 		directory = await mkdtemp(join(tmpdir(), "quarterdeck-runtime-owner-"));
+		// Exercise real directory and claim races, not up to eight cold PowerShell
+		// launches per case. Cross-process recovery tests use the real Windows ACLs.
+		const ensure = privateDirectory.ensurePrivateDirectories;
+		vi.spyOn(privateDirectory, "ensurePrivateDirectories").mockImplementation((paths) =>
+			ensure(paths, { runWindowsAclCommand: async () => ({ ok: true }) }),
+		);
 		vi.mocked(readRuntimeProcessIdentity).mockResolvedValue({ pid: process.pid, creationIdentity: "test:current" });
 		vi.mocked(readRuntimeHostIdentity).mockResolvedValue("test:stable-machine");
 		vi.mocked(readRuntimeBootIdentity).mockResolvedValue("test:boot");
@@ -42,6 +49,7 @@ describe("runtime lifetime ownership", () => {
 	afterEach(async () => {
 		for (const lease of leases.splice(0)) await lease.release().catch(() => undefined);
 		await rm(directory, { recursive: true, force: true });
+		vi.restoreAllMocks();
 		vi.resetAllMocks();
 	});
 	async function acquire(home = directory, onOwnershipLost?: () => void): Promise<RuntimeOwnershipLease> {
@@ -59,6 +67,28 @@ describe("runtime lifetime ownership", () => {
 		expect(results.filter((result) => result.kind === "acquired")).toHaveLength(1);
 		for (const result of results) if (result.kind === "acquired") leases.push(result.lease);
 		expect(results.filter((result) => result.kind === "occupied")).toHaveLength(7);
+	});
+
+	it("overlaps identity probes but drains them all before returning a failed admission", async () => {
+		let finishBirth!: () => void;
+		const birth = new Promise<null>((resolve) => {
+			finishBirth = () => resolve(null);
+		});
+		vi.mocked(readRuntimeHostIdentity).mockRejectedValueOnce(new Error("Unavailable"));
+		vi.mocked(readRuntimeProcessIdentity).mockReturnValueOnce(birth);
+		const settled = vi.fn();
+		const admission = acquireRuntimeOwnership({ stateHome: directory, quarterdeckVersion: "test" }).catch(settled);
+		try {
+			await vi.waitFor(() => expect(readRuntimeHostIdentity).toHaveBeenCalled());
+			expect(readRuntimeBootIdentity).toHaveBeenCalled();
+			expect(readRuntimeProcessIdentity).toHaveBeenCalledWith(process.pid);
+			expect(settled).not.toHaveBeenCalled();
+		} finally {
+			finishBirth();
+			await admission;
+		}
+		expect(settled).toHaveBeenCalledWith(expect.objectContaining({ code: "identity_unavailable" }));
+		await expect(stat(join(directory, "runtime-ownership"))).rejects.toMatchObject({ code: "ENOENT" });
 	});
 
 	it("fails closed on unavailable or foreign machine evidence before admitting another writer", async () => {

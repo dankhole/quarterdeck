@@ -14,7 +14,11 @@ interface RecoveryChildResult {
 	reason?: string;
 }
 
-describe("cross-process explicit runtime recovery", () => {
+// The full round trip starts five isolated processes, each with cold Windows
+// admission. Keep the fixture lifetime bounded independently of the test.
+const recoveryTimeoutMs = process.platform === "win32" ? 120_000 : 30_000;
+
+describe("cross-process explicit runtime recovery", { timeout: recoveryTimeoutMs }, () => {
 	let home: string;
 	const children: ChildProcess[] = [];
 	beforeEach(async () => {
@@ -103,7 +107,7 @@ describe("cross-process explicit runtime recovery", () => {
 		await expect(stat(join(home, "runtime-ownership", "released", `${dirty.generation}.json`))).rejects.toMatchObject(
 			{ code: "ENOENT" },
 		);
-	}, 30_000);
+	});
 
 	it("denies maintenance while a real prior owner remains alive", async () => {
 		const prior = launch("dirty-owner");

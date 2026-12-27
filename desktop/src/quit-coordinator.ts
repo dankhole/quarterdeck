@@ -9,7 +9,7 @@ export type DesktopQuitSummary = Extract<DesktopControlResultMessage["result"], 
 
 export interface DesktopQuitOptions {
 	needsFrontendPreflight: () => boolean;
-	cleanupState: () => "not_started" | "running" | "stopping" | "clean" | "unconfirmed";
+	cleanupState: () => "not_started" | "running" | "stopping" | "clean" | "unconfirmed" | "recovery_refused";
 	/** Requires fenced/drained persistence (or helper death), never just shutdown completion. */
 	canForceQuit?: () => boolean;
 	preflight: (reason: DesktopQuitReason, seal?: boolean) => Promise<DesktopQuitPreflightResponse | null>;
@@ -104,6 +104,14 @@ export class DesktopQuitCoordinator {
 				return { kind: "cancelled" };
 			}
 			if (frontend.decision !== "ready") return { kind: "cancelled" };
+		}
+		// A recovery refusal is about an earlier run. Once this helper has exited,
+		// ordinary Quit has no runtime to stop. Never turn that into a cleanup
+		// receipt for the earlier run or permission to replace the installation.
+		if (cleanup === "recovery_refused") {
+			if (reason !== "quit" || !(await this.sealFrontend(reason))) return { kind: "cancelled" };
+			this.options.onStopping(true);
+			return this.options.cleanupState() === "recovery_refused" ? { kind: "clean" } : { kind: "cancelled" };
 		}
 		if (cleanup === "unconfirmed") {
 			if (reason === "quit") return await this.forceQuit();

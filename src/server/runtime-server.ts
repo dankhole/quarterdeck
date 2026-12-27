@@ -34,6 +34,7 @@ import {
 	TaskResourceOperationCoordinator,
 } from "../core";
 import { getRuntimeHomePath } from "../core/runtime-state-home.js";
+import { WINDOWS_SHUTDOWN_LIMIT_MS } from "../core/windows-process-timing.js";
 import { handleDiagnosticsHttpRequest, type RuntimeDiagnostics } from "../diagnostics";
 import {
 	ClaudeStructuredOwnerRegistry,
@@ -654,19 +655,6 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 					});
 			},
 		};
-		const ownershipRecoveryEntries = await listProjectIndexEntries();
-		for (const entry of ownershipRecoveryEntries) {
-			if ((await deps.projectRegistry.checkProjectAvailability(entry.projectId, "cached")).status !== "available")
-				continue;
-			await executionOwnership
-				.recoverProject({ projectId: entry.projectId, projectPath: entry.repoPath })
-				.catch((error) => {
-					serverLog.warn("structured ownership startup recovery failed", {
-						projectId: entry.projectId,
-						errorClass: error instanceof Error ? normalizeDiagnosticErrorClass(error.name) : "UnknownError",
-					});
-				});
-		}
 		let executionOwnershipReconciliation: Promise<void> | null = null;
 		const scheduleExecutionOwnershipReconciliation = (): void => {
 			if (executionOwnershipReconciliation) return;
@@ -890,9 +878,10 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			},
 			loadState: async (scope) => await deps.projectRegistry.buildProjectStateSnapshot(scope.projectId),
 		});
-		// The companion is constructed before runtimeApi. These callbacks run only after startup.
-		let mobileCatalogApi: ReturnType<typeof createRuntimeApi> | undefined;
-		const { management: companion, shutdown: closeCompanion } = createCompanionRuntime({
+		// Constructing the companion can enable its relay immediately. Keep it offline
+		// while the listener serves only provider hooks for startup recovery.
+		let companion: RuntimeTrpcContext["companion"];
+		const companionOptions: Parameters<typeof createCompanionRuntime>[0] = {
 			preference: {
 				enabled: deps.projectRegistry.getActiveRuntimeConfig().remoteCompanionEnabled,
 				save: async (enabled) => {
@@ -910,10 +899,8 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				getDefaultAgentId: async (scope) =>
 					(await deps.projectRegistry.loadScopedRuntimeConfig(scope)).selectedAgentId,
 				codexModels: async (scope, explicit) =>
-					explicit
-						? (mobileCatalogApi?.codexModels(scope) ?? null)
-						: (mobileCatalogApi?.peekCodexModels(scope) ?? null),
-				piModels: async (scope, explicit) => mobileCatalogApi?.piModels(scope, !explicit) ?? null,
+					explicit ? runtimeApi.codexModels(scope) : runtimeApi.peekCodexModels(scope),
+				piModels: async (scope, explicit) => runtimeApi.piModels(scope, !explicit),
 			},
 			loadProject: loadProjectScopeById,
 			listProjects: listProjectIndexEntries,
@@ -946,28 +933,8 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 					},
 				),
 			isClosing: () => shuttingDown,
-		});
-		startupCleanup.push(closeCompanion);
-		startupPreparation.push(closeCompanion);
-		const recoveryEntries = await listProjectIndexEntries();
-		const recoveryResults = await Promise.allSettled(
-			recoveryEntries.map(async (entry) => {
-				if ((await deps.projectRegistry.checkProjectAvailability(entry.projectId, "cached")).status !== "available")
-					return;
-				await taskResourceOperations.runProject(entry.projectId, () =>
-					taskLifecycle.recover({ projectId: entry.projectId, projectPath: entry.repoPath }),
-				);
-			}),
-		);
-		for (const [index, result] of recoveryResults.entries()) {
-			if (result.status === "fulfilled") {
-				continue;
-			}
-			serverLog.warn("task lifecycle startup recovery failed for project", {
-				projectId: recoveryEntries[index]?.projectId ?? null,
-				error: result.reason instanceof Error ? result.reason.message : String(result.reason),
-			});
-		}
+		};
+		let ready = false;
 		const unguardedHooksApi = createHooksApi({
 			projects: deps.projectRegistry,
 			terminals: deps.projectRegistry,
@@ -1026,6 +993,8 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 		const hookTransitionOutboxReplayer = createHookTransitionOutboxReplayer({
 			ingest: hooksApi.ingest,
 			onReplayPassCompleted: ({ pendingTasks }) => {
+				// A later periodic pass releases deferred launches after ownership has settled.
+				if (!ready || shuttingDown) return;
 				void deps.projectRegistry.releaseDeferredStartupRecoveries(pendingTasks).catch((error) => {
 					serverLog.warn("deferred startup recovery release failed", {
 						error: error instanceof Error ? error.message : String(error),
@@ -1109,7 +1078,6 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			stopTaskSession: async (scope, taskId, sessionInstanceId) =>
 				await stopCurrentOwner(scope, taskId, sessionInstanceId),
 		});
-		mobileCatalogApi = runtimeApi;
 		startupPreparation.push(() => runtimeApi.closePiModelDiscovery());
 		const createTrpcContext = async (req: IncomingMessage): Promise<RuntimeTrpcContext> => {
 			const requestUrl = new URL(req.url ?? "/", "http://localhost");
@@ -1191,6 +1159,14 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 					res.end("Runtime is shutting down.");
 					return;
 				}
+				if (!ready) {
+					const path = req.url?.split("?", 1)[0];
+					if (req.method !== "POST" || (path !== "/api/trpc/hooks.ingest" && path !== "/api/hooks/notify")) {
+						res.writeHead(503, { Connection: "close" });
+						res.end("Runtime is starting.");
+						return;
+					}
+				}
 				if (handleHttpRequest(req, res, true).end) {
 					return;
 				}
@@ -1249,7 +1225,8 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			);
 		});
 		server.on("upgrade", (request, socket, head) => {
-			if (shuttingDown) {
+			if (!ready || shuttingDown) {
+				(request as IncomingMessage & { __quarterdeckUpgradeHandled?: boolean }).__quarterdeckUpgradeHandled = true;
 				socket.destroy();
 				return;
 			}
@@ -1411,14 +1388,53 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 		// Launches before this point, or on a non-loopback bind, keep command hooks. The
 		// origin comes from the bound literal address, not the configured host name.
 		hookHttpEndpoint.publish({ address: address.address, port: serverPort });
+		// A pending structured-to-native handoff awaits a launch-scoped hook. Its
+		// replacement must reach both direct delivery and replay before that wait.
+		hookTransitionOutboxReplayer.start();
+		const ownershipRecoveryEntries = await listProjectIndexEntries();
+		for (const entry of ownershipRecoveryEntries) {
+			if ((await deps.projectRegistry.checkProjectAvailability(entry.projectId, "cached")).status !== "available")
+				continue;
+			await executionOwnership
+				.recoverProject({ projectId: entry.projectId, projectPath: entry.repoPath })
+				.catch((error) => {
+					serverLog.warn("structured ownership startup recovery failed", {
+						projectId: entry.projectId,
+						errorClass: error instanceof Error ? normalizeDiagnosticErrorClass(error.name) : "UnknownError",
+					});
+				});
+		}
+		const recoveryEntries = await listProjectIndexEntries();
+		const recoveryResults = await Promise.allSettled(
+			recoveryEntries.map(async (entry) => {
+				if ((await deps.projectRegistry.checkProjectAvailability(entry.projectId, "cached")).status !== "available")
+					return;
+				await taskResourceOperations.runProject(entry.projectId, () =>
+					taskLifecycle.recover({ projectId: entry.projectId, projectPath: entry.repoPath }),
+				);
+			}),
+		);
+		for (const [index, result] of recoveryResults.entries()) {
+			if (result.status === "fulfilled") {
+				continue;
+			}
+			serverLog.warn("task lifecycle startup recovery failed for project", {
+				projectId: recoveryEntries[index]?.projectId ?? null,
+				error: result.reason instanceof Error ? result.reason.message : String(result.reason),
+			});
+		}
 		await deps.diagnostics.markReady(getQuarterdeckRuntimeHost(), serverPort);
+		const { management, shutdown: closeCompanion } = createCompanionRuntime(companionOptions);
+		companion = management;
+		startupCleanup.push(closeCompanion);
+		startupPreparation.push(closeCompanion);
+		ready = true;
 		executionOwnershipReconciliationTimer = setInterval(
 			scheduleExecutionOwnershipReconciliation,
 			EXECUTION_OWNERSHIP_RECONCILIATION_INTERVAL_MS,
 		);
 		executionOwnershipReconciliationTimer.unref();
 		serverLog.warn("server started", { port: serverPort, pid: process.pid });
-		hookTransitionOutboxReplayer.start();
 		const activeProjectId = deps.projectRegistry.getActiveProjectId();
 		const url = activeProjectId
 			? buildQuarterdeckRuntimeUrl(`/${encodeURIComponent(activeProjectId)}`)
@@ -1708,7 +1724,10 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 		const failures = await Promise.race([
 			cleanup,
 			new Promise<unknown[]>((resolve) => {
-				timeout = setTimeout(() => resolve([new Error("Runtime startup cleanup deadline exceeded.")]), 7_000);
+				timeout = setTimeout(
+					() => resolve([new Error("Runtime startup cleanup deadline exceeded.")]),
+					process.platform === "win32" ? WINDOWS_SHUTDOWN_LIMIT_MS : 7_000,
+				);
 			}),
 		]).catch((cleanupError: unknown) => [cleanupError]);
 		if (timeout) clearTimeout(timeout);

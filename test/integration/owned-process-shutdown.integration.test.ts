@@ -5,12 +5,33 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
+import { WINDOWS_COLD_SNAPSHOT_MS, WINDOWS_SHUTDOWN_LIMIT_MS } from "../../src/core/windows-process-timing.js";
 import { stopRuntimeOwnedProcessTrees } from "../../src/server/owned-process-shutdown.js";
-import { queryOwnedProcessSnapshot } from "../../src/server/owned-process-snapshot.js";
+import { OwnedProcessSnapshotSession, queryOwnedProcessSnapshot } from "../../src/server/owned-process-snapshot.js";
 import { createTempDir } from "../utilities/temp-dir";
+
+// Separate before/after observations are cold Windows probes outside the stop budget.
+const treeTestTimeoutMs =
+	process.platform === "win32" ? WINDOWS_SHUTDOWN_LIMIT_MS + 2 * WINDOWS_COLD_SNAPSHOT_MS : 10_000;
 
 function startProcess(script: string): ChildProcess {
 	return spawn(process.execPath, ["-e", script], { stdio: ["ignore", "pipe", "pipe"] });
+}
+
+function startParentWithChild(ignoreTerm = false): ChildProcess {
+	const script = `
+		${ignoreTerm ? "process.on('SIGTERM', () => {});" : ""}
+		process.on('disconnect', () => process.exit(0));
+		console.log('ready');
+		setTimeout(() => {}, 60_000);
+	`;
+	return startProcess(`
+		const { spawn } = require("node:child_process");
+		const child = spawn(process.execPath, ["-e", ${JSON.stringify(script)}],
+			{ stdio: ["ignore", "pipe", "ignore", "ipc"] });
+		child.stdout.once("data", () => console.log(child.pid));
+		setInterval(() => {}, 1000);
+	`);
 }
 
 async function dispose(child: ChildProcess): Promise<void> {
@@ -28,12 +49,10 @@ async function waitForPidExit(pid: number): Promise<void> {
 	}
 }
 
-describe("exact-owned synthetic process shutdown", () => {
+describe("exact-owned synthetic process shutdown", { timeout: treeTestTimeoutMs }, () => {
 	it("confirms owned parent/child exit while preserving an unrelated identical executable", async () => {
 		const unrelated = startProcess("console.log('ready'); setInterval(() => {}, 1000)");
-		const owned = startProcess(
-			"const {spawn}=require('node:child_process'); const child=spawn(process.execPath,['-e',\"console.log('ready');setInterval(()=>{},1000)\"],{stdio:['ignore','pipe','ignore']}); child.stdout.once('data',()=>console.log('ready'));setInterval(()=>{},1000)",
-		);
+		const owned = startParentWithChild();
 		try {
 			if (!unrelated.stdout || !owned.stdout || !owned.pid) throw new Error("Synthetic process did not start.");
 			await Promise.all([once(unrelated.stdout, "data"), once(owned.stdout, "data")]);
@@ -45,7 +64,6 @@ describe("exact-owned synthetic process shutdown", () => {
 				getRootPids: () => [ownedPid],
 				stopSessions: () => {},
 				graceMs: 100,
-				timeoutMs: 2_000,
 			});
 			expect(result).toEqual({ status: "stopped" });
 			const after = await queryOwnedProcessSnapshot();
@@ -55,16 +73,13 @@ describe("exact-owned synthetic process shutdown", () => {
 		} finally {
 			await Promise.all([dispose(owned), dispose(unrelated)]);
 		}
-	}, 10_000);
+	});
 
 	it("keeps a real parent alive until its descendant is confirmed gone", async () => {
-		const owned = startProcess(`
-			const { spawn } = require("node:child_process");
-			const child = spawn(process.execPath, ["-e", "process.on('SIGTERM',()=>{});console.log('ready');setInterval(()=>{},1000)"],
-				{ stdio: ["ignore", "pipe", "ignore"] });
-			child.stdout.once("data", () => console.log(child.pid));
-			setInterval(() => {}, 1000);
-		`);
+		const owned = startParentWithChild(true);
+		// Observe the same fresh-per-level snapshots as production without paying
+		// for a new cold PowerShell process at each observation.
+		const session = new OwnedProcessSnapshotSession();
 		let descendantPid: number | undefined;
 		try {
 			if (!owned.stdout || !owned.pid) throw new Error("Synthetic parent did not start.");
@@ -78,9 +93,8 @@ describe("exact-owned synthetic process shutdown", () => {
 				getRootPids: () => [rootPid],
 				stopSessions: () => {},
 				graceMs: 500,
-				timeoutMs: 3_000,
 				snapshot: async () => {
-					lastSnapshot = await queryOwnedProcessSnapshot();
+					lastSnapshot = await queryOwnedProcessSnapshot(session);
 					if (lastSnapshot.some((row) => row.pid === descendantPid && !row.zombie)) {
 						expect(lastSnapshot.some((row) => row.pid === rootPid && !row.zombie)).toBe(true);
 					}
@@ -101,17 +115,13 @@ describe("exact-owned synthetic process shutdown", () => {
 			expect(parentSignalIndex).toBeGreaterThan(0);
 			expect(signals.slice(0, parentSignalIndex).every(([pid]) => pid === descendantPid)).toBe(true);
 		} finally {
-			if (descendantPid !== undefined) {
-				try {
-					process.kill(descendantPid, "SIGKILL");
-				} catch {
-					/* Already stopped. */
-				}
-				await waitForPidExit(descendantPid);
-			}
+			// Closing the exact parent's IPC channel retires a surviving fixture
+			// child on failure. Never signal a potentially recycled PID in teardown.
 			await dispose(owned);
+			await session.close();
+			if (descendantPid !== undefined) await waitForPidExit(descendantPid);
 		}
-	}, 10_000);
+	});
 
 	it("escalates an exact-owned root that ignores TERM", async () => {
 		const owned = startProcess("process.on('SIGTERM',()=>{});console.log('ready');setInterval(()=>{},1000)");
@@ -124,13 +134,12 @@ describe("exact-owned synthetic process shutdown", () => {
 					getRootPids: () => [ownedPid],
 					stopSessions: () => {},
 					graceMs: 25,
-					timeoutMs: 2_000,
 				}),
 			).toEqual({ status: "stopped" });
 		} finally {
 			await dispose(owned);
 		}
-	}, 10_000);
+	});
 
 	it.runIf(process.platform === "win32")(
 		"drains a real bundled ConPTY tree before its runtime siblings with fresh Windows observations",

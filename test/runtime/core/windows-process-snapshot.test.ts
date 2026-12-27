@@ -20,6 +20,7 @@ import {
 	queryWindowsProcessTreeSnapshot,
 	runWindowsProcessSnapshot,
 	WINDOWS_PROCESS_SNAPSHOT_SCRIPT,
+	WINDOWS_PROCESS_TREE_PROBE_SCRIPT,
 } from "../../../src/core/windows-process-snapshot.js";
 import { resolveWindowsPowerShellPath } from "../../../src/core/windows-system-paths.js";
 
@@ -57,6 +58,12 @@ describe("Windows process snapshot leaf", () => {
 		expect(WINDOWS_PROCESS_SNAPSHOT_SCRIPT.indexOf(cimImport)).toBeLessThan(
 			WINDOWS_PROCESS_SNAPSHOT_SCRIPT.indexOf("Get-CimInstance"),
 		);
+		const [setup, loop] = WINDOWS_PROCESS_TREE_PROBE_SCRIPT.split("while ([Console]::ReadLine() -eq 'snapshot')");
+		expect(setup).toContain(cimImport);
+		expect(setup).toContain(utilityImport);
+		expect(setup).not.toContain("Get-CimInstance");
+		expect(loop).toContain("Get-CimInstance Win32_Process -Property $properties");
+		expect(loop).not.toContain("Import-Module");
 		expect(invocation?.[2].env.QUARTERDECK_PROCESS_IDENTITY_PIDS).toBe("[456]");
 		expect(invocation?.[2].env.QUARTERDECK_PROCESS_SNAPSHOT_ALL).toBe("1");
 		expect(invocation?.[2].maxBuffer).toBe(4 * 1024 * 1024);
@@ -94,7 +101,7 @@ describe("Windows process snapshot leaf", () => {
 			{ pid: 200, parentPid: 100, creationTime: "638920000000000200" },
 			{ pid: 100, parentPid: 1, creationTime: null },
 		]);
-		expect(runSnapshot).toHaveBeenCalledWith([], true, 5_000);
+		expect(runSnapshot).toHaveBeenCalledWith([], true, 10_000);
 	});
 
 	it.each([{ pid: -1, parentPid: 1 }, { pid: 123, parentPid: -1 }, { pid: 123 }])(
