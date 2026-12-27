@@ -85,7 +85,10 @@ export class DesktopRecoveryHelper {
 				resolveExit(null);
 			}
 		});
-		const result = await this.waitForExit(current, this.options.deadlineMs ?? 15_000);
+		// Windows maintenance admission, boot checks and two independent CIM snapshots
+		// can exceed the ordinary 15s deadline even when every probe succeeds.
+		const defaultDeadlineMs = process.platform === "win32" ? 60_000 : 15_000;
+		const result = await this.waitForExit(current, this.options.deadlineMs ?? defaultDeadlineMs);
 		if (result.exited) return result.code === 0 ? "recovered" : "failed";
 		for (const signal of ["SIGTERM", "SIGKILL"] as const) {
 			if (current.exited) break;

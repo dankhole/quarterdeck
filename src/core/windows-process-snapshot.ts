@@ -7,6 +7,8 @@ import { resolveWindowsPowerShellPath } from "./windows-system-paths.js";
 const PROCESS_IDENTITY_ENVIRONMENT_KEY = "QUARTERDECK_PROCESS_IDENTITY_PIDS";
 const PROCESS_SNAPSHOT_ALL_ENVIRONMENT_KEY = "QUARTERDECK_PROCESS_SNAPSHOT_ALL";
 const WINDOWS_PROCESS_SNAPSHOT_TIMEOUT_MS = 10_000;
+// A fresh Windows PowerShell must load the system modules before it can query CIM.
+const COLD_TREE_SNAPSHOT_TIMEOUT_MS = 5_000;
 
 export const WINDOWS_PROCESS_SNAPSHOT_SCRIPT = [
 	"$ErrorActionPreference = 'Stop'",
@@ -81,7 +83,7 @@ export function runWindowsProcessSnapshot(
 export async function queryWindowsProcessTreeSnapshot(
 	runSnapshot: typeof runWindowsProcessSnapshot = runWindowsProcessSnapshot,
 ): Promise<WindowsProcessTreeSnapshot[]> {
-	const result = await runSnapshot([], true, 1_500);
+	const result = await runSnapshot([], true, COLD_TREE_SNAPSHOT_TIMEOUT_MS);
 	if (!result.ok) throw new Error("Could not query Windows process trees.");
 	const parsed: unknown = JSON.parse(result.stdout);
 	const rows: unknown[] = Array.isArray(parsed) ? parsed : [parsed];

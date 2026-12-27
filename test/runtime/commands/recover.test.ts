@@ -5,7 +5,7 @@ import { registerRecoverCommand } from "../../../src/commands/recover.js";
 const mocks = vi.hoisted(() => ({
 	lease: { canonicalStateHome: "/synthetic/state" },
 	inspect: vi.fn<() => Promise<{ recoveryRequired: boolean }>>(),
-	acknowledge: vi.fn<() => Promise<void>>(),
+	acknowledge: vi.fn<() => Promise<{ recoveryRequired: boolean }>>(),
 	maintenance: vi.fn(),
 	release: vi.fn(),
 }));
@@ -34,7 +34,7 @@ describe("explicit recovery command", () => {
 	beforeEach(() => {
 		vi.resetAllMocks();
 		mocks.inspect.mockResolvedValue({ recoveryRequired: true });
-		mocks.acknowledge.mockResolvedValue(undefined);
+		mocks.acknowledge.mockResolvedValue({ recoveryRequired: true });
 		vi.spyOn(console, "log").mockImplementation(() => {});
 		vi.spyOn(console, "error").mockImplementation(() => {});
 		originalExitCode = process.exitCode;
@@ -60,27 +60,24 @@ describe("explicit recovery command", () => {
 		expect(mocks.release).toHaveBeenCalledOnce();
 	});
 
-	it("records confirmation only after successful inspection", async () => {
+	it("uses the confirmation's own inspection rather than running it twice", async () => {
 		await run("--confirm-stopped");
-		expect(mocks.inspect).toHaveBeenCalledOnce();
-		expect(mocks.acknowledge).toHaveBeenCalledWith(mocks.lease);
-		expect(mocks.inspect.mock.invocationCallOrder[0]).toBeLessThan(
-			mocks.acknowledge.mock.invocationCallOrder[0] ?? 0,
-		);
+		expect(mocks.inspect).not.toHaveBeenCalled();
+		expect(mocks.acknowledge).toHaveBeenCalledExactlyOnceWith(mocks.lease);
+		expect(console.log).toHaveBeenCalledWith(expect.stringContaining("Recovery confirmation recorded"));
 		expect(mocks.release).toHaveBeenCalledOnce();
 	});
 
-	it("does not record a receipt on an already recoverable home", async () => {
-		mocks.inspect.mockResolvedValue({ recoveryRequired: false });
+	it("reports when confirmation found an already recoverable home", async () => {
+		mocks.acknowledge.mockResolvedValue({ recoveryRequired: false });
 		await run("--confirm-stopped");
-		expect(mocks.acknowledge).not.toHaveBeenCalled();
 		expect(console.log).toHaveBeenCalledWith(expect.stringContaining("No recovery confirmation is needed"));
 	});
 
 	it("cannot use confirmation to bypass live or unreadable evidence", async () => {
-		mocks.inspect.mockRejectedValue(new Error("Saved process is still live."));
+		mocks.acknowledge.mockRejectedValue(new Error("Saved process is still live."));
 		await run("--confirm-stopped");
-		expect(mocks.acknowledge).not.toHaveBeenCalled();
+		expect(console.log).not.toHaveBeenCalled();
 		expect(process.exitCode).toBe(1);
 		expect(mocks.release).toHaveBeenCalledOnce();
 	});

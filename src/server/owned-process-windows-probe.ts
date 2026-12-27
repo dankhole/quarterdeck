@@ -35,6 +35,7 @@ export function createWindowsOwnedProcessProbe() {
 		},
 	);
 	let failed = false;
+	let warmed = false;
 	let pending: ((result: WindowsProcessSnapshotResult) => void) | undefined;
 	const fail = () => {
 		failed = true;
@@ -62,7 +63,8 @@ export function createWindowsOwnedProcessProbe() {
 			const rows = await queryWindowsProcessTreeSnapshot(async (_pids, _all, timeoutMs) => {
 				if (failed || pending || !timeoutMs) throw new Error("Windows process probe is unavailable.");
 				return await new Promise<WindowsProcessSnapshotResult>((resolve) => {
-					const timer = setTimeout(fail, timeoutMs);
+					// Only the first request pays for PowerShell startup and module loading.
+					const timer = setTimeout(fail, warmed ? 1_500 : timeoutMs);
 					pending = (result) => {
 						clearTimeout(timer);
 						pending = undefined;
@@ -81,6 +83,7 @@ export function createWindowsOwnedProcessProbe() {
 			) {
 				throw new Error("Windows process probe returned an incomplete snapshot.");
 			}
+			warmed = true;
 			return rows.filter((row) => row.pid !== child.pid);
 		},
 		async close() {

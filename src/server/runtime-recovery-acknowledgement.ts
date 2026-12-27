@@ -166,10 +166,10 @@ async function syncDirectory(path: string): Promise<void> {
 export async function acknowledgeRuntimeRecovery(
 	lease: RuntimeOwnershipLease,
 	options: RuntimeRecoveryAcknowledgementOptions = {},
-): Promise<void> {
+): Promise<RuntimeRecoveryInspection> {
 	try {
 		const inspection = await inspectRuntimeRecovery(lease, options);
-		if (!inspection.recoveryRequired) return;
+		if (!inspection.recoveryRequired) return inspection;
 		const claim = assertMaintenanceLease(lease);
 		const directory = receiptDirectory(lease.canonicalStateHome);
 		try {
@@ -218,6 +218,7 @@ export async function acknowledgeRuntimeRecovery(
 		} finally {
 			await unlink(temporary).catch(() => undefined);
 		}
+		return inspection;
 	} catch (error) {
 		if (error instanceof RuntimeRecoveryAdmissionError || error instanceof RuntimeOwnershipError) throw error;
 		throw new RuntimeRecoveryAdmissionError("unverifiable_evidence");

@@ -164,6 +164,20 @@ describe("trusted desktop recovery helper", () => {
 		expect(fixture.owner.isRunning()).toBe(false);
 	});
 
+	it.runIf(process.platform === "win32")("allows cold Windows recovery checks beyond 15 seconds", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		const child = Object.assign(new EventEmitter(), { pid: 123, kill: vi.fn() });
+		const fixture = helper("recovered", {
+			deadlineMs: undefined,
+			spawnChild: () => child as unknown as ChildProcess,
+		});
+		const result = fixture.owner.run();
+		await vi.advanceTimersByTimeAsync(20_000);
+		expect(child.kill).not.toHaveBeenCalled();
+		child.emit("exit", 0);
+		expect(await result).toBe("recovered");
+	});
+
 	it("terminates only its newly spawned maintenance child and waits for actual exit on timeout", async () => {
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 		const fixture = helper("timeout", { deadlineMs: 100 });

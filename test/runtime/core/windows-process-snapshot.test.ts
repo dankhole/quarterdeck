@@ -94,7 +94,7 @@ describe("Windows process snapshot leaf", () => {
 			{ pid: 200, parentPid: 100, creationTime: "638920000000000200" },
 			{ pid: 100, parentPid: 1, creationTime: null },
 		]);
-		expect(runSnapshot).toHaveBeenCalledWith([], true, 1_500);
+		expect(runSnapshot).toHaveBeenCalledWith([], true, 5_000);
 	});
 
 	it.each([{ pid: -1, parentPid: 1 }, { pid: 123, parentPid: -1 }, { pid: 123 }])(
