@@ -1058,6 +1058,8 @@ function asExitedProcessResult(
 			...result.patch,
 			state: "awaiting_review",
 			reviewReason: summary.exitCode === 0 ? "exit" : "error",
+			// Later replayed foreground work supersedes a completed turn of this same exited launch.
+			...(summary.foregroundCompletion?.exitSessionInstanceId ? { foregroundCompletion: undefined } : {}),
 			pid: null,
 			outstandingInteraction: null,
 			nativeWorkEvidence: null,

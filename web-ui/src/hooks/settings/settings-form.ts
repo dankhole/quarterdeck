@@ -8,7 +8,7 @@
 import { CONFIG_DEFAULTS } from "@runtime-config-defaults";
 import { runtimeProjectShortcutPreviewSchema } from "@runtime-contract";
 import { areRuntimeProjectShortcutsEqual, getChangedProjectShortcutLabelError } from "@runtime-shortcuts";
-import type { RuntimeConfigResponse, RuntimeConfigSaveRequest, RuntimeProjectShortcut } from "@/runtime/types";
+import type { RuntimeConfigResponse, RuntimeProjectShortcut } from "@/runtime/types";
 
 // ---------------------------------------------------------------------------
 // Form values type — the set of fields managed by the save/dirty/reset cycle
@@ -71,14 +71,17 @@ const FIELD_SCOPES = {
 	defaultUseWorktree: "project",
 } as const satisfies Record<keyof SettingsFormValues, SettingsSaveScope>;
 
+function changedFields(current: SettingsFormValues, initial: SettingsFormValues) {
+	return (Object.keys(FIELD_SCOPES) as Array<keyof SettingsFormValues>).filter(
+		(key) => !areSettingsFieldValuesEqual(key, current, initial),
+	);
+}
+
 export function getChangedSettingsScopes(
 	current: SettingsFormValues,
 	initial: SettingsFormValues,
 ): SettingsSaveScope[] {
-	const changed = new Set<SettingsSaveScope>();
-	for (const key of Object.keys(FIELD_SCOPES) as Array<keyof SettingsFormValues>) {
-		if (!areSettingsFieldValuesEqual(key, current, initial)) changed.add(FIELD_SCOPES[key]);
-	}
+	const changed = new Set(changedFields(current, initial).map((key) => FIELD_SCOPES[key]));
 	return (["global", "project"] as const).filter((scope) => changed.has(scope));
 }
 
@@ -103,11 +106,41 @@ export function getProjectShortcutSaveError(
 	return null;
 }
 
-/** A global save must not carry project defaults without a project destination. */
-export function buildSettingsSaveRequest(fields: SettingsFormValues, hasProject: boolean): RuntimeConfigSaveRequest {
-	if (hasProject) return fields;
-	const { shortcuts: _shortcuts, worktreeSetupScript: _setup, defaultUseWorktree: _workspace, ...global } = fields;
-	return global;
+/** Never resubmit untouched settings, even within a dirty destination. */
+export function buildSettingsSaveRequest(
+	fields: SettingsFormValues,
+	initial: SettingsFormValues,
+	hasProject: boolean,
+): Partial<SettingsFormValues> {
+	const updates: Partial<SettingsFormValues> = {};
+	for (const key of changedFields(fields, initial)) {
+		if (hasProject || FIELD_SCOPES[key] === "global") Object.assign(updates, { [key]: fields[key] });
+	}
+	return updates;
+}
+
+// The main form never writes pinned branches, so this is its only partial commit.
+// Match the runtime's recovery instructions exactly; arbitrary transport, validation
+// and filesystem errors can contain private paths or configuration text.
+const PARTIAL_SAVE =
+	"Settings partially saved: global settings. Could not save project settings. Retry to save the remaining changes.";
+
+export function describeSettingsSaveFailure(error: unknown, projectId: string | null) {
+	const message = error instanceof Error ? error.message : null;
+	if (message === PARTIAL_SAVE) return { globalsSaved: true, message };
+	const paths = ["config.json"];
+	if (projectId) paths.push(`projects/${projectId}/config.json`, `projects\\${projectId}\\config.json`);
+	for (const path of paths) {
+		if (
+			message ===
+				`Quarterdeck state file ${path} is malformed. Repair or restore the file, then restart Quarterdeck before saving changes.` ||
+			message ===
+				`Quarterdeck state file ${path} is unreadable. Check the file and its permissions, then restart Quarterdeck before saving changes.`
+		) {
+			return { globalsSaved: false, message };
+		}
+	}
+	return { globalsSaved: false, message: "Could not save runtime settings. Check runtime logs and try again." };
 }
 
 // ---------------------------------------------------------------------------

@@ -3,13 +3,13 @@ import { lockedFileSystem } from "../fs";
 import {
 	createWorkdirFileContentHash,
 	detectWorkdirFileLanguage,
-	isBinaryWorkdirFileBuffer,
 	MAX_WORKDIR_FILE_EDIT_SIZE,
 	MAX_WORKDIR_FILE_READ_SIZE,
 	openWorkdirFile,
 	readWorkdirFileHandle,
 	resolveWorkdirFilePath,
 	WORKDIR_FILE_TOO_LARGE_TO_EDIT_MESSAGE,
+	workdirTextBlockedReason,
 } from "./read-workdir-file";
 import { invalidateWorkdirFileListCache } from "./search-workdir-files";
 import { assertMutableWorkdirPath, normalizeWorkdirRelativePath } from "./workdir-path-policy";
@@ -48,9 +48,8 @@ export async function saveWorkdirFile(
 		} finally {
 			await openedFile.fileHandle.close();
 		}
-		if (isBinaryWorkdirFileBuffer(currentBuffer)) {
-			throw new Error("Cannot edit binary files.");
-		}
+		const blockedReason = workdirTextBlockedReason(currentBuffer);
+		if (blockedReason) throw new Error(blockedReason);
 		if (createWorkdirFileContentHash(currentBuffer) !== expectedContentHash) {
 			throw new WorkdirFileConflictError();
 		}
@@ -58,6 +57,11 @@ export async function saveWorkdirFile(
 		const nextBuffer = Buffer.from(content, "utf8");
 		if (nextBuffer.length > MAX_WORKDIR_FILE_EDIT_SIZE) {
 			throw new Error(WORKDIR_FILE_TOO_LARGE_TO_EDIT_MESSAGE);
+		}
+
+		// Buffer.from replaces unpaired UTF-16 surrogates. Never acknowledge a different string.
+		if (content.includes("\0") || nextBuffer.toString("utf8") !== content) {
+			throw new Error("Only valid UTF-8 text without NUL bytes can be saved.");
 		}
 
 		await lockedFileSystem.writeTextFileAtomic(absolutePath, content, {

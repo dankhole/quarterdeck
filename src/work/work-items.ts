@@ -15,6 +15,7 @@ import { canonicalPrGroupKey, isJenkinsItemInWatch } from "./sources/jenkins/ind
 import { meetingPhaseAt } from "./sources/outlook/calendar.js";
 import { preservePagerDutyNotes, shiftStatusAt } from "./sources/pagerduty/index.js";
 import type { WorkSourceObservation, WorkSourceSyncResult } from "./types.js";
+import { actionReviewVersion, actionTarget } from "./work-action-targets.js";
 import type { WorkProfileFiles, WorkStoredItem } from "./work-store.js";
 
 export const DAY_MS = 86_400_000;
@@ -849,8 +850,11 @@ export function describeItem(
 	if (item.sourceClosed) why.push("Closed at the source. You can mark this item Done; linked tasks are unchanged.");
 	if (item.facet.source === "waiting" && item.facet.followUpAt !== null)
 		why.push(`Follow up on ${new Date(item.facet.followUpAt).toLocaleDateString()}.`);
+	const target = actionTarget(data, item);
 	return {
 		item,
+		waitingOrigin: item.facet.source === "waiting" ? (target ?? undefined) : undefined,
+		actionReviewVersion: target ? actionReviewVersion(target) : null,
 		why: why.map((line) => line.slice(0, 500)),
 		children: data.items.records
 			.filter(({ item: child }) => child.parentItemId === item.id)

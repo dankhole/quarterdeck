@@ -2,6 +2,7 @@ import pLimit from "p-limit";
 import type { DiagnosticCaptureScope, RuntimeBoardCard, RuntimeBoardData, RuntimeProjectMetadata } from "../core";
 import { areFileSystemPathsEqual } from "../core/path-comparison.js";
 import {
+	type CreateProjectMetadataControllerDependencies,
 	ProjectMetadataController,
 	type ProjectMetadataControllerDiagnosticSnapshot,
 } from "./project-metadata-controller";
@@ -28,9 +29,9 @@ export const PROJECT_METADATA_IDLE_RETIREMENT_GRACE_MS = 10 * 60_000;
 
 export interface CreateProjectMetadataMonitorDependencies {
 	onMetadataUpdated: (projectId: string, metadata: RuntimeProjectMetadata) => void;
-	onTaskBaseRefChanged?: (projectId: string, taskId: string, newBaseRef: string) => void;
+	onTaskMetadataObserved?: CreateProjectMetadataControllerDependencies["onTaskMetadataObserved"];
 	onRemoteFetchCompleted?: (projectId: string, result: ProjectMetadataRemoteFetchResult) => void;
-	getProjectDefaultBaseRef?: (projectId: string) => string;
+	getProjectDefaultBaseRef?: CreateProjectMetadataControllerDependencies["getProjectDefaultBaseRef"];
 }
 
 interface MetadataProbeLimitDiagnosticSnapshot {
@@ -89,7 +90,7 @@ export interface ProjectMetadataMonitor {
 	purgeProject: (projectId: string) => void;
 	suspendProject: (projectId: string) => Promise<void>;
 	getDiagnosticSnapshot: (scope?: Readonly<DiagnosticCaptureScope>) => ProjectMetadataMonitorDiagnosticSnapshot;
-	close: () => void;
+	close: () => Promise<void>;
 }
 
 export function createProjectMetadataMonitor(deps: CreateProjectMetadataMonitorDependencies): ProjectMetadataMonitor {
@@ -101,6 +102,7 @@ export function createProjectMetadataMonitor(deps: CreateProjectMetadataMonitorD
 	const remoteFetchLimit = pLimit(REMOTE_FETCH_CONCURRENCY_LIMIT);
 	const projectMetadataProbeLimits = new Map<string, ReturnType<typeof pLimit>>();
 	const idleRetirementTimers = new Map<string, NodeJS.Timeout>();
+	let closed = false;
 
 	const cancelScheduledIdleRetirement = (projectId: string): void => {
 		const timer = idleRetirementTimers.get(projectId);
@@ -210,8 +212,8 @@ export function createProjectMetadataMonitor(deps: CreateProjectMetadataMonitorD
 			onMetadataUpdated: (id, metadata) => {
 				if (projects.get(id) === controller) deps.onMetadataUpdated(id, { ...metadata, metadataRevision });
 			},
-			onTaskBaseRefChanged: (id, taskId, baseRef) => {
-				if (projects.get(id) === controller) deps.onTaskBaseRefChanged?.(id, taskId, baseRef);
+			onTaskMetadataObserved: (id, path, observations) => {
+				if (projects.get(id) === controller) deps.onTaskMetadataObserved?.(id, path, observations);
 			},
 			onRemoteFetchCompleted: (id, result) => {
 				if (projects.get(id) === controller) deps.onRemoteFetchCompleted?.(id, result);
@@ -266,6 +268,7 @@ export function createProjectMetadataMonitor(deps: CreateProjectMetadataMonitorD
 			metadataRevision,
 			available = true,
 		}) => {
+			if (closed) return createEmptyProjectMetadata();
 			// Any connect means the project is active again: a retained idle
 			// controller must not retire out from under this reconnect.
 			cancelScheduledIdleRetirement(projectId);
@@ -287,6 +290,7 @@ export function createProjectMetadataMonitor(deps: CreateProjectMetadataMonitorD
 			return await controller.connect({ projectPath, board, clientId, isDocumentVisible });
 		},
 		updateProjectState: async ({ projectId, projectPath, board, folderOnly, metadataRevision, available = true }) => {
+			if (closed) return createEmptyProjectMetadata();
 			// Defensive: the hub only calls updateProjectState while clients are
 			// connected, but cancel any pending grace timer anyway so this never
 			// races a retirement that was scheduled a moment earlier.
@@ -391,12 +395,15 @@ export function createProjectMetadataMonitor(deps: CreateProjectMetadataMonitorD
 				projects: scopedProjects,
 			};
 		},
-		close: () => {
+		close: async () => {
+			// A queued publication or connection snapshot can still arrive during shutdown.
+			closed = true;
 			clients.clear();
 			for (const projectId of projects.keys()) retireController(projectId);
 			projectMetadataProbeLimits.clear();
 			for (const timer of idleRetirementTimers.values()) clearTimeout(timer);
 			idleRetirementTimers.clear();
+			await Promise.allSettled(Array.from(retiringControllers.values()).flatMap((pending) => [...pending]));
 		},
 	};
 }

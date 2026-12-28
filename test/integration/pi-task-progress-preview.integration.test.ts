@@ -6,6 +6,7 @@ import {
 	type ConversationProgressCursor,
 	type ConversationProgressReadResult,
 	ConversationSourceHintStore,
+	createConversationProgressCursor,
 } from "../../src/conversation";
 import {
 	normalizeRuntimeTaskSessionSummary,
@@ -111,8 +112,17 @@ async function harness(cursor?: ConversationProgressCursor) {
 	let time = START;
 	const previews = createTaskProgressPreview({
 		hints,
+		getProcessIdentity: () => ({
+			agentId: "pi",
+			pid: 4321,
+			sessionInstanceId: "launch-1",
+			launchOperationId: null,
+			binary: "pi",
+			profileEnvironment: {},
+		}),
 		isCurrentStore: (projectId, candidate) => projectId === "project-1" && candidate === store,
-		createCursor: cursor ? () => cursor : undefined,
+		// This suite exercises hook delivery, not the wall-clock speed of the test filesystem.
+		createCursor: (input) => cursor ?? createConversationProgressCursor({ ...input, limits: { deadlineMs: 5_000 } }),
 		now: () => time,
 	});
 	const api = createHooksApi({

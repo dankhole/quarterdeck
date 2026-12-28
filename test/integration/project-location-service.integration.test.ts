@@ -24,6 +24,7 @@ import {
 } from "../../src/state";
 import { type CreateProjectsApiDependencies, createProjectsApi } from "../../src/trpc/projects-api";
 import { readProjectRelocationJournal } from "../../src/workdir/project-relocation";
+import { observeBaseRef } from "../utilities/task-metadata-observation";
 import { createTestTaskSessionSummary } from "../utilities/task-session-factory";
 import { createTempDir, withTemporaryHome } from "../utilities/temp-dir";
 
@@ -150,7 +151,8 @@ describe("project location orchestration", { concurrent: false }, () => {
 				// The callback is registered outside relocation's async ownership context,
 				// as a background Git refresh is before exclusive admission is requested.
 				const metadata = delivered.then(() =>
-					f.boardCommands.reconcileRuntimeTaskBaseRef(
+					observeBaseRef(
+						f.boardCommands,
 						{ projectId: f.projectId, projectPath: f.oldPath },
 						"task",
 						"updated-base",

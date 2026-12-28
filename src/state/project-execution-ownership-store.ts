@@ -97,7 +97,10 @@ export function fingerprintExecutionOperation(value: unknown): string {
 	return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
-function assertJournalScope(scope: ProjectBoardCommandScope, journal: ExecutionOwnershipJournal): void {
+function assertJournalScope(
+	scope: Pick<ProjectBoardCommandScope, "projectId">,
+	journal: ExecutionOwnershipJournal,
+): void {
 	const handoffIds = new Set<string>();
 	const interactionIds = new Set<string>();
 	for (const [taskId, ownership] of Object.entries(journal.owners)) {
@@ -131,6 +134,13 @@ function assertJournalScope(scope: ProjectBoardCommandScope, journal: ExecutionO
 	}
 }
 
+/** Decode and check ownership scope without live-store corruption handling or writes. */
+export function parseExecutionOwnershipJournal(projectId: string, payload: unknown): ExecutionOwnershipJournal {
+	const journal = executionOwnershipJournalSchema.parse(payload);
+	assertJournalScope({ projectId }, journal);
+	return journal;
+}
+
 async function readJournal(scope: ProjectBoardCommandScope): Promise<ExecutionOwnershipJournal> {
 	const path = getProjectExecutionOwnershipPath(scope.projectId);
 	let raw: string;
@@ -141,9 +151,7 @@ async function readJournal(scope: ProjectBoardCommandScope): Promise<ExecutionOw
 		throw error;
 	}
 	try {
-		const journal = executionOwnershipJournalSchema.parse(JSON.parse(raw));
-		assertJournalScope(scope, journal);
-		return journal;
+		return parseExecutionOwnershipJournal(scope.projectId, JSON.parse(raw));
 	} catch {
 		const backupPath = `${path}.corrupt-${createHash("sha256").update(raw).digest("hex").slice(0, 16)}`;
 		let persistedBackupPath: string | null = null;
@@ -165,6 +173,13 @@ async function readJournal(scope: ProjectBoardCommandScope): Promise<ExecutionOw
 		});
 		throw new ExecutionOwnershipJournalCorruptionError(scope.projectId, persistedBackupPath);
 	}
+}
+
+function abandonedInteraction(
+	operation: PersistedTaskInteractionOperation,
+	updatedAt: number,
+): PersistedTaskInteractionOperation {
+	return { ...operation, status: "outcome_unknown", outcome: "turn_outcome_unknown", updatedAt };
 }
 
 function pruneJournal(journal: ExecutionOwnershipJournal): ExecutionOwnershipJournal {
@@ -268,6 +283,42 @@ export class ProjectExecutionOwnershipStore {
 	async listOwnership(scope: ProjectBoardCommandScope): Promise<TaskExecutionOwnership[]> {
 		return await lockedFileSystem.withLock(getProjectDirectoryLockRequest(scope.projectId), async () => {
 			return Object.values((await this.readJournal(scope)).owners);
+		});
+	}
+
+	/** Startup only: classify pending receipts against the same locked owner snapshot used for recovery. */
+	async prepareRecovery(
+		scope: ProjectBoardCommandScope,
+		ownerLost: (operation: PersistedTaskInteractionOperation, owner: TaskExecutionOwnership | null) => boolean,
+	): Promise<TaskExecutionOwnership[]> {
+		return await lockedFileSystem.withLock(getProjectDirectoryLockRequest(scope.projectId), async () => {
+			const journal = await this.readJournal(scope);
+			const owners = { ...journal.owners };
+			const now = Date.now();
+			let changed = false;
+			const interactions = journal.interactions.map((operation): PersistedTaskInteractionOperation => {
+				if (operation.status !== "pending") return operation;
+				const owner = journal.owners[operation.taskId] ?? null;
+				if (!ownerLost(operation, owner)) return operation;
+				changed = true;
+				// A crash during turn/start can precede both the provider turn ID and the turn-started event.
+				if (
+					operation.kind === "send_message" &&
+					owner?.state === "structured" &&
+					owner.ownerGeneration === operation.ownerGeneration &&
+					!owner.activeTurn &&
+					owner.lastFailure?.code !== "turn_outcome_unknown"
+				) {
+					owners[operation.taskId] = {
+						...owner,
+						lastFailure: { code: "turn_outcome_unknown", at: now },
+						updatedAt: now,
+					};
+				}
+				return abandonedInteraction(operation, now);
+			});
+			if (changed) await this.writeJournal(scope, { ...journal, owners, interactions });
+			return Object.values(owners);
 		});
 	}
 
@@ -560,12 +611,27 @@ export class ProjectExecutionOwnershipStore {
 					throw new ExecutionOperationIdentityConflictError(input.operationId);
 				return { operation: existing, replayed: true };
 			}
-			const active = journal.interactions.find(
+			const now = Date.now();
+			const interactions = journal.interactions.slice();
+			const activeIndex = interactions.findIndex(
 				(candidate) =>
 					candidate.taskId === input.taskId && candidate.status === "pending" && candidate.kind === input.kind,
 			);
-			if (active) throw new ExecutionOwnershipBusyError(active.operationId);
-			const now = Date.now();
+			const active = interactions[activeIndex];
+			if (active) {
+				// Explicit restart can install a replacement without a startup pass. Only the
+				// committed structured generation, never the caller's claim, proves supersession.
+				const owner = journal.owners[input.taskId];
+				if (
+					owner?.state !== "structured" ||
+					!owner.ownerProcess ||
+					owner.ownerGeneration !== input.ownerGeneration ||
+					owner.ownerGeneration <= active.ownerGeneration
+				) {
+					throw new ExecutionOwnershipBusyError(active.operationId);
+				}
+				interactions[activeIndex] = abandonedInteraction(active, now);
+			}
 			const operation: PersistedTaskInteractionOperation = {
 				operationId: input.operationId,
 				projectId: scope.projectId,
@@ -579,7 +645,8 @@ export class ProjectExecutionOwnershipStore {
 				requestedAt: now,
 				updatedAt: now,
 			};
-			await this.writeJournal(scope, { ...journal, interactions: [...journal.interactions, operation] });
+			interactions.push(operation);
+			await this.writeJournal(scope, { ...journal, interactions });
 			return { operation, replayed: false };
 		});
 	}
@@ -594,6 +661,8 @@ export class ProjectExecutionOwnershipStore {
 			const index = journal.interactions.findIndex((candidate) => candidate.operationId === operationId);
 			const current = journal.interactions[index];
 			if (!current) throw new Error(`Task interaction "${operationId}" was not found.`);
+			// A late callback from an abandoned owner cannot revise a terminal receipt.
+			if (current.status !== "pending") return current;
 			const next = interactionOperationSchema.parse({
 				...current,
 				status: input.outcomeUnknown ? "outcome_unknown" : input.outcome === "completed" ? "completed" : "failed",

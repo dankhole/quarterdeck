@@ -44,6 +44,19 @@ describe("ProviderConversationSourceLocator", () => {
 		});
 	});
 
+	it("does not replace empty provider roots with a different profile", () => {
+		expect(
+			resolveDefaultConversationHistoryRoots({
+				homeDirectory: "/synthetic/home",
+				environment: { CLAUDE_CONFIG_DIR: "", CODEX_HOME: "" },
+			}),
+		).toEqual({ claude: [], codex: [] });
+		expect(resolveDefaultConversationHistoryRoots({ homeDirectory: "", environment: {} })).toEqual({
+			claude: [],
+			codex: [],
+		});
+	});
+
 	it("omits the unsupported no-follow open flag on Windows", () => {
 		expect(
 			resolveConversationSourceOpenFlags("win32", {

@@ -350,9 +350,15 @@ function createTransport(origin: string, { onClose = () => {}, onDirty, onResume
 			if (path !== "/mobile") throw ended();
 			if (!session) {
 				// Only explicit read intent may establish a connection; never queue or resend mutation intent.
-				const read = ["projects", "activity", "snapshot", "conversation", "output", "operation"].includes(
-					(payload as MobileRequest | undefined)?.kind ?? "",
-				);
+				const read = [
+					"projects",
+					"activity",
+					"snapshot",
+					"taskPage",
+					"conversation",
+					"output",
+					"operation",
+				].includes((payload as MobileRequest | undefined)?.kind ?? "");
 				if (!read) throw ended();
 				for (let attempt = 0; !session; attempt++) {
 					try {

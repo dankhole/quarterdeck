@@ -40,7 +40,6 @@ import type { RuntimeDiagnostics } from "../diagnostics";
 import type { ProjectBoardCommandService } from "../state";
 import { loadProjectBoardById, projectBoardReadCache } from "../state";
 import type { TerminalSessionManager } from "../terminal";
-import { applyRuntimeMutationEffects, createTaskBaseRefUpdatedEffects } from "../trpc/runtime-mutation-effects";
 import { createProjectMetadataMonitor } from "./project-metadata-monitor";
 import { normalizeProjectMetadataClientId } from "./project-metadata-visibility";
 import type { ProjectRegistry } from "./project-registry";
@@ -112,10 +111,11 @@ export interface CreateRuntimeStateHubDependencies {
 		| "buildProjectsPayload"
 		| "buildProjectStateSnapshot"
 		| "getActiveRuntimeConfig"
+		| "loadScopedRuntimeConfig"
 		| "listManagedProjects"
 		| "getProjectPathById"
 	>;
-	boardCommands: Pick<ProjectBoardCommandService, "reconcileRuntimeMetadata" | "reconcileRuntimeTaskBaseRef">;
+	boardCommands: Pick<ProjectBoardCommandService, "reconcileRuntimeMetadata">;
 	diagnostics: RuntimeDiagnostics;
 }
 
@@ -140,6 +140,7 @@ export interface RuntimeStateHub extends IRuntimeBroadcaster {
 	disposeProject: (projectId: string, options?: DisposeRuntimeStateProjectOptions) => Promise<void>;
 	suspendProject: (projectId: string) => Promise<void>;
 	refreshProject: (projectId: string, projectPath: string) => Promise<void>;
+	stopMetadata: () => Promise<void>;
 	close: () => Promise<void>;
 	getDiagnosticSnapshot: (scope?: Readonly<DiagnosticCaptureScope>) => RuntimeStateHubDiagnosticSnapshot;
 }
@@ -155,6 +156,7 @@ export class RuntimeStateHubImpl extends Disposable implements RuntimeStateHub {
 	private readonly notificationPublicationStates = new Map<string, RuntimeNotificationPublicationState>();
 	private readonly suspendedProjects = new Set<string>();
 	private readonly metadataWrites = new Map<string, Set<Promise<void>>>();
+	private metadataShutdown: Promise<void> | undefined;
 	private readonly projectPublicationEpochs = new Map<string, number>();
 	private projectsPublicationEpoch = 0;
 	private readonly diagnosticClientBySocket = new WeakMap<
@@ -210,49 +212,27 @@ export class RuntimeStateHubImpl extends Disposable implements RuntimeStateHub {
 			onMetadataUpdated: (projectId, projectMetadata) => {
 				if (this.suspendedProjects.has(projectId)) return;
 				this.clients.broadcastToProject(projectId, buildProjectMetadataUpdatedMessage(projectId, projectMetadata));
-				const projectPath = this.deps.projectRegistry.getProjectPathById(projectId);
-				if (projectPath) {
-					this.trackMetadataWrite(
-						projectId,
-						this.deps.boardCommands
-							.reconcileRuntimeMetadata({ projectId, projectPath }, projectMetadata)
-							.catch((error) => {
-								hubLog.warn("runtime task metadata persistence failed", {
-									projectId,
-									error: error instanceof Error ? error.message : String(error),
-								});
-							})
-							.then(() => undefined),
-					);
-				}
 			},
-			onTaskBaseRefChanged: (projectId, taskId, newBaseRef) => {
-				if (this.suspendedProjects.has(projectId)) return;
-				const projectPath = this.deps.projectRegistry.getProjectPathById(projectId);
-				if (!projectPath) {
+			onTaskMetadataObserved: (projectId, projectPath, observations) => {
+				if (
+					this.metadataShutdown ||
+					this.suspendedProjects.has(projectId) ||
+					this.deps.projectRegistry.getProjectPathById(projectId) !== projectPath
+				)
 					return;
-				}
+				// The command service publishes the accepted board revision. A second
+				// task-ID-only message could target a replacement or announce a rejected ref.
 				this.trackMetadataWrite(
 					projectId,
-					this.deps.boardCommands
-						.reconcileRuntimeTaskBaseRef({ projectId, projectPath }, taskId, newBaseRef)
-						.then(async () => {
-							await applyRuntimeMutationEffects(
-								this,
-								createTaskBaseRefUpdatedEffects({
-									projectId,
-									taskId,
-									baseRef: newBaseRef,
-								}),
-							);
-						})
-						.catch((error) => {
-							hubLog.warn("runtime task base ref persistence failed", {
+					this.deps.boardCommands.reconcileRuntimeMetadata({ projectId, projectPath }, observations).then(
+						() => undefined,
+						(error: unknown) => {
+							hubLog.warn("runtime task metadata persistence failed", {
 								projectId,
-								taskId,
 								error: error instanceof Error ? error.message : String(error),
 							});
-						}),
+						},
+					),
 				);
 			},
 			onRemoteFetchCompleted: (projectId, result) => {
@@ -274,11 +254,12 @@ export class RuntimeStateHubImpl extends Disposable implements RuntimeStateHub {
 					);
 				}
 			},
-			getProjectDefaultBaseRef: () => {
-				return this.deps.projectRegistry.getActiveRuntimeConfig().defaultBaseRef ?? "";
+			getProjectDefaultBaseRef: async (projectId, projectPath) => {
+				const config = await this.deps.projectRegistry.loadScopedRuntimeConfig({ projectId, projectPath });
+				return config.defaultBaseRef ?? "";
 			},
 		});
-		this._register(toDisposable(() => this.metadataMonitor.close()));
+		this._register(toDisposable(() => void this.stopMetadata()));
 
 		this._register(
 			toDisposable(
@@ -539,13 +520,22 @@ export class RuntimeStateHubImpl extends Disposable implements RuntimeStateHub {
 		batcher: this.batcher.getDiagnosticSnapshot(scope),
 	});
 
+	/** Fence probes immediately; keep the transport alive until final persistence finishes. */
+	stopMetadata = (): Promise<void> => {
+		this.metadataShutdown ??= this.metadataMonitor.close().then(async () => {
+			await Promise.allSettled(Array.from(this.metadataWrites.values()).flatMap((writes) => [...writes]));
+		});
+		return this.metadataShutdown;
+	};
+
 	close = async (): Promise<void> => {
+		await this.stopMetadata();
 		this.notificationPresentation?.dispose();
 		const notificationPublications = Array.from(this.notificationPublicationStates.values());
 		for (const state of notificationPublications) state.disposed = true;
 		this.notificationPublicationStates.clear();
 		await Promise.allSettled(notificationPublications.map(async (state) => await state.tail));
-		// Dispose base class resources (metadata monitor and diagnostics subscriptions).
+		// Dispose the remaining diagnostics subscriptions.
 		this.dispose();
 		this.batcher.close();
 		this.clients.terminateAllClients();

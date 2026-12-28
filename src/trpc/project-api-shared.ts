@@ -162,26 +162,10 @@ export async function tryResolveTaskCwd(projectPath: string, taskId: string, bas
 	}
 }
 
-export async function hasActiveSharedCheckoutTask(projectPath: string): Promise<boolean> {
-	const state = await loadProjectState(projectPath);
-	const activeColumnIds = new Set(["in_progress", "review"]);
-	return state.board.columns
-		.filter((col) => activeColumnIds.has(col.id))
-		.some((col) =>
-			col.cards.some((card) => {
-				if (card.workingDirectory) return isProjectCheckoutCwd(projectPath, card.workingDirectory);
-				const session = state.sessions?.[card.id];
-				if (session && sessionSummaryMatchesTask(card, session) && session.sessionLaunchPath) {
-					return isProjectCheckoutCwd(projectPath, session.sessionLaunchPath);
-				}
-				return col.id === "in_progress" && card.useWorktree === false;
-			}),
-		);
-}
-
-export async function hasSharedCheckoutBranchSwitchBlocker(
+export async function hasActiveSharedCheckoutTask(
 	projectScope: { projectId: string; projectPath: string },
 	terminals: ITerminalManagerProvider,
+	policy: "switch" | "destructive",
 ): Promise<boolean> {
 	const state = await loadProjectState(projectScope.projectPath);
 	const manager = terminals.getTerminalManagerForProject(projectScope.projectId);
@@ -202,6 +186,21 @@ export async function hasSharedCheckoutBranchSwitchBlocker(
 				return true;
 			const candidate = manager?.store.getSummary(card.id);
 			const summary = candidate && sessionSummaryMatchesTask(card, candidate) ? candidate : null;
+			// Destructive mutations protect both the assigned checkout and the actual launch.
+			// Only a branch switch may ignore an idle Review task's retained workspace.
+			if (policy === "destructive" && (column.id === "in_progress" || column.id === "review")) {
+				if (card.workingDirectory && assignedSharedCheckout) return true;
+				const session = summary ?? state.sessions?.[card.id];
+				if (
+					session?.sessionLaunchPath &&
+					sessionSummaryMatchesTask(card, session) &&
+					isProjectCheckoutCwd(projectScope.projectPath, session.sessionLaunchPath)
+				)
+					return true;
+			}
+			const launchSharedCheckout = summary?.sessionLaunchPath
+				? isProjectCheckoutCwd(projectScope.projectPath, summary.sessionLaunchPath)
+				: assignedSharedCheckout;
 			if (summary) {
 				const indicator = deriveTaskIndicatorState(summary);
 				const protectsExecution =
@@ -211,16 +210,12 @@ export async function hasSharedCheckoutBranchSwitchBlocker(
 					(indicator.kind === "unconfirmed" && summary.pid !== null);
 				// During active execution, protect the actual launch checkout even if
 				// durable card placement or assigned-path metadata has not caught up.
-				const executionSharedCheckout = summary.sessionLaunchPath
-					? isProjectCheckoutCwd(projectScope.projectPath, summary.sessionLaunchPath)
-					: assignedSharedCheckout;
-				if (protectsExecution && executionSharedCheckout) return true;
+				if (protectsExecution && launchSharedCheckout) return true;
 			}
+			if (assignedSharedCheckout && column.id === "in_progress") return true;
 			return (
-				assignedSharedCheckout &&
-				(column.id === "in_progress" ||
-					summary?.startupRecoveryRequired === true ||
-					manager?.hasPendingTaskSessionLaunch(card.id) === true)
+				(assignedSharedCheckout || launchSharedCheckout) &&
+				(summary?.startupRecoveryRequired === true || manager?.hasPendingTaskSessionLaunch(card.id) === true)
 			);
 		}),
 	);

@@ -10,14 +10,14 @@ import type {
 	workResolveUnknownActionRequestSchema,
 	workUpdateActionRequestSchema,
 } from "../core/api/work.js";
-import { workActionPayloadSchema } from "../core/api/work.js";
+import { workActionPayloadSchema, workSuggestionVersion } from "../core/api/work.js";
 import { safeIntegrationNavigationUrl } from "../integrations/link-parsing.js";
 import { hashWorkActionPayload } from "./actions/payload-hash.js";
 import type { WorkActionExecutor, WorkCredentialAccess, WorkHttpClient } from "./types.js";
-import { actionCredentialSlot } from "./work-action-targets.js";
+import { actionCredentialSlot, actionReviewVersion, actionTarget } from "./work-action-targets.js";
 import { WorkError } from "./work-errors.js";
 import { connectionIdentity } from "./work-profiles.js";
-import { createReadOnlyWorkHttpClient } from "./work-read-http.js";
+import { createReadOnlyWorkHttpClient, isReadOnlyWorkRequest } from "./work-read-http.js";
 import type { WorkProfileFiles, WorkStore, WorkStoredAction } from "./work-store.js";
 
 interface ActionDeps {
@@ -74,14 +74,16 @@ function requireItem(data: WorkProfileFiles, id: string) {
 	return item;
 }
 
-export function actionTarget(data: WorkProfileFiles, item: WorkItem): WorkItem | null {
-	if (item.facet.source !== "waiting") return item;
-	const origin = item.facet.originItemId;
-	return data.items.records.find(({ item: candidate }) => candidate.id === origin)?.item ?? null;
+function proposalVersion(item: WorkItem, payload: WorkActionPayload) {
+	return payload.kind === "pr_review_status" && item.facet.source === "pull_request"
+		? item.facet.headCommit
+		: actionReviewVersion(item);
 }
 
-const sourceVersion = (item: WorkItem, review: boolean) =>
-	review && item.facet.source === "pull_request" ? item.facet.headCommit : item.sourceVersion;
+const CHANGED_BEFORE_SEND = {
+	status: "blocked",
+	message: "Work, the source, or its settings changed before the action was sent.",
+} as const;
 const UPDATED_SOURCE =
 	"The source changed after this action was proposed. The approved payload and destination are unchanged.";
 
@@ -209,7 +211,7 @@ export class WorkActionJobs {
 				(!suggestion ||
 					suggestion.itemId !== item.id ||
 					suggestion.status !== "succeeded" ||
-					suggestion.basedOnVersion !== sourceVersion(item, suggestion.feature === "pr_review"))
+					suggestion.basedOnVersion !== workSuggestionVersion(item, suggestion.feature))
 			) {
 				throw new WorkError(
 					"CONFLICT",
@@ -226,7 +228,7 @@ export class WorkActionJobs {
 				status: prepared?.blocked ? "blocked" : "proposed",
 				origin: suggestion ? "suggestion" : "user",
 				suggestionId: input.suggestionId,
-				basedOnVersion: sourceVersion(target, payload.kind === "pr_review_status"),
+				basedOnVersion: proposalVersion(target, payload),
 				preview: this.preview(profile, payload, target),
 				practice: profile.practiceMode,
 				createdAt: this.deps.now(),
@@ -285,7 +287,7 @@ export class WorkActionJobs {
 				);
 			}
 			action.payload = payload;
-			action.basedOnVersion = sourceVersion(item, payload.kind === "pr_review_status");
+			action.basedOnVersion = proposalVersion(item, payload);
 			action.payloadHash = hashWorkActionPayload(payload);
 			action.preview = this.preview(profile, payload, item);
 			action.status = prepared?.blocked ? "blocked" : "proposed";
@@ -322,7 +324,11 @@ export class WorkActionJobs {
 			if (!this.deps.allowed(profile.id) || profile.paused)
 				throw new WorkError("PRECONDITION_FAILED", "Enable Work and resume this profile before approving actions.");
 			if (action.status !== "proposed") throw new WorkError("CONFLICT", "Only a proposed action can be approved.");
-			if (action.payloadHash !== input.payloadHash || hashWorkActionPayload(action.payload) !== input.payloadHash)
+			if (
+				action.preview !== input.reviewedPreview ||
+				action.payloadHash !== input.payloadHash ||
+				hashWorkActionPayload(action.payload) !== input.payloadHash
+			)
 				throw new WorkError("CONFLICT", "The action changed. Review the latest preview before approving.");
 			const item = actionTarget(data, requireItem(data, action.itemId));
 			const payload = action.payload;
@@ -332,10 +338,15 @@ export class WorkActionJobs {
 				item.sourceClosed ||
 				(payload.kind === "pr_review_status" &&
 					(item.facet.source !== "pull_request" || payload.commit !== item.facet.headCommit));
-			const sourceChanged =
-				item && payload.kind !== "pr_review_status" && item.sourceVersion !== action.basedOnVersion;
-			if (sourceChanged && !input.acknowledgeSourceChange)
-				throw new WorkError("CONFLICT", "The source changed since this was proposed.");
+			const reviewVersion = item && actionReviewVersion(item);
+			const sourceChanged = payload.kind !== "pr_review_status" && reviewVersion !== action.basedOnVersion;
+			if (
+				!blocked &&
+				(item.id !== input.reviewedTargetId ||
+					reviewVersion !== input.reviewedSourceVersion ||
+					(sourceChanged && !input.acknowledgeSourceChange))
+			)
+				throw new WorkError("CONFLICT", "The source changed. Review the latest content before approving.");
 			const message = blocked
 				? "The source changed or closed. Review the current item before proposing another action."
 				: action.practice !== profile.practiceMode ||
@@ -353,7 +364,8 @@ export class WorkActionJobs {
 			}
 			if (sourceChanged) action.message = UPDATED_SOURCE;
 			action.status = "executing";
-			action.approvedSourceVersion = item?.sourceVersion;
+			action.approvedTargetId = input.reviewedTargetId;
+			action.approvedSourceVersion = input.reviewedSourceVersion;
 			action.approvedAt = this.deps.now();
 		});
 		if (claimed.status !== "executing") return claimed;
@@ -394,18 +406,18 @@ export class WorkActionJobs {
 		return action;
 	}
 
-	private async runExecutor(
-		action: WorkStoredAction,
-		signal: AbortSignal,
-		markInvoked: () => void,
-	): Promise<Awaited<ReturnType<WorkActionExecutor["execute"]>>> {
+	private async executionTarget(action: WorkStoredAction, signal: AbortSignal) {
 		const profile = (await this.deps.store.catalog()).profiles.find((entry) => entry.id === action.profileId);
 		const data = await this.deps.store.read(action.profileId);
 		const origin = data.items.records.find((entry) => entry.item.id === action.itemId)?.item;
 		const item = origin && actionTarget(data, origin);
-		const executor = this.executor(action.payload);
-		// Admission is rechecked after durable claim, before invoking the only outside writer.
+		const claim = data.actions.find((entry) => entry.id === action.id);
 		const ready =
+			claim?.status === "executing" &&
+			claim.approvedTargetId === action.approvedTargetId &&
+			claim.approvedSourceVersion === action.approvedSourceVersion &&
+			claim.payloadHash === action.payloadHash &&
+			claim.destination === action.destination &&
 			profile &&
 			item &&
 			this.deps.allowed(profile.id) &&
@@ -414,22 +426,53 @@ export class WorkActionJobs {
 			!item.sourceClosed &&
 			profile.practiceMode === action.practice &&
 			targetMatches(action.payload, item) &&
-			(action.payload.kind === "pr_review_status"
-				? item.facet.source === "pull_request" && item.facet.headCommit === action.payload.commit
-				: item.sourceVersion === action.approvedSourceVersion) &&
+			item.id === action.approvedTargetId &&
+			actionReviewVersion(item) === action.approvedSourceVersion &&
+			(action.payload.kind !== "pr_review_status" ||
+				(item.facet.source === "pull_request" && item.facet.headCommit === action.payload.commit)) &&
 			action.destination === destinationStamp(action.payload, profile) &&
 			this.preview(profile, action.payload, item) === action.preview;
-		if (!ready)
-			return { status: "blocked", message: "Work, the source, or its settings changed before the action was sent." };
-		const context = {
-			profile,
-			item,
-			credentials: this.deps.credentialsFor(profile.id),
-			http: this.deps.http,
-			signal,
+		return ready ? { profile, item } : null;
+	}
+
+	private async runExecutor(
+		action: WorkStoredAction,
+		signal: AbortSignal,
+		markInvoked: () => void,
+	): Promise<Awaited<ReturnType<WorkActionExecutor["execute"]>>> {
+		const target = await this.executionTarget(action, signal);
+		if (!target) return CHANGED_BEFORE_SEND;
+		const executor = this.executor(action.payload);
+		// Credential and provider preflights (including POST reads) can outlive a sync.
+		// Fence the first mutation, never reinterpret a possibly sent write as blocked.
+		let dispatched = false;
+		let refused = false;
+		const beforeSend = async () => {
+			if (dispatched) return true;
+			if (refused || !(await this.executionTarget(action, signal).catch(() => null))) {
+				refused = true;
+				return false;
+			}
+			dispatched = true;
+			return true;
+		};
+		const transport = this.deps.http;
+		const http: WorkHttpClient = {
+			async request(input) {
+				if (isReadOnlyWorkRequest(input)) return transport.request(input);
+				if (transport.requestGuarded) return transport.requestGuarded(input, beforeSend);
+				if (!(await beforeSend())) return { kind: "aborted", notSent: true };
+				return transport.request(input);
+			},
 		};
 		markInvoked();
-		return executor.execute(action, context);
+		const result = await executor.execute(action, {
+			...target,
+			credentials: this.deps.credentialsFor(target.profile.id),
+			http,
+			signal,
+		});
+		return refused ? CHANGED_BEFORE_SEND : result;
 	}
 
 	private armRetry() {

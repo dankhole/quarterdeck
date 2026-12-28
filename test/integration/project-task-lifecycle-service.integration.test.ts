@@ -11,7 +11,7 @@ import type {
 } from "../../src/core";
 import { findCardInBoard, getRuntimeDetailTerminalTaskId, getTaskColumnId } from "../../src/core";
 import { lockedFileSystem } from "../../src/fs/locked-file-system";
-import { ProjectTaskLifecycleService } from "../../src/server";
+import { ProjectTaskLifecycleService, type ProjectTaskLifecycleServiceDependencies } from "../../src/server";
 import { assertLifecycleTaskSessionStart } from "../../src/server/task-session-start-service";
 import {
 	fingerprintTaskLifecycleCommand,
@@ -25,6 +25,7 @@ import type * as TaskWorktreeLifecycle from "../../src/workdir/task-worktree-lif
 import { archiveTaskWorktreeForTrash } from "../../src/workdir/task-worktree-lifecycle";
 import { completeTaskWorktreeTrashRestore } from "../../src/workdir/task-worktree-trash-branch";
 import { initGitRepository } from "../utilities/git-env";
+import { observeBaseRef } from "../utilities/task-metadata-observation";
 import { createTestTaskSessionSummary } from "../utilities/task-session-factory";
 import { createTempDir, withTemporaryHome } from "../utilities/temp-dir";
 
@@ -88,6 +89,77 @@ function createDeferred(): { promise: Promise<void>; resolve: () => void } {
 		throw new Error("Deferred promise resolver was not initialized.");
 	}
 	return { promise, resolve: resolvePromise };
+}
+
+async function createBoardStepFixture(projectPath: string, columnId: "in_progress" | "review" | "trash") {
+	const context = await loadProjectContext(projectPath, { folderOnly: true });
+	const scope = { projectId: context.projectId, projectPath: context.repoPath };
+	const identity = { taskId: TASK_SPEC.taskId, taskCreatedAt: TASK_SPEC.createdAt };
+	const boardCommands = new ProjectBoardCommandService({ getAuthoritativeSessions: () => ({}) });
+	const seed = await boardCommands.execute(scope, {
+		commandId: "seed",
+		expectedRevision: 0,
+		command: { ...TASK_SPEC, kind: "create_task", columnId },
+	});
+	const intent = { ...identity, expectedRevision: seed.state.revision, operationId: "interrupted" };
+	const trash = { ...intent, kind: "trash", sourceColumnId: "review" } as const;
+	const stopped = { summary: null, requestedSessionInstanceId: null, didExit: true, outcome: "exited" } as const;
+	const dependencies = {
+		boardCommands,
+		operationStore: new ProjectTaskLifecycleOperationStore(),
+		startTaskSession: vi.fn(),
+		stopTaskSession: vi.fn<NonNullable<ProjectTaskLifecycleServiceDependencies["stopTaskSession"]>>(
+			async () => stopped,
+		),
+		stopTaskWorkspaceTerminals: vi.fn(async () => stopped),
+		getTaskSessionSummary: vi.fn<() => RuntimeTaskSessionSummary | null>(() => null),
+		loadState: vi.fn(() => loadProjectState(scope.projectPath)),
+		purgeTaskWorkspace: vi.fn(async () => ({ ok: true as const, removed: true })),
+		onTaskDeleted: vi.fn(async () => {}),
+	};
+	const write = lockedFileSystem.writeJsonFileAtomic.bind(lockedFileSystem);
+	const writer = vi.spyOn(lockedFileSystem, "writeJsonFileAtomic");
+	const interrupt = (file: string, count = 1, skip = 0) => {
+		const failures = vi.fn(() => {
+			throw new Error(`Interrupted ${file}`);
+		});
+		writer.mockImplementation(async (path, payload, options) => {
+			if (path === join(context.statePath, file) && skip-- <= 0 && count-- > 0) failures();
+			await write(path, payload, options);
+		});
+		return failures;
+	};
+	return {
+		...dependencies,
+		scope,
+		intent,
+		trash,
+		interrupt,
+		statePath: context.statePath,
+		lifecycle: new ProjectTaskLifecycleService(dependencies),
+		restart: () =>
+			new ProjectTaskLifecycleService({ ...dependencies, operationStore: new ProjectTaskLifecycleOperationStore() }),
+		dispose: () => writer.mockRestore(),
+	};
+}
+
+async function withBoardStepFixture(
+	run: (fixture: Awaited<ReturnType<typeof createBoardStepFixture>>) => Promise<void>,
+	columnId: "in_progress" | "review" | "trash" = "review",
+) {
+	await withTemporaryHome(async () => {
+		const project = createTempDir("quarterdeck-lifecycle-fault-");
+		try {
+			const fixture = await createBoardStepFixture(project.path, columnId);
+			try {
+				await run(fixture);
+			} finally {
+				fixture.dispose();
+			}
+		} finally {
+			project.cleanup();
+		}
+	});
 }
 
 describe("ProjectTaskLifecycleService integration", { concurrent: false }, () => {
@@ -590,7 +662,10 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 						expectedRevision: seeded.state.revision,
 					});
 					expect(result.ok).toBe(false);
-					expect(getTaskColumnId(result.state.board, TASK_SPEC.taskId)).toBe("trash");
+					// A guard that still reports an active session must also veto hiding it in Trash.
+					expect(getTaskColumnId(result.state.board, TASK_SPEC.taskId)).toBe(
+						failure === "restore guard failed" ? "review" : "trash",
+					);
 					expect(completeTaskWorktreeTrashRestore).not.toHaveBeenCalled();
 					expect(archiveTaskWorktree).not.toHaveBeenCalled();
 					expect(ensureTaskWorktree).not.toHaveBeenCalled();
@@ -1267,11 +1342,7 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 						if (input.command.kind === "move_task" && input.command.taskId === TASK_SPEC.taskId) {
 							moveAttemptCount += 1;
 							if (moveAttemptCount === 2) {
-								await boardCommands.reconcileRuntimeTaskBaseRef(
-									commandScope,
-									TASK_SPEC.taskId,
-									"projected-base",
-								);
+								await observeBaseRef(boardCommands, commandScope, TASK_SPEC.taskId, "projected-base");
 							}
 						}
 						const result = await boardCommands.executeLifecycleStep(...args);
@@ -1738,6 +1809,447 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 				cleanup();
 			}
 		});
+	});
+
+	it.each(["board.json", "sessions.json", "meta.json"])(
+		"stops the exact session once when Trash commits but installing %s fails",
+		async (file) => {
+			await withBoardStepFixture(async (f) => {
+				const interrupted = f.interrupt(file);
+				f.getTaskSessionSummary.mockReturnValue(
+					createTestTaskSessionSummary({ ...f.intent, sessionInstanceId: "current-launch", pid: 123 }),
+				);
+				const result = await f.lifecycle.execute(f.scope, f.trash);
+				expect(interrupted).toHaveBeenCalledOnce();
+				expect(result).toMatchObject({
+					ok: true,
+					operation: { status: "completed", acceptedBoardRevision: 2 },
+					state: { revision: 2 },
+				});
+				expect(getTaskColumnId(result.state.board, f.trash.taskId)).toBe("trash");
+				await f.restart().recover(f.scope);
+				expect((await f.lifecycle.execute(f.scope, f.trash)).operation).toEqual(result.operation);
+				expect(f.stopTaskSession).toHaveBeenCalledExactlyOnceWith(f.scope, f.trash.taskId, "current-launch");
+				expect(f.stopTaskWorkspaceTerminals).toHaveBeenCalledExactlyOnceWith(f.scope, f.trash.taskId);
+				expect(f.purgeTaskWorkspace).not.toHaveBeenCalled();
+				expect(f.startTaskSession).not.toHaveBeenCalled();
+			});
+		},
+	);
+
+	it.each(["same ID", "startup"])("keeps Trash pending through failed journal recovery until %s", async (retry) => {
+		await withBoardStepFixture(async (f) => {
+			// Initial install, immediate receipt lookup and the next recovery all fail.
+			const interrupted = f.interrupt("board.json", 3);
+			await expect(f.lifecycle.execute(f.scope, f.trash)).rejects.toThrow("Interrupted board.json");
+			await f.restart().recover(f.scope);
+			expect(interrupted).toHaveBeenCalledTimes(3);
+			expect(await f.operationStore.listActive(f.scope)).toMatchObject([
+				{ operationId: f.trash.operationId, status: "pending", phase: "board_transition", attempt: 2 },
+			]);
+			expect(f.stopTaskSession).not.toHaveBeenCalled();
+			expect(f.stopTaskWorkspaceTerminals).not.toHaveBeenCalled();
+			if (retry === "startup") await f.restart().recover(f.scope);
+			const result = await f.lifecycle.execute(f.scope, f.trash);
+			expect(result.operation.status).toBe("completed");
+			expect(getTaskColumnId(result.state.board, f.trash.taskId)).toBe("trash");
+			expect(f.stopTaskSession).toHaveBeenCalledOnce();
+			expect(f.stopTaskWorkspaceTerminals).toHaveBeenCalledOnce();
+			expect(await f.operationStore.listActive(f.scope)).toEqual([]);
+		});
+	});
+
+	it.each(["before commit", "no-op receipt", "revision conflict"])(
+		"runs no effects for a rejected Trash move (%s)",
+		async (reason) => {
+			await withBoardStepFixture(async (f) => {
+				if (reason === "before commit") f.interrupt("state-transaction.json");
+				if (reason === "no-op receipt") f.interrupt("meta.json");
+				const command = {
+					...f.trash,
+					...(reason === "no-op receipt" ? { sourceColumnId: "in_progress" as const } : {}),
+					...(reason === "revision conflict" ? { expectedRevision: 0 } : {}),
+				};
+				const result = await f.lifecycle.execute(f.scope, command);
+				expect(result.operation).toMatchObject({
+					status: "failed",
+					outcomeCode:
+						reason === "before commit"
+							? "internal_error"
+							: reason === "no-op receipt"
+								? "invalid_transition"
+								: "revision_conflict",
+				});
+				expect(getTaskColumnId(result.state.board, f.trash.taskId)).toBe("review");
+				await f.restart().recover(f.scope);
+				expect((await f.lifecycle.execute(f.scope, command)).operation).toEqual(result.operation);
+				expect(f.stopTaskSession).not.toHaveBeenCalled();
+				expect(f.stopTaskWorkspaceTerminals).not.toHaveBeenCalled();
+			});
+		},
+	);
+
+	it.each(["validateTask", "recordBoardAccepted", "setPhase"])(
+		"recovers a committed Trash move when %s fails before stop",
+		async (step) => {
+			await withBoardStepFixture(async (f) => {
+				if (step === "validateTask") {
+					f.boardCommands.subscribeToCommittedBoardChanges(() => {
+						f.loadState.mockRejectedValueOnce(new Error("Interrupted validation"));
+					});
+				} else {
+					// Reservation and board_transition precede the acceptance and stop checkpoints.
+					f.interrupt("lifecycle-operations.json", 1, step === "recordBoardAccepted" ? 2 : 3);
+				}
+				await expect(f.lifecycle.execute(f.scope, f.trash)).rejects.toThrow("Interrupted");
+				expect(await f.operationStore.listActive(f.scope)).toHaveLength(1);
+				expect(f.stopTaskSession).not.toHaveBeenCalled();
+				const retry = await f.lifecycle.execute(f.scope, f.trash);
+				expect(retry.operation).toMatchObject({ status: "completed", acceptedBoardRevision: 2 });
+				expect(f.stopTaskSession).toHaveBeenCalledOnce();
+				expect(f.stopTaskWorkspaceTerminals).toHaveBeenCalledOnce();
+			});
+		},
+	);
+
+	it("does not regress a terminal Trash receipt when the response snapshot fails", async () => {
+		await withBoardStepFixture(async (f) => {
+			f.stopTaskWorkspaceTerminals.mockImplementationOnce(async () => {
+				f.loadState.mockRejectedValueOnce(new Error("Interrupted response read"));
+				return { summary: null, requestedSessionInstanceId: null, didExit: true, outcome: "exited" } as const;
+			});
+			await expect(f.lifecycle.execute(f.scope, f.trash)).rejects.toThrow("Interrupted response read");
+			expect(await f.operationStore.get(f.scope, f.trash.operationId)).toMatchObject({
+				status: "completed",
+				outcomeCode: "completed",
+			});
+			expect((await f.lifecycle.execute(f.scope, f.trash)).ok).toBe(true);
+			expect(f.stopTaskSession).toHaveBeenCalledOnce();
+			expect(f.stopTaskWorkspaceTerminals).toHaveBeenCalledOnce();
+		});
+	});
+
+	it.each(["column", "generation", "session", "launch", "receipt", "fingerprint"])(
+		"does not apply Trash effects after losing the original %s",
+		async (changed) => {
+			await withBoardStepFixture(async (f) => {
+				f.interrupt("board.json", 2);
+				await expect(f.lifecycle.execute(f.scope, f.trash)).rejects.toThrow("Interrupted");
+				const current = await loadProjectState(f.scope.projectPath);
+				if (changed === "receipt" || changed === "fingerprint") {
+					const path = join(f.statePath, "meta.json");
+					const meta = JSON.parse(readFileSync(path, "utf8")) as {
+						recentBoardCommands: { commandId: string; fingerprint: string }[];
+					};
+					if (changed === "receipt") meta.recentBoardCommands = [];
+					else {
+						const move = meta.recentBoardCommands.find(
+							(entry) => entry.commandId === `${f.trash.operationId}:move`,
+						);
+						if (!move) throw new Error("Missing move receipt");
+						move.fingerprint = "0".repeat(64);
+					}
+					writeFileSync(path, JSON.stringify(meta));
+				} else if (changed === "session" || changed === "launch") {
+					f.getTaskSessionSummary.mockReturnValue(
+						createTestTaskSessionSummary({
+							taskId: f.trash.taskId,
+							taskCreatedAt: changed === "session" ? 999 : f.trash.taskCreatedAt,
+							startedAt: changed === "launch" ? Date.now() + 1000 : 123,
+							sessionInstanceId: "new",
+						}),
+					);
+				} else {
+					await f.boardCommands.executeBatch(f.scope, {
+						commandId: "newer-state",
+						expectedRevision: current.revision,
+						commands: [
+							{ kind: "delete_tasks", taskIds: [f.trash.taskId] },
+							{
+								...TASK_SPEC,
+								kind: "create_task",
+								columnId: changed === "column" ? "review" : "trash",
+								createdAt: changed === "generation" ? 999 : TASK_SPEC.createdAt,
+							},
+						],
+					});
+				}
+				const execute = vi.spyOn(f.boardCommands, "executeLifecycleStep");
+				const result = await f.lifecycle.execute(f.scope, f.trash);
+				expect(result.ok).toBe(false);
+				if (changed === "fingerprint") expect(result.operation.outcomeCode).toBe("identity_conflict");
+				expect(execute).not.toHaveBeenCalled();
+				expect(f.stopTaskSession).not.toHaveBeenCalled();
+				expect(f.stopTaskWorkspaceTerminals).not.toHaveBeenCalled();
+				expect(f.purgeTaskWorkspace).not.toHaveBeenCalled();
+			});
+		},
+	);
+
+	it.each(["review", "in_progress"] as const)(
+		"returns the exact card to %s when a newer live session supersedes a committed Trash move",
+		async (sourceColumnId) => {
+			await withBoardStepFixture(async (f) => {
+				const command = { ...f.trash, sourceColumnId };
+				f.interrupt("board.json", 2);
+				await expect(f.lifecycle.execute(f.scope, command)).rejects.toThrow("Interrupted");
+				const [pending] = await f.operationStore.listActive(f.scope);
+				if (!pending) throw new Error("Missing pending Trash operation");
+				const newer = createTestTaskSessionSummary({
+					taskId: command.taskId,
+					taskCreatedAt: command.taskCreatedAt,
+					sessionInstanceId: "newer",
+					startedAt: pending.requestedAt + 1,
+					pid: 123,
+				});
+				f.getTaskSessionSummary.mockReturnValue(newer);
+				await f.restart().recover(f.scope);
+				const result = await f.lifecycle.execute(f.scope, command);
+				expect(result).toMatchObject({ ok: false, operation: { status: "superseded" }, summary: newer });
+				expect(getTaskColumnId(result.state.board, command.taskId)).toBe(sourceColumnId);
+				expect(result.state.revision).toBe(3);
+				expect(f.stopTaskSession).not.toHaveBeenCalled();
+				expect(f.stopTaskWorkspaceTerminals).not.toHaveBeenCalled();
+				expect(f.purgeTaskWorkspace).not.toHaveBeenCalled();
+			}, sourceColumnId);
+		},
+	);
+
+	it.each(["stop result", "current summary"])(
+		"never moves a replacement session back to Trash after Restore stop rejection (%s)",
+		async (evidence) => {
+			await withBoardStepFixture(async (f) => {
+				const previous = createTestTaskSessionSummary({
+					taskId: f.intent.taskId,
+					taskCreatedAt: f.intent.taskCreatedAt,
+					sessionInstanceId: "old",
+					startedAt: 123,
+				});
+				// Keep the timestamp identical; replacement is proved by the instance, not the clock.
+				const replacement = { ...previous, sessionInstanceId: "new", pid: 456 };
+				f.getTaskSessionSummary.mockReturnValue(previous);
+				f.stopTaskSession.mockImplementationOnce(async () => {
+					if (evidence === "current summary") f.getTaskSessionSummary.mockReturnValue(replacement);
+					return {
+						didExit: false,
+						outcome: "failed",
+						requestedSessionInstanceId: "old",
+						summary: evidence === "stop result" ? replacement : null,
+						error: "Session was replaced.",
+					};
+				});
+				const result = await f.lifecycle.execute(f.scope, { ...f.intent, kind: "restore" });
+				expect(result.operation.outcomeCode).toBe("stop_failed");
+				expect(getTaskColumnId(result.state.board, f.intent.taskId)).toBe("review");
+				expect(result.state.revision).toBe(2);
+				expect(f.stopTaskSession).toHaveBeenCalledExactlyOnceWith(f.scope, f.intent.taskId, "old");
+				expect(f.stopTaskWorkspaceTerminals).not.toHaveBeenCalled();
+				expect(f.startTaskSession).not.toHaveBeenCalled();
+			}, "trash");
+		},
+	);
+
+	it("compensates an interrupted Start through execute without launching on the recovered move", async () => {
+		await withBoardStepFixture(async (f) => {
+			f.interrupt("sessions.json");
+			const start = { ...f.intent, kind: "start" } as const;
+			const result = await f.lifecycle.execute(f.scope, start);
+			expect(result.operation.outcomeCode).toBe("superseded");
+			expect(getTaskColumnId(result.state.board, start.taskId)).toBe("review");
+			await f.restart().recover(f.scope);
+			expect((await f.lifecycle.execute(f.scope, start)).operation).toEqual(result.operation);
+			expect(f.startTaskSession).not.toHaveBeenCalled();
+		});
+	});
+
+	it.each(["restore", "restart"] as const)(
+		"does not repeat an unconfirmed %s launch or stop the replacement after a failed state read",
+		async (kind) => {
+			const column = kind === "restore" ? "trash" : "review";
+			await withBoardStepFixture(async (f) => {
+				const command = { ...f.intent, kind };
+				const previous = createTestTaskSessionSummary({
+					taskId: f.intent.taskId,
+					taskCreatedAt: f.intent.taskCreatedAt,
+					agentId: "codex",
+					state: "awaiting_review",
+					resumeSessionId: "saved",
+					sessionInstanceId: "old",
+					startedAt: 200,
+				});
+				f.getTaskSessionSummary.mockReturnValue(previous);
+				f.startTaskSession.mockImplementationOnce(async () => {
+					f.loadState.mockRejectedValueOnce(new Error("Interrupted launch response"));
+					return {
+						ok: true,
+						summary: { ...previous, sessionInstanceId: "new", launchOperationId: command.operationId },
+					};
+				});
+				await expect(f.lifecycle.execute(f.scope, command)).rejects.toThrow("Interrupted launch response");
+				expect(await f.operationStore.get(f.scope, command.operationId)).toMatchObject({
+					status: "pending",
+					phase: "starting_session",
+				});
+				const retry = await f.lifecycle.execute(f.scope, command);
+				expect(retry.operation.outcomeCode).toBe(kind === "restore" ? "completed_with_warning" : "superseded");
+				expect(f.startTaskSession).toHaveBeenCalledOnce();
+				expect(f.stopTaskSession).toHaveBeenCalledOnce();
+			}, column);
+		},
+	);
+
+	it.each(["delete", "clear"] as const)("rejects %s before stopping another task generation", async (kind) => {
+		await withBoardStepFixture(async (f) => {
+			const { taskId, taskCreatedAt } = f.intent;
+			f.getTaskSessionSummary.mockReturnValue(
+				createTestTaskSessionSummary({
+					taskId,
+					taskCreatedAt: taskCreatedAt + 1,
+					pid: 123,
+					sessionInstanceId: "other",
+				}),
+			);
+			const bulk = { ...f.intent, tasks: [{ taskId, taskCreatedAt }] };
+			const outcome =
+				kind === "delete"
+					? (await f.lifecycle.execute(f.scope, { ...f.intent, kind })).operation
+					: (await f.lifecycle.clearTrash(f.scope, bulk)).results[0];
+			expect(outcome?.outcomeCode).toBe("stale_task");
+			expect(f.stopTaskSession).not.toHaveBeenCalled();
+			expect(f.stopTaskWorkspaceTerminals).not.toHaveBeenCalled();
+			expect(f.purgeTaskWorkspace).not.toHaveBeenCalled();
+			expect(f.onTaskDeleted).not.toHaveBeenCalled();
+		}, "trash");
+	});
+
+	it.each(["stale", null])("honors an explicit delete target (%s)", async (sessionInstanceId) => {
+		await withBoardStepFixture(async (f) => {
+			const { taskId, taskCreatedAt } = f.intent;
+			f.getTaskSessionSummary.mockReturnValue(
+				createTestTaskSessionSummary({ taskId, taskCreatedAt, sessionInstanceId: "current", startedAt: 123 }),
+			);
+			const result = await f.lifecycle.execute(f.scope, { ...f.intent, kind: "delete", sessionInstanceId });
+			expect(result.operation.outcomeCode).toBe("stale_task");
+			expect(f.stopTaskSession).not.toHaveBeenCalled();
+			expect(f.purgeTaskWorkspace).not.toHaveBeenCalled();
+		}, "trash");
+	});
+
+	it.each(["observed", null])("binds Clear Trash stop to session %s", async (sessionInstanceId) => {
+		await withBoardStepFixture(async (f) => {
+			const { taskId, taskCreatedAt } = f.intent;
+			if (sessionInstanceId) {
+				f.getTaskSessionSummary.mockReturnValue(
+					createTestTaskSessionSummary({ taskId, taskCreatedAt, sessionInstanceId, startedAt: 200 }),
+				);
+			}
+			const result = await f.lifecycle.clearTrash(f.scope, { ...f.intent, tasks: [{ taskId, taskCreatedAt }] });
+			expect(result.results[0]?.ok).toBe(true);
+			expect(f.stopTaskSession).toHaveBeenCalledExactlyOnceWith(f.scope, taskId, sessionInstanceId);
+			expect(f.purgeTaskWorkspace).toHaveBeenCalledOnce();
+		}, "trash");
+	});
+
+	it("does not purge when the stopped session is replaced before delete cleanup", async () => {
+		await withBoardStepFixture(async (f) => {
+			const { taskId, taskCreatedAt } = f.intent;
+			const previous = createTestTaskSessionSummary({
+				taskId,
+				taskCreatedAt,
+				sessionInstanceId: "old",
+				startedAt: 123,
+			});
+			f.getTaskSessionSummary.mockReturnValue(previous);
+			f.stopTaskWorkspaceTerminals.mockImplementationOnce(async () => {
+				f.getTaskSessionSummary.mockReturnValue({ ...previous, sessionInstanceId: "replacement" });
+				return { summary: null, requestedSessionInstanceId: null, didExit: true, outcome: "exited" } as const;
+			});
+			const result = await f.lifecycle.execute(f.scope, { ...f.intent, kind: "delete" });
+			expect(result.operation.outcomeCode).toBe("stale_task");
+			expect(getTaskColumnId(result.state.board, taskId)).toBe("trash");
+			expect(f.stopTaskSession).toHaveBeenCalledExactlyOnceWith(f.scope, taskId, "old");
+			expect(f.purgeTaskWorkspace).not.toHaveBeenCalled();
+			expect(f.onTaskDeleted).not.toHaveBeenCalled();
+		}, "trash");
+	});
+
+	it("does not retarget an interrupted delete to a newer launch during recovery", async () => {
+		await withBoardStepFixture(async (f) => {
+			const command = { ...f.intent, kind: "delete" } as const;
+			f.stopTaskWorkspaceTerminals.mockImplementationOnce(async () => {
+				f.loadState.mockRejectedValueOnce(new Error("Interrupted cleanup guard"));
+				return { summary: null, requestedSessionInstanceId: null, didExit: true, outcome: "exited" } as const;
+			});
+			await expect(f.lifecycle.execute(f.scope, command)).rejects.toThrow("Interrupted cleanup guard");
+			const [pending] = await f.operationStore.listActive(f.scope);
+			if (!pending) throw new Error("Expected pending delete");
+			f.getTaskSessionSummary.mockReturnValue(
+				createTestTaskSessionSummary({
+					taskId: command.taskId,
+					taskCreatedAt: command.taskCreatedAt,
+					sessionInstanceId: "replacement",
+					startedAt: pending.requestedAt + 1,
+					pid: 456,
+				}),
+			);
+			await f.restart().recover(f.scope);
+			expect((await f.lifecycle.execute(f.scope, command)).operation.outcomeCode).toBe("stale_task");
+			expect(f.stopTaskSession).toHaveBeenCalledExactlyOnceWith(f.scope, command.taskId, null);
+			expect(f.stopTaskWorkspaceTerminals).toHaveBeenCalledOnce();
+			expect(f.purgeTaskWorkspace).not.toHaveBeenCalled();
+		}, "trash");
+	});
+
+	it.each(["same ID", "startup"])("retries only confirmed delete finalization on %s", async (retry) => {
+		await withBoardStepFixture(async (f) => {
+			const deletion = { ...f.intent, kind: "delete" } as const;
+			const execute = vi.spyOn(f.boardCommands, "executeLifecycleStep");
+			f.onTaskDeleted.mockRejectedValueOnce(new Error("Transient ownership cleanup failure"));
+			await expect(f.lifecycle.execute(f.scope, deletion)).rejects.toThrow("Transient ownership cleanup failure");
+			expect(await f.operationStore.listActive(f.scope)).toMatchObject([
+				{ phase: "deleting_card", status: "pending", acceptedBoardRevision: 2 },
+			]);
+			expect(findCardInBoard((await f.loadState()).board, deletion.taskId)).toBeNull();
+			if (retry === "startup") await f.restart().recover(f.scope);
+			const result = await f.lifecycle.execute(f.scope, deletion);
+			expect(result.operation).toMatchObject({ status: "completed", outcomeCode: "already_applied" });
+			expect(f.stopTaskSession).toHaveBeenCalledOnce();
+			expect(f.stopTaskWorkspaceTerminals).toHaveBeenCalledOnce();
+			expect(f.purgeTaskWorkspace).toHaveBeenCalledOnce();
+			expect(execute).toHaveBeenCalledOnce();
+			expect(f.onTaskDeleted).toHaveBeenCalledTimes(2);
+			expect(f.onTaskDeleted).toHaveBeenLastCalledWith(f.scope, deletion.taskId, deletion.taskCreatedAt);
+		}, "trash");
+	});
+
+	it("does not repeat a purge after failing to persist the deleting_card checkpoint", async () => {
+		await withBoardStepFixture(async (f) => {
+			f.purgeTaskWorkspace.mockImplementationOnce(async () => {
+				f.interrupt("lifecycle-operations.json");
+				return { ok: true, removed: true } as const;
+			});
+			const deletion = { ...f.intent, kind: "delete" } as const;
+			await expect(f.lifecycle.execute(f.scope, deletion)).rejects.toThrow("Interrupted");
+			const retry = await f.lifecycle.execute(f.scope, deletion);
+			expect(retry.operation.outcomeCode).toBe("worktree_failed");
+			expect(getTaskColumnId(retry.state.board, f.trash.taskId)).toBe("trash");
+			expect(f.purgeTaskWorkspace).toHaveBeenCalledOnce();
+			expect(f.onTaskDeleted).not.toHaveBeenCalled();
+		}, "trash");
+	});
+
+	it("recovers a committed deletion after install and receipt reads fail without repeating cleanup", async () => {
+		await withBoardStepFixture(async (f) => {
+			f.interrupt("meta.json", 2);
+			const deletion = { ...f.intent, kind: "delete" } as const;
+			await expect(f.lifecycle.execute(f.scope, deletion)).rejects.toThrow("Interrupted");
+			expect(f.onTaskDeleted).not.toHaveBeenCalled();
+			const result = await f.lifecycle.execute(f.scope, deletion);
+			expect(result.operation.outcomeCode).toBe("already_applied");
+			expect(f.stopTaskSession).toHaveBeenCalledOnce();
+			expect(f.purgeTaskWorkspace).toHaveBeenCalledOnce();
+			expect(f.onTaskDeleted).toHaveBeenCalledOnce();
+		}, "trash");
 	});
 
 	it.each([null, "board.json", "sessions.json", "meta.json"])(
@@ -2552,6 +3064,13 @@ describe("ProjectTaskLifecycleService integration", { concurrent: false }, () =>
 					boardCommands,
 					startTaskSession: vi.fn(),
 					stopTaskSession,
+					getTaskSessionSummary: (_scope, taskId) =>
+						createTestTaskSessionSummary({
+							taskId,
+							taskCreatedAt: taskId === reviewTask.taskId ? reviewTask.createdAt : trashTask.createdAt,
+							sessionInstanceId: "live-session",
+							pid: 456,
+						}),
 					purgeTaskWorkspace,
 				});
 

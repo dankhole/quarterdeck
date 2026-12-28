@@ -1123,14 +1123,48 @@ describe("dependency workflow preflight", () => {
 		expect(calls).toEqual([]);
 	});
 
-	it("rejects a shared dependency symlink before installing any tree", async () => {
-		await mkdir(join(checkoutRoot, "web-ui"));
-		await symlink(checkoutRoot, join(checkoutRoot, "web-ui/node_modules"), "junction");
-		const calls = [];
-		await expect(ensureDependencies(checkoutRoot, {
+	it.each([
+		[bootstrapDependencies, ""],
+		[bootstrapDependencies, "web-ui"],
+		[ensureDependencies, ""],
+		[ensureDependencies, "web-ui"],
+		[ensureDependencies, "desktop"],
+	])("%s rejects a shared %s/node_modules before installing any tree", async (prepare, prefix) => {
+		const shared = join(checkoutRoot, "shared");
+		await mkdir(shared);
+		await mkdir(join(checkoutRoot, prefix), { recursive: true });
+		await symlink(shared, join(checkoutRoot, prefix, "node_modules"), "junction");
+		const executeNpm = vi.fn();
+		await expect(prepare(checkoutRoot, {
+			desktop: prefix === "desktop",
 			runtime: { activeRuntimePids: [], linkedCheckout: null },
-			executeNpm: (args) => calls.push(args),
+			executeNpm,
 		})).rejects.toThrow("real, independent node_modules");
+		expect(executeNpm).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		[bootstrapDependencies, "web-ui"],
+		[ensureDependencies, "web-ui"],
+		[ensureDependencies, "desktop"],
+		[inspectDependencyTrees, "web-ui"],
+		[linkCheckout, "desktop"],
+	])("%s refuses a redirected %s package with real dependencies", async (prepare, prefix) => {
+		await installFixture("other-checkout", { shared: "1.0.0" });
+		await symlink(join(checkoutRoot, "other-checkout"), join(checkoutRoot, prefix), "junction");
+		const calls = [];
+		const options = desktopLinkOptions(calls, { desktop: prefix === "desktop" });
+		await expect(prepare(checkoutRoot, options)).rejects.toThrow("real, independent package directory");
+		expect(calls).toEqual([]);
+	});
+
+	it("checks every requested package root before inspecting the first dependency tree", async () => {
+		await writeFile(join(checkoutRoot, "node_modules"), "invalid tree");
+		await mkdir(join(checkoutRoot, "other-checkout"));
+		await symlink(join(checkoutRoot, "other-checkout"), join(checkoutRoot, "desktop"), "junction");
+		const calls = [];
+		await expect(ensureDependencies(checkoutRoot, desktopLinkOptions(calls, { desktop: true })))
+			.rejects.toThrow(`real, independent package directory at ${join(checkoutRoot, "desktop")}`);
 		expect(calls).toEqual([]);
 	});
 
@@ -1190,7 +1224,9 @@ describe("dependency workflow preflight", () => {
 		);
 	});
 
-	it("bootstraps the locked source dependency trees", async () => {
+	it("bootstraps both locked source dependency trees even when current", async () => {
+		await installFixture("", {});
+		await installFixture("web-ui", {});
 		const npmCalls = [];
 		await bootstrapDependencies(checkoutRoot, {
 			runtime: { activeRuntimePids: [], linkedCheckout: null },

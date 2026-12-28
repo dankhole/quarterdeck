@@ -24,7 +24,6 @@ vi.mock("../../../src/workdir/task-worktree", async (importOriginal) => ({
 vi.mock("../../../src/trpc/project-api-shared", async (importOriginal) => ({
 	...(await importOriginal<typeof ProjectApiShared>()),
 	hasActiveSharedCheckoutTask: vi.fn(async () => false),
-	hasSharedCheckoutBranchSwitchBlocker: vi.fn(async () => false),
 }));
 
 useProcessTestBudget();

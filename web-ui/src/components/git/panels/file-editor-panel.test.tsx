@@ -53,6 +53,8 @@ vi.mock("@/components/editor/source-editor", () => ({
 
 function createTab(path: string, value: string): FileEditorTab {
 	return {
+		instanceId: path,
+		revision: 0,
 		path,
 		value,
 		savedValue: value,

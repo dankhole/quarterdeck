@@ -1,15 +1,10 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { type ClientOptions, WebSocket } from "ws";
 import { z } from "zod";
-import {
-	type MobileRequest,
-	type MobileResponse,
-	mobileRequestSchema,
-	mobileResponseSchema,
-} from "./mobile-protocol.js";
+import { type MobileRequest, type MobileResponse, mobileRequestSchema } from "./mobile-protocol.js";
 import { deriveRelayChallengeKey, deriveRelaySessionKey, openRelay, sealRelay } from "./relay-crypto.js";
 import { isRelayDirtyHint, type RelayDirtyHint } from "./relay-dirty-hint.js";
-import { RelayProjectionTooLarge } from "./relay-projection-budget.js";
+import { parseRelayProjection, RelayProjectionTooLarge } from "./relay-projection-budget.js";
 import { RelayReadinessMonitor } from "./relay-readiness.js";
 
 function httpsOrigin(input?: string) {
@@ -500,7 +495,7 @@ export class RelayGateway {
 		) {
 			this.confirm(room, now);
 			try {
-				const response = mobileResponseSchema.parse(
+				const response = parseRelayProjection(
 					await this.adapter.request(mobileRead.data, assertAdmission, room.grantId),
 				);
 				body = response;
@@ -516,7 +511,7 @@ export class RelayGateway {
 			if (!mobileRead?.success) status = 400;
 			else
 				try {
-					const response = mobileResponseSchema.parse(
+					const response = parseRelayProjection(
 						await this.adapter.request(mobileRead.data, assertAdmission, room.grantId),
 					);
 					body = response;

@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
 import type { Stats } from "node:fs";
 import { type FileHandle, lstat, realpath } from "node:fs/promises";
@@ -96,13 +97,14 @@ export function detectWorkdirFileLanguage(filePath: string): string {
 }
 
 export function isBinaryWorkdirFileBuffer(buffer: Buffer): boolean {
-	const checkLength = Math.min(buffer.length, BINARY_CHECK_BYTES);
-	for (let i = 0; i < checkLength; i++) {
-		if (buffer[i] === 0) {
-			return true;
-		}
-	}
-	return false;
+	return buffer.includes(0);
+}
+
+/** Only complete, bounded files can be validated; an excerpt may end mid-codepoint. */
+export function workdirTextBlockedReason(buffer: Buffer): string | null {
+	if (isBinaryWorkdirFileBuffer(buffer)) return "Cannot edit binary files.";
+	if (!isUtf8(buffer)) return "Cannot edit files that are not valid UTF-8.";
+	return null;
 }
 
 export function createWorkdirFileContentHash(buffer: Buffer): string {
@@ -227,11 +229,11 @@ export async function readWorkdirFile(worktreePath: string, relativePath: string
 		await openedFile.fileHandle.close();
 	}
 	const size = buffer.length;
-	const binary = isBinaryWorkdirFileBuffer(buffer);
+	const blockedReason = workdirTextBlockedReason(buffer);
 	const contentHash = createWorkdirFileContentHash(buffer);
 	const isSkippedPath = hasSkippedWorkdirPathComponent(normalizedPath);
 
-	if (binary) {
+	if (blockedReason) {
 		return {
 			content: "",
 			language: detectWorkdirFileLanguage(normalizedPath),
@@ -240,7 +242,7 @@ export async function readWorkdirFile(worktreePath: string, relativePath: string
 			truncated: false,
 			contentHash,
 			editable: false,
-			editBlockedReason: "Binary files cannot be edited.",
+			editBlockedReason: blockedReason,
 		};
 	}
 	const editable = !isSkippedPath && size <= MAX_WORKDIR_FILE_EDIT_SIZE;

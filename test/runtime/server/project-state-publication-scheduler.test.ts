@@ -86,6 +86,58 @@ describe("ProjectStatePublicationScheduler", () => {
 		expect(publish.mock.calls[0]?.[1].revision).toBe(2);
 	});
 
+	it.each(["metadata_changed", "throw"])(
+		"gives a commit queued during the final %s attempt its own budget",
+		async (failure) => {
+			vi.useFakeTimers();
+			const lastAttempt = deferred<void>();
+			const attempted: number[] = [];
+			const publish = vi.fn();
+			const dropped = vi.fn();
+			const scheduler = new ProjectStatePublicationScheduler({
+				prepare: async (_projectId, input) => {
+					attempted.push(input.revision);
+					if (attempted.length === 2) {
+						await lastAttempt.promise;
+						if (failure === "throw") throw new Error("old enrichment failed");
+					}
+					return attempted.length < 4 ? { status: "metadata_changed" } : { status: "ready", state: input };
+				},
+				publish,
+				onPublicationDropped: dropped,
+				retryDelaysMs: [10],
+			});
+			scheduler.schedule("p", state(10));
+			await vi.advanceTimersByTimeAsync(10);
+			expect(attempted).toEqual([10, 10]);
+			scheduler.schedule("p", state(11));
+			lastAttempt.resolve();
+			await scheduler.waitForIdle();
+			expect(attempted).toEqual([10, 10, 11]);
+			await vi.advanceTimersByTimeAsync(10);
+			expect(attempted).toEqual([10, 10, 11, 11]);
+			expect(publish).toHaveBeenCalledExactlyOnceWith("p", state(11));
+			expect(dropped).not.toHaveBeenCalled();
+		},
+	);
+
+	it("does not resurrect a retry after a failed preparation drains", async () => {
+		vi.useFakeTimers();
+		const gate = deferred<void>();
+		const scheduler = new ProjectStatePublicationScheduler({
+			prepare: async () => {
+				await gate.promise;
+				throw new Error("retired");
+			},
+			publish: vi.fn(),
+		});
+		scheduler.schedule("p", state(1));
+		const drain = scheduler.drainProject("p");
+		gate.resolve();
+		await drain;
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
 	it("drops after the retry budget and on supersession", async () => {
 		vi.useFakeTimers();
 		const dropped = vi.fn();

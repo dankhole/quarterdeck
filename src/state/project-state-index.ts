@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { lstatSync, readdirSync } from "node:fs";
 import { copyFile, readFile } from "node:fs/promises";
 import { basename, win32 } from "node:path";
 import { z } from "zod";
@@ -6,7 +7,6 @@ import type { RuntimeBoardColumnId, RuntimeBoardData, RuntimeTaskSessionSummary 
 import {
 	areFileSystemPathsEqual,
 	createTaggedLogger,
-	isWindowsSafePathComponent,
 	runtimeBoardDataSchema,
 	runtimeProjectDisplayNameSchema,
 	runtimeTaskSessionSummarySchema,
@@ -17,6 +17,7 @@ import {
 	type ProjectOrganizationResponse,
 	projectOrganizationSchema,
 } from "../core/api/project-organization.js";
+import { isProjectIdComponent } from "../core/project-id.js";
 import { applyProjectOrganizationCommand } from "../core/project-organization.js";
 import { assignMissingTaskColors } from "../core/task-card-colors.js";
 import { lockedFileSystem } from "../fs/locked-file-system";
@@ -32,10 +33,12 @@ import {
 } from "./project-state-transaction";
 import {
 	getProjectBoardPath,
+	getProjectDirectoryPath,
 	getProjectIndexLockRequest,
 	getProjectIndexPath,
 	getProjectMetaPath,
 	getProjectSessionsPath,
+	getProjectsRootPath,
 	isUnderWorktreesHome,
 } from "./project-state-utils";
 import { assertRuntimeWriteAdmission } from "./runtime-write-admission.js";
@@ -79,7 +82,7 @@ interface ProjectIndexFile {
 }
 
 const projectIndexEntrySchema = z.object({
-	projectId: z.string().min(1, "Project ID cannot be empty."),
+	projectId: z.string().refine(isProjectIdComponent, "Unsafe project ID."),
 	repoPath: z.string().min(1, "Project repository path cannot be empty."),
 	folderOnly: z.boolean().optional(),
 	displayName: runtimeProjectDisplayNameSchema.optional(),
@@ -528,7 +531,8 @@ function toProjectIdBase(repoPath: string, platform: NodeJS.Platform): string {
 		.slice(0, PROJECT_ID_BASE_MAX_LENGTH)
 		.replace(/-+$/g, "");
 	const base = normalized || "project";
-	return platform === "win32" && !isWindowsSafePathComponent(base) ? `project-${base}` : base;
+	// Keep new IDs portable without invalidating legacy POSIX-only device names on read.
+	return isProjectIdComponent(base, "win32") ? base : `project-${base}`;
 }
 
 function createProjectIdCollisionSuffix(length: number): string {
@@ -546,20 +550,34 @@ function createProjectIdCollisionSuffix(length: number): string {
 	return suffix;
 }
 
+function readProjectPathEntry(path: string) {
+	try {
+		return lstatSync(path);
+	} catch (error) {
+		if (isNodeError(error, "ENOENT")) return null;
+		throw error;
+	}
+}
+
 function createProjectId(index: ProjectIndexFile, repoPath: string, platform: NodeJS.Platform): string {
-	const baseId = toProjectIdBase(repoPath, platform);
-	if (!index.entries[baseId] || areFileSystemPathsEqual(index.entries[baseId]?.repoPath ?? "", repoPath, platform)) {
-		return baseId;
+	// Under the index lock, reserve names only for new registrations. Restore and
+	// interrupted removal can leave unindexed state; never inspect or adopt it.
+	const reserved = new Set(Object.keys(index.entries).map((id) => id.toLowerCase()));
+	const root = getProjectsRootPath();
+	const info = readProjectPathEntry(root);
+	if (info) {
+		if (!info.isDirectory()) throw new Error(`Expected a projects directory at ${root}.`);
+		for (const name of readdirSync(root)) reserved.add(name.toLowerCase());
 	}
 
-	for (let attempt = 0; attempt < 256; attempt += 1) {
-		const candidate = `${baseId}-${createProjectIdCollisionSuffix(PROJECT_ID_COLLISION_SUFFIX_LENGTH)}`;
-		if (
-			!index.entries[candidate] ||
-			areFileSystemPathsEqual(index.entries[candidate]?.repoPath ?? "", repoPath, platform)
-		) {
-			return candidate;
-		}
+	const baseId = toProjectIdBase(repoPath, platform);
+	for (let attempt = 0; attempt <= 256; attempt += 1) {
+		const candidate =
+			attempt === 0 ? baseId : `${baseId}-${createProjectIdCollisionSuffix(PROJECT_ID_COLLISION_SUFFIX_LENGTH)}`;
+		if (reserved.has(candidate)) continue;
+		// Native lookups can resolve additional filesystem aliases. Only absence
+		// is safe; lstat does not follow dangling links and propagates access errors.
+		if (!readProjectPathEntry(getProjectDirectoryPath(candidate))) return candidate;
 	}
 
 	throw new Error(`Could not generate a unique project ID for ${repoPath}.`);
@@ -574,20 +592,8 @@ export function ensureProjectEntry(
 		throw new Error(`Cannot add a Quarterdeck worktree as a project: ${repoPath}`);
 	}
 
-	const existingProjectId =
-		index.repoPathToId[repoPath] ??
-		Object.values(index.entries).find((entry) => areFileSystemPathsEqual(entry.repoPath, repoPath, platform))
-			?.projectId;
-	if (existingProjectId) {
-		const existingEntry = index.entries[existingProjectId];
-		if (existingEntry && areFileSystemPathsEqual(existingEntry.repoPath, repoPath, platform)) {
-			return {
-				index,
-				entry: existingEntry,
-				changed: false,
-			};
-		}
-	}
+	const existingEntry = findProjectEntry(index, repoPath, platform);
+	if (existingEntry) return { index, entry: existingEntry, changed: false };
 
 	const projectId = createProjectId(index, repoPath, platform);
 

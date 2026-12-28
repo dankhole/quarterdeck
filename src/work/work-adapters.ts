@@ -10,7 +10,7 @@ import { createWindowsCredentialBackend } from "../integrations/credential-store
 import { isIntegrationAuthUrlAllowed } from "../integrations/host-normalization.js";
 import { INTEGRATION_HTTP_TIMEOUT_MS } from "../integrations/http-client.js";
 import { integrationWebUrl } from "../integrations/link-parsing.js";
-import type { WorkCredentialAccess, WorkHttpClient, WorkHttpResult } from "./types.js";
+import type { WorkCredentialAccess, WorkHttpClient, WorkHttpRequest, WorkHttpResult } from "./types.js";
 import { WorkHttpAdmission } from "./work-http-admission.js";
 
 const RESOURCE = "Quarterdeck Work";
@@ -156,64 +156,67 @@ async function readBoundedBody(response: Response, signal: AbortSignal): Promise
 /** Work needs raw status and headers plus form bodies and methods that the integrations JSON client does not expose. */
 export function createWorkHttpClient(fetchImpl: typeof fetch = fetch): WorkHttpClient {
 	const admission = new WorkHttpAdmission();
-	return {
-		async request({ method, url, headers, body, form, signal, timeoutMs }): Promise<WorkHttpResult> {
-			const endpoint = integrationWebUrl(url);
-			if (
-				!endpoint ||
-				!isIntegrationAuthUrlAllowed(endpoint.href) ||
-				endpoint.hash ||
-				(body !== undefined && form !== undefined)
-			) {
-				return { kind: "http_error", status: 400, headers: {}, body: null };
+	async function send(
+		{ method, url, headers, body, form, signal, timeoutMs }: WorkHttpRequest,
+		beforeSend?: () => Promise<boolean>,
+	): Promise<WorkHttpResult> {
+		const endpoint = integrationWebUrl(url);
+		if (
+			!endpoint ||
+			!isIntegrationAuthUrlAllowed(endpoint.href) ||
+			endpoint.hash ||
+			(body !== undefined && form !== undefined)
+		) {
+			return { kind: "http_error", status: 400, headers: {}, body: null };
+		}
+		const requestHeaders = new Headers(headers);
+		if (!requestHeaders.has("accept")) requestHeaders.set("accept", "application/json");
+		requestHeaders.set("user-agent", "Quarterdeck");
+		let serialized: string | undefined;
+		if (form) {
+			requestHeaders.set("content-type", "application/x-www-form-urlencoded");
+			serialized = new URLSearchParams(form).toString();
+		} else if (body !== undefined) {
+			requestHeaders.set("content-type", "application/json");
+			serialized = JSON.stringify(body);
+		}
+		const release = await admission.acquire(endpoint.origin, signal);
+		if (!release) return signal?.aborted ? { kind: "aborted", notSent: true } : { kind: "timeout", notSent: true };
+		const deadline = AbortSignal.timeout(Math.max(1, Math.min(60_000, timeoutMs ?? INTEGRATION_HTTP_TIMEOUT_MS)));
+		const requestSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+		try {
+			if (beforeSend && !(await beforeSend())) return { kind: "aborted", notSent: true };
+			if (requestSignal.aborted)
+				return signal?.aborted ? { kind: "aborted", notSent: true } : { kind: "timeout", notSent: true };
+			const response = await fetchImpl(endpoint, {
+				method,
+				headers: requestHeaders,
+				body: serialized,
+				redirect: "manual",
+				signal: requestSignal,
+			});
+			requestSignal.throwIfAborted();
+			const responseHeaders = Object.fromEntries(response.headers);
+			// Never follow redirects, even same-origin. A write may already have landed;
+			// leave its status classification to the executor.
+			if (response.redirected) {
+				void response.body?.cancel().catch(() => {});
+				return { kind: "unreachable", message: "The host redirected this request." };
 			}
-			const requestHeaders = new Headers(headers);
-			if (!requestHeaders.has("accept")) requestHeaders.set("accept", "application/json");
-			requestHeaders.set("user-agent", "Quarterdeck");
-			let serialized: string | undefined;
-			if (form) {
-				requestHeaders.set("content-type", "application/x-www-form-urlencoded");
-				serialized = new URLSearchParams(form).toString();
-			} else if (body !== undefined) {
-				requestHeaders.set("content-type", "application/json");
-				serialized = JSON.stringify(body);
-			}
-			const release = await admission.acquire(endpoint.origin, signal);
-			if (!release) return signal?.aborted ? { kind: "aborted", notSent: true } : { kind: "timeout", notSent: true };
-			const deadline = AbortSignal.timeout(Math.max(1, Math.min(60_000, timeoutMs ?? INTEGRATION_HTTP_TIMEOUT_MS)));
-			const requestSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
-			try {
-				if (requestSignal.aborted)
-					return signal?.aborted ? { kind: "aborted", notSent: true } : { kind: "timeout", notSent: true };
-				const response = await fetchImpl(endpoint, {
-					method,
-					headers: requestHeaders,
-					body: serialized,
-					redirect: "manual",
-					signal: requestSignal,
-				});
-				requestSignal.throwIfAborted();
-				const responseHeaders = Object.fromEntries(response.headers);
-				// Never follow redirects, even same-origin. A write may already have landed;
-				// leave its status classification to the executor.
-				if (response.redirected) {
-					void response.body?.cancel().catch(() => {});
-					return { kind: "unreachable", message: "The host redirected this request." };
-				}
-				const data = await readBoundedBody(response, requestSignal);
-				return {
-					kind: response.ok ? "ok" : "http_error",
-					status: response.status,
-					headers: responseHeaders,
-					body: data,
-				};
-			} catch {
-				if (signal?.aborted) return { kind: "aborted" };
-				if (deadline.aborted) return { kind: "timeout" };
-				return { kind: "unreachable", message: "The host could not be reached." };
-			} finally {
-				release();
-			}
-		},
-	};
+			const data = await readBoundedBody(response, requestSignal);
+			return {
+				kind: response.ok ? "ok" : "http_error",
+				status: response.status,
+				headers: responseHeaders,
+				body: data,
+			};
+		} catch {
+			if (signal?.aborted) return { kind: "aborted" };
+			if (deadline.aborted) return { kind: "timeout" };
+			return { kind: "unreachable", message: "The host could not be reached." };
+		} finally {
+			release();
+		}
+	}
+	return { request: send, requestGuarded: send };
 }

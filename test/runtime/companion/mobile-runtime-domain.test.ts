@@ -1,9 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
-import { mobileResponseSchema, parseMobileRequest, parseMobileResponse } from "../../../src/companion/mobile-protocol";
+import {
+	MOBILE_TASK_PAGE_SIZE,
+	mobileResponseSchema,
+	parseMobileRequest,
+	parseMobileResponse,
+} from "../../../src/companion/mobile-protocol";
 import {
 	MobileRuntimeDomain,
 	type MobileRuntimeDomainDependencies,
 } from "../../../src/companion/mobile-runtime-domain";
+import { parseRelayProjection, RelayProjectionTooLarge } from "../../../src/companion/relay-projection-budget";
 import type { ConversationReadResult } from "../../../src/conversation/contracts";
 import {
 	type RuntimeTaskLifecycleResult,
@@ -477,6 +483,90 @@ describe("mobile runtime domain", () => {
 		const withChanges = parseMobileResponse(await f.domain.dispatch(grant, request));
 		// At this size the added hints yield before any existing optional labels.
 		expect(withChanges).toEqual(decorated);
+	});
+
+	it.each([513, 140])(
+		"discovers a bounded page and an exact off-page task on an oversized %i-card project",
+		async (count) => {
+			const peek = vi.fn<NonNullable<MobileRuntimeDomainDependencies["peekTaskUncommittedChanges"]>>();
+			const f = fixture({ peekTaskUncommittedChanges: peek });
+			const grant = f.domain.createGrant();
+			const project = await listedProject(f, grant);
+			const cards = f.state.board.columns[0].cards;
+			for (let i = 0; i < count - 1; i++) {
+				const id = `c${i}`;
+				cards.push({ id, title: "Card", prompt: "private", baseRef: "", createdAt: i, updatedAt: i });
+				if (count === 140)
+					f.state.sessions[id] = createTestTaskSessionSummary({
+						taskId: id,
+						taskCreatedAt: i,
+						completedResponses: [{ text: "界".repeat(500), sessionIndex: 0, capturedAt: i }],
+					});
+			}
+			activeTask(f);
+			const focus = { taskId: "active-task", taskCreatedAt: 4 };
+			const dispatch = (request: unknown) => f.domain.dispatch(grant, parseMobileRequest(request));
+			const complete = await dispatch({ kind: "snapshot", ...project });
+			expect(() => parseRelayProjection(complete)).toThrow(RelayProjectionTooLarge);
+			if (count === 513) expect(peek).not.toHaveBeenCalled();
+			peek.mockClear();
+			const request = { kind: "taskPage", ...project, page: 0, focus };
+			const page = parseRelayProjection(await dispatch(request));
+			if (page.kind !== "taskPage") throw new Error("Expected discovery page");
+			expect(page.rows).toHaveLength(MOBILE_TASK_PAGE_SIZE);
+			expect(page.total).toBe(count);
+			expect(page.rows.some((row) => row.taskId === focus.taskId)).toBe(false);
+			expect(page.rows[0]).not.toHaveProperty("launchId");
+			expect(page.rows[0]).not.toHaveProperty("preview");
+			expect(page.focusedTask).toMatchObject({
+				...focus,
+				sessionInstanceId: "session-1",
+				launchId: expect.any(String),
+			});
+			expect(peek).toHaveBeenCalledTimes(MOBILE_TASK_PAGE_SIZE + 1);
+			expect(JSON.stringify(page)).not.toContain("private");
+			const last = parseRelayProjection(await dispatch({ ...request, page: 9999, focus: undefined }));
+			if (last.kind !== "taskPage") throw new Error("Expected last page");
+			expect(last.rows.at(-1)).toMatchObject(focus);
+			expect(last.page).toBe(Math.floor((count - 1) / MOBILE_TASK_PAGE_SIZE));
+			expect(last.focusedTask).toBeUndefined();
+			expect(f.getTerminalManager).not.toHaveBeenCalled();
+			expect(f.execute).not.toHaveBeenCalled();
+			const other = f.domain.createGrant();
+			expect(await f.domain.dispatch(other, parseMobileRequest(request))).toEqual({
+				kind: "error",
+				code: "project_changed",
+			});
+			const active = cards.at(-1);
+			if (!active) throw new Error("Expected active card");
+			active.createdAt++;
+			expect(await dispatch(request)).toEqual({ kind: "error", code: "task_changed" });
+			f.state.board.columns[1].cards.push({ ...active, createdAt: 4 });
+			expect(await dispatch(request)).toEqual({ kind: "error", code: "task_changed" });
+		},
+	);
+
+	it("does not disclose a page or exact task after relocation or revocation during the read", async () => {
+		const f = fixture();
+		activeTask(f);
+		const grant = f.domain.createGrant();
+		const project = await listedProject(f, grant);
+		const request = parseMobileRequest({
+			kind: "taskPage",
+			...project,
+			page: 0,
+			focus: { taskId: "active-task", taskCreatedAt: 4 },
+		});
+		f.loadState.mockResolvedValueOnce(f.state).mockImplementationOnce(async () => {
+			f.loadProject.mockResolvedValueOnce({ ...f.project, repoPath: "/relocated" });
+			return f.state;
+		});
+		expect(await f.domain.dispatch(grant, request)).toEqual({ kind: "error", code: "project_changed" });
+		f.loadState.mockResolvedValueOnce(f.state).mockImplementationOnce(async () => {
+			f.domain.revokeGrant(grant);
+			return f.state;
+		});
+		expect(await f.domain.dispatch(grant, request)).toEqual({ kind: "error", code: "not_paired" });
 	});
 
 	it("rejects an Activity response when its grant is revoked during a project read", async () => {

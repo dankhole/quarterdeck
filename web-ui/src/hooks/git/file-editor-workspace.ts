@@ -6,6 +6,12 @@ export const FILE_EDITOR_AUTOSAVE_MODES = ["off", "delay", "focus"] as const;
 export type FileEditorAutosaveMode = (typeof FILE_EDITOR_AUTOSAVE_MODES)[number];
 
 export interface FileEditorTab {
+	/** Local to one open tab, never restored from durable recovery data. */
+	readonly instanceId: string;
+	readonly revision: number;
+	readonly isReloading?: boolean;
+	/** A failed discard-and-reload keeps the draft, not permission to write it automatically. */
+	readonly autosaveSuspended?: boolean;
 	path: string;
 	value: string;
 	savedValue: string;
@@ -29,6 +35,10 @@ export function normalizeFileEditorAutosaveMode(value: string | null | undefined
 		: "off";
 }
 
+export function matchesFileEditorRevision(tab: FileEditorTab | undefined, expected: FileEditorTab): boolean {
+	return tab?.instanceId === expected.instanceId && tab.path === expected.path && tab.revision === expected.revision;
+}
+
 export function isFileEditorTabDirty(tab: FileEditorTab): boolean {
 	return tab.value !== tab.savedValue;
 }
@@ -44,9 +54,15 @@ export function isFileEditorTabEditable(tab: FileEditorTab, readOnly: boolean): 
 	return !readOnly && tab.editable && !tab.binary && !tab.truncated && tab.contentHash !== null;
 }
 
-export function createFileEditorTab(path: string, content: RuntimeFileContentResponse): FileEditorTab {
+export function createFileEditorTab(
+	path: string,
+	content: RuntimeFileContentResponse,
+	existing?: FileEditorTab,
+): FileEditorTab {
 	const editable = content.editable ?? (!content.binary && !content.truncated && content.contentHash !== undefined);
 	return {
+		instanceId: existing?.instanceId ?? crypto.randomUUID(),
+		revision: existing ? existing.revision + 1 : 0,
 		path,
 		value: content.content,
 		savedValue: content.content,
@@ -74,56 +90,73 @@ export function upsertLoadedFileEditorTab(
 		return [...tabs, createFileEditorTab(path, content)];
 	}
 	const existing = tabs[index]!;
+	// An undo can make the draft appear clean while a write of different text is in flight.
+	if (existing.isSaving || (!options.force && existing.isReloading)) return [...tabs];
+	const next = [...tabs];
 	if (!options.force && isFileEditorTabDirty(existing)) {
-		return tabs.map((tab) =>
-			tab.path === path
-				? {
-						...tab,
-						language: content.language,
-						binary: content.binary,
-						truncated: content.truncated,
-						editable:
-							content.editable ?? (!content.binary && !content.truncated && content.contentHash !== undefined),
-						editBlockedReason: content.editBlockedReason ?? null,
-						size: content.size,
-					}
-				: tab,
-		);
+		// Classification, size and baseline describe the draft, not the new bytes on disk.
+		// Keep it visible and eligible for recovery even if the disk file is now binary.
+		const editable = !content.binary && !content.truncated && (content.editable ?? content.contentHash !== undefined);
+		next[index] = {
+			...existing,
+			editable,
+			editBlockedReason: editable
+				? null
+				: `Draft kept. Saving is blocked. ${content.editBlockedReason ?? "The file on disk is not editable."}`,
+		};
+	} else {
+		next[index] = createFileEditorTab(path, content, existing);
 	}
-	const nextTab = createFileEditorTab(path, content);
-	return tabs.map((tab) => (tab.path === path ? nextTab : tab));
+	return next;
 }
 
-export function updateFileEditorTabValue(tabs: readonly FileEditorTab[], path: string, value: string): FileEditorTab[] {
-	return tabs.map((tab) => (tab.path === path ? { ...tab, value, error: null } : tab));
-}
-
-export function updateFileEditorTabSaving(
+export function updateFileEditorTabValue(
 	tabs: readonly FileEditorTab[],
-	path: string,
-	isSaving: boolean,
+	target: FileEditorTab,
+	value: string,
 ): FileEditorTab[] {
-	return tabs.map((tab) => (tab.path === path ? { ...tab, isSaving } : tab));
+	return tabs.map((tab) =>
+		tab.instanceId === target.instanceId && tab.path === target.path && tab.value !== value
+			? { ...tab, value, revision: tab.revision + 1, isReloading: false, autosaveSuspended: false, error: null }
+			: tab,
+	);
+}
+
+export function markFileEditorTabSaving(tabs: readonly FileEditorTab[], target: FileEditorTab): FileEditorTab[] {
+	return tabs.map((tab) => (matchesFileEditorRevision(tab, target) ? { ...tab, isSaving: true } : tab));
 }
 
 export function updateFileEditorTabError(
 	tabs: readonly FileEditorTab[],
-	path: string,
-	error: string | null,
+	request: FileEditorTab,
+	error: string,
 ): FileEditorTab[] {
-	return tabs.map((tab) => (tab.path === path ? { ...tab, error, isSaving: false } : tab));
+	return tabs.map((tab) => {
+		if (tab.instanceId !== request.instanceId) return tab;
+		if (matchesFileEditorRevision(tab, request)) {
+			return {
+				...tab,
+				error,
+				isSaving: false,
+				isReloading: false,
+				autosaveSuspended: tab.autosaveSuspended || (request.isReloading && isFileEditorTabDirty(tab)),
+			};
+		}
+		return tab.isSaving ? { ...tab, isSaving: false } : tab;
+	});
 }
 
 function applySavedContentToFileEditorTab(
 	tab: FileEditorTab,
 	content: RuntimeFileContentResponse,
-	submittedValue: string,
+	submitted: FileEditorTab,
 ): FileEditorTab {
 	const savedValue = content.content;
-	const value = tab.value === submittedValue ? savedValue : tab.value;
 	return {
 		...tab,
-		value,
+		revision: tab.revision + 1,
+		value: matchesFileEditorRevision(tab, submitted) ? savedValue : tab.value,
+		autosaveSuspended: false,
 		savedValue,
 		recoveryRequiresSave: false,
 		contentHash: content.contentHash ?? null,
@@ -140,24 +173,27 @@ function applySavedContentToFileEditorTab(
 
 export function markFileEditorTabSaved(
 	tabs: readonly FileEditorTab[],
-	path: string,
+	submitted: FileEditorTab,
 	content: RuntimeFileContentResponse,
-	submittedValue: string,
 ): FileEditorTab[] {
-	return tabs.map((tab) => (tab.path === path ? applySavedContentToFileEditorTab(tab, content, submittedValue) : tab));
+	return tabs.map((tab) => {
+		if (tab.instanceId !== submitted.instanceId) return tab;
+		if (tab.path !== submitted.path) return { ...tab, isSaving: false };
+		return applySavedContentToFileEditorTab(tab, content, submitted);
+	});
 }
 
 export function closeFileEditorTab(
 	tabs: readonly FileEditorTab[],
-	path: string,
+	target: FileEditorTab,
 	activePath: string | null,
 ): { tabs: FileEditorTab[]; nextActivePath: string | null } {
-	const index = tabs.findIndex((tab) => tab.path === path);
+	const index = tabs.findIndex((tab) => matchesFileEditorRevision(tab, target));
 	if (index < 0) {
 		return { tabs: [...tabs], nextActivePath: activePath };
 	}
-	const nextTabs = tabs.filter((tab) => tab.path !== path);
-	if (activePath !== path) {
+	const nextTabs = tabs.filter((_, position) => position !== index);
+	if (activePath !== target.path) {
 		return { tabs: nextTabs, nextActivePath: activePath };
 	}
 	return {
@@ -170,12 +206,24 @@ export function pathMatchesFileEditorEntry(path: string, entryPath: string, kind
 	return path === entryPath || (kind === "directory" && path.startsWith(`${entryPath}/`));
 }
 
-export function hasDirtyFileEditorEntryPath(
+function isProtectedEntryTab(tab: FileEditorTab): boolean {
+	return tab.isSaving || isFileEditorTabDirty(tab);
+}
+
+export function hasProtectedFileEditorEntryPath(
 	tabs: readonly FileEditorTab[],
 	path: string,
 	kind: RuntimeWorkdirEntryKind,
 ): boolean {
-	return tabs.some((tab) => pathMatchesFileEditorEntry(tab.path, path, kind) && isFileEditorTabDirty(tab));
+	// The rename dialog accepts relative paths. Compare the same segments as the runtime,
+	// without changing the request or replacing its filesystem validation.
+	const parts: string[] = [];
+	for (const part of path.replaceAll("\\", "/").split("/")) {
+		if (part === "..") parts.pop();
+		else if (part && part !== ".") parts.push(part);
+	}
+	const entry = parts.join("/");
+	return tabs.some((tab) => pathMatchesFileEditorEntry(tab.path, entry, kind) && isProtectedEntryTab(tab));
 }
 
 export function renameFileEditorEntryPath(
@@ -183,21 +231,41 @@ export function renameFileEditorEntryPath(
 	path: string,
 	nextPath: string,
 	kind: RuntimeWorkdirEntryKind,
+	observed: readonly FileEditorTab[] = tabs,
 ): FileEditorTab[] {
-	return tabs.map((tab) =>
-		pathMatchesFileEditorEntry(tab.path, path, kind)
-			? {
-					...tab,
-					path: tab.path === path ? nextPath : `${nextPath}/${tab.path.slice(path.length + 1)}`,
-				}
-			: tab,
+	if (path === nextPath) return [...tabs];
+	const sourceIds = new Set(
+		observed.filter((tab) => pathMatchesFileEditorEntry(tab.path, path, kind)).map((tab) => tab.instanceId),
 	);
+	const destinations = new Map(tabs.map((tab) => [tab.path, tab]));
+	const replaced = new Set<FileEditorTab>();
+	const result: FileEditorTab[] = [];
+	for (const tab of tabs) {
+		if (!sourceIds.has(tab.instanceId) || !pathMatchesFileEditorEntry(tab.path, path, kind)) {
+			result.push(tab);
+			continue;
+		}
+		const renamedPath = nextPath + tab.path.slice(path.length);
+		const destination = destinations.get(renamedPath);
+		// A destination may have opened or acquired edits during the RPC. Never replace
+		// those edits, even if this means keeping a second draft at its original path.
+		if (destination && isProtectedEntryTab(destination)) {
+			if (isProtectedEntryTab(tab)) result.push(tab);
+			continue;
+		}
+		if (destination) replaced.add(destination);
+		result.push({ ...tab, revision: tab.revision + 1, isReloading: false, path: renamedPath });
+	}
+	return result.filter((tab) => !replaced.has(tab));
 }
 
 export function deleteFileEditorEntryPath(
 	tabs: readonly FileEditorTab[],
 	path: string,
 	kind: RuntimeWorkdirEntryKind,
+	observed: readonly FileEditorTab[] = tabs,
 ): FileEditorTab[] {
-	return tabs.filter((tab) => !pathMatchesFileEditorEntry(tab.path, path, kind));
+	return tabs.filter(
+		(tab) => !pathMatchesFileEditorEntry(tab.path, path, kind) || isProtectedEntryTab(tab) || !observed.includes(tab),
+	);
 }

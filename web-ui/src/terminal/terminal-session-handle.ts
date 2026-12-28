@@ -88,6 +88,7 @@ export class TerminalSessionHandle {
 				}
 			},
 			onIoClose: () => {
+				this.clearConnectionReadyFallback();
 				this.connectionVersion++;
 				this.notifyInputSessionChange();
 			},
@@ -100,7 +101,7 @@ export class TerminalSessionHandle {
 			},
 			onLastError: (message) => {
 				this.lastError = message;
-				if (message) this.setContentPending(false);
+				this.setContentPending(false);
 				this.notifyLastError();
 			},
 			ensureVisible: () => {
@@ -233,6 +234,12 @@ export class TerminalSessionHandle {
 			this.latestSummary = null;
 			this.setContentPending(false);
 		}
+		// Only a new attempt can clear a failed pair's error. Neither peer's
+		// open event proves that the other peer recovered.
+		if (this.lastError !== null) {
+			this.lastError = null;
+			this.notifyLastError();
+		}
 		this.callbacks.onSocketPairReplaced(reason);
 		this.notifyInputSessionChange();
 		this.connectTimestamp = performance.now();
@@ -348,7 +355,8 @@ export class TerminalSessionHandle {
 
 	private scheduleConnectionReadyFallback(): void {
 		this.clearConnectionReadyFallback();
-		this.connectionReadyFallbackTimer = setTimeout(() => {
+		const timer = setTimeout(() => {
+			if (this.connectionReadyFallbackTimer !== timer) return;
 			this.connectionReadyFallbackTimer = null;
 			if (this.callbacks.isDisposed() || !this.taskId || this.sockets.connectionReady) {
 				return;
@@ -363,6 +371,7 @@ export class TerminalSessionHandle {
 			}
 			void this.completeConnectionReadyFallback();
 		}, CONNECTION_READY_FALLBACK_MS);
+		this.connectionReadyFallbackTimer = timer;
 	}
 
 	private async completeConnectionReadyFallback(): Promise<void> {
@@ -425,6 +434,7 @@ export class TerminalSessionHandle {
 
 	private handleState(payload: RuntimeTerminalWsServerMessage & { type: "state" }): void {
 		const previousSummary = this.latestSummary;
+		const firstSummaryOnConnection = this.summaryConnectionVersion !== this.connectionGeneration;
 		this.latestSummary = payload.summary;
 		// A state change can synchronously replace the sockets below. Preserve the
 		// source generation so the replacement must observe its own live summary.
@@ -432,6 +442,7 @@ export class TerminalSessionHandle {
 		if (!payload.summary.agentId || payload.summary.pid === null) {
 			this.setContentPending(false);
 		} else if (
+			firstSummaryOnConnection ||
 			!previousSummary ||
 			previousSummary.startedAt !== payload.summary.startedAt ||
 			previousSummary.pid !== payload.summary.pid
@@ -503,13 +514,13 @@ export class TerminalSessionHandle {
 	}
 
 	private setContentPending(pending: boolean): void {
-		if (this.contentPending === pending) return;
+		if (this.contentPending === pending || (pending && this.lastError !== null)) return;
 		this.contentPending = pending;
 		for (const subscriber of this.subscribers) subscriber.onContentPending?.(pending);
 	}
 
 	private notifyConnectionReady(): void {
-		if (!this.taskId) {
+		if (!this.taskId || !this.sockets.isIoOpen) {
 			return;
 		}
 		this.clearConnectionReadyFallback();

@@ -4,6 +4,8 @@ import {
 	formatLegacyDesktopMigrationGuidance,
 	inventoryLegacyDesktopInstallations,
 } from "../../src/desktop-install/legacy.js";
+import { windowsSelectorSha256 } from "../../src/desktop-install/windows-selection.js";
+import { WindowsActivationReader } from "../../src/desktop-update/windows-activation.js";
 import {
 	installNpmDesktopPair,
 	type NpmInstallContext,
@@ -184,7 +186,7 @@ describe("npm lifecycle installation policy", () => {
 
 describe("Windows update predecessor", () => {
 	const selection = {
-		schemaVersion: 3,
+		schemaVersion: 3 as const,
 		installId: "22222222-2222-4222-8222-222222222222",
 		receiptSha256: "a".repeat(64),
 		dispatcherSha256: "b".repeat(64),
@@ -192,9 +194,23 @@ describe("Windows update predecessor", () => {
 	};
 	const wire = JSON.stringify(selection);
 	const context = (value: string) => ({ platform: "win32", env: { QUARTERDECK_EXPECTED_WINDOWS_SELECTION: value } });
-	const replacement = { ...installation, physicalAppPath: "/synthetic/versions/replacement/app" };
+	const replacement = {
+		...installation,
+		physicalAppPath: "/synthetic/versions/replacement/app",
+		windowsSelectorSha256: "d".repeat(64),
+	};
+	const sentence = `[quarterdeck-install] Windows generation ${selection.installId} replaced by ${replacement.installId}.`;
+	const receipt = {
+		schemaVersion: 1,
+		previousInstallId: selection.installId,
+		previousSelectorSha256: windowsSelectorSha256(selection),
+		installId: replacement.installId,
+		selectorSha256: replacement.windowsSelectorSha256,
+		version: replacement.version,
+	};
+	const frame = `[quarterdeck-windows-activation] ${JSON.stringify(receipt)}`;
 
-	it("forwards only the full expected selection to the independently owned installer", async () => {
+	it("pins the full predecessor and acknowledges both shipped and current update workers", async () => {
 		vi.mocked(ensureDesktopInstallation).mockResolvedValue(replacement);
 		const log = vi.spyOn(console, "log").mockImplementation(() => {});
 		await installNpmDesktopPair(installation.version, owner, context(wire));
@@ -203,9 +219,43 @@ describe("Windows update predecessor", () => {
 			version: installation.version,
 			expectedWindowsSelection: selection,
 		});
-		expect(log).toHaveBeenCalledWith(
-			`[quarterdeck-install] Windows generation ${selection.installId} replaced by ${replacement.installId}.`,
+		expect(log.mock.calls).toEqual([[sentence], [frame]]);
+		const stdout = log.mock.calls.map(([line]) => `${line}\n`).join("");
+		// Frozen acknowledgement parser in the previous worker bundle.
+		const match = /\[quarterdeck-install\] Windows generation ([a-f0-9-]{36}) replaced by ([a-f0-9-]{36})\./u.exec(
+			stdout,
 		);
+		expect(match?.slice(1)).toEqual([selection.installId, replacement.installId]);
+		const reader = new WindowsActivationReader();
+		reader.write(Buffer.from(stdout));
+		expect(reader.confirm(selection, replacement.version)).toEqual(receipt);
+	});
+
+	it("accepts a split v1 receipt without relying on prose or retaining long npm lines", () => {
+		const reader = new WindowsActivationReader();
+		reader.write(Buffer.from("x".repeat(100_000)));
+		for (const byte of Buffer.from(`\r\n${frame}\r\nother output`)) reader.write(Buffer.from([byte]));
+		expect(reader.confirm(selection, replacement.version)).toEqual(receipt);
+	});
+
+	it.each([
+		"",
+		`npm notice ${frame}\n`,
+		frame,
+		`${frame}\n${frame}\n`,
+		`${frame}\n[quarterdeck-windows-activation] {broken\n`,
+		`${frame}${" ".repeat(512)}\n`,
+		`${frame.replace('{"schemaVersion":1', '{"schemaVersion":2')}\n`,
+		`${frame.replace("{", '{"schemaVersion":1,')}\n`,
+		`${frame.replace(receipt.previousInstallId, replacement.installId)}\n`,
+		`${frame.replace(receipt.previousSelectorSha256, "e".repeat(64))}\n`,
+		`${frame.replace(receipt.installId, selection.installId)}\n`,
+		`${frame.replace(receipt.installId, "not-an-id")}\n`,
+		`${frame.replace(receipt.version, "1.2.3")}\n`,
+	])("does not downgrade to a matching legacy sentence on missing or invalid activation (%#)", (output) => {
+		const reader = new WindowsActivationReader();
+		reader.write(Buffer.from(`${sentence}\n${output}`));
+		expect(() => reader.confirm(selection, replacement.version)).toThrow("did not confirm");
 	});
 
 	it.each([
@@ -229,17 +279,18 @@ describe("Windows update predecessor", () => {
 		expect(ensureDesktopInstallation).not.toHaveBeenCalled();
 	});
 
-	it.each([installation, { ...replacement, installId: selection.installId }])(
-		"does not acknowledge a legacy or unchanged installation (%#)",
-		async (result) => {
-			const log = vi.spyOn(console, "log").mockImplementation(() => {});
-			vi.mocked(ensureDesktopInstallation).mockResolvedValue(result);
-			await expect(installNpmDesktopPair(installation.version, owner, context(wire))).rejects.toMatchObject({
-				code: "installation_changed",
-			});
-			expect(log).not.toHaveBeenCalled();
-		},
-	);
+	it.each([
+		installation,
+		{ ...replacement, installId: selection.installId },
+		{ ...replacement, windowsSelectorSha256: undefined },
+	])("does not acknowledge a legacy, unchanged or unpinned installation (%#)", async (result) => {
+		const log = vi.spyOn(console, "log").mockImplementation(() => {});
+		vi.mocked(ensureDesktopInstallation).mockResolvedValue(result);
+		await expect(installNpmDesktopPair(installation.version, owner, context(wire))).rejects.toMatchObject({
+			code: "installation_changed",
+		});
+		expect(log).not.toHaveBeenCalled();
+	});
 
 	it("does not opt in a skipped lifecycle or change macOS installation", async () => {
 		const windows = context(wire);

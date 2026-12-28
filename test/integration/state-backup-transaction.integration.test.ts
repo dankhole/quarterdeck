@@ -23,7 +23,11 @@ beforeEach(async () => {
 	await mkdir(getProjectDirectoryPath(projectId), { recursive: true });
 	await writeFile(
 		getProjectIndexPath(),
-		JSON.stringify({ version: 1, entries: { [projectId]: { repoPath: "/synthetic/project" } } }),
+		JSON.stringify({
+			version: 1,
+			entries: { [projectId]: { projectId, repoPath: "/synthetic/project" } },
+			repoPathToId: { "/synthetic/project": projectId },
+		}),
 	);
 });
 

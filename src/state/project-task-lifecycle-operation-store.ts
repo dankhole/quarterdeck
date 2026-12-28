@@ -107,6 +107,32 @@ function matchesLegacyBacklogTrashFingerprint(command: RuntimeTaskLifecycleComma
 	);
 }
 
+/** Read-only decoder shared with maintenance. Never repairs or rewrites the supplied journal. */
+export function parseTaskLifecycleJournal(raw: string): OperationJournal {
+	// Normalize old columns for runtime execution without touching fingerprints.
+	// In particular, terminal commands may have been compacted since hashing.
+	const migrated: unknown = JSON.parse(raw, (_key, value: unknown) => {
+		if (typeof value !== "object" || value === null || !("operationId" in value) || !("command" in value))
+			return value;
+		const operation = value as Record<string, unknown>;
+		const command = operation.command;
+		if (
+			typeof command === "object" &&
+			command !== null &&
+			"kind" in command &&
+			command.kind === "trash" &&
+			"sourceColumnId" in command &&
+			command.sourceColumnId === "backlog"
+		) {
+			operation.command = { ...command, sourceColumnId: "review" };
+		}
+		if (operation.sourceColumnId === "backlog") operation.sourceColumnId = "review";
+		if (operation.targetColumnId === "backlog") operation.targetColumnId = "review";
+		return operation;
+	});
+	return operationJournalSchema.parse(migrated);
+}
+
 async function readJournal(scope: ProjectBoardCommandScope): Promise<OperationJournal> {
 	const path = getProjectLifecycleOperationsPath(scope.projectId);
 	let raw: string;
@@ -119,28 +145,7 @@ async function readJournal(scope: ProjectBoardCommandScope): Promise<OperationJo
 		throw error;
 	}
 	try {
-		// Normalize old columns for runtime execution without touching fingerprints.
-		// In particular, terminal commands may have been compacted since hashing.
-		const migrated: unknown = JSON.parse(raw, (_key, value: unknown) => {
-			if (typeof value !== "object" || value === null || !("operationId" in value) || !("command" in value))
-				return value;
-			const operation = value as Record<string, unknown>;
-			const command = operation.command;
-			if (
-				typeof command === "object" &&
-				command !== null &&
-				"kind" in command &&
-				command.kind === "trash" &&
-				"sourceColumnId" in command &&
-				command.sourceColumnId === "backlog"
-			) {
-				operation.command = { ...command, sourceColumnId: "review" };
-			}
-			if (operation.sourceColumnId === "backlog") operation.sourceColumnId = "review";
-			if (operation.targetColumnId === "backlog") operation.targetColumnId = "review";
-			return operation;
-		});
-		return operationJournalSchema.parse(migrated);
+		return parseTaskLifecycleJournal(raw);
 	} catch (error) {
 		const backupPath = `${path}.corrupt-${Date.now()}`;
 		let persistedBackupPath: string | null = null;
@@ -247,7 +252,15 @@ export class ProjectTaskLifecycleOperationStore {
 				) {
 					throw new ProjectTaskLifecycleIdentityConflictError(command.operationId);
 				}
-				return { operation: existing, replayed: true };
+				if (isTerminal(existing)) return { operation: existing, replayed: true };
+				// A same-ID client retry is recovery too. Neither path may regain
+				// first-attempt privileges (notably worktree setup and fresh launch).
+				const operation = { ...existing, attempt: existing.attempt + 1, updatedAt: Date.now() };
+				await writeJournal(scope, {
+					...journal,
+					operations: journal.operations.map((entry) => (entry === existing ? operation : entry)),
+				});
+				return { operation, replayed: true };
 			}
 
 			const identity = getTaskIdentity(command);
@@ -309,17 +322,21 @@ export class ProjectTaskLifecycleOperationStore {
 			if (index < 0 || !current) {
 				throw new Error(`Task lifecycle operation "${operationId}" was not found.`);
 			}
-			const next = persistedOperationSchema.parse({
-				...updater(current),
-				operationId: current.operationId,
-				fingerprint: current.fingerprint,
-				command: current.command,
-				projectId: current.projectId,
-				taskId: current.taskId,
-				taskCreatedAt: current.taskCreatedAt,
-				kind: current.kind,
-				updatedAt: Date.now(),
-			});
+			// A late response failure cannot rewrite a durable terminal outcome.
+			// Still run normal journal compaction and legacy normalization on update.
+			const next = isTerminal(current)
+				? current
+				: persistedOperationSchema.parse({
+						...updater(current),
+						operationId: current.operationId,
+						fingerprint: current.fingerprint,
+						command: current.command,
+						projectId: current.projectId,
+						taskId: current.taskId,
+						taskCreatedAt: current.taskCreatedAt,
+						kind: current.kind,
+						updatedAt: Date.now(),
+					});
 			const operations = journal.operations.slice();
 			operations[index] = next;
 			await writeJournal(scope, { version: 1, operations });

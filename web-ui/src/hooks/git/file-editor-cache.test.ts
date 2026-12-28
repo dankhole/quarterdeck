@@ -109,7 +109,7 @@ describe("file editor scope lifecycle", () => {
 		const draft = getFileEditorDrafts()[0]!;
 		updateCachedFileEditorTabs(
 			"one",
-			(tabs) => updateFileEditorTabValue(tabs, "app.ts", "newer draft"),
+			(tabs) => updateFileEditorTabValue(tabs, draft.tab, "newer draft"),
 			getFileEditorScopeGeneration("one"),
 		);
 		discardFileEditorDraft(draft);

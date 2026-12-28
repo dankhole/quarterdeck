@@ -73,6 +73,13 @@ export function usePersistentTerminalSession({
 		onExit,
 	};
 
+	const handleLastError = useCallback((message: string | null) => {
+		// The handle replays null before readiness on subscribe, and clears a
+		// failure only when starting a fresh connection attempt.
+		setLastError(message);
+		setIsLoading(message === null);
+	}, []);
+
 	// Appearance changes update the mounted viewer without replacing its sockets.
 	const appearanceRef = useRef({ cursorColor, terminalBackgroundColor });
 	appearanceRef.current = { cursorColor, terminalBackgroundColor };
@@ -109,7 +116,7 @@ export function usePersistentTerminalSession({
 				setIsLoading(false);
 				callbackRef.current.onConnectionReady?.(connectedTaskId);
 			},
-			onLastError: setLastError,
+			onLastError: handleLastError,
 			onSummary: (summary: RuntimeTaskSessionSummary) => {
 				callbackRef.current.onSummary?.(projectId, summary);
 			},
@@ -128,7 +135,7 @@ export function usePersistentTerminalSession({
 			// process and output; a fresh viewer restores them on reattachment.
 			disposeDedicatedTerminal(projectId, taskId);
 		};
-	}, [enabled, isVisible, projectId, taskCreatedAt, taskId]);
+	}, [enabled, handleLastError, isVisible, projectId, taskCreatedAt, taskId]);
 
 	useEffect(() => {
 		if (isDedicatedTerminalTaskId(taskId)) {
@@ -163,7 +170,7 @@ export function usePersistentTerminalSession({
 				setIsLoading(false);
 				callbackRef.current.onConnectionReady?.(connectedTaskId);
 			},
-			onLastError: setLastError,
+			onLastError: handleLastError,
 			onSummary: (summary: RuntimeTaskSessionSummary) => {
 				callbackRef.current.onSummary?.(projectId, summary);
 			},
@@ -179,7 +186,7 @@ export function usePersistentTerminalSession({
 				terminalRef.current = null;
 			}
 		};
-	}, [enabled, isVisible, projectId, taskCreatedAt, taskId]);
+	}, [enabled, handleLastError, isVisible, projectId, taskCreatedAt, taskId]);
 
 	useEffect(() => {
 		if (!isDedicatedTerminalTaskId(taskId)) {
@@ -262,7 +269,7 @@ export function usePersistentTerminalSession({
 		containerRef,
 		lastError,
 		isLoading,
-		isContentPending,
+		isContentPending: lastError === null && isContentPending,
 		clearTerminal,
 	};
 }

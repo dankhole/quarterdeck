@@ -10,12 +10,14 @@ import {
 	getQuarterdeckRuntimePort,
 	getRuntimeDetailTerminalTaskId,
 	type RuntimeTaskSessionSummary,
+	type RuntimeTerminalWsClientMessage,
 	type RuntimeTerminalWsServerMessage,
 	setQuarterdeckRuntimePort,
 } from "../../../src/core";
 import type { TerminalRestoreSnapshot, TerminalSessionListener, TerminalSessionService } from "../../../src/terminal";
 import { createTerminalWebSocketBridge, type TerminalWebSocketBridge } from "../../../src/terminal";
 import type { TerminalOutputCursor } from "../../../src/terminal/terminal-state-mirror";
+import { OUTPUT_STALL_TIMEOUT_MS } from "../../../src/terminal/terminal-ws-backpressure-policy";
 import { createTestTaskSessionSummary } from "../../utilities/task-session-factory";
 
 const TASK_ID = "task-1";
@@ -279,6 +281,7 @@ describe("createTerminalWebSocketBridge", () => {
 	afterEach(async () => {
 		setQuarterdeckRuntimePort(originalRuntimePort);
 		await bridge.close();
+		vi.useRealTimers();
 		await new Promise<void>((resolve, reject) => {
 			server.close((error) => {
 				if (error) {
@@ -546,6 +549,96 @@ describe("createTerminalWebSocketBridge", () => {
 		expect(terminalManager.getRestoreSnapshot).toHaveBeenCalledTimes(1);
 
 		await closeSocket(replacementControlSocket.socket);
+	});
+
+	async function sendAndConfirm(control: QueuedWebSocket, message: RuntimeTerminalWsClientMessage) {
+		// WebSocket frames are ordered: the pong fences the server's synchronous ack handling.
+		control.socket.send(JSON.stringify(message));
+		control.socket.ping();
+		await once(control.socket, "pong");
+	}
+
+	async function openRestoredViewer(clientId: string) {
+		const query = `taskId=${TASK_ID}&projectId=${PROJECT_ID}&clientId=${clientId}`;
+		const io = await openQueuedWebSocket(`${runtimeUrl}/api/terminal/io?${query}`);
+		const control = await openQueuedWebSocket(`${runtimeUrl}/api/terminal/control?${query}`);
+		control.socket.send(JSON.stringify({ type: "resize", cols: 80, rows: 24 }));
+		await waitForControlMessage(control, (message) => message.type === "restore");
+		await sendAndConfirm(control, { type: "restore_complete" });
+		return { io, control };
+	}
+
+	it.each([true, false])("retires only the stalled viewer (control lost: %s)", async (loseControl) => {
+		const healthy = await openRestoredViewer("healthy");
+		const stalled = await openRestoredViewer("stalled");
+		vi.useFakeTimers();
+		terminalManager.emitOutput(TASK_ID, "x".repeat(120_000));
+		vi.advanceTimersByTime(4);
+		await Promise.all([waitForIoMessage(healthy.io), waitForIoMessage(stalled.io)]);
+		if (loseControl) await closeSocket(stalled.control.socket);
+		const ioClosed = once(stalled.io.socket, "close");
+		const controlClosed = loseControl ? null : once(stalled.control.socket, "close");
+		vi.advanceTimersByTime(OUTPUT_STALL_TIMEOUT_MS - 100);
+		await sendAndConfirm(healthy.control, { type: "output_ack", bytes: loseControl ? 120_000 : 60_000 });
+		expect(terminalManager.resumeOutput).not.toHaveBeenCalled();
+		vi.advanceTimersByTime(200);
+		expect(inputWriters[0]?.dispose).not.toHaveBeenCalled();
+		expect(inputWriters[1]?.dispose).toHaveBeenCalledOnce();
+		expect((await ioClosed)[0]).toBe(1013);
+		if (controlClosed) expect((await controlClosed)[0]).toBe(1013);
+		expect(bridge.getDiagnosticSnapshot().viewers).toMatchObject([
+			{ clientId: "healthy", backpressured: !loseControl },
+		]);
+		if (!loseControl) {
+			expect(terminalManager.resumeOutput).not.toHaveBeenCalled();
+			await sendAndConfirm(healthy.control, { type: "output_ack", bytes: 60_000 });
+		}
+		expect(terminalManager.resumeOutput).toHaveBeenCalledOnce();
+		vi.advanceTimersByTime(OUTPUT_STALL_TIMEOUT_MS);
+		terminalManager.emitOutput(TASK_ID, "still live");
+		await expect(waitForIoMessage(healthy.io)).resolves.toEqual(Buffer.from("still live"));
+		const recovered = await openRestoredViewer("stalled");
+		expect(terminalManager.getRestoreSnapshot).toHaveBeenCalledTimes(3);
+		terminalManager.emitOutput(TASK_ID, "after restore");
+		vi.advanceTimersByTime(4);
+		await expect(waitForIoMessage(recovered.io)).resolves.toEqual(Buffer.from("after restore"));
+	});
+
+	it("does not release or fail a replacement IO pause at the retired connection's deadline", async () => {
+		const { io, control } = await openRestoredViewer("replacing");
+		vi.useFakeTimers();
+		terminalManager.emitOutput(TASK_ID, "x".repeat(120_000));
+		vi.advanceTimersByTime(4);
+		await waitForIoMessage(io);
+		vi.advanceTimersByTime(OUTPUT_STALL_TIMEOUT_MS / 2);
+		const replacement = await openQueuedWebSocket(io.socket.url);
+		expect(terminalManager.resumeOutput).toHaveBeenCalledOnce();
+		terminalManager.emitOutput(TASK_ID, "y".repeat(120_000));
+		vi.advanceTimersByTime(4);
+		await waitForIoMessage(replacement);
+		vi.advanceTimersByTime(OUTPUT_STALL_TIMEOUT_MS / 2);
+		expect(terminalManager.resumeOutput).toHaveBeenCalledOnce();
+		expect(bridge.getDiagnosticSnapshot().viewers).toMatchObject([{ backpressured: true }]);
+		await sendAndConfirm(control, { type: "output_ack", bytes: 120_000 });
+		expect(terminalManager.resumeOutput).toHaveBeenCalledTimes(2);
+	});
+
+	it("preserves a replacement control restoring while the old IO stalls", async () => {
+		const { io, control } = await openRestoredViewer("replacing");
+		vi.useFakeTimers();
+		terminalManager.emitOutput(TASK_ID, "x".repeat(120_000));
+		vi.advanceTimersByTime(4);
+		await waitForIoMessage(io);
+		vi.advanceTimersByTime(OUTPUT_STALL_TIMEOUT_MS / 2);
+		const replacement = await openQueuedWebSocket(control.socket.url);
+		await sendAndConfirm(replacement, { type: "resize", cols: 80, rows: 24 });
+		const ioClosed = once(io.socket, "close");
+		vi.advanceTimersByTime(OUTPUT_STALL_TIMEOUT_MS / 2 + 100);
+		expect((await ioClosed)[0]).toBe(1013);
+		await waitForControlMessage(replacement, (message) => message.type === "restore");
+		await sendAndConfirm(replacement, { type: "restore_complete" });
+		expect(terminalManager.resumeOutput).toHaveBeenCalledOnce();
+		expect(bridge.getDiagnosticSnapshot().viewers).toMatchObject([{ restoreComplete: true, controlConnected: true }]);
 	});
 
 	it("keeps the PTY paused until every backpressured viewer drains", async () => {

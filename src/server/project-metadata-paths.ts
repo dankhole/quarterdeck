@@ -28,6 +28,8 @@ export interface ResolvedTaskWorktreeMetadataInput {
 
 export interface BoardTrackedTaskWorktree extends TrackedTaskWorktree {
 	taskCreatedAt: number;
+	branch?: string | null;
+	baseRefPinned?: boolean;
 }
 
 export function collectTrackedTasks(board: RuntimeBoardData): BoardTrackedTaskWorktree[] {
@@ -41,6 +43,8 @@ export function collectTrackedTasks(board: RuntimeBoardData): BoardTrackedTaskWo
 			tracked.push({
 				taskId: card.id,
 				taskCreatedAt: card.createdAt,
+				branch: card.branch,
+				baseRefPinned: card.baseRefPinned,
 				baseRef: card.baseRef,
 				workingDirectory: card.workingDirectory ?? null,
 				useWorktree: card.useWorktree,

@@ -33,6 +33,7 @@ vi.mock("../../../src/server/runtime-server", () => ({
 }));
 
 vi.mock("../../../src/state/state-backup", () => ({
+	assertNoPendingBackupRestore: vi.fn(async () => {}),
 	createBackup: vi.fn(async () => null),
 	listBackups: vi.fn(async () => []),
 	startPeriodicBackups: vi.fn(),
@@ -67,7 +68,7 @@ describe("runtime bootstrap final session persistence", () => {
 			const reconcile = vi.spyOn(boardCommands, "reconcileRuntimeSessions");
 			try {
 				// No manager was hydrated by the fake HTTP host. A real board command
-				// exercises getAuthoritativeSessions -> ensure -> onReady -> track.
+				// exercises acquireSessionSource -> ensure -> onReady -> track.
 				expect(projectRegistry.getTerminalManagerForProject(context.projectId)).toBeNull();
 				await boardCommands.execute(
 					{ projectId: context.projectId, projectPath },
@@ -98,6 +99,28 @@ describe("runtime bootstrap final session persistence", () => {
 					}),
 				});
 				await persistence.persistRuntimeSessions(context.projectId);
+
+				// Acquisition sees a retired owner, but the real registry has its replacement
+				// by lock entry. Its empty store must not overwrite the current session.
+				const scope = { projectId: context.projectId, projectPath };
+				const saved = await loadSavedProjectStateById(context.projectId);
+				const retired = new TerminalSessionManager(new InMemorySessionSummaryStore());
+				const lookup = vi.spyOn(projectRegistry, "getTerminalManagerForProject").mockReturnValueOnce(retired);
+				try {
+					await expect(boardCommands.reconcileRuntimeSessions(scope)).rejects.toThrow("session owner changed");
+					// Also fence replacement after sampling, during lock-held validation.
+					await expect(
+						boardCommands.setGeneratedTaskTitle(scope, "shutdown-task", 100, "Stale title", 200, {
+							isCurrent: () => {
+								lookup.mockReturnValue(retired);
+								return true;
+							},
+						}),
+					).rejects.toThrow("session owner changed");
+					expect(await loadSavedProjectStateById(context.projectId)).toEqual(saved);
+				} finally {
+					lookup.mockRestore();
+				}
 				manager.store.update("shutdown-task", { warningMessage: "Final dirty generation" });
 				tracking.mockClear();
 				ensureManager.mockClear();

@@ -50,11 +50,13 @@ export function resolveDefaultConversationHistoryRoots(input?: {
 	const joinPath = platform === "win32" ? win32.join : join;
 	const readEnvironment = (key: string): string | undefined =>
 		platform === "win32" ? getWindowsEnvironmentValue(environment, key) : environment[key];
-	const claudeConfigDirectory = readEnvironment("CLAUDE_CONFIG_DIR")?.trim() || joinPath(homeDirectory, ".claude");
-	const codexHome = readEnvironment("CODEX_HOME")?.trim() || joinPath(homeDirectory, ".codex");
+	// A path can have significant whitespace. Only an absent override permits the default profile.
+	const claudeConfigDirectory =
+		readEnvironment("CLAUDE_CONFIG_DIR") ?? (homeDirectory && joinPath(homeDirectory, ".claude"));
+	const codexHome = readEnvironment("CODEX_HOME") ?? (homeDirectory && joinPath(homeDirectory, ".codex"));
 	return {
-		claude: [joinPath(claudeConfigDirectory, "projects")],
-		codex: [joinPath(codexHome, "sessions"), joinPath(codexHome, "archived_sessions")],
+		claude: claudeConfigDirectory ? [joinPath(claudeConfigDirectory, "projects")] : [],
+		codex: codexHome ? [joinPath(codexHome, "sessions"), joinPath(codexHome, "archived_sessions")] : [],
 	};
 }
 

@@ -19,16 +19,14 @@ import {
 	pickBestInstalledAgentIdFromDetected,
 	type RuntimeConfigState,
 	type RuntimeConfigUpdateInput,
-	type RuntimeProjectConfigFileShape,
 	toRuntimeConfigState,
 } from "./runtime-config-normalizers";
 import {
+	getBlockedConfigScopes,
 	getRuntimeConfigLockRequests,
 	getRuntimeGlobalConfigPath,
-	readPinnedBranchesFile,
-	readRuntimeConfigFile,
+	type RuntimeConfigFiles,
 	readRuntimeConfigFiles,
-	resolveRuntimeConfigPaths,
 	writePinnedBranchesFile,
 	writeRuntimeGlobalConfigFile,
 	writeRuntimeProjectConfigFile,
@@ -78,51 +76,64 @@ async function assertSelectedAgentRunnable(
 	}
 }
 
-async function loadRuntimeConfigLocked(projectId?: string | null): Promise<RuntimeConfigState> {
-	const configFiles = await readRuntimeConfigFiles(projectId ?? null);
-	if (configFiles.globalConfig === null) {
-		const autoSelectedAgentId = await pickBestInstalledAgentId();
-		if (autoSelectedAgentId) {
-			await writeRuntimeGlobalConfigFile(configFiles.globalConfigPath, {
-				selectedAgentId: autoSelectedAgentId,
-			});
-			configFiles.globalConfig = {
-				selectedAgentId: autoSelectedAgentId,
-			};
-		}
-	}
-	const pinnedBranches = projectId ? await readPinnedBranchesFile(projectId) : [];
-	return toRuntimeConfigState({ ...configFiles, pinnedBranches });
+function stateFromFiles(files: RuntimeConfigFiles): RuntimeConfigState {
+	return toRuntimeConfigState({
+		globalConfigPath: files.globalConfigPath,
+		projectConfigPath: files.projectConfigPath,
+		globalConfig: files.global.value,
+		projectConfig: files.project?.value ?? null,
+		pinnedBranches: files.pins?.value ?? [],
+	});
 }
 
-async function applyConfigUpdates({
-	globalConfigPath,
-	projectConfigPath,
-	projectId,
-	current,
-	updates,
-	agentAvailabilityPreValidated = false,
-}: {
-	globalConfigPath: string;
-	projectConfigPath: string | null;
-	projectId: string | null;
-	current: RuntimeConfigState;
-	updates: RuntimeConfigUpdateInput;
-	/**
-	 * The caller already ran a full `assertSelectedAgentRunnable` probe for this
-	 * exact `updates.selectedAgentId` before acquiring the config lock (see
-	 * `updateRuntimeConfig`), so a slow probe never holds the lock and starves
-	 * concurrent config writers. Re-validate here using only the now-warm cache
-	 * (no forced reprobe); a cache miss still falls back to a real probe.
-	 */
-	agentAvailabilityPreValidated?: boolean;
-}): Promise<RuntimeConfigState> {
-	const currentFields = extractGlobalConfigFields(current);
-	const mergedFields = mergeGlobalConfigFields(currentFields, updates);
+function projectFields(state: RuntimeConfigState) {
+	const { shortcuts, defaultBaseRef, defaultUseWorktree, worktreeSetupScript } = state;
+	return { shortcuts, defaultBaseRef, defaultUseWorktree, worktreeSetupScript };
+}
 
+function globalFieldsChanged(current: RuntimeConfigState, next: RuntimeConfigState): boolean {
+	return (
+		hasGlobalConfigFieldChanges(current, next) ||
+		next.selectedAgentId !== current.selectedAgentId ||
+		next.selectedShortcutLabel !== current.selectedShortcutLabel ||
+		next.commitPromptTemplate !== current.commitPromptTemplate ||
+		next.openPrPromptTemplate !== current.openPrPromptTemplate ||
+		next.worktreeSystemPromptTemplate !== current.worktreeSystemPromptTemplate ||
+		JSON.stringify(next.promptShortcuts) !== JSON.stringify(current.promptShortcuts) ||
+		JSON.stringify(next.hiddenDefaultPromptShortcuts) !== JSON.stringify(current.hiddenDefaultPromptShortcuts) ||
+		JSON.stringify(next.audibleNotificationEvents) !== JSON.stringify(current.audibleNotificationEvents) ||
+		JSON.stringify(next.audibleNotificationSuppressCurrentProject) !==
+			JSON.stringify(current.audibleNotificationSuppressCurrentProject)
+	);
+}
+
+function assertRequestedDestinationsWritable(files: RuntimeConfigFiles, updates: RuntimeConfigUpdateInput) {
+	// A requested value equal to a fallback (notably disabling an opt-in) is not
+	// proof that the unreadable file already contains that value.
+	const { shortcuts, defaultBaseRef, defaultUseWorktree, worktreeSetupScript, pinnedBranches, ...global } = updates;
+	if (files.global.error && Object.values(global).some((value) => value !== undefined)) throw files.global.error;
+	if (
+		files.project?.error &&
+		[shortcuts, defaultBaseRef, defaultUseWorktree, worktreeSetupScript].some((value) => value !== undefined)
+	) {
+		throw files.project.error;
+	}
+	if (files.pins?.error && pinnedBranches !== undefined) throw files.pins.error;
+}
+
+async function applyConfigUpdates(
+	files: RuntimeConfigFiles,
+	current: RuntimeConfigState,
+	updates: RuntimeConfigUpdateInput,
+	onUpdated?: RuntimeConfigUpdateObserver,
+): Promise<RuntimeConfigState> {
+	const { projectConfigPath, projectId } = files;
+	assertRequestedDestinationsWritable(files, updates);
+	const mergedFields = mergeGlobalConfigFields(extractGlobalConfigFields(current), updates);
 	const nextSelectedAgentId = updates.selectedAgentId ?? current.selectedAgentId;
 	if (updates.selectedAgentId !== undefined) {
-		await assertSelectedAgentRunnable(nextSelectedAgentId, { forceRefresh: !agentAvailabilityPreValidated });
+		// Both callers have already probed this exact agent before locking.
+		await assertSelectedAgentRunnable(nextSelectedAgentId, { forceRefresh: false });
 	}
 	const nextSelectedShortcutLabel =
 		updates.selectedShortcutLabel === undefined ? current.selectedShortcutLabel : updates.selectedShortcutLabel;
@@ -155,72 +166,10 @@ async function applyConfigUpdates({
 		: current.worktreeSetupScript;
 	const nextPromptShortcuts = updates.promptShortcuts ?? current.promptShortcuts;
 	const nextHiddenDefaults = updates.hiddenDefaultPromptShortcuts ?? current.hiddenDefaultPromptShortcuts;
-	const pinnedBranchesChanged =
-		projectId !== null && JSON.stringify(nextPinnedBranches) !== JSON.stringify(current.pinnedBranches);
-
-	const hasChanges =
-		hasGlobalConfigFieldChanges(currentFields, mergedFields) ||
-		nextSelectedAgentId !== current.selectedAgentId ||
-		nextSelectedShortcutLabel !== current.selectedShortcutLabel ||
-		nextCommitPromptTemplate !== current.commitPromptTemplate ||
-		nextOpenPrPromptTemplate !== current.openPrPromptTemplate ||
-		nextWorktreeSystemPromptTemplate !== current.worktreeSystemPromptTemplate ||
-		JSON.stringify(nextPromptShortcuts) !== JSON.stringify(current.promptShortcuts) ||
-		JSON.stringify(nextHiddenDefaults) !== JSON.stringify(current.hiddenDefaultPromptShortcuts) ||
-		nextAudibleNotificationEvents.permission !== current.audibleNotificationEvents.permission ||
-		nextAudibleNotificationEvents.review !== current.audibleNotificationEvents.review ||
-		nextAudibleNotificationEvents.failure !== current.audibleNotificationEvents.failure ||
-		nextAudibleNotificationSuppressCurrentProject.permission !==
-			current.audibleNotificationSuppressCurrentProject.permission ||
-		nextAudibleNotificationSuppressCurrentProject.review !==
-			current.audibleNotificationSuppressCurrentProject.review ||
-		nextAudibleNotificationSuppressCurrentProject.failure !==
-			current.audibleNotificationSuppressCurrentProject.failure ||
-		(projectConfigPath !== null && !areRuntimeProjectShortcutsEqual(nextShortcuts, current.shortcuts)) ||
-		nextDefaultBaseRef !== current.defaultBaseRef ||
-		nextDefaultUseWorktree !== current.defaultUseWorktree ||
-		nextWorktreeSetupScript !== current.worktreeSetupScript ||
-		pinnedBranchesChanged;
-
-	const projectConfig = {
-		shortcuts: nextShortcuts,
-		defaultBaseRef: nextDefaultBaseRef,
-		defaultUseWorktree: nextDefaultUseWorktree,
-		worktreeSetupScript: nextWorktreeSetupScript,
-	};
-	if (!hasChanges) {
-		// An explicit shortcut save also commits the deterministic IDs projected from legacy rows.
-		if (projectConfigPath !== null && updates.shortcuts !== undefined && nextShortcuts.length > 0) {
-			const persisted = await readRuntimeConfigFile<RuntimeProjectConfigFileShape>(projectConfigPath);
-			if (nextShortcuts.some((shortcut, index) => shortcut.id !== persisted?.shortcuts?.[index]?.id)) {
-				await writeRuntimeProjectConfigFile(projectConfigPath, projectConfig);
-			}
-		}
-		return current;
-	}
-
-	await writeRuntimeGlobalConfigFile(globalConfigPath, {
+	const next = createRuntimeConfigStateFromValues({
 		...mergedFields,
-		selectedAgentId: nextSelectedAgentId,
-		selectedShortcutLabel: nextSelectedShortcutLabel,
-		promptShortcuts: nextPromptShortcuts,
-		hiddenDefaultPromptShortcuts: nextHiddenDefaults,
-		commitPromptTemplate: nextCommitPromptTemplate,
-		openPrPromptTemplate: nextOpenPrPromptTemplate,
-		worktreeSystemPromptTemplate: nextWorktreeSystemPromptTemplate,
-		audibleNotificationEvents: nextAudibleNotificationEvents,
-		audibleNotificationSuppressCurrentProject: nextAudibleNotificationSuppressCurrentProject,
-	});
-	if (projectConfigPath !== null) {
-		await writeRuntimeProjectConfigFile(projectConfigPath, projectConfig);
-	}
-	if (pinnedBranchesChanged && projectId !== null) {
-		await writePinnedBranchesFile(projectId, nextPinnedBranches);
-	}
-	return createRuntimeConfigStateFromValues({
-		...mergedFields,
-		globalConfigPath,
-		projectConfigPath,
+		globalConfigPath: current.globalConfigPath,
+		projectConfigPath: current.projectConfigPath,
 		selectedAgentId: nextSelectedAgentId,
 		selectedShortcutLabel: nextSelectedShortcutLabel,
 		commitPromptTemplate: nextCommitPromptTemplate,
@@ -236,33 +185,91 @@ async function applyConfigUpdates({
 		promptShortcuts: nextPromptShortcuts,
 		hiddenDefaultPromptShortcuts: nextHiddenDefaults,
 	});
+
+	const globalChanged = globalFieldsChanged(current, next);
+	const projectChanged =
+		projectConfigPath !== null &&
+		(!areRuntimeProjectShortcutsEqual(next.shortcuts, current.shortcuts) ||
+			next.defaultBaseRef !== current.defaultBaseRef ||
+			next.defaultUseWorktree !== current.defaultUseWorktree ||
+			next.worktreeSetupScript !== current.worktreeSetupScript ||
+			// An explicit shortcut save also commits IDs projected from legacy rows.
+			(updates.shortcuts !== undefined &&
+				next.shortcuts.some((shortcut, index) => shortcut.id !== files.project?.value?.shortcuts?.[index]?.id)));
+	const pinsChanged =
+		projectId !== null && JSON.stringify(next.pinnedBranches) !== JSON.stringify(current.pinnedBranches);
+
+	const saved: string[] = [];
+	let destination = "global settings";
+	let committed = current;
+	try {
+		if (globalChanged) {
+			// Keep missing built-in prompts implicit when the caller submits custom rows.
+			await writeRuntimeGlobalConfigFile(files, { ...next, promptShortcuts: nextPromptShortcuts });
+			committed = { ...next, ...projectFields(current), pinnedBranches: current.pinnedBranches };
+			saved.push(destination);
+		}
+		if (projectChanged) {
+			destination = "project settings";
+			await writeRuntimeProjectConfigFile(files, next);
+			committed = { ...committed, ...projectFields(next) };
+			saved.push(destination);
+		}
+		if (pinsChanged) {
+			destination = "pinned branches";
+			await writePinnedBranchesFile(files, next.pinnedBranches);
+		}
+	} catch (cause) {
+		if (!saved.length) throw cause;
+		// Publish just the committed prefix while the locks still order this save.
+		onUpdated?.(current, committed);
+		throw new Error(
+			`Settings partially saved: ${saved.join(", ")}. Could not save ${destination}. Retry to save the remaining changes.`,
+			{ cause },
+		);
+	}
+	onUpdated?.(current, next);
+	return next;
 }
 
 // --- Public API ---
 
 type RuntimeConfigUpdateObserver = (previous: RuntimeConfigState, next: RuntimeConfigState) => void;
 
+/** Fallback defaults are safe for startup, not evidence of a change to an already loaded scope. */
+export function preserveUnavailableRuntimeConfig(
+	projectId: string | null,
+	next: RuntimeConfigState,
+	active: RuntimeConfigState,
+): RuntimeConfigState {
+	const blocked = getBlockedConfigScopes(projectId);
+	if (!blocked.global && !blocked.project && !blocked.pins) return next;
+	const sameProject = next.projectConfigPath !== null && next.projectConfigPath === active.projectConfigPath;
+	return {
+		...(blocked.global ? active : next),
+		projectConfigPath: next.projectConfigPath,
+		...projectFields(blocked.project && sameProject ? active : next),
+		pinnedBranches: blocked.pins && sameProject ? active.pinnedBranches : next.pinnedBranches,
+	};
+}
+
 export async function loadRuntimeConfig(projectId?: string | null): Promise<RuntimeConfigState> {
-	const configFiles = await readRuntimeConfigFiles(projectId ?? null);
-	if (configFiles.globalConfig !== null) {
-		const pinnedBranches = projectId ? await readPinnedBranchesFile(projectId) : [];
-		return toRuntimeConfigState({ ...configFiles, pinnedBranches });
-	}
-	return await lockedFileSystem.withLocks(
-		getRuntimeConfigLockRequests(projectId),
-		async () => await loadRuntimeConfigLocked(projectId),
-	);
+	const files = await readRuntimeConfigFiles(projectId ?? null);
+	if (files.global.status !== "missing") return stateFromFiles(files);
+	// Never hold the config locks across detection. Recheck absence after the probe.
+	const selectedAgentId = await pickBestInstalledAgentId();
+	return await lockedFileSystem.withLocks(getRuntimeConfigLockRequests(projectId), async () => {
+		const latest = await readRuntimeConfigFiles(projectId ?? null);
+		if (latest.global.status === "missing" && selectedAgentId) {
+			await writeRuntimeGlobalConfigFile(latest, { selectedAgentId });
+			latest.global = { status: "loaded", value: { selectedAgentId } };
+		}
+		return stateFromFiles(latest);
+	});
 }
 
 export async function loadGlobalRuntimeConfig(): Promise<RuntimeConfigState> {
-	const configFiles = await readRuntimeConfigFiles(null);
-	if (configFiles.globalConfig !== null) {
-		return toRuntimeConfigState(configFiles);
-	}
-	return await lockedFileSystem.withLocks(
-		getRuntimeConfigLockRequests(null),
-		async () => await loadRuntimeConfigLocked(null),
-	);
+	return await loadRuntimeConfig(null);
 }
 
 export async function saveRuntimeConfig(
@@ -289,7 +296,6 @@ export async function saveRuntimeConfig(
 	// re-probe here: it would duplicate work and block persistence in edge cases
 	// (e.g. shutdown writes, tests that seed configs directly) where the agent
 	// availability state is intentionally stale.
-	const { globalConfigPath, projectConfigPath } = resolveRuntimeConfigPaths(projectId);
 	const {
 		shortcuts: rawShortcuts,
 		pinnedBranches,
@@ -300,16 +306,19 @@ export async function saveRuntimeConfig(
 	} = config;
 	const shortcuts = normalizeShortcuts(rawShortcuts, { rejectInvalidPreview: true });
 	return await lockedFileSystem.withLocks(getRuntimeConfigLockRequests(projectId), async () => {
-		await writeRuntimeGlobalConfigFile(globalConfigPath, globalFields);
-		await writeRuntimeProjectConfigFile(projectConfigPath, {
+		// Full replacements also canonicalize legacy files, so check every destination.
+		const files = await readRuntimeConfigFiles(projectId);
+		const { globalConfigPath, projectConfigPath } = files;
+		const error = files.global.error ?? files.project?.error ?? files.pins?.error;
+		if (error) throw error;
+		await writeRuntimeGlobalConfigFile(files, globalFields);
+		await writeRuntimeProjectConfigFile(files, {
 			shortcuts,
 			defaultBaseRef,
 			defaultUseWorktree,
 			worktreeSetupScript,
 		});
-		if (projectId) {
-			await writePinnedBranchesFile(projectId, pinnedBranches);
-		}
+		await writePinnedBranchesFile(files, pinnedBranches);
 		return createRuntimeConfigStateFromValues({
 			...config,
 			shortcuts,
@@ -324,7 +333,6 @@ export async function updateRuntimeConfig(
 	updates: RuntimeConfigUpdateInput,
 	onUpdated?: RuntimeConfigUpdateObserver,
 ): Promise<RuntimeConfigState> {
-	const { globalConfigPath, projectConfigPath } = resolveRuntimeConfigPaths(projectId);
 	const shortcuts =
 		updates.shortcuts === undefined
 			? undefined
@@ -337,7 +345,9 @@ export async function updateRuntimeConfig(
 		await assertSelectedAgentRunnable(updates.selectedAgentId);
 	}
 	return await lockedFileSystem.withLocks(getRuntimeConfigLockRequests(projectId), async () => {
-		const current = await loadRuntimeConfigLocked(projectId);
+		const files = await readRuntimeConfigFiles(projectId);
+		const { projectConfigPath } = files;
+		const current = stateFromFiles(files);
 		if (projectConfigPath === null && shortcuts?.length) {
 			throw new Error("Cannot save project shortcuts without a selected project.");
 		}
@@ -356,17 +366,7 @@ export async function updateRuntimeConfig(
 		if (projectConfigPath === null && normalizeWorktreeSetupScript(updates.worktreeSetupScript)) {
 			throw new Error("Cannot save a worktree setup script without a selected project.");
 		}
-		const next = await applyConfigUpdates({
-			globalConfigPath,
-			projectConfigPath,
-			projectId,
-			current,
-			updates: { ...updates, shortcuts },
-			agentAvailabilityPreValidated: updates.selectedAgentId !== undefined,
-		});
-		// Capture changes under the persistence lock, before another save can replace them.
-		onUpdated?.(current, next);
-		return next;
+		return await applyConfigUpdates(files, current, { ...updates, shortcuts }, onUpdated);
 	});
 }
 
@@ -385,26 +385,13 @@ export async function updateGlobalRuntimeConfig(
 	return await lockedFileSystem.withLocks([{ path: globalConfigPath, type: "file" }], async () => {
 		// The caller's active state can predate a concurrent global save. Refresh global
 		// values inside the lock while retaining its project-only presentation state.
-		const persisted = await loadRuntimeConfigLocked(null);
+		const files = await readRuntimeConfigFiles(null);
 		const previous = {
-			...persisted,
+			...stateFromFiles(files),
+			...projectFields(current),
 			projectConfigPath: current.projectConfigPath,
-			shortcuts: current.shortcuts,
 			pinnedBranches: current.pinnedBranches,
-			defaultBaseRef: current.defaultBaseRef,
-			defaultUseWorktree: current.defaultUseWorktree,
-			worktreeSetupScript: current.worktreeSetupScript,
 		};
-		const result = await applyConfigUpdates({
-			globalConfigPath,
-			projectConfigPath: null,
-			projectId: null,
-			current: previous,
-			updates,
-			agentAvailabilityPreValidated: updates.selectedAgentId !== undefined,
-		});
-		const next = { ...result, projectConfigPath: current.projectConfigPath };
-		onUpdated?.(previous, next);
-		return next;
+		return await applyConfigUpdates(files, previous, updates, onUpdated);
 	});
 }

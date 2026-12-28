@@ -6,6 +6,7 @@ import { buildMobileLaunchViewJs } from "./mobile-launch-view.js";
 import { buildMobileLiveSettingsJs } from "./mobile-live-settings-view.js";
 import { buildMobileProjectIdentityJs } from "./mobile-project-icon.js";
 import { buildMobileTaskCardColorJs } from "./mobile-task-card-color.js";
+import { buildMobileTaskPageJs } from "./mobile-task-page-view.js";
 import { buildMobileTaskStatusIconsJs } from "./mobile-task-status-icons.js";
 import { buildMobileThreadViewJs } from "./mobile-thread-view.js";
 import { buildMobileTrashViewJs } from "./mobile-trash-view.js";
@@ -88,6 +89,7 @@ export function buildMobileUiJs(): string {
     let availableProjects = [];
     let currentProject = null;
     let currentProjectAvailable = false;
+    let projectReadNotice = '';
     let selectedTask = null;
     let listActions = false;
     let homeScreen = 'activity';
@@ -140,7 +142,9 @@ export function buildMobileUiJs(): string {
     function node(tag, label) { const result = document.createElement(tag); if (label !== undefined) result.textContent = String(label); return result; }
     function active() { return connection && connection.state !== 'ended'; }
     function commandsAvailable() { return active() && connection.state === 'connected'; }
-    function projectCommandsAvailable() { return commandsAvailable() && currentProjectAvailable; }
+    function projectReadable() { return commandsAvailable() && currentProjectAvailable; }
+    // A discovery page or its focused task is never a complete command baseline.
+    function projectCommandsAvailable() { return projectReadable() && currentSnapshot?.kind === 'snapshot'; }
     function pairingEnded(error) { return error && error.code === 'PHONE_PAIRING_ENDED'; }
     function warnPending(message) {
       if (operationStatus.className === 'operation-unknown') return;
@@ -233,18 +237,27 @@ export function buildMobileUiJs(): string {
           if (!sameScope(captured)) throw stale();
           // The relay transport admits one exchange at a time. Queue every UI request,
           // then recheck its scope immediately before it can reach the transport.
+          if (payload.operationId && payload.kind !== 'operation' &&
+              (!projectCommandsAvailable() || !sameProjectScope(captured, payload.projectId, payload.projectToken))) throw stale();
           sent = true;
           const response = await connection.request(path, payload, controller.signal);
           if (!sameScope(captured)) throw stale();
-          if (!response || !response.ok) {
-            const error = new Error('Quarterdeck rejected the request.');
-            error.status = response && response.status;
-            error.body = await responseJson(response);
-            throw error;
-          }
           const body = await responseJson(response);
           if (!sameScope(captured)) throw stale();
-          if (body?.kind === payload.kind && (payload.kind === 'projects' || payload.kind === 'snapshot' ||
+          if (!response?.ok || body?.kind === 'error') {
+            const error = new Error('Quarterdeck rejected the request.');
+            error.status = response?.status;
+            error.body = body;
+            if (body?.kind === 'error' && body.code === 'not_paired') error.code = 'PHONE_PAIRING_ENDED';
+            // Fence queued commands before the next exchange, not after a slower page read.
+            if ((payload.kind === 'snapshot' || payload.kind === 'taskPage') && (snapshotTooLarge(error) || projectReadRejected(error)) &&
+                sameProjectScope(captured, payload.projectId, payload.projectToken)) {
+              currentProjectAvailable = false;
+              setBusy(false);
+            }
+            throw error;
+          }
+          if (body?.kind === payload.kind && (payload.kind === 'projects' || payload.kind === 'snapshot' || payload.kind === 'taskPage' ||
               (payload.kind === 'activity' && body.theme !== undefined))) {
             document.documentElement.dataset.theme = ${JSON.stringify(APP_THEME_IDS)}.includes(body.theme) ? body.theme : 'mobile';
           }
@@ -281,7 +294,8 @@ export function buildMobileUiJs(): string {
     function canStart(task) { return !!(task && (task.canStart || task.actions && task.actions.start)); }
     function canStop(task) { return !!(task && (task.canStop || task.actions && task.actions.stop)); }
     function positiveCount(value) { return Number.isSafeInteger(value) && value > 0 ? value : 0; }
-    function snapshotTasks(snapshot) { return Array.isArray(snapshot && snapshot.tasks) ? snapshot.tasks : []; }
+    function snapshotTasks(snapshot) { return snapshot?.kind === 'snapshot' && Array.isArray(snapshot.tasks) ? snapshot.tasks : []; }
+    ${buildMobileTaskPageJs()}
     ${buildMobileLiveSettingsJs()}
     function renderProjectPicker(snapshot) {
       const projects = availableProjects.length ? [...availableProjects] : projectList(snapshot);
@@ -306,6 +320,7 @@ export function buildMobileUiJs(): string {
       projectSelect.title = changedToken ? 'Project changed · Choose project' : selectedProject ? selectedProject.name || selectedProject.id : 'Project';
     }
     function clearBoard() {
+      projectReadNotice = '';
       currentSnapshot = null;
       board.hidden = true;
       projectSelect.disabled = true;
@@ -315,7 +330,7 @@ export function buildMobileUiJs(): string {
       createProject.disabled = true;
       createProject.replaceChildren(node('option', 'Loading…'));
       newTask.disabled = true;
-      conversationList.replaceChildren(); inboxEmpty.textContent = '';
+      conversationList.replaceChildren(); inboxEmpty.textContent = ''; renderPageControls(null);
       syncTrashControls();
     }
     ${mobileCardGestureJs}
@@ -327,46 +342,87 @@ export function buildMobileUiJs(): string {
       count.setAttribute('aria-label', size + (size === 1 ? ' task' : ' tasks'));
       heading.append(count); section.append(heading); return section;
     }
+    const renderedCards = new WeakMap();
+    function cardKey(task, activity) {
+      const scope = activity ? task : currentSnapshot;
+      return JSON.stringify([snapshotProjectId(scope), snapshotProjectToken(scope), taskId(task), taskCreatedAt(task)]);
+    }
     function renderGroupedTasks(list, tasks) {
       const activity = list === activityList;
-      const fragment = document.createDocumentFragment();
+      const prior = new Map(Array.from(list.children, row => [row.dataset.rowKey, row]));
+      const ordered = [];
       let visibleCount = 0;
       for (const {id: column, label} of taskGroups) {
         const sectionTasks = tasks.filter(task => taskColumn(task) === column);
         if (!sectionTasks.length) continue;
-        fragment.append(groupHeading(column, label, sectionTasks.length));
-        for (const task of sectionTasks) fragment.append(taskRow(task, activity));
+        const key = column + ':' + sectionTasks.length;
+        const heading = prior.get(key) || groupHeading(column, label, sectionTasks.length);
+        heading.dataset.rowKey = key; ordered.push(heading); prior.delete(key);
+        for (const task of sectionTasks) {
+          const identity = cardKey(task, activity);
+          ordered.push(taskRow(task, activity, identity, prior.get(identity)));
+          prior.delete(identity);
+        }
         visibleCount += sectionTasks.length;
       }
-      list.replaceChildren(fragment);
+      for (const row of prior.values()) list.removeChild(row);
+      // Moving a connected button through a fragment loses pointer capture and focus.
+      // Leave the held (otherwise focused) row in place and order siblings around it.
+      const focused = document.activeElement;
+      const anchor = ordered.find(row => renderedCards.get(row)?.button.dataset.holding) || ordered.find(row => row.contains(focused));
+      let before = null;
+      for (let index = ordered.length - 1; index >= 0; index--) {
+        const row = ordered[index];
+        if (row !== anchor && (row.parentNode !== list || row.nextElementSibling !== before)) list.insertBefore(row, before);
+        before = row;
+      }
+      if (focused && list.contains(focused) && document.activeElement !== focused) focused.focus({ preventScroll:true });
       return visibleCount;
     }
     function render(snapshot) {
+      const feedback = byId('create-status');
+      if (feedback.textContent === largeProjectNotice || (projectReadNotice && feedback.textContent === projectReadNotice)) feedback.textContent = '';
+      projectReadNotice = '';
       currentSnapshot = snapshot;
       renderProjectPicker(snapshot);
-      if (newTaskDialog.open && !createScope) prepareCreateScope();
-      else if (newTaskDialog.open) syncLaunchAgent();
+      if (newTaskDialog.open) {
+        if (snapshot.kind === 'taskPage') feedback.textContent = largeProjectNotice;
+        else if (!createScope) prepareCreateScope();
+        else syncLaunchAgent();
+      }
       newTask.disabled = !projectCommandsAvailable() || !snapshotProjectId(snapshot) || !snapshotProjectToken(snapshot);
-      inboxEmpty.textContent = renderGroupedTasks(conversationList, snapshotTasks(snapshot)) ? '' : 'No tasks yet.';
+      renderPageControls(snapshot);
+      inboxEmpty.textContent = renderGroupedTasks(conversationList, projectRows(snapshot)) ? '' : 'No tasks yet.';
       renderProjectIdentity(byId('trash-project-badge'), snapshotProjectName(snapshot), snapshotProjectId(snapshot));
       syncTrashControls();
       showHome();
       if (selectedTask) syncSelectedTask(snapshot);
     }
     ${buildMobileTaskStatusIconsJs()}
-    function taskRow(task, activity) {
-      const row = node('li');
-      const title = node('button');
-      title.type = 'button'; title.className = 'phone-task-card phone-task-card--list conversation-row';
+    function taskRow(task, activity, key, prior) {
+      const row = prior || node('li');
+      const card = renderedCards.get(row) || { button:node('button') };
+      const title = card.button;
+      if (!prior) {
+        renderedCards.set(row, card);
+        title.type = 'button'; title.className = 'phone-task-card phone-task-card--list conversation-row';
+        row.dataset.rowKey = title.dataset.taskKey = key;
+        row.append(title);
+        bindCardGesture(title, actionsOnly => {
+          const latest = card.task;
+          if (selectedTask || !pageVisible || !row.parentNode || key !== cardKey(latest, activity)) return;
+          if (activity) void openDiscoveryTask(latest, actionsOnly, true);
+          else if (!board.hidden && projectRows(currentSnapshot).includes(latest)) {
+            if (currentSnapshot.kind === 'taskPage') void openDiscoveryTask(latest, actionsOnly, false);
+            else { threadOrigin = 'project'; selectTask(latest, actionsOnly); }
+          }
+        });
+      }
+      card.task = task;
+      const display = JSON.stringify([task.title, task.projectName, task.indicator, task.pinned, task.hasUncommittedChanges, task.taskColor, task.branch, task.baseRef, task.shared]);
+      if (card.display === display) return row;
+      card.display = display;
       renderTaskCardColor(title, task);
-      title.dataset.taskKey = JSON.stringify([activity ? task.projectId : snapshotProjectId(currentSnapshot), taskId(task), taskCreatedAt(task)]);
-      bindCardGesture(title, actionsOnly => {
-        if (selectedTask || !pageVisible) return;
-        if (activity) void openActivityTask(task, actionsOnly);
-        else if (!board.hidden && snapshotTasks(currentSnapshot).includes(task)) {
-          threadOrigin = 'project'; selectTask(task, actionsOnly);
-        }
-      });
       const { status, label } = renderTaskRowStatus(task.indicator);
       const content = node('span'); content.className = 'phone-task-content';
       const heading = node('span', task.title || 'Untitled task'); heading.className = 'phone-task-title';
@@ -387,17 +443,17 @@ export function buildMobileUiJs(): string {
       if (uncommitted) icons.append(uncommitted);
       titleRow.append(heading, icons);
       content.append(titleRow, meta);
-      title.append(content);
+      title.replaceChildren(content);
       const indicatorLabels = uncommitted ? [label, 'Uncommitted changes'] : [label];
       if (task.pinned === true) indicatorLabels.unshift('Pinned');
       title.setAttribute('aria-label', [...(activity ? [task.projectName] : []), heading.textContent, ...indicatorLabels, ...workspaceLabels].join(', '));
-      row.append(title); return row;
+      return row;
     }
     function showHome() {
       const inThread = !!selectedTask && !listActions;
       homeNavigation.hidden = inThread || !activitySupported;
       activityView.hidden = inThread || !activitySupported || homeScreen !== 'activity';
-      board.hidden = inThread || (!currentSnapshot && !!currentProject) || (activitySupported && homeScreen !== 'project');
+      board.hidden = inThread || (!currentSnapshot && !!currentProject && !projectReadNotice) || (activitySupported && homeScreen !== 'project');
       inboxHeader.hidden = inThread;
       showActivity.setAttribute('aria-current', homeScreen === 'activity' ? 'page' : 'false');
       showProject.setAttribute('aria-current', homeScreen === 'project' ? 'page' : 'false');
@@ -420,11 +476,8 @@ export function buildMobileUiJs(): string {
         if (!sameScope(captured) || read !== activityRead) return;
         const body = result.body;
         if (!record(body) || body.kind !== 'activity' || typeof body.partial !== 'boolean' || !Array.isArray(body.tasks) || body.tasks.length > 64 ||
-            body.tasks.some(task => !record(task) || typeof task.projectId !== 'string' || typeof task.projectToken !== 'string' ||
-              typeof task.projectName !== 'string' || typeof task.taskId !== 'string' || !Number.isSafeInteger(task.taskCreatedAt) || task.taskCreatedAt < 0 ||
-              typeof task.title !== 'string' || (task.preview !== null && typeof task.preview !== 'string') ||
-              !['in_progress', 'review'].includes(task.columnId) || !['none', 'running', 'review', 'needs_input', 'error'].includes(task.state) ||
-              (task.indicator !== null && !Object.hasOwn(PHONE_BADGES, task.indicator)))) throw unexpectedResponse();
+            body.tasks.some(task => !validDiscoveryRow(task) || typeof task.projectId !== 'string' || typeof task.projectToken !== 'string' ||
+              typeof task.projectName !== 'string' || (task.preview !== null && typeof task.preview !== 'string'))) throw unexpectedResponse();
         activityRows = body.tasks; activityPartial = body.partial;
         renderActivity(); showHome();
       } catch (error) {
@@ -444,32 +497,39 @@ export function buildMobileUiJs(): string {
         }
       }
     }
-    async function openActivityTask(row, actionsOnly) {
-      if (!activitySupported || !commandsAvailable() || mutationInFlight || activityOpening || selectedTask || homeScreen !== 'activity' || !activityRows.includes(row)) return;
-      const target = availableProjects.find(item => item.id === row.projectId && item.token === row.projectToken);
-      if (!target) { activityStatus.textContent = 'Project changed. Refresh activity.'; return; }
+    async function openDiscoveryTask(row, actionsOnly, activity) {
+      const origin = activity ? 'activity' : 'project';
+      if (!commandsAvailable() || mutationInFlight || activityOpening || pageLoading() || selectedTask || homeScreen !== origin) return;
+      if (activity && (!activitySupported || !activityRows.includes(row))) return;
+      const status = activity ? activityStatus : inboxEmpty;
+      const scope = activity ? row : currentSnapshot;
+      const target = availableProjects.find(item => item.id === scope.projectId && item.token === scope.projectToken);
+      if (!target) { status.textContent = 'Project changed. Refresh ' + origin + '.'; return; }
       const captured = epoch;
       activityOpening = true;
       try {
-        const result = await request('/mobile', { kind:'snapshot', projectId:row.projectId, projectToken:row.projectToken }, captured);
-        if (!sameScope(captured) || homeScreen !== 'activity' || selectedTask || newTaskDialog.open || !pageVisible ||
-            !availableProjects.some(item => item.id === row.projectId && item.token === row.projectToken)) return;
-        if (!matchesProjectResponse(result.body, 'snapshot', row.projectId, row.projectToken)) throw unexpectedResponse();
-        const exact = snapshotTasks(result.body).find(task => taskId(task) === row.taskId && taskCreatedAt(task) === row.taskCreatedAt);
-        if (!exact) { activityStatus.textContent = 'Task changed. Refresh activity.'; return; }
+        const knownPage = matchesProjectResponse(currentSnapshot, 'taskPage', target.id, target.token);
+        const view = await readProjectView(target, captured, row, knownPage ? currentSnapshot.page : null);
+        if (!sameScope(captured) || homeScreen !== origin || selectedTask || newTaskDialog.open || !pageVisible ||
+            !availableProjects.some(item => item.id === target.id && item.token === target.token)) return;
+        const exact = exactTask(view, row);
+        if (!exact) { status.textContent = 'Task changed. Refresh ' + origin + '.'; return; }
         // Fence queued reads from the previous scope (including an older snapshot of this project).
         epoch++; abortOutstanding(); clearHintCycle();
         if (currentProject?.id !== target.id || currentProject.token !== target.token) {
           pendingTrash = null; resetLaunchOptions(); resetTrashView();
         }
         currentProject = target; currentProjectAvailable = true;
-        render(result.body); scheduleSnapshot();
-        threadOrigin = 'activity'; activityScroll = activityView.scrollTop;
+        render(view); scheduleSnapshot();
+        threadOrigin = origin; activityScroll = activityView.scrollTop;
         selectTask(exact, actionsOnly);
         void reconcileOperations();
       } catch (error) {
         if (pairingEnded(error)) endPairing();
-        else if (!(error && error.stale)) activityStatus.textContent = 'Could not open task. Refresh activity and try again.';
+        else if (!error?.stale && sameScope(captured) && homeScreen === origin) {
+          status.textContent = error.pageUnsupported ? pageUnsupportedNotice : error.body?.code === 'task_changed' ?
+            'Task changed. Refresh ' + origin + '.' : 'Could not open task. Refresh ' + origin + ' and try again.';
+        }
       } finally { activityOpening = false; }
     }
     function closeStopConfirmation(restoreFocus = false) {
@@ -494,34 +554,57 @@ export function buildMobileUiJs(): string {
       syncTrashControls();
       if (!value) syncSelectedTask(currentSnapshot);
     }
-    async function loadSnapshot(projectId, quiet = false) {
-      const captured = epoch;
+    function showRejectedProject(notice) {
+      currentProjectAvailable = false;
+      projectReadNotice = notice;
+      // Retain an open thread and its draft without leaving stale list actions available.
+      if (!selectedTask) currentSnapshot = null;
+      conversationList.replaceChildren(); renderPageControls(null);
+      inboxEmpty.textContent = notice;
+      if (newTaskDialog.open) byId('create-status').textContent = notice;
+      renderProjectPicker(currentSnapshot); showHome();
+      reconnectAttempt = 0; clearTimer('reconnect');
+      connection.state = 'connected'; announceConnection('Online', 'connected'); scheduleSnapshot();
+    }
+    async function loadSnapshot(projectId, quiet = false, page = null) {
+      const captured = epoch, focus = selectedTask;
       setBusy(true);
       try {
         const target = projectId ? (currentProject?.id === projectId ? currentProject : availableProjects.find(entry => entry.id === projectId)) : currentProject;
         if (!target) throw new Error('Choose a project first.');
-        const result = await request('/mobile', { kind: 'snapshot', projectId: target.id, projectToken: target.token }, captured);
-        if (!matchesProjectResponse(result.body, 'snapshot', target.id, target.token)) throw unexpectedResponse();
+        let view;
+        try { view = await readProjectView(target, captured, focus, page); }
+        catch (error) {
+          if (!sameScope(captured) || !focus || selectedTask !== focus || !error.focusChanged) throw error;
+          // Only an explicit exact-task rejection, never absence from a page, retires the selection.
+          view = await readTaskPage(target, captured, null, pageFor(target));
+        }
         if (!sameScope(captured)) return false;
+        if (view.kind === 'taskPage' && selectedTask && selectedTask !== focus) {
+          scheduleSnapshot(); return false;
+        }
         currentProject = target; currentProjectAvailable = true;
-        const priorTask = selectedTask && snapshotTasks(currentSnapshot).find(item => taskId(item) === selectedTask.id && taskCreatedAt(item) === selectedTask.taskCreatedAt);
-        const nextTask = selectedTask && snapshotTasks(result.body).find(item => taskId(item) === selectedTask.id && taskCreatedAt(item) === selectedTask.taskCreatedAt);
+        const priorTask = selectedTask && exactTask(currentSnapshot, selectedTask);
+        const nextTask = selectedTask && exactTask(view, selectedTask);
         const taskChanged = priorTask && nextTask && JSON.stringify([priorTask.indicator, priorTask.preview, priorTask.canInput, taskSession(priorTask), taskLaunch(priorTask)]) !==
           JSON.stringify([nextTask.indicator, nextTask.preview, nextTask.canInput, taskSession(nextTask), taskLaunch(nextTask)]);
         const reconnected = connection.state !== 'connected';
         connection.state = 'connected';
-        render(result.body);
+        render(view);
         reconnectAttempt = 0;
         clearTimer('reconnect');
         announceConnection('Online', 'connected');
         if (selectedTask && (reconnected || taskChanged)) scheduleConversation(0);
         if (!quiet) warnPending('');
         scheduleSnapshot();
-        return true;
+        return view;
       } catch (error) {
         if (error && error.stale) return false;
         if (pairingEnded(error)) endPairing();
-        else {
+        else if (!sameScope(captured)) return false;
+        else if (error.pageUnsupported || projectReadRejected(error)) {
+          showRejectedProject(error.pageUnsupported ? pageUnsupportedNotice : projectRejectedNotice);
+        } else {
           if (!quiet && pendingOperations.length) warnPending('');
           recoverSafeReads();
         }
@@ -576,7 +659,7 @@ export function buildMobileUiJs(): string {
       const next = { id: taskId(task), taskCreatedAt: taskCreatedAt(task), sessionInstanceId: taskSession(task), launchId: taskLaunch(task), title: task.title || 'Untitled task', historyToken: actionsOnly ? null : id() };
       listActions = actionsOnly;
       returnScreen = threadOrigin;
-      inboxScroll = board.scrollTop; returnRow = JSON.stringify([snapshotProjectId(currentSnapshot), next.id, next.taskCreatedAt]);
+      inboxScroll = board.scrollTop; returnRow = cardKey(next, false);
       if (!actionsOnly) {
         history.pushState({ companionThread: true, companionThreadToken:next.historyToken, companionOrigin:returnScreen }, '', location.pathname + location.search);
       }
@@ -593,7 +676,7 @@ export function buildMobileUiJs(): string {
     }
     function syncSelectedTask(snapshot) {
       if (!selectedTask || !snapshot) return;
-      const task = snapshotTasks(snapshot).find(candidate => taskId(candidate) === selectedTask.id && taskCreatedAt(candidate) === selectedTask.taskCreatedAt);
+      const task = exactTask(snapshot, selectedTask);
       if (!task) {
         if (pendingTrash && pendingTrash.projectId === snapshotProjectId(snapshot) &&
             pendingTrash.projectToken === snapshotProjectToken(snapshot) && pendingTrash.id === selectedTask.id &&
@@ -614,14 +697,14 @@ export function buildMobileUiJs(): string {
       renderProjectIdentity(detailProject, projectName, snapshotProjectId(snapshot));
       renderProjectIdentity(byId('actions-project'), projectName, snapshotProjectId(snapshot));
       const presentation = task.indicator && PHONE_BADGES[task.indicator];
-      const working = task.indicator === 'running' && projectCommandsAvailable();
+      const working = task.indicator === 'running' && projectReadable();
       const waitingCount = positiveCount(task.delegation && task.delegation.waitingForUserCount);
       const activeCount = positiveCount(task.delegation && task.delegation.activeBackgroundCount);
       const delegationText = waitingCount ? waitingCount + ' subagent' + (waitingCount === 1 ? ' needs' : 's need') + ' input' :
         working && activeCount ? activeCount + ' subagent' + (activeCount === 1 ? '' : 's') : '';
       const statusText = presentation ? presentation[0] : 'Not started';
       if (detailState.textContent !== statusText) detailState.textContent = statusText;
-      workingIndicator.hidden = !projectCommandsAvailable() || !delegationText;
+      workingIndicator.hidden = !projectReadable() || !delegationText;
       workingIndicator.dataset.attention = String(waitingCount > 0);
       if (workingLabel.textContent !== delegationText) workingLabel.textContent = delegationText;
       detailState.dataset.tone = presentation ? presentation[1] : 'neutral';
@@ -651,7 +734,8 @@ export function buildMobileUiJs(): string {
       let help = '';
       if (sendPending) help = 'Check send status.';
       else if (replacedDraft) help = 'Session changed. Review your draft.';
-      else if (!currentProjectAvailable) help = 'Project temporarily unavailable. Retrying…';
+      else if (!currentProjectAvailable) help = projectReadNotice || 'Project temporarily unavailable. Retrying…';
+      else if (snapshot.kind === 'taskPage') help = largeProjectNotice;
       else if (commandsAvailable()) {
         if (!canReply && task.indicator === 'approval_required') help = 'Review the pending approval request.';
         else if (!canReply && task.indicator === 'interaction_unknown') help = 'Response outcome unknown. Verify delivery before retrying.';
@@ -684,7 +768,7 @@ export function buildMobileUiJs(): string {
     function conversationFallback(target, fallback = [], unavailable = true) {
       const scrollTop = threadScroller.scrollTop;
       conversationMessages.replaceChildren();
-      const task = snapshotTasks(currentSnapshot).find(item => taskId(item) === target.id && taskCreatedAt(item) === target.taskCreatedAt);
+      const task = exactTask(currentSnapshot, target);
       const items = fallback.length ? fallback : task && task.preview ? [{ label:'snapshot_preview', text:task.preview }] : [];
       for (const item of items) {
         if (!item || !['task_prompt', 'saved_reply', 'snapshot_preview'].includes(item.label) || typeof item.text !== 'string') continue;
@@ -810,7 +894,7 @@ export function buildMobileUiJs(): string {
         if (kind === 'input') clearSentDraft(task, extra.text);
         const refreshed = await loadSnapshot(common.projectId, true);
         if (selectedTask) scheduleConversation(0);
-        return { status, refreshed };
+        return { status, refreshed:refreshed?.kind === 'snapshot' && refreshed === currentSnapshot };
       } catch (error) {
         if (error && error.stale) {
           if (error.notSent) forgetOperation(operationId);
@@ -851,6 +935,8 @@ export function buildMobileUiJs(): string {
       event.preventDefault();
       if (mutationInFlight) return;
       const feedback = byId('create-status');
+      if (projectReadNotice) { feedback.textContent = projectReadNotice; return; }
+      if (currentSnapshot?.kind === 'taskPage') { feedback.textContent = largeProjectNotice; return; }
       if (!projectCommandsAvailable() || !currentSnapshot) { feedback.textContent = 'Waiting for the project to reconnect.'; return; }
       if (pendingOperations.some(item => item.projectId === snapshotProjectId(currentSnapshot) && item.label === operationLabel('create'))) {
         feedback.textContent = 'Check the previous save on desktop before creating another task.'; return;
@@ -954,7 +1040,7 @@ export function buildMobileUiJs(): string {
           result = await request('/mobile', { kind:'projects', push:true }, captured);
           pushEnabled = true; // A successful extended read is the capability acknowledgement.
         } catch (error) {
-          if (pairingEnded(error) || ![400, 403].includes(error && error.status) || !sameScope(captured)) throw error;
+          if (pairingEnded(error) || !(activityUnsupported(error) || error?.status === 403) || !sameScope(captured)) throw error;
           result = await request('/mobile', { kind:'projects' }, captured); // Legacy read-only fallback, once.
           pushEnabled = false;
         }
@@ -1000,7 +1086,7 @@ export function buildMobileUiJs(): string {
       }
     }
     function requestHintThread(trailing = false) {
-      if (!selectedTask || !pageVisible || !projectCommandsAvailable()) return false;
+      if (!selectedTask || !pageVisible || !projectReadable()) return false;
       const now = Date.now();
       // A first hint reads immediately and once more after the provider may have written
       // its reply without changing the task summary. Subsequent hints share a 5s floor.
@@ -1014,7 +1100,7 @@ export function buildMobileUiJs(): string {
         const captured = epoch, target = selectedTask;
         hintThreadTimer = setTimeout(() => {
           hintThreadTimer = undefined;
-          if (captured === epoch && selectedTask === target && pageVisible && projectCommandsAvailable()) requestHintThread();
+          if (captured === epoch && selectedTask === target && pageVisible && projectReadable()) requestHintThread();
         }, Math.max(1, lastHintThreadReadAt + 5000 - now));
       }
       return false;
@@ -1048,7 +1134,10 @@ export function buildMobileUiJs(): string {
           if (!sameScope(captured) || hintCycle !== cycle || !pageVisible) return;
           if (!adoptProjects(projects)) { scheduleSnapshot(); return; }
         }
-        const loaded = await loadSnapshot(currentProject.id, true);
+        // A dirty hint refreshes the known page directly. The independent watchdog
+        // still checks for a complete snapshot so a smaller project becomes writable.
+        const page = currentSnapshot?.kind === 'taskPage' && !projectReadNotice ? pageFor(currentProject) : null;
+        const loaded = await loadSnapshot(currentProject.id, true, page);
         if (hintCycle !== cycle || !pageVisible) return;
         if (homeScreen === 'activity') void readActivity();
         if (loaded && selectedTask) cycle.leadingThreadRead = requestHintThread();
@@ -1129,7 +1218,7 @@ export function buildMobileUiJs(): string {
     };
     projectSelect.onchange = () => switchProject(projectSelect);
     createProject.onchange = () => switchProject(createProject);
-    newTask.onclick = () => { prepareCreateScope(); newTaskDialog.showModal(); };
+    newTask.onclick = () => { if (projectCommandsAvailable()) { prepareCreateScope(); newTaskDialog.showModal(); } };
     // A close can hand off to another sheet. Wait until the whole chain is dismissed.
     const actionSheets = [taskActions, stopConfirm, trashDialog, liveDialog];
     for (const sheet of actionSheets) sheet.addEventListener('close', () => {
@@ -1158,7 +1247,7 @@ export function buildMobileUiJs(): string {
       inputText.value = draft.text;
       saveDraft(); syncSelectedTask(currentSnapshot); inputText.focus?.();
     };
-    startTask.onclick = () => { const task = selectedTask && snapshotTasks(currentSnapshot).find(item => taskId(item) === selectedTask.id); if (task) void performAction('start', task); };
+    startTask.onclick = () => { const task = selectedTask && exactTask(currentSnapshot, selectedTask); if (canStart(task)) void performAction('start', task); };
     stopTask.onclick = () => {
       if (stopTask.disabled) return;
       stopTarget = currentStopTarget();

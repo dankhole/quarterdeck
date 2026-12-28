@@ -30,7 +30,7 @@ import { DesktopDialogs } from "./desktop-dialogs.js";
 import { DesktopHostEffectDispatcher } from "./desktop-host-effects.js";
 import { assertDesktopGenerationIdentity, readDesktopLaunchAppIdentity } from "./desktop-launch-identity.js";
 import { DesktopLaunchRequests, desktopInstanceRequest, desktopLaunchRefusal } from "./desktop-launch-requests.js";
-import { navigateDesktopDocument } from "./desktop-navigation.js";
+import { type DesktopStartIntent, navigateDesktopDocument, prepareDesktopRuntimeStart } from "./desktop-navigation.js";
 import { openDesktopExternalUrl } from "./desktop-shell-open.js";
 import { createDesktopWindow, restoreDesktopWindow } from "./desktop-window.js";
 import { createDesktopDiagnosticExporter } from "./diagnostic-export.js";
@@ -347,7 +347,7 @@ async function launchDesktop(
 						void reloadWindow();
 					},
 					runtimeFailed:
-						surface === "runtime_failed" &&
+						(surface === "runtime_failed" || surface === "renderer_failed") &&
 						!starting &&
 						!stopping &&
 						!navigating &&
@@ -356,7 +356,7 @@ async function launchDesktop(
 						!recovering &&
 						!updates?.isBusy(),
 					restartRuntime: () => {
-						void startRuntime();
+						void startRuntime("restart");
 					},
 					exportDiagnostics: exporter
 						? () => {
@@ -396,7 +396,8 @@ async function launchDesktop(
 	};
 	const navigate = async (url: string, nextSurface?: DesktopSurface): Promise<void> => {
 		const current = renderer;
-		if (!current || current.contents.isDestroyed() || navigating)
+		const product = nextSurface ? undefined : commands;
+		if (!current || current.contents.isDestroyed() || navigating || product === null)
 			throw new Error("Desktop navigation is unavailable.");
 		const previous = {
 			generation: current.generation,
@@ -412,6 +413,7 @@ async function launchDesktop(
 		rebuildMenu();
 		try {
 			await navigateDesktopDocument({
+				product,
 				load: () => current.contents.loadURL(url),
 				stop: () => current.contents.stop(),
 				hasCommitted: () =>
@@ -429,6 +431,7 @@ async function launchDesktop(
 				},
 				releaseTransition: () => commands?.releasePreflight(),
 			});
+			if (product) loadedGeneration = current.generation;
 		} catch {
 			if (!restored) {
 				commands?.clearDocument();
@@ -453,15 +456,31 @@ async function launchDesktop(
 		record({ kind: "lifecycle", action: "surface_changed", surface: next });
 		rebuildMenu();
 	};
-	const loadProduct = async (): Promise<void> => {
+	const loadProduct = async (): Promise<boolean> => {
 		const runtime = selection.get();
-		if (!renderer || renderer.contents.isDestroyed() || !runtime || stopping || shutdownConfirmed) return;
-		await navigate(`${DESKTOP_ORIGIN}/`);
-		if (runtime !== selection.get() || renderer.contents.isDestroyed()) return;
-		loadedGeneration = runtime.generation;
+		if (!renderer || renderer.contents.isDestroyed() || !runtime || stopping || shutdownConfirmed) return false;
+		let loaded = false;
+		try {
+			await navigate(`${DESKTOP_ORIGIN}/`);
+			loaded = true;
+		} catch {
+			record({ kind: "lifecycle", action: "renderer_failed" });
+		}
+		if (renderer.contents.isDestroyed() || stopping || shutdownConfirmed) return false;
+		if (!loaded || runtime !== selection.get()) {
+			// Preserve surviving drafts. If the helper exited during navigation, its exit
+			// handler could not navigate to the failure surface until this load settled.
+			if (loadedGeneration) retainStoppedBoard();
+			else {
+				const failure = selection.get() === runtime ? "renderer_failed" : "runtime_failed";
+				await showSurface(failure).catch(() => undefined);
+			}
+			return false;
+		}
 		surface = "product";
 		record({ kind: "lifecycle", action: "surface_changed", surface });
 		rebuildMenu();
+		return true;
 	};
 	const reloadWindow = async (): Promise<void> => {
 		if (!connectedProduct() || navigating || reloading || refreshing || coordinator?.isPending() || updates?.isBusy())
@@ -480,8 +499,7 @@ async function launchDesktop(
 			)
 				await loadProduct();
 		} catch {
-			if (!loadedGeneration && !stopping && !shutdownConfirmed)
-				await showSurface("renderer_failed").catch(() => undefined);
+			// An unavailable preflight never authorizes replacing a surviving document.
 		} finally {
 			commands?.releasePreflight();
 			reloading = false;
@@ -510,7 +528,7 @@ async function launchDesktop(
 			/* Lab evidence never controls runtime ownership. */
 		}
 	};
-	const startRuntime = async (installationAlreadyVerified = false): Promise<void> => {
+	const startRuntime = async (intent: DesktopStartIntent = "retry"): Promise<void> => {
 		if (
 			starting ||
 			stopping ||
@@ -521,42 +539,42 @@ async function launchDesktop(
 			coordinator?.isPending() ||
 			updates?.isBusy() ||
 			shutdownConfirmed ||
+			(quitRequestPending && intent !== "initial") ||
+			!coordinator ||
 			!supervisor ||
 			environmentCleanupUnconfirmed
 		)
 			return;
 		starting = true;
 		rebuildMenu();
-		let reply = null;
 		try {
-			if (!installationAlreadyVerified && !(await checkInstallationForRuntimeWork())) return;
-			if (renderer && isProductPage(renderer.contents.getURL()) && loadedGeneration !== null) {
-				reply = (await commands?.requestPreflight("reload", true)) ?? null;
-				if (reply?.decision !== "ready" || !commands?.isSealValid(reply)) return;
+			const action = await prepareDesktopRuntimeStart({
+				intent,
+				selected: selection.get() !== null,
+				supervisor,
+				coordinator,
+				verifyInstallation: checkInstallationForRuntimeWork,
+			});
+			if (action === "cancelled" || stopping || shutdownConfirmed || coordinator.isNormalQuitPending()) return;
+			if (action === "start") {
+				// Drain may outlast the bounded seal. Hold the old document until replacement commits.
+				if (loadedGeneration !== null) {
+					const reply = await commands?.requestPreflight("reload", true, "navigation");
+					if (reply?.decision !== "ready" || !commands?.isSealValid(reply)) return;
+				}
+				await clearRuntime();
+				runtimeIdentity = null;
+				await showSurface("starting");
+				if (stopping || shutdownConfirmed) return;
+				const ready = await supervisor.start();
+				if (stopping || shutdownConfirmed) return;
+				runtimeIdentity = ready;
+				selection.select(ready);
+				diagnostics?.connect((payload) => supervisor?.sendDiagnostics(payload) ?? false);
+				installNotifications();
 			}
-			const outcome = supervisor.isRunning() ? await supervisor.stop() : null;
-			if (stopping || shutdownConfirmed) return;
-			if (outcome?.status === "incomplete") {
-				await dialogs.inform("shutdown_incomplete");
-				return;
-			}
-			// Drain may outlast the bounded seal. This final ACK holds the old document until replacement commits.
-			if (reply) {
-				reply = (await commands?.requestPreflight("reload", true, "navigation")) ?? null;
-				if (reply?.decision !== "ready" || !commands?.isSealValid(reply)) return;
-			}
-			await clearRuntime();
-			runtimeIdentity = null;
-			await showSurface("starting");
-			if (stopping || shutdownConfirmed) return;
-			const ready = await supervisor.start();
-			if (stopping || shutdownConfirmed) return;
-			runtimeIdentity = ready;
-			selection.select(ready);
-			diagnostics?.connect((payload) => supervisor?.sendDiagnostics(payload) ?? false);
-			installNotifications();
-			await loadProduct();
-			await diagnostics?.markReady();
+			if (!(await loadProduct())) return;
+			await diagnostics?.markReady().catch(() => undefined);
 			record({ kind: "startup", phase: "ready" });
 		} catch (error: unknown) {
 			startupFailureCode = error instanceof RuntimeStartupError ? error.code : "startup_failed";
@@ -579,6 +597,7 @@ async function launchDesktop(
 			}
 		} finally {
 			commands?.releasePreflight();
+			retainStoppedBoard();
 			starting = false;
 			rebuildMenu();
 			launchRequests.deliver();
@@ -979,18 +998,10 @@ async function launchDesktop(
 					return;
 				}
 				if (
-					action === "reload" &&
-					surface === "renderer_failed" &&
-					!navigating &&
-					!starting &&
-					!stopping &&
-					!recovering &&
-					!updates?.isBusy() &&
-					!coordinator?.isPending()
+					(action === "reload" && surface === "renderer_failed") ||
+					(action === "retry" && (surface === "runtime_failed" || surface === "startup_failed"))
 				)
-					void loadProduct().catch(() => undefined);
-				if (action === "retry" && (surface === "runtime_failed" || surface === "startup_failed"))
-					void startRuntime();
+					void startRuntime("retry");
 			},
 			onDocumentNavigation: () => {
 				void reloadWindow();
@@ -1007,14 +1018,14 @@ async function launchDesktop(
 				}
 				loadedGeneration = null;
 				currentProjectId = null;
-				surface = "renderer_failed";
+				surface = selection.get() ? "renderer_failed" : "runtime_failed";
 				if (navigating) {
 					try {
 						renderer?.contents.stop();
 					} catch {
 						/* A destroyed renderer has no live navigation. */
 					}
-				} else void showSurface("renderer_failed").catch(() => undefined);
+				} else void showSurface(surface).catch(() => undefined);
 			},
 		});
 		renderer.contents.on("did-start-navigation", (event) => {
@@ -1033,11 +1044,6 @@ async function launchDesktop(
 		renderer.contents.on("did-navigate", () => {
 			documentCommitEpoch += 1;
 			commands?.forgetRetiredNavigation();
-		});
-		renderer.contents.on("did-finish-load", () => {
-			if (renderer?.generation && isProductPage(renderer.contents.getURL())) loadedGeneration = renderer.generation;
-			rebuildMenu();
-			launchRequests.deliver();
 		});
 		const window = getWindow();
 		if (window) {
@@ -1307,7 +1313,7 @@ async function launchDesktop(
 		}
 		// This launch already verified the pair under native shared admission.
 		// Explicit retries and restarts still check it again.
-		await startRuntime(true);
+		await startRuntime("initial");
 		if (getEnvironment()?.source === "fallback" && !stopping && !shutdownConfirmed && !launch.synthetic)
 			void environmentController.open();
 	} catch {

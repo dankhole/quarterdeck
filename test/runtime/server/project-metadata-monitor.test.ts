@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { RuntimeBoardData, RuntimeGitSyncSummary } from "../../../src/core";
+import type { TaskMetadataObservation } from "../../../src/core/runtime-board-projection";
 import type {
 	CachedHomeGitMetadata,
 	CachedTaskWorktreeMetadata,
@@ -12,6 +13,7 @@ import {
 	createProjectMetadataMonitor,
 	PROJECT_METADATA_IDLE_RETIREMENT_GRACE_MS,
 } from "../../../src/server/project-metadata-monitor";
+import { loadTaskWorktreeMetadataBatch } from "../../../src/server/project-metadata-task-projection";
 
 const loaderMocks = vi.hoisted(() => ({
 	loadHomeGitMetadata: vi.fn(),
@@ -21,6 +23,7 @@ const loaderMocks = vi.hoisted(() => ({
 }));
 
 const workdirMocks = vi.hoisted(() => ({
+	probeGitWorkdirState: vi.fn(),
 	resolveBaseRefForBranch: vi.fn(),
 	runGit: vi.fn(),
 }));
@@ -40,6 +43,7 @@ vi.mock("../../../src/workdir", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../../../src/workdir")>();
 	return {
 		...actual,
+		probeGitWorkdirState: workdirMocks.probeGitWorkdirState,
 		resolveBaseRefForBranch: workdirMocks.resolveBaseRefForBranch,
 		runGit: workdirMocks.runGit,
 	};
@@ -48,6 +52,7 @@ vi.mock("../../../src/workdir", async (importOriginal) => {
 type TestTaskInput = {
 	taskId: string;
 	columnId: "review" | "in_progress" | "trash";
+	branch?: string;
 	baseRef?: string;
 	workingDirectory?: string | null;
 	useWorktree?: boolean;
@@ -81,6 +86,7 @@ function createCard(task: TestTaskInput) {
 		id: task.taskId,
 		title: null,
 		prompt: `Prompt for ${task.taskId}`,
+		branch: task.branch,
 		baseRef: task.baseRef ?? "main",
 		workingDirectory: task.workingDirectory === undefined ? `/worktrees/${task.taskId}` : task.workingDirectory,
 		createdAt: task.createdAt ?? 1,
@@ -180,6 +186,7 @@ describe("ProjectMetadataMonitor", () => {
 		loaderMocks.loadTaskWorktreeMetadata.mockReset();
 		loaderMocks.loadTaskWorktreeMetadataBatch.mockReset();
 		loaderMocks.resolveTaskWorktreeMetadataInput.mockReset();
+		workdirMocks.probeGitWorkdirState.mockReset();
 		workdirMocks.resolveBaseRefForBranch.mockReset();
 		workdirMocks.runGit.mockReset();
 
@@ -214,6 +221,7 @@ describe("ProjectMetadataMonitor", () => {
 				for (const input of inputs) {
 					loaded.push({
 						taskId: input.task.taskId,
+						probeSucceeded: true,
 						metadata: await loaderMocks.loadTaskWorktreeMetadata(input.pathInfo.path, input.task, input.current),
 					});
 				}
@@ -829,7 +837,7 @@ describe("ProjectMetadataMonitor", () => {
 			workingDirectory: "/worktrees/task-1",
 		};
 
-		loaderMocks.loadTaskWorktreeMetadataBatch.mockImplementation(
+		loaderMocks.loadTaskWorktreeMetadataBatch.mockImplementationOnce(
 			async (inputs: ResolvedTaskWorktreeMetadataInput[]) => {
 				sawBackgroundRefresh = inputs.some((input) => input.task.taskId === "task-1");
 				return await backgroundRefresh.promise;
@@ -858,6 +866,7 @@ describe("ProjectMetadataMonitor", () => {
 		backgroundRefresh.resolve([
 			{
 				taskId: "task-1",
+				probeSucceeded: true,
 				metadata: createTaskMetadata(task, {
 					branch: "feature/task-1-background",
 					changedFiles: 1,
@@ -1209,6 +1218,88 @@ describe("ProjectMetadataMonitor", () => {
 		monitor.close();
 	});
 
+	it("rejects a full refresh's earlier sample when a sibling holds it past a background poll", async () => {
+		vi.useFakeTimers();
+		const observations: TaskMetadataObservation[] = [];
+		const monitor = createProjectMetadataMonitor({
+			onMetadataUpdated: vi.fn(),
+			onTaskMetadataObserved: (_id, _path, batch) => observations.push(...batch),
+		});
+		const task = {
+			taskId: "task-1",
+			columnId: "in_progress",
+			branch: "branch/task-1",
+			baseRef: "main",
+			workingDirectory: "/worktrees/task-1",
+			useWorktree: true,
+		} as const;
+		const sibling = { ...task, taskId: "task-2", branch: "branch/task-2", workingDirectory: "/worktrees/task-2" };
+		const input = { projectId: "project-1", projectPath: "/repo-1", board: createBoard([task, sibling]) };
+		const blocked = createDeferred<CachedTaskWorktreeMetadata>();
+		const siblingStarted = createDeferred<void>();
+		const siblingSample = createTaskMetadata(sibling);
+		try {
+			await monitor.connectProject({ ...input, isDocumentVisible: false });
+			const stale = createTaskMetadata(task, { branch: "stale" });
+			const fresh = createTaskMetadata(task, { branch: "fresh", changedFiles: 3 });
+			loaderMocks.loadTaskWorktreeMetadata
+				.mockResolvedValueOnce(stale)
+				.mockImplementationOnce(() => {
+					siblingStarted.resolve();
+					return blocked.promise;
+				})
+				.mockResolvedValueOnce(fresh)
+				.mockResolvedValueOnce(siblingSample);
+			const full = monitor.updateProjectState(input);
+			await siblingStarted.promise;
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(observations.map((item) => item.metadata.branch)).toEqual(["fresh"]);
+			blocked.resolve(siblingSample);
+			expect((await full).taskWorktrees).toEqual([fresh.data, siblingSample.data]);
+			expect(observations).toHaveLength(1);
+			expect(observations[0]?.isCurrent()).toBe(true);
+		} finally {
+			blocked.resolve(siblingSample);
+			await monitor.close();
+		}
+	});
+
+	it("orders samples by task probe start when a full refresh waits for home Git", async () => {
+		vi.useFakeTimers();
+		const observations: TaskMetadataObservation[] = [];
+		const monitor = createProjectMetadataMonitor({
+			onMetadataUpdated: vi.fn(),
+			onTaskMetadataObserved: (_id, _path, batch) => observations.push(...batch),
+		});
+		const task = {
+			taskId: "task-1",
+			columnId: "in_progress",
+			branch: "branch/task-1",
+			baseRef: "main",
+			workingDirectory: "/worktrees/task-1",
+			useWorktree: true,
+		} as const;
+		const input = { projectId: "project-1", projectPath: "/repo-1", board: createBoard([task]) };
+		const blocked = createDeferred<CachedHomeGitMetadata>();
+		const home = createHomeMetadata(input.projectPath, "main");
+		try {
+			await monitor.connectProject({ ...input, isDocumentVisible: false });
+			loaderMocks.loadHomeGitMetadata.mockReturnValueOnce(blocked.promise);
+			loaderMocks.loadTaskWorktreeMetadata
+				.mockResolvedValueOnce(createTaskMetadata(task, { branch: "first" }))
+				.mockResolvedValueOnce(createTaskMetadata(task, { branch: "last" }));
+			const full = monitor.updateProjectState(input);
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(observations.map((item) => item.metadata.branch)).toEqual(["first"]);
+			blocked.resolve(home);
+			expect((await full).taskWorktrees[0]?.branch).toBe("last");
+			expect(observations.map((item) => item.isCurrent())).toEqual([false, true]);
+		} finally {
+			blocked.resolve(home);
+			await monitor.close();
+		}
+	});
+
 	it("reruns a full refresh when tracked tasks change mid-flight", async () => {
 		const monitor = createProjectMetadataMonitor({
 			onMetadataUpdated: vi.fn(),
@@ -1274,9 +1365,184 @@ describe("ProjectMetadataMonitor", () => {
 		monitor.close();
 	});
 
+	it("keeps cached Git data display-only after a board branch change until a probe verifies it", async () => {
+		vi.useFakeTimers();
+		const onTaskMetadataObserved = vi.fn();
+		const monitor = createProjectMetadataMonitor({ onMetadataUpdated: vi.fn(), onTaskMetadataObserved });
+		const task = {
+			taskId: "task-1",
+			columnId: "in_progress",
+			branch: "A",
+			baseRef: "",
+			workingDirectory: "/worktrees/task-1",
+			useWorktree: true,
+		} as const;
+		const input = { projectId: "project-1", projectPath: "/repo-1", isDocumentVisible: false };
+		const cached = {
+			...createTaskMetadata(task, { branch: "A" }),
+			baseRefCommit: null,
+			originBaseRefCommit: null,
+		};
+		try {
+			loaderMocks.loadTaskWorktreeMetadata.mockResolvedValue(cached);
+			await monitor.connectProject({ ...input, board: createBoard([task]) });
+			// Exercise the actual projection: failure and a verified token match both reuse the same object.
+			loaderMocks.loadTaskWorktreeMetadataBatch.mockImplementation(loadTaskWorktreeMetadataBatch);
+			workdirMocks.probeGitWorkdirState.mockRejectedValue(new Error("probe unavailable"));
+			const board = createBoard([{ ...task, branch: "B" }]);
+			const fallback = await monitor.updateProjectState({ ...input, board });
+			expect(fallback.taskWorktrees[0]).toBe(cached.data);
+			monitor.setFocusedTask(input.projectId, task.taskId);
+			await vi.advanceTimersByTimeAsync(0);
+			expect(workdirMocks.probeGitWorkdirState).toHaveBeenCalledTimes(2);
+			expect(onTaskMetadataObserved).not.toHaveBeenCalled();
+			expect(workdirMocks.resolveBaseRefForBranch).not.toHaveBeenCalled();
+
+			workdirMocks.probeGitWorkdirState.mockResolvedValue({ stateToken: cached.stateToken });
+			const verified = await monitor.updateProjectState({ ...input, board });
+			expect(verified.taskWorktrees[0]).toBe(cached.data);
+			expect(onTaskMetadataObserved).toHaveBeenCalledWith(input.projectId, input.projectPath, [
+				expect.objectContaining({ expected: expect.objectContaining({ branch: "B" }), metadata: cached.data }),
+			]);
+		} finally {
+			await monitor.close();
+		}
+	});
+
+	it("does not assign an isolated checkout from a failed first Git probe", async () => {
+		const onTaskMetadataObserved = vi.fn();
+		const monitor = createProjectMetadataMonitor({ onMetadataUpdated: vi.fn(), onTaskMetadataObserved });
+		loaderMocks.loadTaskWorktreeMetadataBatch.mockImplementation(loadTaskWorktreeMetadataBatch);
+		workdirMocks.probeGitWorkdirState.mockRejectedValue(new Error("probe unavailable"));
+		try {
+			const snapshot = await monitor.connectProject({
+				projectId: "project-1",
+				projectPath: "/repo-1",
+				isDocumentVisible: false,
+				board: createBoard([{ taskId: "task-1", columnId: "review", workingDirectory: null, useWorktree: true }]),
+			});
+			expect(snapshot.taskWorktrees[0]).toMatchObject({ exists: true, branch: null });
+			expect(onTaskMetadataObserved).not.toHaveBeenCalled();
+		} finally {
+			await monitor.close();
+		}
+	});
+
+	it.each(["A", undefined])("keeps inference on a duplicate targeted probe (board %s)", async (branch) => {
+		vi.useFakeTimers();
+		const observations: TaskMetadataObservation[] = [];
+		const monitor = createProjectMetadataMonitor({
+			onMetadataUpdated: vi.fn(),
+			onTaskMetadataObserved: (_id, _path, batch) => observations.push(...batch),
+		});
+		const task = {
+			taskId: "task-1",
+			columnId: "in_progress",
+			branch,
+			baseRef: "manual",
+			workingDirectory: "/worktrees/task-1",
+			useWorktree: true,
+		} as const;
+		const input = { projectId: "project-1", projectPath: "/repo-1", board: createBoard([task]) };
+		const started = createDeferred<void>();
+		const inference = createDeferred<string>();
+		try {
+			loaderMocks.loadTaskWorktreeMetadata.mockResolvedValue(createTaskMetadata(task, { branch: "A" }));
+			await monitor.connectProject({ ...input, isDocumentVisible: false });
+			expect(workdirMocks.resolveBaseRefForBranch).not.toHaveBeenCalled();
+			if (!branch) {
+				expect(observations).toHaveLength(1);
+				expect(observations[0]?.inferredBaseRef).toBeUndefined();
+			}
+			observations.length = 0;
+			loaderMocks.loadTaskWorktreeMetadata.mockResolvedValue(createTaskMetadata(task, { branch: "B" }));
+			workdirMocks.resolveBaseRefForBranch
+				.mockImplementationOnce(() => {
+					started.resolve();
+					return inference.promise;
+				})
+				.mockResolvedValue("develop");
+			const full = monitor.updateProjectState(input);
+			await started.promise;
+			monitor.requestTaskRefresh(input.projectId, task.taskId);
+			await vi.advanceTimersByTimeAsync(0);
+			inference.resolve("obsolete");
+			await full;
+			expect(observations).toMatchObject([{ metadata: { branch: "B" }, inferredBaseRef: "develop" }]);
+			expect(observations[0]?.isCurrent()).toBe(true);
+		} finally {
+			inference.resolve("obsolete");
+			await monitor.close();
+		}
+	});
+
+	it("drains pending branch inference on close without forwarding its late observation", async () => {
+		vi.useFakeTimers();
+		const onTaskMetadataObserved = vi.fn();
+		const monitor = createProjectMetadataMonitor({ onMetadataUpdated: vi.fn(), onTaskMetadataObserved });
+		const started = createDeferred<void>();
+		const inference = createDeferred<string>();
+		workdirMocks.resolveBaseRefForBranch.mockImplementationOnce(() => {
+			started.resolve();
+			return inference.promise;
+		});
+		const connecting = monitor.connectProject({
+			projectId: "project-1",
+			projectPath: "/repo-1",
+			isDocumentVisible: false,
+			board: createBoard([{ taskId: "task-1", columnId: "in_progress", branch: "old" }]),
+		});
+		await started.promise;
+		const closed = vi.fn();
+		const closing = monitor.close().then(closed);
+		try {
+			await vi.advanceTimersByTimeAsync(0);
+			expect(closed).not.toHaveBeenCalled();
+		} finally {
+			inference.resolve("develop");
+			await Promise.all([connecting, closing]);
+		}
+		expect(closed).toHaveBeenCalledOnce();
+		expect(onTaskMetadataObserved).not.toHaveBeenCalled();
+	});
+
+	it("contains a scoped config failure and retries inference on the next successful sample", async () => {
+		const observations: TaskMetadataObservation[] = [];
+		const getProjectDefaultBaseRef = vi
+			.fn()
+			.mockRejectedValueOnce(new Error("config unavailable"))
+			.mockResolvedValue("main");
+		const monitor = createProjectMetadataMonitor({
+			onMetadataUpdated: vi.fn(),
+			onTaskMetadataObserved: (_id, _path, batch) => observations.push(...batch),
+			getProjectDefaultBaseRef,
+		});
+		const input = {
+			projectId: "project-1",
+			projectPath: "/repo-1",
+			board: createBoard([
+				{ taskId: "task-1", columnId: "in_progress", branch: "old", baseRef: "manual" },
+				{ taskId: "task-2", columnId: "review" },
+			]),
+		};
+		try {
+			const snapshot = await monitor.connectProject({ ...input, isDocumentVisible: false });
+			expect(snapshot.taskWorktrees[0]?.branch).toBe("branch/task-1");
+			expect(getProjectDefaultBaseRef).toHaveBeenCalledWith(input.projectId, input.projectPath);
+			expect(workdirMocks.resolveBaseRefForBranch).not.toHaveBeenCalled();
+			expect(observations.map((item) => item.expected.taskId)).toEqual(["task-2"]);
+			observations.length = 0;
+			workdirMocks.resolveBaseRefForBranch.mockResolvedValue("develop");
+			await monitor.updateProjectState(input);
+			expect(observations[0]).toMatchObject({ metadata: { branch: "branch/task-1" }, inferredBaseRef: "develop" });
+		} finally {
+			await monitor.close();
+		}
+	});
+
 	it("routes manual non-focused task refreshes through branch-change handling", async () => {
 		const onMetadataUpdated = vi.fn();
-		const onTaskBaseRefChanged = vi.fn();
+		const onTaskMetadataObserved = vi.fn();
 		const branchByTaskId = new Map<string, string | null>([
 			["task-1", "feature/task-1"],
 			["task-2", "feature/task-2-old"],
@@ -1293,7 +1559,7 @@ describe("ProjectMetadataMonitor", () => {
 
 		const monitor = createProjectMetadataMonitor({
 			onMetadataUpdated,
-			onTaskBaseRefChanged,
+			onTaskMetadataObserved,
 			getProjectDefaultBaseRef: () => "main",
 		});
 
@@ -1308,7 +1574,7 @@ describe("ProjectMetadataMonitor", () => {
 		monitor.setFocusedTask("project-1", "task-1");
 
 		onMetadataUpdated.mockClear();
-		onTaskBaseRefChanged.mockClear();
+		onTaskMetadataObserved.mockClear();
 		workdirMocks.resolveBaseRefForBranch.mockClear();
 		branchByTaskId.set("task-2", "feature/task-2-new");
 
@@ -1319,7 +1585,17 @@ describe("ProjectMetadataMonitor", () => {
 				"feature/task-2-new",
 				"main",
 			);
-			expect(onTaskBaseRefChanged).toHaveBeenCalledWith("project-1", "task-2", "develop");
+			expect(onTaskMetadataObserved).toHaveBeenCalledWith("project-1", "/repo-1", [
+				expect.objectContaining({
+					expected: expect.objectContaining({
+						taskId: "task-2",
+						taskCreatedAt: 1,
+						baseRef: "main",
+						workingDirectory: "/worktrees/task-2",
+					}),
+					inferredBaseRef: "develop",
+				}),
+			]);
 			expect(onMetadataUpdated).toHaveBeenCalledWith(
 				"project-1",
 				expect.objectContaining({
@@ -1334,7 +1610,7 @@ describe("ProjectMetadataMonitor", () => {
 	});
 
 	it("broadcasts an unresolved base ref when branch-change inference has no answer", async () => {
-		const onTaskBaseRefChanged = vi.fn();
+		const onTaskMetadataObserved = vi.fn();
 		let branch = "feature/old";
 		loaderMocks.loadTaskWorktreeMetadata.mockImplementation(
 			async (_projectPath: string, task: TrackedTaskWorktree) => {
@@ -1345,7 +1621,7 @@ describe("ProjectMetadataMonitor", () => {
 
 		const monitor = createProjectMetadataMonitor({
 			onMetadataUpdated: vi.fn(),
-			onTaskBaseRefChanged,
+			onTaskMetadataObserved,
 			getProjectDefaultBaseRef: () => "main",
 		});
 
@@ -1355,13 +1631,15 @@ describe("ProjectMetadataMonitor", () => {
 			board: createBoard([{ taskId: "task-1", columnId: "in_progress" }]),
 		});
 
-		onTaskBaseRefChanged.mockClear();
+		onTaskMetadataObserved.mockClear();
 		branch = "main";
 		monitor.requestTaskRefresh("project-1", "task-1");
 
 		await vi.waitFor(() => {
 			expect(workdirMocks.resolveBaseRefForBranch).toHaveBeenCalledWith("/worktrees/task-1", "main", "main");
-			expect(onTaskBaseRefChanged).toHaveBeenCalledWith("project-1", "task-1", "");
+			expect(onTaskMetadataObserved).toHaveBeenCalledWith("project-1", "/repo-1", [
+				expect.objectContaining({ inferredBaseRef: "" }),
+			]);
 		});
 
 		monitor.close();

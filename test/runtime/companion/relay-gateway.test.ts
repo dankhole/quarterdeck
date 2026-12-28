@@ -3,7 +3,11 @@ import { once } from "node:events";
 import { afterEach, expect, it, vi } from "vitest";
 import { type ClientOptions, WebSocket, WebSocketServer } from "ws";
 import { z } from "zod";
-import type { MobileRequest, MobileResponse } from "../../../src/companion/mobile-protocol";
+import {
+	MOBILE_MAX_SNAPSHOT_BYTES,
+	type MobileRequest,
+	type MobileResponse,
+} from "../../../src/companion/mobile-protocol";
 import {
 	deriveRelayChallengeKey,
 	deriveRelaySessionKey,
@@ -304,6 +308,72 @@ it("returns projection-budget failures as visible encrypted 413s", async () => {
 		status: 413,
 		body: { error: "Response too large" },
 	});
+	expect(f.gateway.status().paired).toBe(true);
+});
+
+it("classifies only aggregate size failures as 413 without changing the legacy snapshot or losing the grant", async () => {
+	const f = await fixture();
+	const exchange = async (payload: unknown) => f.exchange(await f.seal("/mobile", payload));
+	await exchange({ kind: "projects", push: true });
+	const project = { projectId: "p", projectToken: "t" };
+	const request = { kind: "snapshot", ...project };
+	const task = {
+		taskId: "a",
+		taskCreatedAt: 1,
+		title: "A",
+		columnId: "review",
+		indicator: null,
+		state: "review",
+		preview: null,
+		sessionInstanceId: null,
+		launchId: null,
+		canStart: true,
+		canStop: false,
+		canInput: false,
+	} as const;
+	const snapshot = {
+		kind: "snapshot",
+		...project,
+		projectName: "Project",
+		revision: 3,
+		tasks: [task],
+	} satisfies MobileResponse;
+	const count = { ...snapshot, tasks: Array.from({ length: 513 }, (_, i) => ({ ...task, taskId: String(i) })) };
+	const bytes = { ...snapshot, tasks: count.tasks.slice(0, 140).map((row) => ({ ...row, preview: "€".repeat(500) })) };
+	expect(Buffer.byteLength(JSON.stringify(count))).toBeLessThan(MOBILE_MAX_SNAPSHOT_BYTES);
+	expect(JSON.stringify(bytes).length).toBeLessThan(MOBILE_MAX_SNAPSHOT_BYTES);
+	expect(Buffer.byteLength(JSON.stringify(bytes))).toBeGreaterThan(MOBILE_MAX_SNAPSHOT_BYTES);
+	for (const oversized of [count, bytes, { kind: "error", code: "too_large" } as const]) {
+		f.request.mockResolvedValueOnce(oversized);
+		expect(await exchange(request)).toMatchObject({ status: 413, body: { error: "Response too large" } });
+	}
+	for (const projection of [snapshot, bytes]) {
+		f.request.mockResolvedValueOnce({ ...projection, projectName: "" });
+		expect(await exchange(request)).toMatchObject({ status: 409 });
+	}
+	f.request.mockResolvedValueOnce({ kind: "error", code: "task_changed" });
+	const page = { kind: "taskPage", ...project, page: 0 } as const;
+	const focus = { taskId: "a", taskCreatedAt: 1 };
+	expect(await exchange({ ...page, focus })).toMatchObject({
+		status: 200,
+		body: { kind: "error", code: "task_changed" },
+	});
+	const bounded = {
+		...page,
+		projectName: snapshot.projectName,
+		revision: snapshot.revision,
+		total: 1,
+		rows: [{ ...focus, title: "A", columnId: "review", state: "review", indicator: null }],
+		focusedTask: task,
+	} satisfies MobileResponse;
+	f.request.mockResolvedValueOnce(bounded);
+	expect(await exchange({ ...page, focus })).toMatchObject({ status: 200, body: bounded });
+	const calls = f.request.mock.calls.length;
+	for (const invalid of [{ ...page, focus: { taskId: "a" } }, { ...request, page: 1 }, { kind: "unsupported" }])
+		expect(await exchange(invalid)).toMatchObject({ status: 400 });
+	expect(f.request).toHaveBeenCalledTimes(calls);
+	f.request.mockResolvedValueOnce(snapshot);
+	expect((await exchange(request)).body).toEqual(snapshot);
 	expect(f.gateway.status().paired).toBe(true);
 });
 

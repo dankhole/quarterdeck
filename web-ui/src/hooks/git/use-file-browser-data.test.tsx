@@ -23,6 +23,7 @@ import {
 	retireFileEditorScopes,
 } from "@/hooks/git/file-editor-cache";
 import { type UseFileBrowserDataResult, useFileBrowserData } from "@/hooks/git/use-file-browser-data";
+import { type UseFileEditorWorkspaceResult, useFileEditorWorkspace } from "@/hooks/git/use-file-editor-workspace";
 import type { RuntimeFileContentResponse, RuntimeListFilesResponse } from "@/runtime/types";
 
 function HookHarness({
@@ -484,6 +485,83 @@ describe("useFileBrowserData", () => {
 		expect(current().selectedPath).toBe("unopened/snapshot.ts");
 		await expect(current().saveFileContent("unopened/snapshot.ts", "edited", "hash")).rejects.toThrow("read-only");
 	});
+	async function mountEditor() {
+		let browser!: UseFileBrowserDataResult;
+		let editor!: UseFileEditorWorkspaceResult;
+		function EditorHarness() {
+			browser = useFileBrowserData({ projectId: "project-1", taskId: null });
+			editor = useFileEditorWorkspace({
+				...browser,
+				scopeKey: browser.contentScopeKey,
+				scope: browser.editorScope,
+				autosaveMode: "off",
+			});
+			return null;
+		}
+		listFilesQueryMock.mockResolvedValue(fileTreePage({ files: ["a.ts", "b.ts"] }));
+		getFileContentQueryMock.mockImplementation(async ({ path }: { path: string }) => contentResponse(path, path));
+		await act(async () => root.render(<EditorHarness />));
+		await act(async () => browser.onSelectPath("a.ts"));
+		return () => ({ browser, editor });
+	}
+
+	it("rejects rename to an unsaved destination even when it vanished from disk", async () => {
+		const current = await mountEditor();
+		const rename = current().browser.renameEntry;
+		await act(async () => current().browser.onSelectPath("b.ts"));
+		await act(async () => current().editor.handleChangeActiveContent("only draft"));
+		await act(async () => current().browser.onSelectPath("a.ts"));
+		listFilesQueryMock.mockResolvedValue(fileTreePage({ files: ["a.ts"], snapshotId: "removed" }));
+		await act(async () => {
+			await current().browser.loadDirectory("");
+		});
+		expect(current().browser.files).toEqual(["a.ts"]);
+		for (const destination of ["b.ts", "folder/../b.ts"]) {
+			await expect(rename("a.ts", destination, "file")).rejects.toThrow(/destination/);
+		}
+		expect(renameEntryMock).not.toHaveBeenCalled();
+		await act(async () => current().editor.handleCloseTab("a.ts"));
+		expect(current().editor.tabs).toMatchObject([{ path: "b.ts", value: "only draft" }]);
+	});
+
+	it.each(["new", "clean", "edited"])("reconciles a %s destination before tree refresh", async (state) => {
+		const current = await mountEditor();
+		const sourceId = current().editor.activeTab?.instanceId;
+		let finishRename!: () => void;
+		renameEntryMock.mockImplementationOnce(
+			() =>
+				new Promise((resolve) => {
+					finishRename = () => resolve({ path: "b.ts", kind: "file" });
+				}),
+		);
+		const pending = current().browser.renameEntry("a.ts", "b.ts", "file");
+		if (state !== "new") await act(async () => current().browser.onSelectPath("b.ts"));
+		getFileContentQueryMock.mockResolvedValue(contentResponse("a.ts", "a.ts"));
+		const destinationId = current().editor.activeTab?.instanceId;
+		if (state === "edited") await act(async () => current().editor.handleChangeActiveContent("retain me"));
+		let finishRefresh!: () => void;
+		listFilesQueryMock.mockImplementationOnce(
+			() =>
+				new Promise((resolve) => {
+					finishRefresh = () => resolve(fileTreePage({ files: ["b.ts"], snapshotId: "renamed" }));
+				}),
+		);
+		await act(async () => finishRename());
+		expect(current().browser.selectedPath).toBe("b.ts");
+		expect(current().editor.tabs).toMatchObject([
+			{
+				path: "b.ts",
+				instanceId: state === "edited" ? destinationId : sourceId,
+				value: state === "edited" ? "retain me" : "a.ts",
+			},
+		]);
+		await act(async () => {
+			finishRefresh();
+			await pending;
+		});
+		expect(current().editor.tabs).toHaveLength(1);
+	});
+
 	it.each(["create", "rename", "delete"])(
 		"applies successful %s receipts even when parent refresh fails",
 		async (operation) => {

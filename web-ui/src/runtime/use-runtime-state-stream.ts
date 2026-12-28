@@ -73,6 +73,15 @@ function startDestinationRefresh(
 	return { retire, completed };
 }
 
+export interface ProjectStateRecovery {
+	recoverProjectState: (
+		projectId: string,
+		state: RuntimeProjectStateResponse,
+		minimumRevision: number,
+		baseline: RuntimeProjectStateResponse | null,
+	) => void;
+}
+
 export interface UseRuntimeStateStreamResult {
 	currentProjectId: string | null;
 	projects: RuntimeProjectSummary[];
@@ -96,7 +105,7 @@ export interface UseRuntimeStateStreamResult {
 export function useRuntimeStateStream(
 	requestedProjectId: string | null,
 	{ taskDestination = false }: { taskDestination?: boolean } = {},
-): UseRuntimeStateStreamResult {
+): UseRuntimeStateStreamResult & ProjectStateRecovery {
 	const handleStreamError = useStreamErrorHandler();
 	const streamGenerationRef = useRef(0);
 	// invalidateRuntimeConfig() is for config that may actually have changed:
@@ -278,6 +287,25 @@ export function useRuntimeStateStream(
 		};
 	}, [handleStreamError, requestedProjectId]);
 
+	const { streamGeneration, connectionEpoch, fullStateEpoch } = state;
+	const recoverProjectState = useCallback<ProjectStateRecovery["recoverProjectState"]>(
+		(projectId, projectState, minimumRevision, baseline) => {
+			dispatch({
+				type: "stream_action",
+				streamGeneration,
+				action: {
+					type: "project_state_recovered",
+					projectId,
+					projectState,
+					connectionEpoch,
+					fullStateEpoch,
+					minimumRevision,
+					baseline,
+				},
+			});
+		},
+		[streamGeneration, connectionEpoch, fullStateEpoch],
+	);
 	const applyOrganization = useCallback(
 		(organization: ProjectOrganization) => dispatch({ type: "organization_updated", organization }),
 		[],
@@ -294,6 +322,7 @@ export function useRuntimeStateStream(
 		organization: state.organization,
 		applyOrganization,
 		applyProjectManagementResult,
+		recoverProjectState,
 		projectState: state.projectState,
 		projectMetadata: state.projectMetadata,
 		notificationProjects: state.notificationMemory.projects,

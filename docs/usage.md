@@ -120,6 +120,8 @@ An open Settings dialog stays tied to its original project even if the selected 
 
 Moving between categories keeps your unsaved edits. **Save changes** applies the main form across categories. **Save integrations** and **Save profile** apply just those sections. If you have other edits on the Integrations page, **Save other settings** saves only the main form. **Cancel** discards unsaved drafts. Actions labelled **now** or described as saving immediately are separate and are not undone by Cancel. Configuration-file links are secondary actions, not the indication of which project you are editing.
 
+If Settings reports a partial save, the listed changes are already active. Fix the reported file or permissions problem and retry the remaining changes. If a settings file cannot be read or parsed, Quarterdeck keeps already loaded values where available, otherwise uses defaults, and leaves the file untouched. Back up the damaged file, repair its JSON or restore a known-good copy, then restart Quarterdeck before saving that scope again. Global settings are in `~/.quarterdeck/config.json`; project settings are in `~/.quarterdeck/projects/<project-id>/config.json` by default.
+
 Use **Settings → Prompt shortcuts → Manage prompt shortcuts** to edit reusable prompts. **Settings → Diagnostics & AI setup → Open Diagnostics** lets you inspect the runtime without leaving Settings.
 
 Open **Settings → This desktop → Appearance** to choose a dark theme:
@@ -279,6 +281,16 @@ VCS metadata directories and `node_modules` remain hidden. Git projects also pru
 While Files is active, only the root and expanded visible folders are polled. First pages are reused for 30 seconds; external changes appear on a later poll after expiry. Quarterdeck file-entry mutations, `.gitignore` saves, and worktree-changing Git actions invalidate affected listings. Paths accessed through different symlink aliases may still wait for expiry. Ordinary content saves do not rescan directories. Pagination cursors are temporary: expiry, eviction, or invalidation restarts that directory's enumeration rather than failing the whole project. Refreshes restore the number of pages you already loaded before replacing the displayed entries. Enumeration is not a frozen filesystem snapshot, so listing absence never closes an open file or discards a draft.
 
 The search dialog shows whether you’re finding files by name or searching their contents, along with the project, task workspace, or revision being searched. File search is independent of tree expansion. Folder-project searches use bounded filesystem scans and report partial results when their work/time budget is reached; generated agent worktrees are excluded. Git and ref search retain their separate indexes. Ref browsing is read-only; unusually wide ref directories remain subject to Git subprocess output-size and retained-data limits.
+
+## State backups and restore
+
+Quit Quarterdeck before running `quarterdeck backup create` or `quarterdeck backup restore`. Use `quarterdeck backup list` to find a snapshot, then `quarterdeck backup restore <directory-name>` to restore it. Without a name, restore resumes an interrupted installation first, otherwise it selects the newest snapshot. Restore replaces the project index; projects added later can disappear from the list, but their state directories are not deleted.
+
+Backups cover global and project settings, the project index, boards, task images, saved sessions, pinned branches and coordination records. They do **not** back up repositories, worktrees, provider histories, integrations or Work data. Save those separately. Only restore trusted snapshots. The new `manifest-v2.json` records which files were absent as well as the contents of present files. Use this version of Quarterdeck or newer to read it. Missing legacy files are not instructions to delete current data. If legacy state cannot be combined safely, restore into an empty state home instead.
+
+Quarterdeck checks each new snapshot before it removes older backups. If the snapshot contains unfinished operations or fails validation, creation fails without removing earlier backups. Automatic backups try again on a later cycle.
+
+Restore checks the snapshot before installation. A pending task operation, execution handoff or project move can make restoration unsafe: resolve live operations first or choose a snapshot without pending work. If installation is interrupted, leave the state home intact, keep Quarterdeck stopped and run `quarterdeck backup restore` again. Startup and new backups are blocked until installation finishes. If the staged data is damaged, preserve it for diagnosis rather than deleting the restore record.
 
 ## Troubleshooting
 

@@ -76,6 +76,8 @@ export type WorkHttpResult =
  */
 export interface WorkHttpClient {
 	request(request: WorkHttpRequest): Promise<WorkHttpResult>;
+	/** Queued transports must check the guard after admission, immediately before dispatch. */
+	requestGuarded?(request: WorkHttpRequest, beforeSend: () => Promise<boolean>): Promise<WorkHttpResult>;
 }
 
 // ---------------------------------------------------------------------------

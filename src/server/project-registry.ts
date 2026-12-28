@@ -1,5 +1,5 @@
 import pLimit from "p-limit";
-import { type RuntimeConfigState, toGlobalRuntimeConfigState } from "../config";
+import { preserveUnavailableRuntimeConfig, type RuntimeConfigState, toGlobalRuntimeConfigState } from "../config";
 import type {
 	IProjectDataProvider,
 	IProjectResolver,
@@ -55,6 +55,7 @@ import {
 	readProjectSessionsUnderLock,
 } from "../state/project-state-index.js";
 import { withProjectStateLock } from "../state/project-state-transaction.js";
+import { ProjectTaskLifecycleOperationStore } from "../state/project-task-lifecycle-operation-store";
 import {
 	deriveStartupRecoveryPolicy,
 	InMemorySessionSummaryStore,
@@ -77,7 +78,12 @@ export const PROJECT_SUMMARY_TIME_BOX_MS = 1_000;
 // Startup resume selection is still small enough to live near the registry
 // entry point. If it gains more agent-specific rules or scan outcomes, extract
 // this block into a dedicated startup-resume policy module with focused tests.
-type StartupResumeSkipReason = "missing_summary" | "not_interrupted" | "structured_owner" | "pending_provider_hook";
+type StartupResumeSkipReason =
+	| "missing_summary"
+	| "not_interrupted"
+	| "structured_owner"
+	| "pending_provider_hook"
+	| "pending_lifecycle";
 
 interface StartupResumeSkipSample {
 	taskId: string;
@@ -96,6 +102,7 @@ interface StartupResumeScanStats {
 	skippedMissingSummaryCount: number;
 	skippedNotInterruptedCount: number;
 	skippedStructuredOwnerCount: number;
+	skippedPendingLifecycleCount: number;
 	skippedPendingProviderHookCount: number;
 	skippedSamples: StartupResumeSkipSample[];
 }
@@ -107,6 +114,7 @@ function createStartupResumeScanStats(): StartupResumeScanStats {
 		skippedMissingSummaryCount: 0,
 		skippedNotInterruptedCount: 0,
 		skippedStructuredOwnerCount: 0,
+		skippedPendingLifecycleCount: 0,
 		skippedPendingProviderHookCount: 0,
 		skippedSamples: [],
 	};
@@ -367,6 +375,8 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 	);
 	const projectStateDiagnostics = new ProjectStateDiagnosticTracker();
 	const executionOwnershipStore = new ProjectExecutionOwnershipStore();
+	const lifecycleOperations = new ProjectTaskLifecycleOperationStore();
+	let configPublication = 0;
 	// Availability observations update the remembered path, not the location a manager hydrated from.
 	const terminalManagersByProjectId = new Map<string, { manager: TerminalSessionManager; repoPath: string }>();
 	const terminalManagerChangeListeners = new Set<
@@ -583,11 +593,22 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 		return state?.sessions[taskId] ?? null;
 	};
 
-	const loadScopedRuntimeConfig = async (scope: ProjectRegistryScope): Promise<RuntimeConfigState> => {
-		if (scope.projectId === activeProjectId) {
-			return activeRuntimeConfig;
+	// Settings saves publish under their file lock. A read begun before that
+	// publication may contain the old global fields and the new project fields.
+	// Check and install synchronously, without a second await after the fence.
+	const readCurrentConfig = async (projectId: string, install?: (config: RuntimeConfigState) => void) => {
+		for (;;) {
+			const before = configPublication;
+			const loaded = await deps.loadRuntimeConfig(projectId);
+			if (before !== configPublication) continue;
+			const config = preserveUnavailableRuntimeConfig(projectId, loaded, activeRuntimeConfig);
+			install?.(config);
+			return config;
 		}
-		return await deps.loadRuntimeConfig(scope.projectId);
+	};
+	const loadScopedRuntimeConfig = async (scope: ProjectRegistryScope): Promise<RuntimeConfigState> => {
+		if (scope.projectId === activeProjectId) return activeRuntimeConfig;
+		return readCurrentConfig(scope.projectId);
 	};
 
 	const startupRecoveryCoordinator = new StartupSessionRecoveryCoordinator({
@@ -619,11 +640,15 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 		await runProjectOperation(projectId, async () => {
 			const scope = await loadProjectScopeById(projectId);
 			if (!scope) throw new Error("Project is no longer registered.");
-			activeProjectId = projectId;
-			activeProjectPath = scope.repoPath;
-			rememberProject(projectId, scope.repoPath);
-			activeRuntimeConfig = await deps.loadRuntimeConfig(projectId);
-			globalRuntimeConfig = toGlobalRuntimeConfigState(activeRuntimeConfig);
+			// Configuration includes executable setup scripts. Never expose the new
+			// identity while its loader can still fail or return another project's settings.
+			await readCurrentConfig(projectId, (config) => {
+				activeProjectId = projectId;
+				activeProjectPath = scope.repoPath;
+				rememberProject(projectId, scope.repoPath);
+				activeRuntimeConfig = config;
+				globalRuntimeConfig = toGlobalRuntimeConfigState(config);
+			});
 			if ((await checkProjectAvailability(projectId, "cached")).status === "available") {
 				await prepareTerminalManagerForProject(projectId, scope.repoPath, "selection");
 			}
@@ -702,9 +727,12 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 		}
 		rememberProject(projectId, scope.repoPath);
 		if (activeProjectId === projectId) {
-			activeProjectPath = scope.repoPath;
-			activeRuntimeConfig = await deps.loadRuntimeConfig(projectId);
-			globalRuntimeConfig = toGlobalRuntimeConfigState(activeRuntimeConfig);
+			await readCurrentConfig(projectId, (config) => {
+				if (activeProjectId !== projectId) return;
+				activeProjectPath = scope.repoPath;
+				activeRuntimeConfig = config;
+				globalRuntimeConfig = toGlobalRuntimeConfigState(config);
+			});
 		}
 		if ((await checkProjectAvailability(projectId)).status === "available") {
 			await prepareTerminalManagerForProject(projectId, scope.repoPath, "selection");
@@ -791,11 +819,10 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 	const projectStateForClient = (
 		projectId: string,
 		state: RuntimeProjectStateResponse,
-		options?: { includeLiveTaskSessions: boolean },
 	): RuntimeProjectStateResponse => {
-		// Committed state intentionally omits manual terminals; a previously built
-		// snapshot may contain outdated ones. Use only the current manager for them,
-		// and let the broadcast filter match them to the board's task generation.
+		// Git enrichment can outlive a session delta. Overlay current task sessions
+		// as well as manual terminals so the publication cannot erase that delta.
+		// Only manual terminals lack durable fallback; the filter checks card identity.
 		const sessions = Object.fromEntries(
 			Object.entries(state.sessions).filter(([taskId]) => !isRuntimeManualTerminalTaskId(taskId)),
 		);
@@ -807,9 +834,7 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 			areFileSystemPathsEqual(projectPathsById.get(projectId) ?? "", state.repoPath)
 		) {
 			for (const summary of managed.manager.store.listSummaries()) {
-				if (options?.includeLiveTaskSessions || isRuntimeManualTerminalTaskId(summary.taskId)) {
-					sessions[summary.taskId] = summary;
-				}
+				sessions[summary.taskId] = summary;
 			}
 		}
 		return {
@@ -915,7 +940,7 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 			// Hold admission through projection so relocation cannot dispose the manager mid-read.
 			const destination = request?.purpose === "task-destination" ? await tryLoadTaskDestination(projectId) : null;
 			const state = destination ?? (await loadFullSnapshot(projectId));
-			const projected = projectStateForClient(projectId, state, { includeLiveTaskSessions: true });
+			const projected = projectStateForClient(projectId, state);
 			projectStateDiagnostics.observe(projectId, projected);
 			return projected;
 		});
@@ -1095,9 +1120,13 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 			if (!areFileSystemPathsEqual(projectPathsById.get(projectId) ?? "", projectPath)) return null;
 			const manager = await ensureTerminalManagerForProject(projectId, projectPath);
 			try {
+				// Read pending identities first. A lifecycle transition (notably
+				// Restore) may have moved the card before restoring its workspace.
+				// Only that operation can authorize a launch for this generation.
+				const pending = await lifecycleOperations.listActive({ projectId, projectPath });
 				const state = await loadProjectState(projectPath, { autoCreateIfMissing: false });
 				deferredStartupRecoveryProjects.delete(projectId);
-				return { manager, state };
+				return { manager, state, pending };
 			} catch (error) {
 				deferredStartupRecoveryProjects.set(projectId, projectPath);
 				registryLog.warn("startup resume deferred: failed to load project state", {
@@ -1138,6 +1167,15 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 			}
 			for (const card of column.cards) {
 				scanStats.consideredTaskCount += 1;
+				if (acquired.pending.some((op) => op.taskId === card.id && op.taskCreatedAt === card.createdAt)) {
+					scanStats.skippedPendingLifecycleCount += 1;
+					recordStartupResumeSkip(scanStats, {
+						taskId: card.id,
+						columnId: column.id,
+						reason: "pending_lifecycle",
+					});
+					continue;
+				}
 				const executionOwnership = ownershipByTask.get(card.id);
 				if (
 					executionOwnership &&
@@ -1238,6 +1276,7 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 				skippedMissingSummaryCount: scanStats.skippedMissingSummaryCount,
 				skippedNotInterruptedCount: scanStats.skippedNotInterruptedCount,
 				skippedStructuredOwnerCount: scanStats.skippedStructuredOwnerCount,
+				skippedPendingLifecycleCount: scanStats.skippedPendingLifecycleCount,
 				skippedPendingProviderHookCount: scanStats.skippedPendingProviderHookCount,
 			},
 			{ projectId },
@@ -1466,6 +1505,7 @@ export async function createProjectRegistry(deps: CreateProjectRegistryDependenc
 			rememberProject,
 			getActiveRuntimeConfig: () => activeRuntimeConfig,
 			setActiveRuntimeConfig: (config: RuntimeConfigState) => {
+				configPublication++;
 				globalRuntimeConfig = toGlobalRuntimeConfigState(config);
 				activeRuntimeConfig = activeProjectId ? config : globalRuntimeConfig;
 			},

@@ -17,6 +17,7 @@ import {
 	sanitizeDiagnosticText,
 	sanitizeDiagnosticValue,
 } from "./bounded-value.js";
+import { classifyBrowserRecord } from "./browser-event-policy.js";
 import {
 	type DiagnosticLogCandidate,
 	type DiagnosticRecordCandidate,
@@ -124,7 +125,7 @@ export class DiagnosticRecorder {
 	private readonly pathAliases: DiagnosticPathAliases | undefined;
 	private readonly startedAtMonotonic = performance.now();
 	private readonly policy: DiagnosticRecordingPolicy;
-	private readonly includeSyntheticLogContent: boolean;
+	private readonly admissionProfile: DiagnosticAdmissionProfile;
 	private readonly records: DiagnosticRecordEnvelope[] = [];
 	private readonly listeners = new Set<(record: DiagnosticRecordEnvelope) => void>();
 	private readonly recordingListeners = new Set<(state: DiagnosticRecordingState) => void>();
@@ -133,10 +134,10 @@ export class DiagnosticRecorder {
 	private droppedRecords = 0;
 	private droppedSinceReport = 0;
 	private rejectedBrowserRecords = 0;
-	private isReportingDrops = false;
 	private lastRawWarningAt = 0;
-	private dropNoticeEmittedAt = 0;
+	private dropNoticeEmittedAt: number | null = null;
 	private dropNoticeFlushTimer: NodeJS.Timeout | null = null;
+	private closed = false;
 	private previousRecordingState: DiagnosticRecordingState;
 
 	constructor(options: DiagnosticRecorderOptions) {
@@ -145,19 +146,19 @@ export class DiagnosticRecorder {
 		this.memoryCapacity = options.memoryCapacity ?? DEFAULT_MEMORY_RECORDS;
 		this.maxRecordBytes = options.maxRecordBytes ?? DEFAULT_MAX_RECORD_BYTES;
 		this.pathAliases = options.pathAliases;
-		this.policy = new DiagnosticRecordingPolicy(options.admissionProfile);
-		this.includeSyntheticLogContent = options.admissionProfile === "agent-lab";
+		this.admissionProfile = options.admissionProfile ?? "flight";
+		this.policy = new DiagnosticRecordingPolicy(this.admissionProfile);
 		this.previousRecordingState = this.policy.getState();
 		this.policy.onChange((state) => this.handleRecordingStateChange(state));
 	}
 
 	record(candidate: DiagnosticRecordCandidate): DiagnosticRecordEnvelope | null {
-		return this.recordCandidate(candidate, true);
+		return this.recordCandidate(candidate, "standard");
 	}
 
 	private recordCandidate(
 		candidate: DiagnosticRecordCandidate,
-		persistToJournal: boolean,
+		mode: "standard" | "memory-only" | "drop-notice",
 	): DiagnosticRecordEnvelope | null {
 		if (!this.policy.shouldAdmit(candidate)) return null;
 		const timestamp = Date.now();
@@ -180,12 +181,18 @@ export class DiagnosticRecorder {
 			truncation: combineTruncation(name.truncation, context.truncation, payload.truncation),
 		};
 		this.enforceRecordSize(record);
-		this.retain(record);
-		if (persistToJournal) {
-			const journalAdmission = this.journal.enqueue(record);
-			this.droppedRecords += journalAdmission.dropped;
-			this.droppedSinceReport += journalAdmission.dropped;
-			if (journalAdmission.queued) this.maybeReportDrops();
+		const retained = this.retain(record);
+		const journalAdmission = mode === "memory-only" ? null : this.journal.enqueue(record);
+		const dropped = (retained ? 0 : 1) + (journalAdmission?.dropped ?? 0);
+		this.droppedRecords += dropped;
+		// A notice can itself lose a ring or journal slot. Count its cost in
+		// health, but never let that bookkeeping create another report.
+		if (mode !== "drop-notice" && !this.closed) {
+			this.droppedSinceReport += dropped;
+			// Give a full journal one window to drain. No later successful
+			// enqueue is required, and the notice itself never schedules a retry.
+			if (journalAdmission?.queued === false) this.scheduleDropNoticeFlush(DROP_NOTICE_COALESCE_INTERVAL_MS);
+			else if (journalAdmission) this.maybeReportDrops();
 		}
 		for (const listener of this.listeners) {
 			try {
@@ -219,13 +226,14 @@ export class DiagnosticRecorder {
 	}
 
 	recordLog(candidate: DiagnosticLogCandidate): DiagnosticRecordEnvelope | null {
-		const payload = this.includeSyntheticLogContent
-			? { tag: candidate.tag, message: candidate.message, data: candidate.data }
-			: {
-					tag: candidate.tag,
-					messageLength: candidate.message.length,
-					dataSummary: summarizeDiagnosticLogData(candidate.data),
-				};
+		const payload =
+			this.admissionProfile === "agent-lab"
+				? { tag: candidate.tag, message: candidate.message, data: candidate.data }
+				: {
+						tag: candidate.tag,
+						messageLength: candidate.message.length,
+						dataSummary: summarizeDiagnosticLogData(candidate.data),
+					};
 		return this.record({
 			source: "runtime",
 			kind: "log",
@@ -341,6 +349,7 @@ export class DiagnosticRecorder {
 	}
 
 	async close(): Promise<void> {
+		this.closed = true;
 		if (this.dropNoticeFlushTimer) {
 			clearTimeout(this.dropNoticeFlushTimer);
 			this.dropNoticeFlushTimer = null;
@@ -364,7 +373,7 @@ export class DiagnosticRecorder {
 				payload: { errorClass: getDiagnosticErrorClass(error) },
 				essential: true,
 			},
-			false,
+			"memory-only",
 		);
 		process.stderr.write(`[quarterdeck] diagnostic journal degraded: ${error.message.slice(0, 500)}\n`);
 	}
@@ -373,20 +382,22 @@ export class DiagnosticRecorder {
 		clientId: string,
 		candidate: BrowserDiagnosticCandidate,
 	): DiagnosticRecordEnvelope | null {
+		const metadata = classifyBrowserRecord(candidate, this.admissionProfile);
+		if (!metadata) return null;
 		const receivedAt = Date.now();
 		return this.record({
 			source: "browser",
-			kind: candidate.kind,
+			kind: metadata.kind,
 			level: candidate.level,
-			name: candidate.name,
-			context: { ...candidate.context, clientId },
+			name: metadata.name,
+			context: { ...metadata.context, clientId },
 			payload: {
 				clientSequence: candidate.clientSequence,
 				clientTimestamp: candidate.timestamp,
 				transportDelayMs: Math.max(0, receivedAt - candidate.timestamp),
-				data: candidate.payload,
+				data: metadata.payload,
 			},
-			essential: candidate.level === "warn" || candidate.level === "error",
+			essential: metadata.essential,
 		});
 	}
 
@@ -407,22 +418,18 @@ export class DiagnosticRecorder {
 		});
 	}
 
-	private retain(record: DiagnosticRecordEnvelope): void {
+	private retain(record: DiagnosticRecordEnvelope): boolean {
 		if (this.records.length < this.memoryCapacity) {
 			this.records.push(record);
-			return;
+			return true;
 		}
 		const lowPriorityIndex = this.records.findIndex((candidate) => !isHighPriority(candidate));
 		if (lowPriorityIndex >= 0) {
 			this.records.splice(lowPriorityIndex, 1);
 			this.records.push(record);
-			return;
+			return true;
 		}
-		if (!isHighPriority(record)) {
-			this.droppedRecords += 1;
-			this.droppedSinceReport += 1;
-			return;
-		}
+		if (!isHighPriority(record)) return false;
 		// The ring holds only high-priority evidence now. A recorder's own health
 		// notice (e.g. a coalesced `records_dropped` count) is synthetic
 		// bookkeeping, not investigation evidence: it may replace an older
@@ -434,18 +441,26 @@ export class DiagnosticRecorder {
 			if (staleNoticeIndex >= 0) {
 				this.records.splice(staleNoticeIndex, 1);
 				this.records.push(record);
-				return;
+				return true;
 			}
-			this.droppedRecords += 1;
-			this.droppedSinceReport += 1;
-			return;
+			return false;
 		}
 		this.records.splice(0, 1);
 		this.records.push(record);
+		return true;
+	}
+
+	private scheduleDropNoticeFlush(delayMs: number): void {
+		if (this.dropNoticeFlushTimer) return;
+		this.dropNoticeFlushTimer = setTimeout(() => {
+			this.dropNoticeFlushTimer = null;
+			this.maybeReportDrops();
+		}, delayMs);
+		this.dropNoticeFlushTimer.unref();
 	}
 
 	private maybeReportDrops(): void {
-		if (this.droppedSinceReport === 0 || this.isReportingDrops) return;
+		if (this.droppedSinceReport === 0) return;
 		const now = Date.now();
 		// Rate-limit emission rather than mutating a previously emitted notice:
 		// that notice may already be on disk (journal flush) or already
@@ -454,51 +469,28 @@ export class DiagnosticRecorder {
 		// within the coalescing window and emit at most one fresh notice per
 		// window, carrying the delta since the last notice plus the exact
 		// running total.
-		if (this.dropNoticeEmittedAt !== 0 && now - this.dropNoticeEmittedAt < DROP_NOTICE_COALESCE_INTERVAL_MS) {
+		if (this.dropNoticeEmittedAt !== null && now - this.dropNoticeEmittedAt < DROP_NOTICE_COALESCE_INTERVAL_MS) {
 			// Nothing else may ever call back in to flush this: schedule a
 			// trailing, unref'd flush so a burst's final tail is still reported
 			// once the window elapses, instead of sitting unreported in the
 			// timeline until some unrelated later record happens to piggyback it.
-			this.scheduleDropNoticeFlush();
+			this.scheduleDropNoticeFlush(DROP_NOTICE_COALESCE_INTERVAL_MS - (now - this.dropNoticeEmittedAt));
 			return;
 		}
-		this.emitDropNotice(now);
-	}
-
-	private scheduleDropNoticeFlush(): void {
-		if (this.dropNoticeFlushTimer) return;
-		const remainingMs = Math.max(0, DROP_NOTICE_COALESCE_INTERVAL_MS - (Date.now() - this.dropNoticeEmittedAt));
-		this.dropNoticeFlushTimer = setTimeout(() => {
-			this.dropNoticeFlushTimer = null;
-			if (this.droppedSinceReport > 0 && !this.isReportingDrops) {
-				this.emitDropNotice(Date.now());
-			}
-		}, remainingMs);
-		this.dropNoticeFlushTimer.unref();
-	}
-
-	private emitDropNotice(now: number): void {
 		const dropped = this.droppedSinceReport;
 		this.droppedSinceReport = 0;
 		this.dropNoticeEmittedAt = now;
-		this.isReportingDrops = true;
-		try {
-			this.record({
+		this.recordCandidate(
+			{
 				source: "runtime",
 				kind: "recorder_health",
 				level: "warn",
 				name: "diagnostics.records_dropped",
 				payload: { dropped, totalDropped: this.droppedRecords },
 				essential: true,
-			});
-		} finally {
-			this.isReportingDrops = false;
-		}
-		// The notice's own persistence/ring-retain attempt can itself add to
-		// `droppedSinceReport` (e.g. it loses the ring-retain race). Make sure
-		// that leftover still gets a trailing flush rather than waiting
-		// indefinitely for an unrelated later record.
-		if (this.droppedSinceReport > 0) this.scheduleDropNoticeFlush();
+			},
+			"drop-notice",
+		);
 	}
 
 	private handleRecordingStateChange(state: DiagnosticRecordingState): void {

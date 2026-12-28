@@ -122,8 +122,11 @@ describe("TerminalSessionManager project launch admission", () => {
 		expect(prepareAgentLaunchMock).not.toHaveBeenCalled();
 		expect(ptySessionSpawnMock).not.toHaveBeenCalled();
 		expect(manager.store.getSummary("task-1")?.startupRecoveryRequired).toBe(true);
+		expect(manager.hasPendingLaunchesForQuit()).toBe(true);
+		expect(manager.hasPendingOwnedProcessLaunches()).toBe(false);
 		finishRelocation.resolve();
 		await Promise.all([relocation, startsRejected]);
+		expect(manager.hasPendingLaunchesForQuit()).toBe(false);
 		expect(prepareAgentLaunchMock).not.toHaveBeenCalled();
 		expect(ptySessionSpawnMock).not.toHaveBeenCalled();
 		expect(manager.store.getSummary("task-1")?.startupRecoveryRequired).toBe(true);
@@ -285,7 +288,10 @@ describe("TerminalSessionManager project launch admission", () => {
 		expect(manager.beginStartupRecovery("task-1", "recovery-1")).toBe(true);
 		expect(manager.beginStartupRecovery("task-1", "different")).toBe(false);
 		expect(manager.hasPendingTaskSessionLaunch("task-1")).toBe(true);
+		expect(manager.hasPendingLaunchesForQuit()).toBe(true);
+		expect(manager.hasPendingOwnedProcessLaunches()).toBe(false);
 		manager.completeStartupRecovery("task-1", "recovery-1");
+		expect(manager.hasPendingLaunchesForQuit()).toBe(false);
 		expect(manager.hasPendingTaskSessionLaunch("task-1")).toBe(false);
 	});
 

@@ -1416,7 +1416,10 @@ export class WorkService {
 	async unlinkTask(input: z.infer<typeof wire.workUnlinkTaskRequestSchema>) {
 		return this.updateItem(input.itemId, ({ item }) => {
 			const links = item.taskLinks.filter(
-				(link) => link.projectId !== input.projectId || link.taskId !== input.taskId,
+				(link) =>
+					link.projectId !== input.projectId ||
+					link.taskId !== input.taskId ||
+					link.taskCreatedAt !== input.taskCreatedAt,
 			);
 			if (links.length === item.taskLinks.length) return;
 			item.taskLinks = links;

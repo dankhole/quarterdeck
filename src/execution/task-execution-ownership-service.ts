@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 
-import type { RuntimeTaskSessionStartResponse, TaskResourceOperationRunner } from "../core";
+import type { RuntimeTaskSessionStartResponse, RuntimeTaskSessionSummary, TaskResourceOperationRunner } from "../core";
 import { createTaggedLogger, normalizeDiagnosticErrorClass } from "../core";
 import type { RuntimeDiagnostics } from "../diagnostics";
+import { probeRuntimeProcess } from "../server/runtime-process-identity";
 import type { PreparedTaskSessionStart } from "../server/task-session-start-service";
 import { launchPreparedTaskSession } from "../server/task-session-start-service";
 import type { ProjectBoardCommandScope } from "../state";
@@ -14,7 +15,11 @@ import {
 	ProjectExecutionOwnershipStore,
 } from "../state";
 import { isProcessAlive, MISSING_SESSION_LAUNCH_PATH_WARNING, type TerminalSessionManager } from "../terminal";
-import type { NativeTaskSessionProfileEnvironment, StopTaskSessionResult } from "../terminal/session-manager-types";
+import type {
+	NativeTaskSessionProcessIdentity,
+	NativeTaskSessionProfileEnvironment,
+	StopTaskSessionResult,
+} from "../terminal/session-manager-types";
 import { pathExists } from "../workdir";
 import {
 	CLAUDE_AGENT_SDK_SCHEMA_FINGERPRINT,
@@ -51,6 +56,75 @@ const OWNER_STOP_TIMEOUT_MS = 3_000;
 
 function ownerProcessKind(provider: "codex" | "claude"): "stdio_app_server" | "stdio_agent_sdk" {
 	return provider === "codex" ? "stdio_app_server" : "stdio_agent_sdk";
+}
+
+function structuredOwnerFailure(
+	owner: TaskExecutionOwnership,
+	code: NonNullable<TaskExecutionOwnership["lastFailure"]>["code"],
+): NonNullable<TaskExecutionOwnership["lastFailure"]> {
+	// Once the receipt is terminal, this is the only recovery evidence for a send without a turn ID.
+	// A failed replacement or its exit cannot resolve that prior turn.
+	return owner.lastFailure?.code === "turn_outcome_unknown" ? owner.lastFailure : { code, at: Date.now() };
+}
+
+function nativeProfileFingerprint(provider: "codex" | "claude", env: NativeTaskSessionProfileEnvironment): string {
+	return provider === "codex"
+		? fingerprintCodexProfileRoot(resolveCodexProfileRoot(env))
+		: fingerprintClaudeProfileRoot(resolveClaudeProfileRoot(env));
+}
+
+function nativeTurnUnresolved(summary: RuntimeTaskSessionSummary, ownership: TaskExecutionOwnership): boolean {
+	return Boolean(
+		summary.state === "running" ||
+			summary.outstandingInteraction ||
+			summary.subagentInteractions?.length ||
+			ownership.activeTurn,
+	);
+}
+
+function nativeHandoffStopRejection(
+	manager: TerminalSessionManager,
+	ownership: TaskExecutionOwnership,
+	prepared: PreparedTaskSessionStart,
+	observed: RuntimeTaskSessionSummary,
+	launch: NativeTaskSessionProcessIdentity,
+): "native_owner_not_running" | "mid_turn_rejected" | "identity_mismatch" | "worktree_missing" | null {
+	const live = manager.getTaskSessionProcessIdentity(ownership.taskId, { forHandoff: true });
+	const summary = manager.store.getSummary(ownership.taskId);
+	if (
+		!live ||
+		!summary ||
+		live.sessionInstanceId !== launch.sessionInstanceId ||
+		live.pid !== launch.pid ||
+		summary.sessionInstanceId !== live.sessionInstanceId ||
+		summary.pid !== live.pid
+	) {
+		return "native_owner_not_running";
+	}
+	if (nativeTurnUnresolved(summary, ownership)) return "mid_turn_rejected";
+	if (
+		manager !== prepared.terminalManager ||
+		ownership.ownerProcess?.processKind !== "pty" ||
+		ownership.ownerProcess.pid !== live.pid ||
+		ownership.ownerSessionInstanceId !== live.sessionInstanceId ||
+		ownership.ownerProcess.launchOperationId !== live.launchOperationId ||
+		live.launchOperationId !== launch.launchOperationId ||
+		live.binary !== launch.binary ||
+		live.agentId !== ownership.provider ||
+		nativeProfileFingerprint(ownership.provider, live.profileEnvironment) !== ownership.providerProfileFingerprint ||
+		summary.agentId !== ownership.provider ||
+		summary.taskCreatedAt !== observed.taskCreatedAt ||
+		(summary.taskCreatedAt !== undefined && summary.taskCreatedAt !== prepared.request.taskCreatedAt) ||
+		(summary.launchOperationId ?? null) !== live.launchOperationId ||
+		summary.launchOperationId !== observed.launchOperationId ||
+		summary.resumeSessionId !== observed.resumeSessionId ||
+		summary.resumeSessionId !== ownership.providerSessionId ||
+		prepared.request.agentId !== ownership.provider ||
+		prepared.request.resumeSessionId !== ownership.providerSessionId
+	) {
+		return "identity_mismatch";
+	}
+	return summary.sessionLaunchPath?.trim() === prepared.request.cwd ? null : "worktree_missing";
 }
 
 export interface PrepareNativeResumeInput {
@@ -168,10 +242,7 @@ export class TaskExecutionOwnershipService {
 		const existing = await this.store.getOwnership(scope, taskId);
 		if (existing && existing.state !== "native_tui") return existing;
 		const provider = summary.agentId;
-		const profileFingerprint =
-			provider === "codex"
-				? fingerprintCodexProfileRoot(resolveCodexProfileRoot(processIdentity.profileEnvironment))
-				: fingerprintClaudeProfileRoot(resolveClaudeProfileRoot(processIdentity.profileEnvironment));
+		const profileFingerprint = nativeProfileFingerprint(provider, processIdentity.profileEnvironment);
 		const ownerInstanceChanged = Boolean(
 			existing &&
 				(existing.ownerSessionInstanceId !== processIdentity.sessionInstanceId ||
@@ -698,7 +769,7 @@ export class TaskExecutionOwnershipService {
 			const outcome = this.toStartFailureOutcome(error);
 			await this.store.updateOwnership(scope, taskId, (current) => ({
 				...current,
-				lastFailure: { code: this.toPersistedFailureCode(outcome), at: Date.now() },
+				lastFailure: structuredOwnerFailure(current, this.toPersistedFailureCode(outcome)),
 			}));
 			return { ok: false, summary: null, error: "Structured owner replacement failed." };
 		}
@@ -711,7 +782,14 @@ export class TaskExecutionOwnershipService {
 			taskId: string;
 			outcome: "recovered" | "turn_outcome_unknown" | "failed" | "not_required";
 		}> = [];
-		for (let ownership of await this.store.listOwnership(scope)) {
+		const owners = await this.store.prepareRecovery(scope, ({ taskId, ownerGeneration }, owner) => {
+			// A live registration or an inconclusive PID probe is not evidence of owner loss.
+			const registered = this.dependencies.structuredOwners.get(scope.projectId, taskId);
+			if (registered?.context.ownerGeneration === ownerGeneration) return false;
+			if (!owner || owner.ownerGeneration !== ownerGeneration || owner.state === "native_tui") return true;
+			return !owner.ownerProcess || probeRuntimeProcess(owner.ownerProcess.pid) === "dead";
+		});
+		for (let ownership of owners) {
 			const previousOwnerLaunchOperationId = ownership.ownerProcess?.launchOperationId ?? null;
 			if (ownership.state === "native_tui") {
 				results.push({ taskId: ownership.taskId, outcome: "not_required" });
@@ -726,16 +804,22 @@ export class TaskExecutionOwnershipService {
 				results.push({ taskId: ownership.taskId, outcome: "not_required" });
 				continue;
 			}
+			if (liveOwner || (ownership.ownerProcess && probeRuntimeProcess(ownership.ownerProcess.pid) !== "dead")) {
+				this.record("execution.recovery_owner_still_alive", scope, ownership.taskId, ownership);
+				results.push({ taskId: ownership.taskId, outcome: "failed" });
+				continue;
+			}
 			if (ownership.ownerProcess) {
-				if (isProcessAlive(ownership.ownerProcess.pid)) {
-					this.record("execution.recovery_owner_still_alive", scope, ownership.taskId, ownership);
+				const retired = await this.store.putOwnershipIfCurrent(scope, ownership, {
+					...ownership,
+					ownerProcess: null,
+					updatedAt: Date.now(),
+				});
+				if (!retired.applied || !retired.ownership) {
 					results.push({ taskId: ownership.taskId, outcome: "failed" });
 					continue;
 				}
-				ownership = await this.store.updateOwnership(scope, ownership.taskId, (current) => ({
-					...current,
-					ownerProcess: null,
-				}));
+				ownership = retired.ownership;
 			}
 			if (ownership.state === "handoff_to_native_pending") {
 				const pendingOperationId = ownership.pendingHandoff?.operationId ?? null;
@@ -832,6 +916,7 @@ export class TaskExecutionOwnershipService {
 
 			const pendingOperationId = ownership.pendingHandoff?.operationId ?? null;
 			const recoveryOperationId = pendingOperationId ?? previousOwnerLaunchOperationId ?? `recovery-${randomUUID()}`;
+			const previousActiveTurn = ownership.activeTurn;
 			let structured: ReturnType<StructuredOwnerRegistryContract["get"]> = null;
 			try {
 				const manager = await this.dependencies.getTerminalManager(scope);
@@ -857,7 +942,6 @@ export class TaskExecutionOwnershipService {
 					recoveryOperationId,
 				);
 				structured = replacement;
-				const previousActiveTurn = ownership.activeTurn;
 				const persistedFailure = ownership.lastFailure;
 				const persistedUnknownOutcome = persistedFailure?.code === "turn_outcome_unknown";
 				const unknownOutcomeAt = persistedUnknownOutcome ? persistedFailure.at : null;
@@ -919,7 +1003,6 @@ export class TaskExecutionOwnershipService {
 							ownership = await this.store.updateOwnership(scope, ownership.taskId, (latest) => ({
 								...latest,
 								ownerProcess: null,
-								activeTurn: null,
 							}));
 						}
 					}
@@ -931,7 +1014,10 @@ export class TaskExecutionOwnershipService {
 					failureOutcome,
 					(current) => ({
 						...current,
-						lastFailure: { code: this.toPersistedFailureCode(failureOutcome), at: Date.now() },
+						lastFailure: structuredOwnerFailure(
+							current,
+							previousActiveTurn ? "turn_outcome_unknown" : this.toPersistedFailureCode(failureOutcome),
+						),
 					}),
 				);
 				this.record("execution.recovery_failed", scope, ownership.taskId, ownership, error);
@@ -1025,7 +1111,7 @@ export class TaskExecutionOwnershipService {
 		let ownership = await this.store.getOwnership(scope, command.taskId);
 		const manager = await this.dependencies.getTerminalManager(scope);
 		const summary = manager.store.getSummary(command.taskId);
-		const nativeIdentity = manager.getTaskSessionProcessIdentity(command.taskId);
+		const nativeIdentity = manager.getTaskSessionProcessIdentity(command.taskId, { forHandoff: true });
 		let launchPath: string | null = null;
 		if (!ownership) {
 			if (summary?.agentId !== "codex" && summary?.agentId !== "claude") {
@@ -1080,12 +1166,10 @@ export class TaskExecutionOwnershipService {
 			return await this.recordAlreadyAppliedHandoff(scope, command, "structured", ownership);
 		}
 		if (ownership.state !== "native_tui") return this.failure("busy", ownership);
-		if (summary?.state === "running" || summary?.outstandingInteraction || ownership.activeTurn) {
-			return this.failure("mid_turn_rejected", ownership);
-		}
-		if (!nativeIdentity || nativeIdentity.sessionInstanceId !== ownership.ownerSessionInstanceId) {
+		if (!summary || !nativeIdentity || nativeIdentity.sessionInstanceId !== ownership.ownerSessionInstanceId) {
 			return this.failure("native_owner_not_running", ownership);
 		}
+		if (nativeTurnUnresolved(summary, ownership)) return this.failure("mid_turn_rejected", ownership);
 		if (!(await this.dependencies.assertDurableHistoryAvailable(scope, command.taskId))) {
 			return this.failure("history_unavailable", ownership);
 		}
@@ -1107,35 +1191,47 @@ export class TaskExecutionOwnershipService {
 		if (begun.value.replayed) {
 			return this.replayedHandoff(scope, command.taskId, begun.value.operation);
 		}
-		ownership = await this.store.updateOwnership(scope, command.taskId, (current) => ({
-			...current,
-			state: "handoff_to_structured_pending",
-			pendingHandoff: {
-				operationId: command.operationId,
-				targetOwner: "structured",
-				expectedOwnerGeneration: command.expectedOwnerGeneration,
-				phase: "stopping_owner",
-				startedAt: Date.now(),
-			},
-		}));
-		const stopped = await manager.stopTaskSessionAndWaitForExit(
-			command.taskId,
-			OWNER_STOP_TIMEOUT_MS,
-			nativeIdentity.sessionInstanceId,
-		);
-		if (!stopped.didExit) {
-			const outcome: ExecutionHandoffOutcome = stopped.outcome === "timed_out" ? "stop_timed_out" : "stop_failed";
+		ownership = await this.store.updateOwnership(scope, command.taskId, (current) => {
+			if (current.pendingHandoff?.operationId !== command.operationId) return current;
+			return { ...current, pendingHandoff: { ...current.pendingHandoff, phase: "stopping_owner" } };
+		});
+		// Native hooks can run during preparation and both journal commits. There must be no await
+		// between checking the exact idle PTY and admitting its targeted stop.
+		const currentManager = await this.dependencies.getTerminalManager(scope).catch(() => null);
+		const rejected =
+			ownership.state !== "handoff_to_structured_pending" ||
+			ownership.pendingHandoff?.operationId !== command.operationId ||
+			ownership.ownerGeneration !== command.expectedOwnerGeneration ||
+			currentManager !== manager
+				? "stale_owner_generation"
+				: nativeHandoffStopRejection(manager, ownership, prepared, summary, nativeIdentity);
+		const stopped = rejected
+			? null
+			: await manager.stopTaskSessionAndWaitForExit(
+					command.taskId,
+					OWNER_STOP_TIMEOUT_MS,
+					nativeIdentity.sessionInstanceId,
+				);
+		if (
+			!stopped?.didExit ||
+			stopped.requestedSessionInstanceId !== nativeIdentity.sessionInstanceId ||
+			manager.getTaskSessionProcessIdentity(command.taskId)
+		) {
+			const outcome = rejected ?? (stopped?.outcome === "timed_out" ? "stop_timed_out" : "stop_failed");
 			ownership = await this.updateOwnershipAndFinishKnownHandoff(
 				scope,
 				command.taskId,
 				command.operationId,
 				outcome,
-				(current) => ({
-					...current,
-					state: "native_tui",
-					pendingHandoff: null,
-					lastFailure: { code: "stop_failed", at: Date.now() },
-				}),
+				(current) => {
+					if (current.pendingHandoff?.operationId !== command.operationId) return current;
+					return {
+						...current,
+						state: "native_tui",
+						pendingHandoff: null,
+						lastFailure: rejected ? current.lastFailure : { code: "stop_failed", at: Date.now() },
+					};
+				},
 			);
 			return this.failure(outcome, ownership);
 		}
@@ -1664,13 +1760,13 @@ export class TaskExecutionOwnershipService {
 				ownerProcess: null,
 				activeTurn: preserveUnknownShutdownTurn ? ownership.activeTurn : null,
 				...(preserveUnknownShutdownTurn
-					? { lastFailure: { code: "turn_outcome_unknown" as const, at: Date.now() } }
+					? { lastFailure: structuredOwnerFailure(ownership, "turn_outcome_unknown") }
 					: ownership.state === "structured" && stopIntent !== "shutdown"
 						? {
-								lastFailure: {
-									code: turnOutcomeUnknown ? "turn_outcome_unknown" : "owner_crashed",
-									at: Date.now(),
-								},
+								lastFailure: structuredOwnerFailure(
+									ownership,
+									turnOutcomeUnknown ? "turn_outcome_unknown" : "owner_crashed",
+								),
 							}
 						: {}),
 			}));
@@ -1679,17 +1775,18 @@ export class TaskExecutionOwnershipService {
 			});
 			return;
 		}
-		await this.store.updateOwnership(scope, context.taskId, (ownership) => ({
+		const crashed = await this.store.updateOwnership(scope, context.taskId, (ownership) => ({
 			...ownership,
 			ownerProcess: null,
 			activeTurn: null,
-			lastFailure: { code: turnOutcomeUnknown ? "turn_outcome_unknown" : "owner_crashed", at: Date.now() },
+			lastFailure: structuredOwnerFailure(ownership, turnOutcomeUnknown ? "turn_outcome_unknown" : "owner_crashed"),
 		}));
+		const outcomeUnknown = crashed.lastFailure?.code === "turn_outcome_unknown";
 		(await this.dependencies.getTerminalManager(scope)).applyStructuredTransition(context.taskId, {
 			type: "structured.owner_crashed",
-			turnOutcomeUnknown,
-			warningMessage: turnOutcomeUnknown
-				? "The structured owner exited mid-turn. The outcome is unknown; Quarterdeck will not replay it automatically."
+			turnOutcomeUnknown: outcomeUnknown,
+			warningMessage: outcomeUnknown
+				? "The structured owner exited. The previous turn outcome is unknown; Quarterdeck will not replay it automatically."
 				: "The structured owner exited. Quarterdeck will resume the exact session without replaying a turn.",
 		});
 	}
@@ -1733,7 +1830,7 @@ export class TaskExecutionOwnershipService {
 			...current,
 			state: "structured",
 			pendingHandoff: null,
-			lastFailure: { code: "stop_failed", at: Date.now() },
+			lastFailure: structuredOwnerFailure(current, "stop_failed"),
 		}));
 	}
 

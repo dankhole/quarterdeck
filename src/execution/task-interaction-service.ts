@@ -268,14 +268,11 @@ export class TaskInteractionService {
 				}
 			}
 		} catch {
-			if (command.kind === "send_message") {
-				await this.store.finishInteraction(scope, command.operationId, {
-					outcome: "turn_outcome_unknown",
-					outcomeUnknown: true,
-				});
-				return { ok: false, outcome: "turn_outcome_unknown", replayed: false };
-			}
-			return await this.finish(scope, command.operationId, "failed");
+			return await this.finish(
+				scope,
+				command.operationId,
+				command.kind === "send_message" ? "turn_outcome_unknown" : "failed",
+			);
 		}
 	}
 
@@ -329,12 +326,16 @@ export class TaskInteractionService {
 		outcome: TaskInteractionOutcome,
 		providerTurnId?: string | null,
 	): Promise<TaskInteractionResult> {
-		await this.store.finishInteraction(scope, operationId, { outcome, providerTurnId });
-		return {
-			ok: outcome === "completed",
+		const receipt = await this.store.finishInteraction(scope, operationId, {
 			outcome,
+			providerTurnId,
+			outcomeUnknown: outcome === "turn_outcome_unknown",
+		});
+		return {
+			ok: receipt.status === "completed",
+			outcome: receipt.outcome ?? "turn_outcome_unknown",
 			replayed: false,
-			...(providerTurnId ? { turnId: providerTurnId } : {}),
+			...(receipt.providerTurnId ? { turnId: receipt.providerTurnId } : {}),
 		};
 	}
 }

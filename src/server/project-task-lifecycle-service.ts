@@ -26,6 +26,7 @@ import { sessionSummaryMatchesTask } from "../core/api/task-indicators";
 import { hasTaskSessionEvidence } from "../core/task-session-capabilities";
 import type { RuntimeDiagnostics } from "../diagnostics";
 import {
+	type ApplyProjectBoardMutationResult,
 	fingerprintTaskLifecycleCommand,
 	loadProjectState,
 	type PersistedTaskLifecycleOperation,
@@ -143,6 +144,28 @@ function toErrorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
 
+function isBoardRejection(error: unknown): boolean {
+	return (
+		error instanceof ProjectStateConflictError ||
+		error instanceof ProjectBoardCommandIdentityConflictError ||
+		error instanceof TaskImageUnavailableError
+	);
+}
+
+/** Missing evidence is not a failed transition. Preserve the pending operation for same-ID or startup recovery. */
+class LifecycleStateUnavailableError extends Error {}
+
+async function requireLifecycleState<T>(access: () => Promise<T> | T): Promise<T> {
+	try {
+		return await access();
+	} catch (error) {
+		if (error instanceof ProjectBoardCommandIdentityConflictError) throw error;
+		throw new LifecycleStateUnavailableError(`Could not confirm task lifecycle state: ${toErrorMessage(error)}`, {
+			cause: error,
+		});
+	}
+}
+
 function withSessionSummary(
 	state: RuntimeProjectStateResponse,
 	summary: RuntimeTaskSessionSummary,
@@ -165,6 +188,30 @@ function isTaskIdentityCurrent(
 	taskCreatedAt: number,
 ): card is RuntimeBoardCard {
 	return card?.id === taskId && card.createdAt === taskCreatedAt;
+}
+
+interface SessionObservation {
+	sessionInstanceId: string | null;
+	startedAt: number | null;
+}
+
+function observeSession(summary: RuntimeTaskSessionSummary | null): SessionObservation {
+	return { sessionInstanceId: summary?.sessionInstanceId ?? null, startedAt: summary?.startedAt ?? null };
+}
+
+function matchesOperationSession(
+	operation: PersistedTaskLifecycleOperation,
+	summary: RuntimeTaskSessionSummary | null,
+	expected?: SessionObservation,
+): boolean {
+	const task = { id: operation.taskId, createdAt: operation.taskCreatedAt };
+	if (summary && !sessionSummaryMatchesTask(task, summary)) return false;
+	const current = observeSession(summary);
+	if (current.startedAt !== null && current.startedAt > operation.requestedAt) return false;
+	return (
+		!expected ||
+		(current.sessionInstanceId === expected.sessionInstanceId && current.startedAt === expected.startedAt)
+	);
 }
 
 function isSuccessfulLaunch(
@@ -281,10 +328,6 @@ export class ProjectTaskLifecycleService {
 		});
 		for (const operation of active) {
 			try {
-				await this.operationStore.update(scope, operation.operationId, (current) => ({
-					...current,
-					attempt: current.attempt + 1,
-				}));
 				await this.execute(scope, operation.command);
 			} catch (error) {
 				log.warn("task lifecycle recovery failed", {
@@ -358,11 +401,8 @@ export class ProjectTaskLifecycleService {
 					return await this.executeDelete(scope, command, begun.operation);
 			}
 		} catch (error) {
-			if (
-				error instanceof ProjectStateConflictError ||
-				error instanceof ProjectBoardCommandIdentityConflictError ||
-				error instanceof TaskImageUnavailableError
-			) {
+			if (error instanceof LifecycleStateUnavailableError) throw error;
+			if (isBoardRejection(error)) {
 				const outcomeCode =
 					error instanceof ProjectStateConflictError
 						? "revision_conflict"
@@ -411,18 +451,19 @@ export class ProjectTaskLifecycleService {
 		command: Extract<RuntimeTaskLifecycleCommand, { kind: "create_and_start" }>,
 		operation: PersistedTaskLifecycleOperation,
 	): Promise<RuntimeTaskLifecycleResult> {
-		operation = await this.setPhase(scope, operation, "board_transition");
-		const createResult = await this.executeBoardWithSemanticRebase(scope, operation, "create", {
+		const createResult = await this.beginBoardTransition(scope, operation, "create", {
 			commandId: getStepCommandId(command.operationId, "create"),
 			expectedRevision: command.expectedRevision,
 			command: { ...command.task, kind: "create_task", columnId: "review" },
 		});
-		if (!createResult.acceptedChange) {
+		if (!createResult?.acceptedChange) {
 			return await this.finish(scope, operation, {
 				status: "failed",
 				outcomeCode: "invalid_transition",
-				error: `Task "${command.task.taskId}" already exists.`,
-				state: createResult.state,
+				error: createResult
+					? `Task "${command.task.taskId}" already exists.`
+					: "Task creation could not be confirmed.",
+				state: createResult?.state,
 			});
 		}
 		return await this.executeFreshStart(scope, operation, {
@@ -473,12 +514,17 @@ export class ProjectTaskLifecycleService {
 				updatedAt: options.updatedAt,
 			},
 		} satisfies Parameters<ProjectBoardCommandService["executeLifecycleStep"]>[1];
-		const replay =
-			operation.attempt > 1
-				? await this.dependencies.boardCommands.replayLifecycleStep(scope, move, operation, "move")
-				: null;
+		const replay = operation.attempt > 1 ? await this.replayBoard(scope, move, operation, "move") : null;
 		if (!replay) {
-			const live = await this.dependencies.getTaskSessionSummary?.(scope, taskId);
+			if (operation.phase !== "requested") {
+				return await this.finish(scope, operation, {
+					status: "superseded",
+					outcomeCode: "superseded",
+					error: "The previous Start move could not be confirmed. No new session was launched.",
+					state: precondition.state,
+				});
+			}
+			const live = await requireLifecycleState(() => this.dependencies.getTaskSessionSummary?.(scope, taskId));
 			const hasChat = [live, precondition.state.sessions[taskId]].some(
 				(summary) =>
 					summary && sessionSummaryMatchesTask(precondition.card, summary) && hasTaskSessionEvidence(summary),
@@ -492,7 +538,7 @@ export class ProjectTaskLifecycleService {
 				});
 			}
 		}
-		operation = await this.setPhase(scope, operation, "board_transition");
+		if (operation.phase === "requested") operation = await this.setPhase(scope, operation, "board_transition");
 		const moveResult =
 			replay ??
 			(options.requireExactRevision
@@ -521,15 +567,7 @@ export class ProjectTaskLifecycleService {
 			return await this.completeWithSummary(scope, operation, moveResult.state, existing, "already_applied");
 		}
 		if (moveResult.replayed) {
-			const compensated = await this.compensateMove(
-				scope,
-				operation,
-				taskId,
-				taskCreatedAt,
-				"in_progress",
-				"review",
-				operation.requestedAt,
-			);
+			const compensated = await this.compensateMove(scope, operation, { from: "in_progress", to: "review" });
 			return await this.finish(scope, operation, {
 				status: "failed",
 				outcomeCode: compensated.ok ? "superseded" : "compensation_failed",
@@ -557,8 +595,7 @@ export class ProjectTaskLifecycleService {
 		if (!precondition.ok) {
 			return await this.finish(scope, operation, precondition.failure);
 		}
-		operation = await this.setPhase(scope, operation, "board_transition");
-		const moveResult = await this.executeBoard(scope, operation, "move", {
+		const moveResult = await this.beginBoardTransition(scope, operation, "move", {
 			commandId: getStepCommandId(command.operationId, "move"),
 			expectedRevision: command.expectedRevision,
 			command: {
@@ -570,18 +607,22 @@ export class ProjectTaskLifecycleService {
 				updatedAt: operation.requestedAt,
 			},
 		});
-		if (!moveResult.acceptedChange) {
+		if (!moveResult?.acceptedChange) {
 			return await this.finish(scope, operation, {
 				status: "failed",
 				outcomeCode: "invalid_transition",
-				error: "Task is no longer in the expected source column.",
-				state: moveResult.state,
+				error: moveResult
+					? "Task is no longer in the expected source column."
+					: "The Trash move could not be confirmed.",
+				state: moveResult?.state ?? precondition.state,
 			});
 		}
+		operation = await this.recordBoardAccepted(scope, operation, moveResult.state.revision);
+		operation = await this.setPhase(scope, operation, "stopping_session");
 		const trashed = await this.validateTask(scope, command.taskId, command.taskCreatedAt, "trash");
 		if (!trashed.ok) {
 			const rollback = moveResult.replayed
-				? await this.dependencies.boardCommands.replayLifecycleStep(
+				? await this.replayBoard(
 						scope,
 						{
 							commandId: getStepCommandId(operation.operationId, "compensate"),
@@ -608,19 +649,29 @@ export class ProjectTaskLifecycleService {
 				state: rollback?.state ?? trashed.failure.state,
 			});
 		}
-		operation = await this.recordBoardAccepted(scope, operation, moveResult.state.revision);
-		operation = await this.setPhase(scope, operation, "stopping_session");
-		const stopped = await this.stopTaskAndWorkspaceTerminals(scope, command.taskId, command.operationId);
+		const summary = await this.getCurrentSessionSummary(scope, command.taskId, trashed.state);
+		if (summary && !matchesOperationSession(operation, summary)) {
+			// A newer launch for this very card must remain visible. A different
+			// generation authorizes neither a stop nor a board mutation.
+			const rollback =
+				summary.pid !== null && sessionSummaryMatchesTask(trashed.card, summary)
+					? await this.compensateMove(scope, operation, { from: "trash", to: command.sourceColumnId })
+					: null;
+			return await this.finish(scope, operation, {
+				status: "superseded",
+				outcomeCode: rollback && !rollback.ok ? "compensation_failed" : "stale_task",
+				error: "The current session no longer matches this Trash operation.",
+				state: rollback?.state ?? trashed.state,
+			});
+		}
+		const stopped = await this.stopTaskAndWorkspaceTerminals(
+			scope,
+			command.taskId,
+			command.operationId,
+			summary?.sessionInstanceId ?? null,
+		);
 		if (!this.didStop(stopped)) {
-			const compensated = await this.compensateMove(
-				scope,
-				operation,
-				command.taskId,
-				command.taskCreatedAt,
-				"trash",
-				command.sourceColumnId,
-				operation.requestedAt,
-			);
+			const compensated = await this.compensateMove(scope, operation, { from: "trash", to: command.sourceColumnId });
 			return await this.finish(scope, operation, {
 				status: "failed",
 				outcomeCode: stopped.outcome === "timed_out" ? "stop_timed_out" : "stop_failed",
@@ -646,8 +697,7 @@ export class ProjectTaskLifecycleService {
 		if (!precondition.ok) {
 			return await this.finish(scope, operation, precondition.failure);
 		}
-		operation = await this.setPhase(scope, operation, "board_transition");
-		const moveResult = await this.executeBoardWithSemanticRebase(scope, operation, "move", {
+		const moveResult = await this.beginBoardTransition(scope, operation, "move", {
 			commandId: getStepCommandId(command.operationId, "move"),
 			expectedRevision: command.expectedRevision,
 			command: {
@@ -659,12 +709,12 @@ export class ProjectTaskLifecycleService {
 				updatedAt: operation.requestedAt,
 			},
 		});
-		if (!moveResult.acceptedChange) {
+		if (!moveResult?.acceptedChange) {
 			return await this.finish(scope, operation, {
 				status: "failed",
 				outcomeCode: "invalid_transition",
-				error: "Task is no longer in Trash.",
-				state: moveResult.state,
+				error: "Could not confirm the move from Trash.",
+				state: moveResult?.state ?? precondition.state,
 			});
 		}
 		operation = await this.recordBoardAccepted(scope, operation, moveResult.state.revision);
@@ -685,10 +735,7 @@ export class ProjectTaskLifecycleService {
 		if (
 			!isTaskIdentityCurrent(card, command.taskId, command.taskCreatedAt) ||
 			getTaskColumnId(currentState.board, card.id) !== "review" ||
-			(currentSummary &&
-				sessionSummaryMatchesTask(card, currentSummary) &&
-				currentSummary.startedAt != null &&
-				currentSummary.startedAt > operation.requestedAt)
+			!matchesOperationSession(operation, currentSummary)
 		) {
 			return await this.finish(scope, operation, {
 				status: "superseded",
@@ -697,24 +744,36 @@ export class ProjectTaskLifecycleService {
 				state: currentState,
 			});
 		}
+		if (operation.phase === "starting_session") {
+			return await this.finish(scope, operation, {
+				status: "completed_with_warning",
+				outcomeCode: "completed_with_warning",
+				warning:
+					"Task restored to Review, but the previous chat launch could not be confirmed. Check it before resuming.",
+				state: currentState,
+			});
+		}
 
+		const observed = observeSession(currentSummary);
 		operation = await this.setPhase(scope, operation, "stopping_session");
-		const stopped = await this.stopTaskAndWorkspaceTerminals(scope, command.taskId, command.operationId);
+		const stopped = await this.stopTaskAndWorkspaceTerminals(
+			scope,
+			command.taskId,
+			command.operationId,
+			observed.sessionInstanceId,
+		);
 		if (!this.didStop(stopped)) {
-			const compensated = await this.compensateMove(
-				scope,
-				operation,
-				command.taskId,
-				command.taskCreatedAt,
-				"review",
-				"trash",
-				operation.requestedAt,
-			);
+			const replaced =
+				stopped.summary?.taskId === command.taskId &&
+				!matchesOperationSession(operation, stopped.summary, observed);
+			const compensated = replaced
+				? null
+				: await this.compensateMove(scope, operation, { from: "review", to: "trash", observed });
 			return await this.finish(scope, operation, {
 				status: "failed",
 				outcomeCode: stopped.outcome === "timed_out" ? "stop_timed_out" : "stop_failed",
 				error: stopped.error,
-				state: compensated.state,
+				state: compensated?.state,
 			});
 		}
 
@@ -769,6 +828,7 @@ export class ProjectTaskLifecycleService {
 						});
 						const updated = findCardInBoard(saved.state.board, current.id);
 						if (
+							!saved.acceptedChange ||
 							!isTaskIdentityCurrent(updated, current.id, current.createdAt) ||
 							getTaskColumnId(saved.state.board, current.id) !== "review" ||
 							!areFileSystemPathsEqual(updated.workingDirectory ?? "", ensured.path)
@@ -785,17 +845,10 @@ export class ProjectTaskLifecycleService {
 					return [ensured.warning, originWarning].filter(Boolean).join(" ") || undefined;
 				});
 			} catch (error) {
+				if (error instanceof LifecycleStateUnavailableError) throw error;
 				const committed = await this.operationStore.get(scope, operation.operationId);
 				if (committed && committed.status !== "pending") return await this.resultFromOperation(scope, committed);
-				const compensated = await this.compensateMove(
-					scope,
-					operation,
-					command.taskId,
-					command.taskCreatedAt,
-					"review",
-					"trash",
-					operation.requestedAt,
-				);
+				const compensated = await this.compensateMove(scope, operation, { from: "review", to: "trash", observed });
 				return await this.finish(scope, operation, {
 					status: "failed",
 					outcomeCode: compensated.ok ? "worktree_failed" : "compensation_failed",
@@ -867,6 +920,7 @@ export class ProjectTaskLifecycleService {
 				workspaceWarning,
 			);
 		} catch (error) {
+			if (error instanceof LifecycleStateUnavailableError) throw error;
 			const matching = await this.getMatchingLaunchSummary(scope, card.id, operation.operationId, card.createdAt);
 			if (matching) {
 				return await this.completeRestoredChat(
@@ -945,6 +999,14 @@ export class ProjectTaskLifecycleService {
 		);
 		if (matching)
 			return await this.completeWithSummary(scope, operation, precondition.state, matching, "already_applied");
+		if (operation.phase === "starting_session") {
+			return await this.finish(scope, operation, {
+				status: "superseded",
+				outcomeCode: "superseded",
+				error: "The previous restart could not be confirmed. No new session was launched.",
+				state: precondition.state,
+			});
+		}
 		const summary = await this.getCurrentSessionSummary(scope, command.taskId, precondition.state);
 		if (
 			!(summary && sessionSummaryMatchesTask(precondition.card, summary) && hasTaskSessionEvidence(summary)) &&
@@ -1043,40 +1105,23 @@ export class ProjectTaskLifecycleService {
 				stepDurationsMs[step] = Date.now() - stepStartedAt;
 			}
 		};
-		// The phase write happens before the durable delete command. If the runtime
-		// exits after that command commits but before the journal is finalized, the
-		// card is intentionally gone and cannot satisfy the normal identity check.
-		// Replaying the stable board receipt is the only authoritative proof that
-		// this operation performed the deletion; a first-seen no-op remains stale.
+		const deletion = {
+			commandId: getStepCommandId(command.operationId, "delete"),
+			expectedRevision: command.expectedRevision,
+			command: { kind: "delete_tasks" as const, taskIds: [command.taskId] },
+		};
+		// The purge has no receipt of its own. Never repeat destructive cleanup
+		// after an interrupted handoff to the board step.
+		if (operation.phase === "purging_workspace") {
+			return await this.finish(scope, operation, {
+				status: "failed",
+				outcomeCode: "worktree_failed",
+				error: "Workspace cleanup could not be confirmed. Check the task before permanently deleting it again.",
+			});
+		}
 		if (operation.phase === "deleting_card") {
-			const state = await this.loadState(scope);
-			if (!findCardInBoard(state.board, command.taskId)) {
-				const replayedDelete = await this.dependencies.boardCommands.replayLifecycleStep(
-					scope,
-					{
-						commandId: getStepCommandId(command.operationId, "delete"),
-						expectedRevision: command.expectedRevision,
-						command: { kind: "delete_tasks", taskIds: [command.taskId] },
-					},
-					operation,
-					"delete",
-				);
-				if (replayedDelete?.acceptedChange && !findCardInBoard(replayedDelete.state.board, command.taskId)) {
-					operation = await this.recordBoardAccepted(scope, operation, replayedDelete.state.revision);
-					await this.dependencies.onTaskDeleted?.(scope, command.taskId, command.taskCreatedAt);
-					return await this.finish(scope, operation, {
-						status: "completed",
-						outcomeCode: "already_applied",
-						state: replayedDelete.state,
-					});
-				}
-				return await this.finish(scope, operation, {
-					status: "superseded",
-					outcomeCode: "stale_task",
-					error: "Task identity no longer matches this delete operation.",
-					state: replayedDelete?.state ?? state,
-				});
-			}
+			const replay = await this.replayBoard(scope, deletion, operation, "delete");
+			return await this.finishDelete(scope, operation, replay);
 		}
 		const precondition = await this.validateTask(scope, command.taskId, command.taskCreatedAt, "trash");
 		if (!precondition.ok) {
@@ -1090,14 +1135,22 @@ export class ProjectTaskLifecycleService {
 				state: precondition.state,
 			});
 		}
+		const summary = await this.getCurrentSessionSummary(scope, command.taskId, precondition.state);
+		const observed = observeSession(summary);
+		if (
+			!matchesOperationSession(operation, summary) ||
+			(command.sessionInstanceId !== undefined && command.sessionInstanceId !== observed.sessionInstanceId)
+		) {
+			return await this.finish(scope, operation, {
+				status: "superseded",
+				outcomeCode: "stale_task",
+				error: "The current session no longer matches this delete operation.",
+				state: precondition.state,
+			});
+		}
 		operation = await this.setPhase(scope, operation, "stopping_session");
 		const stopped = await timed("stopMs", () =>
-			this.stopTaskAndWorkspaceTerminals(
-				scope,
-				command.taskId,
-				command.operationId,
-				command.sessionInstanceId ?? undefined,
-			),
+			this.stopTaskAndWorkspaceTerminals(scope, command.taskId, command.operationId, observed.sessionInstanceId),
 		);
 		if (!this.didStop(stopped)) {
 			return await this.finish(scope, operation, {
@@ -1106,33 +1159,63 @@ export class ProjectTaskLifecycleService {
 				error: stopped.error,
 			});
 		}
-		operation = await this.setPhase(scope, operation, "purging_workspace");
-		if (precondition.card.useWorktree !== false) {
-			const purged = await timed("purgeMs", () =>
-				(this.dependencies.purgeTaskWorkspace ?? purgeTaskWorkspaceForDelete)({
-					existingPath: precondition.card.workingDirectory ?? undefined,
-					folderOnly: precondition.state.git.folderOnly,
-					repoPath: scope.projectPath,
-					taskId: command.taskId,
-					operationId: command.operationId,
-				}),
-			);
-			if (!purged.ok) {
+		// Stop and cleanup take separate reservations. Recheck under the latter
+		// and retain it until the exact card has been removed.
+		const deleted = await this.runStoppedWorktreeOperation(scope, command.taskId, async () => {
+			const current = await this.validateTask(scope, command.taskId, command.taskCreatedAt, "trash");
+			if (!current.ok) return await this.finish(scope, operation, current.failure);
+			const latest = await this.getCurrentSessionSummary(scope, command.taskId, current.state);
+			if (current.card.pinned || latest?.pid != null || !matchesOperationSession(operation, latest, observed)) {
 				return await this.finish(scope, operation, {
-					status: "failed",
-					outcomeCode: "worktree_failed",
-					error: purged.error ?? "Could not permanently remove the task workspace.",
+					status: "superseded",
+					outcomeCode: "stale_task",
+					error: "Task or session changed before permanent deletion.",
+					state: current.state,
 				});
 			}
+			operation = await this.setPhase(scope, operation, "purging_workspace");
+			if (current.card.useWorktree !== false) {
+				const purged = await timed("purgeMs", () =>
+					(this.dependencies.purgeTaskWorkspace ?? purgeTaskWorkspaceForDelete)({
+						existingPath: current.card.workingDirectory ?? undefined,
+						folderOnly: current.state.git.folderOnly,
+						repoPath: scope.projectPath,
+						taskId: command.taskId,
+						operationId: command.operationId,
+					}),
+				);
+				if (!purged.ok) {
+					return await this.finish(scope, operation, {
+						status: "failed",
+						outcomeCode: "worktree_failed",
+						error: purged.error ?? "Could not permanently remove the task workspace.",
+					});
+				}
+			}
+			operation = await this.setPhase(scope, operation, "deleting_card");
+			return await timed("boardMs", () => this.executeBoardWithSemanticRebase(scope, operation, "delete", deletion));
+		});
+		// onTaskDeleted obtains its own task reservation.
+		if ("operation" in deleted) return deleted;
+		return await this.finishDelete(scope, operation, deleted);
+	}
+
+	private async finishDelete(
+		scope: ProjectBoardCommandScope,
+		operation: PersistedTaskLifecycleOperation,
+		deleted: ApplyProjectBoardMutationResult | null,
+	): Promise<RuntimeTaskLifecycleResult> {
+		if (
+			!deleted ||
+			(deleted.replayed && (!deleted.acceptedChange || findCardInBoard(deleted.state.board, operation.taskId)))
+		) {
+			return await this.finish(scope, operation, {
+				status: "superseded",
+				outcomeCode: "stale_task",
+				error: "Task deletion could not be confirmed.",
+				state: deleted?.state,
+			});
 		}
-		operation = await this.setPhase(scope, operation, "deleting_card");
-		const deleted = await timed("boardMs", () =>
-			this.executeBoardWithSemanticRebase(scope, operation, "delete", {
-				commandId: getStepCommandId(command.operationId, "delete"),
-				expectedRevision: command.expectedRevision,
-				command: { kind: "delete_tasks", taskIds: [command.taskId] },
-			}),
-		);
 		if (!deleted.acceptedChange) {
 			return await this.finish(scope, operation, {
 				status: "failed",
@@ -1142,7 +1225,11 @@ export class ProjectTaskLifecycleService {
 			});
 		}
 		operation = await this.recordBoardAccepted(scope, operation, deleted.state.revision);
-		await this.dependencies.onTaskDeleted?.(scope, command.taskId, command.taskCreatedAt);
+		// Only idempotent finalization remains. A transient failure here must
+		// leave deleting_card pending so recovery can verify the receipt again.
+		await requireLifecycleState(() =>
+			this.dependencies.onTaskDeleted?.(scope, operation.taskId, operation.taskCreatedAt),
+		);
 		return await this.finish(scope, operation, {
 			status: "completed",
 			outcomeCode: deleted.replayed ? "already_applied" : "completed",
@@ -1203,6 +1290,7 @@ export class ProjectTaskLifecycleService {
 				warning,
 			);
 		} catch (error) {
+			if (error instanceof LifecycleStateUnavailableError) throw error;
 			const matching = await this.getMatchingLaunchSummary(scope, card.id, operation.operationId, card.createdAt);
 			if (isSuccessfulLaunch(matching, operation.operationId)) {
 				return await this.completeWithSummary(
@@ -1214,7 +1302,7 @@ export class ProjectTaskLifecycleService {
 					warning,
 				);
 			}
-			return await this.handleLaunchFailure(scope, operation, card, options.compensateTo, toErrorMessage(error));
+			return await this.handleLaunchFailure(scope, operation, options.compensateTo, toErrorMessage(error));
 		}
 	}
 
@@ -1267,20 +1355,11 @@ export class ProjectTaskLifecycleService {
 	private async handleLaunchFailure(
 		scope: ProjectBoardCommandScope,
 		operation: PersistedTaskLifecycleOperation,
-		card: RuntimeBoardCard,
 		compensateTo: "review" | null,
 		error: string,
 	): Promise<RuntimeTaskLifecycleResult> {
 		const compensated = compensateTo
-			? await this.compensateMove(
-					scope,
-					operation,
-					card.id,
-					card.createdAt,
-					"in_progress",
-					compensateTo,
-					operation.requestedAt,
-				)
+			? await this.compensateMove(scope, operation, { from: "in_progress", to: compensateTo })
 			: null;
 		return await this.finish(scope, operation, {
 			status: "failed",
@@ -1293,12 +1372,13 @@ export class ProjectTaskLifecycleService {
 	private async compensateMove(
 		scope: ProjectBoardCommandScope,
 		operation: PersistedTaskLifecycleOperation,
-		taskId: string,
-		taskCreatedAt: number,
-		sourceColumnId: "in_progress" | "review" | "trash",
-		targetColumnId: "in_progress" | "review" | "trash",
-		updatedAt: number,
+		move:
+			| { from: "in_progress"; to: "review" }
+			| { from: "trash"; to: "in_progress" | "review" }
+			| { from: "review"; to: "trash"; observed: SessionObservation },
 	): Promise<{ ok: boolean; state: RuntimeProjectStateResponse }> {
+		const { taskId, taskCreatedAt, requestedAt: updatedAt } = operation;
+		const { from: sourceColumnId, to: targetColumnId } = move;
 		operation = await this.setPhase(scope, operation, "compensating");
 		const state = await this.loadState(scope);
 		const card = findCardInBoard(state.board, taskId);
@@ -1310,12 +1390,7 @@ export class ProjectTaskLifecycleService {
 			command: { kind: "move_task", taskId, sourceColumnId, targetColumnId, targetIndex: 0, updatedAt },
 		} satisfies Parameters<ProjectBoardCommandService["executeLifecycleStep"]>[1];
 		if (isTaskIdentityCurrent(card, taskId, taskCreatedAt) && column === targetColumnId && !matchingLaunch) {
-			const replay = await this.dependencies.boardCommands.replayLifecycleStep(
-				scope,
-				input,
-				operation,
-				"compensate",
-			);
+			const replay = await this.replayBoard(scope, input, operation, "compensate");
 			return { ok: replay?.acceptedChange === true, state: replay?.state ?? state };
 		}
 		if (
@@ -1330,7 +1405,16 @@ export class ProjectTaskLifecycleService {
 			return { ok: false, state };
 		}
 		try {
-			const result = await this.executeBoard(scope, operation, "compensate", input);
+			const result =
+				move.to === "trash"
+					? await this.runStoppedWorktreeOperation(scope, taskId, async () => {
+							const current = await this.loadState(scope);
+							const latest = await this.getCurrentSessionSummary(scope, taskId, current);
+							if (latest?.pid != null || !matchesOperationSession(operation, latest, move.observed)) return null;
+							return await this.executeBoard(scope, operation, "compensate", input);
+						})
+					: await this.executeBoard(scope, operation, "compensate", input);
+			if (!result) return { ok: false, state: await this.loadState(scope) };
 			log.warn(
 				"task lifecycle transition compensated",
 				this.logFields(operation, {
@@ -1340,6 +1424,7 @@ export class ProjectTaskLifecycleService {
 			);
 			return { ok: result.acceptedChange, state: result.state };
 		} catch (error) {
+			if (error instanceof LifecycleStateUnavailableError) throw error;
 			log.error(
 				"task lifecycle compensation failed",
 				this.logFields(operation, { outcome: "compensation_failed", error: toErrorMessage(error) }),
@@ -1428,6 +1513,20 @@ export class ProjectTaskLifecycleService {
 		return { ok: true, state, card };
 	}
 
+	/** Once a transition was attempted, a missing (possibly evicted) receipt is not authority to run it again. */
+	private async beginBoardTransition(
+		scope: ProjectBoardCommandScope,
+		operation: PersistedTaskLifecycleOperation,
+		step: "create" | "move",
+		input: Parameters<BoardCommandService["executeLifecycleStep"]>[1],
+	): Promise<ApplyProjectBoardMutationResult | null> {
+		if (operation.phase !== "requested") return await this.replayBoard(scope, input, operation, step);
+		const transitioning = await this.setPhase(scope, operation, "board_transition");
+		return operation.kind === "trash"
+			? await this.executeBoard(scope, transitioning, step, input)
+			: await this.executeBoardWithSemanticRebase(scope, transitioning, step, input);
+	}
+
 	private async executeBoardWithSemanticRebase(
 		scope: ProjectBoardCommandScope,
 		operation: PersistedTaskLifecycleOperation,
@@ -1489,7 +1588,20 @@ export class ProjectTaskLifecycleService {
 		step: LifecycleBoardStep,
 		input: Parameters<ProjectBoardCommandService["executeLifecycleStep"]>[1],
 	) {
-		return await this.dependencies.boardCommands.executeLifecycleStep(scope, input, operation, step);
+		try {
+			return await this.dependencies.boardCommands.executeLifecycleStep(scope, input, operation, step);
+		} catch (error) {
+			if (isBoardRejection(error)) throw error;
+			// Journal rename commits the step before the destination files are installed.
+			// Look up this exact receipt under recovery, never resubmit the mutation.
+			const replay = await this.replayBoard(scope, input, operation, step);
+			if (!replay) throw error;
+			return replay;
+		}
+	}
+
+	private async replayBoard(...args: Parameters<BoardCommandService["replayLifecycleStep"]>) {
+		return await requireLifecycleState(() => this.dependencies.boardCommands.replayLifecycleStep(...args));
 	}
 
 	private async stopOne(
@@ -1526,7 +1638,7 @@ export class ProjectTaskLifecycleService {
 		scope: ProjectBoardCommandScope,
 		taskId: string,
 		operationId: string,
-		sessionInstanceId?: string,
+		sessionInstanceId: string | null,
 	): Promise<StopTaskSessionResult> {
 		const taskStop = await this.stopOne(scope, taskId, sessionInstanceId);
 		if (!this.didStop(taskStop)) {
@@ -1573,7 +1685,7 @@ export class ProjectTaskLifecycleService {
 		const task = { id: taskId, createdAt: taskCreatedAt };
 		const matches = (summary: RuntimeTaskSessionSummary | null | undefined): summary is RuntimeTaskSessionSummary =>
 			isSuccessfulLaunch(summary, operationId) && sessionSummaryMatchesTask(task, summary);
-		const live = await this.dependencies.getTaskSessionSummary?.(scope, taskId);
+		const live = await requireLifecycleState(() => this.dependencies.getTaskSessionSummary?.(scope, taskId));
 		if (matches(live)) return live;
 		const persisted = (await this.loadState(scope)).sessions[taskId];
 		return matches(persisted) ? persisted : null;
@@ -1584,7 +1696,9 @@ export class ProjectTaskLifecycleService {
 		operation: PersistedTaskLifecycleOperation,
 		phase: PersistedTaskLifecycleOperation["phase"],
 	): Promise<PersistedTaskLifecycleOperation> {
-		return await this.operationStore.update(scope, operation.operationId, (current) => ({ ...current, phase }));
+		return await requireLifecycleState(() =>
+			this.operationStore.update(scope, operation.operationId, (current) => ({ ...current, phase })),
+		);
 	}
 
 	private async recordBoardAccepted(
@@ -1592,10 +1706,12 @@ export class ProjectTaskLifecycleService {
 		operation: PersistedTaskLifecycleOperation,
 		revision: number,
 	): Promise<PersistedTaskLifecycleOperation> {
-		return await this.operationStore.update(scope, operation.operationId, (current) => ({
-			...current,
-			acceptedBoardRevision: revision,
-		}));
+		return await requireLifecycleState(() =>
+			this.operationStore.update(scope, operation.operationId, (current) => ({
+				...current,
+				acceptedBoardRevision: current.acceptedBoardRevision ?? revision,
+			})),
+		);
 	}
 
 	private async completeWithSummary(
@@ -1685,15 +1801,17 @@ export class ProjectTaskLifecycleService {
 		},
 	): Promise<RuntimeTaskLifecycleResult> {
 		const completedAt = Date.now();
-		const finished = await this.operationStore.update(scope, operation.operationId, (current) => ({
-			...current,
-			status: input.status,
-			phase: "finished",
-			outcomeCode: input.outcomeCode,
-			completedAt,
-			warning: input.warning ?? null,
-			error: input.error ?? null,
-		}));
+		const finished = await requireLifecycleState(() =>
+			this.operationStore.update(scope, operation.operationId, (current) => ({
+				...current,
+				status: input.status,
+				phase: "finished",
+				outcomeCode: input.outcomeCode,
+				completedAt,
+				warning: input.warning ?? null,
+				error: input.error ?? null,
+			})),
+		);
 		let state = input.state ?? (await this.loadState(scope));
 		const summary =
 			input.summary === undefined
@@ -1746,7 +1864,9 @@ export class ProjectTaskLifecycleService {
 		taskId: string,
 		state: RuntimeProjectStateResponse,
 	): Promise<RuntimeTaskSessionSummary | null> {
-		return (await this.dependencies.getTaskSessionSummary?.(scope, taskId)) ?? state.sessions[taskId] ?? null;
+		return await requireLifecycleState(
+			async () => (await this.dependencies.getTaskSessionSummary?.(scope, taskId)) ?? state.sessions[taskId] ?? null,
+		);
 	}
 
 	private async syntheticFailure(
@@ -1777,9 +1897,9 @@ export class ProjectTaskLifecycleService {
 	}
 
 	private async loadState(scope: ProjectBoardCommandScope): Promise<RuntimeProjectStateResponse> {
-		return this.dependencies.loadState
-			? await this.dependencies.loadState(scope)
-			: await loadProjectState(scope.projectPath);
+		return await requireLifecycleState(() =>
+			this.dependencies.loadState ? this.dependencies.loadState(scope) : loadProjectState(scope.projectPath),
+		);
 	}
 
 	private logFields(operation: PersistedTaskLifecycleOperation, extra: Record<string, unknown> = {}) {

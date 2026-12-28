@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
 	createTaskSessionLaunchMonitor,
+	isTaskSessionLaunchEligibleForHandoff,
 	markTaskSessionLaunchCancelled,
 	markTaskSessionLaunchExited,
 	markTaskSessionLaunchReady,
@@ -108,6 +109,8 @@ describe("task session launch readiness", () => {
 		});
 		expect(monitor.identityOutcome?.status).toBe("identity_mismatch");
 		expect(monitor.outcome?.status).toBe("user_engaged");
+		monitor.pid = 111;
+		expect(isTaskSessionLaunchEligibleForHandoff(monitor, "launch-1", 111)).toBe(false);
 	});
 
 	it.each([false, true])("allows navigation after exact identity confirmation (input first: %s)", (inputFirst) => {
@@ -130,6 +133,12 @@ describe("task session launch readiness", () => {
 			observedSessionId: "expected-session",
 		});
 		expect(monitor.outcome?.status).toBe(inputFirst ? "user_engaged" : "ready");
+		monitor.pid = 111;
+		expect(isTaskSessionLaunchEligibleForHandoff(monitor, "launch-1", 111)).toBe(true);
+		expect(isTaskSessionLaunchEligibleForHandoff(monitor, "launch-2", 111)).toBe(false);
+		expect(isTaskSessionLaunchEligibleForHandoff(monitor, "launch-1", 222)).toBe(false);
+		markTaskSessionLaunchSuperseded(monitor);
+		expect(isTaskSessionLaunchEligibleForHandoff(monitor, "launch-1", 111)).toBe(false);
 	});
 
 	it("leaves non-targeted input cancellation unchanged", () => {
@@ -138,6 +147,8 @@ describe("task session launch readiness", () => {
 		markTaskSessionLaunchReady(monitor, { sessionInstanceId: "launch-1", sessionId: "any-session" });
 		expect(monitor.outcome?.status).toBe("user_engaged");
 		expect(monitor.identityOutcome).toBeNull();
+		monitor.pid = 111;
+		expect(isTaskSessionLaunchEligibleForHandoff(monitor, "launch-1", 111)).toBe(true);
 	});
 
 	describe.each(["cancelled", "superseded", "exited"] as const)("%s identity retirement", (reason) => {

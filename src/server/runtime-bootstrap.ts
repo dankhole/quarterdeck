@@ -5,6 +5,7 @@ import {
 	waitForPendingAgentAvailabilityProbes,
 } from "../config";
 import {
+	areFileSystemPathsEqual,
 	getQuarterdeckRuntimeHost,
 	getQuarterdeckRuntimePort,
 	type IRuntimeHostIntegrations,
@@ -22,6 +23,7 @@ import { resolveProjectInputPath } from "../projects/project-path";
 import { listProjectIndexEntries, ProjectBoardCommandService, pruneProjectSessionsForBoard } from "../state";
 import { readProjectRelocationJournal } from "../state/project-relocation-journal";
 import {
+	assertNoPendingBackupRestore,
 	createBackup,
 	listBackups,
 	startPeriodicBackups,
@@ -236,13 +238,24 @@ async function createRuntimeBootstrapState(
 	startPeriodicBackups(activeConfig.backupIntervalMinutes);
 	let projectStatePublications: ProjectStatePublicationScheduler | undefined;
 	const boardCommands = new ProjectBoardCommandService({
-		getAuthoritativeSessions: async ({ projectId, projectPath }) => {
+		acquireSessionSource: async ({ projectId, projectPath }) => {
 			// Final persistence reads the owned store after tracking is fenced. Ensuring
 			// an existing manager would notify readiness and try to register its writer again.
 			const manager =
 				projectRegistry.getTerminalManagerForProject(projectId) ??
 				(await projectRegistry.ensureTerminalManagerForProject(projectId, projectPath));
-			return Object.fromEntries(manager.store.listSummaries().map((summary) => [summary.taskId, summary]));
+			return {
+				assertCurrent: () => {
+					if (
+						projectRegistry.getTerminalManagerForProject(projectId) !== manager ||
+						!areFileSystemPathsEqual(projectRegistry.getProjectPathById(projectId) ?? "", projectPath)
+					) {
+						throw new Error("Project session owner changed before persistence.");
+					}
+				},
+				readSessionsUnderLock: () =>
+					Object.fromEntries(manager.store.listSummaries().map((summary) => [summary.taskId, summary])),
+			};
 		},
 		// Returns at once: enrichment and broadcast run in the per-project scheduler,
 		// never on the committing caller's path.
@@ -464,7 +477,7 @@ async function createRuntimeServerHandle(
 		hostLaunch.stopOwnedProcesses ??
 		ownedProcessShutdown(
 			bootstrap.projectRegistry,
-			() => runtimeServer.getQuitSummary().pendingLaunches,
+			runtimeServer.hasPendingStructuredLaunches,
 			bootstrap.diagnostics,
 		);
 	const shutdown = createRuntimeShutdown(
@@ -520,6 +533,8 @@ async function createRuntimeServerHandle(
 export async function startRuntime(options: RuntimeBootstrapOptions): Promise<RuntimeHandle> {
 	try {
 		await options.beforeStartup?.();
+		// Direct construction must honor the same restore fence as admitted launches.
+		await assertNoPendingBackupRestore();
 	} catch (error) {
 		options.clientAccess?.clear();
 		throw error;

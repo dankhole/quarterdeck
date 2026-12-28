@@ -9,6 +9,7 @@ import { scanJsonlTail } from "./bounded-jsonl-tail.js";
 import type { ConversationEntry, ConversationReadIssue } from "./contracts.js";
 import type { ConversationReadLimits } from "./limits.js";
 import { openPiProgressSource } from "./pi-progress-source.js";
+import { decodePiPublicMessage } from "./pi-public-message.js";
 import { isJsonObject } from "./provider-record-utils.js";
 import { createNativeConversationEntryId } from "./stable-id.js";
 import { normalizeConversationText } from "./text-normalization.js";
@@ -73,77 +74,27 @@ function parseEntry(
 		};
 	} else if (value.type === "message") {
 		const message = value.message;
-		if (!isJsonObject(message) || typeof message.role !== "string") return null;
-		if (message.role === "user" || message.role === "assistant") {
+		if (!isJsonObject(message)) return null;
+		const decoded = decodePiPublicMessage(message);
+		if (decoded.kind === "malformed") return null;
+		if (decoded.kind !== "ignored") {
 			if (typeof message.timestamp !== "number" || !Number.isFinite(message.timestamp)) return null;
-			if (
-				message.role === "assistant" &&
-				!["stop", "length", "toolUse", "error", "aborted", "pending", "deferred"].includes(
-					String(message.stopReason),
-				)
-			)
-				return null;
-			if (
-				message.role === "assistant" &&
-				(message.stopReason === "error" ||
-					message.stopReason === "aborted" ||
-					message.stopReason === "pending" ||
-					message.stopReason === "deferred")
-			) {
-				return { id, parentId: value.parentId, byteOffset, entry, issues };
-			}
-			const content = message.content;
-			if (!(message.role === "user" && typeof content === "string") && !Array.isArray(content)) return null;
-			const texts: string[] = [];
-			if (typeof content === "string") texts.push(content);
-			else if (Array.isArray(content))
-				for (const block of content) {
-					if (!isJsonObject(block)) return null;
-					if (block.type === "text" && typeof block.text === "string") texts.push(block.text);
-					else if (
-						block.type === "image" &&
-						message.role === "user" &&
-						typeof block.data === "string" &&
-						typeof block.mimeType === "string"
-					) {
-						/* no attachments */
-					} else if (
-						block.type === "thinking" &&
-						message.role === "assistant" &&
-						(typeof block.thinking === "string" || block.redacted === true)
-					) {
-						/* private */
-					} else if (
-						block.type === "toolCall" &&
-						message.role === "assistant" &&
-						typeof block.id === "string" &&
-						typeof block.name === "string" &&
-						isJsonObject(block.arguments)
-					) {
-						/* private */
-					} else return null;
-				}
-			const normalized = normalizeConversationText(
-				texts.filter((text) => text.trim()).join("\n\n"),
-				limits.maxMessageBytes,
-			);
+			if (message.role === "assistant" && message.stopReason === undefined) return null;
+		}
+		if (decoded.kind === "public" && decoded.text) {
+			const normalized = normalizeConversationText(decoded.text, limits.maxMessageBytes);
 			if (normalized) {
 				if (normalized.truncated) issues.push("message_truncated");
 				if (normalized.unsafeCharactersReplaced) issues.push("invalid_unicode");
 				entry = {
 					type: "message",
-					role: message.role,
+					role: decoded.role,
 					text: normalized.text,
-					id: createNativeConversationEntryId({ providerId: "pi", sessionId, nativeId: id, kind: message.role }),
+					id: createNativeConversationEntryId({ providerId: "pi", sessionId, nativeId: id, kind: decoded.role }),
 					recordedAt: Date.parse(value.timestamp),
 				};
 			}
-		} else if (
-			!["system", "toolResult", "bashExecution", "custom", "branchSummary", "compactionSummary"].includes(
-				message.role,
-			)
-		)
-			return null;
+		}
 	} else if (
 		![
 			"model_change",

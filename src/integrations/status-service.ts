@@ -16,6 +16,7 @@ import {
 	AUTOMATIC_REQUESTS_PER_MINUTE,
 	type IntegrationFetchResult,
 	type IntegrationHttpClient,
+	type IntegrationStatusResult,
 	integrationOutcomeMessage,
 } from "./http-client.js";
 import {
@@ -42,7 +43,7 @@ export type IntegrationLookup<T> =
 			requestCost?: number;
 			configurationId: string;
 			credentialId: string;
-			fetch: (signal: AbortSignal, automatic: boolean) => Promise<IntegrationFetchResult<T>>;
+			fetch: (signal: AbortSignal, automatic: boolean) => Promise<IntegrationStatusResult<T>>;
 	  };
 type LinkedTask = { taskId: string } & (
 	| { kind: "pullRequest"; link: RuntimeTaskPullRequestLink }
@@ -50,7 +51,7 @@ type LinkedTask = { taskId: string } & (
 );
 type DataByKind = { pullRequest: RuntimePullRequestStatusData; jira: RuntimeJiraIssueStatusData };
 type Observation = {
-	[K in keyof DataByKind]: { kind: K; result: IntegrationFetchResult<DataByKind[K]> };
+	[K in keyof DataByKind]: { kind: K; result: IntegrationStatusResult<DataByKind[K]> };
 }[keyof DataByKind];
 
 /** Replace the entire commit-scoped success or keep it untouched on a failure. */
@@ -84,9 +85,16 @@ type StatusDependencies = {
 	now?: () => number;
 };
 
+type PendingHead = {
+	url: string;
+	signal: AbortSignal;
+	lastSuccess: { fetchedAt: number; data: RuntimePullRequestStatusData };
+};
+
 type ProjectCache = {
 	read: Promise<void>;
 	entries: Map<string, CachedIntegrationStatus>;
+	pendingHeads: WeakMap<CachedIntegrationStatus, PendingHead>;
 	dirty: boolean;
 	timer?: ReturnType<typeof setTimeout>;
 	write?: Promise<void>;
@@ -270,7 +278,7 @@ export class IntegrationStatusService {
 			return await this.deps.withBoard(projectId, (board) => {
 				if (!this.isCurrent(projectId, cache)) return null;
 				const links = boardLinks(board);
-				this.prune(projectId, cache, links);
+				this.reconcileLinks(projectId, cache, settings, links);
 				return links.filter(select).map((link) => this.createTarget(projectId, settings, link));
 			});
 		} catch {
@@ -289,7 +297,7 @@ export class IntegrationStatusService {
 					entries.set(statusKey(entry), entry);
 			})
 			.catch(() => log.debug("Status cache load failed", { outcome: "error" }));
-		const cache: ProjectCache = { read, entries, dirty: false };
+		const cache: ProjectCache = { read, entries, pendingHeads: new WeakMap(), dirty: false };
 		this.projects.set(projectId, cache);
 		return cache;
 	}
@@ -298,21 +306,42 @@ export class IntegrationStatusService {
 		return !this.closed && this.projects.get(projectId) === cache;
 	}
 
-	private prune(projectId: string, cache: ProjectCache, links: LinkedTask[]): void {
-		if (cache.entries.size === 0) return;
-		const ids = new Map(links.map((link) => [statusKey(link), link.link.linkId]));
+	/** Revalidate under the board lock, including on the next poll if a batch read failed. */
+	private reconcileLinks(
+		projectId: string,
+		cache: ProjectCache,
+		settings: RuntimeProjectIntegrationSettings,
+		links: LinkedTask[],
+	): Map<string, LinkedTask> {
+		const byTask = new Map(links.map((link) => [statusKey(link), link]));
 		for (const [key, entry] of cache.entries) {
-			if (ids.get(key) !== entry.linkId) {
+			const current = byTask.get(key);
+			if (!current || current.link.linkId !== entry.linkId) {
 				cache.entries.delete(key);
 				this.markDirty(projectId, cache);
+				continue;
 			}
+			const pending = cache.pendingHeads.get(entry);
+			if (!pending || entry.kind !== "pullRequest") continue;
+			if (!pending.signal.aborted && current.link.url === pending.url) {
+				const rechecked = this.createTarget(projectId, settings, current).lookup;
+				if (rechecked.tracked && rechecked.configurationId === entry.configurationId) {
+					cache.entries.set(key, { ...entry, lastSuccess: pending.lastSuccess, lastAttempt: null });
+				}
+			}
+			cache.pendingHeads.delete(entry);
+			this.markDirty(projectId, cache);
 		}
+		return byTask;
 	}
 
 	private matchingEntry(projectId: string, target: StatusTarget): CachedIntegrationStatus | undefined {
-		const entry = this.projects.get(projectId)?.entries.get(statusKey(target));
+		const cache = this.projects.get(projectId);
+		if (!cache) return;
+		const entry = cache.entries.get(statusKey(target));
 		return target.lookup.tracked &&
 			entry?.kind === target.kind &&
+			!cache.pendingHeads.has(entry) &&
 			entry.linkId === target.link.linkId &&
 			entry.configurationId === target.lookup.configurationId
 			? entry
@@ -477,7 +506,18 @@ export class IntegrationStatusService {
 				? { kind: target.kind, result: await this.fetchSafely(target.lookup, signal, automatic) }
 				: { kind: target.kind, result: await this.fetchSafely(target.lookup, signal, automatic) };
 		if (signal.aborted || !this.isCurrent(projectId, cache)) return;
-		if (observation.result.outcome !== "ok" && observation.result.deferred) return "busy";
+		const deferred = observation.result.outcome !== "ok" && observation.result.deferred;
+		const at = this.now();
+		if (deferred) {
+			if (observation.kind !== "pullRequest" || !("observed" in observation.result)) return "busy";
+			const prior = this.matchingEntry(projectId, target);
+			const data = observation.result.observed;
+			if (prior?.kind !== "pullRequest" || !prior.lastSuccess) return "busy";
+			if (prior.lastSuccess.data.headCommitSha === data.headCommitSha) return "busy";
+			// Quarantine only this snapshot. Never publish a new head until its link and configuration revalidate.
+			cache.pendingHeads.set(prior, { url: target.link.url, signal, lastSuccess: { fetchedAt: at, data } });
+			this.markDirty(projectId, cache);
+		}
 		await new Promise<void>((finish) => {
 			let batch = this.resultBatches.get(projectId);
 			if (!batch) {
@@ -493,15 +533,16 @@ export class IntegrationStatusService {
 				batch = { pending, flush };
 				this.resultBatches.set(projectId, batch);
 			}
-			batch.pending.push({ target, observation, at: this.now(), signal, finish });
+			batch.pending.push({ target, observation, at, signal, finish });
 		});
+		return deferred ? "busy" : undefined;
 	}
 
 	private async fetchSafely<T>(
 		lookup: Extract<IntegrationLookup<T>, { tracked: true }>,
 		signal: AbortSignal,
 		automatic: boolean,
-	): Promise<IntegrationFetchResult<T>> {
+	): Promise<IntegrationStatusResult<T>> {
 		try {
 			return await lookup.fetch(signal, automatic);
 		} catch {
@@ -515,11 +556,9 @@ export class IntegrationStatusService {
 		if (!this.isCurrent(projectId, cache)) return;
 		await this.deps.withBoard(projectId, (board) => {
 			if (!this.isCurrent(projectId, cache)) return;
-			const links = boardLinks(board);
-			this.prune(projectId, cache, links);
-			const byTask = new Map(links.map((link) => [statusKey(link), link]));
+			const byTask = this.reconcileLinks(projectId, cache, settings, boardLinks(board));
 			for (const { target, observation, at, signal } of pending) {
-				if (signal.aborted) continue;
+				if (signal.aborted || "observed" in observation.result) continue;
 				const key = statusKey(target);
 				const current = byTask.get(key);
 				if (!current || current.link.linkId !== target.link.linkId || current.link.url !== target.link.url)
@@ -705,7 +744,7 @@ export class IntegrationStatusService {
 		await cache.write;
 		if (!cache.dirty || this.projects.get(projectId) !== cache) return;
 		cache.dirty = false;
-		const newestFirst = [...cache.entries.values()].reverse();
+		const newestFirst = [...cache.entries.values()].filter((entry) => !cache.pendingHeads.has(entry)).reverse();
 		cache.write = this.deps.cache
 			.save(projectId, newestFirst)
 			.catch(() => log.debug("Status cache flush failed", { outcome: "error" }));

@@ -8,9 +8,10 @@
 // The dirty check, reset-on-open, and save payload are handled automatically.
 // Domain logic (types, initial values, equality) lives in `./settings-form.ts`.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { RuntimeConfigResponse } from "@/runtime/types";
+import { useCallback, useLayoutEffect, useMemo, useState } from "react";
+import type { RuntimeConfigResponse, RuntimeConfigSaveRequest } from "@/runtime/types";
 import {
+	buildSettingsSaveRequest,
 	getChangedSettingsScopes,
 	reconcileSettingsFormValues,
 	resolveInitialValues,
@@ -30,6 +31,9 @@ export interface UseSettingsFormResult {
 	fields: SettingsFormValues;
 	/** Type-safe setter for individual fields. */
 	setField: <K extends keyof SettingsFormValues>(key: K, value: SettingsFormValues[K]) => void;
+	buildSaveRequest: (hasProject: boolean) => RuntimeConfigSaveRequest;
+	/** Acknowledge the committed prefix without discarding the project draft. */
+	acceptSavedGlobals: () => void;
 	/** Apply the authoritative response for a successful save without closing Settings. */
 	acceptSavedValues: (saved: RuntimeConfigResponse) => void;
 	/** Whether any field has been changed from its initial (server) value. */
@@ -39,41 +43,46 @@ export interface UseSettingsFormResult {
 }
 
 export function useSettingsForm(config: RuntimeConfigResponse | null, open: boolean): UseSettingsFormResult {
-	const [fields, setFields] = useState<SettingsFormValues>(() => resolveInitialValues(null));
+	const initialValues = useMemo(() => resolveInitialValues(config), [config]);
+	const [{ fields, baseline }, setForm] = useState({ fields: initialValues, baseline: initialValues });
 
 	const setField = useCallback(<K extends keyof SettingsFormValues>(key: K, value: SettingsFormValues[K]) => {
-		setFields((prev) => ({ ...prev, [key]: value }));
+		setForm((prev) => ({ ...prev, fields: { ...prev.fields, [key]: value } }));
 	}, []);
 
-	// Compute initial values from loaded server config.
-	// Recomputes when config identity changes (every poll), but the fingerprint
-	// check below prevents unnecessary form resets.
-	const initialValues = useMemo(() => resolveInitialValues(config), [config]);
-
-	const previousInitialValuesRef = useRef<SettingsFormValues | null>(null);
-
-	useEffect(() => {
-		if (!open) {
-			previousInitialValuesRef.current = null;
-			return;
-		}
-		const previous = previousInitialValuesRef.current;
-		previousInitialValuesRef.current = initialValues;
-		setFields((current) =>
-			previous ? reconcileSettingsFormValues(current, previous, initialValues) : initialValues,
-		);
-	}, [open, initialValues]);
+	useLayoutEffect(() => {
+		// Missing data is not an authoritative change back to the defaults.
+		if (open && !config) return;
+		setForm((current) => ({
+			baseline: initialValues,
+			fields: open ? reconcileSettingsFormValues(current.fields, current.baseline, initialValues) : initialValues,
+		}));
+	}, [config, open, initialValues]);
 
 	const acceptSavedValues = useCallback((saved: RuntimeConfigResponse) => {
-		const savedValues = resolveInitialValues(saved);
-		previousInitialValuesRef.current = savedValues;
-		setFields(savedValues);
+		const values = resolveInitialValues(saved);
+		setForm({ fields: values, baseline: values });
 	}, []);
 
-	const changedScopes = useMemo(
-		() => (config ? getChangedSettingsScopes(fields, initialValues) : []),
-		[config, fields, initialValues],
-	);
+	const acceptSavedGlobals = () => {
+		// A broadcast may already have delivered newer values. Otherwise record
+		// the confirmed write now, even if the follow-up read fails or is delayed.
+		const committed = { ...baseline, ...buildSettingsSaveRequest(fields, baseline, false) };
+		setForm((current) => {
+			const next = current.baseline === baseline ? committed : current.baseline;
+			return { baseline: next, fields: reconcileSettingsFormValues(current.fields, committed, next) };
+		});
+	};
 
-	return { fields, setField, acceptSavedValues, hasUnsavedChanges: changedScopes.length > 0, changedScopes };
+	const changedScopes = useMemo(() => getChangedSettingsScopes(fields, baseline), [fields, baseline]);
+
+	return {
+		fields,
+		setField,
+		buildSaveRequest: (hasProject) => buildSettingsSaveRequest(fields, baseline, hasProject),
+		acceptSavedGlobals,
+		acceptSavedValues,
+		hasUnsavedChanges: changedScopes.length > 0,
+		changedScopes,
+	};
 }

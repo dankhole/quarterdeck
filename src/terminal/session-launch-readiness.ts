@@ -56,6 +56,29 @@ export function createTaskSessionLaunchMonitor(options: {
 	};
 }
 
+/** Input settles recovery ownership, not the identity of a targeted resume. */
+export function isTaskSessionLaunchEligibleForHandoff(
+	monitor: TaskSessionLaunchMonitor | null,
+	sessionInstanceId: string,
+	pid: number,
+): boolean {
+	if (
+		!monitor ||
+		monitor.identityAdmissionRetired ||
+		monitor.sessionInstanceId !== sessionInstanceId ||
+		monitor.pid !== pid
+	) {
+		return false;
+	}
+	if (!monitor.expectedSessionId) return true;
+	const confirmation = monitor.identityOutcome;
+	return (
+		confirmation?.status === "ready" &&
+		confirmation.sessionInstanceId === sessionInstanceId &&
+		confirmation.observedSessionId === monitor.expectedSessionId
+	);
+}
+
 function settleTaskSessionLaunch(
 	monitor: TaskSessionLaunchMonitor | null,
 	outcome: SettledLaunchReadinessOutcome,

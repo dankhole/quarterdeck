@@ -10,8 +10,10 @@ import {
 import { installRuntimeProcessLaunchAdmission } from "../core/runtime-process-launch-admission.js";
 import { getRuntimeHomePath, isUnderWorktreesHome } from "../state/project-state.js";
 import { installRuntimeWriteAdmission, waitForRuntimeWriteQuiescence } from "../state/runtime-write-admission.js";
+import { assertNoPendingBackupRestore } from "../state/state-backup.js";
 import { cleanupAbandonedPiPromptFiles } from "../terminal/pi-prompt-storage.js";
 import { deferredTaskWorkspaceDeletes } from "../workdir/task-worktree-deferred-delete.js";
+import { monitorDesktopAttachment } from "./desktop-attachment.js";
 import { createDesktopRuntimeHostEffects, type DesktopHostEffectRequest } from "./desktop-runtime-host-effects.js";
 import { type RuntimeHandle, startRuntime } from "./runtime-bootstrap.js";
 import { RuntimeClientAccess } from "./runtime-client-access.js";
@@ -34,6 +36,7 @@ export interface RuntimeLaunchOptions {
 	skipShutdownCleanup: boolean;
 	desktopStartup: DesktopStartupMessage | null;
 	desktopRequestHostEffect?: DesktopHostEffectRequest;
+	onAttachedOwnerLost?: () => void;
 }
 
 export interface AdmittedRuntimeLaunch {
@@ -88,6 +91,10 @@ export async function startAdmittedRuntime(options: RuntimeLaunchOptions): Promi
 			path = `/${encodeURIComponent(await openOwnerProject(descriptor, process.cwd()))}`;
 		}
 		if (options.desktopStartup) await enrollDesktopClient(descriptor, options.desktopStartup.clientToken);
+		const stopMonitoring =
+			options.desktopStartup && options.onAttachedOwnerLost
+				? monitorDesktopAttachment(descriptor, options.onAttachedOwnerLost)
+				: null;
 		let detach: Promise<RuntimeShutdownOutcome> | null = null;
 		return {
 			kind: "attached",
@@ -107,6 +114,7 @@ export async function startAdmittedRuntime(options: RuntimeLaunchOptions): Promi
 			},
 			shutdown: () => {
 				detach ??= (async () => {
+					stopMonitoring?.();
 					if (options.desktopStartup) {
 						// Detachment must not stop the independently owned runtime. A
 						// failed revocation cannot keep an otherwise resource-free relay alive.
@@ -191,6 +199,8 @@ export async function startAdmittedRuntime(options: RuntimeLaunchOptions): Promi
 		},
 		beforeStartup: async () => lease.assertCurrent(),
 		beforeRecovery: async () => {
+			await assertNoPendingBackupRestore();
+			lease.assertCurrent();
 			await assertRuntimeRecoveryAdmission({
 				stateHome: lease.canonicalStateHome,
 				currentGeneration: lease.generation,

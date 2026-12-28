@@ -295,6 +295,58 @@ export function getRunningPiTaskActivityText(summary: RuntimeTaskSessionSummary 
 	return isPiModelStallActivity(activity) || isPiBackgroundPendingActivity(activity) ? text : null;
 }
 
+/** A clean exit is already review-ready, even if its native Stop is still in the outbox. */
+export function getTaskReviewExitSessionInstanceId(summary: RuntimeTaskSessionSummary): string | undefined {
+	return summary.state === "awaiting_review" &&
+		summary.reviewReason === "exit" &&
+		summary.exitCode === 0 &&
+		summary.pid === null
+		? summary.sessionInstanceId || undefined
+		: undefined;
+}
+
+/** A retained completion does not identify a later wait, interruption, or unrelated process exit. */
+export function getTaskReviewCompletion(
+	summary: RuntimeTaskSessionSummary,
+	indicator = deriveTaskIndicatorState(summary),
+): RuntimeTaskSessionSummary["foregroundCompletion"] {
+	if (!indicator.reviewReady) return undefined;
+	const completion = summary.foregroundCompletion;
+	if (indicator.hookReview) return completion;
+	const exit = getTaskReviewExitSessionInstanceId(summary);
+	return exit && completion?.exitSessionInstanceId === exit ? completion : undefined;
+}
+
+export interface TaskReviewNotificationIdentity {
+	reviewCompletionId?: string;
+	reviewExitSessionInstanceId?: string;
+}
+
+export function taskReviewNotificationIdentity(
+	summary: RuntimeTaskSessionSummary,
+	indicator = deriveTaskIndicatorState(summary),
+): TaskReviewNotificationIdentity {
+	const completion = getTaskReviewCompletion(summary, indicator);
+	const exit = getTaskReviewExitSessionInstanceId(summary);
+	return {
+		...(completion ? { reviewCompletionId: completion.id } : {}),
+		...(exit ? { reviewExitSessionInstanceId: exit } : {}),
+	};
+}
+
+export function hasNewTaskReviewCompletion(
+	previous: TaskReviewNotificationIdentity,
+	next: TaskReviewNotificationIdentity,
+): boolean {
+	if (next.reviewExitSessionInstanceId) {
+		// Batching can hide Running. Announce the clean exit once, not again
+		// when the outbox later supplies its missing completion identity.
+		if (previous.reviewExitSessionInstanceId !== next.reviewExitSessionInstanceId) return true;
+		if (!previous.reviewCompletionId) return false;
+	}
+	return next.reviewCompletionId !== undefined && next.reviewCompletionId !== previous.reviewCompletionId;
+}
+
 /**
  * Returns whether one authoritative mutation newly entered an ordinary
  * review-ready result. Notifications must use this same
@@ -307,6 +359,10 @@ export function didEnterTaskReviewReady(previous: RuntimeTaskSessionSummary, nex
 		next.state === "awaiting_review" &&
 		nextIndicator.reviewReady &&
 		nextIndicator.notification === "review" &&
-		!(previousIndicator.reviewReady && previousIndicator.notification === "review")
+		(!(previousIndicator.reviewReady && previousIndicator.notification === "review") ||
+			hasNewTaskReviewCompletion(
+				taskReviewNotificationIdentity(previous, previousIndicator),
+				taskReviewNotificationIdentity(next, nextIndicator),
+			))
 	);
 }

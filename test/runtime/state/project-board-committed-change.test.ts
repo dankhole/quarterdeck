@@ -8,6 +8,7 @@ import {
 	getProjectsRootPath,
 } from "../../../src/state/project-state-utils";
 import { createReviewBoard } from "../../utilities/board-factory";
+import { observeBaseRef } from "../../utilities/task-metadata-observation";
 import { createTempDir } from "../../utilities/temp-dir";
 
 const scope = { projectId: "project-1", projectPath: process.cwd() };
@@ -64,13 +65,13 @@ describe("board committed-change observer", { concurrent: false }, () => {
 		expect(noOp.changed).toBe(false);
 		expect(notify).toHaveBeenCalledTimes(2);
 
-		const projection = await service.reconcileRuntimeTaskBaseRef(scope, "task-1", "release");
+		const projection = await observeBaseRef(service, scope, "task-1", "release");
 		expect(projection.changed).toBe(true);
 		expect(notify).toHaveBeenCalledWith({ projectId: scope.projectId, revision: 4 });
-		await service.reconcileRuntimeTaskBaseRef(scope, "task-1", "release");
+		await observeBaseRef(service, scope, "task-1", "release");
 		expect(notify).toHaveBeenCalledTimes(3);
 		unsubscribe();
-		await service.reconcileRuntimeTaskBaseRef(scope, "task-1", "next");
+		await observeBaseRef(service, scope, "task-1", "next");
 		expect(notify).toHaveBeenCalledTimes(3);
 	});
 

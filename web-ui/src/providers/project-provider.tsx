@@ -182,6 +182,7 @@ export function ProjectProvider({
 		currentProjectId,
 		projects,
 		projectState: streamedProjectState,
+		recoverProjectState,
 		projectMetadata,
 		notificationProjects,
 		latestTaskReadyForReview,
@@ -248,6 +249,7 @@ export function ProjectProvider({
 		applyLifecycleProjectState,
 	} = useProjectSync({
 		currentProjectId,
+		recoverProjectState,
 		streamedProjectState,
 		hasLiveProjectState,
 		destinationRefresh,

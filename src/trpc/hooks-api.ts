@@ -65,14 +65,13 @@ type CompletionCaptureOutcome = "retained" | "deduplicated" | "missing";
 
 function applyCompletedResponseFromMetadata(
 	store: SessionSummaryStore,
-	taskId: string,
-	metadata: { conversationSummaryText?: string | null; finalMessage?: string | null } | undefined,
+	{ taskId, metadata }: RuntimeHookIngestRequest,
+	previous: RuntimeTaskSessionSummary,
 ): CompletionCaptureOutcome | null {
-	// Retain the response independently of latestHookActivity: subsequent hooks
-	// clear its finalMessage. The legacy hook field remains an input fallback.
+	// The store already recorded the turn with its transition, even if this
+	// optional preview is missing or identical to the last retained reply.
 	const text = metadata?.finalMessage?.trim() || metadata?.conversationSummaryText?.trim();
 	if (!text) return "missing";
-	const previousResponse = store.getSummary(taskId)?.completedResponses.at(-1);
 	const summary = store.appendCompletedResponse(taskId, {
 		text,
 		capturedAt: Date.now(),
@@ -80,7 +79,7 @@ function applyCompletedResponseFromMetadata(
 	if (!summary) return null;
 	// Observe the canonical store result rather than duplicating its text
 	// normalization, retention limits, or deduplication policy here.
-	return summary.completedResponses.at(-1)?.sessionIndex === previousResponse?.sessionIndex
+	return summary.completedResponses.at(-1)?.sessionIndex === previous.completedResponses.at(-1)?.sessionIndex
 		? "deduplicated"
 		: "retained";
 }
@@ -335,7 +334,7 @@ export function createHooksApi(deps: CreateHooksApiDependencies): RuntimeTrpcCon
 				const hasForegroundCompletionMetadata =
 					transitionResult.hookMetadataMode === "apply" && isForegroundCompletionHook(body.event, body.metadata);
 				const completionCaptureOutcome = hasForegroundCompletionMetadata
-					? applyCompletedResponseFromMetadata(store, taskId, body.metadata)
+					? applyCompletedResponseFromMetadata(store, body, previousSummary)
 					: null;
 				if (transitionResult.hookMetadataMode === "apply") {
 					deps.observeProgress?.({

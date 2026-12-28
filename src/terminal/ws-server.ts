@@ -208,13 +208,41 @@ export function createTerminalWebSocketBridge({
 		const connectionId = randomUUID();
 		recoverStaleSessionIfAllowed(projectId, taskId, terminalManager);
 		const { streamState, viewerState } = registry.getOrCreateViewer(connectionKey, clientId);
+		const inputWriter = createTaskInputWriter?.({
+			projectId,
+			taskId,
+			taskCreatedAt,
+			terminalManager: context.terminalManager,
+		});
+		let detached = false;
+		const detachIo = () => {
+			if (detached) return;
+			detached = true;
+			inputWriter?.dispose();
+			if (viewerState.ioSocket !== ws) return;
+			registry.detachIoSocket(connectionKey, viewerState, ws);
+			restoreCoordinator.onIoSocketDisconnected(viewerState);
+		};
+		let pausedControl: WebSocket | null = null;
 		const ioState = createTerminalWsIoOutputState({
 			ws,
 			streamState,
 			clientId,
 			taskId,
 			terminalManager,
+			onStalled: () => {
+				if (viewerState.ioSocket !== ws || viewerState.ioState !== ioState) return;
+				// Retire before close: the handshake itself may be blocked on a full
+				// transport. A newer control may already be restoring its replacement.
+				const control = pausedControl === viewerState.controlSocket ? pausedControl : null;
+				if (control) registry.detachControlSocket(connectionKey, viewerState, control);
+				detachIo();
+				const reason = "Terminal output stalled; reconnect to resynchronize.";
+				ws.close(1013, reason);
+				control?.close(1013, reason);
+			},
 			onBackpressureChanged: (paused, metrics) => {
+				pausedControl = paused ? viewerState.controlSocket : null;
 				diagnostics?.recordEvent(
 					paused ? "terminal.backpressure_entered" : "terminal.backpressure_cleared",
 					metrics,
@@ -238,13 +266,8 @@ export function createTerminalWebSocketBridge({
 			previousIoSocket.close(1000, "Replaced by newer terminal stream.");
 		}
 
-		const inputWriter = createTaskInputWriter?.({
-			projectId,
-			taskId,
-			taskCreatedAt,
-			terminalManager: context.terminalManager,
-		});
 		ws.on("message", (rawMessage: RawData) => {
+			if (detached || viewerState.ioSocket !== ws) return;
 			viewerState.lastProtocolActivityAt = Date.now();
 			void (async () => {
 				try {
@@ -259,9 +282,7 @@ export function createTerminalWebSocketBridge({
 		});
 
 		ws.on("close", () => {
-			inputWriter?.dispose();
-			registry.detachIoSocket(connectionKey, viewerState, ws);
-			restoreCoordinator.onIoSocketDisconnected(viewerState);
+			detachIo();
 			diagnostics?.recordEvent(
 				"terminal.io_disconnected",
 				{},

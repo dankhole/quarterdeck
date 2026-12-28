@@ -12,6 +12,7 @@ const OUTPUT_BUFFER_LOW_WATER_MARK_BYTES = Math.floor(OUTPUT_BUFFER_HIGH_WATER_M
 const OUTPUT_ACK_HIGH_WATER_MARK_BYTES = 100_000;
 const OUTPUT_ACK_LOW_WATER_MARK_BYTES = 5_000;
 const OUTPUT_RESUME_CHECK_INTERVAL_MS = 16;
+export const OUTPUT_STALL_TIMEOUT_MS = 10_000;
 
 interface CreateIoOutputStateRequest {
 	ws: WebSocket;
@@ -19,6 +20,8 @@ interface CreateIoOutputStateRequest {
 	clientId: string;
 	taskId: string;
 	terminalManager: TerminalSessionService;
+	/** Retire this IO connection and dispose its output state before resuming the PTY. */
+	onStalled: () => void;
 	onBackpressureChanged?: (paused: boolean, metrics: { bufferedBytes: number; unacknowledgedBytes: number }) => void;
 }
 
@@ -28,6 +31,7 @@ export function createTerminalWsIoOutputState({
 	clientId,
 	taskId,
 	terminalManager,
+	onStalled,
 	onBackpressureChanged,
 }: CreateIoOutputStateRequest): IoOutputState {
 	let disposed = false;
@@ -38,6 +42,8 @@ export function createTerminalWsIoOutputState({
 	let outputPaused = false;
 	let resumeCheckTimer: ReturnType<typeof setTimeout> | null = null;
 	let unacknowledgedOutputBytes = 0;
+	let lastProgressAt = 0;
+	let lastBufferedBytes = 0;
 
 	const shouldPauseOutput = () =>
 		ws.bufferedAmount >= OUTPUT_BUFFER_HIGH_WATER_MARK_BYTES ||
@@ -57,27 +63,33 @@ export function createTerminalWsIoOutputState({
 	};
 
 	const scheduleResumeCheck = () => {
-		if (!outputPaused) {
+		if (!outputPaused || disposed) return;
+		clearResumeCheck();
+		const remaining = OUTPUT_STALL_TIMEOUT_MS - (performance.now() - lastProgressAt);
+		if (remaining <= 0) {
+			onStalled();
 			return;
 		}
-		clearResumeCheck();
 		const transportSocket = getWebSocketTransportSocket(ws);
 		transportSocket?.once("drain", checkResumeAfterBackpressure);
-		resumeCheckTimer = setTimeout(() => {
-			resumeCheckTimer = null;
-			checkResumeAfterBackpressure();
-		}, OUTPUT_RESUME_CHECK_INTERVAL_MS);
+		const timer = setTimeout(
+			() => {
+				if (resumeCheckTimer !== timer) return;
+				resumeCheckTimer = null;
+				checkResumeAfterBackpressure();
+			},
+			Math.min(OUTPUT_RESUME_CHECK_INTERVAL_MS, remaining),
+		);
+		resumeCheckTimer = timer;
 	};
 
 	const checkResumeAfterBackpressure = () => {
-		if (!outputPaused) {
-			clearResumeCheck();
-			return;
-		}
-		if (ws.readyState !== ws.OPEN) {
-			return;
-		}
-		if (canResumeOutput()) {
+		if (!outputPaused || disposed) return;
+		// A drain event alone is not progress. A closing socket can also linger
+		// without a close event, so keep its deadline until actual disposal.
+		if (ws.bufferedAmount < lastBufferedBytes) lastProgressAt = performance.now();
+		lastBufferedBytes = ws.bufferedAmount;
+		if (ws.readyState === ws.OPEN && canResumeOutput()) {
 			outputPaused = false;
 			onBackpressureChanged?.(false, {
 				bufferedBytes: ws.bufferedAmount,
@@ -99,6 +111,8 @@ export function createTerminalWsIoOutputState({
 		}
 		if (shouldPauseOutput()) {
 			outputPaused = true;
+			lastProgressAt = performance.now();
+			lastBufferedBytes = ws.bufferedAmount;
 			onBackpressureChanged?.(true, {
 				bufferedBytes: ws.bufferedAmount,
 				unacknowledgedBytes: unacknowledgedOutputBytes,
@@ -160,7 +174,10 @@ export function createTerminalWsIoOutputState({
 			}
 		},
 		acknowledgeOutput: (bytes: number) => {
-			unacknowledgedOutputBytes = Math.max(0, unacknowledgedOutputBytes - Math.max(0, Math.floor(bytes)));
+			if (disposed) return;
+			const previous = unacknowledgedOutputBytes;
+			unacknowledgedOutputBytes = Math.max(0, previous - Math.max(0, Math.floor(bytes)));
+			if (outputPaused && unacknowledgedOutputBytes < previous) lastProgressAt = performance.now();
 			checkResumeAfterBackpressure();
 			if (unacknowledgedOutputBytes === 0 && pendingOutputChunks.length === 0) settleDrainWaiters(true);
 		},

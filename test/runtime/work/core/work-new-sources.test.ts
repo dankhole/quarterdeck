@@ -628,7 +628,15 @@ it("registers the approved executors and binds requests to the exact incident or
 	});
 	expect(updated.preview).toBe(action.preview);
 	expect(execute).not.toHaveBeenCalled();
-	await service.actions.approve({ actionId: updated.id, payloadHash: updated.payloadHash });
+	const { actionReviewVersion } = await service.getItem(incident.id);
+	if (!actionReviewVersion) throw new Error("Expected a reviewable incident");
+	await service.actions.approve({
+		actionId: updated.id,
+		payloadHash: updated.payloadHash,
+		reviewedPreview: updated.preview,
+		reviewedTargetId: incident.id,
+		reviewedSourceVersion: actionReviewVersion,
+	});
 	await vi.waitFor(() =>
 		expect(execute).toHaveBeenCalledExactlyOnceWith(
 			expect.objectContaining({ payload: acknowledge }),

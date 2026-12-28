@@ -48,6 +48,21 @@ describe("native authoritative notification policy", () => {
 		policy.applyDelta("second", 2, [review], [], false, 1_100);
 		expect(policy.flush(1_600, preferences, background)).toEqual([]);
 	});
+	it("notifies distinct completions across coalesced turns but not a replay on a restored launch", () => {
+		const policy = new DesktopNotificationPolicy();
+		policy.seed(["first"], { first: [running] }, {});
+		policy.setOwned(true);
+		const first = { ...review, foregroundCompletion: { id: "one", completedAt: 2 } };
+		const second = { ...review, foregroundCompletion: { id: "two", completedAt: 2 } };
+		policy.applyDelta("first", 1, [first], [], false, 0);
+		expect(policy.flush(500, preferences, background)).toMatchObject([{ eventType: "review" }]);
+		policy.applyDelta("first", 2, [second], [], false, 600);
+		expect(policy.flush(1100, preferences, background)).toMatchObject([{ eventType: "review" }]);
+		policy.seed(["first"], { first: [running] }, {});
+		policy.applyDelta("first", 3, [{ ...second, sessionInstanceId: "restored", lastHookAt: 4 }], [], false, 1200);
+		expect(policy.flush(1700, preferences, background)).toEqual([]);
+	});
+
 	it("upgrades a settling review to permission and rejects stale deltas", () => {
 		const policy = new DesktopNotificationPolicy();
 		policy.seed(["first"], { first: [running] }, { first: 5 });

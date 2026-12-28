@@ -32,7 +32,9 @@ export class DiagnosticRecordingPolicy {
 	shouldAdmit(candidate: DiagnosticRecordCandidate): boolean {
 		if (this.profile === "agent-lab") return true;
 		this.expireIfNeeded();
-		if (candidate.essential || candidate.kind === "mark" || candidate.kind === "recorder_health") return true;
+		if (candidate.essential || candidate.kind === "recorder_health") return true;
+		// A renderer-supplied kind is not an authenticated operator mark.
+		if (candidate.kind === "mark" && candidate.source !== "browser") return true;
 		if (candidate.level === "warn" || candidate.level === "error") return true;
 		return Boolean(this.state.active && this.state.scope && scopeMatches(candidate, this.state.scope));
 	}

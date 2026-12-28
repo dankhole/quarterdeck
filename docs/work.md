@@ -114,7 +114,7 @@ triage, summary, reply draft, first-pass PR review, suggested task, waiting dete
 Proposed actions come from AI drafts or from buttons such as **Reply**, **Comment**, or **Approve**. You can edit them first.
 
 - **Review and approve** shows the destination, the acting account, and the exact text. Messages that would notify a whole channel or team are flagged.
-- If the conversation or PR changed after the action was drafted, you must confirm **Send anyway**. PR approvals are blocked if the PR has a new commit.
+- If the source changed after drafting, open **View latest source content** before confirming **Send anyway**. For a waiting item, review the original conversation. Approval is for that version and destination only. Work checks again just before sending, even after waiting for sign-in or a queued request. If another update arrives, review it again. PR approvals are blocked if the PR has a new commit.
 - If Quarterdeck cannot tell whether an action went through, for example after a timeout, it is marked **unknown outcome** and never resent automatically. Check the destination and mark it sent or failed.
 - **Action history** lists everything sent on your behalf with links.
 - **Practice mode** turns approved PR comments into pending (unpublished) review comments where the host supports it, and blocks actions that have no safe draft form.

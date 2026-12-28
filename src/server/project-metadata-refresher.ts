@@ -1,5 +1,6 @@
 import type { RuntimeProjectMetadata } from "../core";
 import { areFileSystemPathsEqual } from "../core/path-comparison.js";
+import type { TaskMetadataObservation } from "../core/runtime-board-projection";
 import { resolveBaseRefForBranch } from "../workdir";
 import {
 	areProjectMetadataEqual,
@@ -7,12 +8,13 @@ import {
 	type CachedTaskWorktreeMetadata,
 	type LoadedTaskWorktreeMetadata,
 	loadHomeGitMetadata,
-	loadTaskWorktreeMetadata,
 	loadTaskWorktreeMetadataBatch,
 	type ResolvedTaskWorktreeMetadataInput,
 	resolveTaskWorktreeMetadataInput,
 	type TrackedTaskWorktree,
 } from "./project-metadata-loaders";
+import type { BoardTrackedTaskWorktree } from "./project-metadata-paths";
+import type { TaskMetadataCommitOptions } from "./project-metadata-task-cache";
 
 interface QueuedRefreshState {
 	promise: Promise<void> | null;
@@ -30,22 +32,21 @@ export interface CreateProjectMetadataRefresherDependencies {
 	limitMetadataProbe: <T>(probe: () => Promise<T>) => Promise<T>;
 	limitTaskProbe: <T>(probe: () => Promise<T>) => Promise<T>;
 	onMetadataUpdated: (projectId: string, metadata: RuntimeProjectMetadata) => void;
-	onTaskBaseRefChanged?: (projectId: string, taskId: string, newBaseRef: string) => void;
-	getProjectDefaultBaseRef?: (projectId: string) => string;
+	onTaskMetadataObserved?: (projectId: string, projectPath: string, observations: TaskMetadataObservation[]) => void;
+	getProjectDefaultBaseRef?: (projectId: string, projectPath: string) => string | Promise<string>;
 	getSnapshot: () => RuntimeProjectMetadata;
 	getProjectPath: () => string;
 	getTrackedTasks: () => TrackedTaskWorktree[];
-	getTrackedTask: (taskId: string) => TrackedTaskWorktree | null;
+	getTrackedTask: (taskId: string) => BoardTrackedTaskWorktree | null;
 	getFocusedTaskId: () => string | null;
 	getHomeGit: () => CachedHomeGitMetadata;
 	getTaskMetadata: (taskId: string) => CachedTaskWorktreeMetadata | null;
 	getTaskFreshness: (taskId: string) => number;
 	commitHomeGit: (next: CachedHomeGitMetadata) => void;
 	commitTaskMetadata: (
-		taskId: string,
-		next: CachedTaskWorktreeMetadata,
-		options: { expectedVersion: number; bumpVersion: boolean },
-	) => { applied: boolean; previous: CachedTaskWorktreeMetadata | null };
+		result: LoadedTaskWorktreeMetadata,
+		options: TaskMetadataCommitOptions,
+	) => { baselineBranch: string | null; isCurrent: () => boolean } | null;
 }
 
 export interface ProjectMetadataRefresherDiagnosticSnapshot {
@@ -69,7 +70,8 @@ export class ProjectMetadataRefresher {
 		promise: null,
 		rerun: false,
 	};
-	private backgroundRefreshPromise: Promise<void> | null = null;
+	private nextGroupedSample = 1;
+	private backgroundRefreshPromise: Promise<RuntimeProjectMetadata> | null = null;
 	private readonly homeRefreshState: QueuedRefreshState = {
 		promise: null,
 		rerun: false,
@@ -138,7 +140,7 @@ export class ProjectMetadataRefresher {
 			let latestSnapshot = this.snapshot;
 			do {
 				this.fullRefreshState.rerun = false;
-				latestSnapshot = await this.performFullRefresh();
+				latestSnapshot = await this.performGroupedRefresh(this.deps.getTrackedTasks(), "full");
 			} while (!this.disposed && this.fullRefreshState.rerun);
 			return latestSnapshot;
 		})().finally(() => {
@@ -178,7 +180,8 @@ export class ProjectMetadataRefresher {
 	async refreshBackgroundTasks(): Promise<void> {
 		if (this.disposed) return;
 		if (this.backgroundRefreshPromise) {
-			return await this.backgroundRefreshPromise;
+			await this.backgroundRefreshPromise;
+			return;
 		}
 		const focusedTaskId = this.deps.getFocusedTaskId();
 		const tasks = this.deps.getTrackedTasks().filter((task) => task.taskId !== focusedTaskId);
@@ -186,7 +189,7 @@ export class ProjectMetadataRefresher {
 			return;
 		}
 
-		this.backgroundRefreshPromise = this.performBackgroundTaskRefresh(tasks).finally(() => {
+		this.backgroundRefreshPromise = this.performGroupedRefresh(tasks, "background").finally(() => {
 			this.backgroundRefreshPromise = null;
 		});
 		await this.backgroundRefreshPromise;
@@ -217,61 +220,20 @@ export class ProjectMetadataRefresher {
 		const refreshInput = invalidate && previousCached ? { ...previousCached, stateToken: null } : previousCached;
 		const expectedVersion = this.deps.getTaskFreshness(taskId);
 
-		const next = await this.deps.limitTaskProbe(async () => {
-			return await loadTaskWorktreeMetadata(this.deps.getProjectPath(), task, refreshInput);
+		const [result] = await this.deps.limitTaskProbe(async () => {
+			const input = await resolveTaskWorktreeMetadataInput(this.deps.getProjectPath(), task, refreshInput);
+			return loadTaskWorktreeMetadataBatch([input]);
 		});
-		if (!next) {
-			return;
-		}
-
-		const commit = this.deps.commitTaskMetadata(taskId, next, {
-			expectedVersion,
-			bumpVersion: true,
-		});
-		if (!commit.applied) {
-			return;
-		}
-		await this.checkForBranchChanges(taskId, commit.previous, next, this.deps.getTaskFreshness(taskId));
+		if (!result) return;
+		await this.reportObservations([this.commitAndObserveTask(result, { expectedVersion, groupedSample: null })]);
 		this.broadcastIfChanged(previousSnapshot);
 	}
 
-	private async performBackgroundTaskRefresh(tasks: TrackedTaskWorktree[]): Promise<void> {
+	private async performGroupedRefresh(
+		trackedTasks: TrackedTaskWorktree[],
+		scope: "full" | "background",
+	): Promise<RuntimeProjectMetadata> {
 		const previousSnapshot = this.snapshot;
-		const projectPath = this.deps.getProjectPath();
-		const taskFreshnessByTaskId = new Map(
-			tasks.map((task) => [task.taskId, this.deps.getTaskFreshness(task.taskId)] as const),
-		);
-		const resolvedInputs = await Promise.all(
-			tasks.map((task) =>
-				resolveTaskWorktreeMetadataInput(projectPath, task, this.deps.getTaskMetadata(task.taskId)),
-			),
-		);
-		const loadedEntries = await this.loadGroupedTaskMetadata(resolvedInputs);
-
-		for (const result of loadedEntries) {
-			if (!result.metadata) {
-				continue;
-			}
-			const taskId = result.taskId;
-			const commit = this.deps.commitTaskMetadata(taskId, result.metadata, {
-				expectedVersion: taskFreshnessByTaskId.get(taskId) ?? 0,
-				// Background refreshes are freshness-gated, but they must not
-				// supersede a manual targeted refresh that started while the
-				// grouped background probe was in flight.
-				bumpVersion: false,
-			});
-			if (!commit.applied) {
-				continue;
-			}
-			await this.checkForBranchChanges(taskId, commit.previous, result.metadata, this.deps.getTaskFreshness(taskId));
-		}
-
-		this.broadcastIfChanged(previousSnapshot);
-	}
-
-	private async performFullRefresh(): Promise<RuntimeProjectMetadata> {
-		const previousSnapshot = this.snapshot;
-		const trackedTasks = this.deps.getTrackedTasks();
 		const projectPath = this.deps.getProjectPath();
 		const previousTaskMetadata = new Map(
 			trackedTasks.map((task) => [task.taskId, this.deps.getTaskMetadata(task.taskId)] as const),
@@ -279,50 +241,35 @@ export class ProjectMetadataRefresher {
 		const taskFreshnessByTaskId = new Map(
 			trackedTasks.map((task) => [task.taskId, this.deps.getTaskFreshness(task.taskId)] as const),
 		);
-		const nextHomeGit = await this.deps.limitMetadataProbe(async () => {
-			return await loadHomeGitMetadata(projectPath, this.deps.getHomeGit());
-		});
-		// Home git intentionally stays last-writer-wins: it is one project-wide value,
-		// so the targeted-vs-full stale-overwrite problem we guard for tasks does not
-		// apply in the same per-entity way here.
-		this.deps.commitHomeGit(nextHomeGit);
+		if (scope === "full") {
+			const nextHomeGit = await this.deps.limitMetadataProbe(async () => {
+				return await loadHomeGitMetadata(projectPath, this.deps.getHomeGit());
+			});
+			this.deps.commitHomeGit(nextHomeGit);
+		}
 
 		const resolvedInputs = await Promise.all(
 			trackedTasks.map((task) =>
 				resolveTaskWorktreeMetadataInput(projectPath, task, previousTaskMetadata.get(task.taskId) ?? null),
 			),
 		);
-		const nextTaskEntries = await this.loadGroupedTaskMetadata(resolvedInputs);
-
-		for (const result of nextTaskEntries) {
-			if (!result.metadata) {
-				continue;
-			}
-			const taskId = result.taskId;
-			const commit = this.deps.commitTaskMetadata(taskId, result.metadata, {
-				expectedVersion: taskFreshnessByTaskId.get(taskId) ?? 0,
-				bumpVersion: false,
-			});
-			if (commit.applied) {
-				void this.checkForBranchChanges(
-					taskId,
-					commit.previous,
-					result.metadata,
-					this.deps.getTaskFreshness(taskId),
-				);
-			}
-		}
-
-		const nextSnapshot = this.snapshot;
-		if (!areProjectMetadataEqual(previousSnapshot, nextSnapshot)) {
-			this.deps.onMetadataUpdated(this.deps.projectId, nextSnapshot);
-		}
-		return nextSnapshot;
+		const groups = await this.loadGroupedTaskMetadata(resolvedInputs);
+		await this.reportObservations(
+			groups.flatMap(({ groupedSample, entries }) =>
+				entries.map((result) =>
+					this.commitAndObserveTask(result, {
+						expectedVersion: taskFreshnessByTaskId.get(result.taskId) ?? 0,
+						groupedSample,
+					}),
+				),
+			),
+		);
+		return this.broadcastIfChanged(previousSnapshot);
 	}
 
 	private async loadGroupedTaskMetadata(
 		resolvedInputs: ResolvedTaskWorktreeMetadataInput[],
-	): Promise<LoadedTaskWorktreeMetadata[]> {
+	): Promise<Array<{ groupedSample: number; entries: LoadedTaskWorktreeMetadata[] }>> {
 		const groups = new Map<string, ResolvedTaskWorktreeMetadataInput[]>();
 		for (const input of resolvedInputs) {
 			const currentGroup = groups.get(input.pathInfo.normalizedPath);
@@ -332,76 +279,77 @@ export class ProjectMetadataRefresher {
 				groups.set(input.pathInfo.normalizedPath, [input]);
 			}
 		}
-		const loadedGroups = await Promise.all(
+		return Promise.all(
 			Array.from(groups.values()).map((group) =>
 				this.deps.limitTaskProbe(async () => {
-					return await loadTaskWorktreeMetadataBatch(group);
+					// Order at probe admission: home Git can delay the start, and a slow
+					// sibling can hold a completed sample past another group's commit.
+					const groupedSample = this.nextGroupedSample++;
+					return { groupedSample, entries: await loadTaskWorktreeMetadataBatch(group) };
 				}),
 			),
 		);
-		return loadedGroups.flat();
 	}
 
-	private async checkForBranchChanges(
-		taskId: string,
-		previous: CachedTaskWorktreeMetadata | null,
-		next: CachedTaskWorktreeMetadata,
-		expectedFreshness: number,
-	): Promise<void> {
-		if (!this.deps.onTaskBaseRefChanged) {
-			return;
-		}
-		const previousBranch = previous?.lastKnownBranch ?? null;
-		const newBranch = next.lastKnownBranch;
-		if (!newBranch || newBranch === previousBranch || !next.data.exists) {
-			return;
-		}
-		if (previousBranch === null) {
-			return;
-		}
-
-		const task = this.deps.getTrackedTask(taskId);
-		if (!task) {
-			return;
-		}
-		if (!this.isTaskMetadataStillCurrent(taskId, next, expectedFreshness)) {
-			return;
-		}
-
-		const projectDefault = this.deps.getProjectDefaultBaseRef?.(this.deps.projectId) ?? "";
-		const resolved = await this.deps.limitMetadataProbe(async () => {
-			return await resolveBaseRefForBranch(next.data.path, newBranch, projectDefault);
-		});
-		const latestTask = this.deps.getTrackedTask(taskId);
-		if (!latestTask || !this.isTaskMetadataStillCurrent(taskId, next, expectedFreshness)) {
-			return;
-		}
-		const nextBaseRef = resolved ?? "";
-		if (nextBaseRef !== latestTask.baseRef) {
-			this.deps.onTaskBaseRefChanged(this.deps.projectId, taskId, nextBaseRef);
-		}
-	}
-
-	private isTaskMetadataStillCurrent(
-		taskId: string,
-		expected: CachedTaskWorktreeMetadata,
-		expectedFreshness: number,
-	): boolean {
-		const current = this.deps.getTaskMetadata(taskId);
-		return (
-			this.deps.getTaskFreshness(taskId) === expectedFreshness &&
-			current !== null &&
-			areFileSystemPathsEqual(current.data.path, expected.data.path) &&
-			current.lastKnownBranch === expected.lastKnownBranch
+	private async reportObservations(pending: Promise<TaskMetadataObservation | null>[]): Promise<void> {
+		const observations = (await Promise.all(pending)).filter(
+			(item): item is TaskMetadataObservation => item?.isCurrent() === true,
 		);
+		if (observations.length)
+			this.deps.onTaskMetadataObserved?.(this.deps.projectId, this.deps.getProjectPath(), observations);
 	}
 
-	private broadcastIfChanged(previousSnapshot: RuntimeProjectMetadata): void {
-		if (this.disposed) return;
+	private async commitAndObserveTask(
+		result: LoadedTaskWorktreeMetadata,
+		options: TaskMetadataCommitOptions,
+	): Promise<TaskMetadataObservation | null> {
+		const commit = this.deps.commitTaskMetadata(result, options);
+		const next = result.metadata;
+		if (!commit || !result.probeSucceeded || !next?.data.exists || !this.deps.onTaskMetadataObserved) return null;
+		const expected = this.deps.getTrackedTask(result.taskId);
+		if (!expected) return null;
+		const isCurrent = () => !this.disposed && commit.isCurrent();
+		const observation: TaskMetadataObservation = { expected, metadata: next.data, isCurrent };
+		const branch = next.lastKnownBranch;
+		if (branch && commit.baselineBranch && branch !== commit.baselineBranch && !expected.baseRefPinned) {
+			try {
+				const resolved = await this.deps.limitMetadataProbe(async () => {
+					if (!isCurrent()) return null;
+					const projectDefault = await this.deps.getProjectDefaultBaseRef?.(
+						this.deps.projectId,
+						this.deps.getProjectPath(),
+					);
+					if (!isCurrent()) return null;
+					return resolveBaseRefForBranch(next.data.path, branch, projectDefault ?? "");
+				});
+				if ((resolved ?? "") !== expected.baseRef) observation.inferredBaseRef = resolved ?? "";
+			} catch {
+				// Failed config or inference is not an unresolved ref. Keep this task display-only
+				// until another successful probe can propose the branch and base together.
+				return null;
+			}
+		}
+		// Polling and cached broadcasts are not writes. Submit only candidates
+		// that could change the board, in one batch per refresh.
+		const isolated = !areFileSystemPathsEqual(next.data.path, this.deps.getProjectPath());
+		if (!expected.workingDirectory && !isolated) return null;
+		if (
+			observation.inferredBaseRef === undefined &&
+			(!next.data.branch || next.data.branch === expected.branch) &&
+			expected.workingDirectory &&
+			areFileSystemPathsEqual(expected.workingDirectory, next.data.path) &&
+			expected.useWorktree === isolated
+		)
+			return null;
+		return observation;
+	}
+
+	private broadcastIfChanged(previousSnapshot: RuntimeProjectMetadata): RuntimeProjectMetadata {
 		const nextSnapshot = this.snapshot;
-		if (!areProjectMetadataEqual(previousSnapshot, nextSnapshot)) {
+		if (!this.disposed && !areProjectMetadataEqual(previousSnapshot, nextSnapshot)) {
 			this.deps.onMetadataUpdated(this.deps.projectId, nextSnapshot);
 		}
+		return nextSnapshot;
 	}
 
 	private getTaskRefreshState(taskId: string): QueuedRefreshState {

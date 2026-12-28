@@ -1,7 +1,6 @@
 // Settings navigation and one draft/save session, pinned to its opening project.
-import { areRuntimeProjectShortcutsEqual } from "@runtime-shortcuts";
 import { ExternalLink, Settings } from "lucide-react";
-import { type ReactElement, type ReactNode, useCallback, useId, useRef, useState } from "react";
+import { type ReactElement, type ReactNode, useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import { showAppToast } from "@/components/app-toaster";
 import {
 	type IntegrationFormState,
@@ -37,7 +36,7 @@ import { cn } from "@/components/ui/cn";
 import { Dialog, DialogBody, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { FloatingSelect } from "@/components/ui/floating-field";
 import { useDesktopDraftProtection } from "@/hooks/app";
-import { buildSettingsSaveRequest, getProjectShortcutSaveError } from "@/hooks/settings/settings-form";
+import { describeSettingsSaveFailure, getProjectShortcutSaveError } from "@/hooks/settings/settings-form";
 import { useSettingsForm } from "@/hooks/settings/use-settings-form";
 import { invalidateWorkSettings } from "@/hooks/work/work-state";
 import { useLayoutCustomizations } from "@/resize/layout-customizations";
@@ -77,22 +76,22 @@ function SettingsDialogSession({
 	initialSection,
 	initialWorkProfileId,
 }: RuntimeSettingsDialogProps): ReactElement {
-	// Never retarget an open form. useRuntimeConfig can retain data during a project
-	// change, and edited project fields must not reconcile into another destination.
+	// Never retarget an open form: edited project fields belong to the opening destination.
 	const [target] = useState(() => ({
 		projectId: incomingProjectId,
-		initialConfig: incomingConfig,
 		workProfileId: initialSection === "work" ? initialWorkProfileId : undefined,
 	}));
 	const projectId = target.projectId;
 	const scopeChanged = incomingProjectId !== projectId;
 	const project = resolveSettingsProject(projects, projectId);
 	const projectName = getSettingsProjectName(project, projectId);
-	const { config, isLoading, isSaving, save, refresh } = useRuntimeConfig(
-		true,
-		projectId,
-		scopeChanged ? target.initialConfig : incomingConfig,
-	);
+	// Parent hydration can finish after opening. Keep its last valid seed for this
+	// session until our own query succeeds, even across navigation or read failure.
+	const [seed, setSeed] = useState(incomingConfig);
+	useLayoutEffect(() => {
+		if (!scopeChanged && incomingConfig) setSeed(incomingConfig);
+	}, [incomingConfig, scopeChanged]);
+	const { config, isLoading, isSaving, save, refresh } = useRuntimeConfig(true, projectId, seed);
 	const { resetLayoutCustomizations } = useLayoutCustomizations();
 	const [saveError, setSaveError] = useState<string | null>(null);
 	const [selectedCategory, setSelectedCategory] = useState<SettingsCategoryId>(initialSection ?? "agents");
@@ -135,7 +134,15 @@ function SettingsDialogSession({
 		(loadFailed ? "Could not load runtime settings. Save changes is unavailable until these settings load." : null);
 	const controlsDisabled = isLoading || isSaving || config === null || destinationError !== null;
 	const canEditProject = Boolean(project && config?.projectConfigPath && destinationError === null);
-	const { fields, setField, acceptSavedValues, hasUnsavedChanges, changedScopes } = useSettingsForm(config, true);
+	const {
+		fields,
+		setField,
+		buildSaveRequest,
+		acceptSavedGlobals,
+		acceptSavedValues,
+		hasUnsavedChanges,
+		changedScopes,
+	} = useSettingsForm(config, true);
 	const showRuntimeStatus = !isAppearance || hasUnsavedChanges;
 	const hasSeparateDraft = integrationForm.dirty || workDraftDirty;
 	const canFinishAppearance = isAppearance && !hasUnsavedChanges && !hasSeparateDraft && !isSaving;
@@ -159,27 +166,34 @@ function SettingsDialogSession({
 			setSaveError("Project changes need an available project destination. Your changes have not been saved.");
 			return;
 		}
-		const savedShortcuts = config.shortcuts ?? [];
-		const shortcutsChanged = canEditProject && !areRuntimeProjectShortcutsEqual(fields.shortcuts, savedShortcuts);
-		if (shortcutsChanged) {
-			const shortcutError = getProjectShortcutSaveError(fields.shortcuts, savedShortcuts);
+		const payload = buildSaveRequest(canEditProject);
+		if (payload.shortcuts) {
+			const shortcutError = getProjectShortcutSaveError(payload.shortcuts, config.shortcuts ?? []);
 			if (shortcutError) {
 				if (selectedCategory !== "shortcuts") selectCategory("shortcuts");
 				setSaveError(shortcutError);
 				return;
 			}
 		}
-		const workChanged = fields.workEnabled !== (config.workEnabled ?? false);
-		const payload = { ...buildSettingsSaveRequest(fields, canEditProject) };
-		if (!workChanged) delete payload.workEnabled;
-		if (!shortcutsChanged) delete payload.shortcuts;
-		const saved = await save(payload);
-		if (!saved) {
-			setSaveError("Could not save runtime settings. Check runtime logs and try again.");
+		const notifySaved = () => {
+			if (payload.workEnabled !== undefined) invalidateWorkSettings();
+			onSaved?.();
+		};
+		let saved: RuntimeConfigResponse | null;
+		try {
+			saved = await save(payload);
+		} catch (error) {
+			const failure = describeSettingsSaveFailure(error, projectId);
+			setSaveError(failure.message);
+			if (failure.globalsSaved) {
+				acceptSavedGlobals();
+				refresh();
+				notifySaved();
+			}
 			return;
 		}
-		if (workChanged) invalidateWorkSettings();
-		onSaved?.();
+		if (!saved) return;
+		notifySaved();
 		if (hasSeparateDraft || isIntegrations) acceptSavedValues(saved);
 		else onOpenChange(false);
 	};

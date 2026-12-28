@@ -178,6 +178,20 @@ describe("diagnostic journal and recorder", () => {
 		expect(retained?.payload).toMatchObject({ message: "synthetic detail", data: { fixture: "synthetic data" } });
 		expect(recorder.getRecordingState()).toMatchObject({ active: true, expiresAt: null });
 		expect(recorder.stopRecording()).toMatchObject({ active: true, expiresAt: null });
+		recorder.ingestBrowserRecords("client-1", [
+			{
+				version: 1,
+				clientSequence: 1,
+				timestamp: Date.now(),
+				kind: "event",
+				level: "debug",
+				name: "browser.clicked",
+				payload: { target: "synthetic button" },
+			},
+		]);
+		expect(recorder.getRecentRecords({ source: "browser" })[0]?.payload).toMatchObject({
+			data: { target: "synthetic button" },
+		});
 		await recorder.close();
 	});
 
@@ -191,9 +205,9 @@ describe("diagnostic journal and recorder", () => {
 			timestamp: Date.now(),
 			kind: "event",
 			level: "info",
-			name: "browser.clicked",
-			context: {},
-			payload: { target: "button" },
+			name: "browser.project_hydration_ignored",
+			context: { projectId: "p1" },
+			payload: { incomingRevision: 8, detail: "private task text" },
 		};
 		const first = recorder.ingestBrowserRecords("client-1", [candidate, { invalid: true }]);
 		const second = recorder.ingestBrowserRecords("client-1", [candidate]);
@@ -205,8 +219,43 @@ describe("diagnostic journal and recorder", () => {
 		expect(retained[0]?.payload).toMatchObject({
 			clientSequence: 1,
 			clientTimestamp: candidate.timestamp,
-			data: { target: "button" },
+			data: { incomingRevision: 8 },
 		});
+		expect(JSON.stringify(retained)).not.toContain("private task text");
+		await recorder.close();
+	});
+
+	it("projects essential renderer lifecycle metadata and leaves other info events scoped", async () => {
+		const journal = new DiagnosticJournal(directory, { flushRecordCount: 100, flushIntervalMs: 60_000 });
+		const recorder = new DiagnosticRecorder({ runtimeInstanceId: "runtime", journal });
+		const hydration = {
+			incomingRevision: 42,
+			boardAction: "confirm_cache",
+			hasOptimisticOverlay: false,
+			servedFromCache: true,
+		};
+		const candidates = [
+			{ name: "browser.started", payload: { viewportWidth: 1440, viewportHeight: 900 } },
+			{ name: "browser.runtime_stream_connected", payload: {} },
+			{ name: "browser.project_hydration_applied", payload: hydration },
+			{ name: "browser.project_hydration_cleared", payload: {} },
+			{ name: "browser.project_hydration_ignored", payload: { incomingRevision: 41 } },
+		].map(({ name, payload }, index) => ({
+			version: 1,
+			clientSequence: index + 1,
+			timestamp: Date.now(),
+			kind: "event",
+			level: "info",
+			name,
+			context: { projectId: "p1" },
+			payload: { ...payload, detail: "private task text" },
+		}));
+		expect(recorder.ingestBrowserRecords("client-1", candidates)).toMatchObject({ accepted: 4 });
+		const retained = recorder.getRecentRecords({ source: "browser" });
+		expect(retained.map((entry) => entry.name)).toEqual(candidates.slice(0, 4).map((candidate) => candidate.name));
+		expect(retained[0]?.context).toEqual({ clientId: "client-1" });
+		expect(retained[2]).toMatchObject({ context: { projectId: "p1" }, payload: { data: hydration } });
+		expect(JSON.stringify(retained)).not.toContain("private task text");
 		await recorder.close();
 	});
 
@@ -324,7 +373,60 @@ describe("diagnostic journal and recorder", () => {
 		const afterTimer = await recorder.collectCaptureRecords();
 		const notices = afterTimer.records.filter((entry) => entry.name === "diagnostics.records_dropped");
 		expect(notices).toHaveLength(2);
-		expect((notices[1]?.payload as { dropped: number } | undefined)?.dropped).toBeGreaterThanOrEqual(1);
+		expect(notices.map((notice) => notice.payload)).toEqual([
+			{ dropped: 1, totalDropped: 1 },
+			{ dropped: 1, totalDropped: 3 },
+		]);
+		// Both low-priority records and both notices lost their ring slots.
+		// Neither synthetic loss may keep the idle recorder writing notices.
+		expect(recorder.getHealth().droppedRecords).toBe(4);
+		vi.advanceTimersByTime(10_000);
+		expect(recorder.getHealth()).toMatchObject({ droppedRecords: 4, pendingJournalRecords: 0 });
+		await recorder.close();
+	});
+
+	it("counts a notice's journal eviction without feeding it back into the next report", async () => {
+		vi.useFakeTimers();
+		const journal = new DiagnosticJournal(directory, {
+			maxPendingRecords: 2,
+			flushRecordCount: 100,
+			flushIntervalMs: 60_000,
+		});
+		const recorder = new DiagnosticRecorder({ runtimeInstanceId: "runtime", journal, memoryCapacity: 1 });
+		recorder.recordEvent("anchor", {}, {}, { level: "warn", essential: true });
+		recorder.recordEvent("low.priority", {}, {}, { essential: true });
+		// The low-priority record and the notice both missed the ring, and
+		// the notice displaced the low-priority record from the pending queue.
+		expect(recorder.getHealth().droppedRecords).toBe(3);
+		vi.advanceTimersByTime(10_000);
+		expect(recorder.getHealth().droppedRecords).toBe(3);
+		await recorder.close();
+		expect((await readDiagnosticJournal(directory)).records.map((entry) => entry.name)).toEqual([
+			"anchor",
+			"diagnostics.records_dropped",
+		]);
+	});
+
+	it("reports rejected writes after a warning-only journal drains with no new activity", async () => {
+		vi.useFakeTimers();
+		const journal = new DiagnosticJournal(directory, {
+			maxPendingRecords: 2,
+			flushRecordCount: 100,
+			flushIntervalMs: 60_000,
+		});
+		const recorder = new DiagnosticRecorder({ runtimeInstanceId: "runtime", journal });
+		for (const name of ["anchor.a", "anchor.b", "overflow.a", "overflow.b"]) {
+			recorder.recordEvent(name, {}, {}, { level: "warn", essential: true });
+		}
+		expect(recorder.getHealth()).toMatchObject({ droppedRecords: 2, pendingJournalRecords: 2 });
+		await recorder.flush();
+		vi.advanceTimersByTime(1_000);
+		await recorder.flush();
+		const { records } = await readDiagnosticJournal(directory);
+		expect(records.map((entry) => entry.name)).toEqual(["anchor.a", "anchor.b", "diagnostics.records_dropped"]);
+		expect(records[2]?.payload).toEqual({ dropped: 2, totalDropped: 2 });
+		vi.advanceTimersByTime(10_000);
+		expect(recorder.getHealth()).toMatchObject({ droppedRecords: 2, pendingJournalRecords: 0 });
 		await recorder.close();
 	});
 

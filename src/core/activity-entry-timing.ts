@@ -1,4 +1,4 @@
-import type { RuntimeTaskPublicStatus } from "./api/task-indicators.js";
+import { getTaskReviewCompletion, type RuntimeTaskPublicStatus } from "./api/task-indicators.js";
 import { getWaitingSubagentInteraction, type RuntimeTaskSessionSummary } from "./api/task-session.js";
 import type { TaskStatusVisual } from "./task-presentation.js";
 
@@ -8,6 +8,11 @@ export function activityEntryTiming(
 	fallbackAt: number,
 ): { waitingSince: number; reviewMarker: string | null } {
 	if (status === "review") {
+		const completion = getTaskReviewCompletion(summary);
+		if (completion) {
+			return { waitingSince: completion.completedAt, reviewMarker: `completion:${completion.id}` };
+		}
+		// Preserve existing Seen marks for legacy summaries and non-hook outcomes.
 		const response = summary.completedResponses.reduce<(typeof summary.completedResponses)[number] | undefined>(
 			(latest, candidate) => (!latest || candidate.capturedAt >= latest.capturedAt ? candidate : latest),
 			undefined,

@@ -4,6 +4,7 @@ import {
 	MOBILE_MAX_CONVERSATION_BYTES,
 	MOBILE_MAX_OUTPUT_BYTES,
 	MOBILE_MAX_SNAPSHOT_BYTES,
+	MOBILE_TASK_PAGE_SIZE,
 	mobileRequestSchema,
 	mobileResponseSchema,
 	parseMobileRequest,
@@ -86,6 +87,35 @@ describe("mobile relay protocol", () => {
 				.success,
 		).toBe(false);
 		expect(mobileResponseSchema.safeParse({ ...activity, partial: undefined }).success).toBe(false);
+	});
+
+	it("keeps bounded task discovery, exact focus, and legacy complete snapshots distinct", () => {
+		const request = { kind: "taskPage", ...project, page: 0 };
+		expect(parseMobileRequest(request)).toEqual(request);
+		expect(parseMobileRequest({ ...request, focus: task })).toEqual({ ...request, focus: task });
+		for (const invalid of [
+			{ page: -1 },
+			{ page: 0.5 },
+			{ projectToken: undefined },
+			{ focus: { taskId: task.taskId } },
+			{ focus: { ...task, ...launch } },
+			{ operationId },
+			{ kind: "snapshot" },
+		])
+			expect(mobileRequestSchema.safeParse({ ...request, ...invalid }).success).toBe(false);
+		const row = { ...task, title: "Saved", columnId: "review", indicator: null, state: "review" };
+		const page = { ...request, projectName: "Demo", revision: 1, total: 1, rows: [row], focusedTask: card };
+		expect(parseMobileResponse(page)).toEqual(page);
+		for (const invalid of [
+			{ kind: "snapshot" },
+			{ tasks: [card] },
+			{ rows: [card] },
+			{ rows: [{ ...row, canStart: true }] },
+			{ rows: [{ ...row, ...launch }] },
+			{ rows: Array(MOBILE_TASK_PAGE_SIZE + 1).fill(row) },
+			{ focusedTask: { ...card, prompt: "private" } },
+		])
+			expect(mobileResponseSchema.safeParse({ ...page, ...invalid }).success).toBe(false);
 	});
 
 	it("accepts optional task identity hints on all lists and rejects invalid or ambiguous hints", () => {

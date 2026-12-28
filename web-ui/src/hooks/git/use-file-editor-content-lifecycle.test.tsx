@@ -14,6 +14,7 @@ import {
 	setCachedFileEditorTabs,
 	setFileEditorReviewTarget,
 } from "./file-editor-cache";
+import { decodeFileEditorRecovery, encodeFileEditorRecovery } from "./file-editor-recovery";
 import { createFileEditorTab } from "./file-editor-workspace";
 import { type UseFileContentDataResult, useFileContentData } from "./use-file-content-data";
 import { type UseFileEditorWorkspaceResult, useFileEditorWorkspace } from "./use-file-editor-workspace";
@@ -178,6 +179,175 @@ describe("file content and editor scope lifecycle", () => {
 			expect(latest.workspace.activeTab?.value).toBe("new draft");
 		},
 	);
+
+	it.each(["discard", "reopen", "edit", "undo"] as const)(
+		"does not submit a queued Save All draft after %s while the preceding save is stalled",
+		async (action) => {
+			await render();
+			await act(async () => latest.workspace.handleChangeActiveContent("first draft"));
+			await act(async () => latest.selectPath("second.ts"));
+			await act(async () => latest.workspace.handleChangeActiveContent("second draft"));
+			const first = deferredContent();
+			mutate.mockReturnValueOnce(first.promise);
+			let pending = Promise.resolve();
+			await act(async () => {
+				pending = latest.workspace.handleSaveAllTabs();
+			});
+			expect(mutate).toHaveBeenCalledOnce();
+			if (action === "discard" || action === "reopen") {
+				await act(async () => latest.workspace.handleCloseTab("second.ts"));
+				await act(async () => latest.workspace.handleConfirmDiscardPrompt());
+				expect(latest.workspace.tabs.map((tab) => tab.path)).toEqual(["file.ts"]);
+				if (action === "reopen") {
+					await act(async () => latest.selectPath("second.ts"));
+					await act(async () => latest.workspace.handleChangeActiveContent("second draft"));
+				}
+			} else {
+				await act(async () => latest.workspace.handleChangeActiveContent("newer draft"));
+				if (action === "undo") await act(async () => latest.workspace.handleChangeActiveContent("second draft"));
+			}
+			await act(async () => {
+				first.resolve(contentResponse("first draft", "saved-first"));
+				await pending;
+			});
+			expect(mutate).toHaveBeenCalledOnce();
+			expect(latest.workspace.tabs[0]).toMatchObject({ contentHash: "saved-first", isSaving: false });
+			if (action !== "discard") {
+				expect(latest.workspace.activeTab).toMatchObject({
+					value: action === "edit" ? "newer draft" : "second draft",
+					contentHash: "original-hash",
+					isSaving: false,
+				});
+			}
+		},
+	);
+
+	it.each(["typing", "undo", "reopen", "new reload"] as const)(
+		"ignores both late reload applications after %s",
+		async (action) => {
+			await render();
+			const read = deferredContent();
+			query.mockReturnValueOnce(read.promise);
+			let pending = Promise.resolve();
+			if (action === "typing" || action === "undo") {
+				await act(async () => latest.workspace.handleChangeActiveContent("discarded draft"));
+				await act(async () => latest.workspace.handleReloadActiveTab());
+				expect(latest.workspace.discardPrompt?.action).toBe("reload");
+				await act(async () => {
+					pending = latest.workspace.handleConfirmDiscardPrompt();
+				});
+				await act(async () => latest.workspace.handleChangeActiveContent("new typing"));
+				if (action === "undo") await act(async () => latest.workspace.handleChangeActiveContent("original disk"));
+			} else {
+				await act(async () => {
+					pending = latest.workspace.handleReloadActiveTab();
+				});
+				query.mockResolvedValue(contentResponse("replacement", "new-hash"));
+				if (action === "reopen") {
+					await act(async () => latest.workspace.handleCloseTab("file.ts"));
+					await act(async () => latest.selectPath("file.ts"));
+				} else {
+					await act(async () => latest.workspace.handleReloadActiveTab());
+				}
+			}
+			await act(async () => {
+				read.resolve(contentResponse("obsolete reload", "obsolete"));
+				await pending;
+			});
+			const replaced = action === "reopen" || action === "new reload";
+			expect(latest.workspace.activeTab).toMatchObject({
+				value: replaced ? "replacement" : action === "typing" ? "new typing" : "original disk",
+				savedValue: replaced ? "replacement" : "original disk",
+				contentHash: replaced ? "new-hash" : "original-hash",
+			});
+			expect(latest.content.fileContent?.contentHash).not.toBe("obsolete");
+		},
+	);
+
+	it.each(["Cannot edit binary files.", "Cannot edit files that are not valid UTF-8."])(
+		"keeps dirty text and sibling recovery intact when reselecting a file: %s",
+		async (editBlockedReason) => {
+			await render();
+			await act(async () => latest.workspace.handleChangeActiveContent("my draft"));
+			await act(async () => latest.selectPath("other.ts"));
+			await act(async () => latest.workspace.handleChangeActiveContent("other draft"));
+			query.mockResolvedValueOnce({
+				...contentResponse("", "incompatible"),
+				binary: true,
+				editable: false,
+				editBlockedReason,
+				size: 9001,
+			});
+			await act(async () => latest.selectPath("file.ts"));
+			expect(latest.workspace.activeTab).toMatchObject({
+				value: "my draft",
+				savedValue: "original disk",
+				contentHash: "original-hash",
+				binary: false,
+				truncated: false,
+				editable: false,
+				editBlockedReason: expect.stringContaining(editBlockedReason),
+			});
+			await act(async () => latest.workspace.handleSaveActiveTab());
+			expect(mutate).not.toHaveBeenCalled();
+			const snapshot = encodeFileEditorRecovery(getFileEditorDrafts("all"), [], 100);
+			if (!snapshot.ok) throw new Error(snapshot.problem);
+			expect(decodeFileEditorRecovery(snapshot.raw, 100).drafts.map((draft) => draft.tab.value)).toEqual([
+				"my draft",
+				"other draft",
+			]);
+		},
+	);
+
+	it("does not replay a pending selection read over a completed save", async () => {
+		await render();
+		await act(async () => latest.workspace.handleChangeActiveContent("submitted"));
+		await act(async () => latest.selectPath("other.ts"));
+		const read = deferredContent();
+		query.mockReturnValueOnce(read.promise);
+		await act(async () => latest.selectPath("file.ts"));
+		expect(latest.content.isContentLoading).toBe(true);
+		mutate.mockResolvedValueOnce(contentResponse("submitted", "saved-hash"));
+		await act(async () => latest.workspace.handleSaveActiveTab());
+		await act(async () => read.resolve(contentResponse("original disk", "original-hash")));
+		expect(latest.content.isContentLoading).toBe(false);
+		expect(latest.workspace.activeTab).toMatchObject({
+			value: "submitted",
+			savedValue: "submitted",
+			contentHash: "saved-hash",
+		});
+	});
+
+	it.each(["undo", "replace"] as const)("preserves a %s during a save through both hooks", async (action) => {
+		await render();
+		await act(async () => latest.workspace.handleChangeActiveContent("submitted"));
+		const write = deferredContent();
+		mutate.mockReturnValueOnce(write.promise);
+		let pending = Promise.resolve();
+		await act(async () => {
+			pending = latest.workspace.handleSaveActiveTab();
+		});
+		if (action === "undo") {
+			await act(async () => latest.workspace.handleChangeActiveContent("original disk"));
+		} else {
+			await act(async () => {
+				setCachedFileEditorTabs(scope.contentScopeKey, [
+					createFileEditorTab("file.ts", contentResponse("replacement", "new-hash")),
+				]);
+			});
+		}
+		await act(async () => {
+			write.resolve(contentResponse("submitted", "saved-hash"));
+			await pending;
+		});
+		expect(latest.workspace.activeTab).toMatchObject({
+			value: action === "undo" ? "original disk" : "replacement",
+			savedValue: action === "undo" ? "submitted" : "replacement",
+			contentHash: action === "undo" ? "saved-hash" : "new-hash",
+			isSaving: false,
+		});
+		expect(latest.workspace.isActiveTabDirty).toBe(action === "undo");
+	});
 
 	it("keeps the selected file usable after attached discard without discarding another buffer", async () => {
 		await render();

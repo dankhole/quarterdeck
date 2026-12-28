@@ -155,7 +155,7 @@ function supervisor(
 // Force the ordering that real child processes can produce but cannot guarantee:
 // process exit, delivery of buffered IPC, then close of the private channel.
 function controlledStartup() {
-	const send = vi.fn((_message: unknown) => true);
+	const send = vi.fn((_message: unknown, _callback?: (error: Error | null) => void) => true);
 	const child = Object.assign(new ChildProcess(), { pid: 123, connected: true, send });
 	const fixture = supervisor("normal", false, undefined, undefined, { controlledChild: child });
 	const startup = fixture.owner.start();
@@ -250,6 +250,77 @@ describe("buffered private IPC during helper exit", () => {
 		expect(owner.exitCleanupState()).toBe("unconfirmed");
 		expect(owner.canForceQuit()).toBe(true);
 		expect(evidence.some(({ phase }) => phase === "ready")).toBe(false);
+	});
+
+	it("settles detachment if the attached relay reports owner loss while Quit is in transit", async () => {
+		const { owner, child, startup, ready, exitNotices } = controlledStartup();
+		child.emit("message", { ...ready, ownership: "attached", diagnosticInstanceId: null });
+		await startup;
+		const quit = owner.stop();
+		child.emit("exit", 1, null);
+		expect(owner.exitCleanupState()).toBe("stopping");
+		child.emit("close", 1, null);
+		expect(await quit).toMatchObject({ status: "clean" });
+		expect(owner.canForceQuit()).toBe(false);
+		expect(exitNotices).toEqual([]);
+	});
+
+	it.each(["callback", "throw"])("keeps observing attached exit after a connected send failure (%s)", async (mode) => {
+		const { owner, child, startup, ready, send, exitNotices } = controlledStartup();
+		child.emit("message", { ...ready, ownership: "attached", diagnosticInstanceId: null });
+		await startup;
+		send.mockImplementationOnce((_message, callback) => {
+			if (mode === "throw") throw new Error("relay exiting");
+			callback?.(new Error("relay exiting"));
+			return false;
+		});
+		const quit = owner.stop();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(owner.stop()).toBe(quit);
+		expect(child.listenerCount("close")).toBe(1);
+		child.emit("exit", 1, null);
+		child.emit("close", 1, null);
+		expect(await quit).toMatchObject({ status: "clean" });
+		expect(exitNotices).toEqual([]);
+		expect(send).toHaveBeenCalledTimes(2);
+		expect(child.listenerCount("close")).toBe(0);
+	});
+
+	it("retains an exiting relay across the wait deadline until its channel drains", async () => {
+		const { owner, child, startup, ready, send, exitNotices } = controlledStartup();
+		child.emit("message", { ...ready, ownership: "attached", diagnosticInstanceId: null });
+		await startup;
+		send.mockImplementationOnce(() => {
+			throw new Error("send failed");
+		});
+		const first = owner.stop();
+		child.emit("exit", 1, null);
+		await vi.advanceTimersToNextTimerAsync();
+		expect(await first).toMatchObject({ status: "incomplete", reasons: ["deadline"] });
+		expect(owner.exitCleanupState()).toBe("stopping");
+		child.emit("close", 1, null);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(exitNotices).toEqual(["late-clean"]);
+		expect(owner.exitCleanupState()).toBe("clean");
+	});
+
+	it("bounds a failed detach send to a live relay and allows a fresh attempt", async () => {
+		const { owner, child, startup, ready, send } = controlledStartup();
+		child.emit("message", { ...ready, ownership: "attached", diagnosticInstanceId: null });
+		await startup;
+		send.mockImplementationOnce(() => {
+			throw new Error("send failed");
+		});
+		const first = owner.stop();
+		await vi.advanceTimersToNextTimerAsync();
+		expect(await first).toMatchObject({ status: "incomplete", reasons: ["deadline"] });
+		expect(owner.canForceQuit()).toBe(false);
+		expect(child.listenerCount("close")).toBe(0);
+		const retry = owner.stop();
+		expect(send).toHaveBeenCalledTimes(3);
+		child.emit("exit", 0, null);
+		child.emit("close", 0, null);
+		expect(await retry).toMatchObject({ status: "clean" });
 	});
 
 	it("does not publish readiness buffered behind exit", async () => {

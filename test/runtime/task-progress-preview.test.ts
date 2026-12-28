@@ -5,7 +5,7 @@ import type {
 	ConversationSourceHint,
 } from "../../src/conversation";
 import { createTaskProgressPreview, PROGRESS_PREVIEW_INTERVAL_MS } from "../../src/server/task-progress-preview";
-import { InMemorySessionSummaryStore } from "../../src/terminal";
+import { InMemorySessionSummaryStore, type NativeTaskSessionProcessIdentity } from "../../src/terminal";
 import { createTestTaskNativeWorkEvidence, createTestTaskSessionSummary } from "../utilities/task-session-factory";
 
 function response(
@@ -47,7 +47,21 @@ function setup(provider: "codex" | "pi" = "codex") {
 	}));
 	const isCurrentStore = vi.fn(() => true);
 	const createCursor = vi.fn(() => cursor);
-	const service = createTaskProgressPreview({ hints: { getHint }, isCurrentStore, createCursor, now: () => time });
+	const processIdentity: NativeTaskSessionProcessIdentity = {
+		pid: 123,
+		sessionInstanceId: "launch-1",
+		agentId: provider,
+		launchOperationId: null,
+		binary: provider,
+		profileEnvironment: { HOME: "/synthetic/home" },
+	};
+	const service = createTaskProgressPreview({
+		hints: { getHint },
+		isCurrentStore,
+		getProcessIdentity: () => processIdentity,
+		createCursor,
+		now: () => time,
+	});
 	const observe = (taskId = "task-1") => {
 		const previous = store.getSummary(taskId);
 		if (!previous) throw new Error("Missing test session");
@@ -61,6 +75,7 @@ function setup(provider: "codex" | "pi" = "codex") {
 		cursor,
 		getHint,
 		isCurrentStore,
+		processIdentity,
 		createCursor,
 		setTime(value: number) {
 			time = value;
@@ -147,7 +162,7 @@ describe("incremental task progress preview delivery", () => {
 
 	it.each(
 		(["codex", "pi"] as const).flatMap((provider) =>
-			(["completion", "session", "launch", "launch-path", "turn", "hint", "store", "close"] as const).map(
+			(["completion", "session", "launch", "launch-path", "pid", "turn", "hint", "store", "close"] as const).map(
 				(reason) => ({
 					provider,
 					reason,
@@ -155,7 +170,7 @@ describe("incremental task progress preview delivery", () => {
 			),
 		),
 	)("fences a pending $provider read after $reason changes", async ({ provider, reason }) => {
-		const { store, service, observe, read, getHint, isCurrentStore } = setup(provider);
+		const { store, service, observe, read, getHint, isCurrentStore, processIdentity } = setup(provider);
 		let resolve!: (value: ConversationProgressReadResult) => void;
 		read.mockImplementationOnce(
 			() =>
@@ -168,6 +183,7 @@ describe("incremental task progress preview delivery", () => {
 		if (reason === "session") store.update("task-1", { resumeSessionId: "replacement" });
 		if (reason === "launch") store.update("task-1", { sessionInstanceId: "replacement" });
 		if (reason === "launch-path") store.update("task-1", { sessionLaunchPath: "/replacement/worktree" });
+		if (reason === "pid") processIdentity.pid++;
 		if (reason === "hint") getHint.mockReturnValue(null);
 		if (reason === "turn") {
 			const evidence = store.getSummary("task-1")?.nativeWorkEvidence;
@@ -180,6 +196,25 @@ describe("incremental task progress preview delivery", () => {
 		await (closing ?? service.refresh());
 		expect(store.getSummary("task-1")?.progressMessage).toBeFalsy();
 		await service.close();
+	});
+
+	it("discards a pending read and replaces the cursor when the same hint resolves under another profile", async () => {
+		const { service, observe, read, store, processIdentity, createCursor } = setup();
+		try {
+			read.mockImplementationOnce(async () => {
+				processIdentity.profileEnvironment = { CODEX_HOME: "replacement" };
+				return response("Old profile");
+			});
+			observe();
+			await service.refresh();
+			expect(store.getSummary("task-1")?.progressMessage).toBeFalsy();
+			observe();
+			await service.refresh();
+			expect(createCursor).toHaveBeenCalledTimes(2);
+			expect(store.getSummary("task-1")?.progressMessage).toBe("Checking keyboard navigation");
+		} finally {
+			await service.close();
+		}
 	});
 
 	it.each([undefined, "previous-launch"])("rejects a Pi hint from launch %s", async (sessionInstanceId) => {

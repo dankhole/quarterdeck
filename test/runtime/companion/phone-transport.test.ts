@@ -123,13 +123,16 @@ it("rejects a malformed idle dirty hint without exposing its content", async () 
 	expect(onDirty).not.toHaveBeenCalled();
 });
 
-it("resumes an Activity read and preserves dirty fencing across reconnect", async () => {
+it.each([
+	{ kind: "activity" },
+	{ kind: "taskPage", projectId: "p", projectToken: "token", page: 0, focus: { taskId: "t", taskCreatedAt: 1 } },
+])("resumes a $kind read and preserves dirty fencing across reconnect", async (payload) => {
 	const onDirty = vi.fn();
 	const onResumed = vi.fn();
 	const { transport, socket } = await pairedTransport({ onDirty, onResumed });
 	const staleMessage = socket.onmessage;
 	socket.onclose?.();
-	const read = transport.request("/mobile", { kind: "activity" });
+	const read = transport.request("/mobile", payload);
 	await vi.waitFor(() => expect(Socket.all).toHaveLength(2));
 	const replacement = Socket.all[1];
 	const staleHint = await sealRelay(sessionKey, room, "response", { type: "dirty", seq: 1 });
@@ -159,8 +162,8 @@ it("resumes an Activity read and preserves dirty fencing across reconnect", asyn
 	replacement.onmessage?.({ data: new Uint8Array(resumeReply).buffer });
 	await vi.waitFor(() => expect(replacement.send).toHaveBeenCalledTimes(3));
 	const request = (await openRelay(resumedKey, room, "request", replacement.send.mock.calls[2][0])) as { id: string };
-	expect(request).toMatchObject({ path: "/mobile", payload: { kind: "activity" } });
-	const body = { kind: "activity", partial: false, tasks: [] };
+	expect(request).toMatchObject({ path: "/mobile", payload });
+	const body = { kind: "error", code: "unavailable" };
 	const response = await sealRelay(resumedKey, room, "response", { id: request.id, status: 200, body });
 	replacement.onmessage?.({ data: new Uint8Array(response).buffer });
 	const reply = await read;

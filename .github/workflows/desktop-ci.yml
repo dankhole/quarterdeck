@@ -89,6 +89,7 @@ jobs:
         run: >-
           npm --prefix desktop test --
           test/windows-portability.test.ts test/windows-pe.test.mjs test/maker-windows-zip.test.mjs
+          test/windows-packaging-overlap.test.mjs test/windows-packed-verification.test.mjs
           test/desktop-target.test.mjs test/native-runtime.test.mjs test/desktop-launch-identity.test.ts
           test/native-menus.test.ts test/desktop-window.test.ts test/environment-preferences.test.ts
           test/npm-update-runner.test.ts test/environment-controller.test.ts test/release-policy.test.mjs test/launch-config.test.ts

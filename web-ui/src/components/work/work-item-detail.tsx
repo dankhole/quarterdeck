@@ -559,7 +559,7 @@ export function WorkItemDetail({
 						const task = taskLabel(target);
 						return (
 							<div
-								key={`${target.projectId}:${target.taskId}`}
+								key={`${target.projectId}:${target.taskId}:${target.taskCreatedAt}`}
 								className="flex flex-wrap items-center gap-x-3 gap-y-1"
 							>
 								<span className="wrap-anywhere">{task?.title ?? "Linked task"}</span>
@@ -582,6 +582,7 @@ export function WorkItemDetail({
 												itemId: item.id,
 												projectId: target.projectId,
 												taskId: target.taskId,
+												taskCreatedAt: target.taskCreatedAt,
 											}),
 										);
 									}}
@@ -596,8 +597,7 @@ export function WorkItemDetail({
 			{review && (
 				<WorkActionApproval
 					reviewed={review}
-					current={actions.find(({ id }) => id === review.id)}
-					item={item}
+					detail={detail}
 					blockedReason={approveBlockedReason}
 					onClose={() => setReview(null)}
 					onRefreshItem={refreshItem}

@@ -16,11 +16,18 @@ vi.mock("../../../src/terminal/pty-session.js", () => ({
 import { buildCodexHooksConfig } from "../../../src/codex-hooks";
 import { normalizeHookMetadata } from "../../../src/commands/hook-metadata";
 import type { RuntimeHookIngestRequest } from "../../../src/core";
-import { deriveTaskIndicatorState, runtimeTaskSessionSummarySchema } from "../../../src/core";
+import {
+	activityEntryTiming,
+	deriveTaskIndicatorState,
+	didEnterTaskReviewReady,
+	getTaskReviewCompletion,
+	runtimeTaskSessionSummarySchema,
+} from "../../../src/core";
 import { buildQuarterdeckHookCommandLine } from "../../../src/core/quarterdeck-command";
 import { createPersistedHookTransition } from "../../../src/hook-transition-outbox";
 import { StartupSessionRecoveryCoordinator } from "../../../src/server/startup-session-recovery";
 import { launchPreparedTaskSession } from "../../../src/server/task-session-start-service";
+import { deriveTaskNotificationState, isNewTaskNotification } from "../../../src/shared/task-notification-policy";
 import {
 	deriveStartupRecoveryPolicy,
 	InMemorySessionSummaryStore,
@@ -676,6 +683,111 @@ describe("TerminalSessionManager ordering invariants", () => {
 			pid: null,
 		});
 	});
+
+	it.each(["claude", "codex", "pi"] as const)(
+		"binds textless %s settlements to the exact clean exit, before and after cold hydration",
+		async (provider) => {
+			const sessions = setupMockPtySpawn();
+			let manager = new TerminalSessionManager(new InMemorySessionSummaryStore());
+			const taskId = "delayed-settlement";
+			const persistSessionState = vi.fn(async () => undefined);
+			const api = createHooksApi({
+				projects: { getProjectPathById: () => "/tmp/repo" },
+				terminals: {
+					getTerminalManagerForProject: () => manager,
+					ensureTerminalManagerForProject: async () => manager,
+				},
+				persistSessionState,
+				awaitSessionStateDurable: async () => undefined,
+			});
+			const snapshot = () => runtimeTaskSessionSummarySchema.parse(manager.store.getSummary(taskId));
+			let sequence = 0;
+			const request = (hookEventName: string, turnId: string): RuntimeHookIngestRequest => {
+				vi.advanceTimersByTime(1);
+				return {
+					projectId: "project-1",
+					taskId,
+					event: hookEventName === "Stop" || hookEventName === "AgentSettled" ? "to_review" : "to_in_progress",
+					metadata: {
+						source: provider,
+						hookEventName,
+						sessionInstanceId: snapshot().sessionInstanceId,
+						sessionId: "chat",
+						...(provider === "claude" ? { promptId: turnId } : { turnId }),
+					},
+					delivery: {
+						id: `00000000-0000-4000-8000-${String(++sequence).padStart(12, "0")}`,
+						occurredAt: Date.now(),
+					},
+				};
+			};
+			const start = provider === "pi" ? "AgentStart" : "UserPromptSubmit";
+			const stop = provider === "pi" ? "AgentSettled" : "Stop";
+			const run = async (index: number, hydrate: boolean) => {
+				await manager.startTaskSession({
+					taskId,
+					agentId: provider,
+					binary: provider,
+					args: [],
+					cwd: "/tmp/repo",
+					prompt: "Test",
+				});
+				await api.ingest(request(start, "previous"));
+				await api.ingest(request(stop, "previous"));
+				const previous = snapshot();
+				expect(getTaskReviewCompletion(previous)).toBeDefined();
+				await api.ingest(request(start, "current"));
+				const pending = provider === "pi" && hydrate;
+				if (pending) {
+					await api.ingest({ ...request("AgentSettledBackgroundPending", "current"), event: "activity" });
+				}
+				const running = snapshot();
+				const delayed = request(stop, "current");
+				vi.advanceTimersByTime(1);
+				sessions[index]?.triggerExit(0);
+				const exited = snapshot();
+				expect(exited).toMatchObject({ reviewReason: "exit", pid: null, exitCode: 0 });
+				expect(getTaskReviewCompletion(exited)).toBeUndefined();
+				expect(didEnterTaskReviewReady(running, exited)).toBe(true);
+				// A batched notification stream may have skipped the intervening Running update.
+				expect(
+					isNewTaskNotification(deriveTaskNotificationState(previous), deriveTaskNotificationState(exited)),
+				).toBe(true);
+				if (hydrate) {
+					manager = new TerminalSessionManager(new InMemorySessionSummaryStore());
+					manager.hydrateFromRecord({ [taskId]: exited });
+				}
+				persistSessionState.mockClear();
+				await expect(api.ingest(delayed)).resolves.toEqual({ ok: true });
+				const settled = snapshot();
+				expect(settled).toMatchObject({ reviewReason: "exit", pid: null, exitCode: 0, completedResponses: [] });
+				const completion = getTaskReviewCompletion(settled);
+				expect(completion).toBeDefined();
+				expect(completion?.id).not.toBe(previous.foregroundCompletion?.id);
+				if (pending) {
+					expect(completion?.id).toBe(running.foregroundCompletion?.id);
+					expect(completion?.completedAt).toBe(running.foregroundCompletion?.completedAt);
+				}
+				expect(activityEntryTiming("review", settled, 0).reviewMarker).toBe(`completion:${completion?.id}`);
+				expect(didEnterTaskReviewReady(exited, settled)).toBe(false);
+				expect(
+					isNewTaskNotification(deriveTaskNotificationState(exited), deriveTaskNotificationState(settled)),
+				).toBe(false);
+				await api.ingest(delayed);
+				expect(snapshot().foregroundCompletion).toEqual(completion);
+				expect(persistSessionState).toHaveBeenCalledOnce();
+				return settled;
+			};
+			const first = await run(0, false);
+			const second = await run(1, true);
+			expect(activityEntryTiming("review", second, 0).reviewMarker).not.toBe(
+				activityEntryTiming("review", first, 0).reviewMarker,
+			);
+			expect(isNewTaskNotification(deriveTaskNotificationState(first), deriveTaskNotificationState(second))).toBe(
+				true,
+			);
+		},
+	);
 
 	it("classifies an exact delayed input hook after natural PTY exit as outcome unknown", async () => {
 		const spawnedSessions = setupMockPtySpawn();

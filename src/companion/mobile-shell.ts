@@ -6,6 +6,7 @@ import { mobileProjectBadgeHtml, mobileProjectIcon } from "./mobile-project-icon
 import { mobileRefreshIcon } from "./mobile-refresh-icon.js";
 import { mobileStylesCss } from "./mobile-styles.js";
 import { mobileTaskIcon } from "./mobile-task-icon.js";
+import { mobileTaskPageHtml } from "./mobile-task-page-view.js";
 import { mobileToolbarStylesCss } from "./mobile-toolbar-styles.js";
 import { mobileTrashActionHtml, mobileTrashButtonHtml, mobileTrashDialogHtml } from "./mobile-trash-view.js";
 
@@ -46,6 +47,7 @@ ${mobileIconNotices}
 </div>
 <div id="inbox" hidden>
   <h2 id="inbox-title" class="sr-only">Project tasks</h2>
+  ${mobileTaskPageHtml}
   <ul id="conversation-list" class="phone-task-list" aria-labelledby="inbox-title"></ul><p id="inbox-empty" role="status"></p>
   ${mobileTrashButtonHtml}
 </div>

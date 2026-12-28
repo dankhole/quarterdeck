@@ -50,7 +50,8 @@ interface RendererCommandIpc {
 }
 
 export class DesktopRendererCommands {
-	private publication: { documentId: string; value: DesktopCommandAvailability } | null = null;
+	private publication: { documentId: string; value: DesktopCommandAvailability; initialized: boolean } | null = null;
+	private finishInitialization: (() => void) | null = null;
 	private readonly onAvailability: (event: RendererDocumentEvent, payload: unknown) => void;
 	private readonly onContext: (event: RendererDocumentEvent, payload: unknown) => void;
 	private pending: PendingPreflight | null = null;
@@ -83,7 +84,11 @@ export class DesktopRendererCommands {
 			const envelope = this.documentEnvelope(event, payload, "availability");
 			const parsed = desktopCommandAvailabilitySchema.safeParse(envelope?.availability);
 			if (!envelope || !parsed.success || parsed.data.runtimeGeneration !== envelope.runtimeGeneration) return;
-			this.publication = { documentId: envelope.documentId as string, value: parsed.data };
+			// useDesktopApp installs preflight before publishing its first commands, even offline.
+			// Empty cleanup/freeze publications neither initialize nor unprotect a document.
+			const initialized = parsed.data.commands.length > 0 || this.isInitialized();
+			this.publication = { documentId: envelope.documentId as string, value: parsed.data, initialized };
+			if (initialized) this.finishInitialization?.();
 			this.callbacks.onAvailability?.();
 		};
 		this.onContext = (event, payload) => {
@@ -146,7 +151,29 @@ export class DesktopRendererCommands {
 			: null;
 	}
 
+	isInitialized(): boolean {
+		return Boolean(this.publication?.initialized && this.availability());
+	}
+
+	async waitForInitialization(): Promise<boolean> {
+		const documentId = this.getRenderer()?.documentId;
+		if (!documentId) return false;
+		if (this.isInitialized()) return true;
+		this.finishInitialization?.();
+		await new Promise<void>((resolve) => {
+			const finish = () => {
+				clearTimeout(timer);
+				this.finishInitialization = null;
+				resolve();
+			};
+			const timer = setTimeout(finish, this.deadlineMs);
+			this.finishInitialization = finish;
+		});
+		return this.getRenderer()?.documentId === documentId && this.isInitialized();
+	}
+
 	clearDocument(): void {
+		this.finishInitialization?.();
 		this.pending?.finish(null);
 		// Navigation revokes authority; it must not reopen the old document's input while replacement is pending.
 		for (const seal of this.seals.values())
@@ -305,6 +332,7 @@ export class DesktopRendererCommands {
 	}
 
 	dispose(): void {
+		this.finishInitialization?.();
 		this.pending?.finish(null);
 		this.releasePreflight();
 		this.ipc.removeListener(DESKTOP_PREFLIGHT_REPLY_CHANNEL, this.onReply);

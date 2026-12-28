@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import type { IpcMain, IpcMainEvent, WebContents, WebFrameMain } from "electron";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
 	DesktopNotificationContext,
 	DesktopQuitPreflightRequest,
@@ -11,6 +11,7 @@ import {
 	DESKTOP_PREFLIGHT_RELEASE_CHANNEL,
 	DESKTOP_PROJECT_OPEN_CHANNEL,
 } from "../src/desktop-ipc-channels.js";
+import { navigateDesktopDocument } from "../src/desktop-navigation.js";
 import {
 	DESKTOP_COMMAND_CHANNEL,
 	DESKTOP_PREFLIGHT_CHANNEL,
@@ -49,6 +50,81 @@ function readyReply(request: DesktopQuitPreflightRequest) {
 		status: { dirtyEditorCount: 0, activeSessionCount: 0, needsInputSessionCount: 0, runtimeConnected: true },
 	};
 }
+
+describe("product navigation readiness", () => {
+	afterEach(() => vi.useRealTimers());
+
+	function navigation() {
+		const { ipc, event, commands, renderer, selection, sent } = fixture();
+		const options = {
+			product: commands,
+			load: vi.fn(async () => undefined),
+			stop: vi.fn(),
+			hasCommitted: () => true,
+			restoreSurvivingDocument: vi.fn(),
+			releaseTransition: vi.fn(),
+		};
+		const publish = (documentId: string, names = ["settings"]) =>
+			ipc.emit(DESKTOP_AVAILABILITY_CHANNEL, event, {
+				documentId,
+				runtimeGeneration: "first",
+				availability: { runtimeGeneration: "first", commands: names, runtimeConnected: false },
+			});
+		return { options, commands, renderer, selection, publish, sent, ipc, event };
+	}
+
+	it("rejects a completed load without frontend handlers and accepts only the retry document's publication", async () => {
+		vi.useFakeTimers();
+		const { options, commands, renderer, publish } = navigation();
+		const failed = expect(navigateDesktopDocument(options)).rejects.toThrow("frontend did not initialize");
+		publish("document-first", []);
+		await vi.advanceTimersByTimeAsync(30);
+		await failed;
+		expect(commands.isInitialized()).toBe(false);
+		expect(options.restoreSurvivingDocument).not.toHaveBeenCalled();
+		commands.clearDocument();
+		renderer.documentId = "retry";
+		const retry = navigateDesktopDocument(options);
+		await vi.advanceTimersByTimeAsync(0);
+		publish("document-first");
+		expect(commands.isInitialized()).toBe(false);
+		publish("retry");
+		await retry;
+		expect(commands.isInitialized()).toBe(true);
+		expect(vi.getTimerCount()).toBe(0);
+		commands.dispose();
+	});
+
+	it("cancels a pending readiness wait on replacement even within the same generation", async () => {
+		vi.useFakeTimers();
+		const { commands, renderer, publish } = navigation();
+		const old = commands.waitForInitialization();
+		commands.clearDocument();
+		renderer.documentId = "replacement";
+		publish("replacement");
+		expect(await old).toBe(false);
+		expect(await commands.waitForInitialization()).toBe(true);
+		expect(vi.getTimerCount()).toBe(0);
+		commands.dispose();
+	});
+
+	it("preserves initialized offline draft protection even if loadURL rejects after command publication", async () => {
+		const { commands, options, publish, selection, sent, ipc, event } = navigation();
+		options.load.mockImplementationOnce(async () => {
+			publish("document-first");
+			publish("document-first", []);
+			selection.clear();
+			throw new Error("late load failure");
+		});
+		await navigateDesktopDocument(options);
+		expect(commands.isInitialized()).toBe(true);
+		const preflight = commands.requestPreflight("quit");
+		const request = sent[0]?.payload as DesktopQuitPreflightRequest;
+		ipc.emit(DESKTOP_PREFLIGHT_REPLY_CHANNEL, event, reply({ ...readyReply(request), decision: "blocked" }));
+		expect(await preflight).toMatchObject({ decision: "blocked" });
+		commands.dispose();
+	});
+});
 
 describe("typed renderer commands and quit preflight", () => {
 	it("dispatches project opens only after the exact admitted document publishes connected project navigation", () => {

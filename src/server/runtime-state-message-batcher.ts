@@ -68,6 +68,8 @@ function hasNotificationDetailChanged(previous: RuntimeTaskSessionSummary, next:
 		(previous.warningMessage ?? null) !== (next.warningMessage ?? null) ||
 		previous.exitCode !== next.exitCode ||
 		previous.reviewReason !== next.reviewReason ||
+		previous.foregroundCompletion?.id !== next.foregroundCompletion?.id ||
+		previous.foregroundCompletion?.exitSessionInstanceId !== next.foregroundCompletion?.exitSessionInstanceId ||
 		previousResponse?.sessionIndex !== nextResponse?.sessionIndex ||
 		previousResponse?.capturedAt !== nextResponse?.capturedAt ||
 		selectedWaitingInteractionIdentity(previous) !== selectedWaitingInteractionIdentity(next)

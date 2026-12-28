@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { DesktopQuitPreflightResponse } from "../../src/shared/desktop-bridge-contract.js";
+import { navigateDesktopDocument, prepareDesktopRuntimeStart } from "../src/desktop-navigation.js";
 import { DesktopQuitCoordinator, type DesktopQuitOptions } from "../src/quit-coordinator.js";
 
 const READY: DesktopQuitPreflightResponse = {
@@ -55,6 +56,40 @@ describe("native quit and runtime restart lease", () => {
 			expect(options.stop).toHaveBeenCalledOnce();
 		},
 	);
+	it("retries a failed first load without stopping recovered sessions and honors a veto on explicit replacement", async () => {
+		const { owner, options } = fixture({
+			needsFrontendPreflight: () => false,
+			confirmSessions: vi.fn(async () => false),
+		});
+		const ready = {
+			selected: true,
+			supervisor: { isRunning: () => true, exitCleanupState: options.cleanupState },
+			coordinator: owner,
+			verifyInstallation: vi.fn(async () => true),
+		};
+		const navigation = {
+			load: vi.fn(async () => undefined).mockRejectedValueOnce(new Error("failed load")),
+			stop: vi.fn(),
+			hasCommitted: () => false,
+			restoreSurvivingDocument: vi.fn(),
+			releaseTransition: options.releasePreflight,
+		};
+		await expect(navigateDesktopDocument(navigation)).rejects.toThrow();
+		expect(await prepareDesktopRuntimeStart({ ...ready, intent: "retry" })).toBe("load");
+		await navigateDesktopDocument(navigation);
+		expect(navigation.load).toHaveBeenCalledTimes(2);
+		expect(ready.verifyInstallation).not.toHaveBeenCalled();
+		expect(options.getSummary).not.toHaveBeenCalled();
+		expect(options.stop).not.toHaveBeenCalled();
+
+		expect(await prepareDesktopRuntimeStart({ ...ready, intent: "restart" })).toBe("cancelled");
+		expect(ready.verifyInstallation).toHaveBeenCalledOnce();
+		expect(options.confirmSessions).toHaveBeenCalledExactlyOnceWith(
+			{ method: "get-quit-summary", owned: true, liveProcessCount: 3, pendingLaunches: false },
+			"restart",
+		);
+		expect(options.stop).not.toHaveBeenCalled();
+	});
 	it.each(["restart", "update"] as const)("honors a live-session veto for explicit %s", async (reason) => {
 		const confirmSessions = vi.fn<DesktopQuitOptions["confirmSessions"]>(async () => false);
 		const { owner, options } = fixture({ confirmSessions });

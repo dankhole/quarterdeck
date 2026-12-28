@@ -4,12 +4,18 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	createWorkReviewPolicy,
+	type WorkAction,
+	type WorkItemDetailResponse,
+	workApproveActionRequestSchema,
+	workItemDetailResponseSchema,
 	workListItemsRequestSchema,
 	workListItemsResponseSchema,
 	workTaskTemplateSchema,
+	workUnlinkTaskRequestSchema,
 } from "../../../../src/core/api/work.js";
 import { lockedFileSystem } from "../../../../src/fs/locked-file-system.js";
 import type { IntegrationCredentialBackend } from "../../../../src/integrations/credential-store.js";
+import { slackExecutor } from "../../../../src/work/actions/slack.js";
 import { WorkReviewCleanupError } from "../../../../src/work/suggestions/review-cleanup-error.js";
 import type {
 	WorkActionExecutor,
@@ -17,12 +23,21 @@ import type {
 	WorkSourceObservation,
 	WorkSourceSyncResult,
 } from "../../../../src/work/types.js";
-import { WorkCredentials } from "../../../../src/work/work-adapters.js";
+import { createWorkHttpClient, WorkCredentials } from "../../../../src/work/work-adapters.js";
 import { createRuntimeWorkService } from "../../../../src/work/work-components.js";
 import { DAY_MS } from "../../../../src/work/work-items.js";
 import { WorkService, type WorkServiceDependencies } from "../../../../src/work/work-service.js";
 import { WorkStore } from "../../../../src/work/work-store.js";
 import { sanitizeWorkBranch } from "../../../../src/work/work-task-draft.js";
+import {
+	ghComment,
+	ghFallback,
+	ghPull,
+	ghPullPath,
+	metadata,
+	ok,
+	scenario,
+} from "../sources/pull-requests/fixtures.js";
 
 const BASE = new Date(2026, 3, 13, 12).getTime();
 const PR_KEY = "pr:public:ACME/example#12";
@@ -39,6 +54,16 @@ const examplePrStatus = {
 	status: "approved",
 	commit: "one",
 } as const;
+
+function approval(action: WorkAction, detail: WorkItemDetailResponse) {
+	return workApproveActionRequestSchema.parse({
+		actionId: action.id,
+		payloadHash: action.payloadHash,
+		reviewedPreview: action.preview,
+		reviewedTargetId: detail.waitingOrigin?.id ?? detail.item.id,
+		reviewedSourceVersion: detail.actionReviewVersion,
+	});
+}
 
 function pr(version: string, head = version): WorkSourceObservation {
 	return {
@@ -179,6 +204,7 @@ async function environment(
 			closedRetentionDays?: number;
 		};
 		runner?: WorkServiceDependencies["runner"];
+		http?: WorkServiceDependencies["http"];
 		result?: Awaited<ReturnType<WorkActionExecutor["execute"]>>;
 	} = {},
 ) {
@@ -261,12 +287,13 @@ async function environment(
 		publishNotification,
 		now: () => clock.now,
 		credentials: new WorkCredentials(backend),
-		http: {
+		http: options.http ?? {
 			request: async () => {
 				throw new Error("Unexpected HTTP request in fixture.");
 			},
 		},
 		executors: [
+			slackExecutor,
 			{
 				kinds: ["pr_review_status", "pr_comment"],
 				describe: (payload) => payload.kind,
@@ -1091,19 +1118,19 @@ describe("Work runtime core", () => {
 			actionId: action.id,
 			payload: { ...prStatus, status: "needs_work" },
 		});
-		await expect(service.actions.approve({ actionId: action.id, payloadHash: action.payloadHash })).rejects.toThrow(
-			"latest preview",
-		);
+		const review = await service.getItem(first.id);
+		await expect(service.actions.approve(approval(action, review))).rejects.toThrow("latest preview");
+		await expect(
+			service.actions.approve({ ...approval(updated, review), reviewedPreview: "A different destination" }),
+		).rejects.toThrow("latest preview");
 		const stale = await service.actions.propose({
 			itemId: first.id,
 			payload: { ...prStatus, commit: "older" },
 			suggestionId: null,
 		});
-		expect((await service.actions.approve({ actionId: stale.id, payloadHash: stale.payloadHash })).status).toBe(
-			"blocked",
-		);
+		expect((await service.actions.approve(approval(stale, review))).status).toBe("blocked");
 		expect(execute).not.toHaveBeenCalled();
-		const call = { actionId: updated.id, payloadHash: updated.payloadHash };
+		const call = approval(updated, review);
 		const [one, two] = await Promise.allSettled([service.actions.approve(call), service.actions.approve(call)]);
 		expect([one, two].map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
 		await expect(service.actions.approve(call)).rejects.toThrow("Only a proposed action");
@@ -1119,9 +1146,7 @@ describe("Work runtime core", () => {
 		const waiting = await service.actions.propose({ itemId: first.id, payload: prStatus, suggestionId: null });
 		feed.pull_request.observations = [pr("two")];
 		await refresh();
-		expect((await service.actions.approve({ actionId: waiting.id, payloadHash: waiting.payloadHash })).status).toBe(
-			"blocked",
-		);
+		expect((await service.actions.approve(approval(waiting, review))).status).toBe("blocked");
 	});
 
 	it("rejects stale action edits, retries only the local receipt, and reconciles orphaned claims while running", async () => {
@@ -1142,10 +1167,11 @@ describe("Work runtime core", () => {
 				payload: prStatus,
 			}),
 		).rejects.toMatchObject({ code: "CONFLICT" });
+		const review = await service.getItem(first.id);
 		const issue = vi
 			.spyOn(store, "updateActionRecords")
 			.mockRejectedValueOnce(new Error("Temporary local write error"));
-		await service.actions.approve({ actionId: edited.id, payloadHash: edited.payloadHash });
+		await service.actions.approve(approval(edited, review));
 		await vi.waitFor(
 			async () =>
 				expect((await store.readActions(profileId)).find(({ id }) => id === edited.id)?.status).toBe("succeeded"),
@@ -1165,14 +1191,146 @@ describe("Work runtime core", () => {
 		expect(execute).toHaveBeenCalledTimes(1);
 	});
 
+	it("rejects an incomplete GitHub review after inline comments become visible at the same head and time", async () => {
+		const { service, refresh, item, feed, execute, hostId } = await environment();
+		let verified = false;
+		const { source, context } = scenario("github", (url) => {
+			if (url.pathname === ghPullPath) return ok([ghPull(12)]);
+			if (url.pathname === `${ghPullPath}/12`) return ok(ghPull(12));
+			if (url.pathname === `${ghPullPath}/12/comments`)
+				return ok([ghComment(2, "alice"), ghComment(3, "bob", 2, "Do not send yet.")]);
+			if (url.pathname === "/api/graphql")
+				return verified
+					? metadata(null, [["PRRC_2", false]])
+					: metadata(null, [], { hasNextPage: true, endCursor: null });
+			return ghFallback(url);
+		});
+		const sync = async () => {
+			const result = await source.sync(context);
+			if (!result.ok) throw new Error(result.failure.message);
+			expect(result.result.complete).toBe(verified);
+			const [observation] = result.result.observations;
+			if (observation.facet.source !== "pull_request") throw new Error("Expected a GitHub observation");
+			feed.pull_request = {
+				...result.result,
+				observations: [
+					{ ...observation, sourceKey: PR_KEY, facet: { ...observation.facet, hostId, repo: "example" } },
+				],
+			};
+			await refresh();
+			return service.getItem((await item()).id);
+		};
+		service.setEnabled(true);
+		const incomplete = await sync();
+		expect(incomplete.item.messages).toEqual([]);
+		const proposed = await service.actions.propose({
+			itemId: incomplete.item.id,
+			payload: {
+				kind: "pr_comment",
+				hostId,
+				namespace: "ACME",
+				repo: "example",
+				number: 12,
+				text: "Ready",
+				path: null,
+				line: null,
+				commit: null,
+			},
+			suggestionId: null,
+		});
+		const stale = { ...approval(proposed, incomplete), acknowledgeSourceChange: true };
+		verified = true;
+		const complete = await sync();
+		expect(complete.item.sourceVersion).toBe(incomplete.item.sourceVersion);
+		expect(complete.item.messages.at(-1)?.text).toBe("Do not send yet.");
+		expect(complete.actionReviewVersion).not.toBe(incomplete.actionReviewVersion);
+		await expect(service.actions.approve(stale)).rejects.toMatchObject({ code: "CONFLICT" });
+		await expect(service.actions.approve(approval(proposed, complete))).rejects.toMatchObject({ code: "CONFLICT" });
+		expect(execute).not.toHaveBeenCalled();
+		await service.actions.approve({ ...approval(proposed, complete), acknowledgeSourceChange: true });
+		await service.actions.drain();
+		expect(execute).toHaveBeenCalledOnce();
+	});
+
+	it("rechecks after Slack auth, never posts stale content, and preserves an uncertain post outcome", async () => {
+		const fetcher = vi.fn<typeof fetch>();
+		const { service, profileId, feed, secrets, store } = await environment({ http: createWorkHttpClient(fetcher) });
+		const { profile } = await service.getProfile(profileId);
+		profile.connections.slack = { workspaceUrl: "https://example.com", userId: "U123", userGroupIds: [] };
+		await service.saveProfile({ profile, expectedUpdatedAt: profile.updatedAt });
+		secrets.set(`${profileId}:slack`, "synthetic-token");
+		service.setEnabled(true);
+		const observation = slack();
+		if (observation.facet.source !== "slack") throw new Error("Expected Slack fixture");
+		const threadTs = "1.200000";
+		observation.facet.threadTs = threadTs;
+		const sync = async (sourceVersion: string) => {
+			feed.slack.observations = [{ ...observation, sourceVersion }];
+			await service.refresh({ profileId, source: "slack" });
+		};
+		await sync("first");
+		const [row] = (await service.listItems({ profileId, tab: "messages" })).items;
+		const send = async () => {
+			const proposed = await service.actions.propose({
+				itemId: row.id,
+				payload: { kind: "slack_reply", channelId: "C123", threadTs, text: "Ready" },
+				suggestionId: null,
+			});
+			await service.actions.approve(approval(proposed, await service.getItem(row.id)));
+			await service.actions.drain();
+			return (await store.readActions(profileId)).find(({ id }) => id === proposed.id)?.status;
+		};
+		const identity = () => Response.json({ ok: true, user_id: "U123", url: "https://example.com" });
+		// The synthetic auth response is held until the newer sync has committed.
+		fetcher.mockImplementationOnce(async () => {
+			await sync("second");
+			return identity();
+		});
+		expect(await send()).toBe("blocked");
+		expect(fetcher.mock.calls.map(([url]) => String(url))).toEqual(["https://slack.com/api/auth.test"]);
+		fetcher.mockResolvedValueOnce(identity()).mockResolvedValueOnce(Response.json({ ok: true, ts: threadTs }));
+		expect(await send()).toBe("succeeded");
+		fetcher.mockResolvedValueOnce(identity()).mockImplementationOnce(async () => {
+			await sync("third");
+			throw new Error("Connection lost after posting");
+		});
+		expect(await send()).toBe("unknown_outcome");
+		expect(fetcher.mock.calls.filter(([url]) => String(url).endsWith("/chat.postMessage"))).toHaveLength(2);
+	});
+
+	it("rechecks the reviewed version after durable claim even if the PR head is unchanged", async () => {
+		const { service, refresh, item, execute, store, prStatus, profileId } = await environment();
+		service.setEnabled(true);
+		await refresh();
+		const first = await item();
+		const proposed = await service.actions.propose({ itemId: first.id, payload: prStatus, suggestionId: null });
+		const review = await service.getItem(first.id);
+		const read = store.read.bind(store);
+		vi.spyOn(store, "read").mockImplementationOnce(async (id) => {
+			await store.updateIndex(id, ({ records }) => {
+				for (const record of records) if (record.item.id === first.id) record.item.sourceVersion = "new-activity";
+			});
+			return read(id);
+		});
+		expect((await service.actions.approve(approval(proposed, review))).status).toBe("executing");
+		await service.actions.drain();
+		expect((await store.readActions(profileId))[0]).toMatchObject({
+			status: "blocked",
+			approvedTargetId: first.id,
+			approvedSourceVersion: review.actionReviewVersion,
+		});
+		expect(execute).not.toHaveBeenCalled();
+	});
+
 	it("marks a failure before invoking the executor as definitely not sent", async () => {
 		const { service, refresh, item, execute, store, prStatus } = await environment();
 		service.setEnabled(true);
 		await refresh();
 		const first = await item();
 		const proposed = await service.actions.propose({ itemId: first.id, payload: prStatus, suggestionId: null });
+		const review = await service.getItem(first.id);
 		const failure = vi.spyOn(store, "read").mockRejectedValueOnce(new Error("Could not read target"));
-		await service.actions.approve({ actionId: proposed.id, payloadHash: proposed.payloadHash });
+		await service.actions.approve(approval(proposed, review));
 		await vi.waitFor(async () =>
 			expect((await store.readActions(proposed.profileId)).find(({ id }) => id === proposed.id)).toMatchObject({
 				status: "failed",
@@ -1198,7 +1356,7 @@ describe("Work runtime core", () => {
 		expect(JSON.parse(await readFile(join(path, "actions-quarantine.json"), "utf8"))).toEqual([invalid]);
 	});
 
-	it("lets an approved nudge target its origin and warns without blocking on non-review activity changes", async () => {
+	it("requires a nudge to be reviewed again when its origin changes between review and claim", async () => {
 		const { service, profileId, refresh, item, execute, feed, hostId } = await environment();
 		service.setEnabled(true);
 		await refresh();
@@ -1225,14 +1383,36 @@ describe("Work runtime core", () => {
 			service.actions.propose({ itemId: waiting.item.id, payload: { ...payload, number: 13 }, suggestionId: null }),
 		).rejects.toThrow("does not match");
 		const proposed = await service.actions.propose({ itemId: waiting.item.id, payload, suggestionId: null });
-		feed.pull_request.observations = [pr("new-activity", "one")];
+		expect(
+			workApproveActionRequestSchema.safeParse({
+				actionId: proposed.id,
+				payloadHash: proposed.payloadHash,
+				acknowledgeSourceChange: true,
+			}).success,
+		).toBe(false);
+		feed.pull_request.observations = [{ ...pr("activity-b", "one"), body: "Review this change." }];
 		await refresh();
-		await expect(
-			service.actions.approve({ actionId: proposed.id, payloadHash: proposed.payloadHash }),
-		).rejects.toMatchObject({ code: "CONFLICT", message: "The source changed since this was proposed." });
+		const reviewed = workItemDetailResponseSchema.parse(await service.getItem(waiting.item.id));
+		expect(reviewed.waitingOrigin).toMatchObject({
+			id: origin.id,
+			sourceVersion: "activity-b",
+			body: "Review this change.",
+		});
+		const request = approval(proposed, reviewed);
+		await expect(service.actions.approve(request)).rejects.toMatchObject({ code: "CONFLICT" });
+		const confirmed = { ...request, acknowledgeSourceChange: true };
+		await expect(service.actions.approve({ ...confirmed, reviewedTargetId: waiting.item.id })).rejects.toMatchObject({
+			code: "CONFLICT",
+		});
+		feed.pull_request.observations = [{ ...pr("activity-c", "one"), body: "Do not send yet." }];
+		await refresh();
+		await expect(service.actions.approve(confirmed)).rejects.toMatchObject({ code: "CONFLICT" });
+		const fresh = await service.getItem(waiting.item.id);
+		expect(fresh.actions[0]).toMatchObject({ status: "proposed", approvedAt: null });
+		expect(fresh.waitingOrigin?.sourceVersion).toBe("activity-c");
+		expect(execute).not.toHaveBeenCalled();
 		const claimed = await service.actions.approve({
-			actionId: proposed.id,
-			payloadHash: proposed.payloadHash,
+			...approval(proposed, fresh),
 			acknowledgeSourceChange: true,
 		});
 		expect(claimed).toMatchObject({ status: "executing", message: expect.stringMatching(/source changed/) });
@@ -1244,7 +1424,7 @@ describe("Work runtime core", () => {
 		);
 		expect(execute).toHaveBeenCalledWith(
 			expect.objectContaining({ itemId: waiting.item.id }),
-			expect.objectContaining({ item: expect.objectContaining({ id: origin.id }) }),
+			expect.objectContaining({ item: expect.objectContaining({ id: origin.id, sourceVersion: "activity-c" }) }),
 		);
 	});
 
@@ -1266,7 +1446,7 @@ describe("Work runtime core", () => {
 			payload: { ...prStatus, commit: "wrong" },
 			suggestionId: null,
 		});
-		expect((await service.actions.approve({ actionId: stale.id, payloadHash: stale.payloadHash })).status).toBe(
+		expect((await service.actions.approve(approval(stale, await service.getItem(wait.item.id)))).status).toBe(
 			"blocked",
 		);
 		const { profile } = await service.getProfile(profileId);
@@ -1294,9 +1474,8 @@ describe("Work runtime core", () => {
 		await refresh();
 		const row = await item();
 		const restricted = await service.actions.propose({ itemId: row.id, payload: prStatus, suggestionId: null });
-		expect(
-			(await service.actions.approve({ actionId: restricted.id, payloadHash: restricted.payloadHash })).status,
-		).toBe("blocked");
+		const review = await service.getItem(row.id);
+		expect((await service.actions.approve(approval(restricted, review))).status).toBe("blocked");
 		const draft = await service.actions.propose({
 			itemId: row.id,
 			payload: {
@@ -1312,9 +1491,7 @@ describe("Work runtime core", () => {
 			},
 			suggestionId: null,
 		});
-		expect((await service.actions.approve({ actionId: draft.id, payloadHash: draft.payloadHash })).status).toBe(
-			"executing",
-		);
+		expect((await service.actions.approve(approval(draft, review))).status).toBe("executing");
 		await vi.waitFor(async () =>
 			expect(
 				(await service.actionHistory({ profileId, limit: 100 })).actions.find(({ id }) => id === draft.id)?.status,
@@ -1393,7 +1570,15 @@ describe("Work runtime core", () => {
 		tasks.set(link.taskId, BASE + 1);
 		await service.removeTaskLinks(link.projectId, link.taskId, BASE);
 		expect((await service.getItem(row.id)).item.taskLinks).toEqual([]);
-		await service.linkTask({ ...link, taskCreatedAt: BASE + 1 });
+		const replacement = await service.linkTask({ ...link, taskCreatedAt: BASE + 1 });
+		expect(
+			workUnlinkTaskRequestSchema.safeParse({ itemId: row.id, projectId: link.projectId, taskId: link.taskId })
+				.success,
+		).toBe(false);
+		expect((await service.unlinkTask(workUnlinkTaskRequestSchema.parse(link))).item).toEqual(replacement.item);
+		expect((await service.getItem(row.id)).item.taskLinks).toEqual([
+			expect.objectContaining({ taskCreatedAt: BASE + 1 }),
+		]);
 		await service.clearProjectRoutes(link.projectId, true);
 		expect((await service.getItem(row.id)).item.taskLinks).toEqual([]);
 	});

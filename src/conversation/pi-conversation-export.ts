@@ -6,6 +6,7 @@ import { isNodeError } from "../fs/node-error.js";
 import { openValidatedContainedRegularFile, validateOpenedContainedRegularFile } from "../fs/validated-file-open.js";
 import { ConversationExportError } from "./codex-conversation-export.js";
 import { readIncrementalJsonl } from "./incremental-jsonl-reader.js";
+import { decodePiPublicMessage } from "./pi-public-message.js";
 import { isJsonObject } from "./provider-record-utils.js";
 import type { ConversationSourceHint } from "./types.js";
 
@@ -24,32 +25,6 @@ interface ExportEntry {
 	block: string | null;
 }
 
-/** Only human prompts and assistant text are copied, matching Claude/Codex exports. */
-function messageText(content: unknown, role: "user" | "assistant"): string | null {
-	if (role === "user" && typeof content === "string") return content.trim() ? content : null;
-	if (!Array.isArray(content)) throw new ConversationExportError(UNREADABLE);
-	const texts: string[] = [];
-	for (const block of content) {
-		if (!isJsonObject(block)) throw new ConversationExportError(UNREADABLE);
-		if (block.type === "text" && typeof block.text === "string") {
-			if (block.text.trim()) texts.push(block.text);
-		} else if (block.type === "image" && typeof block.data === "string" && typeof block.mimeType === "string") {
-			// Do not copy base64 image data.
-		} else if (role === "assistant" && block.type === "thinking" && typeof block.thinking === "string") {
-			// Reasoning is not a visible assistant response.
-		} else if (
-			role === "assistant" &&
-			block.type === "toolCall" &&
-			typeof block.id === "string" &&
-			typeof block.name === "string" &&
-			isJsonObject(block.arguments)
-		) {
-			// Tool arguments and results are deliberately excluded.
-		} else throw new ConversationExportError(UNREADABLE);
-	}
-	return texts.length ? texts.join("\n\n") : null;
-}
-
 function parseEntry(value: Record<string, unknown>, byId: ReadonlyMap<string, ExportEntry>): ExportEntry {
 	if (
 		typeof value.id !== "string" ||
@@ -63,15 +38,10 @@ function parseEntry(value: Record<string, unknown>, byId: ReadonlyMap<string, Ex
 	if (value.type === "message") {
 		const message = value.message;
 		if (!isJsonObject(message)) throw new ConversationExportError(UNREADABLE);
-		if (message.role === "user" || message.role === "assistant") {
-			const text = messageText(message.content, message.role);
-			if (text) block = `## ${message.role === "user" ? "You" : "Pi"}\n\n${text}`;
-		} else if (
-			!["system", "toolResult", "bashExecution", "custom", "branchSummary", "compactionSummary"].includes(
-				String(message.role),
-			)
-		) {
-			throw new ConversationExportError(UNREADABLE);
+		const decoded = decodePiPublicMessage(message);
+		if (decoded.kind === "malformed") throw new ConversationExportError(UNREADABLE);
+		if (decoded.kind === "public" && decoded.text) {
+			block = `## ${decoded.role === "user" ? "You" : "Pi"}\n\n${decoded.text}`;
 		}
 	} else if (value.type === "compaction") {
 		if (typeof value.summary !== "string" || typeof value.firstKeptEntryId !== "string")

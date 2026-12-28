@@ -48,6 +48,7 @@ import {
 } from "./session-input-pipeline";
 import { INTERRUPT_RECOVERY_DELAY_MS, type InterruptSignal } from "./session-interrupt-recovery";
 import {
+	isTaskSessionLaunchEligibleForHandoff,
 	markTaskSessionLaunchReady,
 	type TaskSessionLaunchReadinessOutcome,
 	waitForTaskSessionLaunchReadiness,
@@ -493,7 +494,27 @@ export class TerminalSessionManager implements TerminalSessionService {
 	}
 
 	/** Exact live PTY identity for server-owned execution-owner fencing. */
-	getTaskSessionProcessIdentity(taskId: string): NativeTaskSessionProcessIdentity | null {
+	getTaskSessionProcessIdentity(
+		taskId: string,
+		options?: { forHandoff?: boolean },
+	): NativeTaskSessionProcessIdentity | null {
+		if (options?.forHandoff) {
+			// A process can still be present while its stop or replacement is in flight.
+			const entry = this.entries.get(taskId);
+			if (
+				!entry?.active ||
+				entry.active.session.wasInterrupted() ||
+				!this.canAdmitSessionLaunch() ||
+				this.hasPendingTaskSessionLaunch(taskId) ||
+				!isTaskSessionLaunchEligibleForHandoff(
+					entry.launchMonitor,
+					entry.active.sessionInstanceId,
+					entry.active.session.pid,
+				)
+			) {
+				return null;
+			}
+		}
 		return this.lifecycle.getTaskSessionProcessIdentity(taskId);
 	}
 
@@ -881,6 +902,14 @@ export class TerminalSessionManager implements TerminalSessionService {
 			const pid = session.pid;
 			return { pid, matches: (identity: string) => session.matchesOwnedProcessRoot(pid, identity) };
 		});
+	}
+
+	/** Quit/restart confirmation also covers work queued before any process can exist. */
+	hasPendingLaunchesForQuit(): boolean {
+		return (
+			this.pendingLaunchAdmissions.size > 0 ||
+			Array.from(this.entries.keys()).some((id) => this.hasPendingTaskSessionLaunch(id))
+		);
 	}
 
 	hasPendingOwnedProcessLaunches(): boolean {

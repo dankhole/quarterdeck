@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RuntimeTaskSessionSummary } from "../../../src/core";
 import { buildShellCommandLine } from "../../../src/core";
 import { InMemorySessionSummaryStore, TerminalSessionManager } from "../../../src/terminal";
+import { createTaskSessionLaunchMonitor } from "../../../src/terminal/session-launch-readiness";
 import { createTerminalProtocolFilterState } from "../../../src/terminal/terminal-protocol-filter";
 
 import {
@@ -668,6 +669,60 @@ describe("TerminalSessionManager", () => {
 			outputCursor: { streamId: "test-stream", sequence: 7 },
 		});
 		expect(getSnapshotSpy).toHaveBeenCalledTimes(1);
+	});
+
+	it("admits handoff stops only for a settled PTY and signals it synchronously before waiting", async () => {
+		const manager = createTestManager();
+		const taskId = "handoff";
+		const sessionInstanceId = "native-1";
+		const resumeSessionId = "requested-chat";
+		const launchMonitor = createTaskSessionLaunchMonitor({ sessionInstanceId, expectedSessionId: resumeSessionId });
+		launchMonitor.pid = 1234;
+		const stop = vi.fn();
+		const entry = {
+			taskId,
+			launchMonitor,
+			active: {
+				sessionInstanceId,
+				session: { stop, write: vi.fn(), pid: 1234, wasInterrupted: () => stop.mock.calls.length > 0 },
+			},
+			pendingExitResolvers: [] as Array<() => void>,
+			listeners: new Map(),
+		};
+		(manager as unknown as { entries: Map<string, unknown> }).entries.set(taskId, entry);
+		manager.store.hydrateFromRecord({
+			[taskId]: createSummary({
+				taskId,
+				sessionInstanceId,
+				resumeSessionId,
+				state: "awaiting_review",
+				reviewReason: "hook",
+			}),
+		});
+		// The requested resume ID is present before the provider confirms it.
+		expect(manager.hasPendingTaskSessionLaunch(taskId)).toBe(false);
+		expect(manager.getTaskSessionProcessIdentity(taskId, { forHandoff: true })).toBeNull();
+		manager.beginStartupRecovery(taskId, "recovering");
+		manager.writeInput(taskId, Buffer.from("x"));
+		expect(manager.hasPendingTaskSessionLaunch(taskId)).toBe(false);
+		expect(launchMonitor.outcome?.status).toBe("user_engaged");
+		manager.observeTaskSessionLaunchHook(taskId, { sessionInstanceId: "older", sessionId: resumeSessionId });
+		manager.observeTaskSessionLaunchHook(taskId, { sessionInstanceId });
+		expect(manager.getTaskSessionProcessIdentity(taskId, { forHandoff: true })).toBeNull();
+		expect(stop).not.toHaveBeenCalled();
+		manager.observeTaskSessionLaunchHook(taskId, { sessionInstanceId, sessionId: resumeSessionId });
+		expect(launchMonitor.outcome?.status).toBe("user_engaged");
+		manager.beginStartupRecovery(taskId, "another-recovery");
+		expect(manager.getTaskSessionProcessIdentity(taskId, { forHandoff: true })).toBeNull();
+		manager.releaseStartupRecovery(taskId, "another-recovery");
+		const launch = manager.getTaskSessionProcessIdentity(taskId, { forHandoff: true });
+		expect(launch).toMatchObject({ sessionInstanceId, pid: 1234 });
+		const waiting = manager.stopTaskSessionAndWaitForExit(taskId, 1_000, sessionInstanceId);
+		expect(stop).toHaveBeenCalledOnce();
+		expect(manager.getTaskSessionProcessIdentity(taskId, { forHandoff: true })).toBeNull();
+		expect(manager.getTaskSessionProcessIdentity(taskId)).toEqual(launch);
+		entry.pendingExitResolvers[0]?.();
+		await expect(waiting).resolves.toMatchObject({ didExit: true, requestedSessionInstanceId: sessionInstanceId });
 	});
 
 	it("warns when a task session does not exit before waitForExit times out", async () => {

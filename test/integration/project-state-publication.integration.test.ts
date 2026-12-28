@@ -20,6 +20,7 @@ import type { RuntimeTrpcContext } from "../../src/trpc/app-router-context";
 import * as gitUtils from "../../src/workdir/git-utils";
 import { commitAll, initGitRepository } from "../utilities/git-env";
 import { createDefaultMockConfig } from "../utilities/runtime-config-factory";
+import { observeBaseRef } from "../utilities/task-metadata-observation";
 import { createTestTaskSessionSummary } from "../utilities/task-session-factory";
 import { createTempDir } from "../utilities/temp-dir";
 
@@ -159,7 +160,7 @@ describe("committed project state publication", { concurrent: false }, () => {
 		try {
 			const initial = await loadProjectState(fixture.project.repoPath);
 			expect(initial.git).toMatchObject({ currentBranch: "main", defaultBranch: "main", branches: ["main"] });
-			const result = await fixture.commands.reconcileRuntimeTaskBaseRef(fixture.scope, "task", "feature");
+			const result = await observeBaseRef(fixture.commands, fixture.scope, "task", "feature");
 			expect(result.state.git.branches).toEqual([]);
 			// Publication is a scheduled wake-up, not part of the committing caller's path.
 			await vi.waitFor(() => expect(fixture.publications.at(-1)?.revision).toBe(result.state.revision));
@@ -179,7 +180,7 @@ describe("committed project state publication", { concurrent: false }, () => {
 			// Create the drain before exclusion, matching an already-running persistence
 			// owner. It cannot inherit the exclusive caller's reentrant admission lease.
 			const drain = drainReady.promise.then(() =>
-				fixture.commands.reconcileRuntimeTaskBaseRef(fixture.scope, "task", "after-move"),
+				observeBaseRef(fixture.commands, fixture.scope, "task", "after-move"),
 			);
 			const drained = await fixture.operations.runProjectExclusive(fixture.project.projectId, async () => {
 				drainReady.resolve();
@@ -290,6 +291,37 @@ describe("committed project state publication", { concurrent: false }, () => {
 		}
 	});
 
+	it("overlays the first task delta when publication was already awaiting enrichment", async () => {
+		const fixture = await createFixture();
+		const probeReached = deferred();
+		const releaseProbe = deferred();
+		try {
+			const { registry, scope } = fixture;
+			const initial = await registry.buildProjectStateSnapshot(scope.projectId);
+			const manager = registry.getTerminalManagerForProject(scope.projectId);
+			if (!manager) throw new Error("Expected the snapshot to hydrate a terminal manager");
+			manager.store.removeEntry("task");
+			fixture.pathIsDirectory.mockImplementationOnce(async () => {
+				probeReached.resolve();
+				await releaseProbe.promise;
+				return true;
+			});
+			const publication = registry.buildProjectStatePublication(scope.projectId, { ...initial, sessions: {} });
+			await probeReached.promise;
+			manager.store.ensureEntry("task");
+			manager.store.update("task", { taskCreatedAt: 1, sessionInstanceId: "new-task-session", state: "running" });
+			releaseProbe.resolve();
+			expect((await publication)?.sessions.task).toMatchObject({
+				taskCreatedAt: 1,
+				sessionInstanceId: "new-task-session",
+				state: "running",
+			});
+		} finally {
+			releaseProbe.resolve();
+			fixture.cleanup();
+		}
+	});
+
 	it("drops a committed projection when its path or observed metadata revision has been superseded", async () => {
 		const fixture = await createFixture();
 		const probeReached = deferred();
@@ -331,7 +363,7 @@ describe("committed project state publication", { concurrent: false }, () => {
 			invalidateGitRepositoryInfoCache(fixture.project.repoPath);
 			mockIndeterminateGitCommand("for-each-ref");
 
-			const result = await fixture.commands.reconcileRuntimeTaskBaseRef(fixture.scope, "task", "feature");
+			const result = await observeBaseRef(fixture.commands, fixture.scope, "task", "feature");
 			// Publication is scheduled after the commit, not awaited by the command.
 			await vi.waitFor(() => expect(fixture.publications.at(-1)?.revision).toBe(result.state.revision));
 			const published = fixture.publications.at(-1);

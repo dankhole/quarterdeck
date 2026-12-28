@@ -170,6 +170,65 @@ describe("getConflictedFiles", { concurrent: false }, () => {
 // ---------------------------------------------------------------------------
 
 describe("getConflictFileContent", { concurrent: false }, () => {
+	it("never offers lossy source text or manually stages a non-text result, but Git can still choose a side", async () => {
+		const { repoPath, cleanup, conflictBranch } = createMergeConflictRepo();
+		try {
+			const path = join(repoPath, "file.txt");
+			const invalid = Buffer.from("636166e90a", "hex");
+			writeFileSync(path, invalid);
+			commitAll(repoPath, "legacy-encoded ours");
+			runGitUnchecked(repoPath, ["merge", conflictBranch]);
+			expect(await getConflictFileContent(repoPath, "file.txt")).toMatchObject({
+				oursContent: "",
+				theirsContent: "branch A content\n",
+				sourcesUnavailable: true,
+			});
+			for (const bytes of [invalid, Buffer.from(`${"a".repeat(9000)}\0`), Buffer.from("\uFEFF<<<<<<< HEAD\n")]) {
+				writeFileSync(path, bytes);
+				const { contentHash } = await readWorkdirFile(repoPath, "file.txt");
+				expect((await resolveConflictFile(repoPath, "file.txt", "manual", contentHash)).ok).toBe(false);
+				expect(await getConflictedFiles(repoPath)).toEqual(["file.txt"]);
+				expect(readFileSync(path).equals(bytes)).toBe(true);
+			}
+			expect((await resolveConflictFile(repoPath, "file.txt", "ours")).ok).toBe(true);
+			expect(readFileSync(path)).toEqual(invalid);
+		} finally {
+			cleanup();
+		}
+	});
+
+	it("does not expose conflict blobs with late NULs as text", async () => {
+		const { repoPath, cleanup, conflictBranch } = createMergeConflictRepo();
+		try {
+			writeFileSync(join(repoPath, "file.txt"), `${"a".repeat(9000)}\0`);
+			commitAll(repoPath, "late NUL");
+			runGitUnchecked(repoPath, ["merge", conflictBranch]);
+			expect(await getConflictFileContent(repoPath, "file.txt")).toMatchObject({
+				oursContent: "",
+				binary: true,
+			});
+		} finally {
+			cleanup();
+		}
+	});
+
+	it("preserves valid UTF-8 conflict sources including a BOM and a literal replacement character", async () => {
+		const { repoPath, cleanup, conflictBranch } = createMergeConflictRepo();
+		try {
+			const text = "\uFEFFcafé 🐈 \uFFFD\n";
+			writeFileSync(join(repoPath, "file.txt"), text);
+			commitAll(repoPath, "UTF-8 ours");
+			runGitUnchecked(repoPath, ["merge", conflictBranch]);
+			expect(await getConflictFileContent(repoPath, "file.txt")).toMatchObject({
+				oursContent: text,
+				sourcesUnavailable: false,
+				binary: false,
+			});
+		} finally {
+			cleanup();
+		}
+	});
+
 	it("returns ours and theirs content", async () => {
 		const { repoPath, cleanup, conflictBranch } = createMergeConflictRepo();
 		try {

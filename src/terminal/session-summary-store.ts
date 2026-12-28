@@ -5,6 +5,7 @@
 //
 // Designed as a synchronous, process-agnostic store so it maps 1:1 to a Go interface.
 
+import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
 import {
@@ -17,11 +18,12 @@ import {
 	type RuntimeTaskSessionSummary,
 } from "../core";
 import {
+	getTaskReviewExitSessionInstanceId,
 	isPiBackgroundPendingActivity,
 	isPiModelStallActivity,
 	sessionSummaryMatchesTask,
 } from "../core/api/task-indicators";
-import { boundCompletedReply } from "../core/foreground-completion.js";
+import { boundCompletedReply, isForegroundCompletionHook } from "../core/foreground-completion.js";
 import { describePiBackgroundPending } from "../core/pi-run-warning";
 import { advanceLocalForegroundInterrupt, compactProviderHookOrderObservations } from "./hook-event-order";
 import { deriveStartupRecoveryPolicy } from "./session-startup-recovery-policy";
@@ -194,6 +196,7 @@ export function cloneSummary(summary: RuntimeTaskSessionSummary): RuntimeTaskSes
 			: {}),
 		initialWorkConfirmation: summary.initialWorkConfirmation ? { ...summary.initialWorkConfirmation } : null,
 		nativeWorkEvidence: summary.nativeWorkEvidence ? { ...summary.nativeWorkEvidence } : null,
+		...(summary.foregroundCompletion ? { foregroundCompletion: { ...summary.foregroundCompletion } } : {}),
 		completedResponses: summary.completedResponses.map((entry) => ({ ...entry })),
 	};
 }
@@ -287,6 +290,67 @@ function didHookActivityChange(
 		(next?.notificationType ?? null) !== (previous?.notificationType ?? null) ||
 		(next?.source ?? null) !== (previous?.source ?? null)
 	);
+}
+
+function newForegroundCompletion(
+	entry: RuntimeTaskSessionSummary,
+	event: SessionTransitionEvent,
+	transition: SessionTransitionResult,
+	timestamp: number,
+): RuntimeTaskSessionSummary["foregroundCompletion"] {
+	if (event.type === "structured.turn_completed") {
+		// A structured callback has no native turn/delivery ID. Coalesce a repeated
+		// terminal projection, but never reuse an earlier native owner's review.
+		if (
+			entry.reviewReason === "hook" &&
+			!entry.outstandingInteraction &&
+			entry.foregroundCompletion?.id.startsWith("structured:")
+		) {
+			return undefined;
+		}
+		return { id: `structured:${randomUUID()}`, completedAt: timestamp };
+	}
+	if (event.type !== "provider.hook" || transition.hookMetadataMode !== "apply") return undefined;
+	const { metadata } = event;
+	if (!metadata || !isForegroundCompletionHook(event.event, metadata)) return undefined;
+	const provider = metadata.source?.trim().toLowerCase();
+	const work = entry.nativeWorkEvidence ?? entry.outstandingInteraction;
+	const scope =
+		provider === "claude" ? metadata.promptId?.trim() || work?.promptId : metadata.turnId?.trim() || work?.turnId;
+	// Pi's pending and final settlements are two deliveries of one run. Without
+	// a run identity, wait for the terminal settlement rather than counting both.
+	if (!scope && event.event === "activity") return undefined;
+	// A legacy Stop without either identity cannot prove another turn from an
+	// already completed Review. A new foreground start admits a new result.
+	if (!scope && !event.deliveryId && entry.reviewReason === "hook" && !work) return undefined;
+	// Codex can switch conversations within one launch. Pi runs and Claude
+	// prompts are launch-scoped; optional session metadata may arrive later.
+	const launch = metadata.sessionInstanceId?.trim() || entry.sessionInstanceId;
+	const session = provider === "codex" ? metadata.sessionId?.trim() || entry.resumeSessionId : null;
+	// Claude may wake the same prompt after an unbounded shell/monitor Stop.
+	// Ordering has admitted this activation; direct delivery and replay share its ID.
+	const useDelivery = !scope || (provider === "claude" && event.deliveryId);
+	const identity = useDelivery ? ["delivery", event.deliveryId ?? randomUUID()] : ["turn", scope];
+	// Keep provider and delivery identifiers out of Activity and preferences.
+	const id = createHash("sha256")
+		.update(JSON.stringify([provider, launch, session, identity]))
+		.digest("base64url");
+	// Preserve Exit (including its recovery policy) rather than relabelling it
+	// Hook. Only an admitted terminal replay binds a completion to that exit.
+	const exitSessionInstanceId =
+		event.event === "to_review" &&
+		(event.sessionEvidence === "exited_replay" || event.sessionEvidence === "startup_replay") &&
+		launch === getTaskReviewExitSessionInstanceId(entry)
+			? launch
+			: undefined;
+	const previous = entry.foregroundCompletion;
+	if (id === previous?.id) {
+		// A Pi run may already have recorded its reply while background work deferred Review.
+		return provider === "pi" && exitSessionInstanceId && !previous.exitSessionInstanceId
+			? { ...previous, exitSessionInstanceId }
+			: undefined;
+	}
+	return { id, completedAt: timestamp, ...(exitSessionInstanceId ? { exitSessionInstanceId } : {}) };
 }
 
 function buildHookMetadataPatch(
@@ -483,9 +547,11 @@ export class InMemorySessionSummaryStore implements SessionSummaryStore {
 				? advanceLocalForegroundInterrupt(entry.localForegroundInterrupt, event, entry.resumeSessionId)
 				: entry.localForegroundInterrupt;
 		const localInterruptChanged = localForegroundInterrupt !== entry.localForegroundInterrupt;
+		const foregroundCompletion = newForegroundCompletion(entry, event, transition, timestamp);
 		const semanticSummary: RuntimeTaskSessionSummary = {
 			...entry,
 			...transition.patch,
+			...(foregroundCompletion ? { foregroundCompletion } : {}),
 			...(localInterruptChanged ? { localForegroundInterrupt } : {}),
 		};
 		const metadataForPatch =
@@ -497,7 +563,7 @@ export class InMemorySessionSummaryStore implements SessionSummaryStore {
 		const metadataPatch = metadataForPatch
 			? buildHookMetadataPatch(taskId, semanticSummary, metadataForPatch, timestamp)
 			: null;
-		if (!transition.changed && !metadataPatch && !localInterruptChanged) {
+		if (!transition.changed && !metadataPatch && !localInterruptChanged && !foregroundCompletion) {
 			return { ...transition, summary: cloneSummary(entry) };
 		}
 		const updated = normalizeRuntimeTaskSessionSummary({

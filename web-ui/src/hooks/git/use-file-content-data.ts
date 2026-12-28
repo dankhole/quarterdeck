@@ -1,16 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { getRuntimeTrpcClient } from "@/runtime/trpc-client";
 import type { RuntimeFileContentResponse } from "@/runtime/types";
 import { useTrpcQuery } from "@/runtime/use-trpc-query";
 import { createFileContentRequest, createFileSaveRequest, type FileBrowserScope } from "./file-browser-scope";
-import { getFileEditorScopeGeneration, subscribeFileEditorCache } from "./file-editor-cache";
+import { getCachedFileEditorTabs, getFileEditorScopeGeneration, subscribeFileEditorCache } from "./file-editor-cache";
 
 interface ScopedFileContent {
 	readonly scopeKey: string;
 	readonly generation: number | undefined;
 	readonly path: string;
-	readonly content: RuntimeFileContentResponse;
+	readonly content: RuntimeFileContentResponse | null;
 }
 
 export interface UseFileContentDataResult {
@@ -29,18 +29,22 @@ export function useFileContentData(scope: FileBrowserScope, selectedPath: string
 		[scope.contentScopeKey],
 	);
 	const scopeGeneration = useSyncExternalStore(subscribeFileEditorCache, getScopeGeneration);
-	const selectedPathRef = useRef(selectedPath);
-	const contentScopeKeyRef = useRef(scope.contentScopeKey);
-	selectedPathRef.current = selectedPath;
-	contentScopeKeyRef.current = scope.contentScopeKey;
 
 	const fileContentQueryFn = useCallback(async () => {
 		if (!selectedPath || !scope.projectId) {
 			throw new Error("No file selected.");
 		}
 		const trpcClient = getRuntimeTrpcClient(scope.projectId);
+		const findTab = () => getCachedFileEditorTabs(scope.contentScopeKey).find((tab) => tab.path === selectedPath);
+		const original = findTab();
 		const content = await trpcClient.project.getFileContent.query(createFileContentRequest(scope, selectedPath));
-		return { scopeKey: scope.contentScopeKey, generation: scopeGeneration, path: selectedPath, content };
+		// An already-open tab may have been saved, edited, or replaced while selection was loading.
+		return {
+			scopeKey: scope.contentScopeKey,
+			generation: scopeGeneration,
+			path: selectedPath,
+			content: original === findTab() ? content : null,
+		};
 	}, [scope, scopeGeneration, selectedPath]);
 
 	const fileContentQuery = useTrpcQuery<ScopedFileContent>({
@@ -63,18 +67,17 @@ export function useFileContentData(scope: FileBrowserScope, selectedPath: string
 	const snapshot = fileContentQuery.data;
 	// Retirement can keep the same project, task, root, and path. Only content read
 	// for the current cache generation may hydrate its replacement workspace.
-	const fileContent =
+	const hasSnapshot =
 		hasActiveContentCache &&
 		snapshot?.scopeKey === scope.contentScopeKey &&
 		snapshot.generation === scopeGeneration &&
-		snapshot.path === selectedPath
-			? snapshot.content
-			: null;
+		snapshot.path === selectedPath;
+	const fileContent = hasSnapshot ? snapshot.content : null;
 	const isContentError = hasActiveContentCache && fileContentQuery.isError;
 	const isContentLoading =
 		scope.enabled &&
 		(fileContentQuery.isLoading ||
-			(scope.projectId !== null && selectedPath !== null && fileContent === null && !isContentError));
+			(scope.projectId !== null && selectedPath !== null && !hasSnapshot && !isContentError));
 
 	const getFileContent = useCallback(
 		async (path: string): Promise<RuntimeFileContentResponse | null> => {
@@ -90,45 +93,20 @@ export function useFileContentData(scope: FileBrowserScope, selectedPath: string
 		[scope, scopeGeneration, getScopeGeneration],
 	);
 
-	const reloadFileContent = useCallback(
-		async (path: string): Promise<RuntimeFileContentResponse | null> => {
-			if (!scope.enabled) return null;
-			const requestScopeKey = scope.contentScopeKey;
-			const result = await getFileContent(path);
-			if (
-				result &&
-				path === selectedPathRef.current &&
-				requestScopeKey === contentScopeKeyRef.current &&
-				scopeGeneration === getScopeGeneration()
-			) {
-				setFileContentData({ scopeKey: requestScopeKey, generation: scopeGeneration, path, content: result });
-			}
-			return result;
-		},
-		[getFileContent, getScopeGeneration, scope.contentScopeKey, scope.enabled, scopeGeneration, setFileContentData],
-	);
-
+	// Explicit reload/save results are applied only by the editor that owns the request.
+	// Publishing them as selection reads would bypass its draft revision and instance checks.
 	const saveFileContent = useCallback(
 		async (path: string, content: string, expectedContentHash: string): Promise<RuntimeFileContentResponse> => {
 			if (!scope.enabled) throw new Error("Files view is not active.");
 			if (!scope.projectId) throw new Error("Missing project.");
 			if (scope.isReadOnly) throw new Error("Branch/ref browsing is read-only.");
 			if (scopeGeneration !== getScopeGeneration()) throw new Error("The file workspace changed. Reload the file.");
-			const requestScopeKey = scope.contentScopeKey;
 			const trpcClient = getRuntimeTrpcClient(scope.projectId);
-			const result = await trpcClient.project.saveFileContent.mutate(
+			return await trpcClient.project.saveFileContent.mutate(
 				createFileSaveRequest(scope, path, content, expectedContentHash),
 			);
-			if (
-				path === selectedPathRef.current &&
-				requestScopeKey === contentScopeKeyRef.current &&
-				scopeGeneration === getScopeGeneration()
-			) {
-				setFileContentData({ scopeKey: requestScopeKey, generation: scopeGeneration, path, content: result });
-			}
-			return result;
 		},
-		[getScopeGeneration, scope, scopeGeneration, setFileContentData],
+		[getScopeGeneration, scope, scopeGeneration],
 	);
 
 	const clearFileContent = useCallback(() => {
@@ -140,7 +118,7 @@ export function useFileContentData(scope: FileBrowserScope, selectedPath: string
 		isContentLoading,
 		isContentError,
 		getFileContent,
-		reloadFileContent,
+		reloadFileContent: getFileContent,
 		saveFileContent,
 		clearFileContent,
 	};

@@ -321,6 +321,7 @@ describe("terminal restore output ownership", () => {
 			clientId: viewer.clientId,
 			taskId: "task-1",
 			terminalManager,
+			onStalled: vi.fn(),
 		});
 		disposables.push(ioState);
 		viewer.ioState = ioState;
@@ -360,6 +361,7 @@ describe("terminal restore output ownership", () => {
 			const oldSocket = createSocket();
 			const oldState = createTerminalWsIoOutputState({
 				ws: oldSocket.ws,
+				onStalled: vi.fn(),
 				streamState,
 				clientId: viewer.clientId,
 				taskId: "task",
@@ -383,6 +385,7 @@ describe("terminal restore output ownership", () => {
 			const replacement = createSocket();
 			const replacementState = createTerminalWsIoOutputState({
 				ws: replacement.ws,
+				onStalled: vi.fn(),
 				streamState,
 				clientId: viewer.clientId,
 				taskId: "task",
@@ -585,6 +588,7 @@ describe("terminal restore output ownership", () => {
 			clientId: viewer.clientId,
 			taskId: "task-1",
 			terminalManager,
+			onStalled: vi.fn(),
 		});
 		disposables.push(ioState);
 		viewer.ioState = ioState;

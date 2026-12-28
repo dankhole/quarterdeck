@@ -64,6 +64,53 @@ export function projectRuntimeSessionsOntoBoard(
 	return { board: nextBoard, changed };
 }
 
+/** A fresh probe, not the retained whole-project snapshot used for display. */
+export interface TaskMetadataObservation {
+	expected: {
+		taskId: string;
+		taskCreatedAt: number;
+		workingDirectory: string | null;
+		useWorktree?: boolean;
+		branch?: string | null;
+		baseRef: string;
+		baseRefPinned?: boolean;
+	};
+	metadata: RuntimeTaskWorktreeMetadata;
+	inferredBaseRef?: string;
+	isCurrent: () => boolean;
+}
+
+/** Validate the observed checkout and refs against the lock-held board. */
+export function projectTaskObservationsOntoBoard(
+	board: RuntimeBoardData,
+	observations: readonly TaskMetadataObservation[],
+	projectPath: string,
+): RuntimeBoardProjectionResult {
+	let next = board;
+	for (const { expected, metadata, inferredBaseRef, isCurrent } of observations) {
+		const card = findCardInBoard(next, expected.taskId);
+		const column = getTaskColumnId(next, expected.taskId);
+		if (
+			!card ||
+			(column !== "in_progress" && column !== "review") ||
+			metadata.taskId !== card.id ||
+			!metadata.exists ||
+			card.createdAt !== expected.taskCreatedAt ||
+			(card.workingDirectory ?? null) !== expected.workingDirectory ||
+			card.useWorktree !== expected.useWorktree ||
+			card.branch !== expected.branch ||
+			card.baseRef !== expected.baseRef ||
+			card.baseRefPinned !== expected.baseRefPinned ||
+			!isCurrent()
+		)
+			continue;
+		next = projectRuntimeTaskMetadataOntoBoard(next, [metadata], projectPath).board;
+		if (inferredBaseRef !== undefined)
+			next = projectRuntimeTaskBaseRefOntoBoard(next, card.id, inferredBaseRef).board;
+	}
+	return { board: next, changed: next !== board };
+}
+
 /** Projects git-monitor task metadata onto active cards. */
 export function projectRuntimeTaskMetadataOntoBoard(
 	board: RuntimeBoardData,
@@ -114,7 +161,7 @@ export function projectRuntimeTaskMetadataOntoBoard(
 }
 
 /** Applies a monitor-derived base ref unless the user explicitly pinned it. */
-export function projectRuntimeTaskBaseRefOntoBoard(
+function projectRuntimeTaskBaseRefOntoBoard(
 	board: RuntimeBoardData,
 	taskId: string,
 	baseRef: string,

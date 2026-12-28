@@ -6,6 +6,7 @@ import type { TaskExecutionOwnership } from "../../../src/execution";
 import { lockedFileSystem } from "../../../src/fs";
 import {
 	ExecutionOperationIdentityConflictError,
+	ExecutionOwnershipBusyError,
 	ExecutionOwnershipJournalCorruptionError,
 	ProjectExecutionOwnershipStore,
 } from "../../../src/state";
@@ -186,6 +187,41 @@ describe("ProjectExecutionOwnershipStore", { concurrent: false }, () => {
 			payloadFingerprint,
 		});
 		expect(replayed).toMatchObject({ replayed: true, operation: { status: "pending" } });
+	});
+
+	it("retires an orphan on a new send only after a replacement generation is committed", async () => {
+		const store = new ProjectExecutionOwnershipStore();
+		const scope = { projectId: "project-1", projectPath: "/synthetic/project" };
+		const original = ownership();
+		await store.putOwnership(scope, original);
+		const message = {
+			operationId: "old-send",
+			taskId: original.taskId,
+			kind: "send_message" as const,
+			ownerGeneration: original.ownerGeneration,
+			payloadFingerprint: "d".repeat(64),
+		};
+		const replacement = { ...message, operationId: "new-send", ownerGeneration: 3 };
+		await store.beginInteraction(scope, message);
+		await expect(store.beginInteraction(scope, replacement)).rejects.toBeInstanceOf(ExecutionOwnershipBusyError);
+		await expect(store.getInteraction(scope, message.operationId)).resolves.toMatchObject({ status: "pending" });
+		await store.putOwnership(scope, {
+			...original,
+			ownerGeneration: 3,
+			ownerSessionInstanceId: "owner-3",
+			ownerProcess: {
+				processKind: "stdio_app_server",
+				pid: 124,
+				sessionInstanceId: "owner-3",
+				launchOperationId: "restart-3",
+			},
+		});
+		await expect(store.beginInteraction(scope, replacement)).resolves.toMatchObject({ replayed: false });
+		await expect(store.beginInteraction(scope, message)).resolves.toMatchObject({
+			replayed: true,
+			operation: { status: "outcome_unknown", outcome: "turn_outcome_unknown", ownerGeneration: 2 },
+		});
+		await expect(store.getInteraction(scope, replacement.operationId)).resolves.toMatchObject({ status: "pending" });
 	});
 
 	it("keeps a corrupt ownership journal fail-closed across repeated reads", async () => {

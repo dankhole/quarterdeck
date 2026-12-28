@@ -129,6 +129,7 @@ beforeAll(async () => {
 							const { installation } = JSON.parse(readFileSync(TEST_STATUS));
 							if (TEST_MODE !== 'stale') copyFileSync(TEST_NEXT, TEST_SELECTOR);
 							if (TEST_MODE === 'wrong-activation') installation.installId = randomUUID();
+							if (TEST_MODE === 'wrong-selector') installation.windowsSelectorSha256 = 'f'.repeat(64);
 							return installation;
 						}
 					`,
@@ -295,7 +296,6 @@ if (process.env.TEST_MODE === 'changed-slot') {
 console.log(status);`,
 		),
 		writeFile(join(npmRoot, "package.json"), JSON.stringify({ name: "npm", version: "11.19.1", type: "module" })),
-		writeFile(join(root, "status.json"), JSON.stringify({ state: "ready", pending: false, installation: updated })),
 	]);
 	if (windows && !versioned) await writeFile(join(appPath, "Quarterdeck.exe"), "legacy launcher");
 	if (physicalAppPath && updated.physicalAppPath) {
@@ -315,9 +315,14 @@ console.log(status);`,
 		] as const) {
 			const selection = await createWindowsSelection(metadata, appPath, id);
 			if (id === installId) installation.windowsSelectorSha256 = windowsSelectorSha256(selection);
+			else updated.windowsSelectorSha256 = windowsSelectorSha256(selection);
 			await writeFile(target, `${JSON.stringify(selection, null, "\t")}\n`);
 		}
 	}
+	await writeFile(
+		join(root, "status.json"),
+		JSON.stringify({ state: "ready", pending: false, installation: updated }),
+	);
 	if (versioned) await copyFile(join(suite, "hook.mjs"), join(dirname(npmPath), "hook.mjs"));
 	await writeFile(
 		npmPath,
@@ -334,6 +339,7 @@ const {packageRoot,identity}=result.installation.owner;
 writeFileSync(join(packageRoot,'package.json'),JSON.stringify({name:'quarterdeck',version:identity.version,type:'module'}));
 writeFileSync(join(packageRoot,'dist/build-manifest.json'),JSON.stringify(identity));
 if (process.env.TEST_SELECTOR && process.env.npm_config_ignore_scripts !== 'true') await installNpmDesktopPair(result.installation.version, result.installation.owner);
+if (process.env.TEST_MODE === 'status-selector') result.installation.windowsSelectorSha256 = 'f'.repeat(64);
 if (process.env.TEST_MODE === 'mismatch' || (!process.env.TEST_SELECTOR && process.env.npm_config_ignore_scripts === 'true')) result.installation.version='1.0.0';
 if (process.env.TEST_MODE === 'owner') result.installation.owner.prefix+='/other';
 if (process.env.TEST_MODE === 'pending') result.pending=true;
@@ -733,7 +739,7 @@ describe("private npm update handoff", { timeout: process.platform === "win32" ?
 		},
 	);
 
-	it.runIf(process.platform === "win32").each(["stale", "wrong-activation"])(
+	it.runIf(process.platform === "win32").each(["stale", "wrong-activation", "wrong-selector", "status-selector"])(
 		"requires the hook's exact generation to be selected after ready npm status (%s)",
 		async (mode) => {
 			const f = await fixture(mode, {}, true);

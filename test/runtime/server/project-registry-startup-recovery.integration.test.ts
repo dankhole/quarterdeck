@@ -22,6 +22,7 @@ const workdirMocks = vi.hoisted(() => ({
 const prepareAgentLaunchMock = vi.hoisted(() => vi.fn());
 const ptySessionSpawnMock = vi.hoisted(() => vi.fn());
 const ownershipMocks = vi.hoisted(() => ({
+	listActive: vi.fn(async (): Promise<Array<{ taskId: string; taskCreatedAt: number }>> => []),
 	listOwnership: vi.fn(
 		async (): Promise<Array<{ taskId: string; state: string; ownerProcess: { processKind: string } | null }>> => [],
 	),
@@ -49,6 +50,7 @@ vi.mock("../../../src/config", () => ({
 	DEFAULT_WORKTREE_SYSTEM_PROMPT_TEMPLATE: "",
 	resolveAgentCommand: agentMocks.resolveAgentCommand,
 	resolveAgentCommandForLaunch: agentMocks.resolveAgentCommand,
+	preserveUnavailableRuntimeConfig: vi.fn((_projectId, loaded) => loaded),
 	toGlobalRuntimeConfigState: vi.fn((config) => config),
 }));
 
@@ -70,6 +72,12 @@ vi.mock("../../../src/terminal/agent-session-adapters.js", () => ({
 vi.mock("../../../src/terminal/pty-session.js", () => ({
 	PtySession: {
 		spawn: ptySessionSpawnMock,
+	},
+}));
+
+vi.mock("../../../src/state/project-task-lifecycle-operation-store", () => ({
+	ProjectTaskLifecycleOperationStore: class {
+		listActive = ownershipMocks.listActive;
 	},
 }));
 
@@ -206,6 +214,7 @@ describe("project registry startup recovery integration", () => {
 			stop: vi.fn(),
 			wasInterrupted: vi.fn(() => false),
 		}));
+		ownershipMocks.listActive.mockReset();
 		ownershipMocks.listOwnership.mockReset();
 		ownershipMocks.listOwnership.mockResolvedValue([]);
 		registry = null;
@@ -581,6 +590,26 @@ describe("project registry startup recovery integration", () => {
 		cleanup.resolve();
 		await recovery;
 		expect(workdirMocks.pathExists).not.toHaveBeenCalled();
+		expect(prepareAgentLaunchMock).not.toHaveBeenCalled();
+		expect(ptySessionSpawnMock).not.toHaveBeenCalled();
+	});
+
+	it("leaves a restored Review card with an unfinished workspace operation to lifecycle recovery", async () => {
+		const state = createProjectState();
+		state.board.columns[1].cards = state.board.columns[0].cards;
+		state.board.columns[0].cards = [];
+		stateMocks.loadProjectState.mockResolvedValue(state);
+		ownershipMocks.listActive.mockResolvedValue([{ taskId: "task-1", taskCreatedAt: 1 }]);
+		const config = createRuntimeConfig();
+		registry = await createProjectRegistry({
+			cwd: "/tmp/runtime",
+			loadGlobalRuntimeConfig: async () => config,
+			loadRuntimeConfig: async () => config,
+			probeGitRepository: async (path) => (path !== "/tmp/runtime" ? "repository" : "not_repository"),
+			pathIsDirectory: async () => true,
+		});
+		await expect(registry.resumeInterruptedSessions("project-1", "/tmp/project")).resolves.toBe(0);
+		expect(ownershipMocks.listActive).toHaveBeenCalledWith({ projectId: "project-1", projectPath: "/tmp/project" });
 		expect(prepareAgentLaunchMock).not.toHaveBeenCalled();
 		expect(ptySessionSpawnMock).not.toHaveBeenCalled();
 	});

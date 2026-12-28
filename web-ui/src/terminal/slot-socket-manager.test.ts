@@ -84,7 +84,7 @@ function createCallbacks() {
 	};
 }
 
-function createSessionHandle() {
+function createSessionHandle(hasRenderedContent = () => false) {
 	const applyRestore = vi.fn(async (_snapshot: string) => {});
 	const onSummaryStateChange = vi.fn();
 	const handle = new TerminalSessionHandle(7, {
@@ -99,7 +99,7 @@ function createSessionHandle() {
 		requestResize: vi.fn(),
 		getVisibleContainer: () => null,
 		getStageContainer: () => null,
-		hasRenderedContent: () => false,
+		hasRenderedContent,
 		isDisposed: () => false,
 	});
 	return { handle, applyRestore, onSummaryStateChange };
@@ -212,6 +212,111 @@ describe("SlotSocketManager", () => {
 		expect(sentPayload).toBeInstanceOf(Uint8Array);
 		expect(Array.from(sentPayload as Uint8Array)).toEqual([1, 2, 3]);
 		expect(sentPayload).not.toBe(payload);
+	});
+
+	it("keeps an early IO failure through late control open, state, restore and close until a fresh attempt", async () => {
+		vi.useFakeTimers();
+		const { handle, applyRestore } = createSessionHandle();
+		try {
+			const onLastError = vi.fn();
+			const onConnectionReady = vi.fn();
+			handle.connectToTask("task-1", "project-1");
+			handle.subscribe({ onLastError, onConnectionReady });
+			const control = getSocket(1);
+			getSocket(0).close();
+			const failure = "Terminal stream closed. Close and reopen to reconnect.";
+			expect(onLastError).toHaveBeenLastCalledWith(failure);
+			control.open();
+			control.emitMessage(JSON.stringify({ type: "state", summary: createTestTaskSessionSummary({ pid: 1 }) }));
+			await restoreControl(control, "late restore");
+			control.close();
+			await vi.advanceTimersByTimeAsync(10_000);
+			expect(applyRestore).not.toHaveBeenCalled();
+			expect(control.sentMessages).toEqual([]);
+			expect(handle.restoreCompleted).toBe(false);
+			expect(onConnectionReady).not.toHaveBeenCalled();
+			expect(onLastError.mock.calls).toEqual([[null], [failure]]);
+			const onContentPending = vi.fn();
+			const replay = vi.fn();
+			handle.subscribe({ onLastError: replay, onContentPending });
+			expect(replay).toHaveBeenCalledExactlyOnceWith(failure);
+			expect(onContentPending).toHaveBeenCalledExactlyOnceWith(false);
+
+			handle.ensureConnected();
+			expect(onLastError).toHaveBeenLastCalledWith(null);
+			getSocket(3).open();
+			await restoreControl(getSocket(3), "fresh restore");
+			expect(onConnectionReady).not.toHaveBeenCalled();
+			getSocket(2).open();
+			expect(onConnectionReady).toHaveBeenCalledExactlyOnceWith("task-1");
+			expect(onLastError.mock.calls).toEqual([[null], [failure], [null]]);
+		} finally {
+			handle.dispose();
+			vi.useRealTimers();
+		}
+	});
+
+	it("waits for agent content again after reconnecting the same live session with an empty restore", async () => {
+		let rendered = false;
+		const { handle } = createSessionHandle(() => rendered);
+		const onContentPending = vi.fn();
+		const summary = createTestTaskSessionSummary({ agentId: "claude", pid: 123, startedAt: 100 });
+		const state = JSON.stringify({ type: "state", summary });
+		handle.connectToTask("task-1", "project-1");
+		handle.subscribe({ onContentPending });
+		getSocket(0).open();
+		getSocket(1).open();
+		getSocket(1).emitMessage(state);
+		expect(onContentPending).toHaveBeenLastCalledWith(true);
+		getSocket(0).close();
+		expect(onContentPending).toHaveBeenLastCalledWith(false);
+
+		handle.ensureConnected();
+		getSocket(3).open();
+		getSocket(3).emitMessage(state);
+		await restoreControl(getSocket(3), "");
+		getSocket(2).open();
+		expect(handle.connectionReady).toBe(true);
+		expect(onContentPending).toHaveBeenLastCalledWith(true);
+		rendered = true;
+		handle.publishOutputText("Agent prompt");
+		expect(onContentPending).toHaveBeenLastCalledWith(false);
+		handle.dispose();
+	});
+
+	it("does not publish the old IO failure when a subscriber synchronously reconnects", () => {
+		const { handle } = createSessionHandle();
+		handle.connectToTask("task-1", "project-1");
+		const onLastError = vi.fn();
+		let retry = false;
+		handle.subscribe({
+			onLastError,
+			onInputSessionChange: () => {
+				if (!retry) return;
+				retry = false;
+				handle.ensureConnected();
+			},
+		});
+		retry = true;
+		getSocket(0).close();
+		expect(FakeWebSocket.instances).toHaveLength(4);
+		expect(onLastError).toHaveBeenCalledExactlyOnceWith(null);
+		handle.dispose();
+	});
+
+	it("does not finish an in-flight restore after IO loss", async () => {
+		const { handle } = createSessionHandle();
+		handle.connectToTask("task-1", "project-1");
+		getSocket(0).open();
+		const control = getSocket(1);
+		control.open();
+		const restoring = restoreControl(control, "stale restore");
+		getSocket(0).close();
+		await restoring;
+		expect(control.sentMessages).toEqual([]);
+		expect(handle.restoreCompleted).toBe(false);
+		expect(handle.connectionReady).toBe(false);
+		handle.dispose();
 	});
 
 	it.each(["ensureConnected", "requestRestore"] as const)(

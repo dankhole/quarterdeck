@@ -65,7 +65,8 @@ export type WorkStoredItem = z.infer<typeof itemRecordSchema>;
 
 const storedActionSchema = workActionSchema.extend({
 	destination: z.string().max(64).nullable().default(null),
-	approvedSourceVersion: z.string().max(128).optional(),
+	approvedTargetId: workItemSchema.shape.id.optional(),
+	approvedSourceVersion: workItemSchema.shape.sourceVersion.optional(),
 });
 export type WorkStoredAction = z.infer<typeof storedActionSchema>;
 

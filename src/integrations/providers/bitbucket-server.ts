@@ -8,7 +8,7 @@ import {
 	type RuntimeRepoHostSettings,
 } from "../../core/api/integrations.js";
 import type { IntegrationAuth } from "../contracts.js";
-import type { IntegrationFetchFailure, IntegrationFetchResult, IntegrationJsonClient } from "../http-client.js";
+import type { IntegrationFetchResult, IntegrationJsonClient, IntegrationStatusResult } from "../http-client.js";
 import { configuredIntegrationOrigin, safeIntegrationNavigationUrl } from "../link-parsing.js";
 
 const pullRequest = z.object({
@@ -146,7 +146,7 @@ export async function fetchBitbucketServerPullRequest(
 	link: RuntimeParsedPullRequestLink,
 	signal?: AbortSignal,
 	preference?: BitbucketBuildEndpointCache,
-): Promise<IntegrationFetchResult<RuntimePullRequestStatusData>> {
+): Promise<IntegrationStatusResult<RuntimePullRequestStatusData>> {
 	const origin = configuredIntegrationOrigin(settings.baseUrl, link.url, "bitbucket_server");
 	if (!origin) return { outcome: "not_configured" };
 	// Bitbucket's REST projects route accepts ~username for personal projects.
@@ -168,34 +168,28 @@ export async function fetchBitbucketServerPullRequest(
 		preference,
 		signal,
 	);
-	// This observation is incomplete because Quarterdeck deferred work, not
-	// because the host failed. Don't replace a previous good checks snapshot.
-	if (checks.outcome !== "ok" && checks.deferred) return checks;
 	const reviewerStates = pr.reviewers?.map((reviewer) => reviewer.status) ?? [];
 	const approved = reviewerStates.filter((state) => state === "APPROVED").length;
 	const changesRequested = reviewerStates.filter((state) => state === "NEEDS_WORK").length;
 	const pending = reviewerStates.length - approved - changesRequested;
-	const degraded: IntegrationFetchFailure["outcome"] | undefined =
-		checks.outcome === "ok" ? undefined : checks.outcome;
-	return {
-		outcome: "ok",
-		degraded,
-		data: {
-			state: pr.state === "MERGED" ? "merged" : pr.state === "DECLINED" ? "closed" : pr.draft ? "draft" : "open",
-			number: pr.id,
-			title: pr.title.slice(0, 1000),
-			url: link.url,
-			headCommitSha,
-			headBranch: pr.fromRef.displayId?.slice(0, 500) ?? null,
-			baseBranch: pr.toRef?.displayId?.slice(0, 500) ?? null,
-			checks:
-				checks.outcome === "ok"
-					? checks.data
-					: { commitSha: headCommitSha, summary: "unavailable", items: [], truncated: false },
-			reviewers: { approved, changesRequested, pending },
-			review: changesRequested ? "changes_requested" : pending ? "review_required" : approved ? "approved" : "none",
-		},
+	const data: RuntimePullRequestStatusData = {
+		state: pr.state === "MERGED" ? "merged" : pr.state === "DECLINED" ? "closed" : pr.draft ? "draft" : "open",
+		number: pr.id,
+		title: pr.title.slice(0, 1000),
+		url: link.url,
+		headCommitSha,
+		headBranch: pr.fromRef.displayId?.slice(0, 500) ?? null,
+		baseBranch: pr.toRef?.displayId?.slice(0, 500) ?? null,
+		checks:
+			checks.outcome === "ok"
+				? checks.data
+				: { commitSha: headCommitSha, summary: "unavailable", items: [], truncated: false },
+		reviewers: { approved, changesRequested, pending },
+		review: changesRequested ? "changes_requested" : pending ? "review_required" : approved ? "approved" : "none",
 	};
+	// Local deferral isn't a host failure, but the PR head is still authoritative.
+	if (checks.outcome !== "ok" && checks.deferred) return { outcome: "busy", deferred: true, observed: data };
+	return { outcome: "ok", degraded: checks.outcome === "ok" ? undefined : checks.outcome, data };
 }
 
 export async function testBitbucketServerConnection(

@@ -20,6 +20,7 @@ import type { RuntimeDiagnostics } from "../../../src/diagnostics";
 import { lockedFileSystem } from "../../../src/fs/locked-file-system";
 import type { CreateRuntimeStateHubDependencies } from "../../../src/server";
 import { RuntimeStateHubImpl } from "../../../src/server";
+import * as metadata from "../../../src/server/project-metadata-monitor";
 import * as state from "../../../src/state";
 import { getProjectBoardPath, getProjectDirectoryPath } from "../../../src/state/project-state-utils";
 import { InMemorySessionSummaryStore, TerminalSessionManager } from "../../../src/terminal";
@@ -175,12 +176,12 @@ function createDependencies(input: {
 			buildProjectsPayload: input.buildProjectsPayload,
 			buildProjectStateSnapshot: input.buildProjectStateSnapshot,
 			getActiveRuntimeConfig: () => DEFAULT_RUNTIME_CONFIG_STATE,
+			loadScopedRuntimeConfig: async () => DEFAULT_RUNTIME_CONFIG_STATE,
 			listManagedProjects: input.listManagedProjects,
 			getProjectPathById: (projectId) => (projectId === "project-1" ? "/repo" : null),
 		},
 		boardCommands: {
 			reconcileRuntimeMetadata: vi.fn(async () => createBoardCommandResult()),
-			reconcileRuntimeTaskBaseRef: vi.fn(async () => createBoardCommandResult()),
 		},
 	};
 }
@@ -196,6 +197,43 @@ function createBoardCommandResult() {
 
 describe("RuntimeStateHub", () => {
 	afterEach(() => vi.restoreAllMocks());
+	it("drains admitted metadata writes, rejects late observations and keeps clients until transport close", async () => {
+		const createMonitor = vi.spyOn(metadata, "createProjectMetadataMonitor");
+		const deps = createDependencies({
+			buildProjectsPayload: async () => createProjectsResponse(),
+			buildProjectStateSnapshot: async () => createProjectStateResponse(),
+			listManagedProjects: () => [],
+		});
+		const write = createDeferred<void>();
+		vi.mocked(deps.boardCommands.reconcileRuntimeMetadata).mockImplementation(async () => {
+			await write.promise;
+			return createBoardCommandResult();
+		});
+		const hub = new RuntimeStateHubImpl(deps);
+		const { client } = createRuntimeClient();
+		(hub as unknown as RuntimeStateHubInternals).clients.registerGlobalClient(client);
+		try {
+			const observer = createMonitor.mock.calls[0][0].onTaskMetadataObserved;
+			if (!observer) throw new Error("Missing metadata persistence callback");
+			observer("project-1", "/repo", []);
+			const stopped = vi.fn();
+			const drain = hub.stopMetadata().then(stopped);
+			observer("project-1", "/repo", []);
+			expect(deps.boardCommands.reconcileRuntimeMetadata).toHaveBeenCalledOnce();
+			const monitor = createMonitor.mock.results[0].value;
+			await monitor.updateProjectState({ projectId: "project-1", projectPath: "/repo", board: createBoard("Task") });
+			expect(monitor.getDiagnosticSnapshot().projects).toEqual([]);
+			expect(stopped).not.toHaveBeenCalled();
+			write.resolve();
+			await drain;
+			expect(client.terminate).not.toHaveBeenCalled();
+		} finally {
+			write.resolve();
+			await hub.close();
+		}
+		expect(client.terminate).toHaveBeenCalledOnce();
+	});
+
 	it("streams notification-only baselines without project viewers and grants one renewable socket", async () => {
 		const deps = createDependencies({
 			buildProjectsPayload: async () => ({ currentProjectId: null, projects: [] }),

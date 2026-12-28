@@ -380,6 +380,153 @@ it("keeps polling a second PR when the first PR's check rollup was forbidden", a
 	]);
 });
 
+describe("deferred Bitbucket checks", () => {
+	const baseUrl = "https://git.example/bb";
+	const url = `${baseUrl}/projects/TEAM/repos/repo/pull-requests/1`;
+	const pullRequest = (head: string, deferChecks = false) =>
+		Response.json(
+			{ id: 1, state: "OPEN", title: `Change ${head}`, fromRef: { latestCommit: head } },
+			deferChecks ? { headers: { "x-ratelimit-remaining": "0" } } : undefined,
+		);
+	const builds = (key: string) => Response.json({ isLastPage: true, values: [{ key, state: "SUCCESSFUL" }] });
+
+	async function passedHead() {
+		const context = harness();
+		const { api, configurations, cards, fetchImpl } = context;
+		configurations.set(scope.projectId, { repoHost: { kind: "bitbucket_server", baseUrl }, jira: null });
+		cards.set(scope.projectId, [task("task-1", "link-1", url)]);
+		fetchImpl.mockResolvedValueOnce(pullRequest("aaa")).mockResolvedValueOnce(builds("old"));
+		const initial = (await api.refreshTask(scope, refresh)).pullRequests[0];
+		expect(initial).toMatchObject({
+			stale: false,
+			lastSuccess: { data: { headCommitSha: "aaa", checks: { summary: "passed" } } },
+		});
+		return { ...context, initial };
+	}
+
+	it("retires the old pass on a new head, including on the next poll, and retries as soon as admitted", async () => {
+		const { api, fetchImpl, cache } = await passedHead();
+		fetchImpl
+			.mockResolvedValueOnce(pullRequest("bbb", true))
+			.mockResolvedValueOnce(pullRequest("bbb"))
+			.mockResolvedValueOnce(builds("new"));
+		const lastSuccess = {
+			data: {
+				headCommitSha: "bbb",
+				checks: { commitSha: "bbb", summary: "unavailable", items: [], truncated: false },
+			},
+		};
+		const [deferredStatus] = (await api.refreshTask(scope, refresh)).pullRequests;
+		expect(deferredStatus).toMatchObject({ stale: true, lastAttempt: { outcome: "busy" }, lastSuccess });
+		await vi.advanceTimersByTimeAsync(500);
+		expect(cache.save).toHaveBeenLastCalledWith(scope.projectId, [
+			expect.objectContaining({ lastAttempt: null, lastSuccess: deferredStatus?.lastSuccess }),
+		]);
+		expect((await api.getTaskStatuses(scope, request())).pullRequests).toMatchObject([
+			{ stale: true, refreshing: false, lastAttempt: null, lastSuccess },
+		]);
+		expect(fetchImpl).toHaveBeenCalledTimes(3);
+		await vi.advanceTimersByTimeAsync(29_500);
+		expect((await api.getTaskStatuses(scope, request())).pullRequests).toMatchObject([
+			{ stale: true, refreshing: true, lastAttempt: null, lastSuccess },
+		]);
+		await settleBatches();
+		expect((await api.getTaskStatuses(scope, request())).pullRequests).toMatchObject([
+			{
+				stale: false,
+				lastAttempt: { outcome: "ok" },
+				lastSuccess: {
+					data: {
+						headCommitSha: "bbb",
+						checks: { commitSha: "bbb", summary: "passed", items: [{ name: "new" }] },
+					},
+				},
+			},
+		]);
+		expect(fetchImpl.mock.calls.at(-1)?.[0].toString()).toContain("/commits/bbb/builds");
+	});
+
+	async function failedBatch(failure: "throws" | "returns null") {
+		const context = await passedHead();
+		const { api, fetchImpl, readBoard } = context;
+		await vi.advanceTimersByTimeAsync(60_000);
+		fetchImpl.mockImplementationOnce(async () => {
+			readBoard.mockImplementationOnce(() => {
+				if (failure === "throws") throw new Error("temporary board read failure");
+				return undefined;
+			});
+			return pullRequest("bbb", true);
+		});
+		await api.getTaskStatuses(scope, request());
+		await settleBatches();
+		expect(fetchImpl).toHaveBeenCalledTimes(3);
+		return context;
+	}
+
+	it.each(["throws", "returns null"] as const)("revalidates the new head when the batch read %s", async (failure) => {
+		const { api, fetchImpl, cache } = await failedBatch(failure);
+		await vi.advanceTimersByTimeAsync(500);
+		// Neither the superseded snapshot nor an unvalidated head should survive a restart.
+		expect(cache.save).toHaveBeenLastCalledWith(scope.projectId, []);
+		expect((await api.getTaskStatuses(scope, request())).pullRequests).toMatchObject([
+			{
+				stale: true,
+				refreshing: false,
+				lastAttempt: null,
+				lastSuccess: { data: { headCommitSha: "bbb", checks: { summary: "unavailable", items: [] } } },
+			},
+		]);
+		fetchImpl.mockResolvedValueOnce(pullRequest("bbb")).mockResolvedValueOnce(builds("new"));
+		await vi.advanceTimersByTimeAsync(29_500);
+		expect((await api.getTaskStatuses(scope, request())).pullRequests[0]?.refreshing).toBe(true);
+		await settleBatches();
+		expect((await api.getTaskStatuses(scope, request())).pullRequests).toMatchObject([
+			{ stale: false, lastSuccess: { data: { checks: { commitSha: "bbb", summary: "passed" } } } },
+		]);
+	});
+
+	it("discards a pending head if the link is replaced before the next successful board read", async () => {
+		const { api, cards } = await failedBatch("throws");
+		cards.set(scope.projectId, [task("task-1", "link-2", url)]);
+		expect((await api.getTaskStatuses(scope, request("task-1", "link-2"))).pullRequests).toMatchObject([
+			{ linkId: "link-2", stale: true, lastAttempt: null, lastSuccess: null },
+		]);
+	});
+
+	it("keeps the original same-head snapshot and retry timing after an automatic deferral", async () => {
+		const { api, fetchImpl, initial } = await passedHead();
+		fetchImpl
+			.mockResolvedValueOnce(pullRequest("aaa", true))
+			.mockResolvedValueOnce(pullRequest("aaa"))
+			.mockResolvedValueOnce(builds("updated"));
+		await vi.advanceTimersByTimeAsync(60_000);
+		await api.getTaskStatuses(scope, request());
+		await settleBatches();
+		expect(fetchImpl).toHaveBeenCalledTimes(3);
+		expect((await api.getTaskStatuses(scope, request())).pullRequests).toEqual([initial]);
+		await vi.advanceTimersByTimeAsync(30_000);
+		expect((await api.getTaskStatuses(scope, request())).pullRequests[0]?.refreshing).toBe(true);
+		await settleBatches();
+		expect((await api.getTaskStatuses(scope, request())).pullRequests).toMatchObject([
+			{ lastSuccess: { data: { checks: { items: [{ name: "updated" }] } } } },
+		]);
+	});
+
+	it("does not invalidate the cache when the configuration changed during the PR read", async () => {
+		const { api, configurations, fetchImpl, initial } = await passedHead();
+		const response = deferred<Response>();
+		fetchImpl.mockReturnValueOnce(response.promise);
+		const pending = api.refreshTask(scope, refresh);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(fetchImpl).toHaveBeenCalledTimes(3);
+		configurations.set(scope.projectId, EMPTY_RUNTIME_PROJECT_INTEGRATION_SETTINGS);
+		response.resolve(pullRequest("bbb", true));
+		expect((await pending).pullRequests).toMatchObject([{ tracked: false, lastSuccess: null }]);
+		configurations.set(scope.projectId, { repoHost: { kind: "bitbucket_server", baseUrl }, jira: null });
+		expect((await api.getTaskStatuses(scope, request())).pullRequests).toEqual([initial]);
+	});
+});
+
 it("uses a remembered legacy Bitbucket route for 12 PRs and doesn't store a partial result when the budget runs out", async () => {
 	const { api, fetchImpl, cards, configurations } = harness();
 	const context = "https://git.example/bb";

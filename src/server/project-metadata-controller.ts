@@ -3,14 +3,15 @@ import type { RuntimeBoardCard, RuntimeBoardData, RuntimeProjectMetadata } from 
 import { areFileSystemPathsEqual } from "../core/path-comparison.js";
 import {
 	buildProjectMetadataSnapshot,
-	type CachedTaskWorktreeMetadata,
 	collectTrackedTasks,
 	createProjectEntry,
+	type LoadedTaskWorktreeMetadata,
 	type ProjectMetadataEntry,
 } from "./project-metadata-loaders";
 import type { BoardTrackedTaskWorktree } from "./project-metadata-paths";
 import { ProjectMetadataPoller, type ProjectMetadataPollerDiagnosticSnapshot } from "./project-metadata-poller";
 import {
+	type CreateProjectMetadataRefresherDependencies,
 	ProjectMetadataRefresher,
 	type ProjectMetadataRefresherDiagnosticSnapshot,
 } from "./project-metadata-refresher";
@@ -19,6 +20,7 @@ import {
 	ProjectMetadataRemoteFetchPolicy,
 	type ProjectMetadataRemoteFetchResult,
 } from "./project-metadata-remote-fetch";
+import type { TaskMetadataCommitOptions } from "./project-metadata-task-cache";
 import {
 	connectProjectMetadataClient,
 	disconnectProjectMetadataClient,
@@ -35,9 +37,9 @@ export interface CreateProjectMetadataControllerDependencies {
 	limitTaskProbe: <T>(probe: () => Promise<T>) => Promise<T>;
 	limitRemoteFetch: <T>(fetch: () => Promise<T>) => Promise<T>;
 	onMetadataUpdated: (projectId: string, metadata: RuntimeProjectMetadata) => void;
-	onTaskBaseRefChanged?: (projectId: string, taskId: string, newBaseRef: string) => void;
+	onTaskMetadataObserved?: CreateProjectMetadataRefresherDependencies["onTaskMetadataObserved"];
 	onRemoteFetchCompleted?: (projectId: string, result: ProjectMetadataRemoteFetchResult) => void;
-	getProjectDefaultBaseRef?: (projectId: string) => string;
+	getProjectDefaultBaseRef?: CreateProjectMetadataRefresherDependencies["getProjectDefaultBaseRef"];
 }
 
 export interface ProjectMetadataControllerDiagnosticSnapshot {
@@ -52,10 +54,16 @@ export interface ProjectMetadataControllerDiagnosticSnapshot {
 	remoteFetch: ProjectMetadataRemoteFetchDiagnosticSnapshot;
 }
 
+interface TaskMetadataFreshness {
+	version: number;
+	groupedSample: number;
+	baselineBranch: string | null;
+}
+
 export class ProjectMetadataController {
 	private readonly projectId: string;
 	private readonly entry: ProjectMetadataEntry;
-	private readonly taskMetadataFreshness = new Map<string, number>();
+	private readonly taskMetadataFreshness = new Map<string, TaskMetadataFreshness>();
 	private nextTaskMetadataFreshness = 1;
 	private readonly refresher: ProjectMetadataRefresher;
 	private readonly poller: ProjectMetadataPoller;
@@ -80,7 +88,7 @@ export class ProjectMetadataController {
 			limitMetadataProbe: deps.limitMetadataProbe,
 			limitTaskProbe: deps.limitTaskProbe,
 			onMetadataUpdated: deps.onMetadataUpdated,
-			onTaskBaseRefChanged: deps.onTaskBaseRefChanged,
+			onTaskMetadataObserved: deps.onTaskMetadataObserved,
 			getProjectDefaultBaseRef: deps.getProjectDefaultBaseRef,
 			getSnapshot: () => buildProjectMetadataSnapshot(this.entry),
 			getProjectPath: () => this.entry.projectPath,
@@ -89,11 +97,11 @@ export class ProjectMetadataController {
 			getFocusedTaskId: () => this.entry.focusedTaskId,
 			getHomeGit: () => this.entry.homeGit,
 			getTaskMetadata: (taskId) => this.entry.taskMetadataByTaskId.get(taskId) ?? null,
-			getTaskFreshness: (taskId) => this.taskMetadataFreshness.get(taskId) ?? 0,
+			getTaskFreshness: (taskId) => this.taskMetadataFreshness.get(taskId)?.version ?? 0,
 			commitHomeGit: (next) => {
 				this.entry.homeGit = next;
 			},
-			commitTaskMetadata: (taskId, next, options) => this.commitTaskMetadata(taskId, next, options),
+			commitTaskMetadata: (result, options) => this.commitTaskMetadata(result, options),
 		});
 		this.poller = new ProjectMetadataPoller({
 			getPollState: () => ({
@@ -298,28 +306,36 @@ export class ProjectMetadataController {
 	}
 
 	private commitTaskMetadata(
-		taskId: string,
-		next: CachedTaskWorktreeMetadata,
-		options: { expectedVersion: number; bumpVersion: boolean },
-	): { applied: boolean; previous: CachedTaskWorktreeMetadata | null } {
-		const task = this.getTrackedTask(taskId);
-		const previous = this.entry.taskMetadataByTaskId.get(taskId) ?? null;
-		if (!task) {
-			return { applied: false, previous };
-		}
-		const currentFreshness = this.taskMetadataFreshness.get(taskId) ?? 0;
-		if (currentFreshness !== options.expectedVersion) {
-			return { applied: false, previous };
-		}
-		this.entry.taskMetadataByTaskId.set(taskId, next);
-		if (options.bumpVersion) {
-			this.taskMetadataFreshness.set(taskId, this.nextTaskMetadataFreshness++);
-		}
-		return { applied: true, previous };
+		{ taskId, metadata, probeSucceeded }: LoadedTaskWorktreeMetadata,
+		{ expectedVersion, groupedSample }: TaskMetadataCommitOptions,
+	) {
+		const current = this.taskMetadataFreshness.get(taskId);
+		if (!metadata || !current || current.version !== expectedVersion) return null;
+		if (groupedSample !== null && groupedSample <= current.groupedSample) return null;
+
+		// A grouped sample can supersede another group but not an in-flight targeted probe.
+		// Replace the token even for identical data so pending writes can check this exact sample.
+		const next = {
+			version: groupedSample === null ? this.nextTaskMetadataFreshness++ : current.version,
+			groupedSample: groupedSample ?? 0,
+			baselineBranch: current.baselineBranch ?? (probeSucceeded ? metadata.lastKnownBranch : null),
+		};
+		this.taskMetadataFreshness.set(taskId, next);
+		this.entry.taskMetadataByTaskId.set(taskId, metadata);
+		return {
+			baselineBranch: current.baselineBranch,
+			isCurrent: () => this.taskMetadataFreshness.get(taskId) === next,
+		};
 	}
 
-	private bumpTaskMetadataFreshness(taskId: string): void {
-		this.taskMetadataFreshness.set(taskId, this.nextTaskMetadataFreshness++);
+	private bumpTaskMetadataFreshness(task: BoardTrackedTaskWorktree): void {
+		this.taskMetadataFreshness.set(task.taskId, {
+			version: this.nextTaskMetadataFreshness++,
+			groupedSample: 0,
+			// Compare with the guarded board, not the most recent display sample. If the
+			// board has no branch, the first successful probe establishes a baseline only.
+			baselineBranch: task.branch || null,
+		});
 	}
 
 	private updateTrackedState(projectPath: string, board: RuntimeBoardData): void {
@@ -339,8 +355,10 @@ export class ProjectMetadataController {
 			if (!previous || previous.taskCreatedAt !== task.taskCreatedAt) {
 				// Never reuse or accept an in-flight sample from a previous card with this ID.
 				this.entry.taskMetadataByTaskId.delete(taskId);
-				this.bumpTaskMetadataFreshness(taskId);
+				this.bumpTaskMetadataFreshness(task);
 			} else if (
+				previous.branch !== task.branch ||
+				previous.baseRefPinned !== task.baseRefPinned ||
 				previous.baseRef !== task.baseRef ||
 				(previous.workingDirectory === null) !== (task.workingDirectory === null) ||
 				(previous.workingDirectory !== null &&
@@ -348,7 +366,7 @@ export class ProjectMetadataController {
 					!areFileSystemPathsEqual(previous.workingDirectory, task.workingDirectory)) ||
 				previous.useWorktree !== task.useWorktree
 			) {
-				this.bumpTaskMetadataFreshness(taskId);
+				this.bumpTaskMetadataFreshness(task);
 			}
 		}
 		if (this.entry.focusedTaskId && !tracked.has(this.entry.focusedTaskId)) {

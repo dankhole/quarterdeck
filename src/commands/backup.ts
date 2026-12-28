@@ -87,22 +87,14 @@ export function registerBackupCommand(program: Command): void {
 
 	backup
 		.command("restore [backup]")
-		.description("Restore state from a backup. Specify a backup directory name or path. Server must not be running.")
+		.description(
+			"Restore a backup by directory name or absolute path. Without an argument, resume a pending restore or use the newest backup. Stop Quarterdeck first.",
+		)
 		.action(async (backupPathOrName?: string) => {
-			if (!backupPathOrName) {
-				const backups = await listBackups();
-				if (backups.length === 0) {
-					console.error("No backups available to restore.");
-					process.exitCode = 1;
-					return;
-				}
-				backupPathOrName = backups[0]?.name;
-				console.log(`No backup specified. Using most recent: ${backupPathOrName}`);
-			}
-
 			try {
 				const manifest = await runBackupMaintenance(() => restoreBackup(backupPathOrName));
 				const date = new Date(manifest.timestamp).toLocaleString();
+				if (manifest.version === 1) console.log("Legacy backup: missing files were not deleted.");
 				console.log(`Restored backup from ${date} (${manifest.projectIds.length} project(s)).`);
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);

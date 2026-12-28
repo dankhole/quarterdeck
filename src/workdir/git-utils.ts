@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { type ExecFileException, execFile } from "node:child_process";
 import { realpath } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
@@ -131,6 +132,8 @@ function boundedGitErrorCode(code: unknown): GitCommandErrorCode | null {
 
 export interface RunGitOptions {
 	trimStdout?: boolean;
+	/** Validate raw bytes before decoding stdout that can enter an editable document. */
+	requireUtf8Stdout?: boolean;
 	/** Written to the process's stdin, which is then closed; for Git's transactional plumbing, never a shell. */
 	stdin?: string;
 	env?: NodeJS.ProcessEnv;
@@ -216,9 +219,9 @@ function executeGitCommand(
 	env: NodeJS.ProcessEnv,
 	timeoutMs: number,
 	priority: GitProcessPriority,
-	options: { signal?: AbortSignal; stdin?: string } = {},
+	options: Pick<RunGitOptions, "signal" | "stdin" | "requireUtf8Stdout"> = {},
 ): Promise<GitCommandOutput> {
-	return gitProcessLimiter.run(priority, () => spawnGitCommand(cwd, args, env, timeoutMs, options.stdin), {
+	return gitProcessLimiter.run(priority, () => spawnGitCommand(cwd, args, env, timeoutMs, options), {
 		signal: options.signal,
 		maxWaitMs: priority === "foreground" ? GIT_FOREGROUND_QUEUE_MAX_WAIT_MS : undefined,
 	});
@@ -229,7 +232,7 @@ function spawnGitCommand(
 	args: string[],
 	env: NodeJS.ProcessEnv,
 	timeoutMs: number,
-	stdin?: string,
+	{ stdin, requireUtf8Stdout }: Pick<RunGitOptions, "stdin" | "requireUtf8Stdout">,
 ): Promise<GitCommandOutput> {
 	return new Promise((resolveCommand, rejectCommand) => {
 		const command = resolveWindowsCompatibleCommand("git", args, process.platform, env);
@@ -246,6 +249,10 @@ function spawnGitCommand(
 			if (settled) return;
 			settled = true;
 			guard?.settle();
+			if (!error && !guard?.isTimedOut() && requireUtf8Stdout && (!Buffer.isBuffer(stdout) || !isUtf8(stdout))) {
+				rejectCommand(new Error("Git returned non-UTF-8 content."));
+				return;
+			}
 			const normalizedStdout = String(stdout ?? "");
 			const normalizedStderr = String(stderr ?? "");
 			if (guard?.isTimedOut()) {
@@ -274,7 +281,7 @@ function spawnGitCommand(
 			command.args,
 			{
 				cwd,
-				encoding: "utf8",
+				encoding: requireUtf8Stdout ? "buffer" : "utf8",
 				maxBuffer: GIT_MAX_BUFFER_BYTES,
 				env,
 				windowsHide: true,
@@ -347,6 +354,7 @@ export async function runGit(cwd: string, args: string[], options: RunGitOptions
 			executeGitCommand(cwd, fullArgs, env, resolveGitTimeoutMs(options), priority, {
 				signal: options.signal,
 				stdin: options.stdin,
+				requireUtf8Stdout: options.requireUtf8Stdout,
 			});
 		const remotePrefix = remoteGitCommandPrefix(args);
 		// Fetch, pull and push update remote refs shared across linked worktrees.

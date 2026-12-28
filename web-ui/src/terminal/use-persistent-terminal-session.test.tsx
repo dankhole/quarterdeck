@@ -71,7 +71,7 @@ function HookHarness({
 	onSummary?: (projectId: string, summary: RuntimeTaskSessionSummary) => void;
 	onConnectionReady?: (taskId: string) => void;
 }) {
-	const { containerRef, isLoading, isContentPending } = usePersistentTerminalSession({
+	const { containerRef, isLoading, isContentPending, lastError } = usePersistentTerminalSession({
 		autoFocus,
 		taskId,
 		projectId,
@@ -89,7 +89,7 @@ function HookHarness({
 
 	return (
 		<>
-			<output>{isLoading ? "connecting" : isContentPending ? "starting" : "ready"}</output>
+			<output>{isLoading ? "connecting" : isContentPending ? "starting" : (lastError ?? "ready")}</output>
 			<div ref={containerRef} />
 		</>
 	);
@@ -197,6 +197,33 @@ describe("usePersistentTerminalSession", () => {
 		expect(releaseTaskTerminalMock).toHaveBeenCalledOnce();
 		expect(acquireTaskTerminalMock).toHaveBeenLastCalledWith("task-a", "project-1", 2, expect.any(HTMLDivElement));
 		expect(acquireTaskTerminalMock.mock.results.at(-1)?.value.show).toHaveBeenCalledOnce();
+	});
+
+	it.each([false, true])("replaces loading with the failure until retry (dedicated: %s)", async (dedicated) => {
+		isDedicatedTerminalTaskIdMock.mockReturnValue(dedicated);
+		const terminal = createTerminalSlotMock();
+		acquireTaskTerminalMock.mockReturnValue(terminal);
+		ensureDedicatedTerminalMock.mockReturnValue(terminal);
+		await act(async () => {
+			root.render(<HookHarness taskId="task-a" projectId="project-1" sessionStartedAt={100} />);
+		});
+		const subscriber = terminal.subscribe.mock.calls[0]![0];
+		const presentation = () => container.querySelector("output")?.textContent;
+		expect(presentation()).toBe("connecting");
+		for (const failure of ["initial stream closed", "reconnected stream closed"]) {
+			await act(async () => {
+				subscriber.onContentPending?.(true);
+				subscriber.onLastError?.(failure);
+			});
+			expect(presentation()).toBe(failure);
+			await act(async () => {
+				subscriber.onContentPending?.(false);
+				subscriber.onLastError?.(null);
+			});
+			expect(presentation()).toBe("connecting");
+			await act(async () => subscriber.onConnectionReady?.("task-a"));
+			expect(presentation()).toBe("ready");
+		}
 	});
 
 	it("keeps agent startup presentation separate from input connection readiness", async () => {

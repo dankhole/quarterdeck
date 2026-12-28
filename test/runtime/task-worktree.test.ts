@@ -235,6 +235,10 @@ describe("task-worktree serialization", { concurrent: false }, () => {
 						};
 					}
 
+					if (command[0] === "worktree" && command[1] === "list") {
+						return { stdout: `worktree ${cwd}\0HEAD ${BASE_COMMIT}\0\0`, stderr: "" };
+					}
+
 					if (command[0] === "worktree" && command[1] === "add") {
 						const worktreePath = command[3];
 						const commit = command[4] ?? BASE_COMMIT;
@@ -478,8 +482,8 @@ describe("branch-aware worktree creation", { concurrent: false }, () => {
 				return { stdout: "", stderr: "" };
 			}
 
-			if (command[0] === "worktree" && command[1] === "prune") {
-				return { stdout: "", stderr: "" };
+			if (command[0] === "worktree" && command[1] === "list") {
+				return { stdout: `worktree ${cwd}\0HEAD ${BASE_COMMIT}\0\0`, stderr: "" };
 			}
 
 			if (command[0] === "config" && command[1] === "--file") {

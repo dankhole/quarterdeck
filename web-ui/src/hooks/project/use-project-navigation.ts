@@ -21,6 +21,7 @@ import type {
 	RuntimeStateStreamTaskReadyForReviewMessage,
 } from "@/runtime/types";
 import type {
+	ProjectStateRecovery,
 	TaskBaseRefUpdate,
 	TaskTitleUpdate,
 	UseRuntimeStateStreamResult,
@@ -49,7 +50,7 @@ export interface ProjectSwitch {
 	readonly kind: "workspace" | "task-destination" | "task-return";
 }
 
-export interface UseProjectNavigationResult {
+export interface UseProjectNavigationResult extends ProjectStateRecovery {
 	requestedProjectId: string | null;
 	navigationCurrentProjectId: string | null;
 	removingProjectId: string | null;
@@ -123,6 +124,7 @@ export function useProjectNavigation({
 		organization,
 		applyOrganization,
 		applyProjectManagementResult,
+		recoverProjectState,
 		projectState,
 		projectMetadata,
 		notificationProjects,
@@ -472,6 +474,7 @@ export function useProjectNavigation({
 		organization,
 		applyOrganization,
 		applyProjectManagementResult,
+		recoverProjectState,
 		projectState,
 		projectMetadata,
 		latestTaskReadyForReview,

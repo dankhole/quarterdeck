@@ -174,6 +174,49 @@ describe("workdir file editing", () => {
 		}
 	});
 
+	it.each([
+		["legacy encoding", Buffer.from("636166e90a", "hex"), /UTF-8/],
+		["truncated UTF-8", Buffer.concat([Buffer.alloc(9000, 65), Buffer.from([0xf0, 0x9f])]), /UTF-8/],
+		["late NUL", Buffer.from(`${"a".repeat(9000)}\0`), /binary/],
+	] as const)("refuses %s on read and even a matching-hash save", async (_, bytes, reason) => {
+		const { path: repoPath, cleanup } = createTempDir("quarterdeck-unsupported-text-");
+		try {
+			const path = join(repoPath, "file.txt");
+			writeFileSync(path, bytes);
+			const loaded = await readWorkdirFile(repoPath, "file.txt");
+			expect(loaded).toMatchObject({ editable: false, content: "", size: bytes.length });
+			expect(loaded.editBlockedReason).toMatch(reason);
+			await expect(
+				saveWorkdirFile(repoPath, "file.txt", "new", requireContentHash(loaded.contentHash)),
+			).rejects.toThrow(reason);
+			expect(readFileSync(path).equals(bytes)).toBe(true);
+		} finally {
+			cleanup();
+		}
+	});
+
+	it("round trips UTF-8 BOM, literal replacement characters and multibyte text, rejecting lossy submissions", async () => {
+		const { path: repoPath, cleanup } = createTempDir("quarterdeck-utf8-text-");
+		try {
+			const path = join(repoPath, "file.txt");
+			const original = "\uFEFFcafé \uFFFD 🐈\r\n";
+			writeFileSync(path, original);
+			const loaded = await readWorkdirFile(repoPath, "file.txt");
+			expect(loaded).toMatchObject({ editable: true, content: original });
+			const hash = requireContentHash(loaded.contentHash);
+			for (const invalid of ["a\0b", "\uD800", "\uDC00"]) {
+				await expect(saveWorkdirFile(repoPath, "file.txt", invalid, hash)).rejects.toThrow(/UTF-8/);
+				expect(readFileSync(path)).toEqual(Buffer.from(original));
+			}
+			const edited = `${loaded.content}追加`;
+			const saved = await saveWorkdirFile(repoPath, "file.txt", edited, hash);
+			expect(readFileSync(path)).toEqual(Buffer.from(edited));
+			expect(saved).toEqual(await readWorkdirFile(repoPath, "file.txt"));
+		} finally {
+			cleanup();
+		}
+	});
+
 	it("rejects binary files", async () => {
 		const { path: repoPath, cleanup } = createTempDir("quarterdeck-save-workdir-binary-");
 		try {

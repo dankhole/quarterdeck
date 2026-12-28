@@ -225,6 +225,26 @@ describe("Bitbucket Server pull request status", () => {
 		);
 	});
 
+	it("carries the observed head but not a partial build list through local deferral", async () => {
+		const fetchImpl = vi
+			.fn<typeof fetch>()
+			.mockResolvedValueOnce(pr())
+			.mockResolvedValueOnce(
+				Response.json(
+					{ values: [{ key: "test", state: "SUCCESSFUL" }], isLastPage: false, nextPageStart: 3 },
+					{ headers: { "x-ratelimit-remaining": "0" } },
+				),
+			);
+		expect(
+			await fetchBitbucketServerPullRequest(new IntegrationHttpClient(fetchImpl), settings, auth, link),
+		).toMatchObject({
+			outcome: "busy",
+			deferred: true,
+			observed: { headCommitSha: "bbb", checks: { summary: "unavailable", items: [], commitSha: "bbb" } },
+		});
+		expect(fetchImpl).toHaveBeenCalledTimes(2);
+	});
+
 	it("reports checks unavailable without losing a successful PR or retaining a partial page", async () => {
 		const fetchImpl = vi
 			.fn<typeof fetch>()

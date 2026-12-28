@@ -104,6 +104,38 @@ it("queues by origin, does not consume an aborted slot, and bounds each source c
 	expect(request).toHaveBeenCalledTimes(120);
 });
 
+it("checks the action guard after waiting for an HTTP slot and never dispatches a refused write", async () => {
+	let release!: () => void;
+	const hold = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	let started!: () => void;
+	const active = new Promise<void>((resolve) => {
+		started = resolve;
+	});
+	let readsStarted = 0;
+	const fetcher = vi.fn<typeof fetch>(async () => {
+		if (++readsStarted === 2) started();
+		await hold;
+		return Response.json({ ok: true });
+	});
+	const client = createWorkHttpClient(fetcher);
+	if (!client.requestGuarded) throw new Error("Missing queued request guard");
+	const url = "https://example.com/api";
+	const reads = [client.request({ method: "GET", url }), client.request({ method: "GET", url })];
+	let current = true;
+	const guard = vi.fn(async () => current);
+	const queued = client.requestGuarded({ method: "POST", url }, guard);
+	await active;
+	current = false;
+	release();
+	expect(guard).not.toHaveBeenCalled();
+	await Promise.all(reads);
+	await expect(queued).resolves.toEqual({ kind: "aborted", notSent: true });
+	expect(guard).toHaveBeenCalledOnce();
+	expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
 it("preserves diff media types and returns text; normal JSON is parsed", async () => {
 	const fetcher = vi
 		.fn<typeof fetch>()

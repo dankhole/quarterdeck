@@ -1,11 +1,11 @@
 import {
 	type ConversationProgressCursor,
-	type ConversationSourceHint,
 	type ConversationSourceHintReader,
 	createConversationProgressCursor,
 } from "../conversation";
+import { resolveTaskConversationLaunch } from "../conversation/task-conversation-profile";
 import { deriveTaskIndicatorState, type RuntimeTaskSessionSummary } from "../core";
-import type { SessionSummaryStore } from "../terminal";
+import type { NativeTaskSessionProcessIdentity, SessionSummaryStore } from "../terminal";
 
 export const PROGRESS_PREVIEW_INTERVAL_MS = 1_000;
 const MAX_ACTIVE_PREVIEWS = 128;
@@ -43,12 +43,8 @@ function runningIdentity(summary: RuntimeTaskSessionSummary): string | null {
 export function createTaskProgressPreview(deps: {
 	hints: ConversationSourceHintReader;
 	isCurrentStore: (projectId: string, store: SessionSummaryStore) => boolean;
-	createCursor?: (input: {
-		hint: ConversationSourceHint;
-		since: number;
-		sessionInstanceId?: string;
-		launchPath?: string;
-	}) => ConversationProgressCursor;
+	getProcessIdentity: (projectId: string, taskId: string) => NativeTaskSessionProcessIdentity | null;
+	createCursor?: typeof createConversationProgressCursor;
 	now?: () => number;
 }) {
 	const targets = new WeakMap<SessionSummaryStore, Map<string, PreviewTarget>>();
@@ -80,13 +76,30 @@ export function createTaskProgressPreview(deps: {
 		}
 	}
 
+	function resolveSource(projectId: string, taskId: string, summary: RuntimeTaskSessionSummary) {
+		if (!summary.resumeSessionId) return null;
+		const hint = deps.hints.getHint(projectId, taskId, summary.resumeSessionId);
+		if (!hint || hint.providerId !== summary.agentId || hint.providerSessionId !== summary.resumeSessionId)
+			return null;
+		const launch = resolveTaskConversationLaunch(summary, deps.getProcessIdentity(projectId, taskId));
+		if (!launch || (launch.agentId === "pi" && hint.sessionInstanceId !== launch.sessionInstanceId)) return null;
+		// A cursor is reusable only under the same launch and profile, even after exact-session resume.
+		const hintIdentity = JSON.stringify([
+			hint,
+			summary.pid,
+			launch.sessionInstanceId,
+			launch.sessionLaunchPath,
+			launch.trustedHistoryRoots,
+		]);
+		return { hint, hintIdentity, launch };
+	}
+
 	function current(target: PreviewTarget): { store: SessionSummaryStore; summary: RuntimeTaskSessionSummary } | null {
 		const store = target.store.deref();
 		if (closed || !active.has(target) || !store || !deps.isCurrentStore(target.projectId, store)) return null;
 		const summary = store.getSummary(target.taskId);
-		if (!summary || runningIdentity(summary) !== target.identity || !summary.resumeSessionId) return null;
-		const hint = deps.hints.getHint(target.projectId, target.taskId, summary.resumeSessionId);
-		return hint && JSON.stringify([hint, summary.sessionLaunchPath]) === target.hintIdentity
+		if (!summary || runningIdentity(summary) !== target.identity) return null;
+		return resolveSource(target.projectId, target.taskId, summary)?.hintIdentity === target.hintIdentity
 			? { store, summary }
 			: null;
 	}
@@ -182,21 +195,9 @@ export function createTaskProgressPreview(deps: {
 			if (summary.progressMessage) store.updatePresentation(taskId, { progressMessage: null });
 			return;
 		}
-		if (
-			(summary.agentId !== "codex" && summary.agentId !== "claude" && summary.agentId !== "pi") ||
-			!summary.resumeSessionId
-		)
-			return;
-		const hint = deps.hints.getHint(projectId, taskId, summary.resumeSessionId);
-		if (!hint || hint.providerId !== summary.agentId) return;
-		// Pi's source path is trusted only when an admitted hook from this exact
-		// native launch supplied it; a resumed provider session alone is insufficient.
-		if (
-			summary.agentId === "pi" &&
-			(!summary.sessionLaunchPath || !hint.sessionInstanceId || hint.sessionInstanceId !== summary.sessionInstanceId)
-		)
-			return;
-		const hintIdentity = JSON.stringify([hint, summary.sessionLaunchPath]);
+		const source = resolveSource(projectId, taskId, summary);
+		if (!source) return;
+		const { hint, hintIdentity, launch } = source;
 		if ((!target || !active.has(target)) && active.size >= MAX_ACTIVE_PREVIEWS) return;
 		if (!target || target.hintIdentity !== hintIdentity) {
 			if (target) {
@@ -213,8 +214,9 @@ export function createTaskProgressPreview(deps: {
 				cursor: (deps.createCursor ?? createConversationProgressCursor)({
 					hint,
 					since: epoch.since,
-					sessionInstanceId: summary.sessionInstanceId ?? undefined,
-					launchPath: summary.sessionLaunchPath ?? undefined,
+					sessionInstanceId: launch.sessionInstanceId,
+					launchPath: launch.sessionLaunchPath,
+					...(launch.agentId === "pi" ? {} : { roots: launch.roots }),
 				}),
 			};
 			tasks.set(taskId, target);

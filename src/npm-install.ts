@@ -13,6 +13,7 @@ import {
 import { desktopGlobalPackageSlot } from "./desktop-install/layout.js";
 import { formatLegacyDesktopMigrationGuidance, inventoryLegacyDesktopInstallations } from "./desktop-install/legacy.js";
 import { type WindowsSelection, windowsSelectionSchema } from "./desktop-install/windows-selection.js";
+import { formatWindowsActivation } from "./desktop-update/windows-activation.js";
 import { isDesktopRelease } from "./distribution-policy.js";
 import { readLaunchEnvironment } from "./launch-environment.js";
 import { supportsDesktopHost } from "./launch-policy.js";
@@ -103,7 +104,12 @@ export async function installNpmDesktopPair(
 		owner,
 		...(expected ? { expectedWindowsSelection: expected } : {}),
 	});
-	if (expected && (!installation.physicalAppPath || installation.installId === expected.installId))
+	if (
+		expected &&
+		(!installation.physicalAppPath ||
+			!installation.windowsSelectorSha256 ||
+			installation.installId === expected.installId)
+	)
 		throw new DesktopInstallationError(
 			"installation_changed",
 			"The Windows update did not activate a new generation.",
@@ -126,12 +132,14 @@ export async function installNpmDesktopPair(
 	}
 	for (const line of formatLegacyDesktopMigrationGuidance(await inventoryLegacyDesktopInstallations()))
 		console.log(line);
-	// The foreground npm worker needs positive hook completion, not just a zero
-	// exit and a matching version that another installer could have published.
-	if (expected)
+	if (expected) {
+		const activation = formatWindowsActivation(expected, installation);
+		// Already-shipped workers parse this exact sentence from foreground stdout.
 		console.log(
 			`[quarterdeck-install] Windows generation ${expected.installId} replaced by ${installation.installId}.`,
 		);
+		console.log(activation);
+	}
 }
 
 async function run(): Promise<void> {

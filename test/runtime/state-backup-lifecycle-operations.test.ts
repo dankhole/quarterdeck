@@ -9,6 +9,7 @@ import {
 	getProjectLifecycleOperationsPath,
 	getProjectsRootPath,
 } from "../../src/state/project-state-utils";
+import { ProjectTaskLifecycleOperationStore } from "../../src/state/project-task-lifecycle-operation-store";
 import { createBackup, restoreBackup } from "../../src/state/state-backup";
 import { createTempDir } from "../utilities/temp-dir";
 
@@ -36,25 +37,32 @@ async function writeProjectIndex(projectId: string): Promise<void> {
 	await mkdir(getProjectDirectoryPath(projectId), { recursive: true });
 	await writeFile(
 		getProjectIndexPath(),
-		JSON.stringify({ version: 1, entries: { [projectId]: { repoPath: "/synthetic/project" } } }),
+		JSON.stringify({
+			version: 1,
+			entries: { [projectId]: { projectId, repoPath: "/synthetic/project" } },
+			repoPathToId: { "/synthetic/project": projectId },
+		}),
 		"utf8",
 	);
+}
+
+async function recordTerminalOperation(projectId: string, operationId: string): Promise<void> {
+	const scope = { projectId, projectPath: "/synthetic/project" };
+	const store = new ProjectTaskLifecycleOperationStore();
+	await store.begin(scope, { kind: "start", operationId, taskId: "task-1", taskCreatedAt: 1, expectedRevision: 0 });
+	await store.update(scope, operationId, (op) => ({ ...op, status: "failed", completedAt: 123 }));
 }
 
 describe("state backup lifecycle operation journal", { concurrent: false }, () => {
 	it("backs up and restores the durable lifecycle operation journal", async () => {
 		const projectId = "project-1";
 		await writeProjectIndex(projectId);
-		const lifecycleContent = JSON.stringify({ version: 1, operations: [{ operationId: "operation-1" }] });
-		await writeFile(getProjectLifecycleOperationsPath(projectId), lifecycleContent, "utf8");
+		await recordTerminalOperation(projectId, "operation-1");
+		const lifecycleContent = await readFile(getProjectLifecycleOperationsPath(projectId), "utf8");
 
 		const backupPath = await createBackup({ trigger: "manual", maxBackups: 2 });
 		expect(backupPath).not.toBeNull();
-		await writeFile(
-			getProjectLifecycleOperationsPath(projectId),
-			JSON.stringify({ version: 1, operations: [{ operationId: "newer-operation" }] }),
-			"utf8",
-		);
+		await recordTerminalOperation(projectId, "newer-operation");
 
 		await restoreBackup(backupPath as string);
 
@@ -66,11 +74,7 @@ describe("state backup lifecycle operation journal", { concurrent: false }, () =
 		await writeProjectIndex(projectId);
 		const backupPath = await createBackup({ trigger: "manual", maxBackups: 2 });
 		expect(backupPath).not.toBeNull();
-		await writeFile(
-			getProjectLifecycleOperationsPath(projectId),
-			JSON.stringify({ version: 1, operations: [{ operationId: "future-operation" }] }),
-			"utf8",
-		);
+		await recordTerminalOperation(projectId, "future-operation");
 
 		await restoreBackup(backupPath as string);
 

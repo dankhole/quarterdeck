@@ -13,6 +13,7 @@ import { APP_THEMES, type AppThemeId } from "@/theme/theme-catalog";
 const resetLayoutCustomizationsMock = vi.hoisted(() => vi.fn());
 const saveMock = vi.hoisted(() => vi.fn(async (_request: RuntimeConfigSaveRequest): Promise<boolean> => true));
 const refreshMock = vi.hoisted(() => vi.fn());
+const invalidateWorkSettingsMock = vi.hoisted(() => vi.fn());
 const configTargetsMock = vi.hoisted(() => vi.fn());
 const fetchPromptConfigMock = vi.hoisted(() => vi.fn());
 const restoreDefaultsMock = vi.hoisted(() => vi.fn());
@@ -53,6 +54,12 @@ vi.mock("@/resize/layout-customizations", () => ({
 		layoutResetNonce: 0,
 		resetLayoutCustomizations: resetLayoutCustomizationsMock,
 	}),
+}));
+
+vi.mock("@/hooks/work/work-state", async (importOriginal) => ({
+	...(await importOriginal<Record<string, unknown>>()),
+	invalidateWorkSettings: invalidateWorkSettingsMock,
+	useWorkRuntimeState: () => ({ data: { enabled: false, profiles: [], activeProfileId: null } }),
 }));
 
 vi.mock("@/runtime/use-runtime-config", () => ({
@@ -141,6 +148,7 @@ describe("RuntimeSettingsDialog", () => {
 	beforeEach(() => {
 		resetLayoutCustomizationsMock.mockReset();
 		refreshMock.mockReset();
+		invalidateWorkSettingsMock.mockReset();
 		configTargetsMock.mockClear();
 		fetchPromptConfigMock.mockReset().mockResolvedValue(savedConfig);
 		restoreDefaultsMock
@@ -795,7 +803,7 @@ describe("RuntimeSettingsDialog", () => {
 	});
 
 	it("keeps save failures visible outside the selected page and preserves every draft", async () => {
-		saveMock.mockResolvedValue(false);
+		saveMock.mockRejectedValueOnce(new Error("Unexpected private filesystem details"));
 		const onOpenChange = vi.fn();
 		await act(async () =>
 			root.render(
@@ -812,6 +820,86 @@ describe("RuntimeSettingsDialog", () => {
 		await navigateTo("Terminal & editor");
 		expect(findSwitchByLabel(document.body, "Show generated worktrees")?.getAttribute("aria-checked")).toBe("true");
 		expect(saveMock.mock.calls[0]?.[0]).not.toHaveProperty("defaultUseWorktree");
+	});
+
+	it.each(["before", "after"])("retries only the draft with a refresh %s the partial error", async (order) => {
+		const initialConfig = createSavedConfig({ projectConfigPath: "/atlas/config.json", defaultUseWorktree: true });
+		const onOpenChange = vi.fn();
+		const onSaved = vi.fn();
+		const render = () =>
+			root.render(
+				<RuntimeSettingsDialog
+					open
+					projectId="atlas"
+					initialConfig={initialConfig}
+					onOpenChange={onOpenChange}
+					onSaved={onSaved}
+				/>,
+			);
+		await act(async () => render());
+		await navigateTo("Task creation");
+		await act(async () => document.querySelector<HTMLInputElement>('input[value="shared"]')?.click());
+		await navigateTo("Work");
+		await act(async () => findSwitchByLabel(document.body, "Enable Work")?.click());
+		const message =
+			"Settings partially saved: global settings. Could not save project settings. Retry to save the remaining changes.";
+		let rejectSave!: (error: Error) => void;
+		saveMock.mockImplementationOnce(
+			() =>
+				new Promise<boolean>((_resolve, reject) => {
+					rejectSave = reject;
+				}),
+		);
+		await act(async () => findButtonByText(document.body, "Save changes")?.click());
+		expect(saveMock).toHaveBeenCalledExactlyOnceWith({ workEnabled: true, defaultUseWorktree: false });
+		const publish = async () => {
+			// A later writer may also have turned Work back off before the refresh.
+			configHookState.configOverride = {
+				...initialConfig,
+				workEnabled: order === "before",
+				worktreeSetupScript: "new setup",
+			};
+			await act(async () => render());
+		};
+		if (order === "before") await publish();
+		await act(async () => rejectSave(new Error(message)));
+		expect(document.body.textContent).toContain(message);
+		expect(document.getElementById("settings-unsaved-changes")?.textContent).toBe(
+			"Unsaved changes: Project: Atlas (all categories).",
+		);
+		expect(refreshMock).toHaveBeenCalledOnce();
+		expect(onSaved).toHaveBeenCalledOnce();
+		expect(invalidateWorkSettingsMock).toHaveBeenCalledOnce();
+		expect(onOpenChange).not.toHaveBeenCalled();
+		if (order === "after") await publish();
+		await navigateTo("Task creation");
+		expect(document.querySelector<HTMLInputElement>('input[value="shared"]')?.checked).toBe(true);
+		expect(document.querySelector<HTMLTextAreaElement>("#runtime-settings-worktree-setup")?.value).toBe("new setup");
+		await act(async () => findButtonByText(document.body, "Save changes")?.click());
+		expect(saveMock).toHaveBeenLastCalledWith({ defaultUseWorktree: false });
+		expect(invalidateWorkSettingsMock).toHaveBeenCalledOnce();
+		expect(onOpenChange).toHaveBeenCalledWith(false);
+	});
+
+	it("does not mark an edit clean when runtime data temporarily disappears", async () => {
+		const initialConfig = createSavedConfig({ projectConfigPath: "/atlas/config.json", defaultUseWorktree: false });
+		const draw = () =>
+			root.render(
+				<RuntimeSettingsDialog open projectId="atlas" initialConfig={initialConfig} onOpenChange={() => {}} />,
+			);
+		await act(async () => draw());
+		await navigateTo("Task creation");
+		const isolated = () => document.querySelector<HTMLInputElement>('input[value="isolated"]');
+		await act(async () => isolated()?.click());
+		configHookState.configOverride = null;
+		await act(async () => draw());
+		expect(document.getElementById("settings-unsaved-changes")?.textContent).toContain("Project: Atlas");
+		expect(findButtonByText(document.body, "Save changes")?.disabled).toBe(true);
+		configHookState.configOverride = { ...initialConfig };
+		await act(async () => draw());
+		expect(isolated()?.checked).toBe(true);
+		await act(async () => findButtonByText(document.body, "Save changes")?.click());
+		expect(saveMock).toHaveBeenCalledExactlyOnceWith({ defaultUseWorktree: true });
 	});
 
 	it("pins open drafts and the save destination when the surrounding project changes", async () => {
@@ -859,9 +947,7 @@ describe("RuntimeSettingsDialog", () => {
 		expect(document.body.querySelector<HTMLInputElement>('input[type="radio"][value="shared"]')?.checked).toBe(true);
 		expect(configTargetsMock.mock.calls.every(([id]) => id === "alpha")).toBe(true);
 		await act(async () => findButtonByText(document.body, "Save changes")?.click());
-		expect(saveMock).toHaveBeenCalledWith(
-			expect.objectContaining({ defaultUseWorktree: false, worktreeSetupScript: "" }),
-		);
+		expect(saveMock).toHaveBeenCalledWith({ defaultUseWorktree: false });
 		await act(async () =>
 			root.render(<RuntimeSettingsDialog open={false} projectId="beta" onOpenChange={onOpenChange} />),
 		);
@@ -990,9 +1076,7 @@ describe("RuntimeSettingsDialog", () => {
 		);
 		expect(document.body.querySelector<HTMLInputElement>('input[type="radio"][value="shared"]')?.checked).toBe(true);
 		await act(async () => findButtonByText(document.body, "Save changes")?.click());
-		expect(saveMock).toHaveBeenCalledWith(
-			expect.objectContaining({ defaultUseWorktree: false, worktreeSetupScript: "alpha setup" }),
-		);
+		expect(saveMock).toHaveBeenCalledWith({ defaultUseWorktree: false });
 	});
 
 	it.each([null, "removed"])("manages global prompt shortcuts from Settings with project %s", async (projectId) => {
@@ -1639,13 +1723,7 @@ describe("RuntimeSettingsDialog", () => {
 		expect(payload).not.toHaveProperty("showSummaryOnCards");
 		expect(payload).not.toHaveProperty("showSummaryOnHover");
 		expect(payload).not.toHaveProperty("llmSummaryPolishEnabled");
-		expect(payload.audibleNotificationsEnabled).toBe(false);
-		expect(payload.audibleNotificationVolume).toBe(0.7);
-		expect(payload.audibleNotificationEvents).toEqual({
-			permission: true,
-			review: true,
-			failure: true,
-		});
+		expect(payload).toEqual({ audibleNotificationsEnabled: false });
 	});
 
 	it.each([false, true])("saves the app-wide generated-worktrees preference from %s", async (initial) => {

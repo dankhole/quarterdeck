@@ -28,6 +28,7 @@ const api = vi.hoisted(() => ({
 	markSeen: { mutate: vi.fn() },
 	setVisibility: { mutate: vi.fn() },
 	approveAction: { mutate: vi.fn() },
+	unlinkTask: { mutate: vi.fn() },
 	updateAction: { mutate: vi.fn() },
 	proposeAction: { mutate: vi.fn() },
 	requestSuggestion: { mutate: vi.fn() },
@@ -79,7 +80,7 @@ const action: WorkAction = {
 	origin: "user",
 	suggestionId: null,
 	status: "proposed",
-	basedOnVersion: "v2",
+	basedOnVersion: "2".repeat(64),
 	payloadHash: "1".repeat(64),
 	preview: "Comment on ACME-1",
 	practice: false,
@@ -90,8 +91,16 @@ const action: WorkAction = {
 	message: null,
 	payload: { kind: "jira_comment", key: "ACME-1", text: exactText },
 };
+const reviewedApproval = {
+	actionId: action.id,
+	payloadHash: action.payloadHash,
+	reviewedPreview: action.preview,
+	reviewedTargetId: item.id,
+	reviewedSourceVersion: action.basedOnVersion,
+};
 const detail = workItemDetailResponseSchema.parse({
 	item,
+	actionReviewVersion: action.basedOnVersion,
 	actions: [action],
 	children: [],
 	templates: [],
@@ -939,8 +948,8 @@ describe("Work queues", () => {
 		expect(dialog?.querySelector('a[href^="http:"]')).toBeNull();
 		await act(async () => findButton("Send anyway", document)?.click());
 		expect(api.approveAction.mutate).toHaveBeenCalledExactlyOnceWith({
-			actionId: action.id,
-			payloadHash: action.payloadHash,
+			...reviewedApproval,
+			reviewedPreview: proposed.preview,
 			acknowledgeSourceChange: true,
 		});
 	});
@@ -1298,6 +1307,18 @@ describe("Work queues", () => {
 		}
 	});
 
+	it("unlinks only the displayed task creation identity", async () => {
+		const link = { projectId: "example", taskId: "task", taskCreatedAt: 42 };
+		api.getItem.query.mockResolvedValue({
+			...detail,
+			item: { ...detail.item, taskLinks: [{ ...link, linkedAt: 99 }] },
+		});
+		api.unlinkTask.mutate.mockResolvedValue(detail);
+		await renderWork();
+		await act(async () => findButton("Unlink")?.click());
+		expect(api.unlinkTask.mutate).toHaveBeenCalledExactlyOnceWith({ itemId: item.id, ...link });
+	});
+
 	it("sends no approval until the user confirms a preview with the full text and destination", async () => {
 		await renderWork();
 		const review = findButton("Review and approve");
@@ -1314,16 +1335,14 @@ describe("Work queues", () => {
 		await act(async () => {
 			if (dialog) findButton("Approve this action", dialog)?.click();
 		});
-		expect(api.approveAction.mutate).toHaveBeenCalledExactlyOnceWith({
-			actionId: action.id,
-			payloadHash: action.payloadHash,
-		});
+		expect(api.approveAction.mutate).toHaveBeenCalledExactlyOnceWith(reviewedApproval);
 	});
 
 	it("shows the latest content and sends a source-change acknowledgement only after Send anyway", async () => {
 		api.getItem.query.mockResolvedValue({
 			...detail,
 			item: { ...detail.item, sourceVersion: "v3", body: "Bob updated the issue." },
+			actionReviewVersion: "3".repeat(64),
 		});
 		await renderWork();
 		await act(async () => findButton("Review and approve")?.click());
@@ -1338,10 +1357,95 @@ describe("Work queues", () => {
 		expect(api.approveAction.mutate).not.toHaveBeenCalled();
 		await act(async () => findButton("Send anyway", document)?.click());
 		expect(api.approveAction.mutate).toHaveBeenCalledExactlyOnceWith({
-			actionId: action.id,
-			payloadHash: action.payloadHash,
+			...reviewedApproval,
+			reviewedSourceVersion: "3".repeat(64),
 			acknowledgeSourceChange: true,
 		});
+	});
+
+	it("invalidates expanded review when a complete PR sync fills in comments at the same head and timestamp", async () => {
+		const approve = vi.fn();
+		const show = (complete: boolean) =>
+			render(
+				<WorkActionApproval
+					reviewed={action}
+					detail={workItemDetailResponseSchema.parse({
+						...detail,
+						actionReviewVersion: (complete ? "4" : "3").repeat(64),
+						item: {
+							...item,
+							source: "pull_request",
+							kind: "pr_tracked",
+							facet: examplePrFacet,
+							messages: complete
+								? [
+										{
+											id: "inline",
+											text: "Please wait!",
+											author: "Bob",
+											authorId: "bob",
+											fromMe: false,
+											at: item.sourceUpdatedAt,
+										},
+									]
+								: [],
+						},
+					})}
+					onApprove={approve}
+					onClose={vi.fn()}
+					onRefreshItem={vi.fn()}
+				/>,
+			);
+		await show(false);
+		await act(async () => findButton("View latest source content", document)?.click());
+		expect(findButton("Send anyway", document)?.disabled).toBe(false);
+		await show(true);
+		expect(findButton("Send anyway", document)?.disabled).toBe(true);
+		await act(async () => findButton("Send anyway", document)?.click());
+		expect(approve).not.toHaveBeenCalled();
+		await act(async () => findButton("View latest source content", document)?.click());
+		expect(document.querySelector('[aria-label="Latest source content"]')?.textContent).toContain("Please wait!");
+		await act(async () => findButton("Send anyway", document)?.click());
+		expect(approve).toHaveBeenCalledExactlyOnceWith({
+			...reviewedApproval,
+			reviewedSourceVersion: "4".repeat(64),
+			acknowledgeSourceChange: true,
+		});
+	});
+
+	it("reviews the waiting origin again if a second sync beats Send anyway to the server", async () => {
+		const waiting = (sourceVersion: string) =>
+			workItemDetailResponseSchema.parse({
+				...detail,
+				item: {
+					...item,
+					source: "waiting",
+					kind: "waiting",
+					facet: { source: "waiting", askedOf: null, followUpAt: null, originItemId: "origin" },
+				},
+				waitingOrigin: { ...item, id: "origin", sourceVersion, body: `Origin ${sourceVersion}` },
+				actionReviewVersion: sourceVersion.slice(1).repeat(64),
+			});
+		api.getItem.query.mockResolvedValueOnce(waiting("v3")).mockResolvedValue(waiting("v4"));
+		api.approveAction.mutate.mockRejectedValueOnce(
+			Object.assign(new TRPCClientError("Source changed"), { data: { code: "CONFLICT" } }),
+		);
+		await renderWork();
+		await act(async () => findButton("Review and approve")?.click());
+		const confirmed = { ...reviewedApproval, reviewedTargetId: "origin", acknowledgeSourceChange: true };
+		for (const version of ["v3", "v4"]) {
+			expect(findButton("Send anyway", document)?.disabled).toBe(true);
+			await act(async () => findButton("View latest source content", document)?.click());
+			expect(document.querySelector('[aria-label="Latest source content"]')?.textContent).toContain(
+				`Origin ${version}`,
+			);
+			await act(async () => findButton("Send anyway", document)?.click());
+			expect(api.approveAction.mutate).toHaveBeenLastCalledWith({
+				...confirmed,
+				reviewedSourceVersion: version.slice(1).repeat(64),
+			});
+		}
+		expect(api.approveAction.mutate).toHaveBeenCalledTimes(2);
 	});
 
 	it("reloads the item on an approval conflict and does not retry until Send anyway is clicked", async () => {
@@ -1351,15 +1455,13 @@ describe("Work queues", () => {
 		api.getItem.query.mockResolvedValueOnce(detail).mockResolvedValue({
 			...detail,
 			item: { ...detail.item, sourceVersion: "v3", body: "New source after review opened." },
+			actionReviewVersion: "3".repeat(64),
 		});
 		await renderWork();
 		await act(async () => findButton("Review and approve")?.click());
 		await act(async () => findButton("Approve this action", document)?.click());
 		expect(api.getItem.query).toHaveBeenCalledTimes(2);
-		expect(api.approveAction.mutate).toHaveBeenCalledExactlyOnceWith({
-			actionId: action.id,
-			payloadHash: action.payloadHash,
-		});
+		expect(api.approveAction.mutate).toHaveBeenCalledExactlyOnceWith(reviewedApproval);
 		expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
 			"The conversation or source changed after this was drafted.",
 		);
@@ -1369,8 +1471,8 @@ describe("Work queues", () => {
 		);
 		await act(async () => findButton("Send anyway", document)?.click());
 		expect(api.approveAction.mutate).toHaveBeenNthCalledWith(2, {
-			actionId: action.id,
-			payloadHash: action.payloadHash,
+			...reviewedApproval,
+			reviewedSourceVersion: "3".repeat(64),
 			acknowledgeSourceChange: true,
 		});
 	});
@@ -1382,6 +1484,7 @@ describe("Work queues", () => {
 		api.getItem.query.mockResolvedValueOnce(detail).mockResolvedValue({
 			...detail,
 			item: { ...detail.item, sourceVersion: "v3" },
+			actionReviewVersion: "3".repeat(64),
 			actions: [{ ...action, payloadHash: "2".repeat(64) }],
 		});
 		await renderWork();
@@ -1414,8 +1517,7 @@ describe("Work queues", () => {
 		await render(
 			<WorkActionApproval
 				reviewed={reviewAction}
-				current={reviewAction}
-				item={detail.item}
+				detail={{ ...detail, actions: [reviewAction] }}
 				onApprove={approve}
 				onClose={vi.fn()}
 				onRefreshItem={vi.fn()}
@@ -1424,7 +1526,7 @@ describe("Work queues", () => {
 		expect(findButton("Send anyway", document)).toBeUndefined();
 		expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain("changed after this was drafted");
 		await act(async () => findButton("Approve this action", document)?.click());
-		expect(approve).toHaveBeenCalledExactlyOnceWith({ actionId: action.id, payloadHash: action.payloadHash });
+		expect(approve).toHaveBeenCalledExactlyOnceWith(reviewedApproval);
 	});
 
 	it("refuses to confirm if the reviewed proposal was concurrently replaced", async () => {
@@ -1432,8 +1534,7 @@ describe("Work queues", () => {
 		await render(
 			<WorkActionApproval
 				reviewed={action}
-				current={{ ...action, payloadHash: "2".repeat(64) }}
-				item={detail.item}
+				detail={{ ...detail, actions: [{ ...action, payloadHash: "2".repeat(64) }] }}
 				onRefreshItem={vi.fn()}
 				onApprove={approve}
 				onClose={vi.fn()}

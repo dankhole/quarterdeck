@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -693,6 +693,29 @@ test("shared CI has no standalone browser lane and desktop CI retains native pac
 	assert.match(desktop, /agent:desktop -- smoke --app "[^"\n]*Quarterdeck-darwin[^"\n]*" --json/u);
 	assert.match(desktop, /agent:desktop -- smoke --app "[^"\n]*Quarterdeck-win32[^"\n]*" --json/u);
 	assert.match(desktop, /agent:desktop -- smoke --app "[^"\n]*Quarterdeck-win32[^"\n]*" --session-recovery --no-agent --json/u);
+});
+
+test("Windows desktop CI selects Windows suites and platform-gated cases in shared suites", async () => {
+	const workflow = await readFile(new URL("../workflows/desktop-ci.yml", import.meta.url), "utf8");
+	const windows = workflow.split("\n  windows-runtime:")[1]?.split(/\n  \S/u)[0];
+	const step = windows?.split("\n      - name: Check Windows desktop sources")[1]?.split("\n      - ")[0];
+	assert.ok(step, "Expected a Windows desktop test step in the Windows matrix job");
+	assert.match(step, /^\s*run: >-\s+npm --prefix desktop test --\s/u);
+	const selected = new Set(step.trim().split(/\s+/u));
+	const directory = fileURLToPath(new URL("../../desktop/test/", import.meta.url));
+	const missing = [];
+	for (const file of await readdir(directory, { recursive: true })) {
+		if (!/\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(file)) continue;
+		const source = await readFile(join(directory, file), "utf8");
+		// A shared suite can contain the only native Windows coverage for a feature.
+		const windowsOnly =
+			/\.runIf\s*\(\s*process\.platform\s*===?\s*["']win32["']/u.test(source) ||
+			/\.skipIf\s*\(\s*process\.platform\s*!==?\s*["']win32["']/u.test(source);
+		if (!basename(file).startsWith("windows-") && !windowsOnly) continue;
+		const path = `test/${file.replaceAll("\\", "/")}`;
+		if (!selected.has(path)) missing.push(path);
+	}
+	assert.deepEqual(missing, [], "Add missing Windows desktop tests to desktop-ci.yml");
 });
 
 test("anonymous download rejects unsafe redirects and bounded truncated assets", async () => {

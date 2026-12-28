@@ -1,3 +1,4 @@
+import { decodePiPublicMessage } from "./pi-public-message.js";
 import { isJsonObject } from "./provider-record-utils.js";
 
 export interface PiProgressEntry {
@@ -20,15 +21,6 @@ const METADATA_TYPES = new Set([
 	"context_edit",
 	"label",
 	"session_info",
-]);
-const IGNORED_MESSAGE_ROLES = new Set([
-	"user",
-	"system",
-	"toolResult",
-	"bashExecution",
-	"custom",
-	"branchSummary",
-	"compactionSummary",
 ]);
 const MAX_ID_LENGTH = 512;
 
@@ -65,35 +57,15 @@ export function parsePiProgressEntry(value: unknown): PiProgressEntry | null {
 	if (result.boundary || (typeof value.type === "string" && METADATA_TYPES.has(value.type))) return result;
 	if (value.type !== "message" || !isJsonObject(value.message)) return null;
 	const message = value.message;
-	if (typeof message.role === "string" && IGNORED_MESSAGE_ROLES.has(message.role)) return result;
-	if (
-		message.role !== "assistant" ||
-		!Array.isArray(message.content) ||
-		typeof message.timestamp !== "number" ||
-		!Number.isFinite(message.timestamp)
-	)
+	if (message.role === "user") return result;
+	const decoded = decodePiPublicMessage(message);
+	if (decoded.kind === "ignored") return result;
+	if (decoded.kind === "malformed" || typeof message.timestamp !== "number" || !Number.isFinite(message.timestamp))
 		return null;
-	if (message.stopReason === "error" || message.stopReason === "aborted") {
+	if (decoded.kind === "withheld") {
+		// Pending replies are not persisted by supported Pi; treat one as ambiguous lineage.
+		if (decoded.reason === "pending") return null;
 		result.invalidatesPreview = true;
-		return result;
-	}
-	const texts: string[] = [];
-	for (const block of message.content) {
-		if (!isJsonObject(block)) return null;
-		if (block.type === "text" && typeof block.text === "string") texts.push(block.text);
-		else if (block.type === "thinking" && (typeof block.thinking === "string" || block.redacted === true)) {
-			// Private reasoning and signatures never become visible progress.
-		} else if (
-			block.type === "toolCall" &&
-			typeof block.id === "string" &&
-			typeof block.name === "string" &&
-			isJsonObject(block.arguments)
-		) {
-			// Tool arguments may contain child replies or arbitrary text.
-		} else return null;
-	}
-	// Pending responses are not persisted by supported Pi; never expose a fabricated one.
-	if (message.stopReason === "pending") return null;
-	result.text = texts.join("\n\n") || null;
+	} else result.text = decoded.text;
 	return result;
 }

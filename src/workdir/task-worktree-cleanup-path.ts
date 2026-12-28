@@ -4,8 +4,13 @@ import { dirname, join, resolve } from "node:path";
 import { areFileSystemPathsEqual, isFileSystemPathWithin } from "../core";
 import { isNodeError } from "../fs/node-error";
 import { getTaskWorktreesHomePath } from "../state/project-state-utils";
-import { getGitCommonDir, getGitStdout } from "./git-utils";
-import { assertTaskWorktreeRegistration, getTaskWorktreePathKey } from "./task-worktree-identity";
+import { getGitCommonDir } from "./git-utils";
+import {
+	assertTaskWorktreeRegistration,
+	createRegistrationPathMatcher,
+	getTaskWorktreePathKey,
+	listGitWorktreeRegistrations,
+} from "./task-worktree-identity";
 import { getWorkdirFolderLabelForWorktreePath, normalizeTaskIdForWorktreePath } from "./task-worktree-path";
 import { pathExists } from "./task-worktree-symlinks";
 
@@ -47,14 +52,12 @@ export async function resolveTaskWorktreeCleanupPath(input: {
 		}
 		if (!input.folderOnly) {
 			// Missing folders can still own a Git registration and keep their branch checked out.
-			const taskRootKey = await getTaskWorktreePathKey(taskRoot);
-			for (const line of (await getGitStdout(["worktree", "list", "--porcelain"], input.repoPath)).split("\n")) {
-				if (!line.startsWith("worktree ")) continue;
-				const path = line.slice("worktree ".length);
+			const matchesTaskRoot = await createRegistrationPathMatcher(taskRoot);
+			for (const { path } of await listGitWorktreeRegistrations(input.repoPath)) {
 				// Git and readdir may spell one Windows directory with different
 				// separators or short-name aliases. Compare physical ownership, even
 				// when the registered checkout or its task folder is already missing.
-				if ((await getTaskWorktreePathKey(dirname(path))) === taskRootKey) await addCandidate(path);
+				if (await matchesTaskRoot(dirname(path))) await addCandidate(path);
 			}
 		}
 	}

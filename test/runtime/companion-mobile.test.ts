@@ -68,6 +68,25 @@ class NodeStub {
 	title = "";
 	value = "";
 	children: NodeStub[] = [];
+	parentNode: NodeStub | null = null;
+	get nextElementSibling(): NodeStub | null {
+		const siblings = this.parentNode?.children;
+		return siblings?.[siblings.indexOf(this) + 1] ?? null;
+	}
+	removeChild = vi.fn((child: NodeStub) => {
+		const index = this.children.indexOf(child);
+		if (index < 0) throw new Error("Not a child");
+		this.children.splice(index, 1);
+		child.parentNode = null;
+	});
+	insertBefore = vi.fn((child: NodeStub, before: NodeStub | null) => {
+		if (child === before) return;
+		child.parentNode?.removeChild(child);
+		const index = before ? this.children.indexOf(before) : this.children.length;
+		if (index < 0) throw new Error("Missing anchor");
+		this.children.splice(index, 0, child);
+		child.parentNode = this;
+	});
 	dataset: Record<string, string> = {};
 	attributes: Record<string, string> = {};
 	private styles = new Map<string, string>();
@@ -111,6 +130,7 @@ class NodeStub {
 	}
 	replaceChildren(...nodes: NodeStub[]) {
 		this.valueText = "";
+		for (const child of this.children) child.parentNode = null;
 		this.children = [];
 		this.append(...nodes);
 	}
@@ -273,6 +293,7 @@ function relayPage(
 		});
 	const document = {
 		hidden: false,
+		activeElement: null as NodeStub | null,
 		documentElement: new NodeStub("html"),
 		body: new NodeStub("body"),
 		getElementById: (id: string) => nodes[id],
@@ -386,6 +407,429 @@ describe("mobile Activity home", () => {
 		indicator: task.indicator,
 		state: task.state,
 		preview: task.preview,
+	});
+
+	it.each(["project", "activity"] as const)(
+		"keeps a held, focused %s card bound to its latest task",
+		async (screen) => {
+			let latest = running;
+			const sibling = { ...running, taskId: "sibling", title: "Sibling" };
+			let rows = [latest, sibling];
+			const request = vi.fn(async (_path: string, payload: { kind: string }) => {
+				if (payload.kind === "projects") return reply({ kind: "projects", projects: [project] });
+				return snapshot(
+					rows.map((task) => ({ ...task })),
+					2,
+				);
+			});
+			const refresh = vi.fn(async () => activity(rows.map((task) => row(project, task))));
+			const page = relayPage(request, {}, refresh);
+			await ready(page, screen);
+			const list = page.nodes[screen === "project" ? "conversation-list" : "activity-list"];
+			const card = list.querySelectorAll("button")[0];
+			const containingRow = list.children[1];
+			page.document.activeElement = card;
+			card.onpointerdown?.(pointer);
+			list.removeChild.mockClear();
+			list.insertBefore.mockClear();
+			latest = { ...running, sessionInstanceId: "s2", launchId: "new-launch", title: "New name" };
+			rows = [sibling, latest];
+			page.transport.dirty();
+			await page.runTimer(80);
+			await vi.waitFor(() => expect(card.textContent).toContain("New name"));
+			expect(list.querySelectorAll("button")[1]).toBe(card);
+			expect(list.removeChild.mock.calls.some(([child]) => child === containingRow)).toBe(false);
+			expect(list.insertBefore.mock.calls.some(([child]) => child === containingRow)).toBe(false);
+			expect(card.dataset.holding).toBe("true");
+			await page.runTimer(500);
+			await vi.waitFor(() => expect(page.nodes["task-actions-dialog"].open).toBe(true));
+			expect(page.nodes["actions-task-name"].textContent).toBe("New name");
+			page.nodes["stop-task"].onclick?.();
+			expect(page.nodes["stop-confirm-title"].textContent).toBe("New name");
+			page.nodes["confirm-stop"].onclick?.();
+			await vi.waitFor(() =>
+				expect(request.mock.calls.find(([, payload]) => payload.kind === "stop")?.[1]).toMatchObject({
+					sessionInstanceId: "s2",
+					launchId: "new-launch",
+				}),
+			);
+		},
+	);
+
+	it.each(["projectToken", "taskCreatedAt"])("retires a held Activity row after %s changes", async (field) => {
+		const request = vi.fn(async (_path: string, payload: { kind: string }) =>
+			payload.kind === "projects" ? reply({ kind: "projects", projects: [project] }) : snapshot([running]),
+		);
+		const entry = row(project, running);
+		const refresh = vi
+			.fn()
+			.mockResolvedValueOnce(activity([entry]))
+			.mockResolvedValueOnce(activity([{ ...entry, [field]: field === "projectToken" ? "new-token" : 11 }]));
+		const page = relayPage(request, {}, refresh);
+		await ready(page, "activity");
+		const list = page.nodes["activity-list"];
+		const card = list.querySelectorAll("button")[0];
+		card.onpointerdown?.(pointer);
+		page.nodes["refresh-activity"].onclick?.();
+		await vi.waitFor(() => expect(list.querySelectorAll("button")[0]).not.toBe(card));
+		await page.runTimer(500);
+		card.onclick?.();
+		expect(page.nodes["task-actions-dialog"].open).toBe(false);
+		expect(request.mock.calls.filter(([, payload]) => payload.kind === "snapshot")).toHaveLength(1);
+	});
+
+	const pageRow = (id: string) => ({
+		taskId: id,
+		taskCreatedAt: 10,
+		title: id,
+		state: "review",
+		indicator: null,
+		columnId: "review",
+	});
+	const taskPage = (rows: unknown[], extra: Record<string, unknown> = {}) =>
+		reply({
+			kind: "taskPage",
+			...project,
+			projectName: project.name,
+			revision: 4,
+			page: 0,
+			total: rows.length,
+			rows,
+			...extra,
+		});
+
+	it("keeps Activity online after a 413, opens off-page tasks by exact identity, and pages without authorizing commands", async () => {
+		const rows = Array.from({ length: 32 }, (_, i) => pageRow(`row-${i}`));
+		const request = vi.fn(
+			async (_path: string, payload: { kind: string; page?: number; focus?: { taskId: string } }) => {
+				if (payload.kind === "projects") return reply({ kind: "projects", projects: [project] });
+				if (payload.kind === "snapshot") return reply({ error: "Response too large" }, 413);
+				if (payload.kind === "taskPage") {
+					if (payload.page === 1) return taskPage([pageRow("last")], { page: 1, total: 33 });
+					return taskPage(rows, {
+						total: 33,
+						...(payload.focus ? { focusedTask: { ...running, title: "Fresh" } } : {}),
+					});
+				}
+				if (payload.kind === "conversation") return conversation([{ id: "1", role: "assistant", text: "Thread" }]);
+				return reply({ ok: true });
+			},
+		);
+		const page = relayPage(request, {}, vi.fn().mockResolvedValue(activity([row(project, running)])));
+		await ready(page, "activity");
+		const { nodes } = page;
+		expect(nodes["new-task"].disabled).toBe(true);
+		expect(nodes["open-trash"].hidden).toBe(true);
+		expect(nodes["task-page-status"].textContent).toContain("1–32 of 33");
+		nodes["activity-list"].querySelectorAll("button")[0].onclick?.();
+		await vi.waitFor(() => expect(nodes["conversation-messages"].textContent).toContain("Thread"));
+		expect(request.mock.calls.filter(([, p]) => p.kind === "taskPage").at(-1)?.[1]).toEqual({
+			kind: "taskPage",
+			projectId: project.projectId,
+			projectToken: project.projectToken,
+			page: 0,
+			focus: { taskId: running.taskId, taskCreatedAt: running.taskCreatedAt },
+		});
+		expect(nodes["task-detail-title"].textContent).toBe("Fresh");
+		expect(nodes["composer-help"].textContent).toContain("Read-only");
+		expect(nodes["task-input-text"].disabled).toBe(true);
+		expect(nodes["stop-task"].disabled).toBe(true);
+		nodes["stop-task"].onclick?.();
+		nodes["start-task"].onclick?.();
+		expect(nodes["stop-confirm"].open).toBe(false);
+		page.transport.dirty();
+		await page.runTimer(80);
+		await vi.waitFor(() => expect(request.mock.calls.filter(([, p]) => p.kind === "taskPage")).toHaveLength(3));
+		expect(nodes["task-detail"].hidden).toBe(false);
+		nodes["close-task"].onclick?.();
+		nodes["show-project"].onclick?.();
+		await nodes["next-tasks"].onclick?.();
+		expect(nodes["task-page-status"].textContent).toContain("33–33 of 33");
+		expect(nodes["conversation-list"].querySelectorAll("button")).toHaveLength(1);
+		expect(nodes["conversation-list"].textContent).toContain("last");
+		await nodes["previous-tasks"].onclick?.();
+		expect(nodes["conversation-list"].querySelectorAll("button")).toHaveLength(32);
+		expect(request.mock.calls.some(([, payload]) => "operationId" in payload)).toBe(false);
+	});
+
+	it("keeps New task read-only on a page and syncs the launch default when a full snapshot returns", async () => {
+		const projects = reply({ kind: "projects", projects: [project] });
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(projects)
+			.mockResolvedValueOnce(snapshot([], 1, { launchAgentId: "pi" }))
+			.mockResolvedValueOnce(reply({ error: "Response too large" }, 413))
+			.mockResolvedValueOnce(taskPage([pageRow("first")]))
+			.mockResolvedValueOnce(projects)
+			.mockResolvedValueOnce(snapshot([], 5, { launchAgentId: "codex" }));
+		const page = relayPage(request, { title: "Draft", prompt: "Do work" });
+		await ready(page);
+		const { nodes } = page;
+		nodes["new-task"].onclick?.();
+		page.transport.dirty();
+		await page.runTimer(80);
+		await vi.waitFor(() => expect(nodes["create-status"].textContent).toContain("Read-only"));
+		await nodes["new-task-form"].onsubmit?.({ preventDefault() {}, submitter: nodes["save-task"] });
+		expect(request.mock.calls.some(([, payload]) => payload.kind === "create")).toBe(false);
+		await page.runTimer(30000);
+		await vi.waitFor(() => expect(nodes["mobile-launch-agent"].children[0].textContent).toBe("Codex"));
+		expect(nodes["new-task-dialog"].open).toBe(true);
+		expect(nodes["create-status"].textContent).toBe("");
+	});
+
+	it("refreshes the requested page when a dirty hint arrives during Next", async () => {
+		const next = deferred<ReturnType<typeof reply>>();
+		const first = taskPage(
+			Array.from({ length: 32 }, (_, i) => pageRow(`first-${i}`)),
+			{ total: 33 },
+		);
+		const last = (id: string) => taskPage([pageRow(id)], { page: 1, total: 33 });
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(reply({ error: "Response too large" }, 413))
+			.mockResolvedValueOnce(first)
+			.mockResolvedValueOnce(next.promise)
+			.mockImplementationOnce((_path, payload) => (payload.page === 1 ? last("refreshed") : first));
+		const page = relayPage(request);
+		await ready(page);
+		const navigation = page.nodes["next-tasks"].onclick?.();
+		await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(5));
+		page.transport.dirty();
+		await page.runTimer(80);
+		expect(request).toHaveBeenCalledTimes(5);
+		next.resolve(last("next"));
+		await navigation;
+		await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(6));
+		expect(request.mock.calls.slice(3).map(([, payload]) => payload.page)).toEqual([0, 1, 1]);
+		await vi.waitFor(() => expect(page.nodes["conversation-list"].textContent).toContain("refreshed"));
+		expect(page.nodes["task-page-status"].textContent).toContain("33–33 of 33");
+		expect(page.nodes["previous-tasks"].disabled).toBe(false);
+	});
+
+	it("opens a project row only after exact focus and retires it on an explicit task change", async () => {
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(reply({ kind: "error", code: "too_large" }))
+			.mockResolvedValueOnce(taskPage([pageRow(saved.taskId)]))
+			.mockResolvedValueOnce(taskPage([pageRow("different")], { focusedTask: saved }))
+			.mockResolvedValueOnce(conversation([{ id: "message", role: "assistant", text: "Exact" }]))
+			.mockResolvedValueOnce(reply({ kind: "error", code: "task_changed" }))
+			.mockResolvedValueOnce(taskPage([{ ...pageRow(saved.taskId), taskCreatedAt: 20 }]));
+		const page = relayPage(request);
+		await ready(page);
+		open(page);
+		await vi.waitFor(() => expect(page.nodes["conversation-messages"].textContent).toContain("Exact"));
+		expect(page.nodes["start-task"].disabled).toBe(true);
+		page.nodes["start-task"].onclick?.();
+		page.transport.dirty();
+		await page.runTimer(80);
+		await vi.waitFor(() => expect(page.nodes["task-detail"].hidden).toBe(true));
+		expect(request.mock.calls[4][1]).toMatchObject({
+			kind: "taskPage",
+			focus: { taskId: saved.taskId, taskCreatedAt: saved.taskCreatedAt },
+		});
+		expect(request.mock.calls[6][1]).toEqual(request.mock.calls[4][1]);
+		expect(request.mock.calls[7][1]).not.toHaveProperty("focus");
+		expect(request.mock.calls.some(([, payload]) => payload.kind === "start")).toBe(false);
+	});
+
+	it("fences a queued mutation as soon as the full snapshot is rejected for size", async () => {
+		const full = deferred<ReturnType<typeof reply>>();
+		const bounded = deferred<ReturnType<typeof reply>>();
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([saved]))
+			.mockResolvedValueOnce(conversation([]))
+			.mockResolvedValueOnce(full.promise)
+			.mockResolvedValueOnce(bounded.promise)
+			.mockResolvedValueOnce(conversation([]));
+		const page = relayPage(request);
+		await ready(page);
+		open(page);
+		await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(4));
+		page.transport.dirty();
+		await page.runTimer(80);
+		await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(5));
+		page.nodes["start-task"].onclick?.();
+		full.resolve(reply({ error: "Response too large" }, 413));
+		await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(6));
+		expect(request.mock.calls[5][1].kind).toBe("taskPage");
+		expect(page.nodes["start-task"].disabled).toBe(true);
+		bounded.resolve(taskPage([pageRow(saved.taskId)], { focusedTask: saved }));
+		await vi.waitFor(() => expect(page.nodes["composer-help"].textContent).toContain("Read-only"));
+		expect(request.mock.calls.some(([, payload]) => payload.kind === "start")).toBe(false);
+	});
+
+	it("recognizes a successful error envelope, but never opens the wrong task from a page", async () => {
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project, other] }))
+			.mockResolvedValueOnce(snapshot([saved]))
+			.mockResolvedValueOnce(reply({ kind: "error", code: "too_large" }))
+			.mockResolvedValueOnce(taskPage([pageRow("another")], { ...other, focusedTask: running }));
+		const page = relayPage(request, {}, vi.fn().mockResolvedValue(activity([row(other, otherTask)])));
+		await ready(page, "activity");
+		page.nodes["activity-list"].querySelectorAll("button")[0].onclick?.();
+		await vi.waitFor(() => expect(page.nodes["activity-status"].textContent).toContain("Could not open"));
+		expect(request.mock.calls.at(-1)?.[1]).toMatchObject({
+			kind: "taskPage",
+			projectId: other.projectId,
+			projectToken: other.projectToken,
+			focus: { taskId: otherTask.taskId, taskCreatedAt: otherTask.taskCreatedAt },
+		});
+		expect(page.nodes["task-detail"].hidden).toBe(true);
+		expect(page.nodes["project-select"].value).toBe(project.projectId);
+	});
+
+	it("keeps discovery and switching online after a legacy 409 at bootstrap without guessing oversize", async () => {
+		const request = vi.fn(async (_path: string, payload: { kind: string; projectId?: string }) => {
+			if (payload.kind === "projects") return reply({ kind: "projects", projects: [project, other] });
+			if (payload.kind === "snapshot")
+				return payload.projectId === project.projectId
+					? reply({ error: "Request rejected" }, 409)
+					: snapshot([otherTask], 1, other);
+			return reply({ ok: true });
+		});
+		const refresh = vi.fn().mockResolvedValue(activity([row(other, otherTask)]));
+		const page = relayPage(request, {}, refresh);
+		await vi.waitFor(() => expect(page.nodes["activity-list"].textContent).toContain(otherTask.title));
+		expect(page.nodes["relay-connection-status"].dataset.state).toBe("connected");
+		expect(page.nodes["relay-retry"].hidden).toBe(true);
+		expect(page.nodes["new-task"].disabled).toBe(true);
+		await page.runTimer(30000);
+		await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
+		page.nodes["show-project"].onclick?.();
+		expect(page.nodes.inbox.hidden).toBe(false);
+		expect(page.nodes["inbox-empty"].textContent).toContain("Could not load project tasks");
+		expect(page.nodes["inbox-empty"].textContent).not.toMatch(/large|size/i);
+		expect(page.nodes["project-select"].disabled).toBe(false);
+		expect(page.timers.some((timer) => !timer.canceled && timer.delay === 1000)).toBe(false);
+		page.nodes["project-select"].value = other.projectId;
+		await page.nodes["project-select"].onchange?.();
+		expect(page.nodes["conversation-list"].textContent).toContain(otherTask.title);
+		expect(page.nodes["new-task"].disabled).toBe(false);
+		expect(request.mock.calls.map(([, payload]) => payload.kind)).toEqual([
+			undefined,
+			"projects",
+			"snapshot",
+			"projects",
+			"snapshot",
+			"snapshot",
+		]);
+	});
+
+	it("disables stale project commands after an unclassified rejection but keeps the draft for recovery", async () => {
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([running]))
+			.mockResolvedValueOnce(conversation([]))
+			.mockResolvedValueOnce(reply({ error: "Request rejected" }, 409))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([running]));
+		const page = relayPage(request);
+		await ready(page);
+		open(page);
+		page.nodes["task-input-text"].value = "draft";
+		page.nodes["task-input-text"].oninput?.();
+		page.transport.dirty();
+		await page.runTimer(80);
+		await vi.waitFor(() => expect(page.nodes["task-input-text"].disabled).toBe(true));
+		expect(page.nodes["task-detail"].hidden).toBe(false);
+		expect(page.nodes["relay-connection-status"].dataset.state).toBe("connected");
+		expect(page.nodes["stop-task"].disabled).toBe(true);
+		await page.nodes["task-input"].onsubmit?.({ preventDefault() {} });
+		expect(request.mock.calls.some(([, payload]) => payload.kind === "input")).toBe(false);
+		await page.runTimer(30000);
+		await vi.waitFor(() => expect(page.nodes["task-input-text"].disabled).toBe(false));
+		expect(page.nodes["task-input-text"].value).toBe("draft");
+	});
+
+	it.each([400, 200])("keeps a legacy desktop usable after a %i unsupported task-page response", async (status) => {
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project, other] }))
+			.mockResolvedValueOnce(reply({ error: "Response too large" }, 413))
+			.mockResolvedValueOnce(
+				status === 400
+					? reply({ error: "Request rejected" }, 400)
+					: reply({ kind: "error", code: "not_supported" }),
+			)
+			.mockResolvedValueOnce(snapshot([otherTask], 1, other));
+		const page = relayPage(request);
+		await ready(page);
+		expect(page.nodes["inbox-empty"].textContent).toContain("Project too large");
+		expect(page.nodes["project-select"].disabled).toBe(false);
+		page.nodes["project-select"].value = other.projectId;
+		await page.nodes["project-select"].onchange?.();
+		expect(page.nodes["conversation-list"].textContent).toContain(otherTask.title);
+		expect(page.nodes["new-task"].disabled).toBe(false);
+		expect(request.mock.calls.map(([, p]) => p.kind)).toEqual([
+			undefined,
+			"projects",
+			"snapshot",
+			"taskPage",
+			"snapshot",
+		]);
+	});
+
+	it.each([reply({ error: "Request rejected" }, 409), reply({ kind: "error", code: "project_changed" })])(
+		"never interprets a generic conflict or project change as proof of oversize",
+		async (failure) => {
+			const request = vi
+				.fn()
+				.mockResolvedValueOnce(reply({ ok: true }))
+				.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+				.mockResolvedValueOnce(snapshot([saved]))
+				.mockResolvedValueOnce(failure);
+			const page = relayPage(request, {}, vi.fn().mockResolvedValue(activity([row(project, running)])));
+			await ready(page, "activity");
+			page.nodes["activity-list"].querySelectorAll("button")[0].onclick?.();
+			await vi.waitFor(() => expect(page.nodes["activity-status"].textContent).toContain("Could not open"));
+			expect(request.mock.calls.some(([, p]) => p.kind === "taskPage")).toBe(false);
+		},
+	);
+
+	it.each(["mutation", "refresh"])("never retries Create or issues Start after oversized %s", async (failure) => {
+		const tooLarge = reply({ error: "Response too large" }, 413);
+		let created = saved;
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce(reply({ ok: true }))
+			.mockResolvedValueOnce(reply({ kind: "projects", projects: [project] }))
+			.mockResolvedValueOnce(snapshot([], 3))
+			.mockImplementationOnce((_path, payload) => {
+				created = { ...saved, taskId: payload.taskId, taskCreatedAt: payload.taskCreatedAt };
+				return failure === "mutation" ? tooLarge : receipt(payload);
+			})
+			.mockResolvedValueOnce(tooLarge)
+			.mockImplementationOnce(() =>
+				taskPage([{ ...pageRow(created.taskId), taskCreatedAt: created.taskCreatedAt }]),
+			);
+		const page = relayPage(request, { title: "User", prompt: "Save" });
+		await ready(page);
+		await page.nodes["new-task-form"].onsubmit?.({ preventDefault() {}, submitter: page.nodes["create-task"] });
+		const calls = request.mock.calls.map(([, payload]) => payload.kind);
+		expect(calls).toEqual([
+			undefined,
+			"projects",
+			"snapshot",
+			"create",
+			...(failure === "refresh" ? ["snapshot", "taskPage"] : []),
+		]);
+		expect(page.nodes["relay-operation-status"].textContent).toContain(
+			failure === "refresh" ? "Start was not sent" : "unknown",
+		);
 	});
 
 	it("keeps project and workspace metadata in one row with full accessible labels", async () => {
@@ -1121,7 +1565,7 @@ describe("mobile companion phone UI", () => {
 		expect(page.nodes["project-select"].title).toBe(fullName);
 	});
 
-	it.each([400, 403])("falls back exactly once to plain projects after legacy %i read rejection", async (status) => {
+	it.each([200, 400, 403])("falls back once to plain projects after legacy %i rejection", async (status) => {
 		const request = vi
 			.fn()
 			.mockResolvedValueOnce(reply({ ok: true }))

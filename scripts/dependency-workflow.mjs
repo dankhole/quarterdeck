@@ -27,6 +27,30 @@ export { assertLinkedRuntimeIsStopped, findActiveRuntimePids, normalizeCheckoutP
 const scriptPath = fileURLToPath(import.meta.url);
 const repoRoot = resolve(dirname(scriptPath), "..");
 
+const sourcePrefixes = ["", "web-ui"];
+const desktopPrefixes = [...sourcePrefixes, "desktop"];
+
+async function lstatIfPresent(path) {
+	try {
+		return await lstat(path);
+	} catch (error) {
+		if (error.code === "ENOENT") return null;
+		throw error;
+	}
+}
+
+async function assertIndependentPackageRoots(checkoutRoot, prefixes) {
+	// lstat of node_modules alone follows junctions in its parent path.
+	// Check the checkout first, then each direct child, before inspecting any tree.
+	for (const prefix of prefixes) {
+		const packageRoot = join(checkoutRoot, prefix);
+		const root = await lstatIfPresent(packageRoot);
+		if (root && !root.isDirectory()) {
+			throw new Error(`Dependencies require a real, independent package directory at ${packageRoot}.`);
+		}
+	}
+}
+
 async function dependencyTreeMatchesLockfile(packageRoot) {
 	try {
 		// Dependency trees belong to this checkout, never another worktree.
@@ -60,6 +84,7 @@ async function dependencyTreeMatchesLockfile(packageRoot) {
 }
 
 export async function inspectDependencyTrees(checkoutRoot) {
+	await assertIndependentPackageRoots(checkoutRoot, sourcePrefixes);
 	const [rootAvailable, webAvailable] = await Promise.all([
 		dependencyTreeMatchesLockfile(checkoutRoot),
 		dependencyTreeMatchesLockfile(join(checkoutRoot, "web-ui")),
@@ -81,34 +106,33 @@ function runNpm(args, checkoutRoot = repoRoot) {
 }
 
 export async function bootstrapDependencies(checkoutRoot, options = {}) {
-	await assertLinkedRuntimeIsStopped(checkoutRoot, options.runtime);
-	const executeNpm = options.executeNpm ?? ((args) => runNpm(args, checkoutRoot));
-	executeNpm(["ci"]);
-	executeNpm(["ci", "--prefix", "web-ui"]);
+	await prepareDependencies(checkoutRoot, options, { reinstall: true, desktop: false });
 }
 
 /** Prepare only the dependency trees needed by the requested source workflow. */
 export async function ensureDependencies(checkoutRoot, options = {}) {
+	await prepareDependencies(checkoutRoot, options, { reinstall: false, desktop: options.desktop });
+}
+
+async function prepareDependencies(checkoutRoot, options, { reinstall, desktop }) {
 	await assertLinkedRuntimeIsStopped(checkoutRoot, options.runtime);
-	const prefixes = options.desktop ? ["", "web-ui", "desktop"] : ["", "web-ui"];
+	const prefixes = desktop ? desktopPrefixes : sourcePrefixes;
+	await assertIndependentPackageRoots(checkoutRoot, prefixes);
 	// Reject all shared trees before any installation can mutate them.
 	for (const prefix of prefixes) {
 		const packageRoot = join(checkoutRoot, prefix);
-		const tree = await lstat(join(packageRoot, "node_modules")).catch((error) => {
-			if (error.code === "ENOENT") return null;
-			throw error;
-		});
+		const tree = await lstatIfPresent(join(packageRoot, "node_modules"));
 		if (tree && (!tree.isDirectory() || tree.isSymbolicLink())) {
 			throw new Error(`Dependencies require a real, independent node_modules directory in ${packageRoot}.`);
 		}
 	}
 	const executeNpm = options.executeNpm ?? ((args) => runNpm(args, checkoutRoot));
 	for (const prefix of prefixes) {
-		if (await dependencyTreeMatchesLockfile(join(checkoutRoot, prefix))) continue;
+		if (!reinstall && await dependencyTreeMatchesLockfile(join(checkoutRoot, prefix))) continue;
 		console.log(`Installing locked ${prefix || "root"} dependencies…`);
 		await executeNpm(prefix ? ["ci", "--prefix", prefix] : ["ci"]);
 	}
-	if (options.desktop) {
+	if (desktop) {
 		// Electron's installer reuses the matching binary when already present.
 		await executeNpm(["--prefix", "desktop", "exec", "--no", "--", "install-electron"]);
 	}
@@ -244,6 +268,7 @@ export async function linkCheckout(checkoutRoot, options = {}) {
 	const executeNpm = options.executeNpm ?? ((args) => runNpm(args, checkoutRoot));
 	// This must precede even the packaging command: dependencies and dist can be in use.
 	await assertLinkedRuntimeIsStopped(checkoutRoot, options.runtime);
+	await assertIndependentPackageRoots(checkoutRoot, desktopPrefixes);
 	const resolveLocation = options.resolveGlobalPackageLocation ?? resolveGlobalPackageLocation;
 	const location = await resolveLocation();
 	const platform = options.platform ?? process.platform;
@@ -289,7 +314,7 @@ export async function linkCheckout(checkoutRoot, options = {}) {
 	if (inputs && memo?.inputs === inputs.inputs) {
 		try {
 			const identity = await readIdentity();
-			const trees = await Promise.all(["", "web-ui", "desktop"].map((dir) => dependencyTreeMatchesLockfile(join(checkoutRoot, dir))));
+			const trees = await Promise.all(desktopPrefixes.map((dir) => dependencyTreeMatchesLockfile(join(checkoutRoot, dir))));
 			if (
 				identity.buildId === memo.buildId && identity.sourceSha === inputs.sourceSha && identity.sourceDirty === inputs.sourceDirty &&
 				trees.every(Boolean) && await linkedBuildOutputsMatch(resolvedCheckout, location.prefix, platform, memo)

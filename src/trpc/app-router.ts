@@ -132,6 +132,10 @@ const runtimeRouter = t.router({
 		.input(runtimeConfigSaveRequestSchema)
 		.output(runtimeConfigResponseSchema)
 		.mutation(async ({ ctx, input }) => {
+			// Only an intentionally unscoped save may target global settings alone.
+			if (ctx.requestedProjectId !== null && ctx.projectScope?.projectId !== ctx.requestedProjectId) {
+				throw new TRPCError({ code: "NOT_FOUND", message: "The requested project is no longer available." });
+			}
 			return await ctx.runtimeApi.saveConfig(ctx.projectScope, input);
 		}),
 	stopTaskSession: savedProjectProcedure

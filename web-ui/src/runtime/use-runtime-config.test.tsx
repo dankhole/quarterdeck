@@ -2,15 +2,18 @@ import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { RuntimeSettingsDialog } from "@/components/settings/runtime-settings-dialog";
+import { LayoutCustomizationsProvider } from "@/resize/layout-customizations";
 import type { RuntimeConfigResponse } from "@/runtime/types";
 import { type UseRuntimeConfigResult, useRuntimeConfig } from "@/runtime/use-runtime-config";
 import { createSelectedAgentRuntimeConfigResponse } from "@/test-utils/runtime-config-factory";
 
 const fetchRuntimeConfigMock = vi.hoisted(() => vi.fn());
+const saveRuntimeConfigMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/runtime/runtime-config-query", () => ({
 	fetchRuntimeConfig: fetchRuntimeConfigMock,
-	saveRuntimeConfig: vi.fn(),
+	saveRuntimeConfig: saveRuntimeConfigMock,
 }));
 
 type HookSnapshot = UseRuntimeConfigResult;
@@ -42,6 +45,7 @@ describe("useRuntimeConfig", () => {
 
 	beforeEach(() => {
 		fetchRuntimeConfigMock.mockReset();
+		saveRuntimeConfigMock.mockReset();
 		previousActEnvironment = (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean })
 			.IS_REACT_ACT_ENVIRONMENT;
 		(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -137,6 +141,131 @@ describe("useRuntimeConfig", () => {
 		const snapshot = latestSnapshot as HookSnapshot;
 		expect(snapshot.config?.selectedAgentId).toBe("codex");
 		expect(snapshot.isLoading).toBe(false);
+	});
+
+	let current: HookSnapshot;
+	const capture = (value: HookSnapshot) => {
+		current = value;
+	};
+	const render = (id: string) => root.render(<HookHarness open projectId={id} onSnapshot={capture} />);
+
+	it.each(["pending load", "failed partial refresh"])("pins a late config seed: %s", async (scenario) => {
+		const alpha = {
+			...createSelectedAgentRuntimeConfigResponse("claude"),
+			projectConfigPath: "/alpha/config.json",
+			defaultUseWorktree: false,
+			groupBranchesByFolder: false,
+		};
+		const beta = { ...alpha, projectConfigPath: "/beta/config.json", defaultUseWorktree: true };
+		let finishLoad!: (config: RuntimeConfigResponse) => void;
+		fetchRuntimeConfigMock.mockReturnValueOnce(
+			new Promise<RuntimeConfigResponse>((resolve) => {
+				finishLoad = resolve;
+			}),
+		);
+		const onOpenChange = vi.fn();
+		const draw = (projectId: string, initialConfig: RuntimeConfigResponse | null) =>
+			root.render(
+				<LayoutCustomizationsProvider onResetBottomTerminalLayoutCustomizations={() => {}}>
+					<RuntimeSettingsDialog
+						open
+						projectId={projectId}
+						projects={[
+							{ id: "alpha", name: "Alpha", path: "/alpha" },
+							{ id: "beta", name: "Beta", path: "/beta" },
+						]}
+						initialConfig={initialConfig}
+						onOpenChange={onOpenChange}
+					/>
+				</LayoutCustomizationsProvider>,
+			);
+		const isolated = () => document.querySelector<HTMLInputElement>('input[value="isolated"]');
+		const save = () =>
+			document.querySelector<HTMLButtonElement>('[aria-describedby="settings-form-save-description"]');
+		await act(async () => draw("alpha", null));
+		await act(async () => draw("alpha", alpha));
+		expect(isolated()?.checked).toBe(false);
+		await act(async () => isolated()?.click());
+		if (scenario === "failed partial refresh") {
+			saveRuntimeConfigMock.mockRejectedValueOnce(
+				new Error(
+					"Settings partially saved: global settings. Could not save project settings. Retry to save the remaining changes.",
+				),
+			);
+			fetchRuntimeConfigMock.mockRejectedValueOnce(new Error("Refresh failed"));
+			await act(async () =>
+				document.querySelector<HTMLButtonElement>('#settings-page-branches [role="switch"]')?.click(),
+			);
+			await act(async () => save()?.click());
+			expect(saveRuntimeConfigMock).toHaveBeenCalledWith("alpha", {
+				groupBranchesByFolder: true,
+				defaultUseWorktree: true,
+			});
+			expect(fetchRuntimeConfigMock).toHaveBeenCalledTimes(2);
+		}
+		await act(async () => draw("alpha", null));
+		expect(isolated()?.checked).toBe(true);
+		await act(async () => draw("beta", beta));
+		expect(isolated()?.checked).toBe(true);
+		await act(async () => finishLoad(alpha));
+		expect(isolated()?.checked).toBe(true);
+		expect(save()?.disabled).toBe(false);
+		saveRuntimeConfigMock.mockResolvedValueOnce({ ...alpha, defaultUseWorktree: true });
+		await act(async () => save()?.click());
+		expect(saveRuntimeConfigMock).toHaveBeenLastCalledWith("alpha", { defaultUseWorktree: true });
+		expect(onOpenChange).toHaveBeenCalledWith(false);
+	});
+
+	it("propagates a current save error for the dialog to classify and allows a retry", async () => {
+		const config = createSelectedAgentRuntimeConfigResponse("claude");
+		const failure = new Error(
+			"Settings partially saved: global settings. Could not save project settings. Retry to save the remaining changes.",
+		);
+		fetchRuntimeConfigMock.mockResolvedValue(config);
+		saveRuntimeConfigMock
+			.mockRejectedValueOnce(failure)
+			.mockResolvedValueOnce({ ...config, defaultUseWorktree: false });
+		await act(async () => render("atlas"));
+		await act(async () => {
+			await expect(current.save({ workEnabled: true, defaultUseWorktree: false })).rejects.toBe(failure);
+		});
+		expect(current.isSaving).toBe(false);
+		await act(async () => {
+			await current.save({ defaultUseWorktree: false });
+		});
+		expect(current.config?.defaultUseWorktree).toBe(false);
+	});
+
+	it.each(["success", "failure"])("ignores a delayed save %s after switching away and back", async (outcome) => {
+		const initial = createSelectedAgentRuntimeConfigResponse("claude");
+		const latest = createSelectedAgentRuntimeConfigResponse("codex");
+		fetchRuntimeConfigMock.mockResolvedValueOnce(initial).mockResolvedValue(latest);
+		let finish!: () => void;
+		saveRuntimeConfigMock.mockImplementationOnce(
+			() =>
+				new Promise((resolve, reject) => {
+					finish = () => (outcome === "success" ? resolve(initial) : reject(new Error("stale failure")));
+				}),
+		);
+		await act(async () => render("atlas"));
+		const stale = current;
+		let pending!: ReturnType<typeof stale.save>;
+		await act(async () => {
+			pending = stale.save({ defaultUseWorktree: false });
+		});
+		expect(current.isSaving).toBe(true);
+		await act(async () => render("beta"));
+		expect(current.isSaving).toBe(false);
+		await act(async () => render("atlas"));
+		await act(async () => {
+			finish();
+			await expect(pending).resolves.toBeNull();
+			await expect(stale.save({ defaultUseWorktree: false })).resolves.toBeNull();
+			stale.refresh();
+		});
+		expect(fetchRuntimeConfigMock).toHaveBeenCalledTimes(3);
+		expect(current.config).toBe(latest);
+		expect(saveRuntimeConfigMock).toHaveBeenCalledExactlyOnceWith("atlas", { defaultUseWorktree: false });
 	});
 
 	it("retries once after an initial load error while settings stay open", async () => {

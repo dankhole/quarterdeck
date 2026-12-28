@@ -24,7 +24,9 @@ import {
 	windowsPayloadPath,
 	windowsReceiptPath,
 	windowsSelectionSchema,
+	windowsSelectorSha256,
 } from "../../src/desktop-install/windows-selection.js";
+import { type WindowsActivation, WindowsActivationReader } from "../../src/desktop-update/windows-activation.js";
 import {
 	type DesktopInstallationOwner,
 	desktopBuildIdentitySchema,
@@ -498,9 +500,13 @@ async function authorizeMutation(directory: string, request: NpmUpdateRequest): 
 	}
 }
 
-async function runVisibleNpm(request: NpmUpdateRequest, environment: NodeJS.ProcessEnv): Promise<string | undefined> {
+async function runVisibleNpm(
+	request: NpmUpdateRequest,
+	environment: NodeJS.ProcessEnv,
+): Promise<WindowsActivation | undefined> {
 	const { selection } = request.installation;
-	return new Promise((resolve, reject) => {
+	const activation = new WindowsActivationReader();
+	await new Promise<void>((resolve, reject) => {
 		const child = spawn(
 			request.node.path,
 			[request.npm.path, ...npmUpdateArguments(request.installation.owner.prefix, request.targetVersion)],
@@ -513,34 +519,24 @@ async function runVisibleNpm(request: NpmUpdateRequest, environment: NodeJS.Proc
 				stdio: ["inherit", selection ? "pipe" : "inherit", "inherit"],
 			},
 		);
-		let activated: string | undefined;
 		if (selection && child.stdout) {
-			// Preserve visible --foreground-scripts output. Retain only enough bytes for
-			// a split completion line, never an unbounded log or an environment dump.
-			let tail = "";
 			child.stdout.pipe(process.stdout, { end: false });
-			child.stdout.on("data", (chunk: Buffer) => {
-				const text = tail + chunk.toString("latin1");
-				const match =
-					/\[quarterdeck-install\] Windows generation ([a-f0-9-]{36}) replaced by ([a-f0-9-]{36})\./u.exec(text);
-				if (match?.[1] === selection.installId) activated = match[2];
-				tail = text.slice(-160);
-			});
+			child.stdout.on("data", (chunk: Buffer) => activation.write(chunk));
 			child.stdout.once("error", () => reject(new Error("Could not read the Windows installation result.")));
 		}
 		child.once("error", () => reject(new Error("npm could not start.")));
 		child.once("close", (code) => {
 			if (code !== 0) reject(new Error(`npm failed (${code === null ? "interrupted" : `exit ${code}`}).`));
-			else if (selection && !activated) reject(new Error("npm did not confirm the Windows installation hook ran."));
-			else resolve(activated);
+			else resolve();
 		});
 	});
+	return selection ? activation.confirm(selection, request.targetVersion) : undefined;
 }
 
 async function verifyUpdatedPair(
 	request: NpmUpdateRequest,
 	environment: NodeJS.ProcessEnv,
-	activated?: string,
+	activated?: WindowsActivation,
 ): Promise<void> {
 	const owner = request.installation.owner;
 	const slot = await checkedNpmSlot(owner);
@@ -564,6 +560,7 @@ async function verifyUpdatedPair(
 				arch: z.literal(process.arch),
 				appPath: z.literal(request.installation.appPath),
 				physicalAppPath: pathSchema.optional(),
+				windowsSelectorSha256: desktopSha256Schema.optional(),
 				receiptPath: pathSchema,
 				installId: z.uuid(),
 				cleanupPending: z.literal(false),
@@ -588,9 +585,12 @@ async function verifyUpdatedPair(
 		if (
 			installed.physicalAppPath === undefined ||
 			installed.installId === request.installation.installId ||
-			(request.installation.selection && installed.installId !== activated) ||
 			updateMetadataRoot(installed) !== root ||
 			selection?.installId !== installed.installId ||
+			(request.installation.selection &&
+				(installed.installId !== activated?.installId ||
+					installed.windowsSelectorSha256 !== activated.selectorSha256 ||
+					windowsSelectorSha256(selection) !== activated.selectorSha256)) ||
 			(await desktopPathExists(join(root, "transaction.json")))
 		)
 			throw new Error("npm completed, but the expected new Windows generation is not selected.");

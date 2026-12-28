@@ -71,6 +71,8 @@ function sameProposal(reviewed: WorkAction, current: WorkAction | undefined): bo
 	return (
 		current?.status === "proposed" &&
 		current.id === reviewed.id &&
+		current.profileId === reviewed.profileId &&
+		current.itemId === reviewed.itemId &&
 		current.payloadHash === reviewed.payloadHash &&
 		current.preview === reviewed.preview &&
 		current.practice === reviewed.practice &&
@@ -78,24 +80,27 @@ function sameProposal(reviewed: WorkAction, current: WorkAction | undefined): bo
 	);
 }
 
-function hasSourceChange(reviewed: WorkAction, item: WorkItem): boolean {
-	return reviewed.payload.kind !== "pr_review_status" && item.sourceVersion !== reviewed.basedOnVersion;
+function approvalTarget({ item, waitingOrigin }: WorkItemDetailResponse): WorkItem | undefined {
+	if (item.facet.source !== "waiting") return item;
+	return waitingOrigin?.id === item.facet.originItemId ? waitingOrigin : undefined;
+}
+
+function hasSourceChange(reviewed: WorkAction, version: string | null): boolean {
+	return reviewed.payload.kind !== "pr_review_status" && version !== null && version !== reviewed.basedOnVersion;
 }
 
 type ApprovalConflict = "refreshing" | "source_changed" | "proposal_changed" | "refresh_failed";
 
 export function WorkActionApproval({
 	reviewed,
-	current,
-	item,
+	detail,
 	blockedReason,
 	onClose,
 	onApprove,
 	onRefreshItem,
 }: {
 	reviewed: WorkAction;
-	current: WorkAction | undefined;
-	item: WorkItem;
+	detail: WorkItemDetailResponse;
 	blockedReason?: string;
 	onClose: () => void;
 	onApprove: (input: z.input<typeof workApproveActionRequestSchema>) => Promise<unknown>;
@@ -105,13 +110,26 @@ export function WorkActionApproval({
 	const latestSource = useRef<HTMLElement>(null);
 	const latestSourceId = useId();
 	const [pending, setPending] = useState(false);
-	const [showLatest, setShowLatest] = useState(false);
+	const item = approvalTarget(detail);
+	const { actionReviewVersion } = detail;
+	const [openingTarget] = useState({ id: item?.id, version: actionReviewVersion });
+	const [expandedVersion, setExpandedVersion] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [conflict, setConflict] = useState<ApprovalConflict | null>(null);
-	const changed = !sameProposal(reviewed, current);
-	const sourceChanged = hasSourceChange(reviewed, item);
+	const current = detail.actions.find(({ id }) => id === reviewed.id);
+	const sourceChanged = !!item && hasSourceChange(reviewed, actionReviewVersion);
+	const showLatest = expandedVersion !== null && expandedVersion === actionReviewVersion;
+	const changed =
+		!sameProposal(reviewed, current) ||
+		detail.item.id !== reviewed.itemId ||
+		!item ||
+		item.sourceClosed ||
+		!actionReviewVersion ||
+		item.id !== openingTarget.id ||
+		(!sourceChanged && actionReviewVersion !== openingTarget.version);
 	const canConfirm =
 		!blockedReason &&
+		(!sourceChanged || showLatest) &&
 		!pending &&
 		!changed &&
 		!error &&
@@ -125,26 +143,35 @@ export function WorkActionApproval({
 	}, [showLatest, sourceChanged]);
 
 	const confirm = async () => {
-		if (!canConfirm || submitting.current) return;
+		if (!item || !actionReviewVersion || !canConfirm || submitting.current) return;
 		submitting.current = true;
 		setPending(true);
 		try {
 			await onApprove({
 				actionId: reviewed.id,
 				payloadHash: reviewed.payloadHash,
+				reviewedPreview: reviewed.preview,
+				reviewedTargetId: item.id,
+				reviewedSourceVersion: actionReviewVersion,
 				...(sourceChanged ? { acknowledgeSourceChange: true } : {}),
 			});
 			onClose();
 		} catch (cause) {
 			if (isWorkConflict(cause)) {
 				setConflict("refreshing");
+				setExpandedVersion(null);
 				const fresh = await onRefreshItem().catch(() => null);
 				const refreshed = fresh?.actions.find(({ id }) => id === reviewed.id);
+				const target = fresh && approvalTarget(fresh);
 				if (!fresh) setConflict("refresh_failed");
-				else if (!sourceChanged && sameProposal(reviewed, refreshed) && hasSourceChange(reviewed, fresh.item)) {
-					// The server saw a source change before this renderer. Never retry on its own.
+				else if (
+					sameProposal(reviewed, refreshed) &&
+					target?.id === item.id &&
+					fresh.actionReviewVersion !== actionReviewVersion &&
+					hasSourceChange(reviewed, fresh.actionReviewVersion)
+				)
 					setConflict("source_changed");
-				} else setConflict("proposal_changed");
+				else setConflict("proposal_changed");
 			} else setError(cause instanceof Error ? cause.message : "Could not approve this action.");
 		} finally {
 			submitting.current = false;
@@ -178,28 +205,28 @@ export function WorkActionApproval({
 							disabled={pending}
 							aria-expanded={showLatest}
 							aria-controls={showLatest ? latestSourceId : undefined}
-							onClick={() => setShowLatest(!showLatest)}
+							onClick={() => setExpandedVersion(showLatest ? null : actionReviewVersion)}
 						>
 							{showLatest ? "Hide latest source content" : "View latest source content"}
 						</Button>
-						{showLatest && (
-							<section
-								ref={latestSource}
-								id={latestSourceId}
-								aria-label="Latest source content"
-								tabIndex={-1}
-								className="max-h-64 space-y-2 overflow-auto rounded-md bg-editor p-3 focus-visible:outline-2 focus-visible:outline-border-focus"
-							>
-								<h3 className="font-ui">{item.title}</h3>
-								{item.changeNote && <p className="text-readable-gray">{item.changeNote}</p>}
-								<WorkItemSourceLink item={item} />
-								{!item.body && item.messages.length === 0 && (
-									<p className="text-readable-gray">No message or description is available in Work.</p>
-								)}
-								<WorkSourceText item={item} />
-							</section>
-						)}
 					</div>
+				)}
+				{item && (sourceChanged ? showLatest : detail.item.facet.source === "waiting") && (
+					<section
+						ref={latestSource}
+						id={latestSourceId}
+						aria-label="Latest source content"
+						tabIndex={-1}
+						className="max-h-64 space-y-2 overflow-auto rounded-md bg-editor p-3 focus-visible:outline-2 focus-visible:outline-border-focus"
+					>
+						<h3 className="font-ui">{item.title}</h3>
+						{item.changeNote && <p className="text-readable-gray">{item.changeNote}</p>}
+						<WorkItemSourceLink item={item} />
+						{!item.body && item.messages.length === 0 && (
+							<p className="text-readable-gray">No message or description is available in Work.</p>
+						)}
+						<WorkSourceText item={item} />
+					</section>
 				)}
 				{conflict === "refreshing" && (
 					<p role="status" className="text-readable-gray">
@@ -241,7 +268,8 @@ export function WorkActionApproval({
 				</dl>
 				{(changed || conflict === "proposal_changed") && (
 					<p role="alert" className="text-readable-status-orange">
-						This proposal changed or is no longer available. Close this preview and review the current proposal.
+						This proposal changed or is no longer available. Close this preview and review the latest source and
+						proposal.
 					</p>
 				)}
 				{(error || conflict === "refresh_failed") && (

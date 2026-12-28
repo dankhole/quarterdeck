@@ -118,6 +118,138 @@ describe("diagnostics HTTP authentication", () => {
 		expect(diagnostics.hasBrowserLiveSubscribers()).toBe(false);
 	});
 
+	it("retains only bounded reconnect metadata for doctor without deep recording", async () => {
+		const clientId = "browser-client";
+		const capability = diagnostics.issueBrowserCapability(clientId);
+		const candidate = {
+			version: 1,
+			timestamp: Date.now(),
+			kind: "event",
+			level: "info",
+			name: "browser.runtime_stream_reconnecting",
+			context: { clientId: "spoofed", taskId: "private task text" },
+		};
+		const reconnects = Array.from({ length: 5 }, (_, index) => ({
+			...candidate,
+			clientSequence: index + 1,
+			payload: { attempt: index + 1, delayMs: 500, detail: "private task text" },
+		}));
+		const records = [
+			...reconnects,
+			{ ...reconnects[0], clientSequence: 6, name: `${candidate.name}.detail`, essential: true },
+			{ ...reconnects[0], clientSequence: 7, kind: "log", essential: true },
+			{ ...reconnects[0], clientSequence: 8, kind: "mark", name: "browser.arbitrary" },
+			{ ...reconnects[0], clientSequence: 9, payload: { attempt: "private task text", delayMs: 500 } },
+		];
+		const ingestion = await fetch(`${origin}/api/diagnostics/browser-records`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				"x-quarterdeck-client-id": clientId,
+				"x-quarterdeck-diagnostic-capability": capability,
+			},
+			body: JSON.stringify({ records }),
+		});
+		expect(ingestion.status).toBe(200);
+		expect(await ingestion.json()).toMatchObject({ accepted: 5, highestAcceptedSequence: 9 });
+		expect(diagnostics.recorder.getRecordingState().active).toBe(false);
+		const retained = diagnostics.getRecords({ source: "browser" });
+		expect(retained).toHaveLength(5);
+		expect(retained[0]).toMatchObject({
+			context: { clientId },
+			payload: { data: { attempt: 1, delayMs: 500 } },
+		});
+		expect(JSON.stringify(retained)).not.toContain("private task text");
+
+		const doctor = await fetch(`${origin}/api/diagnostics/doctor`, {
+			method: "POST",
+			headers: { "x-quarterdeck-diagnostic-token": diagnostics.instance.getDescriptor().diagnosticToken },
+		});
+		expect(doctor.status).toBe(200);
+		expect(await doctor.json()).toMatchObject({
+			findings: expect.arrayContaining([
+				expect.objectContaining({
+					code: "RUNTIME_STREAM_RECONNECT_LOOP",
+					evidenceRecordIds: retained.map((record) => record.id),
+				}),
+			]),
+		});
+	});
+
+	it("keeps renderer warnings, errors and project attribution content-free in flight", async () => {
+		const clientId = "browser-client";
+		const privateText = "private task text";
+		const records = [
+			{ name: "browser.arbitrary" },
+			{ name: privateText, level: "error", kind: "mark" },
+			{ name: "browser.project_hydration_cleared", level: "info" },
+			{
+				name: "browser.project_hydration_applied",
+				level: "info",
+				context: { projectId: "../other" },
+				payload: {
+					incomingRevision: 3,
+					boardAction: "hydrate",
+					hasOptimisticOverlay: false,
+					servedFromCache: false,
+				},
+			},
+			{
+				name: "browser.project_refresh_failed",
+				context: { projectId: "valid-project_2", taskId: privateText },
+				payload: { errorClass: "TypeError", detail: privateText },
+			},
+			{ name: "browser.runtime_message_rejected", payload: { errorClass: privateText } },
+			{
+				kind: "log",
+				level: "error",
+				name: "log.console",
+				payload: { tag: "console", messageLength: 17, message: privateText, dataSummary: { type: "string" } },
+			},
+			{ kind: "log", name: privateText, payload: { tag: privateText, messageLength: 4, data: privateText } },
+		].map((record, index) => ({
+			version: 1,
+			timestamp: Date.now(),
+			clientSequence: index + 1,
+			level: "warn",
+			kind: "event",
+			context: { projectId: privateText, taskId: privateText },
+			payload: { detail: privateText },
+			...record,
+		}));
+		const ingestion = await fetch(`${origin}/api/diagnostics/browser-records`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				"x-quarterdeck-client-id": clientId,
+				"x-quarterdeck-diagnostic-capability": diagnostics.issueBrowserCapability(clientId),
+			},
+			body: JSON.stringify({ records }),
+		});
+		expect(ingestion.status).toBe(200);
+		expect(await ingestion.json()).toMatchObject({ accepted: records.length });
+		const capture = await diagnostics.collectCaptureData({ filter: { source: "browser" } });
+		expect(JSON.stringify(capture.records)).not.toContain(privateText);
+		expect(capture.records.map((record) => record.name)).toEqual([
+			"browser.unclassified",
+			"browser.unclassified",
+			"browser.project_hydration_cleared",
+			"browser.project_hydration_applied",
+			"browser.project_refresh_failed",
+			"browser.runtime_message_rejected",
+			"log.console",
+			"log.unclassified",
+		]);
+		expect(capture.records[1]).toMatchObject({ kind: "event", level: "error" });
+		expect(capture.records[3]?.context).toEqual({ clientId });
+		expect(capture.records[4]).toMatchObject({
+			context: { clientId, projectId: "valid-project_2" },
+			payload: { data: { errorClass: "TypeError" } },
+		});
+		expect(capture.records[5]?.payload).toMatchObject({ data: { errorClass: "UnknownError" } });
+		expect(capture.records[6]?.payload).toMatchObject({ data: { tag: "console", messageLength: 17 } });
+	});
+
 	it("falls back to the crash-surviving journal when live authentication fails", async () => {
 		diagnostics.recordEvent("runtime.test_evidence", {}, {}, { essential: true });
 		await diagnostics.recorder.flush();

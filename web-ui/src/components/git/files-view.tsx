@@ -317,15 +317,11 @@ export function FilesView({
 			nextPath: string,
 			kind: RuntimeWorkdirEntryKind,
 		): Promise<RuntimeWorkdirEntryMutationResponse> => {
-			if (editorWorkspace.hasDirtyPath(path, kind)) {
-				throw new Error("Save or close unsaved files before renaming.");
-			}
 			const requestScopeKey = fileBrowserData.contentScopeKey;
 			const result = await fileBrowserData.renameEntry(path, nextPath, kind);
 			if (requestScopeKey !== contentScopeKeyRef.current) {
 				return result;
 			}
-			editorWorkspace.handleRenameEntryPath(path, result.path, kind);
 			if (kind === "directory") {
 				setExpandedDirs((current) => {
 					const next = new Set<string>();
@@ -345,20 +341,16 @@ export function FilesView({
 			expandDirectoryPath(parentPath);
 			return result;
 		},
-		[editorWorkspace, expandDirectoryPath, fileBrowserData],
+		[expandDirectoryPath, fileBrowserData],
 	);
 
 	const handleDeleteEntry = useCallback(
 		async (path: string, kind: RuntimeWorkdirEntryKind): Promise<RuntimeWorkdirEntryMutationResponse> => {
-			if (editorWorkspace.hasDirtyPath(path, kind)) {
-				throw new Error("Save or close unsaved files before deleting.");
-			}
 			const requestScopeKey = fileBrowserData.contentScopeKey;
 			const result = await fileBrowserData.deleteEntry(path, kind);
 			if (requestScopeKey !== contentScopeKeyRef.current) {
 				return result;
 			}
-			editorWorkspace.handleDeleteEntryPath(path, kind);
 			if (kind === "directory") {
 				setExpandedDirs((current) => {
 					const next = new Set(current);
@@ -372,7 +364,7 @@ export function FilesView({
 			}
 			return result;
 		},
-		[editorWorkspace, fileBrowserData],
+		[fileBrowserData],
 	);
 
 	// --- Render ---

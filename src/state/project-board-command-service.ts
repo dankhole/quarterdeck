@@ -5,7 +5,6 @@ import type {
 	RuntimeProjectBoardCommand,
 	RuntimeProjectBoardCommandBatchEnvelope,
 	RuntimeProjectBoardCommandEnvelope,
-	RuntimeProjectMetadata,
 	RuntimeTaskSessionSummary,
 } from "../core";
 import {
@@ -19,13 +18,12 @@ import {
 	normalizeRuntimeTaskSessionSummary,
 	patchTask,
 	projectRuntimeSessionsOntoBoard,
-	projectRuntimeTaskBaseRefOntoBoard,
-	projectRuntimeTaskMetadataOntoBoard,
 	runtimeProjectBoardCommandBatchEnvelopeSchema,
 	runtimeProjectBoardCommandEnvelopeSchema,
 	sessionSummaryMatchesTask,
 } from "../core";
 import type { RuntimeProjectIntegrationSettings } from "../core/api/integrations.js";
+import { projectTaskObservationsOntoBoard, type TaskMetadataObservation } from "../core/runtime-board-projection";
 import { parseJiraLink, parsePullRequestLink } from "../integrations/link-parsing.js";
 import { createProjectIntegrationSettingsStore } from "../integrations/settings-store.js";
 import { getTaskWorktreePathKey } from "../workdir/task-worktree-identity";
@@ -42,7 +40,7 @@ import {
 	type ApplyProjectBoardMutationResult,
 	applyProjectBoardMutation,
 	applyProjectBoardMutationById,
-	loadSavedProjectStateById,
+	type ProjectBoardSessionSource,
 	replayProjectBoardCommand,
 } from "./project-state";
 import { readProjectSessionsUnderLock } from "./project-state-index";
@@ -95,16 +93,22 @@ export type ProjectBoardCommittedChangeListener = (change: ProjectBoardCommitted
 export type ExecuteProjectBoardCommandInput = RuntimeProjectBoardCommandEnvelope;
 export type ExecuteProjectBoardCommandBatchInput = RuntimeProjectBoardCommandBatchEnvelope;
 
-export interface ProjectBoardCommandServiceDependencies {
-	getAuthoritativeSessions: (
-		scope: ProjectBoardCommandScope,
-	) => Promise<Record<string, RuntimeTaskSessionSummary>> | Record<string, RuntimeTaskSessionSummary>;
+export type ProjectBoardCommandServiceDependencies = {
 	/** Requests client publication after a commit. Invoked synchronously but never awaited. */
 	publishAuthoritativeState?: (
 		scope: ProjectBoardCommandScope,
 		result: ApplyProjectBoardMutationResult,
 	) => Promise<void> | void;
-}
+} & (
+	| {
+			/** May hydrate a manager; must return a reader, not a snapshot. */
+			acquireSessionSource: (scope: ProjectBoardCommandScope) => Promise<ProjectBoardSessionSource>;
+	  }
+	| {
+			/** Already available, synchronous stores need no acquisition. */
+			getAuthoritativeSessions: (scope: ProjectBoardCommandScope) => Record<string, RuntimeTaskSessionSummary>;
+	  }
+);
 
 export class ProjectBoardBaseRefEditConflictError extends Error {
 	constructor() {
@@ -176,6 +180,12 @@ export class ProjectBoardCommandService {
 
 	constructor(private readonly dependencies: ProjectBoardCommandServiceDependencies) {}
 
+	private async acquireSessionSource(scope: ProjectBoardCommandScope): Promise<ProjectBoardSessionSource> {
+		const deps = this.dependencies;
+		if ("acquireSessionSource" in deps) return await deps.acquireSessionSource(scope);
+		return { readSessionsUnderLock: () => deps.getAuthoritativeSessions(scope) };
+	}
+
 	setProjectOperationRunner(
 		runner: <T>(scope: ProjectBoardCommandScope, operation: () => Promise<T>) => Promise<T>,
 	): void {
@@ -242,8 +252,12 @@ export class ProjectBoardCommandService {
 		const { commandId, command } = runtimeProjectBoardCommandEnvelopeSchema.parse(input);
 		const legacyFingerprints = this.getLifecycleStepLegacyFingerprints(scope, commandId, command, operation, step);
 		return await this.runProjectOperation(scope, async () => {
-			const sessions = await this.dependencies.getAuthoritativeSessions(scope);
-			return await replayProjectBoardCommand(scope.projectPath, sessions, {
+			const source = await this.acquireSessionSource(scope);
+			const readSessions = () => {
+				source.assertCurrent?.();
+				return source.readSessionsUnderLock();
+			};
+			return await replayProjectBoardCommand(scope, readSessions, {
 				commandId,
 				fingerprint: fingerprintBoardCommandPayload([command]),
 				legacyFingerprints,
@@ -274,10 +288,10 @@ export class ProjectBoardCommandService {
 	): Promise<ApplyProjectBoardMutationResult> {
 		return await this.runProjectOperation(scope, async () => {
 			const fingerprint = fingerprintBoardCommandPayload(envelope.commands);
-			const sessions = await this.dependencies.getAuthoritativeSessions(scope);
-			const result = await applyProjectBoardMutation(scope.projectPath, {
+			const sessionSource = await this.acquireSessionSource(scope);
+			const result = await applyProjectBoardMutation(scope, {
 				expectedRevision: envelope.expectedRevision,
-				sessions,
+				sessionSource,
 				commandIdentity: {
 					commandId: envelope.commandId,
 					fingerprint,
@@ -303,7 +317,7 @@ export class ProjectBoardCommandService {
 					}
 					return applyProjectBoardCommands(board, envelope.commands);
 				},
-				validateMutationUnderLock: async (before, after) => {
+				validateMutationUnderLock: async (before, after, sessions) => {
 					let validatedLinkTasks: Set<string> | undefined;
 					let linkSettings: Promise<RuntimeProjectIntegrationSettings> | undefined;
 					for (const command of envelope.commands) {
@@ -373,8 +387,7 @@ export class ProjectBoardCommandService {
 	}
 
 	async reconcileRuntimeSessions(scope: ProjectBoardCommandScope): Promise<ApplyProjectBoardMutationResult> {
-		const sessions = await this.dependencies.getAuthoritativeSessions(scope);
-		return await this.persistRuntimeProjection(scope, sessions, (board) =>
+		return await this.persistRuntimeProjection(scope, (board, sessions) =>
 			projectRuntimeSessionsOntoBoard(board, Object.values(sessions), scope.projectPath),
 		);
 	}
@@ -386,27 +399,25 @@ export class ProjectBoardCommandService {
 		newPath: string,
 		taskWorkingDirectories: Readonly<Record<string, string>>,
 	): Promise<ApplyProjectBoardMutationResult> {
-		const saved = await loadSavedProjectStateById(projectId);
-		if (!saved) throw new Error("Project no longer exists.");
 		const rebasePath = (path: string): string => {
 			const child = relative(oldPath, path);
 			return child === "" || (!isAbsolute(child) && child !== ".." && !child.startsWith(`..${sep}`))
 				? resolve(newPath, child)
 				: path;
 		};
-		const sessions = Object.fromEntries(
-			Object.entries(saved.sessions).map(([taskId, session]) => [
-				taskId,
-				{
-					...normalizeRuntimeTaskSessionSummary(session, { invalidateNativeWorkEvidence: true }),
-					sessionLaunchPath: session.sessionLaunchPath ? rebasePath(session.sessionLaunchPath) : null,
-					pid: null,
-					startupRecoveryRequired: false,
-				},
-			]),
-		);
 		const result = await applyProjectBoardMutationById(projectId, {
-			sessions,
+			remapSavedSessions: (sessions) =>
+				Object.fromEntries(
+					Object.entries(sessions).map(([taskId, session]) => [
+						taskId,
+						{
+							...normalizeRuntimeTaskSessionSummary(session, { invalidateNativeWorkEvidence: true }),
+							sessionLaunchPath: session.sessionLaunchPath ? rebasePath(session.sessionLaunchPath) : null,
+							pid: null,
+							startupRecoveryRequired: false,
+						},
+					]),
+				),
 			persistSessionsOnNoop: true,
 			mutate: (board) => {
 				let changed = false;
@@ -479,22 +490,10 @@ export class ProjectBoardCommandService {
 
 	async reconcileRuntimeMetadata(
 		scope: ProjectBoardCommandScope,
-		metadata: RuntimeProjectMetadata,
+		observations: readonly TaskMetadataObservation[],
 	): Promise<ApplyProjectBoardMutationResult> {
-		const sessions = await this.dependencies.getAuthoritativeSessions(scope);
-		return await this.persistRuntimeProjection(scope, sessions, (board) =>
-			projectRuntimeTaskMetadataOntoBoard(board, metadata.taskWorktrees, scope.projectPath),
-		);
-	}
-
-	async reconcileRuntimeTaskBaseRef(
-		scope: ProjectBoardCommandScope,
-		taskId: string,
-		baseRef: string,
-	): Promise<ApplyProjectBoardMutationResult> {
-		const sessions = await this.dependencies.getAuthoritativeSessions(scope);
-		return await this.persistRuntimeProjection(scope, sessions, (board) =>
-			projectRuntimeTaskBaseRefOntoBoard(board, taskId, baseRef),
+		return await this.persistRuntimeProjection(scope, (board) =>
+			projectTaskObservationsOntoBoard(board, observations, scope.projectPath),
 		);
 	}
 
@@ -651,10 +650,9 @@ export class ProjectBoardCommandService {
 		mutate: Parameters<typeof applyProjectBoardMutation>[1]["mutate"],
 		validateMutationUnderLock?: Parameters<typeof applyProjectBoardMutation>[1]["validateMutationUnderLock"],
 	): Promise<ApplyProjectBoardMutationResult> {
-		return await this.runProjectOperation(scope, async () => {
-			const sessions = await this.dependencies.getAuthoritativeSessions(scope);
-			return await this.persistRuntimeProjection(scope, sessions, mutate, validateMutationUnderLock);
-		});
+		return await this.runProjectOperation(scope, () =>
+			this.persistRuntimeProjection(scope, mutate, validateMutationUnderLock),
+		);
 	}
 
 	/** Runtime persistence/metadata owners are explicitly detached and drained before relocation commits.
@@ -662,12 +660,12 @@ export class ProjectBoardCommandService {
 	 */
 	private async persistRuntimeProjection(
 		scope: ProjectBoardCommandScope,
-		sessions: Record<string, RuntimeTaskSessionSummary>,
 		mutate: Parameters<typeof applyProjectBoardMutation>[1]["mutate"],
 		validateMutationUnderLock?: Parameters<typeof applyProjectBoardMutation>[1]["validateMutationUnderLock"],
 	): Promise<ApplyProjectBoardMutationResult> {
+		const sessionSource = await this.acquireSessionSource(scope);
 		const result = await applyProjectBoardMutationById(scope.projectId, {
-			sessions,
+			sessionSource,
 			persistSessionsOnNoop: true,
 			mutate,
 			validateMutationUnderLock,

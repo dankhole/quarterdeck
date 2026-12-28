@@ -10,9 +10,10 @@ import {
 	deleteFileEditorEntryPath,
 	getCachedFileEditorTabs,
 	hasDirtyCachedFileEditorTabs,
-	hasDirtyFileEditorEntryPath,
+	hasProtectedFileEditorEntryPath,
 	isFileEditorTabEditable,
 	markFileEditorTabSaved,
+	markFileEditorTabSaving,
 	normalizeFileEditorAutosaveMode,
 	renameFileEditorEntryPath,
 	setCachedFileEditorTabs,
@@ -71,13 +72,12 @@ describe("file editor workspace", () => {
 	it("preserves edits typed while a save is in flight", () => {
 		const tab = createFileEditorTab("src/app.ts", contentResponse("old", "hash-1"));
 		const savingTab = { ...tab, value: "submitted edit", isSaving: true };
-		const typedAfterSaveStarted = { ...savingTab, value: "submitted edit plus more typing" };
+		const typedAfterSaveStarted = updateFileEditorTabValue([savingTab], savingTab, "submitted edit plus more typing");
 
 		const tabs = markFileEditorTabSaved(
-			[typedAfterSaveStarted],
-			"src/app.ts",
+			typedAfterSaveStarted,
+			savingTab,
 			contentResponse("submitted edit", "hash-2"),
-			"submitted edit",
 		);
 
 		expect(tabs[0]?.value).toBe("submitted edit plus more typing");
@@ -91,7 +91,7 @@ describe("file editor workspace", () => {
 		const second = createFileEditorTab("b.ts", contentResponse("b", "hash-b"));
 		const third = createFileEditorTab("c.ts", contentResponse("c", "hash-c"));
 
-		const result = closeFileEditorTab([first, second, third], "b.ts", "b.ts");
+		const result = closeFileEditorTab([first, second, third], second, "b.ts");
 
 		expect(result.tabs.map((tab) => tab.path)).toEqual(["a.ts", "c.ts"]);
 		expect(result.nextActivePath).toBe("c.ts");
@@ -110,11 +110,12 @@ describe("file editor workspace", () => {
 
 	it("detects dirty tabs inside a renamed or deleted folder", () => {
 		const appTab = createFileEditorTab("src/app.ts", contentResponse("old", "hash-1"));
-		const dirtyAppTab = updateFileEditorTabValue([appTab], "src/app.ts", "local edit")[0]!;
+		const dirtyAppTab = updateFileEditorTabValue([appTab], appTab, "local edit")[0]!;
 		const readmeTab = createFileEditorTab("README.md", contentResponse("readme", "hash-readme"));
 
-		expect(hasDirtyFileEditorEntryPath([dirtyAppTab, readmeTab], "src", "directory")).toBe(true);
-		expect(hasDirtyFileEditorEntryPath([dirtyAppTab, readmeTab], "README.md", "file")).toBe(false);
+		expect(hasProtectedFileEditorEntryPath([dirtyAppTab, readmeTab], "src", "directory")).toBe(true);
+		expect(hasProtectedFileEditorEntryPath([dirtyAppTab, readmeTab], "README.md", "file")).toBe(false);
+		expect(hasProtectedFileEditorEntryPath([{ ...appTab, isSaving: true }], "src", "directory")).toBe(true);
 	});
 
 	it("rewrites open tab paths when a file or folder is renamed", () => {
@@ -129,6 +130,28 @@ describe("file editor workspace", () => {
 
 		const renamedFile = renameFileEditorEntryPath(renamedFolder, "README.md", "docs/README.md", "file");
 		expect(renamedFile.map((tab) => tab.path)).toEqual(["lib/app.ts", "lib/components/button.ts", "docs/README.md"]);
+	});
+
+	it("only mutates the addressed instance even if another tab shares the path", () => {
+		const first = createFileEditorTab("b.ts", contentResponse("source", "a"));
+		const draft = { ...createFileEditorTab("b.ts", contentResponse("old", "b")), value: "keep me" };
+		const tabs = [first, draft];
+		expect(updateFileEditorTabValue(tabs, first, "edited")[1]).toBe(draft);
+		expect(markFileEditorTabSaving(tabs, first)[1]).toBe(draft);
+		expect(upsertLoadedFileEditorTab(tabs, "b.ts", contentResponse("x", "x"))[1]).toBe(draft);
+		expect(closeFileEditorTab(tabs, first, first.path).tabs).toEqual([draft]);
+	});
+
+	it("preserves late drafts at both paths across directory renames and deletes", () => {
+		const source = createFileEditorTab("src/a.ts", contentResponse("source", "a"));
+		const destination = createFileEditorTab("lib/a.ts", contentResponse("old", "b"));
+		const dirtySource = { ...source, value: "edited during rename" };
+		const dirtyDestination = { ...destination, value: "draft at destination" };
+		const live = [dirtyDestination, dirtySource];
+		expect(renameFileEditorEntryPath(live, "src", "lib", "directory", [source])).toEqual(live);
+		expect(deleteFileEditorEntryPath(live, "src", "directory", [source])).toEqual(live);
+		const moved = renameFileEditorEntryPath([destination, dirtySource], "src", "lib", "directory", [source]);
+		expect(moved).toMatchObject([{ instanceId: source.instanceId, path: "lib/a.ts", value: dirtySource.value }]);
 	});
 
 	it("closes open tabs when a file or folder is deleted", () => {
@@ -147,11 +170,8 @@ describe("file editor workspace", () => {
 
 	it("tracks dirty cached tabs across editor scopes", () => {
 		const cleanTab = createFileEditorTab("src/clean.ts", contentResponse("clean", "hash-clean"));
-		const dirtyTab = updateFileEditorTabValue(
-			[createFileEditorTab("src/dirty.ts", contentResponse("old", "hash-dirty"))],
-			"src/dirty.ts",
-			"local edit",
-		)[0]!;
+		const original = createFileEditorTab("src/dirty.ts", contentResponse("old", "hash-dirty"));
+		const dirtyTab = updateFileEditorTabValue([original], original, "local edit")[0]!;
 
 		setCachedFileEditorTabs("scope-clean", [cleanTab]);
 		expect(hasDirtyCachedFileEditorTabs()).toBe(false);

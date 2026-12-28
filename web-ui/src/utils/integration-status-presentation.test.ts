@@ -191,6 +191,31 @@ describe("integration status presentation", () => {
 		});
 		expect(presentPullRequest({ entry: { ...entry, lastSuccess }, linkId: "pr", now }).stale).toBe(true);
 	});
+	it("keeps deferred new-head checks unavailable on the next poll and during retry", () => {
+		const observed = {
+			...data,
+			headCommitSha: "new-head",
+			checks: { summary: "unavailable" as const, commitSha: "new-head", items: [], truncated: false },
+		};
+		for (const refreshing of [false, true]) {
+			const result = presentPullRequest(
+				{
+					entry: {
+						...entry,
+						lastSuccess: { data: observed, fetchedAt: now },
+						lastAttempt: null,
+						stale: true,
+						refreshing,
+					},
+					linkId: "pr",
+					now,
+				},
+				{ includeCheckItems: true, local: { changedFiles: 1, headCommit: "head" } },
+			);
+			expect(result).toMatchObject({ stale: true, checks: "Checks unavailable", checkItems: [], divergence: null });
+			expect(result.summary).not.toContain("Checks passed");
+		}
+	});
 	it("rejects checks from a different commit, empty passes or mixed-state passes", () => {
 		for (const checks of [
 			{ ...data.checks, commitSha: "old-head" },

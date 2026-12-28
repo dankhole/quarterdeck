@@ -82,7 +82,6 @@ export {
 } from "./quarterdeck-command";
 export {
 	projectRuntimeSessionsOntoBoard,
-	projectRuntimeTaskBaseRefOntoBoard,
 	projectRuntimeTaskMetadataOntoBoard,
 	type RuntimeBoardProjectionResult,
 } from "./runtime-board-projection";

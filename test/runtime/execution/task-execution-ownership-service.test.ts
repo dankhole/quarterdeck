@@ -15,9 +15,10 @@ import {
 	type StructuredOwnerRegistryContract,
 	type TaskExecutionOwnership,
 	TaskExecutionOwnershipService,
+	TaskInteractionService,
 } from "../../../src/execution";
 import type { PreparedTaskSessionStart } from "../../../src/server/task-session-start-service";
-import { ProjectExecutionOwnershipStore } from "../../../src/state";
+import { fingerprintExecutionOperation, ProjectExecutionOwnershipStore } from "../../../src/state";
 import {
 	InMemorySessionSummaryStore,
 	type StartTaskSessionRequest,
@@ -25,7 +26,11 @@ import {
 } from "../../../src/terminal";
 import type { TaskSessionLaunchReadinessOutcome } from "../../../src/terminal/session-launch-readiness";
 import type { NativeTaskSessionProcessIdentity } from "../../../src/terminal/session-manager-types";
-import { createTestTaskSessionSummary } from "../../utilities/task-session-factory";
+import {
+	createTestTaskNativeWorkEvidence,
+	createTestTaskOutstandingInteraction,
+	createTestTaskSessionSummary,
+} from "../../utilities/task-session-factory";
 import { createTempDir } from "../../utilities/temp-dir";
 
 class ProtocolTransport implements CodexAppServerTransport {
@@ -277,6 +282,7 @@ function createManager(
 			resumeSessionId: "session-1",
 			sessionLaunchPath: `${root}/project`,
 			sessionInstanceId: "native-1",
+			launchOperationId: "native-launch",
 			pid: initialProcessActive ? 111 : null,
 			nativeWorkEvidence:
 				initialState === "running" && initialProcessActive
@@ -891,6 +897,93 @@ describe("TaskExecutionOwnershipService", { concurrent: false }, () => {
 		expect(spawnTransport).not.toHaveBeenCalled();
 	});
 
+	it.each([
+		["running", "mid_turn_rejected"],
+		["waiting", "mid_turn_rejected"],
+		["subagent", "mid_turn_rejected"],
+		["conversation", "identity_mismatch"],
+		["launch", "identity_mismatch"],
+		["profile", "identity_mismatch"],
+		["replacement", "native_owner_not_running"],
+		["checkout", "worktree_missing"],
+	] as const)("rejects a late %s change at native stop admission", async (change, outcome) => {
+		const harness = createManager("awaiting_review");
+		const { manager } = harness;
+		const scope = { projectId: "project-1", projectPath: `${root}/project` };
+		const command = { operationId: "convert", taskId: "task-1", expectedOwnerGeneration: 0 };
+		const store = new ProjectExecutionOwnershipStore();
+		const update = store.updateOwnership.bind(store);
+		vi.spyOn(store, "updateOwnership").mockImplementationOnce(async (...args) => {
+			const pending = await update(...args);
+			expect(pending.pendingHandoff?.phase).toBe("stopping_owner");
+			const interaction = createTestTaskOutstandingInteraction({ provider: "codex", sessionInstanceId: "native-1" });
+			const identity = manager.getTaskSessionProcessIdentity(command.taskId);
+			if (!identity) throw new Error("Expected the original PTY.");
+			switch (change) {
+				case "running":
+					manager.store.update(command.taskId, {
+						state: "running",
+						nativeWorkEvidence: createTestTaskNativeWorkEvidence({ sessionInstanceId: "native-1" }),
+					});
+					break;
+				case "waiting":
+					manager.store.update(command.taskId, { outstandingInteraction: interaction });
+					break;
+				case "subagent":
+					manager.store.update(command.taskId, {
+						subagentInteractions: [{ ...interaction, providerAgentId: "child" }],
+					});
+					break;
+				case "conversation":
+					manager.store.update(command.taskId, { resumeSessionId: "other-conversation" });
+					break;
+				case "launch":
+					vi.spyOn(manager, "getTaskSessionProcessIdentity").mockReturnValue({
+						...identity,
+						launchOperationId: "other-launch",
+					});
+					break;
+				case "profile":
+					vi.spyOn(manager, "getTaskSessionProcessIdentity").mockReturnValue({
+						...identity,
+						profileEnvironment: { CODEX_HOME: `${root}/other-profile` },
+					});
+					break;
+				case "replacement":
+					await harness.start(prepared(manager, "other-launch").request);
+					break;
+				case "checkout":
+					manager.store.update(command.taskId, { sessionLaunchPath: `${root}/other-project` });
+			}
+			return pending;
+		});
+		const spawnTransport = vi.fn();
+		const service = new TaskExecutionOwnershipService({
+			store,
+			structuredOwners: new CodexStructuredOwnerRegistry({ clientVersion: "0.12.3", spawnTransport }),
+			getTerminalManager: async () => manager,
+			prepareNativeResume: async ({ operationId }) => prepared(manager, operationId),
+			assertDurableHistoryAvailable: async () => true,
+			resolveProviderVersion: async () => "0.149.1",
+			isLaunchPathAvailable: async () => true,
+			taskResourceOperations: new TaskResourceOperationCoordinator(),
+		});
+
+		await expect(service.handoffToStructured(scope, command)).resolves.toMatchObject({
+			ok: false,
+			outcome,
+			ownership: { state: "native_tui", pendingHandoff: null },
+		});
+		await expect(store.getHandoff(scope, command.operationId)).resolves.toMatchObject({ status: "failed", outcome });
+		await expect(service.handoffToStructured(scope, command)).resolves.toMatchObject({
+			ok: false,
+			outcome,
+			replayed: true,
+		});
+		expect(harness.stop).not.toHaveBeenCalled();
+		expect(spawnTransport).not.toHaveBeenCalled();
+	});
+
 	it("rejects native handback while the structured owner retains an unresolved callback", async () => {
 		const harness = createManager("awaiting_review");
 		let transport: ProtocolTransport | null = null;
@@ -1008,11 +1101,20 @@ describe("TaskExecutionOwnershipService", { concurrent: false }, () => {
 			taskResourceOperations: new TaskResourceOperationCoordinator(),
 		});
 		const scope = { projectId: "project-1", projectPath: `${root}/project` };
-		const structured = await service.handoffToStructured(scope, {
-			operationId: "to-structured",
-			taskId: "task-1",
-			expectedOwnerGeneration: 0,
+		const command = { operationId: "to-structured", taskId: "task-1", expectedOwnerGeneration: 0 };
+		// The PTY exists but its targeted resume is not confirmed. Do not journal a handoff
+		// that cold recovery could perform without another identity check.
+		const readProcess = harness.manager.getTaskSessionProcessIdentity.bind(harness.manager);
+		vi.spyOn(harness.manager, "getTaskSessionProcessIdentity").mockImplementationOnce((taskId, options) =>
+			options?.forHandoff ? null : readProcess(taskId),
+		);
+		await expect(service.handoffToStructured(scope, command)).resolves.toMatchObject({
+			ok: false,
+			outcome: "native_owner_not_running",
 		});
+		expect(harness.stop).not.toHaveBeenCalled();
+		expect(transports).toHaveLength(0);
+		const structured = await service.handoffToStructured(scope, command);
 		expect(structured).toMatchObject({
 			ok: true,
 			outcome: "completed",
@@ -1294,6 +1396,13 @@ describe("TaskExecutionOwnershipService", { concurrent: false }, () => {
 			taskResourceOperations: new TaskResourceOperationCoordinator(),
 		});
 
+		vi.spyOn(registry, "start").mockRejectedValueOnce(new Error("Synthetic replacement start failure."));
+		await expect(service.restartStructuredOwner(scope, "task-1", "failed-restart")).resolves.toMatchObject({
+			ok: false,
+		});
+		await expect(store.getOwnership(scope, "task-1")).resolves.toMatchObject({
+			lastFailure: { code: "turn_outcome_unknown", at: 1_234 },
+		});
 		await expect(service.restartStructuredOwner(scope, "task-1", "restart-unknown-turn")).resolves.toMatchObject({
 			ok: true,
 			summary: {
@@ -1449,6 +1558,168 @@ describe("TaskExecutionOwnershipService", { concurrent: false }, () => {
 		).resolves.toMatchObject({ ok: true, summary: { taskId: "task-1" } });
 		expect(transports).toHaveLength(1);
 		await expect(store.getOwnership(scope, "task-1")).resolves.toMatchObject({ ownerGeneration: 4 });
+	});
+
+	it("settles lost interactions before reconstructing an owner and admits only a fresh send", async () => {
+		const harness = createManager("awaiting_review", false);
+		const store = new ProjectExecutionOwnershipStore();
+		const scope = { projectId: "project-1", projectPath: `${root}/project` };
+		const message = {
+			kind: "send_message" as const,
+			operationId: "lost-start",
+			taskId: "task-1",
+			expectedOwnerGeneration: 3,
+			text: "synthetic message",
+		};
+		await store.putOwnership(
+			scope,
+			persistedStructuredOwnership({
+				ownerProcess: {
+					processKind: "stdio_app_server",
+					pid: 2_147_483_647,
+					sessionInstanceId: "structured-3",
+					launchOperationId: "lost-owner",
+				},
+			}),
+		);
+		for (const kind of ["send_message", "answer_prompt", "stop_task"] as const) {
+			await store.beginInteraction(scope, {
+				operationId: kind === "send_message" ? message.operationId : kind,
+				taskId: message.taskId,
+				kind,
+				ownerGeneration: message.expectedOwnerGeneration,
+				payloadFingerprint: fingerprintExecutionOperation(message),
+			});
+		}
+		const transport = new ProtocolTransport(667, process.env.CODEX_HOME as string, scope.projectPath);
+		const registry = new CodexStructuredOwnerRegistry({
+			clientVersion: "0.12.3",
+			resolveProviderVersion: async () => "0.149.1",
+			spawnTransport: () => transport,
+		});
+		const taskResourceOperations = new TaskResourceOperationCoordinator();
+		const service = new TaskExecutionOwnershipService({
+			store: new ProjectExecutionOwnershipStore(),
+			structuredOwners: registry,
+			getTerminalManager: async () => harness.manager,
+			prepareNativeResume: async ({ operationId }) => prepared(harness.manager, operationId),
+			assertDurableHistoryAvailable: async () => true,
+			isLaunchPathAvailable: async () => true,
+			taskResourceOperations,
+		});
+		const interactions = new TaskInteractionService({
+			store,
+			ownership: service,
+			structuredOwners: registry,
+			taskResourceOperations,
+		});
+
+		await expect(service.recoverProject(scope)).resolves.toEqual([
+			{ taskId: "task-1", outcome: "turn_outcome_unknown" },
+		]);
+		for (const id of [message.operationId, "answer_prompt", "stop_task"]) {
+			await expect(store.getInteraction(scope, id)).resolves.toMatchObject({
+				status: "outcome_unknown",
+				outcome: "turn_outcome_unknown",
+				ownerGeneration: 3,
+			});
+		}
+		await store.finishInteraction(scope, message.operationId, { outcome: "completed", providerTurnId: "late-turn" });
+		await expect(interactions.execute(scope, message)).resolves.toEqual({
+			ok: false,
+			outcome: "turn_outcome_unknown",
+			replayed: true,
+		});
+		await expect(interactions.execute(scope, { ...message, expectedOwnerGeneration: 4 })).resolves.toMatchObject({
+			outcome: "operation_identity_conflict",
+		});
+		expect(transport.requests.some(({ method }) => method === "turn/start")).toBe(false);
+
+		const fresh = { ...message, operationId: "new-start", expectedOwnerGeneration: 4, text: "new message" };
+		const started = new Promise<void>((resolve) => {
+			const unsubscribe = transport.onMessage((event) => {
+				if (event && typeof event === "object" && "method" in event && event.method === "turn/started") {
+					unsubscribe();
+					resolve();
+				}
+			});
+		});
+		const send = interactions.execute(scope, fresh);
+		await started;
+		await expect(service.recoverProject(scope)).resolves.toEqual([{ taskId: "task-1", outcome: "not_required" }]);
+		await expect(store.getInteraction(scope, fresh.operationId)).resolves.toMatchObject({ status: "pending" });
+		await expect(interactions.execute(scope, { ...fresh, operationId: "competing-send" })).resolves.toMatchObject({
+			outcome: "busy",
+		});
+		transport.emitServerMessage({
+			method: "turn/completed",
+			params: {
+				threadId: "session-1",
+				turn: {
+					id: "turn-structured",
+					status: "completed",
+					startedAt: 1,
+					completedAt: 2,
+					durationMs: 1,
+					error: null,
+					items: [],
+					itemsView: "summary",
+				},
+			},
+		});
+		await expect(send).resolves.toMatchObject({ ok: true, outcome: "completed", replayed: false });
+		await taskResourceOperations.waitForIdle();
+		expect(transport.requests.filter(({ method }) => method === "turn/start")).toHaveLength(1);
+	});
+
+	it("preserves an orphaned send without a turn ID through failed recovery preparation and retry", async () => {
+		const harness = createManager("awaiting_review", false);
+		const scope = { projectId: "project-1", projectPath: `${root}/project` };
+		const store = new ProjectExecutionOwnershipStore();
+		await store.putOwnership(scope, persistedStructuredOwnership());
+		await store.beginInteraction(scope, {
+			operationId: "orphan",
+			taskId: "task-1",
+			kind: "send_message",
+			ownerGeneration: 3,
+			payloadFingerprint: "a".repeat(64),
+		});
+		const transport = new ProtocolTransport(665, process.env.CODEX_HOME as string, scope.projectPath);
+		const taskResourceOperations = new TaskResourceOperationCoordinator();
+		const prepareNativeResume = vi
+			.fn(async ({ operationId }: { operationId: string }) => prepared(harness.manager, operationId))
+			.mockRejectedValueOnce(new Error("Synthetic preparation failure."));
+		const service = new TaskExecutionOwnershipService({
+			store,
+			structuredOwners: new CodexStructuredOwnerRegistry({
+				clientVersion: "0.12.3",
+				resolveProviderVersion: async () => "0.149.1",
+				spawnTransport: () => transport,
+			}),
+			getTerminalManager: async () => harness.manager,
+			prepareNativeResume,
+			assertDurableHistoryAvailable: async () => true,
+			isLaunchPathAvailable: async () => true,
+			taskResourceOperations,
+		});
+
+		await expect(service.recoverProject(scope)).resolves.toEqual([{ taskId: "task-1", outcome: "failed" }]);
+		const receipt = await store.getInteraction(scope, "orphan");
+		expect(receipt).toMatchObject({ status: "outcome_unknown", outcome: "turn_outcome_unknown" });
+		const lastFailure = { code: "turn_outcome_unknown", at: receipt?.updatedAt };
+		await expect(store.getOwnership(scope, "task-1")).resolves.toMatchObject({ activeTurn: null, lastFailure });
+		await expect(service.recoverProject(scope)).resolves.toEqual([
+			{ taskId: "task-1", outcome: "turn_outcome_unknown" },
+		]);
+		expect(harness.manager.store.getSummary("task-1")).toMatchObject({
+			reviewReason: "error",
+			warningMessage: expect.stringContaining("was not replayed"),
+		});
+		expect(transport.requests.some(({ method }) => method === "turn/start")).toBe(false);
+		transport.crash();
+		await taskResourceOperations.waitForIdle();
+		await expect(store.getOwnership(scope, "task-1")).resolves.toMatchObject({ ownerProcess: null, lastFailure });
+		await expect(store.getInteraction(scope, "orphan")).resolves.toEqual(receipt);
 	});
 
 	it("reconstructs a structured owner and classifies an unresolved prior turn without replay", async () => {
@@ -1917,6 +2188,18 @@ describe("TaskExecutionOwnershipService", { concurrent: false }, () => {
 			updatedAt: Date.now(),
 		};
 		await store.putOwnership(scope, persisted);
+		for (const [kind, ownerGeneration] of [
+			["send_message", 3],
+			["answer_prompt", 2],
+		] as const) {
+			await store.beginInteraction(scope, {
+				operationId: kind,
+				taskId: persisted.taskId,
+				kind,
+				ownerGeneration,
+				payloadFingerprint: "a".repeat(64),
+			});
+		}
 		const spawnTransport = vi.fn();
 		const registry = new CodexStructuredOwnerRegistry({
 			clientVersion: "0.12.3",
@@ -1933,6 +2216,8 @@ describe("TaskExecutionOwnershipService", { concurrent: false }, () => {
 		});
 
 		await expect(service.recoverProject(scope)).resolves.toEqual([{ taskId: "task-1", outcome: "failed" }]);
+		await expect(store.getInteraction(scope, "send_message")).resolves.toMatchObject({ status: "pending" });
+		await expect(store.getInteraction(scope, "answer_prompt")).resolves.toMatchObject({ status: "outcome_unknown" });
 		expect(spawnTransport).not.toHaveBeenCalled();
 	});
 

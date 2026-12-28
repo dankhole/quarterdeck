@@ -5,6 +5,7 @@ import {
 	getBrowserDiagnosticsSnapshot,
 	handleBrowserDiagnosticsStreamMessage,
 	initializeBrowserDiagnostics,
+	noteBrowserRuntimeReconnect,
 	recordBrowserEvent,
 	recordBrowserLog,
 	refreshBrowserDiagnosticData,
@@ -21,13 +22,14 @@ describe("browser diagnostics recorder", () => {
 
 	it("retains essential events before the panel opens and acknowledges bounded batches", async () => {
 		const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-			new Response(JSON.stringify({ accepted: 2, rejected: 0, duplicate: 0, highestAcceptedSequence: 10_000 }), {
+			new Response(JSON.stringify({ accepted: 3, rejected: 0, duplicate: 0, highestAcceptedSequence: 10_000 }), {
 				status: 200,
 				headers: { "content-type": "application/json" },
 			}),
 		);
 
 		initializeBrowserDiagnostics();
+		noteBrowserRuntimeReconnect(1, 500);
 		recordBrowserEvent("browser.before_panel", { status: "failed" }, {}, { level: "warn", essential: true });
 		handleBrowserDiagnosticsStreamMessage({
 			type: "diagnostics_state",
@@ -47,6 +49,16 @@ describe("browser diagnostics recorder", () => {
 		});
 		const sent = JSON.parse(String(init?.body)) as { records: Array<{ name: string }> };
 		expect(sent.records.some((record) => record.name === "browser.before_panel")).toBe(true);
+		expect(sent.records.find((record) => record.name === "browser.runtime_stream_reconnecting")).toEqual({
+			version: 1,
+			clientSequence: 2,
+			timestamp: expect.any(Number),
+			kind: "event",
+			level: "info",
+			name: "browser.runtime_stream_reconnecting",
+			context: {},
+			payload: { attempt: 1, delayMs: 500 },
+		});
 		expect(getBrowserDiagnosticsSnapshot().pendingCount).toBe(0);
 	});
 

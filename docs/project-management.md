@@ -2,6 +2,8 @@
 
 Project identity is the indexed `projectId`, independent of the project folder and its display name. The project state directory, board, tasks, groups, and session history retain that identity through naming and location changes.
 
+New registrations reserve both indexed IDs and names already present in the projects directory, including filesystem aliases. In particular, restoring an older index does not authorize a different repository to adopt a newer project’s unindexed settings, board or sessions. Do not remove such directories as part of registration.
+
 ## User behavior
 
 - An unavailable folder remains in the project list and its saved board remains readable. Show **Folder unavailable** with **Locate folder…** and **Check again**. Unavailability never authorizes deleting project state.

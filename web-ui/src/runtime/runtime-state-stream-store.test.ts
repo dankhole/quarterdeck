@@ -320,6 +320,51 @@ describe("runtimeStateStreamReducer", () => {
 		});
 	});
 
+	it("admits a recovery only for the current project, generation and compatible connection", () => {
+		const project = {
+			id: "a",
+			name: "A",
+			path: "/a",
+			boardRevision: 3,
+			taskCounts: { in_progress: 0, review: 1, trash: 0 },
+		};
+		const snapshot = {
+			type: "snapshot" as const,
+			payload: {
+				type: "snapshot" as const,
+				currentProjectId: project.id,
+				projects: [project],
+				projectState: null,
+				projectMetadata: null,
+			},
+		};
+		const missing = runtimeStateStreamReducer(createInitialRuntimeStateStreamStore(project.id), snapshot);
+		const read = {
+			type: "project_state_recovered" as const,
+			projectId: project.id,
+			connectionEpoch: missing.connectionEpoch,
+			fullStateEpoch: missing.fullStateEpoch,
+			minimumRevision: 0,
+			baseline: null,
+			projectState: createProjectState(3, {}),
+		};
+		expect(runtimeStateStreamReducer(missing, { ...read, projectId: "b" })).toBe(missing);
+		expect(runtimeStateStreamReducer(missing, { ...read, projectState: createProjectState(2, {}) })).toBe(missing);
+		expect(runtimeStateStreamReducer(missing, { type: "stream_action", streamGeneration: 9, action: read })).toBe(
+			missing,
+		);
+		const offline = runtimeStateStreamReducer(missing, { type: "stream_disconnected", message: "offline" });
+		expect(runtimeStateStreamReducer(offline, { ...read, connectionEpoch: offline.connectionEpoch })).toBe(offline);
+		const reconnected = runtimeStateStreamReducer(offline, snapshot);
+		expect(runtimeStateStreamReducer(reconnected, read)).toBe(reconnected);
+		expect(
+			runtimeStateStreamReducer(reconnected, { ...read, connectionEpoch: reconnected.connectionEpoch }),
+		).toMatchObject({
+			hasLiveProjectState: true,
+			projectState: read.projectState,
+		});
+	});
+
 	it.each([4, 5])("keeps the live session set when the eager read returns revision %i", (revision) => {
 		const boardTaskIds = ["task"];
 		const project = {

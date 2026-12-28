@@ -1,7 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { RuntimeHookIngestRequest, RuntimeHookMetadata } from "../../../../src/core";
+import { buildHookIngestRequest } from "../../../../src/commands/hook-metadata";
+import { activityEntryTiming, type RuntimeHookIngestRequest, type RuntimeHookMetadata } from "../../../../src/core";
 import { createPersistedHookTransition } from "../../../../src/hook-transition-outbox-core";
+import { toBrowserTaskSessionSummary } from "../../../../src/server/runtime-state-messages";
+import {
+	deriveTaskNotificationState,
+	isNewTaskNotification,
+	taskNotificationEventIdentity,
+} from "../../../../src/shared/task-notification-policy";
 import { InMemorySessionSummaryStore } from "../../../../src/terminal";
 import {
 	commitHookEventOrder,
@@ -55,10 +62,12 @@ function createHarness(agentId: Provider) {
 			event: input.event,
 			metadata: input.metadata,
 			occurredAt: input.delivery?.occurredAt,
+			deliveryId: input.delivery?.id,
 			sessionEvidence: "live",
 		}),
 	);
-	const api = createTestApi(manager);
+	const persistSessionState = vi.fn(async () => undefined);
+	const api = createTestApi(manager, { persistSessionState, awaitSessionStateDurable: async () => undefined });
 	let deliveryIndex = 0;
 	function request(
 		metadata: RuntimeHookMetadata = {},
@@ -84,7 +93,7 @@ function createHarness(agentId: Provider) {
 			},
 		};
 	}
-	return { api, manager, store, request };
+	return { api, manager, store, request, persistSessionState };
 }
 
 function replayRequest(input: RuntimeHookIngestRequest): RuntimeHookIngestRequest {
@@ -95,6 +104,84 @@ function replayRequest(input: RuntimeHookIngestRequest): RuntimeHookIngestReques
 }
 
 describe("completion response retention when the persisted replay wins delivery", () => {
+	for (const provider of providers) {
+		it.each(["same reply", "same bounded prefix", "no reply"])(
+			`distinguishes ${provider} turns with %s but not redelivery or another Stop for the same turn`,
+			async (scenario) => {
+				const { api, store, request, persistSessionState } = createHarness(provider);
+				const reply = (tail: string) => {
+					if (scenario === "no reply") return null;
+					return scenario === "same reply" ? latestReply : "r".repeat(800) + tail;
+				};
+				const snapshot = () => toBrowserTaskSessionSummary(store.ensureEntry("task-1"));
+				await expect(api.ingest(request({ finalMessage: reply("one") }))).resolves.toEqual({ ok: true });
+				const first = snapshot();
+				expect(first.foregroundCompletion).toBeDefined();
+				// No intervening Running update: the marker alone must force durability and notification delivery.
+				const metadata = {
+					...(provider === "claude" ? { promptId: "prompt-2" } : { turnId: "turn-2" }),
+					finalMessage: reply("two"),
+				};
+				const second = request(metadata, "to_review", 300);
+				await expect(api.ingest(replayRequest(second))).resolves.toEqual({ ok: true });
+				const next = snapshot();
+				expect(next.completedResponses).toEqual(first.completedResponses);
+				expect(next.foregroundCompletion?.id).not.toBe(first.foregroundCompletion?.id);
+				expect(isNewTaskNotification(deriveTaskNotificationState(first), deriveTaskNotificationState(next))).toBe(
+					true,
+				);
+				expect(taskNotificationEventIdentity("project-1", next, "review")).not.toBe(
+					taskNotificationEventIdentity("project-1", first, "review"),
+				);
+				const timing = activityEntryTiming("review", next, 0);
+				expect(timing.reviewMarker).not.toBe(activityEntryTiming("review", first, 0).reviewMarker);
+				expect(timing.reviewMarker).not.toMatch(/prompt-2|turn-2|launch-1/);
+				await api.ingest(second);
+				await api.ingest(request(metadata, "to_review", 400));
+				expect(snapshot().foregroundCompletion).toEqual(next.foregroundCompletion);
+				expect(activityEntryTiming("review", snapshot(), 0)).toEqual(timing);
+				expect(persistSessionState).toHaveBeenCalledTimes(2);
+			},
+		);
+	}
+
+	it.each(["tool", "text-only"])("counts a same-prompt Claude %s wake once after a shell-only Stop", async (wake) => {
+		const { api, store, request, persistSessionState } = createHarness("claude");
+		const shellStop = buildHookIngestRequest({
+			identity: { taskId: "task-1", projectId: "project-1", sessionInstanceId: "launch-1" },
+			event: "to_review",
+			flagMetadata: { source: "claude" },
+			payload: { hook_event_name: "Stop", prompt_id: "prompt-1", background_tasks: [{ type: "shell" }] },
+		});
+		if (!shellStop.delivery) throw new Error("Expected a reliable Stop");
+		shellStop.delivery.occurredAt = 200;
+		await expect(api.ingest(replayRequest(shellStop))).resolves.toEqual({ ok: true });
+		const first = store.ensureEntry("task-1");
+		expect(first.recentProviderHookOrderObservations.at(-1)?.unboundedBackgroundWorkPending).toBe(true);
+		expect(first.foregroundCompletion).toBeDefined();
+		await api.ingest(shellStop);
+		expect(store.ensureEntry("task-1").foregroundCompletion).toEqual(first.foregroundCompletion);
+		if (wake === "tool") {
+			await api.ingest(request({ hookEventName: "PreToolUse", toolUseId: "wake" }, "activity", 300));
+			expect(store.ensureEntry("task-1").state).toBe("running");
+		}
+		persistSessionState.mockClear();
+		const final = request({}, "to_review", 400);
+		await expect(api.ingest(final)).resolves.toEqual({ ok: true });
+		const next = store.ensureEntry("task-1");
+		expect(next.reviewReason).toBe("hook");
+		expect(next.completedResponses).toEqual(first.completedResponses);
+		expect(next.foregroundCompletion?.id).not.toBe(first.foregroundCompletion?.id);
+		expect(activityEntryTiming("review", next, 0).reviewMarker).not.toBe(
+			activityEntryTiming("review", first, 0).reviewMarker,
+		);
+		expect(isNewTaskNotification(deriveTaskNotificationState(first), deriveTaskNotificationState(next))).toBe(true);
+		await api.ingest(replayRequest(final));
+		await api.ingest(request({}, "to_review", 500));
+		expect(store.ensureEntry("task-1").foregroundCompletion).toEqual(next.foregroundCompletion);
+		expect(persistSessionState).toHaveBeenCalledOnce();
+	});
+
 	it.each(providers)("retains the newest %s reply before the full same-ID request arrives", async (provider) => {
 		const { api, manager, store, request } = createHarness(provider);
 		const original = request({ finalMessage: latestReply, conversationSummaryText: "Shorter synopsis" });
@@ -150,6 +237,8 @@ describe("completion response retention when the persisted replay wins delivery"
 		);
 		await expect(api.ingest(replayRequest(original))).resolves.toEqual({ ok: true });
 		expect(store.getSummary("task-1")?.state).toBe("running");
+		const pending = store.getSummary("task-1")?.foregroundCompletion;
+		expect(pending).toBeDefined();
 		expect(store.getSummary("task-1")?.completedResponses.map((entry) => entry.text)).toEqual([
 			olderReply,
 			latestReply,
@@ -157,6 +246,7 @@ describe("completion response retention when the persisted replay wins delivery"
 		await api.ingest(original);
 		expect(manager.evaluateHookEventOrder).toHaveLastReturnedWith({ accepted: false, reason: "duplicate_delivery" });
 		await api.ingest(replayRequest(request({ finalMessage: latestReply }, "to_review", 300)));
+		expect(store.getSummary("task-1")?.foregroundCompletion).toEqual(pending);
 		expect(store.getSummary("task-1")?.state).toBe("awaiting_review");
 		expect(store.getSummary("task-1")?.completedResponses.map((entry) => entry.text)).toEqual([
 			olderReply,
@@ -177,6 +267,7 @@ describe("completion response retention when the persisted replay wins delivery"
 				await expect(api.ingest(replayRequest(original))).resolves.toEqual({ ok: true });
 				await expect(api.ingest(original)).resolves.toEqual({ ok: true });
 				expect(store.getSummary("task-1")?.completedResponses.map((entry) => entry.text)).toEqual([olderReply]);
+				expect(store.getSummary("task-1")?.foregroundCompletion).toBeUndefined();
 			},
 		);
 

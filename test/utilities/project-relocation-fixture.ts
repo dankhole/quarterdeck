@@ -105,9 +105,12 @@ export async function createProjectRelocationFixture(
 		});
 	const getAuthoritativeSessions = vi.fn(async ({ projectId, projectPath }: RuntimeTrpcProjectScope) => {
 		const manager = await registry.ensureTerminalManagerForProject(projectId, projectPath);
-		return Object.fromEntries(manager.store.listSummaries().map((summary) => [summary.taskId, summary]));
+		return {
+			readSessionsUnderLock: () =>
+				Object.fromEntries(manager.store.listSummaries().map((summary) => [summary.taskId, summary])),
+		};
 	});
-	const boardCommands = new ProjectBoardCommandService({ getAuthoritativeSessions });
+	const boardCommands = new ProjectBoardCommandService({ acquireSessionSource: getAuthoritativeSessions });
 	boardCommands.setProjectOperationRunner(runProjectOperation);
 	persistence = new RuntimeSessionPersistence({ projectRegistry: registry, boardCommands });
 	const sessionPersistence = persistence;

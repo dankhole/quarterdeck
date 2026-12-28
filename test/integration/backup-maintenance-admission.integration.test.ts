@@ -35,9 +35,14 @@ describe("backup CLI ownership admission", () => {
 		lease = null;
 		closing = false;
 		await mkdir(projectHome, { recursive: true });
+		const repoPath = join(directory, "project");
 		await writeFile(
 			join(stateHome, "projects", "index.json"),
-			JSON.stringify({ version: 1, entries: { "synthetic-project": { repoPath: join(directory, "project") } } }),
+			JSON.stringify({
+				version: 1,
+				entries: { "synthetic-project": { projectId: "synthetic-project", repoPath } },
+				repoPathToId: { [repoPath]: "synthetic-project" },
+			}),
 		);
 		await writeFile(join(projectHome, "board.json"), '{"columns":[]}');
 		await writeFile(join(projectHome, "state-transaction.json"), JSON.stringify(transaction));

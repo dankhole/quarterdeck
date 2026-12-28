@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { fetchRuntimeConfig, saveRuntimeConfig } from "@/runtime/runtime-config-query";
 import type { RuntimeConfigResponse, RuntimeConfigSaveRequest } from "@/runtime/types";
 import { useRuntimeConfigSync } from "@/runtime/use-runtime-config-sync";
@@ -9,6 +9,7 @@ export interface UseRuntimeConfigResult {
 	isLoading: boolean;
 	isSaving: boolean;
 	refresh: () => void;
+	/** Rejects on save failure. A superseded dialog or scope returns null. */
 	save: (nextConfig: RuntimeConfigSaveRequest) => Promise<RuntimeConfigResponse | null>;
 }
 
@@ -17,34 +18,31 @@ export function useRuntimeConfig(
 	projectId: string | null,
 	initialConfig: RuntimeConfigResponse | null = null,
 ): UseRuntimeConfigResult {
-	const [isSaving, setIsSaving] = useState(false);
-	const previousProjectIdRef = useRef<string | null>(null);
+	const scope = useMemo(() => ({ open, projectId }), [open, projectId]);
+	const currentScope = useRef<typeof scope | null>(null);
+	const [savingScope, setSavingScope] = useState<typeof scope | null>(null);
 	const didRetryAfterInitialErrorRef = useRef(false);
 	const lastLoggedErrorKeyRef = useRef<string | null>(null);
-	const queryFn = useCallback(async () => await fetchRuntimeConfig(projectId), [projectId]);
-	const configQuery = useTrpcQuery<RuntimeConfigResponse>({
+	const queryFn = useCallback(async () => ({ scope, config: await fetchRuntimeConfig(scope.projectId) }), [scope]);
+	const configQuery = useTrpcQuery({
 		enabled: open,
 		queryFn,
 		retainDataOnError: true,
 	});
 	const setConfigData = configQuery.setData;
+	const config = configQuery.data?.scope === scope ? configQuery.data.config : initialConfig;
+
+	useLayoutEffect(() => {
+		currentScope.current = scope;
+		didRetryAfterInitialErrorRef.current = false;
+		lastLoggedErrorKeyRef.current = null;
+		return () => {
+			currentScope.current = null;
+		};
+	}, [scope]);
 
 	useEffect(() => {
-		const projectChanged = previousProjectIdRef.current !== projectId;
-		previousProjectIdRef.current = projectId;
-		if (projectChanged) {
-			didRetryAfterInitialErrorRef.current = false;
-			lastLoggedErrorKeyRef.current = null;
-			setConfigData(initialConfig);
-			return;
-		}
-		if (configQuery.data === null && initialConfig !== null) {
-			setConfigData(initialConfig);
-		}
-	}, [configQuery.data, initialConfig, setConfigData, projectId]);
-
-	useEffect(() => {
-		if (!open || configQuery.data !== null) {
+		if (!open || config !== null) {
 			didRetryAfterInitialErrorRef.current = false;
 			lastLoggedErrorKeyRef.current = null;
 			return;
@@ -65,34 +63,37 @@ export function useRuntimeConfig(
 		didRetryAfterInitialErrorRef.current = true;
 		console.warn(`[quarterdeck][settings] Retrying runtime.getConfig once for scope ${scopeLabel}.`);
 		void configQuery.refetch();
-	}, [configQuery.data, configQuery.error, configQuery.isError, configQuery.refetch, open, projectId]);
+	}, [config, configQuery.error, configQuery.isError, configQuery.refetch, open, projectId]);
 
 	const save = useCallback(
 		async (nextConfig: RuntimeConfigSaveRequest): Promise<RuntimeConfigResponse | null> => {
-			setIsSaving(true);
+			if (!scope.open || currentScope.current !== scope) return null;
+			setSavingScope(scope);
 			try {
-				const saved = await saveRuntimeConfig(projectId, nextConfig);
-				setConfigData(saved);
+				const saved = await saveRuntimeConfig(scope.projectId, nextConfig);
+				if (currentScope.current !== scope) return null;
+				setConfigData({ scope, config: saved });
 				return saved;
-			} catch {
-				return null;
+			} catch (error) {
+				if (currentScope.current !== scope) return null;
+				throw error;
 			} finally {
-				setIsSaving(false);
+				if (currentScope.current === scope) setSavingScope(null);
 			}
 		},
-		[setConfigData, projectId],
+		[setConfigData, scope],
 	);
 
 	const refresh = useCallback(() => {
-		void configQuery.refetch();
-	}, [configQuery.refetch]);
+		if (currentScope.current === scope) void configQuery.refetch();
+	}, [configQuery.refetch, scope]);
 
 	useRuntimeConfigSync(open, refresh);
 
 	return {
-		config: configQuery.data ?? initialConfig,
-		isLoading: open ? configQuery.isLoading && configQuery.data === null && initialConfig === null : false,
-		isSaving,
+		config,
+		isLoading: open && configQuery.isLoading && config === null,
+		isSaving: savingScope === scope,
 		refresh,
 		save,
 	};

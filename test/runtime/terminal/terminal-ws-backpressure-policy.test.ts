@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WebSocket } from "ws";
 
 import type { TerminalSessionService } from "../../../src/terminal/terminal-session-service";
-import { createTerminalWsIoOutputState } from "../../../src/terminal/terminal-ws-backpressure-policy";
+import {
+	createTerminalWsIoOutputState,
+	OUTPUT_STALL_TIMEOUT_MS,
+} from "../../../src/terminal/terminal-ws-backpressure-policy";
 import { createTerminalStreamState, type IoOutputState } from "../../../src/terminal/terminal-ws-types";
 
 const states: IoOutputState[] = [];
@@ -18,7 +21,9 @@ function setup() {
 	const streamState = createTerminalStreamState();
 	const pauseOutput = vi.fn(() => true);
 	const resumeOutput = vi.fn(() => true);
-	const state = createTerminalWsIoOutputState({
+	const onStalled = vi.fn(() => state.dispose());
+	const state: IoOutputState = createTerminalWsIoOutputState({
+		onStalled,
 		ws: socket as unknown as WebSocket,
 		streamState,
 		clientId: "viewer-1",
@@ -26,8 +31,38 @@ function setup() {
 		terminalManager: { pauseOutput, resumeOutput } as unknown as TerminalSessionService,
 	});
 	states.push(state);
-	return { state, socket, send, streamState, pauseOutput, resumeOutput };
+	return { state, socket, send, streamState, pauseOutput, resumeOutput, onStalled };
 }
+
+describe("terminal output stall deadline", () => {
+	it("renews only on actual transport progress and cancels a pending drain at expiry", async () => {
+		const { socket, state, onStalled, resumeOutput } = setup();
+		socket.bufferedAmount = 20_000;
+		state.enqueueOutput(Buffer.from("pending"));
+		const drained = state.drainOutput();
+		vi.advanceTimersByTime(OUTPUT_STALL_TIMEOUT_MS - 16);
+		socket.bufferedAmount -= 1000;
+		vi.advanceTimersByTime(16);
+		expect(onStalled).not.toHaveBeenCalled();
+		vi.advanceTimersByTime(OUTPUT_STALL_TIMEOUT_MS - 1);
+		state.acknowledgeOutput(0);
+		expect(onStalled).not.toHaveBeenCalled();
+		vi.advanceTimersByTime(1);
+		expect(onStalled).toHaveBeenCalledOnce();
+		expect(resumeOutput).toHaveBeenCalledOnce();
+		await expect(drained).resolves.toBe(false);
+	});
+
+	it("does not depend on a closing socket delivering its close event", () => {
+		const { socket, state, onStalled, resumeOutput } = setup();
+		state.enqueueOutput(Buffer.alloc(120_000));
+		vi.advanceTimersByTime(4);
+		socket.readyState = 2;
+		vi.advanceTimersByTime(OUTPUT_STALL_TIMEOUT_MS);
+		expect(onStalled).toHaveBeenCalledOnce();
+		expect(resumeOutput).toHaveBeenCalledOnce();
+	});
+});
 
 describe("terminal IO drain fence", () => {
 	it("flushes the pending 4ms batch and waits for both outstanding and newly flushed bytes", async () => {

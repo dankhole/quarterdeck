@@ -44,6 +44,7 @@ export {
 	normalizeHiddenDefaultPromptShortcuts,
 	normalizePromptShortcuts,
 	pickBestInstalledAgentIdFromDetected,
+	preserveUnavailableRuntimeConfig,
 	type RuntimeConfigState,
 	type RuntimeConfigUpdateInput,
 	saveRuntimeConfig,

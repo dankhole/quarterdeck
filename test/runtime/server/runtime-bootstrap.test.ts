@@ -16,6 +16,7 @@ import { RuntimeStartupCleanupError, startRuntime } from "../../../src/server/ru
 import type { CreateRuntimeServerDependencies } from "../../../src/server/runtime-server";
 import { listProjectIndexEntries } from "../../../src/state";
 import * as relocationJournal from "../../../src/state/project-relocation-journal";
+import { assertNoPendingBackupRestore } from "../../../src/state/state-backup";
 import { InMemorySessionSummaryStore, TerminalSessionManager } from "../../../src/terminal";
 import { createHooksApi } from "../../../src/trpc/hooks-api";
 import { createTestTaskSessionSummary } from "../../utilities/task-session-factory";
@@ -90,6 +91,7 @@ vi.mock("../../../src/state", () => ({
 	pruneProjectSessionsForBoard: vi.fn(),
 }));
 vi.mock("../../../src/state/state-backup", () => ({
+	assertNoPendingBackupRestore: vi.fn(async () => {}),
 	createBackup: vi.fn(async () => null),
 	listBackups: vi.fn(async () => []),
 	startPeriodicBackups: vi.fn(),
@@ -171,6 +173,21 @@ describe("runtime bootstrap entry points", () => {
 				},
 			}),
 		).rejects.toBe(denied);
+		expect(mocks.calls).toEqual([]);
+	});
+
+	it("rejects a pending restore before diagnostics, recovery or project cleanup", async () => {
+		const denied = new Error("restore incomplete");
+		vi.mocked(assertNoPendingBackupRestore).mockRejectedValueOnce(denied);
+		const beforeRecovery = vi.fn(async () => {});
+		await expect(
+			startRuntime({
+				capabilities: createRuntimeCapabilities("unavailable"),
+				quarterdeckVersion: "test-version",
+				beforeRecovery,
+			}),
+		).rejects.toBe(denied);
+		expect(beforeRecovery).not.toHaveBeenCalled();
 		expect(mocks.calls).toEqual([]);
 	});
 

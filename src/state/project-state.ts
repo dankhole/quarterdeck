@@ -20,6 +20,7 @@ import {
 import { lockedFileSystem } from "../fs/locked-file-system";
 import { readProjectDirectoryIdentity } from "../fs/project-directory-identity";
 import { removeDirectoryWithRetries } from "../fs/remove-path";
+import type { ProjectBoardCommandScope } from "./project-board-command-service";
 import {
 	assignIndexedProjectGroup,
 	ensureProjectEntry,
@@ -103,15 +104,31 @@ interface PersistedProjectStateSaveRequest {
 	expectedRevision?: number;
 }
 
-export interface ApplyProjectBoardMutationInput {
+type ProjectSessions = Record<string, RuntimeTaskSessionSummary>;
+
+/** Acquire the owner before entering the lock. Both callbacks must be synchronous and memory-only. */
+export interface ProjectBoardSessionSource {
+	readSessionsUnderLock: () => ProjectSessions;
+	assertCurrent?: () => void;
+}
+
+export type ApplyProjectBoardMutationInput = {
 	expectedRevision?: number;
-	sessions: Record<string, RuntimeTaskSessionSummary>;
-	mutate: (board: RuntimeBoardData) => { board: RuntimeBoardData; changed: boolean };
+	mutate: (board: RuntimeBoardData, sessions: ProjectSessions) => { board: RuntimeBoardData; changed: boolean };
 	/** Runs under the project lock, after receipt/revision checks and before persistence. */
-	validateMutationUnderLock?: (before: RuntimeBoardData, after: RuntimeBoardData) => Promise<void>;
+	validateMutationUnderLock?: (
+		before: RuntimeBoardData,
+		after: RuntimeBoardData,
+		sessions: ProjectSessions,
+	) => Promise<void>;
 	persistSessionsOnNoop?: boolean;
 	commandIdentity?: ProjectBoardCommandIdentity;
-}
+} & (
+	| { sessionSource: ProjectBoardSessionSource }
+	| { remapSavedSessions: (sessions: ProjectSessions) => ProjectSessions }
+	/** Explicit snapshots are only for isolated setup/maintenance with no active runtime writer. */
+	| { sessions: ProjectSessions }
+);
 
 interface ProjectBoardCommandIdentity {
 	commandId: string;
@@ -457,17 +474,39 @@ export async function saveProjectState(
 }
 
 /**
+ * A session owner and receipt belong to the admitted project, not whichever project
+ * a new realpath lookup might discover. Never register a replacement, probe it for
+ * Git metadata, or even take its state lock (lock entry can install a journal).
+ */
+async function loadBoardCommandContext(target: ProjectBoardCommandScope | string): Promise<RuntimeProjectContext> {
+	const projectPath = typeof target === "string" ? resolve(target) : target.projectPath;
+	// Path-only callers must already name the exact indexed root, before resolving links.
+	const scope =
+		typeof target === "string"
+			? await loadProjectScopeByRepoPath(projectPath)
+			: await loadProjectScopeById(target.projectId);
+	if (
+		!scope ||
+		(typeof target !== "string" && scope.projectId !== target.projectId) ||
+		!areFileSystemPathsEqual(scope.repoPath, await canonicalizeProjectInputPath(projectPath))
+	) {
+		throw new Error("Project location changed before the board command.");
+	}
+	return await loadFullProjectContext(scope);
+}
+
+/**
  * Applies a pure board mutation while holding the project state lock.
  *
  * This is the persistence seam for runtime-owned board commands. It is not a
- * public/browser API: callers must supply authoritative runtime sessions and a
- * deterministic synchronous reducer.
+ * public/browser API: runtime writers supply a synchronous session reader and
+ * reducer so projection and persistence share one lock-held store snapshot.
  */
 export async function applyProjectBoardMutation(
-	cwd: string,
+	target: ProjectBoardCommandScope | string,
 	input: ApplyProjectBoardMutationInput,
 ): Promise<ApplyProjectBoardMutationResult> {
-	return await applyProjectBoardMutationFromContext(await loadProjectContext(cwd), input);
+	return await applyProjectBoardMutationFromContext(await loadBoardCommandContext(target), input);
 }
 
 /** Internal board-command persistence for identity-preserving maintenance while the folder is unavailable. */
@@ -476,29 +515,33 @@ export async function applyProjectBoardMutationById(
 	input: ApplyProjectBoardMutationInput,
 ): Promise<ApplyProjectBoardMutationResult> {
 	const scope = await loadProjectScopeById(projectId);
-	if (!scope) throw new Error(`Unknown project ID: ${projectId}`);
+	if (scope?.projectId !== projectId) throw new Error(`Unknown project ID: ${projectId}`);
 	return await applyProjectBoardMutationFromContext(toSavedProjectContext(scope), input);
 }
 
 /** Reconcile a committed lifecycle step without creating a receipt if none exists. */
 export async function replayProjectBoardCommand(
-	cwd: string,
-	sessions: Record<string, RuntimeTaskSessionSummary>,
+	target: ProjectBoardCommandScope | string,
+	sessions: ProjectSessions | (() => ProjectSessions),
 	identity: ProjectBoardCommandIdentity,
 ): Promise<ApplyProjectBoardMutationResult | null> {
-	const context = await loadProjectContext(cwd);
-	const parsed = parseProjectStateSavePayload({ sessions }, persistedProjectSessionsSaveRequestSchema);
+	const context = await loadBoardCommandContext(target);
 	return await withProjectStateLock(context.projectId, async () => {
 		const meta = await readProjectMetaUnderLock(context.projectId);
-		return await replayBoardCommandUnderLock(context, parsed.sessions, meta, identity, () =>
+		return await replayBoardCommandUnderLock(context, sessions, meta, identity, () =>
 			readProjectBoardUnderLock(context.projectId),
 		);
 	});
 }
 
+function parseBoardSessionsUnderLock(source: ProjectSessions | (() => ProjectSessions)): ProjectSessions {
+	const sessions = typeof source === "function" ? source() : source;
+	return parseProjectStateSavePayload({ sessions }, persistedProjectSessionsSaveRequestSchema).sessions;
+}
+
 async function replayBoardCommandUnderLock(
 	context: RuntimeProjectContext,
-	sessions: Record<string, RuntimeTaskSessionSummary>,
+	sessions: ProjectSessions | (() => ProjectSessions),
 	meta: ProjectStateMeta,
 	identity: ProjectBoardCommandIdentity,
 	readBoard: () => Promise<RuntimeBoardData>,
@@ -514,7 +557,7 @@ async function replayBoardCommandUnderLock(
 		state: toProjectStateResponse(
 			context,
 			board,
-			pruneOrphanSessionsForPersist(sessions, board),
+			pruneOrphanSessionsForPersist(parseBoardSessionsUnderLock(sessions), board),
 			meta.revision,
 			pendingWarning ? [pendingWarning] : undefined,
 		),
@@ -528,15 +571,24 @@ async function applyProjectBoardMutationFromContext(
 	context: RuntimeProjectContext,
 	input: ApplyProjectBoardMutationInput,
 ): Promise<ApplyProjectBoardMutationResult> {
-	const parsedSessions = parseProjectStateSavePayload(
-		{ sessions: input.sessions },
-		persistedProjectSessionsSaveRequestSchema,
-	).sessions;
 	return await withProjectStateLock(context.projectId, async () => {
 		const currentMeta = await readProjectMetaUnderLock(context.projectId);
+		let sessions: ProjectSessions | (() => ProjectSessions);
+		if ("sessionSource" in input) {
+			sessions = () => {
+				input.sessionSource.assertCurrent?.();
+				return input.sessionSource.readSessionsUnderLock();
+			};
+		} else if ("remapSavedSessions" in input) {
+			const saved = await readProjectSessionsUnderLock(context.projectId);
+			recordSessionsRepairWarning(context.projectId, saved);
+			sessions = input.remapSavedSessions(saved.sessions);
+		} else {
+			sessions = input.sessions;
+		}
 		const commandIdentity = input.commandIdentity;
 		if (commandIdentity) {
-			const replay = await replayBoardCommandUnderLock(context, parsedSessions, currentMeta, commandIdentity, () =>
+			const replay = await replayBoardCommandUnderLock(context, sessions, currentMeta, commandIdentity, () =>
 				readProjectBoardForWriteUnderLock(context.projectId, (result) =>
 					recordSessionsRepairWarning(context.projectId, result),
 				),
@@ -548,47 +600,16 @@ async function applyProjectBoardMutationFromContext(
 		const currentBoard = await readProjectBoardForWriteUnderLock(context.projectId, (result) =>
 			recordSessionsRepairWarning(context.projectId, result),
 		);
-		const mutation = input.mutate(currentBoard);
-		await input.validateMutationUnderLock?.(currentBoard, mutation.board);
-		if (!mutation.changed) {
-			if (commandIdentity) {
-				const nextRevision = currentMeta.revision + 1;
-				const parsedMutation = parseProjectStateSavePayload(
-					{
-						board: currentBoard,
-						sessions: pruneOrphanSessionsForPersist(parsedSessions, currentBoard),
-					},
-					persistedProjectStateSaveRequestSchema,
-				);
-				const persistedBoard = await externalizeBoardForCommitUnderLock(
-					context.projectId,
-					currentBoard,
-					parsedMutation.board,
-				);
-				const recentBoardCommands = appendBoardCommandReceipt(currentMeta.recentBoardCommands, {
-					commandId: commandIdentity.commandId,
-					fingerprint: commandIdentity.fingerprint,
-					revision: nextRevision,
-					appliedAt: Date.now(),
-					acceptedChange: false,
-				});
-				const persistedRevision = await writeProjectStateFiles(
-					context.projectId,
-					persistedBoard,
-					parsedMutation.sessions,
-					currentMeta.revision,
-					recentBoardCommands,
-				);
-				return {
-					state: toProjectStateResponse(context, persistedBoard, parsedMutation.sessions, persistedRevision),
-					changed: false,
-					acceptedChange: false,
-					replayed: false,
-				};
-			}
+		// A session-only write can advance durability without changing currentMeta.revision.
+		// Sample after acquiring the lock, never before context lookup or while queued.
+		const parsedSessions = parseBoardSessionsUnderLock(sessions);
+		const mutation = input.mutate(currentBoard, parsedSessions);
+		await input.validateMutationUnderLock?.(currentBoard, mutation.board, parsedSessions);
+		if (!mutation.changed && !commandIdentity) {
 			const prunedSessions = pruneOrphanSessionsForPersist(parsedSessions, currentBoard);
 			let persistedSessions: Record<string, RuntimeTaskSessionSummary>;
 			if (input.persistSessionsOnNoop) {
+				if ("sessionSource" in input) input.sessionSource.assertCurrent?.();
 				await lockedFileSystem.writeJsonFileAtomic(getProjectSessionsPath(context.projectId), prunedSessions, {
 					lock: null,
 					compact: true,
@@ -612,10 +633,12 @@ async function applyProjectBoardMutationFromContext(
 			};
 		}
 
+		// A first-seen no-op command still journals its receipt and consumes one revision.
+		const nextBoard = mutation.changed ? mutation.board : currentBoard;
 		const parsedMutation = parseProjectStateSavePayload(
 			{
-				board: mutation.board,
-				sessions: pruneOrphanSessionsForPersist(parsedSessions, mutation.board),
+				board: nextBoard,
+				sessions: pruneOrphanSessionsForPersist(parsedSessions, nextBoard),
 			},
 			persistedProjectStateSaveRequestSchema,
 		);
@@ -631,9 +654,10 @@ async function applyProjectBoardMutationFromContext(
 					fingerprint: commandIdentity.fingerprint,
 					revision: anticipatedRevision,
 					appliedAt: Date.now(),
-					acceptedChange: true,
+					acceptedChange: mutation.changed,
 				})
 			: currentMeta.recentBoardCommands;
+		if ("sessionSource" in input) input.sessionSource.assertCurrent?.();
 		const nextRevision = await writeProjectStateFiles(
 			context.projectId,
 			persistedBoard,
@@ -641,11 +665,11 @@ async function applyProjectBoardMutationFromContext(
 			currentMeta.revision,
 			recentBoardCommands,
 		);
-		await collectDroppedTaskImagesUnderLock(context.projectId, currentBoard, persistedBoard);
+		if (mutation.changed) await collectDroppedTaskImagesUnderLock(context.projectId, currentBoard, persistedBoard);
 		return {
 			state: toProjectStateResponse(context, persistedBoard, parsedMutation.sessions, nextRevision),
-			changed: true,
-			acceptedChange: true,
+			changed: mutation.changed,
+			acceptedChange: mutation.changed,
 			replayed: false,
 		};
 	});

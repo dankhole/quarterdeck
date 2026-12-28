@@ -104,7 +104,15 @@ export function hydrateFileEditorRecovery(records: readonly FileEditorRecoveryRe
 			scopeKey: record.scopeKey,
 			generation: 0,
 			scope: record.scope,
-			tab: { ...record.tab, isSaving: false, error: null, recoveryRequiresSave: true, recoveryId: record.id },
+			tab: {
+				...record.tab,
+				instanceId: crypto.randomUUID(),
+				revision: 0,
+				isSaving: false,
+				error: null,
+				recoveryRequiresSave: true,
+				recoveryId: record.id,
+			},
 			detached: true,
 		});
 	}
@@ -129,7 +137,15 @@ export function restoreFileEditorDraft(draft: FileEditorDraft): boolean {
 	if (!canRestoreFileEditorDraft(draft)) return false;
 	const workspace = workspaces.get(draft.scopeKey);
 	if (!workspace) return false;
-	const tab = { ...draft.tab, isSaving: false, error: null, recoveryRequiresSave: true };
+	const tab = {
+		...draft.tab,
+		instanceId: crypto.randomUUID(),
+		revision: 0,
+		isReloading: false,
+		isSaving: false,
+		error: null,
+		recoveryRequiresSave: true,
+	};
 	workspace.tabs = [...workspace.tabs.filter((candidate) => candidate.path !== tab.path), tab];
 	detachedDrafts.delete(draft.id);
 	changed();
@@ -274,8 +290,8 @@ export function discardFileEditorDraft(draft: FileEditorDraft): void {
 		if (!workspace || workspace.generation !== draft.generation) return;
 		// A confirmation only discards the exact version that was presented.
 		workspace.tabs = workspace.tabs.map((tab) =>
-			tab.path === draft.tab.path && tab.value === draft.tab.value && !tab.isSaving
-				? { ...tab, value: tab.savedValue, error: null }
+			tab === draft.tab && !tab.isSaving
+				? { ...tab, revision: tab.revision + 1, value: tab.savedValue, error: null, isReloading: false }
 				: tab,
 		);
 	}

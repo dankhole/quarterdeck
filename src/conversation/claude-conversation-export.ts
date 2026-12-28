@@ -1,5 +1,4 @@
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 
 import { parseClaudeHistoryRecord } from "./claude-history-parser.js";
 import { reconstructClaudeHistory } from "./claude-history-reconstruction.js";
@@ -21,16 +20,10 @@ const MAX_RAW_RECORD_BYTES = 16 * 1024 * 1024;
 const MAX_COMPACTION_SEGMENTS = 1_000;
 const READ_CHUNK_BYTES = 256 * 1024;
 
-/** The Claude profile root a native task's process resolves (CLAUDE_CONFIG_DIR or ~/.claude). */
-export function resolveClaudeTaskProfileRoot(
-	launchPath: string,
-	profile: { CLAUDE_CONFIG_DIR?: string; HOME?: string },
-): string {
-	return resolve(launchPath, profile.CLAUDE_CONFIG_DIR?.trim() || join(profile.HOME?.trim() || homedir(), ".claude"));
-}
+export { resolveClaudeTaskProfileRoot } from "./task-conversation-profile.js";
 
 export function resolveClaudeTaskHistoryRoots(profileRoot: string): string[] {
-	return [join(profileRoot, "projects")];
+	return profileRoot ? [join(profileRoot, "projects")] : [];
 }
 
 interface ExportRecord extends ParsedProviderRecordAtOffset {

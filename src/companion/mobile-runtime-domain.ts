@@ -12,6 +12,7 @@ import {
 	type RuntimeTaskSessionSummary,
 	sessionSummaryMatchesTask,
 } from "../core";
+import type { RuntimeBoardCard } from "../core/api/board.js";
 import { runtimeProjectBoardCommandSchema } from "../core/api/project-board-command.js";
 import type { AppThemeId } from "../core/app-themes.js";
 import { hasTaskSessionEvidence } from "../core/task-session-capabilities";
@@ -31,6 +32,9 @@ import {
 	resolveMobileLaunchChoice,
 } from "./mobile-launch-options.js";
 import {
+	MOBILE_MAX_SNAPSHOT_TASKS,
+	MOBILE_TASK_PAGE_SIZE,
+	type MobileDiscoveryRow,
 	type MobileOperation,
 	type MobileProject,
 	type MobileRequest,
@@ -302,7 +306,7 @@ function getCurrentTask(state: RuntimeProjectStateResponse, taskId: string, task
 			const saved = state.sessions[card.id];
 			return {
 				card,
-				column,
+				columnId: column.id,
 				summary: saved && sessionSummaryMatchesTask(card, saved) ? saved : undefined,
 			};
 		}
@@ -310,52 +314,77 @@ function getCurrentTask(state: RuntimeProjectStateResponse, taskId: string, task
 	return null;
 }
 
-function taskView(
+function taskProjection(
 	grant: MobileGrant,
 	project: Project,
 	state: RuntimeProjectStateResponse,
 	peekTaskUncommittedChanges?: PeekTaskUncommittedChanges,
-): MobileTask[] {
-	const tasks: MobileTask[] = [];
+) {
 	const scope = { projectId: project.projectId, repoPath: state.repoPath, metadataRevision: state.metadataRevision };
-	for (const column of state.board.columns) {
-		if (column.id !== "review" && column.id !== "in_progress") continue;
-		for (const card of column.cards) {
-			const stored = state.sessions[card.id];
-			const summary = stored && sessionSummaryMatchesTask(card, stored) ? stored : undefined;
-			const indicator = summary ? deriveTaskIndicatorState(summary) : null;
-			const sessionInstanceId = summary?.sessionInstanceId ?? null;
-			const launched = Boolean(sessionInstanceId && summary?.pid != null);
-			const progress = indicator?.publicStatus === "running" ? summary?.progressMessage?.trim() : null;
-			const completed = summary?.latestHookActivity?.finalMessage || summary?.completedResponses.at(-1)?.text;
-			const delegation = delegationView(summary, indicator);
-			const savedLaunch = mobileLaunchChoiceSchema.safeParse(projectMobileSavedLaunch(card));
-			const hasUncommittedChanges = peekTaskUncommittedChanges?.(scope, card);
-			tasks.push({
-				taskId: card.id,
-				taskCreatedAt: card.createdAt,
-				title: card.title?.trim().slice(0, 200) || "Untitled task",
-				columnId: column.id,
-				indicator: indicator?.kind ?? null,
-				state: indicator?.publicStatus ?? "review",
-				preview: (progress || completed)?.slice(0, 500) || null,
-				sessionInstanceId,
-				launchId:
-					launched && sessionInstanceId
-						? opaqueLaunchId(grant, project, card.id, card.createdAt, sessionInstanceId)
-						: null,
-				canStart: column.id === "review" && !hasTaskSessionEvidence(summary) && summary?.pid == null,
-				canStop: launched,
-				canInput: canSendMobileTaskInput(summary),
-				...(savedLaunch.success ? { launch: savedLaunch.data } : {}),
-				...(delegation ? { delegation } : {}),
-				...projectMobileTaskIdentity(card, state.repoPath),
-				...(card.pinned === true ? { pinned: true as const } : {}),
-				...(hasUncommittedChanges === true ? { hasUncommittedChanges } : {}),
-			});
-		}
+	const columns: { id: MobileTask["columnId"]; cards: RuntimeBoardCard[] }[] = [];
+	let total = 0;
+	for (const { id, cards } of state.board.columns) {
+		if (id !== "review" && id !== "in_progress") continue;
+		columns.push({ id, cards });
+		total += cards.length;
 	}
-	return tasks;
+
+	function row(card: RuntimeBoardCard, columnId: MobileTask["columnId"]) {
+		const stored = state.sessions[card.id];
+		const summary = stored && sessionSummaryMatchesTask(card, stored) ? stored : undefined;
+		const indicator = summary ? deriveTaskIndicatorState(summary) : null;
+		const display: MobileDiscoveryRow = {
+			taskId: card.id,
+			taskCreatedAt: card.createdAt,
+			title: card.title?.trim().slice(0, 200) || "Untitled task",
+			columnId,
+			indicator: indicator?.kind ?? null,
+			state: indicator?.publicStatus ?? "review",
+			...projectMobileTaskIdentity(card, state.repoPath),
+			...(card.pinned === true ? { pinned: true } : {}),
+			...(peekTaskUncommittedChanges?.(scope, card) === true ? { hasUncommittedChanges: true } : {}),
+		};
+		return { display, summary, indicator };
+	}
+
+	function detail(card: RuntimeBoardCard, columnId: MobileTask["columnId"]): MobileTask {
+		const { display, summary, indicator } = row(card, columnId);
+		const sessionInstanceId = summary?.sessionInstanceId ?? null;
+		const launched = Boolean(sessionInstanceId && summary?.pid != null);
+		const progress = indicator?.publicStatus === "running" ? summary?.progressMessage?.trim() : null;
+		const completed = summary?.latestHookActivity?.finalMessage || summary?.completedResponses.at(-1)?.text;
+		const delegation = delegationView(summary, indicator);
+		const savedLaunch = mobileLaunchChoiceSchema.safeParse(projectMobileSavedLaunch(card));
+		return {
+			...display,
+			preview: (progress || completed)?.slice(0, 500) || null,
+			sessionInstanceId,
+			launchId:
+				launched && sessionInstanceId
+					? opaqueLaunchId(grant, project, card.id, card.createdAt, sessionInstanceId)
+					: null,
+			canStart: columnId === "review" && !hasTaskSessionEvidence(summary) && summary?.pid == null,
+			canStop: launched,
+			canInput: canSendMobileTaskInput(summary),
+			...(savedLaunch.success ? { launch: savedLaunch.data } : {}),
+			...(delegation ? { delegation } : {}),
+		};
+	}
+
+	function page(index: number) {
+		// Each read replaces one page; never join results from different board revisions.
+		const page = Math.min(index, Math.max(0, Math.ceil(total / MOBILE_TASK_PAGE_SIZE) - 1));
+		let skip = page * MOBILE_TASK_PAGE_SIZE;
+		const rows: MobileDiscoveryRow[] = [];
+		for (const { id, cards } of columns) {
+			for (const card of cards.slice(skip, skip + MOBILE_TASK_PAGE_SIZE - rows.length))
+				rows.push(row(card, id).display);
+			skip = Math.max(0, skip - cards.length);
+			if (rows.length === MOBILE_TASK_PAGE_SIZE) break;
+		}
+		return { page, total, rows };
+	}
+	return { total, page, detail, all: () => columns.flatMap(({ id, cards }) => cards.map((card) => detail(card, id))) };
 }
 
 /**
@@ -402,6 +431,7 @@ export class MobileRuntimeDomain {
 				case "activity":
 					return await this.activity(grant);
 				case "snapshot":
+				case "taskPage":
 					return await this.snapshot(grant, request);
 				case "models":
 					return await this.models(grant, request);
@@ -512,23 +542,44 @@ export class MobileRuntimeDomain {
 
 	private async snapshot(
 		grant: MobileGrant,
-		request: Extract<MobileRequest, { kind: "snapshot" }>,
+		request: Extract<MobileRequest, { kind: "snapshot" | "taskPage" }>,
 	): Promise<MobileResponse> {
 		return await this.withProject(grant, request, async (project, scope) => {
 			const state = await this.readAvailable(project);
-			const launchAgentId = await this.deps.mobileLaunchCatalog?.getDefaultAgentId(scope).catch(() => undefined);
 			this.assertGrant(grant);
-			return fitMobileTaskIdentityBudget<Extract<MobileResponse, { kind: "snapshot" }>>({
-				kind: "snapshot",
+			const tasks = taskProjection(grant, project, state, this.deps.peekTaskUncommittedChanges);
+			const header = {
 				theme: this.deps.getTheme?.(),
 				projectId: project.projectId,
 				projectToken: request.projectToken,
 				projectName: (project.displayName || basename(project.repoPath) || "Project").slice(0, 120),
 				revision: state.revision,
+			};
+			if (request.kind === "taskPage") {
+				const current = await this.deps.loadProject(project.projectId);
+				this.assertGrant(grant);
+				if (!current || opaqueProjectToken(grant, current) !== request.projectToken)
+					return { kind: "error", code: "project_changed" };
+				const { focus } = request;
+				const exact = focus && getCurrentTask(state, focus.taskId, focus.taskCreatedAt);
+				if (focus && !exact) return { kind: "error", code: "task_changed" };
+				return {
+					kind: "taskPage",
+					...header,
+					...tasks.page(request.page),
+					...(exact ? { focusedTask: tasks.detail(exact.card, exact.columnId) } : {}),
+				};
+			}
+			if (tasks.total > MOBILE_MAX_SNAPSHOT_TASKS) return { kind: "error", code: "too_large" };
+			const launchAgentId = await this.deps.mobileLaunchCatalog?.getDefaultAgentId(scope).catch(() => undefined);
+			this.assertGrant(grant);
+			return fitMobileTaskIdentityBudget<Extract<MobileResponse, { kind: "snapshot" }>>({
+				kind: "snapshot",
+				...header,
 				workspace: { baseRef: mobileWorkspaceBaseRef(state) },
 				...(launchAgentId ? { launchAgentId } : {}),
 				trashEnabled: true,
-				tasks: taskView(grant, project, state, this.deps.peekTaskUncommittedChanges),
+				tasks: tasks.all(),
 			});
 		});
 	}
@@ -975,7 +1026,7 @@ export class MobileRuntimeDomain {
 			if (!task) return { operationId: request.operationId, status: "failed", outcomeCode: "stale_task" };
 			if (state.revision !== request.expectedRevision)
 				return { operationId: request.operationId, status: "failed", outcomeCode: "revision_conflict" };
-			if (task.column.id !== "review" || hasTaskSessionEvidence(task.summary) || task.summary?.pid != null)
+			if (task.columnId !== "review" || hasTaskSessionEvidence(task.summary) || task.summary?.pid != null)
 				return { operationId: request.operationId, status: "failed", outcomeCode: "invalid_transition" };
 			const operationId = lifecycleOperationId(grant, request.operationId);
 			attempt(async () => {
@@ -1007,7 +1058,7 @@ export class MobileRuntimeDomain {
 			if (!task) return { operationId: request.operationId, status: "failed", outcomeCode: "stale_task" };
 			if (state.revision !== request.expectedRevision)
 				return { operationId: request.operationId, status: "failed", outcomeCode: "revision_conflict" };
-			if (task.column.id !== request.sourceColumnId)
+			if (task.columnId !== request.sourceColumnId)
 				return { operationId: request.operationId, status: "failed", outcomeCode: "invalid_transition" };
 			const live = task.summary?.pid != null;
 			if (live) {

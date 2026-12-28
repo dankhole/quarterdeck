@@ -163,6 +163,9 @@ async function runMainCommand(options: CliOptions): Promise<void> {
 		...options,
 		quarterdeckVersion: QUARTERDECK_VERSION,
 		desktopStartup,
+		// Only an attached relay can take this path. Its unexpected exit revokes the
+		// desktop selection without sending a shutdown or revocation to a successor.
+		onAttachedOwnerLost: desktop ? () => process.exit(1) : undefined,
 		desktopRequestHostEffect: desktop
 			? (action, generation) => desktop.requestHostEffect(action, generation)
 			: undefined,

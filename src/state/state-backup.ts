@@ -5,65 +5,66 @@
 //
 // Backup layout:
 //   ~/.quarterdeck-backups/
-//     {ISO-timestamp}/
-//       manifest.json
+//     {ISO-timestamp}-{uuid}/
+//       manifest-v2.json (legacy snapshots have manifest.json)
 //       config.json
 //       projects/
 //         index.json
 //         {projectId}/
-//           board.json, sessions.json, meta.json, pinned-branches.json,
+//           config.json, board.json, sessions.json, meta.json, pinned-branches.json,
 //           lifecycle-operations.json, execution-ownership.json,
 //           images/{sha256} (hard links to immutable task image blobs)
 
-import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
+import { isUtf8 } from "node:buffer";
+import { randomUUID } from "node:crypto";
+import { lstat, mkdir, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, isAbsolute, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { z } from "zod";
 import { createTaggedLogger, normalizeDiagnosticErrorClass } from "../core";
-import { isNodeError } from "../fs";
 import { lockedFileSystem } from "../fs/locked-file-system";
 import { removeDirectoryWithRetries } from "../fs/remove-path";
-import { getProjectRelocationJournalPath, readProjectRelocationJournal } from "./project-relocation-journal";
-import { withProjectStateLock } from "./project-state-transaction";
+import { getProjectRelocationJournalPath } from "./project-relocation-journal";
+import { getProjectStateTransactionPath, withProjectStateLock } from "./project-state-transaction";
 import {
-	BOARD_FILENAME,
-	EXECUTION_OWNERSHIP_FILENAME,
-	getProjectBoardPath,
 	getProjectDirectoryPath,
-	getProjectExecutionOwnershipPath,
 	getProjectIndexLockRequest,
-	getProjectLifecycleOperationsPath,
-	getProjectMetaPath,
-	getProjectPinnedBranchesPath,
-	getProjectSessionsPath,
+	getProjectIndexPath,
 	getProjectsRootPath,
 	getRuntimeHomePath,
-	LIFECYCLE_OPERATIONS_FILENAME,
-	META_FILENAME,
-	PINNED_BRANCHES_FILENAME,
-	SESSIONS_FILENAME,
 } from "./project-state-utils";
 import { assertRuntimeWriteAdmission } from "./runtime-write-admission.js";
-import { getProjectTaskImagesPath, linkTaskImageBlobs, TASK_IMAGES_DIRNAME } from "./task-image-store";
+import {
+	assertSeparateBackupDirectory,
+	type BackupInventory,
+	type BackupManifest,
+	CONFIG_FILENAME,
+	digest,
+	discoverProjectIds,
+	hasEntry,
+	INDEX_KEY,
+	MANIFEST_FILENAME,
+	PROJECT_STATE_FILENAMES,
+	projectKey,
+	readBackupManifest,
+	readOptionalFile,
+	resolveBackupPath,
+} from "./state-backup-manifest";
+import { inspectSnapshot } from "./state-backup-preflight";
+import { assertNoPendingBackupRestore, restoreUnderMaintenance } from "./state-backup-restore";
+import {
+	getProjectTaskImagesPath,
+	isTaskImageSha256,
+	linkTaskImageBlobs,
+	TASK_IMAGES_DIRNAME,
+} from "./task-image-store";
+
+export type { BackupManifest } from "./state-backup-manifest";
+export { assertNoPendingBackupRestore } from "./state-backup-restore";
 
 const DEFAULT_BACKUP_HOME = join(homedir(), ".quarterdeck-backups");
 const DEFAULT_MAX_BACKUPS = 10;
-const PROJECT_STATE_FILENAMES = [
-	BOARD_FILENAME,
-	SESSIONS_FILENAME,
-	META_FILENAME,
-	PINNED_BRANCHES_FILENAME,
-	LIFECYCLE_OPERATIONS_FILENAME,
-	EXECUTION_OWNERSHIP_FILENAME,
-];
-const COORDINATION_JOURNAL_FILENAMES = [LIFECYCLE_OPERATIONS_FILENAME, EXECUTION_OWNERSHIP_FILENAME];
 const backupLog = createTaggedLogger("state-backup");
-
-export interface BackupManifest {
-	timestamp: number;
-	version: number;
-	projectIds: string[];
-	trigger: "startup" | "periodic" | "manual";
-}
 
 export interface BackupListEntry {
 	name: string;
@@ -85,76 +86,6 @@ function toBackupDirectoryName(date: Date): string {
 	return date.toISOString().replace(/[:.]/g, "-");
 }
 
-// --- File helpers ---
-
-async function fileExists(path: string): Promise<boolean> {
-	try {
-		await stat(path);
-		return true;
-	} catch {
-		return false;
-	}
-}
-
-async function copyFileIfExists(src: string, dest: string): Promise<void> {
-	try {
-		assertRuntimeWriteAdmission(getRuntimeHomePath());
-		const content = await readFile(src, "utf8");
-		assertRuntimeWriteAdmission(getRuntimeHomePath());
-		await lockedFileSystem.writeTextFileAtomic(dest, content, {
-			lock: null,
-			admissionPaths: [getRuntimeHomePath()],
-		});
-	} catch (error) {
-		if (!isNodeError(error, "ENOENT")) {
-			throw error;
-		}
-	}
-}
-
-async function restoreCoordinationJournal(src: string, dest: string): Promise<void> {
-	if (await fileExists(src)) {
-		await copyFileIfExists(src, dest);
-		return;
-	}
-	// Restoring a snapshot without a coordination journal must not retain
-	// operations or process ownership created after that snapshot.
-	assertRuntimeWriteAdmission(dest);
-	await rm(dest, { force: true });
-}
-
-async function readJsonFileSafe(path: string): Promise<unknown | null> {
-	try {
-		const raw = await readFile(path, "utf8");
-		return JSON.parse(raw) as unknown;
-	} catch {
-		return null;
-	}
-}
-
-async function discoverProjectIds(indexPath: string): Promise<string[]> {
-	const raw = await readJsonFileSafe(indexPath);
-	if (!raw || typeof raw !== "object") {
-		return [];
-	}
-	const index = raw as { entries?: Record<string, unknown> };
-	if (!index.entries || typeof index.entries !== "object") {
-		return [];
-	}
-	return Object.keys(index.entries);
-}
-
-async function resolveBackupPath(backupPathOrName: string): Promise<string> {
-	if (isAbsolute(backupPathOrName)) {
-		return backupPathOrName;
-	}
-	const backupDir = join(getBackupHomePath(), backupPathOrName);
-	if (await fileExists(join(backupDir, "manifest.json"))) {
-		return backupDir;
-	}
-	throw new Error(`Backup not found: ${backupPathOrName}`);
-}
-
 // --- Core operations ---
 
 export interface CreateBackupOptions {
@@ -169,8 +100,17 @@ export interface CreateBackupOptions {
 export function createBackup(options: CreateBackupOptions = {}): Promise<string | null> {
 	// Location changes commit board/session paths before their indexed path. Keep
 	// the index fixed until all project snapshots have rejected pending moves.
-	return trackBackupOperation(
-		lockedFileSystem.withLock(getProjectIndexLockRequest(), async () => await createBackupUnderIndexLock(options)),
+	return trackBackupOperation(createAdmittedBackup(options));
+}
+
+async function createAdmittedBackup(options: CreateBackupOptions): Promise<string | null> {
+	await assertNoPendingBackupRestore();
+	await hasEntry(getProjectsRootPath(), "directory");
+	// All settings writes take the global config lock, including project-only
+	// saves. Keep config and pins on the same side of each such save.
+	return await lockedFileSystem.withLocks(
+		[getProjectIndexLockRequest(), { path: join(getRuntimeHomePath(), CONFIG_FILENAME) }],
+		async () => await createBackupUnderIndexLock(options),
 	);
 }
 
@@ -198,73 +138,76 @@ async function createBackupUnderIndexLock(options: CreateBackupOptions): Promise
 
 	const runtimeHome = getRuntimeHomePath();
 	assertRuntimeWriteAdmission(runtimeHome);
-	const globalConfigPath = join(runtimeHome, "config.json");
-	const projectsRoot = getProjectsRootPath();
-	const indexPath = join(projectsRoot, "index.json");
-
-	const indexExists = await fileExists(indexPath);
-	const configExists = await fileExists(globalConfigPath);
-	if (!indexExists && !configExists) {
-		return null;
+	const index = await readOptionalFile(getProjectIndexPath());
+	const config = await readOptionalFile(join(runtimeHome, CONFIG_FILENAME));
+	if (!index && !config) return null;
+	const projectIds = discoverProjectIds(index);
+	const now = new Date();
+	const backupHome = getBackupHomePath();
+	assertRuntimeWriteAdmission(runtimeHome);
+	await mkdir(backupHome, { recursive: true, mode: 0o700 });
+	await assertSeparateBackupDirectory(backupHome);
+	// An existing snapshot (including an old-format one) is never reused or cleaned up on failure.
+	const backupDir = join(backupHome, `${toBackupDirectoryName(now)}-${randomUUID()}`);
+	assertRuntimeWriteAdmission(runtimeHome);
+	await mkdir(backupDir, { mode: 0o700 });
+	const files: BackupInventory = {};
+	async function capture(key: string, bytes: Buffer | null): Promise<void> {
+		files[key] = bytes ? digest(bytes) : null;
+		if (!bytes) return;
+		if (!isUtf8(bytes)) throw new Error(`Invalid UTF-8 in ${key}; cannot create a lossless backup.`);
+		await lockedFileSystem.writeTextFileAtomic(join(backupDir, key), bytes.toString("utf8"), {
+			lock: null,
+			mode: 0o600,
+			admissionPaths: [runtimeHome],
+		});
 	}
 
-	const projectIds = await discoverProjectIds(indexPath);
-	const now = new Date();
-	const backupDir = join(getBackupHomePath(), toBackupDirectoryName(now));
-	assertRuntimeWriteAdmission(runtimeHome);
-	await mkdir(backupDir, { recursive: true });
-
 	try {
-		await copyFileIfExists(globalConfigPath, join(backupDir, "config.json"));
-
-		const backupProjectsDir = join(backupDir, "projects");
-		if (indexExists) {
-			assertRuntimeWriteAdmission(runtimeHome);
-			await mkdir(backupProjectsDir, { recursive: true });
-			await copyFileIfExists(indexPath, join(backupProjectsDir, "index.json"));
-		}
-
+		await capture(CONFIG_FILENAME, config);
+		await capture(INDEX_KEY, index);
 		for (const projectId of projectIds) {
-			const wsBackupDir = join(backupProjectsDir, projectId);
+			await hasEntry(getProjectDirectoryPath(projectId), "directory");
+			await hasEntry(getProjectStateTransactionPath(projectId), "file");
+			const projectBackup = join(backupDir, "projects", projectId);
 			assertRuntimeWriteAdmission(runtimeHome);
-			await mkdir(wsBackupDir, { recursive: true });
+			await mkdir(projectBackup, { mode: 0o700 });
 			await withProjectStateLock(projectId, async () => {
-				if (await readProjectRelocationJournal(projectId)) {
+				if (await hasEntry(getProjectRelocationJournalPath(projectId), "file")) {
 					throw new Error(
 						`Project "${projectId}" has a folder relocation awaiting recovery. Finish it before backing up.`,
 					);
 				}
-				// Link blobs before copying the board so a snapshot never references a missing image.
-				await linkTaskImageBlobs(getProjectTaskImagesPath(projectId), join(wsBackupDir, TASK_IMAGES_DIRNAME), {
-					admissionPath: runtimeHome,
-				});
-				await copyFileIfExists(getProjectBoardPath(projectId), join(wsBackupDir, BOARD_FILENAME));
-				await copyFileIfExists(getProjectSessionsPath(projectId), join(wsBackupDir, SESSIONS_FILENAME));
-				await copyFileIfExists(getProjectMetaPath(projectId), join(wsBackupDir, META_FILENAME));
-				await copyFileIfExists(
-					getProjectPinnedBranchesPath(projectId),
-					join(wsBackupDir, PINNED_BRANCHES_FILENAME),
-				);
-				await copyFileIfExists(
-					getProjectLifecycleOperationsPath(projectId),
-					join(wsBackupDir, LIFECYCLE_OPERATIONS_FILENAME),
-				);
-				await copyFileIfExists(
-					getProjectExecutionOwnershipPath(projectId),
-					join(wsBackupDir, EXECUTION_OWNERSHIP_FILENAME),
-				);
+				const images = getProjectTaskImagesPath(projectId);
+				if (await hasEntry(images, "directory")) {
+					const destination = join(projectBackup, TASK_IMAGES_DIRNAME);
+					const hashes = (await readdir(images)).filter(isTaskImageSha256);
+					if ((await linkTaskImageBlobs(images, destination, { admissionPath: runtimeHome })) !== hashes.length) {
+						throw new Error(`Could not capture all task images for project "${projectId}".`);
+					}
+					for (const hash of hashes) files[projectKey(projectId, `${TASK_IMAGES_DIRNAME}/${hash}`)] = hash;
+				}
+				for (const filename of PROJECT_STATE_FILENAMES) {
+					const key = projectKey(projectId, filename);
+					await capture(key, await readOptionalFile(join(runtimeHome, key)));
+				}
 			});
 		}
 
 		// Manifest written last — acts as the commit signal.
 		const manifest: BackupManifest = {
 			timestamp: now.getTime(),
-			version: 1,
+			version: 2,
+			files,
 			projectIds,
 			trigger,
 		};
+		// A pending intent or missing blob must not displace the last restore
+		// point. Verify the captured bytes, not a newer view of the live files.
+		// Failure leaves the periodic fingerprint unchanged for the next tick.
+		await inspectSnapshot(backupDir, manifest);
 		assertRuntimeWriteAdmission(runtimeHome);
-		await lockedFileSystem.writeJsonFileAtomic(join(backupDir, "manifest.json"), manifest, {
+		await lockedFileSystem.writeJsonFileAtomic(join(backupDir, MANIFEST_FILENAME), manifest, {
 			lock: null,
 			admissionPaths: [runtimeHome],
 		});
@@ -286,99 +229,47 @@ async function createBackupUnderIndexLock(options: CreateBackupOptions): Promise
 /** List all valid backups, newest-first. */
 export async function listBackups(): Promise<BackupListEntry[]> {
 	const backupHome = getBackupHomePath();
-	let entries: string[];
-	try {
-		entries = await readdir(backupHome);
-	} catch (error) {
-		if (isNodeError(error, "ENOENT")) {
-			return [];
-		}
-		throw error;
-	}
-
+	if (!(await hasEntry(backupHome, "directory"))) return [];
+	await assertSeparateBackupDirectory(backupHome);
 	const backups: BackupListEntry[] = [];
-	for (const name of entries) {
-		const backupDir = join(backupHome, name);
-		const manifest = (await readJsonFileSafe(join(backupDir, "manifest.json"))) as BackupManifest | null;
-		if (!manifest || typeof manifest.timestamp !== "number") {
-			continue;
+	for (const entry of await readdir(backupHome, { withFileTypes: true })) {
+		if (!entry.isDirectory()) continue;
+		try {
+			const path = resolveBackupPath(backupHome, entry.name);
+			const manifest = await readBackupManifest(path);
+			backups.push({ name: entry.name, path, manifest });
+		} catch {
+			// Incomplete, unsupported, or unsafe snapshots are not candidates for pruning.
 		}
-		backups.push({ name, path: backupDir, manifest });
 	}
 
 	backups.sort((a, b) => b.manifest.timestamp - a.manifest.timestamp);
 	return backups;
 }
 
-/**
- * Restore state from a backup. Overwrites current state files.
- * The caller should ensure the Quarterdeck server is not running.
- */
-export async function restoreBackup(backupPathOrName: string): Promise<BackupManifest> {
-	assertRuntimeWriteAdmission(getRuntimeHomePath());
-	const backupDir = await resolveBackupPath(backupPathOrName);
-	const manifest = (await readJsonFileSafe(join(backupDir, "manifest.json"))) as BackupManifest | null;
-	if (!manifest) {
-		throw new Error(`No valid manifest found in backup: ${backupDir}`);
-	}
-
-	const runtimeHome = getRuntimeHomePath();
-	const projectsRoot = getProjectsRootPath();
-	const currentProjectIds = await discoverProjectIds(join(projectsRoot, "index.json"));
-	for (const projectId of new Set([...currentProjectIds, ...manifest.projectIds])) {
-		if (await readProjectRelocationJournal(projectId)) {
-			throw new Error(
-				`Project "${projectId}" has a folder relocation awaiting recovery. Finish it before restoring.`,
-			);
-		}
-		const journalFilename = basename(getProjectRelocationJournalPath(projectId));
-		if (await fileExists(join(backupDir, "projects", projectId, journalFilename))) {
-			throw new Error("This backup contains an unfinished folder relocation and cannot be restored safely.");
-		}
-	}
-
-	const backupConfigPath = join(backupDir, "config.json");
-	if (await fileExists(backupConfigPath)) {
-		assertRuntimeWriteAdmission(runtimeHome);
-		await mkdir(runtimeHome, { recursive: true });
-		await copyFileIfExists(backupConfigPath, join(runtimeHome, "config.json"));
-	}
-
-	const backupIndexPath = join(backupDir, "projects", "index.json");
-	if (await fileExists(backupIndexPath)) {
-		assertRuntimeWriteAdmission(runtimeHome);
-		await mkdir(projectsRoot, { recursive: true });
-		await copyFileIfExists(backupIndexPath, join(projectsRoot, "index.json"));
-	}
-
-	for (const projectId of manifest.projectIds) {
-		const wsBackupDir = join(backupDir, "projects", projectId);
-		const wsDir = getProjectDirectoryPath(projectId);
-		assertRuntimeWriteAdmission(wsDir);
-		await mkdir(wsDir, { recursive: true });
-		// Recover and remove any pending commit before replacing it with the backup.
-		await withProjectStateLock(projectId, async () => {
-			// Restore referenced blobs before the board that names them. Extra live
-			// blobs are harmless; the next collection removes unreferenced ones.
-			await linkTaskImageBlobs(join(wsBackupDir, TASK_IMAGES_DIRNAME), getProjectTaskImagesPath(projectId), {
-				verifySource: true,
-			});
-			for (const filename of PROJECT_STATE_FILENAMES) {
-				if (COORDINATION_JOURNAL_FILENAMES.includes(filename)) {
-					await restoreCoordinationJournal(join(wsBackupDir, filename), join(wsDir, filename));
-				} else {
-					await copyFileIfExists(join(wsBackupDir, filename), join(wsDir, filename));
-				}
-			}
-		});
-	}
-
-	return manifest;
+/** Caller holds runtime maintenance. Without an argument, finish a pending
+ * restore before considering the latest available snapshot. */
+export async function restoreBackup(backupPathOrName?: string): Promise<BackupManifest> {
+	const requested =
+		backupPathOrName === undefined ? undefined : resolveBackupPath(getBackupHomePath(), backupPathOrName);
+	return await restoreUnderMaintenance(requested, async () => {
+		const latest = (await listBackups())[0];
+		if (!latest) throw new Error("No backups available to restore.");
+		return latest.path;
+	});
 }
 
 /** Remove backups older than the most recent `keep` backups. */
 export async function pruneBackups(keep: number = DEFAULT_MAX_BACKUPS): Promise<number> {
-	const backups = await listBackups();
+	await assertNoPendingBackupRestore();
+	// Keep pre-upgrade restore points for old readers. Never recursively remove
+	// imported/user-named directories just because they have a readable manifest.
+	const backups = (await listBackups()).filter(({ name, manifest }) => {
+		const prefix = `${toBackupDirectoryName(new Date(manifest.timestamp))}-`;
+		return (
+			manifest.version === 2 && name.startsWith(prefix) && z.uuidv4().safeParse(name.slice(prefix.length)).success
+		);
+	});
 	if (backups.length <= keep) {
 		return 0;
 	}
@@ -405,31 +296,29 @@ let periodicGeneration = 0;
 
 /** Lightweight change detection via mtime + size — avoids reading file contents every tick. */
 async function computeStateFingerprint(): Promise<string> {
+	await assertNoPendingBackupRestore();
+	await hasEntry(getProjectsRootPath(), "directory");
 	const parts: string[] = [];
 	const runtimeHome = getRuntimeHomePath();
-	const indexPath = join(getProjectsRootPath(), "index.json");
+	const indexPath = getProjectIndexPath();
 
-	for (const path of [join(runtimeHome, "config.json"), indexPath]) {
+	for (const path of [join(runtimeHome, CONFIG_FILENAME), indexPath]) {
 		try {
-			const info = await stat(path);
+			const info = await lstat(path);
 			parts.push(`${path}:${info.mtimeMs}:${info.size}`);
 		} catch {
 			parts.push(`${path}:missing`);
 		}
 	}
 
-	for (const projectId of await discoverProjectIds(indexPath)) {
+	for (const projectId of discoverProjectIds(await readOptionalFile(indexPath))) {
+		await hasEntry(getProjectDirectoryPath(projectId), "directory");
+		await hasEntry(getProjectStateTransactionPath(projectId), "file");
 		await withProjectStateLock(projectId, async () => {
-			for (const getter of [
-				getProjectBoardPath,
-				getProjectSessionsPath,
-				getProjectMetaPath,
-				getProjectLifecycleOperationsPath,
-				getProjectExecutionOwnershipPath,
-			]) {
-				const path = getter(projectId);
+			for (const filename of PROJECT_STATE_FILENAMES) {
+				const path = join(getProjectDirectoryPath(projectId), filename);
 				try {
-					const info = await stat(path);
+					const info = await lstat(path);
 					parts.push(`${path}:${info.mtimeMs}:${info.size}`);
 				} catch {
 					parts.push(`${path}:missing`);

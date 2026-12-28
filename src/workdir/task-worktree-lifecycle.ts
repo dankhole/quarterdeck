@@ -1,5 +1,5 @@
 import { mkdir, readdir } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { loadRuntimeConfig } from "../config/runtime-config";
 import {
 	areFileSystemPathsEqual,
@@ -12,7 +12,13 @@ import { getTaskWorktreesHomePath, loadProjectContext } from "../state/project-s
 import { GIT_USER_ACTION_OPTIONS, readGitHeadInfo, runGit } from "./git-utils";
 import { resolveTaskWorktreeCleanupPath } from "./task-worktree-cleanup-path";
 import { deferredTaskWorkspaceDeletes, stageTaskWorkspaceForDelete } from "./task-worktree-deferred-delete";
-import { assertTaskWorktreeRegistration, isGitWorktreePathRegistered } from "./task-worktree-identity";
+import {
+	assertTaskWorktreeRegistration,
+	findGitWorktreeRegistration,
+	isGitWorktreePathRegistered,
+	resolvePhysicalWorktreePath,
+	TaskWorktreeRegistrationError,
+} from "./task-worktree-identity";
 import { deleteTaskPatchFiles, findTaskPatch } from "./task-worktree-patch";
 import { getWorkdirFolderLabelForWorktreePath, normalizeTaskIdForWorktreePath } from "./task-worktree-path";
 import {
@@ -74,29 +80,57 @@ export function getTaskWorktreePath(repoPath: string, taskId: string): string {
 	return join(getWorktreesRootPath(taskId), projectLabel);
 }
 
+async function removableRegistrationPath(
+	repoPath: string,
+	worktreePath: string,
+	taskId: string,
+): Promise<string | null> {
+	const registration = await findGitWorktreeRegistration(repoPath, worktreePath);
+	if (!registration) return null;
+	if (registration.main || registration.locked) {
+		throw new Error("Cannot remove a main or locked Git worktree. Its registration was preserved.");
+	}
+	// A redirect in either direction can make two task folders physically identical.
+	// The registered task component must belong to this task before following any links.
+	const home = getTaskWorktreesHomePath();
+	const taskRoot = join(await resolvePhysicalWorktreePath(dirname(home)), basename(home), taskId);
+	const registeredRoot = dirname(registration.path);
+	if (
+		(!areFileSystemPathsEqual(registeredRoot, taskRoot) &&
+			!areFileSystemPathsEqual(registeredRoot, join(home, taskId))) ||
+		!areFileSystemPathsEqual(dirname(await resolvePhysicalWorktreePath(registration.path)), taskRoot)
+	) {
+		throw new Error("The registered workspace is outside its managed task folder. Its registration was preserved.");
+	}
+	return registration.path;
+}
+
+/** Under the repository setup lock, remove only a verified, now-missing checkout. */
+async function unregisterMissingWorktree(repoPath: string, registeredPath: string): Promise<void> {
+	if (await taskWorktreeEntryExists(registeredPath)) {
+		throw new Error("The task workspace appeared during cleanup. Its files were preserved.");
+	}
+	const result = await runGit(repoPath, ["worktree", "remove", "--", registeredPath], GIT_USER_ACTION_OPTIONS);
+	// Git may have removed the registration even if its response was lost. Never
+	// prune the repository: unavailable sibling worktrees can also be prunable.
+	if (await isGitWorktreePathRegistered(repoPath, registeredPath)) {
+		throw new Error(result.stderr || result.error || "Git did not remove the task worktree registration.");
+	}
+}
+
 async function removeTaskWorktreeInternal(repoPath: string, worktreePath: string, taskId: string): Promise<boolean> {
-	const existed = await pathExists(worktreePath);
+	const existed = await taskWorktreeEntryExists(worktreePath);
+	const registeredPath = await removableRegistrationPath(repoPath, worktreePath, taskId);
 	if (await taskWorktreeEntryExists(join(worktreePath, ".git"))) {
+		if (!registeredPath) throw new TaskWorktreeRegistrationError(worktreePath);
 		await assertTaskWorktreeRegistration(worktreePath);
 	}
-	// Renaming first makes `git worktree remove` only drop the now-missing registration,
-	// so neither Git nor this lock holder spends minutes deleting dependency trees.
-	const stagedPath = existed ? await stageTaskWorkspaceForDelete(worktreePath, taskId) : null;
-	const removeResult = await runGit(
-		repoPath,
-		["worktree", "remove", "--force", worktreePath],
-		GIT_USER_ACTION_OPTIONS,
-	);
-	if (stagedPath) deferredTaskWorkspaceDeletes.schedule(stagedPath);
-	else await removeDirectoryWithRetries(worktreePath);
-	if (!removeResult.ok) {
-		// Git only prunes missing worktrees. Remove the directory first so a
-		// failed Git removal cannot leave the task's branch checked out forever.
-		const pruned = await runGit(repoPath, ["worktree", "prune"], GIT_USER_ACTION_OPTIONS);
-		if (!pruned.ok) {
-			throw new Error(pruned.stderr || pruned.error || "Could not prune task worktree registration.");
-		}
+	if (existed) {
+		const stagedPath = await stageTaskWorkspaceForDelete(worktreePath, taskId);
+		if (stagedPath) deferredTaskWorkspaceDeletes.schedule(stagedPath);
+		else await removeDirectoryWithRetries(worktreePath, { requirePhysicalDirectory: true });
 	}
+	if (registeredPath) await unregisterMissingWorktree(repoPath, registeredPath);
 	return existed;
 }
 
@@ -169,9 +203,6 @@ export async function ensureTaskWorktreeIfDoesntExist(
 					existingPath: options.existingPath,
 				})
 			: (options.existingPath ?? getTaskWorktreePath(context.repoPath, taskId));
-		if (options.existingPath && !(await pathExists(worktreePath))) {
-			throw new Error("The existing task worktree is unavailable. Task files were preserved.");
-		}
 		// Investigation note: ensure is called on every task start. The previous implementation
 		// compared the worktree HEAD to the latest baseRef commit and recreated the worktree
 		// when the base branch advanced, which could destroy valid task progress. Existing
@@ -221,7 +252,11 @@ export async function ensureTaskWorktreeIfDoesntExist(
 				}
 			}
 
-			if (options.restoreOnly && (await isGitWorktreePathRegistered(context.repoPath, worktreePath))) {
+			if (options.existingPath) {
+				throw new Error("The existing task worktree is unavailable. Task files were preserved.");
+			}
+			const restoring = options.restoreOnly || options.restoreFromTrash;
+			if (restoring && (await isGitWorktreePathRegistered(context.repoPath, worktreePath))) {
 				throw new Error("The registered task worktree is unavailable. Its registration was preserved.");
 			}
 			const storedPatch = (await getPendingTaskPatchRestore(restoreIdentity)) ?? (await findTaskPatch(taskId));
@@ -243,7 +278,7 @@ export async function ensureTaskWorktreeIfDoesntExist(
 				};
 			}
 
-			if ((options.restoreFromTrash || options.restoreOnly) && !storedPatch && !branchCommit) {
+			if (restoring && !storedPatch && !branchCommit) {
 				throw new Error(
 					"The archived task has no surviving task branch or saved patch. Restore was stopped to preserve its remaining files.",
 				);
@@ -265,12 +300,11 @@ export async function ensureTaskWorktreeIfDoesntExist(
 				);
 			}
 			const baseCommit = baseRefResult.stdout;
+			if (!restoring) {
+				const registeredPath = await removableRegistrationPath(context.repoPath, worktreePath, taskId);
+				if (registeredPath) await unregisterMissingWorktree(context.repoPath, registeredPath);
+			}
 			if (storedPatch) await beginTaskPatchRestore(restoreIdentity, storedPatch);
-
-			// Clean up stale worktree registrations that can linger when git
-			// worktree remove fails or the process is interrupted. Without this,
-			// git worktree add refuses with "missing but already registered".
-			await runGit(context.repoPath, ["worktree", "prune"], GIT_USER_ACTION_OPTIONS);
 
 			await mkdir(dirname(worktreePath), { recursive: true });
 

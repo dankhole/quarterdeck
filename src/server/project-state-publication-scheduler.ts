@@ -191,7 +191,13 @@ export class ProjectStatePublicationScheduler {
 	}
 
 	private retry(projectId: string, lane: ProjectPublicationLane, state: RuntimeProjectStateResponse): void {
-		// Retry with the latest committed state, keeping a newer pending commit if one arrived.
+		if (lane.drained || this.closed) return;
+		// An in-flight attempt can fail after a new commit arrived. Its backoff
+		// and exhaustion belong to the old revision, not the untried successor.
+		if (lane.pending && lane.pending.revision > state.revision) {
+			lane.retryAttempt = 0;
+			return; // kick() in the run's finally starts the successor immediately.
+		}
 		if (!lane.pending || lane.pending.revision < state.revision) lane.pending = state;
 		const delay = this.retryDelaysMs[lane.retryAttempt];
 		if (delay === undefined) {

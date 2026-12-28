@@ -22,7 +22,7 @@ interface SlotSocketCallbacks {
 	onIoClose: () => void;
 	onControlClose: () => void;
 	onConnectionReady: () => void;
-	onLastError: (message: string | null) => void;
+	onLastError: (message: string) => void;
 	ensureVisible: () => void;
 	invalidateResize: () => void;
 	requestResize: () => void;
@@ -114,7 +114,6 @@ export class SlotSocketManager {
 				return;
 			}
 			log.debug(`[perf] slot ${this.slotId} IO socket open`, { elapsedMs: (performance.now() - t0).toFixed(1) });
-			this.callbacks.onLastError(null);
 			this.callbacks.invalidateResize();
 			this.callbacks.onIoOpen();
 			if (this.restoreCompleted && this.callbacks.getVisibleContainer()) {
@@ -144,8 +143,12 @@ export class SlotSocketManager {
 			if (this.restoreInProgress) {
 				log.warn(`slot ${this.slotId} IO socket closed while restore was pending`);
 			}
+			this.clearRestoreWatchdog();
+			this.restoreInProgress = false;
 			this.callbacks.onIoClose();
-			this.callbacks.onLastError("Terminal stream closed. Close and reopen to reconnect.");
+			if (!this.ioSocket && !this.callbacks.isDisposed()) {
+				this.callbacks.onLastError("Terminal stream closed. Close and reopen to reconnect.");
+			}
 		};
 	}
 
@@ -158,15 +161,19 @@ export class SlotSocketManager {
 			getTerminalWebSocketUrl("control", taskId, projectId, this.clientId, taskCreatedAt),
 		);
 		this.controlSocket = controlSocket;
+		// Control can outlive IO. A late snapshot (including an in-flight apply)
+		// cannot finish the failed pair's handshake or clear its stream error.
+		const ioPeer = this.ioSocket;
+		const ownsRestore = () =>
+			!this.callbacks.isDisposed() && this.controlSocket === controlSocket && this.ioSocket === ioPeer;
 		this.beginRestoreCycle("initial_connect");
 		controlSocket.onopen = () => {
-			if (this.callbacks.isDisposed() || this.controlSocket !== controlSocket) {
+			if (!ownsRestore()) {
 				return;
 			}
 			log.debug(`[perf] slot ${this.slotId} control socket open`, {
 				elapsedMs: (performance.now() - t0).toFixed(1),
 			});
-			this.callbacks.onLastError(null);
 			this.callbacks.invalidateResize();
 			this.callbacks.requestResize();
 		};
@@ -182,17 +189,18 @@ export class SlotSocketManager {
 			}
 
 			if (payload.type === "restore") {
+				if (!ownsRestore()) return;
 				this.beginRestoreCycle("restore_payload");
 				void this.callbacks
 					.onRestore(payload.snapshot, payload.cols, payload.rows)
 					.then(() => {
-						if (this.callbacks.isDisposed() || this.controlSocket !== controlSocket) {
+						if (!ownsRestore()) {
 							return;
 						}
 						this.markRestoreCompleted();
 					})
 					.catch(() => {
-						if (this.callbacks.isDisposed() || this.controlSocket !== controlSocket) {
+						if (!ownsRestore()) {
 							return;
 						}
 						log.warn(`slot ${this.slotId} restore failed while applying snapshot`, {
@@ -211,13 +219,13 @@ export class SlotSocketManager {
 				this.callbacks.onExit(payload.code);
 				return;
 			}
-			if (payload.type === "error") {
+			if (payload.type === "error" && ownsRestore()) {
 				this.callbacks.onLastError(payload.message);
 				this.callbacks.onError(payload.message);
 			}
 		};
 		controlSocket.onerror = () => {
-			if (this.callbacks.isDisposed() || this.controlSocket !== controlSocket) {
+			if (!ownsRestore()) {
 				return;
 			}
 			this.callbacks.ensureVisible();
@@ -239,7 +247,9 @@ export class SlotSocketManager {
 			this.restoreInProgress = false;
 			this.pendingRestoreRequest = false;
 			this.callbacks.onControlClose();
-			this.callbacks.onLastError("Terminal control connection closed. Close and reopen to reconnect.");
+			if (this.ioSocket === ioPeer) {
+				this.callbacks.onLastError("Terminal control connection closed. Close and reopen to reconnect.");
+			}
 		};
 	}
 

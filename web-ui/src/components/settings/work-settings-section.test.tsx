@@ -104,7 +104,7 @@ function Harness({
 			<button
 				type="button"
 				disabled={!getChangedSettingsScopes(fields, initial).length}
-				onClick={() => onSave(buildSettingsSaveRequest(fields, false))}
+				onClick={() => onSave(buildSettingsSaveRequest(fields, initial, false))}
 			>
 				Save changes
 			</button>

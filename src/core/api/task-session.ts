@@ -302,6 +302,15 @@ const runtimeTaskSessionSummaryBaseSchema = z.object({
 	/** Legacy persistence erased the prior semantic state; remain neutral until a new event establishes meaning. */
 	startupRecoverySemanticStateUncertain: z.boolean().optional(),
 	warningMessage: z.string().nullable().optional(),
+	/** Last accepted foreground completion, independent of reply retention. Absent on legacy summaries. */
+	foregroundCompletion: z
+		.object({
+			id: z.string().min(1).max(64),
+			completedAt: z.number().int().nonnegative(),
+			/** A pre-exit settlement replayed after this exact launch exited successfully. */
+			exitSessionInstanceId: z.string().min(1).optional(),
+		})
+		.optional(),
 	completedResponses: z.array(completedAgentResponseSchema).default([]),
 	/** Best-effort running preview; never completion or lifecycle evidence. */
 	progressMessage: z.string().max(500).nullable().optional(),

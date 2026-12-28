@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 
+import {
+	activityEntryTiming,
+	didEnterTaskReviewReady,
+	getTaskReviewCompletion,
+	runtimeTaskSessionSummarySchema,
+} from "../../../src/core";
 import { hasMeaningfulSessionSummaryChange, InMemorySessionSummaryStore } from "../../../src/terminal";
 import {
+	createTestProviderHookEvent,
 	createTestTaskNativeWorkEvidence,
 	createTestTaskOutstandingInteraction,
 	createTestTaskSessionSummary,
@@ -257,6 +264,96 @@ describe("InMemorySessionSummaryStore interaction persistence", () => {
 		// Provider ordering is committed separately by TerminalSessionManager.
 		// The semantic reducer therefore emits nothing for this unrelated hook.
 		expect(emissions).toHaveLength(1);
+	});
+
+	it("records anonymous legacy Stops once per foreground activation with the review transition", () => {
+		const store = new InMemorySessionSummaryStore();
+		store.ensureEntry("task-1");
+		store.update("task-1", {
+			agentId: "claude",
+			pid: 123,
+			sessionInstanceId: "process-1",
+			state: "awaiting_review",
+			reviewReason: "hook",
+		});
+		const start = createTestProviderHookEvent("to_in_progress", { hookEventName: "UserPromptSubmit" });
+		const stop = createTestProviderHookEvent("to_review");
+		store.applySessionEvent("task-1", stop);
+		expect(store.getSummary("task-1")?.foregroundCompletion).toBeUndefined();
+		const completions: (string | undefined)[] = [];
+		store.onChange((summary) => {
+			if (summary.reviewReason === "hook") completions.push(summary.foregroundCompletion?.id);
+		});
+		store.applySessionEvent("task-1", start);
+		const first = store.applySessionEvent("task-1", stop)?.summary.foregroundCompletion;
+		if (!first) throw new Error("Expected a completion");
+		const id = first.id;
+		first.id = "mutated snapshot";
+		store.applySessionEvent("task-1", stop);
+		expect(store.getSummary("task-1")?.foregroundCompletion?.id).toBe(id);
+		store.applySessionEvent("task-1", start);
+		const second = store.applySessionEvent("task-1", stop)?.summary.foregroundCompletion;
+		expect(second).toBeDefined();
+		expect(second?.id).not.toBe(id);
+		expect(completions).toEqual([id, second?.id]);
+	});
+
+	it("unlinks a replayed exit completion when later work from that same launch arrives", () => {
+		const store = new InMemorySessionSummaryStore();
+		const exited = createTestTaskSessionSummary({
+			agentId: "claude",
+			state: "awaiting_review",
+			reviewReason: "exit",
+			exitCode: 0,
+			sessionInstanceId: "process-1",
+			foregroundCompletion: { id: "earlier", completedAt: 1, exitSessionInstanceId: "process-1" },
+		});
+		store.hydrateFromRecord({ [exited.taskId]: exited });
+		expect(getTaskReviewCompletion(exited)?.id).toBe("earlier");
+		expect(getTaskReviewCompletion({ ...exited, sessionInstanceId: "replacement" })).toBeUndefined();
+		expect(getTaskReviewCompletion({ ...exited, exitCode: 1 })).toBeUndefined();
+		store.applySessionEvent(
+			exited.taskId,
+			createTestProviderHookEvent("to_in_progress", {
+				sessionEvidence: "exited_replay",
+				hookEventName: "UserPromptSubmit",
+			}),
+		);
+		const later = store.ensureEntry(exited.taskId);
+		expect(later).toMatchObject({ state: "awaiting_review", reviewReason: "exit", pid: null });
+		expect(getTaskReviewCompletion(later)).toBeUndefined();
+	});
+
+	it("does not reuse a Seen native review for a structured turn or duplicate a structured completion", () => {
+		const store = new InMemorySessionSummaryStore();
+		const taskId = "task-1";
+		store.ensureEntry(taskId);
+		store.update(taskId, {
+			agentId: "claude",
+			state: "awaiting_review",
+			reviewReason: "hook",
+			foregroundCompletion: { id: "native", completedAt: 1 },
+			completedResponses: [{ text: "Done", sessionIndex: 0, capturedAt: 1 }],
+		});
+		const owner = { pid: 456, sessionInstanceId: "structured-owner" };
+		store.applySessionEvent(taskId, { type: "structured.owner_activated", ...owner });
+		let previous = store.ensureEntry(taskId);
+		expect(getTaskReviewCompletion(previous)?.id).toBe("native");
+		for (let index = 0; index < 2; index++) {
+			store.applySessionEvent(taskId, { type: "structured.turn_started", ...owner });
+			store.applySessionEvent(taskId, { type: "structured.turn_completed" });
+			const completed = runtimeTaskSessionSummarySchema.parse(store.getSummary(taskId));
+			expect(getTaskReviewCompletion(completed)).toBeDefined();
+			expect(completed.completedResponses).toEqual(previous.completedResponses);
+			expect(didEnterTaskReviewReady(previous, completed)).toBe(true);
+			expect(activityEntryTiming("review", completed, 0).reviewMarker).not.toBe(
+				activityEntryTiming("review", previous, 0).reviewMarker,
+			);
+			store.hydrateFromRecord({ [taskId]: completed });
+			store.applySessionEvent(taskId, { type: "structured.turn_completed" });
+			expect(store.getSummary(taskId)?.foregroundCompletion).toEqual(completed.foregroundCompletion);
+			previous = completed;
+		}
 	});
 
 	it("persists provider occurrence order separately from the local hook activity clock", () => {

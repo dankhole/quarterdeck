@@ -3,23 +3,21 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { showAppToast } from "@/components/app-toaster";
 import {
 	closeFileEditorTab,
-	deleteFileEditorEntryPath,
 	FILE_EDITOR_AUTOSAVE_DELAY_MS,
 	type FileEditorAutosaveMode,
 	type FileEditorTab,
 	getCachedFileEditorTabs,
 	hasDirtyCachedFileEditorTabs,
-	hasDirtyFileEditorEntryPath,
 	isFileEditorTabDirty,
 	isFileEditorTabEditable,
 	markFileEditorTabSaved,
-	renameFileEditorEntryPath,
+	markFileEditorTabSaving,
+	matchesFileEditorRevision,
 	updateFileEditorTabError,
-	updateFileEditorTabSaving,
 	updateFileEditorTabValue,
 	upsertLoadedFileEditorTab,
 } from "@/hooks/git/file-editor-workspace";
-import type { RuntimeFileContentResponse, RuntimeWorkdirEntryKind } from "@/runtime/types";
+import type { RuntimeFileContentResponse } from "@/runtime/types";
 import { useDebouncedEffect, useDocumentEvent, useWindowEvent } from "@/utils/react-use";
 import { flushDesktopFileEditorRecovery } from "./desktop-file-editor-recovery";
 import {
@@ -68,9 +66,6 @@ export interface UseFileEditorWorkspaceResult {
 	handleReloadActiveTab: () => Promise<void>;
 	handleCancelDiscardPrompt: () => void;
 	handleConfirmDiscardPrompt: () => Promise<void>;
-	hasDirtyPath: (path: string, kind: RuntimeWorkdirEntryKind) => boolean;
-	handleRenameEntryPath: (path: string, nextPath: string, kind: RuntimeWorkdirEntryKind) => void;
-	handleDeleteEntryPath: (path: string, kind: RuntimeWorkdirEntryKind) => void;
 }
 
 type SaveFileEditorTabResult = "saved" | "saved_recovery_failed" | "skipped" | "failed";
@@ -110,10 +105,19 @@ export function useFileEditorWorkspace(input: UseFileEditorWorkspaceInput): UseF
 		saveFileContent,
 	} = input;
 	const [discardPrompt, setDiscardPrompt] = useState<FileEditorDiscardPrompt | null>(null);
+	const discardTargetsRef = useRef<readonly FileEditorTab[]>([]);
 	const savingPathsRef = useRef(new Set<string>());
 	useSyncExternalStore(subscribeFileEditorCache, getFileEditorCacheRevision);
 	const tabs = getCachedFileEditorTabs(scopeKey);
 	const scopeGeneration = getFileEditorScopeGeneration(scopeKey);
+	const currentTab = useCallback(
+		(expected: FileEditorTab) => {
+			if (scopeGeneration !== getFileEditorScopeGeneration(scopeKey)) return undefined;
+			const live = getCachedFileEditorTabs(scopeKey).find((tab) => tab.instanceId === expected.instanceId);
+			return matchesFileEditorRevision(live, expected) ? live : undefined;
+		},
+		[scopeGeneration, scopeKey],
+	);
 	const isTabSaving = useCallback(
 		(tab: FileEditorTab): boolean => {
 			return tab.isSaving || savingPathsRef.current.has(JSON.stringify([scopeKey, tab.path]));
@@ -128,6 +132,7 @@ export function useFileEditorWorkspace(input: UseFileEditorWorkspaceInput): UseF
 	);
 	useEffect(() => {
 		registerFileEditorScope(scopeKey, scope ?? { projectId: null, taskId: null });
+		discardTargetsRef.current = [];
 		setDiscardPrompt(null);
 	}, [scopeKey, scope]);
 
@@ -145,8 +150,10 @@ export function useFileEditorWorkspace(input: UseFileEditorWorkspaceInput): UseF
 	const hasDirtyTabs = dirtyTabs.length > 0;
 
 	const closeTab = useCallback(
-		(path: string) => {
-			const result = closeFileEditorTab(tabs, path, selectedPath);
+		(target: FileEditorTab) => {
+			const live = currentTab(target);
+			if (!live || isTabSaving(live)) return;
+			const result = closeFileEditorTab(getCachedFileEditorTabs(scopeKey), live, selectedPath);
 			setScopedTabs(() => result.tabs);
 			if (result.nextActivePath) {
 				onSelectPath(result.nextActivePath);
@@ -154,18 +161,24 @@ export function useFileEditorWorkspace(input: UseFileEditorWorkspaceInput): UseF
 				onCloseFile();
 			}
 		},
-		[onCloseFile, onSelectPath, selectedPath, setScopedTabs, tabs],
+		[currentTab, isTabSaving, onCloseFile, onSelectPath, scopeKey, selectedPath, setScopedTabs],
 	);
 
-	const closeAllTabs = useCallback(() => {
-		setScopedTabs(() => []);
-		onCloseFile();
-	}, [onCloseFile, setScopedTabs]);
+	const closeAllTabs = useCallback(
+		(targets: readonly FileEditorTab[]) => {
+			const live = getCachedFileEditorTabs(scopeKey);
+			if (targets.length !== live.length || live.some(isTabSaving) || !targets.every(currentTab)) return;
+			setScopedTabs(() => []);
+			onCloseFile();
+		},
+		[currentTab, isTabSaving, onCloseFile, scopeKey, setScopedTabs],
+	);
 
 	const handleCloseTab = useCallback(
 		(path: string) => {
 			const tab = tabs.find((candidate) => candidate.path === path);
-			if (tab && isTabSaving(tab)) {
+			if (!tab) return;
+			if (isTabSaving(tab)) {
 				showAppToast({
 					intent: "warning",
 					message: "Wait for the file save to finish before closing it.",
@@ -173,11 +186,12 @@ export function useFileEditorWorkspace(input: UseFileEditorWorkspaceInput): UseF
 				});
 				return;
 			}
-			if (tab && isFileEditorTabDirty(tab)) {
+			if (isFileEditorTabDirty(tab)) {
+				discardTargetsRef.current = [tab];
 				setDiscardPrompt({ action: "close", path });
 				return;
 			}
-			closeTab(path);
+			closeTab(tab);
 		},
 		[closeTab, isTabSaving, tabs],
 	);
@@ -192,31 +206,34 @@ export function useFileEditorWorkspace(input: UseFileEditorWorkspaceInput): UseF
 			return;
 		}
 		if (dirtyTabs.length > 0) {
+			discardTargetsRef.current = tabs;
 			setDiscardPrompt({ action: "close_all", dirtyCount: dirtyTabs.length });
 			return;
 		}
-		closeAllTabs();
+		closeAllTabs(tabs);
 	}, [closeAllTabs, dirtyTabs.length, isTabSaving, tabs]);
 
 	const handleChangeActiveContent = useCallback(
 		(value: string) => {
-			if (!selectedPath) return;
-			setScopedTabs((currentTabs) => updateFileEditorTabValue(currentTabs, selectedPath, value));
+			if (!activeTab) return;
+			setScopedTabs((currentTabs) => updateFileEditorTabValue(currentTabs, activeTab, value));
 		},
-		[selectedPath, setScopedTabs],
+		[activeTab, setScopedTabs],
 	);
 
 	const saveTab = useCallback(
-		async (tab: FileEditorTab, options: { notifySuccess: boolean }): Promise<SaveFileEditorTabResult> => {
+		async (target: FileEditorTab, intent: "active" | "all" | "autosave"): Promise<SaveFileEditorTabResult> => {
+			// Save All and delayed autosave may have awaited other tabs since this list was captured.
+			const tab = currentTab(target);
 			if (
-				scopeGeneration !== getFileEditorScopeGeneration(scopeKey) ||
+				!tab ||
+				tab.isReloading ||
+				(intent === "autosave" && (tab.recoveryRequiresSave || tab.autosaveSuspended)) ||
+				discardTargetsRef.current.some((pending) => pending.instanceId === tab.instanceId) ||
 				!isFileEditorTabEditable(tab, isReadOnly) ||
-				tab.isSaving ||
-				savingPathsRef.current.has(JSON.stringify([scopeKey, tab.path]))
+				isTabSaving(tab) ||
+				!isFileEditorTabDirty(tab)
 			) {
-				return "skipped";
-			}
-			if (!isFileEditorTabDirty(tab)) {
 				return "skipped";
 			}
 			const expectedContentHash = tab.contentHash;
@@ -226,26 +243,26 @@ export function useFileEditorWorkspace(input: UseFileEditorWorkspaceInput): UseF
 				return "failed";
 			}
 			savingPathsRef.current.add(JSON.stringify([scopeKey, tab.path]));
-			setScopedTabs((currentTabs) => updateFileEditorTabSaving(currentTabs, tab.path, true));
+			setScopedTabs((currentTabs) => markFileEditorTabSaving(currentTabs, tab));
 			try {
 				let saved: RuntimeFileContentResponse;
 				try {
 					saved = await saveFileContent(tab.path, submittedValue, expectedContentHash);
 				} catch (error) {
 					const message = toErrorMessage(error);
-					setScopedTabs((currentTabs) => updateFileEditorTabError(currentTabs, tab.path, message));
+					setScopedTabs((currentTabs) => updateFileEditorTabError(currentTabs, tab, message));
 					showAppToast({ intent: "danger", message, timeout: 7000 });
 					return "failed";
 				}
-				setScopedTabs((currentTabs) => markFileEditorTabSaved(currentTabs, tab.path, saved, submittedValue));
+				setScopedTabs((currentTabs) => markFileEditorTabSaved(currentTabs, tab, saved));
 				// Source truth is already saved. Recovery failure must never reclassify or retry that write.
 				const recoveryCommitted = await flushDesktopFileEditorRecovery().catch(() => false);
 				if (!recoveryCommitted) {
-					if (options.notifySuccess)
+					if (intent === "active")
 						showAppToast({ intent: "warning", message: SAVED_RECOVERY_WARNING, timeout: 7000 });
 					return "saved_recovery_failed";
 				}
-				if (options.notifySuccess) {
+				if (intent === "active") {
 					showAppToast({ intent: "success", message: "File saved.", timeout: 2500 });
 				}
 				return "saved";
@@ -253,14 +270,14 @@ export function useFileEditorWorkspace(input: UseFileEditorWorkspaceInput): UseF
 				savingPathsRef.current.delete(JSON.stringify([scopeKey, tab.path]));
 			}
 		},
-		[isReadOnly, saveFileContent, scopeKey, scopeGeneration, setScopedTabs],
+		[currentTab, isReadOnly, isTabSaving, saveFileContent, scopeKey, setScopedTabs],
 	);
 
 	const handleSaveActiveTab = useCallback(async () => {
 		if (!activeTab) {
 			return;
 		}
-		await saveTab(activeTab, { notifySuccess: true });
+		await saveTab(activeTab, "active");
 	}, [activeTab, saveTab]);
 
 	const handleSaveAllTabs = useCallback(async () => {
@@ -270,7 +287,7 @@ export function useFileEditorWorkspace(input: UseFileEditorWorkspaceInput): UseF
 		let recoveryFailedCount = 0;
 
 		for (const tab of dirtyTabs) {
-			const result = await saveTab(tab, { notifySuccess: false });
+			const result = await saveTab(tab, "all");
 			if (result === "saved") {
 				savedCount++;
 			} else if (result === "saved_recovery_failed") {
@@ -278,8 +295,9 @@ export function useFileEditorWorkspace(input: UseFileEditorWorkspaceInput): UseF
 				recoveryFailedCount++;
 			} else if (result === "failed") {
 				failedCount++;
-			} else if (isFileEditorTabDirty(tab)) {
-				skippedDirtyCount++;
+			} else {
+				const live = getCachedFileEditorTabs(scopeKey).find((candidate) => candidate.instanceId === tab.instanceId);
+				if (live && isFileEditorTabDirty(live)) skippedDirtyCount++;
 			}
 		}
 
@@ -303,13 +321,13 @@ export function useFileEditorWorkspace(input: UseFileEditorWorkspaceInput): UseF
 				timeout: 5000,
 			});
 		}
-	}, [dirtyTabs, saveTab]);
+	}, [dirtyTabs, saveTab, scopeKey]);
 
 	const handleAutosaveFocusChange = useCallback(() => {
-		if (autosaveMode !== "focus" || !activeTab || activeTab.recoveryRequiresSave || discardPrompt !== null) {
+		if (autosaveMode !== "focus" || !activeTab || discardPrompt !== null) {
 			return;
 		}
-		void saveTab(activeTab, { notifySuccess: false });
+		void saveTab(activeTab, "autosave");
 	}, [activeTab, autosaveMode, discardPrompt, saveTab]);
 
 	const handleDocumentVisibilityChange = useCallback(() => {
@@ -335,8 +353,7 @@ export function useFileEditorWorkspace(input: UseFileEditorWorkspaceInput): UseF
 			}
 			void (async () => {
 				for (const tab of dirtyTabs) {
-					if (tab.recoveryRequiresSave) continue;
-					await saveTab(tab, { notifySuccess: false });
+					await saveTab(tab, "autosave");
 				}
 			})();
 		},
@@ -348,21 +365,32 @@ export function useFileEditorWorkspace(input: UseFileEditorWorkspaceInput): UseF
 	useDocumentEvent("visibilitychange", autosaveMode === "focus" ? handleDocumentVisibilityChange : null);
 
 	const reloadTab = useCallback(
-		async (path: string) => {
+		async (target: FileEditorTab) => {
+			const live = currentTab(target);
+			if (!live || isTabSaving(live)) return;
+			// Invalidate queued saves of the discarded revision. Typing cancels this reload.
+			const request = { ...live, revision: live.revision + 1, isReloading: true };
+			setScopedTabs((currentTabs) => currentTabs.map((tab) => (tab === live ? request : tab)));
 			try {
-				const reloaded = await reloadFileContent(path);
+				const reloaded = await reloadFileContent(request.path);
+				if (!currentTab(request)) return;
 				if (!reloaded) {
 					throw new Error("Failed to reload file.");
 				}
-				setScopedTabs((currentTabs) => upsertLoadedFileEditorTab(currentTabs, path, reloaded, { force: true }));
+				setScopedTabs((currentTabs) =>
+					upsertLoadedFileEditorTab(currentTabs, request.path, reloaded, { force: true }),
+				);
 				showAppToast({ intent: "success", message: "File reloaded.", timeout: 2500 });
 			} catch (error) {
-				const message = toErrorMessage(error);
-				setScopedTabs((currentTabs) => updateFileEditorTabError(currentTabs, path, message));
+				if (!currentTab(request)) return;
+				const message = isFileEditorTabDirty(request)
+					? `${toErrorMessage(error)} Draft kept. Autosave paused until you edit, save or reload.`
+					: toErrorMessage(error);
+				setScopedTabs((currentTabs) => updateFileEditorTabError(currentTabs, request, message));
 				showAppToast({ intent: "danger", message, timeout: 7000 });
 			}
 		},
-		[reloadFileContent, setScopedTabs],
+		[currentTab, isTabSaving, reloadFileContent, setScopedTabs],
 	);
 
 	const handleReloadActiveTab = useCallback(async () => {
@@ -378,49 +406,32 @@ export function useFileEditorWorkspace(input: UseFileEditorWorkspaceInput): UseF
 			return;
 		}
 		if (isFileEditorTabDirty(activeTab)) {
+			discardTargetsRef.current = [activeTab];
 			setDiscardPrompt({ action: "reload", path: activeTab.path });
 			return;
 		}
-		await reloadTab(activeTab.path);
+		await reloadTab(activeTab);
 	}, [activeTab, isTabSaving, reloadTab]);
 
 	const handleCancelDiscardPrompt = useCallback(() => {
+		discardTargetsRef.current = [];
 		setDiscardPrompt(null);
 	}, []);
 
 	const handleConfirmDiscardPrompt = useCallback(async () => {
 		const prompt = discardPrompt;
 		if (!prompt) return;
-		setDiscardPrompt(null);
+		const targets = discardTargetsRef.current;
+		handleCancelDiscardPrompt();
 		if (prompt.action === "close_all") {
-			closeAllTabs();
+			closeAllTabs(targets);
 			return;
 		}
-		if (prompt.action === "close") {
-			closeTab(prompt.path);
-			return;
-		}
-		await reloadTab(prompt.path);
-	}, [closeAllTabs, closeTab, discardPrompt, reloadTab]);
-
-	const hasDirtyPath = useCallback(
-		(path: string, kind: RuntimeWorkdirEntryKind) => hasDirtyFileEditorEntryPath(tabs, path, kind),
-		[tabs],
-	);
-
-	const handleRenameEntryPath = useCallback(
-		(path: string, nextPath: string, kind: RuntimeWorkdirEntryKind) => {
-			setScopedTabs((currentTabs) => renameFileEditorEntryPath(currentTabs, path, nextPath, kind));
-		},
-		[setScopedTabs],
-	);
-
-	const handleDeleteEntryPath = useCallback(
-		(path: string, kind: RuntimeWorkdirEntryKind) => {
-			setScopedTabs((currentTabs) => deleteFileEditorEntryPath(currentTabs, path, kind));
-		},
-		[setScopedTabs],
-	);
+		const target = targets[0];
+		if (!target || target.path !== prompt.path) return;
+		if (prompt.action === "close") closeTab(target);
+		else await reloadTab(target);
+	}, [closeAllTabs, closeTab, discardPrompt, handleCancelDiscardPrompt, reloadTab]);
 
 	return {
 		tabs,
@@ -440,8 +451,5 @@ export function useFileEditorWorkspace(input: UseFileEditorWorkspaceInput): UseF
 		handleReloadActiveTab,
 		handleCancelDiscardPrompt,
 		handleConfirmDiscardPrompt,
-		hasDirtyPath,
-		handleRenameEntryPath,
-		handleDeleteEntryPath,
 	};
 }

@@ -235,6 +235,14 @@ function HookHarness({
 	}));
 	const projectBoardSessionsRef = useRef(projectBoardSessions);
 	const { board, sessions } = projectBoardSessions;
+	const [recovery, setRecovery] = useState<{ projectId: string; state: RuntimeProjectStateResponse } | null>(null);
+	const recoverProjectState = useCallback(
+		(projectId: string, state: RuntimeProjectStateResponse, minimumRevision: number) => {
+			if (state.revision >= minimumRevision) setRecovery({ projectId, state });
+		},
+		[],
+	);
+	const recovered = recovery?.projectId === currentProjectId ? recovery.state : null;
 
 	const setProjectBoardSessions = useCallback(
 		(nextState: ProjectBoardSessionsState | ((current: ProjectBoardSessionsState) => ProjectBoardSessionsState)) => {
@@ -259,8 +267,9 @@ function HookHarness({
 		applyLifecycleProjectState,
 	} = useProjectSync({
 		currentProjectId,
-		streamedProjectState,
-		hasLiveProjectState,
+		recoverProjectState,
+		streamedProjectState: recovered ?? streamedProjectState,
+		hasLiveProjectState: Boolean(recovered) || hasLiveProjectState,
 		hasNoProjects,
 		hasReceivedSnapshot,
 		isDocumentVisible,
@@ -1181,7 +1190,9 @@ describe("useProjectSync", () => {
 				});
 				expect(commitTaskDestination).not.toHaveBeenCalled();
 				expect(store.getPending()).not.toBeNull();
-				await act(async () => vi.advanceTimersByTimeAsync(3_000));
+				// Let React commit a submitted baseline between retry deadlines.
+				await act(async () => vi.advanceTimersByTimeAsync(1_000));
+				await act(async () => vi.advanceTimersByTimeAsync(2_000));
 				expect(fetchProjectStateMock.mock.calls).toEqual([[projectId], [projectId]]);
 				expect(commitTaskDestination).toHaveBeenCalledExactlyOnceWith(
 					{ projectId, taskId, taskCreatedAt: 1, sidebar: "all_tasks" },
@@ -1681,6 +1692,90 @@ describe("useProjectSync", () => {
 		expect(applyProjectBoardCommandsMock).toHaveBeenLastCalledWith(
 			"project-a",
 			expect.objectContaining({ expectedRevision: 2 }),
+		);
+	});
+
+	it.each(["project-b", "project-a"])("keeps %s editable after a superseded conflict read fails", async (target) => {
+		const read = createDeferred<RuntimeProjectStateResponse>();
+		fetchProjectStateMock.mockReturnValueOnce(read.promise);
+		// Neither B nor a new visit to A inherits the first visit's revision floor.
+		applyProjectBoardCommandsMock.mockRejectedValueOnce(new ProjectStateConflictError(9));
+		let sync!: HookSnapshot;
+		const onSnapshot = (snapshot: HookSnapshot) => {
+			sync = snapshot;
+		};
+		const render = async (projectId: string, revision: number) => {
+			await act(async () =>
+				root.render(
+					<HookHarness
+						currentProjectId={projectId}
+						streamedProjectState={createProjectState(projectId, revision)}
+						onSnapshot={onSnapshot}
+					/>,
+				),
+			);
+		};
+		await render("project-a", 1);
+		let flush!: ReturnType<HookSnapshot["flushBoardCommands"]>;
+		await act(async () => {
+			sync.setBoard(createBoardWithPrompt("project-a", "conflicting edit"));
+			flush = sync.flushBoardCommands();
+		});
+		expect(fetchProjectStateMock).toHaveBeenCalledExactlyOnceWith("project-a");
+		await act(async () => sync.resetProjectSyncState("project-b"));
+		await render("project-b", 4);
+		if (target === "project-a") {
+			await act(async () => sync.resetProjectSyncState(target));
+			await render(target, 7);
+		}
+		const revision = target === "project-a" ? 7 : 4;
+		expect(sync.getAuthoritativeRevision()).toBe(revision);
+		await act(async () => {
+			read.reject(new Error("late failure"));
+			expect(await flush).toMatchObject({ ok: false });
+		});
+		expect(notifyErrorMock).not.toHaveBeenCalled();
+		expect(sync.getAuthoritativeRevision()).toBe(revision);
+		applyProjectBoardCommandsMock.mockResolvedValueOnce({ state: createProjectState(target, revision + 1) });
+		await act(async () => {
+			sync.setBoard(createBoardWithPrompt(target, "new edit"));
+			await sync.flushBoardCommands();
+		});
+		expect(applyProjectBoardCommandsMock).toHaveBeenLastCalledWith(
+			target,
+			expect.objectContaining({ expectedRevision: revision }),
+		);
+	});
+
+	it("keeps an intervening stream revision and queue when the current conflict read fails", async () => {
+		const read = createDeferred<RuntimeProjectStateResponse>();
+		fetchProjectStateMock.mockReturnValueOnce(read.promise);
+		applyProjectBoardCommandsMock.mockRejectedValueOnce(new ProjectStateConflictError(2));
+		let sync!: HookSnapshot;
+		const onSnapshot = (snapshot: HookSnapshot) => {
+			sync = snapshot;
+		};
+		await act(async () =>
+			root.render(<HookHarness streamedProjectState={createProjectState("task", 1)} onSnapshot={onSnapshot} />),
+		);
+		await act(async () => sync.setBoard(createBoardWithPrompt("task", "local edit")));
+		expect(fetchProjectStateMock).toHaveBeenCalledOnce();
+		await act(async () =>
+			root.render(<HookHarness streamedProjectState={createProjectState("task", 3)} onSnapshot={onSnapshot} />),
+		);
+		await act(async () => {
+			read.reject(new Error("late failure"));
+			await sync.flushBoardCommands();
+		});
+		expect(sync.getAuthoritativeRevision()).toBe(3);
+		applyProjectBoardCommandsMock.mockResolvedValueOnce({ state: createProjectState("task", 4) });
+		await act(async () => {
+			sync.setBoard(createBoardWithPrompt("task", "new edit"));
+			await sync.flushBoardCommands();
+		});
+		expect(applyProjectBoardCommandsMock).toHaveBeenLastCalledWith(
+			"project-a",
+			expect.objectContaining({ expectedRevision: 3 }),
 		);
 	});
 

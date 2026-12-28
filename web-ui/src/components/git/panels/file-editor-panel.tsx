@@ -229,6 +229,7 @@ export function FileEditorPanel({
 						</div>
 					) : (
 						<SourceEditor
+							key={activeTab.instanceId}
 							ref={sourceEditorRef}
 							path={activeTab.path}
 							language=""

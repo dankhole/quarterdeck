@@ -1,8 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage } from "node:http";
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { TRPCError } from "@trpc/server";
 import { createHTTPHandler } from "@trpc/server/adapters/standalone";
 import { createCompanionRuntime } from "../companion/runtime";
@@ -11,8 +10,8 @@ import {
 	ConversationSourceHintStore,
 	type ConversationTaskSessionResolver,
 	createConversationReadService,
-	resolveDefaultConversationHistoryRoots,
 } from "../conversation/index.js";
+import { resolveTaskConversationLaunch } from "../conversation/task-conversation-profile.js";
 import type {
 	IRuntimeHostIntegrations,
 	RuntimeOwnedProcessShutdownOutcome,
@@ -103,6 +102,7 @@ import { RuntimeClientAccess } from "./runtime-client-access";
 import { handleRuntimeHostEventRequest } from "./runtime-host-event-endpoint";
 import type { RuntimeHostEventLedger } from "./runtime-host-event-ledger";
 import { observeRuntimeApiRequest } from "./runtime-request-diagnostics";
+import { RuntimeServerResources } from "./runtime-server-resources";
 import type { RuntimeSessionPersistence } from "./runtime-session-persistence";
 import { rollbackRuntimeStartup } from "./runtime-startup-cleanup";
 import type { RuntimeStateHub } from "./runtime-state-hub";
@@ -167,6 +167,7 @@ export interface CreateRuntimeServerDependencies {
 export interface RuntimeServer {
 	url: string;
 	getQuitSummary: () => { liveProcessCount: number; pendingLaunches: boolean };
+	hasPendingStructuredLaunches: () => boolean;
 	/** Internal execution-owner boundary; intentionally not exposed through HTTP or tRPC. */
 	executionOwnership: TaskExecutionOwnershipService;
 	/** Internal structured interaction boundary; intentionally not exposed through HTTP or tRPC. */
@@ -191,55 +192,23 @@ export function createRuntimeConversationTaskSessionResolver(
 		resolveTaskSession: async (projectId, taskId) => {
 			const summary = await projectRegistry.resolveTaskSessionSummary(projectId, taskId);
 			if (!summary) return null;
-			// The shared title reader needs Pi's exact current native launch to validate
-			// its hook-reported file. Historical Claude/Codex reads retain their existing
-			// resolver contract; mobile separately requires launch-trusted profile roots.
-			const active =
-				summary.agentId === "pi" || options.requireTrustedLaunch
-					? projectRegistry.getTerminalManagerForProject(projectId)?.getTaskSessionProcessIdentity(taskId)
-					: null;
-			const matching =
-				active?.sessionInstanceId === summary.sessionInstanceId &&
-				active?.pid === summary.pid &&
-				active?.agentId === summary.agentId &&
-				summary.pid != null;
-			const launchPath = summary.sessionLaunchPath;
-			if (!options.requireTrustedLaunch)
-				return {
-					projectId,
-					taskId,
-					agentId: summary.agentId,
-					providerSessionId: summary.resumeSessionId ?? null,
-					...(summary.agentId === "pi"
-						? {
-								sessionInstanceId: matching ? active.sessionInstanceId : null,
-								sessionLaunchPath: matching ? launchPath : null,
-							}
-						: {}),
-				};
-			let trustedHistoryRoots: readonly string[] = [];
-			if (matching && launchPath && (summary.agentId === "claude" || summary.agentId === "codex")) {
-				// The current native launch owns these profile values. Never fall back to
-				// runtime-wide defaults if an inactive task's profile cannot be proven.
-				const roots = resolveDefaultConversationHistoryRoots({
-					homeDirectory: active.profileEnvironment.HOME
-						? resolve(launchPath, active.profileEnvironment.HOME)
-						: homedir(),
-					environment: { ...process.env, ...active.profileEnvironment },
-				});
-				trustedHistoryRoots = (summary.agentId === "claude" ? roots.claude : roots.codex).map((root) =>
-					resolve(launchPath, root),
-				);
-			}
-			return {
+			const session = {
 				projectId,
 				taskId,
 				agentId: summary.agentId,
 				providerSessionId: summary.resumeSessionId ?? null,
-				// Pi additionally checks this identity against its exact authenticated hook hint.
-				sessionInstanceId: matching ? active.sessionInstanceId : null,
-				sessionLaunchPath: matching ? launchPath : null,
-				trustedHistoryRoots,
+			};
+			const manager = projectRegistry.getTerminalManagerForProject(projectId);
+			// Only historical, non-mobile Claude/Codex reads may use the runtime defaults.
+			// An ambiguous live launch must not select another account's same-ID transcript.
+			if (!options.requireTrustedLaunch && summary.agentId !== "pi" && (!manager || summary.pid == null))
+				return session;
+			const launch = resolveTaskConversationLaunch(summary, manager?.getTaskSessionProcessIdentity(taskId));
+			return {
+				...session,
+				sessionInstanceId: launch?.sessionInstanceId ?? null,
+				sessionLaunchPath: launch?.sessionLaunchPath ?? null,
+				trustedHistoryRoots: launch?.trustedHistoryRoots ?? [],
 			};
 		},
 	};
@@ -294,14 +263,14 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			generation: randomUUID(),
 			management: { getPublicDescriptor: () => null, verifyManagementToken: () => false },
 		});
-	const startupCleanup: Array<() => void | Promise<void>> = [];
-	const startupPreparation: Array<() => void | Promise<void>> = [];
+	const resources = new RuntimeServerResources();
 	let shuttingDown = false;
 	let startupStructuredOwners: StructuredOwnerRegistry | undefined;
 	let startupCodeNavigation: LanguageNavigationManager | undefined;
 	let startupProcessesConfirmed = false;
 	try {
-		startupCleanup.push(() => clientAccess.clear());
+		resources.onClose("access", () => clientAccess.clear());
+		resources.producer(() => deps.runtimeStateHub.stopMetadata());
 		const webUiDir = getWebUiDir();
 		const taskResourceOperations = new TaskResourceOperationCoordinator();
 		const projectRegistrationOperations = new KeyedOperationCoordinator();
@@ -341,18 +310,17 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				return await operation();
 			});
 		};
-		startupCleanup.push(async () => {
+		const drainRequests = async () => {
 			await Promise.all([taskResourceOperations.waitForIdle(), projectRegistrationOperations.waitForIdle()]);
-		});
-		startupPreparation.push(async () => {
-			await Promise.all([taskResourceOperations.waitForIdle(), projectRegistrationOperations.waitForIdle()]);
-		});
+		};
+		resources.onClose("rollbackOnly", drainRequests);
+		resources.onStartupFailure(drainRequests);
+		resources.producer(() => deps.projectRegistry.waitForMaintenance?.());
 		deps.boardCommands.setProjectOperationRunner((scope, operation) =>
 			runProjectOperation(scope, operation, { allowUnavailable: true }),
 		);
 		const automaticTitleGeneration = new AutomaticTitleGenerationCoordinator();
-		startupCleanup.push(() => automaticTitleGeneration.close());
-		startupPreparation.push(() => automaticTitleGeneration.close());
+		resources.producer(() => automaticTitleGeneration.close());
 		const {
 			hints: conversationSourceHints,
 			conversationReads,
@@ -364,13 +332,14 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 		});
 		const progressPreviews = createTaskProgressPreview({
 			hints: conversationSourceHints,
+			getProcessIdentity: (projectId, taskId) =>
+				deps.projectRegistry.getTerminalManagerForProject(projectId)?.getTaskSessionProcessIdentity(taskId) ?? null,
 			isCurrentStore: (projectId, store) =>
 				deps.projectRegistry
 					.listManagedProjects()
 					.some((project) => project.projectId === projectId && project.terminalManager.store === store),
 		});
-		startupCleanup.push(() => progressPreviews.close());
-		startupPreparation.push(() => progressPreviews.close());
+		resources.producer(() => progressPreviews.close());
 		const executionOwnershipStore = new ProjectExecutionOwnershipStore();
 		const codexStructuredOwners = new CodexStructuredOwnerRegistry({
 			clientVersion: deps.diagnostics.quarterdeckVersion,
@@ -378,7 +347,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 		const claudeStructuredOwners = new ClaudeStructuredOwnerRegistry();
 		const structuredOwners = new StructuredOwnerRegistry(codexStructuredOwners, claudeStructuredOwners);
 		startupStructuredOwners = structuredOwners;
-		startupCleanup.push(async () => {
+		resources.onClose("rollbackOnly", async () => {
 			if (!startupProcessesConfirmed) return;
 			const unconfirmed = await structuredOwners.stopAll();
 			if (unconfirmed > 0) throw new Error("Structured provider shutdown remained unconfirmed.");
@@ -391,7 +360,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 		}
 		const codeNavigation = new LanguageNavigationManager({ diagnostics: deps.diagnostics });
 		startupCodeNavigation = codeNavigation;
-		startupCleanup.push(async () => {
+		resources.onClose("rollbackOnly", async () => {
 			if (startupProcessesConfirmed) await codeNavigation.close();
 		});
 		const codeNavigationApi = createCodeNavigationApi(codeNavigation, deps.projectRegistry);
@@ -407,7 +376,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 					);
 				}),
 		});
-		startupPreparation.push(() => integrationStatuses.dispose(false));
+		resources.producer((writable) => integrationStatuses.dispose(writable));
 		const workApi = createRuntimeWorkService({
 			stateHome: getRuntimeHomePath(),
 			publishNotification: deps.runtimeStateHub.publishWorkNotification,
@@ -420,18 +389,18 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				);
 			},
 		});
-		startupPreparation.push(() => workApi.close(false));
+		resources.producer((writable) => workApi.close(writable));
 		const disposeWorkDiagnostics = deps.diagnostics.registerSnapshotProvider({
 			name: "work",
 			capture: (scope) => (scope.projectId === null ? workApi.getDiagnosticsSnapshot() : null),
 		});
-		startupCleanup.push(disposeWorkDiagnostics);
+		resources.onClose("observers", disposeWorkDiagnostics);
 		const disposeCodeNavigationDiagnostics = deps.diagnostics.registerSnapshotProvider({
 			name: "code_navigation",
 			capture: (scope) => codeNavigation.getSnapshot(scope.projectId ?? undefined),
 		});
 
-		startupCleanup.push(disposeCodeNavigationDiagnostics);
+		resources.onClose("observers", disposeCodeNavigationDiagnostics);
 
 		const resolveProjectScopeFromRequest = async (
 			request: IncomingMessage,
@@ -702,12 +671,12 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			});
 		};
 		let executionOwnershipReconciliationTimer: NodeJS.Timeout | null = null;
-		startupCleanup.push(async () => {
+		const stopReconciliation = () => {
 			if (executionOwnershipReconciliationTimer) clearInterval(executionOwnershipReconciliationTimer);
-			await executionOwnershipReconciliation;
-		});
-		startupPreparation.push(async () => {
-			if (executionOwnershipReconciliationTimer) clearInterval(executionOwnershipReconciliationTimer);
+			executionOwnershipReconciliationTimer = null;
+		};
+		resources.producer(async () => {
+			stopReconciliation();
 			await executionOwnershipReconciliation;
 		});
 		const taskTitles = createTaskTitleService({
@@ -737,8 +706,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 					createTaskTitleUpdatedEffects({ projectId, taskId, title, autoGenerated: true }),
 				),
 		});
-		startupCleanup.push(() => claudeTitles.close());
-		startupPreparation.push(() => claudeTitles.close());
+		resources.producer(() => claudeTitles.close());
 		const disposeAutomaticTitleListener = deps.boardCommands.subscribeToPostCommitEffects(
 			createAutomaticTaskTitlePostCommitListener({
 				automaticTitleGeneration,
@@ -752,8 +720,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 					),
 			}),
 		);
-		startupCleanup.push(disposeAutomaticTitleListener);
-		startupPreparation.push(disposeAutomaticTitleListener);
+		resources.onStartupFailure(disposeAutomaticTitleListener);
 		const operationStore = new ProjectTaskLifecycleOperationStore();
 		const hasTaskExecutionOwnership = async (scope: RuntimeTrpcProjectScope, taskId: string): Promise<boolean> => {
 			const manager = await getScopedTerminalManager(scope);
@@ -986,7 +953,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 		};
 		const piUsage = new PiUsageStore();
 		const codexQuota = new CodexAccountQuotaService();
-		startupPreparation.push(() => codexQuota.close());
+		resources.producer(() => codexQuota.close());
 		const getUsageTerminalManager = (projectId: string) =>
 			shuttingDown ? null : deps.projectRegistry.getTerminalManagerForProject(projectId);
 		const hookHttpEndpoint = createHookHttpEndpoint({
@@ -1001,7 +968,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				}
 			},
 		});
-		startupCleanup.push(() => hookHttpEndpoint.withdraw());
+		resources.onClose("rollbackOnly", () => hookHttpEndpoint.withdraw());
 		const hookTransitionOutboxReplayer = createHookTransitionOutboxReplayer({
 			ingest: hooksApi.ingest,
 			onReplayPassCompleted: ({ pendingTasks }) => {
@@ -1014,13 +981,12 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				});
 			},
 		});
-		startupCleanup.push(() => hookTransitionOutboxReplayer.close());
-		startupPreparation.push(() => hookTransitionOutboxReplayer.close());
+		resources.producer(() => hookTransitionOutboxReplayer.close());
 		const disposeHookOutboxDiagnosticProvider = deps.diagnostics.registerSnapshotProvider({
 			name: "hook_outbox",
 			capture: (scope) => hookTransitionOutboxReplayer.getDiagnosticSnapshot(scope),
 		});
-		startupCleanup.push(disposeHookOutboxDiagnosticProvider);
+		resources.onClose("observers", disposeHookOutboxDiagnosticProvider);
 		const disposePiSupportDiagnosticProvider = deps.diagnostics.registerSnapshotProvider({
 			name: "pi_support",
 			capture: async () => {
@@ -1047,7 +1013,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				};
 			},
 		});
-		startupCleanup.push(disposePiSupportDiagnosticProvider);
+		resources.onClose("observers", disposePiSupportDiagnosticProvider);
 		const runtimeApi = createRuntimeApi({
 			diagnostics: deps.diagnostics,
 			runProjectOperation,
@@ -1090,7 +1056,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			stopTaskSession: async (scope, taskId, sessionInstanceId) =>
 				await stopCurrentOwner(scope, taskId, sessionInstanceId),
 		});
-		startupPreparation.push(() => runtimeApi.closePiModelDiscovery());
+		resources.producer(() => runtimeApi.closePiModelDiscovery());
 		const createTrpcContext = async (req: IncomingMessage): Promise<RuntimeTrpcContext> => {
 			const requestUrl = new URL(req.url ?? "/", "http://localhost");
 			const scope = await resolveProjectScopeFromRequest(req, requestUrl);
@@ -1229,14 +1195,14 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			}
 		});
 		// Rollback may precede listen; a retry after a sibling failure may follow a successful close.
-		const closeHttpServer = () =>
-			new Promise<void>((resolveClose, rejectClose) =>
+		resources.onClose("transport", async () => {
+			await new Promise<void>((resolveClose, rejectClose) =>
 				server.close((error) => {
 					if (error && !("code" in error && error.code === "ERR_SERVER_NOT_RUNNING")) rejectClose(error);
 					else resolveClose();
 				}),
 			);
-		startupCleanup.push(closeHttpServer);
+		});
 		server.on("upgrade", (request, socket, head) => {
 			if (!ready || shuttingDown) {
 				(request as IncomingMessage & { __quarterdeckUpgradeHandled?: boolean }).__quarterdeckUpgradeHandled = true;
@@ -1373,7 +1339,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			isTerminalIoWebSocketPath: (pathname) => normalizeRequestPath(pathname) === "/api/terminal/io",
 			isTerminalControlWebSocketPath: (pathname) => normalizeRequestPath(pathname) === "/api/terminal/control",
 		});
-		startupCleanup.push(() => terminalWebSocketBridge.close());
+		resources.onClose("transport", () => terminalWebSocketBridge.close());
 		server.on("upgrade", (request, socket) => {
 			const handled = (request as IncomingMessage & { __quarterdeckUpgradeHandled?: boolean })
 				.__quarterdeckUpgradeHandled;
@@ -1439,8 +1405,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 		await deps.diagnostics.markReady(getQuarterdeckRuntimeHost(), serverPort);
 		const { management, shutdown: closeCompanion } = createCompanionRuntime(companionOptions);
 		companion = management;
-		startupCleanup.push(closeCompanion);
-		startupPreparation.push(closeCompanion);
+		resources.producer(() => closeCompanion());
 		ready = true;
 		executionOwnershipReconciliationTimer = setInterval(
 			scheduleExecutionOwnershipReconciliation,
@@ -1482,38 +1447,18 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			codeNavigation.fenceLaunches();
 			deps.projectRegistry.stopMaintenance();
 			disposeAutomaticTitleListener();
-			if (executionOwnershipReconciliationTimer) {
-				clearInterval(executionOwnershipReconciliationTimer);
-				executionOwnershipReconciliationTimer = null;
-			}
+			stopReconciliation();
 			shutdownPolicy = { ...options };
 			preparation = (async () => {
-				const producerResults = await Promise.allSettled([
-					closeCompanion(),
-					hookTransitionOutboxReplayer.close(),
-					progressPreviews.close(),
-					integrationStatuses.dispose(
-						options?.persistenceAllowed !== false && deps.persistenceAllowed?.() !== false,
-					),
-					workApi.close(options?.persistenceAllowed !== false && deps.persistenceAllowed?.() !== false),
-					claudeTitles.close(),
-					runtimeApi.closePiModelDiscovery(),
-					codexQuota.close(),
-					automaticTitleGeneration.close(),
-					deps.projectRegistry.waitForMaintenance?.(),
-					executionOwnershipReconciliation,
-				]);
-				await Promise.all([taskResourceOperations.waitForIdle(), projectRegistrationOperations.waitForIdle()]);
+				const failures = await resources.stopProducers(
+					() => options?.persistenceAllowed !== false && deps.persistenceAllowed?.() !== false,
+				);
+				await drainRequests();
 				// Drained requests may have committed and scheduled publications; close after them.
 				await deps.projectStatePublications?.close();
 				// A drained request may have scheduled a detached stale refresh.
 				await waitForPendingAgentAvailabilityProbes();
-				const failures = producerResults.filter((result) => result.status === "rejected");
-				if (failures.length > 0)
-					throw new AggregateError(
-						failures.map((result) => result.reason),
-						"Runtime producer shutdown failed.",
-					);
+				if (failures.length > 0) throw new AggregateError(failures, "Runtime producer shutdown failed.");
 			})();
 			return preparation;
 		};
@@ -1563,6 +1508,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 		workApi.setEnabled(deps.projectRegistry.getActiveRuntimeConfig().workEnabled);
 		return {
 			url,
+			hasPendingStructuredLaunches: () => structuredOwners.hasPendingLaunches(),
 			getQuitSummary: () => ({
 				liveProcessCount: new Set([
 					...deps.projectRegistry
@@ -1574,7 +1520,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 					structuredOwners.hasPendingLaunches() ||
 					deps.projectRegistry
 						.listManagedProjects()
-						.some(({ terminalManager }) => terminalManager.hasPendingOwnedProcessLaunches()),
+						.some(({ terminalManager }) => terminalManager.hasPendingLaunchesForQuit()),
 			}),
 			executionOwnership,
 			taskInteractions,
@@ -1597,19 +1543,11 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 					await runCloseStep(() => stopTaskOwnersForShutdown(options));
 					await runCloseStep(() => stopPersistenceForShutdown(options));
 				}
-				await runCloseStep(() => disposeAutomaticTitleListener());
-				await runCloseStep(() => automaticTitleGeneration.close());
-				await runCloseStep(() => progressPreviews.close());
-				await runCloseStep(() => claudeTitles.close());
-				await runCloseStep(async () => await hookTransitionOutboxReplayer.close());
-				await runCloseStep(() => disposeHookOutboxDiagnosticProvider());
-				await runCloseStep(() => disposePiSupportDiagnosticProvider());
-				await runCloseStep(() => disposeCodeNavigationDiagnostics());
-				await runCloseStep(() => clientAccess.clear());
+				await resources.dispose("observers", closeErrors);
+				await resources.dispose("access", closeErrors);
 				await runCloseStep(async () => await deps.projectStatePublications?.close());
 				await runCloseStep(async () => await deps.runtimeStateHub.close());
-				await runCloseStep(async () => await terminalWebSocketBridge.close());
-				await runCloseStep(closeHttpServer);
+				await resources.dispose("transport", closeErrors);
 				await runCloseStep(() => deps.projectRegistry.setProjectRemovalPreparationHandler(null));
 
 				if (closeErrors.length > 0) {
@@ -1627,12 +1565,10 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 		shuttingDown = true;
 		startupStructuredOwners?.fenceLaunches();
 		startupCodeNavigation?.fenceLaunches();
-		startupPreparation.push(() => deps.projectRegistry.setProjectRemovalPreparationHandler(null));
-		startupPreparation.push(() => deps.projectRegistry.waitForMaintenance?.());
+		resources.onStartupFailure(() => deps.projectRegistry.setProjectRemovalPreparationHandler(null));
 		const prepare = async () => {
-			const prepared = await Promise.allSettled(startupPreparation.map((step) => Promise.resolve().then(step)));
+			const failures = await resources.prepareRollback();
 			await waitForPendingAgentAvailabilityProbes();
-			const failures = prepared.filter((result) => result.status === "rejected").map((result) => result.reason);
 			if (failures.length) throw new AggregateError(failures, "Runtime startup preparation failed.");
 		};
 		const stopOwnedProcesses = async (stopSessions: () => void) => {
@@ -1662,13 +1598,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 		};
 		const close = async () => {
 			const failures: unknown[] = [];
-			for (const dispose of startupCleanup.reverse()) {
-				try {
-					await dispose();
-				} catch (cleanupError) {
-					failures.push(cleanupError);
-				}
-			}
+			await resources.dispose("rollback", failures);
 			if (failures.length === 1) throw failures[0];
 			if (failures.length) throw new AggregateError(failures, "Runtime startup disposal failed.");
 		};

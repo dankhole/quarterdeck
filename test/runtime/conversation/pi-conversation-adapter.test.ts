@@ -6,9 +6,11 @@ import {
 	type ConversationEntry,
 	type ConversationMessageEntry,
 	type ConversationReadLimits,
+	createConversationProgressCursor,
 	createConversationReadService,
 	DEFAULT_CONVERSATION_READ_LIMITS,
 } from "../../../src/conversation/index.js";
+import { exportPiConversation } from "../../../src/conversation/pi-conversation-export.js";
 import { createTempDir } from "../../utilities/temp-dir.js";
 
 const SESSION = "pi-synthetic-session";
@@ -122,6 +124,59 @@ describe("bounded Pi conversation via ConversationReadService", () => {
 		expect(messages(limited).map((entry) => entry.text)).toEqual(["another prompt", "final reply"]);
 		expect(limited.hasOlder).toBe(true);
 		expect(limited.entries[0]).toMatchObject({ type: "boundary", kind: "history_gap" });
+	});
+
+	it.each([
+		["stop", "public"],
+		["length", "public"],
+		["toolUse", "public"],
+		["deferred", "withheld"],
+		["pending", "withheld"],
+		["error", "withheld"],
+		["aborted", "withheld"],
+		["unknown", "malformed"],
+		["stop", "malformed"],
+		["deferred", "malformed"],
+		["pending", "malformed"],
+		["error", "malformed"],
+		["aborted", "malformed"],
+	])("classifies %s as %s across history, export and progress", async (stopReason, classification) => {
+		const content = [
+			{ type: "thinking", redacted: true, thinkingSignature: "private" },
+			{ type: "text", text: "First" },
+			{ type: "toolCall", id: "t", name: "read", arguments: { text: "private" } },
+			{ type: "text", text: "  " },
+			{ type: "text", text: "Second" },
+		];
+		if (classification === "malformed" && stopReason !== "unknown")
+			content.push({ type: "unknown", text: "private" });
+		const h = await harness({
+			history: [
+				message("prior", null, "assistant", text("Prior")),
+				record("reply", "prior", "message", { message: { role: "assistant", timestamp: 1, stopReason, content } }),
+			],
+		});
+		const hint = {
+			providerId: "pi" as const,
+			providerSessionId: SESSION,
+			sessionInstanceId: INSTANCE,
+			sourcePath: h.path,
+		};
+		const source = { hint, sessionInstanceId: INSTANCE, launchPath: h.cwd };
+		const history = await h.read();
+		const cursor = createConversationProgressCursor({ ...source, since: 0, limits: { deadlineMs: 5_000 } });
+		const reply = classification === "public" ? "First\n\nSecond" : null;
+		expect((await cursor.read()).text).toBe(reply);
+		const copy = exportPiConversation({ ...source, sessionId: SESSION });
+		if (classification === "malformed") {
+			await expect(copy).rejects.toThrow("unreadable");
+			expect(history.status).toBe("degraded");
+			expect(messages(history)).toEqual([]);
+		} else {
+			await expect(copy).resolves.toBe(`## Pi\n\nPrior${reply ? `\n\n## Pi\n\n${reply}` : ""}\n`);
+			expect(history.status).toBe("available");
+			expect(messages(history).map((entry) => entry.text)).toEqual(reply ? ["Prior", reply] : ["Prior"]);
+		}
 	});
 
 	it("observes a complete late append on the next bounded read", async () => {

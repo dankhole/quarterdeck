@@ -232,6 +232,8 @@ export function createProjectsApi(deps: CreateProjectsApiDependencies): RuntimeT
 					throw new Error(`Could not remove project index entry for "${body.projectId}".`);
 				}
 				removalCommitted = true;
+				const removedActive = deps.projects.getActiveProjectId() === body.projectId;
+				if (removedActive) deps.projects.clearActiveProject();
 				manager?.stopReconciliation();
 				manager?.markInterruptedAndStopAll({ signalProcesses: false });
 				// Detach projection before deleting the files, so stop summaries
@@ -243,14 +245,9 @@ export function createProjectsApi(deps: CreateProjectsApiDependencies): RuntimeT
 				// releasing project removal. Don't wait for the OS credential store.
 				void cleanupIntegrations?.().catch(() => {});
 
-				if (deps.projects.getActiveProjectId() === body.projectId) {
-					const remaining = await listProjectIndexEntries();
-					const fallbackProject = remaining[0];
-					if (fallbackProject) {
-						await deps.projects.setActiveProject(fallbackProject.projectId);
-					} else {
-						deps.projects.clearActiveProject();
-					}
+				if (removedActive && !deps.projects.getActiveProjectId()) {
+					const [fallbackProject] = await listProjectIndexEntries();
+					if (fallbackProject) await deps.projects.setActiveProject(fallbackProject.projectId);
 				}
 				void applyRuntimeMutationEffects(
 					deps.broadcaster,

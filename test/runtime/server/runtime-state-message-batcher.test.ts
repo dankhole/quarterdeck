@@ -272,6 +272,62 @@ describe("RuntimeStateMessageBatcher", () => {
 		expect(onTaskNotificationBatch).toHaveBeenCalledExactlyOnceWith("project-1", [next]);
 	});
 
+	it("forwards a new completion even if review state and response history are identical", async () => {
+		const initial = createTestTaskSessionSummary({
+			state: "awaiting_review",
+			reviewReason: "hook",
+			foregroundCompletion: { id: "first", completedAt: 10 },
+		});
+		const onTaskNotificationBatch = vi.fn();
+		const onTasksReadyForReview = vi.fn();
+		const batcher = new RuntimeStateMessageBatcher({
+			hasDiagnosticSubscribers: () => false,
+			onTaskSessionBatch: vi.fn(),
+			onTaskNotificationBatch,
+			onTasksReadyForReview,
+			onProjectsRefreshRequested: vi.fn(),
+			onDiagnosticRecordBatch: vi.fn(),
+		});
+		const terminal = createTerminalManagerStub([initial]);
+		batcher.trackTerminalManager("project-1", terminal.manager);
+		const next = { ...initial, foregroundCompletion: { id: "second", completedAt: 10 } };
+		terminal.emitSummary(next);
+		await vi.advanceTimersByTimeAsync(150);
+		terminal.emitSummary({ ...next, lastHookAt: 20, foregroundCompletion: { ...next.foregroundCompletion } });
+		await vi.advanceTimersByTimeAsync(150);
+		expect(onTaskNotificationBatch).toHaveBeenCalledExactlyOnceWith("project-1", [next]);
+		expect(onTasksReadyForReview).toHaveBeenCalledExactlyOnceWith("project-1", [next.taskId]);
+	});
+
+	it("forwards a Pi settlement binding to an already notified exit without announcing a second review", async () => {
+		const pending = { id: "pi-run", completedAt: 10 };
+		const exited = createTestTaskSessionSummary({
+			agentId: "pi",
+			sessionInstanceId: "launch",
+			state: "awaiting_review",
+			reviewReason: "exit",
+			exitCode: 0,
+			foregroundCompletion: pending,
+		});
+		const onTaskNotificationBatch = vi.fn();
+		const onTasksReadyForReview = vi.fn();
+		const batcher = new RuntimeStateMessageBatcher({
+			hasDiagnosticSubscribers: () => false,
+			onTaskSessionBatch: vi.fn(),
+			onTaskNotificationBatch,
+			onTasksReadyForReview,
+			onProjectsRefreshRequested: vi.fn(),
+			onDiagnosticRecordBatch: vi.fn(),
+		});
+		const terminal = createTerminalManagerStub([exited]);
+		batcher.trackTerminalManager("project-1", terminal.manager);
+		const settled = { ...exited, foregroundCompletion: { ...pending, exitSessionInstanceId: "launch" } };
+		terminal.emitSummary(settled);
+		await vi.advanceTimersByTimeAsync(150);
+		expect(onTaskNotificationBatch).toHaveBeenCalledExactlyOnceWith("project-1", [settled]);
+		expect(onTasksReadyForReview).not.toHaveBeenCalled();
+	});
+
 	it("refreshes project counts when a session crosses the awaiting-review boundary", async () => {
 		const initial = createSummary("task-1", 1);
 		const onTaskNotificationBatch = vi.fn();

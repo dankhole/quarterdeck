@@ -2,6 +2,7 @@ import { mkdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { getRuntimeGlobalConfigPath, loadRuntimeConfig } from "../../src/config";
 import type { GitRepositoryProbeResult } from "../../src/projects/git-repository-probe";
 import { createProjectRegistry, ProjectGitBusyError } from "../../src/server/project-registry";
 import {
@@ -33,10 +34,11 @@ async function createFixture() {
 		async (path: string): Promise<GitRepositoryProbeResult> =>
 			path === project.repoPath ? (probeResults.shift() ?? "repository") : "not_repository",
 	);
+	const loadRuntimeConfig = vi.fn(async (_projectId?: string | null) => config);
 	const registry = await createProjectRegistry({
 		cwd: temp.path,
 		loadGlobalRuntimeConfig: async () => config,
-		loadRuntimeConfig: async () => config,
+		loadRuntimeConfig,
 		probeGitRepository,
 		pathIsDirectory: async (path: string) => (await stat(path).catch(() => null))?.isDirectory() ?? false,
 	});
@@ -46,6 +48,7 @@ async function createFixture() {
 		temp,
 		project,
 		registry,
+		loadRuntimeConfig,
 		probeResults,
 		probeGitRepository,
 		metadataRevision,
@@ -179,6 +182,87 @@ describe("project availability resilience", { concurrent: false }, () => {
 			await updateProjectIndexMetadata({ projectId, displayName: "Renamed synthetic project" });
 			const afterRename = await fixture.registry.buildProjectsPayload(projectId);
 			expect(afterRename.projects[0]?.name).toBe("Renamed synthetic project");
+		} finally {
+			fixture.cleanup();
+		}
+	});
+
+	it("never exposes the old project's launch configuration during a slow or failed selection", async () => {
+		const fixture = await createFixture();
+		try {
+			const { registry, project, loadRuntimeConfig } = fixture;
+			await registry.setActiveProject(project.projectId);
+			registry.setActiveRuntimeConfig({ ...registry.getActiveRuntimeConfig(), worktreeSetupScript: "script-a" });
+			const path = join(fixture.temp.path, "other");
+			await mkdir(path);
+			const other = await loadProjectContext(path, { folderOnly: true });
+			let release!: () => void;
+			const gate = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			loadRuntimeConfig
+				.mockClear()
+				.mockImplementationOnce(async () => {
+					await gate;
+					throw new Error("Malformed project settings");
+				})
+				.mockResolvedValueOnce({ ...createDefaultMockConfig(), worktreeSetupScript: "script-b" });
+			const selection = registry.setActiveProject(other.projectId);
+			await vi.waitFor(() => expect(loadRuntimeConfig).toHaveBeenCalledWith(other.projectId));
+			expect(registry.getActiveProjectId()).toBe(project.projectId);
+			expect(
+				(await registry.loadScopedRuntimeConfig({ projectId: other.projectId, projectPath: other.repoPath }))
+					.worktreeSetupScript,
+			).toBe("script-b");
+			release();
+			await expect(selection).rejects.toThrow("Malformed project settings");
+			expect(registry.getActiveProjectId()).toBe(project.projectId);
+			expect(registry.getActiveRuntimeConfig().worktreeSetupScript).toBe("script-a");
+		} finally {
+			fixture.cleanup();
+		}
+	});
+
+	it("retains published globals when a damaged settings file is discovered during selection", async () => {
+		const fixture = await createFixture();
+		try {
+			const { registry, project } = fixture;
+			registry.setActiveRuntimeConfig({ ...registry.getActiveRuntimeConfig(), workEnabled: true });
+			await writeFile(getRuntimeGlobalConfigPath(), "{");
+			fixture.loadRuntimeConfig.mockImplementationOnce(loadRuntimeConfig);
+			await registry.setActiveProject(project.projectId);
+			expect(registry.getActiveRuntimeConfig().workEnabled).toBe(true);
+		} finally {
+			fixture.cleanup();
+		}
+	});
+
+	it.each(["select", "rebind"])("does not install a config predating a global save during %s", async (operation) => {
+		const fixture = await createFixture();
+		try {
+			const { registry, project, loadRuntimeConfig } = fixture;
+			await registry.setActiveProject(project.projectId);
+			const old = { ...createDefaultMockConfig(), workEnabled: true, worktreeSetupScript: "target" };
+			let release!: () => void;
+			const gate = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			loadRuntimeConfig
+				.mockClear()
+				.mockImplementationOnce(async () => {
+					await gate;
+					return old;
+				})
+				.mockResolvedValue({ ...old, workEnabled: false });
+			const pending =
+				operation === "select"
+					? registry.setActiveProject(project.projectId)
+					: registry.rebindProjectLocation(project.projectId, project.repoPath);
+			await vi.waitFor(() => expect(loadRuntimeConfig).toHaveBeenCalledWith(project.projectId));
+			registry.setActiveRuntimeConfig({ ...registry.getActiveRuntimeConfig(), workEnabled: false });
+			release();
+			await pending;
+			expect(registry.getActiveRuntimeConfig()).toMatchObject({ workEnabled: false, worktreeSetupScript: "target" });
 		} finally {
 			fixture.cleanup();
 		}

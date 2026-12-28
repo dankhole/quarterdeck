@@ -6,6 +6,9 @@ export const mobileInboxStylesCss = `
   background:var(--phone-canvas);
 }
 #activity-status { margin:0; color:var(--color-readable-gray); font-size:13px }
+#task-pages:not([hidden]) { display:flex; align-items:center; justify-content:space-between; gap:6px; color:var(--color-readable-gray); font-size:13px; text-align:center }
+#task-pages button { min-width:44px; min-height:44px; border:0; background:transparent; color:var(--phone-accent) }
+#task-pages button:disabled { color:var(--phone-muted) }
 #activity-status:empty { display:none }
 #activity-empty:not(:empty), #inbox-empty:not(:empty) { padding:8px 3px; color:var(--color-readable-gray); font-size:14px }
 #inbox #open-trash {

@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
@@ -9,19 +9,112 @@ import { createTaskTitleService } from "../../src/server/task-title-service";
 import {
 	loadProjectContext,
 	loadProjectState,
+	loadSavedProjectStateById,
 	ProjectBoardCommandIdentityConflictError,
 	ProjectBoardCommandService,
 	ProjectBoardLifecycleCommandRequiredError,
 	ProjectStateConflictError,
+	ProjectTaskLifecycleOperationStore,
 	saveProjectState,
 } from "../../src/state";
 import type { TaskTitleGenerationResult } from "../../src/title";
 import { createReviewBoard } from "../utilities/board-factory";
 import { initGitRepository } from "../utilities/git-env";
+import { observeBaseRef } from "../utilities/task-metadata-observation";
 import { createTestTaskSessionSummary } from "../utilities/task-session-factory";
 import { createTempDir, withTemporaryHome } from "../utilities/temp-dir";
 
 describe("ProjectBoardCommandService integration", { concurrent: false }, () => {
+	it("never retargets a command, receipt or projection when an acquired owner's folder redirects to a peer", async () => {
+		await withTemporaryHome(async () => {
+			const root = process.env.HOME as string;
+			const task = { taskId: "task", prompt: "Shared task ID", baseRef: "main", createdAt: 1 };
+			const create = {
+				commandId: "open:create",
+				expectedRevision: 0,
+				command: { kind: "create_task", columnId: "review", ...task },
+			} as const;
+			const seed = async (name: string) => {
+				const path = join(root, name);
+				mkdirSync(path);
+				const { projectId, repoPath } = await loadProjectContext(path, { folderOnly: true });
+				const scope = { projectId, projectPath: repoPath };
+				const sessions = {
+					task: createTestTaskSessionSummary({
+						taskId: task.taskId,
+						taskCreatedAt: task.createdAt,
+						resumeSessionId: `${name}-chat`,
+					}),
+				};
+				const service = new ProjectBoardCommandService({ getAuthoritativeSessions: () => sessions });
+				const { state } = await service.execute(scope, create);
+				return { scope, state };
+			};
+			const a = await seed("project-a");
+			const b = await seed("project-b");
+			expect(a.state.revision).toBe(b.state.revision);
+			expect(a.state.sessions).not.toEqual(b.state.sessions);
+			const { operation } = await new ProjectTaskLifecycleOperationStore().begin(a.scope, {
+				kind: "create_and_start",
+				operationId: "open",
+				expectedRevision: 0,
+				startedAt: 2,
+				task,
+			});
+			const readSessionsUnderLock = vi.fn(() => ({
+				task: { ...a.state.sessions.task, warningMessage: "New A session" },
+			}));
+			const publishAuthoritativeState = vi.fn();
+			const service = new ProjectBoardCommandService({
+				acquireSessionSource: vi
+					.fn(async () => ({ readSessionsUnderLock }))
+					.mockImplementationOnce(async () => {
+						// A's manager and remembered path remain current. Only the directory changes.
+						renameSync(a.scope.projectPath, join(root, "moved"));
+						symlinkSync(
+							b.scope.projectPath,
+							a.scope.projectPath,
+							process.platform === "win32" ? "junction" : "dir",
+						);
+						return { readSessionsUnderLock };
+					}),
+				publishAuthoritativeState,
+			});
+			await expect(
+				service.execute(a.scope, {
+					commandId: "edit-a",
+					expectedRevision: a.state.revision,
+					command: { kind: "patch_task", taskId: task.taskId, title: "A only", updatedAt: 3 },
+				}),
+			).rejects.toThrow("Project location changed");
+			expect((await loadProjectContext(a.scope.projectPath)).projectId).toBe(b.scope.projectId);
+			// Even identical valid receipts must not expose B's state or authorize lifecycle effects.
+			for (const projectPath of [a.scope.projectPath, b.scope.projectPath]) {
+				const target = { projectId: a.scope.projectId, projectPath };
+				await expect(service.execute(target, create)).rejects.toThrow("Project location changed");
+				await expect(service.replayLifecycleStep(target, create, operation, "create")).rejects.toThrow(
+					"Project location changed",
+				);
+			}
+			expect(readSessionsUnderLock).not.toHaveBeenCalled();
+			expect(publishAuthoritativeState).not.toHaveBeenCalled();
+			expect(await loadSavedProjectStateById(a.scope.projectId)).toEqual(a.state);
+			expect(await loadSavedProjectStateById(b.scope.projectId)).toEqual(b.state);
+
+			// By-ID writers must still drain to A without following the redirected folder.
+			await service.reconcileRuntimeSessions(a.scope);
+			await service.setGeneratedTaskTitle(a.scope, task.taskId, task.createdAt, "A only");
+			await observeBaseRef(service, a.scope, task.taskId, "next");
+			const saved = await loadSavedProjectStateById(a.scope.projectId);
+			expect(saved?.sessions.task).toMatchObject({
+				resumeSessionId: "project-a-chat",
+				warningMessage: "New A session",
+			});
+			expect(saved && findCardInBoard(saved.board, task.taskId)).toMatchObject({ title: "A only", baseRef: "next" });
+			expect(await loadSavedProjectStateById(b.scope.projectId)).toEqual(b.state);
+		});
+	});
+
 	it("persists legacy color assignments before deleting a colliding older task", async () => {
 		await withTemporaryHome(async () => {
 			const { path: sandboxRoot, cleanup } = createTempDir("quarterdeck-legacy-colors-");
@@ -553,7 +646,7 @@ describe("ProjectBoardCommandService integration", { concurrent: false }, () => 
 				expect(created.acceptedChange).toBe(true);
 				expect(order).toEqual([`publish:${created.state.revision}`, `post-commit:${created.state.revision}`]);
 
-				const projected = await service.reconcileRuntimeTaskBaseRef(scope, "task-a", "feature");
+				const projected = await observeBaseRef(service, scope, "task-a", "feature");
 				expect(projected.changed).toBe(true);
 				expect(publishAuthoritativeState).toHaveBeenCalledTimes(2);
 				expect(publishAuthoritativeState).toHaveBeenLastCalledWith(scope, projected);
@@ -564,7 +657,7 @@ describe("ProjectBoardCommandService integration", { concurrent: false }, () => 
 						throw new Error("synchronous publisher failure");
 					},
 				});
-				await expect(throwingService.reconcileRuntimeTaskBaseRef(scope, "task-a", "main")).resolves.toMatchObject({
+				await expect(observeBaseRef(throwingService, scope, "task-a", "main")).resolves.toMatchObject({
 					changed: true,
 				});
 			} finally {
@@ -968,9 +1061,9 @@ describe("ProjectBoardCommandService integration", { concurrent: false }, () => 
 					release = resolve;
 				});
 				const delayedService = new ProjectBoardCommandService({
-					getAuthoritativeSessions: async () => {
+					acquireSessionSource: async () => {
 						await waiting;
-						return {};
+						return { readSessionsUnderLock: () => ({}) };
 					},
 				});
 				const pending = delayedService.setGeneratedTaskTitle(scope, "task-a", 100, "Late title", 500, {

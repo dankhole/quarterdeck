@@ -468,6 +468,27 @@ describe("Activity projection", () => {
 		expect(project([task], { seenReviews: { [key]: { ...mark, taskCreatedAt: 0 } } }).attentionCount).toBe(1);
 	});
 
+	it.each([true, false])("ties Seen to the completed turn, not unchanged reply history (retained: %s)", (retained) => {
+		const first = review("task", {
+			foregroundCompletion: { id: "one", completedAt: 70 },
+			completedResponses: retained ? [{ text: "Done", sessionIndex: 0, capturedAt: 20 }] : [],
+		});
+		const marker = project([first]).columns.review[0]?.reviewMarker;
+		if (!marker) throw new Error("Expected a review marker");
+		const key = createProjectTaskNotificationKey("a", "task");
+		const seenReviews = { [key]: { taskCreatedAt: 1, marker, seenAt: 80 } };
+		const restored = { ...first, sessionInstanceId: "restored", lastHookAt: 90, updatedAt: 100, exitCode: 0 };
+		expect(project([restored], { seenReviews }).columns.review[0]).toMatchObject({
+			waitingSince: 70,
+			unread: false,
+		});
+		const next = { ...first, foregroundCompletion: { id: "two", completedAt: 70 } };
+		const result = project([next], { seenReviews });
+		expect(result.columns.review[0]).toMatchObject({ waitingSince: 70, unread: true });
+		expect(result.unreadReviewCount).toBe(1);
+		expect(result.unreadReviewsByProject.get("a")?.get("task")).toBe(1);
+	});
+
 	it("falls back to the review outcome alone when no response was captured", () => {
 		const key = createProjectTaskNotificationKey("a", "task");
 		const task = review("task", { reviewReason: "exit", exitCode: 2, startedAt: 5, lastHookAt: 50 });

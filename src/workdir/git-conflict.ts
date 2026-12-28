@@ -160,19 +160,21 @@ export async function getConflictFileContent(cwd: string, path: string): Promise
 	if (!validateGitPath(path)) {
 		return { path, oursContent: "", theirsContent: "" };
 	}
+	// Unlike a display-only diff, these sources can replace the entire worktree result.
+	const options = { ...GIT_INSPECTION_OPTIONS, trimStdout: false, requireUtf8Stdout: true };
 	const [oursResult, theirsResult, baseResult] = await Promise.all([
-		runGit(cwd, ["show", `:2:${path}`], { ...GIT_INSPECTION_OPTIONS, trimStdout: false }),
-		runGit(cwd, ["show", `:3:${path}`], { ...GIT_INSPECTION_OPTIONS, trimStdout: false }),
-		runGit(cwd, ["show", `:1:${path}`], { ...GIT_INSPECTION_OPTIONS, trimStdout: false }),
+		runGit(cwd, ["cat-file", "blob", `:2:${path}`], options),
+		runGit(cwd, ["cat-file", "blob", `:3:${path}`], options),
+		runGit(cwd, ["cat-file", "blob", `:1:${path}`], options),
 	]);
-
+	const binary = [baseResult, oursResult, theirsResult].some((result) => result.stdout.includes("\0"));
 	return {
 		path,
-		baseContent: baseResult.ok ? baseResult.stdout : "",
-		binary: [baseResult, oursResult, theirsResult].some((result) => result.stdout.includes("\0")),
+		baseContent: !binary && baseResult.ok ? baseResult.stdout : "",
+		binary,
 		sourcesUnavailable: !oursResult.ok || !theirsResult.ok,
-		oursContent: oursResult.ok ? oursResult.stdout : "",
-		theirsContent: theirsResult.ok ? theirsResult.stdout : "",
+		oursContent: !binary && oursResult.ok ? oursResult.stdout : "",
+		theirsContent: !binary && theirsResult.ok ? theirsResult.stdout : "",
 	};
 }
 
@@ -272,6 +274,9 @@ export async function resolveConflictFile(
 				return { ok: false, error: "File changed on disk. Reload before staging." };
 			}
 			if (resolution === "manual") {
+				if (!content.editable || content.binary || content.truncated) {
+					return { ok: false, error: content.editBlockedReason ?? "Cannot stage a non-editable text result." };
+				}
 				const markerAttribute = await runGit(
 					cwd,
 					["check-attr", "-z", "conflict-marker-size", "--", path],
@@ -280,10 +285,11 @@ export async function resolveConflictFile(
 				if (!markerAttribute.ok) return { ok: false, error: "Could not check conflict markers. Try again." };
 				const configuredSize = Number.parseInt(markerAttribute.stdout.split("\0")[2] ?? "", 10);
 				const markerSize = configuredSize > 0 ? configuredSize : 7;
-				const hasMarkers = [...content.content.matchAll(/^([<|=>])\1*(?=\s|$)/gm)].some(
+				const text = content.content.replace(/^\uFEFF/, "");
+				const hasMarkers = [...text.matchAll(/^([<|=>])\1*(?=\s|$)/gm)].some(
 					(marker) => marker[0].length === markerSize,
 				);
-				if (content.binary || content.truncated || hasMarkers) {
+				if (hasMarkers) {
 					return { ok: false, error: "Remove conflict markers and save the text result before staging." };
 				}
 			}

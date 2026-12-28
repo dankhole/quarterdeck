@@ -1,9 +1,8 @@
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
 import { resolveAgentCommandForLaunch } from "../../config/agent-registry";
-import { exportClaudeConversation, resolveClaudeTaskProfileRoot } from "../../conversation/claude-conversation-export";
+import { exportClaudeConversation } from "../../conversation/claude-conversation-export";
 import { ConversationExportError, exportCodexConversation } from "../../conversation/codex-conversation-export";
 import { exportPiConversation } from "../../conversation/pi-conversation-export";
+import { resolveTaskConversationLaunch } from "../../conversation/task-conversation-profile";
 import type { ConversationSourceHintReader } from "../../conversation/types";
 import {
 	type IRuntimeConfigProvider,
@@ -50,30 +49,24 @@ export async function handleReadTaskConversation(
 		label = PROVIDER_LABELS[agentId];
 		if (!summary.resumeSessionId)
 			throw new ConversationExportError(`No saved ${label} conversation is available yet.`);
-		if (
-			!identity?.binary ||
-			identity.agentId !== agentId ||
-			identity.sessionInstanceId !== request.sessionInstanceId ||
-			summary.sessionInstanceId !== request.sessionInstanceId
-		) {
+		const launch = resolveTaskConversationLaunch(summary, identity);
+		if (!identity?.binary || !launch || launch.sessionInstanceId !== request.sessionInstanceId) {
 			throw new ConversationExportError(`The ${label} session is no longer connected. Open the task and try again.`);
 		}
-		const profile = identity.profileEnvironment;
-		const launchPath = summary.sessionLaunchPath ?? scope.projectPath;
 		let text: string;
-		if (agentId === "claude") {
+		if (launch.agentId === "claude") {
 			// Persisted JSONL only: no executable is launched, so no command identity check applies.
 			text = await (deps.exportClaudeConversation ?? exportClaudeConversation)({
-				profileRoot: resolveClaudeTaskProfileRoot(launchPath, profile),
+				profileRoot: launch.profileRoot,
 				sessionId: summary.resumeSessionId,
 				hint:
 					deps.conversationSourceHints?.getHint(scope.projectId, request.taskId, summary.resumeSessionId) ?? null,
 			});
-		} else if (agentId === "pi") {
+		} else if (launch.agentId === "pi") {
 			text = await (deps.exportPiConversation ?? exportPiConversation)({
 				sessionId: summary.resumeSessionId,
 				sessionInstanceId: request.sessionInstanceId,
-				launchPath,
+				launchPath: launch.sessionLaunchPath,
 				hint:
 					deps.conversationSourceHints?.getHint(scope.projectId, request.taskId, summary.resumeSessionId) ?? null,
 			});
@@ -85,13 +78,12 @@ export async function handleReadTaskConversation(
 			});
 			if (command.binary !== identity.binary)
 				throw new ConversationExportError("The Codex executable changed. Restart the task before copying.");
-			const codexHome = resolve(launchPath, profile.CODEX_HOME?.trim() || join(profile.HOME || homedir(), ".codex"));
 			text = await (deps.exportConversation ?? exportCodexConversation)({
 				binary: identity.binary,
 				args: command.args,
 				cwd: scope.projectPath,
-				env: { ...process.env, ...profile },
-				codexHome,
+				env: { ...process.env, ...identity.profileEnvironment },
+				codexHome: launch.profileRoot,
 				threadId: summary.resumeSessionId,
 			});
 		}
@@ -100,6 +92,9 @@ export async function handleReadTaskConversation(
 		if (
 			current?.resumeSessionId !== summary.resumeSessionId ||
 			current.sessionInstanceId !== request.sessionInstanceId ||
+			current.agentId !== agentId ||
+			current.sessionLaunchPath !== launch.sessionLaunchPath ||
+			current.pid !== identity.pid ||
 			currentProcess?.sessionInstanceId !== request.sessionInstanceId ||
 			currentProcess.pid !== identity.pid
 		) {

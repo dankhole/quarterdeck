@@ -10,7 +10,7 @@ const SLACK_READS = new Set([
 	"/api/users.info",
 ]);
 
-function mayRead(input: WorkHttpRequest) {
+export function isReadOnlyWorkRequest(input: WorkHttpRequest) {
 	if (input.method === "GET") return input.body === undefined && input.form === undefined;
 	if (input.method !== "POST") return false;
 	const url = integrationWebUrl(input.url);
@@ -38,7 +38,7 @@ function mayRead(input: WorkHttpRequest) {
 export function createReadOnlyWorkHttpClient(http: WorkHttpClient): WorkHttpClient {
 	return {
 		async request(input) {
-			if (!mayRead(input))
+			if (!isReadOnlyWorkRequest(input))
 				return {
 					kind: "unreachable",
 					message: "This request is not permitted for read-only Work clients.",

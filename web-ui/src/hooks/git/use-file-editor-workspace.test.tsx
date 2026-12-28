@@ -485,6 +485,82 @@ describe("useFileEditorWorkspace", () => {
 		},
 	);
 
+	it.each(["delay", "focus"] as const)("pauses %s autosave after a failed reload", async (autosaveMode) => {
+		vi.useFakeTimers();
+		try {
+			const saveFileContent = vi.fn(async (_path: string, value: string) => contentResponse(value, "saved"));
+			const current = await mountWorkspace({ autosaveMode, saveFileContent, reloadFileContent: async () => null });
+			const triggerAutosave = async () => {
+				await act(async () => {
+					current().handleAutosaveFocusChange();
+					await vi.advanceTimersByTimeAsync(FILE_EDITOR_AUTOSAVE_DELAY_MS * 2);
+				});
+			};
+			await act(async () => current().handleChangeActiveContent("discarded text"));
+			await act(async () => current().handleReloadActiveTab());
+			await act(async () => current().handleConfirmDiscardPrompt());
+			await triggerAutosave();
+			expect(saveFileContent).not.toHaveBeenCalled();
+			expect(current().activeTab).toMatchObject({ value: "discarded text", error: expect.stringMatching(/paused/) });
+			if (autosaveMode === "delay") {
+				await act(async () => current().handleChangeActiveContent("deliberate new edit"));
+				await triggerAutosave();
+				expect(saveFileContent).toHaveBeenCalledExactlyOnceWith("src/app.ts", "deliberate new edit", "hash-1");
+			} else {
+				await act(async () => current().handleSaveActiveTab());
+				expect(saveFileContent).toHaveBeenCalledExactlyOnceWith("src/app.ts", "discarded text", "hash-1");
+			}
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("does not delay-autosave a discarded tab after waiting for another write", async () => {
+		vi.useFakeTimers();
+		try {
+			let finish: (response: RuntimeFileContentResponse) => void = () => {};
+			const writing = new Promise<RuntimeFileContentResponse>((resolve) => {
+				finish = resolve;
+			});
+			const saveFileContent = vi.fn(async () => writing);
+			const current = await mountWorkspace({ autosaveMode: "delay", saveFileContent });
+			await act(async () => {
+				setCachedFileEditorTabs(
+					"project-1:task-1",
+					["src/app.ts", "second.ts"].map((path) => ({
+						...createFileEditorTab(path, contentResponse("disk", "hash")),
+						value: "draft",
+					})),
+				);
+			});
+			await act(async () => vi.advanceTimersByTimeAsync(FILE_EDITOR_AUTOSAVE_DELAY_MS));
+			expect(saveFileContent).toHaveBeenCalledExactlyOnceWith("src/app.ts", "draft", "hash");
+			await act(async () => current().handleCloseTab("second.ts"));
+			await act(async () => current().handleConfirmDiscardPrompt());
+			await act(async () => finish(contentResponse("draft", "saved")));
+			expect(saveFileContent).toHaveBeenCalledOnce();
+			expect(current().tabs.map((tab) => tab.path)).toEqual(["src/app.ts"]);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it.each(["close", "close_all", "reload"] as const)("binds %s to the reviewed revision", async (action) => {
+		const reloadFileContent = vi.fn(async () => contentResponse("replacement", "replacement-hash"));
+		const current = await mountWorkspace({ reloadFileContent });
+		await act(async () => current().handleChangeActiveContent("reviewed draft"));
+		await act(async () => {
+			if (action === "close") current().handleCloseTab("src/app.ts");
+			else if (action === "close_all") current().handleCloseAllTabs();
+			else await current().handleReloadActiveTab();
+		});
+		expect(current().discardPrompt?.action).toBe(action);
+		await act(async () => current().handleChangeActiveContent("newer draft"));
+		await act(async () => current().handleConfirmDiscardPrompt());
+		expect(current().activeTab?.value).toBe("newer draft");
+		expect(reloadFileContent).not.toHaveBeenCalled();
+	});
+
 	it("delay-autosaves a dirty tab after switching to another clean tab", async () => {
 		vi.useFakeTimers();
 		try {
@@ -590,11 +666,8 @@ describe("useFileEditorWorkspace", () => {
 	});
 
 	it("prevents page unload when dirty tabs remain in the editor cache", async () => {
-		const dirtyTab = updateFileEditorTabValue(
-			[createFileEditorTab("src/app.ts", contentResponse("old", "hash-1"))],
-			"src/app.ts",
-			"local edit",
-		)[0]!;
+		const original = createFileEditorTab("src/app.ts", contentResponse("old", "hash-1"));
+		const dirtyTab = updateFileEditorTabValue([original], original, "local edit")[0]!;
 		setCachedFileEditorTabs("project-1:task-1", [dirtyTab]);
 
 		await act(async () => {

@@ -37,6 +37,9 @@ const gitSyncMocks = vi.hoisted(() => ({
 	discardSingleFile: vi.fn(),
 	getGitSyncSummary: vi.fn(),
 	runGitCheckoutAction: vi.fn(),
+	runGitMergeAction: vi.fn(),
+	runGitRebaseAction: vi.fn(),
+	resetToRef: vi.fn(),
 	runGitSyncAction: vi.fn(),
 }));
 
@@ -61,7 +64,8 @@ vi.mock("../../../src/workdir/git-conflict.js", () => ({
 	getAutoMergedFileContent: vi.fn(),
 	getConflictFileContent: vi.fn(),
 	resolveConflictFile: vi.fn(),
-	runGitMergeAction: vi.fn(),
+	runGitMergeAction: gitSyncMocks.runGitMergeAction,
+	runGitRebaseAction: gitSyncMocks.runGitRebaseAction,
 }));
 
 vi.mock("../../../src/workdir/git-probe.js", () => ({
@@ -84,6 +88,7 @@ vi.mock("../../../src/workdir/git-sync.js", () => ({
 	discardGitChanges: gitSyncMocks.discardGitChanges,
 	discardSingleFile: gitSyncMocks.discardSingleFile,
 	runGitCheckoutAction: gitSyncMocks.runGitCheckoutAction,
+	resetToRef: gitSyncMocks.resetToRef,
 	runGitSyncAction: gitSyncMocks.runGitSyncAction,
 }));
 
@@ -1007,6 +1012,100 @@ describe("createProjectApi discardFile", () => {
 
 		expect(deps.broadcaster.requestTaskRefresh).toHaveBeenCalledWith("project-1", "task-1");
 		expect(deps.broadcaster.broadcastRuntimeProjectStateUpdated).not.toHaveBeenCalled();
+	});
+});
+
+describe.each([
+	{ operation: "merge", git: gitSyncMocks.runGitMergeAction, target: { branch: "feature" } },
+	{ operation: "rebase", git: gitSyncMocks.runGitRebaseAction, target: { onto: "feature" } },
+	{ operation: "reset", git: gitSyncMocks.resetToRef, target: { ref: "feature" } },
+] as const)("createProjectApi $operation checkout admission", ({ operation, git, target }) => {
+	function run(api: ReturnType<typeof createProjectApi>, taskScoped: boolean) {
+		const scope = taskScoped ? { taskId: "task-1", baseRef: "main" } : {};
+		if (operation === "merge") return api.mergeBranch(defaultScope, { ...scope, ...target });
+		if (operation === "rebase") return api.rebaseBranch(defaultScope, { ...scope, ...target });
+		return api.resetToRef(defaultScope, { ...scope, ...target });
+	}
+
+	it.each([
+		{ route: "Home", column: "review", blocked: true },
+		{ route: "shared task", column: "review", blocked: true },
+		{ route: "shared task", column: "in_progress", blocked: true },
+		{ route: "isolated task", column: "in_progress", blocked: false },
+		{ route: "shared task", column: "trash", blocked: false },
+		{ route: "Home", column: "trash", blocked: false },
+	])("$route with a shared sibling in $column", async ({ route, column, blocked }) => {
+		const cwd = route === "isolated task" ? "/tmp/worktree" : defaultScope.projectPath;
+		worktreeMocks.resolveTaskWorkingDirectory.mockReset().mockResolvedValue(cwd);
+		projectStateMocks.loadProjectState.mockResolvedValue({
+			board: { columns: [{ id: column, cards: [{ id: "sibling", workingDirectory: defaultScope.projectPath }] }] },
+		});
+		git.mockReset().mockResolvedValue({ ok: true });
+		const deps = createProjectDeps();
+		const api = createProjectApi(deps);
+		const result = await run(api, route !== "Home");
+
+		expect(worktreeMocks.resolveTaskWorkingDirectory).toHaveBeenCalledTimes(route === "Home" ? 0 : 1);
+		expect(result.ok).toBe(!blocked);
+		if (blocked) {
+			expect(result.error).toContain(`Cannot ${operation} while a task in the shared checkout`);
+			expect(git).not.toHaveBeenCalled();
+		} else {
+			expect(git).toHaveBeenCalledExactlyOnceWith({ cwd, ...target });
+		}
+		expect(deps.broadcaster.requestTaskRefresh).toHaveBeenCalledTimes(!blocked && route !== "Home" ? 1 : 0);
+		expect(deps.broadcaster.requestHomeRefresh).toHaveBeenCalledTimes(!blocked && route === "shared task" ? 1 : 0);
+		expect(deps.broadcaster.broadcastRuntimeProjectStateUpdated).toHaveBeenCalledTimes(
+			!blocked && route === "Home" ? 1 : 0,
+		);
+	});
+
+	it.each([
+		{ activity: "running", column: "review", assignedShared: false, launchShared: true, blocked: true },
+		{ activity: "running", column: "review", assignedShared: true, launchShared: false, blocked: true },
+		{ activity: "running", column: "backlog", assignedShared: false, launchShared: true, blocked: true },
+		{ activity: "pending", column: "backlog", assignedShared: true, launchShared: false, blocked: true },
+		{ activity: "recovering", column: "backlog", assignedShared: false, launchShared: true, blocked: true },
+		{ activity: "terminal", column: "review", assignedShared: false, launchShared: true, blocked: true },
+		{ activity: "terminal", column: "review", assignedShared: false, launchShared: false, blocked: false },
+		{ activity: "persisted", column: "review", assignedShared: false, launchShared: true, blocked: true },
+		{ activity: "previous task", column: "review", assignedShared: false, launchShared: true, blocked: false },
+	])("$activity in $column (shared assignment=$assignedShared, shared launch=$launchShared)", async (fixture) => {
+		const { activity, column, assignedShared, launchShared, blocked } = fixture;
+		const workingDirectory = assignedShared ? defaultScope.projectPath : "/tmp/worktree";
+		const card = { id: "sibling", createdAt: 2, workingDirectory };
+		const terminalId = getRuntimeTaskWorkspaceTerminalId(card.id, "command", "build");
+		const summary = createTestTaskSessionSummary({
+			taskId: activity === "terminal" ? terminalId : card.id,
+			taskCreatedAt: activity === "previous task" ? 1 : card.createdAt,
+			sessionLaunchPath: launchShared ? defaultScope.projectPath : "/tmp/worktree",
+			startupRecoveryRequired: activity === "recovering",
+			...(activity === "running" || activity === "previous task"
+				? { state: "running", pid: 1234, nativeWorkEvidence: createTestTaskNativeWorkEvidence() }
+				: {}),
+		});
+		projectStateMocks.loadProjectState.mockResolvedValue({
+			board: { columns: [{ id: column, cards: [card] }] },
+			sessions: activity === "persisted" ? { [card.id]: summary } : {},
+		});
+		const manager = {
+			store: {
+				getSummary: (id: string) =>
+					id === summary.taskId && activity !== "pending" && activity !== "persisted" ? summary : null,
+			},
+			hasPendingTaskSessionLaunch: (id: string) => activity === "pending" && id === card.id,
+			listTaskWorkspaceTerminalIds: () => [terminalId],
+			hasTaskSessionLifecycleActivity: (id: string) => activity === "terminal" && id === terminalId,
+		};
+		const api = createProjectApi(createProjectDeps({ terminals: { getTerminalManagerForProject: () => manager } }));
+		worktreeMocks.resolveTaskWorkingDirectory.mockResolvedValue(defaultScope.projectPath);
+		git.mockReset().mockResolvedValue({ ok: true });
+		for (const taskScoped of [false, true]) {
+			const result = await run(api, taskScoped);
+			expect(result.ok).toBe(!blocked);
+			if (blocked) expect(result.error).toContain("shared checkout");
+		}
+		expect(git).toHaveBeenCalledTimes(blocked ? 0 : 2);
 	});
 });
 

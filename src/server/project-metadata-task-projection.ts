@@ -13,6 +13,8 @@ export type { CachedTaskWorktreeMetadata } from "./project-metadata-task-cache";
 
 export interface LoadedTaskWorktreeMetadata {
 	taskId: string;
+	/** The same cached value can follow either a verified token match or a failed probe. */
+	probeSucceeded: boolean;
 	metadata: CachedTaskWorktreeMetadata | null;
 }
 
@@ -148,6 +150,7 @@ async function loadTaskWorktreeMetadataForResolvedPath(
 					: null;
 			return {
 				taskId: input.task.taskId,
+				probeSucceeded: false,
 				metadata:
 					reusableCurrent ??
 					projectTaskWorktreeMetadata({
@@ -194,6 +197,7 @@ async function loadTaskWorktreeMetadataForResolvedPath(
 		}
 		results.push({
 			taskId: input.task.taskId,
+			probeSucceeded: pathMetadata.exists,
 			metadata: projectTaskWorktreeMetadata({
 				task: input.task,
 				pathInfo: input.pathInfo,
@@ -225,6 +229,7 @@ export async function loadTaskWorktreeMetadataBatch(
 	return loaded;
 }
 
+/** Display-only convenience read. Writers need the batch result's probe status. */
 export async function loadTaskWorktreeMetadata(
 	projectPath: string,
 	task: TrackedTaskWorktree,

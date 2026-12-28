@@ -7,6 +7,7 @@ import {
 	renameSync,
 	rmSync,
 	symlinkSync,
+	unlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { realpath } from "node:fs/promises";
@@ -22,7 +23,11 @@ import {
 	getPendingTaskWorkspaceDeleteRoot,
 	stageTaskWorkspaceForDelete,
 } from "../../src/workdir/task-worktree-deferred-delete";
-import { getTaskWorktreePath, purgeTaskWorkspaceForDelete } from "../../src/workdir/task-worktree-lifecycle";
+import {
+	ensureTaskWorktreeIfDoesntExist,
+	getTaskWorktreePath,
+	purgeTaskWorkspaceForDelete,
+} from "../../src/workdir/task-worktree-lifecycle";
 import { commitAll, initGitRepository, runGit } from "../utilities/git-env";
 import { createTempDir, withTemporaryHome } from "../utilities/temp-dir";
 
@@ -130,7 +135,149 @@ describe("deferred task workspace deletion", { concurrent: false }, () => {
 	});
 });
 
+// Simulate unavailable storage, then bring it back and verify both branch ownership and the original index.
+function setAsideSibling(repoPath: string): () => void {
+	const sibling = getTaskWorktreePath(repoPath, "other-task");
+	const offline = `${dirname(sibling)}-offline`;
+	mkdirSync(dirname(sibling), { recursive: true });
+	runGit(repoPath, ["worktree", "add", "-b", "other-branch", sibling]);
+	writeFileSync(join(sibling, "tracked.txt"), "staged sibling work\n");
+	runGit(sibling, ["add", "tracked.txt"]);
+	renameSync(sibling, offline);
+	return () => {
+		expect(runGit(repoPath, ["worktree", "list", "--porcelain"])).toContain("branch refs/heads/other-branch");
+		renameSync(offline, sibling);
+		expect(runGit(sibling, ["branch", "--show-current"])).toBe("other-branch");
+		expect(runGit(sibling, ["show", ":tracked.txt"])).toBe("staged sibling work");
+	};
+}
+
 describe("task worktree cleanup", { concurrent: false }, () => {
+	it.each([false, true])("creates a worktree without pruning a missing sibling (stale target=%s)", async (stale) => {
+		await withTemporaryHome(async () => {
+			const { path: repoPath, cleanup } = createTempDir("quarterdeck-worktree-create-");
+			try {
+				initGitRepository(repoPath);
+				writeFileSync(join(repoPath, "tracked.txt"), "initial\n");
+				commitAll(repoPath, "initial");
+				const taskId = "new-task";
+				const path = getTaskWorktreePath(repoPath, taskId);
+				if (stale) {
+					mkdirSync(dirname(path), { recursive: true });
+					runGit(repoPath, ["worktree", "add", "-b", "task-branch", path]);
+					rmSync(path, { recursive: true });
+				}
+				const verifySibling = setAsideSibling(repoPath);
+				const result = await ensureTaskWorktreeIfDoesntExist({
+					cwd: repoPath,
+					taskId,
+					baseRef: "HEAD",
+					branch: "task-branch",
+				});
+				expect(result).toMatchObject({ ok: true, branch: "task-branch" });
+				expect(runGit(path, ["branch", "--show-current"])).toBe("task-branch");
+				verifySibling();
+			} finally {
+				cleanup();
+			}
+		});
+	});
+
+	it("rejects a task folder redirected to a missing sibling on creation and deletion", async () => {
+		await withTemporaryHome(async () => {
+			const { path: repoPath, cleanup } = createTempDir("quarterdeck-worktree-redirected-");
+			try {
+				initGitRepository(repoPath);
+				writeFileSync(join(repoPath, "tracked.txt"), "initial\n");
+				commitAll(repoPath, "initial");
+				const verifySibling = setAsideSibling(repoPath);
+				const taskId = "redirected";
+				const home = getTaskWorktreesHomePath();
+				symlinkSync(join(home, "other-task"), join(home, taskId), linkType);
+				const refused = { ok: false, error: expect.stringContaining("outside its managed task folder") };
+				expect(await ensureTaskWorktreeIfDoesntExist({ cwd: repoPath, taskId, baseRef: "HEAD" })).toMatchObject(
+					refused,
+				);
+				expect(await purgeTaskWorkspaceForDelete({ repoPath, taskId })).toMatchObject(refused);
+				verifySibling();
+			} finally {
+				cleanup();
+			}
+		});
+	});
+
+	it.each(["redirected", "inaccessible"] as const)(
+		"preserves an offline sibling whose registered task root is %s",
+		async (siblingState) => {
+			await withTemporaryHome(async () => {
+				const { path: repoPath, cleanup } = createTempDir("quarterdeck-worktree-offline-");
+				try {
+					initGitRepository(repoPath);
+					writeFileSync(join(repoPath, "tracked.txt"), "initial\n");
+					commitAll(repoPath, "initial");
+					const verifySibling = setAsideSibling(repoPath);
+					const taskId = "requested";
+					const home = getTaskWorktreesHomePath();
+					const siblingRoot = join(home, "other-task");
+					const requestedRoot = join(home, taskId);
+					mkdirSync(requestedRoot);
+					renameSync(siblingRoot, `${siblingRoot}-empty`);
+					if (siblingState === "redirected") symlinkSync(requestedRoot, siblingRoot, linkType);
+					else writeFileSync(siblingRoot, "The registered path now has a non-directory parent.");
+
+					const result = await ensureTaskWorktreeIfDoesntExist({ cwd: repoPath, taskId, baseRef: "HEAD" });
+					if (siblingState === "redirected") {
+						expect(result).toMatchObject({ ok: false, error: expect.stringContaining("managed task folder") });
+						expect(await purgeTaskWorkspaceForDelete({ repoPath, taskId })).toMatchObject({ ok: false });
+						expect(readdirSync(requestedRoot)).toEqual([]);
+					} else {
+						expect(result).toMatchObject({ ok: true });
+						expect(await purgeTaskWorkspaceForDelete({ repoPath, taskId })).toMatchObject({
+							ok: true,
+							removed: true,
+						});
+					}
+					unlinkSync(siblingRoot);
+					renameSync(`${siblingRoot}-empty`, siblingRoot);
+					verifySibling();
+				} finally {
+					await deferredTaskWorkspaceDeletes.whenIdle();
+					cleanup();
+				}
+			});
+		},
+	);
+
+	it("preserves a locked target before staging or attempting to replace its missing checkout", async () => {
+		await withTemporaryHome(async () => {
+			const { path: repoPath, cleanup } = createTempDir("quarterdeck-worktree-locked-");
+			try {
+				initGitRepository(repoPath);
+				writeFileSync(join(repoPath, "tracked.txt"), "initial\n");
+				commitAll(repoPath, "initial");
+				const taskId = "locked-task";
+				const path = getTaskWorktreePath(repoPath, taskId);
+				mkdirSync(dirname(path), { recursive: true });
+				runGit(repoPath, ["worktree", "add", "-b", "task-branch", path]);
+				runGit(repoPath, ["worktree", "lock", "--reason", "offline storage", path]);
+				expect(await purgeTaskWorkspaceForDelete({ repoPath, taskId })).toMatchObject({
+					ok: false,
+					error: expect.stringContaining("locked"),
+				});
+				expect(readFileSync(join(path, "tracked.txt"), "utf8")).toBe("initial\n");
+				renameSync(path, `${path}-offline`);
+				expect(await ensureTaskWorktreeIfDoesntExist({ cwd: repoPath, taskId, baseRef: "HEAD" })).toMatchObject({
+					ok: false,
+					error: expect.stringContaining("locked"),
+				});
+				expect(existsSync(path)).toBe(false);
+				expect(runGit(repoPath, ["worktree", "list", "--porcelain"])).toContain("locked offline storage");
+			} finally {
+				cleanup();
+			}
+		});
+	});
+
 	it("moves a workspace aside, unregisters only it, and deletes its files in the background", async () => {
 		await withTemporaryHome(async () => {
 			const { path: repoPath, cleanup } = createTempDir("quarterdeck-worktree-deferred-");
@@ -139,15 +286,11 @@ describe("task worktree cleanup", { concurrent: false }, () => {
 				writeFileSync(join(repoPath, "tracked.txt"), "initial\n");
 				commitAll(repoPath, "initial");
 				const worktreePath = getTaskWorktreePath(repoPath, "deferred-task");
-				const otherPath = getTaskWorktreePath(repoPath, "other-task");
 				mkdirSync(dirname(worktreePath), { recursive: true });
-				mkdirSync(dirname(otherPath), { recursive: true });
 				runGit(repoPath, ["worktree", "add", "-b", "deferred-branch", worktreePath]);
-				runGit(repoPath, ["worktree", "add", "-b", "other-branch", otherPath]);
+				const verifySibling = setAsideSibling(repoPath);
 				mkdirSync(join(worktreePath, "node_modules", "pkg"), { recursive: true });
 				writeFileSync(join(worktreePath, "node_modules", "pkg", "index.js"), "ignored\n");
-				// A missing sibling registration must survive; only a repo-wide prune would remove it.
-				rmSync(otherPath, { recursive: true, force: true });
 
 				expect(await purgeTaskWorkspaceForDelete({ repoPath, taskId: "deferred-task" })).toMatchObject({
 					ok: true,
@@ -156,7 +299,7 @@ describe("task worktree cleanup", { concurrent: false }, () => {
 				expect(existsSync(worktreePath)).toBe(false);
 				const worktrees = runGit(repoPath, ["worktree", "list", "--porcelain"]);
 				expect(worktrees).not.toContain("branch refs/heads/deferred-branch");
-				expect(worktrees).toContain("branch refs/heads/other-branch");
+				verifySibling();
 				runGit(repoPath, ["branch", "-D", "deferred-branch"]);
 
 				await deferredTaskWorkspaceDeletes.whenIdle();
@@ -185,8 +328,9 @@ describe("task worktree cleanup", { concurrent: false }, () => {
 				const gitPath =
 					process.platform === "win32" ? physicalPath.replaceAll("\\", "/") : physicalPath.replaceAll("/", "//");
 				gitSpy.mockImplementation(async (args, cwd, options) => {
-					if (args[0] === "worktree" && args[1] === "list") return `worktree ${gitPath}\n`;
-					return await originalGetGitStdout(args, cwd, options);
+					const output = await originalGetGitStdout(args, cwd, options);
+					if (args[0] !== "worktree" || args[1] !== "list") return output;
+					return output.replace(/worktree [^\0]*alias-task[^\0]*/u, () => `worktree ${gitPath}`);
 				});
 				if (missing) rmSync(worktreePath, { recursive: true, force: true });
 
@@ -232,8 +376,8 @@ describe("task worktree cleanup", { concurrent: false }, () => {
 		});
 	});
 
-	it.each(["remove fails", "directory already missing", "prune fails"] as const)(
-		"permanent delete releases the branch when %s",
+	it.each(["remove fails", "directory already missing", "lost response", "false success"] as const)(
+		"permanent delete verifies the exact registration and preserves a missing sibling: %s",
 		async (failure) => {
 			await withTemporaryHome(async () => {
 				const { path: repoPath, cleanup } = createTempDir("quarterdeck-worktree-cleanup-");
@@ -252,12 +396,12 @@ describe("task worktree cleanup", { concurrent: false }, () => {
 						rmSync(worktreePath, { recursive: true, force: true });
 					}
 					expect(() => runGit(repoPath, ["checkout", branch])).toThrow();
+					const verifySibling = setAsideSibling(repoPath);
 
 					gitSpy.mockImplementation(async (cwd, args, options) => {
-						if (
-							args[0] === "worktree" &&
-							(args[1] === "remove" || (failure === "prune fails" && args[1] === "prune"))
-						) {
+						if (args[0] === "worktree" && args[1] === "remove" && failure !== "directory already missing") {
+							if (failure === "false success") return await originalRunGit(cwd, ["rev-parse", "HEAD"]);
+							if (failure === "lost response") await originalRunGit(cwd, args, options);
 							return {
 								ok: false,
 								stdout: "",
@@ -272,8 +416,14 @@ describe("task worktree cleanup", { concurrent: false }, () => {
 					});
 
 					const result = await purgeTaskWorkspaceForDelete({ repoPath, taskId });
-					if (failure === "prune fails") {
-						expect(result).toMatchObject({ ok: false, error: expect.stringContaining("cleanup failure") });
+					if (failure === "remove fails" || failure === "false success") {
+						expect(result).toMatchObject({
+							ok: false,
+							error: expect.stringMatching(/cleanup failure|did not remove/),
+						});
+						expect(runGit(repoPath, ["worktree", "list", "--porcelain"])).toContain(
+							`branch refs/heads/${branch}`,
+						);
 						expect(existsSync(worktreePath)).toBe(false);
 						gitSpy.mockImplementation(originalRunGit);
 						expect(await purgeTaskWorkspaceForDelete({ repoPath, taskId })).toMatchObject({
@@ -289,8 +439,10 @@ describe("task worktree cleanup", { concurrent: false }, () => {
 					);
 					runGit(repoPath, ["checkout", branch]);
 					expect(runGit(repoPath, ["branch", "--show-current"])).toBe(branch);
+					verifySibling();
 				} finally {
 					gitSpy.mockRestore();
+					await deferredTaskWorkspaceDeletes.whenIdle();
 					cleanup();
 				}
 			});

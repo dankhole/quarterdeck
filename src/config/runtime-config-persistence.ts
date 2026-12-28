@@ -1,10 +1,10 @@
 // File I/O, path resolution, and locking for runtime config.
 // Depends on normalizers for pure transformations.
-import { readFile, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, readFile, rm } from "node:fs/promises";
+import { join, relative } from "node:path";
 import { createTaggedLogger, type PromptShortcut, type RuntimeAgentId, type RuntimeProjectShortcut } from "../core";
 import { runtimeProjectShortcutPreviewSchema } from "../core/api/shared";
-import { type LockRequest, lockedFileSystem } from "../fs";
+import { isNodeError, type LockRequest, lockedFileSystem } from "../fs";
 import { getProjectDirectoryPath, getProjectPinnedBranchesPath, getRuntimeHomePath } from "../state";
 import { assertRuntimeWriteAdmission, withRuntimeWriteOperation } from "../state/runtime-write-admission.js";
 import type { AudibleNotificationEvents, AudibleNotificationSuppressCurrentProject } from "./config-defaults";
@@ -94,36 +94,87 @@ export function getRuntimeConfigLockRequests(projectId?: string | null): LockReq
 
 // --- File read/write ---
 
-export async function readRuntimeConfigFile<T>(configPath: string): Promise<T | null> {
-	try {
-		const raw = await readFile(configPath, "utf8");
-		return JSON.parse(raw) as T;
-	} catch {
-		return null;
-	}
+type DamagedDocument = { status: "malformed" | "unreadable"; value: null; error: Error };
+type ConfigDocument<T> =
+	| { status: "missing"; value: null; error?: never }
+	| { status: "loaded"; value: T; error?: never }
+	| DamagedDocument;
+
+// A Settings draft may still contain fallback values even after a manual repair.
+// Do not automatically clear this guard when a later read would succeed: the
+// runtime has no way to know which draft was based on the damaged file.
+const blockedDocuments = new Map<string, DamagedDocument>();
+
+function assertNotBlocked(path: string) {
+	// Another reader may have detected damage since this save took its snapshot.
+	const blocked = blockedDocuments.get(path);
+	if (blocked) throw blocked.error;
 }
 
-export async function readPinnedBranchesFile(projectId: string): Promise<string[]> {
-	try {
-		const filePath = getProjectPinnedBranchesPath(projectId);
-		const raw = await readFile(filePath, "utf8");
-		return normalizePinnedBranches(JSON.parse(raw));
-	} catch {
-		return [];
-	}
+export function getBlockedConfigScopes(projectId: string | null) {
+	const { globalConfigPath, projectConfigPath } = resolveRuntimeConfigPaths(projectId);
+	return {
+		global: blockedDocuments.has(globalConfigPath),
+		project: projectConfigPath !== null && blockedDocuments.has(projectConfigPath),
+		pins: projectId !== null && blockedDocuments.has(getProjectPinnedBranchesPath(projectId)),
+	};
 }
 
-export async function writePinnedBranchesFile(projectId: string, pinnedBranches: string[]): Promise<void> {
+function damagedDocument(path: string, status: DamagedDocument["status"]): DamagedDocument {
+	// JSON parser messages can include private configuration text. Never log them.
+	const recovery = status === "malformed" ? "Repair or restore the file" : "Check the file and its permissions";
+	const message = `Quarterdeck state file ${relative(getRuntimeHomePath(), path)} is ${status}. ${recovery}, then restart Quarterdeck before saving changes.`;
+	const blocked = { status, value: null, error: new Error(message) };
+	blockedDocuments.set(path, blocked);
+	configLog.warn(`${message} Using defaults for this file only.`);
+	return blocked;
+}
+
+async function readConfigDocument<T>(path: string, root: "object" | "array"): Promise<ConfigDocument<T>> {
+	const blocked = blockedDocuments.get(path);
+	if (blocked) return blocked;
+	let bytes: Buffer;
+	try {
+		bytes = await readFile(path);
+	} catch (error) {
+		if (isNodeError(error, "ENOENT")) {
+			// A dangling link also yields ENOENT on read. Never replace it as a first-run file.
+			try {
+				await lstat(path);
+			} catch (statError) {
+				if (isNodeError(statError, "ENOENT")) return { status: "missing", value: null };
+			}
+		}
+		return damagedDocument(path, "unreadable");
+	}
+	try {
+		const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+		// Validate the document boundary only. Legacy fields still use the individual normalizers.
+		if (value !== null && typeof value === "object" && Array.isArray(value) === (root === "array")) {
+			return { status: "loaded", value: value as T };
+		}
+	} catch {
+		// Invalid UTF-8 or JSON.
+	}
+	return damagedDocument(path, "malformed");
+}
+
+export async function writePinnedBranchesFile(files: RuntimeConfigFiles, pinnedBranches: string[]): Promise<void> {
+	if (!files.projectId || !files.pins) return;
+	const filePath = getProjectPinnedBranchesPath(files.projectId);
+	assertNotBlocked(filePath);
 	const normalized = normalizePinnedBranches(pinnedBranches);
-	const filePath = getProjectPinnedBranchesPath(projectId);
 	if (normalized.length === 0) {
+		if (files.pins.status === "missing") return;
 		await withRuntimeWriteOperation([filePath], async () => {
 			assertRuntimeWriteAdmission(filePath);
 			await rm(filePath, { force: true });
 		});
 		return;
 	}
-	await lockedFileSystem.writeJsonFileAtomic(filePath, normalized, { lock: null });
+	if (JSON.stringify(files.pins.value) !== JSON.stringify(normalized)) {
+		await lockedFileSystem.writeJsonFileAtomic(filePath, normalized, { lock: null });
+	}
 }
 
 function hasOwnKey<T extends object>(value: T | null, key: keyof T): boolean {
@@ -134,7 +185,7 @@ function hasOwnKey<T extends object>(value: T | null, key: keyof T): boolean {
 }
 
 export async function writeRuntimeGlobalConfigFile(
-	configPath: string,
+	files: RuntimeConfigFiles,
 	config: Partial<GlobalConfigFieldValues> & {
 		selectedAgentId?: RuntimeAgentId;
 		selectedShortcutLabel?: string | null;
@@ -147,7 +198,9 @@ export async function writeRuntimeGlobalConfigFile(
 		worktreeSystemPromptTemplate?: string;
 	},
 ): Promise<void> {
-	const existing = await readRuntimeConfigFile<Record<string, unknown>>(configPath);
+	const { globalConfigPath: configPath, global } = files;
+	assertNotBlocked(configPath);
+	const existing = global.value as Record<string, unknown> | null;
 
 	const registryResolved = normalizeGlobalConfigFields(config as Record<string, unknown>);
 	const payload: Record<string, unknown> = {
@@ -272,13 +325,13 @@ export async function writeRuntimeGlobalConfigFile(
 		payload.audibleNotificationSuppressCurrentProject = audibleNotificationSuppressCurrentProject;
 	}
 
-	await lockedFileSystem.writeJsonFileAtomic(configPath, payload, {
-		lock: null,
-	});
+	if (JSON.stringify(existing) !== JSON.stringify(payload)) {
+		await lockedFileSystem.writeJsonFileAtomic(configPath, payload, { lock: null });
+	}
 }
 
 export async function writeRuntimeProjectConfigFile(
-	configPath: string | null,
+	files: RuntimeConfigFiles,
 	config: {
 		shortcuts: RuntimeProjectShortcut[];
 		defaultBaseRef?: string;
@@ -286,6 +339,8 @@ export async function writeRuntimeProjectConfigFile(
 		worktreeSetupScript?: string;
 	},
 ): Promise<void> {
+	const { projectConfigPath: configPath, project } = files;
+	if (configPath) assertNotBlocked(configPath);
 	const normalizedShortcuts = normalizeShortcuts(config.shortcuts);
 	const normalizedBaseRef = typeof config.defaultBaseRef === "string" ? config.defaultBaseRef.trim() : "";
 	const normalizedSetupScript = normalizeWorktreeSetupScript(config.worktreeSetupScript);
@@ -303,6 +358,7 @@ export async function writeRuntimeProjectConfigFile(
 		return;
 	}
 	if (normalizedShortcuts.length === 0 && !normalizedBaseRef && !normalizedSetupScript && defaultUseWorktree) {
+		if (project?.status === "missing") return;
 		await withRuntimeWriteOperation([configPath], async () => {
 			assertRuntimeWriteAdmission(configPath);
 			await rm(configPath, { force: true });
@@ -322,26 +378,28 @@ export async function writeRuntimeProjectConfigFile(
 	if (normalizedSetupScript) {
 		payload.worktreeSetupScript = normalizedSetupScript;
 	}
-	await lockedFileSystem.writeJsonFileAtomic(configPath, payload, {
-		lock: null,
-	});
+	if (JSON.stringify(project?.value) !== JSON.stringify(payload)) {
+		await lockedFileSystem.writeJsonFileAtomic(configPath, payload, { lock: null });
+	}
 }
 
 // --- Composite read helpers ---
 
-export interface RuntimeConfigFiles {
-	globalConfigPath: string;
-	projectConfigPath: string | null;
-	globalConfig: RuntimeGlobalConfigFileShape | null;
-	projectConfig: RuntimeProjectConfigFileShape | null;
+export interface RuntimeConfigFiles extends RuntimeConfigPaths {
+	projectId: string | null;
+	global: ConfigDocument<RuntimeGlobalConfigFileShape>;
+	project: ConfigDocument<RuntimeProjectConfigFileShape> | null;
+	pins: ConfigDocument<string[]> | null;
 }
 
 export async function readRuntimeConfigFiles(projectId: string | null): Promise<RuntimeConfigFiles> {
 	const { globalConfigPath, projectConfigPath } = resolveRuntimeConfigPaths(projectId);
-	const globalConfig = await readRuntimeConfigFile<RuntimeGlobalConfigFileShape>(globalConfigPath);
-	const projectConfig = projectConfigPath
-		? await readRuntimeConfigFile<RuntimeProjectConfigFileShape>(projectConfigPath)
+	const global = await readConfigDocument<RuntimeGlobalConfigFileShape>(globalConfigPath, "object");
+	const project = projectConfigPath
+		? await readConfigDocument<RuntimeProjectConfigFileShape>(projectConfigPath, "object")
 		: null;
+	const pins = projectId ? await readConfigDocument<string[]>(getProjectPinnedBranchesPath(projectId), "array") : null;
+	const projectConfig = project?.value;
 	if (
 		Array.isArray(projectConfig?.shortcuts) &&
 		projectConfig.shortcuts.some(
@@ -353,5 +411,5 @@ export async function readRuntimeConfigFiles(projectId: string | null): Promise<
 			"Invalid saved command preview configuration was ignored. Check the project’s Command shortcuts settings.",
 		);
 	}
-	return { globalConfigPath, projectConfigPath, globalConfig, projectConfig };
+	return { projectId, globalConfigPath, projectConfigPath, global, project, pins };
 }

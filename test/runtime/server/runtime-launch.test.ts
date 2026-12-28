@@ -55,6 +55,7 @@ const mocks = vi.hoisted(() => {
 		recordEvent: vi.fn(),
 		abortDeferredDeletes: vi.fn(),
 		waitForDeletes: vi.fn(async (): Promise<void> => undefined),
+		assertNoPendingBackupRestore: vi.fn(async (): Promise<void> => undefined),
 		assertRecoveryAdmission: vi.fn(async (): Promise<void> => undefined),
 		cleanupPiPrompts: vi.fn(async (_stateHome: string): Promise<void> => undefined),
 		waitForWrites: vi.fn(async (_stateHome: string): Promise<void> => undefined),
@@ -118,6 +119,9 @@ vi.mock("../../../src/server/runtime-bootstrap.js", () => ({
 		};
 	},
 }));
+vi.mock("../../../src/state/state-backup.js", () => ({
+	assertNoPendingBackupRestore: mocks.assertNoPendingBackupRestore,
+}));
 vi.mock("../../../src/server/runtime-recovery-admission.js", () => ({
 	assertRuntimeRecoveryAdmission: mocks.assertRecoveryAdmission,
 }));
@@ -154,6 +158,7 @@ describe("admitted runtime shutdown composition", () => {
 		mocks.state.bootstrap = null;
 		mocks.state.beforeSpawn = null;
 		mocks.lease.markStopping.mockResolvedValue(undefined);
+		mocks.assertNoPendingBackupRestore.mockReset().mockResolvedValue(undefined);
 		mocks.assertRecoveryAdmission.mockReset().mockResolvedValue(undefined);
 		mocks.cleanupPiPrompts.mockReset().mockResolvedValue(undefined);
 		vi.stubEnv("QUARTERDECK_STATE_HOME", "/synthetic/quarterdeck");
@@ -291,6 +296,14 @@ describe("admitted runtime shutdown composition", () => {
 		await result.shutdown(true);
 	});
 
+	it("blocks prior recovery and prompt cleanup when a backup restore has not finished", async () => {
+		mocks.assertNoPendingBackupRestore.mockRejectedValueOnce(new Error("pending backup restore"));
+		await launch();
+		await expect(mocks.state.bootstrap?.beforeRecovery?.()).rejects.toThrow("pending backup restore");
+		expect(mocks.assertRecoveryAdmission).not.toHaveBeenCalled();
+		expect(mocks.cleanupPiPrompts).not.toHaveBeenCalled();
+	});
+
 	it("awaits recovery admission and rechecks the lease before removing abandoned Pi prompts", async () => {
 		let allowRecovery!: () => void;
 		mocks.assertRecoveryAdmission.mockImplementationOnce(
@@ -299,6 +312,8 @@ describe("admitted runtime shutdown composition", () => {
 		await launch();
 		expect(mocks.cleanupPiPrompts).not.toHaveBeenCalled();
 		const recovery = mocks.state.bootstrap?.beforeRecovery?.();
+		await Promise.resolve();
+		expect(mocks.assertNoPendingBackupRestore).toHaveBeenCalledBefore(mocks.assertRecoveryAdmission);
 		expect(mocks.assertRecoveryAdmission).toHaveBeenCalledExactlyOnceWith({
 			stateHome: mocks.lease.canonicalStateHome,
 			currentGeneration: mocks.lease.generation,
@@ -308,7 +323,7 @@ describe("admitted runtime shutdown composition", () => {
 		allowRecovery();
 		await recovery;
 		expect(mocks.cleanupPiPrompts).toHaveBeenCalledExactlyOnceWith(mocks.lease.canonicalStateHome);
-		expect(mocks.lease.assertCurrent.mock.invocationCallOrder[0]).toBeLessThan(
+		expect(mocks.lease.assertCurrent.mock.invocationCallOrder.at(-1)).toBeLessThan(
 			mocks.cleanupPiPrompts.mock.invocationCallOrder[0] ?? 0,
 		);
 	});

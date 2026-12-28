@@ -8,6 +8,9 @@ import { mobileTaskColorPattern } from "./mobile-task-card-color.js";
 export const MOBILE_PROTOCOL_VERSION = 1;
 export const MOBILE_MAX_REQUEST_BYTES = 6 * 1024;
 export const MOBILE_MAX_SNAPSHOT_BYTES = 180 * 1024;
+export const MOBILE_MAX_SNAPSHOT_TASKS = 512;
+// Leave room for an exact task alongside worst-case JSON-escaped discovery labels.
+export const MOBILE_TASK_PAGE_SIZE = 32;
 export const MOBILE_MAX_OUTPUT_BYTES = 32 * 1024;
 export const MOBILE_MAX_CONVERSATION_BYTES = 128 * 1024;
 
@@ -76,10 +79,16 @@ const mobileTaskDelegationSchema = z
 		message: "Mobile delegation is present only for positive activity",
 	});
 const displayTheme = z.enum(APP_THEME_IDS).optional();
+// Tag only aggregate projection limits. Invalid fields, including individual overlong
+// strings, remain protocol failures rather than evidence that a project is too large.
+const projectionLimit = { message: "Mobile projection exceeds the relay budget", params: { projectionLimit: true } };
 const boundedSnapshot = <T extends z.ZodType>(schema: T) =>
-	schema.refine((value) => new TextEncoder().encode(JSON.stringify(value)).byteLength <= MOBILE_MAX_SNAPSHOT_BYTES, {
-		message: "Mobile snapshot exceeds the relay projection budget",
-	});
+	schema.refine(
+		(value) => new TextEncoder().encode(JSON.stringify(value)).byteLength <= MOBILE_MAX_SNAPSHOT_BYTES,
+		projectionLimit,
+	);
+const completeList = <T extends z.ZodType>(item: T) =>
+	z.array(item).refine((items) => items.length <= MOBILE_MAX_SNAPSHOT_TASKS, projectionLimit);
 
 /** Project tokens are grant-scoped opaque location fences, not filesystem paths or authorization by themselves. */
 export const mobileProjectSchema = z.strictObject({
@@ -127,24 +136,25 @@ export const mobileTaskSchema = mobileTaskFieldsSchema.refine(hasAtMostOneTaskRe
 export type MobileProject = z.infer<typeof mobileProjectSchema>;
 export type MobileTask = z.infer<typeof mobileTaskSchema>;
 
-/** Discovery only: an Activity row is not an authority to operate on a task. */
-export const mobileActivityTaskSchema = mobileTaskFieldsSchema
-	.pick({
-		taskId: true,
-		taskCreatedAt: true,
-		taskColor: true,
-		branch: true,
-		baseRef: true,
-		shared: true,
-		pinned: true,
-		hasUncommittedChanges: true,
-		title: true,
-		columnId: true,
-		indicator: true,
-		state: true,
-		preview: true,
-	})
-	.extend({ ...project, projectName: z.string().min(1).max(120) })
+/** Discovery rows carry neither session identities nor action flags. */
+const discoveryFields = mobileTaskFieldsSchema.pick({
+	taskId: true,
+	taskCreatedAt: true,
+	taskColor: true,
+	branch: true,
+	baseRef: true,
+	shared: true,
+	pinned: true,
+	hasUncommittedChanges: true,
+	title: true,
+	columnId: true,
+	indicator: true,
+	state: true,
+});
+const discoveryRow = discoveryFields.refine(hasAtMostOneTaskRef);
+export type MobileDiscoveryRow = z.infer<typeof discoveryRow>;
+export const mobileActivityTaskSchema = discoveryFields
+	.extend({ ...project, projectName: z.string().min(1).max(120), preview: mobileTaskFieldsSchema.shape.preview })
 	.refine(hasAtMostOneTaskRef);
 export type MobileActivityTask = z.infer<typeof mobileActivityTaskSchema>;
 
@@ -155,6 +165,13 @@ export const mobileRequestSchema = z
 		z.strictObject({ kind: z.literal("projects"), push: z.literal(true).optional() }),
 		z.strictObject({ kind: z.literal("activity") }),
 		z.strictObject({ kind: z.literal("snapshot"), ...project }),
+		// Separate opt-in read: never add fields to a legacy request or return a partial snapshot.
+		z.strictObject({
+			kind: z.literal("taskPage"),
+			...project,
+			page: z.number().int().nonnegative(),
+			focus: z.strictObject(task).optional(),
+		}),
 		z.strictObject({ kind: z.literal("models"), ...project, agentId: mobileLaunchCatalogSchema.shape.agentId }),
 		z.strictObject({ kind: z.literal("liveSettings"), ...liveSession }),
 		z.strictObject({
@@ -371,7 +388,7 @@ const conversation = z
 export type MobileConversation = z.infer<typeof conversation>;
 
 /** All responses are explicit allowlisted projections; never return board, session, PTY or receipt objects. */
-export const mobileResponseSchema = z.union([
+export const mobileResponseSchema = z.discriminatedUnion("kind", [
 	boundedSnapshot(
 		z.strictObject({
 			kind: z.literal("projects"),
@@ -398,7 +415,21 @@ export const mobileResponseSchema = z.union([
 			workspace: mobileWorkspaceSchema.optional(),
 			launchAgentId: mobileLaunchCatalogSchema.shape.agentId.optional(),
 			trashEnabled: z.literal(true).optional(),
-			tasks: z.array(mobileTaskSchema).max(512),
+			tasks: completeList(mobileTaskSchema),
+		}),
+	),
+	boundedSnapshot(
+		z.strictObject({
+			kind: z.literal("taskPage"),
+			theme: displayTheme,
+			...project,
+			projectName: z.string().min(1).max(120),
+			revision,
+			page: z.number().int().nonnegative(),
+			total: z.number().int().nonnegative(),
+			rows: z.array(discoveryRow).max(MOBILE_TASK_PAGE_SIZE),
+			/** Only the explicitly requested incarnation, independent of its position on the board. */
+			focusedTask: mobileTaskSchema.optional(),
 		}),
 	),
 	boundedSnapshot(z.strictObject({ kind: z.literal("models"), ...project, ...mobileLaunchCatalogSchema.shape })),
@@ -426,13 +457,11 @@ export const mobileResponseSchema = z.union([
 			kind: z.literal("trashList"),
 			...project,
 			revision,
-			tasks: z
-				.array(
-					z
-						.strictObject({ ...task, ...mobileTaskIdentityFields, title: z.string().max(200) })
-						.refine(hasAtMostOneTaskRef),
-				)
-				.max(512),
+			tasks: completeList(
+				z
+					.strictObject({ ...task, ...mobileTaskIdentityFields, title: z.string().max(200) })
+					.refine(hasAtMostOneTaskRef),
+			),
 		}),
 	),
 	z.strictObject({ kind: z.literal("mutation"), ...project, operation: mobileOperationSchema }),

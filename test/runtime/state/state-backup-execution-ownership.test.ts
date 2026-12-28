@@ -16,11 +16,22 @@ const originalStateHome = process.env.QUARTERDECK_STATE_HOME;
 const originalBackupHome = process.env.QUARTERDECK_BACKUP_HOME;
 let cleanup = () => {};
 
-beforeEach(() => {
+const projectId = "project-1";
+beforeEach(async () => {
 	const temp = createTempDir("quarterdeck-ownership-backup-");
 	cleanup = temp.cleanup;
 	process.env.QUARTERDECK_STATE_HOME = join(temp.path, "state");
 	process.env.QUARTERDECK_BACKUP_HOME = join(temp.path, "backups");
+	await mkdir(getProjectsRootPath(), { recursive: true });
+	await mkdir(getProjectDirectoryPath(projectId), { recursive: true });
+	await writeFile(
+		getProjectIndexPath(),
+		JSON.stringify({
+			version: 1,
+			entries: { [projectId]: { projectId, repoPath: "/synthetic/project" } },
+			repoPathToId: { "/synthetic/project": projectId },
+		}),
+	);
 });
 
 afterEach(() => {
@@ -33,14 +44,6 @@ afterEach(() => {
 
 describe("state backup execution ownership", { concurrent: false }, () => {
 	it("backs up and restores lifecycle and execution-owner journals together", async () => {
-		const projectId = "project-1";
-		await mkdir(getProjectsRootPath(), { recursive: true });
-		await mkdir(getProjectDirectoryPath(projectId), { recursive: true });
-		await writeFile(
-			getProjectIndexPath(),
-			JSON.stringify({ version: 1, entries: { [projectId]: { repoPath: "/synthetic/project" } } }),
-			"utf8",
-		);
 		const lifecycleContent = JSON.stringify({ version: 1, operations: [] });
 		const ownershipContent = JSON.stringify({ version: 1, owners: {}, handoffs: [], interactions: [] });
 		await writeFile(getProjectLifecycleOperationsPath(projectId), lifecycleContent, "utf8");
@@ -57,14 +60,6 @@ describe("state backup execution ownership", { concurrent: false }, () => {
 	});
 
 	it("does not retain coordination journals created after an older snapshot", async () => {
-		const projectId = "project-1";
-		await mkdir(getProjectsRootPath(), { recursive: true });
-		await mkdir(getProjectDirectoryPath(projectId), { recursive: true });
-		await writeFile(
-			getProjectIndexPath(),
-			JSON.stringify({ version: 1, entries: { [projectId]: { repoPath: "/synthetic/project" } } }),
-			"utf8",
-		);
 		const backupPath = await createBackup({ trigger: "manual", maxBackups: 2 });
 		expect(backupPath).not.toBeNull();
 		await writeFile(
@@ -89,14 +84,6 @@ describe("state backup execution ownership", { concurrent: false }, () => {
 	});
 
 	it("detects execution-owner-only changes for periodic backups", async () => {
-		const projectId = "project-1";
-		await mkdir(getProjectsRootPath(), { recursive: true });
-		await mkdir(getProjectDirectoryPath(projectId), { recursive: true });
-		await writeFile(
-			getProjectIndexPath(),
-			JSON.stringify({ version: 1, entries: { [projectId]: { repoPath: "/synthetic/project" } } }),
-			"utf8",
-		);
 		await writeFile(
 			getProjectExecutionOwnershipPath(projectId),
 			JSON.stringify({ version: 1, owners: {}, handoffs: [], interactions: [] }),

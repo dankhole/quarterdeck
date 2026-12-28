@@ -1,7 +1,11 @@
 import {
 	deriveTaskIndicatorState,
+	getTaskReviewCompletion,
+	hasNewTaskReviewCompletion,
 	type RuntimeTaskIndicatorColumn,
 	type RuntimeTaskIndicatorNotification,
+	type TaskReviewNotificationIdentity,
+	taskReviewNotificationIdentity,
 } from "../core/api/task-indicators.js";
 import { getWaitingSubagentInteraction, type RuntimeTaskSessionSummary } from "../core/api/task-session.js";
 
@@ -10,14 +14,18 @@ export const TASK_NOTIFICATION_EVENT_PRIORITY: Record<RuntimeTaskIndicatorNotifi
 	permission: 1,
 	failure: 2,
 };
-export interface TaskNotificationState {
+export interface TaskNotificationState extends TaskReviewNotificationIdentity {
 	column: RuntimeTaskIndicatorColumn;
 	eventType: RuntimeTaskIndicatorNotification | null;
 }
 
 export function deriveTaskNotificationState(summary: RuntimeTaskSessionSummary): TaskNotificationState {
 	const indicator = deriveTaskIndicatorState(summary);
-	return { column: indicator.column, eventType: indicator.notification };
+	return {
+		column: indicator.column,
+		eventType: indicator.notification,
+		...taskReviewNotificationIdentity(summary, indicator),
+	};
 }
 
 /** Shared semantic edges; no terminal output or browser optimistic state contributes. */
@@ -26,6 +34,7 @@ export function isNewTaskNotification(previous: TaskNotificationState, current: 
 	return (
 		previous.column === "active" ||
 		previous.eventType === null ||
+		(previous.eventType === "review" && hasNewTaskReviewCompletion(previous, current)) ||
 		TASK_NOTIFICATION_EVENT_PRIORITY[current.eventType] > TASK_NOTIFICATION_EVENT_PRIORITY[previous.eventType]
 	);
 }
@@ -40,6 +49,10 @@ export function taskNotificationEventIdentity(
 	summary: RuntimeTaskSessionSummary,
 	eventType: RuntimeTaskIndicatorNotification,
 ): string {
+	const completion = eventType === "review" ? getTaskReviewCompletion(summary) : undefined;
+	if (completion) {
+		return JSON.stringify([projectId, summary.taskId, "completion", completion.id]);
+	}
 	// Mirror the indicator's precedence so successive subagent prompts are
 	// distinct events even when no foreground hook arrived between them.
 	const foregroundInteraction = summary.outstandingInteraction;

@@ -212,6 +212,26 @@ describe("internal runtime ownership and desktop relay attachment", () => {
 		expect(response.status).toBe(200);
 	}, 60_000);
 
+	it("exits the attached relay when its owner exits first, without publishing a replacement claim", async () => {
+		await mkdir(stateHome);
+		await writeFile(join(stateHome, "config.json"), "{}");
+		server = await startQuarterdeckServer({
+			cwd: projectPath,
+			homeDir: directory,
+			port: await getAvailablePort(),
+			extraEnv: { QUARTERDECK_STATE_HOME: stateHome },
+		});
+		const relay = await launchDesktopRelay();
+		expect(relay.ready.ownership).toBe("attached");
+		await server.stop();
+		server = null;
+		expect(await waitForExit(relay.child, 5_000)).toBe(true);
+		expect(relay.child.exitCode).toBe(1);
+		const owner = await discoverRuntimeOwner(stateHome);
+		expect(owner?.claim.generation).toBe(relay.ready.runtimeGeneration);
+		expect(owner?.released).toBe(true);
+	}, 60_000);
+
 	it("recognizes a live protocol-12 browser-capable descriptor and rejects it before startup cleanup", async () => {
 		const admission = await acquireRuntimeOwnership({
 			stateHome,

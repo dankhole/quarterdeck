@@ -1169,7 +1169,7 @@ export const workActionSchema = z.object({
 	status: workActionStatusSchema,
 	origin: z.enum(["user", "suggestion"]),
 	suggestionId: idSchema.nullable(),
-	/** Item sourceVersion when proposed; approval after a change requires acknowledgeSourceChange. */
+	/** Review fingerprint when proposed (head commit for PR review status; older proposals used sourceVersion). */
 	basedOnVersion: z.string().max(128),
 	/** Plain-English description of exactly what will happen ("Reply in #team thread as you"). */
 	preview: z.string().max(2000),
@@ -1343,6 +1343,13 @@ export type WorkListItemsResponse = z.infer<typeof workListItemsResponseSchema>;
 export const workItemIdRequestSchema = z.object({ itemId: idSchema });
 export const workItemDetailResponseSchema = z.object({
 	item: workItemSchema,
+	/** Waiting actions target the origin, read in the same snapshot as the proposals. */
+	waitingOrigin: workItemSchema.optional(),
+	/** Fingerprint of the effective target's reviewable content, not just the provider's activity timestamp. */
+	actionReviewVersion: z
+		.string()
+		.regex(/^[a-f0-9]{64}$/)
+		.nullable(),
 	children: z.array(workItemSummarySchema),
 	suggestions: z.array(workSuggestionSchema),
 	actions: z.array(workActionSchema),
@@ -1401,10 +1408,11 @@ export const workApproveActionRequestSchema = z.object({
 	actionId: idSchema,
 	/** Must equal the current action payloadHash; any edit requires re-approval. */
 	payloadHash: z.string().regex(/^[a-f0-9]{64}$/),
-	/**
-	 * Required when the item's source changed after the action was proposed (sourceVersion !== basedOnVersion):
-	 * the user explicitly confirmed "the source changed, send anyway". Otherwise approval fails with CONFLICT.
-	 */
+	/** The destination preview and exact source shown at review, never the waiting wrapper. */
+	reviewedPreview: workActionSchema.shape.preview,
+	reviewedTargetId: idSchema,
+	reviewedSourceVersion: workItemDetailResponseSchema.shape.actionReviewVersion.unwrap(),
+	/** Explicit “Send anyway” applies only to this reviewed version, never a later sync. */
 	acknowledgeSourceChange: z.boolean().optional(),
 });
 export const workActionIdRequestSchema = z.object({ actionId: idSchema });
@@ -1421,7 +1429,7 @@ export const workLinkTaskRequestSchema = z.object({
 	taskId: idSchema,
 	taskCreatedAt: timestampSchema,
 });
-export const workUnlinkTaskRequestSchema = z.object({ itemId: idSchema, projectId: idSchema, taskId: idSchema });
+export const workUnlinkTaskRequestSchema = workLinkTaskRequestSchema;
 export const workBuildTaskDraftRequestSchema = z.object({
 	itemId: idSchema,
 	templateId: idSchema.nullable(),

@@ -5,6 +5,7 @@ import { createTestRuntimeConfigResponse } from "@/test-utils/runtime-config-fac
 import type { SettingsFormValues } from "./settings-form";
 import {
 	buildSettingsSaveRequest,
+	describeSettingsSaveFailure,
 	getChangedSettingsScopes,
 	getProjectShortcutSaveError,
 	reconcileSettingsFormValues,
@@ -91,7 +92,7 @@ describe("getChangedSettingsScopes", () => {
 		const initial = makeValues();
 		const grouped = makeValues({ groupBranchesByFolder: true });
 		expect(getChangedSettingsScopes(grouped, initial)).toEqual(["global"]);
-		expect(buildSettingsSaveRequest(grouped, false).groupBranchesByFolder).toBe(true);
+		expect(buildSettingsSaveRequest(grouped, initial, false)).toEqual({ groupBranchesByFolder: true });
 		expect(getChangedSettingsScopes({ ...grouped, groupBranchesByFolder: false }, initial)).toEqual([]);
 	});
 
@@ -156,14 +157,32 @@ describe("settings save scopes", () => {
 		).toEqual(["global", "project"]);
 	});
 
-	it("omits project controls without a destination and preserves every field with one", () => {
-		const fields = { ...resolveInitialValues(null), worktreeSetupScript: "npm ci", defaultUseWorktree: false };
-		const global = buildSettingsSaveRequest(fields, false);
-		expect(global).not.toHaveProperty("shortcuts");
-		expect(global).not.toHaveProperty("worktreeSetupScript");
-		expect(global).not.toHaveProperty("defaultUseWorktree");
-		expect(global).toHaveProperty("worktreeSystemPromptTemplate");
-		expect(buildSettingsSaveRequest(fields, true)).toBe(fields);
+	it("submits only changed fields and never includes project controls without a destination", () => {
+		const initial = resolveInitialValues(null);
+		const changes = { workEnabled: true, worktreeSetupScript: "npm ci", defaultUseWorktree: false };
+		const fields = { ...structuredClone(initial), ...changes };
+		expect(buildSettingsSaveRequest(fields, initial, false)).toEqual({ workEnabled: true });
+		expect(buildSettingsSaveRequest(fields, initial, true)).toEqual(changes);
+		expect(buildSettingsSaveRequest(fields, fields, true)).toEqual({});
+	});
+});
+
+describe("settings save errors", () => {
+	it.each([
+		"Quarterdeck state file config.json is malformed. Repair or restore the file, then restart Quarterdeck before saving changes.",
+		"Quarterdeck state file projects\\atlas\\config.json is unreadable. Check the file and its permissions, then restart Quarterdeck before saving changes.",
+	])("shows only recognized recovery guidance: %s", (message) => {
+		expect(describeSettingsSaveFailure(new Error(message), "atlas")).toEqual({ globalsSaved: false, message });
+	});
+
+	it.each([
+		"Settings partially saved: global settings. Could not save project settings. Retry to save the remaining changes. PRIVATE",
+		"Quarterdeck state file projects/PRIVATE/config.json is malformed. Repair or restore the file, then restart Quarterdeck before saving changes.",
+		"Unexpected token in PRIVATE",
+	])("does not display arbitrary error details or infer a commit from a prefix: %s", (message) => {
+		const result = describeSettingsSaveFailure(new Error(message), "atlas");
+		expect(result.globalsSaved).toBe(false);
+		expect(result.message).not.toContain("PRIVATE");
 	});
 });
 

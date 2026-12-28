@@ -15,7 +15,17 @@ import {
 	resolveFileBrowserScope,
 } from "./file-browser-scope";
 import { getLastSelectedFileBrowserPath, setLastSelectedFileBrowserPath } from "./file-browser-selection-cache";
-import { type FileEditorScopeIdentity, getFileEditorScopeGeneration } from "./file-editor-cache";
+import {
+	type FileEditorScopeIdentity,
+	getCachedFileEditorTabs,
+	getFileEditorScopeGeneration,
+	updateCachedFileEditorTabs,
+} from "./file-editor-cache";
+import {
+	deleteFileEditorEntryPath,
+	hasProtectedFileEditorEntryPath,
+	renameFileEditorEntryPath,
+} from "./file-editor-workspace";
 import type { FileTreeDirectoryPages } from "./file-tree-pages";
 import { useFileContentData } from "./use-file-content-data";
 import { useFileTreeData } from "./use-file-tree-data";
@@ -186,6 +196,13 @@ export function useFileBrowserData(options: {
 		],
 	);
 
+	const isMutationScopeCurrent = useCallback(
+		() =>
+			contentScopeKey === contentScopeKeyRef.current &&
+			scopeGeneration === getFileEditorScopeGeneration(contentScopeKey),
+		[contentScopeKey, scopeGeneration],
+	);
+
 	const renameEntry = useCallback(
 		async (
 			path: string,
@@ -196,12 +213,24 @@ export function useFileBrowserData(options: {
 			if (!scope.projectId) throw new Error("No project selected.");
 			const requestScopeKey = contentScopeKey;
 			const trpcClient = getRuntimeTrpcClient(scope.projectId);
+			if (!isMutationScopeCurrent()) throw new Error("The file workspace changed. Reload before continuing.");
+			const observed = getCachedFileEditorTabs(requestScopeKey);
+			if (
+				hasProtectedFileEditorEntryPath(observed, path, kind) ||
+				hasProtectedFileEditorEntryPath(observed, nextPath, kind)
+			) {
+				throw new Error("Save or close unsaved files at the source and destination before renaming.");
+			}
 			const result = await trpcClient.project.renameWorkdirEntry.mutate(
 				createWorkdirEntryRenameRequest(scope, path, nextPath, kind),
 			);
-			if (requestScopeKey !== contentScopeKeyRef.current) {
-				return result;
-			}
+			// Reconcile both paths in one publication before selection can open the destination.
+			updateCachedFileEditorTabs(
+				requestScopeKey,
+				(tabs) => renameFileEditorEntryPath(tabs, path, result.path, kind, observed),
+				scopeGeneration,
+			);
+			if (!isMutationScopeCurrent()) return result;
 			treeData.revealEntry(result.path, kind, path);
 			const currentPath = selectedPathRef.current;
 			if (currentPath === path || (kind === "directory" && currentPath?.startsWith(`${path}/`))) {
@@ -216,6 +245,8 @@ export function useFileBrowserData(options: {
 		[
 			contentScopeKey,
 			contentData.clearFileContent,
+			isMutationScopeCurrent,
+			scopeGeneration,
 			mutationBlockedReason,
 			scope,
 			setSelectedPathPersisted,
@@ -230,12 +261,20 @@ export function useFileBrowserData(options: {
 			if (!scope.projectId) throw new Error("No project selected.");
 			const requestScopeKey = contentScopeKey;
 			const trpcClient = getRuntimeTrpcClient(scope.projectId);
+			if (!isMutationScopeCurrent()) throw new Error("The file workspace changed. Reload before continuing.");
+			const observed = getCachedFileEditorTabs(requestScopeKey);
+			if (hasProtectedFileEditorEntryPath(observed, path, kind)) {
+				throw new Error("Save or close unsaved files before deleting.");
+			}
 			const result = await trpcClient.project.deleteWorkdirEntry.mutate(
 				createWorkdirEntryDeleteRequest(scope, path, kind),
 			);
-			if (requestScopeKey !== contentScopeKeyRef.current) {
-				return result;
-			}
+			updateCachedFileEditorTabs(
+				requestScopeKey,
+				(tabs) => deleteFileEditorEntryPath(tabs, path, kind, observed),
+				scopeGeneration,
+			);
+			if (!isMutationScopeCurrent()) return result;
 			treeData.revealEntry("", kind, path);
 			if (
 				selectedPathRef.current === path ||
@@ -250,6 +289,8 @@ export function useFileBrowserData(options: {
 		[
 			contentScopeKey,
 			contentData.clearFileContent,
+			isMutationScopeCurrent,
+			scopeGeneration,
 			mutationBlockedReason,
 			scope,
 			setSelectedPathPersisted,

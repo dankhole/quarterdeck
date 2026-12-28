@@ -13,7 +13,7 @@ import * as preload from "@/runtime/project-preload-cache";
 import * as query from "@/runtime/project-state-query";
 import type { RuntimeStateStreamTransportCallbacks } from "@/runtime/runtime-state-stream-transport";
 import type { RuntimeProjectStateResponse } from "@/runtime/types";
-import { createTestProjectStateResponse } from "@/test-utils/task-session-factory";
+import { createTestProjectStateResponse, createTestTaskSessionSummary } from "@/test-utils/task-session-factory";
 import {
 	ProjectProvider,
 	useProjectNavigationContext,
@@ -81,6 +81,7 @@ describe("task destination hydration", () => {
 	let navigation: ReturnType<typeof useProjectNavigationContext>;
 	let stream: ReturnType<typeof useProjectRuntimeStreamContext>;
 	let sync: ReturnType<typeof useProjectSyncContext>;
+	let sessions: ProjectBoardSessionsState["sessions"];
 	let navigate: ReturnType<typeof useTaskNavigation>;
 	const commit = vi.fn();
 	const open = async (projectId = "b", source: TaskNavigationAction["source"] = "all-tasks") => {
@@ -122,6 +123,7 @@ describe("task destination hydration", () => {
 				board: createInitialBoardData(),
 				sessions: {},
 			});
+			sessions = state.sessions;
 			const ref = useRef(state);
 			const apply = useCallback((next: SetStateAction<ProjectBoardSessionsState>) => {
 				ref.current = typeof next === "function" ? next(ref.current) : next;
@@ -307,11 +309,12 @@ describe("task destination hydration", () => {
 		expect(sync.getAuthoritativeRevision()).toBe(5);
 	});
 
-	it("falls back to the normal hydration retry when both reads fail", async () => {
+	it("repairs the stream baseline and accepts the next progress-only delta when both initial reads fail", async () => {
 		vi.useFakeTimers();
+		const summary = createTestTaskSessionSummary({ taskId: "shared-id", updatedAt: 10, state: "running" });
 		vi.mocked(query.fetchProjectState)
 			.mockRejectedValueOnce(new Error("retry"))
-			.mockResolvedValueOnce(projectState(4));
+			.mockResolvedValueOnce({ ...projectState(4), sessions: { [summary.taskId]: summary } });
 		await open();
 		await snapshot("b", null);
 		expect(commit).not.toHaveBeenCalled();
@@ -319,6 +322,156 @@ describe("task destination hydration", () => {
 		expect(commit).toHaveBeenCalledOnce();
 		expect(query.fetchProjectState).toHaveBeenCalledTimes(2);
 		expect(notifyError).not.toHaveBeenCalled();
+		expect(stream.streamedProjectState?.revision).toBe(4);
+		expect(sync.authoritativeBoardProjectId).toBe("b");
+		const progress = { ...summary, progressMessage: "Working" };
+		await act(async () => socket.onMessage({ type: "task_sessions_updated", projectId: "b", summaries: [progress] }));
+		expect(stream.streamedProjectState?.sessions[summary.taskId]).toEqual(progress);
+		expect(sessions[summary.taskId]).toEqual(progress);
+		expect(sync.getAuthoritativeRevision()).toBe(4);
+		expect(query.fetchProjectState).toHaveBeenCalledTimes(2);
+		expect(commit).toHaveBeenCalledOnce();
+	});
+
+	it.each(["recovery", "workspace"])(
+		"does not roll back live sessions when a late %s read has the same board revision",
+		async (mode) => {
+			vi.useFakeTimers();
+			const live = createTestTaskSessionSummary({ taskId: "shared-id", updatedAt: 10, progressMessage: "Current" });
+			const shell = createTestTaskSessionSummary({ taskId: "__home_terminal__", updatedAt: 12 });
+			const removed = createTestTaskSessionSummary({ taskId: "removed", updatedAt: 15 });
+			await act(async () => navigation.handleSelectProject("b"));
+			const finish = pendingRead();
+			if (mode === "recovery") {
+				await snapshot("b", null);
+				await act(async () => vi.advanceTimersByTimeAsync(1_000));
+			}
+			await snapshot("b", projectState(4));
+			await act(async () =>
+				socket.onMessage({ type: "task_sessions_updated", projectId: "b", summaries: [live, shell] }),
+			);
+			expect(query.fetchProjectState).toHaveBeenCalledOnce();
+			await finish({
+				...projectState(4),
+				sessions: { [live.taskId]: { ...live, progressMessage: "Stale" }, removed },
+			});
+			expect(stream.streamedProjectState?.sessions).toEqual({ [live.taskId]: live, [shell.taskId]: shell });
+			expect(sessions).toEqual(stream.streamedProjectState?.sessions);
+		},
+	);
+
+	async function startConflict() {
+		vi.spyOn(query, "applyProjectBoardCommands").mockRejectedValueOnce(new query.ProjectStateConflictError(2));
+		let flush!: ReturnType<typeof sync.flushBoardCommands>;
+		await act(async () => {
+			sync.setBoard((board) => ({
+				...board,
+				columns: board.columns.map((column) => ({
+					...column,
+					cards: column.cards.map((card) => ({ ...card, title: "Edit" })),
+				})),
+			}));
+			flush = sync.flushBoardCommands();
+		});
+		expect(query.fetchProjectState).toHaveBeenCalledExactlyOnceWith("a");
+		return { flush };
+	}
+
+	const progress = (text: string) =>
+		createTestTaskSessionSummary({ taskId: "shared-id", updatedAt: 10, state: "running", progressMessage: text });
+	const sendProgress = (text: string) =>
+		act(async () => socket.onMessage({ type: "task_sessions_updated", projectId: "a", summaries: [progress(text)] }));
+
+	it("keeps the conflict floor across progress before and after a failed read and retries stale boards", async () => {
+		vi.useFakeTimers();
+		let reject!: (error: Error) => void;
+		vi.mocked(query.fetchProjectState)
+			.mockReturnValueOnce(
+				new Promise<RuntimeProjectStateResponse>((_, fail) => {
+					reject = fail;
+				}),
+			)
+			.mockResolvedValueOnce({ ...projectState(1, 1), repoPath: "/a" });
+		const { flush } = await startConflict();
+		await sendProgress("before failure");
+		expect(sync.getAuthoritativeRevision()).toBeNull();
+		await act(async () => {
+			reject(new Error("offline"));
+			expect(await flush).toMatchObject({ ok: false });
+		});
+		await sendProgress("after failure");
+		expect(sync.getAuthoritativeRevision()).toBeNull();
+		expect(sync.authoritativeBoardProjectId).toBeNull();
+		await act(async () => vi.advanceTimersByTimeAsync(1_000));
+		expect(query.fetchProjectState).toHaveBeenCalledTimes(2);
+		expect(sync.getAuthoritativeRevision()).toBeNull();
+		const finish = pendingRead();
+		await act(async () => vi.advanceTimersByTimeAsync(2_000));
+		await sendProgress("during retry");
+		await finish({ ...projectState(2, 1), repoPath: "/a", sessions: { "shared-id": progress("older") } });
+		expect(sync.getAuthoritativeRevision()).toBe(2);
+		expect(stream.streamedProjectState?.revision).toBe(2);
+		expect(sessions["shared-id"]?.progressMessage).toBe("during retry");
+	});
+
+	it.each(["none", "delta", "full"])(
+		"advances the stream on successful conflict repair with an intervening update: %s",
+		async (update) => {
+			vi.useFakeTimers();
+			const removed = createTestTaskSessionSummary({ taskId: "removed", updatedAt: 1 });
+			const initial = { ...projectState(1, 1), repoPath: "/a", sessions: { removed } };
+			await snapshot("a", initial);
+			const finish = pendingRead();
+			const { flush } = await startConflict();
+			if (update === "full") {
+				await act(async () =>
+					socket.onMessage({
+						type: "project_state_updated",
+						projectId: "a",
+						projectState: { ...initial, sessions: {} },
+					}),
+				);
+			}
+			if (update !== "none") await sendProgress("live");
+			const fromRead = createTestTaskSessionSummary({ taskId: "from-read", updatedAt: 2 });
+			await finish({
+				...projectState(2, 1),
+				repoPath: "/a",
+				sessions: {
+					"shared-id": progress("http"),
+					...(update === "full" ? { removed } : { "from-read": fromRead }),
+				},
+			});
+			expect(await flush).toMatchObject({ ok: false });
+			expect(sync.getAuthoritativeRevision()).toBe(2);
+			expect(stream.streamedProjectState?.revision).toBe(2);
+			expect(sessions["shared-id"]?.progressMessage).toBe(update === "none" ? "http" : "live");
+			expect(sessions.removed).toBeUndefined();
+			if (update !== "full") expect(sessions["from-read"]).toEqual(fromRead);
+			await sendProgress("next delta");
+			expect(sessions["shared-id"]?.progressMessage).toBe("next delta");
+			expect(stream.streamedProjectState?.sessions).toEqual(sessions);
+			expect(query.fetchProjectState).toHaveBeenCalledOnce();
+		},
+	);
+
+	it("retries below the cache floor and repairs an unusably old live snapshot", async () => {
+		vi.useFakeTimers();
+		stashProjectBoard("b", {
+			board: projectState(5).board,
+			sessions: {},
+			authoritativeRevision: 5,
+			projectPath: "/b",
+			projectGit: null,
+		});
+		vi.mocked(query.fetchProjectState).mockResolvedValueOnce(projectState(4)).mockResolvedValueOnce(projectState(6));
+		await act(async () => navigation.handleSelectProject("b"));
+		await snapshot("b", projectState(3));
+		expect(sync.getAuthoritativeRevision()).toBeNull();
+		expect(stream.streamedProjectState?.revision).toBe(3);
+		await act(async () => vi.advanceTimersByTimeAsync(1_000));
+		expect(sync.getAuthoritativeRevision()).toBe(6);
+		expect(stream.streamedProjectState?.revision).toBe(6);
 	});
 
 	it("does not open a task when recovery finds an unavailable project", async () => {

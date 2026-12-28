@@ -19,7 +19,6 @@ import {
 	EMPTY_GIT_SUMMARY,
 	errorMessage,
 	hasActiveSharedCheckoutTask,
-	hasSharedCheckoutBranchSwitchBlocker,
 	isProjectCheckoutCwd,
 	normalizeOptionalTaskScopeInput,
 	observeProjectOperation,
@@ -55,6 +54,30 @@ function createTaskGitMetadataRefreshEffects(projectScope: RuntimeTrpcProjectSco
 		{ taskId },
 		{ includeHome: isProjectCheckoutCwd(projectScope.projectPath, cwd) },
 	);
+}
+
+function sharedCheckoutBlockedMessage(operation: "merge" | "rebase" | "reset" | "revert"): string {
+	return `Cannot ${operation} while a task in the shared checkout is in progress, in review, or has an active or pending session. Stop its sessions and workspace terminals, then isolate the task or move it out of In Progress and Review.`;
+}
+
+async function resolveBranchMutation(
+	ctx: ProjectApiContext,
+	projectScope: RuntimeTrpcProjectScope,
+	input: { taskId?: string; baseRef?: string },
+	operation: "merge" | "rebase" | "reset",
+) {
+	const taskScope = input.taskId ? { taskId: input.taskId, baseRef: input.baseRef ?? "" } : null;
+	const cwd = await resolveWorkingDir(projectScope.projectPath, taskScope);
+	const shared = isProjectCheckoutCwd(projectScope.projectPath, cwd);
+	if (shared && (await hasActiveSharedCheckoutTask(projectScope, ctx.deps.terminals, "destructive"))) {
+		throw new Error(sharedCheckoutBlockedMessage(operation));
+	}
+	return {
+		cwd,
+		effects: taskScope
+			? createGitMetadataRefreshEffects(projectScope, taskScope, { includeHome: shared })
+			: createProjectStateUpdatedEffects(projectScope),
+	};
 }
 
 export function createGitOps(ctx: ProjectApiContext): GitOps {
@@ -95,7 +118,7 @@ export function createGitOps(ctx: ProjectApiContext): GitOps {
 
 				if (
 					isProjectCheckoutCwd(projectScope.projectPath, cwd) &&
-					(await hasSharedCheckoutBranchSwitchBlocker(projectScope, ctx.deps.terminals))
+					(await hasActiveSharedCheckoutTask(projectScope, ctx.deps.terminals, "switch"))
 				) {
 					return createGitBranchErrorResponse(
 						new Error(
@@ -125,30 +148,9 @@ export function createGitOps(ctx: ProjectApiContext): GitOps {
 					return createGitBranchErrorResponse(new Error("Branch name cannot be empty."));
 				}
 
-				if (input.taskId) {
-					const taskCwd = await resolveTaskWorkingDirectory({
-						projectPath: projectScope.projectPath,
-						taskId: input.taskId,
-						baseRef: input.baseRef ?? "",
-					});
-					const response = await runGitMergeAction({ cwd: taskCwd, branch: branchToMerge });
-					if (response.ok || response.conflictState) {
-						ctx.applyEffects(createTaskGitMetadataRefreshEffects(projectScope, input.taskId, taskCwd));
-					}
-					return response;
-				}
-
-				if (await hasActiveSharedCheckoutTask(projectScope.projectPath)) {
-					return createGitBranchErrorResponse(
-						new Error(
-							"Cannot merge while a task in the shared checkout is in progress or review. Isolate the task or move it to another column first.",
-						),
-					);
-				}
-				const response = await runGitMergeAction({ cwd: projectScope.projectPath, branch: branchToMerge });
-				if (response.ok || response.conflictState) {
-					ctx.applyEffects(createProjectStateUpdatedEffects(projectScope));
-				}
+				const { cwd, effects } = await resolveBranchMutation(ctx, projectScope, input, "merge");
+				const response = await runGitMergeAction({ cwd, branch: branchToMerge });
+				if (response.ok || response.conflictState) ctx.applyEffects(effects);
 				return response;
 			} catch (error) {
 				return createGitBranchErrorResponse(error);
@@ -168,32 +170,9 @@ export function createGitOps(ctx: ProjectApiContext): GitOps {
 					};
 				}
 
-				if (input.taskId) {
-					const taskCwd = await resolveTaskWorkingDirectory({
-						projectPath: projectScope.projectPath,
-						taskId: input.taskId,
-						baseRef: input.baseRef ?? "",
-					});
-					const response = await runGitRebaseAction({ cwd: taskCwd, onto: ontoRef });
-					if (response.ok || response.conflictState) {
-						ctx.applyEffects(createTaskGitMetadataRefreshEffects(projectScope, input.taskId, taskCwd));
-					}
-					return response;
-				}
-
-				if (await hasActiveSharedCheckoutTask(projectScope.projectPath)) {
-					return {
-						ok: false as const,
-						onto: ontoRef,
-						summary: { ...EMPTY_GIT_SUMMARY },
-						output: "",
-						error: "Cannot rebase while a task in the shared checkout is in progress or review. Isolate the task or move it to another column first.",
-					};
-				}
-				const response = await runGitRebaseAction({ cwd: projectScope.projectPath, onto: ontoRef });
-				if (response.ok || response.conflictState) {
-					ctx.applyEffects(createProjectStateUpdatedEffects(projectScope));
-				}
+				const { cwd, effects } = await resolveBranchMutation(ctx, projectScope, input, "rebase");
+				const response = await runGitRebaseAction({ cwd, onto: ontoRef });
+				if (response.ok || response.conflictState) ctx.applyEffects(effects);
 				return response;
 			} catch (error) {
 				return {
@@ -219,30 +198,9 @@ export function createGitOps(ctx: ProjectApiContext): GitOps {
 					};
 				}
 
-				if (input.taskId) {
-					const taskCwd = await resolveTaskWorkingDirectory({
-						projectPath: projectScope.projectPath,
-						taskId: input.taskId,
-						baseRef: input.baseRef ?? "",
-					});
-					const response = await resetToRef({ cwd: taskCwd, ref: targetRef });
-					if (response.ok) {
-						ctx.applyEffects(createTaskGitMetadataRefreshEffects(projectScope, input.taskId, taskCwd));
-					}
-					return response;
-				}
-
-				if (await hasActiveSharedCheckoutTask(projectScope.projectPath)) {
-					return {
-						ok: false as const,
-						ref: targetRef,
-						summary: { ...EMPTY_GIT_SUMMARY },
-						output: "",
-						error: "Cannot reset while a task in the shared checkout is in progress or review. Isolate the task or move it to another column first.",
-					};
-				}
-				const response = await resetToRef({ cwd: projectScope.projectPath, ref: targetRef });
-				if (response.ok) ctx.applyEffects(createProjectStateUpdatedEffects(projectScope));
+				const { cwd, effects } = await resolveBranchMutation(ctx, projectScope, input, "reset");
+				const response = await resetToRef({ cwd, ref: targetRef });
+				if (response.ok) ctx.applyEffects(effects);
 				return response;
 			} catch (error) {
 				return {
@@ -261,13 +219,13 @@ export function createGitOps(ctx: ProjectApiContext): GitOps {
 				const cwd = await resolveWorkingDir(projectScope.projectPath, taskScope);
 				if (
 					isProjectCheckoutCwd(projectScope.projectPath, cwd) &&
-					(await hasActiveSharedCheckoutTask(projectScope.projectPath))
+					(await hasActiveSharedCheckoutTask(projectScope, ctx.deps.terminals, "destructive"))
 				) {
 					return {
 						ok: false,
 						commitHash: input.commitHash,
 						output: "",
-						error: "Cannot revert while a task in the shared checkout is in progress or review. Isolate the task or move it to another column first.",
+						error: sharedCheckoutBlockedMessage("revert"),
 					};
 				}
 				const result = await revertCommit({ cwd, ...input });

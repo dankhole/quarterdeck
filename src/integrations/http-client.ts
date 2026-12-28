@@ -20,6 +20,9 @@ export type IntegrationFetchResult<T> =
 	| { outcome: "ok"; data: T; degraded?: IntegrationFetchFailure["outcome"] }
 	| IntegrationFetchFailure;
 
+/** A multi-request provider may observe new status before a follow-up request is deferred. */
+export type IntegrationStatusResult<T> = IntegrationFetchResult<T> | { outcome: "busy"; deferred: true; observed: T };
+
 const outcomeMessages: Record<RuntimeIntegrationFetchOutcome, string | null> = {
 	ok: null,
 	not_configured: "This host is not configured for the project.",

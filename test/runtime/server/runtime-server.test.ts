@@ -59,7 +59,10 @@ function createDependencies() {
 			listManagedProjects: () => [],
 			subscribeToTerminalManagerChanges: () => () => {},
 		} as unknown as CreateRuntimeServerDependencies["projectRegistry"],
-		runtimeStateHub: { close: hubClose } as unknown as CreateRuntimeServerDependencies["runtimeStateHub"],
+		runtimeStateHub: {
+			close: hubClose,
+			stopMetadata: vi.fn(async () => {}),
+		} as unknown as CreateRuntimeServerDependencies["runtimeStateHub"],
 		runtimeSessionPersistence: {
 			disposeProject: vi.fn(async () => {}),
 			persistRuntimeSessions: vi.fn(async () => {}),
@@ -585,6 +588,8 @@ describe("runtime server composition", () => {
 		if (!cleanup) throw new Error("Missing startup cleanup.");
 		const stopSessions = vi.fn();
 		await cleanup.prepare();
+		expect(deps.runtimeStateHub.stopMetadata).toHaveBeenCalledOnce();
+		expect(deps.runtimeStateHub.close).not.toHaveBeenCalled();
 		await cleanup.stopOwnedProcesses(stopSessions);
 		await cleanup.close();
 		expect(ownedProcesses.stopRuntimeOwnedProcessTrees).toHaveBeenCalledOnce();
@@ -704,12 +709,16 @@ describe("runtime server composition", () => {
 				projectPath: "/synthetic/project",
 				terminalManager: {
 					getOwnedProcessRootPids: () => [301, 302],
+					hasPendingLaunchesForQuit: () => true,
 					hasPendingOwnedProcessLaunches: () => false,
 				} as terminal.TerminalSessionManager,
 			},
 		];
 		try {
 			expect(server.getQuitSummary()).toEqual({ liveProcessCount: 3, pendingLaunches: true });
+			vi.mocked(StructuredOwnerRegistry.prototype.hasPendingLaunches).mockReturnValue(false);
+			expect(server.hasPendingStructuredLaunches()).toBe(false);
+			expect(server.getQuitSummary().pendingLaunches).toBe(true);
 		} finally {
 			await server.close();
 		}
@@ -855,6 +864,27 @@ describe("runtime server composition", () => {
 		}
 	});
 
+	it("drains metadata before process capture and final persistence without closing the transport", async () => {
+		stubRuntimeBoundaries();
+		const { deps, hubClose, persistenceClose } = createDependencies();
+		const drain = deferred();
+		deps.runtimeStateHub.stopMetadata = vi.fn(() => drain.promise);
+		const server = await createRuntimeServer(deps);
+		try {
+			const closing = server.close();
+			expect(deps.runtimeStateHub.stopMetadata).toHaveBeenCalledOnce();
+			expect(ownedProcesses.stopRuntimeOwnedProcessTrees).not.toHaveBeenCalled();
+			expect(persistenceClose).not.toHaveBeenCalled();
+			expect(hubClose).not.toHaveBeenCalled();
+			drain.resolve();
+			await closing;
+			expect(hubClose).toHaveBeenCalledOnce();
+		} finally {
+			drain.resolve();
+			await server.close();
+		}
+	});
+
 	it("fences producers without signaling structured or language servers before the process snapshot", async () => {
 		stubRuntimeBoundaries();
 		const { deps } = createDependencies();
@@ -900,11 +930,23 @@ describe("runtime server composition", () => {
 					}),
 				}),
 			);
+			const terminalManager = {
+				store,
+				getTaskSessionProcessIdentity: () => ({
+					pid: 123,
+					sessionInstanceId: "native-a",
+					agentId: provider,
+					profileEnvironment: {},
+					binary: null,
+					launchOperationId: null,
+				}),
+			} as unknown as terminal.TerminalSessionManager;
+			deps.projectRegistry.getTerminalManagerForProject = () => terminalManager;
 			deps.projectRegistry.listManagedProjects = () => [
 				{
 					projectId: "project",
 					projectPath: "/synthetic/project",
-					terminalManager: { store } as unknown as terminal.TerminalSessionManager,
+					terminalManager,
 				},
 			];
 			let resolveRead!: (result: ConversationProgressReadResult) => void;

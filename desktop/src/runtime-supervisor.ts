@@ -49,6 +49,7 @@ export interface RuntimeSupervisorOptions {
 // A UI deadline expires only the waiter. Keep one authenticated request and at
 // most one bounded wait, even across repeated Quit attempts on a stuck helper.
 interface ShutdownAttempt {
+	onWaitExpired?: () => void;
 	waiter?: {
 		response: Promise<RuntimeShutdownOutcome>;
 		finish: (outcome: RuntimeShutdownOutcome) => void;
@@ -318,8 +319,9 @@ export class RuntimeSupervisor {
 				else this.options.onUnexpectedExit();
 			}
 		};
-		void this.requestShutdown(current).then(settle, () => settle(UNCONFIRMED));
-		return this.waitForShutdown(attempt);
+		const response = this.waitForShutdown(attempt);
+		void this.requestShutdown(current, attempt).then(settle, () => settle(UNCONFIRMED));
+		return response;
 	}
 
 	private waitForShutdown(attempt: ShutdownAttempt): Promise<RuntimeShutdownOutcome> {
@@ -328,6 +330,7 @@ export class RuntimeSupervisor {
 		const response = new Promise<RuntimeShutdownOutcome>((resolve) => {
 			const timer = setTimeout(() => {
 				attempt.waiter = undefined;
+				attempt.onWaitExpired?.();
 				resolve(DEADLINE);
 			}, this.options.shutdownDeadlineMs ?? SHUTDOWN_DEADLINE_MS);
 			finish = (outcome) => {
@@ -471,7 +474,7 @@ export class RuntimeSupervisor {
 		});
 	}
 
-	private async requestShutdown(current: ChildGeneration): Promise<RuntimeShutdownOutcome> {
+	private async requestShutdown(current: ChildGeneration, attempt: ShutdownAttempt): Promise<RuntimeShutdownOutcome> {
 		const requestId = randomUUID();
 		return await new Promise<RuntimeShutdownOutcome>((resolve) => {
 			let result: RuntimeShutdownOutcome | null = null;
@@ -500,13 +503,24 @@ export class RuntimeSupervisor {
 			};
 			// Wait for channel drain even on nonzero exit: a startup failure may
 			// still be buffered. Never write a new request to an exited helper.
-			const onClose = (code: number | null): void =>
-				finish(result?.status === "clean" && code === 0 ? result : UNCONFIRMED);
+			const onClose = (code: number | null): void => {
+				// Owner loss can retire an attached relay while Quit is in transit. Its exit
+				// settles local detachment only; it never held runtime shutdown authority.
+				if (current.exited && current.cleanupOwnership === "attached") finish(CLEAN);
+				else finish(result?.status === "clean" && code === 0 ? result : UNCONFIRMED);
+			};
 			current.child.on("message", onMessage);
 			current.child.once("close", onClose);
 			if (current.exited || !current.child.connected) return;
 			const onSendFailure = (): void => {
-				if (!current.exited && current.child.connected) finish(UNCONFIRMED);
+				if (current.exited || !current.child.connected) return;
+				// A relay can lose its owner just before IPC reports the failed send.
+				// Observe close through the existing wait, then allow another detach if still live.
+				if (current.cleanupOwnership === "attached" && attempt.waiter) {
+					attempt.onWaitExpired = () => {
+						if (!current.exited && current.child.connected) finish(UNCONFIRMED);
+					};
+				} else finish(UNCONFIRMED);
 			};
 			try {
 				current.child.send(

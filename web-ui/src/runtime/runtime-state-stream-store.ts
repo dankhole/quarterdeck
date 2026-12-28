@@ -37,6 +37,10 @@ export interface TaskBaseRefUpdate {
 
 export interface RuntimeStateStreamStore {
 	streamGeneration: number;
+	/** A transport may reconnect without changing the requested-project generation. */
+	connectionEpoch: number;
+	/** A full session set proves absence; a progress delta only describes its own tasks. */
+	fullStateEpoch: number;
 	currentProjectId: string | null;
 	projects: RuntimeProjectSummary[];
 	organization: ProjectOrganization | null;
@@ -64,6 +68,16 @@ export interface RuntimeStateStreamStore {
 	destinationRefresh?: "pending" | "settled";
 }
 
+interface ProjectStateRecoveryAction {
+	type: "project_state_recovered";
+	projectId: string;
+	projectState: RuntimeProjectStateResponse;
+	connectionEpoch: number;
+	fullStateEpoch: number;
+	minimumRevision: number;
+	baseline: RuntimeProjectStateResponse | null;
+}
+
 export type RuntimeStateStreamDomainAction =
 	| {
 			type: "requested_project_changed";
@@ -71,6 +85,7 @@ export type RuntimeStateStreamDomainAction =
 			requestedProjectId: string | null;
 	  }
 	| { type: "destination_refresh_finished"; projectId: string; projectState: RuntimeProjectStateResponse | null }
+	| ProjectStateRecoveryAction
 	| { type: "stream_connected" }
 	| { type: "organization_updated"; organization: ProjectOrganization }
 	| { type: "snapshot"; payload: RuntimeStateStreamSnapshotMessage }
@@ -122,6 +137,27 @@ function mergeTaskSessionSummaries(
 	}
 
 	return mergeTaskSessionSummaryMap(currentSessions, summaries);
+}
+
+function reconcileRecoverySessions(
+	state: RuntimeStateStreamStore,
+	{ baseline, fullStateEpoch, projectState }: ProjectStateRecoveryAction,
+): RuntimeProjectStateResponse {
+	const current = state.projectState;
+	if (!state.hasLiveProjectState || !current) return projectState;
+	if (state.fullStateEpoch !== fullStateEpoch) {
+		// A full observation during the read also supersedes its membership,
+		// including removals. The read can still advance the board independently.
+		return {
+			...projectState,
+			sessions: reconcileAuthoritativeTaskSessionSummaryMap(projectState.sessions, current.sessions),
+		};
+	}
+	if (current.sessions === baseline?.sessions) return projectState;
+	// Deltas do not confirm unchanged entries or their absence. Retain only
+	// observations made during the read, preferring live progress on ties.
+	const changed = Object.values(current.sessions).filter((summary) => baseline?.sessions[summary.taskId] !== summary);
+	return { ...projectState, sessions: mergeTaskSessionSummaryMap(projectState.sessions, changed) };
 }
 
 function reconcileProjectStateSessions(
@@ -423,6 +459,10 @@ function applySnapshot(
 	return {
 		...state,
 		currentProjectId: payload.currentProjectId,
+		fullStateEpoch:
+			payload.projectState && payload.projectState.revision >= (currentProjectState?.revision ?? 0)
+				? state.fullStateEpoch + 1
+				: state.fullStateEpoch,
 		destinationRefresh: didProjectChange ? undefined : state.destinationRefresh,
 		projects,
 		organization: payload.organization ?? state.organization,
@@ -451,6 +491,8 @@ function applySnapshot(
 export function createInitialRuntimeStateStreamStore(requestedProjectId: string | null): RuntimeStateStreamStore {
 	return {
 		streamGeneration: 0,
+		connectionEpoch: 0,
+		fullStateEpoch: 0,
 		currentProjectId: requestedProjectId,
 		projects: [],
 		organization: null,
@@ -474,6 +516,7 @@ export function createInitialRuntimeStateStreamStore(requestedProjectId: string 
 function getProjectScopedActionProjectId(action: RuntimeStateStreamDomainAction): string | null {
 	switch (action.type) {
 		case "destination_refresh_finished":
+		case "project_state_recovered":
 		case "project_metadata_updated":
 		case "task_title_updated":
 		case "task_base_ref_updated":
@@ -499,6 +542,35 @@ function reduceRuntimeStateStreamDomainAction(
 	switch (action.type) {
 		case "requested_project_changed":
 			return applyRequestedProjectChange(state, action.preloadedProjectState, action.requestedProjectId);
+		case "project_state_recovered": {
+			// An eager destination may already be live before its first socket
+			// snapshot, but recovery itself can never admit a connection.
+			if (
+				!state.isRuntimeReady ||
+				(!state.hasReceivedSnapshot && !state.hasLiveProjectState) ||
+				action.connectionEpoch !== state.connectionEpoch
+			)
+				return state;
+			const currentRevision = state.projectState?.revision ?? 0;
+			if (
+				state.hasLiveProjectState &&
+				state.fullStateEpoch !== action.fullStateEpoch &&
+				action.projectState.revision === currentRevision &&
+				(action.projectState.metadataRevision ?? 0) <= (state.projectState?.metadataRevision ?? 0)
+			)
+				return state;
+			const project = state.projects.find(({ id }) => id === action.projectId);
+			if (
+				!project ||
+				action.projectState.revision < Math.max(action.minimumRevision, project.boardRevision, currentRevision)
+			)
+				return state;
+			return reduceRuntimeStateStreamDomainAction(state, {
+				type: "project_state_updated",
+				projectId: action.projectId,
+				projectState: reconcileRecoverySessions(state, action),
+			});
+		}
 		case "destination_refresh_finished": {
 			if (state.destinationRefresh !== "pending" || !state.isRuntimeReady) return state;
 			const settled = { ...state, destinationRefresh: "settled" as const };
@@ -662,6 +734,10 @@ function reduceRuntimeStateStreamDomainAction(
 				state.hasLiveProjectState || action.projectState.revision >= (state.projectState?.revision ?? 0);
 			return {
 				...state,
+				fullStateEpoch:
+					action.projectState.revision >= (state.projectState?.revision ?? 0)
+						? state.fullStateEpoch + 1
+						: state.fullStateEpoch,
 				projects: mergeProjectStateSummary(state.projects, state.currentProjectId, nextProjectState),
 				exactBoardRevisionsByProject: recordExactBoardRevision(
 					state.exactBoardRevisionsByProject,
@@ -737,6 +813,7 @@ function reduceRuntimeStateStreamDomainAction(
 		case "stream_disconnected":
 			return {
 				...state,
+				connectionEpoch: state.connectionEpoch + 1,
 				streamError: action.message,
 				isRuntimeDisconnected: true,
 				destinationRefresh: undefined,

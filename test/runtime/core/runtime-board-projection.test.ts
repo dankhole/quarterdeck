@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
 	projectRuntimeSessionsOntoBoard,
 	projectRuntimeTaskMetadataOntoBoard,
+	projectTaskObservationsOntoBoard,
+	type TaskMetadataObservation,
 } from "../../../src/core/runtime-board-projection";
 import { createReviewBoard } from "../../utilities/board-factory";
 import { createTestTaskSessionSummary } from "../../utilities/task-session-factory";
@@ -57,6 +59,66 @@ describe("runtime board projection path identity", () => {
 		);
 
 		expect(result.changed).toBe(false);
+	});
+
+	it("commits branch and inferred base ref together only for the original live checkout", () => {
+		const board = createWindowsSharedBoard();
+		const card = board.columns.find((column) => column.id === "review")?.cards[0];
+		if (!card) throw new Error("Expected review card");
+		const path = "C:\\Repo";
+		const expected = {
+			taskId: card.id,
+			taskCreatedAt: card.createdAt,
+			workingDirectory: path,
+			useWorktree: false,
+			branch: card.branch,
+			baseRef: card.baseRef,
+			baseRefPinned: card.baseRefPinned,
+		};
+		const observation: TaskMetadataObservation = {
+			expected,
+			isCurrent: () => true,
+			inferredBaseRef: "release",
+			metadata: {
+				taskId: card.id,
+				path,
+				exists: true,
+				baseRef: card.baseRef,
+				branch: "new",
+				isDetached: false,
+				headCommit: null,
+				changedFiles: null,
+				additions: null,
+				deletions: null,
+				hasUnmergedChanges: null,
+				behindBaseCount: null,
+				behindRemoteBaseCount: null,
+				conflictState: null,
+				stateVersion: 1,
+			},
+		};
+		for (const stale of [
+			{ taskCreatedAt: card.createdAt - 1 },
+			{ workingDirectory: null },
+			{ useWorktree: true },
+			{ branch: "moved" },
+			{ baseRef: "outdated" },
+			{ baseRefPinned: !card.baseRefPinned },
+		]) {
+			expect(
+				projectTaskObservationsOntoBoard(board, [{ ...observation, expected: { ...expected, ...stale } }], path)
+					.board,
+			).toBe(board);
+		}
+		expect(projectTaskObservationsOntoBoard(board, [{ ...observation, isCurrent: () => false }], path).board).toBe(
+			board,
+		);
+		const accepted = projectTaskObservationsOntoBoard(board, [observation], path);
+		expect(accepted.changed).toBe(true);
+		expect(accepted.board.columns.find((column) => column.id === "review")?.cards[0]).toMatchObject({
+			branch: "new",
+			baseRef: "release",
+		});
 	});
 
 	it("does not rewrite metadata for a Windows path casing alias", () => {
