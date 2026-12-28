@@ -202,7 +202,9 @@ Press **Cmd+Shift+J** on macOS or **Ctrl+Shift+J** on Windows to jump to the lon
 
    On the **Board** or in **Tasks**, hover over a card or focus it with the keyboard to reveal its actions. Use the retry arrow for a failed launch or **Restart session** for an existing chat. **Force restart session** interrupts the current run before reopening the chat.
 
-   With Pi Dankhole’s stall warnings enabled, a running Pi card shows **No model output since** and the local time when output stopped. The warning names the worker when available. The model may still be thinking; Quarterdeck doesn’t stop or retry it. When output resumes or monitoring ends, the warning clears and any remaining background work is shown. Restart existing Pi tasks after upgrading Quarterdeck to load the updated integration.
+   With Pi Dankhole’s stall warnings enabled, a running Pi card shows **No model output since** and the local time when output stopped. The warning names the worker when available. The model may still be thinking; Quarterdeck doesn’t stop or retry it. When output resumes or monitoring ends, the warning clears and any remaining background work is shown.
+
+   **Compaction is taking longer than expected** is a separate warning for a long context-compaction wait. It clears when compaction finishes, fails, or is cancelled. If Pi compacts without an existing running task turn, the warning appears only in Pi’s terminal. Both warnings use Pi Dankhole’s `stallWarningSeconds` setting (120 seconds by default; `0` disables them). To use the compaction warning on cards, update both Pi Dankhole and Quarterdeck, then restart existing managed Pi tasks.
 
    The Board saves up to 800 characters of each new completed reply for previews, with a total budget of 2,000 characters per task. Narrow cards show fewer lines. Older previews stay as saved. Restart existing Pi sessions after upgrading to use the longer previews.
 

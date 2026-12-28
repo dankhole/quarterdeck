@@ -4,7 +4,8 @@ import type {
 	RuntimeTaskOutstandingInteraction,
 	RuntimeTaskProviderHookOrderObservation,
 } from "../core";
-import { isLaterSameProducerHookDelivery } from "../hook-delivery-order";
+import { isPiCompactionWarningHook } from "../core/pi-run-warning";
+import { compareSameProducerHookDeliveries, isLaterSameProducerHookDelivery } from "../hook-delivery-order";
 import { isCodexForegroundSessionStart } from "./codex-hook-session-scope";
 import {
 	commitSubagentHookOrder,
@@ -53,6 +54,8 @@ export interface HookEventOrderState {
 	activePiRunCompleted: boolean;
 	/** End/settlement capture identity, used only to prove an equal-time successor run. */
 	activePiRunBoundaryDeliveryId: string | null;
+	/** Warning order belongs to a native AgentStart, never a tool or warning that introduces a run ID. */
+	piCompactionRun: { runId: string; sessionId: string; deliveryId: string; occurredAt: number } | null;
 	retiredPiRunIds: Map<string, number>;
 	completedPiToolUseIds: Map<string, number>;
 	activeTurnId: string | null;
@@ -129,6 +132,7 @@ export function createHookEventOrderState(sessionInstanceId: string): HookEventO
 		activePiRunLatestOccurredAt: null,
 		activePiRunCompleted: false,
 		activePiRunBoundaryDeliveryId: null,
+		piCompactionRun: null,
 		retiredPiRunIds: new Map(),
 		completedPiToolUseIds: new Map(),
 		activeTurnId: null,
@@ -509,6 +513,32 @@ function evaluatePiHookEventOrder(state: HookEventOrderState, input: RuntimeHook
 	const toolUseId = normalizedToolUseId(input);
 	const hookEventName = normalizedHookEventName(input);
 	const occurredAt = input.delivery?.occurredAt ?? Date.now();
+	if (isPiCompactionWarningHook(input.metadata)) {
+		const boundary = state.piCompactionRun;
+		const delivery = input.delivery;
+		if (
+			!boundary ||
+			!delivery ||
+			input.event !== "activity" ||
+			!runId ||
+			boundary.runId !== runId ||
+			state.activePiRunId !== runId
+		)
+			return { accepted: false, reason: "stale_turn" };
+		if (state.activePiRunCompleted) return { accepted: false, reason: "completed_turn" };
+		if (
+			input.metadata?.sessionId !== boundary.sessionId ||
+			input.metadata.sessionInstanceId !== state.sessionInstanceId ||
+			input.metadata.providerAgentId
+		) {
+			return { accepted: false, reason: "non_foreground_session" };
+		}
+		const order = compareSameProducerHookDeliveries(delivery.id, boundary.deliveryId);
+		if (order === null ? occurredAt <= boundary.occurredAt : order <= 0) {
+			return { accepted: false, reason: "stale_observation" };
+		}
+		return { accepted: true };
+	}
 	if (runId && state.retiredPiRunIds.has(runId)) {
 		return { accepted: false, reason: "stale_turn" };
 	}
@@ -911,7 +941,9 @@ export function evaluateHookEventOrder(
 	}
 
 	if (!state) {
-		return { accepted: true };
+		return isPiCompactionWarningHook(input.metadata)
+			? { accepted: false, reason: "stale_session" }
+			: { accepted: true };
 	}
 	const interruptOrder = evaluateForegroundInterruptOrder(state, { ...input, occurredAt: input.delivery?.occurredAt });
 	if (!interruptOrder.accepted) return interruptOrder;
@@ -1177,6 +1209,19 @@ export function commitHookEventOrder(
 	if (isPiInput(input)) {
 		const occurredAt = input.delivery?.occurredAt ?? now;
 		const runId = input.metadata?.turnId?.trim() || null;
+		const hookEventName = normalizedHookEventName(input);
+		if (isPiCompactionWarningHook(input.metadata)) {
+			if (state.piCompactionRun && deliveryId) {
+				state.piCompactionRun = { ...state.piCompactionRun, deliveryId, occurredAt };
+			}
+			// This independent activity cannot move the lifecycle's run or time boundary.
+			return;
+		}
+		if (hookEventName === "session_meta") state.piCompactionRun = null;
+		if (hookEventName === "agentstart" && input.event === "to_in_progress") {
+			const sessionId = optionalIdentity(input.metadata?.sessionId);
+			state.piCompactionRun = runId && sessionId && deliveryId ? { runId, sessionId, deliveryId, occurredAt } : null;
+		}
 		if (runId && state.activePiRunId !== runId) {
 			if (state.activePiRunId) state.retiredPiRunIds.set(state.activePiRunId, now);
 			state.activePiRunId = runId;
@@ -1186,7 +1231,6 @@ export function commitHookEventOrder(
 		} else if (runId) {
 			state.activePiRunLatestOccurredAt = Math.max(state.activePiRunLatestOccurredAt ?? occurredAt, occurredAt);
 		}
-		const hookEventName = normalizedHookEventName(input);
 		const toolUseId = normalizedToolUseId(input);
 		if (
 			toolUseId &&

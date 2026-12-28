@@ -62,6 +62,13 @@ export function normalizeHookTransitionReplayMetadata(
 	if (!metadata) {
 		return undefined;
 	}
+	const hook = metadata.hookEventName?.trim().toLowerCase();
+	const replayPiBackgroundCount =
+		metadata.source?.trim().toLowerCase() === "pi" &&
+		(hook === "backgroundsubagentcount" ||
+			hook === "agentstart" ||
+			hook === "session_meta" ||
+			hook === "modelresumed");
 	const completionText = isForegroundCompletionHook(event, metadata)
 		? metadata.finalMessage?.trim() || metadata.conversationSummaryText?.trim()
 		: undefined;
@@ -78,6 +85,9 @@ export function normalizeHookTransitionReplayMetadata(
 		toolName: metadata.toolName ?? null,
 		notificationType: metadata.notificationType ?? null,
 		...(metadata.unboundedBackgroundWorkPending ? { unboundedBackgroundWorkPending: true } : undefined),
+		...(replayPiBackgroundCount && metadata.backgroundSubagentCount !== undefined
+			? { backgroundSubagentCount: metadata.backgroundSubagentCount }
+			: undefined),
 		// One bounded canonical content field is the only reply exception in the
 		// private, short-lived outbox. Never retain the compatibility copy too.
 		...(completionText ? { finalMessage: boundCompletedReply(completionText) } : undefined),

@@ -130,7 +130,7 @@ describe("Pi static asset resolution and process-exit publication", () => {
 			expect(report).toEqual({
 				spawned: 0,
 				swallowed: scenario === "transient" ? 1 : 0,
-				expectedRecords: scenario === "transient" ? 1 : 18,
+				expectedRecords: scenario === "transient" ? 1 : 20,
 				idempotent: true,
 				protectedShutdown: true,
 			});
@@ -138,13 +138,22 @@ describe("Pi static asset resolution and process-exit publication", () => {
 			expect(stderr).not.toContain("Synthetic final");
 			expect(stderr).not.toContain("blocked outbox");
 			const records = await loadPendingHookTransitions();
-			expect(records).toHaveLength(scenario === "transient" ? 1 : 18);
+			expect(records).toHaveLength(scenario === "transient" ? 1 : 20);
 			const counts = records.filter(({ request }) => request.metadata?.hookEventName === "BackgroundSubagentCount");
 			expect(counts).toHaveLength(scenario === "transient" ? 0 : 2);
 			expect(records.every((record) => typeof record.abandonedAt === "number")).toBe(true);
 			expect(new Set(records.map((record) => record.request.delivery.id)).size).toBe(records.length);
 			expect(JSON.stringify(records)).not.toContain("private-session.jsonl");
 			if (scenario === "queued") {
+				const warning = records.find((record) => record.request.metadata?.hookEventName === "CompactionStalled");
+				const clear = records.find((record) => record.request.metadata?.hookEventName === "CompactionEnded");
+				const turnId = records.find((record) => record.request.metadata?.hookEventName === "AgentStart")?.request
+					.metadata?.turnId;
+				expect(turnId).toEqual(expect.any(String));
+				expect(warning?.request).toMatchObject({ event: "activity", metadata: { source: "pi", turnId } });
+				expect(clear?.request).toMatchObject({ event: "activity", metadata: { source: "pi", turnId } });
+				if (!warning || !clear) throw new Error("Missing compaction replay records");
+				expect(compareSameProducerHookDeliveries(warning.request.delivery.id, clear.request.delivery.id)).toBe(-1);
 				const final = records.find((record) => record.request.event === "to_review");
 				expect(final?.request.metadata).toMatchObject({
 					source: "pi",
@@ -242,10 +251,28 @@ describe("Pi static asset resolution and process-exit publication", () => {
 						),
 					).toBeLessThan(0);
 				} else {
-					expect(pending).toHaveLength(3);
+					expect(pending.map(({ request }) => request.metadata?.hookEventName)).toEqual([
+						"AgentSettled",
+						"session_meta",
+						"AgentStart",
+						"CompactionStalled",
+						"session_meta",
+						"AgentStart",
+						"CompactionStalled",
+						"CompactionEnded",
+					]);
 					expect(requests.filter((request) => request.metadata?.hookEventName === "AgentStart")).toHaveLength(1);
 					const oldReply = pending.find((record) => record.request.event === "to_review");
-					const newStart = pending.find((record) => record.request.event === "to_in_progress");
+					const [oldStart, newStart] = pending.filter((record) => record.request.event === "to_in_progress");
+					const warnings = pending.filter(
+						({ request }) => request.metadata?.hookEventName === "CompactionStalled",
+					);
+					expect(warnings.map(({ request }) => request.metadata?.turnId)).toEqual([
+						oldStart?.request.metadata?.turnId,
+						newStart?.request.metadata?.turnId,
+					]);
+					expect(oldStart?.request.metadata?.turnId).not.toBe(newStart?.request.metadata?.turnId);
+					expect(pending.at(-1)?.request.metadata?.turnId).toBe(newStart?.request.metadata?.turnId);
 					expect(
 						compareSameProducerHookDeliveries(
 							oldReply?.request.delivery.id ?? "",

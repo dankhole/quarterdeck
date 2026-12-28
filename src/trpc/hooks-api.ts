@@ -10,6 +10,7 @@ import type {
 } from "../core";
 import { createTaggedLogger, normalizeDiagnosticErrorClass, parseHookIngestRequest } from "../core";
 import { isForegroundCompletionHook } from "../core/foreground-completion.js";
+import { isPiCompactionWarningHook } from "../core/pi-run-warning.js";
 import type { RuntimeDiagnostics } from "../diagnostics";
 import { loadProjectScopeById } from "../state";
 import {
@@ -168,6 +169,7 @@ export function createHooksApi(deps: CreateHooksApiDependencies): RuntimeTrpcCon
 			try {
 				const body = parseHookIngestRequest(input);
 				const { taskId, projectId, event } = body;
+				const compactionWarning = isPiCompactionWarningHook(body.metadata);
 				diagnosticContext = {
 					projectId,
 					taskId,
@@ -237,7 +239,9 @@ export function createHooksApi(deps: CreateHooksApiDependencies): RuntimeTrpcCon
 					// the debounced writer: waiting on it would flush this generation.
 					if (
 						observedSessionChanges.requiresDurableWrite() ||
-						(advanceProviderOrder && observedSessionChanges.changed() && isDurableCompletionReceipt(body))
+						(advanceProviderOrder &&
+							observedSessionChanges.changed() &&
+							(compactionWarning || isDurableCompletionReceipt(body)))
 					) {
 						await deps.persistSessionState?.(projectId);
 					} else if (!observedSessionChanges.changed()) {
@@ -270,7 +274,8 @@ export function createHooksApi(deps: CreateHooksApiDependencies): RuntimeTrpcCon
 						? previousSummary.agentId
 						: null;
 				const hookProvider = body.metadata?.source?.trim().toLowerCase() ?? null;
-				const launchHandoffPending = manager.shouldDeferProviderHookUntilLaunchHandoff(taskId, body);
+				const launchHandoffPending =
+					!compactionWarning && manager.shouldDeferProviderHookUntilLaunchHandoff(taskId, body);
 				if (expectedProvider && hookProvider !== expectedProvider && !launchHandoffPending) {
 					log.warn("Hook ignored: provider does not own the active task session", {
 						...hookLogData,
@@ -288,7 +293,9 @@ export function createHooksApi(deps: CreateHooksApiDependencies): RuntimeTrpcCon
 				}
 
 				manager.recordHookReceived(taskId);
-				if (!manager.observeTaskSessionLaunchHook(taskId, body.metadata)) {
+				// Compaction is not a launch observation; even a foreign provider ID
+				// here cannot confirm, replace or fail the targeted resume.
+				if (!compactionWarning && !manager.observeTaskSessionLaunchHook(taskId, body.metadata)) {
 					log.warn("Hook ignored: startup resume opened an unexpected conversation", hookLogData);
 					return await completeHookIngest(false);
 				}
@@ -299,7 +306,7 @@ export function createHooksApi(deps: CreateHooksApiDependencies): RuntimeTrpcCon
 						error: "Task session launch handoff is still in progress; retry this hook.",
 					} satisfies RuntimeHookIngestResponse;
 				}
-				providerSessionIdentityAccepted = true;
+				providerSessionIdentityAccepted = !compactionWarning;
 				// A Codex subagent hook carries the root session id beside the child
 				// thread's own transcript path; it must not redirect the task's
 				// conversation source. Ordering may also admit an old-launch replay;
@@ -310,7 +317,7 @@ export function createHooksApi(deps: CreateHooksApiDependencies): RuntimeTrpcCon
 						previousSummary.sessionInstanceId &&
 							body.metadata?.sessionInstanceId?.trim() === previousSummary.sessionInstanceId,
 					);
-				if (!body.metadata?.providerAgentId?.trim() && currentPiLaunch) {
+				if (!compactionWarning && !body.metadata?.providerAgentId?.trim() && currentPiLaunch) {
 					deps.conversationSourceHints?.recordProviderHookHint({
 						projectId,
 						taskId,

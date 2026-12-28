@@ -49,13 +49,18 @@ if (mode === "transient") {
 	await handlers.get("session_start")({}, context);
 	await handlers.get("agent_start")({}, context);
 	bus.emit("subagent:async-started", { id: "synthetic-child" });
+	const compaction = { version: 1, stallId: "synthetic-compaction", startedAt: Date.now(), thresholdMs: 1 };
+	await new Promise((resolve) => setTimeout(resolve, 10));
 	for (let index = 0; index < 12; index += 1) {
 		// Do not await these publications: shutdown must cover queued writes too.
 		handlers.get("agent_end")({ messages: [{ role: "assistant", content: "**Synthetic final**\n\n- retained" }] }, context)
 			.catch(() => { swallowed += 1; });
 	}
+	bus.emit("pi-dankhole:compaction-stall", { ...compaction, state: "stalled" });
+	bus.emit("pi-dankhole:compaction-stall", { ...compaction, state: "ended" });
 	handlers.get("agent_settled")({ aborted: false }, context).catch(() => { swallowed += 1; });
-	expectedRecords = 18; // metadata + start + 12 ends + pending + shutdown settlement + 2 background count changes
+	// Metadata + start + 12 ends + warning/clear + pending + shutdown settlement + 2 background count changes.
+	expectedRecords = 20;
 }
 const shutdown = handlers.get("session_shutdown")({}, context);
 const idempotent = shutdown === handlers.get("session_shutdown")({}, context);

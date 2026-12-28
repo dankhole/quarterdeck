@@ -199,6 +199,280 @@ describe("Pi Dankhole model stalls", () => {
 	});
 });
 
+describe("Pi Dankhole compaction stalls", () => {
+	const channel = "pi-dankhole:compaction-stall";
+	const episode = { version: 1, stallId: "compact-1", state: "stalled", startedAt: 1_000_000, thresholdMs: 30 };
+
+	it("never projects idle/manual or pre-AgentStart auto-compaction without a deferred run", async () => {
+		const h = await setup();
+		h.fire("session_before_compact");
+		await h.advance(30);
+		h.bus.emit(channel, episode);
+		h.fire("session_compact");
+		h.bus.emit(channel, { ...episode, state: "ended" });
+		h.fire("agent_start");
+		h.bus.emit(channel, episode);
+		await h.drain();
+		expect(h.hooks()).toEqual(["AgentStart"]);
+	});
+
+	it("projects post-AgentEnd compaction and serializes its clear before foreground settlement", async () => {
+		const h = await setup();
+		h.fire("agent_start");
+		h.fire("agent_end", { messages: [{ role: "assistant", content: [{ type: "text", text: "Done" }] }] });
+		h.fire("session_before_compact");
+		await h.advance(30);
+		h.bus.emit(channel, episode);
+		h.fire("tool_execution_end", { toolName: "Read", toolCallId: "tool-1" });
+		h.fire("session_compact");
+		h.bus.emit(channel, { ...episode, state: "ended" });
+		h.fire("agent_settled");
+		await h.drain();
+		expect(h.deliveries.map((item) => item.metadata?.hookEventName)).toEqual([
+			"AgentStart",
+			"AgentEnd",
+			"CompactionStalled",
+			"CompactionEnded",
+			"AgentSettled",
+		]);
+		expect(h.deliveries.slice(2, 4)).toEqual([
+			expect.objectContaining({
+				event: "activity",
+				metadata: expect.objectContaining({ turnId: "turn-1", sessionId: "pi-session-1" }),
+			}),
+			expect.objectContaining({
+				event: "activity",
+				metadata: expect.objectContaining({ turnId: "turn-1", sessionId: "pi-session-1" }),
+			}),
+		]);
+		expect(h.deliveries.at(-1)?.metadata?.finalMessage).toBe("Done");
+	});
+
+	it("does not block native listeners or settlement on held warning publication, and drains in order", async () => {
+		let notifyPublication!: () => void;
+		let releasePublication!: () => void;
+		const entered = new Promise<void>((resolve) => {
+			notifyPublication = resolve;
+		});
+		const release = new Promise<void>((resolve) => {
+			releasePublication = resolve;
+		});
+		const h = await setup({
+			publish: async (request) => {
+				if (request.metadata?.hookEventName !== "CompactionEnded") return;
+				notifyPublication();
+				await release;
+			},
+		});
+		h.fire("agent_start");
+		h.fire("session_before_compact");
+		h.bus.emit(channel, episode);
+		await h.drain();
+		try {
+			// An awaited native listener returns immediately even with the outbox blocked.
+			expect(h.fire("session_compact")).toBeUndefined();
+			await entered;
+			const settlement = h.fire("agent_settled");
+			const shutdown = h.fire("session_shutdown");
+			expect(h.hooks()).toEqual(["AgentStart", "CompactionStalled"]);
+			releasePublication();
+			await Promise.all([settlement, shutdown]);
+			expect(h.hooks()).toEqual(["AgentStart", "CompactionStalled", "CompactionEnded", "AgentSettled"]);
+		} finally {
+			releasePublication();
+		}
+	});
+
+	it("rejects invalid, mismatched and already-ended episodes", async () => {
+		const h = await setup();
+		h.fire("agent_start");
+		await h.advance(30);
+		for (const patch of [
+			{ version: 2 },
+			{ stallId: " bad" },
+			{ stallId: "bad\u0000id" },
+			{ stallId: "x".repeat(513) },
+			{ state: "recovering" },
+			{ startedAt: Infinity },
+			{ startedAt: 8_640_000_000_000_001 },
+			{ startedAt: 0 },
+			{ thresholdMs: 0 },
+			{ thresholdMs: 1.5 },
+		])
+			h.bus.emit(channel, { ...episode, ...patch });
+		h.bus.emit(channel, null);
+		h.bus.emit(channel, { ...episode, stallId: "already-closed", state: "ended" });
+		h.bus.emit(channel, { ...episode, stallId: "already-closed" });
+		await h.advance(1);
+		const current = { ...episode, startedAt: episode.startedAt + 1 };
+		h.bus.emit(channel, current);
+		h.bus.emit(channel, current);
+		h.bus.emit(channel, { ...current, state: "ended", thresholdMs: 10 });
+		h.bus.emit(channel, { ...current, state: "ended", stallId: "another" });
+		await h.drain();
+		expect(h.hooks()).toEqual(["AgentStart", "CompactionStalled"]);
+		h.bus.emit(channel, { ...current, state: "ended" });
+		h.bus.emit(channel, current);
+		await h.drain();
+		expect(h.hooks()).toEqual(["AgentStart", "CompactionStalled", "CompactionEnded"]);
+	});
+
+	it("keeps the deferred owner while worker/model state changes and zero workers enter wake grace", async () => {
+		const h = await setup();
+		h.fire("agent_start");
+		created(h, "trace");
+		started(h, "trace");
+		rootEnd(h);
+		await h.advance(30);
+		h.bus.emit(channel, episode);
+		h.bus.emit("pi-dankhole:model-stall", {
+			version: 1,
+			scope: "worker",
+			agentId: "trace",
+			stallId: "worker",
+			state: "stalled",
+			phase: "streaming",
+			silentSince: 900_000,
+			thresholdMs: 30,
+		});
+		finish(h, "trace");
+		h.bus.emit(channel, { ...episode, state: "ended" });
+		await h.drain();
+		expect(h.deliveries.slice(-5).map((item) => item.metadata?.hookEventName)).toEqual([
+			"CompactionStalled",
+			"ModelStalled",
+			"BackgroundSubagentCount",
+			"ModelResumed",
+			"CompactionEnded",
+		]);
+		expect(h.deliveries.at(-2)?.metadata).toMatchObject({
+			backgroundSubagentCount: 0,
+			activityText: "Waiting for background work to settle · Final: Root final answer",
+		});
+		expect(h.deliveries.at(-1)?.metadata?.turnId).toBe("turn-1");
+		await expectGraceReview(h);
+	});
+
+	it("fences starts delayed beyond native completion, old native ends, and the previous run or listener", async () => {
+		const h = await setup();
+		const staleListener = h.bus.on.mock.calls.find(([name]) => name === channel)?.[1];
+		h.fire("agent_start");
+		h.fire("session_before_compact");
+		await h.advance(10);
+		h.fire("session_compact");
+		await h.advance(20);
+		h.bus.emit(channel, episode); // Start reached us after native completion.
+		const older = { ...episode, stallId: "older", startedAt: 1_000_030 };
+		h.fire("session_before_compact");
+		await h.advance(30);
+		h.bus.emit(channel, older);
+		h.bus.emit(channel, { ...older, state: "ended" });
+		const newer = { ...older, stallId: "newer", startedAt: 1_000_060 };
+		h.fire("session_before_compact");
+		await h.advance(30);
+		h.bus.emit(channel, newer);
+		h.fire("session_compact"); // Ambiguous success after overlapping before callbacks.
+		h.bus.emit(channel, { ...older, state: "ended" });
+		h.fire("agent_start");
+		h.bus.emit(channel, newer);
+		h.fire("session_start");
+		h.fire("agent_start");
+		await h.advance(30);
+		staleListener?.({ ...newer, startedAt: 1_000_090 });
+		await h.drain();
+		expect(h.hooks()).toEqual([
+			"AgentStart",
+			"CompactionStalled",
+			"CompactionEnded",
+			"CompactionStalled",
+			"AgentStart",
+			"session_meta",
+			"AgentStart",
+		]);
+	});
+
+	it("accepts distinct same-ms episodes without letting an old failure clear the newer one", async () => {
+		const h = await setup();
+		h.fire("agent_start");
+		h.fire("session_before_compact");
+		h.bus.emit(channel, episode);
+		await h.advance(30);
+		h.fire("session_compact");
+		const next = { ...episode, stallId: "same-millisecond", startedAt: 1_000_030 };
+		h.bus.emit(channel, next); // The producer's before callback ran before ours.
+		h.bus.emit(channel, { ...next, state: "ended", thresholdMs: 1 }); // Not the buffered episode's end.
+		await h.drain();
+		expect(h.hooks()).toEqual(["AgentStart", "CompactionStalled", "CompactionEnded"]);
+		h.fire("session_before_compact");
+		expect(h.fire("session_compact_failed", { aborted: true })).toBeUndefined();
+		h.bus.emit(channel, { ...episode, state: "ended" });
+		await h.drain();
+		expect(h.hooks().at(-1)).toBe("CompactionStalled");
+		h.bus.emit(channel, { ...next, state: "ended" });
+		await h.drain();
+		expect(h.hooks()).toEqual([
+			"AgentStart",
+			"CompactionStalled",
+			"CompactionEnded",
+			"CompactionStalled",
+			"CompactionEnded",
+		]);
+	});
+
+	it("does not assign a late native success to a new foreground run", async () => {
+		const h = await setup();
+		h.fire("agent_start");
+		h.fire("session_before_compact");
+		h.bus.emit(channel, episode);
+		rootEnd(h);
+		h.fire("agent_start");
+		h.fire("session_before_compact");
+		const current = { ...episode, stallId: "new-foreground" };
+		h.bus.emit(channel, current);
+		h.fire("session_compact");
+		await h.drain();
+		expect(h.hooks().at(-1)).toBe("CompactionStalled");
+		h.bus.emit(channel, { ...current, state: "ended" });
+		await h.drain();
+		expect(h.hooks().slice(-3)).toEqual(["AgentStart", "CompactionStalled", "CompactionEnded"]);
+	});
+
+	it("admits a producer-first distinct later start without waiting for the native listener", async () => {
+		const h = await setup();
+		h.fire("agent_start");
+		h.fire("session_before_compact");
+		h.bus.emit(channel, episode);
+		h.fire("session_compact");
+		await h.advance(1);
+		h.bus.emit(channel, { ...episode, stallId: "producer-first", startedAt: 1_000_001 });
+		await h.drain();
+		expect(h.hooks()).toEqual(["AgentStart", "CompactionStalled", "CompactionEnded", "CompactionStalled"]);
+	});
+
+	it("trusts the producer's monotonic timeout after a wall clock step and anchors new starts locally", async () => {
+		const h = await setup();
+		h.fire("agent_start");
+		await h.advance(-10); // The wall clock is now behind the producer's start timestamp.
+		h.bus.emit(channel, episode);
+		h.bus.emit(channel, { ...episode, state: "ended" });
+		const afterStep = { ...episode, stallId: "after-clock-step", startedAt: 999_990 };
+		h.bus.emit(channel, afterStep); // No corroboration: could be from a prior run.
+		await h.drain();
+		expect(h.hooks()).toEqual(["AgentStart", "CompactionStalled", "CompactionEnded"]);
+		h.fire("session_before_compact");
+		h.bus.emit(channel, afterStep);
+		h.bus.emit(channel, { ...afterStep, state: "ended" });
+		await h.drain();
+		expect(h.hooks()).toEqual([
+			"AgentStart",
+			"CompactionStalled",
+			"CompactionEnded",
+			"CompactionStalled",
+			"CompactionEnded",
+		]);
+	});
+});
+
 describe("Pi optional integrations: emitted asset with isolated clock and transport", () => {
 	describe.each([true, false])("plain Pi with bus=%s", (bus) => {
 		it.each([

@@ -101,7 +101,11 @@ describe("board card conversation", () => {
 			state: "running",
 			pid: 42,
 			sessionInstanceId: "launch-1",
-			nativeWorkEvidence: createTestTaskNativeWorkEvidence({ provider: "pi", sessionInstanceId: "launch-1" }),
+			nativeWorkEvidence: createTestTaskNativeWorkEvidence({
+				provider: "pi",
+				sessionInstanceId: "launch-1",
+				turnId: "run-1",
+			}),
 			progressMessage: "**Current progress**",
 			latestHookActivity: {
 				source: "pi",
@@ -120,6 +124,13 @@ describe("board card conversation", () => {
 		expect(warning?.childElementCount).toBe(0);
 		expect(preview().querySelector("strong")?.textContent).toBe("Current progress");
 
+		await render({ ...pi, piCompactionStallRunId: "run-1" });
+		expect(preview().previousElementSibling?.textContent).toBe("Compaction is taking longer than expected");
+		expect(container.textContent).not.toContain("No model output");
+		expect(preview().querySelector("strong")?.textContent).toBe("Current progress");
+		await render({ ...pi, piCompactionStallRunId: "old-run" });
+		expect(preview().previousElementSibling?.textContent).toBe("No model output since **10:00**.");
+
 		const backgroundPending = createTestTaskSessionSummary({
 			...pi,
 			progressMessage: null,
@@ -130,12 +141,18 @@ describe("board card conversation", () => {
 				finalMessage: "**Current final**",
 			},
 		});
+		await render({ ...backgroundPending, piCompactionStallRunId: "run-1" });
+		expect(preview().previousElementSibling?.textContent).toBe("Compaction is taking longer than expected");
+		expect(preview().querySelector("strong")?.textContent).toBe("Current final");
 		await render(backgroundPending);
 		expect(preview().previousElementSibling?.textContent).toBe("2 background subagents running");
 		expect(preview().querySelector("strong")?.textContent).toBe("Current final");
 		expect(container.textContent).not.toContain("· Final:");
 
-		await render({ ...backgroundPending, state: "awaiting_review", reviewReason: "hook" }, "review");
+		await render(
+			{ ...backgroundPending, piCompactionStallRunId: "run-1", state: "awaiting_review", reviewReason: "hook" },
+			"review",
+		);
 		expect(preview().previousElementSibling).toBeNull();
 		expect(preview().querySelector("strong")?.textContent).toBe("Current final");
 	});

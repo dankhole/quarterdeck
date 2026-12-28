@@ -7,7 +7,13 @@ import {
 	type ConversationProgressReadResult,
 	ConversationSourceHintStore,
 } from "../../src/conversation";
-import type { RuntimeHookIngestRequest, RuntimeHookMetadata } from "../../src/core";
+import {
+	normalizeRuntimeTaskSessionSummary,
+	type RuntimeHookIngestRequest,
+	type RuntimeHookMetadata,
+} from "../../src/core";
+import { getRunningPiTaskActivityText } from "../../src/core/api/task-indicators";
+import { normalizeHookTransitionReplayMetadata } from "../../src/hook-transition-outbox-core";
 import { RuntimeSessionPersistence } from "../../src/server/runtime-session-persistence";
 import { createTaskProgressPreview } from "../../src/server/task-progress-preview";
 import { InMemorySessionSummaryStore, TerminalSessionManager } from "../../src/terminal";
@@ -16,6 +22,7 @@ import {
 	createHookEventOrderState,
 	createProviderHookOrderObservation,
 	evaluateHookEventOrder,
+	restoreHookEventOrderState,
 } from "../../src/terminal/hook-event-order";
 import { createHooksApi } from "../../src/trpc";
 import { createBoard } from "../utilities/board-factory";
@@ -58,7 +65,8 @@ async function harness(cursor?: ConversationProgressCursor) {
 	const manager = new TerminalSessionManager(store);
 	// Keep the real ingest, ordering, reducer, store, cursor and persistence
 	// boundaries. Only native process admission is synthetic: no provider or PTY.
-	const order = createHookEventOrderState("launch-1");
+	let order = createHookEventOrderState("launch-1");
+	let live = true;
 	vi.spyOn(manager, "recordHookReceived").mockImplementation(() => undefined);
 	vi.spyOn(manager, "observeTaskSessionLaunchHook").mockReturnValue(true);
 	vi.spyOn(manager, "shouldDeferProviderHookUntilLaunchHandoff").mockReturnValue(false);
@@ -76,7 +84,8 @@ async function harness(cursor?: ConversationProgressCursor) {
 			metadata: input.metadata,
 			occurredAt: input.delivery?.occurredAt,
 			confirmedAt: input.delivery?.occurredAt,
-			sessionEvidence: "live",
+			deliveryId: input.delivery?.id,
+			sessionEvidence: live ? "live" : "startup_replay",
 		}),
 	);
 	const reconcileRuntimeSessions = vi.fn(async () => ({
@@ -118,23 +127,29 @@ async function harness(cursor?: ConversationProgressCursor) {
 		awaitSessionStateDurable: persistence.awaitRuntimeSessionsDurable,
 	});
 	let deliveryIndex = 0;
-	function hook(metadata: RuntimeHookMetadata = {}, event: RuntimeHookIngestRequest["event"] = "to_in_progress") {
-		deliveryIndex += 1;
+	function hook(
+		metadata: RuntimeHookMetadata = {},
+		event: RuntimeHookIngestRequest["event"] = "to_in_progress",
+		options: { ordinal?: number; replay?: boolean } = {},
+	) {
+		const ordinal = options.ordinal ?? ++deliveryIndex;
+		deliveryIndex = Math.max(ordinal, deliveryIndex);
+		const capturedMetadata: RuntimeHookMetadata = {
+			source: "pi",
+			sessionInstanceId: "launch-1",
+			sessionId: SESSION_ID,
+			transcriptPath: sourcePath,
+			hookEventName: event === "to_review" ? "AgentSettled" : "AgentStart",
+			turnId: "run-1",
+			...metadata,
+		};
 		return api.ingest({
 			projectId: "project-1",
 			taskId: "task-1",
 			event,
-			metadata: {
-				source: "pi",
-				sessionInstanceId: "launch-1",
-				sessionId: SESSION_ID,
-				transcriptPath: sourcePath,
-				hookEventName: event === "to_review" ? "AgentSettled" : "AgentStart",
-				turnId: "run-1",
-				...metadata,
-			},
+			metadata: options.replay ? normalizeHookTransitionReplayMetadata(event, capturedMetadata) : capturedMetadata,
 			delivery: {
-				id: `00000000-0000-4000-8000-${String(deliveryIndex).padStart(12, "0")}`,
+				id: `00000000-0000-8000-8000-ed${ordinal.toString(16).padStart(10, "0")}`,
 				occurredAt: time,
 			},
 		});
@@ -148,6 +163,18 @@ async function harness(cursor?: ConversationProgressCursor) {
 		persistence,
 		reconcileRuntimeSessions,
 		hook,
+		coldRecover() {
+			const summary = store.getSummary("task-1");
+			if (!summary) throw new Error("Expected synthetic session");
+			store.update("task-1", normalizeRuntimeTaskSessionSummary(summary, { invalidateNativeWorkEvidence: true }));
+			order = restoreHookEventOrderState({
+				sessionInstanceId: "launch-1",
+				observations: summary.recentProviderHookOrderObservations,
+				recentDeliveryIds: summary.recentProviderHookDeliveryIds,
+				outstandingInteraction: null,
+			});
+			live = false;
+		},
 		setTime(value: number) {
 			time = value;
 		},
@@ -160,6 +187,100 @@ async function harness(cursor?: ConversationProgressCursor) {
 }
 
 describe("Pi hook-to-card progress integration", () => {
+	it("projects compaction independently of deferred background updates, live model warnings and final replies", async () => {
+		const f = await harness();
+		const summary = () => f.store.getSummary("task-1");
+		const status = () => getRunningPiTaskActivityText(summary());
+		try {
+			await f.hook({ backgroundSubagentCount: 1 });
+			await f.hook({ hookEventName: "AgentEnd" }, "activity");
+			const originalWork = summary()?.nativeWorkEvidence;
+			f.reconcileRuntimeSessions.mockClear();
+			await f.hook({ hookEventName: "CompactionStalled" }, "activity", { replay: true });
+			expect(f.reconcileRuntimeSessions).toHaveBeenCalled();
+			expect(status()).toBe("Compaction is taking longer than expected");
+			await f.hook({ hookEventName: "ToolExecutionEnd", toolUseId: "parallel-tool" }, "activity");
+			await f.hook(
+				{ hookEventName: "AgentSettledBackgroundPending", finalMessage: "Finished the root turn" },
+				"activity",
+				{ replay: true },
+			);
+			await f.hook(
+				{ hookEventName: "ModelStalled", activityText: "No model output since 10:00 (worker: Trace)" },
+				"activity",
+			);
+			await f.hook(
+				{ hookEventName: "BackgroundSubagentCount", backgroundSubagentCount: 1, turnId: null },
+				"activity",
+			);
+			expect(status()).toBe("Compaction is taking longer than expected");
+			await f.hook({ hookEventName: "CompactionEnded" }, "activity", { replay: true });
+			expect(status()).toBe("No model output since 10:00 (worker: Trace)");
+			await f.hook({ hookEventName: "CompactionStalled" }, "activity");
+			await f.hook({ hookEventName: "ModelResumed", backgroundSubagentCount: 1 }, "activity", { replay: true });
+			await f.hook(
+				{ hookEventName: "BackgroundSubagentCount", backgroundSubagentCount: 0, turnId: null },
+				"activity",
+				{ replay: true },
+			);
+			await f.hook({ hookEventName: "ToolExecutionEnd", toolUseId: "delayed" }, "activity");
+			await f.hook({ hookEventName: "CompactionEnded" }, "activity");
+			expect(status()).toBe("Waiting for background work to settle");
+			expect(summary()?.nativeWorkEvidence).toEqual(originalWork);
+			expect(summary()?.completedResponses.at(-1)?.text).toBe("Finished the root turn");
+		} finally {
+			await f.close();
+		}
+	});
+
+	it("never confirms a launch or adopts a foreign identity, old warning edge, or hydrated run", async () => {
+		const f = await harness();
+		const summary = () => f.store.getSummary("task-1");
+		const stalled = { hookEventName: "CompactionStalled" };
+		const ended = { hookEventName: "CompactionEnded" };
+		try {
+			await f.hook(stalled, "activity");
+			expect(summary()?.state).toBe("awaiting_review");
+			expect(f.manager.observeTaskSessionLaunchHook).not.toHaveBeenCalled();
+			await f.hook();
+			vi.mocked(f.manager.observeTaskSessionLaunchHook).mockClear();
+			for (const metadata of [
+				{ sessionId: "foreign" },
+				{ sessionInstanceId: "foreign-launch" },
+				{ turnId: "unknown-run" },
+				{ providerAgentId: "foreign-worker" },
+				{ turnId: null },
+			])
+				await f.hook({ ...stalled, ...metadata }, "activity");
+			await f.hook(stalled, "to_review");
+			await f.hook(stalled, "to_in_progress");
+			expect(f.manager.observeTaskSessionLaunchHook).not.toHaveBeenCalled();
+			expect(summary()).toMatchObject({ state: "running", resumeSessionId: SESSION_ID });
+			expect(summary()?.piCompactionStallRunId).toBeFalsy();
+			await f.hook(ended, "activity", { ordinal: 20 });
+			await f.hook(stalled, "activity", { ordinal: 19 });
+			expect(summary()?.piCompactionStallRunId).toBeFalsy();
+			await f.hook(stalled, "activity");
+			await f.hook({ hookEventName: "session_meta", turnId: null }, "activity");
+			await f.hook(stalled, "activity");
+			expect(summary()?.piCompactionStallRunId).toBeFalsy();
+			f.setTime(START + 1);
+			await f.hook({ turnId: "run-2" });
+			await f.hook(stalled, "activity");
+			expect(summary()?.piCompactionStallRunId).toBeFalsy();
+			await f.hook({ ...stalled, turnId: "run-2" }, "activity");
+			expect(summary()?.piCompactionStallRunId).toBe("run-2");
+			f.coldRecover();
+			await f.hook({ ...stalled, turnId: "run-2" }, "activity", { replay: true });
+			expect(summary()).toMatchObject({
+				state: "awaiting_review",
+				reviewReason: "interrupted",
+				piCompactionStallRunId: null,
+			});
+		} finally {
+			await f.close();
+		}
+	});
 	it("keeps model warnings presentation-only through deferred work and rejects them after Review", async () => {
 		const f = await harness();
 		const summary = () => f.store.getSummary("task-1");

@@ -39,6 +39,8 @@ const HOOK_HTTP_TIMEOUT_MS = 1_000;
 const MAX_TEXT_LENGTH = 600;
 // Bound in-memory recovery intent while storage is persistently unavailable.
 const MAX_UNPUBLISHED_HOOKS = 128;
+const MAX_RETIRED_COMPACTION_IDS = 32;
+const MAX_EPOCH_MS = 8_640_000_000_000_000;
 // Optional Nico (0.80.0) and Tintinweb (0.22.0) subagent integrations use
 // different native bus contracts. Neither is a dependency of this asset.
 const SUBAGENT_ASYNC_STARTED_EVENT = "subagent:async-started";
@@ -65,8 +67,8 @@ const BACKGROUND_WAKE_GRACE_MS = 3_000;
 const BACKGROUND_WORK_MAX_HOLD_MS = 60 * 60_000;
 const toolInputsById = new Map();
 // Pi 1.4 reloads by shutting down, clearing its extension cache and importing
-// this module again. Keep only delivery continuity in process memory, never
-// native run/trust/background state. Entries are exact launch scopes, bounded
+// this module again. Keep delivery continuity and bounded negative episode
+// receipts, never native run/trust/background state. Exact launch scopes are bounded
 // without eviction: silently evicting a failed publication head would lose it.
 const DELIVERY_STATE_KEY = Symbol.for("quarterdeck:pi-hook-delivery:v1");
 const MAX_DELIVERY_LAUNCH_SCOPES = 16;
@@ -85,6 +87,7 @@ function resolveLaunchDeliveryState() {
 		unpublishedRequests: [],
 		nextDeliveryId: createHookDeliveryIdGenerator(),
 		usageSequence: 0,
+		retiredCompactionIds: new Map(),
 		deliveryHandedOff: false,
 		publicationOverflow: false,
 		publicationFailureReason: null,
@@ -122,6 +125,10 @@ let lastCtx = null;
 // workflow coordinators are tracked but excluded from the displayed count.
 const backgroundRuns = new Map();
 const modelStalls = new Map();
+let compactionEpisode = null;
+let compactionRunStartedAt = null;
+let nativeCompaction = null;
+let pendingCompaction = null;
 let foregroundActivity = "Pi is working";
 // Registry lookups require a locally observed ID; prior-session IDs remain
 // fenced even though Tintinweb's native bus payloads have no session identity.
@@ -828,7 +835,7 @@ function publishBackgroundCountIfChanged() {
 // than being replaced by it.
 function describeBackgroundPendingActivity(finalMessage, count) {
 	const runningPhrase =
-		count > 0 ? count + " background " + pluralizeSubagent(count) + " running" : "Background subagent work running";
+		count > 0 ? count + " background " + pluralizeSubagent(count) + " running" : "Waiting for background work to settle";
 	// Lead with the running phrase; --activity-text truncation would otherwise cut it off a long final message.
 	return finalMessage ? runningPhrase + " · Final: " + finalMessage : runningPhrase;
 }
@@ -876,18 +883,155 @@ function observeModelStall(payload) {
 		if (!existing || existing.agentId !== agentId) return;
 		modelStalls.delete(stallId);
 	}
-	// Serialize with AgentEnd and background settlement. Independent notify
-	// requests can arrive backwards and leave an already recovered stall visible.
+	void publishModelWarning();
+}
+
+function publishModelWarning() {
+	const turnId = activeRunId ?? deferredSettlement?.runId;
+	const sessionId = deferredSettlement?.sessionId ?? currentSessionId;
+	if (!turnId || !sessionId) return;
 	const warning = modelStallText();
-	void enqueueDurableHook("activity", {
+	const pendingCount = deferredSettlement ? Math.min(999, countDisplayableBackgroundRuns()) : undefined;
+	return enqueueDurableHook("activity", {
 		hookEventName: warning ? "ModelStalled" : "ModelResumed",
 		activityText: warning ?? (deferredSettlement
-			? describeBackgroundPendingActivity(deferredSettlement.finalMessage, countDisplayableBackgroundRuns())
+			? describeBackgroundPendingActivity(deferredSettlement.finalMessage, pendingCount)
 			: foregroundActivity),
+		backgroundSubagentCount: !warning ? pendingCount : undefined,
 		turnId,
-		sessionId: deferredSettlement?.sessionId ?? currentSessionId,
-		transcriptPath: deferredSettlement?.transcriptPath ?? null,
+		sessionId,
 	});
+}
+
+// Compaction is an independent overlay. Continue capturing model/worker and
+// settlement metadata underneath it, serialized on the same durable queue.
+function publishCompactionWarning(hookEventName) {
+	return enqueueDurableHook("activity", {
+		hookEventName,
+		turnId: activeRunId ?? deferredSettlement?.runId,
+		sessionId: deferredSettlement?.sessionId ?? currentSessionId,
+	});
+}
+
+function rememberCompactionEnd(stallId, earlyEnd = null) {
+	const retired = deliveryState.retiredCompactionIds;
+	retired.set(stallId, earlyEnd);
+	if (retired.size > MAX_RETIRED_COMPACTION_IDS) retired.delete(retired.values().next().value);
+}
+
+function endCompactionWarning() {
+	rememberCompactionEnd(compactionEpisode.stallId);
+	compactionEpisode = null;
+	// A replayed AgentEnd or deferred settlement omits its free-form activity
+	// text. Reassert a still-active model warning before exposing the fallback.
+	if (modelStalls.size > 0) void publishModelWarning();
+	void publishCompactionWarning("CompactionEnded");
+}
+
+function observeCompactionStall(payload) {
+	const runId = activeRunId ?? deferredSettlement?.runId;
+	if (shuttingDown || !runId || !currentSessionId || compactionRunStartedAt === null ||
+		!isRecord(payload) || Array.isArray(payload) || payload.version !== 1) return;
+	const { stallId, state, startedAt, thresholdMs } = payload;
+	if (typeof stallId !== "string" || stallId.length === 0 || stallId.length > 512 ||
+		normalizeText(stallId) !== stallId || /[\x00-\x1f\x7f-\x9f]/.test(stallId) ||
+		(state !== "stalled" && state !== "ended") ||
+		!Number.isSafeInteger(startedAt) || startedAt <= 0 || startedAt > MAX_EPOCH_MS ||
+		!Number.isSafeInteger(thresholdMs) || thresholdMs <= 0) return;
+	const retired = deliveryState.retiredCompactionIds.get(stallId);
+	const matches = (episode) => episode.startedAt === startedAt && episode.thresholdMs === thresholdMs;
+	if (retired === null || (retired && matches(retired))) return;
+
+	const previous = compactionEpisode;
+	const observedNative = nativeCompaction?.runId === runId ? nativeCompaction : null;
+	// A clearly later producer start can precede our next native callback.
+	// Do not bind it to the already finished attempt's ID-less fallback.
+	const native = observedNative?.finishedAt != null && startedAt > observedNative.finishedAt ? null : observedNative;
+	// The producer owns elapsed time on a monotonic clock. The epoch stamp is
+	// only for plausibility/order, never for proving the timeout expired.
+	// A native start captured in this run can anchor a clock that moved back.
+	const earliest = native && native.finishedAt === null
+		? Math.min(compactionRunStartedAt, native.startedAt)
+		: compactionRunStartedAt;
+	if (state === "ended") {
+		if (previous?.stallId === stallId) {
+			if (matches(previous)) endCompactionWarning();
+		} else if (pendingCompaction?.stallId === stallId) {
+			if (matches(pendingCompaction)) {
+				rememberCompactionEnd(stallId);
+				pendingCompaction = null;
+			}
+		} else if (startedAt >= earliest) {
+			// End may arrive before start. Never replace another episode's warning.
+			rememberCompactionEnd(stallId, { startedAt, thresholdMs });
+		}
+		return;
+	}
+	if (previous?.stallId === stallId) return;
+	if (native && (native.finishedAt !== null || native.episodeId)) {
+		// Dankhole's earlier before-handler can emit while Pi is still awaiting
+		// another listener. Hold one candidate until this receiver sees the new
+		// native start; the previous native capture cannot own a second ID.
+		if (!pendingCompaction || startedAt > pendingCompaction.startedAt) {
+			pendingCompaction = { version: 1, state: "stalled", stallId, startedAt, thresholdMs };
+		}
+		return;
+	}
+	if (startedAt < earliest) return;
+	const distinctNativeStart = native && native !== previous?.native && startedAt >= native.startedAt;
+	if (previous && startedAt <= previous.startedAt && !distinctNativeStart) return;
+	// A separate native start can prove a successor even at the same epoch
+	// millisecond. Without one, require a strictly newer epoch stamp.
+	if (previous) rememberCompactionEnd(previous.stallId);
+	compactionEpisode = { stallId, startedAt, thresholdMs, native };
+	if (native) native.episodeId = stallId;
+	void publishCompactionWarning("CompactionStalled");
+}
+
+function observeNativeCompactionStart(ctx) {
+	const runId = activeRunId ?? deferredSettlement?.runId ?? null;
+	if (shuttingDown || !currentSessionId || getSessionId(ctx) !== currentSessionId) return;
+	const prior = nativeCompaction;
+	const startedAt = Date.now();
+	nativeCompaction = {
+		runId,
+		startedAt,
+		episodeId: null,
+		finishedAt: null,
+		// Native success has no episode ID. Overlapping starts make its owner
+		// ambiguous; only the producer's exact end may clear the warning then.
+		allowSuccessFallback: !prior || prior.finishedAt !== null,
+	};
+	const pending = pendingCompaction;
+	pendingCompaction = null;
+	// Discard an unrecognized candidate from before the prior completion
+	// unless the new native start corroborates a backward clock step. At
+	// equal epoch times the distinct native start, not the timestamp, wins.
+	if (pending && (prior?.finishedAt == null ||
+		(pending.startedAt === prior.finishedAt && prior.episodeId) ||
+		startedAt < prior.finishedAt)) {
+		observeCompactionStall(pending);
+	}
+}
+
+function observeNativeCompactionSuccess(ctx) {
+	const native = nativeCompaction;
+	if (shuttingDown || !native?.allowSuccessFallback || native.finishedAt !== null ||
+		getSessionId(ctx) !== currentSessionId) return;
+	// Fence a delayed bus start for this native attempt, not every episode
+	// with an epoch timestamp up to now. A new native start is a new attempt.
+	native.finishedAt = Date.now();
+	if (native.runId && native.runId === (activeRunId ?? deferredSettlement?.runId) &&
+		compactionEpisode?.native === native) endCompactionWarning();
+}
+
+function retireCompactionRun() {
+	if (compactionEpisode) rememberCompactionEnd(compactionEpisode.stallId);
+	compactionEpisode = null;
+	compactionRunStartedAt = null;
+	// Keep an unresolved native callback as negative evidence across turns.
+	// It cannot author an end for the next run, even if it arrives late.
+	pendingCompaction = null;
 }
 
 function clearBackgroundWakeGraceTimer() {
@@ -943,6 +1087,7 @@ function flushDeferredSettlement(shutdownSettlement = false) {
 	}
 	deferredSettlement = null;
 	modelStalls.clear();
+	retireCompactionRun();
 	clearBackgroundWakeGraceTimer();
 	clearBackgroundHoldTimer();
 	return enqueueDurableHook(
@@ -969,6 +1114,8 @@ function clearTintinwebReconcileTimer() {
 
 function clearBackgroundTracking() {
 	modelStalls.clear();
+	retireCompactionRun();
+	nativeCompaction = null;
 	backgroundRuns.clear();
 	observedBackgroundCount = 0;
 	for (const id of observedTintinwebIds) {
@@ -979,6 +1126,14 @@ function clearBackgroundTracking() {
 	clearTintinwebReconcileTimer();
 	clearBackgroundWakeGraceTimer();
 	clearBackgroundHoldTimer();
+}
+
+function clearCompletedWorkerWarning(agentId) {
+	let changed = false;
+	for (const [stallId, stall] of modelStalls) {
+		if (stall.agentId === agentId) changed = modelStalls.delete(stallId) || changed;
+	}
+	if (changed) void publishModelWarning();
 }
 
 function backgroundRunsCompleted(noWakeComing = false) {
@@ -1126,6 +1281,7 @@ function observeTintinwebEvent(kind, payload) {
 		}
 		if (backgroundRuns.delete(key)) {
 			publishBackgroundCountIfChanged();
+			clearCompletedWorkerWarning(id);
 			if (!hasTintinwebQueuedRuns()) clearTintinwebReconcileTimer();
 			backgroundRunsCompleted();
 		}
@@ -1216,6 +1372,7 @@ function subscribeToBackgroundSubagentEvents(pi) {
 	on("subagents:completed", (payload) => observeTintinwebEvent("terminal", payload));
 	on("subagents:failed", (payload) => observeTintinwebEvent("terminal", payload));
 	on("pi-dankhole:model-stall", observeModelStall);
+	on("pi-dankhole:compaction-stall", observeCompactionStall);
 	return () => {
 		active = false;
 		for (const unsubscribe of unsubscribers) {
@@ -1312,6 +1469,7 @@ export default function quarterdeckLifecycle(pi) {
 	});
 
 	pi.on("session_before_compact", (_event, ctx) => {
+		observeNativeCompactionStart(ctx);
 		if (!usagePublisher || shuttingDown) return;
 		usageCtx = ctx;
 		usageCompacting = true;
@@ -1319,17 +1477,22 @@ export default function quarterdeckLifecycle(pi) {
 	});
 
 	pi.on("session_compact", (_event, ctx) => {
-		if (!usagePublisher || shuttingDown) return;
-		usageCtx = ctx;
-		usageCompacting = false;
-		publishPiUsage(true);
+		observeNativeCompactionSuccess(ctx);
+		if (usagePublisher && !shuttingDown) {
+			usageCtx = ctx;
+			usageCompacting = false;
+			publishPiUsage(true);
+		}
 	});
 
 	pi.on("session_compact_failed", (_event, ctx) => {
-		if (!usagePublisher || shuttingDown) return;
-		usageCtx = ctx;
-		usageCompacting = false;
-		publishPiUsage();
+		// A delayed native manual failure has no originating attempt ID. It
+		// cannot cancel a newer compaction; use the producer's exact end.
+		if (usagePublisher && !shuttingDown) {
+			usageCtx = ctx;
+			usageCompacting = false;
+			publishPiUsage();
+		}
 	});
 
 	pi.on("session_tree", (_event, ctx) => {
@@ -1348,6 +1511,8 @@ export default function quarterdeckLifecycle(pi) {
 		if (shuttingDown) return;
 		lastCtx = ctx;
 		activeRunId = randomUUID();
+		retireCompactionRun();
+		compactionRunStartedAt = Date.now();
 		foregroundActivity = "Pi is working";
 		lastAssistantSummary = null;
 		lastAssistantFailed = false;
@@ -1430,6 +1595,7 @@ export default function quarterdeckLifecycle(pi) {
 		// An abort before the next run's agent_start settles with no active run;
 		// it then ends the run still awaiting a deferred Review.
 		modelStalls.clear();
+		retireCompactionRun();
 		const reviewRunId = settledRunId ?? deferredSettlement?.runId ?? null;
 		deferredSettlement = null;
 		clearBackgroundWakeGraceTimer();

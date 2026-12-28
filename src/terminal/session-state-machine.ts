@@ -12,6 +12,7 @@ import {
 	type RuntimeTaskSessionReviewReason,
 	type RuntimeTaskSessionSummary,
 } from "../core";
+import { isPiCompactionWarningHook } from "../core/pi-run-warning";
 import { isCodexForegroundSessionStart } from "./codex-hook-session-scope";
 import { removeLegacySemanticStateWarning, type StartupRecoveryReviewState } from "./session-startup-recovery-policy";
 import { getSubagentId, reduceSubagentHook, reduceSubagentInteractionResponse } from "./subagent-interactions";
@@ -627,6 +628,51 @@ function reduceProviderHook(
 	const interactionKind = getInteractionKind(metadata);
 	const currentInteraction = summary.outstandingInteraction ?? inferLegacyOutstandingInteraction(summary);
 	if (!live && !replayed) return unchanged("preserve");
+	if (isPiCompactionWarningHook(metadata)) {
+		const work = summary.nativeWorkEvidence;
+		if (
+			!live ||
+			event.event !== "activity" ||
+			event.occurredAt === undefined ||
+			!event.deliveryId ||
+			summary.agentId !== "pi" ||
+			summary.state !== "running" ||
+			summary.pid === null ||
+			work?.provider !== "pi" ||
+			!metadata?.sessionInstanceId ||
+			metadata.sessionInstanceId !== summary.sessionInstanceId ||
+			metadata.sessionInstanceId !== work.sessionInstanceId ||
+			!metadata.sessionId ||
+			metadata.sessionId !== summary.resumeSessionId ||
+			metadata.sessionId !== work.providerSessionId ||
+			!metadata.turnId ||
+			metadata.turnId !== work.turnId ||
+			metadata.providerAgentId
+		)
+			return unchanged("preserve");
+		const stallRunId = hookEventName === "compactionstalled" ? metadata.turnId : null;
+		return {
+			changed: (summary.piCompactionStallRunId ?? null) !== stallRunId,
+			patch: { piCompactionStallRunId: stallRunId },
+			clearAttentionBuffer: false,
+			hookMetadataMode: "preserve",
+			hookOrderingMode: "advance",
+		};
+	}
+	if (
+		live &&
+		summary.piCompactionStallRunId &&
+		providerFromMetadata(metadata) === "pi" &&
+		event.event === "activity" &&
+		hookEventName === "session_meta"
+	) {
+		return {
+			changed: true,
+			patch: { piCompactionStallRunId: null },
+			clearAttentionBuffer: false,
+			hookMetadataMode: "apply",
+		};
+	}
 	// Claude and Codex document agent_id as a subagent marker. Several subagents
 	// can run beside the foreground turn, and both providers render their prompts
 	// in the main TUI. Each subagent owns at most one keyed wait; its hooks never

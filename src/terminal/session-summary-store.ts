@@ -16,8 +16,13 @@ import {
 	type RuntimeTaskProviderHookOrderObservation,
 	type RuntimeTaskSessionSummary,
 } from "../core";
-import { isPiModelStallActivity, sessionSummaryMatchesTask } from "../core/api/task-indicators";
+import {
+	isPiBackgroundPendingActivity,
+	isPiModelStallActivity,
+	sessionSummaryMatchesTask,
+} from "../core/api/task-indicators";
 import { boundCompletedReply } from "../core/foreground-completion.js";
+import { describePiBackgroundPending } from "../core/pi-run-warning";
 import { advanceLocalForegroundInterrupt, compactProviderHookOrderObservations } from "./hook-event-order";
 import { deriveStartupRecoveryPolicy } from "./session-startup-recovery-policy";
 import {
@@ -211,10 +216,11 @@ function buildNextHookActivity(
 		typeof activity.toolInputSummary !== "string" &&
 		typeof activity.finalMessage !== "string" &&
 		typeof activity.notificationType !== "string";
-	if (activity.source === "pi" && isPiModelStallActivity(previous)) {
-		// A replaced Pi extension no longer owns its old stall monitor. Tool
-		// notifications, however, can race a worker warning on another channel.
-		if (isSessionIdentityOnly) return null;
+	if (activity.source === "pi" && (isPiModelStallActivity(previous) || isPiBackgroundPendingActivity(previous))) {
+		// A replaced Pi extension no longer owns its old activity. Best-effort
+		// tools can arrive after settlement or while a worker warning is active.
+		// Worker counts, however, are routine updates within the same session.
+		if (isSessionIdentityOnly && normalizedHookEvent !== "backgroundsubagentcount") return null;
 		if (normalizedHookEvent.startsWith("toolexecution")) return previous;
 	}
 	if (isSessionIdentityOnly) {
@@ -290,10 +296,8 @@ function buildHookMetadataPatch(
 	timestamp: number,
 ): Partial<RuntimeTaskSessionSummary> | null {
 	const previousActivity = entry.latestHookActivity;
-	const nextActivity = buildNextHookActivity(previousActivity, metadata);
 	const normalizedSessionId = typeof metadata.sessionId === "string" ? metadata.sessionId : null;
 	const nextResumeSessionId = normalizedSessionId ?? entry.resumeSessionId ?? null;
-	const activityChanged = didHookActivityChange(previousActivity, nextActivity);
 	const resumeSessionIdChanged = nextResumeSessionId !== (entry.resumeSessionId ?? null);
 	// This count is current-launch Pi observation, never a foreground transition.
 	// A metadata-only start can clear an old session; only a live native Pi run
@@ -314,6 +318,30 @@ function buildHookMetadataPatch(
 	const nextCount =
 		acceptsCount && count !== undefined ? (count === 0 ? null : count) : (entry.backgroundSubagentCount ?? null);
 	const countChanged = nextCount !== (entry.backgroundSubagentCount ?? null);
+	let activity = metadata;
+	if (metadata.source === "pi" && typeof metadata.activityText !== "string") {
+		const pendingCount =
+			countEvent === "agentsettledbackgroundpending"
+				? (entry.backgroundSubagentCount ?? 0)
+				: countEvent === "modelresumed"
+					? count
+					: undefined;
+		if (pendingCount !== undefined)
+			activity = { ...metadata, activityText: describePiBackgroundPending(pendingCount) };
+		if (countEvent === "modelstalled") activity = { ...metadata, activityText: "No model output yet" };
+	}
+	let nextActivity = buildNextHookActivity(previousActivity, activity);
+	if (
+		acceptsCount &&
+		count !== undefined &&
+		countEvent === "backgroundsubagentcount" &&
+		nextActivity &&
+		isPiBackgroundPendingActivity(nextActivity)
+	) {
+		const finalSuffix = nextActivity.activityText?.match(/ · Final: .*/u)?.[0] ?? "";
+		nextActivity = { ...nextActivity, activityText: describePiBackgroundPending(count) + finalSuffix };
+	}
+	const activityChanged = didHookActivityChange(previousActivity, nextActivity);
 	if (metadata.sessionId || resumeSessionIdChanged) {
 		storeLog.debug("applyHookMetadata session-id check", {
 			taskId,

@@ -284,6 +284,8 @@ const runtimeTaskSessionSummaryBaseSchema = z.object({
 		.optional(),
 	/** Current-launch Pi background worker observation only; null means unknown, not zero workers. */
 	backgroundSubagentCount: z.number().int().min(1).max(999).nullable().optional(),
+	/** Presentation only: the current native Pi run is waiting on context compaction. */
+	piCompactionStallRunId: z.string().min(1).nullable().optional(),
 	/** Current launch-scoped proof that admitted a native Codex/Claude/Pi foreground execution. */
 	nativeWorkEvidence: runtimeTaskNativeWorkEvidenceSchema.nullable().default(null),
 	/** Optimistic explicit Start; never provider work evidence and invalidated on cold hydration. */
@@ -457,17 +459,17 @@ export function normalizeRuntimeTaskSessionSummary(
 		};
 	}
 	const piEvidence = next.nativeWorkEvidence;
-	if (
-		next.backgroundSubagentCount != null &&
-		(options.invalidateNativeWorkEvidence === true ||
-			next.agentId !== "pi" ||
-			next.state !== "running" ||
-			next.pid === null ||
-			!next.sessionInstanceId ||
-			piEvidence?.provider !== "pi" ||
-			piEvidence.sessionInstanceId !== next.sessionInstanceId)
-	) {
-		next = { ...next, backgroundSubagentCount: null };
+	const hasLivePiWork =
+		options.invalidateNativeWorkEvidence !== true &&
+		next.agentId === "pi" &&
+		next.state === "running" &&
+		next.pid !== null &&
+		Boolean(next.sessionInstanceId) &&
+		piEvidence?.provider === "pi" &&
+		piEvidence.sessionInstanceId === next.sessionInstanceId;
+	if (!hasLivePiWork && next.backgroundSubagentCount != null) next = { ...next, backgroundSubagentCount: null };
+	if (next.piCompactionStallRunId && (!hasLivePiWork || next.piCompactionStallRunId !== piEvidence?.turnId)) {
+		next = { ...next, piCompactionStallRunId: null };
 	}
 	if (
 		next.progressMessage &&

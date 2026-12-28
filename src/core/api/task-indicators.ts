@@ -1,3 +1,4 @@
+import { PI_COMPACTION_STALL_TEXT } from "../pi-run-warning.js";
 import {
 	getWaitingSubagentInteraction,
 	hasPendingInitialWorkConfirmation,
@@ -262,28 +263,36 @@ export function deriveTaskIndicatorState(summary: RuntimeTaskSessionSummary): Ru
 
 /** A Pi hook can carry the same warning until the model produces output again. */
 export function isPiModelStallActivity(activity: RuntimeTaskHookActivity | null): boolean {
-	return activity?.source === "pi" && activity.activityText?.startsWith("No model output since ") === true;
+	return (
+		activity?.source === "pi" &&
+		(activity.hookEventName === "ModelStalled" ||
+			activity.activityText?.startsWith("No model output since ") === true)
+	);
+}
+
+export function isPiBackgroundPendingActivity(activity: RuntimeTaskHookActivity | null): boolean {
+	return (
+		activity?.source === "pi" &&
+		(activity.hookEventName === "AgentSettledBackgroundPending" || activity.hookEventName === "ModelResumed") &&
+		/^(?:1 background subagent running|\d+ background subagents running|Background subagent work running|Waiting for background work to settle)\b/u.test(
+			activity.activityText ?? "",
+		)
+	);
 }
 
 /** Selects display-only Pi status text without using it as evidence of Running. */
 export function getRunningPiTaskActivityText(summary: RuntimeTaskSessionSummary | null | undefined): string | null {
-	if (summary?.agentId !== "pi") return null;
+	if (summary?.agentId !== "pi" || deriveTaskIndicatorState(summary).publicStatus !== "running") return null;
+	if (summary.piCompactionStallRunId && summary.piCompactionStallRunId === summary.nativeWorkEvidence?.turnId) {
+		return PI_COMPACTION_STALL_TEXT;
+	}
 
 	const activity = summary.latestHookActivity;
 	if (activity?.source !== "pi") return null;
 	const text = activity.activityText?.split(" · Final: ", 1)[0]?.trim();
 	if (!text) return null;
 
-	const hook = activity.hookEventName;
-	const isStall = hook === "ModelStalled" || isPiModelStallActivity(activity);
-	const isBackgroundPending =
-		(hook === "AgentSettledBackgroundPending" || hook === "ModelResumed") &&
-		/^(?:1 background subagent running|\d+ background subagents running|Background subagent work running)\b/u.test(
-			text,
-		);
-	return (isStall || isBackgroundPending) && deriveTaskIndicatorState(summary).publicStatus === "running"
-		? text
-		: null;
+	return isPiModelStallActivity(activity) || isPiBackgroundPendingActivity(activity) ? text : null;
 }
 
 /**
