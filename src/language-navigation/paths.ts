@@ -43,6 +43,8 @@ export async function mapNavigationLocations(
 	const raw = value === null ? [] : Array.isArray(value) ? value : [value];
 	const locations: CodeNavigationLocation[] = [];
 	const seen = new Set<string>();
+	// Reuse successful checks only within this result list. Actual file reads validate independently.
+	const readablePaths = new Set<string>();
 	// Bound server-controlled filesystem work as well as the UI result count.
 	for (const location of raw.slice(0, limit)) {
 		try {
@@ -55,8 +57,11 @@ export async function mapNavigationLocations(
 			const targetPath = fileURLToPath(url);
 			if (!isFileSystemPathWithin(scopeRoot, targetPath)) continue;
 			const path = normalizeWorkdirRelativePath(relative(scopeRoot, targetPath));
-			const opened = await openWorkdirFile(scopeRoot, path);
-			await opened.fileHandle.close();
+			if (!readablePaths.has(path)) {
+				const opened = await openWorkdirFile(scopeRoot, path);
+				await opened.fileHandle.close();
+				readablePaths.add(path);
+			}
 			const key = JSON.stringify([path, range]);
 			if (!seen.has(key)) {
 				seen.add(key);

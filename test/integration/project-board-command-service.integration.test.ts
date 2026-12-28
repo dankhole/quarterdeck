@@ -17,6 +17,7 @@ import {
 	ProjectTaskLifecycleOperationStore,
 	saveProjectState,
 } from "../../src/state";
+import * as projectStateIndex from "../../src/state/project-state-index";
 import type { TaskTitleGenerationResult } from "../../src/title";
 import { createReviewBoard } from "../utilities/board-factory";
 import { initGitRepository } from "../utilities/git-env";
@@ -487,6 +488,50 @@ describe("ProjectBoardCommandService integration", { concurrent: false }, () => 
 				expect(loaded.board.columns.find((column) => column.id === "review")?.cards).toHaveLength(1);
 			} finally {
 				cleanup();
+			}
+		});
+	});
+
+	it("validates sessions once before journal validation for changes and no-op receipts", async () => {
+		await withTemporaryHome(async () => {
+			const directory = createTempDir("quarterdeck-command-sessions-");
+			const parse = vi.spyOn(projectStateIndex, "parseProjectStateSavePayload");
+			try {
+				const { projectId, repoPath: projectPath } = await loadProjectContext(directory.path, { folderOnly: true });
+				const sessions = {
+					kept: createTestTaskSessionSummary({ taskId: "kept", state: "idle", reviewReason: "error" }),
+					orphan: createTestTaskSessionSummary({ taskId: "orphan" }),
+				};
+				const service = new ProjectBoardCommandService({ getAuthoritativeSessions: () => sessions });
+				const commands = [
+					{
+						kind: "create_task",
+						taskId: "kept",
+						columnId: "review",
+						prompt: "Task",
+						baseRef: "main",
+						createdAt: 1,
+					},
+					{ kind: "move_task", taskId: "missing", targetColumnId: "review", updatedAt: 2 },
+				] as const;
+				for (const [expectedRevision, command] of commands.entries()) {
+					parse.mockClear();
+					const result = await service.execute(
+						{ projectId, projectPath },
+						{ commandId: command.kind, expectedRevision, command },
+					);
+					const sessionParses = parse.mock.calls.filter(
+						([payload]) => payload !== null && typeof payload === "object" && "sessions" in payload,
+					);
+					expect(sessionParses).toHaveLength(1);
+					expect(result.changed).toBe(command.kind === "create_task");
+					expect(result.state.sessions).toEqual({ kept: { ...sessions.kept, reviewReason: null } });
+					expect((await loadProjectState(projectPath)).sessions).toEqual(result.state.sessions);
+					expect(sessions.kept.reviewReason).toBe("error");
+				}
+			} finally {
+				parse.mockRestore();
+				directory.cleanup();
 			}
 		});
 	});

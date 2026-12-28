@@ -1,6 +1,10 @@
 import type { RuntimeTaskSessionSummary } from "../core";
 import type { PreparedAgentLaunch } from "./agent-session-adapters";
-import { canApplyClaudeRenderedTurnInterruption, type SessionTransitionEvent } from "./session-state-machine";
+import {
+	canApplyClaudeRenderedTurnInterruption,
+	type OutputInspectionSummary,
+	type SessionTransitionEvent,
+} from "./session-state-machine";
 import type { TerminalScreenSnapshot } from "./terminal-state-mirror";
 
 // Claude Code renders a user interruption (Esc) as a result row beneath the
@@ -81,8 +85,8 @@ export interface ClaudeTurnInterruptionDetector {
 	/** Records a bare Escape written to the provider while the task could be interrupted. */
 	observeBareEscape: (summary: RuntimeTaskSessionSummary, occurredAt: number) => void;
 	/** True only while a recent Escape awaits Claude's rendered result. */
-	shouldInspect: (summary: RuntimeTaskSessionSummary) => boolean;
-	detect: (screen: TerminalScreenSnapshot, summary: RuntimeTaskSessionSummary) => SessionTransitionEvent | null;
+	shouldInspect: (summary: OutputInspectionSummary) => boolean;
+	detect: (screen: TerminalScreenSnapshot, summary: OutputInspectionSummary) => SessionTransitionEvent | null;
 	/** Disarms a pending Escape; called whenever provider evidence establishes Running. */
 	reset: () => void;
 }
@@ -92,7 +96,7 @@ export function createClaudeTurnInterruptionDetector(
 	now: () => number = Date.now,
 ): ClaudeTurnInterruptionDetector {
 	let escapeAt: number | null = null;
-	const isEligible = (summary: RuntimeTaskSessionSummary) =>
+	const isEligible = (summary: OutputInspectionSummary) =>
 		(launchSessionInstanceId === undefined || summary.sessionInstanceId === launchSessionInstanceId) &&
 		canApplyClaudeRenderedTurnInterruption(summary);
 	const isArmed = () => {

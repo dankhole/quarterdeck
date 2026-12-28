@@ -1,5 +1,6 @@
 import * as RadixPopover from "@radix-ui/react-popover";
 import { Check, ChevronDown, ClipboardPaste, MessageSquare, Settings } from "lucide-react";
+import { useRef } from "react";
 import {
 	topBarActionLabelClass,
 	topBarSplitActionClass,
@@ -18,6 +19,7 @@ export function TopBarPromptShortcutControl({
 	isPromptShortcutRunning,
 	onRunPromptShortcut,
 	onManagePromptShortcuts,
+	overflowTrigger,
 }: {
 	selectedTaskId?: string | null;
 	promptShortcuts?: PromptShortcut[];
@@ -26,8 +28,10 @@ export function TopBarPromptShortcutControl({
 	isPromptShortcutRunning?: boolean;
 	onRunPromptShortcut?: (taskId: string, shortcutLabel: string) => void;
 	onManagePromptShortcuts?: () => void;
+	overflowTrigger?: React.RefObject<HTMLButtonElement | null>;
 }): React.ReactElement | null {
 	const promptShortcutItems = promptShortcuts ?? [];
+	const trigger = useRef<HTMLButtonElement>(null);
 
 	if (!selectedTaskId || !activePromptShortcut || !onRunPromptShortcut) {
 		return null;
@@ -67,6 +71,7 @@ export function TopBarPromptShortcutControl({
 						size="sm"
 						variant="ghost"
 						icon={<ChevronDown size={14} />}
+						ref={trigger}
 						aria-label="Select prompt shortcut"
 						disabled={isPromptShortcutRunning}
 						title="Select prompt shortcut"
@@ -105,7 +110,11 @@ export function TopBarPromptShortcutControl({
 									<button
 										type="button"
 										className="flex w-full items-center gap-2 px-2.5 py-1.5 text-[13px] text-text-primary rounded-md hover:bg-surface-3 text-left"
-										onClick={onManagePromptShortcuts}
+										onClick={() => {
+											// The popover item disappears. Give the editor a stable focus return target.
+											(overflowTrigger ?? trigger).current?.focus({ preventScroll: true });
+											onManagePromptShortcuts();
+										}}
 									>
 										<Settings size={14} />
 										<span>Manage shortcuts...</span>

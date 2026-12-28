@@ -37,7 +37,11 @@ import {
 import { PI_LIVE_SETTINGS_ENV } from "./pi-live-settings";
 import { preparePiPromptDelivery } from "./pi-prompt-delivery";
 import { resolvePiWorktreeTrustScope } from "./pi-worktree-trust";
-import { canApplyCodexRenderedTurnInterruption, type SessionTransitionEvent } from "./session-state-machine";
+import {
+	canApplyCodexRenderedTurnInterruption,
+	type OutputInspectionSummary,
+	type SessionTransitionEvent,
+} from "./session-state-machine";
 import { prepareTaskPromptWithImages } from "./task-image-prompt";
 import type { TerminalScreenSnapshot } from "./terminal-state-mirror";
 import { buildWorktreeContextPrompt } from "./worktree-context";
@@ -66,10 +70,10 @@ export interface AgentAdapterLaunchInput {
 
 export type AgentOutputTransitionDetector = (
 	screen: TerminalScreenSnapshot,
-	summary: RuntimeTaskSessionSummary,
+	summary: OutputInspectionSummary,
 ) => SessionTransitionEvent | null;
 
-export type AgentOutputTransitionInspectionPredicate = (summary: RuntimeTaskSessionSummary) => boolean;
+export type AgentOutputTransitionInspectionPredicate = (summary: OutputInspectionSummary) => boolean;
 
 export interface PreparedAgentLaunch {
 	binary?: string;

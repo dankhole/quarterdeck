@@ -75,6 +75,48 @@ describe("CodexAppServerClient", () => {
 		expect(framer.push(Buffer.alloc(17, 97))).toEqual({ lines: [], overflow: true });
 	});
 
+	it("does not repeatedly concatenate the growing prefix of a fragmented history page", () => {
+		const page = Buffer.from(JSON.stringify({ text: "a".repeat(128 * 1024) }));
+		const framer = new CodexAppServerJsonlFramer(page.length);
+		const terminator = Buffer.from("\r\n{}\n");
+		const concat = vi.spyOn(Buffer, "concat");
+		try {
+			for (let offset = 0; offset < page.length; offset += 1024) {
+				framer.push(page.subarray(offset, offset + 1024));
+			}
+			const result = framer.push(terminator);
+			expect(concat.mock.calls.length).toBeLessThanOrEqual(1);
+			expect(result.overflow).toBe(false);
+			expect(result.lines).toHaveLength(2);
+			expect(result.lines[0]?.equals(page)).toBe(true);
+			expect(result.lines[1]?.toString()).toBe("{}");
+		} finally {
+			concat.mockRestore();
+		}
+	});
+
+	it("owns partial bytes and preserves split UTF-8, CRLF and trailing fragments", () => {
+		const framer = new CodexAppServerJsonlFramer(8);
+		const message = Buffer.from('"é"\r');
+		framer.push(message.subarray(0, 2));
+		framer.push(message.subarray(2));
+		message.fill(0);
+		const completed = framer.push(Buffer.from("\n\n{}\ntr"));
+		expect(completed.lines.map((line) => line.toString())).toEqual(['"é"', "", "{}"]);
+		expect(framer.push(Buffer.from("ue\n")).lines).toEqual([Buffer.from("true")]);
+	});
+
+	it("discards the whole push and resets after either a complete or partial oversized line", () => {
+		const framer = new CodexAppServerJsonlFramer(4);
+		for (const suffix of ["12345\n", "12345"]) {
+			framer.push(Buffer.from("tru"));
+			expect(framer.push(Buffer.from(`e\n${suffix}`))).toEqual({ lines: [], overflow: true });
+			framer.push(Buffer.from("1234"));
+			expect(framer.push(Buffer.from(suffix))).toEqual({ lines: [], overflow: true });
+			expect(framer.push(Buffer.from("{}\n"))).toEqual({ lines: [Buffer.from("{}")], overflow: false });
+		}
+	});
+
 	it("performs the required initialize handshake before other requests", async () => {
 		const transport = new FakeTransport();
 		const client = new CodexAppServerClient(transport, { clientVersion: "0.12.3", clientInstanceId: "client-1" });

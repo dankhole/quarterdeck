@@ -74,6 +74,7 @@ export class DesktopLabDriver {
 	readonly configEvidence = new DesktopConfigObserver();
 	private application: ElectronApplication | null = null;
 	private launchPromise: Promise<Page> | null = null;
+	private launchStartedAt: number | null = null;
 	private stopPromise: Promise<void> | null = null;
 	private knownProcesses: DesktopLabProcess[] = [];
 	private stopped = false;
@@ -178,10 +179,10 @@ export class DesktopLabDriver {
 		});
 	}
 
-	launch(): Promise<Page> {
+	launch({ onboardingSeeded = false } = {}): Promise<Page> {
 		if (this.launchPromise || this.stopped || this.preparingFixture)
 			return Promise.reject(new Error("Desktop driver can launch only once after fixture preparation settles."));
-		this.launchPromise = this.launchApplication();
+		this.launchPromise = this.launchApplication(onboardingSeeded);
 		return this.launchPromise;
 	}
 
@@ -229,7 +230,7 @@ export class DesktopLabDriver {
 		return pending;
 	}
 
-	private async launchApplication(): Promise<Page> {
+	private async launchApplication(onboardingSeeded: boolean): Promise<Page> {
 		const fixture = this.fixture;
 		this.assertActive();
 		// Custody and cleanup require process inspection. A restricted host sandbox
@@ -243,6 +244,7 @@ export class DesktopLabDriver {
 			);
 		}
 		this.assertActive();
+		this.launchStartedAt = performance.now();
 		this.application = await _electron.launch({
 			executablePath: fixture.manifest.executablePath,
 			cwd: fixture.config.projectPath,
@@ -320,6 +322,9 @@ export class DesktopLabDriver {
 		const page = await this.application.firstWindow({ timeout: 45_000 });
 		this.observePageLogs(page);
 		page.setDefaultTimeout(20_000);
+		// Startup comparisons seed the isolated runtime before launch. A late localStorage
+		// seed could otherwise add a migration request only on slower document navigations.
+		if (onboardingSeeded) return page;
 		await this.application.context().addInitScript(() => {
 			try {
 				localStorage.setItem("quarterdeck.onboarding.dialog.shown", "true");
@@ -329,6 +334,12 @@ export class DesktopLabDriver {
 			}
 		});
 		return page;
+	}
+
+	/** Driver clock, excluding fixture installation and the pre-launch process inspection. */
+	elapsedSinceLaunchMs(): number {
+		if (this.launchStartedAt === null) throw new Error("Desktop launch has not started.");
+		return performance.now() - this.launchStartedAt;
 	}
 
 	get app(): ElectronApplication {

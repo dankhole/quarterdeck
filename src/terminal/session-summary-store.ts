@@ -29,6 +29,7 @@ import { advanceLocalForegroundInterrupt, compactProviderHookOrderObservations }
 import { deriveStartupRecoveryPolicy } from "./session-startup-recovery-policy";
 import {
 	inferLegacyOutstandingInteraction,
+	type OutputInspectionSummary,
 	reduceSessionTransition,
 	type SessionTransitionEvent,
 	type SessionTransitionResult,
@@ -101,6 +102,7 @@ interface SessionShutdownOptions {
 export interface SessionSummaryStore {
 	// Reads
 	getSummary(taskId: string): RuntimeTaskSessionSummary | null;
+	getOutputInspectionSummary(taskId: string): OutputInspectionSummary | null;
 	listSummaries(): RuntimeTaskSessionSummary[];
 
 	// Lifecycle
@@ -447,6 +449,20 @@ export class InMemorySessionSummaryStore implements SessionSummaryStore {
 	getSummary(taskId: string): RuntimeTaskSessionSummary | null {
 		const entry = this.entries.get(taskId);
 		return entry ? cloneSummary(entry) : null;
+	}
+
+	// Keep per-chunk reads detached without copying hook history and replies.
+	getOutputInspectionSummary(taskId: string): OutputInspectionSummary | null {
+		const entry = this.entries.get(taskId);
+		if (!entry) return null;
+		const { agentId, sessionInstanceId, state, reviewReason, outstandingInteraction } = entry;
+		return {
+			agentId,
+			sessionInstanceId,
+			state,
+			reviewReason,
+			outstandingInteraction: outstandingInteraction ? { ...outstandingInteraction } : null,
+		};
 	}
 
 	listSummaries(): RuntimeTaskSessionSummary[] {

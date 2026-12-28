@@ -1,4 +1,4 @@
-import { CommitPanel } from "@/components/git/panels";
+import { CommitPanel } from "@/components/git/panels/commit-panel";
 import type { TaskDetailSidePanelProps } from "@/components/task/task-detail-screen";
 import { ColumnContextPanel } from "@/components/terminal";
 import type { CardDetailViewLayoutState, CardDetailViewSidePanelState } from "@/hooks/board/use-card-detail-view";

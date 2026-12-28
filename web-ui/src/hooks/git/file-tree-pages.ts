@@ -8,6 +8,7 @@ export interface FileTreeDirectoryPage {
 }
 
 export type FileTreeDirectoryPages = Readonly<Record<string, FileTreeDirectoryPage>>;
+export type FileTreeListingPages = Readonly<Record<string, Pick<FileTreeDirectoryPage, "data">>>;
 
 export function mergeDirectoryPage(
 	previous: RuntimeListFilesResponse | null,
@@ -16,7 +17,12 @@ export function mergeDirectoryPage(
 ): RuntimeListFilesResponse {
 	if (!previous || previous.snapshotId !== page.snapshotId) return page;
 	// A first-page poll of the same snapshot must not discard appended pages.
-	if (!append) return { ...previous, mutable: page.mutable, mutationBlockedReason: page.mutationBlockedReason };
+	if (!append) {
+		if (previous.mutable === page.mutable && previous.mutationBlockedReason === page.mutationBlockedReason) {
+			return previous;
+		}
+		return { ...previous, mutable: page.mutable, mutationBlockedReason: page.mutationBlockedReason };
+	}
 	return {
 		...page,
 		files: [...new Set([...previous.files, ...page.files])],
@@ -25,7 +31,7 @@ export function mergeDirectoryPage(
 	};
 }
 
-export function projectLoadedTree(pages: FileTreeDirectoryPages): { files: string[]; directories: string[] } {
+export function projectLoadedTree(pages: FileTreeListingPages): { files: string[]; directories: string[] } {
 	const files = new Set<string>();
 	const directories = new Set<string>();
 	const visit = (directory: string) => {
@@ -72,7 +78,7 @@ export interface FileTreeMutationProjection {
 
 /** Mutation receipts can reveal paths outside loaded pages, but listing absence cannot delete them. */
 export function projectFileTree(
-	pages: FileTreeDirectoryPages,
+	pages: FileTreeListingPages,
 	receipts: FileTreeMutationProjection,
 	scopeKey: string,
 	showExcluded: boolean,
@@ -119,7 +125,7 @@ export function applyFileTreeMutationReceipt(
 /** Incomplete parent pages are never absence proof for a receipt beyond page one. */
 export function reconcileFileTreeMutationReceipts(
 	current: FileTreeMutationProjection,
-	pages: FileTreeDirectoryPages,
+	pages: FileTreeListingPages,
 ): FileTreeMutationProjection {
 	const entries = new Map(current.entries);
 	for (const [path, receipt] of entries) {

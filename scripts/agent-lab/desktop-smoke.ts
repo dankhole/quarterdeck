@@ -4,9 +4,17 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 
 import type { Page } from "playwright-core";
+import { readPairedBuildIdentity } from "../../desktop/scripts/build-identity.mjs";
+import { UiPreferencesStore } from "../../src/config/ui-preferences-store";
+import { type DesktopBuildIdentity, desktopBuildsMatch } from "../../src/shared/desktop-installation-contract";
+import type { DesktopLaunchRequest } from "../../src/shared/desktop-launch-contract";
 
 import { exerciseDesktopAppearance } from "./desktop-appearance";
-import { exerciseDesktopCompareWindow, validateDesktopCompareWindowSelection } from "./desktop-compare-window";
+import {
+	exerciseDesktopCompareWindow,
+	stageDesktopCompareChange,
+	validateDesktopCompareWindowSelection,
+} from "./desktop-compare-window";
 import { DesktopLabDriver, withDesktopDeadline } from "./desktop-driver";
 import { exerciseDesktopEnvironmentSettings } from "./desktop-environment-settings";
 import type {
@@ -54,12 +62,14 @@ import {
 	validateDesktopSessionRecoverySelection,
 } from "./desktop-session-recovery";
 import { desktopSettingsButton, dismissDesktopOnboarding } from "./desktop-settings";
+import type { StartupSample } from "./desktop-startup-comparison";
+import { measureStartupNavigation, observeStartupBoard } from "./desktop-startup-probe";
 import { waitForDesktopTaskReview } from "./desktop-task-card-status";
 import { exerciseDesktopTaskWorkspace } from "./desktop-task-workspace";
 import { type DesktopTaskWorkspaceFixture, prepareDesktopTaskWorkspace } from "./desktop-task-workspace-fixture";
 import { exerciseWindowsTerminalFocus } from "./desktop-terminal-focus";
 import { agentTerminalInput } from "./desktop-terminal-locators";
-import { type DesktopAgentMode, DesktopProcessEvidenceSchema } from "./desktop-types";
+import { type DesktopAgentMode, DesktopProcessEvidenceSchema, desktopLabResourcesPath } from "./desktop-types";
 import { proveWindowsChromiumCustody } from "./desktop-windows-custody";
 import { prepareWindowsExternalTarget } from "./desktop-windows-external-target";
 import { assertWindowsDesktopInUse, finishWindowsDesktopLifecycle } from "./desktop-windows-fixture";
@@ -625,6 +635,10 @@ export async function runDesktopSmoke(options: {
 	showWindow?: boolean;
 	nativeExperience?: boolean;
 	performance?: boolean;
+	startup?: Pick<StartupSample, "first" | "variant"> & {
+		dirty?: boolean;
+		build: DesktopBuildIdentity & Pick<DesktopLaunchRequest, "arch" | "appAsarSha256">;
+	};
 	fakePi?: boolean;
 	mainLoss?: boolean;
 	sessionRecovery?: boolean;
@@ -639,7 +653,7 @@ export async function runDesktopSmoke(options: {
 	notifications?: boolean;
 	reviewTask?: boolean;
 	agentMode?: DesktopAgentMode;
-}): Promise<{ runId: string; manifestPath: string; artifactDir: string }> {
+}): Promise<{ runId: string; manifestPath: string; artifactDir: string; startup?: StartupSample }> {
 	const otherScenarioSelected =
 		options.nativeExperience ||
 		options.performance ||
@@ -655,6 +669,18 @@ export async function runDesktopSmoke(options: {
 		options.reviewTask;
 	const canRunHiddenFakeScenario =
 		!options.showWindow && (options.agentMode ?? "fake") === "fake" && !otherScenarioSelected;
+	if (
+		options.startup &&
+		(!canRunHiddenFakeScenario ||
+			options.taskWorkspace ||
+			options.windowsTaskRelaunch ||
+			options.appearance ||
+			options.includeAgent !== false ||
+			process.platform !== "win32")
+	)
+		throw new Error(
+			"Startup measurement requires an exclusive hidden Windows run with the fake fixture and no agent.",
+		);
 	if (
 		options.windowsTaskRelaunch &&
 		(!canRunHiddenFakeScenario ||
@@ -764,6 +790,7 @@ export async function runDesktopSmoke(options: {
 	let cleanupFailure: unknown;
 	let externalTarget: Awaited<ReturnType<typeof prepareWindowsExternalTarget>> | undefined;
 	let taskWorkspace: DesktopTaskWorkspaceFixture | undefined;
+	let startup: StartupSample | undefined;
 	// The installed experimental Electron SDK creates parallel handshake promises.
 	// An early executable exit may reject a sibling before the SDK awaits it.
 	// Keep the run's cleanup path active instead of letting Node abandon owned state.
@@ -817,10 +844,43 @@ export async function runDesktopSmoke(options: {
 				: `saved-review-${fixture.manifest.runId}`;
 			await driver.prepareFixture(() => prepareDesktopPrimaryReviewTask(fixture, prompt));
 		}
-		let page = await driver.launch();
+		let dirtyMarker: string | undefined;
+		if (options.startup) {
+			const { build, dirty } = options.startup;
+			const installation = fixture.windowsInstallation?.initial;
+			if (
+				!installation ||
+				!desktopBuildsMatch(installation.owner, build, "local") ||
+				installation.owner.identity.sourceDirty !== build.sourceDirty ||
+				fixture.launchRequest?.buildId !== build.buildId ||
+				fixture.launchRequest.arch !== build.arch ||
+				fixture.launchRequest.appAsarSha256 !== build.appAsarSha256
+			) {
+				throw new Error("The installed startup candidate differs from the requested build.");
+			}
+			dirtyMarker = await driver.prepareFixture(async () => {
+				const dist = join(desktopLabResourcesPath(fixture.manifest), "runtime", "dist");
+				if ((await readPairedBuildIdentity(dist)) !== build.buildId)
+					throw new Error("The installed runtime/browser pair differs from the requested build.");
+				await new UiPreferencesStore(join(fixture.config.stateHome, "ui-preferences.json")).patch({
+					mode: "patch",
+					values: { "quarterdeck.onboarding.dialog.shown": true, "quarterdeck.onboarding.tips.dismissed": true },
+				});
+				return dirty ? stageDesktopCompareChange(driver) : undefined;
+			});
+		}
+		let page = options.startup ? await driver.launch({ onboardingSeeded: true }) : await driver.launch();
+		// A startup sample must observe the original document, never a project opened by the driver.
+		const board = options.startup
+			? {
+					observationStartMs: driver.elapsedSinceLaunchMs(),
+					...(await observeStartupBoard(page)),
+					launchToBoardMs: driver.elapsedSinceLaunchMs(),
+				}
+			: null;
 		if (recoverySeed) {
 			await exerciseDesktopSessionRecovery(page, driver, recoverySeed);
-		} else {
+		} else if (!board) {
 			await desktopSettingsButton(page).waitFor({ state: "visible", timeout: 45_000 });
 			await dismissDesktopOnboarding(page);
 			if (npmPreparation) await assertDesktopNpmInitialProject(page, fixture);
@@ -832,7 +892,15 @@ export async function runDesktopSmoke(options: {
 		const windows = process.platform === "win32";
 		const custody = windows ? await proveWindowsChromiumCustody(driver) : undefined;
 		if (windows) await assertWindowsDesktopInUse(fixture);
-		if (recoverySeed) {
+		if (options.startup && board) {
+			const { first, variant, build } = options.startup;
+			const navigation =
+				dirtyMarker === undefined
+					? await measureStartupNavigation(page, first)
+					: await measureStartupNavigation(page, first, dirtyMarker);
+			startup = { first, variant, buildId: build.buildId, runId: fixture.manifest.runId, ...board, ...navigation };
+			await driver.inspect("completed");
+		} else if (recoverySeed) {
 			await driver.inspect("completed");
 		} else if (npmPreparation) {
 			await exerciseDesktopNpmLaunch(page, driver, npmPreparation);
@@ -920,9 +988,10 @@ export async function runDesktopSmoke(options: {
 				}
 			}
 			await desktopSettingsButton(page).click();
-			await page.getByRole("dialog", { name: "Settings" }).waitFor({ state: "visible" });
+			const settings = page.getByRole("dialog", { name: "Settings", exact: true });
+			await settings.waitFor({ state: "visible" });
 			await page.keyboard.press("Escape");
-			await page.getByRole("dialog", { name: "Settings" }).waitFor({ state: "hidden" });
+			await settings.waitFor({ state: "hidden" });
 			const helperPid = fixture.manifest.helperPid;
 			if (!windows && fixture.config.showWindow && !options.nativeExperience) {
 				await driver.app.evaluate(({ BrowserWindow }: DesktopEvaluationModule) =>
@@ -1052,6 +1121,7 @@ export async function runDesktopSmoke(options: {
 		}
 	}
 	return {
+		...(startup ? { startup } : {}),
 		runId: fixture.manifest.runId,
 		manifestPath: fixture.manifestPath,
 		artifactDir: fixture.manifest.artifactDir,

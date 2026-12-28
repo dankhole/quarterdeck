@@ -1,5 +1,5 @@
 import { Activity, type ReactNode, useCallback, useId, useMemo, useState } from "react";
-import { ConflictBanner } from "@/components/git";
+import { ConflictBanner } from "@/components/git/conflict-banner";
 import { TaskDetailRepositorySurface } from "@/components/task/task-detail-repository-surface";
 import type {
 	TaskDetailLayoutProps,

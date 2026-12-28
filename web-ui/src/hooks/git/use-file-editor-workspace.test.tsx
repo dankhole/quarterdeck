@@ -13,6 +13,7 @@ vi.mock("./desktop-file-editor-recovery", () => ({
 }));
 
 import {
+	discardFileEditorDraft,
 	getCachedFileEditorTabs,
 	getFileEditorDrafts,
 	registerFileEditorScope,
@@ -25,10 +26,10 @@ import {
 	setCachedFileEditorTabs,
 	updateFileEditorTabValue,
 } from "@/hooks/git/file-editor-workspace";
+import { useFileEditorDirtyUnloadGuard } from "@/hooks/git/use-file-editor-dirty-unload-guard";
 import {
 	type UseFileEditorWorkspaceInput,
 	type UseFileEditorWorkspaceResult,
-	useFileEditorDirtyUnloadGuard,
 	useFileEditorWorkspace,
 } from "@/hooks/git/use-file-editor-workspace";
 import type { RuntimeFileContentResponse } from "@/runtime/types";
@@ -678,6 +679,19 @@ describe("useFileEditorWorkspace", () => {
 		window.dispatchEvent(event);
 
 		expect(event.defaultPrevented).toBe(true);
+	});
+
+	it("protects drafts detached after the guard mounted until they are discarded", () => {
+		act(() => root.render(<UnloadGuardHarness />));
+		registerFileEditorScope("project-1:home", { projectId: "project-1", taskId: null });
+		const tab = createFileEditorTab("src/app.ts", contentResponse("old", "hash-1"));
+		setCachedFileEditorTabs("project-1:home", [{ ...tab, value: "local edit" }]);
+		retireFileEditorScopes({ projectId: "project-1" });
+
+		const canUnload = () => window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+		expect(canUnload()).toBe(false);
+		discardFileEditorDraft(getFileEditorDrafts("detached")[0]!);
+		expect(canUnload()).toBe(true);
 	});
 
 	it("allows page unload when cached editor tabs are clean", async () => {

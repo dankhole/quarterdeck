@@ -2163,6 +2163,37 @@ describe("TerminalSessionManager ordering invariants", () => {
 	});
 
 	describe("onData transition-before-broadcast ordering", () => {
+		it.each(["pi", "codex"] as const)("avoids full summary clones during a %s output burst", async (agentId) => {
+			const detect = vi.fn(() => null);
+			prepareAgentLaunchMock.mockResolvedValue({
+				args: [],
+				env: {},
+				detectOutputTransition: agentId === "codex" ? detect : undefined,
+			});
+			const sessions = setupMockPtySpawn();
+			const store = new InMemorySessionSummaryStore();
+			const manager = new TerminalSessionManager(store);
+			const onOutput = vi.fn();
+			manager.attach("task-1", { onOutput });
+			await manager.startTaskSession({
+				taskId: "task-1",
+				agentId,
+				binary: agentId,
+				args: [],
+				cwd: "/tmp/task-1",
+				prompt: "Synthetic output burst",
+			});
+			const readFull = vi.spyOn(store, "getSummary");
+			const readInspection = vi.spyOn(store, "getOutputInspectionSummary");
+			for (let i = 0; i < 32; i++) sessions[0]?.triggerData(`line ${i}\r\n`);
+			expect(readInspection).toHaveBeenCalledTimes(agentId === "codex" ? 32 : 0);
+			await vi.advanceTimersByTimeAsync(10);
+			expect(onOutput).toHaveBeenCalledTimes(32);
+			expect(readFull).not.toHaveBeenCalled();
+			expect(readInspection).toHaveBeenCalledTimes(agentId === "codex" ? 64 : 0);
+			expect(detect).toHaveBeenCalledTimes(agentId === "codex" ? 32 : 0);
+		});
+
 		it.each([
 			{
 				result: "interruption",

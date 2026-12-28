@@ -29,6 +29,12 @@ function createBoardContextValue(overrides: Partial<BoardContextValue> = {}): Bo
 	} as unknown as BoardContextValue;
 }
 
+function selectedTask(id: string, createdAt = 1): Partial<BoardContextValue> {
+	const card = { id, createdAt, updatedAt: createdAt, title: null, prompt: "Task", baseRef: "main" };
+	const column = { id: "review" as const, title: "Review", cards: [card] };
+	return { selectedTaskId: id, selectedCard: { card, column, allColumns: [column] } };
+}
+
 function createProjectNavigationContextValue(
 	overrides: Partial<ProjectNavigationContextValue> = {},
 ): ProjectNavigationContextValue {
@@ -75,9 +81,11 @@ describe("SurfaceNavigationProvider", () => {
 	function renderProvider({
 		board = {},
 		project = {},
+		onViewReady,
 	}: {
 		board?: Partial<BoardContextValue>;
 		project?: Partial<ProjectNavigationContextValue>;
+		onViewReady?: (value: SurfaceNavigationContextValue) => void;
 	} = {}): void {
 		act(() => {
 			root.render(
@@ -89,6 +97,7 @@ describe("SurfaceNavigationProvider", () => {
 									latestValue = value;
 								}}
 							/>
+							{onViewReady && <HookHarness onValue={onViewReady} />}
 						</SurfaceNavigationProvider>
 					</BoardContext.Provider>
 				</ProjectNavigationContext.Provider>,
@@ -286,6 +295,73 @@ describe("SurfaceNavigationProvider", () => {
 			filePath: "src/app.tsx",
 			lineNumber: 12,
 		});
+	});
+
+	it.each(["compare", "uncommitted"])("delivers only the last Git request (%s) to a deferred view", (last) => {
+		const source = { project: { currentProjectId: "first" }, board: selectedTask("one") };
+		renderProvider(source);
+		const file = { targetView: "git", filePath: "one.ts" } as const;
+		const compare = { targetRef: "topic" };
+		act(() => {
+			if (last === "compare") {
+				latestValue.navigateToFile(file);
+				latestValue.openGitCompare(compare);
+			} else {
+				latestValue.openGitCompare(compare);
+				latestValue.navigateToFile(file);
+			}
+		});
+
+		const onViewReady = vi.fn<(value: SurfaceNavigationContextValue) => void>();
+		renderProvider({ ...source, onViewReady });
+		expect(onViewReady.mock.calls[0]?.[0]).toMatchObject({
+			mainView: "git",
+			pendingCompareNavigation: last === "compare" ? compare : null,
+			pendingFileNavigation: last === "uncommitted" ? file : null,
+		});
+	});
+
+	it.each([
+		["another task", "first", selectedTask("two")],
+		["Home", "first", { selectedTaskId: null, selectedCard: null }],
+		["a recreated task", "first", selectedTask("one", 2)],
+		["the same task ID in another project", "second", selectedTask("one")],
+	] as const)("discards deferred file and compare requests on switching to %s", (_, projectId, board) => {
+		const source = { project: { currentProjectId: "first" }, board: selectedTask("one") };
+		renderProvider(source);
+		act(() => latestValue.navigateToFile({ targetView: "files", filePath: "one.ts" }));
+		act(() => latestValue.openGitCompare({ targetRef: "topic" }));
+		expect(latestValue.pendingFileNavigation).not.toBeNull();
+		expect(latestValue.pendingCompareNavigation).not.toBeNull();
+
+		// Mount the consumer only after selection changes. Even its first effect must see no stale request.
+		const onViewReady = vi.fn<(value: SurfaceNavigationContextValue) => void>();
+		renderProvider({ project: { currentProjectId: projectId }, board, onViewReady });
+		renderProvider({ ...source, onViewReady });
+		expect(onViewReady).toHaveBeenCalled();
+		for (const [value] of onViewReady.mock.calls) {
+			expect(value.pendingFileNavigation).toBeNull();
+			expect(value.pendingCompareNavigation).toBeNull();
+		}
+	});
+
+	it("keeps pending requests through a view round trip and board refresh in the same task", () => {
+		const project = { currentProjectId: "first" };
+		renderProvider({ project, board: selectedTask("one") });
+		const file = { targetView: "files", filePath: "one.ts", lineNumber: 12 } as const;
+		const compare = { targetRef: "topic" };
+		act(() => {
+			latestValue.navigateToFile(file);
+			latestValue.openGitCompare(compare);
+		});
+		renderProvider({ project, board: selectedTask("one") });
+		expect(latestValue.pendingCompareNavigation).toEqual(compare);
+		act(() => latestValue.clearPendingCompareNavigation());
+		act(() => latestValue.setMainView("files"));
+		expect(latestValue.pendingCompareNavigation).toBeNull();
+		expect(latestValue.pendingFileNavigation).toEqual(file);
+		act(() => latestValue.clearPendingFileNavigation());
+		expect(latestValue.pendingFileNavigation).toBeNull();
 	});
 
 	it("stores the active file search scope for global search overlays", () => {

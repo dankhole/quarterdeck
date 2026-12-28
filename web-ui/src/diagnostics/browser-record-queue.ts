@@ -15,6 +15,23 @@ interface StoredTail {
 	records: BrowserDiagnosticCandidate[];
 }
 
+function serializeStoredTail(records: readonly BrowserDiagnosticCandidate[]): string | null {
+	// Budget UTF-16 code units newest first, including the envelope and commas.
+	// Warnings persist synchronously, so never re-serialize a shrinking queue.
+	const prefix = `{"version":1,"storedAt":${Date.now()},"records":[`;
+	const suffix = "]}";
+	let remaining = STORAGE_MAX_BYTES / 2 - prefix.length - suffix.length;
+	const serialized: string[] = [];
+	const start = Math.max(0, records.length - MAX_PENDING_RECORDS);
+	for (let index = records.length - 1; index >= start; index -= 1) {
+		const record = JSON.stringify(records[index]);
+		remaining -= record.length + (serialized.length > 0 ? 1 : 0);
+		if (remaining < 0) break;
+		serialized.push(record);
+	}
+	return serialized.length > 0 ? prefix + serialized.reverse().join(",") + suffix : null;
+}
+
 function isHighPriorityCandidate(candidate: BrowserDiagnosticCandidate): boolean {
 	return candidate.level === "warn" || candidate.level === "error" || candidate.kind === "mark";
 }
@@ -92,20 +109,9 @@ export class BrowserDiagnosticRecordQueue {
 		if (this.persistTimer !== null) window.clearTimeout(this.persistTimer);
 		this.persistTimer = null;
 		try {
-			let storedRecords = this.records.slice(-MAX_PENDING_RECORDS);
-			while (storedRecords.length > 0) {
-				const serialized = JSON.stringify({
-					version: 1,
-					storedAt: Date.now(),
-					records: storedRecords,
-				} satisfies StoredTail);
-				if (serialized.length * 2 <= STORAGE_MAX_BYTES) {
-					sessionStorage.setItem(BROWSER_DIAGNOSTIC_STORAGE_KEY, serialized);
-					return;
-				}
-				storedRecords = storedRecords.slice(1);
-			}
-			sessionStorage.removeItem(BROWSER_DIAGNOSTIC_STORAGE_KEY);
+			const serialized = serializeStoredTail(this.records);
+			if (serialized === null) sessionStorage.removeItem(BROWSER_DIAGNOSTIC_STORAGE_KEY);
+			else sessionStorage.setItem(BROWSER_DIAGNOSTIC_STORAGE_KEY, serialized);
 		} catch {
 			// A blocked/full sessionStorage must not affect the application.
 		}

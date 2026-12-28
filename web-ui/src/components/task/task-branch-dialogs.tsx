@@ -1,9 +1,7 @@
-import {
-	CheckoutConfirmationDialog,
-	CreateBranchDialog,
-	DeleteBranchDialog,
-	MergeBranchDialog,
-} from "@/components/git/panels";
+import { CheckoutConfirmationDialog } from "@/components/git/panels/checkout-confirmation-dialog";
+import { CreateBranchDialog } from "@/components/git/panels/create-branch-dialog";
+import { DeleteBranchDialog } from "@/components/git/panels/delete-branch-dialog";
+import { MergeBranchDialog } from "@/components/git/panels/merge-branch-dialog";
 import type { UseBranchActionsResult } from "@/hooks/git/use-branch-actions";
 
 interface TaskBranchDialogsProps {

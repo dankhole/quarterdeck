@@ -1,10 +1,13 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import Markdown from "react-markdown";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BoardCardConversation } from "@/components/board/board-card-conversation";
 import type { RuntimeTaskSessionSummary } from "@/runtime/types";
 import { createTestTaskNativeWorkEvidence, createTestTaskSessionSummary } from "@/test-utils/task-session-factory";
 import { CARD_LIST_DISPLAY_STORAGE_KEY, setCardListDisplay } from "@/theme/card-list-display";
+
+vi.mock("react-markdown", { spy: true });
 
 const card = { id: "task", title: "Layout", prompt: "Original prompt", baseRef: "main", createdAt: 1, updatedAt: 1 };
 const ready = createTestTaskSessionSummary({
@@ -44,6 +47,35 @@ describe("board card conversation", () => {
 		if (!element) throw new Error(`Missing response preview ${index}`);
 		return element;
 	}
+
+	it("only parses changed Markdown when a board refreshes one task's progress", async () => {
+		const taskIds = Array.from({ length: 64 }, (_, index) => `task-${index}`);
+		const render = (progress: string) =>
+			act(async () =>
+				root.render(
+					taskIds.map((id) => (
+						<BoardCardConversation
+							key={id}
+							card={{ ...card, id }}
+							columnId="in_progress"
+							summary={{
+								...running,
+								taskId: id,
+								progressMessage: id === taskIds[0] ? progress : `Working on **${id}**`,
+							}}
+						/>
+					)),
+				),
+			);
+
+		await render("**Starting**");
+		expect(container.querySelectorAll(previewSelector)).toHaveLength(taskIds.length);
+		vi.mocked(Markdown).mockClear();
+		await render("**Finishing**");
+		expect(Markdown).toHaveBeenCalledOnce();
+		expect(preview().querySelector("strong")?.textContent).toBe("Finishing");
+		expect(preview(1).querySelector("strong")?.textContent).toBe(taskIds[1]);
+	});
 
 	it.each(["codex", "claude", "pi"] as const)(
 		"formats %s previews while preserving progress, final, retained, and prompt precedence",

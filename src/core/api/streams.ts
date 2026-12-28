@@ -28,7 +28,13 @@ import { runtimeTaskSessionSummarySchema } from "./task-session.js";
 export const RUNTIME_NOTIFICATION_TASK_PROMPT_PREVIEW_MAX = 200;
 
 export function toNotificationTaskPromptPreview(prompt: string): string {
-	return prompt.replace(/\s+/g, " ").trim().slice(0, RUNTIME_NOTIFICATION_TASK_PROMPT_PREVIEW_MAX);
+	// Usually only a prefix is needed. Grow it if collapsed whitespace leaves
+	// the excerpt short; trimming each prefix avoids guessing at trailing space.
+	const limit = RUNTIME_NOTIFICATION_TASK_PROMPT_PREVIEW_MAX;
+	for (let end = limit * 2; ; end *= 2) {
+		const preview = prompt.slice(0, end).replace(/\s+/g, " ").trim();
+		if (preview.length >= limit || end >= prompt.length) return preview.slice(0, limit);
+	}
 }
 
 /**

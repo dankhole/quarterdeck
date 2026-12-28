@@ -4,6 +4,8 @@ import type { MainViewId } from "@/resize/use-card-detail-layout";
 import type { CodeNavigationLocation } from "@/runtime/types";
 
 interface UseGitNavigationInput {
+	/** Project and task creation identity, independent of the currently visible view. */
+	scopeKey: string;
 	isGitHistoryOpen: boolean;
 	setMainView: (view: MainViewId, callbacks?: { setSelectedTaskId?: (id: string | null) => void }) => void;
 	setSelectedTaskId: (id: string | null) => void;
@@ -31,17 +33,35 @@ interface UseGitNavigationResult {
 	navigateToGitView: () => void;
 }
 
+function usePendingNavigation<T>(scopeKey: string) {
+	const [request, setRequest] = useState<{ scopeKey: string; value: T } | null>(null);
+	const enqueue = useCallback((value: T) => setRequest({ scopeKey, value }), [scopeKey]);
+	const clear = useCallback((matches?: (value: T) => boolean) => {
+		// Include requests queued earlier in the same render batch.
+		setRequest((pending) => (pending && (!matches || matches(pending.value)) ? null : pending));
+	}, []);
+
+	// A deferred view can mount on the first render of another task. Discard stale requests
+	// before its effects run, and don't replay them if the user later returns to the source.
+	const current = request?.scopeKey === scopeKey ? request : null;
+	if (current !== request) setRequest(null);
+	return [current?.value ?? null, enqueue, clear] as const;
+}
+
 /**
  * Manages git view navigation: compare navigation, file navigation, and the
  * auto-switch effect that opens the git main view when git history is toggled on.
  */
 export function useGitNavigation({
+	scopeKey,
 	isGitHistoryOpen,
 	setMainView,
 	setSelectedTaskId,
 }: UseGitNavigationInput): UseGitNavigationResult {
-	const [pendingCompareNavigation, setPendingCompareNavigation] = useState<GitViewCompareNavigation | null>(null);
-	const [pendingFileNavigation, setPendingFileNavigation] = useState<FileNavigation | null>(null);
+	const [pendingCompareNavigation, enqueueCompare, clearPendingCompareNavigation] =
+		usePendingNavigation<GitViewCompareNavigation>(scopeKey);
+	const [pendingFileNavigation, enqueueFile, clearPendingFileNavigation] =
+		usePendingNavigation<FileNavigation>(scopeKey);
 
 	const navigateToGitView = useCallback(() => {
 		setMainView("git", { setSelectedTaskId });
@@ -50,22 +70,22 @@ export function useGitNavigation({
 	/** Navigate to the git view's Compare tab with pre-set branch parameters. */
 	const openGitCompare = useCallback(
 		(navigation: GitViewCompareNavigation) => {
-			setPendingCompareNavigation(navigation);
+			clearPendingFileNavigation((file) => file.targetView === "git");
+			enqueueCompare(navigation);
 			setMainView("git", { setSelectedTaskId });
 		},
-		[setMainView, setSelectedTaskId],
+		[clearPendingFileNavigation, enqueueCompare, setMainView, setSelectedTaskId],
 	);
-	const clearPendingCompareNavigation = useCallback(() => setPendingCompareNavigation(null), []);
 
 	/** Select a file in the Git diff viewer or file browser, switching views unless it is already in place. */
 	const navigateToFile = useCallback(
 		(nav: FileNavigation) => {
-			setPendingFileNavigation(nav);
+			if (nav.targetView === "git") clearPendingCompareNavigation();
+			enqueueFile(nav);
 			if (nav.targetView !== "files" || !nav.openInPlace) setMainView(nav.targetView, { setSelectedTaskId });
 		},
-		[setMainView, setSelectedTaskId],
+		[clearPendingCompareNavigation, enqueueFile, setMainView, setSelectedTaskId],
 	);
-	const clearPendingFileNavigation = useCallback(() => setPendingFileNavigation(null), []);
 
 	// Auto-switch to git main view when git history is toggled on from the branch status control.
 	useEffect(() => {

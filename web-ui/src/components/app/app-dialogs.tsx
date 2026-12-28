@@ -1,17 +1,16 @@
-import { type ReactElement, useRef, useState } from "react";
+import { type ComponentProps, type ReactElement, useRef, useState } from "react";
+import { deferSurface } from "@/components/app/deferred-surface";
 import { ProjectDialogs } from "@/components/app/project-dialogs";
 import { DiagnosticsPanel, DiagnosticsShelf } from "@/components/diagnostics";
-import { GitActionErrorDialog } from "@/components/git";
-import {
-	CheckoutConfirmationDialog,
-	CreateBranchDialog,
-	DeleteBranchDialog,
-	MergeBranchDialog,
-	RebaseBranchDialog,
-	RenameBranchDialog,
-	ResetToRefDialog,
-} from "@/components/git/panels";
-import { PromptShortcutEditorDialog, RuntimeSettingsDialog } from "@/components/settings";
+import { GitActionErrorDialog } from "@/components/git/git-action-error-dialog";
+import { CheckoutConfirmationDialog } from "@/components/git/panels/checkout-confirmation-dialog";
+import { CreateBranchDialog } from "@/components/git/panels/create-branch-dialog";
+import { DeleteBranchDialog } from "@/components/git/panels/delete-branch-dialog";
+import { MergeBranchDialog } from "@/components/git/panels/merge-branch-dialog";
+import { RebaseBranchDialog } from "@/components/git/panels/rebase-branch-dialog";
+import { RenameBranchDialog } from "@/components/git/panels/rename-branch-dialog";
+import { ResetToRefDialog } from "@/components/git/panels/reset-to-ref-dialog";
+import { SettingsDialogFrame } from "@/components/settings/settings-dialog-frame";
 import { ClearTrashDialog, HardDeleteTaskDialog, TaskCreateDialog, TaskTrashWarningDialog } from "@/components/task";
 import { Dialog, DialogHeader } from "@/components/ui/dialog";
 import { type OpenCreatedTask, useTaskCreationDestination } from "@/hooks/board/use-task-creation-destination";
@@ -22,6 +21,70 @@ import { useProjectNavigationContext, useProjectSyncContext } from "@/providers/
 import { useProjectRuntimeContext } from "@/providers/project-runtime-provider";
 import { useTaskEditorContext } from "@/providers/task-editor-provider";
 import type { PromptShortcut } from "@/runtime/types";
+
+const SettingsDialogSession = deferSurface("Settings", () =>
+	import("@/components/settings/runtime-settings-dialog").then((m) => m.SettingsDialogSession),
+);
+const PromptShortcutEditorSession = deferSurface("Prompt Shortcuts", () =>
+	import("@/components/settings/prompt-shortcut-editor-dialog").then((m) => m.PromptShortcutEditorSession),
+);
+
+// Pin the destination before loading. Keep live project/config props for same-project refreshes.
+function SettingsOpening(
+	props: Omit<ComponentProps<typeof SettingsDialogSession>, "opening" | "onSavingChange">,
+): ReactElement {
+	const [opening, setOpening] = useState(() => ({
+		projectId: props.projectId,
+		initialConfig: props.initialConfig ?? null,
+		initialSection: props.initialSection,
+		initialWorkProfileId: props.initialWorkProfileId,
+	}));
+	// Hydration can finish before the lazy session mounts and navigation can then change scope.
+	if (props.projectId === opening.projectId && props.initialConfig && props.initialConfig !== opening.initialConfig) {
+		setOpening({ ...opening, initialConfig: props.initialConfig });
+	}
+	return (
+		<SettingsDialogFrame title="Settings" onOpenChange={props.onOpenChange}>
+			{(onSavingChange) => (
+				<SettingsDialogSession
+					{...props}
+					opening={opening}
+					initialSection={opening.initialSection}
+					initialWorkProfileId={opening.initialWorkProfileId}
+					onSavingChange={onSavingChange}
+				/>
+			)}
+		</SettingsDialogFrame>
+	);
+}
+
+function PromptShortcutOpening({
+	onSave,
+	onOpenChange,
+}: Pick<ComponentProps<typeof PromptShortcutEditorSession>, "onSave" | "onOpenChange">) {
+	const { runtimeProjectConfig: config } = useProjectRuntimeContext();
+	// Global settings can briefly disappear during project switches. Never mount an empty
+	// editor or unmount a draft; the session snapshots the latest values when it loads.
+	const [lastConfig, setLastConfig] = useState(config);
+	if (config && config !== lastConfig) setLastConfig(config);
+	return (
+		<SettingsDialogFrame title="Prompt Shortcuts" onOpenChange={onOpenChange}>
+			{(onSavingChange) =>
+				lastConfig ? (
+					<PromptShortcutEditorSession
+						onSavingChange={onSavingChange}
+						onOpenChange={onOpenChange}
+						shortcuts={lastConfig.promptShortcuts ?? []}
+						hiddenDefaultPromptShortcuts={lastConfig.hiddenDefaultPromptShortcuts ?? []}
+						onSave={onSave}
+					/>
+				) : (
+					<p role="status">Loading prompt shortcuts…</p>
+				)
+			}
+		</SettingsDialogFrame>
+	);
+}
 
 interface AppDialogsProps {
 	onOpenCreatedTask: OpenCreatedTask;
@@ -76,29 +139,30 @@ export function AppDialogs({ savePromptShortcuts, onOpenCreatedTask }: AppDialog
 	return (
 		<>
 			<DiagnosticsShelf hidePanel={settingsDiagnosticsOpen} />
-			<RuntimeSettingsDialog
-				open={dialog.isSettingsOpen}
-				projectId={projectRuntime.settingsProjectId}
-				projects={projects}
-				initialConfig={projectRuntime.settingsRuntimeProjectConfig}
-				initialSection={dialog.settingsInitialSection}
-				initialWorkProfileId={dialog.settingsInitialWorkProfileId}
-				onOpenChange={(nextOpen) => {
-					if (!nextOpen) {
-						closeSettingsDiagnostics();
-						dialog.closeSettings();
-					}
-				}}
-				onOpenDiagnostics={(opener) => {
-					diagnosticsOpener.current = opener;
-					setSettingsDiagnostics({ wasPanelOpen: dialog.diagnostics.isPanelOpen });
-					if (!dialog.diagnostics.isPanelOpen) dialog.diagnostics.openPanel();
-				}}
-				onSaved={() => {
-					projectRuntime.refreshRuntimeProjectConfig();
-					projectRuntime.refreshSettingsRuntimeProjectConfig();
-				}}
-			/>
+			{dialog.isSettingsOpen && (
+				<SettingsOpening
+					projectId={projectRuntime.settingsProjectId}
+					projects={projects}
+					initialConfig={projectRuntime.settingsRuntimeProjectConfig}
+					initialSection={dialog.settingsInitialSection}
+					initialWorkProfileId={dialog.settingsInitialWorkProfileId}
+					onOpenChange={(nextOpen) => {
+						if (!nextOpen) {
+							closeSettingsDiagnostics();
+							dialog.closeSettings();
+						}
+					}}
+					onOpenDiagnostics={(opener) => {
+						diagnosticsOpener.current = opener;
+						setSettingsDiagnostics({ wasPanelOpen: dialog.diagnostics.isPanelOpen });
+						if (!dialog.diagnostics.isPanelOpen) dialog.diagnostics.openPanel();
+					}}
+					onSaved={() => {
+						projectRuntime.refreshRuntimeProjectConfig();
+						projectRuntime.refreshSettingsRuntimeProjectConfig();
+					}}
+				/>
+			)}
 			<Dialog
 				open={settingsDiagnosticsOpen}
 				onOpenChange={(open) => !open && closeSettingsDiagnostics()}
@@ -112,13 +176,9 @@ export function AppDialogs({ savePromptShortcuts, onOpenCreatedTask }: AppDialog
 				<DialogHeader title="Diagnostics" />
 				<DiagnosticsPanel diagnostics={dialog.diagnostics} sidebar={null} embedded />
 			</Dialog>
-			<PromptShortcutEditorDialog
-				open={dialog.promptShortcutEditorOpen}
-				onOpenChange={dialog.setPromptShortcutEditorOpen}
-				shortcuts={projectRuntime.runtimeProjectConfig?.promptShortcuts ?? []}
-				hiddenDefaultPromptShortcuts={projectRuntime.runtimeProjectConfig?.hiddenDefaultPromptShortcuts ?? []}
-				onSave={savePromptShortcuts}
-			/>
+			{dialog.promptShortcutEditorOpen && (
+				<PromptShortcutOpening onOpenChange={dialog.setPromptShortcutEditorOpen} onSave={savePromptShortcuts} />
+			)}
 			{!isProjectUnavailable && (
 				<>
 					<TaskCreateDialog

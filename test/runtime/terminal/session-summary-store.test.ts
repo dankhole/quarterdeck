@@ -15,6 +15,34 @@ import {
 } from "../../utilities/task-session-factory";
 
 describe("InMemorySessionSummaryStore interaction persistence", () => {
+	it("returns only detached, current output inspection fields", () => {
+		const store = new InMemorySessionSummaryStore();
+		expect(store.getOutputInspectionSummary("task-1")).toBeNull();
+		store.ensureEntry("task-1");
+		const interaction = createTestTaskOutstandingInteraction({ provider: "codex", kind: "permission" });
+		store.update("task-1", {
+			agentId: "codex",
+			sessionInstanceId: "process-1",
+			pid: 123,
+			state: "awaiting_review",
+			reviewReason: "hook",
+			outstandingInteraction: interaction,
+		});
+		const inspection = store.getOutputInspectionSummary("task-1");
+		expect(inspection).toEqual({
+			agentId: "codex",
+			sessionInstanceId: "process-1",
+			state: "awaiting_review",
+			reviewReason: "hook",
+			outstandingInteraction: interaction,
+		});
+		if (!inspection?.outstandingInteraction) throw new Error("Missing interaction");
+		inspection.outstandingInteraction.status = "response_submitted";
+		expect(store.getSummary("task-1")?.outstandingInteraction?.status).toBe("waiting");
+		store.removeEntry("task-1");
+		expect(store.getOutputInspectionSummary("task-1")).toBeNull();
+	});
+
 	it("projects only current-launch Pi worker counts without changing foreground lifecycle", () => {
 		const store = new InMemorySessionSummaryStore();
 		store.ensureEntry("task-1");

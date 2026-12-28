@@ -1,4 +1,3 @@
-import { SearchQuery } from "@codemirror/search";
 import { FileText } from "lucide-react";
 import type React from "react";
 import { Fragment, useEffect, useId, useMemo, useRef } from "react";
@@ -80,16 +79,6 @@ function TextSearchOverlayContent({
 	const selectedRowRef = useRef<HTMLButtonElement>(null);
 	const selected = search.flatMatches[search.selectedIndex];
 	const firstRange = selected && textMatchRanges(selected, search.query, search.isRegex, search.caseSensitive)[0];
-	const previewSearch = useMemo(
-		() =>
-			new SearchQuery({
-				search: search.query,
-				caseSensitive: search.caseSensitive,
-				regexp: search.isRegex,
-				literal: true,
-			}),
-		[search.query, search.isRegex, search.caseSensitive],
-	);
 	const [resultsRef, { width }] = useMeasure<HTMLDivElement>();
 	// Subtract the result padding, line number and gap. Monospace text averages ~7.5px per character.
 	const snippetColumns = width > 0 ? Math.max(12, Math.floor((width - 56) / 7.5)) : 40;
@@ -201,7 +190,7 @@ function TextSearchOverlayContent({
 					path={selected?.path ?? null}
 					defer={search.isHoverSelection}
 					line={selected?.line}
-					previewSearch={previewSearch}
+					previewSearch={{ search: search.query, caseSensitive: search.caseSensitive, regexp: search.isRegex }}
 					match={selected && firstRange ? { lineText: selected.content, range: firstRange } : undefined}
 				/>
 			</div>

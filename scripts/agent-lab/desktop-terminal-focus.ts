@@ -22,6 +22,8 @@ export async function exerciseWindowsTerminalFocus(page: Page, driver: DesktopLa
 	// Return from another main view; do not focus the terminal through its locator.
 	await page.getByRole("button", { name: "Files", exact: true }).click();
 	await input.waitFor({ state: "hidden" });
+	// Hiding the terminal alone could mean only the deferred loading notice mounted.
+	await page.getByLabel("Filter loaded files", { exact: true }).waitFor({ state: "visible" });
 	await page.getByRole("button", { name: "Terminal", exact: true }).click();
 	const inputElement = await input.elementHandle();
 	const waitForChatFocus = () =>

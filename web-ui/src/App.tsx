@@ -10,16 +10,16 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { AllTasksPanel } from "@/components/all-tasks/all-tasks-panel";
 import { AppDialogs, ConnectedTopBar, HomeView, ProjectNavigationPanel } from "@/components/app";
 import { AppRuntimeBoundary } from "@/components/app/app-runtime-boundary";
+import { deferSurface } from "@/components/app/deferred-surface";
 import { SidebarProjectSwitcher } from "@/components/app/sidebar-project-switcher";
-import { GitHistoryView } from "@/components/git";
+import { GitHistoryView } from "@/components/git/deferred-repository-views";
 import { FileEditorDraftsDialog } from "@/components/git/file-editor-drafts-dialog";
-import { CommitPanel } from "@/components/git/panels";
+import { CommitPanel } from "@/components/git/panels/commit-panel";
 import { FileFinderOverlay } from "@/components/search/file-finder-overlay";
 import { TextSearchOverlay } from "@/components/search/text-search-overlay";
 import { CardDetailView, TaskInlineEditCard } from "@/components/task";
 import { DetailToolbar } from "@/components/terminal";
 import { Spinner } from "@/components/ui/spinner";
-import { WorkView } from "@/components/work/work-view";
 import { createInitialBoardData } from "@/data/board-data";
 import { updateBrowserSnapshotContext } from "@/diagnostics";
 import { useAppActionModels, useAppSideEffects, useHomeSidePanelResize, useNavbarState } from "@/hooks/app";
@@ -27,7 +27,7 @@ import { isTaskDestinationLoading } from "@/hooks/app/task-navigation";
 import { createTaskNavigationStore, type TaskNavigationStore } from "@/hooks/app/task-navigation-store";
 import { useAppTaskNavigation } from "@/hooks/app/use-app-task-navigation";
 import { usePromptShortcuts } from "@/hooks/board";
-import { useFileEditorDirtyUnloadGuard } from "@/hooks/git";
+import { useFileEditorDirtyUnloadGuard } from "@/hooks/git/use-file-editor-dirty-unload-guard";
 import { useProjectUiState } from "@/hooks/project";
 import type { ProjectBoardSessionsState } from "@/hooks/project/project-sync";
 import { searchWorkspaceLabel } from "@/hooks/search/search-scope";
@@ -62,6 +62,8 @@ import {
 	useTaskRepositoryInfoValue,
 	useTaskWorktreeSnapshotValue,
 } from "@/stores/project-metadata-store";
+
+const WorkView = deferSurface("Work", () => import("@/components/work/work-view").then((m) => m.WorkView));
 
 /**
  * Bridge component that connects `useCardDetailLayout`'s reset callback to the

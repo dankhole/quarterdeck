@@ -1,13 +1,12 @@
 import { ExternalLink, History, Info, PanelLeft, PanelLeftClose, PanelLeftOpen, RefreshCw, X } from "lucide-react";
 import { type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { deferSurface } from "@/components/app/deferred-surface";
 import { showAppToast } from "@/components/app-toaster";
 import { openCompareWindow } from "@/components/compare-window/open-compare-window";
 
 import { CompareBar } from "@/components/git/git-view-compare-bar";
 import { GitViewEmptyPanel, GitViewLoadingPanel } from "@/components/git/git-view-empty";
-import { ConflictResolutionPanel } from "@/components/git/panels/conflict-resolution-panel";
 import { DiffLayoutSelector } from "@/components/git/panels/diff-layout-selector";
-import { DiffViewerPanel } from "@/components/git/panels/diff-viewer-panel";
 import { FileTreePanel } from "@/components/git/panels/file-tree-panel";
 import {
 	REPOSITORY_ICON_BUTTON_CLASS,
@@ -25,6 +24,13 @@ import { type UseGitViewOptions, useGitView } from "@/hooks/git/use-git-view";
 import { useInitialDiffLayout } from "@/hooks/git/use-initial-diff-layout";
 import { ResizeHandle } from "@/resize/resize-handle";
 import { useClassicStyle } from "@/theme/classic-style";
+
+const ConflictResolutionPanel = deferSurface("conflict resolution", () =>
+	import("@/components/git/panels/conflict-resolution-panel").then((m) => m.ConflictResolutionPanel),
+);
+const DiffViewerPanel = deferSurface("Git diff", () =>
+	import("@/components/git/panels/diff-viewer-panel").then((m) => m.DiffViewerPanel),
+);
 
 const GIT_TABS = [
 	{ id: "uncommitted", label: "Uncommitted" },
@@ -506,7 +512,9 @@ export function GitView({
 					<GitViewEmptyPanel title="Select a branch to compare against." />
 				) : isChangesPending && !hasDrafts ? (
 					<GitViewLoadingPanel />
-				) : compareError && !activeFiles?.length && !hasDrafts ? null : hasNoChanges && !hasDrafts ? (
+				) : compareError && !activeFiles?.length && !hasDrafts ? null : !showFiles && !hasDrafts ? (
+					<GitViewEmptyPanel title="Git review unavailable." />
+				) : hasNoChanges && !hasDrafts ? (
 					<GitViewEmptyPanel title={emptyTitle} />
 				) : (
 					<>

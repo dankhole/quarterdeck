@@ -3,9 +3,10 @@ import ReactDOM from "react-dom/client";
 import { Toaster } from "sonner";
 
 import App from "@/App";
-import { AppErrorBoundary } from "@/components/app";
+import { AppErrorBoundary } from "@/components/app/app-error-boundary";
+import { deferSurface } from "@/components/app/deferred-surface";
 import { resolveBrowserSurface } from "@/components/compare-window/compare-window-bootstrap";
-import { CompareWindowError, CompareWindowRoot } from "@/components/compare-window/compare-window-root";
+import { CompareWindowError } from "@/components/compare-window/compare-window-error";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { initializeBrowserDiagnostics, recordBrowserLog } from "@/diagnostics";
 import { getRuntimeEnvironment } from "@/runtime/runtime-environment";
@@ -27,6 +28,16 @@ const root = document.getElementById("root");
 if (!root) {
 	throw new Error("Root element was not found.");
 }
+
+// Desktop packaging verifies the HTML entry itself, even when the runtime transport
+// carrying this same ID is bundled into a shared chunk.
+root.dataset.buildId = __QUARTERDECK_BUILD_ID__;
+
+const CompareWindowRoot = deferSurface(
+	"Compare",
+	() => import("@/components/compare-window/compare-window-root").then((m) => m.CompareWindowRoot),
+	{ recovery: "If this continues, close this window and reopen the comparison from Git." },
+);
 
 const surface = resolveBrowserSurface(new URL(window.location.href));
 if (surface.kind === "app") {

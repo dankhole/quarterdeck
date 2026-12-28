@@ -177,6 +177,36 @@ describe("language navigation process and filesystem ownership", () => {
 		}
 	});
 
+	it("validates each readable path once per navigation result, preserving order and the candidate limit", async () => {
+		await writeFile(join(root, "other.ts"), "target");
+		const open = vi.spyOn(workdirFiles, "openWorkdirFile");
+		const candidates = Array.from({ length: 501 }, (_, line) => ({
+			path: line % 2 === 0 ? "source.ts" : "other.ts",
+			range: { start: { line, character: 0 }, end: { line, character: 1 } },
+		}));
+		const results = candidates.map(({ path, range }) => ({ uri: pathToFileURL(join(root, path)).href, range }));
+		expect(await mapNavigationLocations(root, results)).toEqual({
+			locations: candidates.slice(0, 500),
+			truncated: true,
+		});
+		expect(open).toHaveBeenCalledTimes(2);
+
+		await rm(join(root, "other.ts"));
+		expect(await mapNavigationLocations(root, results.slice(0, 2))).toEqual({
+			locations: [candidates[0]],
+			truncated: false,
+		});
+	});
+
+	it("retries failed navigation checks before accepting a later location for the same path", async () => {
+		const result = { uri: pathToFileURL(join(root, "source.ts")).href, range };
+		vi.spyOn(workdirFiles, "openWorkdirFile").mockRejectedValueOnce(new Error("Temporary failure"));
+		expect(await mapNavigationLocations(root, [result, result])).toEqual({
+			locations: [{ path: "source.ts", range }],
+			truncated: false,
+		});
+	});
+
 	it("finds the nearest root marker inside the live scope and filters escaped results", async () => {
 		const nested = join(root, "package", "src");
 		await mkdir(nested, { recursive: true });
@@ -184,13 +214,19 @@ describe("language navigation process and filesystem ownership", () => {
 		await writeFile(join(directory, "package.json"), "{}");
 		expect(await resolveLanguageRoot(root, join(nested, "x.ts"), ["package.json"])).toBe(join(root, "package"));
 		expect(await resolveLanguageRoot(root, join(root, "source.ts"), ["package.json"])).toBe(root);
-		const outside = join(directory, "outside.ts");
+		const outsideDir = join(directory, "outside");
+		await mkdir(outsideDir);
+		const outside = join(outsideDir, "outside.ts");
 		await writeFile(outside, "private");
-		await symlink(outside, join(root, "escape.ts"));
+		const escapeLink = join(root, "escape");
+		// Directory junctions exercise canonical containment without Windows symlink privileges.
+		if (process.platform === "win32") await symlink(outsideDir, escapeLink, "junction");
+		else await symlink(outside, escapeLink);
+		const escapedFile = process.platform === "win32" ? join(escapeLink, "outside.ts") : escapeLink;
 		const goodUri = pathToFileURL(join(root, "source.ts")).href;
 		const mapped = await mapNavigationLocations(root, [
 			{ uri: pathToFileURL(outside).href, range },
-			{ uri: pathToFileURL(join(root, "escape.ts")).href, range },
+			{ uri: pathToFileURL(escapedFile).href, range },
 			{ uri: "https://example.com/outside", range },
 			{ targetUri: goodUri, targetRange: range, targetSelectionRange: range },
 			{ uri: goodUri, range },

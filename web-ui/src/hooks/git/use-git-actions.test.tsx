@@ -23,7 +23,7 @@ vi.mock("@/runtime/trpc-client", () => ({
 	}),
 }));
 vi.mock("@/components/app-toaster", () => ({ showAppToast }));
-vi.mock("@/components/git/history", () => ({
+vi.mock("@/components/git/history/use-git-history-data", () => ({
 	useGitHistoryData: () => ({ refresh: refreshGitHistory }),
 }));
 

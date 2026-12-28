@@ -20,7 +20,11 @@ import type { ProjectBoardCommandService } from "../state";
 import type { TerminalSessionManager } from "../terminal";
 import type { LiveSettingsControl, LiveSettingsValue } from "../terminal/live-settings.js";
 import type { RuntimeTrpcProjectScope } from "../trpc/app-router-context";
-import { MOBILE_ACTIVITY_MAX_PROJECTS, projectMobileActivity } from "./mobile-activity-projection.js";
+import {
+	MOBILE_ACTIVITY_MAX_PROJECTS,
+	MOBILE_ACTIVITY_MAX_SCANNED_CARDS,
+	projectMobileActivity,
+} from "./mobile-activity-projection.js";
 import { conversationGeneration, projectMobileConversation } from "./mobile-conversation-projection.js";
 import {
 	type MobileLaunchCatalog,
@@ -504,6 +508,7 @@ export class MobileRuntimeDomain {
 		const projects = await this.deps.listProjects();
 		this.assertGrant(grant);
 		let partial = projects.length > MOBILE_ACTIVITY_MAX_PROJECTS;
+		let remainingCards = MOBILE_ACTIVITY_MAX_SCANNED_CARDS;
 		const states: Array<{
 			projectId: string;
 			projectToken: string;
@@ -531,6 +536,11 @@ export class MobileRuntimeDomain {
 					projectName: (project.displayName || basename(project.repoPath) || "Project").slice(0, 120),
 					state,
 				});
+				for (const column of state.board.columns) {
+					if (column.id !== "trash") remainingCards -= column.cards.length;
+				}
+				// Only proven overflow makes later reads irrelevant. The projection marks the omission partial.
+				if (remainingCards < 0) break;
 			} catch {
 				this.assertGrant(grant);
 				partial = true;

@@ -179,6 +179,7 @@ function Harness({
 
 function FindFileHarness({ browseRef, setMainView }: { browseRef?: string; setMainView: () => void }) {
 	const { pendingFileNavigation, clearPendingFileNavigation, navigateToFile } = useGitNavigation({
+		scopeKey: "finder-task",
 		isGitHistoryOpen: false,
 		setMainView,
 		setSelectedTaskId: () => {},

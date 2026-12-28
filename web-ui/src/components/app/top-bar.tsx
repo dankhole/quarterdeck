@@ -1,5 +1,6 @@
 import * as Popover from "@radix-ui/react-popover";
 import { Activity, ClipboardCopy, Command, Copy, Settings, Terminal, Wrench } from "lucide-react";
+import { useRef } from "react";
 import { DesktopUpdateControl } from "@/components/app/desktop-update-control";
 import type { TaskUsageControlProps } from "@/components/app/task-usage-control";
 import { topBarIconClass, topBarMoreActionClass } from "@/components/app/top-bar-control-styles";
@@ -123,6 +124,7 @@ export function TopBar({
 	const terminalActionLabel = isTerminalOpen ? "Hide shell" : "Open terminal";
 	const scopeType = rawScopeType ?? "home";
 
+	const moreTrigger = useRef<HTMLButtonElement>(null);
 	const [topBarRef, { width }] = useMeasure<HTMLElement>();
 	// Start in the smallest layout until the first measurement arrives.
 	const { showDiagnosticsButton, showUsageButton } = useCardListDisplay();
@@ -177,6 +179,7 @@ export function TopBar({
 				isPromptShortcutRunning={isPromptShortcutRunning}
 				onRunPromptShortcut={onRunPromptShortcut}
 				onManagePromptShortcuts={onManagePromptShortcuts}
+				overflowTrigger={compact ? moreTrigger : undefined}
 			/>
 		) : null;
 	const copyConversationAction = onCopyConversation ? (
@@ -253,7 +256,10 @@ export function TopBar({
 			variant="ghost"
 			size="sm"
 			icon={<Settings size={16} />}
-			onClick={() => onOpenSettings?.()}
+			onClick={() => {
+				if (minimal) moreTrigger.current?.focus({ preventScroll: true });
+				onOpenSettings?.();
+			}}
 			aria-label="Settings"
 			title="Settings"
 			data-testid="open-settings-button"
@@ -328,7 +334,7 @@ export function TopBar({
 					usageAction ||
 					diagnosticsAction ||
 					(compact && (promptShortcutAction || copyConversationAction || (debugInMenu && debugAction))) ? (
-						<TopBarMoreActions usage={usageAction}>
+						<TopBarMoreActions usage={usageAction} triggerRef={moreTrigger}>
 							{minimal && !hideProjectDependentActions ? (
 								<>
 									{projectHint ? <p className="basis-full text-xs text-readable-gray">{projectHint}</p> : null}

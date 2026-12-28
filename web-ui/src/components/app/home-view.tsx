@@ -2,15 +2,17 @@ import { CONFIG_DEFAULTS } from "@runtime-config-defaults";
 import type { WorkTaskLinksResponse } from "@runtime-contract";
 import { FolderOpen, FolderSearch, RefreshCw } from "lucide-react";
 import { type ReactElement, type ReactNode, useEffect } from "react";
-import { GitChangeCount } from "@/components/app/git-branch-status-control";
-import { GitBranchStatusControl } from "@/components/app/top-bar";
-import { QuarterdeckBoard } from "@/components/board";
-import { ConflictBanner, FilesView, GitHistoryView, GitView } from "@/components/git";
-import { BranchPillTrigger, BranchSelectorPopover, ScopeBar } from "@/components/git/panels";
-import { ShellTerminalPanel } from "@/components/terminal";
+import { GitBranchStatusControl, GitChangeCount } from "@/components/app/git-branch-status-control";
+import { QuarterdeckBoard } from "@/components/board/quarterdeck-board";
+import { ConflictBanner } from "@/components/git/conflict-banner";
+import { FilesView, GitHistoryView, GitView } from "@/components/git/deferred-repository-views";
+import { BranchPillTrigger, BranchSelectorPopover } from "@/components/git/panels/branch-selector-popover";
+import { ScopeBar } from "@/components/git/panels/scope-bar";
+import { ShellTerminalPanel } from "@/components/terminal/shell-terminal-panel";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { WorkTaskLinksContext } from "@/components/work/work-task-indicator";
+import { useGitViewPreload } from "@/hooks/git/use-git-view-preload";
 import type { OpenFileFinderFromTree } from "@/hooks/search/use-search-overlay";
 import { useBoardContext } from "@/providers/board-provider";
 import { useGitContext } from "@/providers/git-provider";
@@ -57,7 +59,8 @@ export function HomeView({
 	const isProjectUnavailable = projectNavigation.currentProjectAvailability?.status === "unavailable";
 	const isCheckingAvailability = projectManagement.pendingProjectId === projectNavigation.currentProjectId;
 	const areRecoveryActionsDisabled = isCheckingAvailability || projectNavigation.isRuntimeDisconnected;
-	const { boardProjectId, projectPath, projectGit } = useProjectSyncContext();
+	const { boardProjectId, authoritativeBoardProjectId, isDocumentVisible, projectPath, projectGit } =
+		useProjectSyncContext();
 	const hasRetainedBoard = boardProjectId === projectNavigation.currentProjectId;
 	const projectRuntime = useProjectRuntimeContext();
 	const { board, sessions, upsertSession, selectedTaskId } = useBoardContext();
@@ -76,6 +79,20 @@ export function HomeView({
 
 	const isWorkView = !!workSurface && navigation.mainView === "work";
 	const isActivityBoard = navigation.mainView === "board" && navigation.sidebar === "all_tasks";
+	// Both Board presentations can be usable. A retained preview alone is not live hydration.
+	const readyForGit =
+		navigation.mainView === "board" &&
+		!navigation.isTaskDestinationPending &&
+		selectedTaskId === null &&
+		!shouldShowProjectLoadingState &&
+		!projectNavigation.isProjectSwitching &&
+		!projectNavigation.isRuntimeDisconnected &&
+		!isProjectUnavailable &&
+		isDocumentVisible &&
+		authoritativeBoardProjectId === projectNavigation.currentProjectId &&
+		projectGit &&
+		!projectGit.folderOnly;
+	useGitViewPreload(readyForGit ? projectNavigation.currentProjectId : null);
 
 	return (
 		<div className="flex flex-col flex-1 min-w-0 overflow-hidden">

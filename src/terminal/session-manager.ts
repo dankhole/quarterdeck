@@ -978,7 +978,7 @@ export class TerminalSessionManager implements TerminalSessionService {
 
 	private handleTaskSessionOutput(entry: ProcessEntry, taskId: string, chunk: Buffer): void {
 		processTaskSessionOutput(entry, taskId, chunk, {
-			getSummary: (id) => this.store.getSummary(id),
+			getSummary: (id) => this.store.getOutputInspectionSummary(id),
 			updateStore: (id, patch) => this.store.update(id, patch),
 			applyTransitionEvent: (e, ev) => this.transitions.applyTransitionEvent(e, ev),
 		});

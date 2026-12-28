@@ -94,9 +94,8 @@ const persistedProjectStateSaveRequestSchema = z.object({
 	expectedRevision: z.number().int().nonnegative().optional(),
 });
 
-const persistedProjectSessionsSaveRequestSchema = z.object({
-	sessions: z.record(z.string(), runtimeTaskSessionSummarySchema),
-});
+const persistedProjectSessionsSaveRequestSchema = persistedProjectStateSaveRequestSchema.pick({ sessions: true });
+const mutationBoardSchema = persistedProjectStateSaveRequestSchema.pick({ board: true });
 
 interface PersistedProjectStateSaveRequest {
 	board: RuntimeBoardData;
@@ -567,6 +566,16 @@ async function replayBoardCommandUnderLock(
 	};
 }
 
+function prepareBoardMutationForCommit(
+	board: RuntimeBoardData,
+	parsedSessions: Record<string, RuntimeTaskSessionSummary>,
+) {
+	// Only the board was mutated. Pruning selects from the validated session snapshot;
+	// the transaction writer still validates the complete journal before committing it.
+	const sessions = pruneOrphanSessionsForPersist(parsedSessions, board);
+	return { ...parseProjectStateSavePayload({ board }, mutationBoardSchema), sessions };
+}
+
 async function applyProjectBoardMutationFromContext(
 	context: RuntimeProjectContext,
 	input: ApplyProjectBoardMutationInput,
@@ -635,13 +644,7 @@ async function applyProjectBoardMutationFromContext(
 
 		// A first-seen no-op command still journals its receipt and consumes one revision.
 		const nextBoard = mutation.changed ? mutation.board : currentBoard;
-		const parsedMutation = parseProjectStateSavePayload(
-			{
-				board: nextBoard,
-				sessions: pruneOrphanSessionsForPersist(parsedSessions, nextBoard),
-			},
-			persistedProjectStateSaveRequestSchema,
-		);
+		const parsedMutation = prepareBoardMutationForCommit(nextBoard, parsedSessions);
 		const persistedBoard = await externalizeBoardForCommitUnderLock(
 			context.projectId,
 			currentBoard,

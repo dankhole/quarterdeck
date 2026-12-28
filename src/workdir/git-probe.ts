@@ -133,18 +133,18 @@ export async function probeGitWorkdirState(
 	options: RunGitOptions = GIT_INSPECTION_OPTIONS,
 ): Promise<GitWorkdirProbe> {
 	const repoRoot = await resolveRepoRoot(cwd, options);
-	const [statusResult, headCommitResult] = await Promise.all([
-		runGit(repoRoot, ["--no-optional-locks", "status", "--porcelain=v2", "--branch", "--untracked-files=all", "-z"], {
-			trimStdout: false,
-			...options,
-		}),
-		runGit(repoRoot, ["--no-optional-locks", "rev-parse", "--verify", "HEAD"], options),
-	]);
+	const statusResult = await runGit(
+		repoRoot,
+		["--no-optional-locks", "status", "--porcelain=v2", "--branch", "--untracked-files=all", "-z"],
+		{ trimStdout: false, ...options },
+	);
 
 	if (!statusResult.ok) {
 		throw new Error(statusResult.error ?? "Git status command failed.");
 	}
 
+	// Porcelain v2 reports HEAD alongside the branch. Only an unborn branch is explicitly null.
+	let headCommit: string | null | undefined;
 	let currentBranch: string | null = null;
 	let upstreamBranch: string | null = null;
 	let aheadCount = 0;
@@ -157,6 +157,12 @@ export async function probeGitWorkdirState(
 	for (let index = 0; index < statusRecords.length; index += 1) {
 		const record = statusRecords[index];
 		if (!record) continue;
+		if (record.startsWith("# branch.oid ")) {
+			const oid = record.slice("# branch.oid ".length);
+			if (oid === "(initial)") headCommit = null;
+			else if (/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(oid)) headCommit = oid;
+			continue;
+		}
 		if (record.startsWith("# branch.head ")) {
 			const branchName = record.slice("# branch.head ".length).trim();
 			currentBranch = branchName && branchName !== "(detached)" ? branchName : null;
@@ -215,7 +221,11 @@ export async function probeGitWorkdirState(
 		}
 	}
 
-	const headCommit = headCommitResult.ok && headCommitResult.stdout ? headCommitResult.stdout : null;
+	// Keep the original lookup for missing/unrecognized headers and callers requesting raw stdout.
+	if (headCommit === undefined || options.trimStdout === false) {
+		const result = await runGit(repoRoot, ["--no-optional-locks", "rev-parse", "--verify", "HEAD"], options);
+		headCommit = result.ok && result.stdout ? result.stdout : null;
+	}
 	const fingerprints = await buildPathFingerprints(repoRoot, fingerprintPaths);
 
 	return {

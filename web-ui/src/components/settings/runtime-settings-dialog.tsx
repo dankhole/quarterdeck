@@ -1,5 +1,5 @@
 // Settings navigation and one draft/save session, pinned to its opening project.
-import { ExternalLink, Settings } from "lucide-react";
+import { ExternalLink } from "lucide-react";
 import { type ReactElement, type ReactNode, useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import { showAppToast } from "@/components/app-toaster";
 import {
@@ -19,6 +19,7 @@ import {
 } from "@/components/settings/general-sections";
 import { PromptShortcutDefaultsSection } from "@/components/settings/prompt-shortcut-defaults-section";
 import { RemoteCompanionSection } from "@/components/settings/remote-companion-section";
+import { SettingsDialogFrame } from "@/components/settings/settings-dialog-frame";
 import {
 	getSettingsCategory,
 	getSettingsNavigationGroups,
@@ -33,7 +34,7 @@ import { TaskCreationSection } from "@/components/settings/task-creation-section
 import { WorkSettingsSection } from "@/components/settings/work-settings-section";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
-import { Dialog, DialogBody, DialogFooter, DialogHeader } from "@/components/ui/dialog";
+import { DialogBody, DialogFooter } from "@/components/ui/dialog";
 import { FloatingSelect } from "@/components/ui/floating-field";
 import { useDesktopDraftProtection } from "@/hooks/app";
 import { describeSettingsSaveFailure, getProjectShortcutSaveError } from "@/hooks/settings/settings-form";
@@ -63,22 +64,31 @@ interface RuntimeSettingsDialogProps {
 
 /** Closing ends the draft session; reopening mounts a fresh identity and selection. */
 export function RuntimeSettingsDialog(props: RuntimeSettingsDialogProps): ReactElement | null {
-	return props.open ? <SettingsDialogSession {...props} /> : null;
+	return props.open ? (
+		<SettingsDialogFrame title="Settings" onOpenChange={props.onOpenChange}>
+			{(onSavingChange) => <SettingsDialogSession {...props} onSavingChange={onSavingChange} />}
+		</SettingsDialogFrame>
+	) : null;
 }
 
-function SettingsDialogSession({
+export function SettingsDialogSession({
 	projectId: incomingProjectId,
 	projects,
 	initialConfig: incomingConfig = null,
+	opening,
+	onSavingChange,
 	onOpenChange,
 	onSaved,
 	onOpenDiagnostics,
 	initialSection,
 	initialWorkProfileId,
-}: RuntimeSettingsDialogProps): ReactElement {
+}: Omit<RuntimeSettingsDialogProps, "open"> & {
+	opening?: { projectId: string | null; initialConfig: RuntimeConfigResponse | null };
+	onSavingChange: (saving: boolean) => void;
+}): ReactElement {
 	// Never retarget an open form: edited project fields belong to the opening destination.
 	const [target] = useState(() => ({
-		projectId: incomingProjectId,
+		projectId: opening ? opening.projectId : incomingProjectId,
 		workProfileId: initialSection === "work" ? initialWorkProfileId : undefined,
 	}));
 	const projectId = target.projectId;
@@ -87,7 +97,7 @@ function SettingsDialogSession({
 	const projectName = getSettingsProjectName(project, projectId);
 	// Parent hydration can finish after opening. Keep its last valid seed for this
 	// session until our own query succeeds, even across navigation or read failure.
-	const [seed, setSeed] = useState(incomingConfig);
+	const [seed, setSeed] = useState(opening ? opening.initialConfig : incomingConfig);
 	useLayoutEffect(() => {
 		if (!scopeChanged && incomingConfig) setSeed(incomingConfig);
 	}, [incomingConfig, scopeChanged]);
@@ -106,7 +116,7 @@ function SettingsDialogSession({
 	const [workDraftDirty, setWorkDraftDirty] = useState(false);
 	const [visitedPromptShortcuts, setVisitedPromptShortcuts] = useState(false);
 	const pageRef = useRef<HTMLDivElement | null>(null);
-	const openerRef = useRef<HTMLElement | null>(null);
+	useLayoutEffect(() => onSavingChange(isSaving), [isSaving, onSavingChange]);
 	const groups = getSettingsNavigationGroups(projectName);
 	const category = getSettingsCategory(selectedCategory);
 	const isAppearance = selectedCategory === "appearance";
@@ -297,26 +307,7 @@ function SettingsDialogSession({
 	const integrationFeedback = isIntegrations ? integrationForm.feedback : null;
 
 	return (
-		<Dialog
-			open
-			onOpenChange={(next) => !isSaving && onOpenChange(next)}
-			onOpenAutoFocus={() => {
-				const active = document.activeElement;
-				openerRef.current = active instanceof HTMLElement && active !== document.body ? active : null;
-			}}
-			onCloseAutoFocus={(event) => {
-				// Settings opens by shortcut or native command without a Radix trigger.
-				// Do not steal focus if navigation or another overlay has already claimed it.
-				const opener = openerRef.current;
-				if (opener?.isConnected && document.activeElement === document.body) {
-					event.preventDefault();
-					opener.focus({ preventScroll: true });
-				}
-			}}
-			contentClassName="overflow-hidden rounded-xl md:top-[48px] md:bottom-auto md:my-0"
-			contentStyle={{ width: "calc(100vw - 32px)", maxWidth: 1100, height: "min(820px, calc(100dvh - 48px))" }}
-		>
-			<DialogHeader title="Settings" icon={<Settings size={16} />} variant="divided" />
+		<>
 			{blockingError && showRuntimeStatus ? (
 				<div className="shrink-0 border-b border-border px-4 py-2 text-sm leading-5">
 					<p role="alert" className="m-0 text-readable-status-red">
@@ -537,7 +528,7 @@ function SettingsDialogSession({
 					</div>
 				)}
 			</DialogFooter>
-		</Dialog>
+		</>
 	);
 }
 

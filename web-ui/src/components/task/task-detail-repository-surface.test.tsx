@@ -71,12 +71,14 @@ vi.mock("@/providers/task-agent-context-provider", () => ({
 	),
 }));
 
-vi.mock("@/components/git", () => ({
-	ConflictBanner: () => null,
+vi.mock("@/components/git/conflict-banner", () => ({ ConflictBanner: () => null }));
+vi.mock("@/components/git/git-view", () => ({
 	GitView: ({ workspaceAction, ...props }: { workspaceAction?: ReactNode }) => {
 		mockGitView(props);
 		return <div data-testid="git-view">{workspaceAction}</div>;
 	},
+}));
+vi.mock("@/components/git/files-view", () => ({
 	FilesView: ({ scopeBar, showScopeBar = true, ...props }: { scopeBar: ReactNode; showScopeBar?: boolean }) => {
 		mockFilesView({ showScopeBar, ...props });
 		return <div data-testid="files-view">{showScopeBar ? scopeBar : null}</div>;
@@ -101,7 +103,7 @@ vi.mock("@/components/task/task-detail-terminal-surface", () => ({
 	),
 }));
 
-vi.mock("@/components/git/panels", () => ({
+vi.mock("@/components/git/panels/branch-selector-popover", () => ({
 	BranchPillTrigger: (props: {
 		label: string;
 		detachedWorktreeBaseRef?: string | null;
@@ -121,6 +123,8 @@ vi.mock("@/components/git/panels", () => ({
 		mockBranchSelectorPopover(props);
 		return <div data-testid="branch-selector">{trigger}</div>;
 	},
+}));
+vi.mock("@/components/git/panels/scope-bar", () => ({
 	ScopeBar: ({
 		branchPillSlot,
 		...props
@@ -433,6 +437,11 @@ describe("TaskDetailRepositorySurface", () => {
 		const pin = () => container.querySelector<HTMLButtonElement>('[aria-label="Pin terminal in Git"]');
 		const toggle = () => container.querySelector<HTMLButtonElement>("[data-terminal-toggle]");
 
+		await render("terminal");
+		expect(git()).toBeNull();
+		expect(mockGitView).not.toHaveBeenCalled();
+		expect(mockFilesView).not.toHaveBeenCalled();
+		expect(toggle()?.dataset.registeredPin).toBe("false");
 		await render("git", "command:dev");
 		expect(mockGitView).toHaveBeenLastCalledWith(expect.objectContaining({ commitPanelOpen: true }));
 		const review = git();
@@ -468,6 +477,14 @@ describe("TaskDetailRepositorySurface", () => {
 		expect(git()).toBe(review);
 		expect(terminals()).toHaveLength(0);
 
+		await render("files");
+		expect(container.querySelector('[data-testid="files-view"]')).not.toBeNull();
+		expect(review?.closest('[style*="display: none"]')).not.toBeNull();
+		expect(toggle()?.dataset.registeredPin).toBe("false");
+		await render("git");
+		expect(container.querySelector('[data-testid="files-view"]')).toBeNull();
+		expect(git()).toBe(review);
+		expect(toggle()?.dataset.registeredPin).toBe("true");
 		await act(async () => pin()?.click());
 		await render("git", "agent", selection.card.createdAt + 1);
 		expect(pin()?.getAttribute("aria-pressed")).toBe("false");

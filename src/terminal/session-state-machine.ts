@@ -100,7 +100,13 @@ export type SessionTransitionEvent =
 /** Providers whose rendered turn-interruption result is bounded compatibility evidence. */
 export type RenderedTurnInterruptionProvider = "codex" | "claude";
 
-export function canApplyCodexRenderedTurnInterruption(summary: RuntimeTaskSessionSummary): boolean {
+/** The only session state needed to inspect a rendered PTY frame. */
+export type OutputInspectionSummary = Pick<
+	RuntimeTaskSessionSummary,
+	"agentId" | "sessionInstanceId" | "state" | "reviewReason" | "outstandingInteraction"
+>;
+
+export function canApplyCodexRenderedTurnInterruption(summary: OutputInspectionSummary): boolean {
 	if (summary.agentId !== "codex") return false;
 	const interaction = summary.outstandingInteraction;
 	return (
@@ -118,7 +124,7 @@ export function canApplyCodexRenderedTurnInterruption(summary: RuntimeTaskSessio
  * Claude permission wait (Esc rejects it, and Claude emits no hook for a manual
  * rejection). It never rewrites ordinary Review or another interaction.
  */
-export function canApplyClaudeRenderedTurnInterruption(summary: RuntimeTaskSessionSummary): boolean {
+export function canApplyClaudeRenderedTurnInterruption(summary: OutputInspectionSummary): boolean {
 	if (summary.agentId !== "claude") return false;
 	const interaction = summary.outstandingInteraction;
 	return (

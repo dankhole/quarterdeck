@@ -68,7 +68,7 @@ export function SurfaceNavigationProvider({ children, taskNavigation }: SurfaceN
 	} = useProjectNavigationContext();
 	const unavailable = currentProjectAvailability?.status === "unavailable";
 	const folderOnly = Boolean(projects?.find((project) => project.id === currentProjectId)?.folderOnly);
-	const { pendingTaskDestination, selectedTaskId, setSelectedTaskId } = useBoardContext();
+	const { pendingTaskDestination, selectedTaskId, selectedCard, setSelectedTaskId } = useBoardContext();
 	const isTaskDestinationPending = pendingTaskDestination != null || isReturningToTaskSource;
 	const [isGitHistoryOpen, setIsGitHistoryOpen] = useState(false);
 	const [activeFileSearchScope, setActiveFileSearchScope] = useState<WorkdirSearchScope>(DEFAULT_WORKDIR_SEARCH_SCOPE);
@@ -115,6 +115,7 @@ export function SurfaceNavigationProvider({ children, taskNavigation }: SurfaceN
 		clearPendingFileNavigation,
 		navigateToGitView,
 	} = useGitNavigation({
+		scopeKey: JSON.stringify([currentProjectId, selectedTaskId, selectedCard?.card.createdAt]),
 		isGitHistoryOpen: isGitHistoryOpen && !isTaskDestinationPending,
 		setMainView,
 		setSelectedTaskId,

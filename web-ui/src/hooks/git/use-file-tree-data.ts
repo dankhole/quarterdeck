@@ -59,8 +59,8 @@ export function useFileTreeData(
 	loaderRef.current = loader;
 
 	const projected = useMemo(
-		() => projectFileTree(loader.pages, revealed, scope.contentScopeKey, showExcluded),
-		[loader.pages, revealed, scope.contentScopeKey, showExcluded],
+		() => projectFileTree(loader.listingPages, revealed, scope.contentScopeKey, showExcluded),
+		[loader.listingPages, revealed, scope.contentScopeKey, showExcluded],
 	);
 	const projectedDirectoriesRef = useRef(projected.directories);
 	projectedDirectoriesRef.current = projected.directories;

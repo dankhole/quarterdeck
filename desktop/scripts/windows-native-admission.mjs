@@ -96,7 +96,8 @@ export async function buildWindowsAdmission(output, { test = false, gui = false,
 		const compiler = spawn(command, ["/d", "/s", "/c", ".\\build-windows-admission.cmd"], {
 			cwd: directory,
 			windowsHide: true,
-			stdio: "inherit",
+			// Lab commands reserve stdout for machine-readable results, not compiler progress.
+			stdio: labProfileRoot === undefined ? "inherit" : ["inherit", 2, 2],
 		});
 		const timeout = setTimeout(() => compiler.kill(), 120_000);
 		compiler.once("error", (error) => {

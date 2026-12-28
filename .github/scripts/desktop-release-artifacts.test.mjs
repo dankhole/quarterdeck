@@ -681,6 +681,26 @@ test("ad-hoc publication uses a separate credential-free native lane and explici
 	assert.match(publish, /needs: \[resolve, test, desktop, desktop-adhoc, desktop-windows, companion-phone\]/u);
 });
 
+test("shared CI requires the renderer startup graph on one Linux lane but accepts older release refs", async () => {
+	const shared = await readFile(new URL("../workflows/test.yml", import.meta.url), "utf8");
+	const command = "npm --prefix web-ui run check:startup";
+	assert.equal(shared.split(command).length - 1, 1);
+	const build = shared.split("  build-check-test:")[1]?.split("  windows-native:")[0];
+	assert.ok(build?.includes("if: ${{ !inputs.focused_windows }}"));
+	const install = build.indexOf("run: npm ci --prefix web-ui");
+	assert.ok(install >= 0 && install < build.indexOf(command));
+	const step = build.split("      - name: ").find((entry) => entry.includes(command));
+	const run = `run: ${command} \${{ inputs.ref && '--if-present' || '' }}`;
+	assert.ok(step.split(/\r?\n/u).some((line) => line.trim() === run));
+	assert.doesNotMatch(step, /^\s*continue-on-error:/mu);
+	const lane = step.match(
+		/^\s*if: \$\{\{ !inputs\.legacy_release && matrix\.os == 'ubuntu-latest' && matrix\.node-version == '([^']+)' \}\}\s*$/mu,
+	);
+	assert.ok(lane);
+	const linux = [...build.matchAll(/- os: ubuntu-latest\s+node-version: (\S+)/gu)];
+	assert.equal(linux.filter(([, version]) => version === lane[1]).length, 1);
+});
+
 test("shared CI has no standalone browser lane and desktop CI retains native packaged smoke", async () => {
 	const shared = await readFile(new URL("../workflows/test.yml", import.meta.url), "utf8");
 	const desktop = await readFile(new URL("../workflows/desktop-ci.yml", import.meta.url), "utf8");

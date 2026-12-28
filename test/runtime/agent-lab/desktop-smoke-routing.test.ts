@@ -1,7 +1,8 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readPairedBuildIdentity } from "../../../desktop/scripts/build-identity.mjs";
 import type * as compareWindowModule from "../../../scripts/agent-lab/desktop-compare-window";
 import { exerciseDesktopCompareWindow } from "../../../scripts/agent-lab/desktop-compare-window";
 import { type DesktopLabFixture, prepareDesktopLabFixture } from "../../../scripts/agent-lab/desktop-fixture";
@@ -22,6 +23,7 @@ import {
 	prepareDesktopSessionRecovery,
 } from "../../../scripts/agent-lab/desktop-session-recovery";
 import { runDesktopSmoke } from "../../../scripts/agent-lab/desktop-smoke";
+import { measureStartupNavigation, observeStartupBoard } from "../../../scripts/agent-lab/desktop-startup-probe";
 import { finishWindowsDesktopLifecycle } from "../../../scripts/agent-lab/desktop-windows-fixture";
 import { exerciseWindowsTaskRelaunch } from "../../../scripts/agent-lab/desktop-windows-task-relaunch";
 
@@ -60,6 +62,7 @@ const mocks = vi.hoisted(() => {
 	const driver = {
 		prepareFixture: vi.fn(async (operation: () => Promise<unknown>) => operation()),
 		launch: vi.fn(async () => page),
+		elapsedSinceLaunchMs: vi.fn(() => 560),
 		markReady: vi.fn(async () => {}),
 		inspect: vi.fn(async () => {}),
 		stop: vi.fn(async () => {}),
@@ -74,6 +77,9 @@ const mocks = vi.hoisted(() => {
 	return { page, driver, locator, taskStatus };
 });
 
+vi.mock("../../../desktop/scripts/build-identity.mjs", () => ({
+	readPairedBuildIdentity: vi.fn(async () => "synthetic-build"),
+}));
 vi.mock("../../../scripts/agent-lab/desktop-driver", () => ({
 	DesktopLabDriver: vi.fn(function Driver(fixture: DesktopLabFixture) {
 		return { ...mocks.driver, fixture };
@@ -81,6 +87,15 @@ vi.mock("../../../scripts/agent-lab/desktop-driver", () => ({
 	withDesktopDeadline: <T>(promise: Promise<T>) => promise,
 }));
 vi.mock("../../../scripts/agent-lab/desktop-fixture", () => ({ prepareDesktopLabFixture: vi.fn() }));
+vi.mock("../../../scripts/agent-lab/desktop-startup-probe", () => ({
+	observeStartupBoard: vi.fn(async () => ({
+		initialBoard: "activity",
+		domContentLoadedMs: 110,
+		width: 1440,
+		height: 900,
+	})),
+	measureStartupNavigation: vi.fn(async () => ({ gitMs: 80, filesMs: 76 })),
+}));
 vi.mock("../../../scripts/agent-lab/desktop-windows-custody", () => ({ proveWindowsChromiumCustody: vi.fn() }));
 vi.mock("../../../scripts/agent-lab/desktop-windows-fixture", () => ({
 	assertWindowsDesktopInUse: vi.fn(),
@@ -179,6 +194,148 @@ async function createFixture(): Promise<DesktopLabFixture> {
 		},
 	};
 }
+
+describe("isolated Windows startup measurements", () => {
+	const request = {
+		appPath: "unused",
+		includeAgent: false,
+		keepTemp: true,
+		startup: {
+			first: "files",
+			variant: "baseline",
+			build: {
+				schemaVersion: 1,
+				version: "1.0.0",
+				sourceSha: "a".repeat(40),
+				sourceDirty: false,
+				buildId: "synthetic-build",
+				arch: "x64",
+				appAsarSha256: "a".repeat(64),
+			},
+		},
+	} as const;
+	async function prepareStartupFixture() {
+		fixture = await createFixture();
+		await mkdir(fixture.config.stateHome);
+		fixture.manifest.physicalAppPath = join(fixture.config.tempRoot, "payload");
+		const launchRequest = {
+			schemaVersion: 1 as const,
+			appPath: fixture.manifest.appPath,
+			arch: request.startup.build.arch,
+			version: request.startup.build.version,
+			buildId: request.startup.build.buildId,
+			appAsarSha256: request.startup.build.appAsarSha256,
+			stateHome: fixture.config.stateHome,
+			projectPath: fixture.config.projectPath,
+		};
+		fixture.launchRequest = launchRequest;
+		Object.assign(fixture, {
+			windowsInstallation: { initial: { owner: { kind: "npm", identity: request.startup.build } } },
+		});
+		vi.mocked(prepareDesktopLabFixture).mockResolvedValue(fixture);
+		return launchRequest;
+	}
+	beforeEach(() => vi.clearAllMocks());
+	it.each([
+		{ agentMode: "real-codex" as const },
+		{ showWindow: true },
+		{ includeAgent: true },
+		{ windowsTaskRelaunch: true },
+		{ performance: true },
+		{ taskWorkspace: true },
+		{ appearance: true },
+		{ compareWindow: true },
+		{ sessionRecovery: true },
+	])("refuses incompatible options before installing: %j", async (options) => {
+		await expect(runDesktopSmoke({ ...request, ...options })).rejects.toThrow("Startup measurement requires");
+		expect(prepareDesktopLabFixture).not.toHaveBeenCalled();
+	});
+	it.skipIf(process.platform !== "win32")(
+		"times the initial Board before inspection without a project click or reload",
+		async () => {
+			await prepareStartupFixture();
+			mocks.driver.elapsedSinceLaunchMs.mockReturnValueOnce(350);
+			try {
+				const result = await runDesktopSmoke(request);
+				expect(result.startup).toEqual({
+					first: "files",
+					variant: "baseline",
+					buildId: "synthetic-build",
+					runId: "routing-test",
+					observationStartMs: 350,
+					initialBoard: "activity",
+					launchToBoardMs: 560,
+					domContentLoadedMs: 110,
+					width: 1440,
+					height: 900,
+					gitMs: 80,
+					filesMs: 76,
+				});
+				expect(readPairedBuildIdentity).toHaveBeenCalledBefore(mocks.driver.launch);
+				expect(mocks.driver.launch).toHaveBeenCalledWith({ onboardingSeeded: true });
+				expect(
+					JSON.parse(await readFile(join(fixture.config.stateHome, "ui-preferences.json"), "utf8")).values,
+				).toEqual({
+					"quarterdeck.onboarding.dialog.shown": true,
+					"quarterdeck.onboarding.tips.dismissed": true,
+				});
+				expect(mocks.driver.elapsedSinceLaunchMs).toHaveBeenCalledTimes(2);
+				expect(vi.mocked(observeStartupBoard).mock.invocationCallOrder[0]).toBeLessThan(
+					mocks.driver.elapsedSinceLaunchMs.mock.invocationCallOrder[1],
+				);
+				expect(mocks.driver.elapsedSinceLaunchMs).toHaveBeenCalledBefore(mocks.driver.inspect);
+				expect(measureStartupNavigation).toHaveBeenCalledWith(mocks.page, "files");
+				expect(openDesktopPrimaryProject).not.toHaveBeenCalled();
+				expect(mocks.driver.app.evaluate).not.toHaveBeenCalled();
+				expect(mocks.driver.stop).toHaveBeenCalledBefore(vi.mocked(finishWindowsDesktopLifecycle));
+			} finally {
+				await rm(fixture.config.tempRoot, { recursive: true, force: true });
+			}
+		},
+	);
+	it.skipIf(process.platform !== "win32")(
+		"seeds the dirty diff before launch and requires its marker in Git",
+		async () => {
+			await prepareStartupFixture();
+			try {
+				const path = join(fixture.config.projectPath, "example.ts");
+				await writeFile(path, "export const original = true;\n");
+				let sourceAtLaunch = "";
+				mocks.driver.launch.mockImplementationOnce(async () => {
+					sourceAtLaunch = await readFile(path, "utf8");
+					return mocks.page;
+				});
+				const result = await runDesktopSmoke({ ...request, startup: { ...request.startup, dirty: true } });
+				const marker = vi.mocked(measureStartupNavigation).mock.calls[0][2];
+				expect(marker).toEqual(expect.stringMatching(/\S/));
+				expect(sourceAtLaunch).toContain(`"${marker}"`);
+				expect(result.startup).not.toHaveProperty("dirty");
+				expect(result.startup).not.toHaveProperty("fixture");
+			} finally {
+				await rm(fixture.config.tempRoot, { recursive: true, force: true });
+			}
+		},
+	);
+	it
+		.skipIf(process.platform !== "win32")
+		.each([
+			{ buildId: "different-build" },
+			{ arch: "arm64" },
+			{ appAsarSha256: "b".repeat(64) },
+			{ pairedBuildId: "stale-renderer" },
+		])("never launches a mismatched build: %j", async (mismatch) => {
+		const launch = await prepareStartupFixture();
+		if (mismatch.pairedBuildId) vi.mocked(readPairedBuildIdentity).mockResolvedValueOnce(mismatch.pairedBuildId);
+		else Object.assign(launch, mismatch);
+		try {
+			await expect(runDesktopSmoke(request)).rejects.toThrow("differs from the requested build");
+			expect(mocks.driver.launch).not.toHaveBeenCalled();
+			expect(mocks.driver.stop).toHaveBeenCalledOnce();
+		} finally {
+			await rm(fixture.config.tempRoot, { recursive: true, force: true });
+		}
+	});
+});
 
 describe("hidden Windows task relaunch routing", () => {
 	beforeEach(() => {

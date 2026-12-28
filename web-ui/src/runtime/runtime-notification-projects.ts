@@ -50,21 +50,26 @@ export function indexNotificationCardsFromBoard(board: BoardData): Record<string
 	);
 }
 
-function writeProjectBucket(
-	projects: RuntimeProjectNotificationStateMap,
-	projectId: string,
+function projectBucket(
+	existing: RuntimeProjectNotificationState | undefined,
 	sessions: RuntimeProjectNotificationState["sessions"],
 	cards: RuntimeProjectNotificationState["cards"],
+): RuntimeProjectNotificationState | undefined {
+	if (existing?.sessions === sessions && existing.cards === cards) return existing;
+	if (Object.keys(sessions).length === 0 && (!cards || Object.keys(cards).length === 0)) return undefined;
+	return { sessions, ...(cards && { cards }) };
+}
+
+export function writeProjectBucket(
+	projects: RuntimeProjectNotificationStateMap,
+	projectId: string,
+	bucket: RuntimeProjectNotificationState | undefined,
 ): RuntimeProjectNotificationStateMap {
-	const existing = projects[projectId];
-	if (Object.keys(sessions).length === 0 && (!cards || Object.keys(cards).length === 0)) {
-		if (!existing) return projects;
-		const nextProjects = { ...projects };
-		delete nextProjects[projectId];
-		return nextProjects;
-	}
-	if (existing?.sessions === sessions && existing.cards === cards) return projects;
-	return { ...projects, [projectId]: { sessions, ...(cards && { cards }) } };
+	if (projects[projectId] === bucket) return projects;
+	if (bucket) return { ...projects, [projectId]: bucket };
+	const nextProjects = { ...projects };
+	delete nextProjects[projectId];
+	return nextProjects;
 }
 
 function omitRemoved<T>(current: Record<string, T>, removedIds: ReadonlySet<string>): Record<string, T> {
@@ -73,23 +78,21 @@ function omitRemoved<T>(current: Record<string, T>, removedIds: ReadonlySet<stri
 }
 
 export function applyRuntimeProjectNotificationDelta(
-	currentProjects: RuntimeProjectNotificationStateMap,
-	projectId: string,
+	current: RuntimeProjectNotificationState | undefined,
 	summaries: readonly RuntimeTaskSessionSummary[],
 	removedTaskIds: readonly string[],
 	cards: readonly RuntimeNotificationTaskCard[] | undefined,
 	replace: boolean | undefined,
 	updateCards = true,
-): RuntimeProjectNotificationStateMap {
-	if (!replace && summaries.length === 0 && removedTaskIds.length === 0 && cards === undefined) return currentProjects;
+): RuntimeProjectNotificationState | undefined {
+	if (!replace && summaries.length === 0 && removedTaskIds.length === 0 && cards === undefined) return current;
 
-	const current = currentProjects[projectId];
 	const removedIds = new Set(removedTaskIds);
 	const sessions = replace
 		? Object.fromEntries(summaries.map((summary) => [summary.taskId, summary]))
 		: mergeTaskSessionSummaryMap(omitRemoved(current?.sessions ?? {}, removedIds), summaries);
 	let nextCards = current?.cards;
-	if (!updateCards) return writeProjectBucket(currentProjects, projectId, sessions, nextCards);
+	if (!updateCards) return projectBucket(current, sessions, nextCards);
 	if (replace) {
 		// Omission means no board read was available (or an older runtime). Keep
 		// only the previous identities for summaries retained by the replacement.
@@ -99,7 +102,7 @@ export function applyRuntimeProjectNotificationDelta(
 	} else if (cards?.length) {
 		nextCards = { ...nextCards, ...Object.fromEntries(cards.map((card) => [card.taskId, card])) };
 	}
-	return writeProjectBucket(currentProjects, projectId, sessions, nextCards && omitRemoved(nextCards, removedIds));
+	return projectBucket(current, sessions, nextCards && omitRemoved(nextCards, removedIds));
 }
 
 export function seedRuntimeProjectNotificationStateMapFromProjectState(
@@ -112,9 +115,8 @@ export function seedRuntimeProjectNotificationStateMapFromProjectState(
 
 	const current = currentProjects[projectId];
 	const sessions = current?.sessions ?? {};
-	return writeProjectBucket(
-		currentProjects,
-		projectId,
+	const bucket = projectBucket(
+		current,
 		seedSessions
 			? mergeTaskSessionSummaryMap(
 					sessions,
@@ -123,6 +125,7 @@ export function seedRuntimeProjectNotificationStateMapFromProjectState(
 			: sessions,
 		indexNotificationCardsFromBoard(projectState.board),
 	);
+	return writeProjectBucket(currentProjects, projectId, bucket);
 }
 
 export function pruneRuntimeProjectNotificationStateMap(

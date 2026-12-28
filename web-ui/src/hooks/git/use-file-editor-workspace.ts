@@ -7,7 +7,6 @@ import {
 	type FileEditorAutosaveMode,
 	type FileEditorTab,
 	getCachedFileEditorTabs,
-	hasDirtyCachedFileEditorTabs,
 	isFileEditorTabDirty,
 	isFileEditorTabEditable,
 	markFileEditorTabSaved,
@@ -28,6 +27,8 @@ import {
 	subscribeFileEditorCache,
 	updateCachedFileEditorTabs,
 } from "./file-editor-cache";
+
+export { useFileEditorDirtyUnloadGuard } from "./use-file-editor-dirty-unload-guard";
 
 export interface UseFileEditorWorkspaceInput {
 	scopeKey: string;
@@ -75,18 +76,6 @@ const SAVED_RECOVERY_WARNING =
 
 function toErrorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
-}
-
-export function useFileEditorDirtyUnloadGuard(): void {
-	const handleBeforeUnload = useCallback((event: BeforeUnloadEvent) => {
-		if (!hasDirtyCachedFileEditorTabs()) {
-			return;
-		}
-		event.preventDefault();
-		event.returnValue = "";
-	}, []);
-
-	useWindowEvent("beforeunload", handleBeforeUnload);
 }
 
 export function useFileEditorWorkspace(input: UseFileEditorWorkspaceInput): UseFileEditorWorkspaceResult {

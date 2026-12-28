@@ -43,30 +43,48 @@ function hasDisallowedCallbackIdControl(value: string): boolean {
 
 export class CodexAppServerJsonlFramer {
 	private pending = Buffer.alloc(0);
+	private pendingLength = 0;
 
 	constructor(private readonly maxMessageBytes = CODEX_APP_SERVER_MAX_MESSAGE_BYTES) {}
 
+	private resetPending(): void {
+		this.pending = Buffer.alloc(0);
+		this.pendingLength = 0;
+	}
+
+	// Grow geometrically so fragmented history pages don't recopy the entire prefix on every read.
+	private appendPending(fragment: Buffer): void {
+		const required = this.pendingLength + fragment.length;
+		if (required > this.pending.length) {
+			const capacity = Math.min(this.maxMessageBytes, Math.max(required, this.pending.length * 2));
+			const next = Buffer.alloc(capacity);
+			this.pending.copy(next, 0, 0, this.pendingLength);
+			this.pending = next;
+		}
+		fragment.copy(this.pending, this.pendingLength);
+		this.pendingLength = required;
+	}
+
 	push(chunk: Buffer): { lines: Buffer[]; overflow: boolean } {
-		const data = this.pending.length > 0 ? Buffer.concat([this.pending, chunk]) : chunk;
 		const lines: Buffer[] = [];
 		let lineStart = 0;
-		for (let index = 0; index < data.length; index += 1) {
-			if (data[index] !== 10) continue;
-			let line = data.subarray(lineStart, index);
-			if (line.length > 0 && line[line.length - 1] === 13) line = line.subarray(0, line.length - 1);
-			if (line.length > this.maxMessageBytes) {
-				this.pending = Buffer.alloc(0);
-				return { lines: [], overflow: true };
+		for (let index = chunk.indexOf(10); index !== -1; index = chunk.indexOf(10, lineStart)) {
+			let line = chunk.subarray(lineStart, index);
+			if (this.pendingLength > 0) {
+				line = Buffer.concat([this.pending.subarray(0, this.pendingLength), line]);
+				this.resetPending();
 			}
+			if (line.length > 0 && line[line.length - 1] === 13) line = line.subarray(0, line.length - 1);
+			if (line.length > this.maxMessageBytes) return { lines: [], overflow: true };
 			lines.push(line);
 			lineStart = index + 1;
 		}
-		const remainder = data.subarray(lineStart);
-		if (remainder.length > this.maxMessageBytes) {
-			this.pending = Buffer.alloc(0);
+		const remainder = chunk.subarray(lineStart);
+		if (this.pendingLength + remainder.length > this.maxMessageBytes) {
+			this.resetPending();
 			return { lines: [], overflow: true };
 		}
-		this.pending = Buffer.from(remainder);
+		if (remainder.length > 0) this.appendPending(remainder);
 		return { lines, overflow: false };
 	}
 }

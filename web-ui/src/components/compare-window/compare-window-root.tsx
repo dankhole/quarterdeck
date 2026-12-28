@@ -17,20 +17,10 @@ import { UiPreferencesBoundary } from "@/providers/ui-preferences-boundary";
 import { useRuntimeProjectConfig } from "@/runtime/use-runtime-project-config";
 import type { CompareWindowTarget } from "../../../../src/shared/compare-window-contract";
 import { CompareFilePreview } from "./compare-file-preview";
+import { CompareWindowError } from "./compare-window-error";
 
 const emptyComments = new Map<string, DiffLineComment>();
 const ignoreComments = (): void => {};
-
-export function CompareWindowError({ message }: { message: string }): React.ReactElement {
-	return (
-		<main className="flex h-[100svh] items-center justify-center bg-surface-0 p-8 text-text-primary">
-			<div role="alert" className="max-w-xl">
-				<h1 className="mb-2 text-lg font-ui">Compare unavailable</h1>
-				<p className="text-sm text-readable-gray">{message}</p>
-			</div>
-		</main>
-	);
-}
 
 function repositoryIdentity(target: CompareWindowTarget, rootPath: string): string {
 	return JSON.stringify([target.projectId, target.taskId, target.taskCreatedAt, rootPath]);

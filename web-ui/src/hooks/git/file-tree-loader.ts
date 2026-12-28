@@ -1,5 +1,5 @@
 import type { RuntimeListFilesResponse } from "@/runtime/types";
-import { type FileTreeDirectoryPages, mergeDirectoryPage } from "./file-tree-pages";
+import { type FileTreeDirectoryPages, type FileTreeListingPages, mergeDirectoryPage } from "./file-tree-pages";
 
 type DirectoryResult = RuntimeListFilesResponse | null;
 type DirectoryRequestKind = "load" | "append";
@@ -19,6 +19,8 @@ interface LoadedDirectory {
 /** Serializes each directory and caps active-scope listing fanout at two requests. */
 export class FileTreeLoader {
 	pages: FileTreeDirectoryPages = {};
+	/** Reuse the last listing snapshot for projection; loading and errors always come from pages. */
+	listingPages: FileTreeListingPages = this.pages;
 	visible = new Set([""]);
 	private queue: DirectoryRequest[] = [];
 	private pending = new Map<string, Partial<Record<DirectoryRequestKind, Promise<DirectoryResult>>>>();
@@ -175,10 +177,12 @@ export class FileTreeLoader {
 		delete pending[kind];
 		const appending = Boolean(pending.append);
 		if (!appending && !pending.load) this.pending.delete(directory);
+		const previousData = this.pages[directory]?.data;
 		this.pages = {
 			...this.pages,
 			[directory]: { data, error, loading: appending, loadingVisible: appending },
 		};
+		if (data !== previousData) this.listingPages = this.pages;
 		this.publish();
 	}
 }

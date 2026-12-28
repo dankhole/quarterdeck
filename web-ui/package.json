@@ -11,6 +11,7 @@
   "scripts": {
     "build": "tsc --noEmit && vite build",
     "build:markdown": "vite build --config vite.markdown.config.ts",
+    "check:startup": "node scripts/check-startup.mjs",
     "lint": "biome lint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

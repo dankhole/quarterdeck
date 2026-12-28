@@ -144,6 +144,38 @@ describe("Inbox notification cards", () => {
 		expect(emptyCards.notificationMemory.projects.a?.cards).toEqual({});
 	});
 
+	it("applies a mixed snapshot without overwriting newer projects or losing empty project fences", () => {
+		const snapshot = {
+			type: "snapshot" as const,
+			currentProjectId: null,
+			projects: [project("a"), project("b"), project("c")],
+			projectState: null,
+			projectMetadata: null,
+		};
+		const initial = runtimeStateStreamReducer(createInitialRuntimeStateStreamStore(null), {
+			type: "snapshot",
+			payload: {
+				...snapshot,
+				notificationSummariesByProject: { a: [summary], b: [summary] },
+				notificationRevisionsByProject: { a: 5, b: 1 },
+			},
+		});
+		const next = runtimeStateStreamReducer(initial, {
+			type: "snapshot",
+			payload: {
+				...snapshot,
+				notificationSummariesByProject: { c: [summary] },
+				notificationRevisionsByProject: { a: 4, b: 2, c: 1 },
+			},
+		});
+		expect(next.notificationMemory.projects.a).toBe(initial.notificationMemory.projects.a);
+		expect(next.notificationMemory.projects.b).toBeUndefined();
+		expect(initial.notificationMemory.projects.b?.sessions.shared).toBe(summary);
+		expect(next.notificationMemory.projects.c?.sessions.shared).toBe(summary);
+		expect(next.notificationMemory.revisionsByProject).toEqual({ a: 5, b: 2, c: 1 });
+		expect(initial.notificationMemory.revisionsByProject).toEqual({ a: 5, b: 1 });
+	});
+
 	it("keeps versioned cards and removals when a stale hover-preloaded board becomes visible", () => {
 		const live = runtimeStateStreamReducer(createInitialRuntimeStateStreamStore("b"), {
 			type: "task_notification",

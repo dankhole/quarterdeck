@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { resolveCheckoutDialogState } from "@/components/git/panels";
+import { resolveCheckoutDialogState } from "@/components/git/panels/checkout-confirmation-dialog";
 import type { RuntimeTaskRepositoryInfoResponse } from "@/runtime/types";
 import {
 	clearTaskRepositoryInfo,

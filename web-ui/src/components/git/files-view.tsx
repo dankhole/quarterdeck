@@ -6,13 +6,13 @@ import { FileBrowserTreePanel } from "@/components/git/panels/file-browser-tree-
 import { FileEditorPanel } from "@/components/git/panels/file-editor-panel";
 import { REPOSITORY_SMALL_ICON_BUTTON_CLASS } from "@/components/git/repository-toolbar-styles";
 import { Tooltip } from "@/components/ui/tooltip";
-import { useFileEditorWorkspace } from "@/hooks/git";
 import type { CodeNavigationConfig } from "@/hooks/git/code-navigation";
 import { getFileEditorScopeGeneration } from "@/hooks/git/file-editor-cache";
 import type { FileEditorAutosaveMode } from "@/hooks/git/file-editor-workspace";
 import { useAgentEditorActions } from "@/hooks/git/use-agent-editor-actions";
 import { useCodeNavigation } from "@/hooks/git/use-code-navigation";
 import type { UseFileBrowserDataResult } from "@/hooks/git/use-file-browser-data";
+import { useFileEditorWorkspace } from "@/hooks/git/use-file-editor-workspace";
 import type { FileNavigation } from "@/hooks/git/use-git-navigation";
 import type { OpenFileFinderFromTree } from "@/hooks/search/use-search-overlay";
 import { usePreferenceStorageEffect } from "@/hooks/settings/use-preference-storage-effect";

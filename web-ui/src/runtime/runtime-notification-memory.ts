@@ -1,8 +1,10 @@
 import {
 	applyRuntimeProjectNotificationDelta,
 	pruneRuntimeProjectNotificationStateMap,
+	type RuntimeProjectNotificationState,
 	type RuntimeProjectNotificationStateMap,
 	seedRuntimeProjectNotificationStateMapFromProjectState,
+	writeProjectBucket,
 } from "@/runtime/runtime-notification-projects";
 import type {
 	RuntimeNotificationTaskCard,
@@ -44,20 +46,17 @@ export function resetRuntimeNotificationOrdering(memory: RuntimeNotificationMemo
 	};
 }
 
-/** Applies one project delta only when it is not older than the current project fence. */
-export function applyRuntimeNotificationDelta(
+/** A null update is a no-op; an absent bucket removes the project but retains its fence. */
+function resolveNotificationUpdate(
 	memory: RuntimeNotificationMemory,
 	delta: RuntimeNotificationDelta,
-	{ updateCards = true }: { updateCards?: boolean } = {},
-): RuntimeNotificationMemory {
+	updateCards = true,
+): { bucket: RuntimeProjectNotificationState | undefined } | null {
 	const currentRevision = memory.revisionsByProject[delta.projectId] ?? 0;
-	if (delta.notificationRevision < currentRevision) {
-		return memory;
-	}
-
-	const projects = applyRuntimeProjectNotificationDelta(
-		memory.projects,
-		delta.projectId,
+	if (delta.notificationRevision < currentRevision) return null;
+	const current = memory.projects[delta.projectId];
+	const bucket = applyRuntimeProjectNotificationDelta(
+		current,
 		delta.summaries,
 		delta.removedTaskIds ?? [],
 		delta.cards,
@@ -65,11 +64,18 @@ export function applyRuntimeNotificationDelta(
 		updateCards,
 	);
 
-	if (projects === memory.projects && delta.notificationRevision === currentRevision) {
-		return memory;
-	}
+	return bucket === current && delta.notificationRevision === currentRevision ? null : { bucket };
+}
+
+export function applyRuntimeNotificationDelta(
+	memory: RuntimeNotificationMemory,
+	delta: RuntimeNotificationDelta,
+	{ updateCards = true }: { updateCards?: boolean } = {},
+): RuntimeNotificationMemory {
+	const update = resolveNotificationUpdate(memory, delta, updateCards);
+	if (!update) return memory;
 	return {
-		projects,
+		projects: writeProjectBucket(memory.projects, delta.projectId, update.bucket),
 		revisionsByProject: {
 			...memory.revisionsByProject,
 			[delta.projectId]: delta.notificationRevision,
@@ -101,17 +107,32 @@ export function replaceRuntimeNotificationMemoryFromSnapshot(
 	revisionsByProject: RuntimeStateStreamSnapshotMessage["notificationRevisionsByProject"],
 	cardsByProject: RuntimeStateStreamSnapshotMessage["notificationCardsByProject"],
 ): RuntimeNotificationMemory {
-	return projects.reduce(
-		(current, project) =>
-			applyRuntimeNotificationDelta(current, {
-				projectId: project.id,
-				notificationRevision: revisionsByProject?.[project.id] ?? 0,
-				summaries: summariesByProject?.[project.id] ?? [],
-				cards: cardsByProject?.[project.id],
-				replace: true,
-			}),
-		memory,
-	);
+	// Resolve each independent bucket against its own fence. Copy the two
+	// project-wide indexes once per snapshot, not once per accepted project.
+	let buckets: Map<string, RuntimeProjectNotificationState> | undefined;
+	let revisions: Map<string, number> | undefined;
+	for (const { id } of projects) {
+		const notificationRevision = revisionsByProject?.[id] ?? 0;
+		const update = resolveNotificationUpdate(memory, {
+			projectId: id,
+			notificationRevision,
+			summaries: summariesByProject?.[id] ?? [],
+			cards: cardsByProject?.[id],
+			replace: true,
+		});
+		if (!update) continue;
+		revisions ??= new Map(Object.entries(memory.revisionsByProject));
+		revisions.set(id, notificationRevision);
+		if (update.bucket === memory.projects[id]) continue;
+		buckets ??= new Map(Object.entries(memory.projects));
+		if (update.bucket) buckets.set(id, update.bucket);
+		else buckets.delete(id);
+	}
+	if (!revisions) return memory;
+	return {
+		projects: buckets ? Object.fromEntries(buckets) : memory.projects,
+		revisionsByProject: Object.fromEntries(revisions),
+	};
 }
 
 export function pruneRuntimeNotificationMemory(

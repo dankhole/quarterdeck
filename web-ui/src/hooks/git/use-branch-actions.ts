@@ -1,9 +1,9 @@
 import { useCallback, useMemo, useState } from "react";
 import {
 	type CheckoutDialogState,
-	type CreateBranchDialogState,
 	resolveCheckoutDialogState,
-} from "@/components/git/panels";
+} from "@/components/git/panels/checkout-confirmation-dialog";
+import type { CreateBranchDialogState } from "@/components/git/panels/create-branch-dialog";
 import { showGitErrorToast, showGitSuccessToast, showGitWarningToast } from "@/hooks/git/git-actions";
 import { areGitRefsResponsesEqual } from "@/runtime/query-equality";
 import { getRuntimeTrpcClient } from "@/runtime/trpc-client";

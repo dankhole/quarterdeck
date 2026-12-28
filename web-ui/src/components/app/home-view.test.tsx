@@ -1,18 +1,26 @@
-import { act, type ComponentProps, type ReactNode } from "react";
+import { act, type ComponentProps, type ReactNode, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HomeView as HomeViewSurface } from "@/components/app/home-view";
+import { GitView } from "@/components/git/deferred-repository-views";
 
 const mocks = vi.hoisted(() => ({
 	mainView: "board",
 	sidebar: null as string | null,
 	openGitHistory: vi.fn(),
+	isGitHistoryOpen: false,
+	loadedViews: [] as string[],
 	gitView: vi.fn(),
 	hasNoProjects: false,
 	requestLocate: vi.fn(),
 	checkAvailability: vi.fn(),
 	pendingProjectId: null as string | null,
 	boardProjectId: "saved-project",
+	authoritativeBoardProjectId: null as string | null,
+	isDocumentVisible: true,
+	isTaskDestinationPending: false,
+	isProjectSwitching: false,
+	projectGit: null as { folderOnly?: boolean } | null,
 	isRuntimeDisconnected: false,
 	isProjectUnavailable: true,
 	shellPanel: vi.fn(),
@@ -29,12 +37,15 @@ vi.mock("@/providers/project-provider", () => ({
 			reason: "missing",
 		},
 		isRuntimeDisconnected: mocks.isRuntimeDisconnected,
+		isProjectSwitching: mocks.isProjectSwitching,
 		hasNoProjects: mocks.hasNoProjects,
 	}),
 	useProjectSyncContext: () => ({
 		boardProjectId: mocks.boardProjectId,
 		projectPath: "/missing/project",
-		projectGit: null,
+		authoritativeBoardProjectId: mocks.authoritativeBoardProjectId,
+		isDocumentVisible: mocks.isDocumentVisible,
+		projectGit: mocks.projectGit,
 	}),
 }));
 vi.mock("@/providers/project-management-context", () => ({ useProjectManagementContext: () => mocks }));
@@ -62,32 +73,42 @@ vi.mock("@/providers/terminal-provider", () => ({
 vi.mock("@/providers/surface-navigation-provider", () => ({
 	useSurfaceNavigationContext: () => ({
 		mainView: mocks.mainView,
+		isTaskDestinationPending: mocks.isTaskDestinationPending,
 		sidebar: mocks.sidebar,
 		openGitHistory: mocks.openGitHistory,
+		isGitHistoryOpen: mocks.isGitHistoryOpen,
 		setActiveFileSearchScope: () => {},
 	}),
 }));
-vi.mock("@/components/app/top-bar", () => ({ GitBranchStatusControl: () => null }));
-vi.mock("@/components/board", () => ({
+vi.mock("@/components/board/quarterdeck-board", () => ({
 	QuarterdeckBoard: ({ readOnly }: { readOnly: boolean }) => (
 		<div data-read-only={String(readOnly)}>Saved task board</div>
 	),
 }));
-vi.mock("@/components/git", () => ({
-	ConflictBanner: () => <div>Conflict banner</div>,
-	FilesView: () => <div>Live files</div>,
-	GitView: (props: object) => {
-		mocks.gitView(props);
-		return <div>Live Git</div>;
-	},
-	GitHistoryView: () => <div>Git history</div>,
-}));
-vi.mock("@/components/git/panels", () => ({
+vi.mock("@/components/git/conflict-banner", () => ({ ConflictBanner: () => <div>Conflict banner</div> }));
+vi.mock("@/components/git/files-view", () => {
+	mocks.loadedViews.push("files");
+	return { FilesView: () => <div>Live files</div> };
+});
+vi.mock("@/components/git/git-view", () => {
+	mocks.loadedViews.push("git");
+	return {
+		GitView: (props: { gitHistoryPanel?: ReactNode }) => {
+			mocks.gitView(props);
+			return <div>Live Git{props.gitHistoryPanel}</div>;
+		},
+	};
+});
+vi.mock("@/components/git/git-history-view", () => {
+	mocks.loadedViews.push("history");
+	return { GitHistoryView: () => <div>Commit list</div> };
+});
+vi.mock("@/components/git/panels/branch-selector-popover", () => ({
 	BranchPillTrigger: () => null,
 	BranchSelectorPopover: () => null,
-	ScopeBar: () => null,
 }));
-vi.mock("@/components/terminal", () => ({
+vi.mock("@/components/git/panels/scope-bar", () => ({ ScopeBar: () => null }));
+vi.mock("@/components/terminal/shell-terminal-panel", () => ({
 	ShellTerminalPanel: (props: object) => {
 		mocks.shellPanel(props);
 		return <div>Live shell</div>;
@@ -110,10 +131,16 @@ describe("HomeView", () => {
 		(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 		mocks.mainView = "board";
 		mocks.sidebar = null;
+		mocks.isGitHistoryOpen = false;
 		mocks.gitView.mockClear();
 		mocks.hasNoProjects = false;
 		mocks.pendingProjectId = null;
 		mocks.boardProjectId = "saved-project";
+		mocks.authoritativeBoardProjectId = null;
+		mocks.isDocumentVisible = true;
+		mocks.isTaskDestinationPending = false;
+		mocks.isProjectSwitching = false;
+		mocks.projectGit = null;
 		mocks.isRuntimeDisconnected = false;
 		mocks.isProjectUnavailable = true;
 		mocks.shellPanel.mockClear();
@@ -126,6 +153,93 @@ describe("HomeView", () => {
 	afterEach(async () => {
 		await act(async () => root.unmount());
 		container.remove();
+		vi.restoreAllMocks();
+		vi.unstubAllGlobals();
+		vi.useRealTimers();
+	});
+
+	function preloadHarness() {
+		vi.useFakeTimers();
+		const visible = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+		const request = vi.fn<(callback: () => void) => number>().mockReturnValue(0);
+		const cancel = vi.fn();
+		vi.stubGlobal("requestIdleCallback", request);
+		vi.stubGlobal("cancelIdleCallback", cancel);
+		const preload = vi.spyOn(GitView, "preload").mockResolvedValue(undefined);
+		mocks.isProjectUnavailable = false;
+		mocks.authoritativeBoardProjectId = mocks.boardProjectId;
+		mocks.projectGit = {};
+		const render = (loading = false) =>
+			act(() =>
+				root.render(
+					<StrictMode>
+						<HomeView
+							topBar={null}
+							shouldShowProjectLoadingState={loading}
+							editingTaskId={null}
+							inlineTaskEditor={undefined}
+							handleOpenEditTask={() => {}}
+							homeGitSummary={null}
+						/>
+					</StrictMode>,
+				),
+			);
+		return { render, request, cancel, preload, visible };
+	}
+
+	it.each(["all_tasks", "projects"])("only warms Git during idle after the live %s Board settles", (sidebar) => {
+		const { render, request, preload } = preloadHarness();
+		mocks.sidebar = sidebar;
+		render(true);
+		vi.advanceTimersByTime(2000);
+		expect(request).not.toHaveBeenCalled();
+		render();
+		vi.advanceTimersByTime(500);
+		expect(request).not.toHaveBeenCalled();
+		render();
+		vi.advanceTimersByTime(300);
+		expect(request).toHaveBeenCalledOnce();
+		expect(preload).not.toHaveBeenCalled();
+		request.mock.calls[0]![0]();
+		expect(preload).toHaveBeenCalledOnce();
+		expect(mocks.gitView).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{ authoritativeBoardProjectId: null },
+		{ authoritativeBoardProjectId: "previous" },
+		{ projectGit: null },
+		{ projectGit: { folderOnly: true } },
+		{ isProjectUnavailable: true },
+		{ isRuntimeDisconnected: true },
+		{ isProjectSwitching: true },
+		{ isTaskDestinationPending: true },
+		{ isDocumentVisible: false },
+	])("cancels speculation when readiness changes: %j", (change) => {
+		const { render, request, cancel, preload } = preloadHarness();
+		render();
+		vi.advanceTimersByTime(1000);
+		Object.assign(mocks, change);
+		render();
+		expect(cancel).toHaveBeenCalledWith(0);
+		vi.advanceTimersByTime(2000);
+		expect(request).toHaveBeenCalledOnce();
+		expect(preload).not.toHaveBeenCalled();
+	});
+
+	it("cancels pending work on exit and checks actual visibility at idle delivery", () => {
+		const { render, request, cancel, preload, visible } = preloadHarness();
+		render();
+		act(() => root.render(null));
+		vi.advanceTimersByTime(2000);
+		expect(request).not.toHaveBeenCalled();
+		render();
+		vi.advanceTimersByTime(1000);
+		visible.mockReturnValue("hidden");
+		request.mock.calls[0]![0]();
+		expect(preload).not.toHaveBeenCalled();
+		act(() => root.render(null));
+		expect(cancel).toHaveBeenCalledWith(0);
 	});
 
 	it.each(["files", "git", "board"])(
@@ -197,9 +311,11 @@ describe("HomeView", () => {
 		await render(true);
 		expect(container.textContent).toContain("Cross-project activity board");
 		expect(container.textContent).not.toContain("Saved task board");
+		expect(mocks.loadedViews).not.toContain("files");
 
 		mocks.mainView = "files";
 		await render();
+		expect(mocks.loadedViews).toContain("files");
 		expect(container.textContent).toContain("Live files");
 		expect(container.textContent).not.toContain("Cross-project activity board");
 
@@ -208,29 +324,51 @@ describe("HomeView", () => {
 			mocks.sidebar = sidebar;
 			await render();
 			expect(container.textContent).toContain("Saved task board");
+			expect(container.textContent).not.toContain("Live files");
 			expect(container.textContent).not.toContain("Cross-project activity board");
 		}
 	});
 
-	it("passes the open Commit panel and named History action to Home Git", async () => {
+	it("loads Git and History separately and lets the user leave while History loads", async () => {
 		mocks.isProjectUnavailable = false;
-		mocks.mainView = "git";
 		mocks.sidebar = "commit";
-		await act(async () =>
+		const render = () =>
 			root.render(
 				<HomeView
-					topBar={null}
+					topBar={<div>Top bar</div>}
 					shouldShowProjectLoadingState={false}
 					editingTaskId={null}
 					inlineTaskEditor={undefined}
 					handleOpenEditTask={() => {}}
 					homeGitSummary={null}
 				/>,
-			),
-		);
+			);
+		await act(async () => render());
+		expect(mocks.loadedViews).not.toContain("git");
+		mocks.mainView = "git";
+		await act(async () => render());
+		expect(mocks.loadedViews).toContain("git");
+		expect(mocks.loadedViews).not.toContain("history");
 		expect(mocks.gitView).toHaveBeenCalledWith(
 			expect.objectContaining({ commitPanelOpen: true, onOpenHistory: mocks.openGitHistory }),
 		);
+
+		mocks.isGitHistoryOpen = true;
+		act(render);
+		expect(container.textContent).toContain("Live Git");
+		expect(container.textContent).not.toContain("Commit list");
+		expect(container.textContent).toContain("Top bar");
+		expect(container.textContent).toContain("Live shell");
+		mocks.mainView = "board";
+		act(render);
+		await act(async () => vi.dynamicImportSettled());
+		expect(mocks.loadedViews).toContain("history");
+		expect(container.textContent).toContain("Saved task board");
+		expect(container.textContent).not.toMatch(/Live Git|Commit list/);
+
+		mocks.mainView = "git";
+		await act(async () => render());
+		expect(container.textContent).toContain("Commit list");
 	});
 
 	it("forwards separate hide, terminate and restart actions to the home shell", async () => {

@@ -5,6 +5,7 @@ import { Command } from "commander";
 import { runDesktopAllTasks } from "./agent-lab/desktop-all-tasks";
 import { runDesktopIntegrations } from "./agent-lab/desktop-integrations";
 import { runDesktopSmoke } from "./agent-lab/desktop-smoke";
+import { runDesktopStartupComparison } from "./agent-lab/desktop-startup-run";
 import { DesktopAgentModeSchema } from "./agent-lab/desktop-types";
 import { runWindowsNativePaste } from "./agent-lab/desktop-windows-native-paste";
 
@@ -98,6 +99,26 @@ program
 			);
 		},
 	);
+
+program
+	.command("startup")
+	.description("Compare fresh hidden Windows launches and first Git/Files navigation with no task agent")
+	.requiredOption("--app <path>", "Packaged Windows candidate directory")
+	.requiredOption("--baseline <path>", "Distinct packaged Windows baseline directory")
+	.option("--pairs <count>", "Paired launches, 2–10; four balances build and surface order", "4")
+	.option("--dirty", "Modify example.ts before every launch and wait for its diff in Git")
+	.option("--json", "Print timing summary and evidence path as JSON")
+	.action(async (options: { app: string; baseline: string; pairs: string; dirty?: boolean; json?: boolean }) => {
+		const result = await runDesktopStartupComparison(
+			options.baseline,
+			options.app,
+			Number(options.pairs),
+			options.dirty,
+		);
+		process.stdout.write(
+			options.json ? `${JSON.stringify(result, null, 2)}\n` : `Startup comparison: ${result.reportPath}\n`,
+		);
+	});
 
 program
 	.command("desktop-integrations")

@@ -1117,6 +1117,17 @@ export class WorkService {
 			if (facet.source === "jira" && jiraBoardId) return facet.boardIds.includes(jiraBoardId);
 			return true;
 		};
+		// A child can match its parent even when it belongs to a different tab.
+		const childrenByParent = new Map<string, wire.WorkItem[]>();
+		if (query) {
+			for (const { item } of data.items.records) {
+				const { parentItemId } = item;
+				if (parentItemId === null) continue;
+				const children = childrenByParent.get(parentItemId);
+				if (children) children.push(item);
+				else childrenByParent.set(parentItemId, [item]);
+			}
+		}
 		const matchesQuery = (item: wire.WorkItem) =>
 			!query ||
 			[item.title, item.reason, item.body, ...item.messages.map((message) => message.text)].some((text) =>
@@ -1127,10 +1138,7 @@ export class WorkService {
 		const waiting = (item: wire.WorkItem) => Number(orderByReview && item.kind === "pr_waiting_for_replies");
 		const items = tabRows(data, input.tab, input.includeSnoozed, profile, now, input.prQueue === "excluded")
 			.filter(
-				(item) =>
-					matchesFilter(item) &&
-					(matchesQuery(item) ||
-						data.items.records.some(({ item: child }) => child.parentItemId === item.id && matchesQuery(child))),
+				(item) => matchesFilter(item) && (matchesQuery(item) || childrenByParent.get(item.id)?.some(matchesQuery)),
 			)
 			.sort(
 				(a, b) =>

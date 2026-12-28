@@ -1,17 +1,11 @@
 import type { ReactNode } from "react";
 import { createContext, useContext, useEffect, useMemo } from "react";
 
-import type { UseGitHistoryDataResult } from "@/components/git/history";
-import {
-	type ResolvedScope,
-	type ScopeMode,
-	type UseBranchActionsResult,
-	type UseFileBrowserDataResult,
-	useBranchActions,
-	useFileBrowserData,
-	useGitActions,
-	useScopeContext,
-} from "@/hooks/git";
+import type { UseGitHistoryDataResult } from "@/components/git/history/use-git-history-data";
+import { type UseBranchActionsResult, useBranchActions } from "@/hooks/git/use-branch-actions";
+import { type UseFileBrowserDataResult, useFileBrowserData } from "@/hooks/git/use-file-browser-data";
+import { useGitActions } from "@/hooks/git/use-git-actions";
+import { type ResolvedScope, type ScopeMode, useScopeContext } from "@/hooks/git/use-scope-context";
 import { useBoardContext } from "@/providers/board-provider";
 import { useProjectNavigationContext, useProjectSyncContext } from "@/providers/project-provider";
 import { useProjectRuntimeContext } from "@/providers/project-runtime-provider";

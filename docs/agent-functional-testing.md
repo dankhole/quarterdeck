@@ -51,6 +51,22 @@ Add `--show-window` only when visibility/focus is part of the claim; it can take
 
 The lab-only mock keychain avoids modifying the user's macOS Keychain. Ordinary app launches retain native encryption. Never reset Keychain, strip quarantine, disable Gatekeeper, or relax production Electron fuses to make a test pass.
 
+## Windows startup comparison
+
+Build two distinct local, inspection-enabled packages in separate checkouts with the same architecture, Electron, bundled Node and runtime lockfile. Keep the host idle and use absolute paths:
+
+```sh
+npm run agent:desktop -- startup --baseline <original-package> --app <candidate-package> --pairs 4 --json
+```
+
+The default comparison uses clean repositories. Repeat the command with `--dirty` for a separate comparison: the lab makes the same uncommitted edit to `example.ts` before every baseline and candidate launch, and `gitMs` includes waiting for the added text to appear in the diff. `startup-comparison.json` records `fixture` as `clean` or `dirty`. Compare builds within each fixture; don't pool their timings.
+
+Each pair uses the same Git/Files order in both builds, with a fresh hidden process, synthetic repository and profile per launch. The lab marks onboarding as completed in that profile before launching and rejects unexpected dialogs. Four pairs (the default, range 2–10) balance both launch and navigation order. No task agent runs. `startup-comparison.json` links raw samples to each run directory by `runId` and reports medians and ranges, including paired candidate-minus-baseline differences. Failed runs or cleanup abort the comparison. Treat timings as observations, not CI thresholds.
+
+- `launchToBoardMs` runs from the Electron launch call to observing an interactive initial Board. It excludes fixture installation but includes the private bootstrap and driver process checks. `observationStartMs` shows how much time elapsed before the driver could check the renderer. `domContentLoadedMs` is relative to the product document’s navigation, not process launch.
+- `gitMs` and `filesMs` run from DOM activation on the project Board to loaded content, not foreground paint. Read `gitFirst.gitMs` and `filesFirst.filesMs` for first repository use; the second view may reuse modules. Hidden launches do not clear OS caches or reproduce a normal user's profile.
+- Each raw sample's `gitObservation` records document visibility (`visible`) at the Git click. `boardToGitMs` measures the interval from observing the initial Board to that click, including driver checks and any Files-first navigation. `resourceStartFromGitMs` and `responseEndFromGitMs` are the Git shell chunk's Resource Timing `startTime` (fetch initiation) and `responseEnd` relative to the click, not module evaluation times. When Chromium omits private scripts from Resource Timing, the probe estimates these offsets using Playwright’s request clock and the document time origin. Negative offsets indicate earlier events; `null` means no timing was available. These observations do not affect the measured UI durations.
+
 ## Providers
 
 The default `fake` provider is deterministic, offline and suitable for CI. Packaged fake providers send hooks through the candidate’s bundled Node and `dist/hooks.js`, without loading the source CLI through TSX. A fake invocation receipt proves the process launched, not that the runtime accepted its current `SessionStart` hook. Reusable fixture/provider modules remain under `scripts/agent-lab/`; the terminal protocol is in the skill's `references/protocol.md`. Real provider availability does not authorize using it.

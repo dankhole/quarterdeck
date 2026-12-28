@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+	MOBILE_ACTIVITY_MAX_PROJECTS,
+	MOBILE_ACTIVITY_MAX_SCANNED_CARDS,
+} from "../../../src/companion/mobile-activity-projection";
+import {
 	MOBILE_TASK_PAGE_SIZE,
 	mobileResponseSchema,
 	parseMobileRequest,
@@ -277,9 +281,9 @@ describe("mobile runtime domain", () => {
 		).toBe(true);
 	});
 
-	it("marks unavailable and overflowing reads partial and keeps read and scan work bounded", async () => {
+	it("marks unavailable and overflowing projects partial and bounds project reads", async () => {
 		const f = fixture();
-		const projects = Array.from({ length: 20 }, (_, i) => ({
+		const projects = Array.from({ length: MOBILE_ACTIVITY_MAX_PROJECTS + 1 }, (_, i) => ({
 			projectId: `project-${i}`,
 			repoPath: `/private/${i}`,
 			displayName: `Project ${i}`,
@@ -295,22 +299,39 @@ describe("mobile runtime domain", () => {
 			kind: "activity",
 			partial: true,
 		});
-		expect(f.loadProject).toHaveBeenCalledTimes(16);
-		expect(f.loadState).toHaveBeenCalledTimes(16);
-		f.listProjects.mockResolvedValue([f.project]);
-		f.loadProject.mockResolvedValue(f.project);
-		f.loadState.mockResolvedValue(f.state);
-		for (let i = 0; i < 1050; i++)
-			f.state.board.columns[0]?.cards.push({
-				id: `card-${i}`,
-				title: "Saved",
-				prompt: "",
-				baseRef: "",
-				createdAt: i,
-				updatedAt: i,
-			});
-		const response = await f.domain.dispatch(grant, parseMobileRequest({ kind: "activity" }));
-		expect(response).toMatchObject({ kind: "activity", partial: true, tasks: [] });
+		expect(f.loadProject).toHaveBeenCalledTimes(MOBILE_ACTIVITY_MAX_PROJECTS);
+		expect(f.loadState).toHaveBeenCalledTimes(MOBILE_ACTIVITY_MAX_PROJECTS);
+	});
+
+	it.each([
+		{ saved: MOBILE_ACTIVITY_MAX_SCANNED_CARDS + 1, reads: 1, partial: true },
+		{ saved: MOBILE_ACTIVITY_MAX_SCANNED_CARDS, reads: 2, partial: true },
+		{ saved: MOBILE_ACTIVITY_MAX_SCANNED_CARDS - 1, reads: 3, partial: false },
+	])("stops Activity reads only on proven overflow with $saved saved cards", async ({ saved, reads, partial }) => {
+		const loadActivityState = vi.fn<NonNullable<MobileRuntimeDomainDependencies["loadActivityState"]>>();
+		const f = fixture({ loadActivityState });
+		const second = { projectId: "second", repoPath: "/private/second", displayName: "Second" };
+		const third = { projectId: "third", repoPath: "/private/third", displayName: "Third" };
+		const projects = [f.project, second, third];
+		f.listProjects.mockResolvedValue(projects);
+		f.loadProject.mockImplementation(async (id) => projects.find((item) => item.projectId === id) ?? null);
+		const first = structuredClone(f.state);
+		const last = structuredClone(f.state);
+		const card = (id: string) => ({ id, title: null, prompt: "", baseRef: "", createdAt: 1, updatedAt: 1 });
+		for (let i = 0; i < saved; i++) first.board.columns[0]?.cards.push(card(`card-${i}`));
+		first.board.columns[1]?.cards.push(card("trashed-1"), card("trashed-2"));
+		activeTask(f);
+		last.board.columns[1]?.cards.push(card("trashed-3"));
+		loadActivityState
+			.mockResolvedValueOnce(first)
+			.mockResolvedValueOnce({ ...f.state, repoPath: second.repoPath })
+			.mockResolvedValueOnce({ ...last, repoPath: third.repoPath });
+
+		const response = await f.domain.dispatch(f.domain.createGrant(), { kind: "activity" });
+		expect(response).toMatchObject({ kind: "activity", partial, tasks: partial ? [] : [{ taskId: "active-task" }] });
+		expect(f.loadProject).toHaveBeenCalledTimes(reads);
+		expect(loadActivityState).toHaveBeenCalledTimes(reads);
+		expect(f.loadState).not.toHaveBeenCalled();
 	});
 
 	it("projects Activity identity from the narrow reader instead of full state snapshots", async () => {

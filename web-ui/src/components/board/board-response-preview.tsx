@@ -1,4 +1,5 @@
 import { MAX_COMPLETED_REPLY_CHARS } from "@runtime-contract";
+import { memo } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { cn } from "@/components/ui/cn";
@@ -79,7 +80,13 @@ const PREVIEW_COMPONENTS: Components = {
 	hr: () => <hr className="m-0 border-border" />,
 };
 
-export function BoardResponsePreview({ text, className }: { text: string; className?: string }): React.ReactElement {
+export const BoardResponsePreview = memo(function BoardResponsePreview({
+	text,
+	className,
+}: {
+	text: string;
+	className?: string;
+}): React.ReactElement {
 	return (
 		<div
 			data-board-response-preview
@@ -95,4 +102,4 @@ export function BoardResponsePreview({ text, className }: { text: string; classN
 			</Markdown>
 		</div>
 	);
-}
+});

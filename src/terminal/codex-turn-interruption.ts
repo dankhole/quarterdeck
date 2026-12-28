@@ -1,5 +1,8 @@
-import type { RuntimeTaskSessionSummary } from "../core";
-import { canApplyCodexRenderedTurnInterruption, type SessionTransitionEvent } from "./session-state-machine";
+import {
+	canApplyCodexRenderedTurnInterruption,
+	type OutputInspectionSummary,
+	type SessionTransitionEvent,
+} from "./session-state-machine";
 import type { TerminalScreenSnapshot } from "./terminal-state-mirror";
 
 const TURN_FAILURE_MESSAGES = [
@@ -77,7 +80,7 @@ export function isCodexTurnInterruptedScreen(screen: TerminalScreenSnapshot): bo
 
 /** This compatibility evidence may only remove Running or a current Codex permission wait; it never asserts work. */
 export interface CodexTurnInterruptionDetector {
-	detect: (screen: TerminalScreenSnapshot, summary: RuntimeTaskSessionSummary) => SessionTransitionEvent | null;
+	detect: (screen: TerminalScreenSnapshot, summary: OutputInspectionSummary) => SessionTransitionEvent | null;
 }
 
 export function createCodexTurnInterruptionDetector(): CodexTurnInterruptionDetector {

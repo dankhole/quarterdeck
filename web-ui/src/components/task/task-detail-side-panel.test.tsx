@@ -11,7 +11,7 @@ const { mockCommitPanel, mockColumnContextPanel } = vi.hoisted(() => ({
 	mockColumnContextPanel: vi.fn(),
 }));
 
-vi.mock("@/components/git/panels", () => ({
+vi.mock("@/components/git/panels/commit-panel", () => ({
 	CommitPanel: (props: object) => {
 		mockCommitPanel(props);
 		return <div data-testid="commit-panel" />;

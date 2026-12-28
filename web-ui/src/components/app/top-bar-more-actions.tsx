@@ -5,7 +5,15 @@ import { TaskUsageControl, type TaskUsageControlProps } from "@/components/app/t
 import { topBarIconClass, topBarMoreActionClass } from "@/components/app/top-bar-control-styles";
 import { Button } from "@/components/ui/button";
 
-export function TopBarMoreActions({ children, usage }: { children: ReactNode; usage?: TaskUsageControlProps | null }) {
+export function TopBarMoreActions({
+	children,
+	usage,
+	triggerRef,
+}: {
+	children: ReactNode;
+	usage?: TaskUsageControlProps | null;
+	triggerRef?: React.Ref<HTMLButtonElement>;
+}) {
 	// Never carry the reader or Codex quota consent into another task, launch or view.
 	const scope = usage
 		? JSON.stringify([
@@ -41,6 +49,7 @@ export function TopBarMoreActions({ children, usage }: { children: ReactNode; us
 		>
 			<Popover.Trigger asChild>
 				<Button
+					ref={triggerRef}
 					variant="ghost"
 					size="sm"
 					icon={<Ellipsis size={16} />}

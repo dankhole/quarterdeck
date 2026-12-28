@@ -1,10 +1,10 @@
 import { sessionSummaryMatchesTask } from "@runtime-contract";
 import { Info, Pin } from "lucide-react";
 import { type ReactNode, useLayoutEffect } from "react";
-import { GitChangeCount } from "@/components/app/git-branch-status-control";
-import { GitBranchStatusControl } from "@/components/app/top-bar";
-import { FilesView, GitView } from "@/components/git";
-import { BranchPillTrigger, BranchSelectorPopover, ScopeBar } from "@/components/git/panels";
+import { GitBranchStatusControl, GitChangeCount } from "@/components/app/git-branch-status-control";
+import { FilesView, GitView } from "@/components/git/deferred-repository-views";
+import { BranchPillTrigger, BranchSelectorPopover } from "@/components/git/panels/branch-selector-popover";
+import { ScopeBar } from "@/components/git/panels/scope-bar";
 import { TaskIntegrationPanel } from "@/components/integrations/task-integration-panel";
 import type { TaskDetailRepositoryProps } from "@/components/task/task-detail-screen";
 import { Button } from "@/components/ui/button";

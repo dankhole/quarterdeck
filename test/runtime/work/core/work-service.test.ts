@@ -25,7 +25,7 @@ import type {
 } from "../../../../src/work/types.js";
 import { createWorkHttpClient, WorkCredentials } from "../../../../src/work/work-adapters.js";
 import { createRuntimeWorkService } from "../../../../src/work/work-components.js";
-import { DAY_MS } from "../../../../src/work/work-items.js";
+import { DAY_MS, waitingRecord } from "../../../../src/work/work-items.js";
 import { WorkService, type WorkServiceDependencies } from "../../../../src/work/work-service.js";
 import { WorkStore } from "../../../../src/work/work-store.js";
 import { sanitizeWorkBranch } from "../../../../src/work/work-task-draft.js";
@@ -959,6 +959,28 @@ describe("Work runtime core", () => {
 		});
 	});
 
+	it("searches a large inbox without scanning all parent links for each miss", async () => {
+		const { service, profileId, store } = await environment();
+		const data = await store.read(profileId);
+		let parentReads = 0;
+		data.items.records = Array.from({ length: 1_000 }, (_, i) => {
+			const record = waitingRecord(profileId, `Request ${i}`, null, null, null, BASE);
+			record.item = {
+				...record.item,
+				get parentItemId() {
+					parentReads++;
+					return null;
+				},
+			};
+			return record;
+		});
+		vi.spyOn(store, "read").mockResolvedValueOnce(data);
+		const result = await service.listItems({ profileId, tab: "waiting", query: "absent" });
+		expect(result.items).toEqual([]);
+		expect(result.counts.waiting).toBe(1_000);
+		expect(parentReads).toBeLessThanOrEqual(data.items.records.length);
+	});
+
 	it("groups cross-source references, explains mute rules, honors overrides, and resumes expired or changed snoozes", async () => {
 		const { service, refresh, item, feed, profileId, clock } = await environment();
 		service.setEnabled(true);
@@ -971,6 +993,8 @@ describe("Work runtime core", () => {
 		const parent = await item();
 		const [child] = (await service.getItem(parent.id)).children;
 		expect(child).toMatchObject({ parentItemId: parent.id, source: "slack" });
+		const search = await service.listItems({ profileId, tab: "pull_requests", query: "  BOB MENTIONED  " });
+		expect(search.items.map(({ id }) => id)).toEqual([parent.id]);
 		expect((await service.listItems({ profileId, tab: "needs_you" })).items.map(({ id }) => id)).toEqual([parent.id]);
 		const { profile: latest } = await service.getProfile(profileId);
 		latest.rules = [

@@ -1,12 +1,15 @@
-import type { SearchQuery } from "@codemirror/search";
 import { type ReactElement, useMemo } from "react";
-import { SourceEditor, type SourceEditorRange } from "@/components/editor/source-editor";
+import { deferSurface } from "@/components/app/deferred-surface";
+import type { SourceEditorRange } from "@/components/editor/source-editor";
+import type { PreviewSearchOptions } from "@/components/search/search-preview-editor";
 import type { TextMatchRange } from "@/components/search/text-search-match";
 import type { WorkdirSearchScope } from "@/hooks/search/search-scope";
 import { useSearchPreview } from "@/hooks/search/use-search-preview";
 import { useMeasure } from "@/utils/react-use";
 
-const ignoreChange = () => {};
+const SearchPreviewEditor = deferSurface("Search preview", () =>
+	import("./search-preview-editor").then((m) => m.SearchPreviewEditor),
+);
 
 export function SearchResultPreview({
 	projectId,
@@ -22,7 +25,7 @@ export function SearchResultPreview({
 	path: string | null;
 	defer?: boolean;
 	line?: number;
-	previewSearch?: SearchQuery;
+	previewSearch?: PreviewSearchOptions;
 	match?: { lineText: string; range: TextMatchRange };
 }): ReactElement {
 	const [paneRef, { width }] = useMeasure<HTMLElement>();
@@ -84,20 +87,14 @@ export function SearchResultPreview({
 							Preview truncated; matches beyond the loaded content cannot be shown.
 						</div>
 					) : null}
-					<SourceEditor
+					<SearchPreviewEditor
 						key={path}
 						path={path}
-						ariaLabel="Read-only search preview"
-						language=""
 						value={content.content}
-						readOnly
-						wordWrap={wrap}
-						scrollToLine={range ? undefined : (line ?? 1)}
-						scrollToRange={range}
+						wrap={wrap}
+						line={line}
+						range={range}
 						previewSearch={previewSearch}
-						centerRangeHorizontally={!wrap}
-						focusOnScrollToRange={false}
-						onChange={ignoreChange}
 					/>
 				</>
 			) : null}

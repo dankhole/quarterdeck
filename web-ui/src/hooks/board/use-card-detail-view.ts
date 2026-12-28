@@ -7,7 +7,9 @@ import {
 } from "@/hooks/board/card-detail-view";
 import { type ReviewSendResult, useReviewSend } from "@/hooks/board/use-review-send";
 import { type TaskTerminalState, useTaskTerminalState } from "@/hooks/board/use-task-terminal-state";
-import { useBranchActions, useFileBrowserData, useScopeContext } from "@/hooks/git";
+import { useBranchActions } from "@/hooks/git/use-branch-actions";
+import { useFileBrowserData } from "@/hooks/git/use-file-browser-data";
+import { useScopeContext } from "@/hooks/git/use-scope-context";
 import { useBoardContext } from "@/providers/board-provider";
 import { useGitContext } from "@/providers/git-provider";
 import { useProjectSyncContext } from "@/providers/project-provider";

@@ -102,6 +102,11 @@ jobs:
       - name: Install web-ui dependencies
         run: npm ci --prefix web-ui
 
+      # Some immutable tags support companion releases but predate check:startup.
+      - name: Check production renderer startup graph
+        if: ${{ !inputs.legacy_release && matrix.os == 'ubuntu-latest' && matrix.node-version == '24.21.0' }}
+        run: npm --prefix web-ui run check:startup ${{ inputs.ref && '--if-present' || '' }}
+
       - name: Build
         run: npm run build
 

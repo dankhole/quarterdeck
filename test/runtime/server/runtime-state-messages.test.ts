@@ -5,6 +5,7 @@ import {
 	RUNTIME_NOTIFICATION_TASK_PROMPT_PREVIEW_MAX,
 	runtimeStateStreamSnapshotMessageSchema,
 	runtimeStateStreamTaskNotificationMessageSchema,
+	toNotificationTaskPromptPreview,
 } from "../../../src/core/api/streams";
 import { collectNotificationTaskCards } from "../../../src/server/runtime-notification-task-cards";
 import {
@@ -72,6 +73,16 @@ function expectStripped(summary: RuntimeTaskSessionSummary | undefined): void {
 }
 
 describe("notification task cards", () => {
+	it("truncates after whitespace normalization, including across long runs at the preview boundary", () => {
+		const limit = RUNTIME_NOTIFICATION_TASK_PROMPT_PREVIEW_MAX;
+		const padding = " \n\t\u00a0".repeat(limit);
+		const almostFull = "x".repeat(limit - 1);
+		expect(toNotificationTaskPromptPreview(padding)).toBe("");
+		expect(toNotificationTaskPromptPreview(`${padding}first${padding}second`)).toBe("first second");
+		expect(toNotificationTaskPromptPreview(`${almostFull}${padding}`)).toBe(almostFull);
+		expect(toNotificationTaskPromptPreview(`${almostFull}${padding}next`)).toBe(`${almostFull} `);
+	});
+
 	it("carries bounded board identity for linked summaries, including Trash, but not orphans", () => {
 		const projectId = "project-1";
 		const summary = createSummaryWithReceipts();

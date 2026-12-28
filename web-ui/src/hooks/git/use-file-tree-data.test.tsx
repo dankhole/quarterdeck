@@ -64,6 +64,33 @@ describe("useFileTreeData", () => {
 		await act(async () => vi.advanceTimersByTimeAsync(15_000));
 		expect(query).not.toHaveBeenCalled();
 	});
+	it("keeps the tree inputs stable across unchanged polls but publishes status and fresh listings", async () => {
+		const files = Array.from({ length: 1_000 }, (_, index) => `file-${index}`);
+		query.mockImplementation(async () => fileTreePage({ files: [...files], directories: ["src"] }));
+		await act(async () => root.render(<Harness />));
+		const fileLists = new Set([latest.files]);
+		const directoryLists = new Set([latest.directories]);
+		for (let round = 0; round < 5; round++) {
+			await act(async () => vi.advanceTimersByTimeAsync(5_000));
+			fileLists.add(latest.files);
+			directoryLists.add(latest.directories);
+		}
+		expect(query).toHaveBeenCalledTimes(6);
+		expect([fileLists.size, directoryLists.size]).toEqual([1, 1]);
+
+		query.mockRejectedValueOnce(new Error("offline"));
+		await act(async () => vi.advanceTimersByTimeAsync(5_000));
+		expect(latest.fileListError?.message).toBe("offline");
+		expect(fileLists.has(latest.files)).toBe(true);
+		query.mockResolvedValueOnce(fileTreePage({ files, directories: ["src"], mutable: false }));
+		await act(async () => vi.advanceTimersByTimeAsync(5_000));
+		expect(latest.fileListError).toBeNull();
+		expect(latest.fileListData?.mutable).toBe(false);
+		query.mockResolvedValueOnce(fileTreePage({ snapshotId: "fresh", files: ["new"] }));
+		await act(async () => vi.advanceTimersByTimeAsync(5_000));
+		expect(latest.files).toEqual(["new"]);
+		expect(latest.directories).toEqual([]);
+	});
 	it("retains load-more pages during polling and resets them on a new snapshot", async () => {
 		await act(async () => root.render(<Harness />));
 		query.mockResolvedValueOnce(fileTreePage({ files: ["later"], nextCursor: "last" }));
@@ -124,8 +151,11 @@ describe("useFileTreeData", () => {
 					resolveSlow = resolve;
 				}),
 		);
+		const directories = latest.directories;
 		await act(async () => vi.advanceTimersByTimeAsync(25_000));
 		expect(query).toHaveBeenCalledTimes(2);
+		expect(latest.directoryPages[""]?.loading).toBe(true);
+		expect(latest.directories).toBe(directories);
 		await act(async () => resolveSlow(fileTreePage({ directories: ["src"] })));
 		await act(async () => vi.advanceTimersByTimeAsync(5_000));
 		expect(query).toHaveBeenCalledTimes(3);

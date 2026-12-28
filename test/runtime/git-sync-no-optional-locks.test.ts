@@ -101,21 +101,50 @@ describe("git-sync --no-optional-locks", () => {
 		);
 	});
 
-	it("probeGitWorkdirState passes --no-optional-locks to git status", async () => {
+	it("reads HEAD with status so a tracking branch needs only root discovery and status", async () => {
 		setupExecFileMock();
-		await probeGitWorkdirState(FAKE_REPO);
+		const probe = await probeGitWorkdirState(FAKE_REPO);
 
+		expect(probe.headCommit).toBe(FAKE_COMMIT);
+		expect(capturedCalls()).toHaveLength(2);
 		const statusCall = findCallContaining("status");
 		assertFlagBeforeSubcommand(statusCall, "status");
-		expect(statusCall.args).toContain("-z");
+		expect(statusCall.args).toEqual(expect.arrayContaining(["--porcelain=v2", "--branch", "-z"]));
 	});
 
-	it("probeGitWorkdirState passes --no-optional-locks to git rev-parse HEAD", async () => {
-		setupExecFileMock();
-		await probeGitWorkdirState(FAKE_REPO);
+	it("reads a detached SHA-256 HEAD from status", async () => {
+		const oid = "a".repeat(64);
+		setupExecFileMock(`# branch.oid ${oid}\0# branch.head (detached)\0`);
+		const probe = await probeGitWorkdirState(FAKE_REPO);
 
-		const revParseCall = findCallContaining("rev-parse", "HEAD");
+		expect(probe.headCommit).toBe(oid);
+		expect(probe.currentBranch).toBeNull();
+		expect(capturedCalls()).toHaveLength(2);
+	});
+
+	it("treats an initial branch as having no HEAD without a separate verification", async () => {
+		setupExecFileMock("# branch.oid (initial)\0# branch.head main\0");
+		const probe = await probeGitWorkdirState(FAKE_REPO);
+
+		expect(probe.headCommit).toBeNull();
+		expect(probe.currentBranch).toBe("main");
+		expect(capturedCalls().some(({ args }) => args.includes("--verify"))).toBe(false);
+	});
+
+	it.each(["", "# branch.oid invalid\0"])("falls back to lock-free HEAD verification for %j", async (header) => {
+		setupExecFileMock(`${header}# branch.head (detached)\0`);
+		const probe = await probeGitWorkdirState(FAKE_REPO);
+
+		expect(probe.headCommit).toBe(FAKE_COMMIT);
+		const revParseCall = findCallContaining("rev-parse", "--verify", "HEAD");
 		assertFlagBeforeSubcommand(revParseCall, "rev-parse");
+	});
+
+	it("preserves raw rev-parse output when trimming is disabled", async () => {
+		setupExecFileMock();
+		const probe = await probeGitWorkdirState(FAKE_REPO, { trimStdout: false });
+
+		expect(probe.headCommit).toBe(`${FAKE_COMMIT}\n`);
 	});
 
 	it("getGitSyncSummary passes --no-optional-locks to git diff", async () => {

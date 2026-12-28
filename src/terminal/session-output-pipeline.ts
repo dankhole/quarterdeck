@@ -5,6 +5,7 @@
 
 import type { RuntimeTaskSessionSummary } from "../core";
 import type { ProcessEntry } from "./session-manager-types";
+import type { OutputInspectionSummary } from "./session-state-machine";
 import type { SessionTransitionEvent, SessionTransitionResult } from "./session-summary-store";
 import {
 	beginClaudeWorkspaceTrustOutput,
@@ -28,7 +29,7 @@ const OSC_BACKGROUND_QUERY_REPLY = "\u001b]11;rgb:1717/1717/2121\u001b\\";
 const pendingDeferredBroadcasts = new WeakMap<TerminalStateMirror, number>();
 
 export interface OutputPipelineDeps {
-	getSummary: (taskId: string) => RuntimeTaskSessionSummary | null;
+	getSummary: (taskId: string) => OutputInspectionSummary | null;
 	updateStore: (taskId: string, patch: Partial<RuntimeTaskSessionSummary>) => RuntimeTaskSessionSummary | null;
 	applyTransitionEvent: (
 		entry: ProcessEntry,
@@ -66,16 +67,13 @@ export function processTaskSessionOutput(
 
 	// 2. Resolve whether this write needs a rendered-screen inspection. Approval
 	//    overlays are terminal UI, so transcript chunks are not lifecycle truth.
-	const liveSummary = deps.getSummary(taskId);
 	const activeAtWrite = entry.active;
+	const mirror = entry.terminalStateMirror;
+	const liveSummary = mirror && activeAtWrite.detectOutputTransition ? deps.getSummary(taskId) : null;
 	const codexTrustRevision = beginCodexWorkspaceTrustOutput(activeAtWrite);
 	const claudeTrustRevision = beginClaudeWorkspaceTrustOutput(activeAtWrite);
 	const inspectRenderedScreen =
-		entry.terminalStateMirror !== null &&
-		activeAtWrite.detectOutputTransition !== null &&
-		liveSummary !== null &&
-		(activeAtWrite.shouldInspectOutputForTransition?.(liveSummary) ?? true);
-	const mirror = entry.terminalStateMirror;
+		liveSummary !== null && (activeAtWrite.shouldInspectOutputForTransition?.(liveSummary) ?? true);
 	const deferBroadcast =
 		mirror !== null && (inspectRenderedScreen || (pendingDeferredBroadcasts.get(mirror) ?? 0) > 0);
 	const outputListeners = deferBroadcast

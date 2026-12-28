@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SourceEditorProps } from "@/components/editor/source-editor";
 import type { RuntimeFileContentResponse } from "@/runtime/types";
 import { FileFinderOverlay } from "./file-finder-overlay";
+import type { PreviewSearchOptions } from "./search-preview-editor";
 import { SearchResultPreview } from "./search-result-preview";
 import { TextSearchOverlay } from "./text-search-overlay";
 
@@ -16,7 +17,7 @@ const { getContent, searchFiles, searchText, editor, pane } = vi.hoisted(() => (
 	pane: { width: 0 },
 }));
 vi.mock("@/utils/react-use", async (original) => ({
-	...(await original<typeof import("@/utils/react-use")>()),
+	...(await original<Record<string, unknown>>()),
 	useMeasure: () => {
 		const [target, setTarget] = useState<Element | null>(null);
 		return [setTarget, { width: target?.tagName === "SECTION" ? pane.width : 0 }];
@@ -69,9 +70,9 @@ describe("search preview", () => {
 	});
 	it("wraps only a narrow text-search preview and keeps scrolling to the match", async () => {
 		getContent.mockResolvedValue(content("before needle after"));
-		const query = new SearchQuery({ search: "needle" });
+		const query = { search: "needle", caseSensitive: true, regexp: true };
 		const match = { lineText: "before needle after", range: { start: 7, end: 13 } };
-		const render = (width: number, previewSearch?: SearchQuery) =>
+		const render = (width: number, previewSearch?: PreviewSearchOptions) =>
 			act(async () => {
 				pane.width = width;
 				root.render(
@@ -86,17 +87,24 @@ describe("search preview", () => {
 				);
 			});
 		await render(719, query);
+		await act(async () => vi.dynamicImportSettled());
 		const range = { start: { line: 0, character: 7 }, end: { line: 0, character: 13 } };
 		expect(editor).toHaveBeenLastCalledWith(
-			expect.objectContaining({ wordWrap: true, centerRangeHorizontally: false, scrollToRange: range }),
+			expect.objectContaining({
+				wordWrap: true,
+				centerRangeHorizontally: false,
+				scrollToRange: range,
+				previewSearch: expect.objectContaining({ ...query, literal: true }),
+			}),
 		);
+		expect(editor.mock.lastCall?.[0].previewSearch).toBeInstanceOf(SearchQuery);
 		expect(container.querySelector("[data-match-line]")?.getAttribute("data-match-line")).toBe("1");
 		await render(720, query);
 		expect(editor).toHaveBeenLastCalledWith(
 			expect.objectContaining({ wordWrap: false, centerRangeHorizontally: true, scrollToRange: range }),
 		);
 		await render(400);
-		expect(editor).toHaveBeenLastCalledWith(expect.objectContaining({ wordWrap: false }));
+		expect(editor).toHaveBeenLastCalledWith(expect.objectContaining({ wordWrap: false, previewSearch: undefined }));
 	});
 
 	it("skips reads and the editor while hidden, then loads the current highlight when visible", async () => {
@@ -119,6 +127,7 @@ describe("search preview", () => {
 		await act(async () => hidden.resolve(content("stale hidden response")));
 		expect(editor).not.toHaveBeenCalled();
 		await render(400, "c.ts");
+		await act(async () => vi.dynamicImportSettled());
 		expect(editor).toHaveBeenLastCalledWith(expect.objectContaining({ path: "c.ts", value: "preview" }));
 		await render(0, "c.ts");
 		expect(container.querySelector('[data-testid="preview-source"]')).toBeNull();
@@ -132,6 +141,7 @@ describe("search preview", () => {
 				root.render(<SearchResultPreview projectId="p" searchScope={scope} path={path} defer={defer} />);
 			});
 		await render("a.ts", false);
+		await act(async () => vi.dynamicImportSettled());
 		expect(getContent).toHaveBeenCalledTimes(1);
 		for (let i = 0; i < 2; i += 1) {
 			await render("b.ts", true);
@@ -166,6 +176,7 @@ describe("search preview", () => {
 			expect.anything(),
 		);
 		await act(async () => old.resolve(content("stale")));
+		await act(async () => vi.dynamicImportSettled());
 		expect(container.textContent).not.toContain("stale");
 		expect(editor).toHaveBeenLastCalledWith(
 			expect.objectContaining({ path: "new.ts", scrollToLine: 42, readOnly: true }),
@@ -174,6 +185,7 @@ describe("search preview", () => {
 	it("detects a preview grammar from its filename rather than a coarse runtime hint", async () => {
 		getContent.mockResolvedValueOnce({ ...content("$color: red;"), language: "css" });
 		await act(async () => root.render(<SearchResultPreview projectId="p" searchScope={scope} path="theme.scss" />));
+		await act(async () => vi.dynamicImportSettled());
 		expect(editor).toHaveBeenLastCalledWith(expect.objectContaining({ path: "theme.scss", language: "" }));
 	});
 
@@ -220,6 +232,7 @@ describe("search preview", () => {
 		const input = container.querySelector("input")!;
 		await type(input, "ts");
 		await act(async () => vi.advanceTimersByTimeAsync(150));
+		await act(async () => vi.dynamicImportSettled());
 		expect(editor).toHaveBeenLastCalledWith(expect.objectContaining({ path: "a.ts" }));
 		await key(input, "ArrowDown");
 		expect(editor).toHaveBeenLastCalledWith(expect.objectContaining({ path: "src/b.ts" }));
@@ -387,6 +400,7 @@ describe("search preview", () => {
 		await type(input, "needle");
 		await key(input, "Enter");
 		await key(input, "ArrowDown");
+		await act(async () => vi.dynamicImportSettled());
 		expect(editor).toHaveBeenLastCalledWith(
 			expect.objectContaining({
 				scrollToRange: { start: { line: 11, character: 0 }, end: { line: 11, character: 6 } },
