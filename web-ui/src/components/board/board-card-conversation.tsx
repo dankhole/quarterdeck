@@ -71,11 +71,7 @@ export function BoardCardConversation({
 							? "Starting…"
 							: response || card.prompt || "No response yet. Open the agent to follow its progress."
 					}
-					className={
-						response
-							? "text-[color:color-mix(in_srgb,var(--color-text-primary)_78%,var(--color-text-secondary))]"
-							: "text-card-prompt"
-					}
+					className={response ? "text-readable-gray [--color-text-emphasis:currentColor]" : "text-card-prompt"}
 				/>
 			</div>
 			{!classic && integrationSummary}

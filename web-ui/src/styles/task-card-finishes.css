@@ -61,14 +61,14 @@
 	}
 
 	/* Keep the edge under the fill thin: a full pixel outside the glyph looks outlined at 13px. */
-	.kb-board-card-tinted .text-card-prompt {
+	.kb-board-card-tinted [data-board-response-preview] {
 		paint-order: stroke fill;
-		-webkit-text-stroke: 1px rgb(0 0 0 / var(--task-card-prompt-edge, 40%));
+		-webkit-text-stroke: 1px rgb(0 0 0 / var(--task-card-preview-edge, 40%));
 	}
 }
 
 [data-task-card-style="cast"] {
-	--task-card-prompt-edge: 50%;
+	--task-card-preview-edge: 50%;
 	--task-card-text-edge: 2px rgb(0 0 0 / 27%);
 	--task-card-rise: color-mix(in srgb, var(--task-card-fill) 87%, var(--color-text-primary));
 	--task-card-highlight: color-mix(in srgb, var(--task-card-edge) 73%, var(--color-text-primary));

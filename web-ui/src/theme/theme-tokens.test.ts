@@ -132,8 +132,8 @@ describe("shared desktop and phone tokens", () => {
 		expect(finishes).toContain("paint-order: stroke fill;");
 		expect(finishes).toContain("-webkit-text-stroke: var(--task-card-text-edge, 2px rgb(0 0 0 / 12%))");
 		expect(finishes).toContain("--task-card-text-edge: 2px rgb(0 0 0 / 27%)");
-		expect(finishes).toContain("-webkit-text-stroke: 1px rgb(0 0 0 / var(--task-card-prompt-edge, 40%))");
-		expect(finishes).toContain("--task-card-prompt-edge: 50%");
+		expect(finishes).toContain("-webkit-text-stroke: 1px rgb(0 0 0 / var(--task-card-preview-edge, 40%))");
+		expect(finishes).toContain("--task-card-preview-edge: 50%");
 	});
 
 	it.each(APP_THEMES)("models $label text on raised, hover and tinted card surfaces", ({ id }) => {
@@ -167,11 +167,14 @@ describe("shared desktop and phone tokens", () => {
 		const board = color("card");
 		const compact = color("sidebar-card");
 		// The sidebar uses an OKLab underlay, not this sRGB wash model.
-		const inks = { primary, prompt, details };
+		const reply = color("readable-gray");
+		expect(luminance(reply)).toBeLessThan(luminance(primary));
+		const inks = { primary, prompt, reply, details };
 		const phone = [[12, 30, 768, 78, "details"]] as const;
 		const rich = [
 			[14, 12, 448, 336, "primary"], // title
-			[14, 42, 448, 336, "prompt"], // not a live reply
+			[14, 42, 448, 336, "prompt"],
+			[14, 42, 448, 336, "reply"],
 			[14, 308, 448, 336, "details"], // project, branch and Shared
 		] as const;
 		function checkWash(
@@ -182,11 +185,11 @@ describe("shared desktop and phone tokens", () => {
 			last: number,
 			edgeOpacity = 0,
 			rise = fill,
-			promptEdge = 40,
+			previewEdge = 40,
 		) {
 			for (const [x, y, width, height, role] of samples) {
 				// Model the edge color only. Fractional coverage and the unassisted face have lower contrast.
-				const edge = role === "prompt" ? promptEdge : edgeOpacity;
+				const edge = role === "prompt" || role === "reply" ? previewEdge : edgeOpacity;
 				const brightest = Math.max(
 					...tints.map((tint) => {
 						const face = washAt(fill, rise, tint, first, last, x, y, width, height);

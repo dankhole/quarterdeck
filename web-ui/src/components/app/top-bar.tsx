@@ -291,10 +291,10 @@ export function TopBar({
 			/>
 			{!minimal && openProjectAction}
 			{!minimal && runShortcutAction}
-			<div className="flex shrink-0 items-center gap-0.5">
+			<div className={cn("flex shrink-0 items-center gap-0.5", compact && !minimal && runShortcutAction && "ml-1")}>
 				{!compact && promptShortcutAction}
 				{!compact && (openProjectAction || runShortcutAction || promptShortcutAction) ? (
-					<span aria-hidden="true" className="h-[18px] w-px shrink-0 bg-border" />
+					<span aria-hidden="true" className="mx-1 h-[18px] w-px shrink-0 bg-border" />
 				) : null}
 				<div className={cn("flex shrink-0 items-center", compact ? "gap-0.5" : "gap-1")}>
 					{onToggleTerminal ? (

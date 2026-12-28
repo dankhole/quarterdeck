@@ -103,6 +103,7 @@ describe("board card conversation", () => {
 				);
 			await render(summary);
 			expect(preview().querySelector("strong")?.textContent).toBe("Current progress");
+			expect(preview().classList).toContain("text-readable-gray");
 			expect(container.textContent).not.toContain("Current final");
 			await render({ ...summary, progressMessage: null });
 			expect(preview().querySelector("strong")?.textContent).toBe("Current final");
@@ -111,6 +112,7 @@ describe("board card conversation", () => {
 			expect(preview().querySelector("strong")?.textContent).toBe("Current final");
 			await render({ ...summary, progressMessage: null, latestHookActivity: null });
 			expect(preview().querySelector("strong")?.textContent).toBe("Latest retained");
+			expect(preview().classList).toContain("text-readable-gray");
 			expect(container.textContent).not.toContain("Older retained");
 			expect(container.querySelector("time")).toBeNull();
 			await render({ ...summary, progressMessage: null, latestHookActivity: null, completedResponses: [] });
@@ -259,9 +261,7 @@ describe("board card conversation", () => {
 		expect(preview().classList.contains("text-[13px]")).toBe(true);
 		expect(preview().classList.contains("leading-[1.55]")).toBe(true);
 		expect(preview().classList.contains("font-ui")).toBe(true);
-		expect(preview().classList).toContain(
-			"text-[color:color-mix(in_srgb,var(--color-text-primary)_78%,var(--color-text-secondary))]",
-		);
+		expect(preview().classList).toContain("text-readable-gray");
 		expect(preview().parentElement?.classList.contains("mt-2.5")).toBe(true);
 		expect(preview().textContent).toBe(text);
 		await render();
