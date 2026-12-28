@@ -138,7 +138,12 @@ function CompareReview({
 
 	return (
 		<>
-			<div ref={reviewRef} tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 outline-none">
+			<div
+				ref={reviewRef}
+				tabIndex={-1}
+				data-file-tree-hidden={!fileTreeVisible || undefined}
+				className="flex min-h-0 min-w-0 flex-1 outline-none"
+			>
 				<DiffViewerPanel
 					presentation="focused"
 					focusedLayout={{

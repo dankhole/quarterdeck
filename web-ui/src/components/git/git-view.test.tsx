@@ -131,6 +131,7 @@ describe("GitView Compare pop-out", () => {
 	}
 	it.each([true, false])("isolates Commit tree visibility from the normal preference (%s)", async (normalVisible) => {
 		const tree = () => container.querySelector('[data-testid="git-file-tree"]');
+		const pane = () => container.querySelector("[data-diff-layout-pane]");
 		const toggle = (action: "Show" | "Hide") =>
 			container.querySelector<HTMLButtonElement>(`[aria-label="${action} file tree"]`)!;
 		await render();
@@ -140,7 +141,9 @@ describe("GitView Compare pop-out", () => {
 		await render({ commitPanelOpen: true });
 		expect(tree()).toBeNull();
 		expect(toggle("Show").getAttribute("aria-expanded")).toBe("false");
+		expect(pane()?.hasAttribute("data-file-tree-hidden")).toBe(true);
 		await act(async () => toggle("Show").click());
+		expect(pane()?.hasAttribute("data-file-tree-hidden")).toBe(false);
 		expect(tree()?.parentElement?.style.flexBasis).toBe("31%");
 		await act(async () => toggle("Hide").click());
 		expect(tree()).toBeNull();

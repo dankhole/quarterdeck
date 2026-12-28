@@ -21,6 +21,7 @@ import { ReviewDocumentDiff } from "@/components/editor/review-document-diff";
 import { FileTreePanel } from "@/components/git/panels/file-tree-panel";
 import { truncatePathMiddle } from "@/components/shared/diff-renderer";
 import { Button } from "@/components/ui/button";
+import { Tooltip } from "@/components/ui/tooltip";
 import { createReviewDocument, type ReviewContent, type ReviewScope } from "@/hooks/git/review-document";
 import { ResizeHandle } from "@/resize/resize-handle";
 import { useGitCommitDiffLayout } from "@/resize/use-git-commit-diff-layout";
@@ -85,6 +86,7 @@ export function GitCommitDiffPanel({
 	errorMessage,
 	selectedPath,
 	onSelectPath,
+	compactHeaderActions = false,
 	renderHeader,
 }: {
 	diffSource: GitCommitDiffSource | null;
@@ -94,6 +96,7 @@ export function GitCommitDiffPanel({
 	errorMessage?: string | null;
 	selectedPath: string | null;
 	onSelectPath: (path: string | null) => void;
+	compactHeaderActions?: boolean;
 	renderHeader?: (fileTreeToggle: ReactNode) => ReactNode;
 }): React.ReactElement {
 	const [expandedPaths, setExpandedPaths] = useState<Record<string, boolean>>({});
@@ -329,11 +332,13 @@ export function GitCommitDiffPanel({
 		);
 	}
 
-	const fileTreeToggle = (
+	const fileTreeLabel = fileTreeVisible ? "Hide changed files" : "Show changed files";
+	const fileTreeButton = (
 		<Button
 			variant="ghost"
 			size="sm"
-			className="ml-auto shrink-0"
+			className={compactHeaderActions ? "kb-git-commit-header-toggle shrink-0" : "ml-auto shrink-0"}
+			aria-label={compactHeaderActions ? fileTreeLabel : undefined}
 			aria-controls={fileTreeId}
 			aria-expanded={fileTreeVisible}
 			icon={fileTreeVisible ? <PanelRightClose size={14} aria-hidden /> : <PanelRightOpen size={14} aria-hidden />}
@@ -343,8 +348,19 @@ export function GitCommitDiffPanel({
 				setFileTreeVisible((visible) => !visible);
 			}}
 		>
-			{fileTreeVisible ? "Hide changed files" : "Show changed files"}
+			{compactHeaderActions ? (
+				<span className="kb-git-commit-header-action-label">{fileTreeLabel}</span>
+			) : (
+				fileTreeLabel
+			)}
 		</Button>
+	);
+	const fileTreeToggle = compactHeaderActions ? (
+		<Tooltip content={fileTreeLabel} side="bottom">
+			{fileTreeButton}
+		</Tooltip>
+	) : (
+		fileTreeButton
 	);
 
 	return (
@@ -357,6 +373,7 @@ export function GitCommitDiffPanel({
 				<div
 					ref={scrollContainerRef}
 					data-diff-scroll-container
+					data-file-tree-hidden={!fileTreeVisible || undefined}
 					onScroll={handleDiffScroll}
 					style={{
 						flex: "1 1 0",

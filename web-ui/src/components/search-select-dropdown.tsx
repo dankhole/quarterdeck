@@ -26,6 +26,7 @@ interface SearchSelectOptionAction {
 
 const getOptionKey = (option: SearchSelectOption): string => option.value;
 const NO_RECOMMENDED_OPTIONS: readonly string[] = [];
+const ACTIVE_ROW_CLASS = "kb-picker-active bg-surface-3 text-text-primary";
 
 const MATCHED_TEXT_STYLE = {
 	color: "var(--color-text-primary)",
@@ -302,9 +303,7 @@ export function SearchSelectDropdown({
 		const isSelected = showSelectedIndicator && option.value === selectedValue;
 		const isActive = optionIndex === activeOptionIndex;
 		const action = getOptionAction?.(option);
-		const activeClass = isActive
-			? "bg-surface-3 text-text-primary"
-			: "text-readable-gray hover:bg-surface-3 hover:text-text-primary";
+		const activeClass = isActive ? ACTIVE_ROW_CLASS : "text-readable-gray hover:bg-surface-3 hover:text-text-primary";
 		const optionButton = (
 			<button
 				type="button"
@@ -400,7 +399,7 @@ export function SearchSelectDropdown({
 						<input
 							ref={inputRef}
 							name={id ? `${id}-search` : "search-select-query"}
-							className="h-7 w-full rounded-md border border-border bg-surface-2 px-2 text-xs text-text-primary kb-meta-placeholder focus:border-border-focus focus:outline-none"
+							className="h-7 w-full rounded-md border border-border bg-surface-2 px-2 text-xs text-text-primary kb-meta-placeholder focus:border-(--qd-edit-border) focus:outline-none"
 							placeholder={placeholder}
 							value={query}
 							onChange={(event) => {
@@ -431,9 +430,7 @@ export function SearchSelectDropdown({
 														ref={(node) => {
 															optionRefs.current[index] = node;
 														}}
-														className={cn(
-															index === activeOptionIndex && "bg-surface-3 text-text-primary",
-														)}
+														className={cn(index === activeOptionIndex && ACTIVE_ROW_CLASS)}
 														onMouseEnter={() => setActiveRowKey(row.key)}
 														onMouseDown={(event) => event.preventDefault()}
 														onToggle={() => {

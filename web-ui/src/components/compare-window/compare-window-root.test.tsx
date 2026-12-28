@@ -460,11 +460,13 @@ describe("standalone Compare root", () => {
 		);
 		const toggle = container.querySelector<HTMLButtonElement>('[aria-label="Hide file tree"]');
 		expect(toggle?.getAttribute("aria-controls")).toBe("review-file-tree");
+		expect(diff?.closest("[data-file-tree-hidden]")).toBeNull();
 		const refresh = container.querySelector('[aria-label="Refresh review"]');
 		expect(refresh?.closest("header")).toBe(container.querySelector("h1")?.closest("header"));
 		await act(async () => toggle?.click());
 		expect(container.querySelector('[aria-label="Refresh review"]')).toBe(refresh);
 		expect(container.querySelector<HTMLElement>("#review-file-tree")?.hidden).toBe(true);
+		expect(diff?.closest("[data-file-tree-hidden]")).toBeTruthy();
 		expect(container.querySelector('[aria-label="Show file tree"]')?.getAttribute("aria-expanded")).toBe("false");
 		expect(
 			Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Open definition"),

@@ -2,6 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GitCommitDiffPanel, type GitCommitDiffSource } from "@/components/git/history/git-commit-diff-panel";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { LocalStorageKey } from "@/storage/local-storage-store";
 
 vi.mock("@/resize/layout-customizations", () => ({
@@ -145,7 +146,10 @@ describe("GitCommitDiffPanel", () => {
 		expect(scrollContainer.scrollTop).toBe(547);
 	});
 
-	it.each([null, "0.42"])("restores the changed-files pane and its state (saved width: %s)", async (savedWidth) => {
+	it.each([
+		[null, false],
+		["0.42", true],
+	] as const)("restores the changed-files pane (%s, compact: %s)", async (savedWidth, compactHeaderActions) => {
 		const key = LocalStorageKey.GitDiffFileTreePanelRatio;
 		if (savedWidth) window.localStorage.setItem(key, savedWidth);
 		const diffSource: GitCommitDiffSource = {
@@ -161,16 +165,19 @@ describe("GitCommitDiffPanel", () => {
 		const selectPath = vi.fn();
 		await act(async () => {
 			root.render(
-				<GitCommitDiffPanel
-					reviewScope={{
-						repository: { projectId: "test", taskId: null },
-						revisions: { kind: "commit", base: "a", head: "b" },
-					}}
-					diffSource={diffSource}
-					isLoading={false}
-					selectedPath="src/replay.ts"
-					onSelectPath={selectPath}
-				/>,
+				<TooltipProvider>
+					<GitCommitDiffPanel
+						reviewScope={{
+							repository: { projectId: "test", taskId: null },
+							revisions: { kind: "commit", base: "a", head: "b" },
+						}}
+						diffSource={diffSource}
+						isLoading={false}
+						selectedPath="src/replay.ts"
+						onSelectPath={selectPath}
+						compactHeaderActions={compactHeaderActions}
+					/>
+				</TooltipProvider>,
 			);
 		});
 
@@ -184,14 +191,21 @@ describe("GitCommitDiffPanel", () => {
 		const preferredWidth = tree.style.flexBasis;
 		expect(Number.parseFloat(preferredWidth)).toBe(savedWidth ? 42 : 30);
 		expect(toggle.textContent).toBe("Hide changed files");
+		expect(toggle.getAttribute("aria-label")).toBe(compactHeaderActions ? "Hide changed files" : null);
 		expect(toggle.getAttribute("aria-expanded")).toBe("true");
+		expect(diff?.hasAttribute("data-file-tree-hidden")).toBe(false);
 		expect(selectedFile?.textContent).toContain("replay.ts");
 
-		toggle.focus();
+		await act(async () => toggle.focus());
+		if (compactHeaderActions) {
+			expect(document.querySelector('[role="tooltip"]')?.textContent).toBe("Hide changed files");
+		}
 		act(() => toggle.click());
 		expect(document.activeElement).toBe(toggle);
 		expect(toggle.textContent).toBe("Show changed files");
+		expect(toggle.getAttribute("aria-label")).toBe(compactHeaderActions ? "Show changed files" : null);
 		expect(toggle.getAttribute("aria-expanded")).toBe("false");
+		expect(diff?.getAttribute("data-file-tree-hidden")).toBe("true");
 		expect(tree.hidden).toBe(true);
 		expect(container.querySelector(splitter)).toBeNull();
 		expect(diff?.querySelector('button[aria-current="true"]')?.textContent).toContain("src/replay.ts");
@@ -202,6 +216,7 @@ describe("GitCommitDiffPanel", () => {
 
 		act(() => toggle.click());
 		expect(tree.hidden).toBe(false);
+		expect(diff?.hasAttribute("data-file-tree-hidden")).toBe(false);
 		expect(tree.style.flexBasis).toBe(preferredWidth);
 		expect(container.querySelector(splitter)).not.toBeNull();
 		expect(docs.getAttribute("aria-expanded")).toBe("false");

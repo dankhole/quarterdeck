@@ -379,6 +379,7 @@ export function TaskCreateDialog({
 											options={branchOptions}
 											groupBranchesByFolder={groupBranchesByFolder}
 											selectedValue={branchRef}
+											showSelectedIndicator={!classic}
 											onSelect={onBranchRefChange}
 											disabled={!useWorktree && !requireExplicitBaseRef}
 											fill

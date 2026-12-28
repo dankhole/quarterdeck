@@ -1,4 +1,5 @@
 import { type ReactElement, useId, useState, useSyncExternalStore } from "react";
+import { cn } from "@/components/ui/cn";
 import { SettingsSelect, SettingsSwitch } from "@/components/ui/settings-controls";
 import { getAppTheme, setAppTheme, subscribeAppTheme } from "@/theme/app-theme";
 import {
@@ -199,7 +200,10 @@ export function AppearanceSection(): ReactElement {
 						return (
 							<label
 								key={choice}
-								className="settings-theme-option flex min-w-0 cursor-pointer flex-col gap-2 rounded-[9px] border border-border bg-surface-2 p-2.5 leading-[18px] hover:border-border-bright has-checked:border-accent has-checked:shadow-[inset_0_0_0_1px_var(--color-accent)] has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-border-focus"
+								className={cn(
+									"settings-theme-option flex min-w-0 cursor-pointer flex-col gap-2 rounded-[9px] border border-border bg-surface-2 p-2.5 leading-[18px] hover:border-border-bright has-checked:border-accent has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-border-focus",
+									classicStyle && "has-checked:shadow-[inset_0_0_0_1px_var(--color-accent)]",
+								)}
 							>
 								<span
 									aria-hidden="true"

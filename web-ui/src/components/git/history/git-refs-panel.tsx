@@ -162,7 +162,7 @@ export function GitRefsPanel({
 						{showSearch && (
 							<input
 								name="git-ref-filter"
-								className="h-7 w-full rounded-md border border-border-bright bg-surface-0 px-2 text-[12.5px] text-text-primary placeholder:text-text-secondary focus:border-border-focus focus:outline-none"
+								className="h-7 w-full rounded-md border border-border-bright bg-surface-0 px-2 text-[12.5px] text-text-primary placeholder:text-text-secondary focus:border-(--qd-edit-border) focus:outline-none"
 								placeholder="Filter refs..."
 								aria-label="Filter refs"
 								value={searchQuery}

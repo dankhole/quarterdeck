@@ -211,7 +211,7 @@ export function BranchSelectorPopover({
 						inputRef.current?.focus();
 					}}
 				>
-					<div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-border">
+					<div className="kb-branch-filter flex items-center gap-1.5 px-2 py-1.5 border-b border-border">
 						<Search size={13} className="text-text-tertiary shrink-0" />
 						<input
 							ref={inputRef}
@@ -333,6 +333,7 @@ export function BranchSelectorPopover({
 										<FolderSelectRowButton
 											key={row.key}
 											row={row}
+											className="kb-picker-option"
 											onToggle={() => localFolders.toggleFolder(row.key)}
 										/>
 									) : (
@@ -372,6 +373,7 @@ export function BranchSelectorPopover({
 										<FolderSelectRowButton
 											key={row.key}
 											row={row}
+											className="kb-picker-option"
 											onToggle={() => remoteFolders.toggleFolder(row.key)}
 										/>
 									) : (
@@ -552,7 +554,7 @@ function BranchItem({
 				});
 				rowRef.current?.dispatchEvent(syntheticEvent);
 			}}
-			className="kb-meta-text flex min-h-[26px] w-full items-center gap-1.5 rounded-[5px] px-2 text-left text-[12.5px] font-ui hover:bg-surface-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-focus cursor-pointer"
+			className="kb-picker-option kb-meta-text flex min-h-[26px] w-full items-center gap-1.5 rounded-[5px] px-2 text-left text-[12.5px] font-ui hover:bg-surface-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-focus cursor-pointer"
 		>
 			<GitBranch size={14} className="shrink-0 text-file-row-icon" />
 			<Tooltip

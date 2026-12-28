@@ -146,6 +146,7 @@ export function TaskInlineEditCard({
 						options={branchOptions}
 						groupBranchesByFolder={groupBranchesByFolder}
 						selectedValue={branchRef}
+						showSelectedIndicator={!classic}
 						onSelect={onBranchRefChange}
 						disabled={!enabled}
 						fill

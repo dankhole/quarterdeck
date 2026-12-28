@@ -215,6 +215,24 @@
 	border-radius: var(--radius-md);
 }
 
+/* With no selected tree row in view, mark the current sticky header instead.
+   History uses the header as its button; inline review keeps actions alongside it.
+   Focused review renders only the current file. */
+:root:not([data-ui-style="classic"]) [data-file-tree-hidden] {
+	.kb-focused-file-header {
+		position: relative;
+	}
+
+	.kb-diff-file-header[aria-current="true"],
+	.kb-diff-file-header:has(> button[aria-current="true"]),
+	.kb-focused-file-header {
+		--diff-current-tint: color-mix(in srgb, var(--color-accent) 8%, transparent);
+		background-image: linear-gradient(var(--diff-current-tint), var(--diff-current-tint));
+
+		&::after { content: ""; }
+	}
+}
+
 .kb-diff-inline-comment {
 	padding: 4px 6px;
 }
@@ -231,6 +249,78 @@
 
 .kb-diff-comments-count {
 	font-size: 12px;
+}
+
+/* -- Git History commit header -- */
+
+/* The header's own width changes as the surrounding refs, commits, and file tree panes resize. */
+.kb-git-commit-header {
+	container: git-commit-header / inline-size;
+}
+
+.kb-git-commit-header-layout {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 2px 10px;
+	padding: 8px 12px 0;
+}
+
+.kb-git-commit-header-actions {
+	grid-area: 1 / 2 / span 2;
+}
+
+.kb-git-commit-header-actions button {
+	min-inline-size: 32px;
+	min-block-size: 32px;
+	white-space: nowrap;
+}
+
+@container git-commit-header (max-width: 36rem) {
+	.kb-git-commit-header-toggle {
+		padding-inline: 0;
+	}
+
+	.kb-git-commit-header-toggle .kb-git-commit-header-action-label {
+		display: none;
+	}
+}
+
+@container git-commit-header (max-width: 28rem) {
+	.kb-git-commit-header-landing {
+		padding-inline: 6px;
+	}
+
+	.kb-git-commit-header-revert {
+		padding-inline: 0;
+	}
+
+	/* The branch picker puts its visible text between the two SVG icons. */
+	.kb-git-commit-header-landing > span,
+	.kb-git-commit-header-action-label {
+		display: none;
+	}
+}
+
+@container git-commit-header (max-width: 22rem) {
+	.kb-git-commit-header-layout {
+		gap: 1px 4px;
+	}
+
+	.kb-git-commit-subject {
+		grid-column: 1 / -1;
+	}
+
+	.kb-git-commit-header-actions {
+		grid-row: 2;
+	}
+}
+
+@media (pointer: coarse) {
+	.kb-git-commit-header-actions button {
+		min-inline-size: 44px;
+		min-block-size: 44px;
+	}
 }
 
 /* -- Read-only diff -- */

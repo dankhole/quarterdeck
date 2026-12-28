@@ -80,7 +80,7 @@ export function InlineTitleEditor({
 				type="text"
 				value={value}
 				onChange={(event) => setValue(event.target.value)}
-				className="flex-1 min-w-0 rounded border border-border-focus bg-surface-0 px-1.5 py-0.5 text-sm text-text-primary outline-none"
+				className="flex-1 min-w-0 rounded border border-(--qd-edit-border) bg-surface-0 px-1.5 py-0.5 text-sm text-text-primary outline-none"
 				placeholder="Task title…"
 			/>
 			{onRegenerate ? (

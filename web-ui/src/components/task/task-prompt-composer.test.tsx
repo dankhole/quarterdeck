@@ -112,7 +112,7 @@ describe("TaskPromptComposer", () => {
 		vi.useFakeTimers();
 		let resolveOld!: (result: { files: { path: string }[] }) => void;
 		searchFiles
-			.mockResolvedValueOnce({ files: [{ path: "first.ts" }] })
+			.mockResolvedValueOnce({ files: [{ path: "first.ts" }, { path: "first.test.ts" }] })
 			.mockReturnValueOnce(new Promise((resolve) => (resolveOld = resolve)))
 			.mockResolvedValueOnce({ files: [{ path: "new file.ts" }] });
 		function Draft() {
@@ -130,8 +130,11 @@ describe("TaskPromptComposer", () => {
 			act(async () => prompt.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
 		await type("@first");
 		await debounceSearch();
-		expect(document.body.textContent).toContain("first.ts");
+		expect(document.querySelector(".kb-picker-active")?.textContent).toContain("first.ts");
+		await press("ArrowDown");
+		expect(document.querySelector(".kb-picker-active")?.textContent).toContain("first.test.ts");
 		await type("@old");
+		expect(document.querySelector(".kb-picker-active")).toBeNull();
 		expect(document.body.textContent).not.toContain("first.ts");
 		await press("Tab");
 		expect(prompt.value).toBe("@old");

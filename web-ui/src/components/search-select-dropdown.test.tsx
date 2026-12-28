@@ -83,11 +83,22 @@ describe("SearchSelectDropdown folder rows", () => {
 		await act(async () => input().focus());
 	}
 
+	it("moves the active edge to a folder without moving the saved branch checkmark", async () => {
+		await render({ getOptionPath, selectedValue: "main", showSelectedIndicator: true });
+		await open();
+		const saved = menu().querySelector("button.kb-picker-active");
+		expect(saved?.textContent).toBe("main");
+		await key("ArrowDown");
+		expect([...menu().querySelectorAll(".kb-picker-active")]).toEqual([folder("feature")]);
+		expect(saved?.querySelector("svg")).not.toBeNull();
+		expect(onSelect).not.toHaveBeenCalled();
+	});
+
 	it("initially activates the selected branch instead of its folder, including after closing a collapsed selection", async () => {
 		const selectedValue = "feature/nested/b";
 		await render({ getOptionPath, selectedValue });
 		await open();
-		expect(menu().querySelector("button.bg-surface-3")?.textContent).toBe("b");
+		expect(menu().querySelector("button.kb-picker-active")?.textContent).toBe("b");
 		await key("Enter");
 		expect(onSelect).toHaveBeenCalledExactlyOnceWith(selectedValue);
 		onSelect.mockClear();
@@ -96,7 +107,7 @@ describe("SearchSelectDropdown folder rows", () => {
 		await key("Escape");
 		await open();
 		expect(folder("feature").getAttribute("aria-expanded")).toBe("true");
-		expect(menu().querySelector("button.bg-surface-3")?.textContent).toBe("b");
+		expect(menu().querySelector("button.kb-picker-active")?.textContent).toBe("b");
 		await key("Enter");
 		expect(onSelect).toHaveBeenCalledExactlyOnceWith(selectedValue);
 	});

@@ -136,6 +136,18 @@ describe("shared desktop and phone tokens", () => {
 		expect(finishes).toContain("--task-card-preview-edge: 50%");
 	});
 
+	it.each(APP_THEMES)("keeps $label ordinary text and active rows readable", ({ id }) => {
+		document.documentElement.dataset.theme = id;
+		const color = palette(getComputedStyle(document.documentElement));
+		const accent = color("accent");
+		const selection = mix(accent, color("surface-0"), 32);
+		expect((luminance(color("text-primary")) + 0.05) / (luminance(selection) + 0.05)).toBeGreaterThanOrEqual(4.5);
+		for (const surface of ["surface-1", "search-panel"]) {
+			const active = mix(accent, color(surface), 10);
+			expect((luminance(color("readable-gray")) + 0.05) / (luminance(active) + 0.05)).toBeGreaterThanOrEqual(4.5);
+		}
+	});
+
 	it.each(APP_THEMES)("models $label text on raised, hover and tinted card surfaces", ({ id }) => {
 		document.documentElement.dataset.theme = id;
 		const color = palette(getComputedStyle(document.documentElement));

@@ -186,7 +186,7 @@ export function FocusedReviewPanel({
 									aria-label={path ?? undefined}
 									className="overflow-hidden rounded-lg border border-border bg-focused-review-editor"
 								>
-									<div className="flex h-9 items-center gap-2 border-b border-border bg-diff-header px-2.5 font-mono text-[12.5px]">
+									<div className="kb-focused-file-header flex h-9 items-center gap-2 border-b border-border bg-diff-header px-2.5 font-mono text-[12.5px]">
 										<span className="min-w-0 flex-1 truncate" title={file.path}>
 											{file.path}
 										</span>

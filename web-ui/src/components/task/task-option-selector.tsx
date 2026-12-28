@@ -92,7 +92,7 @@ export function TaskOptionSelector({
 									<DropdownMenu.Item
 										key={option.value}
 										onSelect={() => onSelect(option.value)}
-										className="flex cursor-pointer items-start justify-between gap-3 rounded-sm px-2 py-1.5 text-[12px] text-text-primary outline-none data-[highlighted]:bg-surface-3"
+										className="kb-picker-option flex cursor-pointer items-start justify-between gap-3 rounded-sm px-2 py-1.5 text-[12px] text-text-primary outline-none data-[highlighted]:bg-surface-3"
 									>
 										<span className="min-w-0">
 											<span>{option.label}</span>

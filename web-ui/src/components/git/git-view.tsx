@@ -550,6 +550,7 @@ export function GitView({
 						<div
 							ref={diffPaneRef}
 							data-diff-layout-pane
+							data-file-tree-hidden={!fileTreeVisible || undefined}
 							style={{
 								display: "flex",
 								// Take the remaining width, so the tree's minimum never pushes the diff off screen.

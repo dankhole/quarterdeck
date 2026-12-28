@@ -282,7 +282,7 @@ export function InlineComment({
 						}}
 						placeholder="Add a comment..."
 						rows={3}
-						className="max-h-80 min-h-18 w-full resize-y rounded-md border border-border bg-surface-2 p-3 text-xs text-text-primary placeholder:text-text-secondary focus:border-border-focus focus:outline-none"
+						className="max-h-80 min-h-18 w-full resize-y rounded-md border border-border bg-surface-2 p-3 text-xs text-text-primary placeholder:text-text-secondary focus:border-(--qd-edit-border) focus:outline-none"
 					/>
 					<div className="mt-2 flex gap-2">
 						<Button size="sm" onClick={save} disabled={!comment.comment.trim()}>

@@ -25,6 +25,7 @@ export function BranchSelectDropdown({
 	selectedValue,
 	onSelect,
 	id,
+	ariaLabel,
 	disabled = false,
 	fill = false,
 	size,
@@ -49,6 +50,7 @@ export function BranchSelectDropdown({
 	selectedValue?: string | null;
 	onSelect: (value: string) => void;
 	id?: string;
+	ariaLabel?: string;
 	disabled?: boolean;
 	fill?: boolean;
 	size?: "sm" | "md";
@@ -96,6 +98,7 @@ export function BranchSelectDropdown({
 			selectedValue={selectedValue}
 			onSelect={onSelect}
 			id={id}
+			ariaLabel={ariaLabel}
 			icon={<GitBranch size={resolvedIconSize} />}
 			disabled={disabled}
 			fill={fill}

@@ -82,11 +82,16 @@ describe("Appearance settings", () => {
 		const { setClassicStyle } = fakeAppearance(true);
 		const toggle = mount();
 		expect(document.documentElement.dataset.uiStyle).toBe("classic");
+		const theme = container.querySelector(".settings-theme-option");
+		expect(theme?.className).toContain("has-checked:shadow-");
 		expect(toggle?.getAttribute("aria-checked")).toBe("true");
 		await act(async () => toggle?.click());
 		expect(setClassicStyle).toHaveBeenCalledWith(false);
 		expect(document.documentElement.dataset.uiStyle).toBeUndefined();
 		expect(toggle?.getAttribute("aria-checked")).toBe("false");
+		expect(theme?.className).not.toContain("has-checked:shadow-");
+		expect(theme?.className).toContain("has-checked:border-accent");
+		expect(theme?.className).toContain("has-focus-visible:outline-2");
 		expect(window.localStorage.getItem(CARD_LIST_DISPLAY_STORAGE_KEY)).toBe(prefs);
 	});
 

@@ -95,9 +95,33 @@
 	color: color-mix(in srgb, var(--color-status-red) 42%, var(--color-text-primary));
 }
 
-/* Search keeps keyboard focus in the query field, so mark the current result. */
-.kb-search-result-selected {
+/* Keep the active destination distinct from the checkmark on the saved value.
+   Search and completions leave keyboard focus in the query or composer. */
+:root[data-ui-style="classic"] .kb-search-result-selected {
 	box-shadow: inset 3px 0 var(--color-accent);
+}
+
+:root:not([data-ui-style="classic"]) :is(
+	.kb-search-result-selected,
+	.kb-picker-active,
+	.kb-picker-option:not([data-disabled]):is([data-highlighted], :focus-visible)
+) {
+	position: relative;
+	background-color: color-mix(in srgb, var(--color-accent) 10%, transparent);
+	&::before { content: ""; }
+}
+
+/* Compact editing borders are separate from keyboard focus rings. */
+:root {
+	--qd-edit-border: var(--color-border-focus);
+}
+
+:root:not([data-ui-style="classic"]) {
+	--qd-edit-border: color-mix(in srgb, var(--color-text-secondary) 87%, var(--color-border));
+
+	.kb-branch-filter:focus-within {
+		border-color: var(--qd-edit-border);
+	}
 }
 
 /* Composite the match over the panel, even when the result row is selected. */
@@ -274,6 +298,8 @@
 	--nav-selection-inset: calc(var(--nav-row-indent) + 22px);
 }
 
+:root:not([data-ui-style="classic"]) :is(.kb-search-result-selected, .kb-picker-active, .kb-picker-option)::before,
+:root:not([data-ui-style="classic"]) [data-file-tree-hidden] :is(.kb-diff-file-header, .kb-focused-file-header)::after,
 .kb-selection-marker::before {
 	position: absolute;
 	inset-block: 4px;
@@ -281,8 +307,19 @@
 	inline-size: 2px;
 	border-radius: 999px;
 	background-color: var(--color-accent);
-	content: "";
 	pointer-events: none;
+}
+
+.kb-selection-marker::before {
+	content: "";
+}
+
+@media (forced-colors: active) {
+	:root:not([data-ui-style="classic"]) :is(.kb-search-result-selected, .kb-picker-active, .kb-picker-option)::before,
+	:root:not([data-ui-style="classic"]) [data-file-tree-hidden] :is(.kb-diff-file-header, .kb-focused-file-header)::after {
+		background-color: Highlight;
+		forced-color-adjust: none;
+	}
 }
 
 .kb-project-row-selected::before {

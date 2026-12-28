@@ -98,7 +98,7 @@ export function InlineCompletionPicker({
 									ref={(node) => setItemRef(item.id, node)}
 									className={cn(
 										"flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left",
-										index === selectedIndex ? "bg-surface-3" : "hover:bg-surface-3",
+										index === selectedIndex ? "kb-picker-active bg-surface-3" : "hover:bg-surface-3",
 									)}
 									onMouseDown={(event) => {
 										event.preventDefault();

@@ -1,6 +1,7 @@
 import { Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogFooter, DialogHeader } from "@/components/ui/dialog";
+import { Tooltip } from "@/components/ui/tooltip";
 import { useRevertCommit } from "@/hooks/git/use-revert-commit";
 import type { RuntimeGitCommit, RuntimeGitRef } from "@/runtime/types";
 
@@ -10,12 +11,14 @@ export function RevertCommitAction({
 	commit,
 	headRef,
 	onRefresh,
+	compact = false,
 }: {
 	projectId: string;
 	taskScope: { taskId: string; baseRef: string } | null;
 	commit: RuntimeGitCommit;
 	headRef: RuntimeGitRef | null;
 	onRefresh: () => void;
+	compact?: boolean;
 }): React.ReactElement {
 	const { target, pending, error, open, close, confirm } = useRevertCommit({
 		projectId,
@@ -24,23 +27,38 @@ export function RevertCommitAction({
 		onRefresh,
 	});
 	const isMerge = commit.parentHashes.length > 1;
+	const unavailableReason = isMerge
+		? "Reverting merge commits requires a mainline choice and is not supported here."
+		: !headRef
+			? "Check out a branch before reverting."
+			: undefined;
+	const revertLabel = "Revert commit";
+	const revertButton = (
+		<Button
+			size="sm"
+			className={compact ? "kb-git-commit-header-revert" : undefined}
+			icon={<Undo2 size={12} aria-hidden />}
+			aria-label={compact ? revertLabel : undefined}
+			disabled={!!unavailableReason || pending}
+			title={
+				compact
+					? unavailableReason
+					: (unavailableReason ?? "Undo this commit with a new commit on the checked-out branch")
+			}
+			onClick={() => open(headRef)}
+		>
+			{compact ? <span className="kb-git-commit-header-action-label">Revert</span> : revertLabel}
+		</Button>
+	);
 	return (
 		<>
-			<Button
-				size="sm"
-				icon={<Undo2 size={12} />}
-				disabled={isMerge || !headRef || pending}
-				title={
-					isMerge
-						? "Reverting merge commits requires a mainline choice and is not supported here."
-						: !headRef
-							? "Check out a branch before reverting."
-							: "Undo this commit with a new commit on the checked-out branch"
-				}
-				onClick={() => open(headRef)}
-			>
-				Revert commit
-			</Button>
+			{compact ? (
+				<Tooltip content={unavailableReason ?? (pending ? "Reverting…" : revertLabel)} side="bottom">
+					<span className="inline-flex">{revertButton}</span>
+				</Tooltip>
+			) : (
+				revertButton
+			)}
 			<Dialog
 				open={target !== null}
 				onOpenChange={(open) => {

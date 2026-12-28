@@ -103,7 +103,7 @@ export function TaskAgentSelector({
 									disabled={isUnavailable || disabled}
 									onSelect={() => onValueChange(agent.id)}
 									className={cn(
-										"flex min-w-0 items-start justify-between gap-3 rounded-sm px-2 py-1.5 text-[12px] text-text-primary outline-none data-[highlighted]:bg-surface-3",
+										"kb-picker-option flex min-w-0 items-start justify-between gap-3 rounded-sm px-2 py-1.5 text-[12px] text-text-primary outline-none data-[highlighted]:bg-surface-3",
 										isUnavailable ? "cursor-default opacity-55" : "cursor-pointer",
 									)}
 								>

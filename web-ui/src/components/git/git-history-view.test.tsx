@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GitHistoryView } from "@/components/git/git-history-view";
 import type { UseGitHistoryDataResult } from "@/components/git/history/use-git-history-data";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import type { RuntimeGitCommit } from "@/runtime/types";
 import { LocalStorageKey } from "@/storage/local-storage-store";
 import { installTestClassicStyle } from "@/test-utils/classic-style";
@@ -22,14 +23,17 @@ vi.mock("@/components/git/branch-select-dropdown", () => ({
 		options,
 		onSelect,
 		groupBranchesByFolder,
+		ariaLabel,
 	}: {
 		options: { value: string }[];
+		ariaLabel?: string;
 		onSelect: (branch: string) => void;
 		groupBranchesByFolder?: boolean;
 	}) => (
 		<button
 			type="button"
 			data-group-folders={groupBranchesByFolder}
+			aria-label={ariaLabel}
 			onClick={() => {
 				const option = options[0];
 				if (option) onSelect(option.value);
@@ -216,6 +220,70 @@ describe("GitHistoryView", () => {
 		expect(list?.nextElementSibling?.classList.contains("@max-[881px]/git-history:hidden")).toBe(true);
 	});
 
+	it("reveals the timestamp on hover and focus without changing Classic", async () => {
+		const commit: RuntimeGitCommit = {
+			hash: "abc123456789",
+			shortHash: "abc1234",
+			authorName: "Test Author",
+			authorEmail: "author@example.test",
+			date: "2026-06-18T10:42:00.000Z",
+			message: "Long commit subject ".repeat(12).trim(),
+			parentHashes: ["parent"],
+		};
+		const classic = installTestClassicStyle(false);
+		try {
+			await act(async () =>
+				root.render(
+					<TooltipProvider>
+						<GitHistoryView
+							projectId="project-1"
+							gitHistory={{ ...createGitHistory(), viewMode: "commit", selectedCommit: commit }}
+						/>
+					</TooltipProvider>,
+				),
+			);
+			const header = container.querySelector(".kb-git-commit-header");
+			const subject = header?.querySelector("h3");
+			const hash = header?.querySelector<HTMLElement>("code.kb-git-commit-hash");
+			expect(subject?.textContent).toBe(commit.message);
+			expect(hash?.textContent).toBe(commit.shortHash);
+			expect(hash?.parentElement?.textContent).toContain(commit.authorName);
+			expect(header?.querySelector("time")).toBeNull();
+			vi.useFakeTimers();
+			try {
+				await act(async () => {
+					hash?.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse" }));
+					vi.advanceTimersByTime(500);
+				});
+				expect(document.querySelector<HTMLTimeElement>('[role="tooltip"] time')?.dateTime).toBe(commit.date);
+			} finally {
+				vi.useRealTimers();
+			}
+			await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+			expect(hash?.getAttribute("aria-describedby")).toBeNull();
+			await act(async () => hash?.focus());
+			const tooltipId = hash?.getAttribute("aria-describedby");
+			const tooltipTime = document.getElementById(tooltipId ?? "")?.querySelector("time");
+			expect(tooltipTime?.dateTime).toBe(commit.date);
+			expect(tooltipTime?.textContent).toBe(
+				new Date(commit.date).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }),
+			);
+
+			Object.defineProperties(subject!, { clientWidth: { value: 240 }, scrollWidth: { value: 900 } });
+			await act(async () => subject?.focus());
+			const subjectTooltipId = subject?.getAttribute("aria-describedby");
+			expect(document.getElementById(subjectTooltipId ?? "")?.textContent).toBe(commit.message);
+
+			await act(async () => classic.set(true));
+			expect(container.querySelector(".kb-git-commit-header")).toBeNull();
+			expect(container.querySelector("h3")?.textContent).toBe(commit.message);
+			expect(container.querySelector("time")?.dateTime).toBe(commit.date);
+			expect(container.querySelector("code")?.hasAttribute("tabindex")).toBe(false);
+		} finally {
+			await act(async () => classic.dispose());
+		}
+	});
+
 	it.each([false, true])("passes folder grouping %s to the landing picker", async (groupBranchesByFolder) => {
 		const commit: RuntimeGitCommit = {
 			hash: "abc123456789",
@@ -228,21 +296,26 @@ describe("GitHistoryView", () => {
 		};
 		await act(async () =>
 			root.render(
-				<GitHistoryView
-					projectId="project-1"
-					groupBranchesByFolder={groupBranchesByFolder}
-					gitHistory={{
-						...createGitHistory(),
-						viewMode: "commit",
-						selectedCommit: commit,
-						refs: [{ name: "feature/a", type: "branch", hash: "branch", isHead: false }],
-					}}
-				/>,
+				<TooltipProvider>
+					<GitHistoryView
+						projectId="project-1"
+						groupBranchesByFolder={groupBranchesByFolder}
+						gitHistory={{
+							...createGitHistory(),
+							viewMode: "commit",
+							selectedCommit: commit,
+							refs: [{ name: "feature/a", type: "branch", hash: "branch", isHead: false }],
+						}}
+					/>
+				</TooltipProvider>,
 			),
 		);
 		const landingPicker = container.querySelector("button[data-group-folders]");
 		expect(landingPicker?.getAttribute("data-group-folders")).toBe(String(groupBranchesByFolder));
-		expect(landingPicker?.parentElement?.nextElementSibling?.textContent).toBe("Changed files control");
+		const actions = landingPicker?.closest(".kb-git-commit-header-actions");
+		expect(landingPicker?.getAttribute("aria-label")).toBe("Land on...");
+		expect(actions?.querySelector('button[aria-label="Revert commit"]')?.textContent).toBe("Revert");
+		expect(actions?.lastElementChild?.textContent).toBe("Changed files control");
 	});
 
 	it.each([null, { taskId: "task-a", baseRef: "main" }])(
@@ -266,7 +339,11 @@ describe("GitHistoryView", () => {
 				refresh: vi.fn(),
 			};
 			await act(async () => {
-				root.render(<GitHistoryView projectId="project-1" gitHistory={gitHistory} taskScope={taskScope} />);
+				root.render(
+					<TooltipProvider>
+						<GitHistoryView projectId="project-1" gitHistory={gitHistory} taskScope={taskScope} />
+					</TooltipProvider>,
+				);
 			});
 
 			async function clickButton(label: string): Promise<void> {

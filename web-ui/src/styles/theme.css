@@ -361,6 +361,20 @@
 	color: revert;
 }
 
+/* Keep the original highlights for Classic and specialized selection surfaces.
+   Exclude their ancestors too: ::selection properties can inherit across a subtree boundary. */
+@media (forced-colors: none) {
+	:where(:root[data-theme]:not([data-ui-style="classic"]))
+		:where(:not(
+			:is(.cm-editor, .kb-file-content-selection-layer, .xterm, .kb-diff-text),
+			:is(.cm-editor, .kb-file-content-selection-layer, .xterm, .kb-diff-text) *,
+			:has(.cm-editor, .kb-file-content-selection-layer, .xterm, .kb-diff-text)
+		))::selection {
+		background-color: color-mix(in srgb, var(--color-accent) 32%, var(--color-surface-0));
+		color: var(--color-text-primary);
+	}
+}
+
 /* -- Focus ring -- */
 
 @layer base {

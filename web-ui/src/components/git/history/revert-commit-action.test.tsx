@@ -1,6 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { RevertCommitAction } from "./revert-commit-action";
 
 const mutate = vi.hoisted(() => vi.fn());
@@ -35,16 +36,19 @@ describe("RevertCommitAction", () => {
 		act(() => root.unmount());
 		container.remove();
 	});
-	function render(parentHashes = commit.parentHashes) {
+	function render(parentHashes = commit.parentHashes, compact = false) {
 		act(() =>
 			root.render(
-				<RevertCommitAction
-					projectId="project-1"
-					taskScope={{ taskId: "task-1", baseRef: "main" }}
-					commit={{ ...commit, parentHashes }}
-					headRef={head}
-					onRefresh={refresh}
-				/>,
+				<TooltipProvider>
+					<RevertCommitAction
+						projectId="project-1"
+						taskScope={{ taskId: "task-1", baseRef: "main" }}
+						commit={{ ...commit, parentHashes }}
+						headRef={head}
+						onRefresh={refresh}
+						compact={compact}
+					/>
+				</TooltipProvider>,
 			),
 		);
 	}
@@ -53,10 +57,16 @@ describe("RevertCommitAction", () => {
 		expect(button).toBeDefined();
 		await act(async () => button!.click());
 	}
-	it("confirms the checked-out branch and sends its captured identity", async () => {
+	it.each([false, true])("confirms revert with the captured branch (compact: %s)", async (compact) => {
 		mutate.mockResolvedValue({ ok: true });
-		render();
-		await click("Revert commit");
+		render(commit.parentHashes, compact);
+		const trigger = container.querySelector("button");
+		if (compact) {
+			expect(trigger?.getAttribute("aria-label")).toBe("Revert commit");
+			await act(async () => trigger?.focus());
+			expect(document.querySelector('[role="tooltip"]')?.textContent).toBe("Revert commit");
+		}
+		await click(compact ? "Revert" : "Revert commit");
 		expect(mutate).not.toHaveBeenCalled();
 		expect(document.body.textContent).toContain("Existing history is preserved");
 		await click("Create revert commit");
@@ -104,8 +114,8 @@ describe("RevertCommitAction", () => {
 			}),
 		);
 	});
-	it("disables ambiguous merge reverts", () => {
-		render(["b".repeat(40), "d".repeat(40)]);
+	it.each([false, true])("disables ambiguous merge reverts (compact: %s)", (compact) => {
+		render(["b".repeat(40), "d".repeat(40)], compact);
 		expect(container.querySelector("button")?.disabled).toBe(true);
 		expect(container.querySelector("button")?.title).toContain("mainline");
 	});

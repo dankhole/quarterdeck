@@ -12,6 +12,7 @@ import { GitCommitListPanel } from "@/components/git/history/git-commit-list-pan
 import { GitRefsPanel } from "@/components/git/history/git-refs-panel";
 import { RevertCommitAction } from "@/components/git/history/revert-commit-action";
 import type { UseGitHistoryDataResult } from "@/components/git/history/use-git-history-data";
+import { Tooltip, TruncateTooltip } from "@/components/ui/tooltip";
 import { ResizeHandle } from "@/resize/resize-handle";
 import {
 	clampGitCommitsPanelWidth,
@@ -22,10 +23,12 @@ import { useResizeDrag } from "@/resize/use-resize-drag";
 import { getRuntimeTrpcClient } from "@/runtime/trpc-client";
 import type { RuntimeGitCommit } from "@/runtime/types";
 import { useFileDiffContent } from "@/runtime/use-file-diff-content";
+import { useClassicStyle } from "@/theme/classic-style";
 import { useWindowEvent } from "@/utils/react-use";
 import { toErrorMessage } from "@/utils/to-error-message";
 
 function CommitDiffHeader({
+	classic,
 	commit,
 	branches,
 	groupBranchesByFolder,
@@ -33,6 +36,7 @@ function CommitDiffHeader({
 	revertAction,
 	fileTreeToggle,
 }: {
+	classic: boolean;
 	commit: RuntimeGitCommit;
 	revertAction?: React.ReactNode;
 	fileTreeToggle: React.ReactNode;
@@ -41,6 +45,67 @@ function CommitDiffHeader({
 	onLandOnBranch?: (commit: RuntimeGitCommit, targetBranch: string) => void;
 }): React.ReactElement {
 	const isMergeCommit = commit.parentHashes.length > 1;
+	const landLabel = "Land on...";
+	const landingPicker = onLandOnBranch && branches.length > 0 && !isMergeCommit && (
+		<BranchSelectDropdown
+			options={branches}
+			groupBranchesByFolder={groupBranchesByFolder}
+			onSelect={(branch) => onLandOnBranch(commit, branch)}
+			size="sm"
+			buttonText={landLabel}
+			ariaLabel={classic ? undefined : landLabel}
+			buttonClassName={
+				classic ? "kb-toolbar-picker shrink-0" : "kb-toolbar-picker kb-git-commit-header-landing shrink-0"
+			}
+			iconSize={12}
+			emptyText="No branches"
+			noResultsText="No matching branches"
+		/>
+	);
+
+	if (!classic) {
+		const timestamp = new Date(commit.date).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+		return (
+			<div className="kb-git-commit-header shrink-0">
+				<div className="kb-git-commit-header-layout">
+					<TruncateTooltip
+						side="bottom"
+						content={<span className="block max-w-[min(36rem,80vw)] wrap-anywhere">{commit.message}</span>}
+					>
+						<h3
+							tabIndex={0}
+							className="kb-git-commit-subject min-w-0 truncate rounded-sm font-ui text-[15px] leading-5 text-text-primary focus-visible:outline-2 focus-visible:outline-border-focus"
+						>
+							{commit.message}
+						</h3>
+					</TruncateTooltip>
+					<div className="flex min-w-0 items-center gap-1.5 font-mono text-[11.5px] text-readable-gray">
+						<Tooltip content={<time dateTime={commit.date}>{timestamp}</time>} side="bottom">
+							<code
+								tabIndex={0}
+								className="kb-git-commit-hash shrink-0 cursor-help rounded-sm text-text-primary underline decoration-dotted decoration-text-secondary underline-offset-3 focus-visible:outline-2 focus-visible:outline-border-focus"
+							>
+								{commit.shortHash}
+							</code>
+						</Tooltip>
+						<span className="truncate" title={commit.authorName}>
+							<span aria-hidden>· </span>
+							{commit.authorName}
+						</span>
+					</div>
+					<div className="kb-git-commit-header-actions flex flex-wrap items-center justify-end gap-1.5">
+						{landingPicker ? (
+							<Tooltip content={landLabel} side="bottom">
+								<span className="inline-flex">{landingPicker}</span>
+							</Tooltip>
+						) : null}
+						{revertAction}
+						{fileTreeToggle}
+					</div>
+				</div>
+			</div>
+		);
+	}
 
 	return (
 		<div className="flex shrink-0 flex-col gap-2.5 px-[18px] pt-4 pb-1 @max-[881px]/git-history:px-3 @max-[881px]/git-history:pt-2">
@@ -61,19 +126,7 @@ function CommitDiffHeader({
 			</div>
 			<div className="flex flex-wrap items-center gap-1.5">
 				<div className="flex min-w-0 flex-wrap items-center gap-1.5">
-					{onLandOnBranch && branches.length > 0 && !isMergeCommit ? (
-						<BranchSelectDropdown
-							options={branches}
-							groupBranchesByFolder={groupBranchesByFolder}
-							onSelect={(branch) => onLandOnBranch(commit, branch)}
-							size="sm"
-							buttonText="Land on..."
-							buttonClassName="kb-toolbar-picker shrink-0"
-							iconSize={12}
-							emptyText="No branches"
-							noResultsText="No matching branches"
-						/>
-					) : null}
+					{landingPicker}
 					{revertAction}
 				</div>
 				{fileTreeToggle}
@@ -108,6 +161,7 @@ export function GitHistoryView({
 	onResetToRef,
 	taskScope,
 }: GitHistoryViewProps): React.ReactElement {
+	const classic = useClassicStyle();
 	const [historyLayoutWidth, setHistoryLayoutWidth] = useState<number | null>(null);
 	const historyLayoutRef = useRef<HTMLDivElement | null>(null);
 	const { startDrag: startRefsPanelResize } = useResizeDrag();
@@ -361,9 +415,11 @@ export function GitHistoryView({
 						errorMessage={gitHistory.diffErrorMessage}
 						selectedPath={gitHistory.selectedDiffPath}
 						onSelectPath={gitHistory.selectDiffPath}
+						compactHeaderActions={!classic && gitHistory.viewMode === "commit" && !!gitHistory.selectedCommit}
 						renderHeader={(fileTreeToggle) =>
 							gitHistory.viewMode === "commit" && gitHistory.selectedCommit ? (
 								<CommitDiffHeader
+									classic={classic}
 									commit={gitHistory.selectedCommit}
 									branches={branchOptions}
 									groupBranchesByFolder={groupBranchesByFolder}
@@ -371,6 +427,7 @@ export function GitHistoryView({
 									fileTreeToggle={fileTreeToggle}
 									revertAction={
 										<RevertCommitAction
+											compact={!classic}
 											key={`${projectId}:${taskScope?.taskId ?? "home"}:${gitHistory.selectedCommit.hash}`}
 											projectId={projectId}
 											taskScope={taskScope ?? null}
