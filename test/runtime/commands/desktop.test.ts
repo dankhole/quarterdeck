@@ -115,6 +115,23 @@ describe("desktop maintenance commands", () => {
 			}
 		},
 	);
+	it("does not recommend launch when cleanup observed a different selector with the same ID", async () => {
+		vi.mocked(ensureDesktopInstallation).mockResolvedValue({
+			...installation,
+			windowsSelectorSha256: "a".repeat(64),
+			cleanupPending: true,
+		});
+		vi.mocked(getDesktopInstallationStatus).mockResolvedValue({
+			state: "ready",
+			pending: false,
+			message: "Ready",
+			installation: { ...installation, windowsSelectorSha256: "b".repeat(64) },
+		});
+		await program().parseAsync(["desktop", "install"], { from: "user" });
+		expect(process.exitCode).toBe(1);
+		expect(console.log).toHaveBeenCalledWith(expect.stringContaining("changed during cleanup"));
+		expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("Run quarterdeck to open"));
+	});
 	it("reports unfinished uninstall cleanup as incomplete", async () => {
 		vi.mocked(uninstallDesktopInstallation).mockResolvedValue({
 			removed: true,

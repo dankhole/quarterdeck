@@ -1,11 +1,13 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { lstat, mkdtemp, readdir, readFile, realpath, rm, statfs } from "node:fs/promises";
 import { tmpdir, userInfo } from "node:os";
 import { dirname, join, resolve, toNamespacedPath } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { formatWindowsAdmissionBlockers } from "../desktop/scripts/windows-admission-blockers.mjs";
+import { hasWindowsStorageReserve, safeWindowsDirectoryEntries, windowsDispatcherCapabilities, windowsDispatcherNames, windowsInstallationLimits } from "../desktop/scripts/windows-installation-policy.mjs";
 import { buildWindowsAdmission } from "../desktop/scripts/windows-native-admission.mjs";
 import { checkMissingWindowsReceipt, readWindowsLinkTarget, windowsGenerationId, windowsRepairGuidance } from "./managed-installation-guard.mjs";
 
@@ -65,7 +67,7 @@ async function checkLinkStorage(directory, inspect) {
 	for (;;) {
 		try {
 			const disk = await inspect(path, { bigint: true });
-			if (disk.bsize <= 0n || disk.bavail * disk.bsize < 4n * 1024n ** 3n) throw new Error("Insufficient free space.");
+			if (!hasWindowsStorageReserve(disk, "before-staging")) throw new Error("Insufficient free space.");
 			return;
 		} catch (error) {
 			// Before first installation, the Programs directory need not exist.
@@ -76,13 +78,9 @@ async function checkLinkStorage(directory, inspect) {
 	}
 }
 
-// Mirror the read-only budget in windows-retirement-storage.ts before npm ci.
-// No generation is assumed collectible, even if its last process has exited.
-const gibibyte = 1024 ** 3;
 const retentionGuidance = `Windows cannot verify room for the previous build (eight retained builds or 6 GiB maximum). Close commands using earlier builds, run quarterdeck desktop install with the owning CLI to reclaim verified builds, then retry npm run link. ${windowsRepairGuidance}`;
 class RetentionLimitError extends Error {}
 const layoutGuidance = `Windows cannot verify the installation layout before linking. ${windowsRepairGuidance}`;
-const deviceName = /^(?:con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/iu;
 
 async function entries(path, device, optional = false) {
 	const info = await lstat(path).catch((error) => {
@@ -94,40 +92,48 @@ async function entries(path, device, optional = false) {
 		(process.platform === "win32" && (await realpath(path)).toLowerCase() !== path.toLowerCase()))
 		throw new Error("Invalid installation directory.");
 	const items = await readdir(path, { withFileTypes: true });
-	// Windows Dirents also expose reparse points that lstat can report as files.
-	const seen = new Set();
-	for (const item of items) {
-		const key = item.name.normalize("NFC").toUpperCase();
-		if ((!item.isDirectory() && !item.isFile()) || /[<>:"\\/|?*\p{Cc}]|[ .]$/u.test(item.name) ||
-			deviceName.test(item.name) || seen.has(key)) throw new Error("Unsafe installation entry.");
-		seen.add(key);
-	}
+	if (!safeWindowsDirectoryEntries(items)) throw new Error("Unsafe installation entry.");
 	return items;
 }
 
-async function payloadBytes(payload, device, inspectFile, selected) {
-	const host = join(payload, "host", "Quarterdeck.exe");
-	let foundHost = false;
-	let count = 0;
+async function payloadBytes(payload, device, inspectFile) {
+	let count = 1; // The installer's inventory includes the payload root.
 	let bytes = 0;
 	async function visit(directory) {
 		for (const entry of await entries(directory, device)) {
 			const path = join(directory, entry.name);
-			if (++count > 60_005 || path.length > 32_000) throw new Error("Invalid payload size.");
+			if (++count > windowsInstallationLimits.inventoryEntries || path.length > windowsInstallationLimits.pathLength) throw new Error("Invalid payload size.");
 			if (entry.isDirectory()) await visit(path);
 			else {
 				const info = await inspectFile(path);
 				if (!info.isFile() || info.nlink !== 1 || info.dev !== device) throw new Error("Invalid payload file.");
-				if (path === host && info.size > 0) foundHost = true;
 				bytes += info.size;
-				if (!Number.isSafeInteger(bytes) || bytes > 3 * gibibyte) throw new Error("Invalid payload size.");
+				if (!Number.isSafeInteger(bytes) || bytes > windowsInstallationLimits.payloadBytes) throw new Error("Invalid payload size.");
 			}
 		}
 	}
 	await visit(payload);
-	// An occupied but incomplete app is not the installer's missing-payload case.
-	if (selected && !foundHost) throw new Error("The selected app is incomplete.");
 	return bytes;
+}
+
+// Recheck only the selected host and its physical path after admission, not
+// the entire inventory. An occupied but incomplete payload is never missing.
+async function verifySelectedHost(appPath, selector, device) {
+	try {
+		let path = appPath;
+		for (const name of ["versions", selector.installId, "app", "host", "Quarterdeck.exe"]) {
+			if (!(await entries(path, device)).some((entry) => entry.name === name)) throw new Error("The selected app is incomplete.");
+			path = join(path, name);
+		}
+		const info = await lstat(path);
+		if (!info.isFile() || info.nlink !== 1 || info.dev !== device || !info.size || info.size > windowsInstallationLimits.payloadBytes)
+			throw new Error("Invalid selected Windows host.");
+		const hash = createHash("sha256");
+		for await (const chunk of createReadStream(path, { highWaterMark: 1024 * 1024 })) hash.update(chunk);
+		if (hash.digest("hex") !== selector.hostSha256) throw new Error("The selected Windows host changed.");
+	} catch (error) {
+		throw new Error(layoutGuidance, { cause: error });
+	}
 }
 
 async function checkRetention({ root, appPath, appPresent, installation }, device, inspectFile) {
@@ -143,7 +149,8 @@ async function checkRetention({ root, appPath, appPresent, installation }, devic
 			throw new Error("Unknown retirement record.");
 		retired.add(id);
 	}
-	if (retired.size + Number(!!selected) > 8) throw new RetentionLimitError(retentionGuidance);
+	// Link cannot collect under admission. Charge every published record and the current selection.
+	if (retired.size + Number(!!selected) > windowsInstallationLimits.retiredBuilds) throw new RetentionLimitError(retentionGuidance);
 	const generations = await entries(join(root, "generations"), device, !selected);
 	const versions = appPresent ? await entries(join(appPath, "versions"), device, !selected) : [];
 	for (const { name } of [...generations, ...versions]) {
@@ -152,8 +159,8 @@ async function checkRetention({ root, appPath, appPresent, installation }, devic
 	if (selected && !generations.some(({ name }) => name === selected)) throw new Error("Missing selected generation.");
 	if (selected && appPresent) {
 		const stable = await entries(appPath, device);
-		if (stable.length !== 3 || (versions.length && !versions.some(({ name }) => name === selected)) ||
-			!["Quarterdeck.exe", "Quarterdeck-watch.exe", "versions"].every((name) => stable.some((entry) => entry.name === name)))
+		if (stable.length !== windowsDispatcherNames.length + 1 || (versions.length && !versions.some(({ name }) => name === selected)) ||
+			![...windowsDispatcherNames, "versions"].every((name) => stable.some((entry) => entry.name === name)))
 			throw new Error("Invalid stable Windows app layout.");
 	}
 	let missing = selected && !versions.length ? (appPresent ? "versions" : "public") : null;
@@ -167,8 +174,8 @@ async function checkRetention({ root, appPath, appPresent, installation }, devic
 			continue;
 		}
 		if (contents.length !== 1 || contents[0].name !== "app") throw new Error("Invalid Windows version layout.");
-		total += await payloadBytes(join(version, "app"), device, inspectFile, name === selected);
-		if (total > 6 * gibibyte) throw new RetentionLimitError(retentionGuidance);
+		total += await payloadBytes(join(version, "app"), device, inspectFile);
+		if (total > windowsInstallationLimits.retainedBytes) throw new RetentionLimitError(retentionGuidance);
 	}
 	if (missing && (records.length || generations.length !== 1 || versions.length > 1))
 		throw new Error("The missing installation has unrelated or retired records.");
@@ -178,15 +185,16 @@ async function checkRetention({ root, appPath, appPresent, installation }, devic
 async function verifyDispatchers(appPath, selector, device, purpose) {
 	let forwardsSelector = true;
 	try {
-		for (const name of ["Quarterdeck-watch.exe", "Quarterdeck.exe"]) {
+		for (const name of windowsDispatcherNames) {
 			const path = join(appPath, name);
 			const info = await lstat(path);
-			if (!info.isFile() || info.nlink !== 1 || info.dev !== device || info.size > 32 * 1024 * 1024)
+			if (!info.isFile() || info.nlink !== 1 || info.dev !== device || info.size > windowsInstallationLimits.dispatcherBytes)
 				throw new Error("Invalid Windows dispatcher file.");
 			const bytes = await readFile(path);
-			if (!bytes.includes("Quarterdeck-Windows-Selector-v3") || createHash("sha256").update(bytes).digest("hex") !== selector.dispatcherSha256)
+			const capabilities = windowsDispatcherCapabilities(bytes);
+			if (!capabilities.supportsSelector || createHash("sha256").update(bytes).digest("hex") !== selector.dispatcherSha256)
 				throw new Error("The Windows dispatcher does not match the installation selector.");
-			if (!bytes.includes("Quarterdeck-Windows-Forward-Selector-SHA256-v1")) forwardsSelector = false;
+			if (!capabilities.forwardsSelector) forwardsSelector = false;
 		}
 	} catch (error) {
 		throw new Error(`Cannot inspect the installed Quarterdeck launcher before linking. ${windowsRepairGuidance}`, { cause: error });
@@ -278,6 +286,7 @@ export async function assertWindowsLinkAdmissionAvailable(options = {}) {
 		return;
 	}
 	if (!selector) return probeSourceAdmission([lockPath], options.probeSource);
+	await verifySelectedHost(appPath, selector, metadata.dev);
 	const probe = options.probe ?? probeInstalledAdmission;
 	const result = await waitForAdmission(async () => {
 		await readWindowsLinkTarget(userHome, predecessor);
@@ -285,8 +294,12 @@ export async function assertWindowsLinkAdmissionAvailable(options = {}) {
 		return probe(join(appPath, "Quarterdeck.exe"), lockPath);
 	});
 	if (!result.error && (result.status === 74 || result.status === 75))
-		return probeSourceAdmission([lockPath], options.probeSource);
-	requireAdmission(result);
+		await probeSourceAdmission([lockPath], options.probeSource);
+	else requireAdmission(result);
+	// A successful probe (including fallback compilation) does not pin files.
+	await readWindowsLinkTarget(userHome, predecessor);
+	await verifySelectedHost(appPath, selector, metadata.dev);
+	await verifyDispatchers(appPath, selector, metadata.dev, "retain");
 }
 
 function requireAdmission(result) {

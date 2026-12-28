@@ -40,11 +40,7 @@ import {
 	type HookEventOrderDecision,
 	restoreHookEventOrderState,
 } from "./hook-event-order";
-import {
-	STORED_CLAUDE_RESUME_FAILED_WARNING,
-	STORED_CODEX_RESUME_FAILED_WARNING,
-	STORED_PI_RESUME_FAILED_WARNING,
-} from "./resume-failure";
+import { getStoredResumeFailedWarning, STORED_CODEX_RESUME_FAILED_WARNING } from "./resume-failure";
 import {
 	isExplicitUserSubmission,
 	isImmediateInteractionSubmission,
@@ -53,7 +49,6 @@ import {
 import { INTERRUPT_RECOVERY_DELAY_MS, type InterruptSignal } from "./session-interrupt-recovery";
 import {
 	markTaskSessionLaunchReady,
-	markTaskSessionLaunchUserEngaged,
 	type TaskSessionLaunchReadinessOutcome,
 	waitForTaskSessionLaunchReadiness,
 } from "./session-launch-readiness";
@@ -154,7 +149,7 @@ export class TerminalSessionManager implements TerminalSessionService {
 	private readonly diagnostics: RuntimeDiagnostics | null;
 	private readonly previousSummaries = new Map<string, ObservedSessionSummary>();
 	private runLaunchOperation: <T>(operation: () => Promise<T>) => Promise<T> = (operation) => operation();
-	private readonly pendingLaunchAdmissions = new Set<() => void>();
+	private readonly pendingLaunchAdmissions = new Map<() => void, string>();
 	private launchAdmissionClosed = false;
 	private projectLaunchSuspensions = 0;
 
@@ -281,19 +276,19 @@ export class TerminalSessionManager implements TerminalSessionService {
 	}
 
 	async startTaskSessionWithReadiness(request: StartTaskSessionRequest): Promise<TaskSessionStartWithReadinessResult> {
-		return this.admitSessionLaunch(() => this.startAdmittedTaskSession(request));
+		return this.admitSessionLaunch(request.taskId, () => this.startAdmittedTaskSession(request));
 	}
 
 	private canAdmitSessionLaunch(): boolean {
 		return !this.launchAdmissionClosed && this.projectLaunchSuspensions === 0;
 	}
 
-	private async admitSessionLaunch<T>(operation: () => Promise<T>): Promise<T> {
+	private async admitSessionLaunch<T>(taskId: string, operation: () => Promise<T>): Promise<T> {
 		if (!this.canAdmitSessionLaunch()) throw new TaskSessionStartCancelledError();
 		let cancel!: () => void;
 		const cancelled = new Promise<never>((_resolve, reject) => {
 			cancel = () => reject(new TaskSessionStartCancelledError());
-			this.pendingLaunchAdmissions.add(cancel);
+			this.pendingLaunchAdmissions.set(cancel, taskId);
 		});
 		try {
 			const launch = this.runLaunchOperation(() => {
@@ -310,9 +305,6 @@ export class TerminalSessionManager implements TerminalSessionService {
 	private async startAdmittedTaskSession(
 		request: StartTaskSessionRequest,
 	): Promise<TaskSessionStartWithReadinessResult> {
-		if (!request.startupRecoveryToken) {
-			this.clearStartupRecoveryRequirement(request.taskId);
-		}
 		const operationId = randomUUID();
 		this.record(
 			"session.start_requested",
@@ -327,6 +319,13 @@ export class TerminalSessionManager implements TerminalSessionService {
 		);
 		try {
 			const result = await this.lifecycle.startTaskSessionWithReadiness(request);
+			// An identity hook may beat native process registration. A mismatch is
+			// actionable only once the exact PTY has been handed to the manager.
+			const entry = this.entries.get(request.taskId);
+			const failed =
+				entry && result.startedNewSession && entry.active?.sessionInstanceId === result.sessionInstanceId
+					? this.stopMismatchedResume(entry)
+					: null;
 			this.record(
 				"session.launch_prepared",
 				{
@@ -336,7 +335,7 @@ export class TerminalSessionManager implements TerminalSessionService {
 				request.taskId,
 				{ operationId, sessionInstanceId: result.sessionInstanceId ?? undefined },
 			);
-			return result;
+			return failed ? { ...result, summary: failed } : result;
 		} catch (error) {
 			this.record(
 				"session.start_rejected",
@@ -349,7 +348,7 @@ export class TerminalSessionManager implements TerminalSessionService {
 	}
 
 	async startShellSession(request: StartShellSessionRequest): Promise<RuntimeTaskSessionSummary> {
-		return this.admitSessionLaunch(() => {
+		return this.admitSessionLaunch(request.taskId, () => {
 			const workspace = parseRuntimeTaskWorkspaceTerminalId(request.taskId);
 			if (workspace) this.reserveWorkspaceTerminalSlot(workspace.taskId, request.taskId);
 			return this.lifecycle.startShellSession(request);
@@ -500,7 +499,11 @@ export class TerminalSessionManager implements TerminalSessionService {
 
 	writeInput(taskId: string, data: Buffer, options?: TerminalSessionInputOptions): RuntimeTaskSessionSummary | null {
 		const entry = this.entries.get(taskId);
-		if (!entry?.active || entry.active.session.wasInterrupted()) {
+		if (
+			!entry?.active ||
+			entry.active.session.wasInterrupted() ||
+			entry.launchMonitor?.identityOutcome?.status === "identity_mismatch"
+		) {
 			return null;
 		}
 		// Immediate approval choices are single-byte input. Multi-report mouse
@@ -531,9 +534,7 @@ export class TerminalSessionManager implements TerminalSessionService {
 		// Recovery ownership changes only after the live PTY accepted the write.
 		// A stale or non-browser client cannot cancel recovery merely by
 		// addressing a processless or explicitly stopping task.
-		entry.pendingStartupRecoveryToken = null;
-		this.clearStartupRecoveryRequirement(taskId, summary);
-		markTaskSessionLaunchUserEngaged(entry.launchMonitor);
+		this.lifecycle.engageTaskSession(entry, summary);
 		if (
 			options?.explicitUserSubmission === true ||
 			isExplicitUserSubmission(data) ||
@@ -557,53 +558,57 @@ export class TerminalSessionManager implements TerminalSessionService {
 			return true;
 		}
 		// Explicit stop retires the live writer immediately, before its PTY exit callback.
-		if (entry.active?.session.wasInterrupted()) {
-			return false;
-		}
-		const previousIdentityOutcome = entry.launchMonitor?.identityOutcome?.status ?? null;
+		if (entry.active?.session.wasInterrupted()) return false;
+		const previousIdentity = entry.launchMonitor?.identityOutcome;
 		markTaskSessionLaunchReady(entry.launchMonitor, metadata);
+		if (entry.launchMonitor?.identityOutcome?.status !== "identity_mismatch") return true;
+		if (!previousIdentity) this.stopMismatchedResume(entry);
+		return false;
+	}
+
+	private stopMismatchedResume(entry: ProcessEntry): RuntimeTaskSessionSummary | null {
 		const mismatch = entry.launchMonitor?.identityOutcome;
 		if (
-			mismatch?.status === "identity_mismatch" &&
-			previousIdentityOutcome !== "identity_mismatch" &&
-			!entry.pendingStartupRecoveryToken
-		) {
-			const summary = this.store.getSummary(taskId);
-			const warningMessage =
-				summary?.agentId === "claude"
-					? STORED_CLAUDE_RESUME_FAILED_WARNING
-					: summary?.agentId === "pi"
-						? STORED_PI_RESUME_FAILED_WARNING
-						: STORED_CODEX_RESUME_FAILED_WARNING;
-			const failedSummary = this.lifecycle.failTargetedResumeIdentity(
-				taskId,
-				mismatch.sessionInstanceId,
-				warningMessage,
-			);
-			const output = Buffer.from(`\r\n[quarterdeck] ${warningMessage}\r\n`, "utf8");
-			const outputCursor = entry.terminalStateMirror?.applyOutput(output) ?? null;
-			for (const listener of entry.listeners.values()) {
-				listener.onOutput?.(output, outputCursor);
-			}
-			this.record(
-				"session.resume_identity_mismatch",
-				{
-					agentId: summary?.agentId ?? null,
-					hasExpectedSessionId: Boolean(mismatch.expectedSessionId),
-					hasObservedSessionId: Boolean(mismatch.observedSessionId),
-					state: failedSummary?.state ?? null,
-				},
-				taskId,
-				{ level: "warn", sessionInstanceId: mismatch.sessionInstanceId },
-			);
-		}
-		return mismatch?.status !== "identity_mismatch";
+			mismatch?.status !== "identity_mismatch" ||
+			entry.launchMonitor?.identityAdmissionRetired ||
+			entry.pendingStartupRecoveryToken ||
+			entry.active?.sessionInstanceId !== mismatch.sessionInstanceId
+		)
+			return null;
+
+		const { taskId } = entry;
+		const agentId = entry.active.agentId;
+		const warningMessage = getStoredResumeFailedWarning(agentId) ?? STORED_CODEX_RESUME_FAILED_WARNING;
+		const failedSummary = this.lifecycle.failTargetedResumeIdentity(
+			taskId,
+			mismatch.sessionInstanceId,
+			warningMessage,
+		);
+		const output = Buffer.from(`\r\n[quarterdeck] ${warningMessage}\r\n`, "utf8");
+		const outputCursor = entry.terminalStateMirror?.applyOutput(output) ?? null;
+		for (const listener of entry.listeners.values()) listener.onOutput?.(output, outputCursor);
+		this.record(
+			"session.resume_identity_mismatch",
+			{
+				agentId,
+				hasExpectedSessionId: Boolean(mismatch.expectedSessionId),
+				hasObservedSessionId: Boolean(mismatch.observedSessionId),
+				state: failedSummary?.state ?? null,
+			},
+			taskId,
+			{ level: "warn", sessionInstanceId: mismatch.sessionInstanceId },
+		);
+		return failedSummary;
 	}
 
 	beginStartupRecovery(taskId: string, token: string): boolean {
 		const entry = this.ensureProcessEntry(taskId);
-		if (entry.pendingStartupRecoveryToken && entry.pendingStartupRecoveryToken !== token) {
-			return false;
+		if (entry.pendingStartupRecoveryToken === token) return true;
+		// A deferred recovery scan can race a manual resume before a PID is
+		// published. Never take ownership of its identity checks or its exit.
+		if (this.hasTaskSessionLifecycleActivity(taskId)) return false;
+		for (const queuedTaskId of this.pendingLaunchAdmissions.values()) {
+			if (queuedTaskId === taskId) return false;
 		}
 		entry.pendingStartupRecoveryToken = token;
 		return true;
@@ -613,15 +618,22 @@ export class TerminalSessionManager implements TerminalSessionService {
 		return this.entries.get(taskId)?.pendingStartupRecoveryToken === token;
 	}
 
-	isTaskSessionLaunchActive(taskId: string, sessionInstanceId: string, token: string): boolean {
+	private getStartupRecoveryLaunch(taskId: string, sessionInstanceId: string, token: string): ProcessEntry | null {
 		const entry = this.entries.get(taskId);
-		return (
-			entry?.pendingStartupRecoveryToken === token &&
-			entry.launchMonitor?.sessionInstanceId === sessionInstanceId &&
-			entry.launchMonitor.pid !== null &&
-			entry.active?.sessionInstanceId === sessionInstanceId &&
-			entry.active?.session.pid === entry.launchMonitor.pid
-		);
+		if (
+			entry?.pendingStartupRecoveryToken !== token ||
+			entry.launchMonitor?.sessionInstanceId !== sessionInstanceId ||
+			entry.launchMonitor.pid === null ||
+			(entry.active &&
+				(entry.active.sessionInstanceId !== sessionInstanceId ||
+					entry.active.session.pid !== entry.launchMonitor.pid))
+		)
+			return null;
+		return entry;
+	}
+
+	isTaskSessionLaunchActive(taskId: string, sessionInstanceId: string, token: string): boolean {
+		return Boolean(this.getStartupRecoveryLaunch(taskId, sessionInstanceId, token)?.active);
 	}
 
 	/** Cancellation releases this runtime's claim, not the previous runtime's durable handoff. */
@@ -633,7 +645,7 @@ export class TerminalSessionManager implements TerminalSessionService {
 	}
 
 	completeStartupRecovery(taskId: string, token: string): void {
-		if (this.releaseStartupRecovery(taskId, token)) this.clearStartupRecoveryRequirement(taskId);
+		if (this.isStartupRecoveryCurrent(taskId, token)) this.lifecycle.acknowledgeStartupRecovery(taskId);
 	}
 
 	finalizeStartupRecoveryFailure(
@@ -681,21 +693,9 @@ export class TerminalSessionManager implements TerminalSessionService {
 		token: string,
 		timeoutMs = 3_000,
 	): Promise<"stopped" | "inactive" | "superseded" | "timeout"> {
-		const entry = this.entries.get(taskId);
-		if (
-			!entry ||
-			entry.pendingStartupRecoveryToken !== token ||
-			entry.launchMonitor?.sessionInstanceId !== sessionInstanceId ||
-			entry.launchMonitor.pid === null
-		) {
-			return "superseded";
-		}
-		if (!entry.active) {
-			return "inactive";
-		}
-		if (entry.active.session.pid !== entry.launchMonitor.pid) {
-			return "superseded";
-		}
+		const entry = this.getStartupRecoveryLaunch(taskId, sessionInstanceId, token);
+		if (!entry) return "superseded";
+		if (!entry.active) return "inactive";
 		await this.lifecycle.stopTaskSessionAndWaitForExit(taskId, timeoutMs, sessionInstanceId, {
 			preserveStartupRecovery: true,
 		});
@@ -794,7 +794,6 @@ export class TerminalSessionManager implements TerminalSessionService {
 	}
 
 	stopTaskSession(taskId: string): RuntimeTaskSessionSummary | null {
-		this.clearStartupRecoveryRequirement(taskId);
 		this.record("session.stop_requested", { waitForExit: false }, taskId);
 		return this.lifecycle.stopTaskSession(taskId);
 	}
@@ -811,9 +810,7 @@ export class TerminalSessionManager implements TerminalSessionService {
 			taskId,
 			{ sessionInstanceId },
 		);
-		const result = await this.lifecycle.stopTaskSessionAndWaitForExit(taskId, timeoutMs, sessionInstanceId, {
-			onStopAdmitted: () => this.clearStartupRecoveryRequirement(taskId),
-		});
+		const result = await this.lifecycle.stopTaskSessionAndWaitForExit(taskId, timeoutMs, sessionInstanceId);
 		const timedOut = result.outcome === "timed_out";
 		this.record(
 			timedOut ? "session.stop_wait_timed_out" : "session.stop_wait_completed",
@@ -857,7 +854,7 @@ export class TerminalSessionManager implements TerminalSessionService {
 	}
 
 	private cancelQueuedLaunchAdmissions(): void {
-		for (const cancel of this.pendingLaunchAdmissions) cancel();
+		for (const cancel of this.pendingLaunchAdmissions.keys()) cancel();
 		this.pendingLaunchAdmissions.clear();
 	}
 
@@ -894,15 +891,6 @@ export class TerminalSessionManager implements TerminalSessionService {
 
 	async waitForShutdownQuiescence(): Promise<void> {
 		await this.lifecycle.waitForShutdownQuiescence();
-	}
-
-	private clearStartupRecoveryRequirement(
-		taskId: string,
-		summary: RuntimeTaskSessionSummary | null = this.store.getSummary(taskId),
-	): void {
-		if (summary?.startupRecoveryRequired === true) {
-			this.store.update(taskId, { startupRecoveryRequired: false });
-		}
 	}
 
 	startReconciliation(): void {

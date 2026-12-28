@@ -19,12 +19,21 @@ import type { RuntimeHookIngestRequest } from "../../../src/core";
 import { deriveTaskIndicatorState, runtimeTaskSessionSummarySchema } from "../../../src/core";
 import { buildQuarterdeckHookCommandLine } from "../../../src/core/quarterdeck-command";
 import { createPersistedHookTransition } from "../../../src/hook-transition-outbox";
-import { InMemorySessionSummaryStore, TerminalSessionManager } from "../../../src/terminal";
+import { StartupSessionRecoveryCoordinator } from "../../../src/server/startup-session-recovery";
+import { launchPreparedTaskSession } from "../../../src/server/task-session-start-service";
+import {
+	deriveStartupRecoveryPolicy,
+	InMemorySessionSummaryStore,
+	TerminalSessionManager,
+} from "../../../src/terminal";
 import { createCodexApprovalPromptDetector } from "../../../src/terminal/codex-approval-prompt";
 import { createCodexTurnInterruptionDetector } from "../../../src/terminal/codex-turn-interruption";
 import { canApplyCodexRenderedTurnInterruption } from "../../../src/terminal/session-state-machine";
 import { createHooksApi } from "../../../src/trpc";
-import { createTestTaskOutstandingInteraction } from "../../utilities/task-session-factory";
+import {
+	createTestTaskOutstandingInteraction,
+	createTestTaskSessionSummary,
+} from "../../utilities/task-session-factory";
 
 interface MockSpawnRequest {
 	onData?: (chunk: Buffer) => void;
@@ -71,6 +80,72 @@ function createDeferred<T>(): {
 		throw new Error("Deferred promise resolver was not initialized.");
 	}
 	return { promise, resolve: resolvePromise };
+}
+
+async function startMismatchRecovery(reviewReason: "attention" | "error" = "attention") {
+	const sessions = setupMockPtySpawn();
+	const manager = new TerminalSessionManager(new InMemorySessionSummaryStore());
+	const saved = createTestTaskSessionSummary({
+		taskId: "task-1",
+		agentId: "claude",
+		state: "awaiting_review",
+		reviewReason,
+		resumeSessionId: "saved-chat",
+		startupRecoveryRequired: true,
+		outstandingInteraction:
+			reviewReason === "attention"
+				? createTestTaskOutstandingInteraction({ providerSessionId: "saved-chat" })
+				: null,
+	});
+	manager.hydrateFromRecord({ "task-1": saved });
+	const policy = deriveStartupRecoveryPolicy(saved);
+	if (!policy.required) throw new Error("Expected a recoverable chat.");
+	const coordinator = new StartupSessionRecoveryCoordinator({
+		prepare: async (candidate, options) => ({
+			terminalManager: manager,
+			request: {
+				taskId: candidate.request.taskId,
+				agentId: "claude",
+				binary: "claude",
+				args: [],
+				cwd: "/tmp/task-1",
+				prompt: "",
+				resumeConversation: true,
+				resumeSessionId: options.resumeSessionIdOverride ?? undefined,
+				resumeSemanticState: options.startupRecoverySemanticState,
+				startupRecoveryToken: options.startupRecoveryToken,
+			},
+			taskCwd: "/tmp/task-1",
+			resumeContextWarning: null,
+			resumeSessionWarning: null,
+		}),
+		launch: launchPreparedTaskSession,
+		stopTimeoutMs: 100,
+		retryDelayMs: 1_000,
+		launchSpacingMs: 0,
+	});
+	const recovery = coordinator.enqueue({
+		...policy,
+		manager,
+		request: {
+			taskId: "task-1",
+			prompt: "",
+			resumeConversation: true,
+			awaitReview: true,
+			baseRef: "main",
+			useWorktree: false,
+		},
+		taskCreatedAt: 1,
+		scope: { projectId: "project-1", projectPath: "/tmp/task-1" },
+		originalResumeSessionId: "saved-chat",
+	});
+	await vi.advanceTimersByTimeAsync(0);
+	const session = sessions[0];
+	const sessionInstanceId = manager.getTaskSessionProcessIdentity("task-1")?.sessionInstanceId;
+	if (!session || !sessionInstanceId) throw new Error("Expected a recovery PTY.");
+	session.stop.mockImplementation(() => session.wasInterrupted.mockReturnValue(true));
+	const mismatch = () => manager.observeTaskSessionLaunchHook("task-1", { sessionInstanceId, sessionId: "other" });
+	return { manager, session, sessionInstanceId, recovery, mismatch };
 }
 
 describe("TerminalSessionManager ordering invariants", () => {
@@ -1460,6 +1535,119 @@ describe("TerminalSessionManager ordering invariants", () => {
 			observedSessionId: "wrong-session",
 		});
 	});
+
+	it("keeps exact identity admission when an explicit start reuses the recovering PTY", async () => {
+		const sessions = setupMockPtySpawn();
+		const manager = new TerminalSessionManager(new InMemorySessionSummaryStore());
+		const request = {
+			taskId: "task-1",
+			agentId: "pi" as const,
+			binary: "pi",
+			args: [],
+			cwd: "/tmp/task-1",
+			prompt: "",
+			resumeConversation: true,
+			resumeSessionId: "saved-chat",
+		};
+		manager.beginStartupRecovery(request.taskId, "token");
+		const started = await manager.startTaskSessionWithReadiness({ ...request, startupRecoveryToken: "token" });
+		manager.store.update(request.taskId, { startupRecoveryRequired: true });
+		const waiting = manager.waitForTaskSessionLaunch(request.taskId, started.sessionInstanceId ?? "", 1_000);
+		await expect(manager.startTaskSessionWithReadiness(request)).resolves.toMatchObject({
+			startedNewSession: false,
+			sessionInstanceId: started.sessionInstanceId,
+			summary: { startupRecoveryRequired: false },
+		});
+		expect(manager.isStartupRecoveryCurrent(request.taskId, "token")).toBe(false);
+		expect(
+			manager.observeTaskSessionLaunchHook(request.taskId, {
+				sessionInstanceId: started.sessionInstanceId,
+				sessionId: "forked-chat",
+			}),
+		).toBe(false);
+		await expect(waiting).resolves.toMatchObject({ status: "user_engaged" });
+		expect(sessions[0]?.stop).toHaveBeenCalledExactlyOnceWith({ interrupted: true });
+		expect(ptySessionSpawnMock).toHaveBeenCalledOnce();
+	});
+
+	it.each(["engaged mismatch", "coordinator stop timeout"] as const)(
+		"retains the unresolved interaction and warning when exit follows %s",
+		async (scenario) => {
+			const { manager, session, recovery, mismatch } = await startMismatchRecovery();
+			const engaged = scenario === "engaged mismatch";
+			if (engaged) manager.writeInput("task-1", Buffer.from("\r"));
+			expect(mismatch()).toBe(false);
+			await vi.advanceTimersByTimeAsync(100);
+			await expect(recovery).resolves.toMatchObject(
+				engaged ? { status: "user_engaged" } : { status: "exhausted", reason: "stop_timeout" },
+			);
+			expect(session.stop).toHaveBeenCalledExactlyOnceWith({ interrupted: true });
+			const failed = manager.store.getSummary("task-1");
+			expect(failed).toMatchObject({
+				pid: 111,
+				reviewReason: "error",
+				outstandingInteraction: { status: "resolution_unknown", providerSessionId: "saved-chat" },
+				resumeSessionId: engaged ? null : "saved-chat",
+				startupRecoveryRequired: false,
+				warningMessage: expect.stringContaining(engaged ? "Claude" : "could not stop"),
+			});
+			session.triggerExit(0);
+			expect(manager.store.getSummary("task-1")).toMatchObject({
+				pid: null,
+				exitCode: 0,
+				reviewReason: "error",
+				outstandingInteraction: failed?.outstandingInteraction,
+				warningMessage: failed?.warningMessage,
+				resumeSessionId: failed?.resumeSessionId,
+			});
+			manager.recoverStaleSession("task-1");
+			await vi.advanceTimersByTimeAsync(2_000);
+			expect(ptySessionSpawnMock).toHaveBeenCalledOnce();
+		},
+	);
+
+	it.each(["attention", "error"] as const)(
+		"retains %s for the coordinator's mismatch stop, but honors explicit Stop between attempts",
+		async (reason) => {
+			const { manager, session, sessionInstanceId, recovery, mismatch } = await startMismatchRecovery(reason);
+			expect(mismatch()).toBe(false);
+			expect(manager.writeInput("task-1", Buffer.from("continue\r"))).toBeNull();
+			expect(session.write).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(0);
+			expect(session.stop).toHaveBeenCalledExactlyOnceWith({ interrupted: true });
+			session.triggerExit(0);
+			await vi.advanceTimersByTimeAsync(0);
+			expect(manager.hasPendingTaskSessionLaunch("task-1")).toBe(true);
+			expect(manager.store.getSummary("task-1")).toMatchObject({
+				pid: null,
+				reviewReason: reason,
+				resumeSessionId: "saved-chat",
+				startupRecoveryRequired: true,
+				outstandingInteraction:
+					reason === "attention" ? { status: "waiting", providerSessionId: "saved-chat" } : null,
+			});
+			const stopped = await manager.stopTaskSessionAndWaitForExit("task-1", 100, sessionInstanceId);
+			expect(stopped).toMatchObject({
+				outcome: "not_running",
+				summary: {
+					reviewReason: reason === "attention" ? "interrupted" : "error",
+					outstandingInteraction: null,
+					startupRecoveryRequired: false,
+					resumeSessionId: "saved-chat",
+				},
+			});
+			if (!stopped.summary) throw new Error("Missing stopped summary");
+			const reopened = new TerminalSessionManager(new InMemorySessionSummaryStore());
+			reopened.hydrateFromRecord({ "task-1": stopped.summary });
+			const hydrated = reopened.store.getSummary("task-1");
+			if (!hydrated) throw new Error("Missing hydrated summary");
+			expect(deriveStartupRecoveryPolicy(hydrated).required).toBe(false);
+			manager.recoverStaleSession("task-1");
+			await vi.advanceTimersByTimeAsync(2_000);
+			await expect(recovery).resolves.toMatchObject({ status: "cancelled", attempts: 1 });
+			expect(ptySessionSpawnMock).toHaveBeenCalledOnce();
+		},
+	);
 
 	it("cancels startup retry ownership when the user submits input", async () => {
 		setupMockPtySpawn();

@@ -2,11 +2,11 @@ import { dirname, join, resolve } from "node:path";
 import { installWindowsSnapshotReader } from "../core/windows-native-process-snapshot.js";
 import { validateDesktopNativeAdmission } from "./admission.js";
 import { DesktopInstallationError } from "./errors.js";
-import { desktopFileSha256 } from "./files.js";
 import { desktopBootstrapPath } from "./layout.js";
 import { desktopPathExists } from "./transaction-files.js";
 import { isolateWindowsAdmission } from "./windows-admission-isolation.js";
 import {
+	assertWindowsDispatcher,
 	readWindowsSelection,
 	selectedWindowsReceipt,
 	windowsIsolationDigest,
@@ -54,8 +54,9 @@ export async function admitDesktopHelper(): Promise<void> {
 	)
 		return changed();
 	const receipt = await selectedWindowsReceipt(root, app, selected);
-	if (receipt.windowsLauncherSha256 !== (await desktopFileSha256(reader))) return changed();
-	await verifySelection();
+	// A digest alone also matches an alias outside the admitted generation.
+	if (receipt.windowsLauncherSha256 !== (await assertWindowsDispatcher(reader).catch(changed))) return changed();
 	await isolateWindowsAdmission(payload, await windowsIsolationDigest(root, receipt), 4);
+	await verifySelection();
 	installWindowsSnapshotReader(reader);
 }

@@ -132,6 +132,46 @@ child.unref();`;
 	return { child, exited, stop };
 }
 
+function localReceipt(
+	prefix: string,
+	appPath: string,
+	installId: string,
+	windowsLauncherSha256: string,
+): ManagedDesktopInstallationReceipt {
+	const identity = {
+		schemaVersion: 1 as const,
+		version: "1.0.0",
+		buildId: randomUUID(),
+		sourceSha: "a".repeat(40),
+		sourceDirty: false,
+	};
+	return {
+		schemaVersion: 2,
+		managedBy: "quarterdeck-npm",
+		installId,
+		version: identity.version,
+		buildId: identity.buildId,
+		arch: process.arch === "arm64" ? "arm64" : "x64",
+		source: "local",
+		appPath,
+		bundleId: "io.github.dankhole.quarterdeck",
+		appAsarSha256: "a".repeat(64),
+		appTreeSha256: "b".repeat(64),
+		windowsLauncherSha256,
+		desktopLaunchProtocolVersion: 1,
+		updatesEnabled: false,
+		owner: {
+			kind: "link",
+			packageRoot: prefix,
+			packageSlot: join(prefix, "node_modules/quarterdeck"),
+			prefix,
+			identity,
+		},
+		signing: { verified: false, teamId: null },
+		release: null,
+	};
+}
+
 // Compile the actual dispatcher branch against a disposable login profile.
 // A real Node image acts as Electron; no package code, shell or live app runs.
 describe.skipIf(process.platform !== "win32")("Windows generation dispatcher", () => {
@@ -160,33 +200,8 @@ describe.skipIf(process.platform !== "win32")("Windows generation dispatcher", (
 		await copyFile(dispatcher, join(runtime, "installation-admission.exe"));
 		const isolation = join(runtime, "admission-isolation.node");
 		await copyFile(join(temporary, "build/admission-isolation.node"), isolation);
-		const identity = {
-			schemaVersion: 1 as const,
-			version: "1.0.0",
-			buildId: randomUUID(),
-			sourceSha: "a".repeat(40),
-			sourceDirty: false,
-		};
-		const record: ManagedDesktopInstallationReceipt = {
-			schemaVersion: 2,
-			managedBy: "quarterdeck-npm",
-			installId,
-			version: identity.version,
-			buildId: identity.buildId,
-			arch: process.arch === "arm64" ? "arm64" : "x64",
-			source: "local",
-			appPath: app,
-			bundleId: "io.github.dankhole.quarterdeck",
-			appAsarSha256: "a".repeat(64),
-			appTreeSha256: "b".repeat(64),
-			windowsLauncherSha256: await desktopFileSha256(dispatcher),
-			windowsAdmissionIsolationSha256: await desktopFileSha256(isolation),
-			desktopLaunchProtocolVersion: 1,
-			updatesEnabled: false,
-			owner: { kind: "link", packageRoot: temporary, packageSlot: temporary, prefix: temporary, identity },
-			signing: { verified: false, teamId: null },
-			release: null,
-		};
+		const record = localReceipt(temporary, app, installId, await desktopFileSha256(dispatcher));
+		record.windowsAdmissionIsolationSha256 = await desktopFileSha256(isolation);
 		await writeFile(receipt, serialize(record));
 		const selection = {
 			schemaVersion: 3,
@@ -331,7 +346,7 @@ describe.skipIf(process.platform !== "win32")("Windows generation dispatcher", (
 		expect(await launch(original)).toBe(replacement);
 	}, 30_000);
 
-	it("refuses a new helper after a same-ID metadata rewrite even though the receipt is still valid", async () => {
+	it("refuses helper admission for a linked reader, changed isolation module or same-ID metadata rewrite", async () => {
 		const current = await generation(randomUUID(), true);
 		await select(current);
 		const cli = join(dirname(current.node), "../dist/cli.js");
@@ -358,6 +373,11 @@ const helper = () => cp.execFileSync(${JSON.stringify(current.node)}, ['--import
     env: { ...process.env, QUARTERDECK_AGENT_LAB: '1', QUARTERDECK_INSTALLATION_LOCK_FD: '4' }
 }).toString().trim();
 const first = helper();
+const reader = ${JSON.stringify(join(current.payload, "host/resources/runtime/installation-admission.exe"))};
+const alias = ${JSON.stringify(join(temporary, "reader-alias.exe"))};
+fs.linkSync(reader, alias);
+let linkedReader;
+try { linkedReader = helper(); } finally { fs.unlinkSync(alias); }
 const isolation = ${JSON.stringify(join(current.payload, "host/resources/runtime/admission-isolation.node"))};
 const original = fs.readFileSync(isolation);
 fs.appendFileSync(isolation, 'changed');
@@ -368,9 +388,14 @@ fs.appendFileSync(receipt, '\\n');
 const selection = JSON.parse(fs.readFileSync(selector));
 selection.receiptSha256 = require('node:crypto').createHash('sha256').update(fs.readFileSync(receipt)).digest('hex');
 fs.writeFileSync(selector, JSON.stringify(selection, null, '\\t') + '\\n');
-console.log(JSON.stringify([first, changedModule, helper()]));`;
+console.log(JSON.stringify({ first, linkedReader, changedModule, rewrittenReceipt: helper() }));`;
 		const { stdout } = await execute(dispatcher, ["-e", script], { ...options, timeout: 25_000 });
-		expect(JSON.parse(stdout)).toEqual(["admitted", "installation_changed", "installation_changed"]);
+		expect(JSON.parse(stdout)).toEqual({
+			first: "admitted",
+			linkedReader: "installation_changed",
+			changedModule: "installation_changed",
+			rewrittenReceipt: "installation_changed",
+		});
 	}, 30_000);
 
 	it("refuses hard links, redirected ancestors and a mismatched stable watcher", async () => {
@@ -851,23 +876,7 @@ process.exit(79);`;
 		await writeFile(host, "synthetic host");
 		await copyFile(executable, join(app, "Quarterdeck.exe"));
 		await copyFile(executable, join(app, "Quarterdeck-watch.exe"));
-		await writeFile(
-			receipt,
-			JSON.stringify({
-				schemaVersion: 2,
-				managedBy: "quarterdeck-npm",
-				installId,
-				source: "local",
-				version: "1.0.0",
-				appPath: app,
-				owner: {
-					kind: "link",
-					packageRoot: root,
-					packageSlot: join(root, "node_modules/quarterdeck"),
-					prefix: root,
-				},
-			}),
-		);
+		await writeFile(receipt, JSON.stringify(localReceipt(root, app, installId, await desktopFileSha256(executable))));
 		const selection = {
 			schemaVersion: 3,
 			installId,

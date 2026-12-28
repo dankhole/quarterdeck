@@ -82,6 +82,16 @@ describe("Windows mutation helper recovery", () => {
 		},
 	);
 
+	it.each([
+		{ handle: "0", birth: "b" },
+		{ handle: "a", birth: "0000000000000000" },
+	])("refuses a zero lease identity without guessing a release handle ($handle, $birth)", async (lease) => {
+		native.mockResolvedValueOnce({ stdout: JSON.stringify(lease) });
+		await expect(acquire()).rejects.toMatchObject({ code: "incomplete_installation" });
+		expect(native).toHaveBeenCalledTimes(1);
+		expect(await helpers()).toHaveLength(1);
+	});
+
 	it("distinguishes explicit native refusals from interrupted acquisitions, then reclaims only proven-dead copies", async () => {
 		native.mockRejectedValueOnce({ code: 76 });
 		await expect(acquire()).rejects.toMatchObject({ code: "installation_in_use" });

@@ -1264,7 +1264,13 @@ export function reduceSessionTransition(
 		}
 		case "process.exit": {
 			if (summary.state === "awaiting_review" && summary.outstandingInteraction) {
-				if (event.interrupted && summary.startupRecoveryRequired === true) {
+				// A late exit acknowledges the PTY stop, not the interaction. Explicit
+				// user.stop already retired the wait; failed resumes retain its unknown outcome.
+				if (
+					event.interrupted &&
+					(summary.startupRecoveryRequired === true ||
+						(summary.reviewReason === "error" && summary.outstandingInteraction.status === "resolution_unknown"))
+				) {
 					return {
 						changed: true,
 						patch: { exitCode: event.exitCode, pid: null, nativeWorkEvidence: null },

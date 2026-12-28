@@ -3,6 +3,10 @@ import { lstat, mkdir, readdir, unlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
+import {
+	hasWindowsStorageReserve,
+	windowsDispatcherNames,
+} from "../../desktop/scripts/windows-installation-policy.mjs";
 import { type DesktopInstallationOwner, desktopBuildsMatch } from "../shared/desktop-installation-contract.js";
 import { acquireDesktopMutation } from "./admission.js";
 import { DesktopInstallationError } from "./errors.js";
@@ -69,7 +73,6 @@ const journalSchema = intentSchema.extend({ checksum: desktopSha256Schema });
 export type WindowsMissingInstallationJournal = z.infer<typeof journalSchema>;
 type Prepared = Awaited<ReturnType<typeof prepareWindowsDesktopInstallation>>;
 const manifestName = "release-manifest.json";
-const dispatchers = ["Quarterdeck.exe", "Quarterdeck-watch.exe"];
 
 function digest(value: unknown): string {
 	return createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -156,9 +159,9 @@ async function remnants(
 	const entries = [];
 	if (await desktopPathExists(ctx.appPath)) {
 		if (!selected) return changed();
-		const stable = await directory(ctx.appPath, device, [...dispatchers, "versions"]);
-		if (!partial && stable.names.length !== 3) changed();
-		for (const name of dispatchers) {
+		const stable = await directory(ctx.appPath, device, [...windowsDispatcherNames, "versions"]);
+		if (!partial && stable.names.length !== windowsDispatcherNames.length + 1) changed();
+		for (const name of windowsDispatcherNames) {
 			if (
 				stable.names.includes(name) &&
 				(await assertWindowsDispatcher(join(ctx.appPath, name))) !== selected.dispatcherSha256
@@ -222,7 +225,7 @@ export async function missingWindowsUninstallBootstrap(
 			"incomplete_installation",
 			"The Windows installation helper is missing. Repair with the matching desktop install or npm run link before uninstalling. Keep the installation records intact.",
 		);
-	const path = join(ctx.appPath, dispatchers[0]);
+	const path = join(ctx.appPath, "Quarterdeck.exe");
 	if ((await assertWindowsDispatcher(path)) !== missing.previousSelector.dispatcherSha256) changed();
 	return path;
 }
@@ -369,7 +372,7 @@ async function checkCandidate(ctx: WindowsInstallationContext, owner: DesktopIns
 	// Ordinary storage accounting requires a complete selected generation. Check
 	// staging headroom before committing removal, not only on the fresh install.
 	const disk = await fs.statfs(stagedApp, { bigint: true });
-	if (disk.bsize <= 0n || disk.bavail * disk.bsize < 1024n ** 3n)
+	if (!hasWindowsStorageReserve(disk, "staged"))
 		throw new DesktopInstallationError(
 			"incomplete_installation",
 			"Free at least 1 GiB after staging before repairing the Windows app.",

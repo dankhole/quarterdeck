@@ -19,7 +19,7 @@ import {
 } from "../../../src/desktop-install/receipt.js";
 import { writeDesktopStageOwner } from "../../../src/desktop-install/staging.js";
 import { writeDesktopJson } from "../../../src/desktop-install/transaction-files.js";
-import type { DesktopInstallation } from "../../../src/desktop-install/types.js";
+import type { DesktopInstallation, DesktopInstallationDependencies } from "../../../src/desktop-install/types.js";
 import {
 	createWindowsSelection,
 	readWindowsSelection,
@@ -108,8 +108,10 @@ async function fixture() {
 		};
 	});
 	const appPath = join(root, "Programs/Quarterdeck");
+	const checkpoint = vi.fn<NonNullable<DesktopInstallationDependencies["checkpoint"]>>();
 	const service = createDesktopInstallationService({
 		...dependencies,
+		checkpoint,
 		appPath,
 		platform: "win32",
 		arch: "x64",
@@ -119,6 +121,7 @@ async function fixture() {
 	return {
 		...service,
 		...dependencies,
+		checkpoint,
 		async expectLaunch(installed: DesktopInstallation) {
 			expect(await service.validateDesktopInstallationForLaunch()).toEqual({
 				...installed,
@@ -335,6 +338,42 @@ describe("Windows installation transaction boundaries", () => {
 		expect(await readWindowsSelection(f.managedRoot)).toEqual(selected);
 	});
 
+	it("retains the legacy app if the caller's npm slot changes during uninstall admission", async () => {
+		const f = await fixture();
+		const legacy = await seedLegacy(f);
+		const release = vi.fn(async () => {});
+		f.acquireMutation.mockImplementationOnce(async () => {
+			await rm(f.owner.packageSlot);
+			return release;
+		});
+		await expect(f.uninstallDesktopInstallation()).rejects.toMatchObject({ code: "installation_changed" });
+		expect(release).toHaveBeenCalledOnce();
+		expect(f.presentation.uninstall).not.toHaveBeenCalled();
+		expect(await readDesktopJson(f.selector)).toEqual(legacy);
+		expect(await desktopAppTreeSha256(f.appPath, "win32")).toBe(legacy.appTreeSha256);
+	});
+
+	it("does not finish a pending legacy uninstall for a caller whose npm slot changed during admission", async () => {
+		const f = await fixture();
+		const legacy = await seedLegacy(f);
+		f.checkpoint.mockImplementationOnce(async (phase) => {
+			if (phase === "cleanup_authorized") throw new Error("interrupted backup deletion");
+		});
+		expect(await f.uninstallDesktopInstallation()).toMatchObject({ removed: true, cleanupPending: true });
+		const journal = await readFile(f.journal, "utf8");
+		const { stage } = JSON.parse(journal);
+		const release = vi.fn(async () => {});
+		f.acquireMutation.mockImplementationOnce(async () => {
+			await rm(f.owner.packageSlot);
+			return release;
+		});
+		await expect(f.uninstallDesktopInstallation()).rejects.toMatchObject({ code: "installation_changed" });
+		expect(release).toHaveBeenCalledOnce();
+		expect(f.presentation.uninstall).toHaveBeenCalledOnce();
+		expect(await readFile(f.journal, "utf8")).toBe(journal);
+		expect(await desktopAppTreeSha256(join(stage, "backup.app"), "win32")).toBe(legacy.appTreeSha256);
+	});
+
 	it("migrates a verified fixed tree to a selected payload without moving the public path", async () => {
 		const f = await fixture();
 		const legacy = await seedLegacy(f);
@@ -436,6 +475,63 @@ describe("Windows installation transaction boundaries", () => {
 		expect(f.download).not.toHaveBeenCalled();
 		expect(f.acquireMutation).not.toHaveBeenCalled();
 		expect(await readWindowsSelection(f.managedRoot)).toEqual(selection);
+	});
+
+	it("repairs the surviving pair's shortcut when rolling back a precommit replacement", async () => {
+		const f = await fixture();
+		const installed = await f.ensureDesktopInstallation(f.options);
+		f.presentation.install.mockClear();
+		// Simulate an interruption that prevents immediate rollback of a staged replacement.
+		let helper = "";
+		f.checkpoint.mockImplementationOnce(async (phase) => {
+			expect(phase).toBe("backed_up");
+			const { stage } = JSON.parse(await readFile(f.journal, "utf8"));
+			helper = join(stage, "mutation-bootstrap.exe");
+			await rename(helper, `${helper}.offline`);
+			throw new Error("interrupted replacement");
+		});
+		await expect(f.ensureDesktopInstallation(f.options)).rejects.toThrow("interrupted replacement");
+		await rename(`${helper}.offline`, helper);
+		expect(await f.ensureDesktopInstallation({ version: installed.version })).toEqual(installed);
+		expect(f.presentation.install).toHaveBeenCalledExactlyOnceWith(f.appPath);
+		expect(f.download).not.toHaveBeenCalled();
+		await f.expectLaunch(installed);
+	});
+
+	it("rejects a same-ID selector rewrite while shortcut repair waits for admission", async () => {
+		const f = await fixture();
+		const installed = await f.ensureDesktopInstallation(f.options);
+		f.presentation.install.mockClear();
+		const release = vi.fn(async () => {});
+		f.acquireMutation.mockImplementationOnce(async () => {
+			await writeFile(installed.receiptPath, `${await readFile(installed.receiptPath, "utf8")} `);
+			await writeDesktopJson(
+				f.selector,
+				await createWindowsSelection(f.managedRoot, f.appPath, installed.installId),
+			);
+			return release;
+		});
+		await expect(f.ensureDesktopInstallation({ version: installed.version })).rejects.toMatchObject({
+			code: "installation_changed",
+		});
+		expect(f.presentation.install).not.toHaveBeenCalled();
+		expect(release).toHaveBeenCalledOnce();
+		// It is a valid pair, but not the exact pair admitted by the original request.
+		const current = await f.validateDesktopInstallation();
+		expect(current.installId).toBe(installed.installId);
+		expect(current.windowsSelectorSha256).not.toBe(installed.windowsSelectorSha256);
+	});
+
+	it("does not convert a changed committed selection into deferred cleanup", async () => {
+		const f = await fixture();
+		f.presentation.install.mockImplementationOnce(async () => {
+			const selected = windowsSelectionSchema.parse(await readDesktopJson(f.selector));
+			await writeDesktopJson(f.selector, { ...selected, hostSha256: "0".repeat(64) });
+			throw new Error("presentation interrupted");
+		});
+		await expect(f.ensureDesktopInstallation(f.options)).rejects.toMatchObject({ code: "installation_changed" });
+		expect(await readDesktopJson(f.journal)).toMatchObject({ schemaVersion: 3 });
+		expect(await f.getDesktopInstallationStatus()).toMatchObject({ state: "incomplete", pending: true });
 	});
 
 	it("requires admission to repair a ready shortcut and rechecks the app under the lease", async () => {

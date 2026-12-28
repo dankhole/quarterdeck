@@ -1,12 +1,15 @@
 import { createHash } from "node:crypto";
 import type { BigIntStats } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import {
+	safeWindowsDirectoryEntries,
+	windowsDispatcherNames,
+	windowsInstallationLimits,
+} from "../../desktop/scripts/windows-installation-policy.mjs";
 import { DesktopInstallationError } from "./errors.js";
 import { desktopFileSha256, desktopPhysicalFileSystem as fs } from "./files.js";
 import { validateDesktopDirectoryAncestors } from "./path-safety.js";
 import { desktopPathExists } from "./transaction-files.js";
-
-const maximumPayloadBytes = 3 * 1024 ** 3;
 
 export function retain(): never {
 	throw new DesktopInstallationError(
@@ -49,17 +52,9 @@ export async function fileIdentity(path: string, device: bigint): Promise<string
 	return identity(info);
 }
 
-const deviceName = /^(?:con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/iu;
 export async function safeNames(path: string): Promise<string[]> {
 	const entries = await fs.readdir(path, { withFileTypes: true });
-	const seen = new Set<string>();
-	for (const entry of entries) {
-		if (!entry.isDirectory() && !entry.isFile()) retain();
-		const { name } = entry;
-		const key = name.normalize("NFC").toUpperCase();
-		if (/[<>:"\\/|?*\p{Cc}]|[ .]$/u.test(name) || deviceName.test(name) || seen.has(key)) retain();
-		seen.add(key);
-	}
+	if (!safeWindowsDirectoryEntries(entries)) retain();
 	return entries.map(({ name }) => name);
 }
 
@@ -71,13 +66,22 @@ interface Entry {
 
 /** No persisted name becomes a deletion target. Re-enumerate physical entries on every
  * attempt, including after a crash. Bind each survivor to its path, ID and contents. */
-export async function inventory(path: string, device: bigint, sealFiles = false) {
-	let bytes = 0;
+export async function inventory(
+	path: string,
+	device: bigint,
+	sealFiles = false,
+	layout: "tree" | "selected-backup" = "tree",
+) {
+	// Only the stable root copies are outside the payload budget. The payload's
+	// own launchers, and every file in a legacy backup, still count against it.
+	const dispatchers = layout === "selected-backup" ? windowsDispatcherNames.map((name) => join(path, name)) : [];
+	let dispatcherBytes = 0;
+	let payloadBytes = 0;
 	let count = 0;
 	const entries: Entry[] = [];
 	async function visit(current: string): Promise<void> {
-		// A complete backup may also contain the two dispatchers and wrapper directories.
-		if (++count > 60_006 || current.length > 32_000) retain();
+		if (++count > windowsInstallationLimits.inventoryEntries || current.length > windowsInstallationLimits.pathLength)
+			retain();
 		const info = await fs.lstat(current, { bigint: true });
 		const id = identity(info);
 		if (info.dev !== device) retain();
@@ -85,8 +89,15 @@ export async function inventory(path: string, device: bigint, sealFiles = false)
 		if (info.isDirectory()) {
 			for (const name of await safeNames(current)) await visit(join(current, name));
 		} else {
-			bytes += Number(info.size);
-			if (!Number.isSafeInteger(bytes) || bytes > maximumPayloadBytes) retain();
+			const size = Number(info.size);
+			if (!Number.isSafeInteger(size) || size < 0) retain();
+			if (dispatchers.includes(current)) {
+				if (size > windowsInstallationLimits.dispatcherBytes) retain();
+				dispatcherBytes += size;
+			} else {
+				payloadBytes += size;
+				if (payloadBytes > windowsInstallationLimits.payloadBytes) retain();
+			}
 			if (sealFiles) digest = await desktopFileSha256(current);
 		}
 		if (sealFiles) {
@@ -100,7 +111,7 @@ export async function inventory(path: string, device: bigint, sealFiles = false)
 	await validateDesktopDirectoryAncestors(dirname(path));
 	await checkListedEntry(path);
 	await visit(path);
-	return { entries, bytes };
+	return { entries, bytes: payloadBytes + dispatcherBytes };
 }
 
 /** Post-order only; never use recursive rm, including for an authorized partial tree. */

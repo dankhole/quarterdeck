@@ -2,6 +2,7 @@ import { lstat, mkdir, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
+import { windowsDispatcherNames } from "../../desktop/scripts/windows-installation-policy.mjs";
 import { DesktopInstallationError } from "./errors.js";
 import { desktopAppTreeSha256, desktopFileSha256, readDesktopJson } from "./files.js";
 import { desktopContainerName, validateDesktopReleaseManifest } from "./metadata.js";
@@ -25,7 +26,6 @@ import {
 } from "./windows-selection.js";
 
 const manifestName = "release-manifest.json";
-const dispatchers = ["Quarterdeck.exe", "Quarterdeck-watch.exe"];
 
 async function exactDirectory(path: string, names: string[]): Promise<void> {
 	await directoryIdentity(path);
@@ -73,7 +73,7 @@ export async function verifyGeneration(
 	const record = windowsReceiptPath(root, id);
 	const payload = windowsPayloadPath(app, id);
 	if (onlyGeneration) {
-		await exactDirectory(app, [...dispatchers, "versions"]);
+		await exactDirectory(app, [...windowsDispatcherNames, "versions"]);
 		await exactDirectory(join(app, "versions"), [id]);
 	}
 	await exactDirectory(dirname(payload), ["app"]);
@@ -117,7 +117,7 @@ export async function stageGeneration(
 	await expectAbsent(join(stage, "generations"));
 	await mkdir(dirname(payload), { mode: 0o700, recursive: true });
 	await mkdir(dirname(record), { mode: 0o700, recursive: true });
-	for (const name of dispatchers) {
+	for (const name of windowsDispatcherNames) {
 		const source = previous ? join(ctx.appPath, name) : retainedHelper(stage);
 		await copyDesktopFileAtomic(source, join(app, name));
 	}
@@ -153,7 +153,8 @@ async function backupEntries(ctx: WindowsInstallationContext, intent: WindowsAct
 	const entries = [];
 	if (await desktopPathExists(path)) {
 		await checkDirectory(path, backup);
-		entries.push(...(await inventory(path, device, true)).entries);
+		const layout = previousSelector ? "selected-backup" : "tree";
+		entries.push(...(await inventory(path, device, true, layout)).entries);
 	}
 	const metadata = previousSelector
 		? dirname(windowsReceiptPath(ctx.root, oldReceipt.installId))

@@ -179,7 +179,8 @@ export interface RuntimeServer {
 		skipSessionCleanup?: boolean;
 		persistenceAllowed?: boolean;
 	}) => Promise<void>;
-	close: (options?: { persistenceAllowed?: boolean }) => Promise<void>;
+	/** Direct callers own all barriers. The coordinator has already settled and recorded each one. */
+	close: (options?: { persistenceAllowed?: boolean } | "after-shutdown") => Promise<void>;
 }
 
 export function createRuntimeConversationTaskSessionResolver(
@@ -1227,14 +1228,15 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				res.end("Not Found");
 			}
 		});
-		startupCleanup.push(async () => {
-			await new Promise<void>((resolveClose, rejectClose) =>
+		// Rollback may precede listen; a retry after a sibling failure may follow a successful close.
+		const closeHttpServer = () =>
+			new Promise<void>((resolveClose, rejectClose) =>
 				server.close((error) => {
 					if (error && !("code" in error && error.code === "ERR_SERVER_NOT_RUNNING")) rejectClose(error);
 					else resolveClose();
 				}),
 			);
-		});
+		startupCleanup.push(closeHttpServer);
 		server.on("upgrade", (request, socket, head) => {
 			if (!ready || shuttingDown) {
 				(request as IncomingMessage & { __quarterdeckUpgradeHandled?: boolean }).__quarterdeckUpgradeHandled = true;
@@ -1451,47 +1453,29 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			? buildQuarterdeckRuntimeUrl(`/${encodeURIComponent(activeProjectId)}`)
 			: getQuarterdeckRuntimeOrigin();
 
-		const prepareTaskOwnersForShutdown = createStructuredShutdownPreparation({
-			stopReconciliation: () => {
-				if (executionOwnershipReconciliationTimer) {
-					clearInterval(executionOwnershipReconciliationTimer);
-					executionOwnershipReconciliationTimer = null;
+		const structuredShutdown = createStructuredShutdownPreparation({
+			finalizeProjects: async () => {
+				const failures: unknown[] = [];
+				for (const entry of await listProjectIndexEntries()) {
+					if (deps.persistenceAllowed?.() === false) break;
+					try {
+						await executionOwnership.shutdownProject({ projectId: entry.projectId, projectPath: entry.repoPath });
+					} catch (error) {
+						failures.push(error);
+					}
 				}
-			},
-			waitForReconciliation: async () => {
-				await executionOwnershipReconciliation;
+				if (failures.length > 0) throw new AggregateError(failures, "Execution owner finalization failed.");
 			},
 			stopOwners: async () => {
-				const failures: unknown[] = [];
-				try {
-					const entries = await listProjectIndexEntries();
-					for (const entry of entries) {
-						if (deps.persistenceAllowed?.() === false) break;
-						try {
-							await executionOwnership.shutdownProject({
-								projectId: entry.projectId,
-								projectPath: entry.repoPath,
-							});
-						} catch (error) {
-							failures.push(error);
-						}
-					}
-				} catch (error) {
-					failures.push(error);
+				if ((await structuredOwners.stopAll()) > 0) {
+					throw new Error("Structured execution owner shutdown remained unconfirmed.");
 				}
-				try {
-					const unconfirmedOwnerCount = await structuredOwners.stopAll();
-					if (unconfirmedOwnerCount > 0)
-						failures.push(new Error("Structured execution owner shutdown remained unconfirmed."));
-				} catch (error) {
-					failures.push(error);
-				}
-				if (failures.length > 0) throw new AggregateError(failures, "Execution owner shutdown failed.");
 			},
 		});
 		let preparation: Promise<void> | null = null;
 		let shutdownPolicy: Parameters<RuntimeServer["prepareForShutdown"]>[0];
 		const prepareForShutdown: RuntimeServer["prepareForShutdown"] = (options) => {
+			if (preparation) return preparation;
 			shuttingDown = true;
 			hookHttpEndpoint.withdraw();
 			structuredOwners.fenceLaunches();
@@ -1502,8 +1486,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				clearInterval(executionOwnershipReconciliationTimer);
 				executionOwnershipReconciliationTimer = null;
 			}
-			if (preparation) return preparation;
-			shutdownPolicy = options;
+			shutdownPolicy = { ...options };
 			preparation = (async () => {
 				const producerResults = await Promise.allSettled([
 					closeCompanion(),
@@ -1541,6 +1524,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 					deps.runtimeSessionPersistence.stopForShutdown({
 						skipPersistence: options?.persistenceAllowed === false || deps.persistenceAllowed?.() === false,
 					}),
+					structuredShutdown.sealPersistence(),
 					deps.projectStatePublications?.close(),
 				]);
 				const failures = results.filter((result) => result.status === "rejected");
@@ -1552,32 +1536,27 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			})();
 			return persistenceStop;
 		};
-		let ownerStop: Promise<void> | null = null;
-		const stopTaskOwnersForShutdown: RuntimeServer["stopTaskOwnersForShutdown"] = (options) => {
-			ownerStop ??= (async () => {
-				const prepared = await Promise.allSettled([prepareForShutdown(options)]);
-				const policy = shutdownPolicy ?? options;
-				const persistenceAllowed =
-					!persistenceStop && policy?.persistenceAllowed !== false && deps.persistenceAllowed?.() !== false;
-				const ownerResults = await Promise.allSettled([
-					codeNavigation.close(),
-					prepareTaskOwnersForShutdown({ skipSessionCleanup: policy?.skipSessionCleanup || !persistenceAllowed }),
-					!persistenceAllowed
-						? (async () => {
-								const unconfirmed = await structuredOwners.stopAll();
-								if (unconfirmed > 0)
-									throw new Error("Structured execution owner shutdown remained unconfirmed.");
-							})()
-						: Promise.resolve(),
-				]);
-				const failures = [...prepared, ...ownerResults].filter((result) => result.status === "rejected");
-				if (failures.length > 0)
-					throw new AggregateError(
-						failures.map((result) => result.reason),
-						"Runtime owner shutdown failed.",
-					);
-			})();
-			return ownerStop;
+		let languageStop: Promise<void> | undefined;
+		const stopTaskOwnersForShutdown: RuntimeServer["stopTaskOwnersForShutdown"] = async (options) => {
+			// The producer barrier reports its own failures. Never signal an owner on
+			// a crash-simulation close, even when persistence has already been fenced.
+			await prepareForShutdown(options).catch(() => undefined);
+			if (shutdownPolicy?.skipSessionCleanup) return;
+			const persistenceAllowed =
+				shutdownPolicy?.persistenceAllowed !== false &&
+				options?.persistenceAllowed !== false &&
+				deps.persistenceAllowed?.() !== false;
+			languageStop ??= codeNavigation.close().catch((error: unknown) => {
+				languageStop = undefined;
+				throw error;
+			});
+			const results = await Promise.allSettled([languageStop, structuredShutdown.stop(persistenceAllowed)]);
+			const failures = results.filter((result) => result.status === "rejected");
+			if (failures.length > 0)
+				throw new AggregateError(
+					failures.map((result) => result.reason),
+					"Runtime owner shutdown failed.",
+				);
 		};
 
 		claudeTitles.start();
@@ -1612,9 +1591,12 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 					}
 				};
 
-				// Fence ingress synchronously before waiting on any producer.
-				await runCloseStep(async () => await prepareForShutdown(options));
-				await runCloseStep(async () => await stopTaskOwnersForShutdown(options));
+				if (options !== "after-shutdown") {
+					// Fence ingress synchronously before waiting on any producer.
+					await runCloseStep(() => prepareForShutdown(options));
+					await runCloseStep(() => stopTaskOwnersForShutdown(options));
+					await runCloseStep(() => stopPersistenceForShutdown(options));
+				}
 				await runCloseStep(() => disposeAutomaticTitleListener());
 				await runCloseStep(() => automaticTitleGeneration.close());
 				await runCloseStep(() => progressPreviews.close());
@@ -1623,23 +1605,11 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 				await runCloseStep(() => disposeHookOutboxDiagnosticProvider());
 				await runCloseStep(() => disposePiSupportDiagnosticProvider());
 				await runCloseStep(() => disposeCodeNavigationDiagnostics());
-				await runCloseStep(async () => await stopPersistenceForShutdown(options));
 				await runCloseStep(() => clientAccess.clear());
 				await runCloseStep(async () => await deps.projectStatePublications?.close());
 				await runCloseStep(async () => await deps.runtimeStateHub.close());
 				await runCloseStep(async () => await terminalWebSocketBridge.close());
-				await runCloseStep(
-					async () =>
-						await new Promise<void>((resolveClose, rejectClose) => {
-							server.close((error) => {
-								if (error) {
-									rejectClose(error);
-									return;
-								}
-								resolveClose();
-							});
-						}),
-				);
+				await runCloseStep(closeHttpServer);
 				await runCloseStep(() => deps.projectRegistry.setProjectRemovalPreparationHandler(null));
 
 				if (closeErrors.length > 0) {
@@ -1714,7 +1684,7 @@ export async function createRuntimeServer(deps: CreateRuntimeServerDependencies)
 			prepareForShutdown: prepare,
 			beforeProcessSnapshot: deps.beforeProcessSnapshot,
 			stopOwnedProcesses,
-			persistenceAlreadyStopped: true,
+			sessionPersistence: "caller",
 			closeRuntimeServer: close,
 			closeWithoutProcessConfirmation: close,
 		});

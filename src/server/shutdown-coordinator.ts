@@ -12,10 +12,14 @@ import { listProjectIndexEntries, loadSavedProjectStateById, saveProjectSessions
 import type { TerminalSessionManager } from "../terminal";
 import type { ProjectRegistry } from "./project-registry";
 
-export type RuntimeFinalizedPersistenceFailure = Extract<
-	RuntimeShutdownIncompleteReason,
-	"persistence_failed" | "quiescence_failed"
->;
+/** Only a fully constructed, admitted runtime can publish a release. */
+export interface RuntimeShutdownAdmission {
+	markStopping: () => Promise<void>;
+	fenceAndDrain: () => Promise<void>;
+	isCurrent: () => boolean;
+	/** Once publication starts only the lease can validate its own retry. */
+	release: () => Promise<"released" | "ownership_lost" | "persistence_failed">;
+}
 
 export interface RuntimeShutdownCoordinatorDependencies {
 	projectRegistry: Pick<ProjectRegistry, "listManagedProjects"> & {
@@ -30,15 +34,10 @@ export interface RuntimeShutdownCoordinatorDependencies {
 	onPhaseTiming?: (report: { preparationMs: number; persistenceMs: number; processOnlyRetry: boolean }) => void;
 	/** Fence/drain automatic writers before final projection, even after failed preparation. */
 	stopPersistenceForShutdown?: () => Promise<void>;
-	/** No persistence authority (direct server rollback or a retry after finalized persistence). */
-	persistenceAlreadyStopped?: boolean;
-	/** An already interrupted and persisted session set must not be projected twice. */
-	processOnlyRetry?: boolean;
-	ownershipCurrent?: () => boolean;
-	/** Finalized state cannot be repaired by a later process-only cleanup attempt. */
-	finalizedPersistenceFailures?: readonly RuntimeFinalizedPersistenceFailure[];
+	/** Direct server rollback interrupts sessions but does not own the caller's writers. */
+	sessionPersistence?: "runtime" | "caller";
 	/** Reject new mutations and drain runtime producers before the final session snapshot. */
-	prepareForShutdown?: () => Promise<void>;
+	prepareForShutdown?: (skipSessionCleanup: boolean) => Promise<void>;
 	/** Close process launch admission only after admitted producer drains have settled. */
 	beforeProcessSnapshot?: () => void;
 	/** Capture exact-owned roots, prepare lifecycle without signals, then confirm descendants stopped. */
@@ -50,6 +49,7 @@ export interface RuntimeShutdownCoordinatorDependencies {
 }
 
 export interface RuntimeShutdownResult {
+	/** The final result if already settled, otherwise an immutable deadline snapshot. */
 	outcome: RuntimeShutdownOutcome;
 	/**
 	 * Settles only after every started write, close, and owned-process cleanup has
@@ -270,37 +270,39 @@ function shutdownOutcome(reasons: Set<RuntimeShutdownIncompleteReason>): Runtime
 		: { status: "incomplete", safeToExit: false, safeToReleaseOwnership: false, reasons: Array.from(reasons) };
 }
 
-export async function shutdownRuntimeServer(
+type RecordFailure = (reason: RuntimeShutdownIncompleteReason, message: string, error?: unknown) => void;
+
+async function stopProcesses(
 	deps: RuntimeShutdownCoordinatorDependencies,
-): Promise<RuntimeShutdownResult> {
-	const reasons = new Set<RuntimeShutdownIncompleteReason>(deps.finalizedPersistenceFailures);
-	const recordFailure = (reason: RuntimeShutdownIncompleteReason, message: string, error?: unknown) => {
-		reasons.add(reason);
-		if (error !== undefined) deps.onCleanupError?.(error);
-		deps.warn(message);
-	};
-	const checkOwnership = () => {
-		const allowed = deps.processOnlyRetry
-			? (deps.ownershipCurrent?.() ?? deps.persistenceAllowed?.() ?? true)
-			: (deps.persistenceAllowed?.() ?? true);
-		if (!allowed) reasons.add("ownership_lost");
-		return allowed;
-	};
-	const timeoutMs = deps.cleanupTimeoutMs ?? 7_000;
-	let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
-	const deadline = new Promise<RuntimeShutdownOutcome>((resolve) => {
-		deadlineTimer = setTimeout(() => {
-			checkOwnership();
-			deps.warn(`Shutdown cleanup timed out after ${timeoutMs}ms. Ownership remains held until cleanup settles.`);
-			resolve(shutdownOutcome(new Set([...reasons, "deadline"])));
-		}, timeoutMs);
-	});
+	stopSessions: () => void,
+	requireConfirmation: boolean,
+	recordFailure: RecordFailure,
+): Promise<void> {
+	try {
+		const result = await deps.stopOwnedProcesses?.(stopSessions);
+		if (result?.status === "unconfirmed" || (!result && requireConfirmation)) {
+			recordFailure("processes_unconfirmed", "Shutdown could not confirm termination of all owned process trees.");
+		}
+	} catch (error) {
+		recordFailure("processes_unconfirmed", `Owned process shutdown failed. ${String(error)}`, error);
+	} finally {
+		stopSessions();
+	}
+}
+
+/** The producer drain, interruption and final session projection run only on the first attempt. */
+async function cleanupRuntime(
+	deps: RuntimeShutdownCoordinatorDependencies,
+	skipSessionCleanup: boolean,
+	reasons: Set<RuntimeShutdownIncompleteReason>,
+	recordFailure: RecordFailure,
+): Promise<void> {
 	let managedProjects: ReturnType<ProjectRegistry["listManagedProjects"]> = [];
 	const interruptedSummaries = new Map<TerminalSessionManager, RuntimeTaskSessionSummary[]>();
 	const quiescence: Promise<void>[] = [];
 	let sessionsStopped = false;
 	const stopSessions = () => {
-		if (sessionsStopped || deps.processOnlyRetry) return;
+		if (sessionsStopped) return;
 		sessionsStopped = true;
 		for (const { terminalManager } of managedProjects) {
 			try {
@@ -327,31 +329,31 @@ export async function shutdownRuntimeServer(
 		}
 	};
 	const started = performance.now();
-	let preparationMs = 0;
-	let persistenceStarted: number | undefined;
-	const preparation = (async () => {
-		try {
-			deps.projectRegistry.stopMaintenance?.();
-		} catch (error) {
-			recordFailure("quiescence_failed", `Could not stop runtime maintenance. ${String(error)}`, error);
-		}
-		try {
-			await deps.prepareForShutdown?.();
-		} catch (error) {
-			recordFailure("quiescence_failed", `Could not prepare runtime shutdown. ${String(error)}`, error);
-		}
-	})();
-	const ownedProcesses = (async () => {
-		await preparation;
-		preparationMs = Math.round(performance.now() - started);
+	try {
+		deps.projectRegistry.stopMaintenance?.();
+	} catch (error) {
+		recordFailure("quiescence_failed", `Could not stop runtime maintenance. ${String(error)}`, error);
+	}
+	try {
+		await deps.prepareForShutdown?.(skipSessionCleanup);
+	} catch (error) {
+		recordFailure("quiescence_failed", `Could not prepare runtime shutdown. ${String(error)}`, error);
+	}
+	const preparationMs = Math.round(performance.now() - started);
+	let persistenceStarted: number;
+	try {
 		// A producer admitted before ingress closed may register a manager or
 		// spawn a helper while draining. Snapshot the settled set, never an
 		// enumeration captured concurrently with that drain.
 		try {
-			managedProjects = deps.projectRegistry.listManagedProjects();
 			deps.beforeProcessSnapshot?.();
 		} catch (error) {
 			recordFailure("quiescence_failed", `Could not fence runtime process launches. ${String(error)}`, error);
+		}
+		try {
+			managedProjects = deps.projectRegistry.listManagedProjects();
+		} catch (error) {
+			recordFailure("quiescence_failed", `Could not enumerate managed projects. ${String(error)}`, error);
 		}
 		// Reconciliation must not retire or replace an owner during the asynchronous
 		// tree snapshot. Session interruption still belongs to the post-capture callback.
@@ -362,80 +364,151 @@ export async function shutdownRuntimeServer(
 				recordFailure("quiescence_failed", `Could not stop session reconciliation. ${String(error)}`, error);
 			}
 		}
-		if (deps.skipSessionCleanup) return;
-		try {
-			const attempt = deps.stopOwnedProcesses?.(stopSessions);
-			if (!attempt) stopSessions();
-			const result = await attempt;
-			if (result?.status === "unconfirmed" || (!result && managedProjects.length > 0)) {
-				recordFailure(
-					"processes_unconfirmed",
-					"Shutdown could not confirm termination of all owned process trees.",
-				);
+		if (skipSessionCleanup) reasons.add("session_cleanup_skipped");
+		else await stopProcesses(deps, stopSessions, managedProjects.length > 0, recordFailure);
+		await Promise.all(quiescence);
+	} finally {
+		persistenceStarted = performance.now();
+		// An admitted automatic writer must not overwrite the final projection,
+		// even when process cleanup could not finish.
+		if (deps.sessionPersistence !== "caller") {
+			try {
+				await deps.stopPersistenceForShutdown?.();
+			} catch (error) {
+				recordFailure("persistence_failed", `Runtime persistence shutdown failed. ${String(error)}`, error);
 			}
+		}
+	}
+	if (!skipSessionCleanup && deps.sessionPersistence !== "caller" && !reasons.has("quiescence_failed")) {
+		try {
+			await persistShutdownSessions(deps, managedProjects, interruptedSummaries, recordFailure);
 		} catch (error) {
-			recordFailure("processes_unconfirmed", `Owned process shutdown failed. ${String(error)}`, error);
-		} finally {
-			stopSessions();
+			recordFailure("persistence_failed", `Runtime shutdown cleanup failed. ${String(error)}`, error);
 		}
-	})();
-	const cleanup = (async () => {
-		try {
-			await ownedProcesses;
-			await Promise.all(quiescence);
-		} finally {
-			persistenceStarted = performance.now();
-			// A previously admitted automatic writer must not overwrite the final
-			// interrupted-session projection. Drain it before even reading that
-			// projection, including when the process owner could not finish.
-			if (!deps.persistenceAlreadyStopped) {
-				try {
-					await deps.stopPersistenceForShutdown?.();
-				} catch (error) {
-					recordFailure("persistence_failed", `Runtime persistence shutdown failed. ${String(error)}`, error);
-				}
-			}
-		}
-		if (deps.skipSessionCleanup) {
-			reasons.add("session_cleanup_skipped");
-			return;
-		}
-		if (!checkOwnership() || reasons.has("quiescence_failed") || deps.persistenceAlreadyStopped) return;
-		await persistShutdownSessions(deps, managedProjects, interruptedSummaries, recordFailure);
-		checkOwnership();
-	})().catch((error) => {
-		recordFailure("persistence_failed", `Runtime shutdown cleanup failed. ${String(error)}`, error);
+	}
+	reportTiming(deps, preparationMs, Math.round(performance.now() - persistenceStarted), false);
+}
+
+function reportTiming(
+	deps: RuntimeShutdownCoordinatorDependencies,
+	preparationMs: number,
+	persistenceMs: number,
+	processOnlyRetry: boolean,
+): void {
+	try {
+		deps.onPhaseTiming?.({ preparationMs, persistenceMs, processOnlyRetry });
+	} catch {
+		/* Diagnostics must never prevent resource cleanup. */
+	}
+}
+
+/** A deadline is only a snapshot for the caller. It never changes the attempt or its retry point. */
+async function reportByDeadline(
+	deps: RuntimeShutdownCoordinatorDependencies,
+	reasons: Set<RuntimeShutdownIncompleteReason>,
+	completion: Promise<RuntimeShutdownOutcome>,
+): Promise<RuntimeShutdownResult> {
+	const timeoutMs = deps.cleanupTimeoutMs ?? 7_000;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const deadline = new Promise<RuntimeShutdownOutcome>((resolve) => {
+		timer = setTimeout(() => {
+			deps.warn(`Shutdown cleanup timed out after ${timeoutMs}ms. Ownership remains held until cleanup settles.`);
+			resolve(shutdownOutcome(new Set([...reasons, "deadline"])));
+		}, timeoutMs);
 	});
-	// Preparation fences ingress synchronously. A deadline reports incomplete
-	// while cleanup continues; it must never trigger owner signals before the
-	// admitted producer drain and exact process snapshot have completed.
-	const close = (async () => {
-		await cleanup;
-		try {
-			deps.onPhaseTiming?.({
-				preparationMs,
-				persistenceMs: persistenceStarted === undefined ? 0 : Math.round(performance.now() - persistenceStarted),
-				processOnlyRetry: deps.processOnlyRetry === true,
-			});
-		} catch {
-			/* Diagnostics must never prevent resource cleanup. */
+	try {
+		return { outcome: await Promise.race([completion, deadline]), completion };
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+/** One lifetime owner, shared by direct callers, Quit, lease loss and readiness rollback. */
+export function createRuntimeShutdown(
+	deps: RuntimeShutdownCoordinatorDependencies,
+	admission?: RuntimeShutdownAdmission,
+) {
+	let next: "full" | "processes" | "close" | "drain" | "release" | "done" = "full";
+	let attempt: Promise<RuntimeShutdownResult> | undefined;
+	const reasons = new Set<RuntimeShutdownIncompleteReason>();
+	const recordFailure: RecordFailure = (reason, message, error) => {
+		reasons.add(reason);
+		if (error !== undefined) deps.onCleanupError?.(error);
+		deps.warn(message);
+	};
+	const run = async (skipSessionCleanup: boolean): Promise<RuntimeShutdownOutcome> => {
+		if (next === "full") {
+			if (admission) await admission.markStopping();
+			await cleanupRuntime(deps, skipSessionCleanup, reasons, recordFailure);
+		} else if (next === "processes") {
+			// The original tree owner retains captured identities. No new manager
+			// enumeration, session interruption, producer drain or projection.
+			reasons.delete("processes_unconfirmed");
+			await stopProcesses(deps, () => {}, true, recordFailure);
+			reportTiming(deps, 0, 0, true);
 		}
-		// Owner disposal may signal roots. Never race it against unconfirmed
-		// descendants or discard the live owners needed by a later retry.
-		const closeServer = reasons.has("processes_unconfirmed")
-			? deps.closeWithoutProcessConfirmation
-			: deps.closeRuntimeServer;
-		try {
-			await closeServer?.();
-		} catch (error) {
-			recordFailure("server_close_failed", `Runtime server close failed. ${String(error)}`, error);
+		if (next === "full" || next === "processes" || next === "close") {
+			// Owner disposal can signal roots. Partial startup alone supplies a
+			// non-signalling alternative when descendants are unconfirmed.
+			const close = reasons.has("processes_unconfirmed")
+				? deps.closeWithoutProcessConfirmation
+				: deps.closeRuntimeServer;
+			reasons.delete("server_close_failed");
+			try {
+				await close?.();
+			} catch (error) {
+				recordFailure("server_close_failed", `Runtime server close failed. ${String(error)}`, error);
+			}
+			if (next === "full") {
+				// Observe loss of persistence authority before intentionally closing it.
+				if (admission && deps.persistenceAllowed?.() === false) reasons.add("ownership_lost");
+				next = "drain";
+			}
 		}
-	})();
-	const completion = (async () => {
-		await Promise.allSettled([cleanup, ownedProcesses, close]);
-		checkOwnership();
-		if (deadlineTimer !== undefined) clearTimeout(deadlineTimer);
+		if (next !== "release") {
+			// Even incomplete completion must prove all admitted writes are drained.
+			// A rejected drain cannot be acknowledged to a disconnected parent.
+			if (next === "drain") await admission?.fenceAndDrain();
+			const current = admission ? admission.isCurrent() : (deps.persistenceAllowed?.() ?? true);
+			if (!current) reasons.add("ownership_lost");
+			if (reasons.has("processes_unconfirmed")) next = "processes";
+			else if (reasons.has("server_close_failed")) next = "close";
+			else if (reasons.size === 0 && admission) next = "release";
+			else next = "done";
+		}
+		if (next === "release" && admission) {
+			const publication = await admission.release();
+			if (publication === "persistence_failed") return shutdownOutcome(new Set([publication]));
+			if (publication === "ownership_lost") reasons.add(publication);
+			next = "done";
+		}
 		return shutdownOutcome(reasons);
-	})();
-	return { outcome: await Promise.race([completion, deadline]), completion };
+	};
+
+	return (skipSessionCleanup = deps.skipSessionCleanup ?? false): Promise<RuntimeShutdownResult> => {
+		if (attempt) return attempt;
+		// Publish the shared attempt before even synchronous ingress/lease callbacks
+		// can re-enter shutdown. Only settlement, never the timer, permits retry.
+		let start!: () => void;
+		const completion: Promise<RuntimeShutdownOutcome> = new Promise<RuntimeShutdownOutcome>((resolve) => {
+			start = () => resolve(run(skipSessionCleanup));
+		}).then(
+			(outcome) => {
+				attempt = next === "done" ? Promise.resolve({ outcome, completion }) : undefined;
+				return outcome;
+			},
+			(error: unknown) => {
+				attempt = undefined;
+				throw error;
+			},
+		);
+		attempt = reportByDeadline(deps, reasons, completion);
+		start();
+		return attempt;
+	};
+}
+
+/** One-shot cleanup for partial construction and standalone coordinators. */
+export function shutdownRuntimeServer(deps: RuntimeShutdownCoordinatorDependencies): Promise<RuntimeShutdownResult> {
+	return createRuntimeShutdown(deps)();
 }

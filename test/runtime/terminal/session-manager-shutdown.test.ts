@@ -603,6 +603,126 @@ describe("task session spawn failure", () => {
 		).resolves.toMatchObject({ completedResponses: [], taskCreatedAt: 2, launchOperationId: "new-start" });
 	});
 
+	it("stops an explicit exact resume whose first identity mismatched during process registration", async () => {
+		const manager = new TerminalSessionManager(new InMemorySessionSummaryStore());
+		manager.store.ensureEntry("task-1");
+		const spawned = createMockPtySession(111, {});
+		ptySessionSpawnMock.mockReturnValue({
+			...spawned,
+			registerManagedProcessOwnership: async (sessionInstanceId: string) => {
+				expect(manager.observeTaskSessionLaunchHook("task-1", { sessionInstanceId, sessionId: "other" })).toBe(
+					false,
+				);
+				expect(spawned.stop).not.toHaveBeenCalled();
+			},
+		});
+		const summary = await manager.startTaskSession({
+			taskId: "task-1",
+			agentId: "pi",
+			binary: "pi",
+			args: [],
+			cwd: "/tmp/task-1",
+			prompt: "",
+			resumeConversation: true,
+			resumeSessionId: "saved-chat",
+		});
+		expect(spawned.stop).toHaveBeenCalledExactlyOnceWith({ interrupted: true });
+		expect(summary).toMatchObject({
+			reviewReason: "error",
+			resumeSessionId: null,
+			warningMessage: expect.stringContaining("Pi"),
+		});
+	});
+
+	it("reports a mismatched explicit resume even when it exits during process registration", async () => {
+		const manager = new TerminalSessionManager(new InMemorySessionSummaryStore());
+		manager.store.ensureEntry("task-1");
+		const stop = vi.fn();
+		ptySessionSpawnMock.mockImplementation((request: MockSpawnRequest) => ({
+			...createMockPtySession(111, request),
+			stop,
+			registerManagedProcessOwnership: async (sessionInstanceId: string) => {
+				expect(manager.observeTaskSessionLaunchHook("task-1", { sessionInstanceId, sessionId: "other" })).toBe(
+					false,
+				);
+				request.onExit?.({ exitCode: 0 });
+			},
+		}));
+		const summary = await manager.startTaskSession({
+			taskId: "task-1",
+			agentId: "pi",
+			binary: "pi",
+			args: [],
+			cwd: "/tmp/task-1",
+			prompt: "",
+			resumeConversation: true,
+			resumeSessionId: "saved-chat",
+			resumeSemanticState: {
+				state: "awaiting_review",
+				reviewReason: "hook",
+				lastHookAt: 1,
+				latestHookActivity: null,
+			},
+		});
+		expect(summary).toMatchObject({
+			pid: null,
+			exitCode: 0,
+			reviewReason: "error",
+			resumeSessionId: null,
+			warningMessage: expect.stringContaining("stored Pi session"),
+		});
+		expect(stop).not.toHaveBeenCalled();
+		manager.recoverStaleSession("task-1");
+		expect(manager.hasPendingTaskSessionLaunch("task-1")).toBe(false);
+		expect(ptySessionSpawnMock).toHaveBeenCalledOnce();
+	});
+
+	it.each([undefined, "same-operation"])(
+		"rejects an explicit start joining startup registration with operation %s",
+		async (launchOperationId) => {
+			const manager = new TerminalSessionManager(new InMemorySessionSummaryStore());
+			const registration = createDeferred<void>();
+			const entered = createDeferred<void>();
+			ptySessionSpawnMock.mockImplementation((request: MockSpawnRequest) => ({
+				...createMockPtySession(111, request),
+				registerManagedProcessOwnership: async () => {
+					entered.resolve();
+					await registration.promise;
+					request.onExit?.({ exitCode: 1 });
+				},
+			}));
+			const request = {
+				taskId: "task-1",
+				launchOperationId,
+				agentId: "pi" as const,
+				binary: "pi",
+				args: [],
+				cwd: "/tmp/task-1",
+				prompt: "",
+				resumeConversation: true,
+				resumeSessionId: "saved-chat",
+			};
+			manager.beginStartupRecovery("task-1", "token");
+			manager.store.update("task-1", { startupRecoveryRequired: true });
+			const first = manager.startTaskSessionWithReadiness({ ...request, startupRecoveryToken: "token" });
+			await entered.promise;
+			const explicit = manager.startTaskSession(request);
+			registration.resolve();
+			await expect(explicit).rejects.toThrow("A different task session launch is already in progress.");
+			const started = await first;
+			await expect(
+				manager.waitForTaskSessionLaunch("task-1", started.sessionInstanceId ?? "", 100),
+			).resolves.toMatchObject({ status: "exited", exitCode: 1 });
+			expect(manager.isStartupRecoveryCurrent("task-1", "token")).toBe(true);
+			expect(manager.store.getSummary("task-1")).toMatchObject({
+				pid: null,
+				startupRecoveryRequired: true,
+				resumeSessionId: "saved-chat",
+			});
+			expect(ptySessionSpawnMock).toHaveBeenCalledOnce();
+		},
+	);
+
 	it("defers the initial state hook until process ownership handoff completes", async () => {
 		const ownership = createDeferred<void>();
 		const spawned = createMockPtySession(111, {});

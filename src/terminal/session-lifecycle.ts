@@ -484,8 +484,16 @@ export function handleTaskSessionExit(
 		});
 		return;
 	}
-	markTaskSessionLaunchExited(currentEntry.launchMonitor, event.exitCode);
-	const active = currentEntry.active;
+	const { active, launchMonitor } = currentEntry;
+	// Registration can buffer both the first identity and the exit. No live
+	// PTY will remain to stop after handoff, but the wrong conversation still
+	// failed. Coordinator-owned attempts and already handled stops stay separate.
+	const unhandledResumeMismatch =
+		!request.startupRecoveryToken &&
+		launchMonitor?.sessionInstanceId === active.sessionInstanceId &&
+		!launchMonitor.identityAdmissionRetired &&
+		launchMonitor.identityOutcome?.status === "identity_mismatch";
+	markTaskSessionLaunchExited(launchMonitor, event.exitCode);
 	// A launch that already produced native work can return to Review/Unconfirmed
 	// (for example after a provider conversation switch); its exit is not a
 	// launch failure.
@@ -495,7 +503,7 @@ export function handleTaskSessionExit(
 	// An unconfirmed launch is a launch failure, not recoverable foreground work.
 	// Retire cached replacement intent before socket recovery can reuse it; an
 	// explicit Start/Restart supplies a new request through the lifecycle owner.
-	if (unconfirmedStart) currentEntry.restartRequest = null;
+	if (unconfirmedStart || unhandledResumeMismatch) currentEntry.restartRequest = null;
 	const pendingInterruptSignal = active.interruptRecoverySignal;
 	const wasInterrupted = exitingSession.wasInterrupted() || pendingInterruptSignal !== null;
 
@@ -577,45 +585,30 @@ export function handleTaskSessionExit(
 			},
 			{ resumeSessionId: currentSummaryAtExit?.resumeSessionId },
 		);
-	} else if (resumeExitedBeforeInteractiveSession) {
-		const resumeExitData = {
+	} else if (unhandledResumeMismatch || resumeExitedBeforeInteractiveSession) {
+		const cleanExit = event.exitCode === 0 && !unhandledResumeMismatch;
+		const storedResumeFailedWarning =
+			!cleanExit && request.resumeSessionId?.trim() ? getStoredResumeFailedWarning(request.agentId) : null;
+		const message = cleanExit
+			? RESUME_EXITED_BEFORE_INTERACTIVE_SESSION_WARNING
+			: (storedResumeFailedWarning ??
+				`Resume failed before opening an interactive session (exit code ${event.exitCode}).`);
+		sessionLog.warn("resume exited before interactive session; preserving failed resume", {
 			taskId: request.taskId,
 			agentId: request.agentId,
 			exitCode: event.exitCode,
 			preExitState,
 			preExitReviewReason: currentSummaryAtExit?.reviewReason ?? null,
 			hasResumeSessionId: Boolean(request.resumeSessionId?.trim()),
-		};
-		if (event.exitCode === 0 && !request.startupRecoveryToken) {
-			const message = RESUME_EXITED_BEFORE_INTERACTIVE_SESSION_WARNING;
-			sessionLog.warn("resume exited before interactive session; preserving failed resume", resumeExitData);
-			const failedSummary =
-				deps.applyTransitionEvent(currentEntry, {
-					type: "resume.failed",
-					clearResumeSessionId: false,
-					warningMessage: message,
-				})?.summary ?? deps.getSummary(request.taskId);
-			writeSystemOutput(currentEntry, message, failedSummary);
-		} else if (event.exitCode !== 0) {
-			const storedResumeFailedWarning = request.resumeSessionId?.trim()
-				? getStoredResumeFailedWarning(request.agentId)
-				: null;
-			const failedStoredTargetedResume = storedResumeFailedWarning !== null;
-			const message =
-				storedResumeFailedWarning ??
-				`Resume failed before opening an interactive session (exit code ${event.exitCode}).`;
-			sessionLog.warn("resume exited before interactive session; preserving failed resume", {
-				...resumeExitData,
-				clearedResumeSessionId: failedStoredTargetedResume,
-			});
-			const failedSummary =
-				deps.applyTransitionEvent(currentEntry, {
-					type: "resume.failed",
-					clearResumeSessionId: failedStoredTargetedResume,
-					warningMessage: message,
-				})?.summary ?? deps.getSummary(request.taskId);
-			writeSystemOutput(currentEntry, message, failedSummary);
-		}
+			clearedResumeSessionId: storedResumeFailedWarning !== null,
+		});
+		const failedSummary =
+			deps.applyTransitionEvent(currentEntry, {
+				type: "resume.failed",
+				clearResumeSessionId: storedResumeFailedWarning !== null,
+				warningMessage: message,
+			})?.summary ?? deps.getSummary(request.taskId);
+		writeSystemOutput(currentEntry, message, failedSummary);
 	} else if (
 		!wasExplicitStop &&
 		exitSummary?.state === "awaiting_review" &&

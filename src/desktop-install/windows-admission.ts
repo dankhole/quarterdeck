@@ -9,10 +9,9 @@ import { validateDesktopDirectoryAncestors } from "./path-safety.js";
 import { prepareWindowsMutationHelper } from "./windows-mutation-helper.js";
 
 const execute = promisify(execFile);
-const leaseSchema = z.strictObject({
-	handle: z.string().regex(/^[a-f0-9]{1,16}$/u),
-	birth: z.string().regex(/^[a-f0-9]{1,16}$/u),
-});
+// Native release requires both the duplicated handle and installer birth to be nonzero.
+const leaseIdentity = z.string().regex(/^(?!0+$)[a-f0-9]{1,16}$/u);
+const leaseSchema = z.strictObject({ handle: leaseIdentity, birth: leaseIdentity });
 
 const blockerRefusals = new Set([74, 76, 77]);
 

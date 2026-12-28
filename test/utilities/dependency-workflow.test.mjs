@@ -21,6 +21,9 @@ import { checkMissingWindowsReceipt } from "../../scripts/managed-installation-g
 import { assertWindowsLinkAdmissionAvailable } from "../../scripts/windows-link-admission.mjs";
 import { formatWindowsAdmissionBlockers } from "../../desktop/scripts/windows-admission-blockers.mjs";
 import { desktopResourcePathsForPlatform } from "../../desktop/scripts/desktop-resource-paths.mjs";
+import { desktopPhysicalFileSystem } from "../../src/desktop-install/files.js";
+import { assertWindowsStorageAvailable } from "../../src/desktop-install/windows-retirement-storage.js";
+import { assertWindowsActivationDispatchers, assertWindowsDispatcher, readWindowsSelection, selectedWindowsReceipt } from "../../src/desktop-install/windows-selection.js";
 
 describe("Windows link staging", () => {
 	it("can prepare tools early but only consumes the completed build identity", async () => {
@@ -644,6 +647,67 @@ describe("dependency workflow preflight", () => {
 		expect(options.installDesktop).not.toHaveBeenCalled();
 	});
 
+	it.each(["missing identity", "unknown receipt field", "unknown owner field", "unknown identity field", "missing signing"])("blocks a present Windows selection with %s even when the selector pins those bytes", async (problem) => {
+		const { root, appPath, selector, receipt, publish, options, probe, probeSource } = await windowsFixture();
+		const data = JSON.parse(receipt);
+		if (problem === "missing identity") delete data.owner.identity;
+		if (problem === "unknown receipt field") data.other = true;
+		if (problem === "unknown owner field") data.owner.other = true;
+		if (problem === "unknown identity field") data.owner.identity.other = true;
+		if (problem === "missing signing") delete data.signing;
+		const bytes = JSON.stringify(data);
+		await writeFile(join(root, "generations", selector.installId, "receipt.json"), bytes);
+		selector.receiptSha256 = sha256(bytes);
+		await publish();
+		await expect(readWindowsSelection(root)).resolves.toEqual(selector);
+		await expect(selectedWindowsReceipt(root, appPath, selector)).rejects.toMatchObject({ code: "installation_changed" });
+		await expect(linkCheckout(checkoutRoot, options)).rejects.toThrow("Cannot verify the managed desktop installation receipt");
+		expect(probe).not.toHaveBeenCalled();
+		expect(probeSource).not.toHaveBeenCalled();
+		expect(options.buildDesktop).not.toHaveBeenCalled();
+		expect(options.executeNpm).not.toHaveBeenCalled();
+	});
+
+	it.each([1, 2])("rejects a replaced selected host with unchanged metadata before Windows mutation %i", async (attempt) => {
+		const { root, appPath, selector, payload, receipt, options, probe, probeSource } = await windowsFixture();
+		const replaceHost = () => writeFile(join(payload, "host", "Quarterdeck.exe"), "different host");
+		if (attempt === 1) await replaceHost();
+		else options.buildDesktop.mockImplementation(replaceHost);
+		await expect(linkCheckout(checkoutRoot, options)).rejects.toThrow("Windows cannot verify the installation layout");
+		expect(options.buildDesktop).toHaveBeenCalledTimes(attempt - 1);
+		expect(options.executeNpm).not.toHaveBeenCalled();
+		expect(options.installDesktop).not.toHaveBeenCalled();
+		expect(probe).toHaveBeenCalledTimes(attempt - 1);
+		expect(probeSource).not.toHaveBeenCalled();
+		await expect(readWindowsSelection(root)).resolves.toEqual(selector);
+		expect(await readFile(join(root, "generations", selector.installId, "receipt.json"), "utf8")).toBe(receipt);
+		await expect(selectedWindowsReceipt(root, appPath, selector)).rejects.toMatchObject({ code: "installation_changed" });
+	});
+
+	it.each(["host", "Quarterdeck.exe", "Quarterdeck-watch.exe"].flatMap((target) =>
+		["installed", "source fallback"].map((verifier) => [target, verifier]),
+	))("rechecks %s replaced during the second successful Windows probe (%s) before npm link", async (target, verifier) => {
+		const { appPath, payload, options, probe, probeSource } = await windowsFixture();
+		const replaceFile = async () => {
+			const path = target === "host" ? join(payload, "host", "Quarterdeck.exe") : join(appPath, target);
+			await writeFile(path, "different bytes");
+			return { status: 0 };
+		};
+		probe.mockReturnValueOnce({ status: 0 });
+		if (verifier === "installed") probe.mockImplementationOnce(replaceFile);
+		else {
+			probe.mockReturnValueOnce({ status: 74 });
+			probeSource.mockImplementationOnce(replaceFile);
+		}
+		await expect(linkCheckout(checkoutRoot, options)).rejects.toThrow(target === "host"
+			? "Windows cannot verify the installation layout" : "Cannot inspect the installed Quarterdeck launcher");
+		expect(probe).toHaveBeenCalledTimes(2);
+		expect(probeSource).toHaveBeenCalledTimes(verifier === "installed" ? 0 : 1);
+		expect(options.buildDesktop).toHaveBeenCalledOnce();
+		expect(options.executeNpm).not.toHaveBeenCalled();
+		expect(options.installDesktop).not.toHaveBeenCalled();
+	});
+
 	it.each([1, 2])("rejects a change during Windows admission probe %i before the next mutation", async (attempt) => {
 		const { options, probe, selector, publish } = await windowsFixture();
 		probe.mockImplementation(async () => {
@@ -662,7 +726,8 @@ describe("dependency workflow preflight", () => {
 		["legacy", "1.10.0", "1.9.0", true], ["selector", "1.2.3", "1.2.3-rc.1", true],
 		["selector", "1.2.3-rc.10", "1.2.3-rc.2", true], ["legacy", "1.2.3-rc", "1.2.3-1", true],
 		["selector", "1.2.3-rc.1", "1.2.3-rc", true], ["selector", "1.2.3-rc.1", "1.2.3", false],
-		["legacy", "1.2.2", "1.2.3", false],
+		["legacy", "1.2.2", "1.2.3", false], ["selector", "1.2.3", "1.2.3", false],
+		["selector", "1.2.3-rc.9007199254740993", "1.2.3-rc.9007199254740992", true],
 	])("checks %s version %s against checkout %s before building", async (kind, installed, candidate, refuses) => {
 		const { options } = await windowsFixture(kind, installed);
 		await writeFile(join(checkoutRoot, "package.json"), JSON.stringify({ version: candidate }));
@@ -739,6 +804,25 @@ describe("dependency workflow preflight", () => {
 		await assertWindowsLinkAdmissionAvailable({ platform: "win32", userHome: checkoutRoot, probe, probeSource });
 		expect(probe).not.toHaveBeenCalled();
 		expect(probeSource).toHaveBeenCalledExactlyOnceWith(join(root, "admission.lock"));
+	});
+
+	it.each([
+		["current", dispatcher, true], ["early v3", earlyDispatcher, false],
+		["forwarding marker alone", "Quarterdeck-Windows-Forward-Selector-SHA256-v1", false],
+	])("agrees with activation on retaining a %s launcher", async (_kind, stable, allowed) => {
+		const { appPath, bootstrap, selector, probe, probeSource } = await windowsFixture("selector", "1.2.3", stable);
+		const candidate = join(checkoutRoot, "candidate.exe");
+		await writeFile(candidate, dispatcher);
+		const preflight = assertWindowsLinkAdmissionAvailable({ platform: "win32", userHome: checkoutRoot, probe, probeSource });
+		if (allowed) await expect(preflight).resolves.toBeUndefined();
+		else await expect(preflight).rejects.toThrow();
+		const activation = assertWindowsActivationDispatchers(appPath, candidate, sha256(dispatcher), selector, "activate");
+		if (allowed) await expect(activation).resolves.toBeUndefined();
+		else await expect(activation).rejects.toThrow();
+		expect(probe).toHaveBeenCalledTimes(allowed ? 1 : 0);
+		expect(probeSource).not.toHaveBeenCalled();
+		// Verification of an old pair for removal does not authorize a new activation.
+		if (stable === earlyDispatcher) await expect(assertWindowsDispatcher(bootstrap)).resolves.toBe(selector.dispatcherSha256);
 	});
 
 	it("blocks a changed link before running or retaining an early v3 dispatcher, but allows drained remnant repair", async () => {
@@ -866,8 +950,13 @@ describe("dependency workflow preflight", () => {
 		data.windowsAdmissionIsolationSha256 = sha256("addon");
 		await expect(verify()).resolves.toBeUndefined();
 		data.source = "release";
+		data.release = {
+			manifestSha256: sha256("manifest"), containerName: `Quarterdeck-${data.version}-win32-${data.arch}.zip`,
+			containerSha256: sha256("archive"), sourceSha: data.owner.identity.sourceSha,
+		};
 		await expect(verify()).rejects.toThrow("Invalid missing Windows build identity");
 		data.source = "local";
+		data.release = null;
 		data.windowsAdmissionIsolationSha256 = "bad";
 		await expect(verify()).rejects.toThrow("Invalid missing Windows build identity");
 	});
@@ -942,6 +1031,33 @@ describe("dependency workflow preflight", () => {
 		await writeFile(join(payload, "host.exe"), "retired bytes");
 		return payload;
 	}
+
+	it("budgets the same generations before and after staging, with different free-space reserves", async () => {
+		const { root, appPath, probe, probeSource } = await windowsFixture();
+		for (let i = 0; i < 7; i++) await retire(root, appPath);
+		await writeFile(join(root, "retired", `.json-${randomUUID()}`), "unpublished");
+		const staged = join(checkoutRoot, "staged");
+		await mkdir(staged);
+		let available = 1n;
+		const inspectStorage = async () => ({ bsize: 1024n ** 3n, bavail: available });
+		const preflight = () => assertWindowsLinkAdmissionAvailable({ platform: "win32", userHome: checkoutRoot, probe, probeSource, inspectStorage });
+		const installer = () => assertWindowsStorageAvailable({ root, appPath }, staged);
+		const disk = vi.spyOn(desktopPhysicalFileSystem, "statfs").mockImplementation(inspectStorage);
+		try {
+			await expect(preflight()).rejects.toThrow("4 GiB");
+			await expect(installer()).resolves.toBeUndefined();
+			available = 4n;
+			await expect(preflight()).resolves.toBeUndefined();
+			await expect(installer()).resolves.toBeUndefined();
+			await retire(root, appPath);
+			await expect(preflight()).rejects.toThrow("eight retained builds");
+			await expect(installer()).rejects.toThrow("eight retained builds");
+		} finally {
+			disk.mockRestore();
+		}
+		expect(probe).toHaveBeenCalledOnce();
+		expect(probeSource).not.toHaveBeenCalled();
+	});
 
 	it.each([1, 2])("checks room to retire the current Windows generation before mutation %i", async (attempt) => {
 		const { root, appPath, options } = await windowsFixture();

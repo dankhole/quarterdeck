@@ -122,14 +122,13 @@ export async function startAdmittedRuntime(options: RuntimeLaunchOptions): Promi
 	const { lease } = admission;
 	let processLaunchesAllowed = true;
 	let writesAllowed = true;
+	const ownershipCurrent = () => !ownershipLost && lease.isCurrent();
+	const persistenceAllowed = () => writesAllowed && ownershipCurrent();
 	process.env.QUARTERDECK_STATE_HOME = lease.canonicalStateHome;
-	installRuntimeWriteAdmission({
-		canonicalStateHome: lease.canonicalStateHome,
-		isCurrent: () => writesAllowed && lease.isCurrent(),
-	});
+	installRuntimeWriteAdmission({ canonicalStateHome: lease.canonicalStateHome, isCurrent: persistenceAllowed });
 	installRuntimeProcessLaunchAdmission({
 		beforeSpawn: () => {
-			if (!processLaunchesAllowed) throw new Error("Runtime process launches have stopped.");
+			if (!processLaunchesAllowed || ownershipLost) throw new Error("Runtime process launches have stopped.");
 			lease.assertCurrent();
 			lease.markProcessCustodyDirty();
 		},
@@ -145,7 +144,7 @@ export async function startAdmittedRuntime(options: RuntimeLaunchOptions): Promi
 	};
 	// Partial construction cannot prove safe release. Once the handle exists,
 	// even failed readiness publication goes through the ordinary lifetime owner.
-	const running = await startRuntime({
+	const running: RuntimeHandle = await startRuntime({
 		admittedProcess: lease.getClaim().process,
 		quarterdeckVersion: options.quarterdeckVersion,
 		capabilities,
@@ -157,8 +156,34 @@ export async function startAdmittedRuntime(options: RuntimeLaunchOptions): Promi
 			options.desktopStartup && !options.hostSimulationConfigPath && options.desktopRequestHostEffect
 				? createDesktopRuntimeHostEffects(options.desktopRequestHostEffect, lease.generation)
 				: undefined,
-		ownershipCurrent: () => !ownershipLost && lease.isCurrent(),
-		persistenceAllowed: () => writesAllowed && !ownershipLost && lease.isCurrent(),
+		shutdownAdmission: {
+			markStopping: async () => {
+				access.clear();
+				if (ownershipLost) return;
+				try {
+					await lease.markStopping();
+				} catch {
+					// Descriptor publication is observation, not cleanup authority.
+					running.diagnostics.recordEvent(
+						"runtime.ownership_stopping_publication_failed",
+						{},
+						{},
+						{ level: "warn", essential: true },
+					);
+				}
+			},
+			fenceAndDrain,
+			isCurrent: ownershipCurrent,
+			release: async () => {
+				try {
+					await lease.release();
+					return "released";
+				} catch {
+					return ownershipLost ? "ownership_lost" : "persistence_failed";
+				}
+			},
+		},
+		persistenceAllowed,
 		beforeProcessSnapshot: () => {
 			// Already admitted producers may need children while draining. Once
 			// drained, no new child may escape the authoritative shutdown snapshot.
@@ -186,93 +211,15 @@ export async function startAdmittedRuntime(options: RuntimeLaunchOptions): Promi
 		await fenceAndDrain();
 		throw error;
 	});
-	let ready = false;
-	let shutdownPromise: ReturnType<RuntimeHandle["shutdown"]> | null = null;
-	let finalOutcome: RuntimeShutdownOutcome | null = null;
-	let releaseOnly: RuntimeShutdownOutcome | null = null;
-	const publishRelease = async (result: RuntimeShutdownOutcome): Promise<RuntimeShutdownOutcome> => {
-		// Cleanup and write drainage have completed. Only the lease may validate
-		// and publish a retry; never restart persistence or revive admission.
-		releaseOnly = result;
-		try {
-			await lease.release();
-		} catch {
-			return {
-				status: "incomplete",
-				safeToExit: false,
-				safeToReleaseOwnership: false,
-				reasons: [ownershipLost ? "ownership_lost" : "persistence_failed"],
-			};
-		}
-		finalOutcome = result;
-		return result;
-	};
-	const finish = async (result: RuntimeShutdownOutcome): Promise<RuntimeShutdownOutcome> => {
-		// Settled incomplete shutdown must be safe for parent disconnect too:
-		// fence future mutations and drain admitted filesystem work independently
-		// of process cleanup success. Retries never reopen this admission.
-		await fenceAndDrain();
-		if (ownershipLost || !lease.isCurrent()) {
-			return { status: "incomplete", safeToExit: false, safeToReleaseOwnership: false, reasons: ["ownership_lost"] };
-		}
-		return result.safeToReleaseOwnership ? publishRelease(result) : result;
-	};
-	const beginShutdown = (): ReturnType<RuntimeHandle["shutdown"]> => {
-		if (!shutdownPromise) {
-			// Publish the shared promise before calling lease code: discovering a
-			// lost lease may synchronously re-enter this path through its callback.
-			shutdownPromise = Promise.resolve()
-				.then(async () => {
-					if (releaseOnly) return { outcome: releaseOnly, completion: publishRelease(releaseOnly) };
-					access.clear();
-					if (!ownershipLost) {
-						try {
-							await lease.markStopping();
-						} catch {
-							// Descriptor publication is observation, not cleanup authority.
-							// I/O failure or lease loss must still drain the runtime.
-							running.diagnostics.recordEvent(
-								"runtime.ownership_stopping_publication_failed",
-								{},
-								{},
-								{ level: "warn", essential: true },
-							);
-						}
-					}
-					const result = await running.shutdown({
-						skipSessionCleanup: ready && options.skipShutdownCleanup,
-						persistenceAllowed: !ownershipLost,
-					});
-					return { outcome: result.outcome, completion: result.completion.then(finish) };
-				})
-				.then((result) => {
-					const completion = result.completion.finally(() => {
-						// A bounded deadline is still in flight; only settled failures
-						// may start another attempt against the same process owner.
-						if (!finalOutcome) shutdownPromise = null;
-					});
-					void completion.catch(() => undefined);
-					return { outcome: result.outcome, completion };
-				})
-				.catch((error: unknown) => {
-					shutdownPromise = null;
-					throw error;
-				});
-		}
-		return shutdownPromise;
-	};
 	const shutdown = async (waitForCompletion = false): Promise<RuntimeShutdownOutcome> => {
-		if (finalOutcome) return finalOutcome;
-		const result = await beginShutdown();
-		if (result.outcome.safeToExit || waitForCompletion) return await result.completion;
-		return finalOutcome ?? result.outcome;
+		const result = await running.shutdown({ skipSessionCleanup: options.skipShutdownCleanup });
+		return waitForCompletion ? result.completion : result.outcome;
 	};
 	let url: URL;
 	try {
 		url = new URL(running.url);
 		await lease.markReady({ host: getQuarterdeckRuntimeHost(), port: getQuarterdeckRuntimePort() });
 		if (ownershipLost) throw new Error("Runtime ownership was lost during startup.");
-		ready = true;
 	} catch (error) {
 		// Listening did not establish readiness. Preserve the startup failure
 		// before normal rollback closes the recorder.
@@ -285,7 +232,8 @@ export async function startAdmittedRuntime(options: RuntimeLaunchOptions): Promi
 				new AggregateError([error, cleanupError], "Runtime startup and rollback failed."),
 			);
 		};
-		const rollback = await beginShutdown().catch(rollbackFailure);
+		// Failed readiness always performs full cleanup, even for crash simulation.
+		const rollback = await running.shutdown().catch(rollbackFailure);
 		const settled = rollback.completion.catch(rollbackFailure);
 		if (rollback.outcome.status === "incomplete" && rollback.outcome.reasons.includes("deadline")) {
 			// Notify the parent now; the CLI still joins this exact finalizer, which

@@ -7,17 +7,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	createRuntimeCapabilities,
 	type RuntimeHookIngestRequest,
+	type RuntimeOwnedProcessShutdownOutcome,
 	type RuntimeProjectStateResponse,
 	type RuntimeShutdownOutcome,
 } from "../../../src/core";
 import { enqueueHookTransition } from "../../../src/hook-transition-outbox";
 import { RuntimeStartupCleanupError, startRuntime } from "../../../src/server/runtime-bootstrap";
 import type { CreateRuntimeServerDependencies } from "../../../src/server/runtime-server";
-import type {
-	RuntimeShutdownCoordinatorDependencies,
-	RuntimeShutdownResult,
-	shutdownRuntimeServer,
-} from "../../../src/server/shutdown-coordinator";
 import { listProjectIndexEntries } from "../../../src/state";
 import * as relocationJournal from "../../../src/state/project-relocation-journal";
 import { InMemorySessionSummaryStore, TerminalSessionManager } from "../../../src/terminal";
@@ -70,28 +66,6 @@ const mocks = vi.hoisted(() => {
 		saveProjectSessionsById: vi.fn(async () => undefined),
 		hubClose: vi.fn(async () => undefined),
 		waitForPendingBackups: vi.fn(async () => undefined),
-		shutdownRuntimeServer: vi.fn(
-			async (deps: RuntimeShutdownCoordinatorDependencies): Promise<RuntimeShutdownResult> => {
-				await deps.prepareForShutdown?.();
-				const processes = await deps.stopOwnedProcesses?.(() => undefined);
-				await deps.stopPersistenceForShutdown?.();
-				if (processes?.status !== "unconfirmed") await deps.closeRuntimeServer();
-				const outcome: RuntimeShutdownOutcome =
-					processes?.status === "unconfirmed"
-						? {
-								status: "incomplete",
-								safeToExit: false,
-								safeToReleaseOwnership: false,
-								reasons: ["processes_unconfirmed"],
-							}
-						: {
-								status: "clean",
-								safeToExit: true,
-								safeToReleaseOwnership: true,
-							};
-				return { outcome, completion: Promise.resolve(outcome) };
-			},
-		),
 	};
 });
 
@@ -137,9 +111,6 @@ vi.mock("../../../src/server/runtime-session-persistence", () => ({
 }));
 vi.mock("../../../src/server/runtime-state-hub", () => ({
 	createRuntimeStateHub: vi.fn(() => ({ close: mocks.hubClose })),
-}));
-vi.mock("../../../src/server/shutdown-coordinator", () => ({
-	shutdownRuntimeServer: mocks.shutdownRuntimeServer,
 }));
 vi.mock("../../../src/server/owned-process-shutdown", () => ({
 	createRuntimeOwnedProcessShutdown: vi.fn(() => async (stopSessions: () => void) => {
@@ -234,10 +205,27 @@ describe("runtime bootstrap entry points", () => {
 			skipSessionCleanup: true,
 			persistenceAllowed: true,
 		});
-		expect(mocks.shutdownRuntimeServer).toHaveBeenCalledExactlyOnceWith(
-			expect.objectContaining({ skipSessionCleanup: true }),
-		);
+		expect((await first).outcome).toMatchObject({ reasons: ["session_cleanup_skipped"] });
+		expect((await runtime.shutdown()).outcome).toMatchObject({ reasons: ["session_cleanup_skipped"] });
 		expect(mocks.server.close).toHaveBeenCalledTimes(1);
+	});
+
+	it("publishes the attempt before a synchronous producer callback and keeps a competing loss fence", async () => {
+		const runtime = await startRuntime({
+			capabilities: createRuntimeCapabilities("unavailable"),
+			quarterdeckVersion: "test-version",
+		});
+		let reentrant: ReturnType<typeof runtime.shutdown> | undefined;
+		mocks.server.prepareForShutdown.mockImplementationOnce(async () => {
+			reentrant = runtime.shutdown({ persistenceAllowed: false });
+			return undefined;
+		});
+		const request = runtime.shutdown();
+		expect(reentrant).toBe(request);
+		expect((await request).outcome).toMatchObject({ reasons: ["ownership_lost"] });
+		expect(mocks.server.stopPersistenceForShutdown).toHaveBeenCalledExactlyOnceWith({ persistenceAllowed: false });
+		expect(mocks.server.prepareForShutdown).toHaveBeenCalledOnce();
+		expect(mocks.server.close).toHaveBeenCalledOnce();
 	});
 
 	it("defers owner disposal on incomplete cleanup and retries after actual completion", async () => {
@@ -251,32 +239,47 @@ describe("runtime bootstrap entry points", () => {
 				prepare();
 				return { status: "stopped" };
 			});
+		let writesAllowed = true;
+		const admission = {
+			markStopping: vi.fn(async () => {}),
+			fenceAndDrain: vi.fn(async () => {
+				writesAllowed = false;
+			}),
+			isCurrent: () => true,
+			release: vi.fn(async () => "released" as const),
+		};
 		const runtime = await startRuntime({
 			capabilities: createRuntimeCapabilities("unavailable"),
 			quarterdeckVersion: "test-version",
 			stopOwnedProcesses,
+			shutdownAdmission: admission,
+			persistenceAllowed: () => writesAllowed,
+			warn: vi.fn(),
 		});
 		const first = await runtime.shutdown();
-		expect(await first.completion).toMatchObject({ status: "incomplete" });
+		expect(await first.completion).toMatchObject({ status: "incomplete", reasons: ["processes_unconfirmed"] });
+		expect(admission.markStopping).toHaveBeenCalledBefore(mocks.server.prepareForShutdown);
+		expect(mocks.server.stopPersistenceForShutdown).toHaveBeenCalledBefore(admission.fenceAndDrain);
+		expect(admission.release).not.toHaveBeenCalled();
 		expect(mocks.server.stopTaskOwnersForShutdown).not.toHaveBeenCalled();
 		expect(mocks.server.close).not.toHaveBeenCalled();
 		const second = await runtime.shutdown();
 		expect(await second.completion).toMatchObject({ status: "clean" });
 		expect(stopOwnedProcesses).toHaveBeenCalledTimes(2);
-		expect(mocks.shutdownRuntimeServer.mock.calls[1]?.[0].persistenceAlreadyStopped).toBe(true);
-		expect(mocks.server.stopTaskOwnersForShutdown).toHaveBeenCalledOnce();
-		expect(mocks.server.close).toHaveBeenCalledOnce();
+		expect(mocks.server.prepareForShutdown).toHaveBeenCalledOnce();
+		expect(mocks.server.stopPersistenceForShutdown).toHaveBeenCalledOnce();
+		expect(mocks.waitForPendingBackups).toHaveBeenCalledOnce();
+		expect(mocks.server.stopTaskOwnersForShutdown).toHaveBeenCalledExactlyOnceWith({ persistenceAllowed: false });
+		expect(mocks.server.close).toHaveBeenCalledExactlyOnceWith("after-shutdown");
+		expect(admission.markStopping).toHaveBeenCalledOnce();
+		expect(admission.fenceAndDrain).toHaveBeenCalledOnce();
+		expect(mocks.server.close).toHaveBeenCalledBefore(admission.release);
+		expect(admission.release).toHaveBeenCalledOnce();
 	});
 
 	it.each(["persistence_failed", "quiescence_failed"] as const)(
 		"retains finalized %s for an indexed project without an automatic writer on process retry",
 		async (failure) => {
-			const actual = await vi.importActual<{ shutdownRuntimeServer: typeof shutdownRuntimeServer }>(
-				"../../../src/server/shutdown-coordinator",
-			);
-			mocks.shutdownRuntimeServer
-				.mockImplementationOnce(actual.shutdownRuntimeServer)
-				.mockImplementationOnce(actual.shutdownRuntimeServer);
 			vi.mocked(listProjectIndexEntries).mockResolvedValue([
 				{ projectId: "indexed-project", repoPath: "/synthetic/indexed-project" },
 			]);
@@ -337,11 +340,10 @@ describe("runtime bootstrap entry points", () => {
 				safeToReleaseOwnership: false,
 				reasons: [failure],
 			});
+			expect((await runtime.shutdown()).outcome).toEqual(second.outcome);
 			expect(stopOwnedProcesses).toHaveBeenCalledTimes(2);
-			expect(mocks.shutdownRuntimeServer.mock.calls[1]?.[0]).toMatchObject({
-				persistenceAlreadyStopped: true,
-				finalizedPersistenceFailures: [failure],
-			});
+			expect(mocks.server.prepareForShutdown).toHaveBeenCalledOnce();
+			expect(mocks.server.stopPersistenceForShutdown).toHaveBeenCalledOnce();
 			expect(mocks.projectRegistry.listManagedProjects()).toEqual([]);
 			expect(mocks.saveProjectSessionsById).toHaveBeenCalledTimes(failure === "persistence_failed" ? 1 : 0);
 			expect(mocks.server.close).toHaveBeenCalledOnce();
@@ -355,28 +357,35 @@ describe("runtime bootstrap entry points", () => {
 			safeToReleaseOwnership: false,
 			reasons: ["processes_unconfirmed"],
 		};
-		let settle!: (outcome: RuntimeShutdownOutcome) => void;
-		const completion = new Promise<RuntimeShutdownOutcome>((resolve) => {
+		let settle!: () => void;
+		const blocked = new Promise<void>((resolve) => {
 			settle = resolve;
 		});
-		mocks.shutdownRuntimeServer.mockResolvedValueOnce({
-			outcome: { ...incomplete, reasons: ["deadline"] },
-			completion,
+		const stopOwnedProcesses = vi.fn(
+			async (): Promise<RuntimeOwnedProcessShutdownOutcome> => ({ status: "stopped" }),
+		);
+		stopOwnedProcesses.mockImplementationOnce(async () => {
+			await blocked;
+			return { status: "unconfirmed" };
 		});
 		const runtime = await startRuntime({
 			capabilities: createRuntimeCapabilities("unavailable"),
 			quarterdeckVersion: "test-version",
+			warn: vi.fn(),
+			stopOwnedProcesses,
 		});
+		vi.useFakeTimers();
 		const first = runtime.shutdown();
-		await first;
+		await vi.advanceTimersByTimeAsync(7_001);
+		expect((await first).outcome).toMatchObject({ reasons: ["deadline"] });
 		expect(runtime.shutdown()).toBe(first);
-		expect(mocks.shutdownRuntimeServer).toHaveBeenCalledOnce();
-		settle(incomplete);
-		await completion;
+		expect(stopOwnedProcesses).toHaveBeenCalledOnce();
+		settle();
+		expect(await (await first).completion).toEqual(incomplete);
 		const retry = runtime.shutdown();
 		expect(retry).not.toBe(first);
 		expect((await retry).outcome).toMatchObject({ status: "clean" });
-		expect(mocks.shutdownRuntimeServer).toHaveBeenCalledTimes(2);
+		expect(stopOwnedProcesses).toHaveBeenCalledTimes(2);
 	});
 
 	it("captures owned processes before owner signals and drains structured stops before final close", async () => {
@@ -408,10 +417,6 @@ describe("runtime bootstrap entry points", () => {
 	});
 
 	it("reports a stalled startup rollback, then drains and persists the same managed session exactly once", async () => {
-		const actual = await vi.importActual<{ shutdownRuntimeServer: typeof shutdownRuntimeServer }>(
-			"../../../src/server/shutdown-coordinator",
-		);
-		mocks.shutdownRuntimeServer.mockImplementationOnce(actual.shutdownRuntimeServer);
 		const store = new InMemorySessionSummaryStore();
 		store.hydrateFromRecord({
 			task: createTestTaskSessionSummary({
@@ -501,7 +506,6 @@ describe("runtime bootstrap entry points", () => {
 			reasons: ["processes_unconfirmed", "persistence_failed"],
 			failures: [writeError],
 		});
-		expect(mocks.shutdownRuntimeServer).toHaveBeenCalledOnce();
 		expect(beforeProcessSnapshot).toHaveBeenCalledOnce();
 		expect(stopServerProcesses).toHaveBeenCalledOnce();
 		expect(stopOwnedProcesses).not.toHaveBeenCalled();
@@ -537,15 +541,14 @@ describe("runtime bootstrap entry points", () => {
 			capabilities: createRuntimeCapabilities("unavailable"),
 			quarterdeckVersion: "test-version",
 		});
-		await runtime.shutdown({ persistenceAllowed: false });
+		const report = await runtime.shutdown({ persistenceAllowed: false });
+		expect(report.outcome).toMatchObject({ reasons: ["ownership_lost"] });
 		expect(mocks.persistenceClose).toHaveBeenCalledExactlyOnceWith({ skipPersistence: true });
-		const deps = mocks.shutdownRuntimeServer.mock.calls[0]?.[0];
-		expect(deps).toEqual(expect.objectContaining({ persistenceAllowed: expect.any(Function) }));
 		expect(mocks.server.prepareForShutdown).toHaveBeenCalledExactlyOnceWith({
 			skipSessionCleanup: false,
 			persistenceAllowed: false,
 		});
-		expect(mocks.server.close).toHaveBeenCalledExactlyOnceWith({ persistenceAllowed: false });
+		expect(mocks.server.close).toHaveBeenCalledExactlyOnceWith("after-shutdown");
 	});
 
 	it("holds startup outbox replay for a project whose relocation journal is pending", async () => {
@@ -598,25 +601,16 @@ describe("runtime bootstrap entry points", () => {
 	it("retains an incomplete startup cleanup outcome for the lifetime owner", async () => {
 		const failed = new Error("Failed to bind listener");
 		mocks.createRuntimeServer.mockRejectedValueOnce(failed);
-		mocks.shutdownRuntimeServer.mockResolvedValueOnce({
-			outcome: {
-				status: "incomplete",
-				safeToExit: false,
-				safeToReleaseOwnership: false,
-				reasons: ["processes_unconfirmed"],
-			},
-			completion: Promise.resolve({
-				status: "incomplete",
-				safeToExit: false,
-				safeToReleaseOwnership: false,
-				reasons: ["processes_unconfirmed"],
-			}),
-		});
 		await expect(
 			startRuntime({
 				capabilities: createRuntimeCapabilities("unavailable"),
 				quarterdeckVersion: "test-version",
+				warn: vi.fn(),
+				stopOwnedProcesses: async () => ({ status: "unconfirmed" }),
 			}),
-		).rejects.toBeInstanceOf(RuntimeStartupCleanupError);
+		).rejects.toMatchObject({
+			name: "RuntimeStartupCleanupError",
+			shutdownOutcome: { reasons: ["processes_unconfirmed"] },
+		});
 	});
 });

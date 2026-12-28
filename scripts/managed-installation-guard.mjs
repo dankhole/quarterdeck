@@ -5,9 +5,9 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 import { desktopResourcePathsForPlatform, WINDOWS_ADMISSION_ISOLATION_PATH } from "../desktop/scripts/desktop-resource-paths.mjs";
 import { releaseBuildSettings } from "../desktop/scripts/release-policy.mjs";
+import { isWindowsDowngrade, windowsInstallationLimits, windowsSelectorBytes, windowsVersionParts } from "../desktop/scripts/windows-installation-policy.mjs";
 import { validateBuildManifest } from "./build-manifest.mjs";
 
-const maximumReceiptBytes = 128 * 1024;
 export const windowsRepairGuidance = "Keep installation records intact. After resolving the conflict, use the owning CLI with a matching packaged app: quarterdeck desktop install --from <candidate>.";
 export const windowsGenerationId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u;
 
@@ -47,25 +47,24 @@ async function canonicalPackageSlot(path) {
 }
 
 async function readMetadata(path, info) {
-	if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || info.size > maximumReceiptBytes)
+	if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || info.size > windowsInstallationLimits.metadataBytes)
 		throw new Error("Installation metadata must be a bounded, unlinked regular file.");
 	const bytes = await readFile(path);
 	if (bytes.length !== info.size) throw new Error("Installation metadata changed while reading.");
 	return bytes;
 }
 
-// Keep this dependency-free mirror of windows-selection.ts usable before npm ci.
-// Canonical bytes also reject extra or duplicate keys and ambiguous JSON encodings.
+// Validate independently of the installer's Zod schemas before npm ci. Canonical
+// bytes also reject extra or duplicate keys and ambiguous JSON encodings.
 function windowsSelector(bytes, value) {
 	const { schemaVersion, installId, receiptSha256, dispatcherSha256, hostSha256 } = value;
-	const selector = { schemaVersion, installId, receiptSha256, dispatcherSha256, hostSha256 };
 	if (
 		schemaVersion !== 3 || typeof installId !== "string" ||
 		!windowsGenerationId.test(installId) ||
 		![receiptSha256, dispatcherSha256, hostSha256].every((hash) => typeof hash === "string" && /^[a-f0-9]{64}$/u.test(hash)) ||
-		!bytes.equals(Buffer.from(`${JSON.stringify(selector, null, "\t")}\n`))
+		!bytes.equals(windowsSelectorBytes(value))
 	) throw new Error("Invalid Windows installation selector.");
-	return selector;
+	return value;
 }
 
 async function inspectOptional(path) {
@@ -107,7 +106,7 @@ export async function readManagedBuildOwner(receiptPath, platform, userHome) {
 		const receipt = JSON.parse(selected.toString("utf8"));
 		if (receipt.installId !== selector.installId || receipt.appPath !== appPath)
 			throw new Error("Selected receipt identity mismatch.");
-		return { owner: receiptOwnership(receipt), version: receipt.version, receipt, selector, predecessor: `selector:${digest}` };
+		return { owner: selectedWindowsOwner(receipt), version: receipt.version, receipt, selector, predecessor: `selector:${digest}` };
 	} catch (error) {
 		const guidance = platform === "win32" ? ` ${windowsRepairGuidance}` : "";
 		throw new Error(`Cannot verify the managed desktop installation receipt at ${receiptPath}. Resolve the invalid or unreadable receipt before rebuilding or relinking.${guidance}`, { cause: error });
@@ -136,23 +135,35 @@ export async function readWindowsLinkTarget(userHome = userInfo().homedir, expec
 	return { root, appPath, appPresent, installation, predecessor };
 }
 
+// A selector digest binds bytes, not a valid owner. Require the known record
+// shape for both present and missing generations; legacy receipts stay separate.
+function selectedWindowsOwner(receipt) {
+	const owner = receiptOwnership(receipt);
+	const identity = validateBuildManifest(owner.identity);
+	const hasFields = (value, required, optional = []) => value && typeof value === "object" && !Array.isArray(value) &&
+		required.every((key) => Object.hasOwn(value, key)) &&
+		Object.keys(value).every((key) => required.includes(key) || optional.includes(key));
+	if (!hasFields(receipt, [
+		"schemaVersion", "managedBy", "installId", "version", "arch", "source", "appPath", "bundleId", "buildId",
+		"appAsarSha256", "appTreeSha256", "desktopLaunchProtocolVersion", "updatesEnabled", "owner", "signing", "release",
+	], ["distributionMode", "windowsAppFingerprint", "windowsLauncherSha256", "windowsAdmissionIsolationSha256"]) ||
+		!hasFields(owner, ["kind", "packageSlot", "packageRoot", "prefix", "identity"]) ||
+		!hasFields(identity, ["schemaVersion", "version", "buildId", "sourceSha", "sourceDirty"]) ||
+		!hasFields(receipt.signing, ["verified", "teamId"]) ||
+		(receipt.source === "local" ? receipt.release !== null :
+			!hasFields(receipt.release, ["manifestSha256", "containerName", "containerSha256", "sourceSha"])))
+		throw new Error("Unexpected Windows installation metadata.");
+	return owner;
+}
+
 // With no payload to inspect, require the receipt to identify one exact local
 // build or a digest-bound Windows release. The journal owner revalidates the
 // complete schemas, ownership and physical file identities under both locks.
 export async function checkMissingWindowsReceipt({ receipt, selector }, directory, arch) {
-	const { owner, version, buildId, release } = receipt;
-	const identity = validateBuildManifest(owner.identity);
-	const onlyFields = (value, fields) => Object.keys(value).every((key) => fields.includes(key));
-	if (!onlyFields(receipt, [
-		"schemaVersion", "managedBy", "installId", "version", "arch", "source", "distributionMode", "appPath", "bundleId", "buildId",
-		"appAsarSha256", "appTreeSha256", "windowsAppFingerprint", "windowsLauncherSha256", "windowsAdmissionIsolationSha256", "desktopLaunchProtocolVersion",
-		"updatesEnabled", "owner", "signing", "release",
-	]) || !onlyFields(owner, ["kind", "packageSlot", "packageRoot", "prefix", "identity"]) ||
-		!onlyFields(identity, ["schemaVersion", "version", "buildId", "sourceSha", "sourceDirty"]) ||
-		!onlyFields(receipt.signing, ["verified", "teamId"]) ||
-		(release && !onlyFields(release, ["manifestSha256", "containerName", "containerSha256", "sourceSha"])))
-		throw new Error("Unexpected Windows repair metadata.");
-	versionParts(version);
+	const { version, buildId, release } = receipt;
+	const owner = selectedWindowsOwner(receipt);
+	const { identity } = owner;
+	windowsVersionParts(version);
 	const hash = (value) => typeof value === "string" && /^[a-f0-9]{64}$/u.test(value);
 	if (receipt.arch !== arch || identity.version !== version || !windowsGenerationId.test(buildId) ||
 		receipt.bundleId !== "io.github.dankhole.quarterdeck" || receipt.desktopLaunchProtocolVersion !== 1 ||
@@ -163,7 +174,7 @@ export async function checkMissingWindowsReceipt({ receipt, selector }, director
 		(receipt.windowsAppFingerprint !== undefined && !hash(receipt.windowsAppFingerprint)))
 		throw new Error("Invalid missing Windows build identity.");
 	if (receipt.source === "local") {
-		if (release !== null || identity.buildId !== buildId || (receipt.distributionMode ?? "local") !== "local")
+		if (identity.buildId !== buildId || (receipt.distributionMode ?? "local") !== "local")
 			throw new Error("Mismatched local Windows build.");
 		return;
 	}
@@ -191,39 +202,11 @@ export async function checkMissingWindowsReceipt({ receipt, selector }, director
 		throw new Error("Mismatched Windows release identity.");
 }
 
-// This guard runs before npm ci, so semver (or any other checkout dependency)
-// cannot be loaded. Use the desktop release grammar and SemVer precedence.
-function versionParts(version) {
-	if (typeof version !== "string" || version.length > 96) throw new Error("Invalid Windows desktop version.");
-	releaseBuildSettings({}, version, "win32");
-	const parts = version.replace("-", ".").split(".");
-	if (!parts.slice(0, 3).every((part) => Number.isSafeInteger(Number(part))))
-		throw new Error("Invalid Windows desktop version.");
-	return parts;
-}
-
-function isDowngrade(candidate, installed) {
-	const left = versionParts(candidate);
-	const right = versionParts(installed);
-	for (let i = 0; i < Math.max(left.length, right.length); i++) {
-		const a = left[i];
-		const b = right[i];
-		if (a === b) continue;
-		// A release outranks any prerelease; otherwise a shorter prefix is older.
-		if (a === undefined || b === undefined) return i === 3 ? b === undefined : a === undefined;
-		const numericA = /^\d+$/u.test(a);
-		const numericB = /^\d+$/u.test(b);
-		if (numericA !== numericB) return numericA;
-		return numericA ? BigInt(a) < BigInt(b) : a < b;
-	}
-	return false;
-}
-
 export async function checkWindowsLinkMetadata(checkoutRoot, userHome, expectedPredecessor, builtVersion) {
 	const { installation, predecessor } = await readWindowsLinkTarget(userHome, expectedPredecessor);
 	if (installation) {
 		const { version } = JSON.parse(await readFile(join(checkoutRoot, "package.json"), "utf8"));
-		if (isDowngrade(version, installation.version) || (builtVersion !== undefined && isDowngrade(builtVersion, installation.version)))
+		if (isWindowsDowngrade(version, installation.version) || (builtVersion !== undefined && isWindowsDowngrade(builtVersion, installation.version)))
 			throw new Error(`The installed Windows desktop is newer. Use a checkout at ${installation.version} or later before linking. ${windowsRepairGuidance}`);
 	}
 	return predecessor;

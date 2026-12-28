@@ -286,6 +286,24 @@ describe("npm desktop installation completion", () => {
 		expect(console.warn).not.toHaveBeenCalled();
 	});
 
+	it("refuses a changed selector under the same installation ID during cleanup", async () => {
+		vi.mocked(ensureDesktopInstallation).mockResolvedValue({
+			...installation,
+			windowsSelectorSha256: "a".repeat(64),
+			cleanupPending: true,
+		});
+		vi.mocked(getDesktopInstallationStatus).mockResolvedValue({
+			state: "ready",
+			pending: false,
+			message: "Ready",
+			installation: { ...installation, windowsSelectorSha256: "b".repeat(64) },
+		});
+		await expect(installNpmDesktopPair(installation.version, owner)).rejects.toMatchObject({
+			code: "installation_changed",
+		});
+		expect(inventoryLegacyDesktopInstallations).not.toHaveBeenCalled();
+	});
+
 	it("warns honestly when only cleanup residue remains and the pair is usable", async () => {
 		vi.mocked(ensureDesktopInstallation).mockResolvedValue({ ...installation, cleanupPending: true });
 		vi.mocked(getDesktopInstallationStatus).mockResolvedValue({

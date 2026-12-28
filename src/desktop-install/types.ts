@@ -1,8 +1,17 @@
-import type { DesktopInstallationOwner } from "../shared/desktop-installation-contract.js";
+import type { DesktopInstallationIdentity, DesktopInstallationOwner } from "../shared/desktop-installation-contract.js";
 import type { DesktopDistributionMode } from "./receipt.js";
 import type { WindowsSelection } from "./windows-selection.js";
 
 export type DesktopInstallationArchitecture = "arm64" | "x64";
+
+/** Resolved once by the service. Never derive mutation paths from a receipt or caller-supplied journal. */
+export interface DesktopInstallationContext {
+	readonly root: string;
+	readonly appPath: string;
+	readonly receiptPath: string;
+	readonly journalPath: string;
+	readonly dependencies: DesktopInstallationDependencies;
+}
 
 export interface DesktopInstallationProgress {
 	phase: "resolving" | "downloading" | "verifying" | "copying" | "installed";
@@ -21,13 +30,11 @@ export interface EnsureDesktopInstallationOptions {
 	onProgress?: (progress: DesktopInstallationProgress) => void;
 }
 
-export interface DesktopInstallation {
+export interface DesktopInstallation extends DesktopInstallationIdentity {
 	/** Stable public path used by CLI, shortcut and update verification. */
 	appPath: string;
 	/** Pinned Windows payload, never a moving alias. */
 	physicalAppPath?: string;
-	/** Digest of the exact canonical selector verified for this Windows launch. */
-	windowsSelectorSha256?: string;
 	/** Receipt-pinned native module that restricts the inherited active-use handle. */
 	windowsAdmissionIsolationSha256?: string;
 	version: string;
@@ -35,7 +42,6 @@ export interface DesktopInstallation {
 	source: "release" | "local";
 	/** New status responses expose trust explicitly; optional for existing clients and fixtures. */
 	distributionMode?: DesktopDistributionMode;
-	installId: string;
 	buildId: string;
 	appAsarSha256: string;
 	receiptPath: string;

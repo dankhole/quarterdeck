@@ -4,10 +4,13 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { desktopResourcePathsForPlatform } from "../../../desktop/scripts/desktop-resource-paths.mjs";
+import { windowsInstallationLimits } from "../../../desktop/scripts/windows-installation-policy.mjs";
 import { desktopPhysicalFileSystem as fs } from "../../../src/desktop-install/files.js";
 import { desktopApplicationBundleId } from "../../../src/desktop-install/receipt.js";
 import * as transactions from "../../../src/desktop-install/transaction-files.js";
 import { desktopPathExists, writeDesktopJson } from "../../../src/desktop-install/transaction-files.js";
+import { removeBackup, sealBackup } from "../../../src/desktop-install/windows-activation-files.js";
+import { stagePath, type WindowsActivationJournal } from "../../../src/desktop-install/windows-activation-journal.js";
 import { inspectWindowsDesktopApp } from "../../../src/desktop-install/windows-app-identity.js";
 import {
 	assertWindowsStorageAvailable,
@@ -15,8 +18,10 @@ import {
 	retireWindowsGeneration,
 	windowsRetirementStatus,
 } from "../../../src/desktop-install/windows-retirement.js";
+import { directoryIdentity, inventory } from "../../../src/desktop-install/windows-retirement-tree.js";
 import {
 	createWindowsSelection,
+	selectedWindowsReceipt,
 	windowsPayloadPath,
 	windowsReceiptPath,
 } from "../../../src/desktop-install/windows-selection.js";
@@ -147,7 +152,90 @@ async function fixture() {
 	};
 }
 
+// Inject only the inventory's bigint sizes. Hashing and verification still read the real small files.
+function injectInventorySizes(sizes: Map<string, number>) {
+	const lstat = fs.lstat;
+	vi.spyOn(fs, "lstat").mockImplementation(async (path, options) => {
+		const info = await lstat(path, options);
+		const size = sizes.get(String(path));
+		if (options?.bigint && size !== undefined) info.size = BigInt(size);
+		return info;
+	});
+}
+
 describe("Windows retirement under exclusive selector admission", () => {
+	it("seals a full payload plus both maximum stable dispatchers and resumes after one is removed", async () => {
+		const { ctx, current, collect, bootstrap } = await fixture();
+		await collect(true);
+		const oldReceipt = await selectedWindowsReceipt(ctx.root, ctx.appPath, current.selection);
+		const id = randomUUID();
+		const stage = stagePath(ctx.appPath, id);
+		await mkdir(stage);
+		const { dev, ino } = await fs.lstat(bootstrap);
+		const backup = join(stage, "backup.app");
+		await rename(ctx.appPath, backup);
+		const { device, id: backupId } = await directoryIdentity(backup);
+		const intent: WindowsActivationJournal = {
+			schemaVersion: 3,
+			id,
+			stage,
+			stageDirectory: (await directoryIdentity(stage)).id,
+			bootstrap: { dev, ino, sha256: current.selection.dispatcherSha256 },
+			oldReceipt,
+			previousSelector: current.selection,
+			newReceipt: null,
+			newSelector: null,
+			publication: null,
+			backup: backupId,
+			cleanupSha256: null,
+		};
+		const payload = windowsPayloadPath(backup, current.id);
+		const host = join(payload, "host", "Quarterdeck.exe");
+		const padding = windowsInstallationLimits.payloadBytes - (await inventory(payload, device)).bytes;
+		const launcher = join(backup, "Quarterdeck.exe");
+		injectInventorySizes(
+			new Map([
+				[host, (await fs.lstat(host)).size + padding],
+				[launcher, windowsInstallationLimits.dispatcherBytes],
+				[join(backup, "Quarterdeck-watch.exe"), windowsInstallationLimits.dispatcherBytes],
+			]),
+		);
+		intent.cleanupSha256 = await sealBackup(ctx, intent);
+		await rm(launcher);
+		await removeBackup(ctx, intent);
+		expect(await desktopPathExists(backup)).toBe(false);
+		expect(await desktopPathExists(current.receipt)).toBe(false);
+	});
+
+	it("does not lend dispatcher capacity to a payload, legacy tree, or the other dispatcher", async () => {
+		const { payloadBytes, dispatcherBytes, inventoryEntries } = windowsInstallationLimits;
+		const root = join(home, "backup.app");
+		const payload = windowsPayloadPath(root, randomUUID());
+		await mkdir(payload, { recursive: true });
+		const { device } = await directoryIdentity(root);
+		const nested = join(payload, "Quarterdeck.exe");
+		const launcher = join(root, "Quarterdeck.exe");
+		const watcher = join(root, "Quarterdeck-watch.exe");
+		for (const path of [nested, launcher, watcher]) await writeFile(path, "x");
+		const sizes = new Map([[nested, payloadBytes]]);
+		injectInventorySizes(sizes);
+		const selected = () => inventory(root, device, true, "selected-backup");
+		const { bytes, entries } = await selected();
+		expect(bytes).toBe(payloadBytes + 2);
+		// Replace the one nested file with the maximum number of payload children.
+		expect(entries.length - 1 + 60_000).toBe(inventoryEntries);
+		await expect(inventory(root, device, true)).rejects.toMatchObject({ code: "installation_changed" });
+		sizes.set(nested, payloadBytes + 1);
+		await expect(selected()).rejects.toMatchObject({ code: "installation_changed" });
+		await expect(inventory(payload, device)).rejects.toMatchObject({ code: "installation_changed" });
+		sizes.delete(nested);
+		for (const path of [launcher, watcher]) {
+			sizes.set(path, dispatcherBytes + 1);
+			await expect(selected()).rejects.toMatchObject({ code: "installation_changed" });
+			sizes.delete(path);
+		}
+	});
+
 	it("retains busy bytes, reports without admission and only deletes after generation drain", async () => {
 		const f = await fixture();
 		const record = await readFile(f.old.record);

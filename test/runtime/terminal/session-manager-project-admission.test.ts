@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TaskResourceOperationCoordinator } from "../../../src/core/task-resource-operation-coordinator";
+import { StartupSessionRecoveryCoordinator } from "../../../src/server/startup-session-recovery";
 
 const prepareAgentLaunchMock = vi.hoisted(() => vi.fn());
 const ptySessionSpawnMock = vi.hoisted(() => vi.fn());
@@ -154,6 +155,107 @@ describe("TerminalSessionManager project launch admission", () => {
 		await expect(relocation).resolves.toMatchObject({ pid: 101 });
 	});
 
+	it("rejects deferred startup recovery while a manual resume registers and still stops its mismatched PTY", async () => {
+		const manager = createManager();
+		manager.store.ensureEntry("task-1");
+		const registering = createDeferred<string>();
+		const registered = createDeferred<void>();
+		const cleanup = createDeferred<void>();
+		const prepare = vi.fn(async () => {
+			throw new Error("A manual launch already owns this task.");
+		});
+		const coordinator = new StartupSessionRecoveryCoordinator({
+			waitForPrerequisite: () => cleanup.promise,
+			prepare,
+			launch: async () => {
+				throw new Error("Unexpected recovery launch.");
+			},
+		});
+		ptySessionSpawnMock.mockImplementationOnce((request: MockSpawnRequest) => {
+			const session = createMockPtySession(request, 101);
+			session.stop.mockImplementation(() => {}); // Native exit is deliberately late.
+			spawned.push(session);
+			return {
+				...session,
+				registerManagedProcessOwnership: async (sessionInstanceId: string) => {
+					registering.resolve(sessionInstanceId);
+					await registered.promise;
+				},
+			};
+		});
+		const manual = manager.startTaskSession({
+			...startRequest,
+			prompt: "",
+			resumeConversation: true,
+			resumeSessionId: "saved-chat",
+		});
+		const sessionInstanceId = await registering.promise;
+		const deferred = coordinator.enqueue({
+			manager,
+			scope: { projectId: "project-1", projectPath: "/tmp/project" },
+			taskCreatedAt: 1,
+			request: {
+				taskId: "task-1",
+				prompt: "",
+				resumeConversation: true,
+				awaitReview: true,
+				useWorktree: false,
+				baseRef: "main",
+			},
+			originalResumeSessionId: "saved-chat",
+			semanticState: { state: "awaiting_review", reviewReason: "hook", lastHookAt: 1, latestHookActivity: null },
+			semanticStateUncertain: false,
+			fallbackReviewState: null,
+		});
+		expect(manager.observeTaskSessionLaunchHook("task-1", { sessionInstanceId, sessionId: "wrong-chat" })).toBe(
+			false,
+		);
+		registered.resolve();
+		await manual;
+		cleanup.resolve();
+		await expect(deferred).resolves.toMatchObject({ status: "duplicate", attempts: 0 });
+		expect(prepare).not.toHaveBeenCalled();
+		expect(ptySessionSpawnMock).toHaveBeenCalledOnce();
+		expect(spawned[0]?.stop).toHaveBeenCalledExactlyOnceWith({ interrupted: true });
+		expect(manager.store.getSummary("task-1")).toMatchObject({
+			pid: 101,
+			sessionInstanceId,
+			reviewReason: "error",
+			resumeSessionId: null,
+			warningMessage: expect.stringContaining("Claude"),
+		});
+		spawned[0]?.triggerExit(0);
+		expect(manager.store.getSummary("task-1")).toMatchObject({ pid: null, reviewReason: "error" });
+	});
+
+	it("reserves only the manual task across queued project admission, adapter preparation and active ownership", async () => {
+		const manager = createManager();
+		const admission = createDeferred<void>();
+		const preparing = createDeferred<void>();
+		const prepared = createDeferred<void>();
+		manager.setLaunchOperationRunner(async (operation) => {
+			await admission.promise;
+			return operation();
+		});
+		prepareAgentLaunchMock.mockImplementationOnce(async () => {
+			preparing.resolve();
+			await prepared.promise;
+			return { binary: "claude", args: [], env: {} };
+		});
+		const manual = manager.startTaskSession(startRequest);
+		const queued = manager.beginStartupRecovery("task-1", "queued");
+		expect(manager.beginStartupRecovery("task-2", "unrelated")).toBe(true);
+		admission.resolve();
+		await preparing.promise;
+		const preparingClaim = manager.beginStartupRecovery("task-1", "preparing");
+		prepared.resolve();
+		await manual;
+		expect(queued).toBe(false);
+		expect(preparingClaim).toBe(false);
+		expect(manager.beginStartupRecovery("task-1", "active")).toBe(false);
+		expect(manager.hasPendingTaskSessionLaunch("task-1")).toBe(false);
+	});
+
 	it("rechecks the startup token after adapter preparation before spawning a stopped task", async () => {
 		const manager = createManager();
 		const prepared = createDeferred<void>();
@@ -180,6 +282,8 @@ describe("TerminalSessionManager project launch admission", () => {
 		const manager = createManager();
 		expect(manager.hasPendingTaskSessionLaunch("task-1")).toBe(false);
 		expect(manager.beginStartupRecovery("task-1", "recovery-1")).toBe(true);
+		expect(manager.beginStartupRecovery("task-1", "recovery-1")).toBe(true);
+		expect(manager.beginStartupRecovery("task-1", "different")).toBe(false);
 		expect(manager.hasPendingTaskSessionLaunch("task-1")).toBe(true);
 		manager.completeStartupRecovery("task-1", "recovery-1");
 		expect(manager.hasPendingTaskSessionLaunch("task-1")).toBe(false);

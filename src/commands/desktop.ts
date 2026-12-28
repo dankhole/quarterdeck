@@ -10,6 +10,7 @@ import {
 	formatLegacyDesktopMigrationGuidance,
 	inventoryLegacyDesktopInstallations,
 } from "../desktop-install/legacy.js";
+import { sameDesktopInstallation } from "../shared/desktop-installation-contract.js";
 
 interface InstallOptions {
 	from?: string;
@@ -49,12 +50,15 @@ export function registerDesktopCommand(program: Command, version: string): void 
 			});
 			if (installation.cleanupPending) {
 				const status = await getDesktopInstallationStatus({ owner: installation.owner });
-				if (
-					status.state !== "ready" ||
-					status.pending ||
-					status.installation?.installId !== installation.installId
-				) {
+				if (status.state !== "ready" || status.pending) {
 					console.log(`Desktop installation is not ready. ${status.message}`);
+					process.exitCode = 1;
+					return;
+				}
+				if (!sameDesktopInstallation(installation, status.installation)) {
+					console.log(
+						"The desktop installation changed during cleanup. Run quarterdeck desktop status before retrying.",
+					);
 					process.exitCode = 1;
 					return;
 				}

@@ -20,7 +20,7 @@ import {
 	windowsActivationJournalSchema,
 } from "../../../src/desktop-install/windows-activation.js";
 import { stageGeneration } from "../../../src/desktop-install/windows-activation-files.js";
-import { prepareIntent } from "../../../src/desktop-install/windows-activation-journal.js";
+import { prepareIntent, readIntent } from "../../../src/desktop-install/windows-activation-journal.js";
 import {
 	readWindowsSelection,
 	type WindowsInstallationContext,
@@ -186,7 +186,10 @@ async function fixture() {
 		await rm(old.stage, { recursive: true });
 		return old;
 	}
-	return { ctx, root, appPath, owner, presentation, selector, journal, pending, selection, prepare, legacy };
+	async function recover(mode: "repair" | "uninstall" = "repair") {
+		return recoverWindowsActivation(ctx, await readIntent(ctx), mode);
+	}
+	return { ctx, root, appPath, owner, presentation, selector, journal, pending, selection, prepare, legacy, recover };
 }
 
 describe("Windows immutable activation under exclusive admission", () => {
@@ -213,18 +216,18 @@ describe("Windows immutable activation under exclusive admission", () => {
 		const f = await fixture();
 		const old = await f.prepare("early", earlyDispatcher);
 		await old.commitUnchecked();
-		await recoverWindowsActivation(f.ctx);
+		await f.recover();
 		const first = await f.selection();
 		expect(await desktopPathExists(f.journal)).toBe(false);
 		const next = await f.prepare("current");
 		await next.commitUnchecked(old.receipt);
 		const pending = await f.pending();
-		await expect(recoverWindowsActivation(f.ctx)).rejects.toThrow(/quarterdeck desktop uninstall/u);
+		await expect(f.recover()).rejects.toThrow(/quarterdeck desktop uninstall/u);
 		expect(await f.pending()).toEqual(pending);
 		expect(f.presentation.install).toHaveBeenCalledOnce();
 		expect(await desktopPathExists(join(f.root, "retired", `${first.installId}.json`))).toBe(false);
 		// Strict uninstall can still drain and remove this committed pair without presenting it.
-		expect(await recoverWindowsActivation(f.ctx, true)).toBeTypeOf("function");
+		expect((await f.recover("uninstall")).complete).toBeTypeOf("function");
 	});
 
 	it("keeps the first dispatchers and both payloads, retires before clearing intent, and retries committed presentation", async () => {
@@ -236,13 +239,13 @@ describe("Windows immutable activation under exclusive admission", () => {
 		const inodes = await Promise.all(binaries.map(async (path) => (await lstat(path, { bigint: true })).ino));
 		const b = await f.prepare("B");
 		f.presentation.install.mockRejectedValueOnce(new Error("interrupted shortcut"));
-		await expect(b.activate(a.receipt)).rejects.toThrow("interrupted shortcut");
+		await expect(b.activate(a.receipt)).resolves.toMatchObject({ cleanupPending: true });
 		const second = await f.selection();
 		expect(second.installId).toBe(b.receipt.installId);
 		expect(second.dispatcherSha256).toBe(first.dispatcherSha256);
 		expect(second.receiptSha256).toBe(await desktopFileSha256(b.record));
 		expect((await f.pending()).previousSelector).toEqual(first);
-		await recoverWindowsActivation(f.ctx);
+		expect((await f.recover()).presented).toEqual(second);
 		expect(await desktopPathExists(join(f.root, "retired", `${first.installId}.json`))).toBe(true);
 		expect(f.presentation.install).toHaveBeenLastCalledWith(f.appPath);
 		for (const [index, path] of binaries.entries()) {
@@ -263,16 +266,16 @@ describe("Windows immutable activation under exclusive admission", () => {
 		const first = await f.selection();
 		const b = await f.prepare("B");
 		f.presentation.install.mockRejectedValueOnce(new Error("interrupted shortcut"));
-		await expect(b.activate(a.receipt)).rejects.toThrow("interrupted shortcut");
+		await expect(b.activate(a.receipt)).resolves.toMatchObject({ cleanupPending: true });
 		const pending = await f.pending();
-		const complete = await recoverWindowsActivation(f.ctx, true);
+		const { complete } = await f.recover("uninstall");
 		expect(complete).toBeTypeOf("function");
 		// Caller cannot drain A and must abandon the deferred completion without invoking it.
 		expect(await f.pending()).toEqual(pending);
 		expect(await desktopPathExists(join(f.root, "retired", `${first.installId}.json`))).toBe(true);
 		expect(f.presentation.install).toHaveBeenCalledTimes(2);
 		expect(f.presentation.uninstall).not.toHaveBeenCalled();
-		await recoverWindowsActivation(f.ctx);
+		await f.recover();
 		expect(f.presentation.install).toHaveBeenCalledTimes(3);
 		expect((await f.selection()).installId).toBe(b.receipt.installId);
 		for (const path of [b.stage, f.journal]) expect(await desktopPathExists(path)).toBe(false);
@@ -282,8 +285,8 @@ describe("Windows immutable activation under exclusive admission", () => {
 		const f = await fixture();
 		const a = await f.prepare("A");
 		f.presentation.install.mockRejectedValueOnce(new Error("interrupted shortcut"));
-		await expect(a.activate()).rejects.toThrow("interrupted shortcut");
-		const complete = await recoverWindowsActivation(f.ctx, true);
+		await expect(a.activate()).resolves.toMatchObject({ cleanupPending: true });
+		const { complete } = await f.recover("uninstall");
 		if (!complete) throw new Error("Expected deferred completion");
 		await writeFile(a.record, JSON.stringify(a.receipt));
 		await expect(complete()).rejects.toMatchObject({ code: "installation_changed" });
@@ -295,9 +298,9 @@ describe("Windows immutable activation under exclusive admission", () => {
 		const f = await fixture();
 		const a = await f.prepare("A");
 		f.presentation.install.mockRejectedValue(new Error("unrelated shortcut"));
-		await expect(a.activate()).rejects.toThrow("unrelated shortcut");
-		await expect(recoverWindowsActivation(f.ctx)).rejects.toThrow("unrelated shortcut");
-		const complete = await recoverWindowsActivation(f.ctx, true);
+		await expect(a.activate()).resolves.toMatchObject({ cleanupPending: true });
+		await expect(f.recover()).rejects.toThrow("unrelated shortcut");
+		const { complete } = await f.recover("uninstall");
 		expect((await f.pending()).newReceipt).toEqual(a.receipt);
 		await complete?.();
 		expect(await desktopPathExists(f.journal)).toBe(false);
@@ -310,7 +313,7 @@ describe("Windows immutable activation under exclusive admission", () => {
 		await expect(uninstall()).rejects.toThrow("interrupted uninstall");
 		expect((await f.pending()).newReceipt).toBeNull();
 		delete f.ctx.dependencies.checkpoint;
-		const restored = await recoverWindowsActivation(f.ctx, true);
+		const { complete: restored } = await f.recover("uninstall");
 		expect((await f.pending()).oldReceipt).toEqual(a.receipt);
 		await restored?.();
 		await uninstall();
@@ -322,10 +325,10 @@ describe("Windows immutable activation under exclusive admission", () => {
 		const f = await fixture();
 		const a = await f.prepare("A");
 		vi.spyOn(staging, "assertDesktopStageRemovable").mockRejectedValueOnce(new Error("unsafe stage"));
-		await expect(a.activate()).rejects.toThrow("unsafe stage");
+		await expect(a.activate()).resolves.toMatchObject({ cleanupPending: true });
 		expect((await f.pending()).newReceipt).toEqual(a.receipt);
 		const cleanup = vi.spyOn(staging, "removeDesktopStage").mockRejectedValue(new Error("sharing violation"));
-		await recoverWindowsActivation(f.ctx);
+		await f.recover();
 		expect(await desktopPathExists(f.journal)).toBe(false);
 		expect(await desktopPathExists(join(a.stage, "stage-owner.json"))).toBe(true);
 		await uninstallWindowsGeneration(f.ctx, a.receipt, await f.selection());
@@ -369,7 +372,7 @@ describe("Windows immutable activation under exclusive admission", () => {
 		await expect(next.activate(old.receipt)).rejects.toThrow("interruption");
 		expect(await desktopPathExists(next.payload)).toBe(true);
 		await rename(`${helper}.unavailable`, helper);
-		await recoverWindowsActivation(f.ctx);
+		await f.recover();
 		expect(await readDesktopJson(f.selector)).toEqual(old.receipt);
 		expect(await desktopAppTreeSha256(f.appPath, "win32")).toBe(old.receipt.appTreeSha256);
 		expect(await desktopPathExists(f.journal)).toBe(false);
@@ -443,15 +446,15 @@ describe("Windows immutable activation under exclusive admission", () => {
 		f.ctx.dependencies.checkpoint = async (phase) => {
 			if (phase === "cleanup_authorized") throw new Error("interrupted removal");
 		};
-		await expect(next.activate(old.receipt)).rejects.toThrow("interrupted removal");
+		await expect(next.activate(old.receipt)).resolves.toMatchObject({ cleanupPending: true });
 		delete f.ctx.dependencies.checkpoint;
 		const backup = join(next.stage, "backup.app");
 		const extra = join(backup, "extra");
 		await writeFile(extra, "preserve");
-		await expect(recoverWindowsActivation(f.ctx)).rejects.toMatchObject({ code: "installation_changed" });
+		await expect(f.recover()).rejects.toMatchObject({ code: "installation_changed" });
 		expect(await readFile(extra, "utf8")).toBe("preserve");
 		await rm(extra);
-		await recoverWindowsActivation(f.ctx);
+		await f.recover();
 		expect(await desktopPathExists(next.stage)).toBe(false);
 		expect((await f.selection()).installId).toBe(next.receipt.installId);
 	});
@@ -460,10 +463,10 @@ describe("Windows immutable activation under exclusive admission", () => {
 		const f = await fixture();
 		const a = await f.prepare("A");
 		f.presentation.install.mockRejectedValueOnce(new Error("interrupted shortcut"));
-		await expect(a.activate()).rejects.toThrow("interrupted shortcut");
+		await expect(a.activate()).resolves.toMatchObject({ cleanupPending: true });
 		await writeFile(a.record, JSON.stringify(a.receipt)); // Even a reserialization breaks the digest binding.
-		await expect(recoverWindowsActivation(f.ctx)).rejects.toMatchObject({ code: "installation_changed" });
-		await expect(recoverWindowsActivation(f.ctx, true)).rejects.toMatchObject({ code: "installation_changed" });
+		await expect(f.recover()).rejects.toMatchObject({ code: "installation_changed" });
+		await expect(f.recover("uninstall")).rejects.toMatchObject({ code: "installation_changed" });
 		expect(f.presentation.install).toHaveBeenCalledOnce();
 		expect(await desktopPathExists(f.journal)).toBe(true);
 	});
@@ -499,10 +502,10 @@ describe("Windows immutable activation under exclusive admission", () => {
 		const backup = join(pending.stage, "backup.app");
 		await rm(join(backup, "Quarterdeck-watch.exe"));
 		await writeFile(join(backup, "inserted"), "preserve");
-		await expect(recoverWindowsActivation(f.ctx)).rejects.toMatchObject({ code: "installation_changed" });
+		await expect(f.recover()).rejects.toMatchObject({ code: "installation_changed" });
 		expect(await readFile(join(backup, "inserted"), "utf8")).toBe("preserve");
 		await rm(join(backup, "inserted"));
-		await recoverWindowsActivation(f.ctx);
+		await f.recover();
 		for (const path of [a.record, f.appPath, pending.stage, f.selector, f.journal])
 			expect(await desktopPathExists(path)).toBe(false);
 		expect(await readFile(lock, "utf8")).toBe("preserved");

@@ -558,6 +558,53 @@ describe("StartupSessionRecoveryCoordinator", () => {
 		expect(launchTask.mock.calls[0]?.[0]).toBe(launchTask.mock.calls[1]?.[0]);
 	});
 
+	it("stops both mismatched PTYs before exhaustion without adopting the wrong conversation or launching a third", async () => {
+		const harness = createManagerHarness(["identity_mismatch", "identity_mismatch"], ["stopped", "stopped"], [false]);
+		const events: string[] = [];
+		harness.stopTaskSessionForStartupRecovery.mockImplementation(
+			async (_taskId: string, sessionInstanceId: string) => {
+				events.push(`stop:${sessionInstanceId}`);
+				return "stopped";
+			},
+		);
+		let launches = 0;
+		const launch = vi.fn(async (prepared: PreparedTaskSessionStart) => {
+			launches += 1;
+			const id = `launch-${launches}`;
+			events.push(`start:${id}`);
+			return createStartedResult(prepared, id);
+		});
+		await expect(createCoordinator(launch).enqueue(createCandidate(harness))).resolves.toEqual({
+			status: "exhausted",
+			taskId: "task-1",
+			attempts: 2,
+			reason: "identity_mismatch",
+		});
+		expect(events).toEqual(["start:launch-1", "stop:launch-1", "start:launch-2", "stop:launch-2"]);
+		const token = harness.beginStartupRecovery.mock.calls[0]?.[1];
+		for (const [index, [prepared]] of launch.mock.calls.entries()) {
+			expect(prepared.request).toMatchObject({
+				resumeSessionId: "resume-session-1",
+				prompt: "",
+				startupRecoveryToken: token,
+			});
+			expect(harness.stopTaskSessionForStartupRecovery).toHaveBeenNthCalledWith(
+				index + 1,
+				"task-1",
+				`launch-${index + 1}`,
+				token,
+				1,
+			);
+		}
+		expect(harness.finalizeStartupRecoveryFailure).toHaveBeenCalledOnce();
+		expect(harness.store.getSummary("task-1")).toMatchObject({
+			reviewReason: "error",
+			pid: null,
+			resumeSessionId: "resume-session-1",
+			startupRecoveryRequired: false,
+		});
+	});
+
 	it("does not discard the exact target on a failed spawn after an earlier non-zero exit", async () => {
 		const harness = createManagerHarness(["exited"], [], [false]);
 		const launch = vi

@@ -1,5 +1,10 @@
 import { dirname, join } from "node:path";
 import { z } from "zod";
+import {
+	hasWindowsStorageReserve,
+	windowsDispatcherNames,
+	windowsInstallationLimits,
+} from "../../desktop/scripts/windows-installation-policy.mjs";
 import { DesktopInstallationError } from "./errors.js";
 import { desktopPhysicalFileSystem as fs } from "./files.js";
 import { validateDesktopDirectoryAncestors } from "./path-safety.js";
@@ -13,9 +18,6 @@ import {
 } from "./windows-selection.js";
 
 const reservationId = z.uuidv4().lowercase();
-const maximumRetired = 8;
-const maximumRetainedBytes = 6 * 1024 ** 3;
-const reserveBytes = 1024n ** 3n;
 
 export async function retirementLayout({ root, appPath }: WindowsInstallationContext) {
 	const { device } = await directoryIdentity(root);
@@ -53,8 +55,8 @@ export async function retirementLayout({ root, appPath }: WindowsInstallationCon
 		if (
 			!versions.includes(selected.installId) ||
 			!generations.includes(selected.installId) ||
-			stable.length !== 3 ||
-			!["versions", "Quarterdeck.exe", "Quarterdeck-watch.exe"].every((name) => stable.includes(name))
+			stable.length !== windowsDispatcherNames.length + 1 ||
+			![...windowsDispatcherNames, "versions"].every((name) => stable.includes(name))
 		)
 			retain();
 	}
@@ -64,7 +66,7 @@ export async function retirementLayout({ root, appPath }: WindowsInstallationCon
 async function storage(ctx: WindowsInstallationContext, includeSelected: boolean) {
 	const { selected, retired, versions, device } = await retirementLayout(ctx);
 	const count = retired.size + Number(includeSelected && !!selected);
-	if (includeSelected && count > maximumRetired) retain();
+	if (includeSelected && count > windowsInstallationLimits.retiredBuilds) retain();
 	let bytes = 0;
 	for (const id of versions) {
 		if (id === selected?.installId && !includeSelected) continue;
@@ -95,12 +97,12 @@ export async function assertWindowsStorageAvailable(ctx: WindowsInstallationCont
 	try {
 		if (await desktopPathExists(join(ctx.root, "transaction.json"))) retain();
 		const { bytes, device } = await storage(ctx, true);
-		if (bytes > maximumRetainedBytes) retain();
+		if (bytes > windowsInstallationLimits.retainedBytes) retain();
 		await directoryIdentity(stagedApp, device);
 		await directoryIdentity(dirname(ctx.appPath), device);
 		await inventory(stagedApp, device);
 		const disk = await fs.statfs(stagedApp, { bigint: true });
-		if (disk.bsize <= 0n || disk.bavail * disk.bsize < reserveBytes) retain();
+		if (!hasWindowsStorageReserve(disk, "staged")) retain();
 	} catch {
 		throw new DesktopInstallationError(
 			"incomplete_installation",

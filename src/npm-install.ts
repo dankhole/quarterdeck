@@ -16,7 +16,7 @@ import { type WindowsSelection, windowsSelectionSchema } from "./desktop-install
 import { isDesktopRelease } from "./distribution-policy.js";
 import { readLaunchEnvironment } from "./launch-environment.js";
 import { supportsDesktopHost } from "./launch-policy.js";
-import type { DesktopInstallationOwner } from "./shared/desktop-installation-contract.js";
+import { type DesktopInstallationOwner, sameDesktopInstallation } from "./shared/desktop-installation-contract.js";
 
 const INSTALL_TIMEOUT_MS = 180_000;
 const WORKER_ARGUMENT = "--perform-global-install";
@@ -115,7 +115,7 @@ export async function installNpmDesktopPair(
 				"incomplete_installation",
 				`The npm-managed app installation requires recovery: ${status.message}`,
 			);
-		if (status.installation?.installId !== installation.installId)
+		if (!sameDesktopInstallation(installation, status.installation))
 			throw new DesktopInstallationError(
 				"installation_changed",
 				"The desktop installation changed during cleanup. Run quarterdeck desktop status before retrying.",

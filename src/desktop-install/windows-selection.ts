@@ -2,6 +2,11 @@ import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { WINDOWS_ADMISSION_ISOLATION_PATH } from "../../desktop/scripts/desktop-resource-paths.mjs";
+import {
+	windowsDispatcherCapabilities,
+	windowsInstallationLimits,
+	windowsSelectorBytes,
+} from "../../desktop/scripts/windows-installation-policy.mjs";
 import { DesktopInstallationError } from "./errors.js";
 import { desktopFileSha256, desktopPhysicalFileSystem as fs } from "./files.js";
 import { validateDesktopReleaseManifest } from "./metadata.js";
@@ -35,7 +40,7 @@ export type WindowsSelection = z.infer<typeof windowsSelectionSchema>;
 
 export function windowsSelectorSha256(selected: WindowsSelection): string {
 	return createHash("sha256")
-		.update(`${JSON.stringify(windowsSelectionSchema.parse(selected), null, "\t")}\n`)
+		.update(windowsSelectorBytes(windowsSelectionSchema.parse(selected)))
 		.digest("hex");
 }
 
@@ -61,9 +66,9 @@ async function regularFile(path: string, limit?: number): Promise<void> {
 }
 
 async function metadata(path: string) {
-	await regularFile(path, 128 * 1024);
+	await regularFile(path, windowsInstallationLimits.metadataBytes);
 	const bytes = await fs.readFile(path);
-	if (bytes.length > 128 * 1024) changed();
+	if (bytes.length > windowsInstallationLimits.metadataBytes) changed();
 	try {
 		return { bytes, value: JSON.parse(bytes.toString("utf8")) as unknown };
 	} catch {
@@ -90,21 +95,22 @@ export async function readWindowsSelection(root: string): Promise<WindowsSelecti
 	const { bytes, value } = await metadata(path);
 	if (managedDesktopInstallationReceiptSchema.safeParse(value).success) return null;
 	const parsed = windowsSelectionSchema.safeParse(value);
-	if (!parsed.success || !bytes.equals(Buffer.from(`${JSON.stringify(parsed.data, null, "\t")}\n`))) changed();
+	if (!parsed.success || !bytes.equals(windowsSelectorBytes(parsed.data))) changed();
 	return parsed.data;
 }
 
 async function readDispatcher(path: string) {
-	await regularFile(path, 32 * 1024 * 1024);
+	await regularFile(path, windowsInstallationLimits.dispatcherBytes);
 	const bytes = await fs.readFile(path);
-	if (!bytes.includes(Buffer.from("Quarterdeck-Windows-Selector-v3")))
+	const { supportsSelector, forwardsSelector } = windowsDispatcherCapabilities(bytes);
+	if (!supportsSelector)
 		throw new DesktopInstallationError(
 			"invalid_artifact",
 			"The Windows launcher does not support versioned installations. Rebuild or install a matching desktop candidate.",
 		);
 	return {
 		sha256: createHash("sha256").update(bytes).digest("hex"),
-		forwardsSelector: bytes.includes("Quarterdeck-Windows-Forward-Selector-SHA256-v1"),
+		forwardsSelector,
 	};
 }
 
@@ -162,7 +168,7 @@ export async function createWindowsSelection(
 ): Promise<WindowsSelection> {
 	const receipt = windowsReceiptPath(root, installId);
 	const host = join(windowsPayloadPath(appPath, installId), "host", "Quarterdeck.exe");
-	await regularFile(receipt, 128 * 1024);
+	await regularFile(receipt, windowsInstallationLimits.metadataBytes);
 	await regularFile(host);
 	return {
 		schemaVersion: 3,

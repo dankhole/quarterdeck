@@ -55,6 +55,12 @@ export { windowsActivationJournalSchema } from "./windows-activation-journal.js"
 type Recovery = "repair" | "uninstall";
 export type CompleteWindowsRecovery = () => Promise<void>;
 
+interface RecoveryResult {
+	/** Set only if this attempt actually reinstalled the shortcut for that selector. */
+	presented?: WindowsSelection;
+	complete?: CompleteWindowsRecovery;
+}
+
 function publicationPaths(ctx: WindowsInstallationContext, intent: WindowsActivationJournal) {
 	if (!intent.newReceipt) return changed();
 	const id = intent.newReceipt.installId;
@@ -97,7 +103,7 @@ async function rollback(
 	ctx: WindowsInstallationContext,
 	intent: WindowsActivationJournal,
 	recovery?: Recovery,
-): Promise<CompleteWindowsRecovery | undefined> {
+): Promise<RecoveryResult> {
 	const { stage, oldReceipt, newReceipt, newSelector, publication, backup } = intent;
 	await checkPredecessor(ctx, intent);
 	const saved = join(stage, "backup.app");
@@ -123,20 +129,27 @@ async function rollback(
 		if (!appStaged) await moveDirectory(p.app, p.stagedApp, publication.app);
 	}
 	if (backup && backedUp) await moveDirectory(saved, ctx.appPath, backup);
+	let presented: WindowsSelection | undefined;
 	if (oldReceipt && !newReceipt) {
 		if (recovery === "uninstall") {
 			await checkPredecessor(ctx, intent);
 			await checkIntent(ctx, intent);
-			return async () => {
-				await checkPredecessor(ctx, intent);
-				await verifyPrevious(ctx, intent, ctx.appPath);
-				await clearIntent(ctx, intent);
+			return {
+				complete: async () => {
+					await checkPredecessor(ctx, intent);
+					await verifyPrevious(ctx, intent, ctx.appPath);
+					await clearIntent(ctx, intent);
+				},
 			};
 		}
-		await ctx.dependencies.presentation?.install(ctx.appPath);
+		if (ctx.dependencies.presentation) {
+			await ctx.dependencies.presentation.install(ctx.appPath);
+			presented = intent.previousSelector ?? undefined;
+		}
 	}
 	await checkPredecessor(ctx, intent);
 	await clearIntent(ctx, intent);
+	return { presented };
 }
 
 async function verifyPublication(ctx: WindowsInstallationContext, intent: WindowsActivationJournal): Promise<void> {
@@ -154,8 +167,9 @@ async function finish(
 	ctx: WindowsInstallationContext,
 	intent: WindowsActivationJournal,
 	recovery?: Recovery,
-): Promise<CompleteWindowsRecovery | undefined> {
+): Promise<RecoveryResult> {
 	const { newReceipt, previousSelector, backup, stage } = intent;
+	let presented: WindowsSelection | undefined;
 	if (!(await committed(ctx, intent))) changed();
 	if (!backup) await expectAbsent(join(stage, "backup.app"));
 	if (newReceipt) {
@@ -170,7 +184,10 @@ async function finish(
 			);
 		if (previousSelector) await retireWindowsGeneration(ctx, previousSelector);
 		// Admitted removal need not replace an unrelated shortcut before removing our own.
-		if (recovery !== "uninstall") await ctx.dependencies.presentation?.install(ctx.appPath);
+		if (recovery !== "uninstall" && ctx.dependencies.presentation) {
+			await ctx.dependencies.presentation.install(ctx.appPath);
+			presented = intent.newSelector ?? undefined;
+		}
 	} else {
 		await expectAbsent(ctx.appPath);
 		if (recovery) await ctx.dependencies.presentation?.uninstall(retainedHelper(stage));
@@ -186,13 +203,16 @@ async function finish(
 	}
 	if (newReceipt && recovery === "uninstall") {
 		await checkIntent(ctx, intent);
-		return async () => {
-			if (!(await committed(ctx, intent))) changed();
-			await verifyPublication(ctx, intent);
-			await clearIntent(ctx, intent);
+		return {
+			complete: async () => {
+				if (!(await committed(ctx, intent))) changed();
+				await verifyPublication(ctx, intent);
+				await clearIntent(ctx, intent);
+			},
 		};
 	}
 	await clearIntent(ctx, intent);
+	return { presented };
 }
 
 async function publish(ctx: WindowsInstallationContext, intent: WindowsActivationJournal): Promise<void> {
@@ -258,7 +278,7 @@ export async function activateWindowsGeneration(
 	prepared: Awaited<ReturnType<typeof prepareWindowsDesktopInstallation>>,
 	previous: ManagedDesktopInstallationReceipt | null,
 	previousSelector: WindowsSelection | null,
-): Promise<void> {
+): Promise<{ selection: WindowsSelection; cleanupPending: boolean }> {
 	if (
 		prepared.stagedApp !== join(stage, "Quarterdeck.app") ||
 		prepared.bootstrap !== desktopBootstrapPath(prepared.stagedApp, "win32")
@@ -292,19 +312,29 @@ export async function activateWindowsGeneration(
 		newReceipt,
 		backup: previous && !previousSelector ? (await directoryIdentity(ctx.appPath)).id : null,
 	});
-	await transact(ctx, intent);
+	try {
+		await transact(ctx, intent);
+	} catch (error) {
+		// Only this exact committed publication can turn an error into deferred
+		// cleanup. A surviving install ID alone proves neither identity nor recovery.
+		if (!(await desktopPathExists(journalPath(ctx))) || !(await committed(ctx, intent))) throw error;
+		await checkIntent(ctx, intent);
+		await verifyPublication(ctx, intent);
+		return { selection: candidate.newSelector, cleanupPending: true };
+	}
+	return { selection: candidate.newSelector, cleanupPending: false };
 }
 
 /** When uninstall skips shortcut repair, keep the journal and its private stage
- * until strict removal preflight succeeds. Call the returned function only then,
- * under the same selector admission. A refusal leaves ordinary repair resumable. */
+ * until strict removal preflight succeeds. Call `complete` only then, under the
+ * same selector admission. A refusal leaves ordinary repair resumable. */
 export async function recoverWindowsActivation(
 	ctx: WindowsInstallationContext,
-	uninstall = false,
-): Promise<CompleteWindowsRecovery | undefined> {
-	if (!(await desktopPathExists(journalPath(ctx)))) return;
-	const intent = await readIntent(ctx);
-	const recovery = uninstall ? "uninstall" : "repair";
+	intent: WindowsActivationJournal,
+	recovery: Recovery,
+): Promise<RecoveryResult> {
+	// Use the caller's owner-checked intent even after waiting on generation admission.
+	await checkIntent(ctx, intent);
 	if (await committed(ctx, intent)) return finish(ctx, intent, recovery);
 	return rollback(ctx, intent, recovery);
 }

@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { RuntimeBoardData, RuntimeTaskSessionSummary } from "../../src/core";
 import { installRuntimeProcessLaunchAdmission } from "../../src/core/runtime-process-launch-admission";
-import { shutdownRuntimeServer } from "../../src/server";
+import { createRuntimeShutdown, shutdownRuntimeServer } from "../../src/server/shutdown-coordinator";
 import { loadProjectContext, loadProjectState, loadSavedProjectStateById, saveProjectState } from "../../src/state";
 import type { TerminalSessionManager } from "../../src/terminal";
 import { initGitRepository } from "../utilities/git-env";
@@ -133,14 +133,17 @@ describe("shutdown coordinator integration", { concurrent: false }, () => {
 						return ++attempts === 1 ? { status: "unconfirmed" as const } : { status: "stopped" as const };
 					},
 				};
-				expect((await shutdownRuntimeServer(deps)).outcome).toMatchObject({ status: "incomplete" });
+				const shutdown = createRuntimeShutdown(deps);
+				expect((await shutdown()).outcome).toMatchObject({ status: "incomplete" });
 				expect(closeRuntimeServer).not.toHaveBeenCalled();
 				expect((await loadProjectState(projectPath)).sessions["retry-task"]).toMatchObject({
 					resumeSessionId: "exact-synthetic-resume",
 					reviewReason: "interrupted",
 					startupRecoveryRequired: true,
 				});
-				expect((await shutdownRuntimeServer(deps)).outcome).toMatchObject({ status: "clean" });
+				expect((await shutdown()).outcome).toMatchObject({ status: "clean" });
+				expect(attempts).toBe(2);
+				expect(terminalManager.markInterruptedAndStopAll).toHaveBeenCalledOnce();
 				expect(closeRuntimeServer).toHaveBeenCalledOnce();
 				expect((await loadProjectState(projectPath)).sessions["retry-task"]).toMatchObject({
 					resumeSessionId: "exact-synthetic-resume",

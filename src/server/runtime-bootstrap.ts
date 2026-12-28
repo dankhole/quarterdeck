@@ -58,9 +58,10 @@ import { assertPathIsDirectory, pathIsDirectory } from "./runtime-startup-paths"
 import { createRuntimeStateHub, type RuntimeStateHub } from "./runtime-state-hub";
 import { resolveInteractiveShellCommand } from "./shell";
 import {
-	type RuntimeFinalizedPersistenceFailure,
+	createRuntimeShutdown,
+	type RuntimeShutdownAdmission,
 	type RuntimeShutdownCoordinatorDependencies,
-	shutdownRuntimeServer,
+	type RuntimeShutdownResult,
 } from "./shutdown-coordinator";
 
 export { RuntimeStartupCleanupError } from "./runtime-startup-cleanup";
@@ -80,8 +81,8 @@ export interface RuntimeBootstrapOptions {
 		"pickDirectory" | "openTarget" | "openProject"
 	>;
 	warn?: (message: string) => void;
-	/** Process-only retries still require the lease after the data writer has been fenced. */
-	ownershipCurrent?: () => boolean;
+	/** Bound only after successful construction; partial rollback cannot release the claim. */
+	shutdownAdmission?: RuntimeShutdownAdmission;
 	persistenceAllowed?: () => boolean;
 	clientAccess?: RuntimeClientAccess;
 	stopOwnedProcesses?: RuntimeShutdownCoordinatorDependencies["stopOwnedProcesses"];
@@ -97,12 +98,11 @@ export interface RuntimeHandle {
 	getQuitSummary: () => { liveProcessCount: number; pendingLaunches: boolean };
 	hostIntegrations: Pick<IRuntimeHostIntegrations, "openExternalUrl">;
 	diagnostics: RuntimeDiagnostics;
-	close: () => Promise<void>;
-	/** Forward the coordinator's outcome; resolution alone is not proof of full quiescence. */
+	/** A bounded report is not proof of completion. Never expose a raw server close bypass. */
 	shutdown: (options?: {
 		skipSessionCleanup?: boolean;
 		persistenceAllowed?: boolean;
-	}) => ReturnType<typeof shutdownRuntimeServer>;
+	}) => Promise<RuntimeShutdownResult>;
 }
 
 interface RuntimeBootstrapResources {
@@ -453,7 +453,7 @@ async function createRuntimeServerHandle(
 
 	const close = async () => {
 		try {
-			await runtimeServer.close({ persistenceAllowed: persistenceAllowed() });
+			await runtimeServer.close("after-shutdown");
 		} finally {
 			setAgentAvailabilityDiagnosticSink(null);
 			setRuntimeDiagnosticLogSink(null);
@@ -467,97 +467,53 @@ async function createRuntimeServerHandle(
 			() => runtimeServer.getQuitSummary().pendingLaunches,
 			bootstrap.diagnostics,
 		);
-	let shutdownPromise: ReturnType<typeof shutdownRuntimeServer> | null = null;
-	let persistenceStopped = false;
-	const finalizedPersistenceFailures = new Set<RuntimeFinalizedPersistenceFailure>();
-	const shutdown: RuntimeHandle["shutdown"] = (options) => {
-		if (options?.persistenceAllowed === false) {
-			allowPersistence = false;
-		}
-		shutdownPromise ??= (async () => {
-			bootstrap.stopPeriodicBackups();
-			return await shutdownRuntimeServer({
-				projectRegistry: bootstrap.projectRegistry,
-				warn: bootstrap.warn,
-				closeRuntimeServer: close,
-				onPhaseTiming: (report) =>
-					bootstrap.diagnostics.recordEvent("runtime.shutdown_phase_timing", report, {}, { essential: true }),
-				persistenceAlreadyStopped: persistenceStopped,
-				processOnlyRetry: persistenceStopped,
-				ownershipCurrent: hostLaunch.ownershipCurrent,
-				finalizedPersistenceFailures: Array.from(finalizedPersistenceFailures),
-				stopPersistenceForShutdown: () => {
-					persistenceStopped = true;
-					return runtimeServer.stopPersistenceForShutdown({ persistenceAllowed: persistenceAllowed() });
-				},
-				prepareForShutdown: async () => {
-					const prepared = await Promise.allSettled([
-						waitForPendingBackups(),
-						runtimeServer.prepareForShutdown({
-							skipSessionCleanup: options?.skipSessionCleanup ?? false,
-							persistenceAllowed: persistenceAllowed(),
-						}),
-					]);
-					const failures = prepared.filter((result) => result.status === "rejected");
-					if (failures.length > 0) {
-						throw new AggregateError(
-							failures.map((result) => result.reason),
-							"Runtime shutdown preparation failed.",
-						);
-					}
-				},
-				stopOwnedProcesses: async (stopSessions) => {
-					const result = await stopProcesses(stopSessions);
-					// Process termination has one owner. Dispose provider/LSP owners only
-					// after every captured descendant is confirmed stopped.
-					if (result.status === "stopped") {
-						await runtimeServer.stopTaskOwnersForShutdown({
-							skipSessionCleanup: options?.skipSessionCleanup ?? false,
-							persistenceAllowed: persistenceAllowed(),
-						});
-					}
-					return result;
-				},
-				beforeProcessSnapshot: hostLaunch.beforeProcessSnapshot,
-				persistenceAllowed,
-				skipSessionCleanup: options?.skipSessionCleanup ?? false,
-			});
-		})().then(
-			(result) => {
-				void result.completion.then(
-					(outcome) => {
-						if (persistenceStopped && outcome.status === "incomplete") {
-							for (const reason of outcome.reasons) {
-								if (reason === "persistence_failed" || reason === "quiescence_failed") {
-									finalizedPersistenceFailures.add(reason);
-								}
-							}
-						}
-						if (!outcome.safeToExit) shutdownPromise = null;
-					},
-					() => {
-						if (persistenceStopped) finalizedPersistenceFailures.add("persistence_failed");
-						shutdownPromise = null;
-					},
-				);
+	const shutdown = createRuntimeShutdown(
+		{
+			// The fully built server stops registry maintenance with the other producers.
+			projectRegistry: { listManagedProjects: bootstrap.projectRegistry.listManagedProjects },
+			warn: bootstrap.warn,
+			closeRuntimeServer: close,
+			onPhaseTiming: (report) =>
+				bootstrap.diagnostics.recordEvent("runtime.shutdown_phase_timing", report, {}, { essential: true }),
+			stopPersistenceForShutdown: () =>
+				runtimeServer.stopPersistenceForShutdown({ persistenceAllowed: persistenceAllowed() }),
+			prepareForShutdown: async (skipSessionCleanup) => {
+				bootstrap.stopPeriodicBackups();
+				const prepared = await Promise.allSettled([
+					waitForPendingBackups(),
+					runtimeServer.prepareForShutdown({ skipSessionCleanup, persistenceAllowed: persistenceAllowed() }),
+				]);
+				const failures = prepared.filter((result) => result.status === "rejected");
+				if (failures.length > 0) {
+					throw new AggregateError(
+						failures.map((result) => result.reason),
+						"Runtime shutdown preparation failed.",
+					);
+				}
+			},
+			stopOwnedProcesses: async (stopSessions) => {
+				const result = await stopProcesses(stopSessions);
+				// Dispose provider/LSP owners only after every captured descendant is confirmed stopped.
+				if (result.status === "stopped") {
+					await runtimeServer.stopTaskOwnersForShutdown({ persistenceAllowed: persistenceAllowed() });
+				}
 				return result;
 			},
-			(error: unknown) => {
-				if (persistenceStopped) finalizedPersistenceFailures.add("persistence_failed");
-				shutdownPromise = null;
-				throw error;
-			},
-		);
-		return shutdownPromise;
-	};
+			beforeProcessSnapshot: hostLaunch.beforeProcessSnapshot,
+			persistenceAllowed,
+		},
+		hostLaunch.shutdownAdmission,
+	);
 
 	return {
 		url: runtimeServer.url,
 		getQuitSummary: runtimeServer.getQuitSummary,
 		hostIntegrations,
 		diagnostics: bootstrap.diagnostics,
-		close,
-		shutdown,
+		shutdown: (options) => {
+			if (options?.persistenceAllowed === false) allowPersistence = false;
+			return shutdown(options?.skipSessionCleanup);
+		},
 	};
 }
 

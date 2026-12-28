@@ -10,8 +10,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildCheckout, buildDesktopWeb } from "../../scripts/build-all.mjs";
 import { cleanCheckout } from "../../scripts/clean.mjs";
 import { buildDesktopCheckout, linkCheckout } from "../../scripts/dependency-workflow.mjs";
-import { assertStandaloneBuildIsSafe } from "../../scripts/managed-installation-guard.mjs";
+import { assertStandaloneBuildIsSafe, readManagedBuildOwner } from "../../scripts/managed-installation-guard.mjs";
 import { assertWindowsLinkAdmissionAvailable } from "../../scripts/windows-link-admission.mjs";
+import { readWindowsSelection, selectedWindowsReceipt, windowsSelectorSha256 } from "../../src/desktop-install/windows-selection.js";
 
 describe("desktop web build", () => {
 	it.each([0, 1])("waits for both web jobs when job %i fails", async (failed) => {
@@ -125,8 +126,20 @@ describe("managed installation source-build guard", () => {
 		await expect(assertStandaloneBuildIsSafe(checkoutRoot, { ...guardOptions, pairedDesktopInstall: true })).resolves.toBeUndefined();
 	});
 
-	it.each(["id", "digest", "missing", "receipt", "path", "canonical", "extra", "host"])("blocks even a paired Windows build with a bad %s", async (problem) => {
+	it("pins identical canonical Windows selector bytes in the source guard and installer", async () => {
+		const { selector, receipt } = await writeSelection();
+		const installed = await readWindowsSelection(dirname(receiptPath));
+		expect(installed).toEqual(selector);
+		const digest = createHash("sha256").update(await readFile(receiptPath)).digest("hex");
+		expect(windowsSelectorSha256(installed)).toBe(digest);
+		await expect(readManagedBuildOwner(receiptPath, "win32", userHome)).resolves.toMatchObject({
+			selector: installed, receipt, predecessor: `selector:${digest}`,
+		});
+	});
+
+	it.each(["id", "digest", "missing", "receipt", "path", "canonical", "extra", "host", "duplicate", "order", "crlf"])("both Windows readers block a bad %s", async (problem) => {
 		const { selector, selectedPath, receipt, publish } = await writeSelection();
+		const { appPath } = receipt;
 		if (problem === "id") selector.installId = "../alternate";
 		if (problem === "digest") selector.receiptSha256 = "a".repeat(64);
 		if (problem === "host") selector.hostSha256 = "A".repeat(64);
@@ -139,8 +152,16 @@ describe("managed installation source-build guard", () => {
 			selector.receiptSha256 = createHash("sha256").update(JSON.stringify(receipt)).digest("hex");
 		}
 		await publish();
+		const bytes = await readFile(receiptPath, "utf8");
 		if (problem === "canonical") await writeFile(receiptPath, JSON.stringify(selector));
+		if (problem === "duplicate") await writeFile(receiptPath, bytes.replace("{", '{\n\t"schemaVersion": 3,'));
+		if (problem === "order") await writeFile(receiptPath, `${JSON.stringify({ installId: selector.installId, ...selector }, null, "\t")}\n`);
+		if (problem === "crlf") await writeFile(receiptPath, bytes.replaceAll("\n", "\r\n"));
 		await expect(assertStandaloneBuildIsSafe(checkoutRoot, { ...guardOptions, pairedDesktopInstall: true })).rejects.toThrow("Cannot verify");
+		const selection = readWindowsSelection(dirname(receiptPath));
+		if (["digest", "missing", "receipt", "path"].includes(problem)) {
+			await expect(selectedWindowsReceipt(dirname(receiptPath), appPath, await selection)).rejects.toThrow();
+		} else await expect(selection).rejects.toMatchObject({ code: "installation_changed" });
 	});
 
 	it.each(["selector", "version"])("checks the pinned Windows %s again before clearing dist", async (changed) => {

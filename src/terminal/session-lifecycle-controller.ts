@@ -10,7 +10,7 @@ import type { TaskWorkspacePreviewLaunch } from "../server/task-workspace-previe
 import { stopWorkspaceTrustTimers } from "./claude-workspace-trust";
 import type { PtySession } from "./pty-session";
 import { clearInterruptRecoveryTimer, type InterruptSignal } from "./session-interrupt-recovery";
-import { markTaskSessionLaunchCancelled } from "./session-launch-readiness";
+import { markTaskSessionLaunchCancelled, markTaskSessionLaunchUserEngaged } from "./session-launch-readiness";
 import {
 	handleTaskSessionExit,
 	hydrateSessionEntries,
@@ -97,7 +97,11 @@ export class SessionLifecycleController {
 	private readonly onInterruptRecoveryApplied: SessionLifecycleControllerOptions["onInterruptRecoveryApplied"];
 	private readonly inFlightTaskStarts = new Map<
 		string,
-		{ launchOperationId: string | null; promise: Promise<TaskSessionStartWithReadinessResult> }
+		{
+			launchOperationId: string | null;
+			startupRecoveryToken: string | undefined;
+			promise: Promise<TaskSessionStartWithReadinessResult>;
+		}
 	>();
 	private readonly inFlightShellStarts = new Map<
 		string,
@@ -200,9 +204,14 @@ export class SessionLifecycleController {
 			throw new Error("A shell session already owns this terminal identity.");
 		}
 		const launchOperationId = request.launchOperationId?.trim() || null;
+		const startupRecoveryToken = request.startupRecoveryToken?.trim() || undefined;
 		const inFlight = this.inFlightTaskStarts.get(request.taskId);
 		if (inFlight) {
-			if (inFlight.launchOperationId !== launchOperationId) {
+			// Sharing an operation ID (including no ID) does not transfer retry ownership.
+			if (
+				inFlight.launchOperationId !== launchOperationId ||
+				inFlight.startupRecoveryToken !== startupRecoveryToken
+			) {
 				throw new Error("A different task session launch is already in progress.");
 			}
 			return await inFlight.promise;
@@ -211,8 +220,9 @@ export class SessionLifecycleController {
 		const promise = this.startTaskSessionOnce({
 			...request,
 			launchOperationId: launchOperationId ?? undefined,
+			startupRecoveryToken,
 		});
-		this.inFlightTaskStarts.set(request.taskId, { launchOperationId, promise });
+		this.inFlightTaskStarts.set(request.taskId, { launchOperationId, startupRecoveryToken, promise });
 		try {
 			return await promise;
 		} finally {
@@ -222,6 +232,22 @@ export class SessionLifecycleController {
 		}
 	}
 
+	/** Accepted user intent or confirmed recovery consumes the handoff. Shutdown only releases its token. */
+	acknowledgeStartupRecovery(
+		taskId: string,
+		summary = this.store.getSummary(taskId),
+	): RuntimeTaskSessionSummary | null {
+		const entry = this.entries.get(taskId);
+		if (entry) entry.pendingStartupRecoveryToken = null;
+		return summary?.startupRecoveryRequired ? this.store.update(taskId, { startupRecoveryRequired: false }) : summary;
+	}
+
+	/** Engagement ends the readiness wait but leaves exact conversation admission live. */
+	engageTaskSession(entry: ProcessEntry, summary: RuntimeTaskSessionSummary | null): RuntimeTaskSessionSummary | null {
+		markTaskSessionLaunchUserEngaged(entry.launchMonitor);
+		return this.acknowledgeStartupRecovery(entry.taskId, summary);
+	}
+
 	private async startTaskSessionOnce(request: StartTaskSessionRequest): Promise<TaskSessionStartWithReadinessResult> {
 		const lifecycleGeneration = this.lifecycleGeneration;
 		const entry = this.ensureProcessEntry(request.taskId);
@@ -229,24 +255,10 @@ export class SessionLifecycleController {
 			throw new Error("The previous task launch has not exited yet. Wait a moment and try again.");
 		}
 		if (request.startupRecoveryShutdown?.aborted) throw new TaskSessionStartCancelledError();
-		const startupRecoveryToken = request.startupRecoveryToken?.trim() || null;
+		const { startupRecoveryToken } = request;
 		if (startupRecoveryToken && entry.pendingStartupRecoveryToken !== startupRecoveryToken) {
 			throw new Error("Startup recovery was cancelled before the task session could start.");
 		}
-		if (!startupRecoveryToken) {
-			entry.pendingStartupRecoveryToken = null;
-			markTaskSessionLaunchCancelled(entry.launchMonitor);
-		}
-		const restartRequest = cloneStartTaskSessionRequest(request);
-		restartRequest.startupRecoveryToken = undefined;
-		restartRequest.startupRecoveryShutdown = undefined;
-		restartRequest.resumeSemanticState = undefined;
-		restartRequest.startupRecoverySemanticStateUncertain = undefined;
-		restartRequest.startupRecoveryWarningMessage = undefined;
-		entry.restartRequest = {
-			kind: "task",
-			request: restartRequest,
-		};
 		const currentSummary = this.store.getSummary(request.taskId);
 		sessionLog.debug("startTaskSession called", {
 			taskId: request.taskId,
@@ -266,7 +278,10 @@ export class SessionLifecycleController {
 			launchOperationId: request.launchOperationId ?? null,
 			currentLaunchOperationId: currentSummary?.launchOperationId ?? null,
 		});
-		if (entry.active && entry.suppressAutoRestartOnExit) {
+		if (
+			entry.active &&
+			(entry.suppressAutoRestartOnExit || entry.launchMonitor?.identityOutcome?.status === "identity_mismatch")
+		) {
 			sessionLog.warn("task session start requested while previous session is still exiting", {
 				taskId: request.taskId,
 				agentId: request.agentId,
@@ -291,13 +306,25 @@ export class SessionLifecycleController {
 				currentState: currentSummary.state,
 				currentPid: currentSummary.pid,
 			});
+			// Reuse transfers recovery ownership, not the PTY's exact identity fence
+			// or its original launch configuration. Only replacement retires those.
+			const sessionInstanceId = entry.active.sessionInstanceId;
+			const summary = startupRecoveryToken ? currentSummary : this.engageTaskSession(entry, currentSummary);
 			return {
-				summary: currentSummary,
-				sessionInstanceId: entry.active.sessionInstanceId,
+				summary: summary ?? currentSummary,
+				sessionInstanceId,
 				startedNewSession: false,
 			};
 		}
 
+		if (!startupRecoveryToken) this.acknowledgeStartupRecovery(request.taskId, currentSummary);
+		const restartRequest = cloneStartTaskSessionRequest(request);
+		restartRequest.startupRecoveryToken = undefined;
+		restartRequest.startupRecoveryShutdown = undefined;
+		restartRequest.resumeSemanticState = undefined;
+		restartRequest.startupRecoverySemanticStateUncertain = undefined;
+		restartRequest.startupRecoveryWarningMessage = undefined;
+		entry.restartRequest = { kind: "task", request: restartRequest };
 		teardownActiveSession(entry);
 
 		const spawned = await spawnTaskSession(entry, request, {
@@ -441,6 +468,7 @@ export class SessionLifecycleController {
 		// remain writable. Preserve the typed recovery error, discard automatic
 		// restart ownership, and stop only the exact launch that reported the
 		// mismatched identity.
+		markTaskSessionLaunchCancelled(entry.launchMonitor);
 		entry.restartRequest = null;
 		entry.suppressAutoRestartOnExit = true;
 		const result = this.transitions.applyTransitionEvent(entry, {
@@ -472,11 +500,22 @@ export class SessionLifecycleController {
 		const pendingShellStart = this.inFlightShellStarts.get(taskId);
 		if (pendingShellStart) pendingShellStart.cancelled = true;
 		const entry = this.entries.get(taskId);
-		if (entry && !options?.preserveStartupRecovery) {
-			entry.pendingStartupRecoveryToken = null;
+		// Explicit Stop/Trash owns the task even in the processless gap between
+		// attempts. A coordinator stop only retires the rejected PTY, not the wait.
+		const explicitStop = !options?.preserveStartupRecovery;
+		const recovering = Boolean(entry?.pendingStartupRecoveryToken);
+		if (explicitStop) {
+			if (recovering && entry?.restartRequest?.kind === "task") entry.restartRequest = null;
+			this.acknowledgeStartupRecovery(taskId);
 		}
 		markTaskSessionLaunchCancelled(entry?.launchMonitor ?? null);
+		if (entry?.active && entry.workspaceProcessStop) return this.store.getSummary(taskId);
+		const stopResult =
+			entry && explicitStop && (entry.active || recovering)
+				? this.transitions.applyTransitionEvent(entry, { type: "user.stop" })
+				: null;
 		if (!entry?.active) {
+			if (stopResult) return stopResult.summary;
 			if (entry?.restartRequest?.kind === "shell") {
 				entry.suppressAutoRestartOnExit = true;
 				// Prevent legacy viewer recovery without rewriting a recorded workspace result.
@@ -490,8 +529,6 @@ export class SessionLifecycleController {
 			});
 			return this.store.getSummary(taskId);
 		}
-		if (entry.workspaceProcessStop) return this.store.getSummary(taskId);
-		const stopResult = this.transitions.applyTransitionEvent(entry, { type: "user.stop" });
 		sessionLog.debug("stopTaskSession invoked", {
 			taskId,
 			pid: entry.active.session.pid,
@@ -571,7 +608,7 @@ export class SessionLifecycleController {
 		taskId: string,
 		timeoutMs = isTaskWorkspaceTerminal(taskId) ? WORKSPACE_PROCESS_STOP_TIMEOUT_MS : 3_000,
 		requestedSessionInstanceId?: string,
-		options?: { preserveStartupRecovery?: boolean; onStopAdmitted?: () => void },
+		options?: { preserveStartupRecovery?: boolean },
 	): Promise<StopTaskSessionResult> {
 		const pendingShellStart = this.inFlightShellStarts.get(taskId);
 		if (pendingShellStart) {
@@ -624,7 +661,6 @@ export class SessionLifecycleController {
 			isTaskWorkspaceTerminal(taskId) &&
 			(!requestedSessionInstanceId || requestedSessionInstanceId === workspaceSessionInstanceId)
 		) {
-			options?.onStopAdmitted?.();
 			this.requestStop(taskId, options);
 			if (entry.workspaceProcessStop)
 				return await this.stopWorkspaceProcesses(entry, entry.workspaceProcessStop, timeoutMs);
@@ -649,7 +685,6 @@ export class SessionLifecycleController {
 					error: "The requested session was replaced before it could be stopped.",
 				};
 			}
-			options?.onStopAdmitted?.();
 			sessionLog.debug("stopTaskSessionAndWaitForExit no-op — no active entry", {
 				taskId,
 				hasEntry: Boolean(entry),
@@ -678,7 +713,6 @@ export class SessionLifecycleController {
 				error: message,
 			};
 		}
-		options?.onStopAdmitted?.();
 		const stoppedSessionInstanceId = entry.active.sessionInstanceId;
 		sessionLog.debug("stopTaskSessionAndWaitForExit starting", {
 			taskId,

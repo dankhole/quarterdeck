@@ -20,6 +20,22 @@ export const desktopInstallationOwnerSchema = z.strictObject({
 export type DesktopBuildIdentity = z.infer<typeof desktopBuildIdentitySchema>;
 export type DesktopInstallationOwner = z.infer<typeof desktopInstallationOwnerSchema>;
 
+/** Rechecking a previously verified pair must pin the whole Windows selector,
+ * not just the generation name. In-place installations have no selector. */
+export interface DesktopInstallationIdentity {
+	installId: string;
+	windowsSelectorSha256?: string;
+}
+
+export function sameDesktopInstallation(
+	expected: DesktopInstallationIdentity,
+	observed: DesktopInstallationIdentity | undefined,
+): boolean {
+	return (
+		expected.installId === observed?.installId && expected.windowsSelectorSha256 === observed.windowsSelectorSha256
+	);
+}
+
 /** Public releases have independent architecture builds; local pairs share one exact build. */
 export function desktopBuildsMatch(
 	owner: DesktopInstallationOwner,

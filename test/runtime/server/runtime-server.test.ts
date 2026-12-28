@@ -25,6 +25,7 @@ import { ProjectTaskLifecycleService } from "../../../src/server/project-task-li
 import { RuntimeClientAccess } from "../../../src/server/runtime-client-access";
 import { type CreateRuntimeServerDependencies, createRuntimeServer } from "../../../src/server/runtime-server";
 import { RuntimeStartupCleanupError } from "../../../src/server/runtime-startup-cleanup";
+import { createRuntimeShutdown } from "../../../src/server/shutdown-coordinator";
 import * as taskProgress from "../../../src/server/task-progress-preview";
 import * as state from "../../../src/state";
 import * as relocationJournal from "../../../src/state/project-relocation-journal";
@@ -133,6 +134,39 @@ function deferred() {
 		resolve = done;
 	});
 	return { promise, resolve };
+}
+
+/** Real server + coordinator, with synthetic tree confirmation and lease publication. */
+async function composeShutdown(deps: CreateRuntimeServerDependencies) {
+	let writable = true;
+	deps.persistenceAllowed = () => writable;
+	const server = await createRuntimeServer(deps);
+	const release = vi.fn(async () => "released" as const);
+	const stopTree = vi.fn(async (interrupt: () => void) => {
+		interrupt();
+		await server.stopTaskOwnersForShutdown({ persistenceAllowed: writable });
+		return { status: "stopped" as const };
+	});
+	const shutdown = createRuntimeShutdown(
+		{
+			warn: deps.warn,
+			projectRegistry: { listManagedProjects: deps.projectRegistry.listManagedProjects },
+			prepareForShutdown: (skipSessionCleanup) => server.prepareForShutdown({ skipSessionCleanup }),
+			stopOwnedProcesses: stopTree,
+			stopPersistenceForShutdown: server.stopPersistenceForShutdown,
+			persistenceAllowed: deps.persistenceAllowed,
+			closeRuntimeServer: () => server.close("after-shutdown"),
+		},
+		{
+			markStopping: async () => {},
+			fenceAndDrain: async () => {
+				writable = false;
+			},
+			isCurrent: () => true,
+			release,
+		},
+	);
+	return { server, shutdown, stopTree, release };
 }
 
 function createNativeManagerFixture() {
@@ -681,6 +715,94 @@ describe("runtime server composition", () => {
 		}
 	});
 
+	it("retries a failed hub close after the real HTTP listener has already closed", async () => {
+		stubRuntimeBoundaries();
+		const actualHttp = await vi.importActual<typeof http>("node:http");
+		vi.mocked(http.createServer).mockImplementation(actualHttp.createServer);
+		const { deps, hubClose, persistenceClose } = createDependencies();
+		deps.listenPort = 0;
+		hubClose.mockRejectedValueOnce(new Error("synthetic hub close failure"));
+		const { shutdown, stopTree, release } = await composeShutdown(deps);
+		const listener = vi.mocked(terminal.createTerminalWebSocketBridge).mock.lastCall?.[0].server;
+		expect(listener?.listening).toBe(true);
+		expect((await shutdown()).outcome).toMatchObject({ reasons: ["server_close_failed"] });
+		expect(listener?.listening).toBe(false);
+		expect(release).not.toHaveBeenCalled();
+		expect((await shutdown()).outcome.status).toBe("clean");
+		expect(hubClose).toHaveBeenCalledTimes(2);
+		expect(stopTree).toHaveBeenCalledOnce();
+		expect(persistenceClose).toHaveBeenCalledOnce();
+		expect(release).toHaveBeenCalledOnce();
+	});
+
+	it.each([false, true])("rechecks only retained owners (project write failure: %s)", async (failWrite) => {
+		const { httpClose } = stubRuntimeBoundaries();
+		const { deps, persistenceClose } = createDependencies();
+		const { server, shutdown, release } = await composeShutdown(deps);
+		const stop = vi.spyOn(StructuredOwnerRegistry.prototype, "stopAll").mockResolvedValueOnce(1).mockResolvedValue(0);
+		const languageStop = vi.spyOn(LanguageNavigationManager.prototype, "close");
+		const project = { projectId: "owner-project", repoPath: "/synthetic/project" };
+		vi.mocked(state.listProjectIndexEntries).mockResolvedValueOnce([project]);
+		const finalize = vi.spyOn(server.executionOwnership, "shutdownProject").mockResolvedValue();
+		if (failWrite) finalize.mockRejectedValueOnce(new Error("ownership journal write failed"));
+		const first = await shutdown();
+		expect(first.outcome).toMatchObject({
+			reasons: failWrite ? ["processes_unconfirmed", "persistence_failed"] : ["processes_unconfirmed"],
+		});
+		expect(finalize).toHaveBeenCalledBefore(stop);
+		expect(httpClose).not.toHaveBeenCalled();
+		expect(release).not.toHaveBeenCalled();
+		expect(deps.persistenceAllowed?.()).toBe(false);
+		const retry = shutdown();
+		expect(shutdown()).toBe(retry);
+		const result = (await retry).outcome;
+		if (failWrite) {
+			expect(result).toMatchObject({ reasons: ["persistence_failed"] });
+			expect(release).not.toHaveBeenCalled();
+		} else {
+			expect(result.status).toBe("clean");
+			expect(release).toHaveBeenCalledOnce();
+		}
+		expect((await shutdown()).outcome).toEqual(result);
+		expect(stop).toHaveBeenCalledTimes(2);
+		expect(languageStop).toHaveBeenCalledOnce();
+		expect(finalize).toHaveBeenCalledOnce();
+		expect(persistenceClose).toHaveBeenCalledOnce();
+		expect(httpClose).toHaveBeenCalledOnce();
+	});
+
+	it("keeps crash simulation non-signalling after persistence seals and during direct close", async () => {
+		const { httpClose } = stubRuntimeBoundaries();
+		const { deps, persistenceClose } = createDependencies();
+		const { server, shutdown, stopTree, release } = await composeShutdown(deps);
+		const stop = vi.spyOn(StructuredOwnerRegistry.prototype, "stopAll");
+		const languageStop = vi.spyOn(LanguageNavigationManager.prototype, "close");
+		const finalize = vi.spyOn(server.executionOwnership, "shutdownProject");
+		expect((await shutdown(true)).outcome).toMatchObject({ reasons: ["session_cleanup_skipped"] });
+		expect(httpClose).toHaveBeenCalledOnce();
+		await server.close();
+		expect(persistenceClose).toHaveBeenCalledOnce();
+		expect(stopTree).not.toHaveBeenCalled();
+		expect(finalize).not.toHaveBeenCalled();
+		expect(stop).not.toHaveBeenCalled();
+		expect(languageStop).not.toHaveBeenCalled();
+		expect(release).not.toHaveBeenCalled();
+	});
+
+	it("still confirms retained owners without project writes when persistence is fenced", async () => {
+		stubRuntimeBoundaries();
+		const { deps } = createDependencies();
+		const server = await createRuntimeServer(deps);
+		const stop = vi.spyOn(StructuredOwnerRegistry.prototype, "stopAll");
+		const finalize = vi.spyOn(server.executionOwnership, "shutdownProject");
+		await server.prepareForShutdown();
+		await server.stopPersistenceForShutdown();
+		await server.stopTaskOwnersForShutdown();
+		await server.close();
+		expect(stop).toHaveBeenCalledOnce();
+		expect(finalize).not.toHaveBeenCalled();
+	});
+
 	it("rejects orderly shutdown when a structured process could not be confirmed stopped", async () => {
 		stubRuntimeBoundaries();
 		const { deps } = createDependencies();
@@ -750,6 +872,7 @@ describe("runtime server composition", () => {
 		} finally {
 			await server.close();
 		}
+		expect(deps.projectRegistry.stopMaintenance).toHaveBeenCalledOnce();
 	});
 
 	it.each(["codex", "pi"] as const)(

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RuntimeBoardData, RuntimeOwnedProcessShutdownOutcome, RuntimeTaskSessionSummary } from "../../src/core";
 import { shutdownRuntimeServer } from "../../src/server";
 import { RuntimeSessionPersistence } from "../../src/server/runtime-session-persistence";
+import { createRuntimeShutdown } from "../../src/server/shutdown-coordinator";
 import { InMemorySessionSummaryStore, TerminalSessionManager } from "../../src/terminal";
 import { createTestTaskSessionSummary } from "../utilities/task-session-factory";
 
@@ -255,13 +256,17 @@ describe("shutdown coordinator timeout", () => {
 			closeRuntimeServer: vi.fn(async () => {}),
 			stopPersistenceForShutdown,
 		};
-		const first = shutdownRuntimeServer({
+		let attempts = 0;
+		const beforeProcessSnapshot = vi.fn();
+		const shutdown = createRuntimeShutdown({
 			...deps,
+			beforeProcessSnapshot,
 			stopOwnedProcesses: async (prepare) => {
 				prepare();
-				return { status: "unconfirmed" };
+				return ++attempts === 1 ? { status: "unconfirmed" } : { status: "stopped" };
 			},
 		});
+		const first = shutdown();
 		await vi.advanceTimersByTimeAsync(11);
 		const report = await first;
 		expect(report.outcome).toMatchObject({ status: "incomplete", safeToReleaseOwnership: false });
@@ -272,16 +277,43 @@ describe("shutdown coordinator timeout", () => {
 		expect(await report.completion).toMatchObject({ status: "incomplete", reasons: ["processes_unconfirmed"] });
 		expect(saveProjectSessionsById).toHaveBeenCalledExactlyOnceWith("project", expect.any(Object));
 		expect(deps.closeRuntimeServer).not.toHaveBeenCalled();
-		const retry = await shutdownRuntimeServer({
-			...deps,
-			persistenceAlreadyStopped: true,
-			stopOwnedProcesses: async () => ({ status: "stopped" }),
-		});
+		const retry = await shutdown();
 		expect(retry.outcome.status).toBe("clean");
+		expect(attempts).toBe(2);
+		expect(beforeProcessSnapshot).toHaveBeenCalledOnce();
+		expect(terminalManager.stopReconciliation).toHaveBeenCalledOnce();
+		expect(terminalManager.markInterruptedAndStopAll).toHaveBeenCalledOnce();
+		expect(terminalManager.waitForShutdownQuiescence).toHaveBeenCalledOnce();
 		expect(deps.closeRuntimeServer).toHaveBeenCalledOnce();
 		expect(stopPersistenceForShutdown).toHaveBeenCalledOnce();
 		expect(loadProjectState).toHaveBeenCalledOnce();
 		expect(saveProjectSessionsById).toHaveBeenCalledOnce();
+	});
+
+	it("interrupts and drains direct server rollback without taking ownership of caller persistence", async () => {
+		const terminalManager = createTerminalManagerStub(["task-1"]);
+		const stopPersistenceForShutdown = vi.fn(async () => {});
+		const closeRuntimeServer = vi.fn(async () => {});
+		const result = await shutdownRuntimeServer({
+			projectRegistry: {
+				listManagedProjects: () => [{ projectId: "test-project", projectPath: "", terminalManager }],
+			},
+			warn: vi.fn(),
+			sessionPersistence: "caller",
+			stopPersistenceForShutdown,
+			closeRuntimeServer,
+			stopOwnedProcesses: async (prepare) => {
+				prepare();
+				return { status: "stopped" };
+			},
+		});
+		expect(result.outcome.status).toBe("clean");
+		expect(terminalManager.markInterruptedAndStopAll).toHaveBeenCalledExactlyOnceWith({ signalProcesses: false });
+		expect(terminalManager.waitForShutdownQuiescence).toHaveBeenCalledBefore(closeRuntimeServer);
+		expect(stopPersistenceForShutdown).not.toHaveBeenCalled();
+		expect(listProjectIndexEntries).not.toHaveBeenCalled();
+		expect(loadProjectState).not.toHaveBeenCalled();
+		expect(saveProjectSessionsById).not.toHaveBeenCalled();
 	});
 
 	it("does not dispose runtime owners after unconfirmed process cleanup", async () => {
